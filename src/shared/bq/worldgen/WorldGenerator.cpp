@@ -1,0 +1,282 @@
+#include "bq/worldgen/WorldGenerator.h"
+
+#include "bq/worldgen/Noise.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq {
+
+namespace {
+
+constexpr i32 kMargin = 4;                       // grid border around the column (trees + slopes)
+constexpr i32 kGrid = kChunkSize + 2 * kMargin;  // 40 x 40 height samples per column
+
+inline i32 roundToInt(float v) { return static_cast<i32>(std::floor(v + 0.5f)); }
+
+struct ColumnBuffer {
+    std::vector<Voxel> voxels;
+    ColumnBuffer() : voxels(static_cast<size_t>(kChunkRows) * kChunkVolume) {}
+    void clear() { std::fill(voxels.begin(), voxels.end(), Voxel::air()); }
+    static bool inRange(i32 wy) { return wy >= kWorldMinY && wy < kWorldMaxY; }
+    size_t index(i32 lx, i32 wy, i32 lz) const {
+        const i32 ry = wy - kWorldMinY;
+        return static_cast<size_t>(ry / kChunkSize) * kChunkVolume + static_cast<size_t>(Chunk::index(lx, ry % kChunkSize, lz));
+    }
+    Voxel get(i32 lx, i32 wy, i32 lz) const { return inRange(wy) ? voxels[index(lx, wy, lz)] : Voxel::air(); }
+    void set(i32 lx, i32 wy, i32 lz, Voxel v) {
+        if (inRange(wy)) voxels[index(lx, wy, lz)] = v;
+    }
+};
+
+} // namespace
+
+WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
+    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps),
+      m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)) {}
+
+float WorldGenerator::surfaceHeight(i32 x, i32 z) const {
+    float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
+    if (auto p = m_placer.placementInRegion(m_placer.regionOf(x), m_placer.regionOf(z))) {
+        const float w = p->blendWeight(x, z);
+        if (w > 0.0f) h += (static_cast<float>(p->groundY) - h) * w;
+    }
+    return h;
+}
+
+Chunk WorldGenerator::generateChunk(ChunkCoord coord) const {
+    if (coord.y < kMinChunkY || coord.y > kMaxChunkY) return Chunk(coord);
+    auto column = generateColumn({coord.x, coord.z});
+    return std::move(column[static_cast<size_t>(coord.y - kMinChunkY)]);
+}
+
+std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
+    const auto& params = m_data.params;
+    const auto& biomes = m_data.biomes;
+    const i32 bx = col.x * kChunkSize, bz = col.z * kChunkSize;
+
+    const auto placements = m_placer.placementsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+
+    // ---- 1. Height grid with POI leveling ---------------------------------------------------
+    std::vector<float> height(kGrid * kGrid);
+    std::vector<int> biome(kGrid * kGrid);
+    std::vector<u8> nearPoi(kGrid * kGrid, 0), noRamps(kGrid * kGrid, 0);
+    for (i32 gz = 0; gz < kGrid; ++gz)
+        for (i32 gx = 0; gx < kGrid; ++gx) {
+            const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
+            const auto s = m_shaper.sample(static_cast<float>(wx), static_cast<float>(wz));
+            float h = s.height;
+            const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            for (const auto& p : placements) {
+                const float w = p.blendWeight(wx, wz);
+                if (w > 0.0f) {
+                    h += (static_cast<float>(p.groundY) - h) * w;
+                    if (!p.stamp->meta.blend.useRamps) noRamps[g] = 1;
+                }
+                const float d = p.distanceToFootprint(static_cast<float>(wx) + 0.5f, static_cast<float>(wz) + 0.5f);
+                if (d < static_cast<float>(p.levelingRadius()) + 3.0f) nearPoi[g] = 1;
+            }
+            height[g] = h;
+            biome[g] = s.biome;
+        }
+
+    // ---- 2. Quantise the surface: quarter partials on gentle slopes, ramps on moderate ones ----
+    std::vector<i32> quarters(kGrid * kGrid, 0);
+    std::vector<u8> rampOk(kGrid * kGrid, 0), gentle(kGrid * kGrid, 0);
+    for (i32 gz = 1; gz < kGrid - 1; ++gz)
+        for (i32 gx = 1; gx < kGrid - 1; ++gx) {
+            const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            const float slope = std::max(std::abs(height[g + 1] - height[g - 1]), std::abs(height[g + kGrid] - height[g - kGrid])) * 0.5f;
+            const auto& def = m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId);
+            if (slope < params.partialMaxSlope && def.allowPartial) {
+                quarters[g] = roundToInt(height[g] * 4.0f);
+                gentle[g] = 1;
+            } else {
+                quarters[g] = roundToInt(height[g]) * 4;
+            }
+            rampOk[g] = (slope >= params.partialMaxSlope && slope < params.rampMaxSlope && def.allowRamp && !noRamps[g]) ? 1 : 0;
+        }
+
+    // ---- 2b. Surface shapes: ramps / corner ramps where one side rises by exactly a block ---------
+    // Decided from the original quantised heights so every chunk agrees on its neighbours' shapes.
+    std::vector<Voxel> shape(kGrid * kGrid, Voxel::air());
+    for (i32 gz = 2; gz < kGrid - 2; ++gz)
+        for (i32 gx = 2; gx < kGrid - 2; ++gx) {
+            const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            const i32 s = quarters[g];
+            if (!rampOk[g] || (s & 3) != 0) continue;
+            const MaterialId surface = biomes[static_cast<size_t>(biome[g])].surfaceId;
+            const i32 hiLevel = s + 4;
+            const bool n = quarters[g - kGrid] >= hiLevel, so = quarters[g + kGrid] >= hiLevel;
+            const bool e = quarters[g + 1] >= hiLevel, w = quarters[g - 1] >= hiLevel;
+            const int cardinals = int(n) + int(so) + int(e) + int(w);
+            if (cardinals == 1) {
+                const Orientation o = n ? Orientation::North : e ? Orientation::East : so ? Orientation::South : Orientation::West;
+                shape[g] = Voxel::make(surface, VoxelShape::Ramp, HeightLevel::Full, o);
+            } else if (cardinals == 2 && !(n && so) && !(e && w)) {
+                const Orientation o = (n && e) ? Orientation::North : (e && so) ? Orientation::East : (so && w) ? Orientation::South : Orientation::West;
+                shape[g] = Voxel::make(surface, VoxelShape::InnerCorner, HeightLevel::Full, o);
+            } else if (cardinals == 0) {
+                const bool ne = quarters[g - kGrid + 1] >= hiLevel, se = quarters[g + kGrid + 1] >= hiLevel;
+                const bool sw = quarters[g + kGrid - 1] >= hiLevel, nw = quarters[g - kGrid - 1] >= hiLevel;
+                if (int(ne) + int(se) + int(sw) + int(nw) == 1) {
+                    const Orientation o = ne ? Orientation::North : se ? Orientation::East : sw ? Orientation::South : Orientation::West;
+                    shape[g] = Voxel::make(surface, VoxelShape::OuterCorner, HeightLevel::Full, o);
+                }
+            }
+        }
+
+    // ---- 2c. Step helpers: split rises the ramps didn't cover into walkable steps ------------
+    // A cell at the foot of a 0.75 - 1.5 m rise is raised by up to 0.5 m with a partial block, so a
+    // 1 m step becomes 0.5 + 0.5 and characters auto-step it instead of having to jump. Only
+    // looks at the original heights (pure, chunk-independent). Cliffs (> 1.5 m) stay cliffs.
+    std::vector<i32> surface(kGrid * kGrid, 0);
+    for (i32 gz = 2; gz < kGrid - 2; ++gz)
+        for (i32 gx = 2; gx < kGrid - 2; ++gx) {
+            const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            const i32 s = quarters[g];
+            surface[g] = s;
+            if (!shape[g].isEmpty()) continue;
+            if (!m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId).allowPartial) continue;
+            const i32 maxUp = std::max({quarters[g - kGrid] - s, quarters[g + kGrid] - s, quarters[g + 1] - s, quarters[g - 1] - s});
+            if (maxUp > 2 && maxUp <= 6) surface[g] = s + std::min(2, maxUp - 2);
+        }
+
+    thread_local ColumnBuffer buf;
+    buf.clear();
+    std::vector<i32> topSolid(kChunkSize * kChunkSize);
+
+    // ---- 3. Terrain columns ----------------------------------------------------------------
+    const MaterialId stone = params.stoneId;
+    for (i32 lz = 0; lz < kChunkSize; ++lz)
+        for (i32 lx = 0; lx < kChunkSize; ++lx) {
+            const size_t g = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
+            const auto& b = biomes[static_cast<size_t>(biome[g])];
+            const i32 s = surface[g];
+            const i32 k = floorDiv(s, 4), f = s - 4 * k;
+            const i32 top = f > 0 ? k : k - 1;
+            topSolid[static_cast<size_t>(lz * kChunkSize + lx)] = top;
+            for (i32 wy = kWorldMinY; wy <= top; ++wy) {
+                MaterialId m = stone;
+                if (wy == top) m = b.surfaceId;
+                else if (wy >= top - b.subsurfaceDepth) m = b.subsurfaceId;
+                buf.set(lx, wy, lz, Voxel::make(m));
+            }
+            if (f > 0) {
+                buf.set(lx, k, lz, Voxel::make(b.surfaceId, VoxelShape::Partial, static_cast<HeightLevel>(f - 1)));
+                buf.set(lx, k - 1, lz, Voxel::make(b.subsurfaceId));
+            } else if (!shape[g].isEmpty()) {
+                buf.set(lx, k, lz, shape[g]);
+                buf.set(lx, k - 1, lz, Voxel::make(b.subsurfaceId));
+                topSolid[static_cast<size_t>(lz * kChunkSize + lx)] = k;
+            }
+        }
+
+    // ---- 4. Caves (two-field "spaghetti" tunnels, sampled every 4 m and interpolated) -------
+    if (params.caves.enabled) {
+        const auto& cp = params.caves;
+        const i32 caveFloor = std::max(cp.floorY, kWorldMinY + 2);
+        i32 caveTop = caveFloor;
+        for (i32 t : topSolid) caveTop = std::max(caveTop, t - cp.minDepth);
+        if (caveTop > caveFloor) {
+            const i32 y0 = floorDiv(caveFloor, 4) * 4;
+            const i32 ny = (caveTop - y0) / 4 + 2;
+            constexpr i32 nxz = kChunkSize / 4 + 1;
+            std::vector<float> fa(static_cast<size_t>(nxz * nxz * ny)), fb(fa.size());
+            const float inv = 1.0f / cp.scale, invY = 1.0f / (cp.scale * 0.75f);
+            for (i32 iy = 0; iy < ny; ++iy)
+                for (i32 iz = 0; iz < nxz; ++iz)
+                    for (i32 ix = 0; ix < nxz; ++ix) {
+                        const float wx = static_cast<float>(bx + ix * 4), wy = static_cast<float>(y0 + iy * 4), wz = static_cast<float>(bz + iz * 4);
+                        const size_t i = static_cast<size_t>((iy * nxz + iz) * nxz + ix);
+                        fa[i] = gen::gradient3(m_seedCaveA, wx * inv, wy * invY, wz * inv);
+                        fb[i] = gen::gradient3(m_seedCaveB, wx * inv, wy * invY, wz * inv);
+                    }
+            auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
+            auto sampleField = [&](const std::vector<float>& f, i32 lx, i32 wy, i32 lz) {
+                const i32 ix = lx / 4, iz = lz / 4, iy = (wy - y0) / 4;
+                const float tx = static_cast<float>(lx % 4) * 0.25f, tz = static_cast<float>(lz % 4) * 0.25f,
+                            ty = static_cast<float>((wy - y0) % 4) * 0.25f;
+                auto at = [&](i32 x, i32 y, i32 z) { return f[static_cast<size_t>(((iy + y) * nxz + (iz + z)) * nxz + (ix + x))]; };
+                const float c00 = lerp(at(0, 0, 0), at(1, 0, 0), tx), c10 = lerp(at(0, 1, 0), at(1, 1, 0), tx);
+                const float c01 = lerp(at(0, 0, 1), at(1, 0, 1), tx), c11 = lerp(at(0, 1, 1), at(1, 1, 1), tx);
+                return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
+            };
+            for (i32 lz = 0; lz < kChunkSize; ++lz)
+                for (i32 lx = 0; lx < kChunkSize; ++lx) {
+                    if (nearPoi[static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin))]) continue;
+                    const i32 limit = topSolid[static_cast<size_t>(lz * kChunkSize + lx)] - cp.minDepth;
+                    for (i32 wy = caveFloor; wy <= limit; ++wy) {
+                        const float a = sampleField(fa, lx, wy, lz);
+                        if (a > cp.threshold || a < -cp.threshold) continue;
+                        const float b = sampleField(fb, lx, wy, lz);
+                        if (b > cp.threshold || b < -cp.threshold) continue;
+                        buf.set(lx, wy, lz, Voxel::air());
+                    }
+                }
+        }
+    }
+
+    // ---- 5. Trees (roots may sit in the margin so canopies cross chunk borders) -------------
+    struct Tree { i32 lx, lz, base, trunk; u64 hash; const BiomeDef* biome; };
+    std::vector<Tree> trees;
+    for (i32 gz = kMargin - 2; gz <= kMargin + kChunkSize + 1; ++gz)
+        for (i32 gx = kMargin - 2; gx <= kMargin + kChunkSize + 1; ++gx) {
+            const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            const auto& b = biomes[static_cast<size_t>(biome[g])];
+            if (b.treeDensity <= 0.0f || nearPoi[g] || !gentle[g] || surface[g] != quarters[g] || (quarters[g] & 3) != 0) continue;
+            const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
+            const u64 h = gen::hashCoords(m_seedTrees, wx, wz);
+            if (gen::hashToUnit(h) >= b.treeDensity) continue;
+            trees.push_back({gx - kMargin, gz - kMargin, quarters[g] / 4, 4 + static_cast<i32>((h >> 8) % 3u), h, &b});
+        }
+    auto inChunk = [](i32 lx, i32 lz) { return lx >= 0 && lz >= 0 && lx < kChunkSize && lz < kChunkSize; };
+    for (const auto& t : trees)
+        if (inChunk(t.lx, t.lz))
+            for (i32 y = 0; y < t.trunk; ++y)
+                if (buf.get(t.lx, t.base + y, t.lz).isEmpty()) buf.set(t.lx, t.base + y, t.lz, Voxel::make(t.biome->treeLogId));
+    for (const auto& t : trees) {
+        const i32 crown = t.base + t.trunk - 1;
+        for (i32 dy = -2; dy <= 1; ++dy) {
+            const i32 r = dy >= 0 ? 1 : 2;
+            for (i32 dz = -r; dz <= r; ++dz)
+                for (i32 dx = -r; dx <= r; ++dx) {
+                    if (r == 2 && std::abs(dx) == 2 && std::abs(dz) == 2 && ((t.hash >> (20 + (dx + 2) + (dz + 2) * 5)) & 1u)) continue;
+                    if (dy == 1 && std::abs(dx) == 1 && std::abs(dz) == 1) continue;
+                    const i32 lx = t.lx + dx, lz = t.lz + dz;
+                    if (!inChunk(lx, lz)) continue;
+                    if (buf.get(lx, crown + dy, lz).isEmpty()) buf.set(lx, crown + dy, lz, Voxel::make(t.biome->treeLeavesId));
+                }
+        }
+    }
+
+    // ---- 6. POI stamps + foundation skirts -------------------------------------------------
+    for (const auto& p : placements) {
+        const i32 x0 = std::max(bx, p.minX), x1 = std::min(bx + kChunkSize - 1, p.minX + p.sizeX - 1);
+        const i32 z0 = std::max(bz, p.minZ), z1 = std::min(bz + kChunkSize - 1, p.minZ + p.sizeZ - 1);
+        const i32 baseY = p.baseY();
+        for (i32 wz = z0; wz <= z1; ++wz)
+            for (i32 wx = x0; wx <= x1; ++wx) {
+                const i32 lx = wx - bx, lz = wz - bz;
+                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly) {
+                    const Voxel v = p.voxelAt(wx, baseY + ly, wz);
+                    if (v != kStampKeepVoxel) buf.set(lx, baseY + ly, lz, v);
+                }
+                const Voxel bottom = p.voxelAt(wx, baseY, wz);
+                if (bottom == kStampKeepVoxel || bottom.isEmpty() || !m_blocks.opaqueCube(bottom.material())) continue;
+                const MaterialId fm = p.stamp->foundationId != 0 ? p.stamp->foundationId : bottom.material();
+                for (i32 d = 1; d <= p.stamp->meta.blend.foundationDepth; ++d) buf.set(lx, baseY - d, lz, Voxel::make(fm));
+            }
+    }
+
+    // ---- 7. Pack into compact chunks ---------------------------------------------------------
+    std::vector<Chunk> out;
+    out.reserve(kChunkRows);
+    for (i32 row = 0; row < kChunkRows; ++row) {
+        const std::span<const Voxel> slice(buf.voxels.data() + static_cast<size_t>(row) * kChunkVolume, kChunkVolume);
+        out.push_back(Chunk::fromVoxels({col.x, kMinChunkY + row, col.z}, slice));
+    }
+    return out;
+}
+
+} // namespace bq

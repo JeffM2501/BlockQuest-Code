@@ -1,0 +1,303 @@
+#include "world/ClientWorld.h"
+
+#include "bq/core/Clock.h"
+#include "bq/core/Log.h"
+
+#include <glm/vec2.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::client {
+
+namespace {
+
+ColumnCoord columnOf(const glm::vec3& p) {
+    return {floorDiv(floorToInt(p.x), kChunkSize), floorDiv(floorToInt(p.z), kChunkSize)};
+}
+
+// Highest cube-rendered voxel per x/z (sky visibility input for the mesher).
+void computeTops(ColumnData& col, const BlockRegistry& blocks) {
+    col.top.fill(kNoColumnTop);
+    for (i32 z = 0; z < kChunkSize; ++z)
+        for (i32 x = 0; x < kChunkSize; ++x) {
+            for (i32 row = kChunkRows - 1; row >= 0; --row) {
+                const Chunk& c = col.chunks[static_cast<size_t>(row)];
+                if (c.isEmpty()) continue;
+                bool found = false;
+                for (i32 y = kChunkSize - 1; y >= 0; --y) {
+                    const Voxel v = c.get(x, y, z);
+                    if (!v.isEmpty() && blocks.opaqueCube(v.material())) {
+                        col.top[static_cast<size_t>(z * kChunkSize + x)] = (kMinChunkY + row) * kChunkSize + y;
+                        found = true;
+                        break;
+                    }
+                }
+                if (found) break;
+            }
+        }
+}
+
+} // namespace
+
+ClientWorld::ClientWorld(const GameContent& content, JobSystem& jobs) : m_content(content), m_jobs(jobs) {}
+
+ClientWorld::~ClientWorld() { m_jobs.waitIdle(); }
+
+void ClientWorld::reset(u64 seed) {
+    // Jobs hold a pointer to the current generator; let them finish before replacing it.
+    m_jobs.waitIdle();
+    ++m_epoch;
+    m_seed = seed;
+    m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
+    for (const auto& [c, _] : m_columns) m_unloaded.push_back(c);
+    m_columns.clear();
+    m_genInFlight.clear();
+    m_meshedRows.clear();
+    m_lights.clear();
+    m_ready.clear();
+    m_meshInFlight = 0;
+    m_lastCenter = {INT32_MIN, INT32_MIN};
+    {
+        std::lock_guard lock(m_resultMutex);
+        m_genResults.clear();
+        m_meshResults.clear();
+    }
+    BQ_LOG_INFO("world", "client world reset, seed {}", seed);
+}
+
+Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
+    if (wy < kWorldMinY || wy >= kWorldMaxY) return Voxel::air();
+    auto it = m_columns.find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
+    if (it == m_columns.end()) return Voxel::air();
+    const i32 ry = wy - kWorldMinY;
+    return it->second->chunks[static_cast<size_t>(ry / kChunkSize)].get(localOf(wx), ry % kChunkSize, localOf(wz));
+}
+
+bool ClientWorld::columnReadyAt(const glm::vec3& p) const { return m_columns.contains(columnOf(p)); }
+
+void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
+    if (!m_generator) return;
+    const ColumnCoord center = columnOf(focus);
+
+    std::vector<GenResult> gens;
+    std::vector<MeshResult> meshes;
+    {
+        std::lock_guard lock(m_resultMutex);
+        gens.swap(m_genResults);
+        meshes.swap(m_meshResults);
+    }
+    const i32 keep = m_viewRadius + 2;
+    for (auto& g : gens) {
+        m_genInFlight.erase(g.column->coord);
+        if (g.epoch != m_epoch) continue;
+        const ColumnCoord c = g.column->coord;
+        if (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep) continue;
+        m_columns[c] = std::move(g.column);
+        m_lastGenMs = g.ms;
+    }
+    for (auto& m : meshes) {
+        if (m_meshInFlight > 0) --m_meshInFlight;
+        if (m.epoch != m_epoch) continue;
+        if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
+        if (m.mesh.lights.empty()) m_lights.erase(m.coord);
+        else m_lights[m.coord] = m.mesh.lights;
+        m_lastMeshMs = m.ms;
+        ++m_chunksMeshed;
+        m_ready.push_back({m.coord, std::move(m.mesh)});
+    }
+
+    unloadFar(center);
+    scheduleGeneration(center, viewDir);
+    scheduleMeshing(center);
+    m_lastCenter = center;
+}
+
+void ClientWorld::unloadFar(ColumnCoord center) {
+    const i32 keep = m_viewRadius + 2;
+    for (auto it = m_columns.begin(); it != m_columns.end();) {
+        const ColumnCoord c = it->first;
+        if (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep) {
+            m_unloaded.push_back(c);
+            m_meshedRows.erase(c);
+            for (i32 row = 0; row < kChunkRows; ++row) m_lights.erase({c.x, kMinChunkY + row, c.z});
+            it = m_columns.erase(it);
+        } else {
+            ++it;
+        }
+    }
+}
+
+void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDir) {
+    const u32 maxInFlight = std::max(2u, m_jobs.workerCount() * 2);
+    if (m_genInFlight.size() >= maxInFlight) return;
+
+    glm::vec2 dir{viewDir.x, viewDir.z};
+    const float len = std::sqrt(dir.x * dir.x + dir.y * dir.y);
+    dir = len > 1e-3f ? dir / len : glm::vec2{0.0f};
+
+    struct Candidate { ColumnCoord c; float score; };
+    std::vector<Candidate> todo;
+    const i32 r = m_viewRadius;
+    for (i32 dz = -r; dz <= r; ++dz)
+        for (i32 dx = -r; dx <= r; ++dx) {
+            if (dx * dx + dz * dz > r * r) continue;
+            const ColumnCoord c{center.x + dx, center.z + dz};
+            if (m_columns.contains(c) || m_genInFlight.contains(c)) continue;
+            const float d = std::sqrt(static_cast<float>(dx * dx + dz * dz));
+            const float facing = d > 0.0f ? (dir.x * static_cast<float>(dx) + dir.y * static_cast<float>(dz)) / d : 1.0f;
+            todo.push_back({c, d - facing * std::min(d, 3.0f)}); // prefer what the player looks at
+        }
+    std::sort(todo.begin(), todo.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+
+    const WorldGenerator* gen = m_generator.get();
+    const BlockRegistry* blocks = &m_content.blockRegistry;
+    const u64 epoch = m_epoch;
+    for (const auto& cand : todo) {
+        if (m_genInFlight.size() >= maxInFlight) break;
+        const ColumnCoord c = cand.c;
+        m_genInFlight.insert(c);
+        m_jobs.submit([this, gen, blocks, c, epoch] {
+            const auto t0 = Clock::now();
+            auto col = std::make_shared<ColumnData>();
+            col->coord = c;
+            col->chunks = gen->generateColumn(c);
+            computeTops(*col, *blocks);
+            const double ms = secondsSince(t0) * 1000.0;
+            std::lock_guard lock(m_resultMutex);
+            m_genResults.push_back({epoch, std::move(col), ms});
+        });
+    }
+}
+
+void ClientWorld::scheduleMeshing(ColumnCoord center) {
+    const u32 maxInFlight = std::max(2u, m_jobs.workerCount() * 2);
+    if (m_meshInFlight >= maxInFlight) return;
+
+    // Nearest columns first.
+    std::vector<std::pair<i32, ColumnCoord>> order;
+    order.reserve(m_columns.size());
+    for (const auto& [c, _] : m_columns) {
+        const u32 rows = m_meshedRows.contains(c) ? m_meshedRows.at(c) : 0u;
+        if (rows == (1u << kChunkRows) - 1u) continue;
+        const i32 dx = c.x - center.x, dz = c.z - center.z;
+        if (dx * dx + dz * dz > m_viewRadius * m_viewRadius) continue;
+        order.push_back({dx * dx + dz * dz, c});
+    }
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+
+    const BlockRegistry* blocks = &m_content.blockRegistry;
+    const u64 epoch = m_epoch;
+    for (const auto& [dist, c] : order) {
+        if (m_meshInFlight >= maxInFlight) break;
+        std::array<std::shared_ptr<const ColumnData>, 9> hood;
+        bool complete = true;
+        for (i32 dz = -1; dz <= 1 && complete; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx) {
+                auto it = m_columns.find({c.x + dx, c.z + dz});
+                if (it == m_columns.end()) { complete = false; break; }
+                hood[static_cast<size_t>((dz + 1) * 3 + (dx + 1))] = it->second;
+            }
+        if (!complete) continue;
+
+        u32& rows = m_meshedRows[c];
+        for (i32 row = 0; row < kChunkRows; ++row) {
+            if (rows & (1u << row)) continue;
+            if (m_meshInFlight >= maxInFlight) break;
+            rows |= 1u << row;
+            const ChunkCoord cc{c.x, kMinChunkY + row, c.z};
+            if (hood[4]->chunks[static_cast<size_t>(row)].isEmpty()) continue; // nothing to draw
+            ++m_meshInFlight;
+            m_jobs.submit([this, hood, blocks, cc, row, epoch] {
+                const auto t0 = Clock::now();
+                MeshInput in;
+                in.coord = cc;
+                for (i32 y = -1; y <= kChunkSize; ++y) {
+                    const i32 r = row + (y < 0 ? -1 : (y >= kChunkSize ? 1 : 0));
+                    const i32 ly = (y + kChunkSize) % kChunkSize;
+                    for (i32 z = -1; z <= kChunkSize; ++z) {
+                        const i32 cz = z < 0 ? 0 : (z >= kChunkSize ? 2 : 1);
+                        const i32 lz = (z + kChunkSize) % kChunkSize;
+                        for (i32 x = -1; x <= kChunkSize; ++x) {
+                            const i32 cx = x < 0 ? 0 : (x >= kChunkSize ? 2 : 1);
+                            const i32 lx = (x + kChunkSize) % kChunkSize;
+                            Voxel v = Voxel::air();
+                            if (r >= 0 && r < kChunkRows)
+                                v = hood[static_cast<size_t>(cz * 3 + cx)]->chunks[static_cast<size_t>(r)].get(lx, ly, lz);
+                            in.set(x, y, z, v);
+                        }
+                    }
+                }
+                for (i32 z = -1; z <= kChunkSize; ++z) {
+                    const i32 cz = z < 0 ? 0 : (z >= kChunkSize ? 2 : 1);
+                    const i32 lz = (z + kChunkSize) % kChunkSize;
+                    for (i32 x = -1; x <= kChunkSize; ++x) {
+                        const i32 cx = x < 0 ? 0 : (x >= kChunkSize ? 2 : 1);
+                        const i32 lx = (x + kChunkSize) % kChunkSize;
+                        in.top(x, z) = hood[static_cast<size_t>(cz * 3 + cx)]->top[static_cast<size_t>(lz * kChunkSize + lx)];
+                    }
+                }
+                ChunkMesh mesh = meshChunk(in, *blocks);
+                const double ms = secondsSince(t0) * 1000.0;
+                std::lock_guard lock(m_resultMutex);
+                m_meshResults.push_back({epoch, cc, std::move(mesh), ms});
+            });
+        }
+    }
+}
+
+std::vector<ReadyMesh> ClientWorld::takeMeshes(size_t budget) {
+    std::vector<ReadyMesh> out;
+    while (!m_ready.empty() && out.size() < budget) {
+        ReadyMesh m = std::move(m_ready.front());
+        m_ready.pop_front();
+        if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
+        out.push_back(std::move(m));
+    }
+    return out;
+}
+
+std::vector<ColumnCoord> ClientWorld::takeUnloaded() {
+    std::vector<ColumnCoord> out;
+    out.swap(m_unloaded);
+    return out;
+}
+
+WorldStats ClientWorld::stats() const {
+    WorldStats s;
+    s.columnsLoaded = static_cast<u32>(m_columns.size());
+    s.columnsPending = static_cast<u32>(m_genInFlight.size());
+    s.meshesPending = m_meshInFlight;
+    s.meshesQueued = static_cast<u32>(m_ready.size());
+    s.chunksMeshed = m_chunksMeshed;
+    for (const auto& [_, l] : m_lights) s.lights += static_cast<u32>(l.size());
+    for (const auto& [_, col] : m_columns)
+        for (const auto& c : col->chunks) s.voxelBytes += c.memoryBytes();
+    s.lastGenMs = m_lastGenMs;
+    s.lastMeshMs = m_lastMeshMs;
+    return s;
+}
+
+bool ClientWorld::settled() const {
+    if (!m_genInFlight.empty() || m_meshInFlight > 0 || !m_ready.empty()) return false;
+    const i32 r = m_viewRadius;
+    for (i32 dz = -r; dz <= r; ++dz)
+        for (i32 dx = -r; dx <= r; ++dx) {
+            if (dx * dx + dz * dz > r * r) continue;
+            const ColumnCoord c{m_lastCenter.x + dx, m_lastCenter.z + dz};
+            if (!m_columns.contains(c)) return false;
+            // A column can only be meshed once all 8 neighbours exist; columns on the rim of the
+            // view circle never get them, so only require meshing where the neighbourhood is loaded.
+            bool hoodLoaded = true;
+            for (i32 nz = -1; nz <= 1 && hoodLoaded; ++nz)
+                for (i32 nx = -1; nx <= 1; ++nx)
+                    if (!m_columns.contains({c.x + nx, c.z + nz})) { hoodLoaded = false; break; }
+            if (hoodLoaded) {
+                auto it = m_meshedRows.find(c);
+                if (it == m_meshedRows.end() || it->second != (1u << kChunkRows) - 1u) return false;
+            }
+        }
+    return true;
+}
+
+} // namespace bq::client

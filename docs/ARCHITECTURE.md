@@ -31,16 +31,27 @@ hot-reload hooks), and **Release** (`BQ_SHIPPING`: packed assets). Our own code 
 
 ```
 shared/bq/
-  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Platform
+  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Platform, JobSystem
   vfs/      VirtualPath, FileSource (Loose/Memory/Pack), Vfs, PathConfig, AssetSystem, FileWatcher
-  schema/   Voxel, Chunk, Stamp, Entity (EnTT components), Definitions (game/blocks/items)
+  schema/   Voxel, Chunk (compact storage), Stamp, Entity (EnTT components), Definitions
+  world/    WorldCoords (+ VoxelSampler), VoxelShapes (shape geometry), BlockRegistry
+  worldgen/ Noise, WorldGenData, TerrainShaper, StampLibrary (+ layer cooker), StampPlacer,
+            WorldGenerator, WorldPreview
+  mesh/     ChunkMesher (greedy + shape templates + AO + sky visibility)
+  physics/  VoxelCollision, CharacterController
   net/      Protocol, NetLibrary, ServerHost, ClientConnection
   script/   LuaState (sandboxed sol2 wrapper)
-  game/     GameContent (loads data defs + computes content hash)
-server/     main, ServerApp (fixed-rate tick loop)
-client/     main, ClientApp (SDL loop + overlay), gpu/Renderer (SDL_GPU), EmbeddedAssets
-tests/      doctest suites
+  game/     GameContent (loads data defs, worldgen data and stamps; computes content hash)
+server/     main, ServerApp (fixed-rate tick loop, world generator, --gen-preview)
+client/     main, ClientApp (SDL loop, player, overlay, bench), world/ClientWorld (streaming),
+            gpu/Renderer (SDL_GPU: sky, chunk meshes, lights), EmbeddedAssets
+tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
+
+World generation, the mesher, collision and the character controller also live in **Shared**:
+the server runs the same generator (Stage 2 streams its chunks), and movement is a pure function
+the server can run authoritatively while the client replays it for prediction. The mesher is in
+Shared only so it can be unit-tested; the server never calls it.
 
 `ServerHost` and `ClientConnection` live in **Shared**, not in the apps. That lets the
 loopback tests and the Stage 2 headless bot harness reuse the real networking code without SDL.
@@ -50,15 +61,20 @@ loopback tests and the Stage 2 headless bot harness reuse the real networking co
 - **Server** owns all gameplay state: the world, entities, inventories, combat, and Lua gameplay scripts.
   Clients send intents (Stage 2+) and receive replicated state filtered by area of interest.
 - **Client** renders, predicts, and interpolates. It runs Lua only for UI/VFX hooks (Stage 3+).
-- **Content agreement:** both sides load `assets:/data` through the VFS. The client sends the
-  content hash in `ClientHello`, and the server rejects any mismatch (`ContentMismatch`).
+- **Content agreement:** both sides load `assets:/data` and `assets:/stamps` through the VFS. The
+  client sends the content hash in `ClientHello`, and the server rejects any mismatch
+  (`ContentMismatch`). With the same seed and content, both generate the same world (ADR-0006).
 
 ## Hot loops vs scripting
 
 Voxel meshing, chunk streaming, collision, and replication stay in C++. Lua (sandboxed: no
 `io`/`os`/`package`/`debug`, text chunks only) covers high-level gameplay: item effects, abilities,
-AI behaviours, and dungeon triggers. In Stage 0, Lua only proves the embedding and VFS loading
+AI behaviours, and dungeon triggers. So far Lua only proves the embedding and VFS loading
 (`assets/scripts/hello.lua`).
+
+Background work (chunk generation, meshing) runs on `JobSystem` workers. Jobs only read immutable,
+shared data (`shared_ptr<const ColumnData>`, the const generator) and hand results back through a
+mutex-guarded queue that the main thread drains once per frame.
 
 ## Server loop
 

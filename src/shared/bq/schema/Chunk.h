@@ -26,28 +26,51 @@ struct ChunkCoord {
 
 enum class ChunkCompression : u8 { Raw = 0, Rle = 1 };
 
+// Storage is compact: a uniform chunk (all air, all stone) holds one value; otherwise voxels are
+// stored as u8 indices into a palette of up to 256 distinct values, falling back to raw u32s.
+// A typical terrain chunk costs ~32 KB instead of 128 KB. The wire/disk format is unaffected.
 class Chunk {
 public:
-    explicit Chunk(ChunkCoord coord = {}) : m_coord(coord), m_voxels(kChunkVolume) {}
+    explicit Chunk(ChunkCoord coord = {}, Voxel fillWith = Voxel::air()) : m_coord(coord), m_uniform(fillWith) {}
+    // Builds a chunk from kChunkVolume voxels in index order, choosing the smallest storage.
+    static Chunk fromVoxels(ChunkCoord coord, std::span<const Voxel> voxels);
 
     static constexpr i32 index(i32 x, i32 y, i32 z) { return x + z * kChunkSize + y * kChunkSize * kChunkSize; }
     static constexpr bool inBounds(i32 x, i32 y, i32 z) {
         return x >= 0 && y >= 0 && z >= 0 && x < kChunkSize && y < kChunkSize && z < kChunkSize;
     }
 
-    Voxel get(i32 x, i32 y, i32 z) const { return m_voxels[static_cast<size_t>(index(x, y, z))]; }
-    void set(i32 x, i32 y, i32 z, Voxel v) { m_voxels[static_cast<size_t>(index(x, y, z))] = v; }
-    void fill(Voxel v) { std::fill(m_voxels.begin(), m_voxels.end(), v); }
+    Voxel get(i32 x, i32 y, i32 z) const { return at(index(x, y, z)); }
+    Voxel at(i32 i) const {
+        if (!m_raw.empty()) return m_raw[static_cast<size_t>(i)];
+        if (!m_indices.empty()) return m_palette[m_indices[static_cast<size_t>(i)]];
+        return m_uniform;
+    }
+    void set(i32 x, i32 y, i32 z, Voxel v);
+    void fill(Voxel v);
+
+    bool isUniform() const { return m_raw.empty() && m_indices.empty(); }
+    Voxel uniformValue() const { return m_uniform; }
+    // True if every voxel is air.
+    bool isEmpty() const { return isUniform() && m_uniform.isEmpty(); }
+
+    void copyTo(std::span<Voxel> out) const; // out.size() must be kChunkVolume
+    std::vector<Voxel> toVector() const;
+    size_t memoryBytes() const;
 
     ChunkCoord coord() const { return m_coord; }
-    std::span<const Voxel> voxels() const { return m_voxels; }
 
     std::vector<u8> serialize(ChunkCompression compression = ChunkCompression::Rle) const;
     static std::optional<Chunk> deserialize(std::span<const u8> data);
 
 private:
+    void toRaw();
+
     ChunkCoord m_coord;
-    std::vector<Voxel> m_voxels;
+    Voxel m_uniform;
+    std::vector<Voxel> m_palette;
+    std::vector<u8> m_indices;
+    std::vector<Voxel> m_raw;
 };
 
 } // namespace bq

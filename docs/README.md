@@ -10,6 +10,9 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [DEPENDENCIES.md](DEPENDENCIES.md) | Pinned third-party versions, licenses, how to upgrade |
 | [VFS_AND_ASSETS.md](VFS_AND_ASSETS.md) | Asset Loader / VFS: mounts, path resolution, Dev vs Release, `.bqpak` |
 | [SCHEMAS.md](SCHEMAS.md) | Voxel bitfield, chunk/stamp binary formats, JSON definitions |
+| [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision & movement |
+| [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial/ramp shaping, caves, trees, world preview |
+| [STAMPS.md](STAMPS.md) | POI stamps: text-layer authoring, palette, markers, placement, terrain blending |
 | [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, handshake, messages, disconnect reasons |
 | [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V pipeline, SDL_GPU binding rules, embedded fallbacks |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |

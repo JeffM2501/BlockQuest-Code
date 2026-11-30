@@ -54,3 +54,10 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 `src/tests/test_net.cpp` runs the real `ServerHost` and `ClientConnection` over 127.0.0.1:27115. It
 covers the happy path with a clean `ClientQuit`, version mismatch, content mismatch, server full, and
 graceful server shutdown.
+
+## Version history
+
+| Version | Stage | Change |
+|---|---|---|
+| 1 | 0 | initial handshake |
+| 2 | 1 | the content hash also covers `assets:/stamps` (and `data/worldgen`), since both shape the generated world. The client adopts `ServerWelcome.worldSeed` and regenerates its local world. |

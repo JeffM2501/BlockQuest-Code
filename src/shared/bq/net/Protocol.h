@@ -11,7 +11,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 1;
+inline constexpr u32 kProtocolVersion = 2; // 2: Stage 1 content hash covers stamps + worldgen
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;

@@ -1,45 +1,141 @@
 #pragma once
-// SDL_GPU renderer (Stage 0): device + swapchain, animated clear, a debug pipeline loaded
-// through the VFS, and the ImGui overlay pass.
-#include "bq/core/Types.h"
+// SDL_GPU renderer (Stage 1): sky pass, voxel chunk meshes (one vertex/index buffer pair per
+// chunk, frustum-culled, front-to-back), material palette + point lights in storage buffers, and
+// the ImGui overlay pass. Reversed-Z depth (D32F, clear 0, GREATER).
+#include "bq/mesh/ChunkMesher.h"
+#include "bq/world/BlockRegistry.h"
+#include "bq/world/WorldCoords.h"
+
+#include <glm/mat4x4.hpp>
+#include <glm/vec3.hpp>
 
 #include <string>
+#include <unordered_map>
+#include <vector>
 
 struct SDL_Window;
 struct SDL_GPUDevice;
 struct SDL_GPUGraphicsPipeline;
 struct SDL_GPUShader;
+struct SDL_GPUBuffer;
+struct SDL_GPUTexture;
+struct SDL_GPUTransferBuffer;
 struct ImDrawData;
 
 namespace bq::vfs { class Vfs; }
 
 namespace bq::client {
 
+inline constexpr u32 kMaxPointLights = 64;
+
+struct GpuPointLight {
+    float posRadius[4];
+    float colorIntensity[4];
+};
+
+struct FrameView {
+    glm::mat4 viewProj{1.0f};
+    glm::mat4 skyInvViewProj{1.0f}; // inverse(proj * rotation-only view)
+    glm::vec3 cameraPos{0.0f};
+    glm::vec3 sunDir{0.0f, 1.0f, 0.0f};
+    float sunIntensity = 2.6f;
+    glm::vec3 sunColor{1.0f, 0.93f, 0.82f};
+    glm::vec3 skyAmbient{0.42f, 0.52f, 0.68f};
+    glm::vec3 groundAmbient{0.20f, 0.17f, 0.14f};
+    glm::vec3 zenith{0.18f, 0.36f, 0.75f};
+    glm::vec3 horizon{0.62f, 0.74f, 0.88f};
+    float caveAmbient = 0.08f; // ambient floor where the sky is not visible
+    float fogStart = 200.0f, fogEnd = 380.0f;
+    float time = 0.0f;
+    bool wireframe = false;
+    std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
+};
+
+struct RenderStats {
+    u32 meshes = 0;
+    u32 arenaPages = 0;
+    u32 drawn = 0;
+    u32 culled = 0;
+    u64 triangles = 0;
+    u64 gpuBytes = 0;
+    u32 uploadsLastFrame = 0;
+    double uploadMs = 0.0, acquireMs = 0.0, submitMs = 0.0; // CPU time of the last frame's phases
+};
+
 class Renderer {
 public:
     // preferredDriver: "" (SDL default order), "direct3d12" or "vulkan".
-    bool init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& preferredDriver, bool debugLayer);
+    bool init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& preferredDriver, bool debugLayer,
+              const BlockRegistry& blocks, bool vsync);
     void shutdown();
 
-    // Renders one frame: clear + debug triangle + ImGui. Returns false if the swapchain was
-    // unavailable (minimized window) - not an error.
-    bool renderFrame(double timeSeconds, ImDrawData* imgui);
+    void uploadMesh(ChunkCoord coord, const ChunkMesh& mesh); // queued, uploaded at the next frame
+    void removeColumn(ColumnCoord column);
+    void clearMeshes();
+
+    // Returns false if the swapchain was unavailable (minimised window) - not an error.
+    bool renderFrame(const FrameView& view, ImDrawData* imgui);
 
     SDL_GPUDevice* device() const { return m_device; }
+    SDL_Window* window() const { return m_window; }
     const std::string& driverName() const { return m_driver; }
     const std::string& shaderSource() const { return m_shaderSource; }
-    bool hasDebugPipeline() const { return m_debugPipeline != nullptr; }
+    const RenderStats& stats() const { return m_stats; }
+    u32 width() const { return m_width; }
+    u32 height() const { return m_height; }
 
 private:
-    SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex);
-    bool createDebugPipeline(const vfs::Vfs& vfs);
+    // Chunk meshes are sub-allocated from a few large GPU buffers ("pages") instead of creating
+    // two D3D12/Vulkan resources per chunk: resource creation cost ~1 ms each and caused hitches.
+    struct ArenaAlloc {
+        u32 page = UINT32_MAX;
+        u32 offset = 0;
+        u32 size = 0;
+        bool valid() const { return page != UINT32_MAX; }
+    };
+    struct ArenaPage {
+        SDL_GPUBuffer* buffer = nullptr;
+        std::vector<std::pair<u32, u32>> freeList; // (offset, size), sorted by offset
+    };
+    struct GpuMesh {
+        ArenaAlloc vertices, indices;
+        u32 indexCount = 0;
+        u64 bytes = 0;
+    };
+    struct PendingUpload {
+        ChunkCoord coord;
+        std::vector<MeshVertex> vertices;
+        std::vector<u32> indices;
+    };
+
+    SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers);
+    bool createPipelines(const vfs::Vfs& vfs);
+    bool createPalette(const BlockRegistry& blocks);
+    void ensureDepth(u32 w, u32 h);
+    void releaseMesh(GpuMesh& m);
+    void flushUploads(void* cmd);
+    bool arenaAlloc(u32 size, ArenaAlloc& out);
+    void arenaFree(ArenaAlloc& a);
 
     SDL_Window* m_window = nullptr;
     SDL_GPUDevice* m_device = nullptr;
-    SDL_GPUGraphicsPipeline* m_debugPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_voxelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_wirePipeline = nullptr;
+    SDL_GPUBuffer* m_palette = nullptr;
+    SDL_GPUBuffer* m_lights = nullptr;
+    SDL_GPUTransferBuffer* m_lightUpload = nullptr;
+    SDL_GPUTexture* m_depth = nullptr;
+    u32 m_depthW = 0, m_depthH = 0;
     std::string m_driver;
     std::string m_shaderSource = "none";
     u32 m_width = 0, m_height = 0;
+
+    std::vector<ArenaPage> m_pages;
+    SDL_GPUTransferBuffer* m_meshUpload = nullptr; // persistent staging buffer, cycled per frame
+    std::unordered_map<ChunkCoord, GpuMesh, ChunkCoordHash> m_meshes;
+    std::vector<PendingUpload> m_pending;
+    RenderStats m_stats;
 };
 
 } // namespace bq::client

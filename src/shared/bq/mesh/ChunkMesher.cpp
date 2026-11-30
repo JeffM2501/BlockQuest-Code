@@ -1,0 +1,334 @@
+#include "bq/mesh/ChunkMesher.h"
+
+#include "bq/world/VoxelShapes.h"
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq {
+
+namespace {
+constexpr float kS = 0.70710678f;
+} // namespace
+
+const std::array<glm::vec3, kNormalCount> kMeshNormals = {{
+    {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+    {kS, kS, 0}, {-kS, kS, 0}, {0, kS, kS}, {0, kS, -kS},
+}};
+
+MeshInput MeshInput::fromSampler(const VoxelSampler& sampler, const BlockRegistry& blocks, ChunkCoord coord, i32 scanAbove) {
+    MeshInput in;
+    in.coord = coord;
+    const i32 ox = coord.x * kChunkSize, oy = coord.y * kChunkSize, oz = coord.z * kChunkSize;
+    for (i32 y = -1; y <= kChunkSize; ++y)
+        for (i32 z = -1; z <= kChunkSize; ++z)
+            for (i32 x = -1; x <= kChunkSize; ++x) in.set(x, y, z, sampler.voxelAt(ox + x, oy + y, oz + z));
+    for (i32 z = -1; z <= kChunkSize; ++z)
+        for (i32 x = -1; x <= kChunkSize; ++x)
+            for (i32 wy = oy + kChunkSize + scanAbove; wy >= oy - 1; --wy) {
+                const Voxel v = sampler.voxelAt(ox + x, wy, oz + z);
+                if (!v.isEmpty() && blocks.opaqueCube(v.material())) {
+                    in.top(x, z) = wy;
+                    break;
+                }
+            }
+    return in;
+}
+
+DecodedVertex decodeVertex(MeshVertex v) {
+    DecodedVertex d;
+    d.position = glm::vec3(static_cast<float>(v.a & 511u), static_cast<float>((v.a >> 9) & 511u),
+                           static_cast<float>((v.a >> 18) & 511u)) * 0.125f;
+    d.normal = static_cast<int>((v.a >> 27) & 15u);
+    d.material = static_cast<MaterialId>(v.b & 0xFFFu);
+    d.sky = static_cast<int>((v.b >> 12) & 15u);
+    d.ao = static_cast<int>((v.b >> 16) & 3u);
+    return d;
+}
+
+namespace {
+
+struct Builder {
+    const MeshInput& in;
+    const BlockRegistry& reg;
+    ChunkMesh& out;
+
+    bool aoSolid(glm::ivec3 p) const {
+        const Voxel v = in.at(p.x, p.y, p.z);
+        return !v.isEmpty() && reg.opaqueCube(v.material());
+    }
+    ShapeGeom geom(glm::ivec3 p) const { return reg.occluderGeom(in.at(p.x, p.y, p.z)); }
+    int sky(glm::ivec3 p) const {
+        const i32 top = in.top(p.x, p.z);
+        const i32 wy = in.coord.y * kChunkSize + p.y;
+        if (wy > top) return 15;
+        return std::clamp(15 - 2 * (top - wy), 0, 15);
+    }
+    static int aoValue(bool s1, bool s2, bool c) {
+        if (s1 && s2) return 0;
+        return 3 - (int(s1) + int(s2) + int(c));
+    }
+    int faceAo(glm::ivec3 nb, glm::ivec3 u, glm::ivec3 v, int su, int sv) const {
+        return aoValue(aoSolid(nb + su * u), aoSolid(nb + sv * v), aoSolid(nb + su * u + sv * v));
+    }
+
+    static MeshVertex encode(glm::ivec3 p, int normal, int ao, int sky, MaterialId mat) {
+        MeshVertex v;
+        v.a = static_cast<u32>(p.x) | (static_cast<u32>(p.y) << 9) | (static_cast<u32>(p.z) << 18) | (static_cast<u32>(normal) << 27);
+        v.b = static_cast<u32>(mat & 0xFFFu) | (static_cast<u32>(sky) << 12) | (static_cast<u32>(ao) << 16);
+        return v;
+    }
+
+    static int closestNormal(glm::vec3 n) {
+        int best = 0;
+        float bestDot = -2.0f;
+        for (int i = 0; i < kNormalCount; ++i) {
+            const float d = glm::dot(n, kMeshNormals[static_cast<size_t>(i)]);
+            if (d > bestDot) { bestDot = d; best = i; }
+        }
+        return best;
+    }
+
+    // Quad with outward normal index `normal`; corners in any consistent cyclic order.
+    void quad(glm::ivec3 p[4], int ao[4], int normal, int skyv, MaterialId mat) {
+        const glm::vec3 e1 = glm::vec3(p[1] - p[0]), e2 = glm::vec3(p[2] - p[0]);
+        if (glm::dot(glm::cross(e1, e2), kMeshNormals[static_cast<size_t>(normal)]) < 0.0f) {
+            std::swap(p[1], p[3]);
+            std::swap(ao[1], ao[3]);
+        }
+        const u32 base = static_cast<u32>(out.vertices.size());
+        for (int i = 0; i < 4; ++i) out.vertices.push_back(encode(p[i], normal, ao[i], skyv, mat));
+        // Flip the split diagonal so AO interpolates without the classic anisotropy artefact.
+        if (ao[0] + ao[2] < ao[1] + ao[3]) {
+            const u32 idx[6] = {1, 2, 3, 1, 3, 0};
+            for (u32 i : idx) out.indices.push_back(base + i);
+        } else {
+            const u32 idx[6] = {0, 1, 2, 0, 2, 3};
+            for (u32 i : idx) out.indices.push_back(base + i);
+        }
+    }
+
+    void tri(glm::ivec3 p[3], int ao[3], int normal, int skyv, MaterialId mat) {
+        const glm::vec3 e1 = glm::vec3(p[1] - p[0]), e2 = glm::vec3(p[2] - p[0]);
+        if (glm::dot(glm::cross(e1, e2), kMeshNormals[static_cast<size_t>(normal)]) < 0.0f) {
+            std::swap(p[1], p[2]);
+            std::swap(ao[1], ao[2]);
+        }
+        const u32 base = static_cast<u32>(out.vertices.size());
+        for (int i = 0; i < 3; ++i) out.vertices.push_back(encode(p[i], normal, ao[i], skyv, mat));
+        for (u32 i = 0; i < 3; ++i) out.indices.push_back(base + i);
+    }
+
+    // ---- full cubes: greedy --------------------------------------------------------------------
+    void greedy() {
+        std::vector<u32> mask(static_cast<size_t>(kChunkSize * kChunkSize));
+        for (int f = 0; f < kFaceCount; ++f) {
+            const Face face = static_cast<Face>(f);
+            const glm::ivec3 dir{kFaceDir[static_cast<size_t>(f)][0], kFaceDir[static_cast<size_t>(f)][1], kFaceDir[static_cast<size_t>(f)][2]};
+            const int d = f / 2;
+            const int ua = (d + 1) % 3, va = (d + 2) % 3;
+            glm::ivec3 U{0}, V{0};
+            U[ua] = 1;
+            V[va] = 1;
+            const bool positive = (f % 2) == 0;
+            for (i32 s = 0; s < kChunkSize; ++s) {
+                std::fill(mask.begin(), mask.end(), 0u);
+                bool any = false;
+                for (i32 iv = 0; iv < kChunkSize; ++iv)
+                    for (i32 iu = 0; iu < kChunkSize; ++iu) {
+                        glm::ivec3 c{0};
+                        c[d] = s;
+                        c[ua] = iu;
+                        c[va] = iv;
+                        const Voxel vx = in.at(c.x, c.y, c.z);
+                        if (vx.isEmpty() || !reg.opaqueCube(vx.material())) continue;
+                        const ShapeGeom g = shapeGeom(vx);
+                        if (!g.isFullCube()) continue;
+                        const glm::ivec3 nb = c + dir;
+                        if (faceOccluded(g, face, geom(nb))) continue;
+                        u32 key = 1u | (static_cast<u32>(vx.material()) << 1);
+                        static constexpr int su[4] = {-1, 1, 1, -1}, sv[4] = {-1, -1, 1, 1};
+                        for (int k = 0; k < 4; ++k) key |= static_cast<u32>(faceAo(nb, U, V, su[k], sv[k])) << (13 + 2 * k);
+                        key |= static_cast<u32>(sky(nb)) << 21;
+                        mask[static_cast<size_t>(iv * kChunkSize + iu)] = key;
+                        any = true;
+                    }
+                if (!any) continue;
+                const i32 plane = s + (positive ? 1 : 0);
+                for (i32 iv = 0; iv < kChunkSize; ++iv)
+                    for (i32 iu = 0; iu < kChunkSize;) {
+                        const u32 key = mask[static_cast<size_t>(iv * kChunkSize + iu)];
+                        if (!key) { ++iu; continue; }
+                        i32 w = 1;
+                        while (iu + w < kChunkSize && mask[static_cast<size_t>(iv * kChunkSize + iu + w)] == key) ++w;
+                        i32 h = 1;
+                        for (; iv + h < kChunkSize; ++h) {
+                            bool rowOk = true;
+                            for (i32 k = 0; k < w; ++k)
+                                if (mask[static_cast<size_t>((iv + h) * kChunkSize + iu + k)] != key) { rowOk = false; break; }
+                            if (!rowOk) break;
+                        }
+                        for (i32 r = 0; r < h; ++r)
+                            for (i32 k = 0; k < w; ++k) mask[static_cast<size_t>((iv + r) * kChunkSize + iu + k)] = 0;
+
+                        glm::ivec3 p[4];
+                        const i32 us[4] = {iu, iu + w, iu + w, iu}, vs[4] = {iv, iv, iv + h, iv + h};
+                        int ao[4];
+                        for (int k = 0; k < 4; ++k) {
+                            p[k] = glm::ivec3{0};
+                            p[k][d] = plane * 8;
+                            p[k][ua] = us[k] * 8;
+                            p[k][va] = vs[k] * 8;
+                            ao[k] = static_cast<int>((key >> (13 + 2 * k)) & 3u);
+                        }
+                        quad(p, ao, f, static_cast<int>((key >> 21) & 15u), static_cast<MaterialId>((key >> 1) & 0xFFFu));
+                        iu += w;
+                    }
+            }
+        }
+    }
+
+    // ---- partial / ramp / corner cells --------------------------------------------------------
+    int topAo(glm::ivec3 c, int cx, int cz, int hq) const {
+        const glm::ivec3 su{cx ? 1 : -1, 0, 0}, sz{0, 0, cz ? 1 : -1}, up{0, 1, 0};
+        auto occ = [&](glm::ivec3 q) {
+            if (aoSolid(q + up)) return true;
+            const Voxel w = in.at(q.x, q.y, q.z);
+            if (w.isEmpty() || !reg.opaqueCube(w.material())) return false;
+            return shapeGeom(w).maxHeight() > hq;
+        };
+        return aoValue(occ(c + su), occ(c + sz), occ(c + su + sz));
+    }
+
+    void shaped(glm::ivec3 c, const ShapeGeom& g, MaterialId mat) {
+        const glm::ivec3 base = c * 8;
+        auto cornerPos = [&](int k) {
+            return base + glm::ivec3((k & 1) * 8, g.h[static_cast<size_t>(k)] * 2, (k >> 1) * 8);
+        };
+        const int ownSky = sky(c);
+
+        // Top surface: two triangles along the shape's split diagonal.
+        static constexpr int mainTris[2][3] = {{0, 1, 3}, {0, 3, 2}};
+        static constexpr int antiTris[2][3] = {{0, 1, 2}, {1, 3, 2}};
+        const auto& tris = g.mainDiagonal ? mainTris : antiTris;
+        for (const auto& t : tris) {
+            if (g.h[static_cast<size_t>(t[0])] == 0 && g.h[static_cast<size_t>(t[1])] == 0 && g.h[static_cast<size_t>(t[2])] == 0) continue;
+            glm::ivec3 p[3] = {cornerPos(t[0]), cornerPos(t[1]), cornerPos(t[2])};
+            glm::vec3 n = glm::cross(glm::vec3(p[1] - p[0]), glm::vec3(p[2] - p[0]));
+            if (n.y < 0.0f) n = -n;
+            const int ni = closestNormal(glm::normalize(n));
+            int ao[3];
+            for (int i = 0; i < 3; ++i) ao[i] = topAo(c, t[i] & 1, t[i] >> 1, g.h[static_cast<size_t>(t[i])]);
+            tri(p, ao, ni, ownSky, mat);
+        }
+
+        // Sides.
+        struct SideDef { Face face; int lowCorner, highCorner; glm::ivec3 alongEdge; };
+        static const SideDef sides[4] = {
+            {Face::PosX, 1, 3, {0, 0, 1}},
+            {Face::NegX, 0, 2, {0, 0, 1}},
+            {Face::PosZ, 2, 3, {1, 0, 0}},
+            {Face::NegZ, 0, 1, {1, 0, 0}},
+        };
+        for (const auto& s : sides) {
+            const int a = g.h[static_cast<size_t>(s.lowCorner)], b = g.h[static_cast<size_t>(s.highCorner)];
+            if (a == 0 && b == 0) continue;
+            const auto& fd = kFaceDir[static_cast<size_t>(s.face)];
+            const glm::ivec3 dir{fd[0], fd[1], fd[2]};
+            const glm::ivec3 nb = c + dir;
+            if (faceOccluded(g, s.face, geom(nb))) continue;
+            const glm::ivec3 lowBase = base + glm::ivec3((s.lowCorner & 1) * 8, 0, (s.lowCorner >> 1) * 8);
+            const glm::ivec3 highBase = base + glm::ivec3((s.highCorner & 1) * 8, 0, (s.highCorner >> 1) * 8);
+            const glm::ivec3 up{0, 1, 0};
+            const int skyv = sky(nb);
+            const int aoLowBottom = faceAo(nb, s.alongEdge, up, -1, -1), aoHighBottom = faceAo(nb, s.alongEdge, up, 1, -1);
+            const int aoHighTop = faceAo(nb, s.alongEdge, up, 1, 1), aoLowTop = faceAo(nb, s.alongEdge, up, -1, 1);
+            if (a > 0 && b > 0) {
+                glm::ivec3 p[4] = {lowBase, highBase, highBase + glm::ivec3(0, b * 2, 0), lowBase + glm::ivec3(0, a * 2, 0)};
+                int ao[4] = {aoLowBottom, aoHighBottom, aoHighTop, aoLowTop};
+                quad(p, ao, static_cast<int>(s.face), skyv, mat);
+            } else if (a > 0) {
+                glm::ivec3 p[3] = {lowBase, highBase, lowBase + glm::ivec3(0, a * 2, 0)};
+                int ao[3] = {aoLowBottom, aoHighBottom, aoLowTop};
+                tri(p, ao, static_cast<int>(s.face), skyv, mat);
+            } else {
+                glm::ivec3 p[3] = {lowBase, highBase, highBase + glm::ivec3(0, b * 2, 0)};
+                int ao[3] = {aoLowBottom, aoHighBottom, aoHighTop};
+                tri(p, ao, static_cast<int>(s.face), skyv, mat);
+            }
+        }
+
+        // Bottom.
+        const glm::ivec3 below = c + glm::ivec3(0, -1, 0);
+        if (!faceOccluded(g, Face::NegY, geom(below))) {
+            const glm::ivec3 X{1, 0, 0}, Z{0, 0, 1};
+            glm::ivec3 p[4] = {base, base + glm::ivec3(8, 0, 0), base + glm::ivec3(8, 0, 8), base + glm::ivec3(0, 0, 8)};
+            int ao[4] = {faceAo(below, X, Z, -1, -1), faceAo(below, X, Z, 1, -1), faceAo(below, X, Z, 1, 1), faceAo(below, X, Z, -1, 1)};
+            quad(p, ao, static_cast<int>(Face::NegY), sky(below), mat);
+        }
+    }
+
+    // ---- posts (torches, campfires) ---------------------------------------------------------
+    void post(glm::ivec3 c, MaterialId mat) {
+        const BlockDef& def = reg.def(mat);
+        const i32 hw = std::clamp(static_cast<i32>(std::lround(def.postWidth * 4.0f)), 1, 4); // half width, eighths
+        const i32 hh = std::clamp(static_cast<i32>(std::lround(def.postHeight * 8.0f)), 1, 8);
+        const glm::ivec3 lo = c * 8 + glm::ivec3(4 - hw, 0, 4 - hw);
+        const glm::ivec3 hi = c * 8 + glm::ivec3(4 + hw, hh, 4 + hw);
+        const int skyv = sky(c);
+        int ao[4] = {3, 3, 3, 3};
+        auto box = [&](glm::ivec3 a, glm::ivec3 b, glm::ivec3 cc, glm::ivec3 d, Face f) {
+            glm::ivec3 p[4] = {a, b, cc, d};
+            int a4[4] = {ao[0], ao[1], ao[2], ao[3]};
+            quad(p, a4, static_cast<int>(f), skyv, mat);
+        };
+        box({hi.x, lo.y, lo.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {hi.x, hi.y, lo.z}, Face::PosX);
+        box({lo.x, lo.y, lo.z}, {lo.x, lo.y, hi.z}, {lo.x, hi.y, hi.z}, {lo.x, hi.y, lo.z}, Face::NegX);
+        box({lo.x, hi.y, lo.z}, {hi.x, hi.y, lo.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, Face::PosY);
+        box({lo.x, lo.y, hi.z}, {hi.x, lo.y, hi.z}, {hi.x, hi.y, hi.z}, {lo.x, hi.y, hi.z}, Face::PosZ);
+        box({lo.x, lo.y, lo.z}, {hi.x, lo.y, lo.z}, {hi.x, hi.y, lo.z}, {lo.x, hi.y, lo.z}, Face::NegZ);
+        if (reg.emissive(mat)) {
+            const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                                   static_cast<float>(in.coord.z * kChunkSize));
+            out.lights.push_back({origin + glm::vec3(c) + glm::vec3(0.5f, def.postHeight + 0.15f, 0.5f), mat});
+        }
+    }
+
+    void cells() {
+        for (i32 y = 0; y < kChunkSize; ++y)
+            for (i32 z = 0; z < kChunkSize; ++z)
+                for (i32 x = 0; x < kChunkSize; ++x) {
+                    const Voxel v = in.at(x, y, z);
+                    if (v.isEmpty()) continue;
+                    const BlockRender r = reg.render(v.material());
+                    if (r == BlockRender::Post) {
+                        post({x, y, z}, v.material());
+                    } else if (r == BlockRender::Cube) {
+                        const ShapeGeom g = shapeGeom(v);
+                        if (!g.isFullCube()) shaped({x, y, z}, g, v.material());
+                    }
+                }
+    }
+};
+
+} // namespace
+
+ChunkMesh meshChunk(const MeshInput& input, const BlockRegistry& blocks) {
+    ChunkMesh mesh;
+    // Fast exit: nothing but air in the chunk.
+    bool anySolid = false;
+    for (i32 y = 0; y < kChunkSize && !anySolid; ++y)
+        for (i32 z = 0; z < kChunkSize && !anySolid; ++z)
+            for (i32 x = 0; x < kChunkSize; ++x)
+                if (!input.at(x, y, z).isEmpty()) { anySolid = true; break; }
+    if (!anySolid) return mesh;
+
+    Builder b{input, blocks, mesh};
+    b.greedy();
+    b.cells();
+    return mesh;
+}
+
+} // namespace bq

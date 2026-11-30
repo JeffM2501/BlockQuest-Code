@@ -1,0 +1,185 @@
+#include "bq/worldgen/WorldPreview.h"
+
+#include "bq/core/Hash.h"
+
+#include <algorithm>
+#include <format>
+#include <fstream>
+
+namespace bq {
+
+namespace {
+
+u32 stampTypeColor(const std::string& type) {
+    if (type == "camp") return 0xF08A24FF;
+    if (type == "ruin") return 0x8A6FB0FF;
+    if (type == "shrine") return 0x37C4D8FF;
+    if (type == "outpost") return 0xD8433AFF;
+    return 0xFF00FFFF;
+}
+
+} // namespace
+
+PreviewImage renderWorldPreview(const WorldGenerator& gen, i32 centerX, i32 centerZ, i32 radius, i32 mpp) {
+    mpp = std::max(1, mpp);
+    PreviewImage img;
+    img.width = img.height = (2 * radius) / mpp;
+    img.rgb.assign(static_cast<size_t>(img.width * img.height * 3), 0);
+    const auto& biomes = gen.data().biomes;
+
+    std::vector<float> heights(static_cast<size_t>(img.width * img.height));
+    for (i32 py = 0; py < img.height; ++py)
+        for (i32 px = 0; px < img.width; ++px)
+            heights[static_cast<size_t>(py * img.width + px)] = gen.surfaceHeight(centerX - radius + px * mpp, centerZ - radius + py * mpp);
+
+    for (i32 py = 0; py < img.height; ++py)
+        for (i32 px = 0; px < img.width; ++px) {
+            const i32 wx = centerX - radius + px * mpp, wz = centerZ - radius + py * mpp;
+            const float h = heights[static_cast<size_t>(py * img.width + px)];
+            const float hw = heights[static_cast<size_t>(py * img.width + std::max(0, px - 1))];
+            const float hn = heights[static_cast<size_t>(std::max(0, py - 1) * img.width + px)];
+            // Light from the north-west, plus a little height tint.
+            float shade = 0.85f + ((h - hw) + (h - hn)) * 0.35f / static_cast<float>(mpp);
+            shade += (h - gen.data().params.seaLevel) * 0.004f;
+            shade = std::clamp(shade, 0.35f, 1.35f);
+            const u32 c = biomes[static_cast<size_t>(gen.biomeAt(wx, wz))].mapColor;
+            u8* out = &img.rgb[static_cast<size_t>((py * img.width + px) * 3)];
+            for (int ch = 0; ch < 3; ++ch) {
+                const float v = static_cast<float>((c >> (24 - ch * 8)) & 0xFFu) * shade;
+                out[ch] = static_cast<u8>(std::clamp(v, 0.0f, 255.0f));
+            }
+        }
+
+    // POI footprints: filled with the type colour, outlined in black.
+    for (const auto& p : placementsAround(gen, centerX, centerZ, radius)) {
+        const u32 c = stampTypeColor(p.stamp->meta.type);
+        const i32 x0 = (p.minX - (centerX - radius)) / mpp, x1 = (p.minX + p.sizeX - 1 - (centerX - radius)) / mpp;
+        const i32 z0 = (p.minZ - (centerZ - radius)) / mpp, z1 = (p.minZ + p.sizeZ - 1 - (centerZ - radius)) / mpp;
+        for (i32 py = z0 - 1; py <= z1 + 1; ++py)
+            for (i32 px = x0 - 1; px <= x1 + 1; ++px) {
+                if (px < 0 || py < 0 || px >= img.width || py >= img.height) continue;
+                const bool edge = px < x0 || px > x1 || py < z0 || py > z1;
+                u8* out = &img.rgb[static_cast<size_t>((py * img.width + px) * 3)];
+                for (int ch = 0; ch < 3; ++ch) out[ch] = edge ? 0 : static_cast<u8>((c >> (24 - ch * 8)) & 0xFFu);
+            }
+    }
+    return img;
+}
+
+bool writePpm(const PreviewImage& img, const std::filesystem::path& path) {
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f << "P6\n" << img.width << ' ' << img.height << "\n255\n";
+    f.write(reinterpret_cast<const char*>(img.rgb.data()), static_cast<std::streamsize>(img.rgb.size()));
+    return static_cast<bool>(f);
+}
+
+namespace {
+
+u32 crc32(const u8* data, size_t n, u32 crc = 0) {
+    static u32 table[256];
+    static bool init = false;
+    if (!init) {
+        for (u32 i = 0; i < 256; ++i) {
+            u32 c = i;
+            for (int k = 0; k < 8; ++k) c = (c & 1u) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+            table[i] = c;
+        }
+        init = true;
+    }
+    crc = ~crc;
+    for (size_t i = 0; i < n; ++i) crc = table[(crc ^ data[i]) & 0xFFu] ^ (crc >> 8);
+    return ~crc;
+}
+
+void putU32(std::vector<u8>& out, u32 v) {
+    out.push_back(static_cast<u8>(v >> 24));
+    out.push_back(static_cast<u8>(v >> 16));
+    out.push_back(static_cast<u8>(v >> 8));
+    out.push_back(static_cast<u8>(v));
+}
+
+void pngChunk(std::vector<u8>& out, const char* type, const std::vector<u8>& data) {
+    putU32(out, static_cast<u32>(data.size()));
+    const size_t start = out.size();
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), data.begin(), data.end());
+    putU32(out, crc32(out.data() + start, out.size() - start));
+}
+
+} // namespace
+
+bool writePng(const PreviewImage& img, const std::filesystem::path& path) {
+    // Raw scanlines with filter byte 0.
+    std::vector<u8> raw;
+    raw.reserve(static_cast<size_t>(img.height) * (static_cast<size_t>(img.width) * 3 + 1));
+    for (i32 y = 0; y < img.height; ++y) {
+        raw.push_back(0);
+        const u8* row = &img.rgb[static_cast<size_t>(y * img.width * 3)];
+        raw.insert(raw.end(), row, row + static_cast<size_t>(img.width) * 3);
+    }
+    // zlib stream of stored (uncompressed) deflate blocks.
+    std::vector<u8> z = {0x78, 0x01};
+    for (size_t pos = 0; pos < raw.size() || raw.empty();) {
+        const size_t len = std::min<size_t>(65535, raw.size() - pos);
+        const bool last = pos + len >= raw.size();
+        z.push_back(last ? 1 : 0);
+        z.push_back(static_cast<u8>(len));
+        z.push_back(static_cast<u8>(len >> 8));
+        z.push_back(static_cast<u8>(~len));
+        z.push_back(static_cast<u8>(~len >> 8));
+        z.insert(z.end(), raw.begin() + static_cast<std::ptrdiff_t>(pos), raw.begin() + static_cast<std::ptrdiff_t>(pos + len));
+        pos += len;
+        if (last) break;
+    }
+    u32 a = 1, b = 0;
+    for (u8 v : raw) {
+        a = (a + v) % 65521u;
+        b = (b + a) % 65521u;
+    }
+    putU32(z, (b << 16) | a);
+
+    std::vector<u8> png = {0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A}; // PNG signature
+    std::vector<u8> ihdr;
+    putU32(ihdr, static_cast<u32>(img.width));
+    putU32(ihdr, static_cast<u32>(img.height));
+    ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0}); // 8-bit RGB
+    pngChunk(png, "IHDR", ihdr);
+    pngChunk(png, "IDAT", z);
+    pngChunk(png, "IEND", {});
+
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream f(path, std::ios::binary);
+    if (!f) return false;
+    f.write(reinterpret_cast<const char*>(png.data()), static_cast<std::streamsize>(png.size()));
+    return static_cast<bool>(f);
+}
+
+std::vector<PlacedStamp> placementsAround(const WorldGenerator& gen, i32 centerX, i32 centerZ, i32 radius) {
+    const auto& placer = gen.placer();
+    std::vector<PlacedStamp> out;
+    for (i32 rz = placer.regionOf(centerZ - radius); rz <= placer.regionOf(centerZ + radius - 1); ++rz)
+        for (i32 rx = placer.regionOf(centerX - radius); rx <= placer.regionOf(centerX + radius - 1); ++rx)
+            if (auto p = placer.placementInRegion(rx, rz)) out.push_back(*p);
+    return out;
+}
+
+u64 placementDigest(const std::vector<PlacedStamp>& placements) {
+    u64 h = fnv1a64(std::string_view("bq-poi-v1"));
+    for (const auto& p : placements) {
+        h = fnv1a64(p.stamp->meta.id, h);
+        const i32 vals[] = {p.regionX, p.regionZ, p.rotation, p.minX, p.minZ, p.groundY};
+        h = fnv1a64(std::span<const u8>(reinterpret_cast<const u8*>(vals), sizeof(vals)), h);
+    }
+    return h;
+}
+
+std::string describePlacement(const PlacedStamp& p) {
+    return std::format("{} at ({}, {}, {}) rot {} region ({}, {})", p.stamp->meta.id, p.minX, p.groundY, p.minZ,
+                       p.rotation * 90, p.regionX, p.regionZ);
+}
+
+} // namespace bq

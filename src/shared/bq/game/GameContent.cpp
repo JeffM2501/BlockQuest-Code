@@ -33,18 +33,36 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         content.items.insert(content.items.end(), res.items.begin(), res.items.end());
     }
 
-    u64 h = fnv1a64(std::string_view("bq-content-v1"));
-    for (const auto& path : vfs.list("assets:/data")) {
-        auto bytes = vfs.read(path);
-        if (!bytes) continue;
-        h = fnv1a64(path, h);
-        h = fnv1a64(*bytes, h);
-        ++content.dataFileCount;
+    content.blockRegistry = BlockRegistry(content.blocks);
+
+    auto worldJson = vfs.readText("assets:/data/worldgen/world.json");
+    if (!worldJson) return fail("missing assets:/data/worldgen/world.json");
+    auto params = parseGenParams(*worldJson, &err);
+    if (!params) return fail(err);
+    content.worldgen.params = *params;
+    auto biomesJson = vfs.readText("assets:/data/worldgen/biomes.json");
+    if (!biomesJson) return fail("missing assets:/data/worldgen/biomes.json");
+    auto biomes = parseBiomes(*biomesJson, &err);
+    if (!biomes) return fail(err);
+    content.worldgen.biomes = std::move(*biomes);
+    if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
+    if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
+
+    u64 h = fnv1a64(std::string_view("bq-content-v2"));
+    for (const char* root : {"assets:/data", "assets:/stamps"}) {
+        for (const auto& path : vfs.list(root)) {
+            auto bytes = vfs.read(path);
+            if (!bytes) continue;
+            h = fnv1a64(path, h);
+            h = fnv1a64(*bytes, h);
+            ++content.dataFileCount;
+        }
     }
     content.contentHash = h;
 
-    BQ_LOG_INFO("content", "loaded '{}': {} blocks, {} items, {} data files, hash {:016x}", content.config.name,
-                content.blocks.size(), content.items.size(), content.dataFileCount, content.contentHash);
+    BQ_LOG_INFO("content", "loaded '{}': {} blocks, {} items, {} biomes, {} stamps, {} files hashed, hash {:016x}",
+                content.config.name, content.blocks.size(), content.items.size(), content.worldgen.biomes.size(),
+                content.stamps.stamps().size(), content.dataFileCount, content.contentHash);
     return content;
 }
 

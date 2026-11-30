@@ -12,3 +12,6 @@ on item stats or block ids would desync silently, so we fail loudly at connect t
 **Consequences.** Data files need stable bytes across platforms (LF endings are enforced in
 `assets/.gitattributes`). Lua scripts aren't hashed yet. Revisit in Stage 3, when client-side UI
 scripts appear.
+
+**Update (Stage 1).** The hash now also covers `assets:/stamps/**`, because stamps and
+`data/worldgen` decide what the deterministic generator builds (protocol version 2).

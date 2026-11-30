@@ -41,13 +41,33 @@ TEST_CASE("Chunk serialization round-trips (raw and RLE)") {
         auto back = Chunk::deserialize(bytes);
         REQUIRE(back);
         CHECK(back->coord() == c.coord());
-        CHECK(std::equal(c.voxels().begin(), c.voxels().end(), back->voxels().begin()));
+        CHECK(back->toVector() == c.toVector());
     }
     CHECK(c.serialize(ChunkCompression::Rle).size() < c.serialize(ChunkCompression::Raw).size());
 
     auto bytes = c.serialize();
     bytes.resize(bytes.size() - 3);
     CHECK_FALSE(Chunk::deserialize(bytes).has_value());
+}
+
+TEST_CASE("Chunk storage stays compact and correct across modes") {
+    Chunk c({0, 0, 0});
+    CHECK(c.isEmpty());
+    CHECK(c.memoryBytes() < 256);
+    c.set(1, 2, 3, Voxel::make(4));
+    CHECK_FALSE(c.isUniform());
+    CHECK(c.get(1, 2, 3) == Voxel::make(4));
+    CHECK(c.get(0, 0, 0) == Voxel::air());
+    CHECK(c.memoryBytes() < 40 * 1024);
+    // Force the raw fallback with more than 256 distinct values.
+    for (int i = 0; i < 300; ++i) c.set(i % 32, (i / 32) % 32, 5, Voxel::make(static_cast<MaterialId>(i + 1)));
+    for (int i = 0; i < 300; ++i) CHECK(c.get(i % 32, (i / 32) % 32, 5).material() == i + 1);
+    CHECK(c.get(1, 2, 3) == Voxel::make(4));
+    const auto copy = Chunk::fromVoxels({0, 0, 0}, c.toVector());
+    CHECK(copy.toVector() == c.toVector());
+    c.fill(Voxel::make(1));
+    CHECK(c.isUniform());
+    CHECK(Chunk::fromVoxels({}, Chunk({}, Voxel::make(2)).toVector()).isUniform());
 }
 
 TEST_CASE("Chunk index order is x + z*32 + y*1024") {

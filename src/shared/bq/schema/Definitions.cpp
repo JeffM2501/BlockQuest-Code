@@ -6,6 +6,23 @@
 
 namespace bq {
 
+std::optional<u32> parseColor(std::string_view s) {
+    if (s.size() != 7 && s.size() != 9) return std::nullopt;
+    if (s[0] != '#') return std::nullopt;
+    u32 v = 0;
+    for (size_t i = 1; i < s.size(); ++i) {
+        const char c = s[i];
+        u32 d;
+        if (c >= '0' && c <= '9') d = static_cast<u32>(c - '0');
+        else if (c >= 'a' && c <= 'f') d = static_cast<u32>(c - 'a' + 10);
+        else if (c >= 'A' && c <= 'F') d = static_cast<u32>(c - 'A' + 10);
+        else return std::nullopt;
+        v = (v << 4) | d;
+    }
+    if (s.size() == 7) v = (v << 8) | 0xFFu;
+    return v;
+}
+
 std::optional<EquipSlot> equipSlotFromString(std::string_view s) {
     if (s == "none") return EquipSlot::None;
     if (s == "weapon") return EquipSlot::Weapon;
@@ -48,7 +65,7 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText) {
     }
     std::set<MaterialId> seenIds;
     std::set<std::string> seenNames;
-    for (const auto& b : j["blocks"]) {
+    for (const auto& b : j["blocks"]) try {
         BlockDef d;
         if (!b.contains("id") || !b["id"].is_number_unsigned() || !b.contains("name") || !b["name"].is_string()) {
             res.errors.push_back("block needs unsigned 'id' and string 'name'");
@@ -56,15 +73,53 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText) {
         }
         const auto id = b["id"].get<u32>();
         d.name = b["name"].get<std::string>();
-        if (id > kMaxMaterial) { res.errors.push_back(d.name + ": id exceeds 12-bit material range"); continue; }
+        // 4095 is reserved for the stamp "keep terrain" sentinel (ADR-0008).
+        if (id >= kMaxMaterial) { res.errors.push_back(d.name + ": id must be below 4095 (12-bit range, 4095 reserved)"); continue; }
         d.id = static_cast<MaterialId>(id);
         d.solid = b.value("solid", d.solid);
         d.allowPartial = b.value("allow_partial", d.allowPartial);
         d.allowRamp = b.value("allow_ramp", d.allowRamp);
-        d.debugColor = b.value("debug_color", d.debugColor);
+        if (b.contains("debug_color")) {
+            const auto& c = b["debug_color"];
+            if (c.is_string()) {
+                auto parsed = parseColor(c.get<std::string>());
+                if (!parsed) { res.errors.push_back(d.name + ": debug_color must be \"#RRGGBB\" or \"#RRGGBBAA\""); continue; }
+                d.debugColor = *parsed;
+            } else {
+                d.debugColor = c.get<u32>();
+            }
+        }
+        d.tintNoise = b.value("tint_noise", d.tintNoise);
+        const std::string render = b.value("render", std::string(d.id == 0 ? "none" : "cube"));
+        if (render == "cube") d.render = BlockRender::Cube;
+        else if (render == "post") d.render = BlockRender::Post;
+        else if (render == "none") d.render = BlockRender::None;
+        else { res.errors.push_back(d.name + ": render must be cube, post or none"); continue; }
+        if (b.contains("post_size") && b["post_size"].is_array() && b["post_size"].size() == 2) {
+            d.postWidth = b["post_size"][0].get<float>();
+            d.postHeight = b["post_size"][1].get<float>();
+        }
+        if (d.tintNoise < 0.0f || d.tintNoise > 0.5f) { res.errors.push_back(d.name + ": tint_noise must be 0..0.5"); continue; }
+        if (b.contains("light")) {
+            const auto& l = b["light"];
+            if (!l.is_object()) { res.errors.push_back(d.name + ": light must be an object"); continue; }
+            BlockLight light;
+            if (l.contains("color")) {
+                const auto& c = l["color"];
+                if (!c.is_array() || c.size() != 3) { res.errors.push_back(d.name + ": light.color must be [r,g,b]"); continue; }
+                for (size_t i = 0; i < 3; ++i) light.color[i] = c[i].get<float>();
+            }
+            light.radius = l.value("radius", light.radius);
+            light.intensity = l.value("intensity", light.intensity);
+            light.flicker = l.value("flicker", light.flicker);
+            if (light.radius <= 0.0f || light.radius > 32.0f) { res.errors.push_back(d.name + ": light.radius must be 0..32"); continue; }
+            d.light = light;
+        }
         if (!seenIds.insert(d.id).second) { res.errors.push_back(d.name + ": duplicate id"); continue; }
         if (!seenNames.insert(d.name).second) { res.errors.push_back(d.name + ": duplicate name"); continue; }
         res.items.push_back(std::move(d));
+    } catch (const nlohmann::json::exception& e) {
+        res.errors.push_back(std::string("block has a field of the wrong type: ") + e.what());
     }
     return res;
 }

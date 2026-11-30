@@ -31,15 +31,29 @@ See [ADR-0003](decisions/ADR-0003-dxc-until-shadercross.md).
 | Fragment | `t#, space2` | `s#, space2` | `b#, space3` |
 
 Push uniforms with `SDL_PushGPUVertexUniformData` / `SDL_PushGPUFragmentUniformData` (slot = `b#`),
-and set `num_uniform_buffers` etc. in `SDL_GPUShaderCreateInfo` to match.
+and set `num_uniform_buffers` etc. in `SDL_GPUShaderCreateInfo` to match. Within a stage's texture
+space the order is sampled textures, then storage textures, then storage buffers.
+
+**Storage buffers must be `ByteAddressBuffer`** (read with `Load4(byteOffset)` + `asfloat`), not
+`StructuredBuffer<T>`. SDL_GPU's D3D12 backend binds storage buffers as *raw* views; indexing a
+`StructuredBuffer` through a raw view reads element 0 for every index. It works on Vulkan and is
+silently wrong on D3D12, which is how Stage 1 first rendered every block magenta.
+
+## Shaders (Stage 1)
+
+| Shader | Resources | Purpose |
+|---|---|---|
+| `sky.vert` / `sky.frag` | frag `b0`: inverse rotation-only view-proj, sun dir, zenith/horizon/ground colours | full-screen gradient sky + sun disc |
+| `voxel.vert` | vertex input `uint2` (`TEXCOORD0`); `b0`: view-proj; `b1`: chunk origin | decodes the 8-byte packed vertex (see WORLD_ENGINE.md) |
+| `voxel.frag` | `t0`: materials (32 B each), `t1`: point lights (32 B each); `b0`: shading uniforms | sun + ambient + AO + sky visibility + point lights + fog + ACES |
+
+All four are engine shaders. They live in `code/shaders` and are embedded as fallbacks (`-Embed`),
+so the client renders with an empty cache. The Stage 0 `debug_triangle` was retired.
 
 ## Adding a shader
 
-1. Add `code/shaders/foo.vert.hlsl` and `foo.frag.hlsl` (game shaders go in `assets/shaders` from
-   Stage 1 on).
-2. Run `scripts/compile_shaders.ps1`. Add `-Embed` only for engine fallback shaders that must work
-   with an empty cache.
-3. Load them through the VFS as `Renderer::loadShader` does.
-
-Stage 0 ships one debug shader, `debug_triangle`: a rotating vertex-coloured triangle that proves
-the HLSL → cache → VFS → SDL_GPU path.
+1. Add `code/shaders/foo.vert.hlsl` and `foo.frag.hlsl`. Content-specific shaders can go in
+   `assets/shaders` once a material system needs them.
+2. Run `scripts/compile_shaders.ps1`. Add `-Embed` only for engine shaders that must work with an
+   empty cache.
+3. Load them through the VFS as `Renderer::loadShader` does, declaring the uniform/storage counts.

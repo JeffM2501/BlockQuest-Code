@@ -1,6 +1,9 @@
 #pragma once
 // Loads the core content both Server and Client need at startup, through the VFS.
 #include "bq/schema/Definitions.h"
+#include "bq/world/BlockRegistry.h"
+#include "bq/worldgen/StampLibrary.h"
+#include "bq/worldgen/WorldGenData.h"
 
 #include <optional>
 #include <string>
@@ -14,8 +17,11 @@ struct GameContent {
     GameConfig config;
     std::vector<BlockDef> blocks;
     std::vector<ItemDef> items;
-    // Hash over every file under assets:/data, in path order. The server rejects clients whose
-    // hash differs so both sides always run identical data definitions.
+    BlockRegistry blockRegistry;
+    WorldGenData worldgen;   // assets:/data/worldgen/{world,biomes}.json
+    StampLibrary stamps;     // assets:/stamps/**/*.stamp.json
+    // Hash over every file under assets:/data and assets:/stamps, in path order. The server
+    // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;
     size_t dataFileCount = 0;
 };

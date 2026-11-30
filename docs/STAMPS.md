@@ -1,0 +1,121 @@
+# POI stamps
+
+Hand-built structures (camps, ruins, shrines, outposts, later villages and dungeon entrances)
+placed into the procedural world. Code: `bq/worldgen/StampLibrary`, `StampPlacer`, `WorldGenerator`.
+This is the early draft of the stamp chapter of the Stage 8 `ART_GUIDE.md`.
+
+## Files
+
+`assets/stamps/<id>/<id>.stamp.json`: metadata plus, until the Stage 7 Stamp Builder exists, the
+voxel body written as **text layers** (ADR-0008).
+
+```json
+{
+  "id": "shrine", "type": "shrine",
+  "size": [11, 6, 11],                 // x, y (layers), z
+  "anchor": [5, 1, 5],                 // anchor.y = the layer that sits at ground level
+  "blend": { "foundation_depth": 3, "leveling_radius": 4, "use_ramps": true,
+             "foundation_block": "stone_bricks" },
+  "placement": { "biomes": ["plains", "desert"], "weight": 2, "max_slope": 3 },
+  "markers": [ { "type": "npc_anchor", "pos": [5, 4, 6], "tag": "shrine_keeper" } ],
+  "palette": {
+    ".": "air",                                   // carve: replaces terrain with air
+    "B": "stone_bricks",                          // full block
+    "H": { "block": "stone_bricks", "shape": "partial", "height": 2 },   // 50 % slab
+    "e": { "block": "stone_bricks", "shape": "ramp",  "orient": "E" },   // rises toward east
+    "a": { "block": "stone_bricks", "shape": "outer", "orient": "E" },
+    "t": "torch"
+  },
+  "layers": [
+    [ "           ", " BBBBBBBBB ", "..." ],      // layer 0 (bottom); rows are z (north first)
+    [ "t....t....t", ".HHHHHHHHH.", "..." ]       // characters are x (west first)
+  ]
+}
+```
+
+### Palette rules
+
+- **Plain values:** a palette value is `"air"`, `"keep"`, a block name (a full block), or an object
+  `{block, shape, height, orient}`.
+- **Shapes:**
+  - `full`
+  - `partial`, which takes `height` in quarters (1–4)
+  - `ramp`
+  - `inner` (corner ramp, high on two sides)
+  - `outer` (corner ramp, one high corner)
+- **`orient`** is the direction the shape rises toward, and defaults to `N`. Inner corners rise
+  toward `orient` and the next side clockwise (`N` = north + east); outer corners have that corner
+  high (`N` = the NE corner). See [WORLD_ENGINE.md](WORLD_ENGINE.md#shapes-bqworldvoxelshapesh).
+- **Space** always means **keep terrain**: the generator leaves that cell untouched. Use `.` → `"air"`
+  to carve interiors.
+- **Validation:** every row must be exactly `size.x` characters, each layer `size.z` rows, and there
+  must be `size.y` layers. Errors name the stamp, layer, row and character. Blocks must allow the
+  shape (`allow_partial` / `allow_ramp`).
+
+### Binary body
+
+A stamp can instead name `"body_file": "<id>.bqstamp"`: a BQST binary body (see
+[SCHEMAS.md](SCHEMAS.md)). That's the format the Stage 7 builder will write. In a body, "keep" is
+the sentinel voxel `kStampKeepVoxel` (material 4095, shape Empty).
+
+### Markers
+
+Markers are gameplay anchors: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`,
+`dungeon_portal`, `custom`. `pos` is a local voxel inside `size`. Placed markers are transformed
+(rotated + translated) to world positions with `PlacedStamp::markers()`. Stage 1 lists them in the
+client overlay ("Points of interest → Markers"). Stages 3–5 spawn things there.
+
+## Placement
+
+- **Regions:** the world is split into `poi_region_size` (128 m) square regions, each with at most
+  one POI.
+- **Choice:** for each region, `hash(seed, rx, rz)` decides:
+  1. whether it tries a POI at all (`poi_density`);
+  2. which stamp, weighted by `placement.weight` among the stamps allowed in the biome at the
+     region centre (`placement.biomes`, empty = any);
+  3. its rotation: 0/90/180/270°, which rotates ramp/corner orientations and markers with it;
+  4. up to 8 candidate positions inside the region's **inner area**.
+- **Inner area:** the region shrunk by the largest stamp half-extent + leveling radius + 2.
+- **Candidate test:** the first candidate passes if
+  - the biome at its centre is allowed, and
+  - the natural terrain range over the footprint is ≤ `max_slope` metres. This rejects cliff edges.
+- **Ground height:** the average terrain height over the footprint, rounded.
+- **No overlaps by construction:** one POI per region, and every footprint plus its blend band stays
+  inside its own region's inner area.
+- **Order-independent:** placement never depends on which chunk asked first. Results are cached
+  (thread-safe).
+
+Tests (`test_stamps.cpp`) check the following:
+- Placement is deterministic regardless of query order.
+- There are no overlaps and no slope violations over 4 × 4 km.
+- Terrain under a POI is levelled, and blends smoothly at the edge.
+- Stamp voxels and foundations appear in generated chunks, rotated correctly.
+- All four shipped stamps load and appear near spawn.
+
+## Terrain blending
+
+- **Levelling:** inside the footprint the terrain height is exactly the ground height. Across
+  `leveling_radius` it smoothsteps back to the natural terrain. This happens in the height function
+  itself, so the band gets partial blocks and ramps like any other slope (`use_ramps: false` keeps
+  it to steps).
+- **Foundation skirt:** below the stamp's bottom layer, every column whose bottom voxel is a cube
+  block is filled downward for `foundation_depth` blocks. The fill uses `foundation_block`, or that
+  column's own bottom block. On a cut slope this shows a cobblestone or brick base instead of a
+  floating edge.
+- **Clear space:** caves and trees stay out of the footprint plus 3 m.
+
+## Shipped stamps (Stage 1)
+
+| Stamp | Type | Shows off |
+|---|---|---|
+| `camp_small` | camp | thatch A-frame tents (stacked ramps), campfire light, half-height bench, gravel ring |
+| `ruined_tower` | ruin | mossy walls of uneven height, partial broken tops, an interior ramp stair onto the wall walk, torches |
+| `shrine` | shrine | stepped platform of 50% slabs, ramp ring with outer corners, torch circle, glowing crystal |
+| `outpost` | outpost | plank house with a thatch hip roof (ramps + outer corners), lantern, sunken fire pit lined with ramps + inner corners |
+
+## Viewing them
+
+- `Client --spawn-stamp <id>` spawns next to the nearest POI of that stamp.
+- `--spawn-poi N` spawns at the N-th nearest POI.
+- In game, **P / O** jump to the next/previous POI.
+- `scripts/world_preview.ps1` shows where they all landed.

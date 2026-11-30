@@ -55,6 +55,11 @@ workspace "BlockQuest"
     filter "system:linux"
         pic "On"
 
+    -- World generation must be bit-identical on every platform: no fused multiply-add
+    -- contraction (MSVC /fp:precise already doesn't contract). See docs/decisions/ADR-0006.
+    filter "toolset:gcc or toolset:clang"
+        buildoptions { "-ffp-contract=off" }
+
     filter {}
 
 include "premake/deps.lua"

@@ -1,0 +1,51 @@
+// Voxel chunk vertex shader. Decodes the 8-byte packed vertex from bq/mesh/ChunkMesher.h:
+//   a: x(9) y(9) z(9) in 1/8 m (chunk-local), normal index(4)
+//   b: material(12) sky(4) ao(2)
+// SDL_GPU conventions: vertex uniforms in space1 (see docs/SHADERS.md).
+
+cbuffer FrameUniforms : register(b0, space1)
+{
+    float4x4 u_viewProj;
+};
+
+cbuffer DrawUniforms : register(b1, space1)
+{
+    float4 u_chunkOrigin; // xyz world origin of the chunk
+};
+
+struct VSIn
+{
+    uint2 packed : TEXCOORD0;
+};
+
+struct VSOut
+{
+    float4 position : SV_Position;
+    float3 world    : TEXCOORD0;
+    float3 normal   : TEXCOORD1;
+    float  ao       : TEXCOORD2;
+    float  sky      : TEXCOORD3;
+    nointerpolation uint material : TEXCOORD4;
+};
+
+static const float S = 0.70710678;
+static const float3 kNormals[10] = {
+    float3(1, 0, 0), float3(-1, 0, 0), float3(0, 1, 0), float3(0, -1, 0), float3(0, 0, 1), float3(0, 0, -1),
+    float3(S, S, 0), float3(-S, S, 0), float3(0, S, S), float3(0, S, -S)
+};
+
+VSOut main(VSIn i)
+{
+    const uint a = i.packed.x;
+    const uint b = i.packed.y;
+    const float3 local = float3(a & 511u, (a >> 9) & 511u, (a >> 18) & 511u) * 0.125;
+
+    VSOut o;
+    o.world = u_chunkOrigin.xyz + local;
+    o.position = mul(u_viewProj, float4(o.world, 1.0));
+    o.normal = kNormals[min((a >> 27) & 15u, 9u)];
+    o.material = b & 0xFFFu;
+    o.sky = float((b >> 12) & 15u) / 15.0;
+    o.ao = float((b >> 16) & 3u) / 3.0;
+    return o;
+}

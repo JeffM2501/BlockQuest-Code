@@ -23,13 +23,28 @@ struct GameConfig {
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------
+// How a block is drawn. Cube blocks use the voxel shape bits (full/partial/ramp/corner) and hide
+// their neighbours' faces; Post blocks are small centred props (torch, campfire) that hide nothing.
+enum class BlockRender : u8 { None, Cube, Post };
+
+struct BlockLight {
+    float color[3] = {1.0f, 0.8f, 0.5f}; // linear RGB
+    float radius = 8.0f;                 // metres; no light beyond this
+    float intensity = 1.0f;
+    float flicker = 0.0f;                // 0 = steady, 1 = strong campfire flicker
+};
+
 struct BlockDef {
     MaterialId id = 0;
     std::string name;
-    bool solid = true;
-    bool allowPartial = true; // may appear as partial-height block
-    bool allowRamp = true;    // may appear as ramp / corner ramp
-    u32 debugColor = 0xFF00FFFF; // RGBA until textures exist
+    bool solid = true;           // collides with players/creatures
+    bool allowPartial = true;    // may appear as partial-height block
+    bool allowRamp = true;       // may appear as ramp / corner ramp
+    u32 debugColor = 0xFF00FFFF; // RGBA, 0xRRGGBBAA, until textures exist
+    float tintNoise = 0.08f;     // per-voxel brightness variation (0..0.5)
+    BlockRender render = BlockRender::Cube;
+    float postWidth = 0.2f, postHeight = 0.7f; // metres, for BlockRender::Post
+    std::optional<BlockLight> light;           // emissive blocks become point lights
 };
 
 // ---- items/*.json -----------------------------------------------------------------
@@ -57,5 +72,7 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText);
 ParseResult<ItemDef> parseItemDefs(std::string_view jsonText);
 
 std::optional<EquipSlot> equipSlotFromString(std::string_view s);
+// "#RRGGBB" or "#RRGGBBAA" -> 0xRRGGBBAA.
+std::optional<u32> parseColor(std::string_view s);
 
 } // namespace bq

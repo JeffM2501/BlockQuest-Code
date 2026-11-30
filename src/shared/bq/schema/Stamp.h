@@ -20,6 +20,10 @@ namespace bq {
 
 inline constexpr u16 kStampFormatVersion = 1;
 
+// Sentinel voxel in a stamp body meaning "leave the terrain here untouched" (material 4095,
+// shape Empty). Anything else, including plain air, overwrites the terrain.
+inline constexpr Voxel kStampKeepVoxel{0xFFFu};
+
 enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, DungeonPortal, Custom };
 
 struct StampMarker {
@@ -32,6 +36,13 @@ struct StampBlendRules {
     i32 foundationDepth = 4;   // skirt extends this far down below the anchor plane
     i32 levelingRadius = 3;    // terrain smoothing band around the footprint
     bool useRamps = true;      // blend with ramp/partial blocks instead of steps
+    std::string foundationBlock; // block used for the skirt; empty = the stamp's own bottom layer
+};
+
+struct StampPlacementRules {
+    std::vector<std::string> biomes; // empty = any biome
+    float weight = 1.0f;             // relative pick chance among eligible stamps
+    i32 maxSlope = 3;                // max terrain height range (metres) across the footprint
 };
 
 struct StampMeta {
@@ -40,6 +51,7 @@ struct StampMeta {
     glm::ivec3 size{0};        // voxel bounds
     glm::ivec3 anchor{0};      // ground anchor (local), sits on terrain surface
     StampBlendRules blend;
+    StampPlacementRules placement;
     std::vector<StampMarker> markers;
 };
 

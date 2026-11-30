@@ -3,16 +3,28 @@
 #include "EmbeddedAssets.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
+#include "bq/worldgen/WorldPreview.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
 #include <imgui_impl_sdl3.h>
 #include <imgui_impl_sdlgpu3.h>
 
+#include <glm/ext/matrix_clip_space.hpp>
+#include <glm/ext/matrix_transform.hpp>
+#include <glm/geometric.hpp>
+#include <glm/matrix.hpp>
+
+#include <algorithm>
 #include <charconv>
+#include <cmath>
+#include <fstream>
 
 namespace bq::client {
 namespace {
+
+constexpr float kPhysicsStep = 1.0f / 60.0f;
+constexpr float kPi = 3.14159265f;
 
 const char* buildFlavor() {
 #if defined(BQ_SHIPPING)
@@ -43,7 +55,38 @@ ImVec4 stateColor(net::ConnectionState s) {
     }
 }
 
+const char* shapeName(VoxelShape s) {
+    switch (s) {
+        case VoxelShape::Empty: return "empty";
+        case VoxelShape::Full: return "full";
+        case VoxelShape::Partial: return "partial";
+        case VoxelShape::Ramp: return "ramp";
+        case VoxelShape::InnerCorner: return "inner corner";
+        case VoxelShape::OuterCorner: return "outer corner";
+    }
+    return "?";
+}
+
+const char* orientName(Orientation o) {
+    static const char* names[] = {"N", "E", "S", "W"};
+    return names[static_cast<int>(o) & 3];
+}
+
+const char* markerName(StampMarkerType t) {
+    switch (t) {
+        case StampMarkerType::MobSpawn: return "mob_spawn";
+        case StampMarkerType::LootChest: return "loot_chest";
+        case StampMarkerType::NpcAnchor: return "npc_anchor";
+        case StampMarkerType::CraftingStation: return "crafting_station";
+        case StampMarkerType::DungeonPortal: return "dungeon_portal";
+        case StampMarkerType::Custom: return "custom";
+    }
+    return "?";
+}
+
 } // namespace
+
+// ---- setup ----------------------------------------------------------------------------------
 
 bool ClientApp::init() {
     BQ_LOG_INFO("client", "BlockQuest client starting ({} build)", buildFlavor());
@@ -73,7 +116,11 @@ bool ClientApp::init() {
 #else
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
-    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug)) return false;
+    m_bench.active = m_cli.has("bench");
+    m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr("bench", 60)));
+    const bool vsync = !m_bench.active && !m_cli.has("no-vsync");
+    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
+        return false;
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
 
     IMGUI_CHECKVERSION();
@@ -89,11 +136,25 @@ bool ClientApp::init() {
     ImGui_ImplSDLGPU3_Init(&ii);
     m_imguiReady = true;
 
+    m_jobs = std::make_unique<JobSystem>();
+    m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
+    m_world->setViewRadius(std::clamp(m_cli.getIntOr("view-radius", 12), 3, 24));
+    BQ_LOG_INFO("client", "world: {} worker threads, view radius {} columns", m_jobs->workerCount(), m_world->viewRadius());
+
+    const u64 seed = m_cli.has("seed") ? std::stoull(m_cli.getOr("seed", "0")) : m_content.config.worldSeed;
+    startWorld(seed);
+
     parseEndpoint(m_cli.getOr("connect", "127.0.0.1"), m_host, m_port);
     if (m_port == net::kDefaultPort) m_port = m_content.config.defaultPort;
     m_playerName = m_cli.getOr("name", std::format("dev{}", SDL_GetTicks() % 1000));
     m_protocolVersion = static_cast<u32>(m_cli.getIntOr("protocol-override", static_cast<int>(net::kProtocolVersion)));
-    if (!m_cli.has("no-connect")) connect();
+    // Debug/screenshot helpers: --sun <elevation radians> --yaw/--pitch <degrees> --hide-overlay
+    if (m_cli.has("sun")) m_sunElevation = std::stof(m_cli.getOr("sun", "0.85"));
+    if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
+    if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
+    if (m_cli.has("hide-overlay")) m_showOverlay = false;
+    if (!m_cli.has("no-connect") && !m_bench.active) connect();
+    if (!m_bench.active && !m_cli.has("no-capture")) setMouseCaptured(true);
     return true;
 }
 
@@ -105,91 +166,550 @@ void ClientApp::connect() {
     m_net.connect(m_host, m_port, hello);
 }
 
-void ClientApp::drawOverlay(float fps) {
-    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowBgAlpha(0.85f);
-    ImGui::Begin("BlockQuest - Stage 0", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+void ClientApp::startWorld(u64 seed) {
+    m_renderer.clearMeshes();
+    m_world->reset(seed);
+    m_pois = placementsAround(m_world->generator(), 0, 0, 1024);
+    std::sort(m_pois.begin(), m_pois.end(), [](const PlacedStamp& a, const PlacedStamp& b) {
+        const auto d = [](const PlacedStamp& p) {
+            const float x = static_cast<float>(p.minX + p.sizeX / 2), z = static_cast<float>(p.minZ + p.sizeZ / 2);
+            return x * x + z * z;
+        };
+        return d(a) < d(b);
+    });
+    BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x}", seed, m_pois.size(), placementDigest(placementsAround(m_world->generator(), 0, 0, 1024)));
+    for (size_t i = 0; i < std::min<size_t>(m_pois.size(), 12); ++i)
+        BQ_LOG_DEBUG("world", "  POI #{}: {}", i + 1, describePlacement(m_pois[i]));
+    m_poiIndex = -1;
 
-    ImGui::Text("%s build | %s | %.0f FPS (%.2f ms)", buildFlavor(), m_renderer.driverName().c_str(), fps,
-                fps > 0 ? 1000.0f / fps : 0.0f);
-    ImGui::Text("Debug shader: %s", m_renderer.hasDebugPipeline() ? m_renderer.shaderSource().c_str() : "missing");
-
-    ImGui::SeparatorText("Asset loader");
-    ImGui::Text("Mode:   %s", vfs::nameOf(m_assets.mode));
-    ImGui::Text("assets: %s (%s)", m_assets.paths.assetsRoot.generic_string().c_str(), m_assets.paths.assetsSource.c_str());
-    ImGui::Text("cache:  %s (%s)", m_assets.paths.cacheRoot.generic_string().c_str(), m_assets.paths.cacheSource.c_str());
-    ImGui::Text("Content: %zu blocks, %zu items, hash %016llx", m_content.blocks.size(), m_content.items.size(),
-                static_cast<unsigned long long>(m_content.contentHash));
-    if (ImGui::TreeNode("Mounts")) {
-        for (const auto& line : m_assets.vfs.describeMounts()) ImGui::BulletText("%s", line.c_str());
-        ImGui::TreePop();
+    float sx = 0.5f, sz = 0.5f;
+    if (auto spawn = m_cli.get("spawn")) {
+        const auto comma = spawn->find(',');
+        if (comma != std::string::npos) {
+            sx = std::stof(spawn->substr(0, comma)) + 0.5f;
+            sz = std::stof(spawn->substr(comma + 1)) + 0.5f;
+        }
     }
-
-    ImGui::SeparatorText("Network");
-    const auto state = m_net.state();
-    ImGui::Text("Server: %s:%u   Player: %s", m_host.c_str(), m_port, m_playerName.c_str());
-    ImGui::TextColored(stateColor(state), "State: %s", net::nameOf(state));
-    if (state == net::ConnectionState::Connected && m_net.welcome()) {
-        const auto& w = *m_net.welcome();
-        ImGui::Text("Connected (clientId %u) to '%s'", w.clientId, w.serverName.c_str());
-        ImGui::Text("Tick rate %u Hz | seed %llu | RTT %u ms", w.tickRate, static_cast<unsigned long long>(w.worldSeed),
-                    m_net.roundTripMs());
-        if (ImGui::Button("Disconnect")) m_net.disconnect(net::DisconnectReason::ClientQuit);
+    if (m_cli.has("spawn-cave")) { // --spawn-cave: stand inside the nearest cave tunnel (debug)
+        const auto& gen = m_world->generator();
+        for (i32 ring = 0; ring < 6; ++ring)
+            for (i32 cz = -ring; cz <= ring; ++cz)
+                for (i32 cx = -ring; cx <= ring; ++cx) {
+                    if (std::max(std::abs(cx), std::abs(cz)) != ring) continue;
+                    const auto column = gen.generateColumn({cx, cz});
+                    for (i32 lz = 4; lz < kChunkSize - 4; lz += 3)
+                        for (i32 lx = 4; lx < kChunkSize - 4; lx += 3) {
+                            const i32 wx = cx * kChunkSize + lx, wz = cz * kChunkSize + lz;
+                            const i32 surface = static_cast<i32>(gen.surfaceHeight(wx, wz));
+                            for (i32 wy = surface - 8; wy > kWorldMinY + 4; --wy) {
+                                auto at = [&](i32 y) {
+                                    const i32 ry = y - kWorldMinY;
+                                    return column[static_cast<size_t>(ry / kChunkSize)].get(lx, ry % kChunkSize, lz);
+                                };
+                                if (!at(wy - 1).isEmpty() && at(wy).isEmpty() && at(wy + 1).isEmpty() && at(wy + 2).isEmpty()) {
+                                    m_player = {};
+                                    m_player.position = {static_cast<float>(wx) + 0.5f, static_cast<float>(wy), static_cast<float>(wz) + 0.5f};
+                                    m_playerPrev = m_player;
+                                    m_spawned = false;
+                                    BQ_LOG_INFO("client", "spawned in a cave at {}, {}, {} ({} m below the surface)", wx, wy, wz, surface - wy);
+                                    return;
+                                }
+                            }
+                        }
+                }
+        BQ_LOG_WARN("client", "no cave found near spawn");
+    }
+    if (auto stampId = m_cli.get("spawn-stamp")) { // --spawn-stamp outpost: nearest POI of that stamp
+        for (size_t i = 0; i < m_pois.size(); ++i)
+            if (m_pois[i].stamp->meta.id == *stampId) {
+                m_poiIndex = static_cast<int>(i) - 1;
+                teleportToPoi(1);
+                return;
+            }
+        BQ_LOG_WARN("client", "no '{}' POI within 1 km", *stampId);
+    }
+    if (m_cli.has("spawn-poi") && !m_pois.empty()) {
+        m_poiIndex = m_cli.getIntOr("spawn-poi", 1) - 2; // --spawn-poi N: the N-th nearest POI (1-based)
+        teleportToPoi(1);
     } else {
-        if (state == net::ConnectionState::Rejected && m_net.rejection())
-            ImGui::TextWrapped("Rejected: %s - %s", net::nameOf(m_net.rejection()->reason),
-                               m_net.rejection()->message.c_str());
-        else if (state == net::ConnectionState::Disconnected || state == net::ConnectionState::Failed)
-            ImGui::Text("Last reason: %s", net::nameOf(m_net.lastDisconnectReason()));
-        const bool busy = state == net::ConnectionState::Connecting || state == net::ConnectionState::Handshaking;
-        ImGui::BeginDisabled(busy);
-        if (ImGui::Button("Connect")) connect();
-        ImGui::EndDisabled();
+        spawnAt(sx, sz);
+    }
+}
+
+void ClientApp::spawnAt(float x, float z) {
+    const float h = m_world->generator().surfaceHeight(floorToInt(x), floorToInt(z));
+    m_player = {};
+    m_player.position = {x, h + 1.0f, z};
+    m_player.flying = m_bench.active;
+    m_playerPrev = m_player;
+    m_spawned = false; // physics waits until the column is loaded
+}
+
+void ClientApp::teleportToPoi(int direction) {
+    if (m_pois.empty()) return;
+    const int n = static_cast<int>(m_pois.size());
+    m_poiIndex = ((m_poiIndex + direction) % n + n) % n;
+    const auto& p = m_pois[static_cast<size_t>(m_poiIndex)];
+    // Stand just outside the footprint, on the levelled ground, facing the POI.
+    const float x = static_cast<float>(p.minX) - 3.0f, z = static_cast<float>(p.minZ) + static_cast<float>(p.sizeZ) * 0.5f;
+    spawnAt(x, z);
+    m_yaw = kPi * 0.5f; // east, toward the footprint
+    m_pitch = -0.1f;
+    BQ_LOG_INFO("client", "teleport to POI {}/{}: {}", m_poiIndex + 1, n, describePlacement(p));
+}
+
+// ---- input ----------------------------------------------------------------------------------
+
+void ClientApp::setMouseCaptured(bool captured) {
+    m_mouseCaptured = captured;
+    SDL_SetWindowRelativeMouseMode(m_window, captured);
+    ImGuiIO& io = ImGui::GetIO();
+    if (captured) io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
+    else io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
+}
+
+void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
+    ImGui_ImplSDL3_ProcessEvent(&ev);
+    const ImGuiIO& io = ImGui::GetIO();
+    switch (ev.type) {
+        case SDL_EVENT_QUIT: running = false; break;
+        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
+            if (ev.window.windowID == SDL_GetWindowID(m_window)) running = false;
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_LOST:
+            if (m_mouseCaptured) setMouseCaptured(false);
+            break;
+        case SDL_EVENT_MOUSE_MOTION:
+            if (m_mouseCaptured) {
+                constexpr float sens = 0.0022f;
+                m_yaw += ev.motion.xrel * sens;
+                m_pitch = std::clamp(m_pitch - ev.motion.yrel * sens, -1.55f, 1.55f);
+            }
+            break;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (!m_mouseCaptured && !io.WantCaptureMouse && !m_bench.active) setMouseCaptured(true);
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            if (ev.key.repeat) break;
+            if (ev.key.key == SDLK_ESCAPE && m_mouseCaptured) setMouseCaptured(false);
+            else if (ev.key.key == SDLK_TAB) setMouseCaptured(!m_mouseCaptured);
+            else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
+            else if (!io.WantCaptureKeyboard || m_mouseCaptured) {
+                if (ev.key.key == SDLK_F) { m_player.flying = !m_player.flying; m_player.velocity = glm::vec3(0.0f); }
+                else if (ev.key.key == SDLK_P) teleportToPoi(1);
+                else if (ev.key.key == SDLK_O) teleportToPoi(-1);
+            }
+            break;
+        default: break;
+    }
+}
+
+glm::vec3 ClientApp::viewForward() const {
+    return {std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
+}
+
+glm::vec3 ClientApp::eyePosition() const {
+    const float alpha = std::clamp(m_physicsAccum / kPhysicsStep, 0.0f, 1.0f);
+    const glm::vec3 feet = m_playerPrev.position + (m_player.position - m_playerPrev.position) * alpha;
+    return feet + glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
+}
+
+void ClientApp::updatePlayer(float dt) {
+    VoxelCollision collision(*m_world, &m_content.blockRegistry);
+    if (!m_spawned) {
+        if (!m_world->columnReadyAt(m_player.position)) return;
+        // Make sure we don't start inside terrain or a POI building.
+        for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(m_player.position, m_params)); ++i) m_player.position.y += 1.0f;
+        m_playerPrev = m_player;
+        m_spawned = true;
+    }
+    // Don't simulate into chunks that haven't arrived yet.
+    if (!m_world->columnReadyAt(m_player.position)) return;
+
+    CharacterInput in;
+    in.yaw = m_yaw;
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    if (m_mouseCaptured && !m_bench.active) {
+        in.move.y = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
+        in.move.x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+        in.jump = keys[SDL_SCANCODE_SPACE];
+        in.flyUp = keys[SDL_SCANCODE_SPACE];
+        in.flyDown = keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_C];
+        in.sprint = keys[SDL_SCANCODE_LSHIFT];
+    }
+    m_physicsAccum += std::min(dt, 0.1f);
+    int steps = 0;
+    while (m_physicsAccum >= kPhysicsStep && steps < 6) {
+        m_playerPrev = m_player;
+        stepCharacter(m_player, in, kPhysicsStep, collision, m_params);
+        m_physicsAccum -= kPhysicsStep;
+        ++steps;
+    }
+    if (m_player.position.y < static_cast<float>(kWorldMinY) - 16.0f) spawnAt(m_player.position.x, m_player.position.z); // fell out
+}
+
+// ---- rendering --------------------------------------------------------------------------------
+
+std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float time) const {
+    struct Cand { float d2; MeshLight light; };
+    std::vector<Cand> cands;
+    constexpr float kRange = 96.0f;
+    for (const auto& [coord, lights] : m_world->lights()) {
+        const glm::vec3 centre(static_cast<float>(coord.x * kChunkSize + 16), static_cast<float>(coord.y * kChunkSize + 16),
+                               static_cast<float>(coord.z * kChunkSize + 16));
+        if (glm::length(centre - eye) > kRange + 28.0f) continue;
+        for (const auto& l : lights) {
+            const glm::vec3 d = l.position - eye;
+            const float d2 = glm::dot(d, d);
+            if (d2 < kRange * kRange) cands.push_back({d2, l});
+        }
+    }
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    std::vector<GpuPointLight> out;
+    for (const auto& c : cands) {
+        if (out.size() >= kMaxPointLights) break;
+        const auto& def = m_content.blockRegistry.def(c.light.material);
+        if (!def.light) continue;
+        const auto& L = *def.light;
+        // Deterministic per-light flicker phase from its position.
+        const float phase = c.light.position.x * 12.9898f + c.light.position.z * 78.233f;
+        const float wobble = 0.5f + 0.5f * std::sin(time * 11.0f + phase) * std::sin(time * 6.7f + phase * 0.37f);
+        const float intensity = L.intensity * (1.0f - L.flicker * 0.45f * wobble);
+        GpuPointLight g{};
+        g.posRadius[0] = c.light.position.x;
+        g.posRadius[1] = c.light.position.y;
+        g.posRadius[2] = c.light.position.z;
+        g.posRadius[3] = L.radius;
+        g.colorIntensity[0] = L.color[0];
+        g.colorIntensity[1] = L.color[1];
+        g.colorIntensity[2] = L.color[2];
+        g.colorIntensity[3] = intensity;
+        out.push_back(g);
+    }
+    return out;
+}
+
+FrameView ClientApp::buildFrameView(float time) {
+    FrameView v;
+    const float aspect = m_renderer.height() ? static_cast<float>(m_renderer.width()) / static_cast<float>(m_renderer.height()) : 16.0f / 9.0f;
+    const float farPlane = static_cast<float>(m_world->viewRadius() * kChunkSize + 96);
+    // Reversed Z: near maps to 1, far to 0 (swap the planes).
+    const glm::mat4 proj = glm::perspectiveRH_ZO(glm::radians(m_fov), aspect, farPlane, 0.08f);
+    const glm::vec3 eye = eyePosition();
+    const glm::vec3 fwd = viewForward();
+    const glm::vec3 up{0.0f, 1.0f, 0.0f};
+    v.viewProj = proj * glm::lookAtRH(eye, eye + fwd, up);
+    v.skyInvViewProj = glm::inverse(proj * glm::lookAtRH(glm::vec3(0.0f), fwd, up));
+    v.cameraPos = eye;
+
+    const float el = m_sunElevation, az = m_sunAzimuth;
+    v.sunDir = glm::normalize(glm::vec3(std::cos(el) * std::sin(az), std::sin(el), -std::cos(el) * std::cos(az)));
+    // Warmer, dimmer light near the horizon; moonlight-ish at night.
+    const float day = std::clamp(std::sin(el) * 3.0f + 0.15f, 0.0f, 1.0f);
+    const float low = std::clamp(1.0f - std::sin(el) * 2.5f, 0.0f, 1.0f);
+    v.sunIntensity = 2.0f * day;
+    v.sunColor = glm::mix(glm::vec3(1.0f, 0.95f, 0.85f), glm::vec3(1.0f, 0.62f, 0.35f), low);
+    v.skyAmbient = glm::mix(glm::vec3(0.05f, 0.06f, 0.10f), glm::vec3(0.36f, 0.44f, 0.58f), day);
+    v.groundAmbient = glm::mix(glm::vec3(0.02f, 0.02f, 0.03f), glm::vec3(0.20f, 0.17f, 0.14f), day);
+    v.zenith = glm::mix(glm::vec3(0.01f, 0.015f, 0.04f), glm::vec3(0.18f, 0.36f, 0.75f), day);
+    v.horizon = glm::mix(glm::vec3(0.03f, 0.04f, 0.08f), glm::mix(glm::vec3(0.62f, 0.74f, 0.88f), glm::vec3(0.95f, 0.65f, 0.45f), low * 0.6f), day);
+    v.fogEnd = farPlane - 112.0f;
+    v.fogStart = v.fogEnd * 0.55f;
+    v.time = time;
+    v.wireframe = m_wireframe;
+    v.lights = gatherLights(eye, time);
+    return v;
+}
+
+void ClientApp::drawOverlay(float frameMs) {
+    // Crosshair.
+    if (m_mouseCaptured) {
+        ImDrawList* dl = ImGui::GetForegroundDrawList();
+        const ImVec2 c{ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f};
+        dl->AddLine({c.x - 7, c.y}, {c.x + 7, c.y}, IM_COL32(255, 255, 255, 200), 2.0f);
+        dl->AddLine({c.x, c.y - 7}, {c.x, c.y + 7}, IM_COL32(255, 255, 255, 200), 2.0f);
+    }
+    if (!m_showOverlay) return;
+
+    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.82f);
+    ImGui::Begin("BlockQuest - Stage 1", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+
+    // Performance.
+    ImGui::Text("%s | %s | %.0f FPS (%.2f ms)", buildFlavor(), m_renderer.driverName().c_str(), m_fps, frameMs);
+    float maxMs = 0.0f;
+    for (float f : m_frameMs) maxMs = std::max(maxMs, f);
+    ImGui::PlotLines("##frametimes", m_frameMs.data(), static_cast<int>(m_frameMs.size()), static_cast<int>(m_frameIndex), nullptr,
+                     0.0f, std::max(20.0f, maxMs), ImVec2(300, 46));
+    ImGui::SameLine();
+    ImGui::Text("max %.1f ms\n16.7 = 60 FPS", maxMs);
+
+    // Player.
+    ImGui::SeparatorText("Player");
+    const glm::vec3 p = m_player.position;
+    const ChunkCoord cc = chunkOf(floorToInt(p.x), floorToInt(p.y), floorToInt(p.z));
+    const auto& gen = m_world->generator();
+    const int biome = gen.biomeAt(floorToInt(p.x), floorToInt(p.z));
+    ImGui::Text("Pos %.1f, %.1f, %.1f  chunk (%d, %d, %d)", p.x, p.y, p.z, cc.x, cc.y, cc.z);
+    ImGui::Text("Biome: %s   %s%s", m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str(),
+                m_player.flying ? "FLYING" : (m_player.onGround ? "on ground" : "airborne"), m_spawned ? "" : " (waiting for terrain)");
+    VoxelCollision collision(*m_world, &m_content.blockRegistry);
+    if (auto hit = collision.raycast(eyePosition(), viewForward(), 12.0f)) {
+        const auto& def = m_content.blockRegistry.def(hit->voxel.material());
+        ImGui::Text("Looking at: %s (%s", def.name.c_str(), shapeName(hit->voxel.shape()));
+        ImGui::SameLine(0, 0);
+        if (hit->voxel.shape() == VoxelShape::Partial)
+            ImGui::Text(" %d%%)", 25 * (static_cast<int>(hit->voxel.height()) + 1));
+        else if (hit->voxel.shape() >= VoxelShape::Ramp)
+            ImGui::Text(" %s)", orientName(hit->voxel.orientation()));
+        else
+            ImGui::Text(")");
+        ImGui::SameLine();
+        ImGui::TextDisabled("at %d,%d,%d  %.1f m", hit->cell.x, hit->cell.y, hit->cell.z, hit->distance);
+    } else {
+        ImGui::TextDisabled("Looking at: nothing within 12 m");
+    }
+    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, Tab mouse, F1 overlay");
+
+    // World.
+    ImGui::SeparatorText("World");
+    const auto ws = m_world->stats();
+    const auto& rs = m_renderer.stats();
+    ImGui::Text("Seed %llu | %u columns loaded, %u generating, %u meshing, %u to upload",
+                static_cast<unsigned long long>(m_world->seed()), ws.columnsLoaded, ws.columnsPending, ws.meshesPending, ws.meshesQueued);
+    ImGui::Text("Chunks: %u meshes, %u drawn, %u culled | %.2f M tris", rs.meshes, rs.drawn, rs.culled,
+                static_cast<double>(rs.triangles) / 1e6);
+    ImGui::Text("Memory: voxels %.1f MB, GPU meshes %.1f MB | gen %.1f ms, mesh %.1f ms (last job)",
+                static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
+                ws.lastGenMs, ws.lastMeshMs);
+    ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(eyePosition(), 0.0f).size()), ws.lights);
+
+    // POIs.
+    ImGui::SeparatorText("Points of interest");
+    ImGui::Text("%zu POIs within 1 km of spawn", m_pois.size());
+    const PlacedStamp* nearest = nullptr;
+    float nearestD = 1e9f;
+    for (const auto& poi : m_pois) {
+        const float dx = static_cast<float>(poi.minX + poi.sizeX / 2) - p.x, dz = static_cast<float>(poi.minZ + poi.sizeZ / 2) - p.z;
+        const float d = std::sqrt(dx * dx + dz * dz);
+        if (d < nearestD) { nearestD = d; nearest = &poi; }
+    }
+    if (nearest) {
+        ImGui::Text("Nearest: %s (%s) %.0f m away, rotated %d deg", nearest->stamp->meta.id.c_str(), nearest->stamp->meta.type.c_str(),
+                    nearestD, nearest->rotation * 90);
+        if (ImGui::TreeNode("Markers")) {
+            for (const auto& m : nearest->markers())
+                ImGui::BulletText("%s '%s' at %d, %d, %d", markerName(m.type), m.tag.c_str(), m.pos.x, m.pos.y, m.pos.z);
+            ImGui::TreePop();
+        }
+    }
+    if (ImGui::Button("< Prev POI")) teleportToPoi(-1);
+    ImGui::SameLine();
+    if (ImGui::Button("Next POI >")) teleportToPoi(1);
+    ImGui::SameLine();
+    if (ImGui::Button("Spawn")) spawnAt(0.5f, 0.5f);
+
+    // Settings.
+    ImGui::SeparatorText("Settings");
+    int radius = m_world->viewRadius();
+    if (ImGui::SliderInt("View radius (chunks)", &radius, 4, 20)) m_world->setViewRadius(radius);
+    ImGui::SliderFloat("Sun elevation", &m_sunElevation, -0.3f, 1.55f);
+    ImGui::SliderFloat("Sun azimuth", &m_sunAzimuth, -kPi, kPi);
+    ImGui::SliderFloat("FOV", &m_fov, 50.0f, 100.0f);
+    ImGui::Checkbox("Wireframe", &m_wireframe);
+    ImGui::SameLine();
+    ImGui::Checkbox("Fly (F)", &m_player.flying);
+
+    // Network.
+    if (ImGui::CollapsingHeader("Network & assets")) {
+        const auto state = m_net.state();
+        ImGui::Text("Server: %s:%u   Player: %s", m_host.c_str(), m_port, m_playerName.c_str());
+        ImGui::TextColored(stateColor(state), "State: %s", net::nameOf(state));
+        if (state == net::ConnectionState::Connected && m_net.welcome()) {
+            const auto& w = *m_net.welcome();
+            ImGui::Text("clientId %u on '%s' | %u Hz | seed %llu | RTT %u ms", w.clientId, w.serverName.c_str(), w.tickRate,
+                        static_cast<unsigned long long>(w.worldSeed), m_net.roundTripMs());
+            if (ImGui::Button("Disconnect")) m_net.disconnect(net::DisconnectReason::ClientQuit);
+        } else {
+            if (state == net::ConnectionState::Rejected && m_net.rejection())
+                ImGui::TextWrapped("Rejected: %s - %s", net::nameOf(m_net.rejection()->reason), m_net.rejection()->message.c_str());
+            const bool busy = state == net::ConnectionState::Connecting || state == net::ConnectionState::Handshaking;
+            ImGui::BeginDisabled(busy);
+            if (ImGui::Button("Connect")) connect();
+            ImGui::EndDisabled();
+        }
+        ImGui::Text("assets: %s (%s)", m_assets.paths.assetsRoot.generic_string().c_str(), m_assets.paths.assetsSource.c_str());
+        ImGui::Text("cache:  %s (%s)", m_assets.paths.cacheRoot.generic_string().c_str(), m_assets.paths.cacheSource.c_str());
+        ImGui::Text("Content hash %016llx | shaders from %s", static_cast<unsigned long long>(m_content.contentHash),
+                    m_renderer.shaderSource().c_str());
     }
     ImGui::End();
 }
+
+// ---- benchmark ------------------------------------------------------------------------------
+
+void ClientApp::updateBench(float dt) {
+    m_bench.elapsed += dt;
+    if (!m_bench.recording) {
+        m_bench.warmup += dt;
+        if (m_world->settled() || m_bench.warmup > 45.0f) {
+            // Route: hop between the nearest POIs, 14 m above their ground.
+            glm::vec3 at = m_player.position;
+            std::vector<const PlacedStamp*> left;
+            for (const auto& p : m_pois) left.push_back(&p);
+            for (int i = 0; i < 10 && !left.empty(); ++i) {
+                auto best = std::min_element(left.begin(), left.end(), [&](const PlacedStamp* a, const PlacedStamp* b) {
+                    auto d = [&](const PlacedStamp* s) {
+                        const float dx = static_cast<float>(s->minX) - at.x, dz = static_cast<float>(s->minZ) - at.z;
+                        return dx * dx + dz * dz;
+                    };
+                    return d(a) < d(b);
+                });
+                const PlacedStamp* s = *best;
+                left.erase(best);
+                at = {static_cast<float>(s->minX + s->sizeX / 2), static_cast<float>(s->groundY) + 14.0f, static_cast<float>(s->minZ + s->sizeZ / 2)};
+                m_bench.route.push_back(at);
+            }
+            m_bench.recording = true;
+            m_bench.elapsed = 0.0f;
+            BQ_LOG_INFO("bench", "world settled after {:.1f} s; recording {} s over {} waypoints", m_bench.warmup, m_bench.duration,
+                        m_bench.route.size());
+        }
+        return;
+    }
+    m_bench.samples.push_back(dt * 1000.0f);
+    if (!m_bench.route.empty()) {
+        const glm::vec3 target = m_bench.route[m_bench.leg % m_bench.route.size()];
+        glm::vec3 d = target - m_player.position;
+        const float dist = glm::length(d);
+        if (dist < 4.0f) {
+            ++m_bench.leg;
+        } else {
+            constexpr float speed = 22.0f; // ~80 km/h: fast enough to stream new terrain all the time
+            m_playerPrev = m_player;
+            m_player.position += d / dist * std::min(dist, speed * dt);
+            const float targetYaw = std::atan2(d.x, -d.z);
+            m_yaw += std::remainder(targetYaw - m_yaw, 2.0f * kPi) * std::min(1.0f, dt * 2.0f);
+            m_pitch = -0.32f;
+        }
+    }
+    if (m_bench.elapsed >= m_bench.duration) finishBench();
+}
+
+void ClientApp::finishBench() {
+    auto s = m_bench.samples;
+    if (s.empty()) {
+        m_quitRequested = true;
+        return;
+    }
+    std::sort(s.begin(), s.end());
+    double sum = 0.0;
+    for (float v : s) sum += v;
+    const double avg = sum / static_cast<double>(s.size());
+    auto pct = [&](double q) { return s[std::min(s.size() - 1, static_cast<size_t>(q * static_cast<double>(s.size())))]; };
+    const auto slow = std::count_if(s.begin(), s.end(), [](float v) { return v > 1000.0f / 60.0f; });
+    const auto ws = m_world->stats();
+    const auto& rs = m_renderer.stats();
+    const std::string report = std::format(
+        "BlockQuest Stage 1 benchmark\n"
+        "build {} | driver {} | {}x{} | view radius {} columns | seed {}\n"
+        "frames {} over {:.1f} s (route: {} POIs, 22 m/s)\n"
+        "avg {:.2f} ms ({:.0f} FPS) | p50 {:.2f} ms | p95 {:.2f} ms | p99 {:.2f} ms | max {:.2f} ms | {} frames over 16.7 ms\n"
+        "end state: {} columns, {} meshes, {} drawn, {:.2f} M tris, GPU meshes {:.1f} MB, voxels {:.1f} MB, {} lights\n",
+        buildFlavor(), m_renderer.driverName(), m_renderer.width(), m_renderer.height(), m_world->viewRadius(), m_world->seed(),
+        s.size(), m_bench.duration, m_bench.route.size(), avg, 1000.0 / avg, pct(0.5), pct(0.95), pct(0.99), s.back(), slow,
+        ws.columnsLoaded, rs.meshes, rs.drawn, static_cast<double>(rs.triangles) / 1e6, static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
+        static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), ws.lights);
+    BQ_LOG_INFO("bench", "\n{}", report);
+    const auto path = m_assets.paths.cacheRoot / "logs" / m_cli.getOr("bench-out", "bench_stage1.txt");
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream(path, std::ios::app) << report << '\n';
+    BQ_LOG_INFO("bench", "appended to {}", path.string());
+    m_quitRequested = true;
+}
+
+// ---- main loop ------------------------------------------------------------------------------
 
 int ClientApp::run() {
     if (!init()) {
         shutdown();
         return 1;
     }
-    // --quit-after N: close automatically (used by run/smoke scripts).
-    const double quitAfter = m_cli.getIntOr("quit-after", 0);
+    const double quitAfter = m_cli.getIntOr("quit-after", 0); // used by run/smoke scripts
     const auto start = Clock::now();
-    auto lastFpsSample = start;
-    int framesSinceSample = 0;
-    float fps = 0.0f;
+    auto last = start;
+    double fpsTimer = 0.0;
+    int fpsFrames = 0;
 
+    // Per-section CPU timings of the previous frame, logged when a frame runs long (hitch hunting).
+    double prevSections[6] = {};
+    const char* sectionNames[6] = {"events", "sim", "world", "upload", "ui", "render"};
     bool running = true;
-    while (running) {
+    while (running && !m_quitRequested) {
+        double sections[6] = {};
+        auto mark = Clock::now();
+        auto lap = [&](int i) {
+            const auto n = Clock::now();
+            sections[i] = Seconds(n - mark).count() * 1000.0;
+            mark = n;
+        };
         SDL_Event ev;
-        while (SDL_PollEvent(&ev)) {
-            ImGui_ImplSDL3_ProcessEvent(&ev);
-            if (ev.type == SDL_EVENT_QUIT) running = false;
-            if (ev.type == SDL_EVENT_WINDOW_CLOSE_REQUESTED && ev.window.windowID == SDL_GetWindowID(m_window))
-                running = false;
-        }
+        while (SDL_PollEvent(&ev)) handleEvent(ev, running);
+        const auto now = Clock::now();
+        const float dt = static_cast<float>(Seconds(now - last).count());
+        last = now;
         const double t = secondsSince(start);
         if (quitAfter > 0 && t >= quitAfter) running = false;
+        if (dt > 0.025f && t > 2.0)
+            BQ_LOG_DEBUG("perf", "slow frame {:.1f} ms: {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f}", dt * 1000.0f,
+                         sectionNames[0], prevSections[0], sectionNames[1], prevSections[1], sectionNames[2], prevSections[2],
+                         sectionNames[3], prevSections[3], sectionNames[4], prevSections[4], sectionNames[5], prevSections[5]);
+        if (dt > 0.025f && t > 2.0)
+            BQ_LOG_DEBUG("perf", "  render phases: upload {:.1f} ms ({} meshes), acquire {:.1f} ms, submit {:.1f} ms",
+                         m_renderer.stats().uploadMs, m_renderer.stats().uploadsLastFrame, m_renderer.stats().acquireMs,
+                         m_renderer.stats().submitMs);
+        lap(0);
 
         m_net.service(0);
+        // Adopt the server's world seed once connected (Stage 2 will stream from the server).
+        if (m_net.state() == net::ConnectionState::Connected && m_net.welcome() && m_net.welcome()->worldSeed != m_world->seed()) {
+            BQ_LOG_INFO("client", "server world seed {} differs from local {}; regenerating", m_net.welcome()->worldSeed, m_world->seed());
+            startWorld(m_net.welcome()->worldSeed);
+        }
 
-        ++framesSinceSample;
-        if (const double dt = secondsSince(lastFpsSample); dt >= 0.5) {
-            fps = static_cast<float>(framesSinceSample / dt);
-            framesSinceSample = 0;
-            lastFpsSample = Clock::now();
+        if (m_bench.active) updateBench(dt);
+        else updatePlayer(dt);
+        lap(1);
+
+        m_world->update(m_player.position, viewForward());
+        lap(2);
+        for (const auto& c : m_world->takeUnloaded()) m_renderer.removeColumn(c);
+        for (auto& m : m_world->takeMeshes(static_cast<size_t>(m_cli.getIntOr("upload-budget", 24)))) m_renderer.uploadMesh(m.coord, m.mesh);
+        lap(3);
+
+        m_frameMs[m_frameIndex] = dt * 1000.0f;
+        m_frameIndex = (m_frameIndex + 1) % m_frameMs.size();
+        ++fpsFrames;
+        fpsTimer += dt;
+        if (fpsTimer >= 0.5) {
+            m_fps = static_cast<float>(fpsFrames / fpsTimer);
+            fpsFrames = 0;
+            fpsTimer = 0.0;
         }
 
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
-        drawOverlay(fps);
+        drawOverlay(dt * 1000.0f);
         ImGui::Render();
+        lap(4);
 
-        if (!m_renderer.renderFrame(t, ImGui::GetDrawData()) && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
+        const FrameView view = buildFrameView(static_cast<float>(t));
+        if (!m_renderer.renderFrame(view, ImGui::GetDrawData()) && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
             SDL_Delay(16);
+        lap(5);
+        std::copy(std::begin(sections), std::end(sections), std::begin(prevSections));
     }
 
     BQ_LOG_INFO("client", "window closed, shutting down");
@@ -201,6 +721,8 @@ void ClientApp::shutdown() {
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking)
         m_net.disconnect(net::DisconnectReason::ClientQuit);
+    m_world.reset(); // waits for its jobs
+    m_jobs.reset();
     if (m_imguiReady) {
         SDL_WaitForGPUIdle(m_renderer.device());
         ImGui_ImplSDL3_Shutdown();

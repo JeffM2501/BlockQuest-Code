@@ -46,7 +46,29 @@ StampParseResult parseStampMeta(std::string_view jsonText) {
         m.blend.foundationDepth = b.value("foundation_depth", m.blend.foundationDepth);
         m.blend.levelingRadius = b.value("leveling_radius", m.blend.levelingRadius);
         m.blend.useRamps = b.value("use_ramps", m.blend.useRamps);
+        m.blend.foundationBlock = b.value("foundation_block", m.blend.foundationBlock);
+        if (m.blend.foundationDepth < 0 || m.blend.levelingRadius < 0 || m.blend.levelingRadius > 16) {
+            res.error = m.id + ": blend needs foundation_depth >= 0 and leveling_radius 0..16";
+            return res;
+        }
     }
+    if (j.contains("placement") && j["placement"].is_object()) {
+        const auto& pj = j["placement"];
+        if (pj.contains("biomes") && pj["biomes"].is_array())
+            for (const auto& b : pj["biomes"])
+                if (b.is_string()) m.placement.biomes.push_back(b.get<std::string>());
+        m.placement.weight = pj.value("weight", m.placement.weight);
+        m.placement.maxSlope = pj.value("max_slope", m.placement.maxSlope);
+        if (m.placement.weight < 0.0f || m.placement.maxSlope < 0) {
+            res.error = m.id + ": placement weight and max_slope must be >= 0";
+            return res;
+        }
+    }
+    for (int a = 0; a < 3; ++a)
+        if (m.anchor[a] < 0 || m.anchor[a] >= m.size[a]) {
+            res.error = m.id + ": anchor must lie inside size";
+            return res;
+        }
     if (j.contains("markers")) {
         if (!j["markers"].is_array()) { res.error = m.id + ": 'markers' must be an array"; return res; }
         for (const auto& mj : j["markers"]) {
