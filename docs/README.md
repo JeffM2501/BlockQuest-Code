@@ -1,0 +1,16 @@
+# BlockQuest documentation
+
+Living documentation, updated as each stage lands. Stage 8 consolidates it into
+`ENGINEERING_GUIDE.md` and `ART_GUIDE.md`.
+
+| Doc | What it covers |
+|---|---|
+| [ARCHITECTURE.md](ARCHITECTURE.md) | Folder layout, Premake targets, module map, server-authority boundary |
+| [BUILD.md](BUILD.md) | Prerequisites, setup, generate/build/run/test, multi-client, Linux |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | Pinned third-party versions, licenses, how to upgrade |
+| [VFS_AND_ASSETS.md](VFS_AND_ASSETS.md) | Asset Loader / VFS: mounts, path resolution, Dev vs Release, `.bqpak` |
+| [SCHEMAS.md](SCHEMAS.md) | Voxel bitfield, chunk/stamp binary formats, JSON definitions |
+| [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, handshake, messages, disconnect reasons |
+| [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V pipeline, SDL_GPU binding rules, embedded fallbacks |
+| [decisions/](decisions/) | Architecture Decision Records (ADRs) |
+| [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

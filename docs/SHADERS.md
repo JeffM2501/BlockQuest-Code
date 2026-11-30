@@ -1,0 +1,45 @@
+# Shaders
+
+## Pipeline
+
+```
+code/shaders/<name>.<vert|frag>.hlsl
+    └─ scripts/compile_shaders.ps1 ──► cache/shaders/dxil/<name>.<stage>.dxil    (D3D12)
+                                       cache/shaders/spirv/<name>.<stage>.spv    (Vulkan)
+    └─ ... -Embed ───────────────────► code/embedded/EmbeddedShaders.inc         (fallback, committed)
+```
+
+At runtime the client picks the format its SDL_GPU device supports (DXIL first, then SPIR-V), then
+loads `cache:/shaders/...` and falls back to `embedded:/shaders/...`. The overlay shows which source
+it used. Entry point is always `main`.
+
+## Compiler
+
+The spec calls for **SDL_shadercross**. It has no official release yet (only CI artifacts that
+need a GitHub sign-in), so Stage 0 compiles with Microsoft **DXC** (`cache/tools/dxc`, fetched by
+`setup.ps1`) using profiles `vs_6_0`/`ps_6_0`, plus `-spirv -fspv-target-env=vulkan1.0`. DXC is
+the compiler shadercross itself wraps, and the resource layout below is identical. Once a
+shadercross binary is in `cache/tools/shadercross/`, run `compile_shaders.ps1 -Compiler shadercross`,
+which also adds a path to MSL for Metal.
+See [ADR-0003](decisions/ADR-0003-dxc-until-shadercross.md).
+
+## SDL_GPU resource binding rules (HLSL)
+
+| Stage | Sampled textures / storage | Samplers | Uniform buffers |
+|---|---|---|---|
+| Vertex | `t#, space0` | `s#, space0` | `b#, space1` |
+| Fragment | `t#, space2` | `s#, space2` | `b#, space3` |
+
+Push uniforms with `SDL_PushGPUVertexUniformData` / `SDL_PushGPUFragmentUniformData` (slot = `b#`),
+and set `num_uniform_buffers` etc. in `SDL_GPUShaderCreateInfo` to match.
+
+## Adding a shader
+
+1. Add `code/shaders/foo.vert.hlsl` and `foo.frag.hlsl` (game shaders go in `assets/shaders` from
+   Stage 1 on).
+2. Run `scripts/compile_shaders.ps1`. Add `-Embed` only for engine fallback shaders that must work
+   with an empty cache.
+3. Load them through the VFS as `Renderer::loadShader` does.
+
+Stage 0 ships one debug shader, `debug_triangle`: a rotating vertex-coloured triangle that proves
+the HLSL → cache → VFS → SDL_GPU path.

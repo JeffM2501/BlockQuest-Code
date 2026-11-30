@@ -1,0 +1,42 @@
+-- Vendored third-party libraries built as static libs.
+-- Versions are pinned in docs/DEPENDENCIES.md.
+
+group "External"
+
+project "enet"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "enet")
+    files { path.join(dir, "*.c"), path.join(dir, "include/enet/*.h") }
+    includedirs { path.join(dir, "include") }
+    filter "system:linux"
+        defines { "HAS_SOCKLEN_T=1", "HAS_POLL=1", "HAS_FCNTL=1", "HAS_INET_PTON=1", "HAS_INET_NTOP=1",
+                  "HAS_MSGHDR_FLAGS=1", "HAS_GETADDRINFO=1", "HAS_GETNAMEINFO=1" }
+    filter {}
+
+project "lua"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "lua/src")
+    files { path.join(dir, "*.c"), path.join(dir, "*.h") }
+    removefiles { path.join(dir, "lua.c"), path.join(dir, "luac.c") }
+    filter "system:linux"
+        defines { "LUA_USE_LINUX" }
+    filter {}
+
+if os.target() == "windows" then
+project "imgui"
+    kind "StaticLib"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "imgui")
+    files {
+        path.join(dir, "*.cpp"), path.join(dir, "*.h"),
+        path.join(dir, "backends/imgui_impl_sdl3.*"),
+        path.join(dir, "backends/imgui_impl_sdlgpu3*"),
+    }
+    includedirs { dir, path.join(dir, "backends"), path.join(BQ.ExtDir, "SDL3/include") }
+end
+
+group ""

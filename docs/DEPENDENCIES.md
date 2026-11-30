@@ -1,0 +1,39 @@
+# Dependencies
+
+All third-party code is **vendored** in `code/external/`, pinned, and committed (see
+[ADR-0001](decisions/ADR-0001-vendored-dependencies.md)). Only what we build or include is kept:
+docs, examples, and test suites are stripped.
+
+| Library | Version | Path | Built as | License |
+|---|---|---|---|---|
+| SDL3 | 3.4.20 (`SDL3-devel-3.4.20-VC.zip`) | `external/SDL3` (include + lib/x64) | prebuilt DLL, Client only ([ADR-0002](decisions/ADR-0002-sdl3-prebuilt.md)) | zlib |
+| ENet | 1.3.18 | `external/enet` | premake static lib | MIT |
+| Lua | 5.4.9 | `external/lua/src` | premake static lib (C, minus `lua.c`/`luac.c`) | MIT |
+| sol2 | `develop` branch (Nov 2026 snapshot) | `external/sol2/include` | header-only | MIT |
+| glm | 1.0.3 | `external/glm` | header-only | MIT |
+| EnTT | 3.16.0 (single include) | `external/entt/include` | header-only | MIT |
+| Dear ImGui | 1.93.1-docking | `external/imgui` (+ `backends/imgui_impl_sdl3*`, `imgui_impl_sdlgpu3*`) | premake static lib | MIT |
+| doctest | 2.5.3 | `external/doctest` | single header, Tests only | MIT |
+| nlohmann/json | 3.12.0 | `external/nlohmann/include` | single header | MIT |
+
+Tools:
+
+| Tool | Version | Where | Notes |
+|---|---|---|---|
+| Premake | 5.0.0 | `code/tools/premake/{windows,linux}` | committed |
+| DXC | v1.9.2609 | `cache/tools/dxc` | downloaded by `scripts/setup.ps1` (not committed: ~25 MB) |
+| SDL_shadercross | — | `cache/tools/shadercross` (optional) | no official release yet; see [SHADERS.md](SHADERS.md) |
+
+## Notes
+
+- **sol2:** release 3.3.0 (2022) fails to build on current MSVC/GCC, so we pin a `develop` snapshot.
+  Switch to the next tagged release when one ships.
+- **EnTT 4.0** exists. We stay on 3.16 for API stability through the early stages and will reassess
+  before Stage 2's ECS-heavy work.
+
+## Upgrading a dependency
+
+1. Download the new release from the project's official GitHub/website into `cache/` (not `code/`).
+2. Replace the folder under `external/`, keeping the same trimmed layout.
+3. Update this table, regenerate (`scripts/build.ps1`), run `scripts/run_tests.ps1`, and smoke-test the client.
+4. Commit the dependency bump on its own, with the version in the message.

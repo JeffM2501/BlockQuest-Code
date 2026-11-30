@@ -1,0 +1,138 @@
+-- BlockQuest workspace definition.
+-- Generate with scripts/generate.ps1 (Windows, vs2026) or scripts/generate.sh (Linux, gmake).
+-- All generated project files and build output land in ../cache/build so code/ stays clean.
+
+include "premake/options.lua"
+include "premake/helpers.lua"
+
+BQ = {}
+BQ.CodeDir  = path.getabsolute(_SCRIPT_DIR)
+BQ.CacheDir = path.getabsolute(_OPTIONS["cache-dir"] or path.join(BQ.CodeDir, "../cache"))
+BQ.BuildDir = path.join(BQ.CacheDir, "build")
+BQ.ExtDir   = path.join(BQ.CodeDir, "external")
+BQ.SrcDir   = path.join(BQ.CodeDir, "src")
+
+workspace "BlockQuest"
+    location (BQ.BuildDir)
+    configurations { "Debug", "Dev", "Release" }
+    platforms { "x64" }
+    architecture "x86_64"
+    startproject "Client"
+
+    language "C++"
+    cppdialect "C++20"
+    staticruntime "Off"
+    multiprocessorcompile "On"
+
+    targetdir (path.join(BQ.BuildDir, "bin/%{cfg.buildcfg}-%{cfg.platform}/%{prj.name}"))
+    objdir    (path.join(BQ.BuildDir, "obj/%{cfg.buildcfg}-%{cfg.platform}/%{prj.name}"))
+
+    filter "configurations:Debug"
+        defines { "BQ_DEBUG=1", "BQ_DEV=1" }
+        symbols "On"
+        optimize "Off"
+        runtime "Debug"
+
+    filter "configurations:Dev"
+        defines { "BQ_DEV=1", "NDEBUG" }
+        symbols "On"
+        optimize "Speed"
+        runtime "Release"
+
+    filter "configurations:Release"
+        defines { "BQ_SHIPPING=1", "NDEBUG" }
+        symbols "Off"
+        optimize "Full"
+        runtime "Release"
+
+    filter "system:windows"
+        systemversion "latest"
+        defines { "_CRT_SECURE_NO_WARNINGS", "NOMINMAX", "WIN32_LEAN_AND_MEAN" }
+
+    filter "action:vs*"
+        buildoptions { "/utf-8", "/Zc:__cplusplus", "/Zc:preprocessor" }
+
+    filter "system:linux"
+        pic "On"
+
+    filter {}
+
+include "premake/deps.lua"
+
+-------------------------------------------------------------------------------
+-- Shared: engine-agnostic core (voxel/stamp/item schemas, protocol, VFS, Lua).
+-- Must never depend on SDL or graphics.
+-------------------------------------------------------------------------------
+project "Shared"
+    kind "StaticLib"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "shared/**.h"),
+        path.join(BQ.SrcDir, "shared/**.cpp"),
+    }
+    includedirs { path.join(BQ.SrcDir, "shared") }
+    bq_use_shared_deps()
+
+-------------------------------------------------------------------------------
+-- Server: headless dedicated server (Windows + Linux).
+-------------------------------------------------------------------------------
+project "Server"
+    kind "ConsoleApp"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "server/**.h"),
+        path.join(BQ.SrcDir, "server/**.cpp"),
+    }
+    includedirs { path.join(BQ.SrcDir, "shared"), path.join(BQ.SrcDir, "server") }
+    links { "Shared" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+
+-------------------------------------------------------------------------------
+-- Tests: doctest runner for Shared systems (Windows + Linux).
+-------------------------------------------------------------------------------
+project "Tests"
+    kind "ConsoleApp"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "tests/**.h"),
+        path.join(BQ.SrcDir, "tests/**.cpp"),
+    }
+    includedirs {
+        path.join(BQ.SrcDir, "shared"),
+        path.join(BQ.SrcDir, "tests"),
+    }
+    externalincludedirs { path.join(BQ.ExtDir, "doctest") }
+    links { "Shared" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+    debugdir (BQ.CodeDir)
+
+-------------------------------------------------------------------------------
+-- Client: SDL3 + SDL_GPU game client (Windows).
+-------------------------------------------------------------------------------
+if os.target() == "windows" then
+project "Client"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "client/**.h"),
+        path.join(BQ.SrcDir, "client/**.cpp"),
+    }
+    includedirs {
+        path.join(BQ.SrcDir, "shared"),
+        path.join(BQ.SrcDir, "client"),
+        path.join(BQ.CodeDir, "embedded"),
+    }
+    links { "Shared", "imgui" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+    bq_use_sdl3()
+    bq_use_imgui()
+    debugdir (BQ.CodeDir)
+
+    filter "configurations:Debug or configurations:Dev"
+        kind "ConsoleApp"   -- keep a console for logs during development
+    filter "configurations:Release"
+        kind "WindowedApp"
+    filter {}
+end

@@ -1,0 +1,13 @@
+# All build output goes to ../cache/build; these guard against stray generation.
+/build/
+/bin/
+/obj/
+.vs/
+*.sln
+*.slnx
+*.vcxproj
+*.vcxproj.filters
+*.vcxproj.user
+Makefile
+*.make
+compile_commands.json
