@@ -48,7 +48,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
-`--third-person` `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
+`--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
@@ -57,18 +57,38 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 When connected, the client is server-authoritative: it predicts locally, the server decides, and F
 asks the server for fly mode (allowed by default on Dev servers).
 
-**Client controls:** WASD move, Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip,
-P / O next/previous POI, F1 toggle overlay. The cursor stays free for the UI; **hold the right
-mouse button to look** (the cursor hides and comes back where it was). V or F5 first/third person.
-Mouse wheel back leaves first person and pulls the camera out (1.5–8 m); wheel forward from the
-closest distance returns to first person. Keys drive the player unless a text field has focus.
+**Client controls (MMO-style camera):** W/S move, A/D turn (strafe while the right button is
+held), Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip, P / O next/previous POI
+(offline only), F1 toggle overlay. The cursor stays free for the UI. In the world:
 
-**Gameplay (connected, Stage 3):** I inventory, C crafting, hold E to gather a node or press E to
-open a chest, 1–9 select a hotbar slot, left-click in the world to place the selected prop (at the crosshair), X to pick up your
-prop. In the inventory: drag to move, shift-drag to split, right-click for a menu (add to hotbar / put
-in hotbar slot N, which swaps; move to bag; equip/unequip; split stack).
-The overlay shows FPS + frame graph, position/biome, the block under the crosshair, streaming and
+| Mouse | Does |
+|---|---|
+| Left-drag | orbit the camera around the character (it keeps facing its way; the camera swings back behind once you move) |
+| Right-drag | steer: the character turns to face the camera and turns with the mouse |
+| Both buttons | run forward |
+| Left click | place the placeable armed from the action bar (shift: keep it armed) |
+| Right click | while placing: cancel (Esc too) |
+| Wheel | zoom 1.5–15 m; forward past the closest distance into first person, back out of it |
+
+The cursor hides while a button is held and comes back where it was pressed. V or F5 also toggles
+first/third person. Third person starts by default (`--first-person` to change); in third person
+the block under the cursor is targeted, in first person the one under the crosshair. Keys drive
+the player unless a text field has focus.
+
+**Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, hold E to gather a node or
+press E to open a chest, X to pick up your prop. **Action bar** (bottom, keys 1–9, 0, -, =):
+buttons hold actions (Interact, Pick Up, Inventory, Crafting, Fly, Camera) or placeables. Click a
+button or press its key; a placeable arms it (ghost outline at the cursor, left click places).
+Drag actions from the Actions window (K) and placeables from the inventory onto it, drag buttons
+to swap them, right-click one to clear it. The server keeps each character's bar
+(`cache/server/actionbars/<name>.json`), so it comes back next time you join with that name.
+In the inventory: drag to move, shift-drag to split, right-click for a menu (add to action bar or
+place, for placeables; equip/unequip; split stack).
+The overlay shows FPS + frame graph, position/biome, the targeted block, streaming and
 GPU stats, the nearest POI with its markers, and settings (view radius, sun, FOV, wireframe).
+While it's on, workbenches, forges, runeforges, campfires and lanterns within 16 m get a floating
+label with their distance from the camera. Stations are green when close enough to craft with
+(4 blocks) and yellow otherwise; campfires and lanterns are white.
 
 ## Firewall note
 

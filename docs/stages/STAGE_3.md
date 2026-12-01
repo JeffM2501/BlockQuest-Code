@@ -114,12 +114,10 @@ person yet; the same loop runs in the loopback tests through the real protocol.
   step, so walking down (or up) a partial block looked instant. Physics stays identical to the
   server's; the client puts the jump into a render-only height offset that eases out over
   ~0.2 s (camera and own body). Jumps, falls and flying are unaffected.
-- **Third-person camera** (brought forward from Stage 4's "toggleable first-person"): V or F5
-  toggles, over the right shoulder at 4 m (mouse wheel 1.5–8 m; scrolling back from first person
-  enters it, scrolling in past 1.5 m leaves it), pulled in when terrain is in the way and eased
-  back out. Your own avatar and gear are drawn. Targeting casts from the camera
-  through the crosshair but only accepts blocks within the server's reach of the player's head,
-  so what's outlined is what the server allows. `--third-person` starts in it.
+- **Third-person camera** (brought forward from Stage 4's "toggleable first-person"): pulled in
+  when terrain is in the way and eased back out; your own avatar and gear are drawn. Targeting
+  casts from the camera but only accepts blocks within the server's reach of the player's head,
+  so what's outlined is what the server allows. Later reworked into the MMO-style camera below.
 - **Couldn't place a workbench:** the starter kit put the stations in bag slots 12-14, outside the
   hotbar (1-9), and placement refused partial-height ground, which covers most of the plains.
   The kit now starts with the five placeables on hotbar 1-5. On partial or ramp terrain the prop
@@ -131,13 +129,38 @@ person yet; the same loop runs in the loopback tests through the real protocol.
   now opens a menu: add to the first free hotbar slot, put in hotbar slot N (swaps; each entry
   names what's there), move a hotbar item back to the bag, select, equip/unequip, split stack.
   Each entry sends the existing Move/Equip actions. Drags also show the item's swatch now.
-- **Free cursor, right-button look:** with the mouse always captured, reaching the UI (debug
-  overlay, inventory) meant releasing it first, which was finicky. The cursor is now always free;
-  holding the right mouse button turns the camera (relative mode, cursor hidden, then put back
-  where it was). A right-button press over a window doesn't start looking, so window right-click
-  menus still work. Placing a prop moved to left-click in the world; targeting stays at the
-  crosshair. Keys reach the game unless a text field has focus, and ImGui keyboard navigation is
-  off so Space can't press a focused button. Tab capture and `--no-capture` are gone.
+- **Free cursor:** with the mouse always captured, reaching the UI (debug overlay, inventory)
+  meant releasing it first, which was finicky. The cursor is now always free and only hides while
+  a mouse button is held in the world (relative mode, then put back where it was pressed). Presses
+  over a window go to the window, so right-click menus still work. Keys reach the game unless a
+  text field has focus, and ImGui keyboard navigation is off so Space can't press a focused
+  button. Tab capture and `--no-capture` are gone.
+- **MMO-style camera** (asked for "more like World of Warcraft"; only the control scheme, nothing
+  of that game's content): third person by default, centred behind the head. Left-drag orbits the
+  camera alone (`m_camYawOffset`; it swings back behind the character once you move), right-drag
+  steers (the character snaps to the camera's direction and turns with the mouse), both buttons
+  run forward. A/D turn, or strafe while steering. The wheel zooms smoothly from 1.5 to 15 m and
+  into or out of first person. In third person the cursor aims (the outline and hint follow it);
+  first person keeps the crosshair. A left click that barely moves places the selected prop.
+  Benchmarks stay first person. The character's facing (`m_yaw`) is what the server gets, so
+  other players see you turn only when you do, not when you orbit.
+- **P / O and the overlay's POI / Spawn buttons broke the online client:** they moved `m_player`
+  (which the predictor overwrites) and cleared `m_spawned`, which nothing set again online, so
+  your body vanished and the overlay said "waiting for terrain" for good. Online they now just
+  say teleporting is offline-only.
+- **Station labels** (debug): with the F1 overlay on, workbenches, forges, runeforges, campfires
+  and lanterns within 16 m show a floating label with the distance; stations are green when
+  within the 4-block crafting reach, campfires and lanterns white. The
+  existing twice-a-second station scan now covers 16 m and records positions as well.
+- **Action bar instead of the hotbar** (ADR-0015, protocol v5): the bag's first row is no longer
+  special. A 12-button bar (1–9, 0, -, =) holds actions (Interact, Pick Up, Inventory, Crafting,
+  Fly, Camera; Stage 4 adds abilities) or shortcuts to placeables, which show the total count and
+  arm placement (left click places, right click / Esc cancels, shift keeps it armed). Fill it from
+  the Actions window (K) or by dragging placeables from the inventory; drag to swap, right-click to
+  clear. The server validates every edit, sends the bar on join (`ActionBarState`) and saves it by
+  character name under `cache/server/actionbars/`. New characters get Interact, Pick Up,
+  Inventory, Crafting and their placeables. `test_action_bar.cpp` covers the model, the message
+  and save/restore across reconnects and a server restart.
 - `play_test.bat` in `code/` builds Dev and starts a loopback server (spawned stations, starter
   kit) and a client.
 

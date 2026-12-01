@@ -116,9 +116,10 @@ bool ClientApp::init() {
 #else
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
-    m_thirdPerson = m_cli.has("third-person");
+    m_thirdPerson = !m_cli.has("first-person"); // third person is the default (--third-person still accepted)
     m_bench.observe = m_cli.has("bench-observe");
     m_bench.active = m_cli.has("bench") || m_bench.observe;
+    if (m_bench.active) m_thirdPerson = false; // benchmarks fly a first-person camera
     m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr(m_bench.observe ? "bench-observe" : "bench", 60)));
     m_bench.minPlayers = static_cast<u32>(std::max(0, m_cli.getIntOr("bench-min-players", 32)));
     const bool vsync = !m_bench.active && !m_cli.has("no-vsync");
@@ -287,6 +288,12 @@ void ClientApp::startWorld(u64 seed) {
 }
 
 void ClientApp::spawnAt(float x, float z) {
+    // Connected, the server owns our position: moving m_player here would only be overwritten by
+    // the predictor, and clearing m_spawned would hide our body for good.
+    if (m_online) {
+        toast("Teleporting is offline-only; the server decides where you are", true);
+        return;
+    }
     const float h = m_world->generator().surfaceHeight(floorToInt(x), floorToInt(z));
     m_player = {};
     m_player.position = {x, h + 1.0f, z};
@@ -297,6 +304,10 @@ void ClientApp::spawnAt(float x, float z) {
 
 void ClientApp::teleportToPoi(int direction) {
     if (m_pois.empty()) return;
+    if (m_online) {
+        spawnAt(0.0f, 0.0f); // explains why it doesn't work
+        return;
+    }
     const int n = static_cast<int>(m_pois.size());
     m_poiIndex = ((m_poiIndex + direction) % n + n) % n;
     const auto& p = m_pois[static_cast<size_t>(m_poiIndex)];
@@ -304,6 +315,7 @@ void ClientApp::teleportToPoi(int direction) {
     const float x = static_cast<float>(p.minX) - 3.0f, z = static_cast<float>(p.minZ) + static_cast<float>(p.sizeZ) * 0.5f;
     spawnAt(x, z);
     m_yaw = kPi * 0.5f; // east, toward the footprint
+    m_camYawOffset = 0.0f;
     m_pitch = -0.1f;
     BQ_LOG_INFO("client", "teleport to POI {}/{}: {}", m_poiIndex + 1, n, describePlacement(p));
 }
@@ -311,9 +323,9 @@ void ClientApp::teleportToPoi(int direction) {
 // ---- input ----------------------------------------------------------------------------------
 
 void ClientApp::setMouseLook(bool on) {
+    if (!on) m_lmbLook = m_rmbLook = false;
     if (on == m_mouseLook) return;
     m_mouseLook = on;
-    if (on) SDL_GetMouseState(&m_lookCursorX, &m_lookCursorY);
     SDL_SetWindowRelativeMouseMode(m_window, on);
     if (!on) SDL_WarpMouseInWindow(m_window, m_lookCursorX, m_lookCursorY);
     ImGuiIO& io = ImGui::GetIO();
@@ -323,6 +335,27 @@ void ClientApp::setMouseLook(bool on) {
 
 bool ClientApp::gameKeysEnabled() const {
     return !m_bench.active && !(m_imguiReady && ImGui::GetIO().WantTextInput);
+}
+
+ClientApp::MoveKeys ClientApp::readMoveKeys(float dt) {
+    MoveKeys k;
+    if (!gameKeysEnabled()) return k;
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
+    const float lr = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    if (m_lmbLook && m_rmbLook && k.fwd == 0.0f) k.fwd = 1.0f; // both buttons: run forward
+    constexpr float kTurnRate = 3.2f;                         // rad/s (~180 deg/s)
+    if (m_rmbLook) k.side = lr;                               // steering with the mouse: A/D strafe
+    else m_yaw += lr * kTurnRate * dt;                        // otherwise A/D turn
+    k.jump = keys[SDL_SCANCODE_SPACE];
+    k.flyDown = keys[SDL_SCANCODE_LCTRL];
+    k.sprint = keys[SDL_SCANCODE_LSHIFT];
+    // The camera swings back behind the character once it moves, unless the left button holds it.
+    if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f)) {
+        m_camYawOffset *= std::exp(-dt / 0.25f);
+        if (std::abs(m_camYawOffset) < 0.001f) m_camYawOffset = 0.0f;
+    }
+    return k;
 }
 
 void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
@@ -339,7 +372,9 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
         case SDL_EVENT_MOUSE_MOTION:
             if (m_mouseLook) {
                 constexpr float sens = 0.0022f;
-                m_yaw += ev.motion.xrel * sens;
+                m_lookTravel += std::abs(ev.motion.xrel) + std::abs(ev.motion.yrel);
+                if (m_rmbLook) m_yaw += ev.motion.xrel * sens; // steer: the character turns with the view
+                else m_camYawOffset = std::remainder(m_camYawOffset + ev.motion.xrel * sens, 2.0f * kPi); // orbit
                 m_pitch = std::clamp(m_pitch - ev.motion.yrel * sens, -1.55f, 1.55f);
             }
             break;
@@ -347,48 +382,64 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             // Scroll back from first person to leave the head; scroll forward past the closest
             // distance to return to it.
             if ((m_mouseLook || !io.WantCaptureMouse) && !m_cameraOverride && !m_bench.active) {
-                constexpr float kMinDist = 1.5f, kMaxDist = 8.0f;
+                constexpr float kMinDist = 1.5f, kMaxDist = 15.0f;
                 if (!m_thirdPerson) {
                     if (ev.wheel.y < 0.0f) {
                         m_thirdPerson = true;
-                        m_camDistance = kMinDist;
-                        m_camCurrent = 0.2f; // ease out from the head
+                        m_camDistance = 3.0f; // eases out from the head (m_camZoom)
                     }
-                } else if (ev.wheel.y > 0.0f && m_camDistance <= kMinDist) {
+                } else if (ev.wheel.y > 0.0f && m_camDistance <= kMinDist + 0.01f) {
                     m_thirdPerson = false;
                 } else {
-                    m_camDistance = std::clamp(m_camDistance - ev.wheel.y * 0.5f, kMinDist, kMaxDist);
+                    const float step = std::max(0.5f, m_camDistance * 0.15f); // finer steps up close
+                    m_camDistance = std::clamp(m_camDistance - ev.wheel.y * step, kMinDist, kMaxDist);
                 }
             }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            // Right button held: mouse look. Left click in the world (not on a window): place.
-            if (m_bench.active || io.WantCaptureMouse) break;
-            if (ev.button.button == SDL_BUTTON_RIGHT) setMouseLook(true);
-            else onGameplayMouse(ev.button.button);
+            // Presses in the world (not on a window) start looking. While looking ImGui gets no
+            // mouse, so a second button always reaches us.
+            if (m_bench.active || (!m_mouseLook && io.WantCaptureMouse)) break;
+            if (ev.button.button == SDL_BUTTON_RIGHT && !m_game.armedItem.empty()) { // right click cancels placing
+                m_game.armedItem.clear();
+                break;
+            }
+            if (!m_mouseLook) { m_lookCursorX = ev.button.x; m_lookCursorY = ev.button.y; } // the cursor returns here
+            if (ev.button.button == SDL_BUTTON_RIGHT) {
+                m_rmbLook = true;
+                m_yaw = cameraYaw(); // the character turns to face where the camera looks
+                m_camYawOffset = 0.0f;
+                setMouseLook(true);
+            } else if (ev.button.button == SDL_BUTTON_LEFT) {
+                m_lmbLook = true;
+                m_lookTravel = 0.0f;
+                setMouseLook(true);
+            }
             break;
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (ev.button.button == SDL_BUTTON_RIGHT) setMouseLook(false);
+        case SDL_EVENT_MOUSE_BUTTON_UP: {
+            // A left press that barely moved is a click: place the selected prop.
+            const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
+            if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
+            if (ev.button.button == SDL_BUTTON_LEFT) m_lmbLook = false;
+            if (m_mouseLook && !m_lmbLook && !m_rmbLook) setMouseLook(false);
+            if (click) onGameplayMouse(SDL_BUTTON_LEFT);
             break;
+        }
         case SDL_EVENT_KEY_UP:
             onGameplayKeyUp(static_cast<int>(ev.key.key));
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
-            if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
+            if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
+            else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
-            else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) {
-                m_thirdPerson = !m_thirdPerson;
-                if (m_thirdPerson) m_camCurrent = 0.2f; // ease out from the head
-            }
-            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C)) onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_1 && ev.key.key <= SDLK_9)))
+            else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
+            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));
+            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) ||
+                                           ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput) {
-                if (ev.key.key == SDLK_F) {
-                    if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
-                    else { m_player.flying = !m_player.flying; m_player.velocity = glm::vec3(0.0f); }
-                }
+                if (ev.key.key == SDLK_F) toggleFly();
                 else if (ev.key.key == SDLK_P) teleportToPoi(1);
                 else if (ev.key.key == SDLK_O) teleportToPoi(-1);
             }
@@ -397,8 +448,29 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
     }
 }
 
+void ClientApp::toggleFly() {
+    if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
+    else {
+        m_player.flying = !m_player.flying;
+        m_player.velocity = glm::vec3(0.0f);
+    }
+}
+
+void ClientApp::toggleCamera() { m_thirdPerson = !m_thirdPerson; } // eases out from the head (m_camZoom)
+
 glm::vec3 ClientApp::viewForward() const {
-    return {std::sin(m_yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(m_yaw) * std::cos(m_pitch)};
+    const float yaw = cameraYaw();
+    return {std::sin(yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(yaw) * std::cos(m_pitch)};
+}
+
+glm::vec2 ClientApp::targetScreenPoint() const {
+    int w = 1, h = 1;
+    SDL_GetWindowSize(m_window, &w, &h);
+    if (!m_thirdPerson || m_cameraOverride) return {static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f};
+    if (m_mouseLook) return {m_lookCursorX, m_lookCursorY};
+    float x = 0.0f, y = 0.0f;
+    SDL_GetMouseState(&x, &y);
+    return {x, y};
 }
 
 glm::vec3 ClientApp::rawFeet() const {
@@ -429,7 +501,17 @@ void ClientApp::noteStep(const CharacterState& before, const CharacterState& aft
 std::optional<RayHit> ClientApp::targetRay(float reach) const {
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const glm::vec3 cam = cameraPosition(), head = eyePosition();
-    auto hit = collision.raycast(cam, viewForward(), reach + glm::length(cam - head));
+    // Ray through targetScreenPoint (same projection as buildFrameView).
+    int w = 1, h = 1;
+    SDL_GetWindowSize(m_window, &w, &h);
+    h = std::max(h, 1);
+    const glm::vec2 sp = targetScreenPoint();
+    const float t = std::tan(glm::radians(m_fov) * 0.5f), aspect = static_cast<float>(w) / static_cast<float>(h);
+    const float nx = sp.x / static_cast<float>(w) * 2.0f - 1.0f, ny = 1.0f - sp.y / static_cast<float>(h) * 2.0f;
+    const glm::vec3 fwd = viewForward();
+    const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
+    const glm::vec3 dir = glm::normalize(fwd + right * (nx * t * aspect) + glm::cross(right, fwd) * (ny * t));
+    auto hit = collision.raycast(cam, dir, reach + glm::length(cam - head));
     if (hit && glm::length(glm::vec3(hit->cell) + 0.5f - head) > reach + 0.87f) return std::nullopt; // the server's reach rule
     return hit;
 }
@@ -440,15 +522,17 @@ void ClientApp::updateCamera(float dt) {
     if (std::abs(m_stepOffset) < 0.001f) m_stepOffset = 0.0f;
 
     const glm::vec3 head = eyePosition();
-    if (!m_thirdPerson) {
+    if (!m_thirdPerson || m_bench.active) {
         m_cameraPos = head;
+        m_camZoom = m_camCurrent = 0.3f; // the next switch to third person eases out from the head
         return;
     }
-    // Over the right shoulder, pulled in when terrain is in the way and eased back out.
-    constexpr float kShoulder = 0.45f, kMargin = 0.3f;
-    const glm::vec3 back = yawRight(m_yaw) * kShoulder - viewForward() * m_camDistance;
-    const float wanted = glm::length(back);
-    const glm::vec3 dir = back / wanted;
+    // Straight back from the head along the view (left-drag orbits it), zoom eased, pulled in when
+    // terrain is in the way and eased back out.
+    constexpr float kMargin = 0.3f;
+    m_camZoom += (m_camDistance - m_camZoom) * (1.0f - std::exp(-dt / 0.12f));
+    const float wanted = m_camZoom;
+    const glm::vec3 dir = -viewForward();
     float allowed = wanted;
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     if (auto hit = collision.raycast(head, dir, wanted + kMargin)) allowed = std::max(0.2f, hit->distance - kMargin);
@@ -469,17 +553,13 @@ void ClientApp::updatePlayer(float dt) {
     // Don't simulate into chunks that haven't arrived yet.
     if (!m_world->columnReadyAt(m_player.position)) return;
 
+    const MoveKeys k = readMoveKeys(dt);
     CharacterInput in;
     in.yaw = m_yaw;
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    if (gameKeysEnabled()) {
-        in.move.y = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
-        in.move.x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
-        in.jump = keys[SDL_SCANCODE_SPACE];
-        in.flyUp = keys[SDL_SCANCODE_SPACE];
-        in.flyDown = keys[SDL_SCANCODE_LCTRL];
-        in.sprint = keys[SDL_SCANCODE_LSHIFT];
-    }
+    in.move = {k.side, k.fwd};
+    in.jump = in.flyUp = k.jump;
+    in.flyDown = k.flyDown;
+    in.sprint = k.sprint;
     m_physicsAccum += std::min(dt, 0.1f);
     int steps = 0;
     while (m_physicsAccum >= kPhysicsStep && steps < 6) {
@@ -567,8 +647,8 @@ FrameView ClientApp::buildFrameView(float time) {
 }
 
 void ClientApp::drawOverlay(float frameMs) {
-    // Crosshair (the online HUD draws its own).
-    if (!m_online) {
+    // Crosshair in first person (the online HUD draws its own).
+    if (!m_online && !m_thirdPerson) {
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         const ImVec2 c{ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f};
         dl->AddLine({c.x - 7, c.y}, {c.x + 7, c.y}, IM_COL32(255, 255, 255, 200), 2.0f);
@@ -613,7 +693,7 @@ void ClientApp::drawOverlay(float frameMs) {
     } else {
         ImGui::TextDisabled("Looking at: nothing within 12 m");
     }
-    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, hold right mouse to look, F1 overlay");
+    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, A/D turn, mouse: left-drag orbit, right-drag steer, both run, F1 overlay");
 
     // World.
     ImGui::SeparatorText("World");

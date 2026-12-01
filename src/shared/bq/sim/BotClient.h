@@ -78,6 +78,7 @@ public:
     const std::map<std::string, f32>& playerStats() const { return m_playerStats; }
     const net::EntityAppearance* appearanceOf(net::NetId id) const;
     const std::vector<net::BlockUpdate>& blockUpdates() const { return m_blockUpdates; }
+    const std::optional<ActionBar>& actionBar() const { return m_actionBar; }
 
 private:
     void handle(const net::Packet& p);
@@ -119,6 +120,7 @@ private:
     std::map<std::string, f32> m_playerStats;
     std::unordered_map<net::NetId, net::EntityAppearance> m_appearances;
     std::vector<net::BlockUpdate> m_blockUpdates;
+    std::optional<ActionBar> m_actionBar;
     // --gather behaviour.
     std::optional<glm::ivec3> m_gatherTarget;
     bool m_gathering = false;

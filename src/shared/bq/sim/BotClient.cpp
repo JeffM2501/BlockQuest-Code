@@ -89,6 +89,9 @@ void BotClient::handle(const net::Packet& p) {
         case net::MessageType::PlayerStats:
             if (auto st = net::decodePlayerStats(p)) m_playerStats = st->stats;
             break;
+        case net::MessageType::ActionBarState:
+            if (auto b = net::decodeActionBarState(p)) m_actionBar = b->bar;
+            break;
         case net::MessageType::EntityAppearance:
             if (auto a = net::decodeEntityAppearance(p)) {
                 ++m_stats.appearances;

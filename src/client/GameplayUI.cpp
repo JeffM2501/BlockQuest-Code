@@ -15,7 +15,9 @@
 #include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <cstring>
 #include <set>
 
 namespace bq::client {
@@ -23,9 +25,21 @@ namespace bq::client {
 namespace {
 
 constexpr double kToastSeconds = 4.0;
-constexpr int kHotbarSlots = 9; // the bag's first row (keys 1-9)
-constexpr i32 kStationReach = 4; // matches the server
+const char* const kBarKeys[kActionBarSlots] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="};
+
+int barSlotForKey(int key) {
+    if (key >= SDLK_1 && key <= SDLK_9) return key - SDLK_1;
+    if (key == SDLK_0) return 9;
+    if (key == SDLK_MINUS) return 10;
+    if (key == SDLK_EQUALS) return 11;
+    return -1;
+}
+constexpr i32 kStationReach = 4;       // matches the server
+constexpr i32 kStationLabelRange = 16; // debug labels (F1 overlay) for stations this close
 const char* const kStations[] = {"workbench", "forge", "runeforge"};
+// Debug labels: the crafting stations first (kStations order), then other placeable props.
+const char* const kLabelled[] = {"workbench", "forge", "runeforge", "campfire", "lantern"};
+constexpr int kCraftStations = static_cast<int>(std::size(kStations));
 
 ImU32 toImColor(u32 rgba, float shade = 1.0f, u8 alpha = 255) {
     auto c = [&](int shift) { return static_cast<u8>(std::clamp(static_cast<float>((rgba >> shift) & 0xFF) * shade, 0.0f, 255.0f)); };
@@ -113,6 +127,9 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
         case net::MessageType::EntityAppearance:
             if (auto a = net::decodeEntityAppearance(p)) m_game.appearances[a->id] = std::move(*a);
             return true;
+        case net::MessageType::ActionBarState:
+            if (auto b = net::decodeActionBarState(p)) m_game.bar = b->bar;
+            return true;
         case net::MessageType::GatherProgress:
             if (auto g = net::decodeGatherProgress(p)) {
                 if (g->state == net::GatherState::Active) {
@@ -149,23 +166,16 @@ void ClientApp::toast(std::string text, bool error) {
 }
 
 void ClientApp::onGameplayKey(int key) {
-    if (key >= SDLK_1 && key <= SDLK_9) {
-        m_game.hotbar = key - SDLK_1;
+    if (const int slot = barSlotForKey(key); slot >= 0) {
+        useBarSlot(slot, key);
         return;
     }
     if (key == SDLK_E) {
-        if (!m_game.target) return;
-        const auto& t = *m_game.target;
-        const BlockDef& def = m_content.blockRegistry.def(t.voxel.material());
-        if (def.loot) sendAction(net::ActionKind::UseBlock, {t.cell.x, t.cell.y, t.cell.z});
-        else if (def.gather) {
-            sendAction(net::ActionKind::GatherStart, {t.cell.x, t.cell.y, t.cell.z});
-            m_game.holdingUse = true;
-        }
+        interact(true);
         return;
     }
-    if (key == SDLK_X && m_game.target) {
-        sendAction(net::ActionKind::PickupProp, {m_game.target->cell.x, m_game.target->cell.y, m_game.target->cell.z});
+    if (key == SDLK_X) {
+        pickupTarget();
         return;
     }
     if (key == SDLK_I) {
@@ -174,32 +184,96 @@ void ClientApp::onGameplayKey(int key) {
     } else if (key == SDLK_C) {
         m_game.showCrafting = !m_game.showCrafting;
         if (m_game.showCrafting) setMouseLook(false);
+    } else if (key == SDLK_K) {
+        m_game.showActions = !m_game.showActions;
+        if (m_game.showActions) setMouseLook(false);
     }
 }
 
 void ClientApp::onGameplayKeyUp(int key) {
-    if (key == SDLK_E && m_game.holdingUse) {
+    if (m_game.holdingUse && (key == SDLK_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey))) {
         m_game.holdingUse = false;
+        m_game.heldBarKey = 0;
         if (m_game.gather) sendAction(net::ActionKind::GatherStop);
         m_game.gather.reset();
     }
 }
 
+// E / the Interact action. Held (a key): releasing it stops gathering, as does looking away.
+// Clicked on the bar: the gather runs to the end unless you move away (the server cancels).
+void ClientApp::interact(bool hold) {
+    const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
+    if (!t) return;
+    const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
+    if (def.loot) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
+    else if (def.gather) {
+        sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});
+        m_game.holdingUse = hold;
+    }
+}
+
+void ClientApp::pickupTarget() {
+    const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
+    if (t) sendAction(net::ActionKind::PickupProp, {t->cell.x, t->cell.y, t->cell.z});
+}
+
 void ClientApp::onGameplayMouse(int button) {
-    // Left click in the world places the selected hotbar prop against the targeted face (the
-    // block under the crosshair). Clicks with anything else selected do nothing.
-    if (button != SDL_BUTTON_LEFT || !m_game.target || !m_game.haveInventory) return;
-    const auto* st = std::get_if<ItemStack>(&m_game.inv.at(m_game.hotbar));
-    const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
-    if (!d || d->category != ItemCategory::Prop) return;
+    // A left click in the world places the placeable armed from the action bar against the
+    // targeted face. Shift keeps it armed for another one.
+    if (button != SDL_BUTTON_LEFT || m_game.armedItem.empty() || !m_game.haveInventory) return;
+    if (!m_game.target) {
+        toast("Point at the ground to place it", true);
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < kInventorySlots && slot < 0; ++i)
+        if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == m_game.armedItem) slot = i;
+    if (slot < 0) {
+        m_game.armedItem.clear();
+        return;
+    }
     const glm::ivec3 at = m_game.target->cell + m_game.target->normal;
-    sendAction(net::ActionKind::PlaceProp, {m_game.hotbar, at.x, at.y, at.z});
+    sendAction(net::ActionKind::PlaceProp, {slot, at.x, at.y, at.z});
+    if (!ImGui::GetIO().KeyShift) m_game.armedItem.clear();
+}
+
+void ClientApp::setBarSlot(int slot, BarKind kind, const std::string& id) {
+    sendAction(net::ActionKind::SetBarSlot, {slot}, {nameOf(kind), kind == BarKind::Empty ? std::string() : id});
+}
+
+void ClientApp::useBarSlot(int slot, int key) {
+    if (!m_game.bar || slot < 0 || slot >= kActionBarSlots) return;
+    const BarSlot& s = (*m_game.bar)[static_cast<size_t>(slot)];
+    if (s.kind == BarKind::Item) {
+        const StackItemDef* d = m_content.items.item(s.id);
+        if (!d) return;
+        if (m_game.armedItem == s.id) m_game.armedItem.clear(); // pressing it again cancels
+        else if (m_game.inv.count(s.id) == 0) toast("No " + d->name + " left", true);
+        else m_game.armedItem = s.id;
+        return;
+    }
+    if (s.kind != BarKind::Action) return;
+    if (s.id == "interact") {
+        interact(key != 0);
+        if (key != 0 && m_game.holdingUse) m_game.heldBarKey = key;
+    } else if (s.id == "pickup") pickupTarget();
+    else if (s.id == "inventory") onGameplayKey(SDLK_I);
+    else if (s.id == "crafting") onGameplayKey(SDLK_C);
+    else if (s.id == "fly") toggleFly();
+    else if (s.id == "camera") toggleCamera();
 }
 
 void ClientApp::updateInteraction(double) {
     m_game.target.reset();
-    if (!m_online) return;
+    if (!m_online) {
+        m_game.lastTarget.reset();
+        return;
+    }
+    // In third person the cursor aims; over a window it aims at nothing (the last world target is
+    // kept, so clicking Interact on the bar still has something to act on).
+    if (m_thirdPerson && !m_mouseLook && ImGui::GetIO().WantCaptureMouse && !m_game.holdingUse) return;
     m_game.target = targetRay(5.5f);
+    m_game.lastTarget = m_game.target;
     // Looking away from the node while holding E cancels the gather.
     if (m_game.holdingUse && m_game.gather &&
         (!m_game.target || m_game.target->cell != glm::ivec3(m_game.gather->x, m_game.gather->y, m_game.gather->z))) {
@@ -240,7 +314,7 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c) {
                 if (m_uiScripts && !a->script.empty())
                     for (auto& line : m_uiScripts->callHookStrings(a->script, "tooltip", {})) out.push_back("    " + line);
             }
-            if (d->category == ItemCategory::Prop) out.push_back("  Place it from the hotbar (1-9)");
+            if (d->category == ItemCategory::Prop) out.push_back("  Put it on the action bar to place it");
         }
     } else if (const auto* g = std::get_if<GearInstance>(&c)) {
         const GearDef* gd = db.gear(g->gear);
@@ -347,7 +421,7 @@ void ClientApp::drawItemSlot(int ref, float size) {
         }
         ImGui::EndDragDropTarget();
     }
-    // Right click: context menu (hotbar shortcuts, equip / unequip, split).
+    // Right click: context menu (action bar shortcut, equip / unequip, split).
     const bool filled = !std::holds_alternative<std::monostate>(c);
     if (hovered && filled && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("slot_menu");
     if (ImGui::BeginPopup("slot_menu")) {
@@ -358,35 +432,21 @@ void ClientApp::drawItemSlot(int ref, float size) {
                 if (std::holds_alternative<std::monostate>(m_game.inv.at(i))) return i;
             return -1;
         };
-        auto hotbarName = [&](int i) {
-            const SlotContent& h = m_game.inv.at(i);
-            if (const auto* s = std::get_if<ItemStack>(&h)) return db.displayName(s->item, s->variant);
-            if (const auto* g = std::get_if<GearInstance>(&h)) {
-                const GearDef* gd = db.gear(g->gear);
-                return gd ? gd->name : g->gear;
-            }
-            return std::string("empty");
-        };
         if (Inventory::isEquip(ref)) {
             if (ImGui::MenuItem("Unequip")) sendAction(net::ActionKind::Unequip, {ref});
         } else {
-            const bool inHotbar = ref < kHotbarSlots;
-            if (inHotbar && ImGui::MenuItem("Select")) m_game.hotbar = ref;
-            if (!inHotbar) {
-                const int free = firstEmpty(0, kHotbarSlots);
-                if (ImGui::MenuItem("Add to hotbar", nullptr, false, free >= 0)) sendAction(net::ActionKind::Move, {ref, free, 0});
-            }
-            if (ImGui::BeginMenu(inHotbar ? "Move to hotbar slot" : "Put in hotbar slot")) {
-                for (int i = 0; i < kHotbarSlots; ++i) {
-                    if (i == ref) continue;
-                    const std::string item = std::to_string(i + 1) + ": " + hotbarName(i);
-                    if (ImGui::MenuItem(item.c_str())) sendAction(net::ActionKind::Move, {ref, i, 0}); // swaps with what's there
-                }
-                ImGui::EndMenu();
-            }
-            if (inHotbar) {
-                const int free = firstEmpty(kHotbarSlots, kInventorySlots);
-                if (ImGui::MenuItem("Move to bag", nullptr, false, free >= 0)) sendAction(net::ActionKind::Move, {ref, free, 0});
+            const auto* st = std::get_if<ItemStack>(&c);
+            const StackItemDef* sd = st ? db.item(st->item) : nullptr;
+            if (sd && sd->category == ItemCategory::Prop && m_game.bar) {
+                const ActionBar& bar = *m_game.bar;
+                const BarSlot entry{BarKind::Item, sd->id};
+                const bool onBar = std::find(bar.begin(), bar.end(), entry) != bar.end();
+                int free = -1;
+                for (int i = 0; i < kActionBarSlots && free < 0; ++i)
+                    if (bar[static_cast<size_t>(i)].kind == BarKind::Empty) free = i;
+                if (ImGui::MenuItem(onBar ? "On the action bar" : "Add to action bar", nullptr, false, !onBar && free >= 0))
+                    setBarSlot(free, BarKind::Item, sd->id);
+                if (ImGui::MenuItem("Place", nullptr, false, true)) m_game.armedItem = sd->id;
             }
             if (std::holds_alternative<GearInstance>(c) && ImGui::MenuItem("Equip")) sendAction(net::ActionKind::Equip, {ref});
             if (count > 1) {
@@ -465,7 +525,7 @@ void ClientApp::drawInventoryWindow() {
         drawItemSlot(i, slot);
     }
     ImGui::Spacing();
-    ImGui::TextDisabled("Hotbar = top row (keys 1-9). Drop onto the bin to discard.");
+    ImGui::TextDisabled("Drag placeables onto the action bar. Drop onto the bin to discard.");
     ImGui::Button("Discard (drop here)", {200, 28});
     if (ImGui::BeginDragDropTarget()) {
         if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("BQ_SLOT")) sendAction(net::ActionKind::Discard, {*static_cast<const int*>(pl->Data), 0});
@@ -661,26 +721,57 @@ void ClientApp::drawCraftingWindow() {
 void ClientApp::drawGameplayHud(const FrameView& view) {
     const double now = ImGui::GetTime();
     updateInteraction(now);
-    // Nearby stations (client-side scan of streamed voxels; the server re-checks).
+    // Stations (client-side scan of streamed voxels; the server re-checks): the ones within reach
+    // enable recipes, and every one within kStationLabelRange gets a debug label.
     if (m_online && now >= m_game.nextStationScan) {
         m_game.nextStationScan = now + 0.5;
         m_game.nearbyStations.clear();
+        m_game.stationCells.clear();
+        constexpr int kKinds = static_cast<int>(std::size(kLabelled));
+        std::array<std::optional<MaterialId>, kKinds> ids{};
+        for (int k = 0; k < kKinds; ++k)
+            if (auto id = m_content.blockRegistry.find(kLabelled[k])) ids[static_cast<size_t>(k)] = *id;
+        std::array<bool, kKinds> near{};
         const glm::vec3 c = m_player.position + glm::vec3(0.0f, 1.0f, 0.0f);
         const i32 cx = floorToInt(c.x), cy = floorToInt(c.y), cz = floorToInt(c.z);
-        for (const char* name : kStations) {
-            const auto id = m_content.blockRegistry.find(name);
-            if (!id) continue;
-            bool found = false;
-            for (i32 y = cy - kStationReach; y <= cy + kStationReach && !found; ++y)
-                for (i32 z = cz - kStationReach; z <= cz + kStationReach && !found; ++z)
-                    for (i32 x = cx - kStationReach; x <= cx + kStationReach && !found; ++x)
-                        found = m_world->voxelAt(x, y, z).material() == *id;
-            if (found) m_game.nearbyStations.push_back(name);
-        }
+        constexpr i32 r = kStationLabelRange;
+        for (i32 y = cy - r; y <= cy + r; ++y)
+            for (i32 z = cz - r; z <= cz + r; ++z)
+                for (i32 x = cx - r; x <= cx + r; ++x) {
+                    const auto m = m_world->voxelAt(x, y, z).material();
+                    for (int k = 0; k < kKinds; ++k) {
+                        if (!ids[static_cast<size_t>(k)] || m != *ids[static_cast<size_t>(k)]) continue;
+                        const bool inReach = k < kCraftStations && std::abs(x - cx) <= kStationReach && std::abs(y - cy) <= kStationReach &&
+                                             std::abs(z - cz) <= kStationReach;
+                        near[static_cast<size_t>(k)] = near[static_cast<size_t>(k)] || inReach;
+                        m_game.stationCells.push_back({{x, y, z}, k, inReach});
+                    }
+                }
+        for (int k = 0; k < kCraftStations; ++k)
+            if (near[static_cast<size_t>(k)]) m_game.nearbyStations.push_back(kStations[k]);
     }
+    if (!m_online) m_game.stationCells.clear();
     if (m_uiScripts) m_uiScripts->pollHotReload();
 
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    // Debug labels over stations (with the F1 overlay): green when close enough to craft with.
+    if (m_showOverlay) {
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        for (const auto& s : m_game.stationCells) {
+            const glm::vec3 p = glm::vec3(s.cell) + glm::vec3(0.5f, 1.35f, 0.5f);
+            const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+            if (clip.w <= 0.1f) continue;
+            const float sx = (clip.x / clip.w * 0.5f + 0.5f) * ds.x, sy = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y;
+            if (sx < 0.0f || sy < 0.0f || sx > ds.x || sy > ds.y) continue;
+            const BlockDef& def = m_content.blockRegistry.def(m_world->voxelAt(s.cell.x, s.cell.y, s.cell.z).material());
+            std::string text = def.name + "  " + std::to_string(static_cast<int>(glm::length(p - view.cameraPos) + 0.5f)) + " m";
+            if (!text.empty()) text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+            const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+            const ImVec2 a{sx - ts.x * 0.5f - 4.0f, sy - ts.y - 2.0f};
+            bg->AddRectFilled(a, {a.x + ts.x + 8.0f, a.y + ts.y + 4.0f}, IM_COL32(0, 0, 0, 150), 3.0f);
+            bg->AddText({a.x + 4.0f, a.y + 2.0f}, s.inReach ? IM_COL32(140, 255, 150, 255) : s.kind < kCraftStations ? IM_COL32(255, 225, 140, 255) : IM_COL32(225, 230, 240, 255), text.c_str());
+        }
+    }
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     // Toasts, bottom-left upward.
     while (!m_game.toasts.empty() && m_game.toasts.front().until < now) m_game.toasts.pop_front();
@@ -707,8 +798,7 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         };
         const BlockDef& def = m_content.blockRegistry.def(m_game.target->voxel.material());
         outline(m_game.target->cell, IM_COL32(255, 255, 255, 160));
-        const auto* st = m_game.haveInventory ? std::get_if<ItemStack>(&m_game.inv.at(m_game.hotbar)) : nullptr;
-        const StackItemDef* sel = st ? m_content.items.item(st->item) : nullptr;
+        const StackItemDef* sel = m_game.armedItem.empty() ? nullptr : m_content.items.item(m_game.armedItem);
         const bool placing = sel && sel->category == ItemCategory::Prop;
         if (placing) {
             // Mirrors the server: on partial-height / ramp terrain the prop takes the partial's
@@ -727,13 +817,24 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         else if (def.gather)
             hint = "Hold E: gather " + def.name +
                    (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
-        if (placing) hint += std::string(hint.empty() ? "" : "   ") + "Left click: place " + sel->name;
+        if (placing) hint = "Left click: place " + sel->name + "   Right click / Esc: cancel";
         if (!hint.empty()) {
             const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
-            dl->AddText({ds.x * 0.5f - ts.x * 0.5f, ds.y * 0.5f + 18.0f}, IM_COL32(255, 255, 255, 220), hint.c_str());
+            const glm::vec2 at = targetScreenPoint();
+            dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 255, 255, 220), hint.c_str());
         }
     }
-    if (m_online) {
+    // Armed but pointing at nothing placeable: say what's armed next to the cursor.
+    if (!m_game.armedItem.empty() && !m_game.target) {
+        if (const StackItemDef* sel = m_content.items.item(m_game.armedItem)) {
+            const std::string hint = "Placing " + sel->name + ": point at the ground   (right click / Esc: cancel)";
+            const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
+            const glm::vec2 at = targetScreenPoint();
+            dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 230, 160, 230), hint.c_str());
+        }
+    }
+    if (!m_game.armedItem.empty() && m_game.haveInventory && m_game.inv.count(m_game.armedItem) == 0) m_game.armedItem.clear();
+    if (m_online && !m_thirdPerson) {
         dl->AddLine({ds.x * 0.5f - 6, ds.y * 0.5f}, {ds.x * 0.5f + 6, ds.y * 0.5f}, IM_COL32(255, 255, 255, 200), 1.5f);
         dl->AddLine({ds.x * 0.5f, ds.y * 0.5f - 6}, {ds.x * 0.5f, ds.y * 0.5f + 6}, IM_COL32(255, 255, 255, 200), 1.5f);
     }
@@ -744,34 +845,156 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         dl->AddRectFilled({x, by}, {x + w, by + h}, IM_COL32(0, 0, 0, 160), 3.0f);
         dl->AddRectFilled({x + 2, by + 2}, {x + 2 + (w - 4) * std::clamp(prog, 0.0f, 1.0f), by + h - 2}, IM_COL32(120, 220, 120, 230), 2.0f);
     }
-    // Hotbar: the bag's first row.
-    if (m_online && m_game.haveInventory) {
-        const float s = 40.0f, gap = 4.0f, total = 9 * s + 8 * gap, x0 = ds.x * 0.5f - total * 0.5f, y0 = ds.y - s - 12.0f;
-        for (int i = 0; i < 9; ++i) {
-            const float x = x0 + static_cast<float>(i) * (s + gap);
-            dl->AddRectFilled({x, y0}, {x + s, y0 + s}, IM_COL32(20, 20, 24, 170), 4.0f);
-            const bool selected = i == m_game.hotbar;
-            dl->AddRect({x, y0}, {x + s, y0 + s}, selected ? IM_COL32(255, 220, 120, 255) : IM_COL32(110, 110, 120, 200), 4.0f, 0, selected ? 2.5f : 1.0f);
-            const SlotContent& c = m_game.inv.at(i);
-            u32 color = 0, count = 0;
-            if (const auto* st = std::get_if<ItemStack>(&c)) {
-                if (const MaterialDef* m = m_content.items.material(st->variant)) color = m->color;
-                else if (const StackItemDef* d = m_content.items.item(st->item)) color = d->color;
-                count = st->count;
-            } else if (const auto* g = std::get_if<GearInstance>(&c); g && !g->parts.empty()) {
-                if (const MaterialDef* m = m_content.items.material(g->parts.front().material)) color = m->color;
-            }
-            if (color) dl->AddRectFilled({x + 8, y0 + 8}, {x + s - 8, y0 + s - 8}, toImColor(color), 3.0f);
-            const std::string key = std::to_string(i + 1);
-            dl->AddText({x + 3, y0 + 1}, IM_COL32(200, 200, 200, 200), key.c_str());
-            if (count > 1) {
-                const std::string n = std::to_string(count);
-                dl->AddText({x + s - ImGui::CalcTextSize(n.c_str()).x - 3, y0 + s - 16}, IM_COL32(255, 255, 255, 255), n.c_str());
-            }
-        }
-    }
+    drawActionBar();
     drawInventoryWindow();
     drawCraftingWindow();
+    drawActionsWindow();
+}
+
+// ---- action bar (ADR-0015) ---------------------------------------------------------------------
+
+void ClientApp::drawActionBar() {
+    if (!m_online || !m_game.bar) return;
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    const float s = 44.0f, gap = 4.0f, pad = 6.0f;
+    const float w = kActionBarSlots * s + (kActionBarSlots - 1) * gap + 2 * pad;
+    ImGui::SetNextWindowPos({ds.x * 0.5f - w * 0.5f, ds.y - s - 2 * pad - 8.0f});
+    ImGui::SetNextWindowSize({w, s + 2 * pad});
+    ImGui::SetNextWindowBgAlpha(0.35f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {pad, pad});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {gap, gap});
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
+                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##actionbar", nullptr, flags)) {
+        const ActionBar& bar = *m_game.bar;
+        ImDrawList* dl = ImGui::GetWindowDrawList();
+        for (int i = 0; i < kActionBarSlots; ++i) {
+            if (i) ImGui::SameLine();
+            const BarSlot& slot = bar[static_cast<size_t>(i)];
+            ImGui::PushID(i);
+            const ImVec2 p0 = ImGui::GetCursorScreenPos(), p1{p0.x + s, p0.y + s};
+            // Fires on release over the button, so starting a drag doesn't trigger it.
+            const bool pressed = ImGui::InvisibleButton("btn", {s, s});
+            const bool hovered = ImGui::IsItemHovered();
+            if (pressed && !ImGui::GetDragDropPayload()) useBarSlot(i, 0);
+            if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right) && slot.kind != BarKind::Empty) setBarSlot(i, BarKind::Empty, {});
+
+            // What's on it.
+            u32 color = 0;
+            std::string name, desc;
+            u32 count = 0;
+            bool usable = true;
+            if (slot.kind == BarKind::Action) {
+                if (const ActionDef* a = findAction(slot.id)) {
+                    color = a->color;
+                    name = a->name;
+                    desc = a->description;
+                }
+                const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
+                if (slot.id == "interact") {
+                    const BlockDef* def = t ? &m_content.blockRegistry.def(t->voxel.material()) : nullptr;
+                    usable = def && (def->gather || def->loot);
+                } else if (slot.id == "pickup") usable = t.has_value();
+                else if (slot.id == "fly") usable = m_net.welcome() && m_net.welcome()->allowFly;
+            } else if (slot.kind == BarKind::Item) {
+                if (const StackItemDef* d = m_content.items.item(slot.id)) {
+                    color = d->color;
+                    name = d->name;
+                    desc = "Arm it, then left click the ground to place it (shift: keep placing).";
+                }
+                count = m_game.haveInventory ? m_game.inv.count(slot.id) : 0;
+                usable = count > 0;
+            }
+            const bool armed = slot.kind == BarKind::Item && m_game.armedItem == slot.id;
+            dl->AddRectFilled(p0, p1, IM_COL32(18, 18, 22, 210), 5.0f);
+            if (color) {
+                const float in = 5.0f;
+                dl->AddRectFilled({p0.x + in, p0.y + in}, {p1.x - in, p1.y - in}, toImColor(color, usable ? 1.0f : 0.35f), 4.0f);
+                // Initials of the name, like the inventory swatches.
+                std::string abbr;
+                for (size_t k = 0; k < name.size() && abbr.size() < 2; ++k)
+                    if (k == 0 || name[k - 1] == ' ') abbr += name[k];
+                const ImVec2 ts = ImGui::CalcTextSize(abbr.c_str());
+                dl->AddText({p0.x + (s - ts.x) * 0.5f, p0.y + (s - ts.y) * 0.5f}, usable ? IM_COL32(255, 255, 255, 235) : IM_COL32(170, 170, 170, 160), abbr.c_str());
+            }
+            dl->AddRect(p0, p1, armed ? IM_COL32(120, 255, 140, 255) : hovered ? IM_COL32(255, 220, 120, 255) : IM_COL32(100, 100, 112, 220),
+                        5.0f, 0, armed ? 2.5f : 1.0f);
+            dl->AddText({p0.x + 3, p0.y + 1}, IM_COL32(210, 210, 210, 220), kBarKeys[i]);
+            if (slot.kind == BarKind::Item) {
+                const std::string n = std::to_string(count);
+                dl->AddText({p1.x - ImGui::CalcTextSize(n.c_str()).x - 3, p1.y - 16}, count ? IM_COL32(255, 255, 255, 255) : IM_COL32(255, 110, 100, 255), n.c_str());
+            }
+
+            // Drag between buttons to swap; drop actions (Actions window) or placeables (inventory) on it.
+            if (slot.kind != BarKind::Empty && ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload("BQ_BAR", &i, sizeof(int));
+                ImGui::TextUnformatted(name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget()) {
+                if (const ImGuiPayload* pl = ImGui::AcceptDragDropPayload("BQ_BAR")) {
+                    const int from = *static_cast<const int*>(pl->Data);
+                    if (from != i) sendAction(net::ActionKind::SwapBarSlots, {from, i});
+                } else if (const ImGuiPayload* pa = ImGui::AcceptDragDropPayload("BQ_ACTION")) {
+                    setBarSlot(i, BarKind::Action, static_cast<const char*>(pa->Data));
+                } else if (const ImGuiPayload* pi = ImGui::AcceptDragDropPayload("BQ_SLOT")) {
+                    const int from = *static_cast<const int*>(pi->Data);
+                    const auto* st = Inventory::valid(from) ? std::get_if<ItemStack>(&m_game.inv.at(from)) : nullptr;
+                    const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
+                    if (d && d->category == ItemCategory::Prop) setBarSlot(i, BarKind::Item, d->id);
+                    else toast("Only placeable items go on the action bar", true);
+                }
+                ImGui::EndDragDropTarget();
+            }
+            if (hovered && !name.empty()) {
+                ImGui::BeginTooltip();
+                ImGui::TextColored({1.0f, 0.86f, 0.5f, 1.0f}, "%s  [%s]", name.c_str(), kBarKeys[i]);
+                if (slot.kind == BarKind::Item) ImGui::Text("%u in your bags", count);
+                ImGui::TextWrapped("%s", desc.c_str());
+                ImGui::TextDisabled("Drag to move, right click to clear. K: all actions");
+                ImGui::EndTooltip();
+            } else if (hovered) {
+                ImGui::SetTooltip("Empty: drag an action here (K) or a placeable from the inventory (I)");
+            }
+            ImGui::PopID();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(2);
+}
+
+void ClientApp::drawActionsWindow() {
+    if (!m_game.showActions) return;
+    ImGui::SetNextWindowPos({ImGui::GetIO().DisplaySize.x * 0.5f - 230.0f, 80.0f}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({460, 0}, ImGuiCond_FirstUseEver);
+    if (!ImGui::Begin("Actions (K)", &m_game.showActions)) {
+        ImGui::End();
+        return;
+    }
+    ImGui::TextDisabled("Drag an action onto the bar, or click to add it to the first empty button.");
+    ImGui::Separator();
+    for (const ActionDef& a : actionDefs()) {
+        ImGui::PushID(a.id);
+        ImGui::PushStyleColor(ImGuiCol_Button, toImColor(a.color, 0.85f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImColor(a.color, 1.1f));
+        if (ImGui::Button(a.name, {110, 32}) && m_game.bar) {
+            int free = -1;
+            for (int i = 0; i < kActionBarSlots && free < 0; ++i)
+                if ((*m_game.bar)[static_cast<size_t>(i)].kind == BarKind::Empty) free = i;
+            if (free >= 0) setBarSlot(free, BarKind::Action, a.id);
+            else toast("The action bar is full: right click a button to clear it", true);
+        }
+        ImGui::PopStyleColor(2);
+        if (ImGui::BeginDragDropSource()) {
+            ImGui::SetDragDropPayload("BQ_ACTION", a.id, std::strlen(a.id) + 1);
+            ImGui::TextUnformatted(a.name);
+            ImGui::EndDragDropSource();
+        }
+        ImGui::SameLine();
+        ImGui::TextWrapped("%s", a.description);
+        ImGui::PopID();
+    }
+    ImGui::End();
 }
 
 } // namespace bq::client

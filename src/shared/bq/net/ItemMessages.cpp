@@ -114,6 +114,8 @@ const char* nameOf(ActionKind k) {
         case ActionKind::UseBlock: return "use_block";
         case ActionKind::PlaceProp: return "place_prop";
         case ActionKind::PickupProp: return "pickup_prop";
+        case ActionKind::SetBarSlot: return "set_bar_slot";
+        case ActionKind::SwapBarSlots: return "swap_bar_slots";
     }
     return "unknown";
 }
@@ -372,6 +374,33 @@ std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p) {
     ServerMessage m;
     m.text = r->str();
     if (!finished(*r) || m.text.size() > 512) return std::nullopt;
+    return m;
+}
+
+// ---- ActionBarState -------------------------------------------------------------------------
+Packet encode(const ActionBarState& m) {
+    Packet p;
+    auto w = begin(p, MessageType::ActionBarState);
+    w.u8v(static_cast<u8>(kActionBarSlots));
+    for (const auto& s : m.bar) {
+        w.u8v(static_cast<u8>(s.kind));
+        putId(w, s.kind == BarKind::Empty ? std::string() : s.id);
+    }
+    return p;
+}
+
+std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p) {
+    auto r = open(p, MessageType::ActionBarState);
+    if (!r) return std::nullopt;
+    ActionBarState m;
+    if (r->u8v() != kActionBarSlots) return std::nullopt;
+    for (auto& s : m.bar) {
+        const u8 kind = r->u8v();
+        if (kind > static_cast<u8>(BarKind::Item) || !getId(*r, s.id)) return std::nullopt;
+        s.kind = static_cast<BarKind>(kind);
+        if ((s.kind == BarKind::Empty) != s.id.empty()) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
     return m;
 }
 

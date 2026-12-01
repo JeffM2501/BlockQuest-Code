@@ -4,6 +4,7 @@
 // the loopback integration tests and tools all run the same code.
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/ActionBar.h"
 #include "bq/items/Inventory.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/ServerHost.h"
@@ -14,6 +15,7 @@
 #include "bq/sim/ServerWorld.h"
 #include "bq/worldgen/WorldGenerator.h"
 
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -41,6 +43,9 @@ struct GameServerConfig {
     double timerScale = 1.0;           // scales regrow / chest refill times (tests use small values)
     bool demoGear = false;             // Dev: every joining player wears a full gear set (visual QA)
     bool spawnStations = false;        // Dev play tests: put a workbench, forge and runeforge in front of each joining player
+    // Action bars are saved here as <character name>.json (ADR-0015). Empty: kept in memory for
+    // the server's lifetime only (tests).
+    std::filesystem::path actionBarDir;
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -91,6 +96,7 @@ public:
     const Inventory* inventoryOf(net::NetId id) const;
     Inventory* inventoryOf(net::NetId id);
     const StatMap* statsOf(net::NetId id) const;
+    const ActionBar* actionBarOf(net::NetId id) const;
     EventBus& events() { return m_events; }
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
@@ -121,6 +127,8 @@ private:
         } gather;
         u32 props = 0; // placed props still in the world
         bool stationsPending = false; // spawnStations: place them once the player has settled on loaded ground
+        ActionBar bar;
+        bool barSent = false;         // ActionBarState goes out on the first sync and after edits
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -133,6 +141,9 @@ private:
     void initGameplay();
     void bindScriptApi();
     void initPlayerItems(Player& p);
+    void loadActionBar(Player& p);
+    void saveActionBar(const Player& p);
+    std::filesystem::path actionBarPath(const std::string& name) const;
     void handleAction(Player& p, const net::PlayerAction& a);
     net::ActionResult runAction(Player& p, const net::PlayerAction& a);
     net::ActionResult runWorldAction(Player& p, const net::PlayerAction& a); // gather, chests, props (GameServerWorld.cpp)
@@ -173,6 +184,7 @@ private:
     struct Prop { std::string owner; std::string item; Voxel replaced; }; // replaced: restored on pickup
     std::unordered_map<u64, Prop> m_props; // by packed cell
     u64 m_rngState = 0;
+    std::unordered_map<std::string, ActionBar> m_bars; // by character name: survives reconnects
 public:
     static constexpr float kReach = 5.0f;
     static constexpr u32 kMaxProps = 8;

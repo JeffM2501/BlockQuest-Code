@@ -88,7 +88,7 @@ u32 Inventory::count(const std::string& item, const std::string& variant) const 
 
 bool Inventory::take(const std::string& item, const std::string& variant, u32 n) {
     if (count(item, variant) < n) return false;
-    for (int i = kInventorySlots - 1; i >= 0 && n > 0; --i) { // take from the back so the hotbar keeps its stacks
+    for (int i = kInventorySlots - 1; i >= 0 && n > 0; --i) { // take from the back so the front of the bag keeps its stacks
         auto* st = std::get_if<ItemStack>(&m_bag[static_cast<size_t>(i)]);
         if (!st || st->item != item || st->variant != variant) continue;
         const u32 k = std::min(n, st->count);

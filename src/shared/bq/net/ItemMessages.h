@@ -6,6 +6,7 @@
 // Item ids travel as strings inside inventory messages (owner only, low rate) and as 32-bit
 // FNV hashes inside EntityAppearance (broadcast to everyone nearby). Clients and servers have the
 // same item data because the content hash matched at the handshake.
+#include "bq/items/ActionBar.h"
 #include "bq/items/Inventory.h"
 #include "bq/net/GameMessages.h"
 
@@ -33,6 +34,8 @@ enum class ActionKind : u8 {
     UseBlock = 22,    // ints: x, y, z (open a loot chest)
     PlaceProp = 23,   // ints: bag slot, x, y, z
     PickupProp = 24,  // ints: x, y, z
+    SetBarSlot = 30,   // ints: bar slot; strs: kind ("", "action", "item"), id   (v5)
+    SwapBarSlots = 31, // ints: bar slot a, bar slot b                           (v5)
 };
 const char* nameOf(ActionKind k);
 
@@ -111,6 +114,11 @@ struct ServerMessage {
     std::string text; // toast / chat line (Lua bq.message, loot, etc.)
 };
 
+// The owner's whole action bar: on join and after every accepted edit (12 small entries).
+struct ActionBarState {
+    ActionBar bar;
+};
+
 // Build an appearance from an inventory's equipment.
 EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius);
 
@@ -122,6 +130,7 @@ Packet encode(const GatherProgress& m);
 Packet encode(const BlockUpdate& m);
 Packet encode(const EntityAppearance& m);
 Packet encode(const ServerMessage& m);
+Packet encode(const ActionBarState& m);
 
 std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p);
 std::optional<ActionResult> decodeActionResult(std::span<const u8> p);
@@ -131,5 +140,6 @@ std::optional<GatherProgress> decodeGatherProgress(std::span<const u8> p);
 std::optional<BlockUpdate> decodeBlockUpdate(std::span<const u8> p);
 std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p);
 std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
+std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p);
 
 } // namespace bq::net

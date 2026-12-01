@@ -42,10 +42,16 @@ private:
     void teleportToPoi(int direction);
 
     void handleEvent(const SDL_Event& ev, bool& running);
-    // Mouse look runs only while the right button is held (cursor hidden); otherwise the cursor
-    // is free for the UI. Keys reach the game unless an ImGui text field has focus.
+    // MMO-style mouse: the cursor is free for the UI. Holding a mouse button in the world hides it
+    // and turns the view: left button orbits the camera alone, right button steers the character
+    // (it turns to face the camera), both buttons run forward. setMouseLook(false) ends both.
+    // Keys reach the game unless an ImGui text field has focus.
     void setMouseLook(bool on);
     bool gameKeysEnabled() const;
+    struct MoveKeys { float fwd = 0.0f, side = 0.0f; bool jump = false, flyDown = false, sprint = false; };
+    // Once per frame: movement keys, A/D turning (strafing while the right button is held), and the
+    // camera swinging back behind the character when it moves.
+    MoveKeys readMoveKeys(float dt);
     void updatePlayer(float dt);
     void updateBench(float dt);
     FrameView buildFrameView(float time);
@@ -60,9 +66,13 @@ private:
     glm::vec3 eyePosition() const;
     glm::vec3 cameraPosition() const;
     glm::vec3 viewForward() const;
+    float cameraYaw() const { return m_yaw + m_camYawOffset; }
+    // Window point targeting casts through: the cursor in third person (where it was pressed while
+    // looking), the screen centre in first person.
+    glm::vec2 targetScreenPoint() const;
     void noteStep(const CharacterState& before, const CharacterState& after);
     void updateCamera(float dt);
-    // Block under the crosshair, cast from the camera; only blocks the server would accept
+    // Block under targetScreenPoint, cast from the camera; only blocks the server would accept
     // (within `reach` of the player's head) count.
     std::optional<RayHit> targetRay(float reach) const;
 
@@ -96,6 +106,15 @@ private:
     std::vector<std::string> describeSlot(const SlotContent& c);
     bool stationNearby(const std::string& block) const;
     void onGameplayKey(int key);
+    // Action bar (ADR-0015): the server owns the layout; these run its buttons and send edits.
+    void drawActionBar();
+    void drawActionsWindow();
+    void useBarSlot(int slot, int key); // key: the bar key pressed, 0 for a mouse click
+    void interact(bool hold);           // gather / open the targeted block (E, or the Interact action)
+    void pickupTarget();
+    void toggleFly();
+    void toggleCamera();
+    void setBarSlot(int slot, BarKind kind, const std::string& id);
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -114,17 +133,21 @@ private:
     CharacterState m_player;
     CharacterState m_playerPrev;
     CharacterParams m_params;
-    float m_yaw = 0.0f, m_pitch = -0.15f;
+    float m_yaw = 0.0f, m_pitch = -0.15f; // m_yaw is the character's facing; the camera adds m_camYawOffset
+    float m_camYawOffset = 0.0f;           // left-drag orbit around the character
     float m_physicsAccum = 0.0f;
     bool m_mouseLook = false;
+    bool m_lmbLook = false, m_rmbLook = false;      // which buttons (pressed in the world) are held
+    float m_lookTravel = 0.0f;                        // mouse travel since the left press: small = a click
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
     bool m_showOverlay = true;
     std::vector<PlacedStamp> m_pois;
     int m_poiIndex = -1;
-    bool m_thirdPerson = false;
-    float m_camDistance = 4.0f; // wanted third-person distance (mouse wheel)
-    float m_camCurrent = 4.0f;  // after pulling in for terrain, eased back out
+    bool m_thirdPerson = true;
+    float m_camDistance = 6.0f; // wanted third-person distance (mouse wheel)
+    float m_camZoom = 0.3f;     // eased toward m_camDistance (smooth zoom)
+    float m_camCurrent = 0.3f;  // after pulling in for terrain, eased back out
     glm::vec3 m_cameraPos{0.0f};
     float m_stepOffset = 0.0f;  // render-only height offset that eases out step-up / step-down snaps
 
@@ -197,15 +220,22 @@ private:
         bool showInventory = false, showCrafting = false;
         std::optional<net::GatherProgress> gather;
         double gatherStart = 0.0;
-        std::optional<RayHit> target; // block under the crosshair (online, mouse captured)
-        int hotbar = 0;               // selected hotbar slot (bag 0..8)
-        bool holdingUse = false;      // E held
+        std::optional<RayHit> target;     // block under the cursor / crosshair (online)
+        std::optional<RayHit> lastTarget; // last world target, kept while the cursor is over a window (bar clicks)
+        bool holdingUse = false;          // E (or a bar key bound to Interact) held
+        int heldBarKey = 0;               // that bar key, released = stop gathering
+        std::optional<ActionBar> bar;     // from the server (ActionBarState)
+        std::string armedItem;            // placeable armed from the bar: left click places, right click / Esc cancels
+        bool showActions = false;         // Actions window (K)
         // Crafting selections.
         std::string partId, materialId, gearId;
         std::vector<int> assembleSlots;
         int selectedGear = -1, selectedRune = -1;
         double nextStationScan = 0.0;
         std::vector<std::string> nearbyStations;
+        // Station blocks within kStationLabelRange (debug labels while the overlay is on).
+        struct StationSeen { glm::ivec3 cell; int kind; bool inReach; };
+        std::vector<StationSeen> stationCells;
     } m_game;
 };
 

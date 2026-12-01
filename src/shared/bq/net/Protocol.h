@@ -11,7 +11,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 4; // 4: Stage 3 items, actions, block updates, appearance
+inline constexpr u32 kProtocolVersion = 5; // 4: Stage 3 items, actions, block updates, appearance; 5: action bar
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -62,6 +62,7 @@ enum class MessageType : u8 {
     BlockUpdate = 26,
     EntityAppearance = 27,
     ServerMessage = 28,
+    ActionBarState = 29, // v5 (ItemMessages.h)
 };
 
 struct ClientHello {

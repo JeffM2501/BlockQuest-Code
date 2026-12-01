@@ -1,4 +1,4 @@
-# Network protocol (v4)
+# Network protocol (v5)
 
 ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, and the Stage 3 gameplay messages in `ItemMessages.h`.
 How the messages are used is in [NETCODE.md](NETCODE.md).
@@ -82,6 +82,7 @@ depends only on content, not on the coordinate or the storage mode.
 | `BlockUpdate` | 26 | Stream | `i32 x, y, z, u32 voxel` (17 bytes) |
 | `EntityAppearance` | 27 | Control | `u16 id, u32 glow RGBA, f32 glowRadius, u8 n (≤9), n × {u8 slot, u32 gear, u8 upgrade, u8 np, np × {u32 part, u32 material}}` |
 | `ServerMessage` | 28 | Control | `str text (≤512)`: a toast |
+| `ActionBarState` | 29 | Control, owner | `u8 n (= 12), n × {u8 kind (0 empty, 1 action, 2 item), str id}` (v5): the whole bar, on join and after each accepted edit; an empty slot has an empty id |
 
 **Slot:** `u8 kind`: 0 empty; 1 stack `{str item, str variant, u16 count}`; 2 gear
 `{u64 uid, str gear, u8 np, np × {str slot, str part, str material}, u8 na (≤2), na × str affix, u8 upgrade (≤5)}`.
@@ -103,6 +104,8 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | UseBlock | 22 | x, y, z (loot chests) |
 | PlaceProp | 23 | bag slot, x, y, z |
 | PickupProp | 24 | x, y, z |
+| SetBarSlot | 30 | ints: bar slot 0–11; strs: kind (`""`, `"action"`, `"item"`), id (v5) |
+| SwapBarSlots | 31 | bar slot a, bar slot b (v5) |
 
 Every action gets exactly one `ActionResult`. Inventory, stats and appearance changes follow in
 the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item data ids
@@ -150,6 +153,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_item_messages.cpp` | round trips of every v4 message, appearance built from an inventory, malformed packets rejected |
 | `test_gameplay_loopback.cpp` | two bots over ENet: craft, equip and affix; stats, appearance and glow replicate; bad requests change nothing |
 | `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, props |
+| `test_action_bar.cpp` | `ActionBarState` round trip and malformed packets; edits validated by the server; the bar restored on reconnect and after a server restart |
 
 ## Version history
 
@@ -159,3 +163,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 2 | 1 | the content hash also covers `assets:/stamps` (and `data/worldgen`), since both shape the generated world |
 | 3 | 2 | game messages (input, snapshots, entity lifecycle, chunk stream, corrections). The handshake carries the stream radius, a debug spawn, the entity id and spawn, the AOI radius and fly permission |
 | 4 | 3 | gameplay messages 20–28: actions and results, inventory state and deltas, stats, gather progress, block updates, entity appearance, server messages |
+| 5 | 3 (play tests) | action bar: `ActionBarState` (29), `SetBarSlot` / `SwapBarSlots` actions (30, 31); ADR-0015 |

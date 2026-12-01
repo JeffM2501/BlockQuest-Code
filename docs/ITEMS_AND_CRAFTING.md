@@ -90,8 +90,8 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
   looking away or the node changing cancels.
 - **Chests** are blocks with `loot`. **E** rolls the table into the bag, the block becomes the
   `opened` block, and it refills later.
-- **Props** (workbench, forge, runeforge, campfire, lantern): select one in the hotbar (1–9),
-  left-click in the world to place against the face under the crosshair, **X** to pick it back up. Placement needs air,
+- **Props** (workbench, forge, runeforge, campfire, lantern): press its action bar button to arm
+  it, then left-click to place against the face under the cursor (crosshair in first person), **X** to pick it back up. Placement needs air,
   flat solid ground, reach, nobody standing there, at most 8 props per player, and at least 2 m
   outside every POI footprint. Only the owner can pick a prop up. On partial-height or ramp
   terrain (most gentle ground) the prop takes the partial's place, standing on the full block
@@ -118,17 +118,22 @@ with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table 
 ## UI (Dear ImGui prototype)
 
 - **I** opens the inventory: bag grid, paper doll, stats (base vs final). Drag to move, shift-drag
-  to split, right-click for a slot menu (hotbar shortcuts, equip/unequip, split), drop on the bin to discard. Tooltips show stats, parts,
+  to split, right-click for a slot menu (add to action bar / place, equip/unequip, split), drop on the bin to discard. Tooltips show stats, parts,
   materials, affixes, upgrade level and Lua tooltip lines.
 - **C** opens crafting: Refine, Parts, Assemble (live stat preview from the shared calculator),
   Upgrade, Affix. It shows nearby stations; missing inputs are red.
-- HUD: hotbar, crosshair, targeted-block outline and hint, ghost cell for props, gather progress
+- Debug (F1 overlay on): labels over stations, campfires and lanterns within 16 m; stations are
+  green when in crafting reach.
+- **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions and placeable shortcuts, kept
+  per character by the server. **K** opens the Actions window to drag actions from.
+- HUD: crosshair (first person), targeted-block outline and hint, ghost cell for props, gather progress
   bar, toasts for results and loot.
 - Fly-down moved from **C** to **Ctrl** only.
 
 ## Testing aids (Dev servers)
 
-- `--starter-kit`: every player joins with materials, stations and two runes.
+- `--starter-kit`: every player joins with materials, stations and two runes (a new character's
+  default action bar then lists the five placeables).
 - `--demo-gear`: every player joins wearing a full set in one of three material schemes (visual
   QA, load testing appearance data).
 - `--no-hot-reload`: don't watch `assets:/scripts`.

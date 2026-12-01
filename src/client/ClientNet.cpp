@@ -53,6 +53,8 @@ void ClientApp::beginOnlineSession() {
     m_game.haveInventory = false;
     m_game.appearances.clear();
     m_game.gather.reset();
+    m_game.bar.reset();
+    m_game.armedItem.clear();
     m_params = m_baseParams;
 }
 
@@ -129,17 +131,13 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     const bool allowFly = m_net.welcome() && m_net.welcome()->allowFly;
 
     net::InputCommand cmd;
+    const MoveKeys k = readMoveKeys(dt); // may turn the character (A/D), so read before the yaw
     cmd.yaw = net::quantizeYaw16(m_yaw);
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    if (gameKeysEnabled()) {
-        const int fwd = (keys[SDL_SCANCODE_W] ? 1 : 0) - (keys[SDL_SCANCODE_S] ? 1 : 0);
-        const int side = (keys[SDL_SCANCODE_D] ? 1 : 0) - (keys[SDL_SCANCODE_A] ? 1 : 0);
-        cmd.moveY = static_cast<i8>(fwd * 127);
-        cmd.moveX = static_cast<i8>(side * 127);
-        if (keys[SDL_SCANCODE_SPACE]) cmd.buttons |= net::kButtonJump | net::kButtonFlyUp;
-        if (keys[SDL_SCANCODE_LCTRL]) cmd.buttons |= net::kButtonFlyDown; // C opens crafting (Stage 3)
-        if (keys[SDL_SCANCODE_LSHIFT]) cmd.buttons |= net::kButtonSprint;
-    }
+    cmd.moveY = static_cast<i8>(k.fwd * 127.0f);
+    cmd.moveX = static_cast<i8>(k.side * 127.0f);
+    if (k.jump) cmd.buttons |= net::kButtonJump | net::kButtonFlyUp;
+    if (k.flyDown) cmd.buttons |= net::kButtonFlyDown; // C opens crafting (Stage 3)
+    if (k.sprint) cmd.buttons |= net::kButtonSprint;
     if (m_wantFly && allowFly) cmd.buttons |= net::kButtonFly;
 
     // 60 Hz commands: predicted locally right away, sent in 30 Hz batches with the previous few

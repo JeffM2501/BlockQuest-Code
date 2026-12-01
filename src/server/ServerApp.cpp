@@ -67,6 +67,7 @@ bool ServerApp::init() {
     gc.streamFull = m_cli.has("stream-full");
     gc.testEdits = m_cli.has("test-edits");
     gc.vfs = &m_assets.vfs;
+    gc.actionBarDir = m_assets.paths.cacheRoot / "server" / "actionbars";
 #if !defined(BQ_SHIPPING)
     gc.scriptHotReload = !m_cli.has("no-hot-reload");
     if (m_cli.has("starter-kit")) gc.starterKit = sim::demoStarterKit();

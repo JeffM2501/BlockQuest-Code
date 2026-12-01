@@ -92,5 +92,6 @@ TEST_CASE("item messages: malformed packets are rejected") {
     Packet truncated = encode(BlockUpdate{1, 2, 3, 4});
     truncated.resize(6);
     CHECK_FALSE(decodeBlockUpdate(truncated));
-    CHECK(peekType(Packet{29}) == std::nullopt);
+    CHECK(peekType(Packet{29}) == MessageType::ActionBarState); // v5
+    CHECK(peekType(Packet{30}) == std::nullopt);
 }
