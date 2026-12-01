@@ -49,6 +49,35 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
     c.maxPlayers = j.value("max_players", c.maxPlayers);
     c.tickRate = j.value("tick_rate", c.tickRate);
     c.worldSeed = j.value("world_seed", c.worldSeed);
+    try {
+        if (j.contains("network")) {
+            const auto& n = j["network"];
+            c.network.aoiRadius = n.value("aoi_radius", c.network.aoiRadius);
+            c.network.snapshotBudgetBytes = n.value("snapshot_budget_bytes", c.network.snapshotBudgetBytes);
+            c.network.streamRadiusMax = n.value("stream_radius_max", c.network.streamRadiusMax);
+            c.network.simRadius = n.value("sim_radius", c.network.simRadius);
+            c.network.streamBudgetBytes = n.value("stream_budget_bytes", c.network.streamBudgetBytes);
+            c.network.auditIntervalSeconds = n.value("audit_interval_seconds", c.network.auditIntervalSeconds);
+            c.network.spawnRadius = n.value("spawn_radius", c.network.spawnRadius);
+        }
+        if (j.contains("load_test")) {
+            const auto& l = j["load_test"];
+            c.loadTest.tickAvgMs = l.value("tick_avg_ms", c.loadTest.tickAvgMs);
+            c.loadTest.tickP99Ms = l.value("tick_p99_ms", c.loadTest.tickP99Ms);
+            c.loadTest.downKBps = l.value("down_kbps", c.loadTest.downKBps);
+            c.loadTest.upKBps = l.value("up_kbps", c.loadTest.upKBps);
+            c.loadTest.clientFrameP99Ms = l.value("client_frame_p99_ms", c.loadTest.clientFrameP99Ms);
+        }
+    } catch (const nlohmann::json::exception& e) {
+        if (error) *error = std::string("game.json: ") + e.what();
+        return std::nullopt;
+    }
+    if (c.network.aoiRadius < 16.0f || c.network.aoiRadius > 512.0f || c.network.snapshotBudgetBytes < 64 ||
+        c.network.streamRadiusMax < 2 || c.network.streamRadiusMax > 24 || c.network.simRadius < 1 || c.network.simRadius > 6) {
+        if (error) *error = "game.json: network settings out of range (aoi_radius 16..512, snapshot_budget_bytes >= 64, "
+                            "stream_radius_max 2..24, sim_radius 1..6)";
+        return std::nullopt;
+    }
     if (c.tickRate == 0 || c.maxPlayers == 0) {
         if (error) *error = "game.json: tick_rate and max_players must be > 0";
         return std::nullopt;

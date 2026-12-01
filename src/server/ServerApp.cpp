@@ -5,10 +5,20 @@
 #include "bq/core/Platform.h"
 #include "bq/worldgen/WorldPreview.h"
 
+#include <algorithm>
 #include <map>
 #include <thread>
 
 namespace bq::server {
+
+namespace {
+
+const char* passFail(bool ok) { return ok ? "PASS" : "FAIL"; }
+
+// UDP + IPv4 headers per datagram: ENet's totals don't include them.
+constexpr double kUdpIpHeader = 28.0;
+
+} // namespace
 
 bool ServerApp::init() {
     if (!vfs::initAssetSystem(m_assets, m_cli)) return false;
@@ -24,10 +34,10 @@ bool ServerApp::init() {
 
     // Deterministic world: the seed comes from game.json unless overridden with --seed.
     m_worldSeed = m_cli.has("seed") ? std::stoull(m_cli.getOr("seed", "0")) : m_content.config.worldSeed;
-    m_world = std::make_unique<WorldGenerator>(m_worldSeed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
+    m_previewGen = std::make_unique<WorldGenerator>(m_worldSeed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
     {
         const auto t0 = Clock::now();
-        const auto pois = placementsAround(*m_world, 0, 0, 1024);
+        const auto pois = placementsAround(*m_previewGen, 0, 0, 1024);
         BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x} ({:.0f} ms)", m_worldSeed, pois.size(),
                     placementDigest(pois), secondsSince(t0) * 1000.0);
         for (const auto& p : pois) BQ_LOG_DEBUG("world", "  {}", describePlacement(p));
@@ -42,39 +52,47 @@ bool ServerApp::init() {
     m_tickRate = static_cast<u32>(m_cli.getIntOr("tick-rate", static_cast<int>(cfg.tickRate)));
     if (m_tickRate == 0) m_tickRate = 20;
 
-    net::ServerHostConfig hc;
-    hc.port = static_cast<u16>(m_cli.getIntOr("port", cfg.defaultPort));
-    hc.maxPlayers = static_cast<u32>(m_cli.getIntOr("max-players", static_cast<int>(cfg.maxPlayers)));
-    hc.protocolVersion = net::kProtocolVersion;
-    hc.contentHash = m_content.contentHash;
-    hc.tickRate = m_tickRate;
-    hc.worldSeed = m_worldSeed;
-    hc.serverName = m_cli.getOr("name", cfg.name + " Dev Server");
+    sim::GameServerConfig gc;
+    gc.host.port = static_cast<u16>(m_cli.getIntOr("port", cfg.defaultPort));
+    gc.host.maxPlayers = static_cast<u32>(m_cli.getIntOr("max-players", static_cast<int>(cfg.maxPlayers)));
+    gc.host.protocolVersion = net::kProtocolVersion;
+    gc.host.contentHash = m_content.contentHash;
+    gc.host.tickRate = m_tickRate;
+    gc.host.serverName = m_cli.getOr("name", cfg.name + " Dev Server");
     // --bind 127.0.0.1 keeps local dev runs off the network (and avoids firewall prompts).
-    hc.bindLoopbackOnly = m_cli.getOr("bind", "") == "127.0.0.1";
+    gc.host.bindLoopbackOnly = m_cli.getOr("bind", "") == "127.0.0.1";
+#if defined(BQ_SHIPPING)
+    gc.allowFly = m_cli.has("allow-fly");
+#else
+    gc.allowFly = !m_cli.has("no-fly");
+#endif
+    gc.allowDebugSpawn = m_cli.has("allow-debug-spawn");
+    gc.streamFull = m_cli.has("stream-full");
+    gc.testEdits = m_cli.has("test-edits");
+    BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
+                gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 
-    m_host.onClientJoined = [this](const net::ConnectedClient& c) {
-        const Entity e = m_registry.create();
-        m_registry.emplace<PlayerTag>(e, c.clientId);
-        m_registry.emplace<Transform>(e);
-    };
-    m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason) {
-        auto view = m_registry.view<PlayerTag>();
-        for (auto e : view)
-            if (view.get<PlayerTag>(e).clientId == c.clientId) { m_registry.destroy(e); break; }
-    };
-    return m_host.start(hc);
-}
+    m_jobs = std::make_unique<JobSystem>(static_cast<u32>(std::max(0, m_cli.getIntOr("workers", 0))));
+    m_game = std::make_unique<sim::GameServer>(m_content, m_worldSeed, *m_jobs, gc);
 
-void ServerApp::tick(u64 /*tickIndex*/, double /*now*/) {
-    // Stage 0: no simulation yet. Stage 2 adds movement, AOI and replication here.
+    m_warmup = m_cli.getIntOr("stats-warmup", 15);
+    if (auto csv = m_cli.get("stats-csv")) {
+        m_csv.open(*csv);
+        if (m_csv)
+            m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
+                     "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
+                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s\n";
+        else
+            BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
+    }
+    return m_game->start();
 }
 
 int ServerApp::writeGenPreview() {
     const i32 radius = m_cli.getIntOr("radius", 1024);
     const i32 mpp = m_cli.getIntOr("preview-scale", 2);
     const auto t0 = Clock::now();
-    const auto img = renderWorldPreview(*m_world, 0, 0, radius, mpp);
+    const auto img = renderWorldPreview(*m_previewGen, 0, 0, radius, mpp);
     std::string name = m_cli.getOr("gen-preview", "");
     if (name.empty()) name = "world_preview.png";
     const auto out = m_assets.paths.cacheRoot / "debug" / name;
@@ -83,13 +101,88 @@ int ServerApp::writeGenPreview() {
         BQ_LOG_ERROR("server", "could not write {}", out.string());
         return 1;
     }
-    const auto pois = placementsAround(*m_world, 0, 0, radius);
+    const auto pois = placementsAround(*m_previewGen, 0, 0, radius);
     std::map<std::string, int> byType;
     for (const auto& p : pois) ++byType[p.stamp->meta.id];
     for (const auto& [id, n] : byType) BQ_LOG_INFO("world", "  {} x {}", n, id);
     BQ_LOG_INFO("server", "wrote {}x{} preview ({} m radius, {} POIs) to {} in {:.1f} s", img.width, img.height, radius,
                 pois.size(), out.string(), secondsSince(t0));
     return 0;
+}
+
+void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds) {
+    for (const auto& s : seconds) {
+        m_peakPlayers = std::max(m_peakPlayers, s.players);
+        if (m_csv)
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f}\n", s.time,
+                                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
+                                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
+                                 s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate);
+        if (s.time >= m_warmup && s.players > 0) {
+            m_steady.push_back(s);
+            m_steadyTicks.insert(m_steadyTicks.end(), s.tickSamples.begin(), s.tickSamples.end());
+        }
+        if (static_cast<u64>(s.time) % 10 == 0) {
+            const double down = s.players ? (static_cast<double>(s.wireSent) + kUdpIpHeader * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players : 0.0;
+            const double up = s.players ? (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players : 0.0;
+            BQ_LOG_INFO("stats", "{:.0f}s: {} players | tick avg {:.2f} p99 {:.2f} max {:.2f} ms (sim {:.2f} repl {:.2f} stream {:.2f}) | "
+                                 "per player down {:.1f} up {:.1f} KB/s | {} columns ({} generating) | {:.0f} entities in view",
+                        s.time, s.players, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs, down, up,
+                        s.columnsLoaded, s.generating, s.avgEntitiesKnown);
+        }
+    }
+    if (m_csv) m_csv.flush();
+}
+
+void ServerApp::writeSummary() {
+    if (m_steady.empty()) {
+        BQ_LOG_INFO("stats", "no steady-state samples (players: peak {}, warm-up {:.0f} s)", m_peakPlayers, m_warmup);
+        return;
+    }
+    std::sort(m_steadyTicks.begin(), m_steadyTicks.end());
+    double sum = 0;
+    for (double v : m_steadyTicks) sum += v;
+    const double tickAvg = m_steadyTicks.empty() ? 0.0 : sum / static_cast<double>(m_steadyTicks.size());
+    const double tickP99 = m_steadyTicks.empty() ? 0.0
+                                                 : m_steadyTicks[std::min(m_steadyTicks.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(m_steadyTicks.size())))];
+    const double tickMax = m_steadyTicks.empty() ? 0.0 : m_steadyTicks.back();
+    double down = 0, up = 0, downMax = 0, upMax = 0, players = 0, known = 0, oldest = 0;
+    u64 ticks = 0;
+    double duration = 0.0;
+    for (const auto& s : m_steady) {
+        duration += s.duration;
+        const double d = (static_cast<double>(s.wireSent) + kUdpIpHeader * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players;
+        const double u = (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players;
+        down += d;
+        up += u;
+        downMax = std::max(downMax, d);
+        upMax = std::max(upMax, u);
+        players += s.players;
+        known += s.avgEntitiesKnown;
+        oldest = std::max(oldest, s.maxOldestUpdate);
+        ticks += s.ticks;
+    }
+    const double n = static_cast<double>(m_steady.size());
+    down /= n;
+    up /= n;
+    const auto& t = m_content.config.loadTest;
+    const double tickRate = duration > 0.0 ? static_cast<double>(ticks) / duration : 0.0;
+    const std::string report = std::format(
+        "BlockQuest Stage 2 server summary (steady state: {:.0f} s after {:.0f} s warm-up)\n"
+        "players avg {:.1f}, peak {} | tick rate {:.2f} Hz (target {}) | entities in view avg {:.1f} | stalest entity update {:.2f} s\n"
+        "{} tick avg {:.2f} ms (target <= {:.1f})\n"
+        "{} tick p99 {:.2f} ms (target <= {:.1f}), max {:.2f} ms\n"
+        "{} downstream per player avg {:.2f} KB/s (target <= {:.1f}), worst second {:.2f} KB/s\n"
+        "{} upstream per player avg {:.2f} KB/s (target <= {:.1f}), worst second {:.2f} KB/s\n"
+        "(bandwidth = ENet wire bytes + 28 B UDP/IP header per datagram)\n",
+        n, m_warmup, players / n, m_peakPlayers, tickRate, m_tickRate, known / n, oldest, passFail(tickAvg <= t.tickAvgMs), tickAvg,
+        t.tickAvgMs, passFail(tickP99 <= t.tickP99Ms), tickP99, t.tickP99Ms, tickMax, passFail(down <= t.downKBps), down, t.downKBps,
+        downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
+    BQ_LOG_INFO("stats", "\n{}", report);
+    if (auto path = m_cli.get("summary-out")) {
+        std::ofstream f(*path);
+        f << report;
+    }
 }
 
 int ServerApp::run() {
@@ -113,11 +206,12 @@ int ServerApp::run() {
         double now = secondsSince(start);
         if (runFor > 0 && now >= runFor) break;
 
-        // Network is serviced every loop so handshakes are not quantized to the tick.
-        m_host.service(now, tickIndex, 0);
+        // Network is serviced every loop so handshakes and input are not quantized to the tick.
+        m_game->service(now, tickIndex);
 
         if (now >= nextTick) {
-            tick(tickIndex++, now);
+            m_game->tick(tickIndex++, now);
+            recordSeconds(m_game->takeSeconds());
             nextTick += dt;
             if (now - nextTick > dt * 5) { // fell far behind: resync instead of spiralling
                 ++overruns;
@@ -127,15 +221,15 @@ int ServerApp::run() {
         }
         if (now - lastStatus >= 30.0) {
             lastStatus = now;
-            BQ_LOG_INFO("server", "status: tick {}, {} player(s), {} overrun(s)", tickIndex,
-                        m_host.activeClientCount(), overruns);
+            BQ_LOG_INFO("server", "status: tick {}, {} player(s), {} overrun(s)", tickIndex, m_game->playerCount(), overruns);
         }
         const double sleepFor = nextTick - secondsSince(start);
         if (sleepFor > 0.002) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
-    BQ_LOG_INFO("server", "shutdown requested after {} ticks", tickIndex);
-    m_host.shutdown();
+    BQ_LOG_INFO("server", "shutdown requested after {} ticks ({} overruns)", tickIndex, overruns);
+    writeSummary();
+    m_game->shutdown();
     BQ_LOG_INFO("server", "bye");
     return 0;
 }

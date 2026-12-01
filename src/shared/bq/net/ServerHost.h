@@ -9,6 +9,7 @@
 #include <span>
 #include <string>
 #include <unordered_map>
+#include <vector>
 
 struct _ENetHost;
 struct _ENetPeer;
@@ -33,10 +34,29 @@ struct ConnectedClient {
     bool active = false;          // completed handshake
     bool rejected = false;        // reject sent, waiting for ENet to finish the disconnect
     double connectedAt = 0.0;     // host time (seconds)
+    ClientHello hello;            // what the client asked for (stream radius, debug spawn)
+    // Payload bytes (our messages, excluding ENet/UDP headers) since connect.
+    u64 payloadSent = 0, payloadReceived = 0;
+    u32 messagesSent = 0, messagesReceived = 0;
+};
+
+struct ReceivedMessage {
+    u32 clientId = 0;
+    Packet data;
+};
+
+// Totals as seen on the wire by ENet (payload + ENet protocol headers + acks). The 28-byte
+// UDP/IP header per datagram is not included; datagram counts let reports add it.
+struct HostTraffic {
+    u64 wireBytesSent = 0, wireBytesReceived = 0;
+    u64 datagramsSent = 0, datagramsReceived = 0;
 };
 
 class ServerHost {
 public:
+    // Called during the handshake, before ServerWelcome is sent: fill in game fields (entity id,
+    // spawn). onClientJoined follows right after the welcome went out.
+    std::function<void(const ConnectedClient&, ServerWelcome&)> onPrepareWelcome;
     std::function<void(const ConnectedClient&)> onClientJoined;
     std::function<void(const ConnectedClient&, DisconnectReason)> onClientLeft;
 
@@ -50,6 +70,16 @@ public:
     void service(double nowSeconds, u64 serverTick, u32 timeoutMs = 0);
     // Disconnect every peer with ServerShutdown and flush (bounded wait).
     void shutdown();
+
+    // Game messages. Unreliable messages on Channel::State are sequenced (late ones are dropped).
+    bool send(u32 clientId, Channel channel, const Packet& packet, bool reliable = true);
+    std::vector<ReceivedMessage> takeMessages();
+    const ConnectedClient* client(u32 clientId) const;
+    u32 roundTripMs(u32 clientId) const;
+    // Reliable bytes sent to the client but not yet acknowledged (backpressure for streaming).
+    u32 reliableBytesInFlight(u32 clientId) const;
+    HostTraffic traffic() const { return m_traffic; }
+    void flush();
 
     bool running() const { return m_host != nullptr; }
     size_t activeClientCount() const;
@@ -65,6 +95,10 @@ private:
     ServerHostConfig m_config;
     _ENetHost* m_host = nullptr;
     std::unordered_map<_ENetPeer*, ConnectedClient> m_clients;
+    std::unordered_map<u32, _ENetPeer*> m_peerById;
+    std::vector<ReceivedMessage> m_inbox;
+    HostTraffic m_traffic;
+    u32 m_lastSent = 0, m_lastReceived = 0, m_lastDgSent = 0, m_lastDgReceived = 0;
     u32 m_nextClientId = 1;
     double m_now = 0.0;
 };

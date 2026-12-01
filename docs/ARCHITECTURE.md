@@ -20,6 +20,7 @@ Executables never hard-code these paths. They go through the Asset Loader (see
 | `Shared` | static lib | enet, lua, glm, EnTT, sol2, json | Win, Linux | **never** includes SDL |
 | `Server` | console app | Shared | Win, Linux | headless dedicated server |
 | `Client` | console (Debug/Dev) / windowed (Release) | Shared, SDL3, imgui | Win | game client |
+| `Bots` | console app | Shared | Win, Linux | load-test harness: N simulated players over real ENet |
 | `Tests` | console app | Shared, doctest | Win, Linux | unit + loopback integration tests |
 | `Tools` | — | — | — | added in Stage 7 (or earlier per tool) |
 
@@ -39,12 +40,16 @@ shared/bq/
             WorldGenerator, WorldPreview
   mesh/     ChunkMesher (greedy + shape templates + AO + sky visibility)
   physics/  VoxelCollision, CharacterController
+  sim/      GameServer (authoritative session), ServerWorld, PlayerSim, Replication (AOI),
+            ChunkStreamer, Prediction, Interpolation, BotClient
   net/      Protocol, NetLibrary, ServerHost, ClientConnection
   script/   LuaState (sandboxed sol2 wrapper)
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash)
-server/     main, ServerApp (fixed-rate tick loop, world generator, --gen-preview)
-client/     main, ClientApp (SDL loop, player, overlay, bench), world/ClientWorld (streaming),
-            gpu/Renderer (SDL_GPU: sky, chunk meshes, lights), EmbeddedAssets
+server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
+bots/       main (load-test harness)
+client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session),
+            world/ClientWorld (local or server-driven streaming), gpu/Renderer (sky, chunks,
+            avatars, lights), EmbeddedAssets
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 
@@ -59,8 +64,11 @@ loopback tests and the Stage 2 headless bot harness reuse the real networking co
 ## Authority boundary
 
 - **Server** owns all gameplay state: the world, entities, inventories, combat, and Lua gameplay scripts.
-  Clients send intents (Stage 2+) and receive replicated state filtered by area of interest.
-- **Client** renders, predicts, and interpolates. It runs Lua only for UI/VFX hooks (Stage 3+).
+  Since Stage 2, clients send only input commands and receive replicated state filtered by area of
+  interest. The server decides which chunk columns each client has (see [NETCODE.md](NETCODE.md)).
+- **Client** renders, predicts its own movement (replayed against server snapshots), and
+  interpolates everyone else. It generates terrain locally only for columns the server announces,
+  verified by hash. It runs Lua only for UI/VFX hooks (Stage 3+).
 - **Content agreement:** both sides load `assets:/data` and `assets:/stamps` through the VFS. The
   client sends the content hash in `ClientHello`, and the server rejects any mismatch
   (`ContentMismatch`). With the same seed and content, both generate the same world (ADR-0006).
@@ -75,6 +83,9 @@ AI behaviours, and dungeon triggers. So far Lua only proves the embedding and VF
 Background work (chunk generation, meshing) runs on `JobSystem` workers. Jobs only read immutable,
 shared data (`shared_ptr<const ColumnData>`, the const generator) and hand results back through a
 mutex-guarded queue that the main thread drains once per frame.
+
+The authoritative session (`sim::GameServer`) lives in Shared so the dedicated server, the loopback
+test and tools run identical code; `ServerApp` is only config, the fixed-rate loop and metrics output.
 
 ## Server loop
 

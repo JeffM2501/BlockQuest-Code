@@ -94,6 +94,21 @@ project "Server"
     bq_link_shared_deps()
 
 -------------------------------------------------------------------------------
+-- Bots: headless load-test harness, N simulated players over real ENet (Windows + Linux).
+-------------------------------------------------------------------------------
+project "Bots"
+    kind "ConsoleApp"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "bots/**.h"),
+        path.join(BQ.SrcDir, "bots/**.cpp"),
+    }
+    includedirs { path.join(BQ.SrcDir, "shared") }
+    links { "Shared" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+
+-------------------------------------------------------------------------------
 -- Tests: doctest runner for Shared systems (Windows + Linux).
 -------------------------------------------------------------------------------
 project "Tests"

@@ -1,0 +1,99 @@
+#pragma once
+// Headless simulated player for load testing (docs/LOAD_TESTING.md). A bot is a real ENet client:
+// it does the handshake, sends 60 Hz input commands in 30 Hz batches with redundancy, receives
+// snapshots, entity spawns and the chunk stream (decoded and counted, not meshed), exactly like
+// the game client. It doesn't predict or render: it steers from the server's authoritative
+// position in its snapshots.
+//
+// Behaviour: "hub" bots wander between random points near a hub (crowd worst case: everyone in
+// everyone's area of interest); "explorer" bots walk to far waypoints, streaming new terrain.
+// They sometimes sprint or pause, and jump when they stop making progress.
+#include "bq/net/ClientConnection.h"
+#include "bq/net/GameMessages.h"
+
+#include <glm/vec2.hpp>
+#include <glm/vec3.hpp>
+
+#include <random>
+#include <string>
+#include <unordered_set>
+
+namespace bq::sim {
+
+struct BotConfig {
+    std::string host = "127.0.0.1";
+    u16 port = net::kDefaultPort;
+    std::string name = "bot";
+    u64 contentHash = 0;
+    u8 streamRadius = 6;
+    bool hub = true;
+    glm::vec2 hubCentre{0.0f};
+    float hubRadius = 60.0f;
+    float spread = 600.0f;     // explorers roam within this distance of the origin
+    glm::vec2 spawn{0.0f};
+    u32 seed = 1;
+};
+
+struct BotStats {
+    u64 snapshots = 0, entityUpdates = 0, spawns = 0, despawns = 0;
+    u64 generateTokens = 0, hashInfos = 0, chunkDatas = 0, badChunks = 0, unloadedColumns = 0, corrections = 0;
+    u64 commands = 0, batches = 0;
+    u64 wireSent = 0, wireReceived = 0, datagramsSent = 0, datagramsReceived = 0;
+    double connectedSeconds = 0.0;
+    size_t maxKnown = 0;
+    float distanceWalked = 0.0f;
+};
+
+class BotClient {
+public:
+    explicit BotClient(BotConfig cfg);
+    bool start();
+    // Call every frame: services the connection, handles messages, produces input.
+    void update(double now);
+    void stop();
+
+    net::ConnectionState state() const { return m_conn.state(); }
+    bool connected() const { return m_conn.state() == net::ConnectionState::Connected; }
+    const glm::vec3& position() const { return m_position; }
+    net::NetId entityId() const { return m_entityId; }
+    size_t knownEntities() const { return m_known.size(); }
+    bool knows(net::NetId id) const { return m_known.contains(id); }
+    BotStats stats() const; // includes current wire totals
+    const BotConfig& config() const { return m_cfg; }
+
+private:
+    void handle(const net::Packet& p);
+    void think(double now);
+    net::InputCommand makeCommand(double now);
+    void pickWaypoint();
+
+    BotConfig m_cfg;
+    net::ClientConnection m_conn;
+    std::mt19937 m_rng;
+    net::NetId m_entityId = 0;
+    glm::vec3 m_position{0.0f};
+    bool m_havePosition = false;
+    std::unordered_set<net::NetId> m_known;
+
+    // Input stream.
+    std::vector<net::InputCommand> m_recent; // newest last, for redundancy
+    u32 m_nextSeq = 1;
+    double m_inputClock = -1.0;
+    u32 m_sinceSend = 0;
+
+    // Behaviour.
+    glm::vec2 m_waypoint{0.0f};
+    bool m_sprint = false;
+    double m_pauseUntil = 0.0;
+    double m_jumpUntil = 0.0;
+    double m_progressCheck = 0.0;
+    glm::vec3 m_progressFrom{0.0f};
+    int m_stuckCount = 0;
+    float m_yaw = 0.0f;
+
+    double m_connectedAt = -1.0;
+    BotStats m_stats;
+    u64 m_finalWireSent = 0, m_finalWireReceived = 0, m_finalDgSent = 0, m_finalDgReceived = 0;
+};
+
+} // namespace bq::sim

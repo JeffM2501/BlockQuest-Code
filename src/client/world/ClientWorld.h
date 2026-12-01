@@ -10,6 +10,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/mesh/ChunkMesher.h"
+#include "bq/net/GameMessages.h"
 #include "bq/world/WorldCoords.h"
 #include "bq/worldgen/WorldGenerator.h"
 
@@ -29,6 +30,15 @@ struct ColumnData {
     ColumnCoord coord;
     std::vector<Chunk> chunks;                       // kChunkRows, bottom first
     std::array<i32, kChunkSize * kChunkSize> top{};  // world y of the highest cube block, per x/z
+    std::array<u64, kChunkRows> hashes{};             // Chunk::contentHash per row (network verification)
+};
+
+struct StreamVerifyStats {
+    u64 announced = 0;   // columns the server told us about
+    u64 verified = 0;    // columns whose hashes matched our generation
+    u64 mismatched = 0;  // chunks whose hash differed (we asked for data)
+    u64 downloaded = 0;  // chunks received as data
+    u64 revoked = 0;
 };
 
 struct ReadyMesh {
@@ -71,6 +81,17 @@ public:
     bool columnReadyAt(const glm::vec3& p) const;
     const std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash>& lights() const { return m_lights; }
 
+    // ---- Network mode (Stage 2): the server decides which columns exist ----------------------
+    // Columns are generated only when announced (ColumnInfo), checked against server hashes when
+    // given, replaced by ChunkData when the server sends it, and dropped on ColumnUnload.
+    void setNetworkMode(bool on) { m_network = on; }
+    bool networkMode() const { return m_network; }
+    void authorize(const net::ColumnInfo& info);
+    void revoke(ColumnCoord c);
+    void applyChunkData(Chunk chunk);
+    std::vector<ChunkCoord> takeChunkRequests();
+    const StreamVerifyStats& verifyStats() const { return m_verify; }
+
     void setViewRadius(i32 columns) { m_viewRadius = columns; }
     i32 viewRadius() const { return m_viewRadius; }
     WorldStats stats() const;
@@ -84,6 +105,10 @@ private:
     void scheduleGeneration(ColumnCoord center, const glm::vec3& viewDir);
     void scheduleMeshing(ColumnCoord center);
     void unloadFar(ColumnCoord center);
+    void insertColumn(std::shared_ptr<const ColumnData> col);
+    void verifyPending();
+    void markRemesh(ChunkCoord c);
+    void dropColumn(ColumnCoord c);
 
     const GameContent& m_content;
     JobSystem& m_jobs;
@@ -107,6 +132,18 @@ private:
     std::vector<GenResult> m_genResults;
     std::vector<MeshResult> m_meshResults;
     double m_lastGenMs = 0.0, m_lastMeshMs = 0.0;
+
+    // Network mode.
+    bool m_network = false;
+    std::unordered_set<ColumnCoord, ColumnCoordHash> m_authorized;
+    struct Expected {
+        std::array<u64, kChunkRows> hashes{};
+        int waitFrames = 0; // edited columns: give the pushed ChunkData a moment to arrive first
+    };
+    std::unordered_map<ColumnCoord, Expected, ColumnCoordHash> m_expected;
+    std::unordered_map<ChunkCoord, Chunk, ChunkCoordHash> m_overrides; // server data, kept while authorized
+    std::vector<ChunkCoord> m_requests;
+    StreamVerifyStats m_verify;
 };
 
 } // namespace bq::client

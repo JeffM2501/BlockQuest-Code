@@ -7,6 +7,7 @@
 
 #include <optional>
 #include <string>
+#include <vector>
 
 struct _ENetHost;
 struct _ENetPeer;
@@ -34,6 +35,17 @@ public:
     DisconnectReason lastDisconnectReason() const { return m_lastReason; }
     u32 roundTripMs() const;
 
+    // Game messages (after the handshake). Unreliable messages on Channel::State are sequenced.
+    bool send(Channel channel, const Packet& packet, bool reliable = true);
+    std::vector<Packet> takeMessages();
+    u64 payloadSent() const { return m_payloadSent; }
+    u64 payloadReceived() const { return m_payloadReceived; }
+    // ENet wire totals for this connection (payload + ENet headers + acks).
+    u64 wireBytesSent() const;
+    u64 wireBytesReceived() const;
+    u64 datagramsSent() const;
+    u64 datagramsReceived() const;
+
 private:
     void handleReceive(std::span<const u8> data);
     void teardown();
@@ -48,6 +60,8 @@ private:
     DisconnectReason m_lastReason = DisconnectReason::Unknown;
     double m_connectStarted = 0.0;
     u32 m_connectTimeoutMs = 5000;
+    std::vector<Packet> m_inbox;
+    u64 m_payloadSent = 0, m_payloadReceived = 0;
 };
 
 } // namespace bq::net

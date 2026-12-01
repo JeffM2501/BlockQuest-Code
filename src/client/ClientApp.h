@@ -4,6 +4,8 @@
 #include "bq/game/GameContent.h"
 #include "bq/net/ClientConnection.h"
 #include "bq/physics/CharacterController.h"
+#include "bq/sim/Interpolation.h"
+#include "bq/sim/Prediction.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/worldgen/StampPlacer.h"
 #include "gpu/Renderer.h"
@@ -42,6 +44,16 @@ private:
 
     glm::vec3 eyePosition() const;
     glm::vec3 viewForward() const;
+
+    // Online session (ClientNet.cpp).
+    bool online() const;
+    void beginOnlineSession();
+    void endOnlineSession();
+    void handleNetMessages(double now);
+    void updateOnlinePlayer(float dt, double now);
+    void buildAvatars(FrameView& view, double now);
+    void drawNameTags(const FrameView& view);
+    void drawNetworkPanel();
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -82,6 +94,10 @@ private:
     // Benchmark (--bench seconds): fly a fixed route over POIs and record frame times.
     struct Bench {
         bool active = false;
+        bool observe = false; // --bench-observe: orbit the bot crowd at the hub while connected
+        float orbit = 0.0f;
+        double avatarSum = 0.0;
+        u32 minPlayers = 32;
         float duration = 60.0f;
         float elapsed = 0.0f;
         float warmup = 0.0f;
@@ -96,6 +112,22 @@ private:
     std::string m_playerName;
     u32 m_protocolVersion = net::kProtocolVersion;
     bool m_quitRequested = false;
+
+    // Online session state.
+    bool m_online = false;
+    sim::Predictor m_predictor;
+    sim::EntityInterpolator m_remotes;
+    bool m_wantFly = false;
+    double m_inputClock = -1.0;
+    u32 m_sinceSend = 0;
+    u32 m_lastSnapshotEntities = 0;
+    struct NetRates {
+        double since = 0.0;
+        u64 lastIn = 0, lastOut = 0;
+        u32 snapshots = 0;
+        float inKBps = 0.0f, outKBps = 0.0f, snapshotRate = 0.0f;
+    } m_netRates;
+    std::optional<glm::vec3> m_cameraOverride; // bench observer camera
 };
 
 } // namespace bq::client

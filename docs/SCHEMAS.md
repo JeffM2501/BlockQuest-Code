@@ -63,7 +63,20 @@ The full authoring reference is [STAMPS.md](STAMPS.md).
 ## JSON definitions (`schema/Definitions.h`)
 
 **`data/game.json`**: `name`, `protocol_version`, `default_port` (27015), `max_players` (128),
-`tick_rate` (20), `world_seed`.
+`tick_rate` (20), `world_seed`, plus:
+
+| `network` field | Default | Meaning |
+|---|---|---|
+| `aoi_radius` | 128 | metres; players see entities within this (16–512) |
+| `snapshot_budget_bytes` | 1100 | entity-update bytes per client per tick |
+| `stream_radius_max` | 12 | cap on the chunk columns streamed around a player (2–24) |
+| `sim_radius` | 2 | columns the server keeps loaded and hashes around each player (1–6) |
+| `stream_budget_bytes` | 4096 | chunk-stream bytes per client per tick |
+| `audit_interval_seconds` | 1.0 | per client, re-hash one random streamed column |
+| `spawn_radius` | 6 | metres; players spawn spread around world spawn |
+
+`load_test`: `tick_avg_ms` (10), `tick_p99_ms` (25), `down_kbps` (32), `up_kbps` (4),
+`client_frame_p99_ms` (16.7), the pass/fail targets of `scripts/run_load_test.ps1`.
 
 **`data/blocks/*.json`**: `{ "blocks": [ ... ] }`
 

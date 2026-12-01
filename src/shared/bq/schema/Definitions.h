@@ -13,6 +13,25 @@
 namespace bq {
 
 // ---- game.json --------------------------------------------------------------------
+struct NetworkConfig {
+    float aoiRadius = 128.0f;          // metres: players see entities within this
+    u32 snapshotBudgetBytes = 1100;    // entity-update bytes per client per tick
+    u8 streamRadiusMax = 12;           // chunk columns streamed around a player (cap)
+    u8 simRadius = 2;                  // columns the server keeps loaded (and hashes) around a player
+    u32 streamBudgetBytes = 4096;      // chunk-stream bytes per client per tick
+    double auditIntervalSeconds = 1.0; // per client: re-hash one random streamed column
+    u32 spawnRadius = 6;               // players spawn spread around world spawn
+};
+
+// Pass/fail targets for scripts/run_load_test.ps1 (Stage 2 Definition of Done).
+struct LoadTestTargets {
+    double tickAvgMs = 10.0;
+    double tickP99Ms = 25.0;
+    double downKBps = 32.0;  // per player, steady state
+    double upKBps = 4.0;
+    double clientFrameP99Ms = 16.7;
+};
+
 struct GameConfig {
     std::string name = "BlockQuest";
     u32 protocolVersion = 1;
@@ -20,6 +39,8 @@ struct GameConfig {
     u32 maxPlayers = 128;
     u32 tickRate = 20;
     u64 worldSeed = 0;
+    NetworkConfig network;
+    LoadTestTargets loadTest;
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------

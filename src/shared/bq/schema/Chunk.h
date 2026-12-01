@@ -57,6 +57,9 @@ public:
     void copyTo(std::span<Voxel> out) const; // out.size() must be kChunkVolume
     std::vector<Voxel> toVector() const;
     size_t memoryBytes() const;
+    // FNV-1a over the voxel bits in index order. Depends only on content (not the coordinate or the
+    // storage mode), so server and client hashes of the same voxels always match.
+    u64 contentHash() const;
 
     ChunkCoord coord() const { return m_coord; }
 

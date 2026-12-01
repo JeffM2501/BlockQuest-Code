@@ -49,6 +49,15 @@ size_t ServerHost::activeClientCount() const {
 void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs) {
     if (!m_host) return;
     m_now = nowSeconds;
+    // ENet keeps 32-bit running totals; accumulate deltas into 64-bit counters.
+    m_traffic.wireBytesSent += m_host->totalSentData - m_lastSent;
+    m_traffic.wireBytesReceived += m_host->totalReceivedData - m_lastReceived;
+    m_traffic.datagramsSent += m_host->totalSentPackets - m_lastDgSent;
+    m_traffic.datagramsReceived += m_host->totalReceivedPackets - m_lastDgReceived;
+    m_lastSent = m_host->totalSentData;
+    m_lastReceived = m_host->totalReceivedData;
+    m_lastDgSent = m_host->totalSentPackets;
+    m_lastDgReceived = m_host->totalReceivedPackets;
     ENetEvent ev;
     int rc = enet_host_service(m_host, &ev, timeoutMs);
     while (rc > 0) {
@@ -89,13 +98,14 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 ser
 
     if (client.rejected) return;
     if (!client.active) {
-        auto hello = decodeClientHello(data);
-        if (!hello) { reject(peer, DisconnectReason::BadMessage, "expected ClientHello"); return; }
-        if (hello->protocolVersion != m_config.protocolVersion) {
+        // Check the version first: a different version may also have a different hello layout.
+        if (auto v = peekHelloVersion(data); v && *v != m_config.protocolVersion) {
             reject(peer, DisconnectReason::VersionMismatch,
-                   std::format("server protocol v{}, client v{}", m_config.protocolVersion, hello->protocolVersion));
+                   std::format("server protocol v{}, client v{}", m_config.protocolVersion, *v));
             return;
         }
+        auto hello = decodeClientHello(data);
+        if (!hello) { reject(peer, DisconnectReason::BadMessage, "expected ClientHello"); return; }
         if (m_config.contentHash != 0 && hello->contentHash != m_config.contentHash) {
             reject(peer, DisconnectReason::ContentMismatch, "client assets differ from server assets");
             return;
@@ -107,6 +117,8 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 ser
         client.active = true;
         client.clientId = m_nextClientId++;
         client.name = hello->playerName.empty() ? std::format("player{}", client.clientId) : hello->playerName;
+        client.hello = *hello;
+        m_peerById[client.clientId] = peer;
 
         ServerWelcome welcome;
         welcome.clientId = client.clientId;
@@ -114,14 +126,64 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 ser
         welcome.serverTick = serverTick;
         welcome.worldSeed = m_config.worldSeed;
         welcome.serverName = m_config.serverName;
+        if (onPrepareWelcome) onPrepareWelcome(client, welcome);
         sendPacket(peer, Channel::Control, encode(welcome));
         BQ_LOG_INFO("net", "handshake ok: client {} '{}' ({} / {} players)", client.clientId, client.name,
                     activeClientCount(), m_config.maxPlayers);
         if (onClientJoined) onClientJoined(client);
         return;
     }
-    // Stage 0 has no in-session messages yet; Stage 2 adds input/state here.
-    BQ_LOG_DEBUG("net", "client {}: ignoring {} byte message", client.clientId, data.size());
+    if (!peekType(data)) {
+        BQ_LOG_WARN("net", "client {}: unknown message type, dropping client", client.clientId);
+        enet_peer_disconnect_later(peer, static_cast<enet_uint32>(DisconnectReason::BadMessage));
+        client.rejected = true;
+        return;
+    }
+    client.payloadReceived += data.size();
+    ++client.messagesReceived;
+    m_inbox.push_back({client.clientId, Packet(data.begin(), data.end())});
+}
+
+bool ServerHost::send(u32 clientId, Channel channel, const Packet& packet, bool reliable) {
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return false;
+    auto cit = m_clients.find(it->second);
+    if (cit == m_clients.end() || !cit->second.active || cit->second.rejected) return false;
+    ENetPacket* p = enet_packet_create(packet.data(), packet.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
+    if (enet_peer_send(it->second, static_cast<enet_uint8>(channel), p) != 0) {
+        enet_packet_destroy(p);
+        return false;
+    }
+    cit->second.payloadSent += packet.size();
+    ++cit->second.messagesSent;
+    return true;
+}
+
+std::vector<ReceivedMessage> ServerHost::takeMessages() {
+    std::vector<ReceivedMessage> out;
+    out.swap(m_inbox);
+    return out;
+}
+
+const ConnectedClient* ServerHost::client(u32 clientId) const {
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return nullptr;
+    auto cit = m_clients.find(it->second);
+    return cit == m_clients.end() ? nullptr : &cit->second;
+}
+
+u32 ServerHost::roundTripMs(u32 clientId) const {
+    auto it = m_peerById.find(clientId);
+    return it == m_peerById.end() ? 0 : it->second->roundTripTime;
+}
+
+u32 ServerHost::reliableBytesInFlight(u32 clientId) const {
+    auto it = m_peerById.find(clientId);
+    return it == m_peerById.end() ? 0 : it->second->reliableDataInTransit;
+}
+
+void ServerHost::flush() {
+    if (m_host) enet_host_flush(m_host);
 }
 
 void ServerHost::reject(ENetPeer* peer, DisconnectReason reason, std::string message) {
@@ -138,6 +200,7 @@ void ServerHost::dropClient(ENetPeer* peer, DisconnectReason reason) {
     if (it == m_clients.end()) return;
     ConnectedClient c = it->second;
     m_clients.erase(it);
+    if (c.active) m_peerById.erase(c.clientId);
     if (c.active) {
         BQ_LOG_INFO("net", "client {} '{}' disconnected: {}", c.clientId, c.name, nameOf(reason));
         if (onClientLeft) onClientLeft(c, reason);
@@ -161,6 +224,7 @@ void ServerHost::shutdown() {
         }
         for (auto& [peer, c] : m_clients) enet_peer_reset(peer);
         m_clients.clear();
+        m_peerById.clear();
     }
     enet_host_flush(m_host);
     enet_host_destroy(m_host);

@@ -1,0 +1,98 @@
+# Stage 2 load test: dedicated server + N simulated players (Bots) + optionally a real client that
+# orbits the bot crowd and records frame times. Writes cache/logs/loadtest_stage2.txt with PASS/FAIL
+# against the targets in assets/data/game.json ("load_test"). See docs/LOAD_TESTING.md.
+#   scripts\run_load_test.ps1 [-Bots 128] [-Seconds 120] [-Config Release] [-WithClient] [-StreamFull]
+param(
+    [int]$Bots = 128,
+    [int]$Seconds = 120,
+    [ValidateSet('Debug', 'Dev', 'Release')][string]$Config = 'Release',
+    [switch]$WithClient,
+    [switch]$StreamFull,
+    [int]$Port = 27015,
+    [int]$Warmup = 20
+)
+. "$PSScriptRoot\common.ps1"
+$server = Join-Path (Get-BinDir $Config 'Server') 'Server.exe'
+$botsExe = Join-Path (Get-BinDir $Config 'Bots') 'Bots.exe'
+$client = Join-Path (Get-BinDir $Config 'Client') 'Client.exe'
+foreach ($exe in $server, $botsExe) { if (-not (Test-Path $exe)) { throw "$exe missing - run scripts\build.ps1 -Config $Config" } }
+if ($WithClient -and -not (Test-Path $client)) { throw "$client missing - run scripts\build.ps1 -Config $Config" }
+
+$logs = Join-Path $CacheDir 'logs'
+New-Item -ItemType Directory -Force $logs | Out-Null
+$stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
+$prefix = Join-Path $logs "loadtest-$stamp"
+$ErrorActionPreference = 'Continue'
+
+# The DoD is N bots *plus* real clients, so leave room above the bot count.
+$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', ($Seconds + 15),
+    '--max-players', ($Bots + 8),
+    '--stats-warmup', $Warmup, '--stats-csv', "$prefix-server.csv", '--summary-out', "$prefix-server-summary.txt")
+if ($StreamFull) { $serverArgs += '--stream-full' }
+$srv = Start-Process $server -ArgumentList $serverArgs -PassThru -NoNewWindow `
+    -RedirectStandardOutput "$prefix-server.log" -RedirectStandardError "$prefix-server.err.log"
+Start-Sleep -Seconds 2
+
+$bot = Start-Process $botsExe -ArgumentList @('--count', $Bots, '--connect', "127.0.0.1:$Port", '--seconds', $Seconds,
+    '--summary-out', "$prefix-bots-summary.txt") -PassThru -NoNewWindow `
+    -RedirectStandardOutput "$prefix-bots.log" -RedirectStandardError "$prefix-bots.err.log"
+
+$cli = $null
+if ($WithClient) {
+    Start-Sleep -Seconds 5
+    $observe = [Math]::Max(20, $Seconds - 50)
+    $cli = Start-Process $client -ArgumentList @('--connect', "127.0.0.1:$Port", '--name', 'observer', '--bench-observe', $observe,
+        '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay') -PassThru `
+        -RedirectStandardOutput "$prefix-client.log" -RedirectStandardError "$prefix-client.err.log"
+}
+Write-Host "Load test running: $Bots bots for $Seconds s ($Config$(if ($StreamFull) { ', stream-full' })$(if ($WithClient) { ', with observer client' })). Logs: $prefix-*"
+$bot.WaitForExit()
+if ($cli) { $cli.WaitForExit() }
+$srv.WaitForExit()
+
+$report = [System.Text.StringBuilder]::new()
+[void]$report.AppendLine("BlockQuest Stage 2 load test - $stamp")
+[void]$report.AppendLine("$Bots bots, $Seconds s, $Config build, stream $(if ($StreamFull) { 'FULL' } else { 'hybrid' })$(if ($WithClient) { ', observer client' })")
+[void]$report.AppendLine('')
+$fail = 0
+foreach ($part in @('server', 'bots', 'client')) {
+    $f = "$prefix-$part-summary.txt"
+    if (Test-Path $f) {
+        $text = Get-Content $f -Raw
+        [void]$report.AppendLine($text.TrimEnd())
+        [void]$report.AppendLine('')
+        if ($part -eq 'server') { $fail += ([regex]::Matches($text, '(?m)^FAIL')).Count }
+    } elseif ($part -ne 'client' -or $WithClient) {
+        [void]$report.AppendLine("($part summary missing - see $prefix-$part.log)")
+        $fail++
+    }
+}
+if ($WithClient -and (Test-Path "$prefix-client-summary.txt")) {
+    $c = Get-Content "$prefix-client-summary.txt" -Raw
+    $target = 16.7
+    $seen = [regex]::Match($c, 'avg ([\d.]+) players drawn')
+    $minSeen = [Math]::Min(32, [int]($Bots / 4))
+    if (-not $seen.Success -or [double]$seen.Groups[1].Value -lt $minSeen) {
+        $fail++
+        [void]$report.AppendLine("FAIL observer client did not see the bot crowd (avg players drawn $(if ($seen.Success) { $seen.Groups[1].Value } else { '?' }), need >= $minSeen)")
+    }
+    $m = [regex]::Match($c, 'p99 ([\d.]+) ms')
+    if ($m.Success) {
+        $p99 = [double]$m.Groups[1].Value
+        $ok = $p99 -le $target
+        if (-not $ok) { $fail++ }
+        [void]$report.AppendLine("$(if ($ok) { 'PASS' } else { 'FAIL' }) client p99 frame time $p99 ms with the bot crowd in view (target <= $target)")
+    }
+}
+[void]$report.AppendLine('')
+if ($StreamFull) {
+    # Worst-case measurement of the full-data path (ADR-0009): reported, not judged.
+    [void]$report.AppendLine("RESULT: INFORMATIONAL (stream-full worst case; $fail target(s) exceeded)")
+    $fail = 0
+} else {
+    [void]$report.AppendLine($(if ($fail -eq 0) { 'RESULT: PASS' } else { "RESULT: FAIL ($fail target(s) missed)" }))
+}
+$out = Join-Path $logs $(if ($StreamFull) { 'loadtest_stage2_streamfull.txt' } else { 'loadtest_stage2.txt' })
+[System.IO.File]::WriteAllText($out, $report.ToString())
+Get-Content $out
+exit $(if ($fail -eq 0) { 0 } else { 1 })

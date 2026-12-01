@@ -37,6 +37,37 @@ struct ShadingUniforms {
     float misc[4];
 };
 
+struct EntityShading {
+    float sunDir[4];
+    float sunColor[4];
+    float skyAmbient[4];
+    float groundAmbient[4];
+    float fogColor[4];
+    float camPos[4];
+};
+
+struct CubeVertex {
+    float pos[3];
+    float normal[3];
+};
+
+// Unit cube (-0.5..0.5), 36 vertices, counter-clockwise seen from outside.
+std::vector<CubeVertex> makeCube() {
+    std::vector<CubeVertex> v;
+    const glm::vec3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    for (const glm::vec3& n : normals) {
+        // Two tangents spanning the face.
+        const glm::vec3 t = std::abs(n.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
+        const glm::vec3 b = glm::cross(n, t);
+        glm::vec3 c[4] = {n * 0.5f - t * 0.5f - b * 0.5f, n * 0.5f + t * 0.5f - b * 0.5f, n * 0.5f + t * 0.5f + b * 0.5f,
+                          n * 0.5f - t * 0.5f + b * 0.5f};
+        if (glm::dot(glm::cross(c[1] - c[0], c[2] - c[0]), n) < 0.0f) std::swap(c[1], c[3]);
+        const int idx[6] = {0, 1, 2, 0, 2, 3};
+        for (int i : idx) v.push_back({{c[i].x, c[i].y, c[i].z}, {n.x, n.y, n.z}});
+    }
+    return v;
+}
+
 struct SkyUniforms {
     glm::mat4 invViewProj;
     float sunDir[4];
@@ -112,6 +143,7 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
 
     if (!createPipelines(vfs)) return false;
     if (!createPalette(blocks)) return false;
+    if (!createAvatarResources()) return false;
 
     SDL_GPUBufferCreateInfo lb{};
     lb.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -173,7 +205,9 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs) {
     SDL_GPUShader* skyFs = loadShader(vfs, "sky", false, 1, 0);
     SDL_GPUShader* voxVs = loadShader(vfs, "voxel", true, 2, 0);
     SDL_GPUShader* voxFs = loadShader(vfs, "voxel", false, 1, 2);
-    bool ok = skyVs && skyFs && voxVs && voxFs;
+    SDL_GPUShader* entVs = loadShader(vfs, "entity", true, 1, 0);
+    SDL_GPUShader* entFs = loadShader(vfs, "entity", false, 1, 0);
+    bool ok = skyVs && skyFs && voxVs && voxFs && entVs && entFs;
 
     SDL_GPUColorTargetDescription target{};
     target.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
@@ -223,11 +257,37 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs) {
         vi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
         vi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         m_wirePipeline = SDL_CreateGPUGraphicsPipeline(m_device, &vi);
-        ok = m_skyPipeline && m_voxelPipeline;
+
+        // Avatars: cube vertices (slot 0) + per-instance part data (slot 1).
+        SDL_GPUVertexBufferDescription eb[2]{};
+        eb[0].slot = 0;
+        eb[0].pitch = sizeof(CubeVertex);
+        eb[0].input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        eb[1].slot = 1;
+        eb[1].pitch = sizeof(AvatarInstance);
+        eb[1].input_rate = SDL_GPU_VERTEXINPUTRATE_INSTANCE;
+        SDL_GPUVertexAttribute ea[6]{};
+        ea[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+        ea[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 12};
+        ea[2] = {2, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 0};
+        ea[3] = {3, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 16};
+        ea[4] = {4, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 32};
+        ea[5] = {5, 1, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT4, 48};
+        SDL_GPUGraphicsPipelineCreateInfo ei = vi;
+        ei.vertex_shader = entVs;
+        ei.fragment_shader = entFs;
+        ei.vertex_input_state.num_vertex_buffers = 2;
+        ei.vertex_input_state.vertex_buffer_descriptions = eb;
+        ei.vertex_input_state.num_vertex_attributes = 6;
+        ei.vertex_input_state.vertex_attributes = ea;
+        ei.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        ei.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
+        m_entityPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &ei);
+        ok = m_skyPipeline && m_voxelPipeline && m_entityPipeline;
         if (!ok) BQ_LOG_ERROR("gpu", "pipeline creation failed: {}", SDL_GetError());
         if (!m_wirePipeline) BQ_LOG_WARN("gpu", "wireframe pipeline unavailable: {}", SDL_GetError());
     }
-    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs})
+    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, entVs, entFs})
         if (s) SDL_ReleaseGPUShader(m_device, s);
     return ok;
 }
@@ -269,6 +329,38 @@ bool Renderer::createPalette(const BlockRegistry& blocks) {
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(m_device, tb);
     BQ_LOG_INFO("gpu", "material palette: {} entries", mats.size());
+    return true;
+}
+
+bool Renderer::createAvatarResources() {
+    const auto cube = makeCube();
+    const u32 bytes = static_cast<u32>(cube.size() * sizeof(CubeVertex));
+    SDL_GPUBufferCreateInfo bi{};
+    bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+    bi.size = bytes;
+    m_cube = SDL_CreateGPUBuffer(m_device, &bi);
+    bi.size = sizeof(AvatarInstance) * kMaxAvatarInstances;
+    m_instances = SDL_CreateGPUBuffer(m_device, &bi);
+    SDL_GPUTransferBufferCreateInfo ti{};
+    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    ti.size = sizeof(AvatarInstance) * kMaxAvatarInstances;
+    m_instanceUpload = SDL_CreateGPUTransferBuffer(m_device, &ti);
+    ti.size = bytes;
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &ti);
+    if (!m_cube || !m_instances || !m_instanceUpload || !tb) {
+        BQ_LOG_ERROR("gpu", "avatar buffers failed: {}", SDL_GetError());
+        return false;
+    }
+    std::memcpy(SDL_MapGPUTransferBuffer(m_device, tb, false), cube.data(), bytes);
+    SDL_UnmapGPUTransferBuffer(m_device, tb);
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation src{tb, 0};
+    SDL_GPUBufferRegion dst{m_cube, 0, bytes};
+    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(m_device, tb);
     return true;
 }
 
@@ -467,6 +559,19 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
         SDL_EndGPUCopyPass(copy);
     }
 
+    // Avatar instances.
+    const u32 avatarCount = static_cast<u32>(std::min<size_t>(view.avatars.size(), kMaxAvatarInstances));
+    if (avatarCount > 0) {
+        void* dst = SDL_MapGPUTransferBuffer(m_device, m_instanceUpload, true);
+        std::memcpy(dst, view.avatars.data(), avatarCount * sizeof(AvatarInstance));
+        SDL_UnmapGPUTransferBuffer(m_device, m_instanceUpload);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTransferBufferLocation src{m_instanceUpload, 0};
+        SDL_GPUBufferRegion region{m_instances, 0, static_cast<u32>(avatarCount * sizeof(AvatarInstance))};
+        SDL_UploadToGPUBuffer(copy, &src, &region, true);
+        SDL_EndGPUCopyPass(copy);
+    }
+
     SDL_GPUTexture* swapchain = nullptr;
     t0 = Clock::now();
     const bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &m_width, &m_height);
@@ -559,6 +664,22 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
             m_stats.triangles += d.mesh->indexCount / 3;
         }
     }
+    if (avatarCount > 0) {
+        EntityShading es{};
+        put(es.sunDir, view.sunDir, view.sunIntensity);
+        put(es.sunColor, view.sunColor);
+        put(es.skyAmbient, view.skyAmbient);
+        put(es.groundAmbient, view.groundAmbient);
+        put(es.fogColor, view.horizon, view.fogStart);
+        put(es.camPos, view.cameraPos, view.fogEnd);
+        SDL_BindGPUGraphicsPipeline(pass, m_entityPipeline);
+        SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
+        SDL_PushGPUFragmentUniformData(cmd, 0, &es, sizeof(es));
+        SDL_GPUBufferBinding vbs[2] = {{m_cube, 0}, {m_instances, 0}};
+        SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
+        SDL_DrawGPUPrimitives(pass, 36, avatarCount, 0, 0);
+    }
+    m_stats.avatars = avatarCount;
     SDL_EndGPURenderPass(pass);
 
     // ---- Overlay pass (no depth) ------------------------------------------------------------
@@ -585,9 +706,14 @@ void Renderer::shutdown() {
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);
     m_meshUpload = nullptr;
-    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline})
+    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_entityPipeline})
         if (p) SDL_ReleaseGPUGraphicsPipeline(m_device, p);
-    m_skyPipeline = m_voxelPipeline = m_wirePipeline = nullptr;
+    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_entityPipeline = nullptr;
+    for (SDL_GPUBuffer* b : {m_cube, m_instances})
+        if (b) SDL_ReleaseGPUBuffer(m_device, b);
+    m_cube = m_instances = nullptr;
+    if (m_instanceUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_instanceUpload);
+    m_instanceUpload = nullptr;
     if (m_palette) SDL_ReleaseGPUBuffer(m_device, m_palette);
     if (m_lights) SDL_ReleaseGPUBuffer(m_device, m_lights);
     if (m_lightUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_lightUpload);

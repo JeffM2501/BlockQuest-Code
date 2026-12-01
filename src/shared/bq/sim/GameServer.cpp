@@ -1,0 +1,296 @@
+#include "bq/sim/GameServer.h"
+
+#include "bq/core/Clock.h"
+#include "bq/core/Hash.h"
+#include "bq/core/Log.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::sim {
+
+namespace {
+
+u32 colorFor(std::string_view name) {
+    // Bright, distinct colours from the name (hue from the hash).
+    const float h = static_cast<float>(fnv1a64(name) % 360u) / 60.0f;
+    const float s = 0.65f, v = 0.95f;
+    const float c = v * s, x = c * (1.0f - std::abs(std::fmod(h, 2.0f) - 1.0f)), m = v - c;
+    float r = 0, g = 0, b = 0;
+    if (h < 1) { r = c; g = x; } else if (h < 2) { r = x; g = c; } else if (h < 3) { g = c; b = x; }
+    else if (h < 4) { g = x; b = c; } else if (h < 5) { r = x; b = c; } else { r = c; b = x; }
+    auto to8 = [&](float f) { return static_cast<u32>(std::lround((f + m) * 255.0f)) & 0xFFu; };
+    return (to8(r) << 24) | (to8(g) << 16) | (to8(b) << 8) | 0xFFu;
+}
+
+ColumnCoord columnOf(const glm::vec3& p) {
+    return {floorDiv(floorToInt(p.x), kChunkSize), floorDiv(floorToInt(p.z), kChunkSize)};
+}
+
+} // namespace
+
+GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg)
+    : m_content(content), m_cfg(std::move(cfg)) {
+    m_generator = std::make_unique<WorldGenerator>(seed, content.worldgen, content.blockRegistry, content.stamps);
+    m_world = std::make_unique<ServerWorld>(*m_generator, jobs);
+    const auto& n = content.config.network;
+    StreamConfig sc;
+    sc.radiusMax = n.streamRadiusMax;
+    sc.simRadius = n.simRadius;
+    sc.budgetBytesPerTick = n.streamBudgetBytes;
+    sc.auditInterval = n.auditIntervalSeconds;
+    sc.streamFull = m_cfg.streamFull;
+    m_streamer = std::make_unique<ChunkStreamer>(*m_world, sc);
+    m_repl.aoiRadius = n.aoiRadius;
+    m_repl.budgetBytes = n.snapshotBudgetBytes;
+    m_simCfg.tickSeconds = 1.0f / static_cast<float>(std::max(1u, m_cfg.host.tickRate));
+    m_simCfg.allowFly = m_cfg.allowFly;
+    m_cfg.host.worldSeed = seed;
+
+    m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w) { onJoin(c, w); };
+    m_host.onClientJoined = [this](const net::ConnectedClient& c) { onJoined(c); };
+    m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason) { onLeft(c); };
+}
+
+GameServer::~GameServer() { shutdown(); }
+
+bool GameServer::start() { return m_host.start(m_cfg.host); }
+
+void GameServer::shutdown() {
+    if (m_host.running()) m_host.shutdown();
+}
+
+glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c) {
+    float x, z;
+    if (m_cfg.allowDebugSpawn && c.hello.hasDebugSpawn) {
+        x = c.hello.debugSpawnX;
+        z = c.hello.debugSpawnZ;
+    } else {
+        // Sunflower spiral around world spawn so players don't stack.
+        const float k = static_cast<float>(m_joinCount);
+        const float r = std::min(static_cast<float>(m_content.config.network.spawnRadius), 1.3f * std::sqrt(k));
+        x = 0.5f + r * std::cos(k * 2.39996f);
+        z = 0.5f + r * std::sin(k * 2.39996f);
+    }
+    ++m_joinCount;
+    return {x, m_generator->surfaceHeight(floorToInt(x), floorToInt(z)) + 1.0f, z};
+}
+
+void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
+    Player p;
+    p.clientId = c.clientId;
+    do {
+        p.id = m_nextEntity++;
+        if (m_nextEntity == 0) m_nextEntity = 1;
+    } while (p.id == 0 || m_byEntity.contains(p.id));
+    p.name = c.name;
+    p.color = colorFor(c.name);
+    p.sim.state.position = spawnPoint(c);
+    p.view = std::make_unique<ClientView>(c.clientId, p.id);
+
+    w.entityId = p.id;
+    w.spawnX = p.sim.state.position.x;
+    w.spawnY = p.sim.state.position.y;
+    w.spawnZ = p.sim.state.position.z;
+    w.aoiRadius = m_repl.aoiRadius;
+    w.streamRadius = static_cast<u8>(std::clamp<int>(c.hello.streamRadius, 2, m_content.config.network.streamRadiusMax));
+    w.allowFly = m_cfg.allowFly;
+
+    m_byEntity[p.id] = c.clientId;
+    m_players.emplace(c.clientId, std::move(p));
+}
+
+void GameServer::onJoined(const net::ConnectedClient& c) { m_streamer->addClient(c.clientId, c.hello.streamRadius, m_now); }
+
+void GameServer::onLeft(const net::ConnectedClient& c) {
+    auto it = m_players.find(c.clientId);
+    if (it == m_players.end()) return;
+    const net::NetId id = it->second.id;
+    m_byEntity.erase(id);
+    m_players.erase(it);
+    for (auto& [_, p] : m_players) p.view->forget(id);
+    m_streamer->removeClient(c.clientId);
+}
+
+void GameServer::service(double now, u64 tick) {
+    m_now = now;
+    m_host.service(now, tick, 0);
+}
+
+void GameServer::handleMessages(double now) {
+    for (auto& m : m_host.takeMessages()) {
+        auto type = net::peekType(m.data);
+        auto it = m_players.find(m.clientId);
+        if (it == m_players.end() || !type) continue;
+        switch (*type) {
+            case net::MessageType::InputBatch:
+                if (auto b = net::decodeInputBatch(m.data)) it->second.sim.receive(*b, now);
+                break;
+            case net::MessageType::ChunkRequest:
+                if (auto r = net::decodeChunkRequest(m.data)) m_streamer->onChunkRequest(m.clientId, *r);
+                break;
+            default:
+                BQ_LOG_DEBUG("server", "client {}: unexpected message type {}", m.clientId, static_cast<int>(*type));
+                break;
+        }
+    }
+}
+
+void GameServer::applyTestEdits() {
+    // A 6-block cobblestone pillar topped with a lantern, 4 m from world spawn.
+    const i32 x = 4, z = 4;
+    const i32 base = static_cast<i32>(std::floor(m_generator->surfaceHeight(x, z)));
+    const auto cobble = m_content.blockRegistry.find("cobblestone");
+    const auto lantern = m_content.blockRegistry.find("lantern");
+    if (!cobble) return;
+    for (i32 y = 0; y < 6; ++y) m_world->setVoxel(x, base + y, z, Voxel::make(*cobble));
+    if (lantern) m_world->setVoxel(x, base + 6, z, Voxel::make(*lantern));
+    BQ_LOG_INFO("server", "test edits: pillar at {}, {}, {} (column version {})", x, base, z, m_world->version({0, 0}));
+}
+
+void GameServer::tick(u64 tickIndex, double now) {
+    if (m_secondStart < 0.0) {
+        m_secondStart = now;
+        m_trafficAtSecond = m_host.traffic();
+    }
+    const auto t0 = Clock::now();
+    handleMessages(now);
+
+    // ---- world: keep the simulation radius around every player loaded ---------------------------
+    const i32 sr = m_content.config.network.simRadius;
+    for (const auto& [_, p] : m_players) {
+        const ColumnCoord c = columnOf(p.sim.state.position);
+        for (i32 dz = -sr; dz <= sr; ++dz)
+            for (i32 dx = -sr; dx <= sr; ++dx) m_world->require({c.x + dx, c.z + dz}, now);
+    }
+    if (m_cfg.testEdits && !m_editsApplied) {
+        m_world->require({0, 0}, now);
+        if (m_world->loaded({0, 0})) {
+            applyTestEdits();
+            m_editsApplied = true;
+        }
+    }
+    m_world->update(now);
+
+    // ---- simulation ---------------------------------------------------------------------------
+    VoxelCollision collision(*m_world, &m_content.blockRegistry);
+    for (auto& [_, p] : m_players) {
+        auto& s = p.sim.state;
+        const bool ready = m_world->columnReadyAt(s.position.x, s.position.z);
+        if (ready && !p.settled) {
+            for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(s.position, m_simCfg.params)); ++i) s.position.y += 1.0f;
+            p.settled = true;
+        }
+        p.sim.tick(collision, ready, now, m_simCfg);
+        if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f) { // fell out of the world
+            s.position = {s.position.x, m_generator->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
+            s.velocity = glm::vec3(0.0f);
+            p.settled = false;
+            p.sim.resetInputs(p.sim.lastAppliedSeq());
+            m_host.send(p.clientId, net::Channel::Control, net::encode(net::ServerCorrection{s.position, p.sim.lastAppliedSeq()}));
+        }
+    }
+    const auto t1 = Clock::now();
+
+    // ---- replication --------------------------------------------------------------------------
+    std::unordered_map<net::NetId, ReplicatedEntity> entities;
+    entities.reserve(m_players.size());
+    SpatialGrid grid(m_repl.cellSize);
+    for (const auto& [_, p] : m_players) {
+        const auto& s = p.sim.state;
+        u8 flags = 0;
+        if (s.onGround) flags |= net::kEntityOnGround;
+        if (s.flying) flags |= net::kEntityFlying;
+        if (p.sim.sprinting()) flags |= net::kEntitySprinting;
+        entities.emplace(p.id, ReplicatedEntity{p.id, s.position, p.sim.yaw, flags, p.name, p.color});
+        grid.insert(p.id, s.position);
+    }
+    for (auto& [_, p] : m_players) {
+        net::Snapshot head;
+        head.serverTick = static_cast<u32>(tickIndex);
+        head.lastInputSeq = p.sim.lastAppliedSeq();
+        head.selfPosition = p.sim.state.position;
+        head.selfVelocity = p.sim.state.velocity;
+        head.selfFlags = entities.at(p.id).flags;
+        auto out = p.view->update(entities, grid, head, now, m_repl);
+        for (const auto& r : out.reliable) m_host.send(p.clientId, net::Channel::Control, r, true);
+        m_host.send(p.clientId, net::Channel::State, out.snapshot, false);
+        m_snapshotBytes += out.snapshot.size();
+        m_knownAcc += p.view->stats().known;
+        m_oldestMax = std::max(m_oldestMax, p.view->stats().oldestUpdate);
+        ++m_knownSamples;
+    }
+    const auto t2 = Clock::now();
+
+    // ---- chunk streaming ----------------------------------------------------------------------
+    std::unordered_map<u32, glm::vec3> positions;
+    for (const auto& [id, p] : m_players) positions[id] = p.sim.state.position;
+    m_streamer->update(
+        positions, now, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); },
+        [this](u32 id) { return m_host.reliableBytesInFlight(id); });
+    m_host.flush();
+    const auto t3 = Clock::now();
+
+    // ---- metrics ------------------------------------------------------------------------------
+    m_tickMs.push_back(Seconds(t3 - t0).count() * 1000.0);
+    m_simAcc += Seconds(t1 - t0).count() * 1000.0;
+    m_replAcc += Seconds(t2 - t1).count() * 1000.0;
+    m_streamAcc += Seconds(t3 - t2).count() * 1000.0;
+    if (now - m_secondStart >= 1.0) {
+        ServerSecond s;
+        s.time = now;
+        s.duration = now - m_secondStart;
+        s.ticks = static_cast<u32>(m_tickMs.size());
+        std::vector<double> sorted = m_tickMs;
+        std::sort(sorted.begin(), sorted.end());
+        double sum = 0;
+        for (double v : sorted) sum += v;
+        if (!sorted.empty()) {
+            s.tickAvgMs = sum / static_cast<double>(sorted.size());
+            s.tickP99Ms = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
+            s.tickMaxMs = sorted.back();
+            s.simMs = m_simAcc / static_cast<double>(sorted.size());
+            s.replicationMs = m_replAcc / static_cast<double>(sorted.size());
+            s.streamMs = m_streamAcc / static_cast<double>(sorted.size());
+        }
+        s.players = static_cast<u32>(m_players.size());
+        const auto tr = m_host.traffic();
+        s.wireSent = tr.wireBytesSent - m_trafficAtSecond.wireBytesSent;
+        s.wireReceived = tr.wireBytesReceived - m_trafficAtSecond.wireBytesReceived;
+        s.datagramsSent = tr.datagramsSent - m_trafficAtSecond.datagramsSent;
+        s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
+        s.snapshotBytes = m_snapshotBytes;
+        s.streamBytes = m_streamer->stats().bytes - m_streamBytesAtSecond;
+        const auto ws = m_world->stats();
+        s.columnsLoaded = ws.loaded;
+        s.generating = ws.generating;
+        s.avgEntitiesKnown = m_knownSamples ? m_knownAcc / m_knownSamples : 0.0;
+        s.maxOldestUpdate = m_oldestMax;
+        s.tickSamples = m_tickMs;
+        m_seconds.push_back(std::move(s));
+
+        m_tickMs.clear();
+        m_simAcc = m_replAcc = m_streamAcc = 0;
+        m_snapshotBytes = 0;
+        m_streamBytesAtSecond = m_streamer->stats().bytes;
+        m_trafficAtSecond = tr;
+        m_knownAcc = 0;
+        m_knownSamples = 0;
+        m_oldestMax = 0;
+        m_secondStart = now;
+    }
+}
+
+std::vector<ServerSecond> GameServer::takeSeconds() {
+    std::vector<ServerSecond> out;
+    out.swap(m_seconds);
+    return out;
+}
+
+std::vector<GameServer::PlayerInfo> GameServer::players() const {
+    std::vector<PlayerInfo> out;
+    for (const auto& [id, p] : m_players) out.push_back({id, p.id, p.sim.state.position, p.sim.lastAppliedSeq()});
+    return out;
+}
+
+} // namespace bq::sim

@@ -11,7 +11,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 2; // 2: Stage 1 content hash covers stamps + worldgen
+inline constexpr u32 kProtocolVersion = 3; // 3: Stage 2 game messages (input, snapshots, chunk stream)
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -38,15 +38,29 @@ enum class DisconnectReason : u32 {
 const char* nameOf(DisconnectReason r);
 
 enum class MessageType : u8 {
+    // Handshake (this file).
     ClientHello = 1,
     ServerWelcome = 2,
     ServerReject = 3,
+    // In-session game messages (GameMessages.h).
+    InputBatch = 10,
+    Snapshot = 11,
+    EntitySpawn = 12,
+    EntityDespawn = 13,
+    ColumnInfo = 14,
+    ChunkData = 15,
+    ColumnUnload = 16,
+    ChunkRequest = 17,
+    ServerCorrection = 18,
 };
 
 struct ClientHello {
     u32 protocolVersion = kProtocolVersion;
     u64 contentHash = 0; // hash of assets the client loaded (game.json etc.)
     std::string playerName;
+    u8 streamRadius = 12;   // chunk columns the client wants streamed (server clamps)
+    bool hasDebugSpawn = false; // honoured only by servers started with --allow-debug-spawn
+    f32 debugSpawnX = 0.0f, debugSpawnZ = 0.0f;
 };
 
 struct ServerWelcome {
@@ -55,6 +69,11 @@ struct ServerWelcome {
     u64 serverTick = 0;
     u64 worldSeed = 0;
     std::string serverName;
+    u16 entityId = 0;          // the client's own player entity (NetId)
+    f32 spawnX = 0.0f, spawnY = 0.0f, spawnZ = 0.0f;
+    f32 aoiRadius = 128.0f;
+    u8 streamRadius = 12;      // radius the server will actually stream
+    bool allowFly = false;
 };
 
 struct ServerReject {
@@ -69,6 +88,9 @@ Packet encode(const ServerWelcome& m);
 Packet encode(const ServerReject& m);
 
 std::optional<MessageType> peekType(std::span<const u8> packet);
+// Protocol version of a ClientHello without decoding the rest, so a server can answer
+// VersionMismatch even when the hello layout changed between versions.
+std::optional<u32> peekHelloVersion(std::span<const u8> packet);
 std::optional<ClientHello> decodeClientHello(std::span<const u8> packet);
 std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet);
 std::optional<ServerReject> decodeServerReject(std::span<const u8> packet);

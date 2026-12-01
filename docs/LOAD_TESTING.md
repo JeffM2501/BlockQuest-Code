@@ -1,0 +1,66 @@
+# Load testing (128 players)
+
+## Run it
+
+```powershell
+scripts\build.ps1 -Config Release
+scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -WithClient
+```
+
+The script runs four steps:
+1. It starts the dedicated server on loopback with `--allow-debug-spawn`, `--max-players Bots+8`
+   (the DoD is 128 bots *plus* real clients), a stats CSV and a summary file.
+2. It starts **`Bots`**, the harness.
+3. With `-WithClient`, it starts a real game client in `--bench-observe` mode. The client orbits
+   the hub where half the bots crowd, with the crowd in view and name tags on, and records frame
+   times after the world and the crowd have arrived.
+4. It writes `cache/logs/loadtest_stage2.txt`: the server summary, the bot summary and the client
+   summary, each target PASS/FAIL. Raw logs and `loadtest-<time>-server.csv` sit next to it.
+
+`-StreamFull` re-runs with every chunk sent as data. That's the worst case for the full-data path,
+reported as informational in `loadtest_stage2_streamfull.txt`.
+
+## Targets (`assets/data/game.json`, `load_test`)
+
+| Target | Value | Measured on |
+|---|---|---|
+| server tick average | ≤ 10 ms | every tick after a 20 s warm-up (50 ms budget at 20 Hz) |
+| server tick p99 | ≤ 25 ms | same |
+| downstream per player | ≤ 32 KB/s | average of per-second server wire bytes ÷ players |
+| upstream per player | ≤ 4 KB/s | same, received |
+| client p99 frame time | ≤ 16.7 ms | observer client with the crowd drawn (it must see ≥ 32 players, or the check fails) |
+
+**Bandwidth** is ENet's wire count (payload, ENet headers and acks) plus 28 bytes of UDP/IPv4
+header per datagram. That's what a real network carries, before Ethernet framing.
+
+## Bots (`src/bots`, `bq/sim/BotClient`)
+
+```
+Bots --count 128 [--connect host:port] [--seconds 120] [--hub-share 0.5] [--hub-radius 60]
+     [--spread 600] [--stream-radius 6] [--join-rate 32] [--summary-out FILE]
+```
+
+- **Real clients:** each bot is a real ENet client running the real protocol. It does the
+  handshake, sends 60 Hz input in 30 Hz batches with redundancy, and receives snapshots, spawns and
+  the whole chunk stream (decoded and counted).
+- **No prediction or rendering:** bots steer from the server's position in their snapshots.
+- **Hub bots:** `hub-share` of them wander within `hub-radius` of spawn. That's the crowd worst
+  case, with 40–80 players in each one's area of interest.
+- **Explorers:** the rest walk to random waypoints within `spread`, streaming new terrain
+  continuously.
+- **Behaviour:** they sometimes sprint or pause, and jump when stuck.
+- **Load:** one thread drives every bot at about 250 Hz. 128 bots cost well under 1 ms per harness
+  frame.
+
+## Reading the server CSV
+
+One row per second:
+- `tick_avg_ms`, `tick_p99_ms`, `tick_max_ms`, and the `sim/replication/stream` split;
+- `wire_sent/received`, `datagrams_*`, `snapshot_bytes`, `stream_bytes`;
+- `columns_loaded`, `generating`, `avg_entities_known`, `max_oldest_update_s`.
+
+The first ~10 s show the join burst: the initial chunk stream and spawns.
+
+## Results
+
+See [stages/STAGE_2.md](stages/STAGE_2.md) for the numbers on the dev machine.

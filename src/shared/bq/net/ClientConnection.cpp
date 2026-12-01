@@ -122,10 +122,35 @@ void ClientConnection::handleReceive(std::span<const u8> data) {
             m_lastReason = m_reject->reason;
             BQ_LOG_WARN("net", "rejected by server: {} ({})", nameOf(m_reject->reason), m_reject->message);
         }
+    } else if (type && m_state == ConnectionState::Connected) {
+        m_payloadReceived += data.size();
+        m_inbox.emplace_back(data.begin(), data.end());
     } else {
         BQ_LOG_DEBUG("net", "ignoring {} byte message", data.size());
     }
 }
+
+bool ClientConnection::send(Channel channel, const Packet& packet, bool reliable) {
+    if (!m_peer || m_state != ConnectionState::Connected) return false;
+    ENetPacket* p = enet_packet_create(packet.data(), packet.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
+    if (enet_peer_send(m_peer, static_cast<enet_uint8>(channel), p) != 0) {
+        enet_packet_destroy(p);
+        return false;
+    }
+    m_payloadSent += packet.size();
+    return true;
+}
+
+std::vector<Packet> ClientConnection::takeMessages() {
+    std::vector<Packet> out;
+    out.swap(m_inbox);
+    return out;
+}
+
+u64 ClientConnection::wireBytesSent() const { return m_host ? m_host->totalSentData : 0; }
+u64 ClientConnection::wireBytesReceived() const { return m_host ? m_host->totalReceivedData : 0; }
+u64 ClientConnection::datagramsSent() const { return m_host ? m_host->totalSentPackets : 0; }
+u64 ClientConnection::datagramsReceived() const { return m_host ? m_host->totalReceivedPackets : 0; }
 
 void ClientConnection::disconnect(DisconnectReason reason, u32 waitMs) {
     if (!m_host || !m_peer) { teardown(); return; }

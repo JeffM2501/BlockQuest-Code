@@ -102,6 +102,24 @@ size_t Chunk::memoryBytes() const {
     return sizeof(Chunk) + m_raw.capacity() * sizeof(Voxel) + m_indices.capacity() + m_palette.capacity() * sizeof(Voxel);
 }
 
+u64 Chunk::contentHash() const {
+    u64 h = 0xcbf29ce484222325ull;
+    auto mix = [&h](u32 bits) {
+        for (int i = 0; i < 4; ++i) {
+            h ^= (bits >> (8 * i)) & 0xFFu;
+            h *= 0x100000001b3ull;
+        }
+    };
+    if (!m_raw.empty()) {
+        for (Voxel v : m_raw) mix(v.bits);
+    } else if (!m_indices.empty()) {
+        for (u8 i : m_indices) mix(m_palette[i].bits);
+    } else {
+        for (i32 i = 0; i < kChunkVolume; ++i) mix(m_uniform.bits);
+    }
+    return h;
+}
+
 std::vector<u8> Chunk::serialize(ChunkCompression compression) const {
     std::vector<u8> out;
     out.reserve(compression == ChunkCompression::Raw ? 4 * kChunkVolume + 32 : 256);

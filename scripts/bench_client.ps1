@@ -14,5 +14,5 @@ if (-not (Test-Path $exe)) { throw "Client not built for $Config - run scripts\b
 $clientArgs = @('--bench', $Seconds)
 if ($Driver) { $clientArgs += @('--gpu-driver', $Driver) }
 $ErrorActionPreference = 'Continue'
-& $exe @clientArgs @Rest *> $null
+& $exe @clientArgs @Rest 2>&1 | Out-Null
 Get-Content (Join-Path $CacheDir 'logs\bench_stage1.txt') -Tail 5

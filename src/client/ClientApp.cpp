@@ -116,8 +116,10 @@ bool ClientApp::init() {
 #else
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
-    m_bench.active = m_cli.has("bench");
-    m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr("bench", 60)));
+    m_bench.observe = m_cli.has("bench-observe");
+    m_bench.active = m_cli.has("bench") || m_bench.observe;
+    m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr(m_bench.observe ? "bench-observe" : "bench", 60)));
+    m_bench.minPlayers = static_cast<u32>(std::max(0, m_cli.getIntOr("bench-min-players", 32)));
     const bool vsync = !m_bench.active && !m_cli.has("no-vsync");
     if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
         return false;
@@ -153,7 +155,7 @@ bool ClientApp::init() {
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
-    if (!m_cli.has("no-connect") && !m_bench.active) connect();
+    if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     if (!m_bench.active && !m_cli.has("no-capture")) setMouseCaptured(true);
     return true;
 }
@@ -163,6 +165,7 @@ void ClientApp::connect() {
     hello.protocolVersion = m_protocolVersion;
     hello.contentHash = m_content.contentHash;
     hello.playerName = m_playerName;
+    hello.streamRadius = static_cast<u8>(m_world->viewRadius());
     m_net.connect(m_host, m_port, hello);
 }
 
@@ -295,7 +298,10 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             else if (ev.key.key == SDLK_TAB) setMouseCaptured(!m_mouseCaptured);
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
             else if (!io.WantCaptureKeyboard || m_mouseCaptured) {
-                if (ev.key.key == SDLK_F) { m_player.flying = !m_player.flying; m_player.velocity = glm::vec3(0.0f); }
+                if (ev.key.key == SDLK_F) {
+                    if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
+                    else { m_player.flying = !m_player.flying; m_player.velocity = glm::vec3(0.0f); }
+                }
                 else if (ev.key.key == SDLK_P) teleportToPoi(1);
                 else if (ev.key.key == SDLK_O) teleportToPoi(-1);
             }
@@ -309,6 +315,8 @@ glm::vec3 ClientApp::viewForward() const {
 }
 
 glm::vec3 ClientApp::eyePosition() const {
+    if (m_cameraOverride) return *m_cameraOverride;
+    if (m_online) return m_predictor.renderPosition() + glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
     const float alpha = std::clamp(m_physicsAccum / kPhysicsStep, 0.0f, 1.0f);
     const glm::vec3 feet = m_playerPrev.position + (m_player.position - m_playerPrev.position) * alpha;
     return feet + glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
@@ -433,7 +441,7 @@ void ClientApp::drawOverlay(float frameMs) {
 
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.82f);
-    ImGui::Begin("BlockQuest - Stage 1", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::Begin("BlockQuest - Stage 2", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 
     // Performance.
     ImGui::Text("%s | %s | %.0f FPS (%.2f ms)", buildFlavor(), m_renderer.driverName().c_str(), m_fps, frameMs);
@@ -483,6 +491,8 @@ void ClientApp::drawOverlay(float frameMs) {
                 static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
                 ws.lastGenMs, ws.lastMeshMs);
     ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(eyePosition(), 0.0f).size()), ws.lights);
+
+    drawNetworkPanel();
 
     // POIs.
     ImGui::SeparatorText("Points of interest");
@@ -550,6 +560,31 @@ void ClientApp::drawOverlay(float frameMs) {
 
 void ClientApp::updateBench(float dt) {
     m_bench.elapsed += dt;
+    if (m_bench.observe) {
+        // Orbit the hub (world spawn) where the hub bots crowd, everyone in view.
+        if (!m_bench.recording) {
+            m_bench.warmup += dt;
+            const bool ready = m_online && m_world->settled() && m_remotes.entities().size() >= m_bench.minPlayers;
+            if (ready || m_bench.warmup > 60.0f) {
+                m_bench.recording = true;
+                m_bench.elapsed = 0.0f;
+                BQ_LOG_INFO("bench", "observer ready after {:.1f} s ({} players in view); recording {} s", m_bench.warmup,
+                            m_remotes.entities().size(), m_bench.duration);
+            }
+        } else {
+            m_bench.samples.push_back(dt * 1000.0f);
+            m_bench.avatarSum += static_cast<double>(m_renderer.stats().avatars) / 3.0;
+        }
+        m_bench.orbit += dt * 0.2f;
+        const glm::vec3 centre{0.5f, m_world->generator().surfaceHeight(0, 0) + 1.0f, 0.5f};
+        const glm::vec3 cam = centre + glm::vec3(std::cos(m_bench.orbit) * 34.0f, 16.0f, std::sin(m_bench.orbit) * 34.0f);
+        m_cameraOverride = cam;
+        const glm::vec3 d = centre - cam;
+        m_yaw = std::atan2(d.x, -d.z);
+        m_pitch = std::atan2(d.y, std::sqrt(d.x * d.x + d.z * d.z));
+        if (m_bench.recording && m_bench.elapsed >= m_bench.duration) finishBench();
+        return;
+    }
     if (!m_bench.recording) {
         m_bench.warmup += dt;
         if (m_world->settled() || m_bench.warmup > 45.0f) {
@@ -610,8 +645,11 @@ void ClientApp::finishBench() {
     const auto slow = std::count_if(s.begin(), s.end(), [](float v) { return v > 1000.0f / 60.0f; });
     const auto ws = m_world->stats();
     const auto& rs = m_renderer.stats();
-    const std::string report = std::format(
-        "BlockQuest Stage 1 benchmark\n"
+    const std::string title = m_bench.observe
+                                  ? std::format("BlockQuest Stage 2 observer benchmark (orbiting the hub, avg {:.1f} players drawn, {} in view at end)",
+                                                m_bench.avatarSum / static_cast<double>(s.size()), m_remotes.entities().size())
+                                  : std::string("BlockQuest Stage 1 benchmark");
+    const std::string report = title + "\n" + std::format(
         "build {} | driver {} | {}x{} | view radius {} columns | seed {}\n"
         "frames {} over {:.1f} s (route: {} POIs, 22 m/s)\n"
         "avg {:.2f} ms ({:.0f} FPS) | p50 {:.2f} ms | p95 {:.2f} ms | p99 {:.2f} ms | max {:.2f} ms | {} frames over 16.7 ms\n"
@@ -621,6 +659,7 @@ void ClientApp::finishBench() {
         ws.columnsLoaded, rs.meshes, rs.drawn, static_cast<double>(rs.triangles) / 1e6, static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
         static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), ws.lights);
     BQ_LOG_INFO("bench", "\n{}", report);
+    if (auto out = m_cli.get("bench-summary")) std::ofstream(*out) << report; // overwrite: one result for scripts
     const auto path = m_assets.paths.cacheRoot / "logs" / m_cli.getOr("bench-out", "bench_stage1.txt");
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
@@ -672,14 +711,14 @@ int ClientApp::run() {
         lap(0);
 
         m_net.service(0);
-        // Adopt the server's world seed once connected (Stage 2 will stream from the server).
-        if (m_net.state() == net::ConnectionState::Connected && m_net.welcome() && m_net.welcome()->worldSeed != m_world->seed()) {
-            BQ_LOG_INFO("client", "server world seed {} differs from local {}; regenerating", m_net.welcome()->worldSeed, m_world->seed());
-            startWorld(m_net.welcome()->worldSeed);
-        }
+        const bool connected = m_net.state() == net::ConnectionState::Connected && m_net.welcome();
+        if (connected && !m_online) beginOnlineSession();
+        else if (!connected && m_online) endOnlineSession();
+        if (m_online) handleNetMessages(t);
 
+        if (m_online) updateOnlinePlayer(dt, t);
         if (m_bench.active) updateBench(dt);
-        else updatePlayer(dt);
+        else if (!m_online) updatePlayer(dt);
         lap(1);
 
         m_world->update(m_player.position, viewForward());
@@ -698,14 +737,17 @@ int ClientApp::run() {
             fpsTimer = 0.0;
         }
 
+        FrameView view = buildFrameView(static_cast<float>(t));
+        buildAvatars(view, t);
+
         ImGui_ImplSDLGPU3_NewFrame();
         ImGui_ImplSDL3_NewFrame();
         ImGui::NewFrame();
+        drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         ImGui::Render();
         lap(4);
 
-        const FrameView view = buildFrameView(static_cast<float>(t));
         if (!m_renderer.renderFrame(view, ImGui::GetDrawData()) && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
             SDL_Delay(16);
         lap(5);

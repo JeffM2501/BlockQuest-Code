@@ -1,0 +1,127 @@
+#include "bq/sim/ServerWorld.h"
+
+#include "bq/core/Clock.h"
+
+namespace bq::sim {
+
+std::array<u64, kChunkRows> hashColumn(const std::vector<Chunk>& chunks) {
+    std::array<u64, kChunkRows> h{};
+    for (size_t i = 0; i < h.size() && i < chunks.size(); ++i) h[i] = chunks[i].contentHash();
+    return h;
+}
+
+ServerWorld::ServerWorld(const WorldGenerator& gen, JobSystem& jobs)
+    : m_gen(gen), m_jobs(jobs) {}
+
+ServerWorld::~ServerWorld() { m_jobs.waitIdle(); }
+
+void ServerWorld::require(ColumnCoord c, double now) {
+    if (auto it = m_columns.find(c); it != m_columns.end()) {
+        it->second->lastWanted = now;
+        return;
+    }
+    if (m_inFlight.contains(c)) return;
+    m_inFlight.insert(c);
+    m_jobs.submit([this, c] {
+        const auto t0 = Clock::now();
+        auto col = std::make_unique<ServerColumn>();
+        col->coord = c;
+        col->chunks = m_gen.generateColumn(c);
+        col->hashes = hashColumn(col->chunks);
+        const double ms = secondsSince(t0) * 1000.0;
+        std::lock_guard lock(m_mutex);
+        m_results.push_back({std::move(col), ms});
+    });
+}
+
+void ServerWorld::update(double now, double keepSeconds) {
+    std::vector<GenResult> results;
+    {
+        std::lock_guard lock(m_mutex);
+        results.swap(m_results);
+    }
+    for (auto& r : results) {
+        const ColumnCoord c = r.column->coord;
+        m_inFlight.erase(c);
+        r.column->lastWanted = now;
+        m_columns[c] = std::move(r.column);
+        m_lastGenMs = r.ms;
+        ++m_generated;
+    }
+    for (auto it = m_columns.begin(); it != m_columns.end();) {
+        const ServerColumn& col = *it->second;
+        if (col.version == 0 && now - col.lastWanted > keepSeconds) it = m_columns.erase(it);
+        else ++it;
+    }
+}
+
+const ServerColumn* ServerWorld::column(ColumnCoord c) const {
+    auto it = m_columns.find(c);
+    return it == m_columns.end() ? nullptr : it->second.get();
+}
+
+Voxel ServerWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
+    if (wy < kWorldMinY || wy >= kWorldMaxY) return Voxel::air();
+    auto it = m_columns.find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
+    if (it == m_columns.end()) return Voxel::air();
+    const i32 ry = wy - kWorldMinY;
+    return it->second->chunks[static_cast<size_t>(ry / kChunkSize)].get(localOf(wx), ry % kChunkSize, localOf(wz));
+}
+
+bool ServerWorld::columnReadyAt(float x, float z) const {
+    return m_columns.contains({floorDiv(floorToInt(x), kChunkSize), floorDiv(floorToInt(z), kChunkSize)});
+}
+
+bool ServerWorld::setVoxel(i32 wx, i32 wy, i32 wz, Voxel v) {
+    if (wy < kWorldMinY || wy >= kWorldMaxY) return false;
+    auto it = m_columns.find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
+    if (it == m_columns.end()) return false;
+    ServerColumn& col = *it->second;
+    const i32 ry = wy - kWorldMinY;
+    const size_t row = static_cast<size_t>(ry / kChunkSize);
+    col.chunks[row].set(localOf(wx), ry % kChunkSize, localOf(wz), v);
+    col.hashes[row] = col.chunks[row].contentHash();
+    col.modified[row] = true;
+    ++col.version;
+    return true;
+}
+
+u32 ServerWorld::version(ColumnCoord c) const {
+    auto it = m_columns.find(c);
+    return it == m_columns.end() ? 0 : it->second->version; // modified columns are pinned, so absent = 0
+}
+
+void ServerWorld::requestAudit(ColumnCoord c) {
+    if (auto it = m_columns.find(c); it != m_columns.end()) {
+        std::lock_guard lock(m_mutex);
+        m_audits.push_back({c, it->second->hashes});
+        return;
+    }
+    ++m_auditsPending;
+    m_jobs.submit([this, c] {
+        AuditResult r{c, hashColumn(m_gen.generateColumn(c))};
+        std::lock_guard lock(m_mutex);
+        m_audits.push_back(r);
+    });
+}
+
+std::vector<AuditResult> ServerWorld::takeAudits() {
+    std::lock_guard lock(m_mutex);
+    std::vector<AuditResult> out;
+    out.swap(m_audits);
+    m_auditsPending = 0;
+    return out;
+}
+
+ServerWorldStats ServerWorld::stats() const {
+    ServerWorldStats s;
+    s.loaded = static_cast<u32>(m_columns.size());
+    for (const auto& [_, c] : m_columns) s.pinned += c->version > 0 ? 1u : 0u;
+    s.generating = static_cast<u32>(m_inFlight.size());
+    s.auditsPending = m_auditsPending;
+    s.generated = m_generated;
+    s.lastGenMs = m_lastGenMs;
+    return s;
+}
+
+} // namespace bq::sim

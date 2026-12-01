@@ -22,6 +22,7 @@
 | `run_server.ps1 [-Public]` | Starts the server, bound to 127.0.0.1 unless `-Public` |
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
 | `run_multi_client.ps1 -Count N [-Seconds S]` | Loopback server + N clients. Logs to `cache/logs`, and checks every client handshook and quit cleanly |
+| `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
 | `bench_client.ps1 [-Seconds 60] [-Driver vulkan]` | Release client benchmark (fly route, vsync off) → `cache/logs/bench_stage1.txt` |
 | `clean_cache.ps1 [-KeepTools]` | Deletes `cache/` contents |
@@ -33,7 +34,9 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 ## Command-line options
 
 **Server:** `--port N` `--max-players N` `--tick-rate N` `--name S` `--bind 127.0.0.1`
-`--run-seconds N` (auto-exit) `--seed N` (override `game.json`) `--gen-preview FILE [--radius m]
+`--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
+`--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
+`--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
@@ -42,6 +45,13 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` `--no-capture` (don't grab the mouse)
 `--spawn x,z` `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
 `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--bench SECONDS [--bench-out FILE]`
+`--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
+
+**Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
+`--stream-radius N` `--join-rate N/s` `--summary-out FILE` (see LOAD_TESTING.md)
+
+When connected, the client is server-authoritative: it predicts locally, the server decides, and F
+asks the server for fly mode (allowed by default on Dev servers).
 
 **Client controls:** WASD move, Space jump (fly: up), Ctrl/C fly down, Shift sprint, F fly/noclip,
 P / O next/previous POI, Tab or click to capture/release the mouse, Esc release, F1 toggle overlay.

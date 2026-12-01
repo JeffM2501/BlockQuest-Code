@@ -13,7 +13,9 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision & movement |
 | [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial/ramp shaping, caves, trees, world preview |
 | [STAMPS.md](STAMPS.md) | POI stamps: text-layer authoring, palette, markers, placement, terrain blending |
-| [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, handshake, messages, disconnect reasons |
+| [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, handshake, every message's byte layout, disconnect reasons |
+| [NETCODE.md](NETCODE.md) | Server authority, prediction/reconciliation, interpolation, AOI + snapshot budget, hybrid chunk streaming |
+| [LOAD_TESTING.md](LOAD_TESTING.md) | The 128-bot harness, `run_load_test.ps1`, targets, reading the results |
 | [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V pipeline, SDL_GPU binding rules, embedded fallbacks |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

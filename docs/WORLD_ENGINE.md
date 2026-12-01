@@ -99,9 +99,12 @@ b: material(12) sky(4) ao(2)
   culling are right the first time and nothing gets re-meshed. Chunks that are entirely air are
   skipped.
 - **Unloading:** columns beyond radius + 2 unload (hysteresis), and the renderer frees their meshes.
-- **Seed:** the client uses `game.json`'s seed until it connects, then adopts the server's
-  `worldSeed` from `ServerWelcome` and regenerates. Stage 2 replaces the local generator with
-  server-streamed chunks behind the same column interface.
+- **Offline:** the client generates a circle of columns around the player from `game.json`'s
+  seed.
+- **Online (Stage 2, network mode):** the server decides which columns exist. The client
+  generates only announced columns (with the server's seed) and checks them against server
+  hashes. Columns the server sends as `ChunkData` replace the generated chunk and remesh it and
+  its neighbours, and `ColumnUnload` drops columns. See [NETCODE.md](NETCODE.md#hybrid-hash-verified-chunk-streaming-chunkstreamerh-adr-0009).
 
 ## Rendering (`client/gpu/Renderer`)
 

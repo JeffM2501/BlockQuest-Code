@@ -2,6 +2,8 @@
 
 #include "bq/core/BinaryIO.h"
 
+#include <cmath>
+
 namespace bq::net {
 
 const char* nameOf(DisconnectReason r) {
@@ -40,6 +42,10 @@ Packet encode(const ClientHello& m) {
     w.u32v(m.protocolVersion);
     w.u64v(m.contentHash);
     w.str(m.playerName.substr(0, kMaxPlayerNameLength));
+    w.u8v(m.streamRadius);
+    w.u8v(m.hasDebugSpawn ? 1 : 0);
+    w.f32v(m.debugSpawnX);
+    w.f32v(m.debugSpawnZ);
     return p;
 }
 
@@ -51,6 +57,13 @@ Packet encode(const ServerWelcome& m) {
     w.u64v(m.serverTick);
     w.u64v(m.worldSeed);
     w.str(m.serverName);
+    w.u16v(m.entityId);
+    w.f32v(m.spawnX);
+    w.f32v(m.spawnY);
+    w.f32v(m.spawnZ);
+    w.f32v(m.aoiRadius);
+    w.u8v(m.streamRadius);
+    w.u8v(m.allowFly ? 1 : 0);
     return p;
 }
 
@@ -65,9 +78,16 @@ Packet encode(const ServerReject& m) {
 std::optional<MessageType> peekType(std::span<const u8> packet) {
     if (packet.empty()) return std::nullopt;
     const u8 t = packet[0];
-    if (t < static_cast<u8>(MessageType::ClientHello) || t > static_cast<u8>(MessageType::ServerReject))
-        return std::nullopt;
+    const bool handshake = t >= static_cast<u8>(MessageType::ClientHello) && t <= static_cast<u8>(MessageType::ServerReject);
+    const bool game = t >= static_cast<u8>(MessageType::InputBatch) && t <= static_cast<u8>(MessageType::ServerCorrection);
+    if (!handshake && !game) return std::nullopt;
     return static_cast<MessageType>(t);
+}
+
+std::optional<u32> peekHelloVersion(std::span<const u8> packet) {
+    if (peekType(packet) != MessageType::ClientHello || packet.size() < 5) return std::nullopt;
+    BinaryReader r(packet.subspan(1, 4));
+    return r.u32v();
 }
 
 std::optional<ClientHello> decodeClientHello(std::span<const u8> packet) {
@@ -77,7 +97,13 @@ std::optional<ClientHello> decodeClientHello(std::span<const u8> packet) {
     m.protocolVersion = r->u32v();
     m.contentHash = r->u64v();
     m.playerName = r->str();
-    if (!r->ok() || r->remaining() != 0 || m.playerName.size() > kMaxPlayerNameLength) return std::nullopt;
+    m.streamRadius = r->u8v();
+    const u8 dbg = r->u8v();
+    m.hasDebugSpawn = dbg == 1;
+    m.debugSpawnX = r->f32v();
+    m.debugSpawnZ = r->f32v();
+    if (!r->ok() || r->remaining() != 0 || m.playerName.size() > kMaxPlayerNameLength || dbg > 1) return std::nullopt;
+    if (!std::isfinite(m.debugSpawnX) || !std::isfinite(m.debugSpawnZ)) return std::nullopt;
     return m;
 }
 
@@ -90,6 +116,13 @@ std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet) {
     m.serverTick = r->u64v();
     m.worldSeed = r->u64v();
     m.serverName = r->str();
+    m.entityId = r->u16v();
+    m.spawnX = r->f32v();
+    m.spawnY = r->f32v();
+    m.spawnZ = r->f32v();
+    m.aoiRadius = r->f32v();
+    m.streamRadius = r->u8v();
+    m.allowFly = r->u8v() != 0;
     if (!r->ok() || r->remaining() != 0) return std::nullopt;
     return m;
 }

@@ -27,6 +27,15 @@ namespace bq::vfs { class Vfs; }
 namespace bq::client {
 
 inline constexpr u32 kMaxPointLights = 64;
+inline constexpr u32 kMaxAvatarInstances = 2048;
+
+// One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).
+struct AvatarInstance {
+    float posYaw[4];  // entity feet position, yaw (radians)
+    float offset[4];  // part centre in entity space
+    float size[4];    // part size
+    float color[4];   // sRGB colour
+};
 
 struct GpuPointLight {
     float posRadius[4];
@@ -49,6 +58,7 @@ struct FrameView {
     float time = 0.0f;
     bool wireframe = false;
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
+    std::vector<AvatarInstance> avatars;
 };
 
 struct RenderStats {
@@ -59,6 +69,7 @@ struct RenderStats {
     u64 triangles = 0;
     u64 gpuBytes = 0;
     u32 uploadsLastFrame = 0;
+    u32 avatars = 0;
     double uploadMs = 0.0, acquireMs = 0.0, submitMs = 0.0; // CPU time of the last frame's phases
 };
 
@@ -111,6 +122,7 @@ private:
     SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers);
     bool createPipelines(const vfs::Vfs& vfs);
     bool createPalette(const BlockRegistry& blocks);
+    bool createAvatarResources();
     void ensureDepth(u32 w, u32 h);
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
@@ -122,6 +134,10 @@ private:
     SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_voxelPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_wirePipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_entityPipeline = nullptr;
+    SDL_GPUBuffer* m_cube = nullptr;
+    SDL_GPUBuffer* m_instances = nullptr;
+    SDL_GPUTransferBuffer* m_instanceUpload = nullptr;
     SDL_GPUBuffer* m_palette = nullptr;
     SDL_GPUBuffer* m_lights = nullptr;
     SDL_GPUTransferBuffer* m_lightUpload = nullptr;
