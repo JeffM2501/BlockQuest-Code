@@ -33,6 +33,10 @@ struct CharacterState {
     glm::vec3 velocity{0.0f};
     bool onGround = false;
     bool flying = false;
+    // Stage 4 dodge (driven by applyCommand, counted in 1/60 s input steps).
+    u8 dodgeSteps = 0;        // steps of dash left
+    u8 dodgeCooldown = 0;     // steps until the next dodge may start
+    glm::vec2 dodgeDir{0.0f}; // world x / z, unit length
 };
 
 struct CharacterInput {

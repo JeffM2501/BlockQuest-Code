@@ -50,6 +50,7 @@ void GameServer::initGameplay() {
     m_scripts->setKnownEvents(gameEventNames());
     m_scripts->setRandomSeed(m_cfg.host.worldSeed ^ 0x5C819u);
     bindScriptApi();
+    bindCombatApi();
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
@@ -82,58 +83,6 @@ const StatMap* GameServer::statsOf(net::NetId id) const {
 const ActionBar* GameServer::actionBarOf(net::NetId id) const {
     Player* p = const_cast<GameServer*>(this)->playerByEntity(id);
     return p ? &p->bar : nullptr;
-}
-
-// ---- action bars (ADR-0015) -----------------------------------------------------------------
-
-std::filesystem::path GameServer::actionBarPath(const std::string& name) const {
-    // Names are player-chosen: keep a safe file name (letters, digits, - and _).
-    std::string file;
-    for (char ch : name.substr(0, 48)) file += (std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_') ? ch : '_';
-    if (file.empty()) file = "player";
-    return m_cfg.actionBarDir / (file + ".json");
-}
-
-void GameServer::loadActionBar(Player& p) {
-    p.barSent = false;
-    if (auto it = m_bars.find(p.name); it != m_bars.end()) {
-        p.bar = it->second;
-        return;
-    }
-    if (!m_cfg.actionBarDir.empty()) {
-        std::ifstream f(actionBarPath(p.name), std::ios::binary);
-        if (f) {
-            std::stringstream ss;
-            ss << f.rdbuf();
-            if (auto bar = actionBarFromJson(ss.str(), m_content.items)) {
-                p.bar = *bar;
-                m_bars[p.name] = p.bar;
-                BQ_LOG_INFO("server", "{}: action bar loaded", p.name);
-                return;
-            }
-            BQ_LOG_WARN("server", "{}: unreadable action bar {}, using the default", p.name, actionBarPath(p.name).generic_string());
-        }
-    }
-    p.bar = defaultActionBar(p.inv, m_content.items);
-}
-
-void GameServer::saveActionBar(const Player& p) {
-    m_bars[p.name] = p.bar;
-    if (m_cfg.actionBarDir.empty()) return;
-    std::error_code ec;
-    std::filesystem::create_directories(m_cfg.actionBarDir, ec);
-    const auto path = actionBarPath(p.name);
-    const auto tmp = std::filesystem::path(path).concat(".tmp");
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << actionBarToJson(p.bar);
-        if (!f) {
-            BQ_LOG_WARN("server", "{}: could not write {}", p.name, tmp.generic_string());
-            return;
-        }
-    }
-    std::filesystem::rename(tmp, path, ec); // replace in one step so a crash never leaves half a file
-    if (ec) BQ_LOG_WARN("server", "{}: could not save action bar: {}", p.name, ec.message());
 }
 
 void GameServer::message(Player& p, std::string text) { p.pendingMessages.push_back(std::move(text)); }
@@ -235,7 +184,7 @@ void GameServer::initPlayerItems(Player& p) {
     }
     p.statsDirty = true;
     p.inventorySent = false;
-    loadActionBar(p); // after the starter kit: a new character's bar lists the props it carries
+    loadCharacter(p); // after the starter kit: a new character's bar lists the props it carries
 }
 
 bool GameServer::nearStation(const Player& p, const std::string& block) const {
@@ -343,11 +292,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             const auto kind = barKindFromString(a.strAt(0));
             if (!kind) return fail(a, "invalid bar entry");
             BarSlot s{*kind, *kind == BarKind::Empty ? std::string() : a.strAt(1)};
-            if (auto e = validateBarSlot(s, db); !e.empty()) return fail(a, e);
+            if (auto e = validateBarSlot(s, db, &m_content.combat); !e.empty()) return fail(a, e);
             if (p.bar[static_cast<size_t>(slot)] == s) return done(a);
             p.bar[static_cast<size_t>(slot)] = std::move(s);
             p.barSent = false;
-            saveActionBar(p);
+            saveCharacter(p);
             return done(a);
         }
         case net::ActionKind::SwapBarSlots: {
@@ -356,9 +305,28 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             if (x == y) return done(a);
             std::swap(p.bar[static_cast<size_t>(x)], p.bar[static_cast<size_t>(y)]);
             p.barSent = false;
-            saveActionBar(p);
+            saveCharacter(p);
             return done(a);
         }
+        case net::ActionKind::Respawn: {
+            const Combatant* c = combatantOf(p.id);
+            if (!c || c->alive()) return fail(a, "You're not dead");
+            respawnPlayer(p);
+            return done(a);
+        }
+        case net::ActionKind::SpawnCreature: {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const CreatureDef* def = m_content.combat.creature(a.strAt(0));
+            if (!def) return fail(a, "Unknown creature '" + a.strAt(0) + "'");
+            const glm::vec3 at = p.sim.state.position + yawForward(p.sim.yaw) * 4.0f + glm::vec3(0.0f, 0.5f, 0.0f);
+            spawnCreatureAt(*def, at, p.sim.yaw + 3.14159265f, -1);
+            return done(a, "Spawned " + def->name);
+        }
+        case net::ActionKind::ChooseClass:
+        case net::ActionKind::ChooseSpec:
+        case net::ActionKind::SetLevel:
+        case net::ActionKind::ResetClass:
+            return runCharacterAction(p, a);
         case net::ActionKind::GatherStart:
         case net::ActionKind::GatherStop:
         case net::ActionKind::UseBlock:
@@ -392,11 +360,23 @@ void GameServer::syncPlayerItems(Player& p) {
 
     if (p.statsDirty) {
         p.statsDirty = false;
-        p.stats = playerStats(m_content.config.playerStats, p.inv, db, m_scripts.get());
-        p.params = scaledParams(m_simCfg.params, static_cast<float>(p.stats["move_speed"]), static_cast<float>(p.stats["jump_power"]));
-        net::PlayerStats ps;
-        for (const auto& [k, v] : p.stats) ps.stats[k] = static_cast<f32>(v);
-        m_host.send(p.clientId, net::Channel::Control, net::encode(ps), true);
+        p.stats = playerStats(baseStatsFor(p), p.inv, db, m_scripts.get());
+        if (Combatant* c = combatantOf(p.id)) {
+            // Final stats = these + status modifiers; also scales movement and goes to the owner.
+            c->baseStats = p.stats;
+            const bool fresh = c->statsVersion == ~0u;
+            refreshCombatStats(*c, &p);
+            if (fresh) {
+                c->vitals.health = c->vitals.maxHealth;
+                c->vitals.stamina = c->vitals.maxStamina;
+                c->vitals.mana = c->vitals.maxMana;
+            }
+        } else {
+            p.params = scaledParams(m_simCfg.params, static_cast<float>(p.stats["move_speed"]), static_cast<float>(p.stats["jump_power"]));
+            net::PlayerStats ps;
+            for (const auto& [k, v] : p.stats) ps.stats[k] = static_cast<f32>(v);
+            m_host.send(p.clientId, net::Channel::Control, net::encode(ps), true);
+        }
 
         auto look = net::appearanceOf(p.id, p.inv, playerGlow(p.inv, db), static_cast<f32>(p.stats["light_radius"]));
         if (look != p.appearanceData || p.appearance.empty()) {
@@ -407,6 +387,7 @@ void GameServer::syncPlayerItems(Player& p) {
                 if (other.id != p.id && other.view->knows(p.id)) m_host.send(other.clientId, net::Channel::Control, p.appearance, true);
         }
     }
+    if (!p.characterSent) sendCharacterState(p);
     if (!p.barSent) {
         p.barSent = true;
         m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionBarState{p.bar}), true);

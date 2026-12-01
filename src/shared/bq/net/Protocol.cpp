@@ -81,7 +81,8 @@ std::optional<MessageType> peekType(std::span<const u8> packet) {
     const bool handshake = t >= static_cast<u8>(MessageType::ClientHello) && t <= static_cast<u8>(MessageType::ServerReject);
     const bool game = t >= static_cast<u8>(MessageType::InputBatch) && t <= static_cast<u8>(MessageType::ServerCorrection);
     const bool items = t >= static_cast<u8>(MessageType::PlayerAction) && t <= static_cast<u8>(MessageType::ActionBarState);
-    if (!handshake && !game && !items) return std::nullopt;
+    const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
+    if (!handshake && !game && !items && !combat) return std::nullopt;
     return static_cast<MessageType>(t);
 }
 

@@ -10,16 +10,19 @@
 #include <span>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace bq {
 
+class CombatDatabase;
 class Inventory;
 class ItemDatabase;
+struct AbilityDef;
 
 inline constexpr int kActionBarSlots = 12; // keys 1-9, 0, -, =
 
-enum class BarKind : u8 { Empty = 0, Action = 1, Item = 2 };
-const char* nameOf(BarKind k);                       // "", "action", "item"
+enum class BarKind : u8 { Empty = 0, Action = 1, Item = 2, Ability = 3 }; // Ability: Stage 4
+const char* nameOf(BarKind k);                       // "", "action", "item", "ability"
 std::optional<BarKind> barKindFromString(std::string_view s);
 
 struct BarSlot {
@@ -39,15 +42,20 @@ struct ActionDef {
 std::span<const ActionDef> actionDefs();
 const ActionDef* findAction(std::string_view id);
 
-// Empty when the slot may go on a bar; otherwise why not. Items must be placeable props.
-std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db);
+// Empty when the slot may go on a bar; otherwise why not. Items must be placeable props;
+// abilities must exist in the combat data (whether the character knows one is checked on use).
+std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db, const CombatDatabase* combat = nullptr);
 
-// A new character's bar: the basic actions, then a shortcut for each placeable it carries.
-ActionBar defaultActionBar(const Inventory& inv, const ItemDatabase& db);
+// A new character's bar: its abilities first, then the basic actions, then a shortcut for each
+// placeable it carries (as many as fit).
+ActionBar defaultActionBar(const Inventory& inv, const ItemDatabase& db, const std::vector<const AbilityDef*>& abilities = {});
+// Put abilities the bar doesn't have yet into its first empty slots (new class, level up).
+// Returns how many were added.
+int addAbilitiesToBar(ActionBar& bar, const std::vector<const AbilityDef*>& abilities);
 
 // Save format: {"version": 1, "slots": [{"action": "interact"}, {"item": "workbench"}, null, ...]}.
 std::string actionBarToJson(const ActionBar& bar);
 // Entries that are malformed or no longer valid (removed actions or items) load as empty slots.
-std::optional<ActionBar> actionBarFromJson(std::string_view text, const ItemDatabase& db);
+std::optional<ActionBar> actionBarFromJson(std::string_view text, const ItemDatabase& db, const CombatDatabase* combat = nullptr);
 
 } // namespace bq

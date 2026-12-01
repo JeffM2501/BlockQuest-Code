@@ -29,6 +29,8 @@ enum InputButton : u8 {
     kButtonFlyUp = 1 << 2,
     kButtonFlyDown = 1 << 3,
     kButtonFly = 1 << 4, // request fly mode (server decides)
+    kButtonBlock = 1 << 5, // v6: hold to block (slows movement)
+    kButtonDodge = 1 << 6, // v6: start a dodge in the move direction (backwards if none)
 };
 
 struct InputCommand {
@@ -56,13 +58,38 @@ enum EntityFlag : u8 {
     kEntitySprinting = 1 << 2,
 };
 
+// Combat state bits (v6), in EntityUpdate / EntitySpawn / the snapshot's own state.
+enum EntityState : u8 {
+    kStateCasting = 1 << 0,
+    kStateBlocking = 1 << 1,
+    kStateDodging = 1 << 2,
+    kStateStunned = 1 << 3,
+    kStateDead = 1 << 4,
+    kStateWindup = 1 << 5, // telegraphed attack about to land
+    kStateInCombat = 1 << 6,
+};
+
 struct EntityUpdate {
     NetId id = 0;
     glm::vec3 position{0.0f}; // feet; quantised to 1/32 m
     float yaw = 0.0f;         // quantised to 1/256 turn
     u8 flags = 0;
+    u8 health = 255;          // v6: fraction of max health, 0..255
+    u8 state = 0;             // v6: EntityState bits
 };
-inline constexpr size_t kEntityUpdateBytes = 12;
+inline constexpr size_t kEntityUpdateBytes = 14;
+
+// The receiving player's own vitals (exact enough for bars: whole points).
+struct SelfVitals {
+    u16 health = 0, maxHealth = 0;
+    u16 stamina = 0, maxStamina = 0;
+    u16 mana = 0, maxMana = 0;
+    u8 state = 0;
+    // Dodge state at lastInputSeq, so prediction replays from exactly the server's state.
+    u8 dodgeSteps = 0, dodgeCooldown = 0;
+    i8 dodgeDirX = 0, dodgeDirZ = 0; // × 1/127
+    friend bool operator==(const SelfVitals&, const SelfVitals&) = default;
+};
 
 struct Snapshot {
     u32 serverTick = 0;
@@ -70,12 +97,13 @@ struct Snapshot {
     glm::vec3 selfPosition{0.0f};
     glm::vec3 selfVelocity{0.0f};
     u8 selfFlags = 0;
+    SelfVitals self;           // v6
     std::vector<EntityUpdate> entities;
 };
-inline constexpr size_t kSnapshotHeaderBytes = 1 + 4 + 4 + 12 + 12 + 1 + 2;
+inline constexpr size_t kSnapshotHeaderBytes = 1 + 4 + 4 + 12 + 12 + 1 + 17 + 2;
 
 // ---- entity lifecycle (reliable) ----------------------------------------------------------
-enum class EntityKind : u8 { Player = 1 };
+enum class EntityKind : u8 { Player = 1, Creature = 2 };
 
 struct EntitySpawn {
     NetId id = 0;
@@ -84,6 +112,10 @@ struct EntitySpawn {
     u32 color = 0xFFFFFFFF; // RGBA
     glm::vec3 position{0.0f};
     float yaw = 0.0f;
+    u32 archetype = 0;      // v6: creature id hash (0 for players)
+    u8 level = 1;
+    u8 health = 255;
+    u8 state = 0;
 };
 
 struct EntityDespawn {

@@ -16,11 +16,13 @@ enum class GameEvent : u8 {
     OnItemGathered,   // {player, item, count, node, x, y, z}
     OnItemCrafted,    // {player, item, recipe, station, kind}
     // Reserved for later stages (accepted by bq.events.on now, emitted from Stage 4+):
-    OnClassLevelUp,
-    OnCreatureKilled,
+    OnClassLevelUp,   // {player, class, level}                       (Stage 4)
+    OnCreatureKilled, // {player, creature, x, y, z}                  (Stage 4; player 0 = no killer)
     OnPOIDiscovered,
     OnDungeonCleared,
     OnNpcInteracted,
+    OnPlayerDied,     // {player, killer}                              (Stage 4)
+    OnAbilityCast,    // {player, ability, target}                     (Stage 4)
     Count,
 };
 

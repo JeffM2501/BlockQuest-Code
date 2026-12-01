@@ -4,6 +4,7 @@
 #include "bq/game/GameContent.h"
 #include "bq/items/Inventory.h"
 #include "bq/net/ClientConnection.h"
+#include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/physics/CharacterController.h"
 #include "bq/script/ScriptHost.h"
@@ -48,7 +49,7 @@ private:
     // Keys reach the game unless an ImGui text field has focus.
     void setMouseLook(bool on);
     bool gameKeysEnabled() const;
-    struct MoveKeys { float fwd = 0.0f, side = 0.0f; bool jump = false, flyDown = false, sprint = false; };
+    struct MoveKeys { float fwd = 0.0f, side = 0.0f; bool jump = false, flyDown = false, sprint = false, block = false; };
     // Once per frame: movement keys, A/D turning (strafing while the right button is held), and the
     // camera swinging back behind the character when it moves.
     MoveKeys readMoveKeys(float dt);
@@ -75,6 +76,8 @@ private:
     // Block under targetScreenPoint, cast from the camera; only blocks the server would accept
     // (within `reach` of the player's head) count.
     std::optional<RayHit> targetRay(float reach) const;
+    // World-space direction of the ray through targetScreenPoint (cursor / crosshair).
+    glm::vec3 aimDirection() const;
 
     // Online session (ClientNet.cpp).
     bool online() const;
@@ -115,6 +118,16 @@ private:
     void toggleFly();
     void toggleCamera();
     void setBarSlot(int slot, BarKind kind, const std::string& id);
+    // Stage 4 combat (CombatUI.cpp).
+    bool handleCombatMessage(net::MessageType type, const net::Packet& p);
+    void castAbility(const AbilityDef& a);
+    void updateSoftTarget();
+    u32 viewTick() const;
+    void drawCombatHud(const FrameView& view);
+    void drawCharacterWindow();
+    void drawClassPicker();
+    void addCombatAvatars(FrameView& view, double now);
+    double abilityCooldownLeft(const AbilityDef& a) const; // max(own cooldown, global cooldown)
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -137,6 +150,7 @@ private:
     float m_camYawOffset = 0.0f;           // left-drag orbit around the character
     float m_physicsAccum = 0.0f;
     bool m_mouseLook = false;
+    double m_frameTime = 0.0; // the main loop's clock (the interpolator's time base)
     bool m_lmbLook = false, m_rmbLook = false;      // which buttons (pressed in the world) are held
     float m_lookTravel = 0.0f;                        // mouse travel since the left press: small = a click
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
@@ -233,6 +247,33 @@ private:
         int selectedGear = -1, selectedRune = -1;
         double nextStationScan = 0.0;
         std::vector<std::string> nearbyStations;
+        // Stage 4 combat.
+        net::SelfVitals self;          // own vitals and state from the latest snapshot
+        bool haveSelf = false;
+        bool dodgeQueued = false;      // Left Alt pressed: the next input command carries a dodge
+        std::optional<net::CharacterState> character;
+        struct Cooldown { double until = 0.0, total = 0.0; };
+        std::unordered_map<u32, Cooldown> cooldowns; // by ability hash
+        double gcdUntil = 0.0;
+        struct OwnCast { u32 ability = 0; double start = 0.0, end = 0.0; bool channel = false; };
+        std::optional<OwnCast> cast;
+        std::unordered_map<net::NetId, OwnCast> remoteCasts;
+        u32 nextCastSeq = 1;
+        struct FloatText { net::NetId on = 0; glm::vec3 at{0.0f}; std::string text; u32 color = 0; float scale = 1.0f; double born = 0.0; float drift = 0.0f; };
+        std::deque<FloatText> floats;
+        std::unordered_map<net::NetId, double> hitFlash;
+        struct StatusView { net::StatusUpdate update; double at = 0.0; };
+        std::unordered_map<net::NetId, StatusView> statuses;
+        struct Projectile { glm::vec3 origin{0.0f}, velocity{0.0f}; float gravity = 0.0f, maxDistance = 0.0f; double start = 0.0; u32 ability = 0; };
+        std::unordered_map<u32, Projectile> projectiles;
+        struct Telegraph { glm::vec3 centre{0.0f}; float radius = 1.0f; double from = 0.0, until = 0.0; u32 color = 0; };
+        std::vector<Telegraph> telegraphs;
+        net::NetId softTarget = 0;     // entity under the cursor (aim assist hint)
+        net::NetId lastFoe = 0;        // last entity you hit or targeted (target frame)
+        struct Dps { double start = 0.0, last = 0.0, total = 0.0; };
+        std::unordered_map<net::NetId, Dps> dps; // your damage per target (training dummies)
+        bool showCharacter = false;
+        bool classPickerDismissed = false;
         // Station blocks within kStationLabelRange (debug labels while the overlay is on).
         struct StationSeen { glm::ivec3 cell; int kind; bool inReach; };
         std::vector<StationSeen> stationCells;

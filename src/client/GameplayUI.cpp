@@ -142,7 +142,7 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
                 }
             }
             return true;
-        default: return false;
+        default: return handleCombatMessage(type, p);
     }
 }
 
@@ -220,7 +220,11 @@ void ClientApp::pickupTarget() {
 void ClientApp::onGameplayMouse(int button) {
     // A left click in the world places the placeable armed from the action bar against the
     // targeted face. Shift keeps it armed for another one.
-    if (button != SDL_BUTTON_LEFT || m_game.armedItem.empty() || !m_game.haveInventory) return;
+    if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
+    if (m_game.armedItem.empty()) {
+        if (const AbilityDef* basic = m_content.combat.ability(basicAttackFor(m_game.inv, m_content.items))) castAbility(*basic);
+        return;
+    }
     if (!m_game.target) {
         toast("Point at the ground to place it", true);
         return;
@@ -250,6 +254,10 @@ void ClientApp::useBarSlot(int slot, int key) {
         if (m_game.armedItem == s.id) m_game.armedItem.clear(); // pressing it again cancels
         else if (m_game.inv.count(s.id) == 0) toast("No " + d->name + " left", true);
         else m_game.armedItem = s.id;
+        return;
+    }
+    if (s.kind == BarKind::Ability) {
+        if (const AbilityDef* a = m_content.combat.ability(s.id)) castAbility(*a);
         return;
     }
     if (s.kind != BarKind::Action) return;
@@ -845,10 +853,13 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         dl->AddRectFilled({x, by}, {x + w, by + h}, IM_COL32(0, 0, 0, 160), 3.0f);
         dl->AddRectFilled({x + 2, by + 2}, {x + 2 + (w - 4) * std::clamp(prog, 0.0f, 1.0f), by + h - 2}, IM_COL32(120, 220, 120, 230), 2.0f);
     }
+    drawCombatHud(view);
     drawActionBar();
     drawInventoryWindow();
     drawCraftingWindow();
     drawActionsWindow();
+    drawCharacterWindow();
+    drawClassPicker();
 }
 
 // ---- action bar (ADR-0015) ---------------------------------------------------------------------
@@ -905,6 +916,25 @@ void ClientApp::drawActionBar() {
                 count = m_game.haveInventory ? m_game.inv.count(slot.id) : 0;
                 usable = count > 0;
             }
+            double cdLeft = 0.0, cdTotal = 0.0;
+            if (slot.kind == BarKind::Ability)
+                if (const AbilityDef* a = m_content.combat.ability(slot.id)) {
+                    color = a->color;
+                    name = a->name;
+                    desc = a->description;
+                    if (a->cost > 0.0) desc += "\nCosts " + std::to_string(static_cast<int>(a->cost)) + (a->resource == ResourceKind::Mana ? " mana" : " stamina");
+                    if (a->castTime > 0.0) desc += "   Cast " + std::to_string(a->castTime).substr(0, 3) + " s";
+                    if (a->cooldown > 0.0) desc += "   Cooldown " + std::to_string(static_cast<int>(a->cooldown)) + " s";
+                    if (!a->weapon.empty() && a->weapon != "melee") desc += "\nNeeds a " + a->weapon;
+                    const u32 h = ItemDatabase::hashId(a->id);
+                    const bool known = m_game.character && std::find(m_game.character->abilities.begin(), m_game.character->abilities.end(), h) != m_game.character->abilities.end();
+                    const double have = a->resource == ResourceKind::Mana ? m_game.self.mana : a->resource == ResourceKind::Stamina ? m_game.self.stamina : 1e9;
+                    usable = known && have + 1e-6 >= a->cost && hasWeaponFor(m_game.inv, m_content.items, a->weapon);
+                    if (!known) desc += "\n(You don't know this ability.)";
+                    cdLeft = abilityCooldownLeft(*a);
+                    if (auto cd = m_game.cooldowns.find(h); cd != m_game.cooldowns.end() && cd->second.until > m_frameTime) cdTotal = cd->second.total;
+                    if (cdTotal <= 0.0 || (a->globalCooldown && m_game.gcdUntil - m_frameTime >= cdLeft - 1e-6)) cdTotal = m_content.combat.progression().globalCooldown;
+                }
             const bool armed = slot.kind == BarKind::Item && m_game.armedItem == slot.id;
             dl->AddRectFilled(p0, p1, IM_COL32(18, 18, 22, 210), 5.0f);
             if (color) {
@@ -919,6 +949,15 @@ void ClientApp::drawActionBar() {
             }
             dl->AddRect(p0, p1, armed ? IM_COL32(120, 255, 140, 255) : hovered ? IM_COL32(255, 220, 120, 255) : IM_COL32(100, 100, 112, 220),
                         5.0f, 0, armed ? 2.5f : 1.0f);
+            if (cdLeft > 0.0 && cdTotal > 0.0) { // cooldown: a dark curtain that lifts, and the seconds left
+                const float k = static_cast<float>(std::clamp(cdLeft / cdTotal, 0.0, 1.0));
+                dl->AddRectFilled({p0.x + 2, p0.y + 2 + (s - 4) * (1.0f - k)}, {p1.x - 2, p1.y - 2}, IM_COL32(0, 0, 0, 170), 4.0f);
+                if (cdLeft >= 1.0) {
+                    const std::string n = std::to_string(static_cast<int>(std::ceil(cdLeft)));
+                    const ImVec2 ts = ImGui::CalcTextSize(n.c_str());
+                    dl->AddText({p0.x + (s - ts.x) * 0.5f, p1.y - ts.y - 3}, IM_COL32(255, 240, 200, 255), n.c_str());
+                }
+            }
             dl->AddText({p0.x + 3, p0.y + 1}, IM_COL32(210, 210, 210, 220), kBarKeys[i]);
             if (slot.kind == BarKind::Item) {
                 const std::string n = std::to_string(count);
@@ -937,6 +976,8 @@ void ClientApp::drawActionBar() {
                     if (from != i) sendAction(net::ActionKind::SwapBarSlots, {from, i});
                 } else if (const ImGuiPayload* pa = ImGui::AcceptDragDropPayload("BQ_ACTION")) {
                     setBarSlot(i, BarKind::Action, static_cast<const char*>(pa->Data));
+                } else if (const ImGuiPayload* pb = ImGui::AcceptDragDropPayload("BQ_ABILITY")) {
+                    setBarSlot(i, BarKind::Ability, static_cast<const char*>(pb->Data));
                 } else if (const ImGuiPayload* pi = ImGui::AcceptDragDropPayload("BQ_SLOT")) {
                     const int from = *static_cast<const int*>(pi->Data);
                     const auto* st = Inventory::valid(from) ? std::get_if<ItemStack>(&m_game.inv.at(from)) : nullptr;
@@ -971,8 +1012,36 @@ void ClientApp::drawActionsWindow() {
         ImGui::End();
         return;
     }
-    ImGui::TextDisabled("Drag an action onto the bar, or click to add it to the first empty button.");
-    ImGui::Separator();
+    ImGui::TextDisabled("Drag onto the bar, or click to add to the first empty button.");
+    auto firstFree = [&] {
+        for (int i = 0; m_game.bar && i < kActionBarSlots; ++i)
+            if ((*m_game.bar)[static_cast<size_t>(i)].kind == BarKind::Empty) return i;
+        return -1;
+    };
+    if (m_game.character && !m_game.character->abilities.empty()) {
+        ImGui::SeparatorText("Abilities");
+        for (u32 h : m_game.character->abilities) {
+            const AbilityDef* a = m_content.combat.abilityByHash(h);
+            if (!a) continue;
+            ImGui::PushID(a->id.c_str());
+            ImGui::PushStyleColor(ImGuiCol_Button, toImColor(a->color, 0.85f));
+            ImGui::PushStyleColor(ImGuiCol_ButtonHovered, toImColor(a->color, 1.1f));
+            if (ImGui::Button(a->name.c_str(), {130, 32})) {
+                if (const int free = firstFree(); free >= 0) setBarSlot(free, BarKind::Ability, a->id);
+                else toast("The action bar is full: right click a button to clear it", true);
+            }
+            ImGui::PopStyleColor(2);
+            if (ImGui::BeginDragDropSource()) {
+                ImGui::SetDragDropPayload("BQ_ABILITY", a->id.c_str(), a->id.size() + 1);
+                ImGui::TextUnformatted(a->name.c_str());
+                ImGui::EndDragDropSource();
+            }
+            ImGui::SameLine();
+            ImGui::TextWrapped("%s", a->description.c_str());
+            ImGui::PopID();
+        }
+    }
+    ImGui::SeparatorText("Actions");
     for (const ActionDef& a : actionDefs()) {
         ImGui::PushID(a.id);
         ImGui::PushStyleColor(ImGuiCol_Button, toImColor(a.color, 0.85f));

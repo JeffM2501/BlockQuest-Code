@@ -73,6 +73,7 @@ struct GearDef {
     StatMap stats;
     std::string tool;   // "pick", "axe", "" (gathering tool kind)
     std::string script; // optional assets:/scripts/... hook module
+    std::string weapon; // Stage 4: "melee", "bow", "staff", "shield" (abilities may require one); defaults by slot
 };
 
 enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc };

@@ -30,8 +30,12 @@ public:
     // Apply a new local command; returns its sequence number.
     u32 addCommand(const net::InputCommand& cmd, const VoxelCollision& world, const CharacterParams& params, bool allowFly);
     // Authoritative state after command `ackSeq` (from a Snapshot).
+    // `self` (v6) carries the server's dodge state at ackSeq; without it dodges replay from rest.
     void reconcile(const glm::vec3& position, const glm::vec3& velocity, u8 flags, u32 ackSeq, const VoxelCollision& world,
-                   const CharacterParams& params, bool allowFly);
+                   const CharacterParams& params, bool allowFly, const net::SelfVitals* self = nullptr);
+    // Server-owned limits (dead / stunned / rooted, stamina for dodging), applied to new and
+    // replayed commands alike. The client sets them from the latest snapshot.
+    MoveLimits limits;
     // Server-forced teleport: drop pending input up to `seq`.
     void correct(const glm::vec3& position, u32 seq);
     void decay(float dt);

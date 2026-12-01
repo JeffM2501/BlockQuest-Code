@@ -48,6 +48,27 @@ bool GameServer::editVoxel(const glm::ivec3& cell, Voxel v) {
     return true;
 }
 
+std::string GameServer::rollLootInto(Player& p, const LootTable& table) {
+    const ItemDatabase& db = m_content.items;
+    u32 totalWeight = 0;
+    for (const auto& e : table.entries) totalWeight += e.weight;
+    if (totalWeight == 0 || table.entries.empty()) return {};
+    std::string got;
+    const u32 rolls = rollCount(table.rollsMin, table.rollsMax);
+    for (u32 r = 0; r < rolls; ++r) {
+        u32 pick = rollCount(0, totalWeight - 1);
+        const LootEntry* e = &table.entries.front();
+        for (const auto& cand : table.entries) {
+            if (pick < cand.weight) { e = &cand; break; }
+            pick -= cand.weight;
+        }
+        const u32 n = rollCount(e->min, e->max);
+        const u32 left = p.inv.add({e->item, e->variant, n}, db);
+        if (n > left) got += (got.empty() ? "" : ", ") + std::to_string(n - left) + " x " + db.displayName(e->item, e->variant);
+    }
+    return got;
+}
+
 bool GameServer::inReach(const Player& p, const glm::ivec3& cell) const {
     const glm::vec3 eye = p.sim.state.position + glm::vec3(0.0f, m_simCfg.params.eyeHeight, 0.0f);
     const glm::vec3 centre = glm::vec3(cell) + glm::vec3(0.5f);
@@ -207,21 +228,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");
             const LootTable* table = db.lootTable(def.loot->table);
             if (!table) return fail(a, "Empty");
-            u32 totalWeight = 0;
-            for (const auto& e : table->entries) totalWeight += e.weight;
-            std::string got;
-            const u32 rolls = rollCount(table->rollsMin, table->rollsMax);
-            for (u32 r = 0; r < rolls; ++r) {
-                u32 pick = rollCount(0, totalWeight - 1);
-                const LootEntry* e = &table->entries.front();
-                for (const auto& cand : table->entries) {
-                    if (pick < cand.weight) { e = &cand; break; }
-                    pick -= cand.weight;
-                }
-                const u32 n = rollCount(e->min, e->max);
-                const u32 left = p.inv.add({e->item, e->variant, n}, db);
-                if (n > left) got += (got.empty() ? "" : ", ") + std::to_string(n - left) + " x " + db.displayName(e->item, e->variant);
-            }
+            const std::string got = rollLootInto(p, *table);
             const auto opened = blocks.find(def.loot->opened);
             const Voxel openedV = Voxel::make(opened ? *opened : 0, v.shape(), v.height(), v.orientation());
             editVoxel(cell, openedV);

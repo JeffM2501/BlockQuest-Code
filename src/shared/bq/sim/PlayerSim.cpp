@@ -28,13 +28,47 @@ CharacterInput toCharacterInput(const net::InputCommand& cmd) {
 }
 
 void applyCommand(CharacterState& state, const net::InputCommand& cmd, const VoxelCollision& world,
-                  const CharacterParams& params, bool allowFly) {
+                  const CharacterParams& params, bool allowFly, const MoveLimits& limits) {
     const bool wantFly = allowFly && (cmd.buttons & net::kButtonFly);
     if (wantFly != state.flying) {
         state.flying = wantFly;
         state.velocity = glm::vec3(0.0f);
+        state.dodgeSteps = 0;
     }
-    stepCharacter(state, toCharacterInput(cmd), kInputStep, world, params);
+    CharacterInput in = toCharacterInput(cmd);
+    CharacterParams p = params;
+    if (limits.immobile) {
+        in.move = glm::vec2(0.0f);
+        in.jump = in.sprint = in.flyUp = in.flyDown = false;
+        state.dodgeSteps = 0;
+    }
+    if (cmd.buttons & net::kButtonBlock) {
+        in.sprint = false;
+        p.walkSpeed *= kBlockSpeedFactor;
+    }
+    if (state.dodgeCooldown > 0) --state.dodgeCooldown;
+    // Dodge: starts on the ground, in the move direction (backwards with no direction held).
+    if ((cmd.buttons & net::kButtonDodge) && state.dodgeSteps == 0 && state.dodgeCooldown == 0 && limits.canDodge && !limits.immobile &&
+        state.onGround && !state.flying) {
+        glm::vec3 wish = yawRight(in.yaw) * in.move.x + yawForward(in.yaw) * in.move.y;
+        if (wish.x * wish.x + wish.z * wish.z < 1e-4f) wish = -yawForward(in.yaw);
+        const float len = std::sqrt(wish.x * wish.x + wish.z * wish.z);
+        // Quantised as the snapshot sends it (1/127), so a reconciling client replays the same dash.
+        glm::vec2 d{std::round(wish.x / len * 127.0f) / 127.0f, std::round(wish.z / len * 127.0f) / 127.0f};
+        const float dl = std::sqrt(d.x * d.x + d.y * d.y);
+        state.dodgeDir = dl > 1e-3f ? d / dl : glm::vec2(0.0f, 1.0f);
+        state.dodgeSteps = kDodgeSteps;
+        state.dodgeCooldown = kDodgeCooldownSteps;
+    }
+    if (state.dodgeSteps > 0) {
+        // Dash: drive straight along the dodge direction at a fixed speed, no jumping.
+        --state.dodgeSteps;
+        in.yaw = std::atan2(state.dodgeDir.x, -state.dodgeDir.y);
+        in.move = {0.0f, 1.0f};
+        in.jump = in.sprint = false;
+        p.walkSpeed = kDodgeDistance / (static_cast<float>(kDodgeSteps) * kInputStep);
+    }
+    stepCharacter(state, in, kInputStep, world, p);
 }
 
 void PlayerSim::receive(const net::InputBatch& batch, double now) {
@@ -69,7 +103,9 @@ void PlayerSim::tick(const VoxelCollision& world, bool terrainReady, double now,
         m_budget -= 1.0f;
         const Queued q = m_queue.front();
         m_queue.pop_front();
-        applyCommand(state, q.cmd, world, cfg.params, cfg.allowFly);
+        const bool wasDodging = state.dodgeSteps > 0;
+        applyCommand(state, q.cmd, world, cfg.params, cfg.allowFly, cfg.limits);
+        if (!wasDodging && state.dodgeSteps == kDodgeSteps - 1) ++m_dodges;
         yaw = net::dequantizeYaw16(q.cmd.yaw);
         m_lastButtons = q.cmd.buttons;
         m_lastApplied = q.seq;

@@ -163,6 +163,25 @@ u32 playerGlow(const Inventory& inv, const ItemDatabase& db) {
     return 0;
 }
 
+bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view weapon) {
+    if (weapon.empty()) return true;
+    auto kindAt = [&](int ref) -> std::string {
+        const GearInstance* g = inv.gearAt(ref);
+        const GearDef* gd = g ? db.gear(g->gear) : nullptr;
+        return gd ? gd->weapon : std::string();
+    };
+    const std::string main = kindAt(kEquipBase + 0), off = kindAt(kEquipBase + 1);
+    if (weapon == "melee") return main.empty() || main == "melee";
+    if (weapon == "shield") return off == "shield";
+    return main == weapon;
+}
+
+const char* basicAttackFor(const Inventory& inv, const ItemDatabase& db) {
+    if (hasWeaponFor(inv, db, "bow")) return "shoot";
+    if (hasWeaponFor(inv, db, "staff")) return "bolt";
+    return "strike";
+}
+
 std::string equippedTool(const Inventory& inv, const ItemDatabase& db) {
     if (const GearInstance* g = inv.gearAt(kEquipBase + 0))
         if (const GearDef* gd = db.gear(g->gear)) return gd->tool;

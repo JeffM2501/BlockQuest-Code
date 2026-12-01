@@ -82,8 +82,13 @@ void ClientApp::handleNetMessages(double now) {
                 if (auto s = net::decodeSnapshot(p)) {
                     ++m_netRates.snapshots;
                     m_lastSnapshotEntities = static_cast<u32>(s->entities.size());
+                    m_game.self = s->self;
+                    m_game.haveSelf = true;
+                    // Server-owned limits: dead / stunned / rooted can't move; dodging needs stamina.
+                    m_predictor.limits.immobile = s->self.state & (net::kStateDead | net::kStateStunned);
+                    m_predictor.limits.canDodge = s->self.stamina >= 25;
                     if (m_world->columnReadyAt(s->selfPosition)) {
-                        m_predictor.reconcile(s->selfPosition, s->selfVelocity, s->selfFlags, s->lastInputSeq, collision, m_params, allowFly);
+                        m_predictor.reconcile(s->selfPosition, s->selfVelocity, s->selfFlags, s->lastInputSeq, collision, m_params, allowFly, &s->self);
                     } else {
                         // No terrain here yet: take the server's word (nothing to replay against).
                         CharacterState st;
@@ -138,6 +143,7 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     if (k.jump) cmd.buttons |= net::kButtonJump | net::kButtonFlyUp;
     if (k.flyDown) cmd.buttons |= net::kButtonFlyDown; // C opens crafting (Stage 3)
     if (k.sprint) cmd.buttons |= net::kButtonSprint;
+    if (k.block) cmd.buttons |= net::kButtonBlock;
     if (m_wantFly && allowFly) cmd.buttons |= net::kButtonFly;
 
     // 60 Hz commands: predicted locally right away, sent in 30 Hz batches with the previous few
@@ -150,7 +156,12 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
         if (!m_world->columnReadyAt(m_predictor.state().position)) continue; // hold until our terrain exists
         m_playerPrev = m_player;
         const CharacterState before = m_predictor.state();
-        m_predictor.addCommand(cmd, collision, m_params, allowFly);
+        net::InputCommand c = cmd;
+        if (m_game.dodgeQueued) { // exactly one command carries the dodge
+            c.buttons |= net::kButtonDodge;
+            m_game.dodgeQueued = false;
+        }
+        m_predictor.addCommand(c, collision, m_params, allowFly);
         noteStep(before, m_predictor.state());
         if (++m_sinceSend >= 2) {
             m_net.send(net::Channel::State, net::encode(m_predictor.batch(6)), false);
@@ -219,13 +230,52 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
         avatar(eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f), m_yaw, sim::playerColorFor(m_playerName), look);
     }
 
+    if (m_online) addCombatAvatars(view, now);
     if (!m_online && m_remotes.entities().empty()) return;
     m_remotes.update(now);
     for (const auto& [id, e] : m_remotes.entities()) {
         const auto& s = e.current;
         if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
+        if (e.kind == net::EntityKind::Creature) {
+            // Creatures: one box their size, a head and a facing nub. Red while winding up a swing,
+            // dark and flattened when dead.
+            const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
+            const glm::vec3 sz = def ? def->size : glm::vec3(0.8f, 1.9f, 0.8f);
+            if (view.avatars.size() + 3 > kMaxAvatarInstances) break;
+            const bool dead = e.state & net::kStateDead;
+            const bool windup = e.state & net::kStateWindup;
+            const auto flash = m_game.hitFlash.find(id);
+            const bool hit = flash != m_game.hitFlash.end() && now - flash->second < 0.15 && m_frameTime - flash->second < 0.15;
+            const u32 color = hit ? 0xFF6050FF : windup ? 0xD8402CFF : e.color;
+            auto box = [&](glm::vec3 offset, glm::vec3 size, float shade) {
+                AvatarInstance a{};
+                a.posYaw[0] = s.position.x;
+                a.posYaw[1] = s.position.y;
+                a.posYaw[2] = s.position.z;
+                a.posYaw[3] = s.yaw;
+                a.offset[0] = offset.x;
+                a.offset[1] = offset.y;
+                a.offset[2] = offset.z;
+                a.size[0] = size.x;
+                a.size[1] = size.y;
+                a.size[2] = size.z;
+                putColor(a.color, color, dead ? shade * 0.35f : shade);
+                view.avatars.push_back(a);
+            };
+            if (dead) {
+                box({0.0f, 0.2f, 0.0f}, {sz.x, 0.4f, sz.y * 0.8f}, 1.0f);
+            } else {
+                const float bodyH = sz.y * 0.78f, headH = sz.y - bodyH;
+                box({0.0f, bodyH * 0.5f, 0.0f}, {sz.x, bodyH, sz.z * 0.8f}, 1.0f);
+                box({0.0f, bodyH + headH * 0.5f, 0.0f}, {sz.x * 0.6f, headH, sz.z * 0.6f}, 1.15f);
+                box({0.0f, bodyH + headH * 0.5f, -sz.z * 0.32f}, {0.16f, 0.1f, 0.1f}, 0.3f);
+            }
+            continue;
+        }
         const auto look = m_game.appearances.find(id);
-        if (!avatar(s.position, s.yaw, e.color, look != m_game.appearances.end() ? &look->second : nullptr)) break;
+        const auto flash = m_game.hitFlash.find(id);
+        const bool hit = flash != m_game.hitFlash.end() && m_frameTime - flash->second < 0.15;
+        if (!avatar(s.position, s.yaw, hit ? 0xFF6050FF : e.color, look != m_game.appearances.end() ? &look->second : nullptr)) break;
     }
 }
 
@@ -312,10 +362,13 @@ void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::v
 void ClientApp::drawNameTags(const FrameView& view) {
     if (m_remotes.entities().empty()) return;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
-    struct Tag { float d; ImVec2 pos; const std::string* name; };
+    struct Tag { float d; ImVec2 pos; const std::string* name; const sim::RemoteEntity* e; };
     std::vector<Tag> tags;
     for (const auto& [id, e] : m_remotes.entities()) {
-        const glm::vec3 p = e.current.position + glm::vec3(0.0f, 2.15f, 0.0f);
+        float top = 2.15f;
+        if (e.kind == net::EntityKind::Creature)
+            if (const CreatureDef* def = m_content.combat.creatureByHash(e.archetype)) top = def->size.y + 0.35f;
+        const glm::vec3 p = e.current.position + glm::vec3(0.0f, top, 0.0f);
         const float d = glm::length(p - view.cameraPos);
         if (d > 48.0f) continue;
         const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
@@ -323,16 +376,29 @@ void ClientApp::drawNameTags(const FrameView& view) {
         const float x = (clip.x / clip.w * 0.5f + 0.5f) * size.x;
         const float y = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * size.y;
         if (x < 0 || y < 0 || x > size.x || y > size.y) continue;
-        tags.push_back({d, {x, y}, &e.name});
+        tags.push_back({d, {x, y}, &e.name, &e});
     }
     std::sort(tags.begin(), tags.end(), [](const Tag& a, const Tag& b) { return a.d < b.d; });
     if (tags.size() > 32) tags.resize(32);
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     for (auto it = tags.rbegin(); it != tags.rend(); ++it) { // far first, near on top
-        const ImVec2 ts = ImGui::CalcTextSize(it->name->c_str());
-        const ImVec2 a{it->pos.x - ts.x * 0.5f - 4.0f, it->pos.y - ts.y - 2.0f};
+        const sim::RemoteEntity& e = *it->e;
+        const bool creature = e.kind == net::EntityKind::Creature;
+        const std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + ")" : *it->name;
+        const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+        // Health bar under the name: always for creatures, for players once they're hurt.
+        const bool bar = creature || e.health < 255;
+        const float bw = std::max(ts.x, 70.0f), bh = 5.0f;
+        const ImVec2 a{it->pos.x - ts.x * 0.5f - 4.0f, it->pos.y - ts.y - 2.0f - (bar ? bh + 3.0f : 0.0f)};
         dl->AddRectFilled(a, {a.x + ts.x + 8.0f, a.y + ts.y + 4.0f}, IM_COL32(0, 0, 0, 140), 3.0f);
-        dl->AddText({a.x + 4.0f, a.y + 2.0f}, IM_COL32(255, 255, 255, 230), it->name->c_str());
+        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : creature ? IM_COL32(255, 190, 150, 240) : IM_COL32(255, 255, 255, 230);
+        dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
+        if (bar) {
+            const ImVec2 b0{it->pos.x - bw * 0.5f, a.y + ts.y + 5.0f};
+            const float frac = static_cast<float>(e.health) / 255.0f;
+            dl->AddRectFilled(b0, {b0.x + bw, b0.y + bh}, IM_COL32(20, 20, 20, 200), 2.0f);
+            dl->AddRectFilled(b0, {b0.x + bw * frac, b0.y + bh}, creature ? IM_COL32(210, 60, 50, 230) : IM_COL32(80, 200, 90, 230), 2.0f);
+        }
     }
 }
 

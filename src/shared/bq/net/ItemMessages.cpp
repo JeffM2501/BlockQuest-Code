@@ -116,6 +116,12 @@ const char* nameOf(ActionKind k) {
         case ActionKind::PickupProp: return "pickup_prop";
         case ActionKind::SetBarSlot: return "set_bar_slot";
         case ActionKind::SwapBarSlots: return "swap_bar_slots";
+        case ActionKind::Respawn: return "respawn";
+        case ActionKind::SpawnCreature: return "spawn_creature";
+        case ActionKind::ChooseClass: return "choose_class";
+        case ActionKind::ChooseSpec: return "choose_spec";
+        case ActionKind::SetLevel: return "set_level";
+        case ActionKind::ResetClass: return "reset_class";
     }
     return "unknown";
 }
@@ -396,7 +402,7 @@ std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p) {
     if (r->u8v() != kActionBarSlots) return std::nullopt;
     for (auto& s : m.bar) {
         const u8 kind = r->u8v();
-        if (kind > static_cast<u8>(BarKind::Item) || !getId(*r, s.id)) return std::nullopt;
+        if (kind > static_cast<u8>(BarKind::Ability) || !getId(*r, s.id)) return std::nullopt;
         s.kind = static_cast<BarKind>(kind);
         if ((s.kind == BarKind::Empty) != s.id.empty()) return std::nullopt;
     }

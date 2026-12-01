@@ -38,8 +38,10 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
-`--starter-kit` (players join with stations and props on the hotbar, materials, runes) `--demo-gear` (players join fully equipped)
+`--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped)
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
+`--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
+`--dev-commands` (Character window Dev buttons: levels, class reset, spawn creatures) `--start-level N`
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
@@ -52,21 +54,22 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
-`--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--summary-out FILE` (see LOAD_TESTING.md)
+`--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--combat` (pick a class, fight the nearest creature) `--summary-out FILE` (see LOAD_TESTING.md)
 
 When connected, the client is server-authoritative: it predicts locally, the server decides, and F
 asks the server for fly mode (allowed by default on Dev servers).
 
 **Client controls (MMO-style camera):** W/S move, A/D turn (strafe while the right button is
-held), Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip, P / O next/previous POI
-(offline only), F1 toggle overlay. The cursor stays free for the UI. In the world:
+held), Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip, **Q hold to block, Left Alt
+dodge** (in the direction you move, backwards with none), P / O next/previous POI (offline; online
+P opens the Character window), F1 toggle overlay. The cursor stays free for the UI. In the world:
 
 | Mouse | Does |
 |---|---|
 | Left-drag | orbit the camera around the character (it keeps facing its way; the camera swings back behind once you move) |
 | Right-drag | steer: the character turns to face the camera and turns with the mouse |
 | Both buttons | run forward |
-| Left click | place the placeable armed from the action bar (shift: keep it armed) |
+| Left click | with a placeable armed: place it (shift: keep it armed); otherwise your weapon's basic attack (Strike, Shoot with a bow, Bolt with a staff) at the cursor |
 | Right click | while placing: cancel (Esc too) |
 | Wheel | zoom 1.5–15 m; forward past the closest distance into first person, back out of it |
 
@@ -75,13 +78,20 @@ first/third person. Third person starts by default (`--first-person` to change);
 the block under the cursor is targeted, in first person the one under the crosshair. Keys drive
 the player unless a text field has focus.
 
+**Combat (connected, Stage 4):** pick a class when you first join (or later from the Character
+window, P). Your class abilities are on the action bar; press a key or click to cast where the cursor
+points (in third person) or at the crosshair (first person). The yellow marker over an enemy (or
+ally) under the cursor is your soft lock: projectiles and targeted spells go to it. At level 10
+choose a specialization in the Character window. See COMBAT.md and CLASSES_AND_ABILITIES.md.
+`play_test.bat` starts the server with the combat arena and Dev commands on.
+
 **Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, hold E to gather a node or
 press E to open a chest, X to pick up your prop. **Action bar** (bottom, keys 1–9, 0, -, =):
 buttons hold actions (Interact, Pick Up, Inventory, Crafting, Fly, Camera) or placeables. Click a
 button or press its key; a placeable arms it (ghost outline at the cursor, left click places).
 Drag actions from the Actions window (K) and placeables from the inventory onto it, drag buttons
 to swap them, right-click one to clear it. The server keeps each character's bar
-(`cache/server/actionbars/<name>.json`), so it comes back next time you join with that name.
+(`cache/server/characters/<name>.json`, with class and level), so it comes back next time you join with that name.
 In the inventory: drag to move, shift-drag to split, right-click for a menu (add to action bar or
 place, for placeables; equip/unequip; split stack).
 The overlay shows FPS + frame graph, position/biome, the targeted block, streaming and

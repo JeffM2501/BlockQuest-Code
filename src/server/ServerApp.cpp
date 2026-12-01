@@ -67,7 +67,15 @@ bool ServerApp::init() {
     gc.streamFull = m_cli.has("stream-full");
     gc.testEdits = m_cli.has("test-edits");
     gc.vfs = &m_assets.vfs;
-    gc.actionBarDir = m_assets.paths.cacheRoot / "server" / "actionbars";
+    gc.characterDir = m_assets.paths.cacheRoot / "server" / "characters";
+    gc.legacyActionBarDir = m_assets.paths.cacheRoot / "server" / "actionbars";
+    // The arena is test content (load tests run Release), so every build accepts it.
+    gc.combatArena = m_cli.has("combat-arena");
+    gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
+#if !defined(BQ_SHIPPING)
+    gc.devCommands = m_cli.has("dev-commands");
+    gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
+#endif
 #if !defined(BQ_SHIPPING)
     gc.scriptHotReload = !m_cli.has("no-hot-reload");
     if (m_cli.has("starter-kit")) gc.starterKit = sim::demoStarterKit();

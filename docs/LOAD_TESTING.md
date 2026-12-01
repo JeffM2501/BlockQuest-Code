@@ -74,6 +74,15 @@ One row per second:
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 
+Stage 4 adds `-Combat`: the server builds the combat arena plus a ring of 40 dummies and brutes
+(`--combat-arena --arena-creatures 40`, accepted by Release servers too), and bots pick a class,
+walk to the nearest creature, attack and dodge its telegraphs (`--combat`). The bot summary adds a
+combat line (casts, rejected casts, hits dealt and taken, deaths).
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat
+```
+
 ## Results
 
 See [stages/STAGE_2.md](stages/STAGE_2.md) for the numbers on the dev machine.

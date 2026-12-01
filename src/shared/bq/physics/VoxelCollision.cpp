@@ -90,7 +90,7 @@ std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop
     return std::nullopt;
 }
 
-std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm::vec3& dirIn, float maxDistance) const {
+std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm::vec3& dirIn, float maxDistance, bool solidOnly) const {
     const float len = glm::length(dirIn);
     if (len < 1e-6f) return std::nullopt;
     const glm::vec3 dir = dirIn / len;
@@ -115,12 +115,14 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
     while (tEnter <= maxDistance) {
         const Voxel v = m_sampler.voxelAt(cell.x, cell.y, cell.z);
         // Decoration (replaceable foliage) doesn't stop the ray: you aim through grass.
-        const bool rendered = !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None &&
-                                                            !m_blocks->def(v.material()).replaceable));
+        const ShapeGeom solid = solidOnly && !v.isEmpty() ? (m_blocks ? m_blocks->collisionGeom(v) : shapeGeom(v)) : ShapeGeom{};
+        const bool rendered = solidOnly ? !solid.empty
+                                        : !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None &&
+                                                                        !m_blocks->def(v.material()).replaceable));
         if (rendered) {
-            const ShapeGeom g = (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube)
-                                    ? shapeGeom(Voxel::make(v.material()))
-                                    : shapeGeom(v);
+            const ShapeGeom g = solidOnly ? solid
+                              : (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube) ? shapeGeom(Voxel::make(v.material()))
+                                                                                                  : shapeGeom(v);
             const float tExit = std::min({tMax.x, tMax.y, tMax.z, maxDistance});
             if (g.isFullCube()) return RayHit{cell, enteredNormal, tEnter, v};
             // Non-cube shapes: march through the cell and test against the surface.

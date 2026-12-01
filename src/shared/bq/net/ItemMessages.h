@@ -36,6 +36,12 @@ enum class ActionKind : u8 {
     PickupProp = 24,  // ints: x, y, z
     SetBarSlot = 30,   // ints: bar slot; strs: kind ("", "action", "item"), id   (v5)
     SwapBarSlots = 31, // ints: bar slot a, bar slot b                           (v5)
+    Respawn = 40,      // dead: come back at the spawn point now                 (v6)
+    SpawnCreature = 41, // Dev servers (--dev-commands): strs: creature id        (v6)
+    ChooseClass = 42,  // strs: starter class id (once; Dev servers may change it) (v6)
+    ChooseSpec = 43,   // strs: specialization id, at the specialization level  (v6)
+    SetLevel = 44,     // Dev: ints: level                                       (v6)
+    ResetClass = 45,   // Dev: back to no class, start level                    (v6)
 };
 const char* nameOf(ActionKind k);
 

@@ -18,13 +18,13 @@ u32 Predictor::addCommand(const net::InputCommand& cmd, const VoxelCollision& wo
     m_history.push_back({seq, cmd});
     // Keep at most ~2 s of unacknowledged input (a stalled connection must not grow forever).
     while (m_history.size() > 120) m_history.pop_front();
-    applyCommand(m_state, cmd, world, params, allowFly);
+    applyCommand(m_state, cmd, world, params, allowFly, limits);
     ++m_stats.commands;
     return seq;
 }
 
 void Predictor::reconcile(const glm::vec3& position, const glm::vec3& velocity, u8 flags, u32 ackSeq, const VoxelCollision& world,
-                          const CharacterParams& params, bool allowFly) {
+                          const CharacterParams& params, bool allowFly, const net::SelfVitals* self) {
     if (ackSeq < m_acked) return; // older than what we already applied (shouldn't happen: sequenced)
     m_acked = ackSeq;
     while (!m_history.empty() && m_history.front().seq <= ackSeq) m_history.pop_front();
@@ -34,7 +34,14 @@ void Predictor::reconcile(const glm::vec3& position, const glm::vec3& velocity, 
     s.velocity = velocity;
     s.onGround = flags & net::kEntityOnGround;
     s.flying = flags & net::kEntityFlying;
-    for (const auto& e : m_history) applyCommand(s, e.cmd, world, params, allowFly);
+    if (self) {
+        s.dodgeSteps = self->dodgeSteps;
+        s.dodgeCooldown = self->dodgeCooldown;
+        s.dodgeDir = {static_cast<float>(self->dodgeDirX) / 127.0f, static_cast<float>(self->dodgeDirZ) / 127.0f};
+        const float len = std::sqrt(s.dodgeDir.x * s.dodgeDir.x + s.dodgeDir.y * s.dodgeDir.y);
+        if (len > 1e-3f) s.dodgeDir /= len;
+    }
+    for (const auto& e : m_history) applyCommand(s, e.cmd, world, params, allowFly, limits);
 
     const glm::vec3 before = m_state.position + m_offset;
     const float error = glm::length(s.position - m_state.position);

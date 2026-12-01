@@ -36,6 +36,12 @@ struct ReplicatedEntity {
     std::string name;
     u32 color = 0xFFFFFFFF;
     const net::Packet* appearance = nullptr; // encoded EntityAppearance, sent after the spawn (Stage 3)
+    // Stage 4.
+    net::EntityKind kind = net::EntityKind::Player;
+    u32 archetype = 0;
+    u8 level = 1;
+    u8 health = 255;
+    u8 state = 0;
 };
 
 // Uniform grid over x/z, rebuilt every tick (cheap for hundreds of entities).
@@ -94,6 +100,7 @@ private:
         glm::vec3 sentPos{0.0f};
         float sentYaw = 0.0f;
         u8 sentFlags = 0;
+        u8 sentHealth = 255, sentState = 0;
         double sentAt = -1e9;
     };
     u32 m_clientId;

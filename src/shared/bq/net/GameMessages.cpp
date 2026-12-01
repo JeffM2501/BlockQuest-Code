@@ -111,7 +111,7 @@ std::optional<InputBatch> decodeInputBatch(std::span<const u8> p) {
 }
 
 // ---- snapshot -----------------------------------------------------------------------------
-size_t snapshotEntityCountOffset() { return 1 + 4 + 4 + 12 + 12 + 1; }
+size_t snapshotEntityCountOffset() { return 1 + 4 + 4 + 12 + 12 + 1 + 17; }
 
 void appendEntityUpdate(Packet& p, const EntityUpdate& e) {
     p.push_back(static_cast<u8>(e.id));
@@ -123,6 +123,8 @@ void appendEntityUpdate(Packet& p, const EntityUpdate& e) {
     p.push_back(static_cast<u8>(static_cast<u16>(y) >> 8));
     p.push_back(quantizeYaw8(e.yaw));
     p.push_back(e.flags);
+    p.push_back(e.health);
+    p.push_back(e.state);
     const size_t off = snapshotEntityCountOffset();
     const u16 count = static_cast<u16>(p[off] | (p[off + 1] << 8)) + 1;
     p[off] = static_cast<u8>(count);
@@ -137,6 +139,12 @@ Packet encode(const Snapshot& m) {
     putVec3(w, m.selfPosition);
     putVec3(w, m.selfVelocity);
     w.u8v(m.selfFlags);
+    for (u16 v : {m.self.health, m.self.maxHealth, m.self.stamina, m.self.maxStamina, m.self.mana, m.self.maxMana}) w.u16v(v);
+    w.u8v(m.self.state);
+    w.u8v(m.self.dodgeSteps);
+    w.u8v(m.self.dodgeCooldown);
+    w.u8v(static_cast<u8>(m.self.dodgeDirX));
+    w.u8v(static_cast<u8>(m.self.dodgeDirZ));
     w.u16v(0);
     for (const auto& e : m.entities) appendEntityUpdate(p, e);
     return p;
@@ -151,6 +159,12 @@ std::optional<Snapshot> decodeSnapshot(std::span<const u8> p) {
     m.selfPosition = getVec3(*r);
     m.selfVelocity = getVec3(*r);
     m.selfFlags = r->u8v();
+    for (u16* v : {&m.self.health, &m.self.maxHealth, &m.self.stamina, &m.self.maxStamina, &m.self.mana, &m.self.maxMana}) *v = r->u16v();
+    m.self.state = r->u8v();
+    m.self.dodgeSteps = r->u8v();
+    m.self.dodgeCooldown = r->u8v();
+    m.self.dodgeDirX = static_cast<i8>(r->u8v());
+    m.self.dodgeDirZ = static_cast<i8>(r->u8v());
     const u16 n = r->u16v();
     if (!r->ok() || r->remaining() != static_cast<size_t>(n) * kEntityUpdateBytes) return std::nullopt;
     if (!finiteVec(m.selfPosition) || !finiteVec(m.selfVelocity)) return std::nullopt;
@@ -162,6 +176,8 @@ std::optional<Snapshot> decodeSnapshot(std::span<const u8> p) {
         e.position.y = static_cast<float>(static_cast<i16>(r->u16v())) / kPosScale;
         e.yaw = dequantizeYaw8(r->u8v());
         e.flags = r->u8v();
+        e.health = r->u8v();
+        e.state = r->u8v();
     }
     if (!finished(*r)) return std::nullopt;
     return m;
@@ -177,6 +193,10 @@ Packet encode(const EntitySpawn& m) {
     w.u32v(m.color);
     putVec3(w, m.position);
     w.u16v(quantizeYaw16(m.yaw));
+    w.u32v(m.archetype);
+    w.u8v(m.level);
+    w.u8v(m.health);
+    w.u8v(m.state);
     return p;
 }
 
@@ -190,8 +210,12 @@ std::optional<EntitySpawn> decodeEntitySpawn(std::span<const u8> p) {
     m.color = r->u32v();
     m.position = getVec3(*r);
     m.yaw = dequantizeYaw16(r->u16v());
-    if (!finished(*r) || m.id == 0 || m.kind != EntityKind::Player || m.name.size() > kMaxPlayerNameLength ||
-        !finiteVec(m.position))
+    m.archetype = r->u32v();
+    m.level = r->u8v();
+    m.health = r->u8v();
+    m.state = r->u8v();
+    const bool kindOk = m.kind == EntityKind::Player || (m.kind == EntityKind::Creature && m.archetype != 0);
+    if (!finished(*r) || m.id == 0 || !kindOk || m.name.size() > kMaxPlayerNameLength || !finiteVec(m.position))
         return std::nullopt;
     return m;
 }

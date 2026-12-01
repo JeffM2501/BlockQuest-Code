@@ -1,6 +1,8 @@
 @echo off
 rem Play test: builds Dev (incremental), starts a local server in its own window, then a client.
 rem A workbench, forge and runeforge appear a few metres ahead of you (north) when you join.
+rem Stage 4: a combat arena (training dummies, brutes) is a little east of spawn; Dev commands are
+rem on (Character window, P: levels, class reset, spawn creatures).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself
@@ -23,7 +25,7 @@ if errorlevel 1 (
 set "BIN=%~dp0..\cache\build\bin\Dev-x64"
 
 echo Starting server...
-start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations %KIT%
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands %KIT%
 
 rem Give the server a moment to load content and open the port.
 timeout /t 3 /nobreak >nul

@@ -131,6 +131,130 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
     CHECK(client.stats().corrections <= client.stats().reconciliations / 20); // rare
 }
 
+TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
+    Terrain terrain;
+    VoxelCollision world(terrain.grid, nullptr);
+    const CharacterParams params;
+    PlayerSimConfig cfg;
+
+    CharacterState start;
+    start.position = {0.5f, 0.0f, 0.5f};
+    PlayerSim server;
+    server.state = start;
+    Predictor client;
+    client.reset(start);
+
+    // East with weaving; a dodge every 2 s (one command, sideways or back), blocking from 5 to 6.5 s.
+    auto input = [](double t, int i) {
+        net::InputCommand c = inputAt(t);
+        if (i % 120 == 60) {
+            c.buttons |= net::kButtonDodge;
+            if ((i / 120) % 2) c.moveY = 0; // no direction: backwards
+            else c.moveX = 127;
+        }
+        if (t > 5.0 && t < 6.5) c.buttons |= net::kButtonBlock;
+        return c;
+    };
+
+    Link<net::InputBatch> up;
+    Link<net::Snapshot> down;
+    double now = 0.0, nextTick = 0.0, nextCmd = 0.0;
+    u32 tick = 0, sinceSend = 0;
+    int cmdIndex = 0;
+    const double inputSeconds = 8.0;
+    while (now < inputSeconds + 1.0) {
+        if (now >= nextCmd) {
+            nextCmd += kInputStep;
+            if (now < inputSeconds) {
+                client.addCommand(input(now, cmdIndex++), world, params, false);
+                if (++sinceSend >= 2) {
+                    up.send(client.batch(6), now);
+                    sinceSend = 0;
+                }
+            } else if (client.pending() > 0) {
+                up.send(client.batch(6), now);
+            }
+        }
+        up.deliver(now, [&](const net::InputBatch& b) { server.receive(b, now); }, false);
+        if (now >= nextTick) {
+            nextTick += 0.05;
+            server.tick(world, true, now, cfg);
+            net::Snapshot s;
+            s.serverTick = tick++;
+            s.lastInputSeq = server.lastAppliedSeq();
+            s.selfPosition = server.state.position;
+            s.selfVelocity = server.state.velocity;
+            s.selfFlags = static_cast<u8>((server.state.onGround ? net::kEntityOnGround : 0) | (server.state.flying ? net::kEntityFlying : 0));
+            s.self.dodgeSteps = server.state.dodgeSteps;
+            s.self.dodgeCooldown = server.state.dodgeCooldown;
+            s.self.dodgeDirX = static_cast<i8>(std::lround(server.state.dodgeDir.x * 127.0f));
+            s.self.dodgeDirZ = static_cast<i8>(std::lround(server.state.dodgeDir.y * 127.0f));
+            down.send(s, now);
+        }
+        down.deliver(now, [&](const net::Snapshot& s) {
+            client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false, &s.self);
+        }, true);
+        client.decay(0.004f);
+        now += 0.004;
+    }
+    MESSAGE("dodges ", server.dodgesStarted(), ", corrections ", client.stats().corrections, " of ", client.stats().reconciliations);
+    CHECK(server.dodgesStarted() >= 3);
+    CHECK(glm::length(client.state().position - server.state.position) < 0.01f);
+    CHECK(client.stats().snaps == 0);
+    CHECK(client.stats().corrections <= client.stats().reconciliations / 20);
+}
+
+TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves speed; immobile stays put") {
+    Terrain terrain;
+    VoxelCollision world(terrain.grid, nullptr);
+    const CharacterParams params;
+    CharacterState s;
+    s.position = {0.5f, 0.0f, 0.5f};
+    for (int i = 0; i < 10; ++i) applyCommand(s, {}, world, params, false); // settle
+    REQUIRE(s.onGround);
+    const glm::vec3 p0 = s.position;
+    net::InputCommand dodge;
+    dodge.yaw = net::quantizeYaw16(0.0f); // facing -z; no move key: dodge backwards (+z)
+    dodge.buttons = net::kButtonDodge;
+    applyCommand(s, dodge, world, params, false);
+    for (int i = 0; i < kDodgeSteps + 5; ++i) applyCommand(s, {}, world, params, false);
+    CHECK((s.position.z - p0.z) == doctest::Approx(kDodgeDistance).epsilon(0.02));
+    CHECK(std::abs(s.position.x - p0.x) < 0.01f);
+    // Cooldown: an immediate second dodge is ignored...
+    const glm::vec3 p1 = s.position;
+    applyCommand(s, dodge, world, params, false);
+    applyCommand(s, {}, world, params, false);
+    CHECK(glm::length(s.position - p1) < 0.01f);
+    // ...and so is one without stamina.
+    for (int i = 0; i < kDodgeCooldownSteps; ++i) applyCommand(s, {}, world, params, false);
+    MoveLimits tired;
+    tired.canDodge = false;
+    applyCommand(s, dodge, world, params, false, tired);
+    CHECK(s.dodgeSteps == 0);
+
+    // Blocking walks at half speed.
+    net::InputCommand walk;
+    walk.moveY = 127;
+    walk.yaw = net::quantizeYaw16(1.5707963f); // east
+    CharacterState a = s, b = s;
+    net::InputCommand blockWalk = walk;
+    blockWalk.buttons = net::kButtonBlock | net::kButtonSprint;
+    for (int i = 0; i < 60; ++i) {
+        applyCommand(a, walk, world, params, false);
+        applyCommand(b, blockWalk, world, params, false);
+    }
+    CHECK((b.position.x - s.position.x) == doctest::Approx((a.position.x - s.position.x) * kBlockSpeedFactor).epsilon(0.05));
+
+    // Immobile (dead / stunned / rooted): no walking, jumping or dodging.
+    MoveLimits stuck;
+    stuck.immobile = true;
+    CharacterState c = s;
+    net::InputCommand all = walk;
+    all.buttons = net::kButtonJump | net::kButtonDodge;
+    for (int i = 0; i < 30; ++i) applyCommand(c, all, world, params, false, stuck);
+    CHECK(glm::length(c.position - s.position) < 0.01f);
+}
+
 TEST_CASE("A server correction converges and smoothing hides small errors") {
     Terrain terrain;
     VoxelCollision world(terrain.grid, nullptr);

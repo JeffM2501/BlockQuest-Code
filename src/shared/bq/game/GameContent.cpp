@@ -29,6 +29,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
 
     content.blockRegistry = BlockRegistry(content.blocks);
     if (!content.items.load(vfs, &content.blockRegistry, &err)) return fail(err);
+    if (!content.combat.load(vfs, &content.items, &err)) return fail(err);
 
     auto worldJson = vfs.readText("assets:/data/worldgen/world.json");
     if (!worldJson) return fail("missing assets:/data/worldgen/world.json");

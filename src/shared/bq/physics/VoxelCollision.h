@@ -46,7 +46,9 @@ public:
     std::optional<float> groundHeightAt(float x, float z, float yTop, float maxDrop) const;
 
     // First voxel hit along the ray (any rendered block, solid or not). dir need not be normalised.
-    std::optional<RayHit> raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance) const;
+    // solidOnly (line of sight, projectiles): only blocks with collision count, so plants and
+    // other walk-through blocks don't stop it.
+    std::optional<RayHit> raycast(const glm::vec3& origin, const glm::vec3& dir, float maxDistance, bool solidOnly = false) const;
 
 private:
     const VoxelSampler& m_sampler;

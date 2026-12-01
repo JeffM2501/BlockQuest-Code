@@ -44,7 +44,11 @@ an error at registration, so typos fail loudly.
 |---|---|---|
 | `OnItemGathered` | `player, item, count, node, x, y, z` | per drop, after a successful gather |
 | `OnItemCrafted` | `player, item, recipe, station, kind` (`refine`, `part`, `assemble`, `upgrade`, `affix`) | after each craft |
-| `OnClassLevelUp`, `OnCreatureKilled`, `OnPOIDiscovered`, `OnDungeonCleared`, `OnNpcInteracted` | — | reserved, accepted now, emitted from Stage 4 |
+| `OnClassLevelUp` | `player, class, level` | per level gained (Stage 4) |
+| `OnCreatureKilled` | `player (0 = nobody), creature, x, y, z` | when a creature dies (Stage 4) |
+| `OnPlayerDied` | `player, killer` | when a player dies (Stage 4) |
+| `OnAbilityCast` | `player, ability, target` | when an ability goes off (Stage 4) |
+| `OnPOIDiscovered`, `OnDungeonCleared`, `OnNpcInteracted` | — | reserved, accepted now, emitted from Stage 5 |
 
 Events are notifications. To change a result as it happens, use a hook.
 
@@ -76,6 +80,9 @@ return {
 ```
 
 ## Server API (`bq.*`)
+
+Stage 4 adds the combat API and ability hooks (`canCast`, `onCast`, `modifyDamage`, `onHit`):
+see [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#lua-server).
 
 | Function | Returns |
 |---|---|

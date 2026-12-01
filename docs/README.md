@@ -20,5 +20,7 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [TEXTURES.md](TEXTURES.md) | Block textures: files and ids, face keys, the runtime atlas, hot reload, art guide draft |
 | [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md) | Item data, inventory, crafting, stats, gathering, chests, props, adding content |
 | [SCRIPTING.md](SCRIPTING.md) | Lua sandbox and limits, events, hooks, server API, hot reload |
+| [COMBAT.md](COMBAT.md) | Combatants, damage formula, block / dodge, lag-compensated hits, statuses, death, creatures, HUD |
+| [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | Class tree, progression, ability / status / creature data, Lua ability hooks and combat API |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

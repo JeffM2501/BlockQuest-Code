@@ -11,6 +11,8 @@ const char* nameOf(GameEvent e) {
         case GameEvent::OnPOIDiscovered: return "OnPOIDiscovered";
         case GameEvent::OnDungeonCleared: return "OnDungeonCleared";
         case GameEvent::OnNpcInteracted: return "OnNpcInteracted";
+        case GameEvent::OnPlayerDied: return "OnPlayerDied";
+        case GameEvent::OnAbilityCast: return "OnAbilityCast";
         case GameEvent::Count: break;
     }
     return "?";

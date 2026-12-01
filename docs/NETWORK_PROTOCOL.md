@@ -1,6 +1,6 @@
-# Network protocol (v5)
+# Network protocol (v6)
 
-ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, and the Stage 3 gameplay messages in `ItemMessages.h`.
+ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, the Stage 3 gameplay messages in `ItemMessages.h`, and the Stage 4 combat messages in `CombatMessages.h`.
 How the messages are used is in [NETCODE.md](NETCODE.md).
 
 ## Channels
@@ -34,8 +34,8 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | Type | Id | Channel | Payload | Size |
 |---|---|---|---|---|
 | `InputBatch` | 10 | State, C→S | `u32 firstSeq, u8 n (≤8), n × {i8 moveX, i8 moveY, u16 yaw, u8 buttons}` | 6 + 5n |
-| `Snapshot` | 11 | State, S→C | `u32 serverTick, u32 lastInputSeq, f32 selfPos[3], f32 selfVel[3], u8 selfFlags, u16 n, n × EntityUpdate` | 36 + 12n |
-| `EntitySpawn` | 12 | Control | `u16 id, u8 kind, str name, u32 colour (RGBA), f32 pos[3], u16 yaw` | ~30 |
+| `Snapshot` | 11 | State, S→C | `u32 serverTick, u32 lastInputSeq, f32 selfPos[3], f32 selfVel[3], u8 selfFlags, SelfVitals (17 B, v6), u16 n, n × EntityUpdate` | 53 + 14n |
+| `EntitySpawn` | 12 | Control | `u16 id, u8 kind (1 player, 2 creature), str name, u32 colour (RGBA), f32 pos[3], u16 yaw, u32 archetype, u8 level, u8 health, u8 state` (last four v6) | ~37 |
 | `EntityDespawn` | 13 | Control | `u16 id` | 3 |
 | `ColumnInfo` | 14 | Stream | `i32 cx, i32 cz, u32 version, u8 hasHashes [, 8 × u64 chunk hash]` | 14 / 78 |
 | `ChunkData` | 15 | Stream | a `BQCH` chunk blob (RLE, includes its coordinate) | ~30 B – 10 KB |
@@ -43,7 +43,7 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | `ChunkRequest` | 17 | Stream, C→S | `i32 cx, i32 cy, i32 cz` | 13 |
 | `ServerCorrection` | 18 | Control | `f32 pos[3], u32 inputSeq` | 17 |
 
-**EntityUpdate (12 bytes):**
+**EntityUpdate (14 bytes):**
 
 | Field | Encoding |
 |---|---|
@@ -52,6 +52,13 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | `i16 y` | 1/32 m, range ±1024 m |
 | `u8 yaw` | 1/256 turn |
 | `u8 flags` | onGround, flying, sprinting |
+| `u8 health` | v6: fraction of max health, 0..255 (0 = dead) |
+| `u8 state` | v6: casting, blocking, dodging, stunned, dead, wind-up (telegraph), in combat |
+
+**SelfVitals (v6, 17 bytes):** `u16 health, maxHealth, stamina, maxStamina, mana, maxMana, u8 state,
+u8 dodgeSteps, u8 dodgeCooldown, i8 dodgeDirX, i8 dodgeDirZ` - bars, plus the dodge state at
+`lastInputSeq` so prediction replays exactly what the server did. Rooted players also get the
+stunned bit here (the client stops predicting movement).
 
 - **Absolute values:** positions are absolute rather than deltas, so a lost snapshot never corrupts later ones.
 - **Exact own state:** the receiving player's own state uses exact `f32`s, because reconciliation replays from it.
@@ -59,7 +66,7 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 **Input commands** are sampled at 60 Hz:
 - `yaw` is `u16` (1/65536 turn);
 - `moveX`/`moveY` run from −127 to 127;
-- `buttons` are jump, sprint, flyUp, flyDown and fly.
+- `buttons` are jump, sprint, flyUp, flyDown, fly, and (v6) block and dodge (one command per dodge).
 
 `cmds[i]` has sequence number `firstSeq + i`. Each batch repeats the newest 6 commands, so up to two
 consecutive lost batches lose no input.
@@ -106,6 +113,11 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | PickupProp | 24 | x, y, z |
 | SetBarSlot | 30 | ints: bar slot 0–11; strs: kind (`""`, `"action"`, `"item"`), id (v5) |
 | SwapBarSlots | 31 | bar slot a, bar slot b (v5) |
+| Respawn | 40 | — (only when dead) (v6) |
+| SpawnCreature | 41 | strs: creature id; Dev servers (`--dev-commands`) (v6) |
+| ChooseClass | 42 | strs: starter class (once; Dev servers may change it) (v6) |
+| ChooseSpec | 43 | strs: specialization at its unlock level (v6) |
+| SetLevel / ResetClass | 44 / 45 | ints: level / —; Dev servers (v6) |
 
 Every action gets exactly one `ActionResult`. Inventory, stats and appearance changes follow in
 the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item data ids
@@ -113,6 +125,24 @@ the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item da
 after the `EntitySpawn` for anyone entering a player's area of interest, and to every observer
 when equipment changes. `BlockUpdate` is sent to clients that already have the column, which
 then count as up to date (ADR-0013).
+
+### Combat messages (v6, Stage 4)
+
+Ability, status and class ids are 32-bit FNV hashes (like appearance). See COMBAT.md.
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `CastRequest` | 40 | Control, C→S | `u32 seq, u32 ability, u32 viewTick, f32 origin[3], f32 dir[3], u16 hint` |
+| `CastEvent` | 41 | Control, caster + observers | `u16 caster, u32 ability, u8 phase (start, complete, interrupt, rejected), f32 duration, u16 target, f32 point[3], u32 seq (owner only), str reason (≤128)` |
+| `CombatEvents` | 42 | Control, AOI, batched per tick | `u8 n (≤64), n × {u16 source, u16 target, u32 what, u8 kind (hit, crit, blocked, dodged, immune, heal, heal crit, absorbed), f32 amount}` |
+| `ProjectileSpawn` | 43 | Control, AOI | `u32 id, u16 owner, u32 ability, f32 origin[3], f32 velocity[3], f32 gravity, f32 maxDistance` |
+| `ProjectileEnd` | 44 | Control, AOI | `u32 id, f32 position[3], u16 hit` |
+| `StatusUpdate` | 45 | Control, owner + AOI | `u16 entity, u8 n (≤32), n × {u32 status, u8 stacks, f32 remaining, f32 duration}` (the whole set, on change) |
+| `CharacterState` | 46 | Control, owner | `u32 class, u32 spec, u8 level, u32 xp, u32 xpToNext, u8 flags (needs class, can specialize, dev commands), u8 n, n × u32 ability, u8 nc, nc × {u32 ability, f32 remaining, f32 total}, f32 globalCooldown` |
+
+`CastEvent` start carries the cast or channel time; complete carries the cooldown that started
+(for ground AoEs, the landing delay so observers can draw the telegraph). Combat events go to
+anyone who can see either side.
 
 ## Handshake flow
 
@@ -153,6 +183,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_item_messages.cpp` | round trips of every v4 message, appearance built from an inventory, malformed packets rejected |
 | `test_gameplay_loopback.cpp` | two bots over ENet: craft, equip and affix; stats, appearance and glow replicate; bad requests change nothing |
 | `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, props |
+| `test_combat_loopback.cpp` | creatures, telegraphs, blocking, death and respawn; classes, abilities, cooldowns, soft lock, XP, specializations, channels, heals, saving |
 | `test_action_bar.cpp` | `ActionBarState` round trip and malformed packets; edits validated by the server; the bar restored on reconnect and after a server restart |
 
 ## Version history
@@ -164,3 +195,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 3 | 2 | game messages (input, snapshots, entity lifecycle, chunk stream, corrections). The handshake carries the stream radius, a debug spawn, the entity id and spawn, the AOI radius and fly permission |
 | 4 | 3 | gameplay messages 20–28: actions and results, inventory state and deltas, stats, gather progress, block updates, entity appearance, server messages |
 | 5 | 3 (play tests) | action bar: `ActionBarState` (29), `SetBarSlot` / `SwapBarSlots` actions (30, 31); ADR-0015 |
+| 6 | 4 | combat: entity health and state in snapshots and spawns, creatures, own vitals and dodge state, block / dodge buttons, messages 40-46, actions 40-45, ability bar entries |

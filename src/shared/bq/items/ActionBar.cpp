@@ -1,5 +1,6 @@
 #include "bq/items/ActionBar.h"
 
+#include "bq/combat/CombatData.h"
 #include "bq/items/Inventory.h"
 #include "bq/items/ItemData.h"
 
@@ -26,6 +27,7 @@ const char* nameOf(BarKind k) {
     switch (k) {
         case BarKind::Action: return "action";
         case BarKind::Item: return "item";
+        case BarKind::Ability: return "ability";
         case BarKind::Empty: break;
     }
     return "";
@@ -35,6 +37,7 @@ std::optional<BarKind> barKindFromString(std::string_view s) {
     if (s.empty()) return BarKind::Empty;
     if (s == "action") return BarKind::Action;
     if (s == "item") return BarKind::Item;
+    if (s == "ability") return BarKind::Ability;
     return std::nullopt;
 }
 
@@ -46,7 +49,7 @@ const ActionDef* findAction(std::string_view id) {
     return nullptr;
 }
 
-std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db) {
+std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db, const CombatDatabase* combat) {
     switch (s.kind) {
         case BarKind::Empty:
             return s.id.empty() ? std::string() : "an empty slot has no id";
@@ -58,14 +61,33 @@ std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db) {
             if (d->category != ItemCategory::Prop) return d->name + " can't go on the action bar (only placeable items)";
             return {};
         }
+        case BarKind::Ability:
+            if (!combat) return "abilities need combat data";
+            return combat->ability(s.id) ? std::string() : "unknown ability '" + s.id + "'";
     }
     return "bad slot kind";
 }
 
-ActionBar defaultActionBar(const Inventory& inv, const ItemDatabase& db) {
+int addAbilitiesToBar(ActionBar& bar, const std::vector<const AbilityDef*>& abilities) {
+    int added = 0;
+    for (const AbilityDef* a : abilities) {
+        const BarSlot s{BarKind::Ability, a->id};
+        if (std::find(bar.begin(), bar.end(), s) != bar.end()) continue;
+        auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b) { return b.kind == BarKind::Empty; });
+        if (free == bar.end()) break;
+        *free = s;
+        ++added;
+    }
+    return added;
+}
+
+ActionBar defaultActionBar(const Inventory& inv, const ItemDatabase& db, const std::vector<const AbilityDef*>& abilities) {
     ActionBar bar;
     size_t n = 0;
-    for (const char* id : {"interact", "pickup", "inventory", "crafting"}) bar[n++] = {BarKind::Action, id};
+    for (const AbilityDef* a : abilities)
+        if (n < bar.size()) bar[n++] = {BarKind::Ability, a->id};
+    for (const char* id : {"interact", "pickup", "inventory", "crafting"})
+        if (n < bar.size()) bar[n++] = {BarKind::Action, id};
     for (int i = 0; i < kInventorySlots && n < bar.size(); ++i) {
         const auto* st = std::get_if<ItemStack>(&inv.at(i));
         const StackItemDef* d = st ? db.item(st->item) : nullptr;
@@ -85,7 +107,7 @@ std::string actionBarToJson(const ActionBar& bar) {
     return nlohmann::json{{"version", 1}, {"slots", slots}}.dump(2);
 }
 
-std::optional<ActionBar> actionBarFromJson(std::string_view text, const ItemDatabase& db) {
+std::optional<ActionBar> actionBarFromJson(std::string_view text, const ItemDatabase& db, const CombatDatabase* combat) {
     const auto j = nlohmann::json::parse(text, nullptr, false);
     if (j.is_discarded() || !j.is_object() || !j.contains("slots") || !j["slots"].is_array()) return std::nullopt;
     ActionBar bar;
@@ -97,7 +119,7 @@ std::optional<ActionBar> actionBarFromJson(std::string_view text, const ItemData
         const auto kind = barKindFromString(it.key());
         if (!kind || *kind == BarKind::Empty || !it.value().is_string()) continue;
         BarSlot s{*kind, it.value().get<std::string>()};
-        if (validateBarSlot(s, db).empty()) bar[i] = std::move(s);
+        if (validateBarSlot(s, db, combat).empty()) bar[i] = std::move(s);
     }
     return bar;
 }

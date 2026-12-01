@@ -27,6 +27,11 @@ struct RemoteSample {
 
 struct RemoteEntity {
     net::NetId id = 0;
+    net::EntityKind kind = net::EntityKind::Player;
+    u32 archetype = 0; // creatures: CreatureDef id hash
+    u8 level = 1;
+    u8 health = 255;   // latest (not interpolated): fraction of max health
+    u8 state = 0;      // latest EntityState bits
     std::string name;
     u32 color = 0xFFFFFFFF;
     std::deque<RemoteSample> samples;

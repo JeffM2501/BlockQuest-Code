@@ -49,6 +49,11 @@ RemoteSample sampleAt(const std::deque<RemoteSample>& s, double t, double maxExt
 void EntityInterpolator::spawn(const net::EntitySpawn& s, double localNow) {
     RemoteEntity e;
     e.id = s.id;
+    e.kind = s.kind;
+    e.archetype = s.archetype;
+    e.level = s.level;
+    e.health = s.health;
+    e.state = s.state;
     e.name = s.name;
     e.color = s.color;
     const double t = m_clockValid ? serverTimeEstimate(localNow) : 0.0;
@@ -77,6 +82,8 @@ void EntityInterpolator::applySnapshot(const net::Snapshot& s, double localNow) 
         if (it == m_entities.end()) continue; // not spawned (yet)
         auto& samples = it->second.samples;
         if (!samples.empty() && serverTime <= samples.back().time) continue;
+        it->second.health = u.health;
+        it->second.state = u.state;
         // After a gap (entity wasn't re-sent because it stood still), repeat the previous sample
         // one tick before this one so the motion starts at the right moment.
         if (!samples.empty() && serverTime - samples.back().time > m_tickSeconds * 1.5) {

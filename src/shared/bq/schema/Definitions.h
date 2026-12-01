@@ -45,7 +45,11 @@ struct GameConfig {
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
                                               {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
-                                              {"armor", 0.0},        {"attack_speed", 1.0}};
+                                              {"armor", 0.0},        {"attack_speed", 1.0},
+                                              // Stage 4 combat.
+                                              {"max_stamina", 100.0}, {"max_mana", 100.0}, {"stamina_regen", 12.0},
+                                              {"mana_regen", 3.0},    {"spell_power", 0.0}, {"healing_power", 0.0},
+                                              {"crit_chance", 0.05},  {"block_power", 0.4}, {"ward", 0.0}};
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------

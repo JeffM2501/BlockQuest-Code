@@ -1,0 +1,180 @@
+#pragma once
+// Combat content (Stage 4; docs/CLASSES_AND_ABILITIES.md, docs/COMBAT.md). Loaded from
+// assets:/data/{classes,abilities,statuses,creatures}/*.json; any file may hold any section:
+//
+//   progression  level cap, specialization level, XP per level, global cooldown
+//   classes      tiered classes: tier 1 starters, tier 2 specializations with a parent
+//   abilities    what a button does: cost, cooldown, cast time, kind (melee arc, projectile, ...),
+//                power, statuses applied, optional Lua script
+//   statuses     buffs / debuffs: stat modifiers, damage or healing over time, control effects
+//   creatures    training dummies and brutes (Stage 5 adds real AI)
+#include "bq/core/Types.h"
+#include "bq/items/ItemData.h"
+
+#include <glm/vec3.hpp>
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace bq::vfs { class Vfs; }
+
+namespace bq {
+
+enum class DamageType : u8 { Physical = 0, Magic = 1 };
+enum class ResourceKind : u8 { None = 0, Stamina = 1, Mana = 2 };
+
+enum class AbilityKind : u8 {
+    MeleeArc = 0,  // sweep an arc in front of the caster
+    Projectile = 1, // server-simulated projectile along the aim
+    GroundAoe = 2, // circle where the aim ray meets the ground (optional delay)
+    Self = 3,      // statuses / heal on the caster
+    Targeted = 4,  // soft-locked enemy or ally within range and line of sight
+    Dash = 5,      // move the caster along the aim (collision-checked), optional hit at the end
+    SelfAoe = 6,   // circle around the caster
+};
+std::optional<AbilityKind> abilityKindFromString(std::string_view s);
+const char* nameOf(AbilityKind k);
+
+// Who an ability may affect.
+enum class TargetFilter : u8 { Enemy = 0, Ally = 1, Self = 2 };
+
+struct ProgressionDef {
+    int levelCap = 20;
+    int specLevel = 10;           // tier 2 specializations unlock here
+    double globalCooldown = 1.0;  // seconds
+    std::vector<u32> xpToNext;    // XP needed to go from level i+1 to i+2 (size levelCap - 1)
+    u32 xpFor(int level) const;   // XP needed to leave `level` (0 at the cap)
+};
+
+struct ClassDef {
+    std::string id, name, description;
+    int tier = 1;
+    std::string parent;          // tier 2+: the class it branches from
+    int unlockLevel = 1;
+    ResourceKind resource = ResourceKind::Stamina;
+    u32 color = 0xAAAAAAFF;
+    StatMap baseStats;           // at level 1
+    StatMap perLevel;            // added for every level above 1
+    struct Grant { int level = 1; std::string ability; };
+    std::vector<Grant> abilities;
+};
+
+struct StatusDef {
+    std::string id, name, description;
+    bool harmful = true;
+    double duration = 5.0;
+    StatMap flat, percent;       // stat modifiers while active (per stack)
+    double tickInterval = 0.0;   // 0 = no ticks
+    double tickPower = 0.0;      // damage (or healing) per tick, per stack, before stats
+    double tickCoeff = 0.0;      // × caster's spell_power (or damage for physical)
+    DamageType tickType = DamageType::Magic;
+    bool tickHeals = false;
+    enum class Stacking : u8 { Refresh, Stack, PerCaster } stacking = Stacking::Refresh;
+    int maxStacks = 1;
+    bool stun = false, root = false, silence = false, taunt = false, invulnerable = false;
+    double absorb = 0.0;         // shield points (absorbs damage before health)
+    double absorbCoeff = 0.0;    // × caster's spell_power / healing_power
+    double reflect = 0.0;        // fraction of direct damage taken sent back to the attacker (magic)
+    u32 color = 0xCCCCCCFF;
+    std::string script;          // Lua hooks: onApply, onTick, onExpire, modifyDamage
+};
+
+struct AbilityDef {
+    std::string id, name, description;
+    AbilityKind kind = AbilityKind::MeleeArc;
+    TargetFilter targets = TargetFilter::Enemy;
+    ResourceKind resource = ResourceKind::None;
+    double cost = 0.0;
+    double cooldown = 0.0;
+    bool globalCooldown = true;  // triggers (and waits for) the global cooldown
+    double castTime = 0.0;       // 0 = instant
+    double channel = 0.0;        // channelled: hits every `tickInterval` for this long
+    double tickInterval = 0.5;
+    double range = 3.0;          // metres (melee reach, projectile max distance, target range)
+    double arcDegrees = 90.0;    // melee arc
+    double radius = 0.0;         // AoE radius
+    double delay = 0.0;          // ground AoE: seconds before it lands (telegraphed)
+    double speed = 30.0;         // projectiles, m/s
+    double gravity = 0.0;        // projectiles, m/s^2
+    double dashDistance = 0.0;
+    double power = 0.0;          // base damage (or healing)
+    double coeff = 0.0;          // × damage (physical) or spell_power / healing_power
+    DamageType damageType = DamageType::Physical;
+    bool heals = false;
+    double threat = 1.0;         // taunt-free aggro weight
+    std::vector<std::string> statuses;     // applied to whatever it hits
+    std::vector<std::string> selfStatuses; // applied to the caster on cast
+    std::string weapon;          // required equipped weapon kind ("melee", "bow", "staff", "shield"; "" = any)
+    std::string script;          // Lua hooks: canCast, onCast, onHit, modifyDamage
+    u32 color = 0xCCCCCCFF;
+};
+
+struct CreatureDef {
+    std::string id, name;
+    bool dummy = false;          // training dummy: never dies, resets after `resetAfter` idle seconds
+    double health = 100.0;
+    double armor = 0.0, ward = 0.0;
+    int level = 1;
+    double damage = 5.0;         // per attack, physical
+    double attackRange = 2.2;
+    double attackArc = 100.0;    // degrees
+    double windup = 0.6;         // telegraph before the hit lands
+    double attackInterval = 2.0;
+    double moveSpeed = 3.5;      // m/s (0 = never moves)
+    double aggroRadius = 12.0;
+    double leashRadius = 30.0;
+    double resetAfter = 8.0;     // dummies: back to full health after this long unhurt
+    bool hitsBack = false;       // dummies: swing at whoever is in front every attackInterval
+    u32 xp = 0;
+    double respawnSeconds = 20.0;
+    std::string loot;            // loot table id
+    std::string script;          // Lua hooks: onAggro, onDeath
+    glm::vec3 size{0.8f, 1.9f, 0.8f};
+    u32 color = 0x8A6A4AFF;
+};
+
+class CombatDatabase {
+public:
+    void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
+    // Cross-reference checks (classes -> abilities, abilities -> statuses, creatures -> loot).
+    void validate(const ItemDatabase* items, std::vector<std::string>& errors);
+    // Load assets:/data/{classes,abilities,statuses,creatures}. Returns false with the first error.
+    bool load(const vfs::Vfs& vfs, const ItemDatabase* items, std::string* error);
+
+    const ProgressionDef& progression() const { return m_progression; }
+    const ClassDef* cls(std::string_view id) const;
+    const AbilityDef* ability(std::string_view id) const;
+    const StatusDef* status(std::string_view id) const;
+    const CreatureDef* creature(std::string_view id) const;
+    const AbilityDef* abilityByHash(u32 h) const;
+    const StatusDef* statusByHash(u32 h) const;
+    const CreatureDef* creatureByHash(u32 h) const;
+    const ClassDef* classByHash(u32 h) const;
+
+    const std::vector<ClassDef>& classes() const { return m_classes; }
+    const std::vector<AbilityDef>& abilities() const { return m_abilities; }
+    const std::vector<StatusDef>& statuses() const { return m_statuses; }
+    const std::vector<CreatureDef>& creatures() const { return m_creatures; }
+
+    // Tier 1 classes, and the specializations of `parent`.
+    std::vector<const ClassDef*> starters() const;
+    std::vector<const ClassDef*> specializations(std::string_view parent) const;
+    // Base stats of a class line at a level: the starter's stats, plus the specialization's on top.
+    StatMap classStats(std::string_view starter, std::string_view spec, int level) const;
+    // Abilities known at a level by a starter (+ specialization).
+    std::vector<const AbilityDef*> knownAbilities(std::string_view starter, std::string_view spec, int level) const;
+
+private:
+    void index();
+    ProgressionDef m_progression;
+    std::vector<ClassDef> m_classes;
+    std::vector<AbilityDef> m_abilities;
+    std::vector<StatusDef> m_statuses;
+    std::vector<CreatureDef> m_creatures;
+    std::unordered_map<u32, size_t> m_abilityHash, m_statusHash, m_creatureHash, m_classHash;
+};
+
+} // namespace bq

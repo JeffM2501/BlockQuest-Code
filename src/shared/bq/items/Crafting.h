@@ -45,5 +45,11 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
 u32 playerGlow(const Inventory& inv, const ItemDatabase& db);
 // Gathering tool kinds the player has in the weapon slot ("pick", "axe" or "").
 std::string equippedTool(const Inventory& inv, const ItemDatabase& db);
+// Stage 4: does the equipment satisfy an ability's weapon requirement? "melee" is always met
+// (fists work) unless a bow or staff is in the weapon slot; "bow" / "staff" need that weapon;
+// "shield" needs a shield in the offhand; "" is always met.
+bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view weapon);
+// The basic attack for what's equipped: "shoot" (bow), "bolt" (staff) or "strike".
+const char* basicAttackFor(const Inventory& inv, const ItemDatabase& db);
 
 } // namespace bq

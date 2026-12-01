@@ -14,7 +14,7 @@ sit in inventory slots by id.
 |---|---|---|
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
 | `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes |
-| `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `script` |
+| `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script` |
 | `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props) |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |

@@ -131,7 +131,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
         cfg.host.contentHash = content->contentHash;
         cfg.host.tickRate = 20;
         cfg.starterKit = sim::demoStarterKit();
-        cfg.actionBarDir = dir;
+        cfg.characterDir = dir;
         return std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
     };
     auto makeBot = [&](const char* name) {
@@ -171,10 +171,11 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
     auto a = makeBot("Barkeeper");
     bots = {a.get()};
     REQUIRE(pumpUntil(10.0, [&] { return a->actionBar().has_value(); }));
-    // A new character's bar: actions, then the starter kit's placeables in kit order.
-    CHECK((*a->actionBar())[0] == BarSlot{BarKind::Action, "interact"});
-    CHECK((*a->actionBar())[4] == BarSlot{BarKind::Item, "workbench"});
-    CHECK((*a->actionBar())[8] == BarSlot{BarKind::Item, "lantern_kit"});
+    // A new character's bar: the basic attack, actions, then the starter kit's placeables in kit order.
+    CHECK((*a->actionBar())[0] == BarSlot{BarKind::Ability, "strike"});
+    CHECK((*a->actionBar())[1] == BarSlot{BarKind::Action, "interact"});
+    CHECK((*a->actionBar())[5] == BarSlot{BarKind::Item, "workbench"});
+    CHECK((*a->actionBar())[9] == BarSlot{BarKind::Item, "lantern_kit"});
 
     auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {}) {
         const u32 id = a->sendAction(kind, std::move(ints), std::move(strs));
@@ -191,7 +192,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
     CHECK(act(net::ActionKind::SetBarSlot, {4}, {"", ""}).ok);
     ActionBar expected = *server->actionBarOf(a->entityId());
     CHECK(expected[0] == BarSlot{BarKind::Action, "camera"});
-    CHECK(expected[11] == BarSlot{BarKind::Action, "interact"});
+    CHECK(expected[11] == BarSlot{BarKind::Ability, "strike"});
     CHECK(expected[4].kind == BarKind::Empty);
     CHECK(*a->actionBar() == expected);
     CHECK(std::filesystem::exists(dir / "Barkeeper.json"));
@@ -204,7 +205,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
     bots = {a2.get(), other.get()};
     REQUIRE(pumpUntil(10.0, [&] { return a2->actionBar().has_value() && other->actionBar().has_value(); }));
     CHECK(*a2->actionBar() == expected);
-    CHECK((*other->actionBar())[0] == BarSlot{BarKind::Action, "interact"});
+    CHECK((*other->actionBar())[1] == BarSlot{BarKind::Action, "interact"});
 
     // A restarted server reads it back from disk.
     a2->stop();

@@ -144,6 +144,10 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (d.parts.empty()) { err("gear " + d.id + ": needs at least one part slot"); continue; }
             d.stats = stats(g, "stats");
             d.tool = g.value("tool", std::string());
+            d.weapon = g.value("weapon", std::string());
+            if (d.weapon.empty() && d.slot == EquipSlot::Weapon) d.weapon = "melee";
+            if (!d.weapon.empty() && d.weapon != "melee" && d.weapon != "bow" && d.weapon != "staff" && d.weapon != "shield")
+                err("gear " + d.id + ": weapon must be melee, bow, staff or shield");
             d.script = g.value("script", std::string());
             m_gear.push_back(std::move(d));
         }

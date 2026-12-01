@@ -80,10 +80,11 @@ int main(int argc, char** argv) {
         const float r = std::sqrt(unit(rng)) * (b.hub ? hubRadius : spread);
         b.spawn = {std::cos(a) * r, std::sin(a) * r};
         b.nodes = nodes.get();
+        b.combat = cli.has("combat");
         bots.push_back(std::make_unique<sim::BotClient>(b));
     }
     std::printf("Bots: %d (%d hub, %d explorers) -> %s:%u for %.0f s, stream radius %u, joining %.0f/s%s\n", count, hubCount,
-                count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate, nodes ? ", gathering" : "");
+                count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate, nodes ? ", gathering" : cli.has("combat") ? ", fighting" : "");
 
     const volatile bool& quit = platform::installShutdownSignalHandler();
     const auto start = Clock::now();
@@ -148,6 +149,11 @@ int main(int argc, char** argv) {
         total.gathersCancelled += s.gathersCancelled;
         total.blockUpdates += s.blockUpdates;
         total.actionFailures += s.actionFailures;
+        total.casts += s.casts;
+        total.castsRejected += s.castsRejected;
+        total.hitsDealt += s.hitsDealt;
+        total.hitsTaken += s.hitsTaken;
+        total.deaths += s.deaths;
         maxKnown = std::max(maxKnown, s.maxKnown);
     }
     for (auto& b : bots) b->stop();
@@ -160,13 +166,15 @@ int main(int argc, char** argv) {
         "snapshots/s per bot {:.1f} | entity updates per snapshot {:.1f} | max entities in view {} | spawns {}\n"
         "chunk stream: {} generate tokens, {} hash infos, {} chunk datas ({} bad), {} columns unloaded\n"
         "walked {:.0f} m total ({:.1f} m/bot), {} input commands, {} server corrections\n"
-        "gathering: {} started, {} done, {} cancelled, {} failed actions | {} block updates received\n",
+        "gathering: {} started, {} done, {} cancelled, {} failed actions | {} block updates received\n"
+        "combat: {} casts ({} rejected), {} hits dealt, {} hits taken, {} deaths\n",
         connected, failed, seconds_ / n, down / n, up / n,
         seconds_ > 0 ? static_cast<double>(total.snapshots) / seconds_ : 0.0,
         total.snapshots ? static_cast<double>(total.entityUpdates) / static_cast<double>(total.snapshots) : 0.0, maxKnown,
         total.spawns, total.generateTokens, total.hashInfos, total.chunkDatas, total.badChunks, total.unloadedColumns,
         total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
-        total.gathersCancelled, total.actionFailures, total.blockUpdates);
+        total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
+        total.hitsTaken, total.deaths);
     std::printf("%s", report.c_str());
     if (auto path = cli.get("summary-out")) std::ofstream(*path) << report;
     return failed > 0 ? 2 : 0;

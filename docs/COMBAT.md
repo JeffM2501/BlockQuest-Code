@@ -1,0 +1,107 @@
+# Combat (Stage 4)
+
+Everything here is **server-authoritative**. Clients send inputs (move, block, dodge) and cast
+requests; the server decides every hit and tells clients what happened. The rules are in Shared
+(`bq/combat`) so the server, the client's HUD and the tests use the same code.
+
+## Combatants
+
+Every player and creature has a `Combatant` in the server's EnTT registry (`bq/sim/CombatState.h`):
+vitals, final stats, statuses, a hit box, a 1.2 s position history (lag compensation) and its
+cast. Creatures also have a `Creature` brain.
+
+| Stat | Effect |
+|---|---|
+| `max_health`, `max_stamina`, `max_mana` | pools (current health keeps its fraction when the max changes) |
+| `stamina_regen` (12/s), `mana_regen` (3/s, ×3 out of combat) | regen; out of combat health regenerates 5%/s |
+| `damage` | scales physical abilities (`coeff`) |
+| `spell_power`, `healing_power` | scale magic damage and heals |
+| `armor` / `ward` | physical / magic mitigation |
+| `crit_chance` | ×1.5 damage or healing |
+| `block_power` | fraction of a blocked physical hit removed (0.4 base, max 0.9) |
+| `attack_speed` | divides weapon basic-attack cooldowns |
+| `damage_done`, `damage_taken` | multipliers from statuses (`+0.2` = 20% more) |
+
+Base values are in `game.json` `player_stats`; classes add theirs per level, then gear, then
+statuses (flat per stack, then percent).
+
+"In combat" means you dealt or took damage in the last 5 s.
+
+## Damage
+
+```
+raw       = power + coeff × (damage | spell_power | healing_power)
+crit      = roll < crit_chance  ->  raw × 1.5          (seeded server RNG)
+mitigated = raw × damage_done × (1 - resist / (resist + 50 + 10 × attacker level)) × damage_taken
+            resist = armor (physical) or ward (magic); heals skip mitigation
+blocked   = mitigated × (1 - block_power)   physical only, defender blocking and facing the attacker (120° arc)
+shields   = absorb statuses soak what's left before health
+```
+
+Dodging (or an `invulnerable` status) makes a hit miss ("Dodged"). Reflect statuses
+(Riposte, Retribution) send a share of direct damage back as magic damage.
+
+Players can't hurt players (PvE only; duels are Stage 6). Heals only land on allies.
+
+## Block, dodge, stamina
+
+| | |
+|---|---|
+| **Block** (hold Q) | 120° frontal arc, cuts physical damage by `block_power`, 8 stamina per blocked hit, walk at half speed, no sprint |
+| **Dodge** (Left Alt + direction; backwards with none) | 4.5 m dash over 0.25 s, invulnerable while dashing, 25 stamina, 0.67 s cooldown, ground only |
+| **Sprint** | drains stamina |
+
+Block and dodge are input buttons simulated in the shared character controller
+(`applyCommand`), so client prediction matches the server exactly. The dodge's timers travel in
+the snapshot's own-player section so a reconciling client replays the same dash. Dead, stunned or
+rooted players can't move (`MoveLimits`); the server also refuses a dodge without stamina.
+
+## Hit detection (ADR-0016)
+
+- **Melee** (`melee_arc`): targets inside the arc (range + half their width) at the time the
+  attacker was seeing them: the client sends the snapshot tick it rendered, the server rewinds
+  each target's position history (at most 250 ms), then checks line of sight.
+- **Projectiles**: simulated on the server at the current time, 4 sub-steps a tick, against solid
+  terrain and hit boxes. Spawn and end go to nearby clients, which fly them locally. Arrows have
+  gravity (the server aims a little high so they land where you pointed). A projectile with a
+  `radius` splashes.
+- **Ground AoE**: centre where the aim ray meets the ground, lands after `delay` (telegraphed).
+- **Soft lock**: the client sends the entity under the cursor; the server uses it if, rewound,
+  it's within range, inside an 8° (+ its size) cone of the aim ray, and in line of sight.
+- Line of sight and projectiles only stop at blocks with collision: grass and flowers don't.
+
+## Statuses
+
+Data in `assets/data/statuses/` (see CLASSES_AND_ABILITIES.md for fields): stat modifiers,
+damage/healing over time, stun, root, silence, taunt, invulnerable, absorb shields, reflect.
+Stacking: `refresh`, `stack` (up to `max_stacks`) or `per_caster`. Ticks scale with the caster's
+power at application. `StatusUpdate` goes to the owner and anyone who can see the entity when
+the set changes.
+
+## Death and respawn
+
+At 0 health a player dies: no item loss, can't move or cast, respawns at spawn after 15 s or with
+the Respawn button. Creatures drop loot (their `loot` table) for whoever dealt the killing blow
+(else the most damage), give XP to everyone who fought them within 60 m, linger 3 s and despawn;
+their spawner brings them back after `respawn_seconds`.
+
+## Creatures (Stage 4 stand-ins; real AI is Stage 5)
+
+| | |
+|---|---|
+| **Training dummies** | never die (health floors at 1), full again 8 s after the last hit; plain, armored, warded, and a sparring dummy that swings back every 3 s |
+| **Brutes** | aggro at 12 m, chase in a straight line (step up partial blocks, jump single blocks), telegraph a swing for 0.6 s (red ring), leash 30 m from home (then walk back, immune, healed) |
+
+Targets: a taunt wins, then highest threat (damage × ability threat), then the nearest player.
+
+`--combat-arena` (Dev) puts 4 dummies and 2 brute spawners a little east of spawn;
+`--arena-creatures N` adds a ring of N more for load tests; `--dev-commands` enables the
+SpawnCreature / SetLevel / ResetClass actions (Character window, P).
+
+## Client feedback (ImGui prototype)
+
+Player frame (health, stamina, mana, level, XP), target frame (soft lock or last hit: health,
+cast, statuses, your DPS on dummies), cast/channel bar, cooldown curtains on bar buttons,
+status icons, floating numbers (yours and heals; crits bigger, damage to you red), red hit
+flash, telegraph rings, projectiles as glowing boxes, death overlay. Animation arrives with the
+Stage 7 editor.

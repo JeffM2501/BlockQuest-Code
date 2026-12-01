@@ -1,5 +1,6 @@
 #pragma once
 // Loads the core content both Server and Client need at startup, through the VFS.
+#include "bq/combat/CombatData.h"
 #include "bq/items/ItemData.h"
 #include "bq/schema/Definitions.h"
 #include "bq/world/BlockRegistry.h"
@@ -18,6 +19,7 @@ struct GameContent {
     GameConfig config;
     std::vector<BlockDef> blocks;
     ItemDatabase items;      // assets:/data/items/**.json (materials, parts, gear, items, affixes, recipes)
+    CombatDatabase combat;   // assets:/data/{classes,abilities,statuses,creatures} (Stage 4)
     BlockRegistry blockRegistry;
     WorldGenData worldgen;   // assets:/data/worldgen/{world,biomes}.json
     StampLibrary stamps;     // assets:/stamps/**/*.stamp.json

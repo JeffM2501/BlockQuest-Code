@@ -52,6 +52,12 @@ void BotClient::handle(const net::Packet& p) {
                 if (m_havePosition) m_stats.distanceWalked += glm::length(s->selfPosition - m_position);
                 m_position = s->selfPosition;
                 m_havePosition = true;
+                m_self = s->self;
+                m_lastServerTick = s->serverTick;
+                for (const auto& e : s->entities) {
+                    m_entityPos[e.id] = e.position;
+                    m_entityState[e.id] = e.state;
+                }
                 ++m_stats.snapshots;
                 m_stats.entityUpdates += s->entities.size();
             }
@@ -59,6 +65,9 @@ void BotClient::handle(const net::Packet& p) {
         case net::MessageType::EntitySpawn:
             if (auto s = net::decodeEntitySpawn(p)) {
                 m_known.insert(s->id);
+                m_kinds[s->id] = {s->kind, s->archetype};
+                m_entityPos[s->id] = s->position;
+                m_entityState[s->id] = s->state;
                 ++m_stats.spawns;
                 m_stats.maxKnown = std::max(m_stats.maxKnown, m_known.size());
             }
@@ -91,6 +100,27 @@ void BotClient::handle(const net::Packet& p) {
             break;
         case net::MessageType::ActionBarState:
             if (auto b = net::decodeActionBarState(p)) m_actionBar = b->bar;
+            break;
+        case net::MessageType::CombatEvents:
+            if (auto c = net::decodeCombatEvents(p)) {
+                for (const auto& e : c->events) {
+                    if (e.source == m_entityId && e.target != m_entityId) ++m_stats.hitsDealt;
+                    if (e.target == m_entityId && e.source != m_entityId) ++m_stats.hitsTaken;
+                }
+                if (!m_cfg.combat) m_combatEvents.insert(m_combatEvents.end(), c->events.begin(), c->events.end()); // load bots don't keep history
+            }
+            break;
+        case net::MessageType::CastEvent:
+            if (auto c = net::decodeCastEvent(p)) {
+                if (c->caster == m_entityId && c->phase == net::CastPhase::Rejected) ++m_stats.castsRejected;
+                if (!m_cfg.combat) m_castEvents.push_back(*c);
+            }
+            break;
+        case net::MessageType::CharacterState:
+            if (auto c = net::decodeCharacterState(p)) m_character = *c;
+            break;
+        case net::MessageType::StatusUpdate:
+            if (auto u = net::decodeStatusUpdate(p)) m_statuses[u->entity] = *u;
             break;
         case net::MessageType::EntityAppearance:
             if (auto a = net::decodeEntityAppearance(p)) {
@@ -176,7 +206,81 @@ void BotClient::thinkGather(double now) {
     }
 }
 
+bool BotClient::thinkCombat(double now) {
+    // Pick a class once the server has said we need one.
+    if (m_character && (m_character->flags & net::kCharNeedsClass) && !m_classChosen) {
+        static const char* kClasses[] = {"fighter", "mage", "healer"};
+        sendAction(net::ActionKind::ChooseClass, {}, {kClasses[m_cfg.seed % 3]});
+        m_classChosen = true;
+    }
+    const bool dead = m_self.state & net::kStateDead;
+    if (dead && !m_wasDead) ++m_stats.deaths;
+    m_wasDead = dead;
+    if (dead) {
+        if (now >= m_nextCast) {
+            sendAction(net::ActionKind::Respawn);
+            m_nextCast = now + 3.0;
+        }
+        return true;
+    }
+    // Nearest living creature within 60 m.
+    net::NetId foe = 0;
+    float best = 60.0f;
+    for (const auto& [id, kind] : m_kinds) {
+        if (kind.first != net::EntityKind::Creature || !m_known.contains(id)) continue;
+        const auto st = m_entityState.find(id);
+        if (st != m_entityState.end() && (st->second & net::kStateDead)) continue;
+        const auto pos = m_entityPos.find(id);
+        if (pos == m_entityPos.end()) continue;
+        const float d = glm::length(glm::vec2(pos->second.x - m_position.x, pos->second.z - m_position.z));
+        if (d < best) {
+            best = d;
+            foe = id;
+        }
+    }
+    if (!foe) return false;
+    const glm::vec3 at = m_entityPos[foe];
+    const glm::vec2 d{at.x - m_position.x, at.z - m_position.z};
+    m_yaw = std::atan2(d.x, -d.y);
+    const bool ranged = m_character && m_character->cls == ItemDatabase::hashId("mage");
+    const float want = ranged ? 10.0f : 2.0f;
+    if (best > want) m_waypoint = {at.x, at.z};
+    else m_pauseUntil = now + 0.15; // in range: stand and fight
+    // Dodge a telegraphed swing once.
+    if ((m_entityState[foe] & net::kStateWindup) && best < 3.5f && m_self.stamina >= 25 && m_dodgedWindupOf != foe) {
+        pulseButtons(net::kButtonDodge);
+        m_dodgedWindupOf = foe;
+    }
+    if (!(m_entityState[foe] & net::kStateWindup)) m_dodgedWindupOf = 0;
+    // Rotation: the basic attack, then the class's first ability, alternating.
+    if (now >= m_nextCast && best <= want + 1.0f) {
+        const char* ability = "strike";
+        if (m_character && m_character->abilities.size() > 3 && (m_rotation++ % 2)) {
+            // Known list: the three weapon basics first, then class abilities in grant order.
+            const u32 h = m_character->abilities[3];
+            static const char* kFirst[] = {"cleave", "arcane_bolt", "smite"};
+            for (const char* id : kFirst)
+                if (ItemDatabase::hashId(id) == h) ability = id;
+        }
+        const glm::vec3 eye = m_position + glm::vec3(0.0f, 1.62f, 0.0f);
+        glm::vec3 dir = at + glm::vec3(0.0f, 1.0f, 0.0f) - eye;
+        if (glm::length(dir) < 1e-3f) dir = {0.0f, 0.0f, -1.0f};
+        sendCast(ability, eye, glm::normalize(dir), foe);
+        ++m_stats.casts;
+        m_nextCast = now + 1.2;
+    }
+    return true;
+}
+
 void BotClient::think(double now) {
+    if (m_cfg.stationary) return; // stands still facing wherever it was told (setYaw)
+    if (m_cfg.combat && thinkCombat(now)) {
+        if (now >= m_pauseUntil) {
+            const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
+            if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
+        }
+        return;
+    }
     if (m_cfg.nodes) {
         thinkGather(now);
         if (m_gatherTarget) {
@@ -231,9 +335,40 @@ const net::EntityAppearance* BotClient::appearanceOf(net::NetId id) const {
     return it == m_appearances.end() ? nullptr : &it->second;
 }
 
+std::optional<net::EntityKind> BotClient::kindOf(net::NetId id) const {
+    auto it = m_kinds.find(id);
+    if (it == m_kinds.end()) return std::nullopt;
+    return it->second.first;
+}
+
+std::optional<u32> BotClient::archetypeOf(net::NetId id) const {
+    auto it = m_kinds.find(id);
+    if (it == m_kinds.end()) return std::nullopt;
+    return it->second.second;
+}
+
+const net::StatusUpdate* BotClient::statusesOf(net::NetId id) const {
+    auto it = m_statuses.find(id);
+    return it == m_statuses.end() ? nullptr : &it->second;
+}
+
+u32 BotClient::sendCast(const std::string& abilityId, const glm::vec3& origin, const glm::vec3& dir, net::NetId hint) {
+    net::CastRequest r;
+    r.seq = m_nextCastSeq++;
+    r.ability = ItemDatabase::hashId(abilityId);
+    r.viewTick = m_lastServerTick;
+    r.origin = origin;
+    r.dir = dir;
+    r.hint = hint;
+    m_conn.send(net::Channel::Control, net::encode(r), true);
+    return r.seq;
+}
+
 net::InputCommand BotClient::makeCommand(double now) {
     net::InputCommand c;
     c.yaw = net::quantizeYaw16(m_yaw);
+    c.buttons = m_heldButtons | m_pulseButtons;
+    m_pulseButtons = 0;
     if (m_cfg.stationary) return c;
     if (now >= m_pauseUntil) {
         c.moveY = 127;

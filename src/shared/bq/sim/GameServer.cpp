@@ -91,6 +91,10 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
     p.sim.state.position = spawnPoint(c);
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
     initPlayerItems(p);
+    p.combat = addCombatant(p.id, true);
+    m_reg.get<Combatant>(p.combat).clientId = c.clientId;
+    m_reg.get<Combatant>(p.combat).position = p.sim.state.position;
+    m_reg.get<Combatant>(p.combat).level = p.level;
 
     w.entityId = p.id;
     w.spawnX = p.sim.state.position.x;
@@ -110,6 +114,7 @@ void GameServer::onLeft(const net::ConnectedClient& c) {
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
+    removeCombatant(id);
     m_byEntity.erase(id);
     m_players.erase(it);
     for (auto& [_, p] : m_players) p.view->forget(id);
@@ -133,6 +138,10 @@ void GameServer::handleMessages(double now) {
             case net::MessageType::PlayerAction:
                 if (auto a = net::decodePlayerAction(m.data)) handleAction(it->second, *a);
                 else BQ_LOG_DEBUG("server", "client {}: malformed PlayerAction", m.clientId);
+                break;
+            case net::MessageType::CastRequest:
+                if (auto c = net::decodeCastRequest(m.data)) handleCast(it->second, *c);
+                else BQ_LOG_DEBUG("server", "client {}: malformed CastRequest", m.clientId);
                 break;
             case net::MessageType::ChunkRequest:
                 if (auto r = net::decodeChunkRequest(m.data)) m_streamer->onChunkRequest(m.clientId, *r);
@@ -191,6 +200,10 @@ void GameServer::tick(u64 tickIndex, double now) {
         }
         PlayerSimConfig pc = m_simCfg;
         pc.params = p.params; // stat-scaled movement
+        if (const Combatant* c = combatantOf(p.id)) {
+            pc.limits.immobile = !c->alive() || c->statuses.rooted();
+            pc.limits.canDodge = c->vitals.stamina >= kDodgeStaminaCost;
+        }
         p.sim.tick(collision, ready, now, pc);
         if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f) { // fell out of the world
             s.position = {s.position.x, m_generator->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
@@ -202,6 +215,8 @@ void GameServer::tick(u64 tickIndex, double now) {
     }
     // ---- gameplay: gathering / timers, events -> Lua, then inventory / stats / appearance sync ---
     tickWorldGameplay(now);
+    tickCombat(now, static_cast<u32>(tickIndex));
+    tickAbilities(now);
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
     for (auto& [_, p] : m_players) syncPlayerItems(p);
@@ -209,7 +224,7 @@ void GameServer::tick(u64 tickIndex, double now) {
 
     // ---- replication --------------------------------------------------------------------------
     std::unordered_map<net::NetId, ReplicatedEntity> entities;
-    entities.reserve(m_players.size());
+    entities.reserve(m_players.size() + m_combatIds.size());
     SpatialGrid grid(m_repl.cellSize);
     for (const auto& [_, p] : m_players) {
         const auto& s = p.sim.state;
@@ -217,8 +232,25 @@ void GameServer::tick(u64 tickIndex, double now) {
         if (s.onGround) flags |= net::kEntityOnGround;
         if (s.flying) flags |= net::kEntityFlying;
         if (p.sim.sprinting()) flags |= net::kEntitySprinting;
-        entities.emplace(p.id, ReplicatedEntity{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance});
+        ReplicatedEntity r{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance};
+        if (const Combatant* c = combatantOf(p.id)) {
+            r.level = static_cast<u8>(std::clamp(c->level, 1, 255));
+            r.health = c->healthByte();
+            r.state = c->stateBits(now);
+        }
+        entities.emplace(p.id, std::move(r));
         grid.insert(p.id, s.position);
+    }
+    for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each()) {
+        ReplicatedEntity r{c.id, c.position, c.yaw, static_cast<u8>(cr.body.onGround ? net::kEntityOnGround : 0), cr.def->name, cr.def->color, nullptr};
+        r.kind = net::EntityKind::Creature;
+        r.archetype = ItemDatabase::hashId(cr.def->id);
+        r.level = static_cast<u8>(std::clamp(c.level, 1, 255));
+        r.health = c.healthByte();
+        r.state = c.stateBits(now);
+        if (cr.windupUntil >= 0.0) r.state |= net::kStateWindup;
+        entities.emplace(c.id, std::move(r));
+        grid.insert(c.id, c.position);
     }
     for (auto& [_, p] : m_players) {
         net::Snapshot head;
@@ -227,6 +259,22 @@ void GameServer::tick(u64 tickIndex, double now) {
         head.selfPosition = p.sim.state.position;
         head.selfVelocity = p.sim.state.velocity;
         head.selfFlags = entities.at(p.id).flags;
+        if (const Combatant* c = combatantOf(p.id)) {
+            auto u16of = [](double v) { return static_cast<u16>(std::clamp(std::ceil(v), 0.0, 65535.0)); };
+            head.self.health = u16of(c->vitals.health);
+            head.self.maxHealth = u16of(c->vitals.maxHealth);
+            head.self.stamina = u16of(c->vitals.stamina);
+            head.self.maxStamina = u16of(c->vitals.maxStamina);
+            head.self.mana = u16of(c->vitals.mana);
+            head.self.maxMana = u16of(c->vitals.maxMana);
+            head.self.state = entities.at(p.id).state;
+            if (c->statuses.rooted()) head.self.state |= net::kStateStunned; // the client stops predicting movement
+        }
+        const auto& ps = p.sim.state;
+        head.self.dodgeSteps = ps.dodgeSteps;
+        head.self.dodgeCooldown = ps.dodgeCooldown;
+        head.self.dodgeDirX = static_cast<i8>(std::lround(ps.dodgeDir.x * 127.0f));
+        head.self.dodgeDirZ = static_cast<i8>(std::lround(ps.dodgeDir.y * 127.0f));
         auto out = p.view->update(entities, grid, head, now, m_repl);
         for (const auto& r : out.reliable) m_host.send(p.clientId, net::Channel::Control, r, true);
         m_host.send(p.clientId, net::Channel::State, out.snapshot, false);
@@ -235,6 +283,8 @@ void GameServer::tick(u64 tickIndex, double now) {
         m_oldestMax = std::max(m_oldestMax, p.view->stats().oldestUpdate);
         ++m_knownSamples;
     }
+    sendCombatTraffic(); // after spawns, so clients know both sides of every event
+    m_removedEntities.clear();
     const auto t2 = Clock::now();
 
     // ---- chunk streaming ----------------------------------------------------------------------

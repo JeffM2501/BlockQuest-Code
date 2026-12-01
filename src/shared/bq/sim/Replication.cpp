@@ -42,12 +42,14 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         if (id == m_self || m_known.contains(id)) return;
         const auto& e = entities.at(id);
         if (flatDistance(e.position, centre) > cfg.aoiRadius) return;
-        out.reliable.push_back(net::encode(net::EntitySpawn{id, net::EntityKind::Player, e.name, e.color, e.position, e.yaw}));
+        out.reliable.push_back(net::encode(net::EntitySpawn{id, e.kind, e.name, e.color, e.position, e.yaw, e.archetype, e.level, e.health, e.state}));
         if (e.appearance && !e.appearance->empty()) out.reliable.push_back(*e.appearance); // gear, right after the spawn
         Known k;
         k.sentPos = e.position; // the spawn carries the current state
         k.sentYaw = e.yaw;
         k.sentFlags = e.flags;
+        k.sentHealth = e.health;
+        k.sentState = e.state;
         k.sentAt = now;
         m_known.emplace(id, k);
     });
@@ -64,12 +66,14 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
     for (auto& [id, k] : m_known) {
         const auto& e = entities.at(id);
         const bool changed = glm::length(e.position - k.sentPos) > 1.0f / 64.0f || std::abs(std::remainder(e.yaw - k.sentYaw, 6.2831853f)) > 0.02f ||
-                             e.flags != k.sentFlags;
+                             e.flags != k.sentFlags || e.health != k.sentHealth || e.state != k.sentState;
+        const bool combat = e.health != k.sentHealth || e.state != k.sentState; // hits and telegraphs can't wait
         const bool refresh = now - k.sentAt >= cfg.refreshSeconds;
         oldest = std::max(oldest, now - k.sentAt);
         if (!changed && !refresh) continue;
         k.priority += 1.0f + 24.0f / std::max(flatDistance(e.position, centre), 4.0f);
         if (refresh) k.priority += 1000.0f; // overdue: must go out now
+        if (combat) k.priority += 40.0f;
         candidates.push_back({id, k.priority});
     }
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
@@ -84,12 +88,14 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
             continue;
         }
         const auto& e = entities.at(c.id);
-        net::appendEntityUpdate(out.snapshot, {c.id, e.position, e.yaw, e.flags});
+        net::appendEntityUpdate(out.snapshot, {c.id, e.position, e.yaw, e.flags, e.health, e.state});
         Known& k = m_known.at(c.id);
         k.priority = 0.0f;
         k.sentPos = e.position;
         k.sentYaw = e.yaw;
         k.sentFlags = e.flags;
+        k.sentHealth = e.health;
+        k.sentState = e.state;
         k.sentAt = now;
         ++sent;
     }

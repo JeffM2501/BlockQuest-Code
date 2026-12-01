@@ -20,6 +20,16 @@ namespace bq::sim {
 
 inline constexpr float kInputStep = 1.0f / 60.0f;
 
+// Stage 4: what the player may do this step (from server-owned combat state).
+struct MoveLimits {
+    bool immobile = false; // dead, stunned or rooted: no movement or jumping (turning is fine)
+    bool canDodge = true;  // enough stamina for a dodge
+};
+inline constexpr u8 kDodgeSteps = 15;          // 0.25 s
+inline constexpr u8 kDodgeCooldownSteps = 40;  // 0.67 s between dodges
+inline constexpr float kDodgeDistance = 4.5f;  // metres
+inline constexpr float kBlockSpeedFactor = 0.5f;
+
 struct PlayerSimConfig {
     float tickSeconds = 0.05f;    // server tick length; earns tickSeconds / kInputStep commands
     float burstCommands = 6.0f;   // max saved-up budget (absorbs network jitter)
@@ -27,6 +37,7 @@ struct PlayerSimConfig {
     bool allowFly = false;
     double idleAfterSeconds = 0.25;
     CharacterParams params;
+    MoveLimits limits; // Stage 4: set per player per tick by the combat system
 };
 
 // Movement params scaled by the player's final stats (move_speed scales walk/sprint, jump_power
@@ -37,8 +48,10 @@ CharacterParams scaledParams(const CharacterParams& base, float moveSpeed, float
 // sides interpret commands identically).
 CharacterInput toCharacterInput(const net::InputCommand& cmd);
 // Apply one command to a character (fly toggling included). Pure; used by server and prediction.
+
+// One input command: movement (block slows, no sprint), dodge start / dash, then physics.
 void applyCommand(CharacterState& state, const net::InputCommand& cmd, const VoxelCollision& world,
-                  const CharacterParams& params, bool allowFly);
+                  const CharacterParams& params, bool allowFly, const MoveLimits& limits = {});
 
 struct PlayerSimStats {
     u64 applied = 0;     // commands simulated
@@ -61,12 +74,17 @@ public:
     size_t queued() const { return m_queue.size(); }
     const PlayerSimStats& stats() const { return m_stats; }
     bool sprinting() const { return m_lastButtons & net::kButtonSprint; }
+    bool blocking() const { return m_lastButtons & net::kButtonBlock; }
+    bool dodging() const { return state.dodgeSteps > 0; }
+    // Dodges started so far (the server charges stamina for each new one).
+    u32 dodgesStarted() const { return m_dodges; }
     // Discard queued input after a server-forced teleport.
     void resetInputs(u32 upToSeq);
 
 private:
     struct Queued { u32 seq; net::InputCommand cmd; };
     std::deque<Queued> m_queue;
+    u32 m_dodges = 0;
     u32 m_lastQueued = 0;
     u32 m_lastApplied = 0;
     double m_lastInputTime = -1.0;

@@ -10,6 +10,7 @@
 // They sometimes sprint or pause, and jump when they stop making progress.
 #include "bq/net/ClientConnection.h"
 #include "bq/net/GameMessages.h"
+#include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
 
 #include <glm/vec2.hpp>
@@ -39,6 +40,7 @@ struct BotConfig {
     u32 seed = 1;
     bool stationary = false; // stand still (gameplay tests drive the bot through actions)
     NodeIndex* nodes = nullptr; // --gather: walk to nearby nodes and gather them (shared index)
+    bool combat = false;        // --combat: pick a class, fight the nearest creature (Stage 4 load)
 };
 
 struct BotStats {
@@ -47,6 +49,7 @@ struct BotStats {
     u64 commands = 0, batches = 0;
     u64 inventoryUpdates = 0, actionResults = 0, actionFailures = 0, appearances = 0, blockUpdates = 0;
     u64 gathersStarted = 0, gathersDone = 0, gathersCancelled = 0;
+    u64 casts = 0, castsRejected = 0, hitsDealt = 0, hitsTaken = 0, deaths = 0;
     u64 wireSent = 0, wireReceived = 0, datagramsSent = 0, datagramsReceived = 0;
     double connectedSeconds = 0.0;
     size_t maxKnown = 0;
@@ -79,6 +82,20 @@ public:
     const net::EntityAppearance* appearanceOf(net::NetId id) const;
     const std::vector<net::BlockUpdate>& blockUpdates() const { return m_blockUpdates; }
     const std::optional<ActionBar>& actionBar() const { return m_actionBar; }
+    // Combat (Stage 4).
+    const net::SelfVitals& self() const { return m_self; }
+    const std::vector<net::CombatEvent>& combatEvents() const { return m_combatEvents; }
+    const std::vector<net::CastEvent>& castEvents() const { return m_castEvents; }
+    std::optional<net::EntityKind> kindOf(net::NetId id) const;
+    std::optional<u32> archetypeOf(net::NetId id) const;
+    const std::optional<net::CharacterState>& character() const { return m_character; }
+    const net::StatusUpdate* statusesOf(net::NetId id) const;
+    // Buttons held on every command (e.g. kButtonBlock), and a one-command extra (e.g. dodge).
+    void setHeldButtons(u8 b) { m_heldButtons = b; }
+    void pulseButtons(u8 b) { m_pulseButtons |= b; }
+    void setYaw(float yaw) { m_yaw = yaw; }
+    u32 lastServerTick() const { return m_lastServerTick; }
+    u32 sendCast(const std::string& abilityId, const glm::vec3& origin, const glm::vec3& dir, net::NetId hint = 0);
 
 private:
     void handle(const net::Packet& p);
@@ -121,11 +138,27 @@ private:
     std::unordered_map<net::NetId, net::EntityAppearance> m_appearances;
     std::vector<net::BlockUpdate> m_blockUpdates;
     std::optional<ActionBar> m_actionBar;
+    net::SelfVitals m_self;
+    std::vector<net::CombatEvent> m_combatEvents;
+    std::vector<net::CastEvent> m_castEvents;
+    std::unordered_map<net::NetId, std::pair<net::EntityKind, u32>> m_kinds;
+    std::optional<net::CharacterState> m_character;
+    std::unordered_map<net::NetId, net::StatusUpdate> m_statuses;
+    u8 m_heldButtons = 0, m_pulseButtons = 0;
+    u32 m_lastServerTick = 0;
+    u32 m_nextCastSeq = 1;
+    std::unordered_map<net::NetId, glm::vec3> m_entityPos;
+    std::unordered_map<net::NetId, u8> m_entityState;
+    double m_nextCast = 0.0;
+    bool m_classChosen = false, m_wasDead = false;
+    int m_rotation = 0;
+    net::NetId m_dodgedWindupOf = 0;
     // --gather behaviour.
     std::optional<glm::ivec3> m_gatherTarget;
     bool m_gathering = false;
     double m_gatherTimeout = 0.0, m_nextGatherAt = 5.0;
     void thinkGather(double now);
+    bool thinkCombat(double now); // true while it is steering the bot
     u64 m_finalWireSent = 0, m_finalWireReceived = 0, m_finalDgSent = 0, m_finalDgReceived = 0;
 };
 

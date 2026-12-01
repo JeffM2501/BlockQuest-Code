@@ -350,6 +350,7 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt) {
     k.jump = keys[SDL_SCANCODE_SPACE];
     k.flyDown = keys[SDL_SCANCODE_LCTRL];
     k.sprint = keys[SDL_SCANCODE_LSHIFT];
+    k.block = keys[SDL_SCANCODE_Q];
     // The camera swings back behind the character once it moves, unless the left button holds it.
     if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f)) {
         m_camYawOffset *= std::exp(-dt / 0.25f);
@@ -438,8 +439,13 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) ||
                                            ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
+            else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
             else if (!io.WantTextInput) {
                 if (ev.key.key == SDLK_F) toggleFly();
+                else if (ev.key.key == SDLK_P && m_online) {
+                    m_game.showCharacter = !m_game.showCharacter;
+                    if (m_game.showCharacter) setMouseLook(false);
+                }
                 else if (ev.key.key == SDLK_P) teleportToPoi(1);
                 else if (ev.key.key == SDLK_O) teleportToPoi(-1);
             }
@@ -498,9 +504,7 @@ void ClientApp::noteStep(const CharacterState& before, const CharacterState& aft
     if (std::abs(dy) > 0.2f && std::abs(dy) < 1.1f) m_stepOffset = std::clamp(m_stepOffset - dy, -1.2f, 1.2f);
 }
 
-std::optional<RayHit> ClientApp::targetRay(float reach) const {
-    VoxelCollision collision(*m_world, &m_content.blockRegistry);
-    const glm::vec3 cam = cameraPosition(), head = eyePosition();
+glm::vec3 ClientApp::aimDirection() const {
     // Ray through targetScreenPoint (same projection as buildFrameView).
     int w = 1, h = 1;
     SDL_GetWindowSize(m_window, &w, &h);
@@ -510,7 +514,13 @@ std::optional<RayHit> ClientApp::targetRay(float reach) const {
     const float nx = sp.x / static_cast<float>(w) * 2.0f - 1.0f, ny = 1.0f - sp.y / static_cast<float>(h) * 2.0f;
     const glm::vec3 fwd = viewForward();
     const glm::vec3 right = glm::normalize(glm::cross(fwd, glm::vec3(0.0f, 1.0f, 0.0f)));
-    const glm::vec3 dir = glm::normalize(fwd + right * (nx * t * aspect) + glm::cross(right, fwd) * (ny * t));
+    return glm::normalize(fwd + right * (nx * t * aspect) + glm::cross(right, fwd) * (ny * t));
+}
+
+std::optional<RayHit> ClientApp::targetRay(float reach) const {
+    VoxelCollision collision(*m_world, &m_content.blockRegistry);
+    const glm::vec3 cam = cameraPosition(), head = eyePosition();
+    const glm::vec3 dir = aimDirection();
     auto hit = collision.raycast(cam, dir, reach + glm::length(cam - head));
     if (hit && glm::length(glm::vec3(hit->cell) + 0.5f - head) > reach + 0.87f) return std::nullopt; // the server's reach rule
     return hit;
@@ -931,6 +941,7 @@ int ClientApp::run() {
         const bool connected = m_net.state() == net::ConnectionState::Connected && m_net.welcome();
         if (connected && !m_online) beginOnlineSession();
         else if (!connected && m_online) endOnlineSession();
+        m_frameTime = t;
         if (m_online) handleNetMessages(t);
         if (m_textureWatch && t >= m_nextTexturePoll) {
             m_nextTexturePoll = t + 0.5;
