@@ -25,6 +25,9 @@ scripts\run_client.ps1     # terminal 2
 scripts\run_multi_client.ps1 -Count 3 -Seconds 10
 ```
 
+To just generate the solution and build from Visual Studio, double-click `generate_project.bat`
+(or run `generate_project.bat vs2022`), then open `../cache/build/BlockQuest.slnx` (`.sln` for vs2022).
+
 Linux (Server + Tests only): `scripts/build.sh debug --run-tests`.
 
 ## Documentation
