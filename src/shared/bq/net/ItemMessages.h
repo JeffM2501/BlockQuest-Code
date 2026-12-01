@@ -1,0 +1,135 @@
+#pragma once
+// Protocol v4 gameplay messages (Stage 3): player actions, inventory replication, stats,
+// gathering progress, single-voxel block updates and replicated gear appearance.
+// Byte layouts: docs/NETWORK_PROTOCOL.md. All of these travel on reliable channels.
+//
+// Item ids travel as strings inside inventory messages (owner only, low rate) and as 32-bit
+// FNV hashes inside EntityAppearance (broadcast to everyone nearby). Clients and servers have the
+// same item data because the content hash matched at the handshake.
+#include "bq/items/Inventory.h"
+#include "bq/net/GameMessages.h"
+
+#include <map>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace bq::net {
+
+// ---- client -> server -----------------------------------------------------------------------
+enum class ActionKind : u8 {
+    Move = 1,        // ints: from, to, count (0 = all)
+    Equip = 2,       // ints: bag slot
+    Unequip = 3,     // ints: equipment ref (kEquipBase + i)
+    Discard = 4,     // ints: slot, count (0 = all)
+    Refine = 10,     // strs: recipe id
+    CraftPart = 11,  // strs: part id, material id
+    Assemble = 12,   // strs: gear id; ints: bag slot per part slot (-1 = empty optional)
+    Upgrade = 13,    // ints: gear ref
+    Affix = 14,      // ints: gear ref, rune slot
+    GatherStart = 20, // ints: x, y, z
+    GatherStop = 21,
+    UseBlock = 22,    // ints: x, y, z (open a loot chest)
+    PlaceProp = 23,   // ints: bag slot, x, y, z
+    PickupProp = 24,  // ints: x, y, z
+};
+const char* nameOf(ActionKind k);
+
+inline constexpr size_t kMaxActionInts = 16;
+inline constexpr size_t kMaxActionStrings = 4;
+inline constexpr size_t kMaxIdLength = 64;
+
+struct PlayerAction {
+    u32 requestId = 0;
+    ActionKind kind = ActionKind::Move;
+    std::vector<i32> ints;
+    std::vector<std::string> strs;
+    i32 intAt(size_t i, i32 fallback = 0) const { return i < ints.size() ? ints[i] : fallback; }
+    std::string strAt(size_t i) const { return i < strs.size() ? strs[i] : std::string(); }
+};
+
+// ---- server -> client -----------------------------------------------------------------------
+struct ActionResult {
+    u32 requestId = 0;
+    bool ok = false;
+    std::string message; // error, or what happened ("Crafted Iron Sword")
+};
+
+struct InventorySlotUpdate {
+    i32 ref = 0; // 0..35 bag, kEquipBase + 0..8 equipment
+    SlotContent content;
+};
+
+// InventoryState (full, on join) and InventoryDelta (changed slots) share this layout.
+struct InventoryUpdate {
+    bool full = false;
+    std::vector<InventorySlotUpdate> slots;
+};
+
+struct PlayerStats {
+    std::map<std::string, f32> stats;
+};
+
+enum class GatherState : u8 { Active = 0, Done = 1, Cancelled = 2 };
+
+struct GatherProgress {
+    i32 x = 0, y = 0, z = 0;
+    f32 progress = 0.0f; // 0..1
+    f32 seconds = 0.0f;  // total time for this node with the player's gather speed
+    GatherState state = GatherState::Active;
+    std::string message; // why it was cancelled, or what dropped
+};
+
+struct BlockUpdate {
+    i32 x = 0, y = 0, z = 0;
+    u32 voxel = 0; // Voxel::bits
+};
+
+struct AppearancePart {
+    u32 part = 0, material = 0; // id hashes
+    friend bool operator==(const AppearancePart&, const AppearancePart&) = default;
+};
+
+struct AppearanceSlot {
+    u8 slot = 0;  // equipment index 0..8
+    u32 gear = 0; // gear template hash
+    u8 upgrade = 0;
+    std::vector<AppearancePart> parts;
+    friend bool operator==(const AppearanceSlot&, const AppearanceSlot&) = default;
+};
+
+struct EntityAppearance {
+    NetId id = 0;
+    u32 light = 0; // RGBA glow colour, 0 = none
+    f32 lightRadius = 0.0f;
+    std::vector<AppearanceSlot> slots;
+    friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
+};
+
+struct ServerMessage {
+    std::string text; // toast / chat line (Lua bq.message, loot, etc.)
+};
+
+// Build an appearance from an inventory's equipment.
+EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius);
+
+Packet encode(const PlayerAction& m);
+Packet encode(const ActionResult& m);
+Packet encode(const InventoryUpdate& m);
+Packet encode(const PlayerStats& m);
+Packet encode(const GatherProgress& m);
+Packet encode(const BlockUpdate& m);
+Packet encode(const EntityAppearance& m);
+Packet encode(const ServerMessage& m);
+
+std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p);
+std::optional<ActionResult> decodeActionResult(std::span<const u8> p);
+std::optional<InventoryUpdate> decodeInventoryUpdate(std::span<const u8> p); // State or Delta
+std::optional<PlayerStats> decodePlayerStats(std::span<const u8> p);
+std::optional<GatherProgress> decodeGatherProgress(std::span<const u8> p);
+std::optional<BlockUpdate> decodeBlockUpdate(std::span<const u8> p);
+std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p);
+std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
+
+} // namespace bq::net

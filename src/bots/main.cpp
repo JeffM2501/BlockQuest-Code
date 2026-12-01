@@ -10,6 +10,7 @@
 #include "bq/core/Platform.h"
 #include "bq/game/GameContent.h"
 #include "bq/sim/BotClient.h"
+#include "bq/sim/NodeIndex.h"
 #include "bq/vfs/AssetSystem.h"
 
 #include <algorithm>
@@ -55,6 +56,11 @@ int main(int argc, char** argv) {
         }
     }
 
+    // --gather: bots walk to nearby resource nodes and gather them (exercises actions, gather
+    // timers, BlockUpdate fan-out and regrow under load).
+    std::unique_ptr<sim::NodeIndex> nodes;
+    if (cli.has("gather")) nodes = std::make_unique<sim::NodeIndex>(*content);
+
     std::mt19937 rng(static_cast<u32>(cli.getIntOr("seed", 7)));
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     std::vector<std::unique_ptr<sim::BotClient>> bots;
@@ -73,10 +79,11 @@ int main(int argc, char** argv) {
         const float a = unit(rng) * 6.2831853f;
         const float r = std::sqrt(unit(rng)) * (b.hub ? hubRadius : spread);
         b.spawn = {std::cos(a) * r, std::sin(a) * r};
+        b.nodes = nodes.get();
         bots.push_back(std::make_unique<sim::BotClient>(b));
     }
-    std::printf("Bots: %d (%d hub, %d explorers) -> %s:%u for %.0f s, stream radius %u, joining %.0f/s\n", count, hubCount,
-                count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate);
+    std::printf("Bots: %d (%d hub, %d explorers) -> %s:%u for %.0f s, stream radius %u, joining %.0f/s%s\n", count, hubCount,
+                count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate, nodes ? ", gathering" : "");
 
     const volatile bool& quit = platform::installShutdownSignalHandler();
     const auto start = Clock::now();
@@ -136,6 +143,11 @@ int main(int argc, char** argv) {
         total.corrections += s.corrections;
         total.commands += s.commands;
         total.distanceWalked += s.distanceWalked;
+        total.gathersStarted += s.gathersStarted;
+        total.gathersDone += s.gathersDone;
+        total.gathersCancelled += s.gathersCancelled;
+        total.blockUpdates += s.blockUpdates;
+        total.actionFailures += s.actionFailures;
         maxKnown = std::max(maxKnown, s.maxKnown);
     }
     for (auto& b : bots) b->stop();
@@ -147,12 +159,14 @@ int main(int argc, char** argv) {
         "per bot (whole session incl. join burst): down {:.2f} KB/s, up {:.2f} KB/s (wire + UDP/IP headers)\n"
         "snapshots/s per bot {:.1f} | entity updates per snapshot {:.1f} | max entities in view {} | spawns {}\n"
         "chunk stream: {} generate tokens, {} hash infos, {} chunk datas ({} bad), {} columns unloaded\n"
-        "walked {:.0f} m total ({:.1f} m/bot), {} input commands, {} server corrections\n",
+        "walked {:.0f} m total ({:.1f} m/bot), {} input commands, {} server corrections\n"
+        "gathering: {} started, {} done, {} cancelled, {} failed actions | {} block updates received\n",
         connected, failed, seconds_ / n, down / n, up / n,
         seconds_ > 0 ? static_cast<double>(total.snapshots) / seconds_ : 0.0,
         total.snapshots ? static_cast<double>(total.entityUpdates) / static_cast<double>(total.snapshots) : 0.0, maxKnown,
         total.spawns, total.generateTokens, total.hashInfos, total.chunkDatas, total.badChunks, total.unloadedColumns,
-        total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections);
+        total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
+        total.gathersCancelled, total.actionFailures, total.blockUpdates);
     std::printf("%s", report.c_str());
     if (auto path = cli.get("summary-out")) std::ofstream(*path) << report;
     return failed > 0 ? 2 : 0;

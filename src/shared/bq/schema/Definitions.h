@@ -4,6 +4,7 @@
 #include "bq/core/Types.h"
 #include "bq/schema/Voxel.h"
 
+#include <array>
 #include <map>
 #include <optional>
 #include <string>
@@ -41,18 +42,49 @@ struct GameConfig {
     u64 worldSeed = 0;
     NetworkConfig network;
     LoadTestTargets loadTest;
+    // Base player stats before equipment (game.json "player_stats").
+    std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
+                                              {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
+                                              {"armor", 0.0},        {"attack_speed", 1.0}};
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------
 // How a block is drawn. Cube blocks use the voxel shape bits (full/partial/ramp/corner) and hide
 // their neighbours' faces; Post blocks are small centred props (torch, campfire) that hide nothing.
-enum class BlockRender : u8 { None, Cube, Post };
+enum class BlockRender : u8 { None, Cube, Post, Cross };
+
+// Texture faces (world space). Slope = the angled face of ramps/corners; Cross = plant sprites.
+enum class TextureFace : u8 { East = 0, West = 1, Top = 2, Bottom = 3, South = 4, North = 5, Slope = 6, Cross = 7 };
+inline constexpr int kTextureFaces = 8;
 
 struct BlockLight {
     float color[3] = {1.0f, 0.8f, 0.5f}; // linear RGB
     float radius = 8.0f;                 // metres; no light beyond this
     float intensity = 1.0f;
     float flicker = 0.0f;                // 0 = steady, 1 = strong campfire flicker
+};
+
+// Gatherable node (Stage 3): hold E on the block to harvest it. The node turns into `depleted`
+// and grows back after `regrowSeconds` (server-side timer).
+struct GatherDrop {
+    std::string item;
+    u32 min = 1, max = 1;
+    float chance = 1.0f;
+};
+struct GatherDef {
+    std::vector<GatherDrop> drops;
+    float seconds = 1.5f;          // base time with gather_speed 1
+    std::string depleted = "air";  // block the node becomes
+    float regrowSeconds = 120.0f;  // 0 = never grows back
+    std::string tool;              // tool kind that halves the time ("pick", "axe"); "" = none
+    bool toolRequired = false;     // without the tool the node can't be gathered
+};
+// Loot container (Stage 3): use (E) to roll `table` (assets:/data/loot/<table>.json) into the
+// player's bag; the block becomes `opened` and refills after `refillSeconds`.
+struct LootSourceDef {
+    std::string table;
+    std::string opened;
+    float refillSeconds = 600.0f;
 };
 
 struct BlockDef {
@@ -66,20 +98,26 @@ struct BlockDef {
     BlockRender render = BlockRender::Cube;
     float postWidth = 0.2f, postHeight = 0.7f; // metres, for BlockRender::Post
     std::optional<BlockLight> light;           // emissive blocks become point lights
+    // Texture ids per face (path under assets/textures/blocks without ".png"); empty = no texture,
+    // the block renders with debug_color. Resolved from the `textures` keys (most specific wins).
+    std::array<std::string, kTextureFaces> faceTextures;
+    bool replaceable = false;    // decoration (grass, flowers): raycasts pass through, props replace it
+    std::optional<GatherDef> gather;
+    std::optional<LootSourceDef> loot;
+    bool hasTextures() const {
+        for (const auto& t : faceTextures)
+            if (!t.empty()) return true;
+        return false;
+    }
 };
 
-// ---- items/*.json -----------------------------------------------------------------
+// Resolve a `textures` object ({ "all", "sides", "top", "bottom", "north"... , "slope" }) into
+// per-face ids. Returns an error string for unknown keys or non-string values.
+std::string resolveFaceTextures(const std::vector<std::pair<std::string, std::string>>& keys,
+                                std::array<std::string, kTextureFaces>& out);
+
+// Equipment slots (gear templates live in bq/items/ItemData.h).
 enum class EquipSlot : u8 { None, Weapon, Offhand, Helm, Chest, Legs, Boots, Ring, Amulet };
-
-struct ItemDef {
-    std::string id;
-    std::string name;
-    EquipSlot slot = EquipSlot::None;
-    u32 tier = 1;
-    std::map<std::string, float> stats;   // e.g. { "damage": 12 }
-    std::vector<std::string> parts;       // component part ids (blade, hilt, ...)
-    std::string script;                   // optional Lua hook, "assets:/scripts/items/x.lua"
-};
 
 template <class T>
 struct ParseResult {
@@ -90,7 +128,6 @@ struct ParseResult {
 
 std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string* error = nullptr);
 ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText);
-ParseResult<ItemDef> parseItemDefs(std::string_view jsonText);
 
 std::optional<EquipSlot> equipSlotFromString(std::string_view s);
 // "#RRGGBB" or "#RRGGBBAA" -> 0xRRGGBBAA.

@@ -17,5 +17,8 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [NETCODE.md](NETCODE.md) | Server authority, prediction/reconciliation, interpolation, AOI + snapshot budget, hybrid chunk streaming |
 | [LOAD_TESTING.md](LOAD_TESTING.md) | The 128-bot harness, `run_load_test.ps1`, targets, reading the results |
 | [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V pipeline, SDL_GPU binding rules, embedded fallbacks |
+| [TEXTURES.md](TEXTURES.md) | Block textures: files and ids, face keys, the runtime atlas, hot reload, art guide draft |
+| [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md) | Item data, inventory, crafting, stats, gathering, chests, props, adding content |
+| [SCRIPTING.md](SCRIPTING.md) | Lua sandbox and limits, events, hooks, server API, hot reload |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

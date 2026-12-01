@@ -8,13 +8,14 @@ docs, examples, and test suites are stripped.
 |---|---|---|---|---|
 | SDL3 | 3.4.20 (`SDL3-devel-3.4.20-VC.zip`) | `external/SDL3` (include + lib/x64) | prebuilt DLL, Client only ([ADR-0002](decisions/ADR-0002-sdl3-prebuilt.md)) | zlib |
 | ENet | 1.3.18 | `external/enet` | premake static lib | MIT |
-| Lua | 5.4.9 | `external/lua/src` | premake static lib (C, minus `lua.c`/`luac.c`) | MIT |
+| Lua | 5.4.9 | `external/lua/src` | premake static lib, compiled **as C++** (minus `lua.c`/`luac.c`) | MIT |
 | sol2 | `develop` branch (Nov 2026 snapshot) | `external/sol2/include` | header-only | MIT |
 | glm | 1.0.3 | `external/glm` | header-only | MIT |
 | EnTT | 3.16.0 (single include) | `external/entt/include` | header-only | MIT |
 | Dear ImGui | 1.93.1-docking | `external/imgui` (+ `backends/imgui_impl_sdl3*`, `imgui_impl_sdlgpu3*`) | premake static lib | MIT |
 | doctest | 2.5.3 | `external/doctest` | single header, Tests only | MIT |
 | nlohmann/json | 3.12.0 | `external/nlohmann/include` | single header | MIT |
+| stb_image | 2.34 | `external/stb` (`stb_image.h` + `stb_image_impl.c`) | premake static lib, PNG only, no stdio (Stage 3) | public domain / MIT |
 
 Tools:
 
@@ -25,6 +26,12 @@ Tools:
 | SDL_shadercross | — | `cache/tools/shadercross` (optional) | no official release yet; see [SHADERS.md](SHADERS.md) |
 
 ## Notes
+
+- **Lua as C++:** since Stage 3, Lua is compiled as C++ and sol2 is told so
+  (`SOL_USING_CXX_LUA=1`), so Lua errors unwind with exceptions instead of `longjmp` and C++
+  destructors in bindings run. `SOL_PRINT_ERRORS=0` keeps sol2 from printing errors we already
+  log.
+- **stb_image:** the plan named 2.30; 2.34 (the current release) was vendored instead.
 
 - **sol2:** release 3.3.0 (2022) fails to build on current MSVC/GCC, so we pin a `develop` snapshot.
   Switch to the next tagged release when one ships.

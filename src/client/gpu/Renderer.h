@@ -3,6 +3,7 @@
 // chunk, frustum-culled, front-to-back), material palette + point lights in storage buffers, and
 // the ImGui overlay pass. Reversed-Z depth (D32F, clear 0, GREATER).
 #include "bq/mesh/ChunkMesher.h"
+#include "bq/render/AtlasPacker.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
 
@@ -20,6 +21,7 @@ struct SDL_GPUShader;
 struct SDL_GPUBuffer;
 struct SDL_GPUTexture;
 struct SDL_GPUTransferBuffer;
+struct SDL_GPUSampler;
 struct ImDrawData;
 
 namespace bq::vfs { class Vfs; }
@@ -27,7 +29,7 @@ namespace bq::vfs { class Vfs; }
 namespace bq::client {
 
 inline constexpr u32 kMaxPointLights = 64;
-inline constexpr u32 kMaxAvatarInstances = 2048;
+inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
 
 // One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).
 struct AvatarInstance {
@@ -80,6 +82,12 @@ public:
               const BlockRegistry& blocks, bool vsync);
     void shutdown();
 
+    // Block texture atlas + (material, face) lookup. Can be called again at runtime (hot reload):
+    // the old texture is released once the GPU is done with it; meshes are untouched.
+    bool setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup);
+    i32 maxTextureSize() const { return 8192; }
+    u32 atlasVersion() const { return m_atlasVersion; }
+
     void uploadMesh(ChunkCoord coord, const ChunkMesh& mesh); // queued, uploaded at the next frame
     void removeColumn(ColumnCoord column);
     void clearMeshes();
@@ -119,7 +127,8 @@ private:
         std::vector<u32> indices;
     };
 
-    SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers);
+    SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
+                              u32 samplers = 0);
     bool createPipelines(const vfs::Vfs& vfs);
     bool createPalette(const BlockRegistry& blocks);
     bool createAvatarResources();
@@ -139,6 +148,10 @@ private:
     SDL_GPUBuffer* m_instances = nullptr;
     SDL_GPUTransferBuffer* m_instanceUpload = nullptr;
     SDL_GPUBuffer* m_palette = nullptr;
+    SDL_GPUTexture* m_atlas = nullptr;
+    SDL_GPUSampler* m_atlasSampler = nullptr;
+    SDL_GPUBuffer* m_lookup = nullptr;
+    u32 m_atlasVersion = 0;
     SDL_GPUBuffer* m_lights = nullptr;
     SDL_GPUTransferBuffer* m_lightUpload = nullptr;
     SDL_GPUTexture* m_depth = nullptr;

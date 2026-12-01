@@ -17,6 +17,19 @@ The script runs four steps:
 4. It writes `cache/logs/loadtest_stage2.txt`: the server summary, the bot summary and the client
    summary, each target PASS/FAIL. Raw logs and `loadtest-<time>-server.csv` sit next to it.
 
+Stage 3 adds two switches. `-Gather` gives everyone a starter kit and makes bots walk to nearby
+resource nodes (found by regenerating columns, `bq/sim/NodeIndex`) and gather them. That
+exercises actions, gather timers, `BlockUpdate` fan-out and regrow. `-DemoGear` dresses every
+player in a full gear set, so appearance data is in the traffic too:
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -WithClient -Gather -DemoGear
+```
+
+The bot summary then adds a line with gathers started, done and cancelled, failed actions, and
+block updates received. Some gathers fail by design: bots don't know about depleted nodes or tool
+requirements, and the server refuses those as it would for a real client.
+
 `-StreamFull` re-runs with every chunk sent as data. That's the worst case for the full-data path,
 reported as informational in `loadtest_stage2_streamfull.txt`.
 

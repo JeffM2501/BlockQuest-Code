@@ -94,6 +94,32 @@ A per-column hash below `tree_density` places a tree, but only on gentle, whole-
 POI bands. Trunks are 4–6 m with a small layered canopy. Tree roots in the 2 m margin are evaluated
 too, so canopies cross chunk borders consistently.
 
+## Resource features (Stage 3)
+
+After trees and before stamps, each feature in `data/worldgen/features.json` gets one attempt per
+column: the column's coordinate hash, mixed with a salt from the feature's name, below `density`
+places it, never within a POI band. Each column is hashed once, so many features stay cheap. Placement kinds:
+
+| Placement | Rule | Used for |
+|---|---|---|
+| `ground` | on a full or partial `on` block with air above (plants on partials are lowered onto the surface by the mesher) | flax, wildflowers, decorative foliage |
+| `replace_surface` | swaps a full `on` surface block | clay patches |
+| `embedded` | swaps an `on` block a hashed depth (0–`depth`) below the surface, only if it touches air | copper, coal and iron ore on cliffs, mountains and cave walls |
+| `cave_floor` | on the first `on` block with air above, from 3 m below the surface down to `depth` | amethyst clusters |
+
+Features only touch voxels inside the chunk being generated, so they never depend on a neighbour.
+Then, during the stamp pass, `loot_chest` markers become the `loot_chest_block` (chests), and
+`crafting_station` markers whose tag names a block place it (outposts get a workbench and forge,
+shrines a runeforge). Snow-biome trees now use `pine_log`.
+
+**Decorative foliage:** 17 non-solid, `replaceable` cross plants from the 16×16 sprites (three
+grasses, two ferns, daisy, aster, lupine, forget-me-not, goldenrod, thistle, two mushrooms, sedge,
+cactus, aloe, sagebrush), each a `ground` feature with its own biomes and density. They run after
+the resource features, so a resource node keeps its cell. The 16×32 tall plants are still skipped.
+
+Node blocks are ordinary blocks with a `gather` definition; see
+[ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#gathering-chests-and-props).
+
 ## Tools
 
 - `scripts/world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` writes a top-down map to

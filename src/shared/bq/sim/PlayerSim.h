@@ -29,6 +29,10 @@ struct PlayerSimConfig {
     CharacterParams params;
 };
 
+// Movement params scaled by the player's final stats (move_speed scales walk/sprint, jump_power
+// scales jump velocity). Shared by server and client prediction so both move identically.
+CharacterParams scaledParams(const CharacterParams& base, float moveSpeed, float jumpPower);
+
 // Convert a network input command into controller input (shared with client prediction so both
 // sides interpret commands identically).
 CharacterInput toCharacterInput(const net::InputCommand& cmd);

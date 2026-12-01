@@ -45,6 +45,23 @@ void ChunkStreamer::onChunkRequest(u32 clientId, const net::ChunkRequest& r) {
     ++m_stats.requests;
 }
 
+size_t ChunkStreamer::notifyEdit(ColumnCoord col, const net::Packet& blockUpdate, const SendFn& send) {
+    const u32 version = m_world.version(col);
+    size_t n = 0;
+    for (auto& [id, c] : m_clients) {
+        if (!c.sent.contains(col)) continue;
+        // A client still waiting for older edits of this column gets them as data first.
+        const auto it = c.sentVersion.find(col);
+        const u32 had = it == c.sentVersion.end() ? 0 : it->second;
+        if (had + 1 != version) continue; // missed an edit: the stale-column path re-sends it
+        send(id, blockUpdate);
+        m_stats.bytes += blockUpdate.size();
+        c.sentVersion[col] = version;
+        ++n;
+    }
+    return n;
+}
+
 bool ChunkStreamer::sendHashes(u32 id, Client& c, ColumnCoord col, u32& budget, const SendFn& send) {
     const ServerColumn* sc = m_world.column(col);
     if (!sc) return false;

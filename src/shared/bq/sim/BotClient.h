@@ -10,15 +10,20 @@
 // They sometimes sprint or pause, and jump when they stop making progress.
 #include "bq/net/ClientConnection.h"
 #include "bq/net/GameMessages.h"
+#include "bq/net/ItemMessages.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
+#include <map>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <unordered_set>
 
 namespace bq::sim {
+
+class NodeIndex;
 
 struct BotConfig {
     std::string host = "127.0.0.1";
@@ -32,12 +37,16 @@ struct BotConfig {
     float spread = 600.0f;     // explorers roam within this distance of the origin
     glm::vec2 spawn{0.0f};
     u32 seed = 1;
+    bool stationary = false; // stand still (gameplay tests drive the bot through actions)
+    NodeIndex* nodes = nullptr; // --gather: walk to nearby nodes and gather them (shared index)
 };
 
 struct BotStats {
     u64 snapshots = 0, entityUpdates = 0, spawns = 0, despawns = 0;
     u64 generateTokens = 0, hashInfos = 0, chunkDatas = 0, badChunks = 0, unloadedColumns = 0, corrections = 0;
     u64 commands = 0, batches = 0;
+    u64 inventoryUpdates = 0, actionResults = 0, actionFailures = 0, appearances = 0, blockUpdates = 0;
+    u64 gathersStarted = 0, gathersDone = 0, gathersCancelled = 0;
     u64 wireSent = 0, wireReceived = 0, datagramsSent = 0, datagramsReceived = 0;
     double connectedSeconds = 0.0;
     size_t maxKnown = 0;
@@ -60,6 +69,15 @@ public:
     bool knows(net::NetId id) const { return m_known.contains(id); }
     BotStats stats() const; // includes current wire totals
     const BotConfig& config() const { return m_cfg; }
+
+    // Gameplay (Stage 3): send an action; the server's answers are mirrored here.
+    u32 sendAction(net::ActionKind kind, std::vector<i32> ints = {}, std::vector<std::string> strs = {});
+    std::optional<net::ActionResult> result(u32 requestId) const;
+    const Inventory& inventory() const { return m_inventory; }
+    bool haveInventory() const { return m_haveInventory; }
+    const std::map<std::string, f32>& playerStats() const { return m_playerStats; }
+    const net::EntityAppearance* appearanceOf(net::NetId id) const;
+    const std::vector<net::BlockUpdate>& blockUpdates() const { return m_blockUpdates; }
 
 private:
     void handle(const net::Packet& p);
@@ -93,6 +111,19 @@ private:
 
     double m_connectedAt = -1.0;
     BotStats m_stats;
+    // Gameplay mirror.
+    u32 m_nextRequest = 1;
+    std::unordered_map<u32, net::ActionResult> m_results;
+    Inventory m_inventory;
+    bool m_haveInventory = false;
+    std::map<std::string, f32> m_playerStats;
+    std::unordered_map<net::NetId, net::EntityAppearance> m_appearances;
+    std::vector<net::BlockUpdate> m_blockUpdates;
+    // --gather behaviour.
+    std::optional<glm::ivec3> m_gatherTarget;
+    bool m_gathering = false;
+    double m_gatherTimeout = 0.0, m_nextGatherAt = 5.0;
+    void thinkGather(double now);
     u64 m_finalWireSent = 0, m_finalWireReceived = 0, m_finalDgSent = 0, m_finalDgReceived = 0;
 };
 

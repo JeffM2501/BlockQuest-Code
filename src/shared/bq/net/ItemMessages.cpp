@@ -1,0 +1,378 @@
+#include "bq/net/ItemMessages.h"
+
+#include "bq/core/BinaryIO.h"
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::net {
+
+namespace {
+
+BinaryWriter begin(Packet& p, MessageType t) {
+    BinaryWriter w(p);
+    w.u8v(static_cast<u8>(t));
+    return w;
+}
+
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected) {
+    if (peekType(packet) != expected) return std::nullopt;
+    BinaryReader r(packet);
+    r.u8v();
+    return r;
+}
+
+bool finished(const BinaryReader& r) { return r.ok() && r.remaining() == 0; }
+
+void putId(BinaryWriter& w, const std::string& s) { w.str(s.size() > kMaxIdLength ? s.substr(0, kMaxIdLength) : s); }
+bool getId(BinaryReader& r, std::string& out) {
+    out = r.str();
+    return r.ok() && out.size() <= kMaxIdLength;
+}
+
+enum : u8 { kSlotEmpty = 0, kSlotStack = 1, kSlotGear = 2 };
+
+void putSlot(BinaryWriter& w, const SlotContent& c) {
+    if (const auto* s = std::get_if<ItemStack>(&c)) {
+        w.u8v(kSlotStack);
+        putId(w, s->item);
+        putId(w, s->variant);
+        w.u16v(static_cast<u16>(std::min<u32>(s->count, 0xFFFF)));
+    } else if (const auto* g = std::get_if<GearInstance>(&c)) {
+        w.u8v(kSlotGear);
+        w.u64v(g->uid);
+        putId(w, g->gear);
+        w.u8v(static_cast<u8>(std::min<size_t>(g->parts.size(), 16)));
+        for (size_t i = 0; i < g->parts.size() && i < 16; ++i) {
+            putId(w, g->parts[i].slot);
+            putId(w, g->parts[i].part);
+            putId(w, g->parts[i].material);
+        }
+        w.u8v(static_cast<u8>(std::min<size_t>(g->affixes.size(), kMaxAffixes)));
+        for (size_t i = 0; i < g->affixes.size() && i < kMaxAffixes; ++i) putId(w, g->affixes[i]);
+        w.u8v(static_cast<u8>(std::clamp(g->upgrade, 0, kMaxUpgrade)));
+    } else {
+        w.u8v(kSlotEmpty);
+    }
+}
+
+bool getSlot(BinaryReader& r, SlotContent& out) {
+    const u8 kind = r.u8v();
+    if (kind == kSlotEmpty) {
+        out = std::monostate{};
+        return r.ok();
+    }
+    if (kind == kSlotStack) {
+        ItemStack s;
+        if (!getId(r, s.item) || !getId(r, s.variant)) return false;
+        s.count = r.u16v();
+        if (s.count == 0 || s.item.empty()) return false;
+        out = std::move(s);
+        return r.ok();
+    }
+    if (kind == kSlotGear) {
+        GearInstance g;
+        g.uid = r.u64v();
+        if (!getId(r, g.gear)) return false;
+        const u8 n = r.u8v();
+        if (n > 16) return false;
+        for (u8 i = 0; i < n; ++i) {
+            GearPartInstance p;
+            if (!getId(r, p.slot) || !getId(r, p.part) || !getId(r, p.material)) return false;
+            g.parts.push_back(std::move(p));
+        }
+        const u8 na = r.u8v();
+        if (na > kMaxAffixes) return false;
+        for (u8 i = 0; i < na; ++i) {
+            std::string a;
+            if (!getId(r, a)) return false;
+            g.affixes.push_back(std::move(a));
+        }
+        g.upgrade = r.u8v();
+        if (g.upgrade > kMaxUpgrade) return false;
+        out = std::move(g);
+        return r.ok();
+    }
+    return false;
+}
+
+} // namespace
+
+const char* nameOf(ActionKind k) {
+    switch (k) {
+        case ActionKind::Move: return "move";
+        case ActionKind::Equip: return "equip";
+        case ActionKind::Unequip: return "unequip";
+        case ActionKind::Discard: return "discard";
+        case ActionKind::Refine: return "refine";
+        case ActionKind::CraftPart: return "craft_part";
+        case ActionKind::Assemble: return "assemble";
+        case ActionKind::Upgrade: return "upgrade";
+        case ActionKind::Affix: return "affix";
+        case ActionKind::GatherStart: return "gather_start";
+        case ActionKind::GatherStop: return "gather_stop";
+        case ActionKind::UseBlock: return "use_block";
+        case ActionKind::PlaceProp: return "place_prop";
+        case ActionKind::PickupProp: return "pickup_prop";
+    }
+    return "unknown";
+}
+
+EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius) {
+    EntityAppearance a;
+    a.id = id;
+    a.light = light;
+    a.lightRadius = light ? lightRadius : 0.0f;
+    for (int i = 0; i < kEquipSlots; ++i) {
+        const GearInstance* g = inv.gearAt(kEquipBase + i);
+        if (!g) continue;
+        AppearanceSlot s;
+        s.slot = static_cast<u8>(i);
+        s.gear = ItemDatabase::hashId(g->gear);
+        s.upgrade = static_cast<u8>(g->upgrade);
+        for (const auto& p : g->parts) s.parts.push_back({ItemDatabase::hashId(p.part), ItemDatabase::hashId(p.material)});
+        a.slots.push_back(std::move(s));
+    }
+    return a;
+}
+
+// ---- PlayerAction ---------------------------------------------------------------------------
+Packet encode(const PlayerAction& m) {
+    Packet p;
+    auto w = begin(p, MessageType::PlayerAction);
+    w.u32v(m.requestId);
+    w.u8v(static_cast<u8>(m.kind));
+    const size_t ni = std::min(m.ints.size(), kMaxActionInts);
+    w.u8v(static_cast<u8>(ni));
+    for (size_t i = 0; i < ni; ++i) w.i32v(m.ints[i]);
+    const size_t ns = std::min(m.strs.size(), kMaxActionStrings);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i) putId(w, m.strs[i]);
+    return p;
+}
+
+std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p) {
+    auto r = open(p, MessageType::PlayerAction);
+    if (!r) return std::nullopt;
+    PlayerAction m;
+    m.requestId = r->u32v();
+    m.kind = static_cast<ActionKind>(r->u8v());
+    if (std::string_view(nameOf(m.kind)) == "unknown") return std::nullopt;
+    const u8 ni = r->u8v();
+    if (ni > kMaxActionInts) return std::nullopt;
+    for (u8 i = 0; i < ni; ++i) m.ints.push_back(r->i32v());
+    const u8 ns = r->u8v();
+    if (ns > kMaxActionStrings) return std::nullopt;
+    for (u8 i = 0; i < ns; ++i) {
+        std::string s;
+        if (!getId(*r, s)) return std::nullopt;
+        m.strs.push_back(std::move(s));
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- ActionResult ---------------------------------------------------------------------------
+Packet encode(const ActionResult& m) {
+    Packet p;
+    auto w = begin(p, MessageType::ActionResult);
+    w.u32v(m.requestId);
+    w.u8v(m.ok ? 1 : 0);
+    w.str(m.message.substr(0, 256));
+    return p;
+}
+
+std::optional<ActionResult> decodeActionResult(std::span<const u8> p) {
+    auto r = open(p, MessageType::ActionResult);
+    if (!r) return std::nullopt;
+    ActionResult m;
+    m.requestId = r->u32v();
+    m.ok = r->u8v() != 0;
+    m.message = r->str();
+    if (!finished(*r) || m.message.size() > 256) return std::nullopt;
+    return m;
+}
+
+// ---- Inventory ------------------------------------------------------------------------------
+Packet encode(const InventoryUpdate& m) {
+    Packet p;
+    auto w = begin(p, m.full ? MessageType::InventoryState : MessageType::InventoryDelta);
+    w.u8v(static_cast<u8>(std::min<size_t>(m.slots.size(), kInventorySlots + kEquipSlots)));
+    for (size_t i = 0; i < m.slots.size() && i < kInventorySlots + kEquipSlots; ++i) {
+        w.u8v(static_cast<u8>(m.slots[i].ref));
+        putSlot(w, m.slots[i].content);
+    }
+    return p;
+}
+
+std::optional<InventoryUpdate> decodeInventoryUpdate(std::span<const u8> p) {
+    const auto type = peekType(p);
+    if (type != MessageType::InventoryState && type != MessageType::InventoryDelta) return std::nullopt;
+    auto r = open(p, *type);
+    InventoryUpdate m;
+    m.full = type == MessageType::InventoryState;
+    const u8 n = r->u8v();
+    if (n > kInventorySlots + kEquipSlots) return std::nullopt;
+    for (u8 i = 0; i < n; ++i) {
+        InventorySlotUpdate s;
+        s.ref = r->u8v();
+        if (!Inventory::valid(s.ref) || !getSlot(*r, s.content)) return std::nullopt;
+        m.slots.push_back(std::move(s));
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- PlayerStats ----------------------------------------------------------------------------
+Packet encode(const PlayerStats& m) {
+    Packet p;
+    auto w = begin(p, MessageType::PlayerStats);
+    const size_t n = std::min<size_t>(m.stats.size(), 64);
+    w.u8v(static_cast<u8>(n));
+    size_t i = 0;
+    for (const auto& [k, v] : m.stats) {
+        if (i++ >= n) break;
+        putId(w, k);
+        w.f32v(v);
+    }
+    return p;
+}
+
+std::optional<PlayerStats> decodePlayerStats(std::span<const u8> p) {
+    auto r = open(p, MessageType::PlayerStats);
+    if (!r) return std::nullopt;
+    PlayerStats m;
+    const u8 n = r->u8v();
+    if (n > 64) return std::nullopt;
+    for (u8 i = 0; i < n; ++i) {
+        std::string k;
+        if (!getId(*r, k)) return std::nullopt;
+        const f32 v = r->f32v();
+        if (!std::isfinite(v)) return std::nullopt;
+        m.stats[k] = v;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- GatherProgress -------------------------------------------------------------------------
+Packet encode(const GatherProgress& m) {
+    Packet p;
+    auto w = begin(p, MessageType::GatherProgress);
+    w.i32v(m.x);
+    w.i32v(m.y);
+    w.i32v(m.z);
+    w.f32v(m.progress);
+    w.f32v(m.seconds);
+    w.u8v(static_cast<u8>(m.state));
+    w.str(m.message.substr(0, 256));
+    return p;
+}
+
+std::optional<GatherProgress> decodeGatherProgress(std::span<const u8> p) {
+    auto r = open(p, MessageType::GatherProgress);
+    if (!r) return std::nullopt;
+    GatherProgress m;
+    m.x = r->i32v();
+    m.y = r->i32v();
+    m.z = r->i32v();
+    m.progress = r->f32v();
+    m.seconds = r->f32v();
+    const u8 st = r->u8v();
+    m.message = r->str();
+    if (!finished(*r) || st > 2 || !std::isfinite(m.progress) || !std::isfinite(m.seconds)) return std::nullopt;
+    m.state = static_cast<GatherState>(st);
+    return m;
+}
+
+// ---- BlockUpdate ----------------------------------------------------------------------------
+Packet encode(const BlockUpdate& m) {
+    Packet p;
+    auto w = begin(p, MessageType::BlockUpdate);
+    w.i32v(m.x);
+    w.i32v(m.y);
+    w.i32v(m.z);
+    w.u32v(m.voxel);
+    return p;
+}
+
+std::optional<BlockUpdate> decodeBlockUpdate(std::span<const u8> p) {
+    auto r = open(p, MessageType::BlockUpdate);
+    if (!r) return std::nullopt;
+    BlockUpdate m;
+    m.x = r->i32v();
+    m.y = r->i32v();
+    m.z = r->i32v();
+    m.voxel = r->u32v();
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- EntityAppearance -----------------------------------------------------------------------
+Packet encode(const EntityAppearance& m) {
+    Packet p;
+    auto w = begin(p, MessageType::EntityAppearance);
+    w.u16v(m.id);
+    w.u32v(m.light);
+    w.f32v(m.lightRadius);
+    w.u8v(static_cast<u8>(std::min<size_t>(m.slots.size(), kEquipSlots)));
+    for (size_t i = 0; i < m.slots.size() && i < kEquipSlots; ++i) {
+        const auto& s = m.slots[i];
+        w.u8v(s.slot);
+        w.u32v(s.gear);
+        w.u8v(s.upgrade);
+        w.u8v(static_cast<u8>(std::min<size_t>(s.parts.size(), 16)));
+        for (size_t j = 0; j < s.parts.size() && j < 16; ++j) {
+            w.u32v(s.parts[j].part);
+            w.u32v(s.parts[j].material);
+        }
+    }
+    return p;
+}
+
+std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p) {
+    auto r = open(p, MessageType::EntityAppearance);
+    if (!r) return std::nullopt;
+    EntityAppearance m;
+    m.id = r->u16v();
+    m.light = r->u32v();
+    m.lightRadius = r->f32v();
+    const u8 n = r->u8v();
+    if (n > kEquipSlots) return std::nullopt;
+    for (u8 i = 0; i < n; ++i) {
+        AppearanceSlot s;
+        s.slot = r->u8v();
+        s.gear = r->u32v();
+        s.upgrade = r->u8v();
+        const u8 np = r->u8v();
+        if (np > 16 || s.slot >= kEquipSlots) return std::nullopt;
+        for (u8 j = 0; j < np; ++j) {
+            AppearancePart part;
+            part.part = r->u32v();
+            part.material = r->u32v();
+            s.parts.push_back(part);
+        }
+        m.slots.push_back(std::move(s));
+    }
+    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius)) return std::nullopt;
+    return m;
+}
+
+// ---- ServerMessage --------------------------------------------------------------------------
+Packet encode(const ServerMessage& m) {
+    Packet p;
+    auto w = begin(p, MessageType::ServerMessage);
+    w.str(m.text.substr(0, 512));
+    return p;
+}
+
+std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p) {
+    auto r = open(p, MessageType::ServerMessage);
+    if (!r) return std::nullopt;
+    ServerMessage m;
+    m.text = r->str();
+    if (!finished(*r) || m.text.size() > 512) return std::nullopt;
+    return m;
+}
+
+} // namespace bq::net

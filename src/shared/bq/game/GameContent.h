@@ -1,5 +1,6 @@
 #pragma once
 // Loads the core content both Server and Client need at startup, through the VFS.
+#include "bq/items/ItemData.h"
 #include "bq/schema/Definitions.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/StampLibrary.h"
@@ -16,7 +17,7 @@ namespace bq {
 struct GameContent {
     GameConfig config;
     std::vector<BlockDef> blocks;
-    std::vector<ItemDef> items;
+    ItemDatabase items;      // assets:/data/items/**.json (materials, parts, gear, items, affixes, recipes)
     BlockRegistry blockRegistry;
     WorldGenData worldgen;   // assets:/data/worldgen/{world,biomes}.json
     StampLibrary stamps;     // assets:/stamps/**/*.stamp.json

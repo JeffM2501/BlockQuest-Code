@@ -43,7 +43,7 @@ private:
     const BlockRegistry& m_blocks;
     TerrainShaper m_shaper;
     StampPlacer m_placer;
-    u64 m_seedCaveA, m_seedCaveB, m_seedTrees;
+    u64 m_seedCaveA, m_seedCaveB, m_seedTrees, m_seedFeatures;
 };
 
 } // namespace bq

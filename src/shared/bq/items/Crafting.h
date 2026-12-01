@@ -1,0 +1,49 @@
+#pragma once
+// Crafting rules and the stat pipeline (pure; the server adds station / reach checks).
+// See docs/ITEMS_AND_CRAFTING.md.
+//
+//   refine     recipe inputs -> outputs (ore -> ingot at a forge, log -> planks, ...)
+//   craftPart  part template + material -> stackable "part:material", costing part.cost units of
+//              the material's refined item
+//   assemble   gear template + one part per part slot (from bag slots) -> a unique GearInstance
+//   upgrade    +1 level (max 5), costing (2 + level) units of the gear's first part's material
+//   applyAffix consume a rune -> add its affix (max 2, no duplicates, slot restrictions)
+//
+// Stats:  gear   = (gear.base + sum over parts(part.stats * material.multiplier + material.bonus))
+//                  * (1 + 0.08 * upgrade) + sum(affix.flat)
+//         player = (base + sum(gear)) * (1 + sum(affix.percent)), then Lua modifyStats hooks of
+//                  gear and affix scripts, in equipment order.
+#include "bq/items/Inventory.h"
+
+#include <string>
+
+namespace bq::script { class ScriptHost; }
+
+namespace bq {
+
+struct CraftResult {
+    bool ok = false;
+    std::string error;
+    std::string produced; // display text, e.g. "Iron Blade" / "Steel Sword"
+    static CraftResult fail(std::string e) { return {false, std::move(e), {}}; }
+};
+
+CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& recipe);
+CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string& partId, const std::string& materialId);
+// `partSlots[i]` = bag slot holding the part for gear part-slot i (-1 = leave an optional slot empty).
+CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid);
+CraftResult upgrade(Inventory& inv, const ItemDatabase& db, int gearRef);
+CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int runeRef);
+
+u32 upgradeCost(const GearInstance& g);
+
+// Stats of one piece of gear (before percent modifiers and scripts).
+StatMap gearStats(const GearInstance& g, const ItemDatabase& db);
+// Final player stats from base + equipment (+ optional Lua hooks).
+StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts = nullptr);
+// Glow colour of the brightest glowing affix among equipped gear (0 = none).
+u32 playerGlow(const Inventory& inv, const ItemDatabase& db);
+// Gathering tool kinds the player has in the weapon slot ("pick", "axe" or "").
+std::string equippedTool(const Inventory& inv, const ItemDatabase& db);
+
+} // namespace bq

@@ -117,13 +117,8 @@ TEST_CASE("Block and item definitions parse with validation") {
     auto tooBig = parseBlockDefs(R"({"blocks":[{"id":5000,"name":"a"}]})");
     CHECK_FALSE(tooBig.ok());
 
-    auto items = parseItemDefs(R"({"items":[{"id":"iron_sword","slot":"weapon","tier":2,
-        "stats":{"damage":12.5},"parts":["iron_blade","oak_hilt"]}]})");
-    REQUIRE(items.ok());
-    CHECK(items.items[0].slot == EquipSlot::Weapon);
-    CHECK(items.items[0].stats.at("damage") == doctest::Approx(12.5f));
-    CHECK(items.items[0].parts.size() == 2);
-    CHECK_FALSE(parseItemDefs(R"({"items":[{"id":"x","slot":"tail"}]})").ok());
+    CHECK(equipSlotFromString("ring") == EquipSlot::Ring);
+    CHECK_FALSE(equipSlotFromString("tail"));
 }
 
 TEST_CASE("EnTT registry works with core components") {

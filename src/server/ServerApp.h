@@ -2,7 +2,6 @@
 #include "bq/core/CommandLine.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
-#include "bq/script/LuaState.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/worldgen/WorldGenerator.h"
@@ -30,7 +29,6 @@ private:
     vfs::AssetSystem m_assets;
     GameContent m_content;
     u64 m_worldSeed = 0;
-    std::unique_ptr<script::LuaState> m_lua;
     std::unique_ptr<JobSystem> m_jobs;
     std::unique_ptr<sim::GameServer> m_game;
     std::unique_ptr<WorldGenerator> m_previewGen;

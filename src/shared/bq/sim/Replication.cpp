@@ -43,6 +43,7 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         const auto& e = entities.at(id);
         if (flatDistance(e.position, centre) > cfg.aoiRadius) return;
         out.reliable.push_back(net::encode(net::EntitySpawn{id, net::EntityKind::Player, e.name, e.color, e.position, e.yaw}));
+        if (e.appearance && !e.appearance->empty()) out.reliable.push_back(*e.appearance); // gear, right after the spawn
         Known k;
         k.sentPos = e.position; // the spawn carries the current state
         k.sentYaw = e.yaw;

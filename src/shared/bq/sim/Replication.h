@@ -35,6 +35,7 @@ struct ReplicatedEntity {
     u8 flags = 0;
     std::string name;
     u32 color = 0xFFFFFFFF;
+    const net::Packet* appearance = nullptr; // encoded EntityAppearance, sent after the spawn (Stage 3)
 };
 
 // Uniform grid over x/z, rebuilt every tick (cheap for hundreds of entities).

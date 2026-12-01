@@ -89,6 +89,9 @@ public:
     void authorize(const net::ColumnInfo& info);
     void revoke(ColumnCoord c);
     void applyChunkData(Chunk chunk);
+    // Single-voxel edit from the server (BlockUpdate). If the column isn't generated yet, the
+    // chunk is requested from the server instead (it will arrive as ChunkData).
+    bool applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v);
     std::vector<ChunkCoord> takeChunkRequests();
     const StreamVerifyStats& verifyStats() const { return m_verify; }
 

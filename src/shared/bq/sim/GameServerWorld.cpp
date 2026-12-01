@@ -1,0 +1,237 @@
+// GameServer, Stage 3 world interaction: gathering nodes (deplete + regrow), loot chests (refill)
+// and placeable props. All edits go through editVoxel, which sends a small BlockUpdate to clients
+// that have the column (ADR-0013). See docs/ITEMS_AND_CRAFTING.md.
+#include "bq/sim/GameServer.h"
+
+#include "bq/core/Log.h"
+#include "bq/items/Crafting.h"
+#include "bq/script/ScriptHost.h"
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::sim {
+
+namespace {
+
+constexpr float kGatherLeash = 1.5f; // metres the player may drift while gathering
+constexpr float kPoiPropMargin = 2.0f;
+
+u64 packCell(const glm::ivec3& c) {
+    return (static_cast<u64>(static_cast<u32>(c.x) & 0x1FFFFFu) << 42) | (static_cast<u64>(static_cast<u32>(c.y) & 0x1FFFFFu) << 21) |
+           (static_cast<u64>(static_cast<u32>(c.z) & 0x1FFFFFu));
+}
+
+net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
+net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
+
+std::string toolName(const std::string& tool) { return tool == "pick" ? "a pickaxe" : tool == "axe" ? "an axe" : "a " + tool; }
+
+} // namespace
+
+u32 GameServer::rollCount(u32 min, u32 max) {
+    // splitmix64 (deterministic from the world seed; independent of the Lua RNG).
+    u64 z = (m_rngState += 0x9E3779B97F4A7C15ull);
+    z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
+    z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
+    z ^= z >> 31;
+    return max <= min ? min : min + static_cast<u32>(z % (max - min + 1));
+}
+
+bool GameServer::editVoxel(const glm::ivec3& cell, Voxel v) {
+    if (!m_world->setVoxel(cell.x, cell.y, cell.z, v)) return false;
+    const ColumnCoord col{floorDiv(cell.x, kChunkSize), floorDiv(cell.z, kChunkSize)};
+    const auto packet = net::encode(net::BlockUpdate{cell.x, cell.y, cell.z, v.bits});
+    m_streamer->notifyEdit(col, packet, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); });
+    return true;
+}
+
+bool GameServer::inReach(const Player& p, const glm::ivec3& cell) const {
+    const glm::vec3 eye = p.sim.state.position + glm::vec3(0.0f, m_simCfg.params.eyeHeight, 0.0f);
+    const glm::vec3 centre = glm::vec3(cell) + glm::vec3(0.5f);
+    return glm::length(centre - eye) <= kReach + 0.87f; // + half the cell diagonal
+}
+
+void GameServer::cancelGather(Player& p, const std::string& why) {
+    if (!p.gather.active) return;
+    p.gather.active = false;
+    const auto& c = p.gather.cell;
+    m_host.send(p.clientId, net::Channel::Control,
+                net::encode(net::GatherProgress{c.x, c.y, c.z, 0.0f, 0.0f, net::GatherState::Cancelled, why}), true);
+}
+
+void GameServer::finishGather(Player& p) {
+    const ItemDatabase& db = m_content.items;
+    auto& g = p.gather;
+    g.active = false;
+    const BlockDef& def = m_content.blockRegistry.def(g.node.material());
+    if (!def.gather) return;
+    const std::string tool = equippedTool(p.inv, db);
+    std::string got;
+    bool full = false;
+    for (const auto& d : def.gather->drops) {
+        if (d.chance < 1.0f && static_cast<float>(rollCount(0, 9999)) / 10000.0f >= d.chance) continue;
+        std::map<std::string, double> values{{"count", static_cast<double>(rollCount(d.min, d.max))}};
+        if (m_scripts) {
+            const script::ScriptTable ctx{{"player", static_cast<double>(p.id)}, {"item", d.item}, {"node", def.name}, {"tool", tool}};
+            for (const GearInstance* gi : p.inv.equipped()) {
+                if (const GearDef* gd = db.gear(gi->gear); gd && !gd->script.empty()) m_scripts->callHook(gd->script, "onGather", ctx, values);
+                for (const auto& a : gi->affixes)
+                    if (const AffixDef* ad = db.affix(a); ad && !ad->script.empty()) m_scripts->callHook(ad->script, "onGather", ctx, values);
+            }
+        }
+        const u32 count = static_cast<u32>(std::clamp(std::lround(values["count"]), 0l, 64l));
+        if (count == 0) continue;
+        const u32 left = p.inv.add({d.item, {}, count}, db);
+        full |= left > 0;
+        if (count > left) got += (got.empty() ? "+" : ", +") + std::to_string(count - left) + " " + db.displayName(d.item);
+        m_events.emit(GameEvent::OnItemGathered, {{"player", static_cast<double>(p.id)}, {"item", d.item}, {"count", static_cast<double>(count - left)},
+                                                  {"node", def.name}, {"x", static_cast<double>(g.cell.x)}, {"y", static_cast<double>(g.cell.y)},
+                                                  {"z", static_cast<double>(g.cell.z)}});
+    }
+    const auto depletedId = m_content.blockRegistry.find(def.gather->depleted);
+    const Voxel depleted = depletedId && *depletedId != 0 ? Voxel::make(*depletedId) : Voxel::air();
+    editVoxel(g.cell, depleted);
+    if (def.gather->regrowSeconds > 0.0f) m_timers.push_back({g.cell, depleted, g.node, m_now + def.gather->regrowSeconds * m_cfg.timerScale});
+    if (full) got += (got.empty() ? "" : " - ") + std::string("bag full");
+    const auto& c = g.cell;
+    m_host.send(p.clientId, net::Channel::Control,
+                net::encode(net::GatherProgress{c.x, c.y, c.z, 1.0f, static_cast<f32>(g.duration), net::GatherState::Done, got}), true);
+}
+
+void GameServer::tickWorldGameplay(double now) {
+    for (auto& [_, p] : m_players) {
+        auto& g = p.gather;
+        if (!g.active) continue;
+        if (m_world->voxelAt(g.cell.x, g.cell.y, g.cell.z) != g.node) cancelGather(p, "Someone else got there first");
+        else if (glm::length(p.sim.state.position - g.from) > kGatherLeash) cancelGather(p, "Moved away");
+        else if (now - g.start >= g.duration) finishGather(p);
+    }
+    // Regrow nodes / refill chests whose time has come (if nothing else changed the cell).
+    for (size_t i = 0; i < m_timers.size();) {
+        Timer& t = m_timers[i];
+        if (now < t.at) { ++i; continue; }
+        const ColumnCoord col{floorDiv(t.cell.x, kChunkSize), floorDiv(t.cell.z, kChunkSize)};
+        if (m_world->loaded(col) && m_world->voxelAt(t.cell.x, t.cell.y, t.cell.z) == t.from) editVoxel(t.cell, t.to);
+        m_timers[i] = m_timers.back();
+        m_timers.pop_back();
+    }
+}
+
+net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction& a) {
+    const ItemDatabase& db = m_content.items;
+    const BlockRegistry& blocks = m_content.blockRegistry;
+    const glm::ivec3 cell{a.intAt(0), a.intAt(1), a.intAt(2)};
+
+    switch (a.kind) {
+        case net::ActionKind::GatherStart: {
+            if (p.gather.active) cancelGather(p, {});
+            if (!inReach(p, cell)) return fail(a, "Too far away");
+            const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+            const BlockDef& def = blocks.def(v.material());
+            if (v.isEmpty() || !def.gather) return fail(a, "Nothing to gather there");
+            const std::string tool = equippedTool(p.inv, db);
+            const bool rightTool = !def.gather->tool.empty() && tool == def.gather->tool;
+            if (def.gather->toolRequired && !rightTool) return fail(a, "Needs " + toolName(def.gather->tool));
+            const double speed = std::max(0.1, p.stats.contains("gather_speed") ? p.stats.at("gather_speed") : 1.0);
+            std::map<std::string, double> values{{"seconds", def.gather->seconds / speed * (rightTool ? 0.5 : 1.0)}};
+            if (m_scripts) {
+                const script::ScriptTable ctx{{"player", static_cast<double>(p.id)}, {"item", def.gather->drops.front().item}, {"node", def.name}, {"tool", tool}};
+                for (const GearInstance* gi : p.inv.equipped()) {
+                    if (const GearDef* gd = db.gear(gi->gear); gd && !gd->script.empty()) m_scripts->callHook(gd->script, "gatherTime", ctx, values);
+                    for (const auto& af : gi->affixes)
+                        if (const AffixDef* ad = db.affix(af); ad && !ad->script.empty()) m_scripts->callHook(ad->script, "gatherTime", ctx, values);
+                }
+            }
+            auto& g = p.gather;
+            g.active = true;
+            g.cell = cell;
+            g.node = v;
+            g.from = p.sim.state.position;
+            g.start = m_now;
+            g.duration = std::clamp(values["seconds"], 0.2, 60.0);
+            m_host.send(p.clientId, net::Channel::Control,
+                        net::encode(net::GatherProgress{cell.x, cell.y, cell.z, 0.0f, static_cast<f32>(g.duration), net::GatherState::Active, {}}), true);
+            return done(a);
+        }
+        case net::ActionKind::GatherStop:
+            cancelGather(p, {});
+            return done(a);
+        case net::ActionKind::UseBlock: {
+            if (!inReach(p, cell)) return fail(a, "Too far away");
+            const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+            const BlockDef& def = blocks.def(v.material());
+            if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");
+            const LootTable* table = db.lootTable(def.loot->table);
+            if (!table) return fail(a, "Empty");
+            u32 totalWeight = 0;
+            for (const auto& e : table->entries) totalWeight += e.weight;
+            std::string got;
+            const u32 rolls = rollCount(table->rollsMin, table->rollsMax);
+            for (u32 r = 0; r < rolls; ++r) {
+                u32 pick = rollCount(0, totalWeight - 1);
+                const LootEntry* e = &table->entries.front();
+                for (const auto& cand : table->entries) {
+                    if (pick < cand.weight) { e = &cand; break; }
+                    pick -= cand.weight;
+                }
+                const u32 n = rollCount(e->min, e->max);
+                const u32 left = p.inv.add({e->item, e->variant, n}, db);
+                if (n > left) got += (got.empty() ? "" : ", ") + std::to_string(n - left) + " x " + db.displayName(e->item, e->variant);
+            }
+            const auto opened = blocks.find(def.loot->opened);
+            const Voxel openedV = Voxel::make(opened ? *opened : 0, v.shape(), v.height(), v.orientation());
+            editVoxel(cell, openedV);
+            m_timers.push_back({cell, openedV, v, m_now + def.loot->refillSeconds * m_cfg.timerScale});
+            return done(a, got.empty() ? "The chest is empty (bag full?)" : "Looted: " + got);
+        }
+        case net::ActionKind::PlaceProp: {
+            const int slot = a.intAt(0, -1);
+            const glm::ivec3 at{a.intAt(1), a.intAt(2), a.intAt(3)};
+            const auto* st = Inventory::isBag(slot) ? std::get_if<ItemStack>(&p.inv.at(slot)) : nullptr;
+            const StackItemDef* item = st ? db.item(st->item) : nullptr;
+            if (!item || item->category != ItemCategory::Prop) return fail(a, "Select a placeable item");
+            const auto blockId = blocks.find(item->placeBlock);
+            if (!blockId) return fail(a, "Can't place that");
+            if (p.props >= kMaxProps) return fail(a, "You can have at most " + std::to_string(kMaxProps) + " props placed");
+            if (!inReach(p, at)) return fail(a, "Too far away");
+            const Voxel there = m_world->voxelAt(at.x, at.y, at.z);
+            if (!there.isEmpty() && !blocks.def(there.material()).replaceable) return fail(a, "Something is in the way");
+            const Voxel below = m_world->voxelAt(at.x, at.y - 1, at.z);
+            if (below.isEmpty() || below.shape() != VoxelShape::Full || !blocks.opaqueCube(below.material())) return fail(a, "Needs flat, solid ground");
+            for (const auto& ps : m_generator->placer().placementsTouching(at.x - 4, at.z - 4, at.x + 4, at.z + 4))
+                if (ps.distanceToFootprint(static_cast<float>(at.x) + 0.5f, static_cast<float>(at.z) + 0.5f) < kPoiPropMargin)
+                    return fail(a, "Not inside a point of interest");
+            if (blocks.solid(*blockId))
+                for (const auto& [_, other] : m_players) {
+                    const glm::vec3 q = other.sim.state.position;
+                    if (std::abs(q.x - (static_cast<float>(at.x) + 0.5f)) < 0.8f && std::abs(q.z - (static_cast<float>(at.z) + 0.5f)) < 0.8f &&
+                        q.y < static_cast<float>(at.y) + 1.0f && q.y + m_simCfg.params.height > static_cast<float>(at.y))
+                        return fail(a, "Someone is standing there");
+                }
+            const std::string itemId = item->id;
+            if (!p.inv.take(itemId, {}, 1) || !editVoxel(at, Voxel::make(*blockId))) return fail(a, "Can't place that");
+            m_props[packCell(at)] = {p.name, itemId};
+            ++p.props;
+            return done(a, "Placed " + item->name);
+        }
+        case net::ActionKind::PickupProp: {
+            auto it = m_props.find(packCell(cell));
+            if (it == m_props.end()) return fail(a, "Not a prop");
+            if (it->second.owner != p.name) return fail(a, "That belongs to " + it->second.owner);
+            if (!inReach(p, cell)) return fail(a, "Too far away");
+            const std::string itemId = it->second.item;
+            if (p.inv.add({itemId, {}, 1}, db) > 0) return fail(a, "Bag full");
+            editVoxel(cell, Voxel::air());
+            m_props.erase(it);
+            if (p.props > 0) --p.props;
+            return done(a, "Picked up " + db.displayName(itemId));
+        }
+        default: break;
+    }
+    return fail(a, "unknown action");
+}
+
+} // namespace bq::sim

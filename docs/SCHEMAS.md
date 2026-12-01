@@ -78,6 +78,9 @@ The full authoring reference is [STAMPS.md](STAMPS.md).
 `load_test`: `tick_avg_ms` (10), `tick_p99_ms` (25), `down_kbps` (32), `up_kbps` (4),
 `client_frame_p99_ms` (16.7), the pass/fail targets of `scripts/run_load_test.ps1`.
 
+`player_stats` (Stage 3): base stats before gear. Defaults: `move_speed` 1, `jump_power` 1,
+`gather_speed` 1, `light_radius` 0, `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1.
+
 **`data/blocks/*.json`**: `{ "blocks": [ ... ] }`
 
 | Field | Default | Meaning |
@@ -85,20 +88,30 @@ The full authoring reference is [STAMPS.md](STAMPS.md).
 | `id` | required | 0–4094 (0 = air, 4095 reserved) |
 | `name` | required | unique; referenced by biomes and stamps |
 | `solid` | true | collides with characters |
-| `render` | `cube` (`none` for id 0) | `cube` (uses shape bits, hides neighbour faces), `post` (small centred prop), `none` |
+| `render` | `cube` (`none` for id 0) | `cube` (uses shape bits, hides neighbour faces), `post` (small centred prop), `cross` (two crossed textured quads, for plants), `none` |
 | `post_size` | `[0.2, 0.7]` | width, height in metres for `post` blocks |
 | `allow_partial`, `allow_ramp` | true | which shapes generation and stamps may use |
 | `debug_color` | magenta | `"#RRGGBB"` (or a 0xRRGGBBAA number) until textures exist |
 | `tint_noise` | 0.08 | per-voxel brightness variation, 0–0.5 |
 | `light` | none | `{ "color": [r,g,b], "radius": m (≤ 32), "intensity", "flicker": 0–1 }` makes it a point light |
+| `textures` | none | face key → texture id (`all`, `sides`, `top`, `bottom`, `east`/`west`/`south`/`north`, `slope`); see [TEXTURES.md](TEXTURES.md) |
+| `replaceable` | false | decoration (must be non-solid): raycasts pass through it and props may be placed over it |
+| `gather` | none | node: `{ "drops": [{ "item", "min", "max", "chance" }], "seconds", "tool", "tool_required", "depleted", "regrow_seconds" }` |
+| `loot` | none | container: `{ "table", "opened", "refill_seconds" }` |
 
 Duplicate ids or names and out-of-range values are errors.
 
 **`data/worldgen/world.json`, `data/worldgen/biomes.json`**: see [WORLDGEN.md](WORLDGEN.md#data-files-assetsdataworldgen).
 
-**`data/items/*.json`**: `{ "items": [ { "id", "name", "slot", "tier", "stats": {k: number}, "parts": [ids], "script" } ] }`.
-`slot` is one of: none, weapon, offhand, helm, chest, legs, boots, ring, amulet (draft list; the spec
-marks slots TBD). `parts` lists component items, which is the basis for Stage 3 modular crafting.
+**`data/worldgen/features.json`** (Stage 3): `loot_chest_block` (placed at stamp `loot_chest`
+markers) and `features`: `{ "name", "block", "placement": ground | replace_surface | embedded |
+cave_floor, "on": [blocks], "biomes": [names, empty = all], "density": 0–1, "depth" }`. Stamp
+`crafting_station` markers whose tag names a block place that block. See [WORLDGEN.md](WORLDGEN.md#resource-features-stage-3).
+
+**`data/items/*.json`, `data/loot/*.json`** (Stage 3): materials, parts, gear templates, stackable
+items, affixes, recipes and loot tables. Field reference and examples:
+[ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md). Equipment slots: weapon, offhand, helm, chest,
+legs, boots, ring (×2), amulet.
 
 All parsers return errors instead of throwing. `loadGameContent()` refuses to start on any invalid
 file, then hashes every file under `assets:/data` and `assets:/stamps` into the **content hash**.

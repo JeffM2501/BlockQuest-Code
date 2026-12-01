@@ -188,3 +188,25 @@ TEST_CASE("Chunk border faces use neighbour voxels") {
     const auto empty = f.mesh({5, 5, 5});
     CHECK(empty.empty());
 }
+
+TEST_CASE("Cross plants sink onto partial blocks below them") {
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"dirt"},
+        {"id":2,"name":"flower","solid":false,"render":"cross","replaceable":true}]})").items);
+    test::GridSampler grid;
+    grid.set(5, 4, 5, Voxel::make(1, VoxelShape::Partial, HeightLevel::Quarter)); // top at y = 4.25
+    grid.set(5, 5, 5, Voxel::make(2));
+    grid.set(9, 4, 9, Voxel::make(1));                                            // full block: top at 5
+    grid.set(9, 5, 9, Voxel::make(2));
+    const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    float lowOnPartial = 99.0f, lowOnFull = 99.0f;
+    for (const auto& v : m.vertices) {
+        const auto d = decodeVertex(v);
+        if (!d.cross) continue;
+        if (d.position.x < 7.0f) lowOnPartial = std::min(lowOnPartial, d.position.y);
+        else lowOnFull = std::min(lowOnFull, d.position.y);
+    }
+    CHECK(lowOnPartial == doctest::Approx(4.25f));
+    CHECK(lowOnFull == doctest::Approx(5.0f));
+}

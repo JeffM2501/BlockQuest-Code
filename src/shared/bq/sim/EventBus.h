@@ -1,0 +1,49 @@
+#pragma once
+// Server Gameplay Event Bus (docs/SCRIPTING.md). Gameplay systems emit structured events during
+// the tick; after the simulation step they are dispatched in emission order, first to C++
+// subscribers, then to Lua handlers (bq.events.on). Decouples hooks, future quests and world
+// events from the systems that produce them.
+#include "bq/script/ScriptHost.h"
+
+#include <array>
+#include <functional>
+#include <string>
+#include <vector>
+
+namespace bq::sim {
+
+enum class GameEvent : u8 {
+    OnItemGathered,   // {player, item, count, node, x, y, z}
+    OnItemCrafted,    // {player, item, recipe, station, kind}
+    // Reserved for later stages (accepted by bq.events.on now, emitted from Stage 4+):
+    OnClassLevelUp,
+    OnCreatureKilled,
+    OnPOIDiscovered,
+    OnDungeonCleared,
+    OnNpcInteracted,
+    Count,
+};
+
+const char* nameOf(GameEvent e);
+std::vector<std::string> gameEventNames();
+
+class EventBus {
+public:
+    using Handler = std::function<void(const script::ScriptTable&)>;
+
+    void emit(GameEvent e, script::ScriptTable payload) { m_queue.push_back({e, std::move(payload)}); }
+    void subscribe(GameEvent e, Handler h) { m_subscribers[static_cast<size_t>(e)].push_back(std::move(h)); }
+    // Dispatch everything queued (events emitted by handlers go out in the same call, after).
+    size_t dispatch(script::ScriptHost* scripts);
+
+    size_t queued() const { return m_queue.size(); }
+    u64 dispatched() const { return m_dispatched; }
+
+private:
+    struct Queued { GameEvent event; script::ScriptTable payload; };
+    std::vector<Queued> m_queue;
+    std::array<std::vector<Handler>, static_cast<size_t>(GameEvent::Count)> m_subscribers;
+    u64 m_dispatched = 0;
+};
+
+} // namespace bq::sim

@@ -211,6 +211,33 @@ void ClientWorld::applyChunkData(Chunk chunk) {
     m_overrides.insert_or_assign(cc, std::move(chunk));
 }
 
+bool ClientWorld::applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v) {
+    if (wy < kWorldMinY || wy >= kWorldMaxY) return false;
+    const ColumnCoord c{floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)};
+    if (m_network && !m_authorized.contains(c)) return false;
+    const i32 ry = wy - kWorldMinY;
+    const i32 row = ry / kChunkSize;
+    const ChunkCoord cc{c.x, kMinChunkY + row, c.z};
+    auto it = m_columns.find(c);
+    if (it == m_columns.end()) {
+        if (auto o = m_overrides.find(cc); o != m_overrides.end()) {
+            o->second.set(localOf(wx), ry % kChunkSize, localOf(wz), v);
+            return true;
+        }
+        m_requests.push_back(cc); // still generating: fetch the server's chunk instead
+        return false;
+    }
+    auto copy = std::make_shared<ColumnData>(*it->second);
+    Chunk& chunk = copy->chunks[static_cast<size_t>(row)];
+    chunk.set(localOf(wx), ry % kChunkSize, localOf(wz), v);
+    copy->hashes[static_cast<size_t>(row)] = chunk.contentHash();
+    computeTops(*copy, m_content.blockRegistry);
+    m_overrides.insert_or_assign(cc, chunk); // keep the edit if the column is rebuilt
+    it->second = std::move(copy);
+    markRemesh(cc);
+    return true;
+}
+
 std::vector<ChunkCoord> ClientWorld::takeChunkRequests() {
     std::vector<ChunkCoord> out;
     out.swap(m_requests);

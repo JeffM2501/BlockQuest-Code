@@ -1,6 +1,6 @@
 // Voxel chunk vertex shader. Decodes the 8-byte packed vertex from bq/mesh/ChunkMesher.h:
 //   a: x(9) y(9) z(9) in 1/8 m (chunk-local), normal index(4)
-//   b: material(12) sky(4) ao(2)
+//   b: material(12) sky(4) ao(2) topHeight(3) cross(1) uv(2)
 // SDL_GPU conventions: vertex uniforms in space1 (see docs/SHADERS.md).
 
 cbuffer FrameUniforms : register(b0, space1)
@@ -26,6 +26,9 @@ struct VSOut
     float  ao       : TEXCOORD2;
     float  sky      : TEXCOORD3;
     nointerpolation uint material : TEXCOORD4;
+    nointerpolation uint normalIdx : TEXCOORD5;
+    nointerpolation uint topCross  : TEXCOORD6; // topHeight quarters | cross << 3
+    float2 spriteUV : TEXCOORD7;
 };
 
 static const float S = 0.70710678;
@@ -47,5 +50,8 @@ VSOut main(VSIn i)
     o.material = b & 0xFFFu;
     o.sky = float((b >> 12) & 15u) / 15.0;
     o.ao = float((b >> 16) & 3u) / 3.0;
+    o.normalIdx = min((a >> 27) & 15u, 9u);
+    o.topCross = (b >> 18) & 15u;
+    o.spriteUV = float2((b >> 22) & 1u, (b >> 23) & 1u);
     return o;
 }

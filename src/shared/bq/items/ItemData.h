@@ -1,0 +1,170 @@
+#pragma once
+// Item definitions (data-driven; docs/ITEMS_AND_CRAFTING.md). Loaded from assets:/data/items/*.json;
+// any file may contain any of the sections below, and everything is cross-validated.
+//
+//   materials  what parts are made of (tier, stat multiplier, colour, bonus stats, refined item)
+//   parts      modular gear parts: allowed material categories, cost in material units,
+//              base stats, visual boxes (attach point / offset / size) for the avatar
+//   gear       gear templates: equipment slot, part slots (each accepts some part ids), base stats,
+//              tool kind, optional Lua script
+//   items      stackable items: raw/refined materials, runes (-> affix), props (-> block)
+//   affixes    flat / percent stat modifiers, optional glow, optional Lua script
+//   recipes    simple input -> output recipes (refining) at a station
+#include "bq/core/Types.h"
+#include "bq/schema/Definitions.h"
+
+#include <glm/vec3.hpp>
+
+#include <map>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <vector>
+
+namespace bq::vfs { class Vfs; }
+
+namespace bq {
+
+class BlockRegistry;
+
+using StatMap = std::map<std::string, double>;
+
+enum class MaterialCategory : u8 { Metal, Wood, Hide, Cloth, Gem };
+std::optional<MaterialCategory> materialCategoryFromString(std::string_view s);
+const char* nameOf(MaterialCategory c);
+
+struct MaterialDef {
+    std::string id, name;
+    MaterialCategory category = MaterialCategory::Metal;
+    i32 tier = 1;
+    double multiplier = 1.0; // scales the stats of parts made from it
+    u32 color = 0xAAAAAAFF;  // RGBA, used for part visuals
+    StatMap bonus;           // added once per part made from it
+    std::string item;        // stackable item that supplies one "unit" (e.g. iron_ingot)
+};
+
+struct VisualBox {
+    std::string attach = "hand_r"; // avatar attach point (see docs)
+    glm::vec3 offset{0.0f};
+    glm::vec3 size{0.1f};
+    double shade = 1.0;            // multiplies the material colour
+};
+
+struct PartDef {
+    std::string id, name;
+    std::vector<MaterialCategory> categories;
+    i32 cost = 1; // material units
+    StatMap stats;
+    std::vector<VisualBox> visuals;
+    bool accepts(MaterialCategory c) const;
+};
+
+struct GearPartSlot {
+    std::string name;                // e.g. "blade"
+    std::vector<std::string> accepts; // part ids
+    bool optional = false;
+};
+
+struct GearDef {
+    std::string id, name;
+    EquipSlot slot = EquipSlot::None;
+    std::vector<GearPartSlot> parts;
+    StatMap stats;
+    std::string tool;   // "pick", "axe", "" (gathering tool kind)
+    std::string script; // optional assets:/scripts/... hook module
+};
+
+enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc };
+struct StackItemDef {
+    std::string id, name;
+    ItemCategory category = ItemCategory::Misc;
+    u32 maxStack = 64;
+    u32 color = 0xCCCCCCFF;
+    std::string affix;      // runes: the affix they apply
+    std::string placeBlock; // props: the block they place
+};
+
+struct AffixDef {
+    std::string id, name;
+    StatMap flat, percent;
+    std::optional<u32> glow; // RGBA light colour if the affix makes the wearer glow
+    std::string script;
+    std::vector<EquipSlot> slots; // empty = any
+};
+
+struct ItemAmount {
+    std::string item;
+    u32 count = 1;
+};
+
+struct RecipeDef {
+    std::string id, name;
+    std::string station; // block name of the required station ("" = anywhere)
+    std::vector<ItemAmount> inputs, outputs;
+};
+
+// Loot table (assets:/data/loot/*.json): `rolls` weighted picks, each giving min..max of an item
+// (or of a part in a material, via `variant`).
+struct LootEntry {
+    std::string item, variant;
+    u32 min = 1, max = 1;
+    u32 weight = 1;
+};
+struct LootTable {
+    std::string id;
+    u32 rollsMin = 1, rollsMax = 1;
+    std::vector<LootEntry> entries;
+};
+
+class ItemDatabase {
+public:
+    // Parse one JSON file's sections into the database. Errors are appended (with the file name).
+    void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
+    // Cross-reference checks once everything is parsed (blocks may be null in pure tests).
+    void validate(const BlockRegistry* blocks, std::vector<std::string>& errors);
+    // Load assets:/data/items/**.json. Returns false with the first error.
+    bool load(const vfs::Vfs& vfs, const BlockRegistry* blocks, std::string* error);
+
+    const MaterialDef* material(std::string_view id) const;
+    const PartDef* part(std::string_view id) const;
+    const GearDef* gear(std::string_view id) const;
+    const StackItemDef* item(std::string_view id) const;
+    const AffixDef* affix(std::string_view id) const;
+    const RecipeDef* recipe(std::string_view id) const;
+    const LootTable* lootTable(std::string_view id) const;
+    // Material whose refined item is `itemId` (e.g. iron_ingot -> iron).
+    const MaterialDef* materialForItem(std::string_view itemId) const;
+
+    const std::vector<MaterialDef>& materials() const { return m_materials; }
+    const std::vector<PartDef>& parts() const { return m_parts; }
+    const std::vector<GearDef>& gearTemplates() const { return m_gear; }
+    const std::vector<StackItemDef>& items() const { return m_items; }
+    const std::vector<AffixDef>& affixes() const { return m_affixes; }
+    const std::vector<RecipeDef>& recipes() const { return m_recipes; }
+    const std::vector<LootTable>& lootTables() const { return m_loot; }
+
+    // Stable 32-bit ids for the wire (appearance replication): FNV-1a of the id string.
+    static u32 hashId(std::string_view id);
+    const GearDef* gearByHash(u32 h) const;
+    const PartDef* partByHash(u32 h) const;
+    const MaterialDef* materialByHash(u32 h) const;
+    const AffixDef* affixByHash(u32 h) const;
+
+    // Name to show for a stackable id or part:material variant.
+    std::string displayName(std::string_view item, std::string_view variant = {}) const;
+    u32 maxStack(std::string_view item) const;
+
+private:
+    void index();
+    std::vector<MaterialDef> m_materials;
+    std::vector<PartDef> m_parts;
+    std::vector<GearDef> m_gear;
+    std::vector<StackItemDef> m_items;
+    std::vector<AffixDef> m_affixes;
+    std::vector<RecipeDef> m_recipes;
+    std::vector<LootTable> m_loot;
+    std::unordered_map<u32, size_t> m_gearHash, m_partHash, m_materialHash, m_affixHash;
+};
+
+} // namespace bq

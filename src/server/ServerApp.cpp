@@ -44,9 +44,6 @@ bool ServerApp::init() {
     }
     if (m_cli.has("gen-preview")) return true; // no networking needed for the preview
 
-    m_lua = std::make_unique<script::LuaState>();
-    if (auto e = m_lua->runFile(m_assets.vfs, "assets:/scripts/hello.lua"))
-        BQ_LOG_WARN("server", "lua: {}", *e);
 
     const auto& cfg = m_content.config;
     m_tickRate = static_cast<u32>(m_cli.getIntOr("tick-rate", static_cast<int>(cfg.tickRate)));
@@ -69,6 +66,12 @@ bool ServerApp::init() {
     gc.allowDebugSpawn = m_cli.has("allow-debug-spawn");
     gc.streamFull = m_cli.has("stream-full");
     gc.testEdits = m_cli.has("test-edits");
+    gc.vfs = &m_assets.vfs;
+#if !defined(BQ_SHIPPING)
+    gc.scriptHotReload = !m_cli.has("no-hot-reload");
+    if (m_cli.has("starter-kit")) gc.starterKit = sim::demoStarterKit();
+    gc.demoGear = m_cli.has("demo-gear");
+#endif
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
                 gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 

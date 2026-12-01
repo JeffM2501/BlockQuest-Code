@@ -2,21 +2,29 @@
 #include "bq/core/CommandLine.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/Inventory.h"
 #include "bq/net/ClientConnection.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/physics/CharacterController.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/Interpolation.h"
 #include "bq/sim/Prediction.h"
 #include "bq/vfs/AssetSystem.h"
+#include "bq/vfs/FileWatcher.h"
 #include "bq/worldgen/StampPlacer.h"
 #include "gpu/Renderer.h"
 #include "world/ClientWorld.h"
 
 #include <array>
+#include <deque>
 #include <memory>
 #include <optional>
+#include <unordered_map>
 
 struct SDL_Window;
 union SDL_Event;
+
+namespace bq::script { class ScriptHost; }
 
 namespace bq::client {
 
@@ -53,7 +61,28 @@ private:
     void updateOnlinePlayer(float dt, double now);
     void buildAvatars(FrameView& view, double now);
     void drawNameTags(const FrameView& view);
+    // Gear boxes from replicated appearance data (Stage 3) and glowing players as point lights.
+    void appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const;
+    void addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const;
     void drawNetworkPanel();
+    // Block textures: pack assets:/textures/blocks into the atlas; on reload re-read the block
+    // definitions' `textures` maps too (Dev hot reload, no remeshing).
+    void rebuildAtlas(bool initial);
+    // Stage 3 gameplay (GameplayUI.cpp): inventory / stats mirror, actions, UI windows.
+    void initGameplayClient();
+    bool handleGameplayMessage(net::MessageType type, const net::Packet& p);
+    u32 sendAction(net::ActionKind kind, std::vector<i32> ints = {}, std::vector<std::string> strs = {});
+    void toast(std::string text, bool error = false);
+    void drawGameplayHud(const FrameView& view);
+    void updateInteraction(double now);
+    void onGameplayKeyUp(int key);
+    void onGameplayMouse(int button);
+    void drawInventoryWindow();
+    void drawCraftingWindow();
+    void drawItemSlot(int ref, float size);
+    std::vector<std::string> describeSlot(const SlotContent& c);
+    bool stationNearby(const std::string& block) const;
+    void onGameplayKey(int key);
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -128,6 +157,37 @@ private:
         float inKBps = 0.0f, outKBps = 0.0f, snapshotRate = 0.0f;
     } m_netRates;
     std::optional<glm::vec3> m_cameraOverride; // bench observer camera
+
+    // Texture hot reload (Dev builds).
+    std::unique_ptr<vfs::FileWatcher> m_textureWatch;
+    double m_nextTexturePoll = 0.0;
+    u32 m_atlasReloads = 0;
+    u32 m_atlasTiles = 0;
+
+    // Stage 3 gameplay state (mirrors the server; the server stays authoritative).
+    CharacterParams m_baseParams;
+    std::unique_ptr<script::ScriptHost> m_uiScripts; // client UI hooks only (tooltips)
+    struct GameplayState {
+        Inventory inv;
+        StatMap stats;
+        bool haveInventory = false;
+        std::unordered_map<net::NetId, net::EntityAppearance> appearances;
+        struct Toast { std::string text; double until; bool error; };
+        std::deque<Toast> toasts;
+        u32 nextRequest = 1;
+        bool showInventory = false, showCrafting = false;
+        std::optional<net::GatherProgress> gather;
+        double gatherStart = 0.0;
+        std::optional<RayHit> target; // block under the crosshair (online, mouse captured)
+        int hotbar = 0;               // selected hotbar slot (bag 0..8)
+        bool holdingUse = false;      // E held
+        // Crafting selections.
+        std::string partId, materialId, gearId;
+        std::vector<int> assembleSlots;
+        int selectedGear = -1, selectedRune = -1;
+        double nextStationScan = 0.0;
+        std::vector<std::string> nearbyStations;
+    } m_game;
 };
 
 } // namespace bq::client

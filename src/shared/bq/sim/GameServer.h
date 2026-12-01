@@ -4,8 +4,11 @@
 // the loopback integration tests and tools all run the same code.
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/Inventory.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/net/ServerHost.h"
 #include "bq/sim/ChunkStreamer.h"
+#include "bq/sim/EventBus.h"
 #include "bq/sim/PlayerSim.h"
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
@@ -16,6 +19,9 @@
 #include <unordered_map>
 #include <vector>
 
+namespace bq::vfs { class Vfs; }
+namespace bq::script { class ScriptHost; }
+
 namespace bq::sim {
 
 struct GameServerConfig {
@@ -24,7 +30,16 @@ struct GameServerConfig {
     bool allowDebugSpawn = false; // honour ClientHello debug spawn positions (bots, tests)
     bool streamFull = false;
     bool testEdits = false;       // build a marker pillar at spawn (exercises the ChunkData path)
+    // Stage 3 gameplay.
+    const vfs::Vfs* vfs = nullptr;  // enables Lua gameplay scripts (assets:/scripts)
+    bool scriptHotReload = false;   // Dev: reload changed scripts while running
+    std::vector<ItemStack> starterKit; // given to every joining player (testing / demos)
+    double timerScale = 1.0;           // scales regrow / chest refill times (tests use small values)
+    bool demoGear = false;             // Dev: every joining player wears a full gear set (visual QA)
 };
+
+// Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
+std::vector<ItemStack> demoStarterKit();
 
 // One second of server metrics.
 struct ServerSecond {
@@ -67,6 +82,12 @@ public:
     // Test/debug access.
     struct PlayerInfo { u32 clientId; net::NetId id; glm::vec3 position; u32 lastInput; };
     std::vector<PlayerInfo> players() const;
+    // Gameplay test access (by entity id). Null if no such player.
+    const Inventory* inventoryOf(net::NetId id) const;
+    Inventory* inventoryOf(net::NetId id);
+    const StatMap* statsOf(net::NetId id) const;
+    EventBus& events() { return m_events; }
+    script::ScriptHost* scripts() { return m_scripts.get(); }
 
 private:
     struct Player {
@@ -77,6 +98,23 @@ private:
         PlayerSim sim;
         bool settled = false; // pushed out of terrain after its column loaded
         std::unique_ptr<ClientView> view;
+        // Stage 3: items and stats.
+        Inventory inv;
+        StatMap stats;
+        CharacterParams params;     // movement params scaled by move_speed / jump_power
+        bool statsDirty = true;     // recompute (and send PlayerStats) at the end of the tick
+        bool inventorySent = false; // the full InventoryState goes out on the first sync
+        net::Packet appearance;     // encoded EntityAppearance (cached for new observers)
+        net::EntityAppearance appearanceData;
+        std::vector<std::string> pendingMessages; // ServerMessage text queued by scripts / systems
+        struct Gather {
+            bool active = false;
+            glm::ivec3 cell{0};
+            Voxel node;
+            glm::vec3 from{0.0f};
+            double start = 0.0, duration = 0.0;
+        } gather;
+        u32 props = 0; // placed props still in the world
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -85,6 +123,24 @@ private:
     void handleMessages(double now);
     glm::vec3 spawnPoint(const net::ConnectedClient& c);
     void applyTestEdits();
+    // Stage 3 gameplay (GameServerItems.cpp).
+    void initGameplay();
+    void bindScriptApi();
+    void initPlayerItems(Player& p);
+    void handleAction(Player& p, const net::PlayerAction& a);
+    net::ActionResult runAction(Player& p, const net::PlayerAction& a);
+    net::ActionResult runWorldAction(Player& p, const net::PlayerAction& a); // gather, chests, props (GameServerWorld.cpp)
+    void syncPlayerItems(Player& p);
+    bool nearStation(const Player& p, const std::string& block) const;
+    Player* playerByEntity(net::NetId id);
+    // World interaction (GameServerWorld.cpp).
+    bool editVoxel(const glm::ivec3& cell, Voxel v); // setVoxel + BlockUpdate to clients with the column
+    bool inReach(const Player& p, const glm::ivec3& cell) const;
+    void tickWorldGameplay(double now);
+    void finishGather(Player& p);
+    void cancelGather(Player& p, const std::string& why);
+    u32 rollCount(u32 min, u32 max);
+    void message(Player& p, std::string text);
 
     const GameContent& m_content;
     GameServerConfig m_cfg;
@@ -100,6 +156,19 @@ private:
     u32 m_joinCount = 0;
     bool m_editsApplied = false;
     double m_now = 0.0;
+    std::unique_ptr<script::ScriptHost> m_scripts;
+    EventBus m_events;
+    u64 m_nextGearUid = 1;
+    struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests
+    std::vector<Timer> m_timers;
+    struct Prop { std::string owner; std::string item; };
+    std::unordered_map<u64, Prop> m_props; // by packed cell
+    u64 m_rngState = 0;
+public:
+    static constexpr float kReach = 5.0f;
+    static constexpr u32 kMaxProps = 8;
+    size_t pendingTimers() const { return m_timers.size(); }
+private:
 
     // Metrics.
     std::vector<double> m_tickMs;

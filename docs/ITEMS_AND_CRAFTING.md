@@ -1,0 +1,131 @@
+# Items, Inventory & Crafting (Stage 3)
+
+Everything here is **server-authoritative**. Clients send `PlayerAction`s; the server validates,
+changes the inventory, and replicates the result. The rules live in Shared (`bq/items/`), so the
+server, the client's preview UI and the tests use the same code.
+
+## Data (`assets/data/items/`, `assets/data/loot/`)
+
+All `*.json` files in both folders are merged into one `ItemDatabase`. Each file may contain any of
+the sections below. Ids are global: stackable items and parts share one namespace because both
+sit in inventory slots by id.
+
+| Section | Defines | Key fields |
+|---|---|---|
+| `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
+| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes |
+| `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `script` |
+| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props) |
+| `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
+| `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
+| `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`) |
+
+**Validation** happens at load: every reference must resolve (materials → items, gear → parts,
+runes → affixes, props and stations → blocks, block `gather`/`loot` → items, blocks and tables),
+ids must be unique, and no two ids may share a 32-bit hash. Bad data stops the server and client
+from starting, with the file and the reason in the error.
+
+## Instances
+
+| Kind | In a slot | Notes |
+|---|---|---|
+| Stackable | `ItemStack {item, variant, count}` | parts are stackable *variants*: `blade` + `iron` ×2; parts stack to 16 |
+| Gear | `GearInstance {uid, gear, parts[{slot, part, material}], affixes[≤2], upgrade 0–5}` | unique, never stacks |
+
+`Inventory`: 36 bag slots (0–35, the first row is the hotbar) and 9 equipment slots
+(`kEquipBase + 0..8`: Weapon, Offhand, Helm, Chest, Legs, Boots, Ring 1, Ring 2, Amulet).
+
+- `add` merges into existing stacks first and returns what didn't fit.
+- `take` removes exactly *n* or nothing.
+- `move` does move, split (count < stack), merge (respects max stack) and swap.
+- `equip` moves gear into its slot, swapping out what was there; a second ring goes to ring 2.
+- Every change marks slots dirty; the server sends just those slots (`InventoryDelta`).
+
+## Crafting (`bq/items/Crafting`)
+
+Every operation checks everything first and then applies, so it either fully happens or changes
+nothing. Station recipes need that block within 4 blocks of the player (checked by the server; the
+client greys out what it can't do).
+
+| Action | Station | Rule |
+|---|---|---|
+| Refine | per recipe | inputs → outputs (ore + coal → ingot at a forge, log → planks by hand, hide → leather at a workbench) |
+| Craft part | workbench | part + material → `part:material`; costs `part.cost` × the material's item; the material's category must be allowed |
+| Assemble | workbench | gear template + one part per required slot (optional slots may stay empty) → a new `GearInstance` |
+| Upgrade | forge | +1 level (max 5); costs `2 + level` × the first part's material item |
+| Affix | runeforge | consumes a rune; at most 2 affixes, no duplicates, respects the affix's `slots` |
+
+## Stats
+
+```
+gear   = (gear.stats + Σ parts (part.stats × material.multiplier + material.bonus)) × (1 + 0.08 × upgrade)
+         + Σ affix.flat
+player = (game.json player_stats + Σ gear) × (1 + Σ affix.percent)
+         then Lua modifyStats hooks of equipped gear and affix scripts (equipment order)
+         then clamps: move_speed 0.2–3, jump_power 0.5–2, gather_speed 0.1–10
+```
+
+Worked example (tested in `test_items.cpp`): an iron blade (damage 6 × 1.3 = 7.8, plus iron's
+armor bonus 0.5) on an oak hilt (attack speed 0.1) in a sword (damage 2, attack speed 1) gives
+damage 9.8, attack speed 1.1, armor 0.5. At +2 that's damage 9.8 × 1.16.
+
+| Stat | Effect in Stage 3 |
+|---|---|
+| `move_speed` | scales walk and sprint speed, on the server *and* in client prediction (`scaledParams`), so faster gear doesn't rubber-band |
+| `jump_power` | scales jump velocity (same path) |
+| `gather_speed` | divides gather time |
+| `light_radius` | with a `glow` affix, the player is a point light for everyone nearby |
+| `damage`, `armor`, `attack_speed`, `max_health` | computed and shown; used from Stage 4 |
+
+The server sends the final stats to their owner (`PlayerStats`), and the appearance (equipped
+gear as id hashes plus glow) to everyone who can see the player (`EntityAppearance`).
+
+## Gathering, chests and props
+
+- **Nodes** are blocks with a `gather` definition (see SCHEMAS). Hold **E** on one: the server
+  checks reach (5 m), the node and the tool (`tool_required`), then times
+  `seconds / gather_speed`, halved with the right tool and adjusted by Lua `gatherTime` hooks. On
+  completion it rolls the drops (Lua `onGather` hooks may change counts), fires `OnItemGathered`,
+  swaps the block for its `depleted` block, and starts a regrow timer. Moving more than 1.5 m,
+  looking away or the node changing cancels.
+- **Chests** are blocks with `loot`. **E** rolls the table into the bag, the block becomes the
+  `opened` block, and it refills later.
+- **Props** (workbench, forge, runeforge, campfire, lantern): select one in the hotbar (1–9),
+  right-click to place against the targeted face, **X** to pick it back up. Placement needs air,
+  flat solid ground, reach, nobody standing there, at most 8 props per player, and at least 2 m
+  outside every POI footprint. Only the owner can pick a prop up.
+- Every world change goes out as a small `BlockUpdate` (ADR-0013).
+
+## Adding content (examples)
+
+**A new material** (e.g. bronze): add a `materials` entry with `category: "metal"`, a tier,
+multiplier and colour, and `item: "bronze_ingot"`; add the `bronze_ingot` item and a smelting
+recipe. Every metal part can now be made of bronze, in bronze colours, with no code change.
+
+**A new part:** add it to `parts` with its categories, cost, stats and `visuals` boxes (attach
+points: `head`, `neck`, `chest`, `legs`, `feet`, `hand_r`, `hand_l`, `finger`, `back`), then list
+it in a gear template's part slot `accepts`.
+
+**A new gear piece:** add a `gear` entry with a slot and part slots. Optional `script` gives it
+Lua hooks (`modifyStats`, `onGather`, `gatherTime`, `tooltip`).
+
+**A new affix:** add an `affixes` entry (stats, optional `glow`, `script`, `slots`) and a rune item
+with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table entry for the rune.
+
+## UI (Dear ImGui prototype)
+
+- **I** opens the inventory: bag grid, paper doll, stats (base vs final). Drag to move, shift-drag
+  to split, right-click to equip/unequip, drop on the bin to discard. Tooltips show stats, parts,
+  materials, affixes, upgrade level and Lua tooltip lines.
+- **C** opens crafting: Refine, Parts, Assemble (live stat preview from the shared calculator),
+  Upgrade, Affix. It shows nearby stations; missing inputs are red.
+- HUD: hotbar, crosshair, targeted-block outline and hint, ghost cell for props, gather progress
+  bar, toasts for results and loot.
+- Fly-down moved from **C** to **Ctrl** only.
+
+## Testing aids (Dev servers)
+
+- `--starter-kit`: every player joins with materials, stations and two runes.
+- `--demo-gear`: every player joins wearing a full set in one of three material schemes (visual
+  QA, load testing appearance data).
+- `--no-hot-reload`: don't watch `assets:/scripts`.

@@ -59,9 +59,34 @@ struct GenParams {
     MaterialId stoneId = 0;
 };
 
+// Resource / decoration features (assets:/data/worldgen/features.json, Stage 3). Placed after
+// trees, deterministically per column from the seed, never inside POI footprints.
+//   ground          on top of a full `on` block with air above (plants)
+//   replace_surface swap a full `on` surface block (clay patches)
+//   embedded        swap an `on` block within `depth` of the surface that touches air (ore on
+//                   cliffs, mountain faces and cave walls)
+//   cave_floor      on an `on` block below the surface with cave air above (crystals)
+enum class FeaturePlacement : u8 { Ground, ReplaceSurface, Embedded, CaveFloor };
+
+struct FeatureDef {
+    std::string name, block;
+    FeaturePlacement placement = FeaturePlacement::Ground;
+    std::vector<std::string> on, biomes; // biomes empty = all
+    float density = 0.01f;               // attempts per column (0..1)
+    i32 depth = 24;                      // embedded / cave_floor: how far below the surface
+    // Resolved.
+    MaterialId blockId = 0;
+    std::vector<MaterialId> onIds;
+    std::vector<u8> biomeIndices;
+    u64 salt = 0;
+};
+
 struct WorldGenData {
     GenParams params;
     std::vector<BiomeDef> biomes;
+    std::vector<FeatureDef> features;
+    std::string lootChestBlock;     // placed at stamp loot_chest markers ("" = none)
+    MaterialId lootChestId = 0;
 
     // Resolves block names to ids. Returns false (with error) for unknown names.
     bool resolve(const BlockRegistry& blocks, std::string* error);
@@ -69,5 +94,7 @@ struct WorldGenData {
 
 std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* error = nullptr);
 std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std::string* error = nullptr);
+// Parses features.json into `out` (features + loot chest block). False with error on bad data.
+bool parseFeatures(std::string_view jsonText, WorldGenData& out, std::string* error = nullptr);
 
 } // namespace bq

@@ -1,4 +1,4 @@
-#include "ClientApp.h"
+﻿#include "ClientApp.h"
 
 #include "EmbeddedAssets.h"
 #include "bq/core/Clock.h"
@@ -124,6 +124,13 @@ bool ClientApp::init() {
     if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
         return false;
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
+    rebuildAtlas(true);
+    initGameplayClient();
+#if !defined(BQ_SHIPPING)
+    m_textureWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
+    m_textureWatch->watchDirectory("assets:/textures/blocks", ".png");
+    m_textureWatch->watchDirectory("assets:/data/blocks", ".json");
+#endif
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -160,12 +167,51 @@ bool ClientApp::init() {
     return true;
 }
 
+void ClientApp::rebuildAtlas(bool initial) {
+    std::vector<BlockDef> defs = m_content.blocks;
+    if (!initial) {
+        std::vector<BlockDef> fresh;
+        for (const auto& path : m_assets.vfs.list("assets:/data/blocks")) {
+            if (!path.ends_with(".json")) continue;
+            auto res = parseBlockDefs(m_assets.vfs.readText(path).value_or(""));
+            if (!res.ok()) {
+                BQ_LOG_WARN("textures", "{}: {} (keeping the previous texture mapping)", path, res.errors.front());
+                return;
+            }
+            fresh.insert(fresh.end(), res.items.begin(), res.items.end());
+        }
+        defs = std::move(fresh);
+    }
+    const auto t0 = Clock::now();
+    std::string err;
+    auto atlas = buildBlockAtlas(m_assets.vfs, m_renderer.maxTextureSize(), &err);
+    if (!atlas) {
+        BQ_LOG_ERROR("textures", "block atlas failed: {}", err);
+        return;
+    }
+    std::vector<std::string> warnings = atlas->warnings;
+    const auto lookup = buildAtlasLookup(defs, *atlas, &warnings);
+    for (const auto& w : warnings) BQ_LOG_WARN("textures", "{}", w);
+    if (m_renderer.setAtlas(*atlas, lookup)) {
+        m_atlasTiles = static_cast<u32>(atlas->ids.size());
+        if (!initial) ++m_atlasReloads;
+        BQ_LOG_INFO("textures", "{} {} textures in {:.1f} ms", initial ? "packed" : "hot-reloaded", atlas->ids.size() - 1,
+                    secondsSince(t0) * 1000.0);
+    }
+}
+
 void ClientApp::connect() {
     net::ClientHello hello;
     hello.protocolVersion = m_protocolVersion;
     hello.contentHash = m_content.contentHash;
     hello.playerName = m_playerName;
     hello.streamRadius = static_cast<u8>(m_world->viewRadius());
+    // --spawn x,z asks for a debug spawn (honoured only by servers run with --allow-debug-spawn).
+    if (auto spawn = m_cli.get("spawn"); spawn && spawn->find(',') != std::string::npos) {
+        hello.hasDebugSpawn = true;
+        hello.debugSpawnX = std::stof(spawn->substr(0, spawn->find(','))) + 0.5f;
+        hello.debugSpawnZ = std::stof(spawn->substr(spawn->find(',') + 1)) + 0.5f;
+    }
     m_net.connect(m_host, m_port, hello);
 }
 
@@ -291,12 +337,19 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
             if (!m_mouseCaptured && !io.WantCaptureMouse && !m_bench.active) setMouseCaptured(true);
+            else if (m_mouseCaptured) onGameplayMouse(ev.button.button);
+            break;
+        case SDL_EVENT_KEY_UP:
+            onGameplayKeyUp(static_cast<int>(ev.key.key));
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && m_mouseCaptured) setMouseCaptured(false);
             else if (ev.key.key == SDLK_TAB) setMouseCaptured(!m_mouseCaptured);
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
+            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C)) onGameplayKey(static_cast<int>(ev.key.key));
+            else if (m_mouseCaptured && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_1 && ev.key.key <= SDLK_9)))
+                onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantCaptureKeyboard || m_mouseCaptured) {
                 if (ev.key.key == SDLK_F) {
                     if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
@@ -342,7 +395,7 @@ void ClientApp::updatePlayer(float dt) {
         in.move.x = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
         in.jump = keys[SDL_SCANCODE_SPACE];
         in.flyUp = keys[SDL_SCANCODE_SPACE];
-        in.flyDown = keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_C];
+        in.flyDown = keys[SDL_SCANCODE_LCTRL];
         in.sprint = keys[SDL_SCANCODE_LSHIFT];
     }
     m_physicsAccum += std::min(dt, 0.1f);
@@ -426,6 +479,7 @@ FrameView ClientApp::buildFrameView(float time) {
     v.time = time;
     v.wireframe = m_wireframe;
     v.lights = gatherLights(eye, time);
+    addPlayerLights(v.lights, eye);
     return v;
 }
 
@@ -441,7 +495,7 @@ void ClientApp::drawOverlay(float frameMs) {
 
     ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
     ImGui::SetNextWindowBgAlpha(0.82f);
-    ImGui::Begin("BlockQuest - Stage 2", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    ImGui::Begin("BlockQuest - Stage 3", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
 
     // Performance.
     ImGui::Text("%s | %s | %.0f FPS (%.2f ms)", buildFlavor(), m_renderer.driverName().c_str(), m_fps, frameMs);
@@ -490,6 +544,7 @@ void ClientApp::drawOverlay(float frameMs) {
     ImGui::Text("Memory: voxels %.1f MB, GPU meshes %.1f MB | gen %.1f ms, mesh %.1f ms (last job)",
                 static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
                 ws.lastGenMs, ws.lastMeshMs);
+    ImGui::Text("Textures: %u tiles in the atlas, %u hot reloads", m_atlasTiles > 0 ? m_atlasTiles - 1 : 0, m_atlasReloads);
     ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(eyePosition(), 0.0f).size()), ws.lights);
 
     drawNetworkPanel();
@@ -715,6 +770,10 @@ int ClientApp::run() {
         if (connected && !m_online) beginOnlineSession();
         else if (!connected && m_online) endOnlineSession();
         if (m_online) handleNetMessages(t);
+        if (m_textureWatch && t >= m_nextTexturePoll) {
+            m_nextTexturePoll = t + 0.5;
+            if (!m_textureWatch->poll().empty()) rebuildAtlas(false);
+        }
 
         if (m_online) updateOnlinePlayer(dt, t);
         if (m_bench.active) updateBench(dt);
@@ -745,6 +804,7 @@ int ClientApp::run() {
         ImGui::NewFrame();
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
+        drawGameplayHud(view);
         ImGui::Render();
         lap(4);
 

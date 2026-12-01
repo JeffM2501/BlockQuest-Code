@@ -11,7 +11,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 3; // 3: Stage 2 game messages (input, snapshots, chunk stream)
+inline constexpr u32 kProtocolVersion = 4; // 4: Stage 3 items, actions, block updates, appearance
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -52,6 +52,16 @@ enum class MessageType : u8 {
     ColumnUnload = 16,
     ChunkRequest = 17,
     ServerCorrection = 18,
+    // Stage 3 gameplay (ItemMessages.h).
+    PlayerAction = 20,
+    ActionResult = 21,
+    InventoryState = 22,
+    InventoryDelta = 23,
+    PlayerStats = 24,
+    GatherProgress = 25,
+    BlockUpdate = 26,
+    EntityAppearance = 27,
+    ServerMessage = 28,
 };
 
 struct ClientHello {

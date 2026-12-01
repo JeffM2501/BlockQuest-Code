@@ -15,9 +15,12 @@ project "enet"
                   "HAS_MSGHDR_FLAGS=1", "HAS_GETADDRINFO=1", "HAS_GETNAMEINFO=1" }
     filter {}
 
+-- Lua is compiled as C++ so its errors are C++ exceptions: an error raised while a C++ binding
+-- (sol2) is on the stack unwinds destructors instead of longjmp-ing over them.
 project "lua"
     kind "StaticLib"
-    language "C"
+    language "C++"
+    compileas "C++"
     bq_vendored_warnings()
     local dir = path.join(BQ.ExtDir, "lua/src")
     files { path.join(dir, "*.c"), path.join(dir, "*.h") }
@@ -25,6 +28,13 @@ project "lua"
     filter "system:linux"
         defines { "LUA_USE_LINUX" }
     filter {}
+
+project "stb"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "stb")
+    files { path.join(dir, "stb_image_impl.c"), path.join(dir, "stb_image.h") }
 
 if os.target() == "windows" then
 project "imgui"

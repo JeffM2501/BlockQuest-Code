@@ -1,0 +1,91 @@
+#pragma once
+// Server-authoritative player inventory: 36 bag slots + 9 equipment slots.
+// Slot references: 0..35 bag, kEquipBase + 0..8 equipment (Weapon, Offhand, Helm, Chest, Legs,
+// Boots, Ring 1, Ring 2, Amulet). Every mutation marks the touched slots dirty so the server can
+// send compact InventoryDelta messages.
+#include "bq/items/ItemData.h"
+
+#include <array>
+#include <set>
+#include <string>
+#include <variant>
+#include <vector>
+
+namespace bq {
+
+struct ItemStack {
+    std::string item;    // stackable item id, or a part id
+    std::string variant; // material id for parts ("blade" + "iron"), empty otherwise
+    u32 count = 0;
+    bool sameKind(const ItemStack& o) const { return item == o.item && variant == o.variant; }
+    friend bool operator==(const ItemStack&, const ItemStack&) = default;
+};
+
+struct GearPartInstance {
+    std::string slot;     // gear template part-slot name ("blade")
+    std::string part;     // part id
+    std::string material; // material id
+    friend bool operator==(const GearPartInstance&, const GearPartInstance&) = default;
+};
+
+struct GearInstance {
+    u64 uid = 0;
+    std::string gear; // gear template id
+    std::vector<GearPartInstance> parts;
+    std::vector<std::string> affixes; // at most kMaxAffixes
+    i32 upgrade = 0;                  // 0..kMaxUpgrade
+    friend bool operator==(const GearInstance&, const GearInstance&) = default;
+};
+
+using SlotContent = std::variant<std::monostate, ItemStack, GearInstance>;
+
+inline constexpr int kInventorySlots = 36;
+inline constexpr int kEquipSlots = 9;
+inline constexpr int kEquipBase = 100;
+inline constexpr int kMaxAffixes = 2;
+inline constexpr int kMaxUpgrade = 5;
+
+// Equipment index for a slot type (rings: 6 or 7; `second` picks ring 2). -1 for None.
+int equipIndexFor(EquipSlot slot, bool second = false);
+EquipSlot equipSlotForIndex(int index);
+const char* equipSlotName(int index);
+
+class Inventory {
+public:
+    static bool isBag(int ref) { return ref >= 0 && ref < kInventorySlots; }
+    static bool isEquip(int ref) { return ref >= kEquipBase && ref < kEquipBase + kEquipSlots; }
+    static bool valid(int ref) { return isBag(ref) || isEquip(ref); }
+
+    const SlotContent& at(int ref) const;
+    SlotContent& at(int ref);
+    void set(int ref, SlotContent c);
+
+    // Adds as much as fits (merging into existing stacks first). Returns the leftover count.
+    u32 add(ItemStack s, const ItemDatabase& db);
+    // Places gear in the first empty bag slot. False if the bag is full.
+    bool addGear(GearInstance g);
+    u32 count(const std::string& item, const std::string& variant = {}) const;
+    // Removes exactly n or nothing.
+    bool take(const std::string& item, const std::string& variant, u32 n);
+    int freeBagSlots() const;
+
+    // Move / split / merge / swap. count = 0 moves the whole stack. Returns "" or an error.
+    std::string move(int from, int to, u32 count, const ItemDatabase& db);
+    // Equip gear from a bag slot into its equipment slot (swapping out what was there).
+    std::string equip(int from, const ItemDatabase& db);
+    std::string unequip(int equipRef);
+
+    std::vector<const GearInstance*> equipped() const;
+    const GearInstance* gearAt(int ref) const;
+    GearInstance* gearAt(int ref);
+
+    std::vector<int> takeDirty();
+    void markAllDirty();
+
+private:
+    std::array<SlotContent, kInventorySlots> m_bag;
+    std::array<SlotContent, kEquipSlots> m_equip;
+    std::set<int> m_dirty;
+};
+
+} // namespace bq

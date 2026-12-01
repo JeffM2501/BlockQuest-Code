@@ -1,10 +1,12 @@
 #include "bq/worldgen/WorldGenData.h"
 
+#include "bq/core/Hash.h"
 #include "bq/schema/Definitions.h"
 #include "bq/world/BlockRegistry.h"
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <set>
 
 namespace bq {
@@ -105,6 +107,41 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
     return out;
 }
 
+bool parseFeatures(std::string_view jsonText, WorldGenData& out, std::string* error) {
+    try {
+        const auto j = nlohmann::json::parse(jsonText);
+        out.lootChestBlock = j.value("loot_chest_block", std::string());
+        for (const auto& f : j.value("features", nlohmann::json::array())) {
+            FeatureDef d;
+            d.name = f.at("name").get<std::string>();
+            d.block = f.at("block").get<std::string>();
+            const std::string pl = f.value("placement", std::string("ground"));
+            if (pl == "ground") d.placement = FeaturePlacement::Ground;
+            else if (pl == "replace_surface") d.placement = FeaturePlacement::ReplaceSurface;
+            else if (pl == "embedded") d.placement = FeaturePlacement::Embedded;
+            else if (pl == "cave_floor") d.placement = FeaturePlacement::CaveFloor;
+            else {
+                if (error) *error = "features.json " + d.name + ": placement must be ground, replace_surface, embedded or cave_floor";
+                return false;
+            }
+            d.on = f.value("on", std::vector<std::string>{});
+            d.biomes = f.value("biomes", std::vector<std::string>{});
+            d.density = f.value("density", d.density);
+            d.depth = f.value("depth", d.depth);
+            if (d.on.empty() || d.density <= 0.0f || d.density > 1.0f || d.depth < 1 || d.depth > 128) {
+                if (error) *error = "features.json " + d.name + ": needs `on` blocks, density 0..1, depth 1..128";
+                return false;
+            }
+            d.salt = fnv1a64(d.name);
+            out.features.push_back(std::move(d));
+        }
+    } catch (const nlohmann::json::exception& e) {
+        if (error) *error = std::string("features.json: ") + e.what();
+        return false;
+    }
+    return true;
+}
+
 bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error) {
     auto need = [&](const std::string& name, MaterialId& out, const std::string& who) {
         auto id = blocks.find(name);
@@ -122,6 +159,25 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error) {
         if (b.treeDensity > 0) {
             if (!need(b.treeLog, b.treeLogId, "biome " + b.name)) return false;
             if (!need(b.treeLeaves, b.treeLeavesId, "biome " + b.name)) return false;
+        }
+    }
+    if (!lootChestBlock.empty() && !need(lootChestBlock, lootChestId, "features.json loot_chest_block")) return false;
+    for (auto& f : features) {
+        if (!need(f.block, f.blockId, "feature " + f.name)) return false;
+        f.onIds.clear();
+        for (const auto& o : f.on) {
+            MaterialId id = 0;
+            if (!need(o, id, "feature " + f.name)) return false;
+            f.onIds.push_back(id);
+        }
+        f.biomeIndices.clear();
+        for (const auto& bn : f.biomes) {
+            auto it = std::find_if(biomes.begin(), biomes.end(), [&](const BiomeDef& b) { return b.name == bn; });
+            if (it == biomes.end()) {
+                if (error) *error = "feature " + f.name + ": unknown biome '" + bn + "'";
+                return false;
+            }
+            f.biomeIndices.push_back(static_cast<u8>(it - biomes.begin()));
         }
     }
     return true;

@@ -40,14 +40,20 @@ shared/bq/
             WorldGenerator, WorldPreview
   mesh/     ChunkMesher (greedy + shape templates + AO + sky visibility)
   physics/  VoxelCollision, CharacterController
-  sim/      GameServer (authoritative session), ServerWorld, PlayerSim, Replication (AOI),
-            ChunkStreamer, Prediction, Interpolation, BotClient
-  net/      Protocol, NetLibrary, ServerHost, ClientConnection
-  script/   LuaState (sandboxed sol2 wrapper)
+  sim/      GameServer (authoritative session; GameServerItems: actions, inventory/stats/appearance
+            sync, Lua API; GameServerWorld: gathering, chests, props), ServerWorld, PlayerSim,
+            Replication (AOI), ChunkStreamer, Prediction, Interpolation, EventBus, BotClient,
+            NodeIndex (bots: where nodes are)
+  net/      Protocol, GameMessages, ItemMessages (v4 gameplay), NetLibrary, ServerHost, ClientConnection
+  items/    ItemData (materials, parts, gear, items, affixes, recipes, loot), Inventory, Crafting
+            (crafting rules + stat pipeline)
+  render/   AtlasPacker (PNG decode, atlas packing, block texture lookup; client uses it)
+  script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash)
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
 bots/       main (load-test harness)
-client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session),
+client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars
+            with gear boxes, player glow lights), GameplayUI (inventory, crafting, HUD, interaction),
             world/ClientWorld (local or server-driven streaming), gpu/Renderer (sky, chunks,
             avatars, lights), EmbeddedAssets
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
@@ -77,8 +83,9 @@ loopback tests and the Stage 2 headless bot harness reuse the real networking co
 
 Voxel meshing, chunk streaming, collision, and replication stay in C++. Lua (sandboxed: no
 `io`/`os`/`package`/`debug`, text chunks only) covers high-level gameplay: item effects, abilities,
-AI behaviours, and dungeon triggers. So far Lua only proves the embedding and VFS loading
-(`assets/scripts/hello.lua`).
+AI behaviours, and dungeon triggers. Since Stage 3 the server runs gameplay scripts through
+`ScriptHost` (events and item/affix hooks, see [SCRIPTING.md](SCRIPTING.md)), with instruction
+and memory limits so a bad script can't stall a tick.
 
 Background work (chunk generation, meshing) runs on `JobSystem` workers. Jobs only read immutable,
 shared data (`shared_ptr<const ColumnData>`, the const generator) and hand results back through a

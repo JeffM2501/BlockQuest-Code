@@ -45,6 +45,11 @@ DecodedVertex decodeVertex(MeshVertex v) {
     d.material = static_cast<MaterialId>(v.b & 0xFFFu);
     d.sky = static_cast<int>((v.b >> 12) & 15u);
     d.ao = static_cast<int>((v.b >> 16) & 3u);
+    const int hq = static_cast<int>((v.b >> 18) & 7u);
+    d.topHeight = hq == 0 ? 4 : hq;
+    d.cross = (v.b >> 21) & 1u;
+    d.u = static_cast<int>((v.b >> 22) & 1u);
+    d.v = static_cast<int>((v.b >> 23) & 1u);
     return d;
 }
 
@@ -74,10 +79,13 @@ struct Builder {
         return aoValue(aoSolid(nb + su * u), aoSolid(nb + sv * v), aoSolid(nb + su * u + sv * v));
     }
 
-    static MeshVertex encode(glm::ivec3 p, int normal, int ao, int sky, MaterialId mat) {
+    int m_topHeight = 4; // quarters, applied to vertices emitted while set (side faces of partials)
+
+    MeshVertex encode(glm::ivec3 p, int normal, int ao, int sky, MaterialId mat) const {
         MeshVertex v;
         v.a = static_cast<u32>(p.x) | (static_cast<u32>(p.y) << 9) | (static_cast<u32>(p.z) << 18) | (static_cast<u32>(normal) << 27);
-        v.b = static_cast<u32>(mat & 0xFFFu) | (static_cast<u32>(sky) << 12) | (static_cast<u32>(ao) << 16);
+        v.b = static_cast<u32>(mat & 0xFFFu) | (static_cast<u32>(sky) << 12) | (static_cast<u32>(ao) << 16) |
+              (static_cast<u32>(m_topHeight & 7) << 18);
         return v;
     }
 
@@ -224,7 +232,8 @@ struct Builder {
             tri(p, ao, ni, ownSky, mat);
         }
 
-        // Sides.
+        // Sides. Their texture is cropped from the block's top (partials show the top of the image).
+        m_topHeight = std::max<int>(1, g.maxHeight());
         struct SideDef { Face face; int lowCorner, highCorner; glm::ivec3 alongEdge; };
         static const SideDef sides[4] = {
             {Face::PosX, 1, 3, {0, 0, 1}},
@@ -260,6 +269,7 @@ struct Builder {
             }
         }
 
+        m_topHeight = 4;
         // Bottom.
         const glm::ivec3 below = c + glm::ivec3(0, -1, 0);
         if (!faceOccluded(g, Face::NegY, geom(below))) {
@@ -296,6 +306,38 @@ struct Builder {
         }
     }
 
+    // ---- cross sprites (plants): two crossed, double-sided quads -------------------------------
+    void cross(glm::ivec3 c, MaterialId mat) {
+        // A plant standing on a partial block sinks onto its top surface instead of floating.
+        // (Can't go below the chunk's floor: positions are unsigned, so y = 0 stays put.)
+        glm::ivec3 b = c * 8;
+        if (const Voxel below = in.at(c.x, c.y - 1, c.z); !below.isEmpty() && below.shape() == VoxelShape::Partial)
+            b.y = std::max(0, b.y - (3 - static_cast<int>(below.height())) * 2);
+        const int skyv = sky(c);
+        const int lo = 1, hi = 7; // 1/8 m inset from the cell edges
+        const glm::ivec3 diag[2][2] = {{{lo, 0, lo}, {hi, 0, hi}}, {{lo, 0, hi}, {hi, 0, lo}}};
+        for (const auto& d : diag) {
+            const glm::ivec3 p0 = b + d[0], p1 = b + d[1];
+            const glm::ivec3 q[4] = {p0, p1, p1 + glm::ivec3(0, 8, 0), p0 + glm::ivec3(0, 8, 0)};
+            const int us[4] = {0, 1, 1, 0}, vs[4] = {1, 1, 0, 0};
+            for (int side = 0; side < 2; ++side) { // both windings: visible from either side
+                const u32 base = static_cast<u32>(out.vertices.size());
+                for (int i = 0; i < 4; ++i) {
+                    MeshVertex v = encode(q[i], static_cast<int>(Face::PosY), 3, skyv, mat);
+                    v.b |= (1u << 21) | (static_cast<u32>(us[i]) << 22) | (static_cast<u32>(vs[i]) << 23);
+                    out.vertices.push_back(v);
+                }
+                const u32 front[6] = {0, 1, 2, 0, 2, 3}, back[6] = {0, 2, 1, 0, 3, 2};
+                for (u32 i : side == 0 ? front : back) out.indices.push_back(base + i);
+            }
+        }
+        if (reg.emissive(mat)) {
+            const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                                   static_cast<float>(in.coord.z * kChunkSize));
+            out.lights.push_back({origin + glm::vec3(c) + glm::vec3(0.5f, 0.6f, 0.5f), mat});
+        }
+    }
+
     void cells() {
         for (i32 y = 0; y < kChunkSize; ++y)
             for (i32 z = 0; z < kChunkSize; ++z)
@@ -305,6 +347,8 @@ struct Builder {
                     const BlockRender r = reg.render(v.material());
                     if (r == BlockRender::Post) {
                         post({x, y, z}, v.material());
+                    } else if (r == BlockRender::Cross) {
+                        cross({x, y, z}, v.material());
                     } else if (r == BlockRender::Cube) {
                         const ShapeGeom g = shapeGeom(v);
                         if (!g.isFullCube()) shaped({x, y, z}, g, v.material());

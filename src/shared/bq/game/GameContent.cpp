@@ -26,14 +26,9 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         if (!res.ok()) return fail(path + ": " + res.errors.front());
         content.blocks.insert(content.blocks.end(), res.items.begin(), res.items.end());
     }
-    for (const auto& path : vfs.list("assets:/data/items")) {
-        if (!path.ends_with(".json")) continue;
-        auto res = parseItemDefs(vfs.readText(path).value_or(""));
-        if (!res.ok()) return fail(path + ": " + res.errors.front());
-        content.items.insert(content.items.end(), res.items.begin(), res.items.end());
-    }
 
     content.blockRegistry = BlockRegistry(content.blocks);
+    if (!content.items.load(vfs, &content.blockRegistry, &err)) return fail(err);
 
     auto worldJson = vfs.readText("assets:/data/worldgen/world.json");
     if (!worldJson) return fail("missing assets:/data/worldgen/world.json");
@@ -45,6 +40,8 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     auto biomes = parseBiomes(*biomesJson, &err);
     if (!biomes) return fail(err);
     content.worldgen.biomes = std::move(*biomes);
+    if (auto featuresJson = vfs.readText("assets:/data/worldgen/features.json"))
+        if (!parseFeatures(*featuresJson, content.worldgen, &err)) return fail(err);
     if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
     if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
 
@@ -61,7 +58,8 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     content.contentHash = h;
 
     BQ_LOG_INFO("content", "loaded '{}': {} blocks, {} items, {} biomes, {} stamps, {} files hashed, hash {:016x}",
-                content.config.name, content.blocks.size(), content.items.size(), content.worldgen.biomes.size(),
+                content.config.name, content.blocks.size(), content.items.items().size() + content.items.parts().size() + content.items.gearTemplates().size(),
+                content.worldgen.biomes.size(),
                 content.stamps.stamps().size(), content.dataFileCount, content.contentHash);
     return content;
 }

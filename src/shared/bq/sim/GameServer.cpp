@@ -3,6 +3,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/Hash.h"
 #include "bq/core/Log.h"
+#include "bq/script/ScriptHost.h"
 
 #include <algorithm>
 #include <cmath>
@@ -50,6 +51,8 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w) { onJoin(c, w); };
     m_host.onClientJoined = [this](const net::ConnectedClient& c) { onJoined(c); };
     m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason) { onLeft(c); };
+    m_rngState = seed ^ 0xC0FFEE5EEDull;
+    initGameplay();
 }
 
 GameServer::~GameServer() { shutdown(); }
@@ -87,6 +90,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
     p.color = colorFor(c.name);
     p.sim.state.position = spawnPoint(c);
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
+    initPlayerItems(p);
 
     w.entityId = p.id;
     w.spawnX = p.sim.state.position.x;
@@ -125,6 +129,10 @@ void GameServer::handleMessages(double now) {
         switch (*type) {
             case net::MessageType::InputBatch:
                 if (auto b = net::decodeInputBatch(m.data)) it->second.sim.receive(*b, now);
+                break;
+            case net::MessageType::PlayerAction:
+                if (auto a = net::decodePlayerAction(m.data)) handleAction(it->second, *a);
+                else BQ_LOG_DEBUG("server", "client {}: malformed PlayerAction", m.clientId);
                 break;
             case net::MessageType::ChunkRequest:
                 if (auto r = net::decodeChunkRequest(m.data)) m_streamer->onChunkRequest(m.clientId, *r);
@@ -181,7 +189,9 @@ void GameServer::tick(u64 tickIndex, double now) {
             for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(s.position, m_simCfg.params)); ++i) s.position.y += 1.0f;
             p.settled = true;
         }
-        p.sim.tick(collision, ready, now, m_simCfg);
+        PlayerSimConfig pc = m_simCfg;
+        pc.params = p.params; // stat-scaled movement
+        p.sim.tick(collision, ready, now, pc);
         if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f) { // fell out of the world
             s.position = {s.position.x, m_generator->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
             s.velocity = glm::vec3(0.0f);
@@ -190,6 +200,11 @@ void GameServer::tick(u64 tickIndex, double now) {
             m_host.send(p.clientId, net::Channel::Control, net::encode(net::ServerCorrection{s.position, p.sim.lastAppliedSeq()}));
         }
     }
+    // ---- gameplay: gathering / timers, events -> Lua, then inventory / stats / appearance sync ---
+    tickWorldGameplay(now);
+    m_events.dispatch(m_scripts.get());
+    if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
+    for (auto& [_, p] : m_players) syncPlayerItems(p);
     const auto t1 = Clock::now();
 
     // ---- replication --------------------------------------------------------------------------
@@ -202,7 +217,7 @@ void GameServer::tick(u64 tickIndex, double now) {
         if (s.onGround) flags |= net::kEntityOnGround;
         if (s.flying) flags |= net::kEntityFlying;
         if (p.sim.sprinting()) flags |= net::kEntitySprinting;
-        entities.emplace(p.id, ReplicatedEntity{p.id, s.position, p.sim.yaw, flags, p.name, p.color});
+        entities.emplace(p.id, ReplicatedEntity{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance});
         grid.insert(p.id, s.position);
     }
     for (auto& [_, p] : m_players) {

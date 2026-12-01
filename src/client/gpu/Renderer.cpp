@@ -160,7 +160,8 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     return true;
 }
 
-SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers) {
+SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
+                                    u32 samplers) {
     const SDL_GPUShaderFormat supported = SDL_GetGPUShaderFormats(m_device);
     SDL_GPUShaderFormat format;
     const char* dir;
@@ -190,6 +191,7 @@ SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool 
     info.stage = vertex ? SDL_GPU_SHADERSTAGE_VERTEX : SDL_GPU_SHADERSTAGE_FRAGMENT;
     info.num_uniform_buffers = uniformBuffers;
     info.num_storage_buffers = storageBuffers;
+    info.num_samplers = samplers;
     SDL_GPUShader* shader = SDL_CreateGPUShader(m_device, &info);
     if (!shader) {
         BQ_LOG_ERROR("gpu", "SDL_CreateGPUShader({}) failed: {}", from, SDL_GetError());
@@ -204,7 +206,7 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs) {
     SDL_GPUShader* skyVs = loadShader(vfs, "sky", true, 0, 0);
     SDL_GPUShader* skyFs = loadShader(vfs, "sky", false, 1, 0);
     SDL_GPUShader* voxVs = loadShader(vfs, "voxel", true, 2, 0);
-    SDL_GPUShader* voxFs = loadShader(vfs, "voxel", false, 1, 2);
+    SDL_GPUShader* voxFs = loadShader(vfs, "voxel", false, 1, 3, 1);
     SDL_GPUShader* entVs = loadShader(vfs, "entity", true, 1, 0);
     SDL_GPUShader* entFs = loadShader(vfs, "entity", false, 1, 0);
     bool ok = skyVs && skyFs && voxVs && voxFs && entVs && entFs;
@@ -361,6 +363,90 @@ bool Renderer::createAvatarResources() {
     SDL_EndGPUCopyPass(copy);
     SDL_SubmitGPUCommandBuffer(cmd);
     SDL_ReleaseGPUTransferBuffer(m_device, tb);
+    return true;
+}
+
+bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup) {
+    if (!m_atlasSampler) {
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_NEAREST; // crisp pixel art up close...
+        si.mag_filter = SDL_GPU_FILTER_NEAREST;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR; // ...smooth far away
+        si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.max_lod = static_cast<float>(kAtlasMips - 1);
+        m_atlasSampler = SDL_CreateGPUSampler(m_device, &si);
+    }
+    SDL_GPUTextureCreateInfo ti{};
+    ti.type = SDL_GPU_TEXTURETYPE_2D;
+    ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+    ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    ti.width = static_cast<u32>(atlas.size);
+    ti.height = static_cast<u32>(atlas.size);
+    ti.layer_count_or_depth = 1;
+    ti.num_levels = static_cast<u32>(atlas.mips.size());
+    SDL_GPUTexture* tex = SDL_CreateGPUTexture(m_device, &ti);
+
+    const u32 lookupBytes = static_cast<u32>(std::max<size_t>(1, lookup.size()) * sizeof(AtlasLookupEntry));
+    SDL_GPUBufferCreateInfo bi{};
+    bi.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
+    bi.size = lookupBytes;
+    SDL_GPUBuffer* buf = SDL_CreateGPUBuffer(m_device, &bi);
+    if (!tex || !buf || !m_atlasSampler) {
+        BQ_LOG_ERROR("gpu", "atlas resources failed: {}", SDL_GetError());
+        if (tex) SDL_ReleaseGPUTexture(m_device, tex);
+        if (buf) SDL_ReleaseGPUBuffer(m_device, buf);
+        return false;
+    }
+
+    u32 total = lookupBytes;
+    for (const auto& m : atlas.mips) total += static_cast<u32>(m.size());
+    SDL_GPUTransferBufferCreateInfo tbi{};
+    tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+    tbi.size = total;
+    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &tbi);
+    u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, tb, false));
+    u32 offset = 0;
+    for (const auto& m : atlas.mips) {
+        std::memcpy(dst + offset, m.data(), m.size());
+        offset += static_cast<u32>(m.size());
+    }
+    if (!lookup.empty()) std::memcpy(dst + offset, lookup.data(), lookup.size() * sizeof(AtlasLookupEntry));
+    else std::memset(dst + offset, 0, lookupBytes);
+    SDL_UnmapGPUTransferBuffer(m_device, tb);
+
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    offset = 0;
+    for (size_t level = 0; level < atlas.mips.size(); ++level) {
+        const u32 dim = static_cast<u32>(atlas.size) >> level;
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = tb;
+        src.offset = offset;
+        src.pixels_per_row = dim;
+        src.rows_per_layer = dim;
+        SDL_GPUTextureRegion region{};
+        region.texture = tex;
+        region.mip_level = static_cast<u32>(level);
+        region.w = dim;
+        region.h = dim;
+        region.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &region, false);
+        offset += static_cast<u32>(atlas.mips[level].size());
+    }
+    SDL_GPUTransferBufferLocation lsrc{tb, offset};
+    SDL_GPUBufferRegion ldst{buf, 0, lookupBytes};
+    SDL_UploadToGPUBuffer(copy, &lsrc, &ldst, false);
+    SDL_EndGPUCopyPass(copy);
+    SDL_SubmitGPUCommandBuffer(cmd);
+    SDL_ReleaseGPUTransferBuffer(m_device, tb);
+
+    if (m_atlas) SDL_ReleaseGPUTexture(m_device, m_atlas);
+    if (m_lookup) SDL_ReleaseGPUBuffer(m_device, m_lookup);
+    m_atlas = tex;
+    m_lookup = buf;
+    ++m_atlasVersion;
+    BQ_LOG_INFO("gpu", "block atlas: {} x {} px, {} tiles, {} mips (version {})", atlas.size, atlas.size, atlas.ids.size(),
+                atlas.mips.size(), m_atlasVersion);
     return true;
 }
 
@@ -650,8 +736,10 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
         SDL_BindGPUGraphicsPipeline(pass, view.wireframe && m_wirePipeline ? m_wirePipeline : m_voxelPipeline);
         SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
         SDL_PushGPUFragmentUniformData(cmd, 0, &su, sizeof(su));
-        SDL_GPUBuffer* storage[2] = {m_palette, m_lights};
-        SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 2);
+        SDL_GPUTextureSamplerBinding atlasBinding{m_atlas, m_atlasSampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &atlasBinding, 1);
+        SDL_GPUBuffer* storage[3] = {m_palette, m_lights, m_lookup};
+        SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
         for (const auto& d : draws) {
             const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
             SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
@@ -718,6 +806,12 @@ void Renderer::shutdown() {
     if (m_lights) SDL_ReleaseGPUBuffer(m_device, m_lights);
     if (m_lightUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_lightUpload);
     if (m_depth) SDL_ReleaseGPUTexture(m_device, m_depth);
+    if (m_atlas) SDL_ReleaseGPUTexture(m_device, m_atlas);
+    if (m_lookup) SDL_ReleaseGPUBuffer(m_device, m_lookup);
+    if (m_atlasSampler) SDL_ReleaseGPUSampler(m_device, m_atlasSampler);
+    m_atlas = nullptr;
+    m_lookup = nullptr;
+    m_atlasSampler = nullptr;
     m_palette = m_lights = nullptr;
     m_lightUpload = nullptr;
     m_depth = nullptr;

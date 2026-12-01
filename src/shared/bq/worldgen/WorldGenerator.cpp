@@ -3,6 +3,7 @@
 #include "bq/worldgen/Noise.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 namespace bq {
@@ -33,7 +34,8 @@ struct ColumnBuffer {
 
 WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
     : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps),
-      m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)) {}
+      m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)),
+      m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
 
 float WorldGenerator::surfaceHeight(i32 x, i32 z) const {
     float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
@@ -250,6 +252,63 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
         }
     }
 
+    // ---- 5b. Resource features (ore, clay, plants, crystals), in-chunk only ---------------------
+    // One coordinate hash per column; each feature mixes in its salt (cheap even with many features).
+    std::array<u64, kChunkSize * kChunkSize> columnHash{};
+    if (!m_data.features.empty())
+        for (i32 lz = 0; lz < kChunkSize; ++lz)
+            for (i32 lx = 0; lx < kChunkSize; ++lx) columnHash[static_cast<size_t>(lz * kChunkSize + lx)] = gen::hashCoords(m_seedFeatures, bx + lx, bz + lz);
+    for (const auto& f : m_data.features) {
+        auto isOn = [&](Voxel v) {
+            return !v.isEmpty() && v.shape() == VoxelShape::Full && std::find(f.onIds.begin(), f.onIds.end(), v.material()) != f.onIds.end();
+        };
+        auto touchesAir = [&](i32 lx, i32 wy, i32 lz) {
+            if (buf.get(lx, wy + 1, lz).isEmpty() || buf.get(lx, wy - 1, lz).isEmpty()) return true;
+            const i32 d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            for (const auto& o : d) {
+                const i32 x = lx + o[0], z = lz + o[1];
+                if (inChunk(x, z) && buf.get(x, wy, z).isEmpty()) return true;
+            }
+            return false;
+        };
+        for (i32 lz = 0; lz < kChunkSize; ++lz)
+            for (i32 lx = 0; lx < kChunkSize; ++lx) {
+                const u64 h = gen::mix64(columnHash[static_cast<size_t>(lz * kChunkSize + lx)] ^ f.salt);
+                if (gen::hashToUnit(h) >= f.density) continue;
+                const size_t g = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
+                if (nearPoi[g]) continue;
+                if (!f.biomeIndices.empty() &&
+                    std::find(f.biomeIndices.begin(), f.biomeIndices.end(), static_cast<u8>(biome[g])) == f.biomeIndices.end())
+                    continue;
+                const i32 top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
+                switch (f.placement) {
+                    case FeaturePlacement::Ground: {
+                        // Plants may stand on partial tops too (the mesher lowers them onto the surface).
+                        const Voxel ground = buf.get(lx, top, lz);
+                        const bool partialOn = ground.shape() == VoxelShape::Partial &&
+                                               std::find(f.onIds.begin(), f.onIds.end(), ground.material()) != f.onIds.end();
+                        if ((isOn(ground) || partialOn) && buf.get(lx, top + 1, lz).isEmpty()) buf.set(lx, top + 1, lz, Voxel::make(f.blockId));
+                        break;
+                    }
+                    case FeaturePlacement::ReplaceSurface:
+                        if (isOn(buf.get(lx, top, lz)) && buf.get(lx, top + 1, lz).isEmpty()) buf.set(lx, top, lz, Voxel::make(f.blockId));
+                        break;
+                    case FeaturePlacement::Embedded: {
+                        const i32 y = top - static_cast<i32>((h >> 24) % static_cast<u64>(f.depth + 1));
+                        if (y > kWorldMinY && isOn(buf.get(lx, y, lz)) && touchesAir(lx, y, lz)) buf.set(lx, y, lz, Voxel::make(f.blockId));
+                        break;
+                    }
+                    case FeaturePlacement::CaveFloor:
+                        for (i32 y = top - 3; y >= std::max(kWorldMinY + 1, top - f.depth); --y)
+                            if (buf.get(lx, y + 1, lz).isEmpty() && isOn(buf.get(lx, y, lz))) {
+                                buf.set(lx, y + 1, lz, Voxel::make(f.blockId));
+                                break;
+                            }
+                        break;
+                }
+            }
+    }
+
     // ---- 6. POI stamps + foundation skirts -------------------------------------------------
     for (const auto& p : placements) {
         const i32 x0 = std::max(bx, p.minX), x1 = std::min(bx + kChunkSize - 1, p.minX + p.sizeX - 1);
@@ -267,6 +326,16 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
                 const MaterialId fm = p.stamp->foundationId != 0 ? p.stamp->foundationId : bottom.material();
                 for (i32 d = 1; d <= p.stamp->meta.blend.foundationDepth; ++d) buf.set(lx, baseY - d, lz, Voxel::make(fm));
             }
+        // Markers that become blocks: loot chests, and crafting stations whose tag names a block.
+        for (const auto& m : p.markers()) {
+            const i32 lx = m.pos.x - bx, lz = m.pos.z - bz;
+            if (!inChunk(lx, lz)) continue;
+            MaterialId id = 0;
+            if (m.type == StampMarkerType::LootChest) id = m_data.lootChestId;
+            else if (m.type == StampMarkerType::CraftingStation)
+                if (auto b = m_blocks.find(m.tag)) id = *b;
+            if (id != 0) buf.set(lx, m.pos.y, lz, Voxel::make(id));
+        }
     }
 
     // ---- 7. Pack into compact chunks ---------------------------------------------------------

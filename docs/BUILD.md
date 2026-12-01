@@ -36,25 +36,31 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 **Server:** `--port N` `--max-players N` `--tick-rate N` `--name S` `--bind 127.0.0.1`
 `--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
-`--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`) `--gen-preview FILE [--radius m]
+`--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
+`--starter-kit` (players join with materials, stations, runes) `--demo-gear` (players join fully equipped)
+`--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` `--no-capture` (don't grab the mouse)
-`--spawn x,z` `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
-`--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--bench SECONDS [--bench-out FILE]`
+`--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
+`--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
-`--stream-radius N` `--join-rate N/s` `--summary-out FILE` (see LOAD_TESTING.md)
+`--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--summary-out FILE` (see LOAD_TESTING.md)
 
 When connected, the client is server-authoritative: it predicts locally, the server decides, and F
 asks the server for fly mode (allowed by default on Dev servers).
 
-**Client controls:** WASD move, Space jump (fly: up), Ctrl/C fly down, Shift sprint, F fly/noclip,
+**Client controls:** WASD move, Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip,
 P / O next/previous POI, Tab or click to capture/release the mouse, Esc release, F1 toggle overlay.
+
+**Gameplay (connected, Stage 3):** I inventory, C crafting, hold E to gather a node or press E to
+open a chest, 1–9 select a hotbar slot, right-click to place the selected prop, X to pick up your
+prop. In the inventory: drag to move, shift-drag to split, right-click to equip/unequip.
 The overlay shows FPS + frame graph, position/biome, the block under the crosshair, streaming and
 GPU stats, the nearest POI with its markers, and settings (view radius, sun, FOV, wireframe).
 

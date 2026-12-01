@@ -1,15 +1,15 @@
-# Network protocol (v3)
+# Network protocol (v4)
 
-ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, and the in-session messages in `GameMessages.h`.
+ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, and the Stage 3 gameplay messages in `ItemMessages.h`.
 How the messages are used is in [NETCODE.md](NETCODE.md).
 
 ## Channels
 
 | # | Name | Delivery | Use |
 |---|---|---|---|
-| 0 | Control | reliable, ordered | handshake, entity spawn/despawn, server corrections |
+| 0 | Control | reliable, ordered | handshake, entity spawn/despawn, server corrections, gameplay (actions, inventory, stats, appearance) |
 | 1 | State | unreliable **sequenced** (late packets dropped) | input batches (C→S), snapshots (S→C) |
-| 2 | Stream | reliable, ordered | chunk streaming: column info, chunk data, unloads, requests |
+| 2 | Stream | reliable, ordered | chunk streaming: column info, chunk data, unloads, requests, block updates |
 
 ## Packet format
 
@@ -67,6 +67,50 @@ consecutive lost batches lose no input.
 **Chunk hash:** FNV-1a over the chunk's voxel bits in index order (`Chunk::contentHash`). It
 depends only on content, not on the coordinate or the storage mode.
 
+### Gameplay messages (v4, Stage 3)
+
+`str` is a `u16` length plus bytes; ids are at most 64 bytes. All on reliable channels.
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `PlayerAction` | 20 | Control, C→S | `u32 requestId, u8 kind, u8 ni (≤16), ni × i32, u8 ns (≤4), ns × str` |
+| `ActionResult` | 21 | Control | `u32 requestId, u8 ok, str message (≤256)` |
+| `InventoryState` | 22 | Control, owner | `u8 n, n × {u8 ref, Slot}`: every non-empty slot, on join |
+| `InventoryDelta` | 23 | Control, owner | same layout: only changed slots (empty slots included) |
+| `PlayerStats` | 24 | Control, owner | `u8 n (≤64), n × {str stat, f32 value}`: final stats |
+| `GatherProgress` | 25 | Control, owner | `i32 x, y, z, f32 progress, f32 seconds, u8 state (0 active, 1 done, 2 cancelled), str message` |
+| `BlockUpdate` | 26 | Stream | `i32 x, y, z, u32 voxel` (17 bytes) |
+| `EntityAppearance` | 27 | Control | `u16 id, u32 glow RGBA, f32 glowRadius, u8 n (≤9), n × {u8 slot, u32 gear, u8 upgrade, u8 np, np × {u32 part, u32 material}}` |
+| `ServerMessage` | 28 | Control | `str text (≤512)`: a toast |
+
+**Slot:** `u8 kind`: 0 empty; 1 stack `{str item, str variant, u16 count}`; 2 gear
+`{u64 uid, str gear, u8 np, np × {str slot, str part, str material}, u8 na (≤2), na × str affix, u8 upgrade (≤5)}`.
+Slot refs: 0–35 bag, 100–108 equipment.
+
+**Action kinds and arguments** (`ints` / `strs`):
+
+| Kind | Id | Arguments |
+|---|---|---|
+| Move | 1 | from, to, count (0 = all) |
+| Equip / Unequip | 2 / 3 | bag slot / equipment ref |
+| Discard | 4 | slot, count (0 = all) |
+| Refine | 10 | strs: recipe |
+| CraftPart | 11 | strs: part, material |
+| Assemble | 12 | ints: bag slot per part slot (−1 = empty optional); strs: gear |
+| Upgrade | 13 | gear ref |
+| Affix | 14 | gear ref, rune slot |
+| GatherStart / GatherStop | 20 / 21 | x, y, z / — |
+| UseBlock | 22 | x, y, z (loot chests) |
+| PlaceProp | 23 | bag slot, x, y, z |
+| PickupProp | 24 | x, y, z |
+
+Every action gets exactly one `ActionResult`. Inventory, stats and appearance changes follow in
+the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item data ids
+(`ItemDatabase::hashId`); content loading rejects collisions. `EntityAppearance` is sent right
+after the `EntitySpawn` for anyone entering a player's area of interest, and to every observer
+when equipment changes. `BlockUpdate` is sent to clients that already have the column, which
+then count as up to date (ADR-0013).
+
 ## Handshake flow
 
 ```
@@ -103,6 +147,9 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_net.cpp` | handshake over real ENet: happy path, version mismatch, content mismatch, server full, shutdown |
 | `test_messages.cpp` | round trips of every message, quantisation precision, incremental snapshot building, rejection of truncated or garbage packets |
 | `test_server_loopback.cpp` | a real `GameServer` plus 16 bots over ENet for 8 s |
+| `test_item_messages.cpp` | round trips of every v4 message, appearance built from an inventory, malformed packets rejected |
+| `test_gameplay_loopback.cpp` | two bots over ENet: craft, equip and affix; stats, appearance and glow replicate; bad requests change nothing |
+| `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, props |
 
 ## Version history
 
@@ -111,3 +158,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 1 | 0 | initial handshake |
 | 2 | 1 | the content hash also covers `assets:/stamps` (and `data/worldgen`), since both shape the generated world |
 | 3 | 2 | game messages (input, snapshots, entity lifecycle, chunk stream, corrections). The handshake carries the stream radius, a debug spawn, the entity id and spawn, the AOI radius and fly permission |
+| 4 | 3 | gameplay messages 20–28: actions and results, inventory state and deltas, stats, gather progress, block updates, entity appearance, server messages |

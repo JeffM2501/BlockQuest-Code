@@ -49,6 +49,11 @@ public:
     void update(const std::unordered_map<u32, glm::vec3>& clientPositions, double now, const SendFn& send,
                 const std::function<u32(u32)>& inFlight);
 
+    // A single voxel changed (after ServerWorld::setVoxel): send `blockUpdate` to every client that
+    // already has the column and mark the new version as delivered, so the column isn't re-sent.
+    // Clients that receive the column later get it as ChunkData (version > 0). Returns recipients.
+    size_t notifyEdit(ColumnCoord col, const net::Packet& blockUpdate, const SendFn& send);
+
     u8 radiusFor(u32 clientId) const;
     size_t sentColumns(u32 clientId) const;
     const StreamStats& stats() const { return m_stats; }

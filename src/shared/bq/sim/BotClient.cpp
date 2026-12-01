@@ -1,5 +1,7 @@
 #include "bq/sim/BotClient.h"
 
+#include "bq/sim/NodeIndex.h"
+
 #include "bq/schema/Chunk.h"
 #include "bq/sim/PlayerSim.h"
 
@@ -67,6 +69,45 @@ void BotClient::handle(const net::Packet& p) {
                 ++m_stats.despawns;
             }
             break;
+        case net::MessageType::InventoryState:
+        case net::MessageType::InventoryDelta:
+            if (auto u = net::decodeInventoryUpdate(p)) {
+                if (u->full) m_inventory = Inventory{};
+                for (auto& sl : u->slots) m_inventory.set(sl.ref, std::move(sl.content));
+                m_inventory.takeDirty();
+                m_haveInventory = true;
+                ++m_stats.inventoryUpdates;
+            }
+            break;
+        case net::MessageType::ActionResult:
+            if (auto r = net::decodeActionResult(p)) {
+                ++m_stats.actionResults;
+                if (!r->ok) ++m_stats.actionFailures;
+                m_results[r->requestId] = *r;
+            }
+            break;
+        case net::MessageType::PlayerStats:
+            if (auto st = net::decodePlayerStats(p)) m_playerStats = st->stats;
+            break;
+        case net::MessageType::EntityAppearance:
+            if (auto a = net::decodeEntityAppearance(p)) {
+                ++m_stats.appearances;
+                m_appearances[a->id] = std::move(*a);
+            }
+            break;
+        case net::MessageType::GatherProgress:
+            if (auto g = net::decodeGatherProgress(p); g && g->state != net::GatherState::Active) {
+                (g->state == net::GatherState::Done ? m_stats.gathersDone : m_stats.gathersCancelled)++;
+                m_gathering = false;
+                m_gatherTarget.reset();
+            }
+            break;
+        case net::MessageType::BlockUpdate:
+            if (auto b = net::decodeBlockUpdate(p)) {
+                ++m_stats.blockUpdates;
+                if (m_blockUpdates.size() < 4096) m_blockUpdates.push_back(*b);
+            }
+            break;
         case net::MessageType::ColumnInfo:
             if (auto c = net::decodeColumnInfo(p)) (c->hasHashes ? m_stats.hashInfos : m_stats.generateTokens)++;
             break;
@@ -102,7 +143,45 @@ void BotClient::pickWaypoint() {
     m_sprint = unit(m_rng) < 0.3f;
 }
 
+void BotClient::thinkGather(double now) {
+    std::uniform_real_distribution<double> jitter(4.0, 10.0);
+    if (m_gathering) {
+        if (now > m_gatherTimeout) { // no answer: give up on this one
+            m_gathering = false;
+            m_gatherTarget.reset();
+            m_nextGatherAt = now + jitter(m_rng);
+        }
+        m_pauseUntil = now + 0.2; // stand still while gathering
+        return;
+    }
+    if (!m_gatherTarget) {
+        if (now < m_nextGatherAt || !m_conn.welcome()) return;
+        m_nextGatherAt = now + jitter(m_rng);
+        m_gatherTarget = m_cfg.nodes->nearest(m_conn.welcome()->worldSeed, m_position, 24.0f);
+        if (!m_gatherTarget) return;
+    }
+    const glm::vec2 node{static_cast<float>(m_gatherTarget->x) + 0.5f, static_cast<float>(m_gatherTarget->z) + 0.5f};
+    const glm::vec2 here{m_position.x, m_position.z};
+    if (glm::length(node - here) < 2.5f) {
+        sendAction(net::ActionKind::GatherStart, {m_gatherTarget->x, m_gatherTarget->y, m_gatherTarget->z});
+        ++m_stats.gathersStarted;
+        m_gathering = true;
+        m_gatherTimeout = now + 10.0;
+        m_pauseUntil = now + 0.2;
+    } else {
+        m_waypoint = node;
+    }
+}
+
 void BotClient::think(double now) {
+    if (m_cfg.nodes) {
+        thinkGather(now);
+        if (m_gatherTarget) {
+            const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
+            if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
+            return;
+        }
+    }
     const glm::vec2 here{m_position.x, m_position.z};
     if (glm::length(m_waypoint - here) < 3.0f || m_waypoint == glm::vec2(0.0f)) {
         pickWaypoint();
@@ -128,9 +207,31 @@ void BotClient::think(double now) {
     if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y); // yaw 0 = north (-Z)
 }
 
+u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs) {
+    net::PlayerAction a;
+    a.requestId = m_nextRequest++;
+    a.kind = kind;
+    a.ints = std::move(ints);
+    a.strs = std::move(strs);
+    m_conn.send(net::Channel::Control, net::encode(a), true);
+    return a.requestId;
+}
+
+std::optional<net::ActionResult> BotClient::result(u32 requestId) const {
+    auto it = m_results.find(requestId);
+    if (it == m_results.end()) return std::nullopt;
+    return it->second;
+}
+
+const net::EntityAppearance* BotClient::appearanceOf(net::NetId id) const {
+    auto it = m_appearances.find(id);
+    return it == m_appearances.end() ? nullptr : &it->second;
+}
+
 net::InputCommand BotClient::makeCommand(double now) {
     net::InputCommand c;
     c.yaw = net::quantizeYaw16(m_yaw);
+    if (m_cfg.stationary) return c;
     if (now >= m_pauseUntil) {
         c.moveY = 127;
         if (m_sprint) c.buttons |= net::kButtonSprint;

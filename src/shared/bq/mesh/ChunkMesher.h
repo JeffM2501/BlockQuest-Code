@@ -11,7 +11,9 @@
 //
 // Vertex format (8 bytes), see docs/WORLD_ENGINE.md:
 //   a: x(9) y(9) z(9) chunk-local position in 1/8 m units, normal index(4)
-//   b: material(12) sky(4, 0..15) ao(2, 0 = darkest .. 3 = open)
+//   b: material(12) sky(4, 0..15) ao(2, 0 = darkest .. 3 = open) topHeight(3, quarters 1..4,
+//      0 = 4: lets side faces of partial blocks crop their texture from the top) cross(1, plant
+//      sprite) uv(2, explicit corner UV for sprites)
 #include "bq/schema/Chunk.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
@@ -77,6 +79,9 @@ struct DecodedVertex {
     int ao;
     int sky;
     MaterialId material;
+    int topHeight; // quarters, 1..4
+    bool cross;
+    int u, v;
 };
 DecodedVertex decodeVertex(MeshVertex v);
 

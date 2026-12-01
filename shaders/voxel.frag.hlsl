@@ -7,8 +7,13 @@
 // silently wrong on D3D12). See docs/SHADERS.md.
 //   g_materials: per material 32 bytes = float4 color (linear RGB), float4 params (x tint, y emissive)
 //   g_lights:    per light    32 bytes = float4 posRadius, float4 colorIntensity (flicker applied)
-ByteAddressBuffer g_materials : register(t0, space2);
-ByteAddressBuffer g_lights    : register(t1, space2);
+// Block texture atlas (ADR-0012): sampled texture first, then the storage buffers (SDL_GPU order).
+Texture2D<float4> g_atlas   : register(t0, space2);
+SamplerState      g_sampler : register(s0, space2);
+ByteAddressBuffer g_materials : register(t1, space2);
+ByteAddressBuffer g_lights    : register(t2, space2);
+// Per (material, face): float4 {u0, v0, tile size in UV, flags (1 = textured, 2 = cutout)}.
+ByteAddressBuffer g_lookup    : register(t3, space2);
 
 struct Material
 {
@@ -57,7 +62,17 @@ struct PSIn
     float  ao       : TEXCOORD2;
     float  sky      : TEXCOORD3;
     nointerpolation uint material : TEXCOORD4;
+    nointerpolation uint normalIdx : TEXCOORD5;
+    nointerpolation uint topCross  : TEXCOORD6;
+    float2 spriteUV : TEXCOORD7;
 };
+
+// Mesh normal index -> texture face: E W Top Bottom S N, then the 4 slope normals -> Slope.
+uint textureFace(uint normalIdx, bool cross)
+{
+    if (cross) return 7u;
+    return normalIdx >= 6u ? 6u : normalIdx;
+}
 
 float hash13(float3 p)
 {
@@ -82,6 +97,37 @@ float4 main(PSIn i) : SV_Target0
     const float3 voxel = floor(i.world - n * 0.01);
     const float h = hash13(voxel + float(i.material) * 0.173);
     float3 albedo = mat.color.rgb * (1.0 + (h - 0.5) * 2.0 * mat.params.x);
+
+    // ---- block texture from the runtime atlas ------------------------------------------------
+    const bool cross = (i.topCross >> 3) != 0u;
+    const uint face = textureFace(i.normalIdx, cross);
+    const float4 tile = asfloat(g_lookup.Load4((i.material * 8u + face) * 16u));
+    // Face-local UVs from world position. v counts down from the top of the block, so
+    // partial-height blocks crop their side texture instead of squashing it.
+    const uint hq = (i.topCross & 7u) == 0u ? 4u : (i.topCross & 7u);
+    const float top = voxel.y + float(hq) * 0.25;
+    const float3 w = i.world;
+    float2 uv;
+    float2 cont; // continuous version for gradients (no per-voxel jumps)
+    if (cross)                      { uv = i.spriteUV; cont = uv; }
+    else if (i.normalIdx == 0u)     { uv = float2(-w.z, top - w.y); cont = float2(-w.z, -w.y); }
+    else if (i.normalIdx == 1u)     { uv = float2( w.z, top - w.y); cont = float2( w.z, -w.y); }
+    else if (i.normalIdx == 4u)     { uv = float2( w.x, top - w.y); cont = float2( w.x, -w.y); }
+    else if (i.normalIdx == 5u)     { uv = float2(-w.x, top - w.y); cont = float2(-w.x, -w.y); }
+    else if (i.normalIdx <= 3u)     { uv = float2( w.x, w.z); cont = uv; }
+    else if (i.normalIdx <= 7u)     { uv = float2( w.z, w.x); cont = uv; } // slope rising along x
+    else                            { uv = float2( w.x, w.z); cont = uv; } // slope rising along z
+    // Gradients are taken outside any branch (uniform control flow).
+    const float2 dx = ddx(cont) * tile.z, dy = ddy(cont) * tile.z;
+    if (tile.w >= 1.0)
+    {
+        const float2 local = cross ? saturate(uv) * 0.999 : frac(uv);
+        const float4 tex = g_atlas.SampleGrad(g_sampler, tile.xy + local * tile.z, dx, dy);
+        const bool cutout = cross || fmod(tile.w, 4.0) >= 2.0;
+        if (cutout && tex.a < 0.5) discard;
+        // Opaque blocks fill transparent texels (e.g. leaves) with the block colour.
+        albedo = (cutout ? tex.rgb : lerp(mat.color.rgb, tex.rgb, tex.a)) * (1.0 + (h - 0.5) * 0.6 * mat.params.x);
+    }
 
     // Smooth AO curve; sky visibility gates sun and sky light (caves go dark).
     const float ao = lerp(0.28, 1.0, i.ao * i.ao * (3.0 - 2.0 * i.ao));

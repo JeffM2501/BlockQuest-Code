@@ -5,6 +5,15 @@
 
 namespace bq::sim {
 
+CharacterParams scaledParams(const CharacterParams& base, float moveSpeed, float jumpPower) {
+    CharacterParams p = base;
+    p.walkSpeed *= moveSpeed;
+    p.sprintSpeed *= moveSpeed;
+    p.jumpSpeed *= jumpPower;
+    return p;
+}
+
+
 CharacterInput toCharacterInput(const net::InputCommand& cmd) {
     CharacterInput in;
     in.move = {static_cast<float>(cmd.moveX) / 127.0f, static_cast<float>(cmd.moveY) / 127.0f};

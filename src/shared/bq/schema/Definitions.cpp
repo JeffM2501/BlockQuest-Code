@@ -6,6 +6,30 @@
 
 namespace bq {
 
+std::string resolveFaceTextures(const std::vector<std::pair<std::string, std::string>>& keys,
+                                std::array<std::string, kTextureFaces>& out) {
+    out = {};
+    // Least to most specific; each level overrides the previous.
+    static const std::pair<const char*, std::vector<int>> levels[] = {
+        {"all", {0, 1, 2, 3, 4, 5, 6, 7}},
+        {"sides", {0, 1, 4, 5, 7}},
+        {"top", {2, 6}}, // the slope defaults to the top texture
+        {"bottom", {3}},
+        {"east", {0}}, {"west", {1}}, {"south", {4}}, {"north", {5}},
+        {"slope", {6}},
+    };
+    for (const auto& [k, _] : keys) {
+        bool known = false;
+        for (const auto& [name, faces] : levels) known |= k == name;
+        if (!known) return "unknown textures key '" + k + "' (all, sides, top, bottom, north, south, east, west, slope)";
+    }
+    for (const auto& [name, faces] : levels)
+        for (const auto& [k, v] : keys)
+            if (k == name)
+                for (int f : faces) out[static_cast<size_t>(f)] = v;
+    return {};
+}
+
 std::optional<u32> parseColor(std::string_view s) {
     if (s.size() != 7 && s.size() != 9) return std::nullopt;
     if (s[0] != '#') return std::nullopt;
@@ -60,6 +84,9 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             c.network.auditIntervalSeconds = n.value("audit_interval_seconds", c.network.auditIntervalSeconds);
             c.network.spawnRadius = n.value("spawn_radius", c.network.spawnRadius);
         }
+        if (j.contains("player_stats") && j["player_stats"].is_object())
+            for (const auto& [k, v] : j["player_stats"].items())
+                if (v.is_number()) c.playerStats[k] = v.get<double>();
         if (j.contains("load_test")) {
             const auto& l = j["load_test"];
             c.loadTest.tickAvgMs = l.value("tick_avg_ms", c.loadTest.tickAvgMs);
@@ -122,11 +149,24 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText) {
         const std::string render = b.value("render", std::string(d.id == 0 ? "none" : "cube"));
         if (render == "cube") d.render = BlockRender::Cube;
         else if (render == "post") d.render = BlockRender::Post;
+        else if (render == "cross") d.render = BlockRender::Cross;
         else if (render == "none") d.render = BlockRender::None;
-        else { res.errors.push_back(d.name + ": render must be cube, post or none"); continue; }
+        else { res.errors.push_back(d.name + ": render must be cube, post, cross or none"); continue; }
         if (b.contains("post_size") && b["post_size"].is_array() && b["post_size"].size() == 2) {
             d.postWidth = b["post_size"][0].get<float>();
             d.postHeight = b["post_size"][1].get<float>();
+        }
+        if (b.contains("textures")) {
+            const auto& t = b["textures"];
+            if (!t.is_object()) { res.errors.push_back(d.name + ": textures must be an object"); continue; }
+            std::vector<std::pair<std::string, std::string>> keys;
+            bool ok = true;
+            for (const auto& [k, v] : t.items()) {
+                if (!v.is_string()) { ok = false; break; }
+                keys.emplace_back(k, v.get<std::string>());
+            }
+            if (!ok) { res.errors.push_back(d.name + ": texture ids must be strings"); continue; }
+            if (auto err = resolveFaceTextures(keys, d.faceTextures); !err.empty()) { res.errors.push_back(d.name + ": " + err); continue; }
         }
         if (d.tintNoise < 0.0f || d.tintNoise > 0.5f) { res.errors.push_back(d.name + ": tint_noise must be 0..0.5"); continue; }
         if (b.contains("light")) {
@@ -144,41 +184,47 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText) {
             if (light.radius <= 0.0f || light.radius > 32.0f) { res.errors.push_back(d.name + ": light.radius must be 0..32"); continue; }
             d.light = light;
         }
+        d.replaceable = b.value("replaceable", false);
+        if (d.replaceable && d.solid) { res.errors.push_back(d.name + ": replaceable blocks must not be solid"); continue; }
+        if (b.contains("gather")) {
+            const auto& g = b["gather"];
+            if (!g.is_object()) { res.errors.push_back(d.name + ": gather must be an object"); continue; }
+            GatherDef gd;
+            gd.seconds = g.value("seconds", gd.seconds);
+            gd.depleted = g.value("depleted", gd.depleted);
+            gd.regrowSeconds = g.value("regrow_seconds", gd.regrowSeconds);
+            gd.tool = g.value("tool", gd.tool);
+            gd.toolRequired = g.value("tool_required", gd.toolRequired);
+            bool bad = false;
+            for (const auto& dr : g.value("drops", nlohmann::json::array())) {
+                GatherDrop drop;
+                drop.item = dr.at("item").get<std::string>();
+                drop.min = dr.value("min", 1u);
+                drop.max = dr.value("max", drop.min);
+                drop.chance = dr.value("chance", 1.0f);
+                if (drop.max < drop.min || drop.max > 64 || drop.chance <= 0.0f || drop.chance > 1.0f) bad = true;
+                gd.drops.push_back(std::move(drop));
+            }
+            if (bad || gd.drops.empty() || gd.seconds <= 0.0f || gd.seconds > 60.0f || gd.regrowSeconds < 0.0f) {
+                res.errors.push_back(d.name + ": gather needs drops (min <= max <= 64, chance 0..1), seconds 0..60, regrow_seconds >= 0");
+                continue;
+            }
+            d.gather = std::move(gd);
+        }
+        if (b.contains("loot")) {
+            const auto& l = b["loot"];
+            LootSourceDef ld;
+            ld.table = l.at("table").get<std::string>();
+            ld.opened = l.value("opened", std::string());
+            ld.refillSeconds = l.value("refill_seconds", ld.refillSeconds);
+            if (ld.table.empty() || ld.opened.empty()) { res.errors.push_back(d.name + ": loot needs table and opened"); continue; }
+            d.loot = std::move(ld);
+        }
         if (!seenIds.insert(d.id).second) { res.errors.push_back(d.name + ": duplicate id"); continue; }
         if (!seenNames.insert(d.name).second) { res.errors.push_back(d.name + ": duplicate name"); continue; }
         res.items.push_back(std::move(d));
     } catch (const nlohmann::json::exception& e) {
         res.errors.push_back(std::string("block has a field of the wrong type: ") + e.what());
-    }
-    return res;
-}
-
-ParseResult<ItemDef> parseItemDefs(std::string_view jsonText) {
-    ParseResult<ItemDef> res;
-    auto j = nlohmann::json::parse(jsonText, nullptr, false);
-    if (j.is_discarded() || !j.contains("items") || !j["items"].is_array()) {
-        res.errors.push_back("expected { \"items\": [...] }");
-        return res;
-    }
-    std::set<std::string> seen;
-    for (const auto& it : j["items"]) {
-        ItemDef d;
-        if (!it.contains("id") || !it["id"].is_string()) { res.errors.push_back("item needs string 'id'"); continue; }
-        d.id = it["id"].get<std::string>();
-        d.name = it.value("name", d.id);
-        auto slot = equipSlotFromString(it.value("slot", std::string("none")));
-        if (!slot) { res.errors.push_back(d.id + ": unknown slot"); continue; }
-        d.slot = *slot;
-        d.tier = it.value("tier", d.tier);
-        if (it.contains("stats") && it["stats"].is_object())
-            for (const auto& [k, v] : it["stats"].items())
-                if (v.is_number()) d.stats[k] = v.get<float>();
-        if (it.contains("parts") && it["parts"].is_array())
-            for (const auto& p : it["parts"])
-                if (p.is_string()) d.parts.push_back(p.get<std::string>());
-        d.script = it.value("script", std::string());
-        if (!seen.insert(d.id).second) { res.errors.push_back(d.id + ": duplicate id"); continue; }
-        res.items.push_back(std::move(d));
     }
     return res;
 }

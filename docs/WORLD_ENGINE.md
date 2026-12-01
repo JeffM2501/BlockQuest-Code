@@ -74,6 +74,10 @@ and the **column-top height** of every column in that 34 × 34 area.
   is two triangles; the sides are trapezoids or triangles; the bottom is a quad. Each is culled with
   `faceOccluded`.
 - **Posts:** a centred box (`post_size`). Emissive posts are emitted as `MeshLight`s.
+- **Cross plants (Stage 3):** `render: "cross"` blocks emit two diagonal quads, each in both
+  windings, with sprite corner bits for the texture. They never occlude neighbours. Emissive ones
+  (amethyst) are lights too. A plant on a partial block is lowered onto the partial's top surface
+  (except at a chunk's bottom row, where positions can't go negative).
 - **Ambient occlusion:** the classic per-vertex 3-neighbour rule (`side1 && side2 ? 0 : 3 − count`).
   Sloped tops count a neighbour as occluding if it rises above the vertex. Quads flip their split
   diagonal to avoid AO anisotropy.
@@ -85,8 +89,13 @@ Vertex format, 8 bytes:
 ```
 a: x(9) y(9) z(9)   chunk-local position in 1/8 m (every shape and post corner lands on this grid)
    normal(4)        index into kMeshNormals: ±X ±Y ±Z, then 4 45° slope normals
-b: material(12) sky(4) ao(2)
+b: material(12) sky(4) ao(2) topHeight(3) cross(1) spriteUV(2)
 ```
+
+`topHeight` (Stage 3) is the cell's top in quarters (0 means a full 4), set on the sides of
+partial and sloped cells, so the shader crops side textures from the top. `cross` and `spriteUV`
+mark plant quads. Textures don't change the vertex size: UVs come from world position plus a
+lookup buffer (see [TEXTURES.md](TEXTURES.md), ADR-0012).
 
 ## Streaming (`client/world/ClientWorld`)
 
@@ -105,6 +114,10 @@ b: material(12) sky(4) ao(2)
   generates only announced columns (with the server's seed) and checks them against server
   hashes. Columns the server sends as `ChunkData` replace the generated chunk and remesh it and
   its neighbours, and `ColumnUnload` drops columns. See [NETCODE.md](NETCODE.md#hybrid-hash-verified-chunk-streaming-chunkstreamerh-adr-0009).
+- **Single-voxel edits (Stage 3):** a `BlockUpdate` (gathering, chests, props) edits the voxel in
+  a copy of the column, keeps the edited chunk as a server override, and remeshes the chunk and its
+  neighbours. If the column is still generating, the client requests that chunk from the server
+  instead (ADR-0013).
 
 ## Rendering (`client/gpu/Renderer`)
 

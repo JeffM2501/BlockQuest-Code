@@ -48,12 +48,20 @@ void ClientApp::beginOnlineSession() {
     m_spawned = true;
     m_online = true;
     m_netRates = {};
+    m_game.inv = Inventory{};
+    m_game.haveInventory = false;
+    m_game.appearances.clear();
+    m_game.gather.reset();
+    m_params = m_baseParams;
 }
 
 void ClientApp::endOnlineSession() {
     BQ_LOG_INFO("client", "offline: back to local generation");
     m_online = false;
     m_remotes.clear();
+    m_game.haveInventory = false;
+    m_game.appearances.clear();
+    m_params = m_baseParams;
     m_world->setNetworkMode(false);
     const glm::vec3 keep = m_player.position;
     startWorld(m_world->seed());
@@ -110,7 +118,7 @@ void ClientApp::handleNetMessages(double now) {
                     m_predictor.correct(c->position, c->inputSeq);
                 }
                 break;
-            default: break;
+            default: handleGameplayMessage(*type, p); break;
         }
     }
 }
@@ -128,7 +136,7 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
         cmd.moveY = static_cast<i8>(fwd * 127);
         cmd.moveX = static_cast<i8>(side * 127);
         if (keys[SDL_SCANCODE_SPACE]) cmd.buttons |= net::kButtonJump | net::kButtonFlyUp;
-        if (keys[SDL_SCANCODE_LCTRL] || keys[SDL_SCANCODE_C]) cmd.buttons |= net::kButtonFlyDown;
+        if (keys[SDL_SCANCODE_LCTRL]) cmd.buttons |= net::kButtonFlyDown; // C opens crafting (Stage 3)
         if (keys[SDL_SCANCODE_LSHIFT]) cmd.buttons |= net::kButtonSprint;
     }
     if (m_wantFly && allowFly) cmd.buttons |= net::kButtonFly;
@@ -177,7 +185,13 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
     for (const auto& [id, e] : m_remotes.entities()) {
         const auto& s = e.current;
         if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
-        if (view.avatars.size() + 3 > kMaxAvatarInstances) break;
+        const auto look = m_game.appearances.find(id);
+        size_t gearBoxes = 0;
+        if (look != m_game.appearances.end())
+            for (const auto& slot : look->second.slots)
+                for (const auto& part : slot.parts)
+                    if (const PartDef* pd = m_content.items.partByHash(part.part)) gearBoxes += pd->visuals.size();
+        if (view.avatars.size() + 3 + gearBoxes > kMaxAvatarInstances) break;
         auto part = [&](glm::vec3 offset, glm::vec3 size, float shade) {
             AvatarInstance a{};
             a.posYaw[0] = s.position.x;
@@ -196,7 +210,88 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
         part({0.0f, 0.7f, 0.0f}, {0.6f, 1.4f, 0.42f}, 1.0f);    // body
         part({0.0f, 1.62f, 0.0f}, {0.44f, 0.44f, 0.44f}, 1.15f); // head
         part({0.0f, 1.58f, -0.27f}, {0.14f, 0.1f, 0.1f}, 0.35f); // facing nub (north = forward)
+        if (look != m_game.appearances.end()) appendGearBoxes(view.avatars, s.position, s.yaw, look->second);
     }
+}
+
+// Avatar attach points in entity space (feet at the origin, facing -Z, +X = right hand side).
+// Part visual boxes (data/items/parts.json) are offset from these. Stage 7 replaces the boxes with
+// models driven by the same appearance data.
+static glm::vec3 attachPoint(const std::string& name) {
+    if (name == "head") return {0.0f, 1.62f, 0.0f};
+    if (name == "neck") return {0.0f, 1.38f, -0.05f};
+    if (name == "chest") return {0.0f, 1.05f, 0.0f};
+    if (name == "legs") return {0.0f, 0.42f, 0.0f};
+    if (name == "feet") return {0.0f, 0.08f, 0.0f};
+    if (name == "hand_r") return {0.38f, 0.72f, -0.14f};
+    if (name == "hand_l") return {-0.38f, 0.72f, -0.14f};
+    if (name == "finger") return {0.4f, 0.64f, -0.14f};
+    if (name == "back") return {0.0f, 1.0f, 0.26f};
+    return {0.0f, 1.0f, 0.0f};
+}
+
+void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const {
+    const ItemDatabase& db = m_content.items;
+    for (const auto& slot : look.slots) {
+        const float upgradeGlow = 1.0f + 0.05f * static_cast<float>(slot.upgrade);
+        for (const auto& part : slot.parts) {
+            const PartDef* pd = db.partByHash(part.part);
+            const MaterialDef* m = db.materialByHash(part.material);
+            if (!pd || !m) continue;
+            for (const auto& box : pd->visuals) {
+                if (out.size() >= kMaxAvatarInstances) return;
+                const glm::vec3 o = attachPoint(box.attach) + box.offset;
+                AvatarInstance a{};
+                a.posYaw[0] = pos.x;
+                a.posYaw[1] = pos.y;
+                a.posYaw[2] = pos.z;
+                a.posYaw[3] = yaw;
+                a.offset[0] = o.x;
+                a.offset[1] = o.y;
+                a.offset[2] = o.z;
+                a.size[0] = box.size.x;
+                a.size[1] = box.size.y;
+                a.size[2] = box.size.z;
+                putColor(a.color, m->color, static_cast<float>(box.shade) * upgradeGlow);
+                out.push_back(a);
+            }
+        }
+    }
+}
+
+void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const {
+    if (m_game.appearances.empty()) return;
+    struct Cand { float d2; GpuPointLight light; };
+    std::vector<Cand> cands;
+    auto add = [&](const glm::vec3& feet, const net::EntityAppearance& a) {
+        if (!a.light || a.lightRadius <= 0.0f) return;
+        const glm::vec3 p = feet + glm::vec3(0.0f, 1.3f, 0.0f);
+        const glm::vec3 d = p - eye;
+        if (glm::dot(d, d) > 96.0f * 96.0f) return;
+        GpuPointLight g{};
+        g.posRadius[0] = p.x;
+        g.posRadius[1] = p.y;
+        g.posRadius[2] = p.z;
+        g.posRadius[3] = std::min(a.lightRadius * 1.6f, 24.0f);
+        g.colorIntensity[0] = static_cast<float>((a.light >> 24) & 0xFF) / 255.0f;
+        g.colorIntensity[1] = static_cast<float>((a.light >> 16) & 0xFF) / 255.0f;
+        g.colorIntensity[2] = static_cast<float>((a.light >> 8) & 0xFF) / 255.0f;
+        g.colorIntensity[3] = 1.6f;
+        cands.push_back({glm::dot(d, d), g});
+    };
+    for (const auto& [id, e] : m_remotes.entities())
+        if (auto it = m_game.appearances.find(id); it != m_game.appearances.end()) add(e.current.position, it->second);
+    if (m_online && m_net.welcome())
+        if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) add(m_player.position, it->second);
+    if (cands.empty()) return;
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    // Player glows go first (they move, so they matter more than distant torches); the farthest
+    // block lights make room.
+    std::vector<GpuPointLight> merged;
+    for (const auto& c : cands) merged.push_back(c.light);
+    for (const auto& l : lights) merged.push_back(l);
+    if (merged.size() > kMaxPointLights) merged.resize(kMaxPointLights);
+    lights = std::move(merged);
 }
 
 void ClientApp::drawNameTags(const FrameView& view) {

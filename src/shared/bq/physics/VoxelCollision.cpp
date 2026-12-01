@@ -114,9 +114,11 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
     float tEnter = 0.0f;
     while (tEnter <= maxDistance) {
         const Voxel v = m_sampler.voxelAt(cell.x, cell.y, cell.z);
-        const bool rendered = !v.isEmpty() && (!m_blocks || m_blocks->render(v.material()) != BlockRender::None);
+        // Decoration (replaceable foliage) doesn't stop the ray: you aim through grass.
+        const bool rendered = !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None &&
+                                                            !m_blocks->def(v.material()).replaceable));
         if (rendered) {
-            const ShapeGeom g = (m_blocks && m_blocks->render(v.material()) == BlockRender::Post)
+            const ShapeGeom g = (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube)
                                     ? shapeGeom(Voxel::make(v.material()))
                                     : shapeGeom(v);
             const float tExit = std::min({tMax.x, tMax.y, tMax.z, maxDistance});

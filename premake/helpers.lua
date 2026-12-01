@@ -25,17 +25,20 @@ function bq_use_shared_deps()
         path.join(BQ.ExtDir, "glm"),
         path.join(BQ.ExtDir, "entt/include"),
         path.join(BQ.ExtDir, "nlohmann/include"),
+        path.join(BQ.ExtDir, "stb"),
     }
     defines {
         "GLM_FORCE_DEPTH_ZERO_TO_ONE",
         "GLM_FORCE_RADIANS",
         "SOL_ALL_SAFETIES_ON=1",
+        "SOL_USING_CXX_LUA=1", -- Lua is built as C++ (premake/deps.lua)
+        "SOL_PRINT_ERRORS=0",  -- ScriptHost logs script errors itself
     }
 end
 
 -- Libraries Shared depends on; executables must link them too.
 function bq_link_shared_deps()
-    links { "enet", "lua" }
+    links { "enet", "lua", "stb" }
     filter "system:windows"
         links { "ws2_32", "winmm" }
     filter "system:linux"
