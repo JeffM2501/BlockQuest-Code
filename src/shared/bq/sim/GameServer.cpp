@@ -10,9 +10,7 @@
 
 namespace bq::sim {
 
-namespace {
-
-u32 colorFor(std::string_view name) {
+u32 playerColorFor(std::string_view name) {
     // Bright, distinct colours from the name (hue from the hash).
     const float h = static_cast<float>(fnv1a64(name) % 360u) / 60.0f;
     const float s = 0.65f, v = 0.95f;
@@ -23,6 +21,8 @@ u32 colorFor(std::string_view name) {
     auto to8 = [&](float f) { return static_cast<u32>(std::lround((f + m) * 255.0f)) & 0xFFu; };
     return (to8(r) << 24) | (to8(g) << 16) | (to8(b) << 8) | 0xFFu;
 }
+
+namespace {
 
 ColumnCoord columnOf(const glm::vec3& p) {
     return {floorDiv(floorToInt(p.x), kChunkSize), floorDiv(floorToInt(p.z), kChunkSize)};
@@ -87,7 +87,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
         if (m_nextEntity == 0) m_nextEntity = 1;
     } while (p.id == 0 || m_byEntity.contains(p.id));
     p.name = c.name;
-    p.color = colorFor(c.name);
+    p.color = playerColorFor(c.name);
     p.sim.state.position = spawnPoint(c);
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
     initPlayerItems(p);

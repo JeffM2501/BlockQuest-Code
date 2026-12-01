@@ -1,0 +1,34 @@
+@echo off
+rem Play test: builds Dev (incremental), starts a local server in its own window, then a client.
+rem A workbench, forge and runeforge appear a few metres ahead of you (north) when you join.
+rem   play_test.bat          players join with the starter kit (materials, stations, runes)
+rem   play_test.bat gear     also join fully equipped
+rem   play_test.bat fresh    empty inventory, gather everything yourself
+rem Close the client, then close the server window (or press Ctrl+C in it).
+setlocal
+cd /d "%~dp0"
+
+set "KIT=--starter-kit"
+if /i "%~1"=="gear"  set "KIT=--starter-kit --demo-gear"
+if /i "%~1"=="fresh" set "KIT="
+
+echo Building Dev (Server, Client)...
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Config Dev -Target Server,Client
+if errorlevel 1 (
+    echo Build failed.
+    pause
+    exit /b 1
+)
+
+set "BIN=%~dp0..\cache\build\bin\Dev-x64"
+
+echo Starting server...
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations %KIT%
+
+rem Give the server a moment to load content and open the port.
+timeout /t 3 /nobreak >nul
+
+echo Starting client...
+start "BlockQuest Client" /d "%~dp0" "%BIN%\Client\Client.exe" --connect 127.0.0.1:27015 --name Tester
+
+endlocal

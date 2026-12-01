@@ -71,6 +71,7 @@ bool ServerApp::init() {
     gc.scriptHotReload = !m_cli.has("no-hot-reload");
     if (m_cli.has("starter-kit")) gc.starterKit = sim::demoStarterKit();
     gc.demoGear = m_cli.has("demo-gear");
+    gc.spawnStations = m_cli.has("spawn-stations");
 #endif
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
                 gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");

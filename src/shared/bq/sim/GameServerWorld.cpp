@@ -101,7 +101,48 @@ void GameServer::finishGather(Player& p) {
                 net::encode(net::GatherProgress{c.x, c.y, c.z, 1.0f, static_cast<f32>(g.duration), net::GatherState::Done, got}), true);
 }
 
+bool GameServer::sinkableTerrain(const glm::ivec3& cell) const {
+    const BlockRegistry& blocks = m_content.blockRegistry;
+    const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+    if (v.isEmpty() || v.shape() == VoxelShape::Full) return false;
+    const BlockDef& def = blocks.def(v.material());
+    if (def.replaceable || def.gather || def.loot || m_props.contains(packCell(cell))) return false;
+    const Voxel below = m_world->voxelAt(cell.x, cell.y - 1, cell.z);
+    return !below.isEmpty() && below.shape() == VoxelShape::Full && blocks.opaqueCube(below.material());
+}
+
+// Dev play tests (--spawn-stations): a workbench, forge and runeforge 3 m north of the player
+// (the way a new client faces). World blocks, not props: nobody owns or can pick them up.
+void GameServer::placeStarterStations(Player& p) {
+    const BlockRegistry& blocks = m_content.blockRegistry;
+    const glm::vec3 pos = p.sim.state.position;
+    static const char* kStations[] = {"workbench", "forge", "runeforge"};
+    u32 placed = 0;
+    for (int i = 0; i < 3; ++i) {
+        const auto id = blocks.find(kStations[i]);
+        if (!id || nearStation(p, kStations[i])) continue;
+        const i32 x = floorToInt(pos.x) + (i - 1) * 2, z = floorToInt(pos.z) - 3;
+        // Highest solid, non-plant block in a band around the player's height.
+        for (i32 y = floorToInt(pos.y) + 4; y >= floorToInt(pos.y) - 8; --y) {
+            const Voxel v = m_world->voxelAt(x, y, z);
+            if (v.isEmpty() || blocks.def(v.material()).replaceable) continue;
+            const glm::ivec3 cell = sinkableTerrain({x, y, z}) ? glm::ivec3{x, y, z} : glm::ivec3{x, y + 1, z};
+            if (editVoxel(cell, Voxel::make(*id))) ++placed;
+            break;
+        }
+    }
+    if (placed > 0) {
+        message(p, "Play test: a workbench, forge and runeforge are just ahead of you");
+        BQ_LOG_INFO("server", "{}: placed {} play-test stations", p.name, placed);
+    }
+}
+
 void GameServer::tickWorldGameplay(double now) {
+    for (auto& [_, p] : m_players)
+        if (p.stationsPending && p.settled) {
+            p.stationsPending = false;
+            placeStarterStations(p);
+        }
     for (auto& [_, p] : m_players) {
         auto& g = p.gather;
         if (!g.active) continue;
@@ -189,16 +230,21 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
         }
         case net::ActionKind::PlaceProp: {
             const int slot = a.intAt(0, -1);
-            const glm::ivec3 at{a.intAt(1), a.intAt(2), a.intAt(3)};
+            const glm::ivec3 cellArg{a.intAt(1), a.intAt(2), a.intAt(3)};
             const auto* st = Inventory::isBag(slot) ? std::get_if<ItemStack>(&p.inv.at(slot)) : nullptr;
             const StackItemDef* item = st ? db.item(st->item) : nullptr;
             if (!item || item->category != ItemCategory::Prop) return fail(a, "Select a placeable item");
             const auto blockId = blocks.find(item->placeBlock);
             if (!blockId) return fail(a, "Can't place that");
             if (p.props >= kMaxProps) return fail(a, "You can have at most " + std::to_string(kMaxProps) + " props placed");
+            // Gentle terrain is mostly partial-height blocks: the prop takes the partial's place,
+            // standing on the full block beneath it.
+            glm::ivec3 at = cellArg;
+            if (sinkableTerrain({at.x, at.y - 1, at.z})) at.y -= 1;
             if (!inReach(p, at)) return fail(a, "Too far away");
-            const Voxel there = m_world->voxelAt(at.x, at.y, at.z);
+            const Voxel there = sinkableTerrain(at) ? Voxel::air() : m_world->voxelAt(at.x, at.y, at.z);
             if (!there.isEmpty() && !blocks.def(there.material()).replaceable) return fail(a, "Something is in the way");
+            const Voxel replaced = m_world->voxelAt(at.x, at.y, at.z);
             const Voxel below = m_world->voxelAt(at.x, at.y - 1, at.z);
             if (below.isEmpty() || below.shape() != VoxelShape::Full || !blocks.opaqueCube(below.material())) return fail(a, "Needs flat, solid ground");
             for (const auto& ps : m_generator->placer().placementsTouching(at.x - 4, at.z - 4, at.x + 4, at.z + 4))
@@ -213,7 +259,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
                 }
             const std::string itemId = item->id;
             if (!p.inv.take(itemId, {}, 1) || !editVoxel(at, Voxel::make(*blockId))) return fail(a, "Can't place that");
-            m_props[packCell(at)] = {p.name, itemId};
+            m_props[packCell(at)] = {p.name, itemId, replaced};
             ++p.props;
             return done(a, "Placed " + item->name);
         }
@@ -223,8 +269,9 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (it->second.owner != p.name) return fail(a, "That belongs to " + it->second.owner);
             if (!inReach(p, cell)) return fail(a, "Too far away");
             const std::string itemId = it->second.item;
+            const Voxel restore = it->second.replaced;
             if (p.inv.add({itemId, {}, 1}, db) > 0) return fail(a, "Bag full");
-            editVoxel(cell, Voxel::air());
+            editVoxel(cell, restore); // the terrain (or plant) it stood in
             m_props.erase(it);
             if (p.props > 0) --p.props;
             return done(a, "Picked up " + db.displayName(itemId));

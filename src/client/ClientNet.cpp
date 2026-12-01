@@ -3,6 +3,7 @@
 #include "ClientApp.h"
 
 #include "bq/core/Log.h"
+#include "bq/sim/GameServer.h"
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
@@ -130,7 +131,7 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     net::InputCommand cmd;
     cmd.yaw = net::quantizeYaw16(m_yaw);
     const bool* keys = SDL_GetKeyboardState(nullptr);
-    if (m_mouseCaptured && !m_bench.active) {
+    if (gameKeysEnabled()) {
         const int fwd = (keys[SDL_SCANCODE_W] ? 1 : 0) - (keys[SDL_SCANCODE_S] ? 1 : 0);
         const int side = (keys[SDL_SCANCODE_D] ? 1 : 0) - (keys[SDL_SCANCODE_A] ? 1 : 0);
         cmd.moveY = static_cast<i8>(fwd * 127);
@@ -150,7 +151,9 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
         ++produced;
         if (!m_world->columnReadyAt(m_predictor.state().position)) continue; // hold until our terrain exists
         m_playerPrev = m_player;
+        const CharacterState before = m_predictor.state();
         m_predictor.addCommand(cmd, collision, m_params, allowFly);
+        noteStep(before, m_predictor.state());
         if (++m_sinceSend >= 2) {
             m_net.send(net::Channel::State, net::encode(m_predictor.batch(6)), false);
             m_sinceSend = 0;
@@ -180,37 +183,51 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
 }
 
 void ClientApp::buildAvatars(FrameView& view, double now) {
-    if (!m_online && m_remotes.entities().empty()) return;
-    m_remotes.update(now);
-    for (const auto& [id, e] : m_remotes.entities()) {
-        const auto& s = e.current;
-        if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
-        const auto look = m_game.appearances.find(id);
+    // One avatar: body, head, facing nub, then gear boxes. False when the instance budget is full.
+    auto avatar = [&](const glm::vec3& pos, float yaw, u32 color, const net::EntityAppearance* look) {
         size_t gearBoxes = 0;
-        if (look != m_game.appearances.end())
-            for (const auto& slot : look->second.slots)
+        if (look)
+            for (const auto& slot : look->slots)
                 for (const auto& part : slot.parts)
                     if (const PartDef* pd = m_content.items.partByHash(part.part)) gearBoxes += pd->visuals.size();
-        if (view.avatars.size() + 3 + gearBoxes > kMaxAvatarInstances) break;
+        if (view.avatars.size() + 3 + gearBoxes > kMaxAvatarInstances) return false;
         auto part = [&](glm::vec3 offset, glm::vec3 size, float shade) {
             AvatarInstance a{};
-            a.posYaw[0] = s.position.x;
-            a.posYaw[1] = s.position.y;
-            a.posYaw[2] = s.position.z;
-            a.posYaw[3] = s.yaw;
+            a.posYaw[0] = pos.x;
+            a.posYaw[1] = pos.y;
+            a.posYaw[2] = pos.z;
+            a.posYaw[3] = yaw;
             a.offset[0] = offset.x;
             a.offset[1] = offset.y;
             a.offset[2] = offset.z;
             a.size[0] = size.x;
             a.size[1] = size.y;
             a.size[2] = size.z;
-            putColor(a.color, e.color, shade);
+            putColor(a.color, color, shade);
             view.avatars.push_back(a);
         };
         part({0.0f, 0.7f, 0.0f}, {0.6f, 1.4f, 0.42f}, 1.0f);    // body
         part({0.0f, 1.62f, 0.0f}, {0.44f, 0.44f, 0.44f}, 1.15f); // head
         part({0.0f, 1.58f, -0.27f}, {0.14f, 0.1f, 0.1f}, 0.35f); // facing nub (north = forward)
-        if (look != m_game.appearances.end()) appendGearBoxes(view.avatars, s.position, s.yaw, look->second);
+        if (look) appendGearBoxes(view.avatars, pos, yaw, *look);
+        return true;
+    };
+
+    // Our own body in third person, at the smoothed position the camera follows.
+    if (m_thirdPerson && !m_cameraOverride && m_spawned) {
+        const net::EntityAppearance* look = nullptr;
+        if (m_online && m_net.welcome())
+            if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) look = &it->second;
+        avatar(eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f), m_yaw, sim::playerColorFor(m_playerName), look);
+    }
+
+    if (!m_online && m_remotes.entities().empty()) return;
+    m_remotes.update(now);
+    for (const auto& [id, e] : m_remotes.entities()) {
+        const auto& s = e.current;
+        if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
+        const auto look = m_game.appearances.find(id);
+        if (!avatar(s.position, s.yaw, e.color, look != m_game.appearances.end() ? &look->second : nullptr)) break;
     }
 }
 

@@ -23,7 +23,7 @@ Start-Sleep -Milliseconds 500
 
 $clients = @()
 for ($i = 1; $i -le $Count; $i++) {
-    $a = @('--name', "bot$i", '--width', '640', '--height', '400', '--no-gpu-debug', '--no-capture')
+    $a = @('--name', "bot$i", '--width', '640', '--height', '400', '--no-gpu-debug')
     if ($Seconds -gt 0) { $a += @('--quit-after', $Seconds) }
     $clients += Start-Process $client -ArgumentList $a -PassThru `
         -RedirectStandardOutput "$logs\client$i-$stamp.log" -RedirectStandardError "$logs\client$i-$stamp.err.log"

@@ -91,9 +91,12 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
 - **Chests** are blocks with `loot`. **E** rolls the table into the bag, the block becomes the
   `opened` block, and it refills later.
 - **Props** (workbench, forge, runeforge, campfire, lantern): select one in the hotbar (1–9),
-  right-click to place against the targeted face, **X** to pick it back up. Placement needs air,
+  left-click in the world to place against the face under the crosshair, **X** to pick it back up. Placement needs air,
   flat solid ground, reach, nobody standing there, at most 8 props per player, and at least 2 m
-  outside every POI footprint. Only the owner can pick a prop up.
+  outside every POI footprint. Only the owner can pick a prop up. On partial-height or ramp
+  terrain (most gentle ground) the prop takes the partial's place, standing on the full block
+  beneath it; the ghost outline shows where, and picking the prop up restores the ground (or the
+  plant it replaced).
 - Every world change goes out as a small `BlockUpdate` (ADR-0013).
 
 ## Adding content (examples)
@@ -115,7 +118,7 @@ with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table 
 ## UI (Dear ImGui prototype)
 
 - **I** opens the inventory: bag grid, paper doll, stats (base vs final). Drag to move, shift-drag
-  to split, right-click to equip/unequip, drop on the bin to discard. Tooltips show stats, parts,
+  to split, right-click for a slot menu (hotbar shortcuts, equip/unequip, split), drop on the bin to discard. Tooltips show stats, parts,
   materials, affixes, upgrade level and Lua tooltip lines.
 - **C** opens crafting: Refine, Parts, Assemble (live stat preview from the shared calculator),
   Upgrade, Affix. It shows nearby stations; missing inputs are red.

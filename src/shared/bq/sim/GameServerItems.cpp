@@ -32,10 +32,13 @@ net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { retur
 } // namespace
 
 std::vector<ItemStack> demoStarterKit() {
-    return {{"oak_log", {}, 16},   {"pine_log", {}, 8},     {"iron_ore", {}, 24},       {"copper_ore", {}, 12},
+    // Placeables first: they land in bag slots 1-5, which are the hotbar.
+    return {{"workbench", {}, 1},  {"forge", {}, 1},        {"runeforge", {}, 1},       {"campfire_kit", {}, 2},
+            {"lantern_kit", {}, 2},
+            {"oak_log", {}, 16},   {"pine_log", {}, 8},     {"iron_ore", {}, 24},       {"copper_ore", {}, 12},
             {"coal", {}, 32},      {"clay", {}, 8},         {"hide", {}, 8},            {"flax", {}, 6},
-            {"amethyst_shard", {}, 8}, {"sapphire", {}, 2}, {"ruby", {}, 2},            {"workbench", {}, 1},
-            {"forge", {}, 1},      {"runeforge", {}, 1},    {"rune_swift", {}, 1},      {"rune_glowing", {}, 1}};
+            {"amethyst_shard", {}, 8}, {"sapphire", {}, 2}, {"ruby", {}, 2},
+            {"rune_swift", {}, 1}, {"rune_glowing", {}, 1}};
 }
 
 void GameServer::initGameplay() {
@@ -144,6 +147,7 @@ void GameServer::bindScriptApi() {
 
 void GameServer::initPlayerItems(Player& p) {
     p.params = m_simCfg.params;
+    p.stationsPending = m_cfg.spawnStations;
     for (const auto& s : m_cfg.starterKit) p.inv.add(s, m_content.items);
     if (m_cfg.demoGear) {
         // A full set in one of three material schemes, so crowds show the appearance variety.

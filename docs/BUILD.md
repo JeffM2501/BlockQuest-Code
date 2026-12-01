@@ -21,6 +21,7 @@
 | `run_tests.ps1 [-NoBuild] [doctest args]` | Builds + runs `Tests` |
 | `run_server.ps1 [-Public]` | Starts the server, bound to 127.0.0.1 unless `-Public` |
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
+| `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
 | `run_multi_client.ps1 -Count N [-Seconds S]` | Loopback server + N clients. Logs to `cache/logs`, and checks every client handshook and quit cleanly |
 | `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
@@ -37,16 +38,17 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
-`--starter-kit` (players join with materials, stations, runes) `--demo-gear` (players join fully equipped)
+`--starter-kit` (players join with stations and props on the hotbar, materials, runes) `--demo-gear` (players join fully equipped)
+`--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
-`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` `--no-capture` (don't grab the mouse)
+`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
-`--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
+`--third-person` `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
@@ -56,11 +58,15 @@ When connected, the client is server-authoritative: it predicts locally, the ser
 asks the server for fly mode (allowed by default on Dev servers).
 
 **Client controls:** WASD move, Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip,
-P / O next/previous POI, Tab or click to capture/release the mouse, Esc release, F1 toggle overlay.
+P / O next/previous POI, F1 toggle overlay. The cursor stays free for the UI; **hold the right
+mouse button to look** (the cursor hides and comes back where it was). V or F5 first/third person.
+Mouse wheel back leaves first person and pulls the camera out (1.5–8 m); wheel forward from the
+closest distance returns to first person. Keys drive the player unless a text field has focus.
 
 **Gameplay (connected, Stage 3):** I inventory, C crafting, hold E to gather a node or press E to
-open a chest, 1–9 select a hotbar slot, right-click to place the selected prop, X to pick up your
-prop. In the inventory: drag to move, shift-drag to split, right-click to equip/unequip.
+open a chest, 1–9 select a hotbar slot, left-click in the world to place the selected prop (at the crosshair), X to pick up your
+prop. In the inventory: drag to move, shift-drag to split, right-click for a menu (add to hotbar / put
+in hotbar slot N, which swaps; move to bag; equip/unequip; split stack).
 The overlay shows FPS + frame graph, position/biome, the block under the crosshair, streaming and
 GPU stats, the nearest POI with its markers, and settings (view radius, sun, FOV, wireframe).
 

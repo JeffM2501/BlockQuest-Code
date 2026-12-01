@@ -108,6 +108,39 @@ and station hints. Clicking through the whole
 loop (gather, craft at a placed workbench, equip) with mouse and keyboard has not been done by a
 person yet; the same loop runs in the loopback tests through the real protocol.
 
+## Play-test changes
+
+- **Smoothed steps:** auto-step and ground snap move the character 0.25–0.5 m in one physics
+  step, so walking down (or up) a partial block looked instant. Physics stays identical to the
+  server's; the client puts the jump into a render-only height offset that eases out over
+  ~0.2 s (camera and own body). Jumps, falls and flying are unaffected.
+- **Third-person camera** (brought forward from Stage 4's "toggleable first-person"): V or F5
+  toggles, over the right shoulder at 4 m (mouse wheel 1.5–8 m; scrolling back from first person
+  enters it, scrolling in past 1.5 m leaves it), pulled in when terrain is in the way and eased
+  back out. Your own avatar and gear are drawn. Targeting casts from the camera
+  through the crosshair but only accepts blocks within the server's reach of the player's head,
+  so what's outlined is what the server allows. `--third-person` starts in it.
+- **Couldn't place a workbench:** the starter kit put the stations in bag slots 12-14, outside the
+  hotbar (1-9), and placement refused partial-height ground, which covers most of the plains.
+  The kit now starts with the five placeables on hotbar 1-5. On partial or ramp terrain the prop
+  takes the partial's place, standing on the full block beneath (the ghost outline shows where),
+  and picking it up puts the ground back.
+- **`--spawn-stations`** (Dev): a workbench, forge and runeforge appear 3 m ahead of each joining
+  player once their ground has loaded. They are world blocks, not props.
+- **Inventory slot menu:** dragging had no item preview, so the hotbar was hard to fill. Right-click
+  now opens a menu: add to the first free hotbar slot, put in hotbar slot N (swaps; each entry
+  names what's there), move a hotbar item back to the bag, select, equip/unequip, split stack.
+  Each entry sends the existing Move/Equip actions. Drags also show the item's swatch now.
+- **Free cursor, right-button look:** with the mouse always captured, reaching the UI (debug
+  overlay, inventory) meant releasing it first, which was finicky. The cursor is now always free;
+  holding the right mouse button turns the camera (relative mode, cursor hidden, then put back
+  where it was). A right-button press over a window doesn't start looking, so window right-click
+  menus still work. Placing a prop moved to left-click in the world; targeting stays at the
+  crosshair. Keys reach the game unless a text field has focus, and ImGui keyboard navigation is
+  off so Space can't press a focused button. Tab capture and `--no-capture` are gone.
+- `play_test.bat` in `code/` builds Dev and starts a loopback server (spawned stations, starter
+  kit) and a client.
+
 ## Bugs found and fixed during the stage
 
 - **Optimised-build crash in the script tests:** `luaL_error` long-jumped over C++ frames in sol2

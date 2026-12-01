@@ -16,6 +16,7 @@
 
 #include <memory>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <vector>
 
@@ -23,6 +24,9 @@ namespace bq::vfs { class Vfs; }
 namespace bq::script { class ScriptHost; }
 
 namespace bq::sim {
+
+// The colour a player's avatar gets from their name (the server sends it to everyone else).
+u32 playerColorFor(std::string_view name);
 
 struct GameServerConfig {
     net::ServerHostConfig host;
@@ -36,6 +40,7 @@ struct GameServerConfig {
     std::vector<ItemStack> starterKit; // given to every joining player (testing / demos)
     double timerScale = 1.0;           // scales regrow / chest refill times (tests use small values)
     bool demoGear = false;             // Dev: every joining player wears a full gear set (visual QA)
+    bool spawnStations = false;        // Dev play tests: put a workbench, forge and runeforge in front of each joining player
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -115,6 +120,7 @@ private:
             double start = 0.0, duration = 0.0;
         } gather;
         u32 props = 0; // placed props still in the world
+        bool stationsPending = false; // spawnStations: place them once the player has settled on loaded ground
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -135,6 +141,9 @@ private:
     Player* playerByEntity(net::NetId id);
     // World interaction (GameServerWorld.cpp).
     bool editVoxel(const glm::ivec3& cell, Voxel v); // setVoxel + BlockUpdate to clients with the column
+    // Natural partial-height / ramp terrain a prop may stand in (on the full block beneath it).
+    bool sinkableTerrain(const glm::ivec3& cell) const;
+    void placeStarterStations(Player& p);
     bool inReach(const Player& p, const glm::ivec3& cell) const;
     void tickWorldGameplay(double now);
     void finishGather(Player& p);
@@ -161,7 +170,7 @@ private:
     u64 m_nextGearUid = 1;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests
     std::vector<Timer> m_timers;
-    struct Prop { std::string owner; std::string item; };
+    struct Prop { std::string owner; std::string item; Voxel replaced; }; // replaced: restored on pickup
     std::unordered_map<u64, Prop> m_props; // by packed cell
     u64 m_rngState = 0;
 public:

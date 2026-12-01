@@ -245,7 +245,85 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(a.inventory().count("workbench") == 1);
     CHECK(at(spot).isEmpty());
 
+    // ---- on partial-height ground the prop takes the partial's place (aimed at the cell above,
+    // as the client sends it); picking it up puts the ground back.
+    const glm::ivec3 slab{fx - 2, fy, fz - 1};
+    set({slab.x, slab.y - 1, slab.z}, "stone");
+    const Voxel half = Voxel::make(*reg.find("grass"), VoxelShape::Partial, HeightLevel::Half);
+    REQUIRE(server.world().setVoxel(slab.x, slab.y, slab.z, half));
+    server.world().setVoxel(slab.x, slab.y + 1, slab.z, Voxel::air());
+    r = act(a, net::ActionKind::PlaceProp, {wbSlot, slab.x, slab.y + 1, slab.z});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(at(slab).material() == *reg.find("workbench"));
+    CHECK(at({slab.x, slab.y + 1, slab.z}).isEmpty());
+    CHECK(act(a, net::ActionKind::PickupProp, {slab.x, slab.y, slab.z}).ok);
+    CHECK(at(slab) == half);
+
     for (auto& bot : bots) bot->stop();
+    pumpUntil(0.3, [] { return false; });
+    server.shutdown();
+}
+
+TEST_CASE("Play-test stations: a joining player finds a workbench, forge and runeforge ahead") {
+    static Loaded l;
+    REQUIRE(l.content);
+    const GameContent& content = *l.content;
+    const auto& reg = content.blockRegistry;
+
+    JobSystem jobs;
+    sim::GameServerConfig cfg;
+    cfg.host.port = 27219;
+    cfg.host.bindLoopbackOnly = true;
+    cfg.host.contentHash = content.contentHash;
+    cfg.host.tickRate = 20;
+    cfg.allowDebugSpawn = true;
+    cfg.vfs = &l.assets.vfs;
+    cfg.spawnStations = true;
+    sim::GameServer server(content, 4242, jobs, cfg);
+    REQUIRE(server.start());
+
+    sim::BotConfig b;
+    b.port = 27219;
+    b.name = "tester";
+    b.contentHash = content.contentHash;
+    b.streamRadius = 3;
+    b.stationary = true;
+    b.spawn = {200.5f, -150.5f};
+    sim::BotClient bot(b);
+    REQUIRE(bot.start());
+
+    const auto start = Clock::now();
+    double nextTick = 0.0;
+    u64 tick = 0;
+    auto pumpUntil = [&](double timeout, const std::function<bool()>& done) {
+        const double until = secondsSince(start) + timeout;
+        while (secondsSince(start) < until) {
+            const double now = secondsSince(start);
+            server.service(now, tick);
+            if (now >= nextTick) {
+                server.tick(tick++, now);
+                nextTick += 0.05;
+            }
+            bot.update(now);
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    };
+    // Each station, within 4 cells of where the player stands (crafting reach).
+    auto stationNear = [&](const char* block) {
+        const glm::vec3 p = bot.position();
+        const auto id = *reg.find(block);
+        for (i32 y = static_cast<i32>(std::floor(p.y)) - 4; y <= static_cast<i32>(std::floor(p.y)) + 5; ++y)
+            for (i32 z = static_cast<i32>(std::floor(p.z)) - 4; z <= static_cast<i32>(std::floor(p.z)) + 4; ++z)
+                for (i32 x = static_cast<i32>(std::floor(p.x)) - 4; x <= static_cast<i32>(std::floor(p.x)) + 4; ++x)
+                    if (server.world().voxelAt(x, y, z).material() == id) return true;
+        return false;
+    };
+    REQUIRE(pumpUntil(10.0, [&] { return bot.connected(); }));
+    CHECK(pumpUntil(25.0, [&] { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
+
+    bot.stop();
     pumpUntil(0.3, [] { return false; });
     server.shutdown();
 }

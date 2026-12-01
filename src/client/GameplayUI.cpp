@@ -23,6 +23,7 @@ namespace bq::client {
 namespace {
 
 constexpr double kToastSeconds = 4.0;
+constexpr int kHotbarSlots = 9; // the bag's first row (keys 1-9)
 constexpr i32 kStationReach = 4; // matches the server
 const char* const kStations[] = {"workbench", "forge", "runeforge"};
 
@@ -152,7 +153,7 @@ void ClientApp::onGameplayKey(int key) {
         m_game.hotbar = key - SDLK_1;
         return;
     }
-    if (key == SDLK_E && m_mouseCaptured) {
+    if (key == SDLK_E) {
         if (!m_game.target) return;
         const auto& t = *m_game.target;
         const BlockDef& def = m_content.blockRegistry.def(t.voxel.material());
@@ -163,16 +164,16 @@ void ClientApp::onGameplayKey(int key) {
         }
         return;
     }
-    if (key == SDLK_X && m_mouseCaptured && m_game.target) {
+    if (key == SDLK_X && m_game.target) {
         sendAction(net::ActionKind::PickupProp, {m_game.target->cell.x, m_game.target->cell.y, m_game.target->cell.z});
         return;
     }
     if (key == SDLK_I) {
         m_game.showInventory = !m_game.showInventory;
-        if (m_game.showInventory) setMouseCaptured(false);
+        if (m_game.showInventory) setMouseLook(false);
     } else if (key == SDLK_C) {
         m_game.showCrafting = !m_game.showCrafting;
-        if (m_game.showCrafting) setMouseCaptured(false);
+        if (m_game.showCrafting) setMouseLook(false);
     }
 }
 
@@ -185,23 +186,20 @@ void ClientApp::onGameplayKeyUp(int key) {
 }
 
 void ClientApp::onGameplayMouse(int button) {
-    // Right click places the selected hotbar prop against the targeted face.
-    if (button != SDL_BUTTON_RIGHT || !m_mouseCaptured || !m_game.target || !m_game.haveInventory) return;
+    // Left click in the world places the selected hotbar prop against the targeted face (the
+    // block under the crosshair). Clicks with anything else selected do nothing.
+    if (button != SDL_BUTTON_LEFT || !m_game.target || !m_game.haveInventory) return;
     const auto* st = std::get_if<ItemStack>(&m_game.inv.at(m_game.hotbar));
     const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
-    if (!d || d->category != ItemCategory::Prop) {
-        toast("Select a placeable item in the hotbar (1-9)", true);
-        return;
-    }
+    if (!d || d->category != ItemCategory::Prop) return;
     const glm::ivec3 at = m_game.target->cell + m_game.target->normal;
     sendAction(net::ActionKind::PlaceProp, {m_game.hotbar, at.x, at.y, at.z});
 }
 
 void ClientApp::updateInteraction(double) {
     m_game.target.reset();
-    if (!m_online || !m_mouseCaptured) return;
-    VoxelCollision collision(*m_world, &m_content.blockRegistry);
-    m_game.target = collision.raycast(eyePosition(), viewForward(), 5.5f);
+    if (!m_online) return;
+    m_game.target = targetRay(5.5f);
     // Looking away from the node while holding E cancels the gather.
     if (m_game.holdingUse && m_game.gather &&
         (!m_game.target || m_game.target->cell != glm::ivec3(m_game.gather->x, m_game.gather->y, m_game.gather->z))) {
@@ -307,15 +305,16 @@ void ClientApp::drawItemSlot(int ref, float size) {
         const char* n = equipSlotName(ref - kEquipBase);
         dl->AddText({p0.x + 4, p0.y + size * 0.5f - 7}, IM_COL32(120, 120, 140, 255), n);
     }
-    if (color) {
+    // Colour swatch with two letters of the name.
+    auto swatch = [&](ImDrawList* d, ImVec2 a, ImVec2 b) {
         const float in = size * 0.18f;
-        dl->AddRectFilled({p0.x + in, p0.y + in}, {p1.x - in, p1.y - in}, toImColor(color), 3.0f);
-        // Two letters of the name on the swatch.
+        d->AddRectFilled({a.x + in, a.y + in}, {b.x - in, b.y - in}, toImColor(color), 3.0f);
         std::string abbr;
         for (size_t i = 0; i < label.size() && abbr.size() < 2; ++i)
             if (i == 0 || label[i - 1] == ' ') abbr += label[i];
-        dl->AddText({p0.x + in + 3, p0.y + in + 2}, IM_COL32(0, 0, 0, 200), abbr.c_str());
-    }
+        d->AddText({a.x + in + 3, a.y + in + 2}, IM_COL32(0, 0, 0, 200), abbr.c_str());
+    };
+    if (color) swatch(dl, p0, p1);
     if (count > 1) {
         const std::string n = std::to_string(count);
         dl->AddText({p1.x - ImGui::CalcTextSize(n.c_str()).x - 3, p1.y - 16}, IM_COL32(255, 255, 255, 255), n.c_str());
@@ -324,7 +323,12 @@ void ClientApp::drawItemSlot(int ref, float size) {
     // Drag and drop: bag <-> bag moves (shift = half), gear onto equipment equips.
     if (!std::holds_alternative<std::monostate>(c) && ImGui::BeginDragDropSource()) {
         ImGui::SetDragDropPayload("BQ_SLOT", &ref, sizeof(int));
-        ImGui::TextUnformatted(label.c_str());
+        // Preview of the dragged item next to the cursor.
+        const ImVec2 q0 = ImGui::GetCursorScreenPos();
+        ImGui::Dummy({size, size});
+        if (color) swatch(ImGui::GetWindowDrawList(), q0, {q0.x + size, q0.y + size});
+        ImGui::SameLine();
+        ImGui::TextUnformatted(count > 1 ? (label + " x" + std::to_string(count)).c_str() : label.c_str());
         ImGui::EndDragDropSource();
     }
     if (ImGui::BeginDragDropTarget()) {
@@ -343,19 +347,64 @@ void ClientApp::drawItemSlot(int ref, float size) {
         }
         ImGui::EndDragDropTarget();
     }
-    // Right click: equip / unequip.
-    if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
-        if (Inventory::isEquip(ref) && !std::holds_alternative<std::monostate>(c)) sendAction(net::ActionKind::Unequip, {ref});
-        else if (std::holds_alternative<GearInstance>(c)) sendAction(net::ActionKind::Equip, {ref});
+    // Right click: context menu (hotbar shortcuts, equip / unequip, split).
+    const bool filled = !std::holds_alternative<std::monostate>(c);
+    if (hovered && filled && ImGui::IsMouseClicked(ImGuiMouseButton_Right)) ImGui::OpenPopup("slot_menu");
+    if (ImGui::BeginPopup("slot_menu")) {
+        ImGui::TextColored({1.0f, 0.86f, 0.5f, 1.0f}, "%s", label.c_str());
+        ImGui::Separator();
+        auto firstEmpty = [&](int from, int to) {
+            for (int i = from; i < to; ++i)
+                if (std::holds_alternative<std::monostate>(m_game.inv.at(i))) return i;
+            return -1;
+        };
+        auto hotbarName = [&](int i) {
+            const SlotContent& h = m_game.inv.at(i);
+            if (const auto* s = std::get_if<ItemStack>(&h)) return db.displayName(s->item, s->variant);
+            if (const auto* g = std::get_if<GearInstance>(&h)) {
+                const GearDef* gd = db.gear(g->gear);
+                return gd ? gd->name : g->gear;
+            }
+            return std::string("empty");
+        };
+        if (Inventory::isEquip(ref)) {
+            if (ImGui::MenuItem("Unequip")) sendAction(net::ActionKind::Unequip, {ref});
+        } else {
+            const bool inHotbar = ref < kHotbarSlots;
+            if (inHotbar && ImGui::MenuItem("Select")) m_game.hotbar = ref;
+            if (!inHotbar) {
+                const int free = firstEmpty(0, kHotbarSlots);
+                if (ImGui::MenuItem("Add to hotbar", nullptr, false, free >= 0)) sendAction(net::ActionKind::Move, {ref, free, 0});
+            }
+            if (ImGui::BeginMenu(inHotbar ? "Move to hotbar slot" : "Put in hotbar slot")) {
+                for (int i = 0; i < kHotbarSlots; ++i) {
+                    if (i == ref) continue;
+                    const std::string item = std::to_string(i + 1) + ": " + hotbarName(i);
+                    if (ImGui::MenuItem(item.c_str())) sendAction(net::ActionKind::Move, {ref, i, 0}); // swaps with what's there
+                }
+                ImGui::EndMenu();
+            }
+            if (inHotbar) {
+                const int free = firstEmpty(kHotbarSlots, kInventorySlots);
+                if (ImGui::MenuItem("Move to bag", nullptr, false, free >= 0)) sendAction(net::ActionKind::Move, {ref, free, 0});
+            }
+            if (std::holds_alternative<GearInstance>(c) && ImGui::MenuItem("Equip")) sendAction(net::ActionKind::Equip, {ref});
+            if (count > 1) {
+                const int free = firstEmpty(0, kInventorySlots);
+                if (ImGui::MenuItem("Split stack", nullptr, false, free >= 0))
+                    sendAction(net::ActionKind::Move, {ref, free, static_cast<i32>(count / 2)});
+            }
+        }
+        ImGui::EndPopup();
     }
-    if (hovered && !std::holds_alternative<std::monostate>(c)) {
+    if (hovered && filled && !ImGui::IsPopupOpen("slot_menu")) {
         ImGui::BeginTooltip();
         const auto lines = describeSlot(c);
         for (size_t i = 0; i < lines.size(); ++i) {
             if (i == 0) ImGui::TextColored({1.0f, 0.86f, 0.5f, 1.0f}, "%s", lines[i].c_str());
             else ImGui::TextUnformatted(lines[i].c_str());
         }
-        ImGui::TextDisabled(Inventory::isEquip(ref) ? "Right click: unequip" : std::holds_alternative<GearInstance>(c) ? "Right click: equip" : "Drag to move, shift-drag to split");
+        ImGui::TextDisabled("Right click: menu   Drag to move, shift-drag to split");
         ImGui::EndTooltip();
     }
     ImGui::PopID();
@@ -661,19 +710,30 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         const auto* st = m_game.haveInventory ? std::get_if<ItemStack>(&m_game.inv.at(m_game.hotbar)) : nullptr;
         const StackItemDef* sel = st ? m_content.items.item(st->item) : nullptr;
         const bool placing = sel && sel->category == ItemCategory::Prop;
-        if (placing) outline(m_game.target->cell + m_game.target->normal, IM_COL32(120, 255, 140, 200));
+        if (placing) {
+            // Mirrors the server: on partial-height / ramp terrain the prop takes the partial's
+            // place, standing on the full block beneath it.
+            glm::ivec3 at = m_game.target->cell + m_game.target->normal;
+            const BlockRegistry& blocks = m_content.blockRegistry;
+            const Voxel under = m_world->voxelAt(at.x, at.y - 1, at.z), base = m_world->voxelAt(at.x, at.y - 2, at.z);
+            if (!under.isEmpty() && under.shape() != VoxelShape::Full && !blocks.def(under.material()).replaceable &&
+                !blocks.def(under.material()).gather && !blocks.def(under.material()).loot && !base.isEmpty() &&
+                base.shape() == VoxelShape::Full && blocks.opaqueCube(base.material()))
+                at.y -= 1;
+            outline(at, IM_COL32(120, 255, 140, 200));
+        }
         std::string hint;
         if (def.loot) hint = "E: open " + def.name;
         else if (def.gather)
             hint = "Hold E: gather " + def.name +
                    (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
-        if (placing) hint += std::string(hint.empty() ? "" : "   ") + "Right click: place " + sel->name;
+        if (placing) hint += std::string(hint.empty() ? "" : "   ") + "Left click: place " + sel->name;
         if (!hint.empty()) {
             const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
             dl->AddText({ds.x * 0.5f - ts.x * 0.5f, ds.y * 0.5f + 18.0f}, IM_COL32(255, 255, 255, 220), hint.c_str());
         }
     }
-    if (m_online && m_mouseCaptured) {
+    if (m_online) {
         dl->AddLine({ds.x * 0.5f - 6, ds.y * 0.5f}, {ds.x * 0.5f + 6, ds.y * 0.5f}, IM_COL32(255, 255, 255, 200), 1.5f);
         dl->AddLine({ds.x * 0.5f, ds.y * 0.5f - 6}, {ds.x * 0.5f, ds.y * 0.5f + 6}, IM_COL32(255, 255, 255, 200), 1.5f);
     }

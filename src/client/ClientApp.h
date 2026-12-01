@@ -42,7 +42,10 @@ private:
     void teleportToPoi(int direction);
 
     void handleEvent(const SDL_Event& ev, bool& running);
-    void setMouseCaptured(bool captured);
+    // Mouse look runs only while the right button is held (cursor hidden); otherwise the cursor
+    // is free for the UI. Keys reach the game unless an ImGui text field has focus.
+    void setMouseLook(bool on);
+    bool gameKeysEnabled() const;
     void updatePlayer(float dt);
     void updateBench(float dt);
     FrameView buildFrameView(float time);
@@ -50,8 +53,18 @@ private:
     void drawOverlay(float frameMs);
     void finishBench();
 
+    // Camera (rendering only: the simulated character is never changed here).
+    // eyePosition is the player's head (smoothed over steps); cameraPosition is where the view is
+    // rendered from (the head in first person, behind the shoulder in third person, V / F5).
+    glm::vec3 rawFeet() const;
     glm::vec3 eyePosition() const;
+    glm::vec3 cameraPosition() const;
     glm::vec3 viewForward() const;
+    void noteStep(const CharacterState& before, const CharacterState& after);
+    void updateCamera(float dt);
+    // Block under the crosshair, cast from the camera; only blocks the server would accept
+    // (within `reach` of the player's head) count.
+    std::optional<RayHit> targetRay(float reach) const;
 
     // Online session (ClientNet.cpp).
     bool online() const;
@@ -103,11 +116,17 @@ private:
     CharacterParams m_params;
     float m_yaw = 0.0f, m_pitch = -0.15f;
     float m_physicsAccum = 0.0f;
-    bool m_mouseCaptured = false;
+    bool m_mouseLook = false;
+    float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
     bool m_showOverlay = true;
     std::vector<PlacedStamp> m_pois;
     int m_poiIndex = -1;
+    bool m_thirdPerson = false;
+    float m_camDistance = 4.0f; // wanted third-person distance (mouse wheel)
+    float m_camCurrent = 4.0f;  // after pulling in for terrain, eased back out
+    glm::vec3 m_cameraPos{0.0f};
+    float m_stepOffset = 0.0f;  // render-only height offset that eases out step-up / step-down snaps
 
     // Settings.
     float m_sunElevation = 0.85f; // radians above the horizon
