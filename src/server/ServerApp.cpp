@@ -72,9 +72,12 @@ bool ServerApp::init() {
     // The arena is test content (load tests run Release), so every build accepts it.
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
+    gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
+    gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
 #if !defined(BQ_SHIPPING)
     gc.devCommands = m_cli.has("dev-commands");
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
+    gc.debugPaths = m_cli.has("debug-paths");
 #endif
 #if !defined(BQ_SHIPPING)
     gc.scriptHotReload = !m_cli.has("no-hot-reload");

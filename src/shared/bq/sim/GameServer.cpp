@@ -31,17 +31,10 @@ ColumnCoord columnOf(const glm::vec3& p) {
 } // namespace
 
 GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg)
-    : m_content(content), m_cfg(std::move(cfg)) {
+    : m_content(content), m_cfg(std::move(cfg)), m_jobs(jobs) {
     m_generator = std::make_unique<WorldGenerator>(seed, content.worldgen, content.blockRegistry, content.stamps);
-    m_world = std::make_unique<ServerWorld>(*m_generator, jobs);
+    addRealm(kOverworld, *m_generator, nullptr, {});
     const auto& n = content.config.network;
-    StreamConfig sc;
-    sc.radiusMax = n.streamRadiusMax;
-    sc.simRadius = n.simRadius;
-    sc.budgetBytesPerTick = n.streamBudgetBytes;
-    sc.auditInterval = n.auditIntervalSeconds;
-    sc.streamFull = m_cfg.streamFull;
-    m_streamer = std::make_unique<ChunkStreamer>(*m_world, sc);
     m_repl.aoiRadius = n.aoiRadius;
     m_repl.budgetBytes = n.snapshotBudgetBytes;
     m_simCfg.tickSeconds = 1.0f / static_cast<float>(std::max(1u, m_cfg.host.tickRate));
@@ -56,6 +49,35 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
 }
 
 GameServer::~GameServer() { shutdown(); }
+
+GameServer::Realm& GameServer::addRealm(u32 id, const ColumnSource& source, std::unique_ptr<ColumnSource> owned, std::string dungeonId) {
+    auto r = std::make_unique<Realm>();
+    r->id = id;
+    r->dungeonId = std::move(dungeonId);
+    r->seed = source.seed();
+    r->ownedSource = std::move(owned);
+    r->source = &source;
+    r->world = std::make_unique<ServerWorld>(source, m_jobs);
+    const auto& n = m_content.config.network;
+    StreamConfig sc;
+    sc.radiusMax = n.streamRadiusMax;
+    sc.simRadius = n.simRadius;
+    sc.budgetBytesPerTick = n.streamBudgetBytes;
+    sc.auditInterval = n.auditIntervalSeconds;
+    sc.streamFull = m_cfg.streamFull;
+    r->streamer = std::make_unique<ChunkStreamer>(*r->world, sc);
+    r->navSource = std::make_unique<ServerNavSource>(*r->world);
+    r->nav = std::make_unique<nav::NavGrid>(*r->navSource, m_content.blockRegistry);
+    Realm& out = *r;
+    m_realms[id] = std::move(r);
+    return out;
+}
+
+u32 GameServer::realmOfEntity(net::NetId id) const {
+    if (auto it = m_combatIds.find(id); it != m_combatIds.end())
+        if (const Combatant* c = m_reg.try_get<Combatant>(it->second)) return c->realm;
+    return kOverworld;
+}
 
 bool GameServer::start() { return m_host.start(m_cfg.host); }
 
@@ -91,7 +113,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
     p.sim.state.position = spawnPoint(c);
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
     initPlayerItems(p);
-    p.combat = addCombatant(p.id, true);
+    p.combat = addCombatant(p.id, true, p.realm);
     m_reg.get<Combatant>(p.combat).clientId = c.clientId;
     m_reg.get<Combatant>(p.combat).position = p.sim.state.position;
     m_reg.get<Combatant>(p.combat).level = p.level;
@@ -108,17 +130,21 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
     m_players.emplace(c.clientId, std::move(p));
 }
 
-void GameServer::onJoined(const net::ConnectedClient& c) { m_streamer->addClient(c.clientId, c.hello.streamRadius, m_now); }
+void GameServer::onJoined(const net::ConnectedClient& c) {
+    if (auto it = m_players.find(c.clientId); it != m_players.end())
+        realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
+}
 
 void GameServer::onLeft(const net::ConnectedClient& c) {
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
+    realmOf(it->second).streamer->removeClient(c.clientId);
     removeCombatant(id);
     m_byEntity.erase(id);
     m_players.erase(it);
     for (auto& [_, p] : m_players) p.view->forget(id);
-    m_streamer->removeClient(c.clientId);
+    for (auto& g : m_portalGroups) std::erase(g.members, c.clientId);
 }
 
 void GameServer::service(double now, u64 tick) {
@@ -144,7 +170,7 @@ void GameServer::handleMessages(double now) {
                 else BQ_LOG_DEBUG("server", "client {}: malformed CastRequest", m.clientId);
                 break;
             case net::MessageType::ChunkRequest:
-                if (auto r = net::decodeChunkRequest(m.data)) m_streamer->onChunkRequest(m.clientId, *r);
+                if (auto r = net::decodeChunkRequest(m.data)) realmOf(it->second).streamer->onChunkRequest(m.clientId, *r);
                 break;
             default:
                 BQ_LOG_DEBUG("server", "client {}: unexpected message type {}", m.clientId, static_cast<int>(*type));
@@ -160,9 +186,10 @@ void GameServer::applyTestEdits() {
     const auto cobble = m_content.blockRegistry.find("cobblestone");
     const auto lantern = m_content.blockRegistry.find("lantern");
     if (!cobble) return;
-    for (i32 y = 0; y < 6; ++y) m_world->setVoxel(x, base + y, z, Voxel::make(*cobble));
-    if (lantern) m_world->setVoxel(x, base + 6, z, Voxel::make(*lantern));
-    BQ_LOG_INFO("server", "test edits: pillar at {}, {}, {} (column version {})", x, base, z, m_world->version({0, 0}));
+    ServerWorld& w = world();
+    for (i32 y = 0; y < 6; ++y) w.setVoxel(x, base + y, z, Voxel::make(*cobble));
+    if (lantern) w.setVoxel(x, base + 6, z, Voxel::make(*lantern));
+    BQ_LOG_INFO("server", "test edits: pillar at {}, {}, {} (column version {})", x, base, z, w.version({0, 0}));
 }
 
 void GameServer::tick(u64 tickIndex, double now) {
@@ -177,23 +204,25 @@ void GameServer::tick(u64 tickIndex, double now) {
     const i32 sr = m_content.config.network.simRadius;
     for (const auto& [_, p] : m_players) {
         const ColumnCoord c = columnOf(p.sim.state.position);
+        ServerWorld& w = *realmOf(p).world;
         for (i32 dz = -sr; dz <= sr; ++dz)
-            for (i32 dx = -sr; dx <= sr; ++dx) m_world->require({c.x + dx, c.z + dz}, now);
+            for (i32 dx = -sr; dx <= sr; ++dx) w.require({c.x + dx, c.z + dz}, now);
     }
     if (m_cfg.testEdits && !m_editsApplied) {
-        m_world->require({0, 0}, now);
-        if (m_world->loaded({0, 0})) {
+        world().require({0, 0}, now);
+        if (world().loaded({0, 0})) {
             applyTestEdits();
             m_editsApplied = true;
         }
     }
-    m_world->update(now);
+    for (auto& [_, r] : m_realms) r->world->update(now);
 
     // ---- simulation ---------------------------------------------------------------------------
-    VoxelCollision collision(*m_world, &m_content.blockRegistry);
     for (auto& [_, p] : m_players) {
         auto& s = p.sim.state;
-        const bool ready = m_world->columnReadyAt(s.position.x, s.position.z);
+        Realm& realm = realmOf(p);
+        VoxelCollision collision(*realm.world, &m_content.blockRegistry);
+        const bool ready = realm.world->columnReadyAt(s.position.x, s.position.z);
         if (ready && !p.settled) {
             for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(s.position, m_simCfg.params)); ++i) s.position.y += 1.0f;
             p.settled = true;
@@ -206,7 +235,7 @@ void GameServer::tick(u64 tickIndex, double now) {
         }
         p.sim.tick(collision, ready, now, pc);
         if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f) { // fell out of the world
-            s.position = {s.position.x, m_generator->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
+            s.position = {s.position.x, realm.source->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
             s.velocity = glm::vec3(0.0f);
             p.settled = false;
             p.sim.resetInputs(p.sim.lastAppliedSeq());
@@ -217,15 +246,19 @@ void GameServer::tick(u64 tickIndex, double now) {
     tickWorldGameplay(now);
     tickCombat(now, static_cast<u32>(tickIndex));
     tickAbilities(now);
+    tickDungeons(now);
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
     for (auto& [_, p] : m_players) syncPlayerItems(p);
     const auto t1 = Clock::now();
 
     // ---- replication --------------------------------------------------------------------------
+    // One entity map for everyone (ids are unique across realms), one spatial grid per realm, so
+    // a player's view only ever finds entities of their own realm.
     std::unordered_map<net::NetId, ReplicatedEntity> entities;
     entities.reserve(m_players.size() + m_combatIds.size());
-    SpatialGrid grid(m_repl.cellSize);
+    std::unordered_map<u32, SpatialGrid> grids;
+    auto gridFor = [&](u32 realmId) -> SpatialGrid& { return grids.try_emplace(realmId, m_repl.cellSize).first->second; };
     for (const auto& [_, p] : m_players) {
         const auto& s = p.sim.state;
         u8 flags = 0;
@@ -239,7 +272,7 @@ void GameServer::tick(u64 tickIndex, double now) {
             r.state = c->stateBits(now);
         }
         entities.emplace(p.id, std::move(r));
-        grid.insert(p.id, s.position);
+        gridFor(p.realm).insert(p.id, s.position);
     }
     for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each()) {
         ReplicatedEntity r{c.id, c.position, c.yaw, static_cast<u8>(cr.body.onGround ? net::kEntityOnGround : 0), cr.def->name, cr.def->color, nullptr};
@@ -250,7 +283,7 @@ void GameServer::tick(u64 tickIndex, double now) {
         r.state = c.stateBits(now);
         if (cr.windupUntil >= 0.0) r.state |= net::kStateWindup;
         entities.emplace(c.id, std::move(r));
-        grid.insert(c.id, c.position);
+        gridFor(c.realm).insert(c.id, c.position);
     }
     for (auto& [_, p] : m_players) {
         net::Snapshot head;
@@ -275,7 +308,7 @@ void GameServer::tick(u64 tickIndex, double now) {
         head.self.dodgeCooldown = ps.dodgeCooldown;
         head.self.dodgeDirX = static_cast<i8>(std::lround(ps.dodgeDir.x * 127.0f));
         head.self.dodgeDirZ = static_cast<i8>(std::lround(ps.dodgeDir.y * 127.0f));
-        auto out = p.view->update(entities, grid, head, now, m_repl);
+        auto out = p.view->update(entities, gridFor(p.realm), head, now, m_repl);
         for (const auto& r : out.reliable) m_host.send(p.clientId, net::Channel::Control, r, true);
         m_host.send(p.clientId, net::Channel::State, out.snapshot, false);
         m_snapshotBytes += out.snapshot.size();
@@ -288,11 +321,14 @@ void GameServer::tick(u64 tickIndex, double now) {
     const auto t2 = Clock::now();
 
     // ---- chunk streaming ----------------------------------------------------------------------
-    std::unordered_map<u32, glm::vec3> positions;
-    for (const auto& [id, p] : m_players) positions[id] = p.sim.state.position;
-    m_streamer->update(
-        positions, now, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); },
-        [this](u32 id) { return m_host.reliableBytesInFlight(id); });
+    for (auto& [realmId, r] : m_realms) {
+        std::unordered_map<u32, glm::vec3> positions;
+        for (const auto& [id, p] : m_players)
+            if (p.realm == realmId) positions[id] = p.sim.state.position;
+        r->streamer->update(
+            positions, now, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); },
+            [this](u32 id) { return m_host.reliableBytesInFlight(id); });
+    }
     m_host.flush();
     const auto t3 = Clock::now();
 
@@ -325,10 +361,14 @@ void GameServer::tick(u64 tickIndex, double now) {
         s.datagramsSent = tr.datagramsSent - m_trafficAtSecond.datagramsSent;
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
         s.snapshotBytes = m_snapshotBytes;
-        s.streamBytes = m_streamer->stats().bytes - m_streamBytesAtSecond;
-        const auto ws = m_world->stats();
-        s.columnsLoaded = ws.loaded;
-        s.generating = ws.generating;
+        u64 streamed = m_streamBytesRetired;
+        for (const auto& [_, r] : m_realms) {
+            streamed += r->streamer->stats().bytes;
+            const auto ws = r->world->stats();
+            s.columnsLoaded += ws.loaded;
+            s.generating += ws.generating;
+        }
+        s.streamBytes = streamed - m_streamBytesAtSecond;
         s.avgEntitiesKnown = m_knownSamples ? m_knownAcc / m_knownSamples : 0.0;
         s.maxOldestUpdate = m_oldestMax;
         s.tickSamples = m_tickMs;
@@ -337,7 +377,7 @@ void GameServer::tick(u64 tickIndex, double now) {
         m_tickMs.clear();
         m_simAcc = m_replAcc = m_streamAcc = 0;
         m_snapshotBytes = 0;
-        m_streamBytesAtSecond = m_streamer->stats().bytes;
+        m_streamBytesAtSecond = streamed;
         m_trafficAtSecond = tr;
         m_knownAcc = 0;
         m_knownSamples = 0;

@@ -1,0 +1,383 @@
+// GameServer, Stage 5 creature AI: targets and threat, group aggro, leashing, path following on
+// the realm's nav grid, and the four combat roles (melee, ranged, caster, support) casting
+// abilities through the same pipeline as players. See docs/AI_AND_NAVIGATION.md.
+#include "bq/sim/GameServer.h"
+
+#include "bq/core/Log.h"
+#include "bq/net/DungeonMessages.h"
+#include "bq/script/ScriptHost.h"
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::sim {
+
+namespace {
+
+constexpr double kThinkInterval = 0.5;    // Lua onTick
+constexpr double kRepathInterval = 1.0;
+constexpr float kRepathMove = 2.0f;       // target moved this far from the path's end: new path
+constexpr double kNoProgressLeash = 8.0;  // seconds without getting closer before giving up
+constexpr float kWaypointReach = 0.6f;
+constexpr float kDirectSteer = 20.0f;     // closer than this with a clear straight line: no A*
+
+double stat(const StatMap& s, const char* k, double def = 0.0) {
+    auto it = s.find(k);
+    return it == s.end() ? def : it->second;
+}
+
+float flatDistance(const glm::vec3& a, const glm::vec3& b) {
+    const float dx = a.x - b.x, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+float yawTowards(const glm::vec3& from, const glm::vec3& to) { return std::atan2(to.x - from.x, -(to.z - from.z)); }
+
+bool ranged(const CreatureDef& d) { return d.ai == "ranged" || d.ai == "caster" || d.ai == "support"; }
+
+} // namespace
+
+void GameServer::creatureHook(const Combatant& c, const Creature& cr, const char* hook, const std::map<std::string, double>& args) {
+    if (!m_scripts || cr.def->script.empty() || !m_scripts->hasHook(cr.def->script, hook)) return;
+    script::ScriptTable ctx{{"creature", static_cast<double>(c.id)}, {"id", cr.def->id}, {"phase", static_cast<double>(cr.phase)},
+                            {"health", c.vitals.maxHealth > 0.0 ? c.vitals.health / c.vitals.maxHealth : 0.0}};
+    for (const auto& [k, v] : args) ctx[k] = v;
+    std::map<std::string, double> out;
+    m_scripts->callHook(cr.def->script, hook, ctx, out);
+}
+
+void GameServer::creatureAggro(Combatant& c, Creature& cr, net::NetId target) {
+    if (cr.state == AiState::Combat || cr.evading) return;
+    cr.state = AiState::Combat;
+    cr.target = target;
+    cr.threat[target] += 1.0;
+    cr.lastCloser = m_now;
+    cr.bestDistance = 1e9f;
+    creatureHook(c, cr, "onAggro", {{"target", static_cast<double>(target)}});
+    // The rest of its group (a camp, a dungeon room) comes too.
+    if (cr.group < 0) return;
+    std::vector<net::NetId> pulled;
+    for (auto [e, oc, ocr] : m_reg.view<Combatant, Creature>().each())
+        if (oc.id != c.id && oc.realm == c.realm && ocr.group == cr.group && ocr.state == AiState::Idle && oc.alive() && !ocr.evading)
+            pulled.push_back(oc.id);
+    for (net::NetId id : pulled) {
+        const entt::entity e = entityOf(id);
+        Combatant* oc = m_reg.try_get<Combatant>(e);
+        Creature* ocr = m_reg.try_get<Creature>(e);
+        if (oc && ocr) creatureAggro(*oc, *ocr, target);
+    }
+}
+
+bool GameServer::creatureUseAbility(Combatant& c, Creature& cr, const Combatant* target) {
+    const CreatureDef& def = *cr.def;
+    if (def.abilities.empty() || cr.cast.ability || m_now < cr.gcdUntil) return false;
+    const double myHealth = c.vitals.maxHealth > 0.0 ? c.vitals.health / c.vitals.maxHealth : 1.0;
+    const Realm& realm = realmOf(c);
+    const glm::vec3 eye = c.position + glm::vec3(0.0f, c.size.y * 0.85f, 0.0f);
+
+    // Support: the most hurt ally creature nearby (itself included).
+    const Combatant* hurtAlly = nullptr;
+    double hurtFrac = 1.0;
+    if (def.ai == "support")
+        for (const auto [e, oc, ocr] : m_reg.view<const Combatant, const Creature>().each()) {
+            if (!oc.alive() || oc.realm != c.realm || glm::length(oc.position - c.position) > 25.0f) continue;
+            const double f = oc.vitals.maxHealth > 0.0 ? oc.vitals.health / oc.vitals.maxHealth : 1.0;
+            if (f < hurtFrac) {
+                hurtFrac = f;
+                hurtAlly = &oc;
+            }
+        }
+
+    struct Option { const AbilityDef* a; net::NetId target; glm::vec3 at; double weight; };
+    std::vector<Option> options;
+    for (const auto& ca : def.abilities) {
+        const AbilityDef* a = m_content.combat.ability(ca.id);
+        if (!a || !creatureCastBlocker(c, cr, *a).empty()) continue;
+        const bool friendly = a->heals || a->targets == TargetFilter::Ally;
+        const Combatant* t = friendly ? hurtAlly : target;
+        if (friendly && !t && a->kind != AbilityKind::Self) continue;
+        const double healthCheck = friendly && t ? (t->vitals.maxHealth > 0.0 ? t->vitals.health / t->vitals.maxHealth : 1.0) : myHealth;
+        if (healthCheck > ca.belowHealth) continue;
+        if (a->kind == AbilityKind::Self || a->kind == AbilityKind::SelfAoe) {
+            if (a->kind == AbilityKind::SelfAoe && !friendly && (!target || flatDistance(target->position, c.position) > a->radius + target->size.x * 0.5f)) continue;
+            options.push_back({a, c.id, c.position, ca.weight});
+            continue;
+        }
+        if (!t) continue;
+        const float d = glm::length(t->centre() - eye);
+        const float reach = a->kind == AbilityKind::MeleeArc ? static_cast<float>(a->range) + t->size.x * 0.5f : static_cast<float>(a->range);
+        if (d > reach || d < ca.minRange) continue;
+        if (t->id != c.id && !lineOfSight(realm, eye, t->centre())) continue;
+        options.push_back({a, t->id, t->centre(), ca.weight});
+    }
+    if (options.empty()) return false;
+
+    // A script may pick (chooseAbility returns an ability id), else a weighted random choice.
+    if (m_scripts && !def.script.empty() && m_scripts->hasHook(def.script, "chooseAbility")) {
+        const script::ScriptTable ctx{{"creature", static_cast<double>(c.id)}, {"target", static_cast<double>(target ? target->id : 0)},
+                                      {"phase", static_cast<double>(cr.phase)}};
+        const auto picked = m_scripts->callHookStrings(def.script, "chooseAbility", ctx);
+        if (!picked.empty() && !picked.front().empty()) {
+            if (picked.front() == "none") return false;
+            for (const auto& o : options)
+                if (o.a->id == picked.front()) return creatureCast(c, cr, *o.a, o.target, o.at);
+        }
+    }
+    double total = 0.0;
+    for (const auto& o : options) total += std::max(0.0, o.weight);
+    if (total <= 0.0) return false;
+    double roll = static_cast<double>(rollCount(0, 9999)) / 10000.0 * total;
+    for (const auto& o : options) {
+        roll -= std::max(0.0, o.weight);
+        if (roll <= 0.0) return creatureCast(c, cr, *o.a, o.target, o.at);
+    }
+    return creatureCast(c, cr, *options.back().a, options.back().target, options.back().at);
+}
+
+bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal, float stopAt, CharacterInput& in, double now) {
+    const glm::vec3 pos = cr.body.position;
+    const float dist = flatDistance(pos, goal);
+    if (dist <= stopAt) {
+        cr.path.clear();
+        return false;
+    }
+    nav::NavGrid& navGrid = *realmOf(c).nav;
+    glm::vec3 next = goal;
+    // Short and clear: walk straight at it. Otherwise follow an A* path (refreshed when the goal
+    // moves or every second, within this tick's search budget).
+    const bool direct = dist < kDirectSteer && navGrid.walkableLine(pos, goal);
+    if (direct) {
+        cr.path.clear();
+    } else {
+        const bool stale = cr.path.empty() || cr.pathIndex >= cr.path.size() || flatDistance(cr.pathGoal, goal) > kRepathMove || now >= cr.nextRepath;
+        if (stale && m_pathBudget > 0) {
+            --m_pathBudget;
+            nav::PathQuery q;
+            q.maxRadius = std::max(48.0f, static_cast<float>(cr.def->leashRadius) + 16.0f);
+            auto path = navGrid.findPath(pos, goal, q);
+            cr.path = std::move(path.points);
+            cr.pathIndex = 0;
+            cr.pathGoal = goal;
+            cr.nextRepath = now + kRepathInterval;
+            if (m_cfg.debugPaths) { // Dev overlay: who's walking where
+                net::DebugPath dp{c.id, cr.path};
+                if (dp.points.size() > net::kMaxDebugPathPoints) dp.points.resize(net::kMaxDebugPathPoints);
+                const net::Packet pk = net::encode(dp);
+                for (auto& [_, p] : m_players)
+                    if (p.realm == c.realm && p.view->knows(c.id)) m_host.send(p.clientId, net::Channel::Control, pk, true);
+            }
+        }
+        while (cr.pathIndex < cr.path.size() && flatDistance(pos, cr.path[cr.pathIndex]) < kWaypointReach) ++cr.pathIndex;
+        if (cr.pathIndex < cr.path.size()) next = cr.path[cr.pathIndex];
+        else if (!cr.path.empty()) return false; // at the end of a partial path: nowhere closer to go
+    }
+    in.yaw = c.yaw = yawTowards(pos, next);
+    in.move = {0.0f, 1.0f};
+    // Steps and ramps are automatic; jump a full block when the next waypoint is up one, or when stuck.
+    if (cr.body.onGround && ((next.y - pos.y > 0.55f && flatDistance(pos, next) < 1.6f) || cr.lastMoved < 0.02f)) in.jump = true;
+    return true;
+}
+
+void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const VoxelCollision& collision) {
+    const CreatureDef& def = *cr.def;
+    const double dt = 1.0 / static_cast<double>(std::max<u32>(1, m_cfg.host.tickRate));
+    if (!c.alive()) return;
+    Realm& realm = realmOf(c);
+    if (!realm.world->columnReadyAt(cr.body.position.x, cr.body.position.z)) return; // frozen until its ground exists
+    CharacterParams params = m_simCfg.params;
+    params.halfWidth = def.size.x * 0.5f;
+    params.height = def.size.y;
+    if (!cr.settled) {
+        for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(cr.body.position, params)); ++i) cr.body.position.y += 1.0f;
+        cr.settled = true;
+    }
+
+    // Dummies heal back to full once nobody has hit them for a while.
+    if (def.dummy && !c.inCombat(now) && now - c.lastHostile > def.resetAfter) c.vitals.health = c.vitals.maxHealth;
+
+    // ---- target ----
+    const glm::vec3 eye = c.position + glm::vec3(0.0f, c.size.y * 0.85f, 0.0f);
+    auto valid = [&](net::NetId id, float maxDist) -> const Combatant* {
+        const Combatant* t = combatantOf(id);
+        if (!t || !t->isPlayer || !t->alive() || t->realm != c.realm) return nullptr;
+        if (glm::length(t->position - c.position) > maxDist) return nullptr;
+        return t;
+    };
+    const float aggro = def.dummy ? static_cast<float>(def.attackRange + 0.5) : static_cast<float>(def.aggroRadius);
+    const float leash = static_cast<float>(def.leashRadius);
+    if (!def.dummy && !cr.evading && cr.state == AiState::Combat) {
+        // Leash: too far from home, or chasing without getting any closer for a while.
+        const bool tooFar = flatDistance(c.position, cr.home) > leash;
+        const bool stuck = now - cr.lastCloser > kNoProgressLeash;
+        if (tooFar || stuck) {
+            cr.evading = true;
+            cr.state = AiState::Evade;
+            cr.target = 0;
+            cr.threat.clear();
+            cr.windupUntil = -1.0;
+            cr.path.clear();
+            if (cr.cast.ability) {
+                Caster cs = casterFor(c, cr);
+                interruptCast(cs, "");
+            }
+        }
+    }
+    const Combatant* target = nullptr;
+    if (!cr.evading) {
+        if (const EntityRef taunter = c.statuses.taunter()) target = valid(static_cast<net::NetId>(taunter), leash + 10.0f);
+        if (!target && cr.target) target = valid(cr.target, std::max(leash + 10.0f, aggro * 2.0f));
+        if (!target) {
+            // Highest threat first, then the nearest player it can see in aggro range.
+            double best = 0.0;
+            for (const auto& [id, t] : cr.threat)
+                if (const Combatant* cand = valid(id, leash + 10.0f); cand && t > best) {
+                    best = t;
+                    target = cand;
+                }
+            float nearest = aggro;
+            if (!target)
+                for (const auto& [_, p] : m_players)
+                    if (const Combatant* cand = valid(p.id, aggro)) {
+                        const float d = glm::length(cand->position - c.position);
+                        if (d <= nearest && (def.dummy || lineOfSight(realm, eye, cand->centre()))) {
+                            nearest = d;
+                            target = cand;
+                        }
+                    }
+        }
+    }
+    if (target && cr.state == AiState::Idle && !def.dummy) creatureAggro(c, cr, target->id);
+    cr.target = target ? target->id : 0;
+    if (!target && cr.windupUntil < 0.0) {
+        cr.threat.clear();
+        if (cr.state == AiState::Combat) cr.state = AiState::Idle;
+    }
+    if (target) {
+        // Progress toward the target, in 3D: standing under a player on a pillar isn't reaching them.
+        const float d = glm::length(target->position - c.position);
+        if (d < cr.bestDistance - 0.5f || d <= def.attackRange + 0.5 || (ranged(def) && d <= def.preferredRange + 1.0)) {
+            cr.bestDistance = d;
+            cr.lastCloser = now;
+        }
+    }
+
+    // ---- Lua onTick ----
+    if (now >= cr.nextThink) {
+        cr.nextThink = now + kThinkInterval;
+        creatureHook(c, cr, "onTick", {{"target", static_cast<double>(target ? target->id : 0)}});
+        target = cr.target ? combatantOf(cr.target) : nullptr; // a script may have changed things
+        if (!c.alive()) return;
+    }
+
+    const bool stunned = c.statuses.stunned();
+    const bool rooted = c.statuses.rooted();
+
+    // ---- melee swing: telegraphed wind-up, then it lands on whoever is still in the arc ----
+    const bool swings = def.damage > 0.0 && (def.ai == "melee" || def.dummy);
+    if (cr.windupUntil >= 0.0 && stunned) cr.windupUntil = -1.0; // a stun interrupts
+    if (cr.windupUntil >= 0.0 && now >= cr.windupUntil) {
+        cr.windupUntil = -1.0;
+        cr.nextAttack = now + def.attackInterval;
+        for (auto& [_, p] : m_players) {
+            Combatant* victim = combatantOf(p.id);
+            if (!victim || !victim->alive() || victim->realm != c.realm) continue;
+            if (std::abs(victim->position.y - c.position.y) > 2.5f) continue;
+            if (!insideArc(c.position, cr.windupYaw, victim->position, static_cast<float>(def.attackRange + 0.4), static_cast<float>(def.attackArc))) continue;
+            HitSpec h;
+            h.power = def.damage;
+            h.type = DamageType::Physical;
+            applyHit(c.id, victim->id, h);
+        }
+    }
+    const bool windingUp = cr.windupUntil >= 0.0;
+    const bool casting = cr.cast.ability != nullptr;
+
+    // ---- abilities ----
+    if (target && !windingUp && !casting && !stunned) {
+        creatureUseAbility(c, cr, target);
+        if (!c.alive()) return;
+    } else if (!target && !casting && !stunned && def.ai == "support" && cr.state != AiState::Evade) {
+        creatureUseAbility(c, cr, nullptr); // heal up between fights
+    }
+
+    // ---- movement ----
+    CharacterInput in;
+    in.yaw = c.yaw;
+    bool moving = false;
+    const bool canMove = def.moveSpeed > 0.0 && !stunned && !rooted && !windingUp && !cr.cast.ability;
+    if (target) {
+        const float d = flatDistance(c.position, target->position);
+        if (!windingUp) in.yaw = c.yaw = yawTowards(c.position, target->position);
+        if (swings && !windingUp && !stunned && !cr.cast.ability && d <= def.attackRange && now >= cr.nextAttack) {
+            cr.windupUntil = now + def.windup;
+            cr.windupYaw = c.yaw;
+            // Observers see the telegraph through the Windup state bit (its length is in the creature data).
+        }
+        if (canMove) {
+            if (ranged(def)) {
+                const bool sees = lineOfSight(realm, eye, target->centre());
+                if (d < def.fleeRange) {
+                    // Back off: a few metres straight away from the target, if that ground is walkable.
+                    glm::vec3 away = c.position - target->position;
+                    away.y = 0.0f;
+                    if (glm::length(away) > 1e-3f) {
+                        const glm::vec3 to = c.position + glm::normalize(away) * 4.0f;
+                        if (realm.nav->walkableLine(c.position, to)) {
+                            moving = steerCreature(c, cr, to, 0.5f, in, now);
+                            if (moving) in.yaw = c.yaw; // (steerCreature faces where it walks)
+                        }
+                    }
+                } else if (d > def.preferredRange || !sees) {
+                    moving = steerCreature(c, cr, target->position, sees ? static_cast<float>(def.preferredRange) : 2.0f, in, now);
+                }
+            } else {
+                moving = steerCreature(c, cr, target->position, static_cast<float>(def.attackRange * 0.75), in, now);
+            }
+        }
+    } else if (!def.dummy && (cr.evading || flatDistance(c.position, cr.home) > 1.0f) && (def.patrolRadius <= 0.0 || cr.evading)) {
+        if (canMove || cr.evading) moving = steerCreature(c, cr, cr.home, 0.8f, in, now);
+        if (!moving && cr.evading && flatDistance(c.position, cr.home) > 1.5f && now - cr.lastCloser > 15.0) {
+            cr.body = {}; // can't find the way home: put it back
+            cr.body.position = cr.home;
+            moving = false;
+        }
+    } else if (!def.dummy && def.patrolRadius > 0.0 && canMove) {
+        // Wander around home.
+        if (now >= cr.nextPatrol) {
+            const float a = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+            const float r = static_cast<float>(def.patrolRadius) * static_cast<float>(rollCount(20, 100)) / 100.0f;
+            cr.patrolTarget = cr.home + glm::vec3(std::cos(a) * r, 0.0f, std::sin(a) * r);
+            cr.nextPatrol = now + 4.0 + static_cast<double>(rollCount(0, 4000)) / 1000.0;
+        }
+        moving = steerCreature(c, cr, cr.patrolTarget, 0.8f, in, now);
+    }
+    if (!target && !moving) {
+        if (cr.evading && flatDistance(c.position, cr.home) <= 1.5f) {
+            cr.evading = false;
+            cr.state = AiState::Idle;
+            c.vitals.health = c.vitals.maxHealth;
+            c.statuses.purge(true);
+            cr.lastCloser = now;
+        }
+        if (def.dummy) c.yaw = cr.homeYaw;
+    }
+    if (!(moving && (canMove || cr.evading))) {
+        in.move = {0.0f, 0.0f};
+        in.jump = false;
+    }
+    params.walkSpeed = params.sprintSpeed = static_cast<float>(def.moveSpeed * stat(c.stats, "move_speed", 1.0) * (cr.evading ? 1.6 : 1.0));
+    const glm::vec3 before = cr.body.position;
+    if (def.moveSpeed > 0.0 || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, params);
+    cr.lastMoved = flatDistance(before, cr.body.position);
+    if (moving && cr.lastMoved < 0.02f) cr.nextRepath = std::min(cr.nextRepath, now + 0.5); // stuck: rethink the path soon
+    if (cr.body.position.y < static_cast<float>(kWorldMinY)) { // fell out: home
+        cr.body = {};
+        cr.body.position = cr.home;
+    }
+    c.position = cr.body.position;
+    if (!cr.cast.ability) c.castAbility = 0;
+}
+
+} // namespace bq::sim

@@ -51,6 +51,7 @@ void GameServer::initGameplay() {
     m_scripts->setRandomSeed(m_cfg.host.worldSeed ^ 0x5C819u);
     bindScriptApi();
     bindCombatApi();
+    bindDungeonApi();
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
@@ -196,7 +197,7 @@ bool GameServer::nearStation(const Player& p, const std::string& block) const {
     for (i32 y = cy - kStationReach; y <= cy + kStationReach; ++y)
         for (i32 z = cz - kStationReach; z <= cz + kStationReach; ++z)
             for (i32 x = cx - kStationReach; x <= cx + kStationReach; ++x)
-                if (m_world->voxelAt(x, y, z).material() == *id) return true;
+                if (realmOf(p).world->voxelAt(x, y, z).material() == *id) return true;
     return false;
 }
 
@@ -319,7 +320,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             const CreatureDef* def = m_content.combat.creature(a.strAt(0));
             if (!def) return fail(a, "Unknown creature '" + a.strAt(0) + "'");
             const glm::vec3 at = p.sim.state.position + yawForward(p.sim.yaw) * 4.0f + glm::vec3(0.0f, 0.5f, 0.0f);
-            spawnCreatureAt(*def, at, p.sim.yaw + 3.14159265f, -1);
+            spawnCreatureAt(realmOf(p), *def, at, p.sim.yaw + 3.14159265f, -1);
             return done(a, "Spawned " + def->name);
         }
         case net::ActionKind::ChooseClass:
@@ -327,6 +328,20 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
         case net::ActionKind::SetLevel:
         case net::ActionKind::ResetClass:
             return runCharacterAction(p, a);
+        case net::ActionKind::LeaveInstance:
+            if (realmOf(p).overworld()) return {a.requestId, false, "You're not in a dungeon"};
+            leaveInstance(p);
+            return {a.requestId, true, {}};
+        case net::ActionKind::JoinInstance: {
+            if (!m_cfg.devCommands) return {a.requestId, false, "Dev commands are off on this server"};
+            for (auto& [_, other] : m_players)
+                if (other.name == a.strAt(0) && !realmOf(other).overworld()) {
+                    p.returnPos = p.sim.state.position;
+                    movePlayerToRealm(p, other.realm, other.sim.state.position);
+                    return {a.requestId, true, {}};
+                }
+            return {a.requestId, false, a.strAt(0) + " isn't in a dungeon"};
+        }
         case net::ActionKind::GatherStart:
         case net::ActionKind::GatherStop:
         case net::ActionKind::UseBlock:

@@ -122,6 +122,8 @@ const char* nameOf(ActionKind k) {
         case ActionKind::ChooseSpec: return "choose_spec";
         case ActionKind::SetLevel: return "set_level";
         case ActionKind::ResetClass: return "reset_class";
+        case ActionKind::LeaveInstance: return "leave_instance";
+        case ActionKind::JoinInstance: return "join_instance";
     }
     return "unknown";
 }

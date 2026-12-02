@@ -43,12 +43,58 @@ BotStats BotClient::stats() const {
     return s;
 }
 
+void BotClient::enterRealm(const net::RealmChange& rc) {
+    m_realm = rc.realm;
+    m_dungeonId = rc.dungeonId;
+    m_known.clear();
+    m_kinds.clear();
+    m_entityPos.clear();
+    m_entityState.clear();
+    m_statuses.clear();
+    for (auto it = m_appearances.begin(); it != m_appearances.end();) it = it->first == m_entityId ? std::next(it) : m_appearances.erase(it);
+    m_encounter.reset();
+    m_portalGroup.reset();
+    m_position = rc.spawn;
+    m_havePosition = true;
+    m_waypoint = {rc.spawn.x, rc.spawn.z};
+    m_progressFrom = m_position;
+}
+
+std::vector<net::NetId> BotClient::knownCreatures() const {
+    std::vector<net::NetId> out;
+    for (const auto& [id, k] : m_kinds)
+        if (k.first == net::EntityKind::Creature && m_known.contains(id)) out.push_back(id);
+    std::sort(out.begin(), out.end());
+    return out;
+}
+
+std::optional<glm::vec3> BotClient::positionOf(net::NetId id) const {
+    auto it = m_entityPos.find(id);
+    if (it == m_entityPos.end()) return std::nullopt;
+    return it->second;
+}
+
 void BotClient::handle(const net::Packet& p) {
     auto type = net::peekType(p);
     if (!type) return;
     switch (*type) {
+        case net::MessageType::PortalGroup:
+            if (auto m = net::decodePortalGroup(p)) {
+                if (m->countdown < 0.0f) m_portalGroup.reset();
+                else m_portalGroup = *m;
+            }
+            break;
+        case net::MessageType::EncounterState:
+            if (auto m = net::decodeEncounterState(p)) m_encounter = *m;
+            break;
+        case net::MessageType::CreatureYell:
+            if (auto m = net::decodeCreatureYell(p)) m_yells.push_back(*m);
+            break;
+        case net::MessageType::ServerMessage:
+            if (auto m = net::decodeServerMessage(p)) m_messages.push_back(m->text);
+            break;
         case net::MessageType::Snapshot:
-            if (auto s = net::decodeSnapshot(p)) {
+            if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick)) {
                 if (m_havePosition) m_stats.distanceWalked += glm::length(s->selfPosition - m_position);
                 m_position = s->selfPosition;
                 m_havePosition = true;
@@ -273,6 +319,19 @@ bool BotClient::thinkCombat(double now) {
 }
 
 void BotClient::think(double now) {
+    if (m_goal) { // tests: walk straight at a point
+        const glm::vec2 d = glm::vec2(m_goal->x, m_goal->z) - glm::vec2(m_position.x, m_position.z);
+        m_waypoint = {m_goal->x, m_goal->z};
+        if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
+        return;
+    }
+    if (m_cfg.portal && m_realm == 0 && !(m_self.state & net::kStateDead)) { // --dungeon: head for the portal
+        m_waypoint = {m_cfg.portal->x, m_cfg.portal->z};
+        const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
+        if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
+        if (glm::length(d) < 0.8f) m_pauseUntil = now + 0.5; // stand in it
+        return;
+    }
     if (m_cfg.stationary) return; // stands still facing wherever it was told (setYaw)
     if (m_cfg.combat && thinkCombat(now)) {
         if (now >= m_pauseUntil) {
@@ -369,6 +428,10 @@ net::InputCommand BotClient::makeCommand(double now) {
     c.yaw = net::quantizeYaw16(m_yaw);
     c.buttons = m_heldButtons | m_pulseButtons;
     m_pulseButtons = 0;
+    if (m_goal) { // tests: walk at the goal, stop on it
+        if (glm::length(glm::vec2(m_goal->x - m_position.x, m_goal->z - m_position.z)) > 0.4f) c.moveY = 127;
+        return c;
+    }
     if (m_cfg.stationary) return c;
     if (now >= m_pauseUntil) {
         c.moveY = 127;
@@ -380,7 +443,16 @@ net::InputCommand BotClient::makeCommand(double now) {
 
 void BotClient::update(double now) {
     m_conn.service(0);
-    for (const auto& p : m_conn.takeMessages()) handle(p);
+    for (const auto& msg : m_conn.takeMessagesWithChannels()) {
+        const auto type = net::peekType(msg.data);
+        if (!type) continue;
+        std::optional<net::RealmChange> change;
+        switch (m_gate.filter(msg.channel, *type, msg.data, change)) {
+            case net::RealmGate::Verdict::NewRealm: enterRealm(*change); break;
+            case net::RealmGate::Verdict::Process: handle(msg.data); break;
+            default: break;
+        }
+    }
     if (m_conn.state() != net::ConnectionState::Connected) return;
     if (m_entityId == 0 && m_conn.welcome()) {
         m_entityId = m_conn.welcome()->entityId;

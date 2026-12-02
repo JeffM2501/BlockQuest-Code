@@ -45,6 +45,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         if (!parseFeatures(*featuresJson, content.worldgen, &err)) return fail(err);
     if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
     if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
+    if (!content.dungeons.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
 
     u64 h = fnv1a64(std::string_view("bq-content-v2"));
     for (const char* root : {"assets:/data", "assets:/stamps"}) {

@@ -64,12 +64,13 @@ GearInstance makeGear(const std::string& gear, std::vector<GearPartInstance> par
 
 TEST_CASE("items: shipped data loads and validates") {
     const auto& d = db();
-    CHECK(d.materials().size() == 10);
-    CHECK(d.gearTemplates().size() == 12); // + bow and staff (Stage 4)
+    CHECK(d.materials().size() == 12);     // + gravesteel and warden (Stage 5)
+    CHECK(d.gearTemplates().size() == 13); // + bow and staff (Stage 4), Warden's Edge (Stage 5)
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");
-    CHECK(d.affixes().size() == 5);
+    CHECK(d.affixes().size() == 6); // + lifedrinker (Stage 5)
+    CHECK(d.material("warden")->category == MaterialCategory::Relic);
     CHECK(d.material("steel")->tier == 3);
     CHECK(d.materialForItem("iron_ingot")->id == "iron");
     CHECK(d.recipe("smelt_iron")->station == "forge");

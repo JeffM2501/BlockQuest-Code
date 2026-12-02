@@ -25,6 +25,7 @@ std::optional<StampMarkerType> stampMarkerTypeFromString(std::string_view s) {
     if (s == "crafting_station") return StampMarkerType::CraftingStation;
     if (s == "dungeon_portal") return StampMarkerType::DungeonPortal;
     if (s == "custom") return StampMarkerType::Custom;
+    if (s == "interactive") return StampMarkerType::Interactive;
     return std::nullopt;
 }
 
@@ -80,6 +81,39 @@ StampParseResult parseStampMeta(std::string_view jsonText) {
             mk.tag = mj.value("tag", std::string());
             m.markers.push_back(std::move(mk));
         }
+    }
+    if (m.type == "dungeon_room") {
+        if (!j.contains("room") || !j["room"].is_object()) { res.error = m.id + ": a dungeon_room needs a 'room' object"; return res; }
+        const auto& rj = j["room"];
+        RoomInfo room;
+        room.role = rj.value("role", std::string());
+        if (room.role != "entrance" && room.role != "corridor" && room.role != "combat" && room.role != "treasure" && room.role != "boss") {
+            res.error = m.id + ": room role must be entrance, corridor, combat, treasure or boss";
+            return res;
+        }
+        for (const auto& dj : rj.value("doors", nlohmann::json::array())) {
+            RoomDoor d;
+            if (!readIVec3(dj, "pos", d.pos)) { res.error = m.id + ": door 'pos' must be [x,y,z]"; return res; }
+            const std::string dir = dj.value("dir", std::string());
+            if (dir == "N") d.dir = Orientation::North;
+            else if (dir == "E") d.dir = Orientation::East;
+            else if (dir == "S") d.dir = Orientation::South;
+            else if (dir == "W") d.dir = Orientation::West;
+            else { res.error = m.id + ": door 'dir' must be N, E, S or W"; return res; }
+            // The opening must sit on the matching outer edge, with room for its 3 x 3 cells.
+            const bool onEdge = (d.dir == Orientation::North && d.pos.z == 0) || (d.dir == Orientation::South && d.pos.z == m.size.z - 1) ||
+                                (d.dir == Orientation::West && d.pos.x == 0) || (d.dir == Orientation::East && d.pos.x == m.size.x - 1);
+            const bool alongX = d.dir == Orientation::North || d.dir == Orientation::South;
+            const i32 along = alongX ? d.pos.x : d.pos.z, extent = alongX ? m.size.x : m.size.z;
+            if (!onEdge || along < 1 || along > extent - 2 || d.pos.y < 0 || d.pos.y + 3 > m.size.y) {
+                res.error = m.id + ": door at [" + std::to_string(d.pos.x) + "," + std::to_string(d.pos.y) + "," + std::to_string(d.pos.z) +
+                            "] must be on the " + dir + " edge with its 3 x 3 opening inside the room";
+                return res;
+            }
+            room.doors.push_back(d);
+        }
+        if (room.doors.empty()) { res.error = m.id + ": a dungeon room needs at least one door"; return res; }
+        m.room = std::move(room);
     }
     res.meta = std::move(m);
     return res;

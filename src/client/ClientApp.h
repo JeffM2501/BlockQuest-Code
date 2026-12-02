@@ -6,6 +6,7 @@
 #include "bq/net/ClientConnection.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
+#include "bq/net/RealmGate.h"
 #include "bq/physics/CharacterController.h"
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/Interpolation.h"
@@ -131,6 +132,10 @@ private:
     void drawClassPicker();
     void addCombatAvatars(FrameView& view, double now);
     double abilityCooldownLeft(const AbilityDef& a) const; // max(own cooldown, global cooldown)
+    // Stage 5 dungeons (DungeonUI.cpp).
+    void enterRealm(const net::RealmChange& rc);
+    bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
+    void drawDungeonHud(const FrameView& view);
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -280,6 +285,19 @@ private:
         // Station blocks within kStationLabelRange (debug labels while the overlay is on).
         struct StationSeen { glm::ivec3 cell; int kind; bool inReach; };
         std::vector<StationSeen> stationCells;
+        // Stage 5 dungeons.
+        net::RealmGate gate;              // drops old-realm traffic still in flight after a realm change
+        u32 realm = 0;
+        bool inDungeon = false;
+        std::string realmName;
+        double realmBanner = 0.0;
+        std::optional<net::PortalGroup> portal;
+        double portalAt = 0.0;
+        std::optional<net::EncounterState> encounter;
+        struct Yell { net::NetId who = 0; std::string text; double until = 0.0; };
+        std::deque<Yell> yells;
+        struct PathView { std::vector<glm::vec3> points; double until = 0.0; };
+        std::unordered_map<net::NetId, PathView> debugPaths;
     } m_game;
 };
 

@@ -25,6 +25,7 @@
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <unordered_set>
 #include <vector>
 
 namespace bq::vfs { class Vfs; }
@@ -58,6 +59,13 @@ struct GameServerConfig {
     int arenaCreatures = 0;     // load tests: this many more dummy / brute spawners in a ring around spawn
     bool devCommands = false;   // Dev: SpawnCreature / SetLevel / SetClass actions
     int startLevel = 1;         // Dev: new characters start at this level
+    // Stage 5.
+    bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
+    std::string dungeonPortal;  // Dev / play tests: a portal to this dungeon a few metres from world spawn
+    double portalWindow = 10.0; // seconds others have to step into the same portal and share the instance
+    int maxInstances = 32;
+    double instanceLinger = 60.0; // an empty instance is torn down after this long
+    bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -94,9 +102,13 @@ public:
 
     size_t playerCount() const { return m_players.size(); }
     const net::ServerHost& host() const { return m_host; }
-    ServerWorld& world() { return *m_world; }
+    // The overworld (realm 0). Dungeon instances are further realms (ADR-0019).
+    ServerWorld& world() { return *m_realms.at(kOverworld)->world; }
     const WorldGenerator& generator() const { return *m_generator; }
-    const ChunkStreamer& streamer() const { return *m_streamer; }
+    const ChunkStreamer& streamer() const { return *m_realms.at(kOverworld)->streamer; }
+    static constexpr u32 kOverworld = 0;
+    // The realm an entity is in (kOverworld if unknown).
+    u32 realmOfEntity(net::NetId id) const;
 
     // Metrics: completed seconds since the last call.
     std::vector<ServerSecond> takeSeconds();
@@ -112,15 +124,23 @@ public:
     // Combat test access (Stage 4).
     const Combatant* combatantOf(net::NetId id) const;
     Combatant* combatantOf(net::NetId id);
-    net::NetId spawnCreature(const std::string& creatureId, const glm::vec3& position, float yaw = 0.0f);
+    net::NetId spawnCreature(const std::string& creatureId, const glm::vec3& position, float yaw = 0.0f, u32 realmId = kOverworld, int group = -1);
+    // Dungeon test access (Stage 5).
+    size_t realmCount() const { return m_realms.size(); }
+    const DungeonLayout* layoutOf(u32 realmId) const;
+    void debugTeleport(net::NetId player, const glm::vec3& pos); // within the player's realm
+    void debugKill(net::NetId victim, net::NetId killer);
     std::vector<net::NetId> creatures() const;
     EventBus& events() { return m_events; }
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
 private:
+    struct Realm;
     struct Player {
         u32 clientId = 0;
         net::NetId id = 0;
+        u32 realm = kOverworld;
+        glm::vec3 returnPos{0.0f};    // overworld spot to go back to when leaving a dungeon
         std::string name;
         u32 color = 0xFFFFFFFF;
         PlayerSim sim;
@@ -156,14 +176,7 @@ private:
         std::unordered_map<const AbilityDef*, double> cooldownUntil;
         double gcdUntil = 0.0;
         bool characterSent = false;   // CharacterState goes out on the first sync and after changes
-        struct Cast {
-            const AbilityDef* ability = nullptr;
-            net::CastRequest req;
-            glm::vec3 from{0.0f};     // where the cast started (moving away interrupts)
-            double end = 0.0;         // cast finishes / channel stops
-            double nextTick = 0.0;    // channels
-            bool channel = false;
-        } cast;
+        ActiveCast cast;
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -189,18 +202,38 @@ private:
     // Abilities (GameServerAbilities.cpp; docs/COMBAT.md).
     void handleCast(Player& p, const net::CastRequest& req);
     std::string castBlocker(Player& p, const AbilityDef& a) const; // why it can't be cast now ("" = it can)
-    void beginAbility(Player& p, const AbilityDef& a, const net::CastRequest& req);
-    void executeAbility(Player& p, const AbilityDef& a, const net::CastRequest& req, bool channelTick);
-    void interruptCast(Player& p, const std::string& why);
-    void sendCastEvent(const Player& caster, const net::CastEvent& ev);
+    // Who is using an ability: a player (aiming with the camera, cooldowns sent to the client) or a
+    // creature (aiming where its brain points). Both go through the same pipeline (Stage 5).
+    struct Caster {
+        net::NetId id = 0;
+        Combatant* me = nullptr;
+        Player* player = nullptr;
+        Creature* creature = nullptr;
+        glm::vec3 eye{0.0f};
+        float yaw = 0.0f;
+        ActiveCast& cast() const { return player ? player->cast : creature->cast; }
+        std::unordered_map<const AbilityDef*, double>& cooldowns() const { return player ? player->cooldownUntil : creature->cooldownUntil; }
+        double& gcd() const { return player ? player->gcdUntil : creature->gcdUntil; }
+    };
+    Caster casterFor(Player& p);
+    Caster casterFor(Combatant& c, Creature& cr) const;
+    void beginAbility(Caster& c, const AbilityDef& a, const net::CastRequest& req);
+    void executeAbility(Caster& c, const AbilityDef& a, const net::CastRequest& req, bool channelTick);
+    void interruptCast(Caster& c, const std::string& why);
+    void tickCast(Caster& c, double now);
+    void sendCastEvent(net::NetId caster, const net::CastEvent& ev);
+    // A creature uses an ability on `target` (or toward `aimAt`). False if it can't right now.
+    bool creatureCast(Combatant& c, Creature& cr, const AbilityDef& a, net::NetId target, const glm::vec3& aimAt);
+    std::string creatureCastBlocker(const Combatant& c, const Creature& cr, const AbilityDef& a) const;
     void tickAbilities(double now);
+    void tickRealmEffects(Realm& realm, double now, double dt); // projectiles and pending ground AoEs
     void bindCombatApi();
     // Where the aim ray meets the world (or a combatant) within `range` of the caster's head.
-    glm::vec3 aimPoint(const Player& p, const net::CastRequest& req, float range, net::NetId* hitEntity) const;
+    glm::vec3 aimPoint(const Caster& c, const net::CastRequest& req, float range, net::NetId* hitEntity) const;
     // The soft-lock target, if the hint is a valid one for this ability (rewound to the view tick).
-    net::NetId softLock(const Player& p, const AbilityDef& a, const net::CastRequest& req) const;
-    bool lineOfSight(const glm::vec3& a, const glm::vec3& b) const;
-    void hitWith(const Player& p, const AbilityDef& a, net::NetId target);
+    net::NetId softLock(const Caster& c, const AbilityDef& a, const net::CastRequest& req) const;
+    bool lineOfSight(const Realm& r, const glm::vec3& a, const glm::vec3& b) const;
+    void hitWith(net::NetId caster, const AbilityDef& a, net::NetId target);
     void handleAction(Player& p, const net::PlayerAction& a);
     net::ActionResult runAction(Player& p, const net::PlayerAction& a);
     net::ActionResult runWorldAction(Player& p, const net::PlayerAction& a); // gather, chests, props (GameServerWorld.cpp)
@@ -208,9 +241,9 @@ private:
     bool nearStation(const Player& p, const std::string& block) const;
     Player* playerByEntity(net::NetId id);
     // World interaction (GameServerWorld.cpp).
-    bool editVoxel(const glm::ivec3& cell, Voxel v); // setVoxel + BlockUpdate to clients with the column
+    bool editVoxel(Realm& r, const glm::ivec3& cell, Voxel v); // setVoxel + BlockUpdate to clients with the column
     // Natural partial-height / ramp terrain a prop may stand in (on the full block beneath it).
-    bool sinkableTerrain(const glm::ivec3& cell) const;
+    bool sinkableTerrain(const Realm& r, const glm::ivec3& cell) const;
     void placeStarterStations(Player& p);
     bool inReach(const Player& p, const glm::ivec3& cell) const;
     void tickWorldGameplay(double now);
@@ -230,10 +263,10 @@ private:
         double threat = 1.0;
         bool fromStatus = false;
     };
-    entt::entity addCombatant(net::NetId id, bool isPlayer);
+    entt::entity addCombatant(net::NetId id, bool isPlayer, u32 realmId);
     entt::entity entityOf(net::NetId id) const;
     void removeCombatant(net::NetId id);
-    net::NetId spawnCreatureAt(const CreatureDef& def, const glm::vec3& position, float yaw, int spawner);
+    net::NetId spawnCreatureAt(Realm& r, const CreatureDef& def, const glm::vec3& position, float yaw, int spawner);
     // Damage or heal `dst` from `src` (0 = environment). Returns what happened, or nullopt if not allowed.
     std::optional<HitResult> applyHit(net::NetId src, net::NetId dst, const HitSpec& spec);
     bool applyStatus(net::NetId dst, const StatusDef& def, net::NetId caster);
@@ -241,16 +274,58 @@ private:
     void respawnPlayer(Player& p);
     void refreshCombatStats(Combatant& c, Player* p);
     void tickCombat(double now, u32 tick);
+    // AI (GameServerAI.cpp; docs/AI_AND_NAVIGATION.md).
     void tickCreature(Combatant& c, Creature& cr, double now, const VoxelCollision& collision);
+    void creatureAggro(Combatant& c, Creature& cr, net::NetId target);
+    bool creatureUseAbility(Combatant& c, Creature& cr, const Combatant* target);
+    // Steer toward `goal` along a nav path (stops within `stopAt`). Fills `in`; false if there's nowhere to go.
+    bool steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal, float stopAt, CharacterInput& in, double now);
+    void creatureHook(const Combatant& c, const Creature& cr, const char* hook, const std::map<std::string, double>& args = {});
+    int m_pathBudget = 0;            // A* searches left this tick
+    static constexpr int kPathsPerTick = 24;
     void placeCombatArena();
+    // mob_spawn markers of overworld POIs near players become spawners, and their dungeon_portal
+    // markers portals (once per POI).
+    void activatePoiSpawners();
+    // Dungeons (GameServerDungeons.cpp; docs/DUNGEONS.md).
+    struct Portal { glm::vec3 centre{0.0f}; std::string dungeonId; };
+    struct PortalGroup {
+        size_t portal = 0;
+        std::vector<u32> members; // clientIds
+        double launchAt = 0.0;
+        double nextUpdate = 0.0;
+    };
+    std::vector<Portal> m_portals;
+    std::vector<PortalGroup> m_portalGroups;
+    bool m_devPortalPlaced = false;
+    void tickDungeons(double now);
+    void tickPortals(double now);
+    void placeDevPortal();
+    // A new instance of `def`; nullopt-equivalent 0 if it couldn't be made.
+    u32 createInstance(const DungeonDef& def);
+    void populateInstance(Realm& r);
+    void destroyRealm(u32 id);
+    void movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos);
+    void leaveInstance(Player& p);
+    void tickEncounter(Realm& r, double now);
+    void sealBossRoom(Realm& r, bool seal);
+    void resetEncounter(Realm& r);
+    void onDungeonCreatureKilled(Realm& r, net::NetId victim, const Creature& cr);
+    void dungeonHook(const Realm& r, const char* hook, const std::map<std::string, double>& args = {});
+    std::vector<net::NetId> playersInRealm(u32 realmId) const;
+    void sendToRealm(u32 realmId, const net::Packet& pk);
+    void bindDungeonApi();
+    // Spawners for one marker: `count` creatures from the spawn table around `pos`.
+    void addMarkerSpawners(Realm& r, const SpawnTableDef& table, const glm::vec3& pos, int group, const std::string& room);
+    std::unordered_set<u64> m_activePois; // placement regions whose spawners exist
+    int m_nextGroup = 1;
     void sendCombatTraffic();
     bool hostile(const Combatant& a, const Combatant& b) const { return a.isPlayer != b.isPlayer; }
 
     const GameContent& m_content;
     GameServerConfig m_cfg;
     std::unique_ptr<WorldGenerator> m_generator;
-    std::unique_ptr<ServerWorld> m_world;
-    std::unique_ptr<ChunkStreamer> m_streamer;
+    JobSystem& m_jobs;
     net::ServerHost m_host;
     ReplicationConfig m_repl;
     PlayerSimConfig m_simCfg;
@@ -264,9 +339,7 @@ private:
     EventBus m_events;
     u64 m_nextGearUid = 1;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests
-    std::vector<Timer> m_timers;
     struct Prop { std::string owner; std::string item; Voxel replaced; }; // replaced: restored on pickup
-    std::unordered_map<u64, Prop> m_props; // by packed cell
     u64 m_rngState = 0;
     struct CharacterRecord { std::string cls, spec; int level = 1; u32 xp = 0; ActionBar bar; };
     std::unordered_map<std::string, CharacterRecord> m_characters; // by name: survives reconnects
@@ -277,22 +350,66 @@ private:
         glm::vec3 position{0.0f}, velocity{0.0f};
         float gravity = 0.0f, travelled = 0.0f, maxDistance = 0.0f;
     };
-    std::vector<Projectile> m_projectiles;
     u32 m_nextProjectile = 1;
     struct PendingAoe { const AbilityDef* ability = nullptr; net::NetId caster = 0; glm::vec3 centre{0.0f}; double at = 0.0; };
-    std::vector<PendingAoe> m_aoes;
+    // A world with its own voxels, streaming, creatures and effects: the overworld or a dungeon
+    // instance (ADR-0019). Players and combatants carry the id of the realm they're in; nothing
+    // (replication, hits, AoE, Lua queries) crosses realms.
+    struct Realm {
+        u32 id = kOverworld;
+        std::string dungeonId;                     // "" = the overworld
+        u64 seed = 0;
+        std::unique_ptr<ColumnSource> ownedSource; // dungeons own their generator
+        const ColumnSource* source = nullptr;
+        std::unique_ptr<ServerWorld> world;
+        std::unique_ptr<ChunkStreamer> streamer;
+        std::unique_ptr<ServerNavSource> navSource;
+        std::unique_ptr<nav::NavGrid> nav;
+        std::vector<Timer> timers;
+        std::unordered_map<u64, Prop> props;       // by packed cell
+        std::vector<Projectile> projectiles;
+        std::vector<PendingAoe> aoes;
+        std::vector<CreatureSpawner> spawners;
+        glm::vec3 spawn{0.5f, 0.0f, 0.5f};         // x / z where (re)spawning players stand; y from the source
+        bool overworld() const { return dungeonId.empty(); }
+        // Dungeon instances (GameServerDungeons.cpp; docs/DUNGEONS.md).
+        const DungeonDef* dungeon = nullptr;
+        const DungeonGenerator* dungeonGen = nullptr;
+        double createdAt = 0.0, emptySince = -1.0;
+        bool cleared = false;
+        std::unordered_map<std::string, int> roomGroups; // room tag -> spawn group
+        std::unordered_set<std::string> roomsCleared;
+        // The boss encounter.
+        net::NetId boss = 0;
+        int bossPhase = 0;          // 0 = not pulled
+        bool sealed = false;
+        std::vector<glm::ivec3> sealCells;
+        u32 encounterVersion = 0, encounterSent = ~0u;
+    };
+    glm::vec3 realmSpawn(const Realm& r) const {
+        return {r.spawn.x, r.source->surfaceHeight(floorToInt(r.spawn.x), floorToInt(r.spawn.z)) + 1.0f, r.spawn.z};
+    }
+    std::unordered_map<u32, std::unique_ptr<Realm>> m_realms;
+    u32 m_nextRealm = 1;
+    u64 m_streamBytesRetired = 0; // streamed by realms that no longer exist (metrics)
+    Realm& addRealm(u32 id, const ColumnSource& source, std::unique_ptr<ColumnSource> owned, std::string dungeonId);
+    Realm& realm(u32 id) { return *m_realms.at(id); }
+    const Realm& realm(u32 id) const { return *m_realms.at(id); }
+    Realm& realmOf(const Player& p) { return realm(p.realm); }
+    const Realm& realmOf(const Player& p) const { return realm(p.realm); }
+    Realm& realmOf(const Combatant& c) { return realm(c.realm); }
+    const Realm& realmOf(const Combatant& c) const { return realm(c.realm); }
     // Combat.
     entt::registry m_reg;
     std::unordered_map<net::NetId, entt::entity> m_combatIds;
     std::vector<net::CombatEvent> m_combatEvents; // this tick's, sent to everyone near either side
-    std::vector<CreatureSpawner> m_spawners;
     std::vector<net::NetId> m_removedEntities;   // despawned this tick (creatures)
     bool m_arenaPlaced = false;
     u32 m_tick = 0;
 public:
     static constexpr float kReach = 5.0f;
     static constexpr u32 kMaxProps = 8;
-    size_t pendingTimers() const { return m_timers.size(); }
+    size_t pendingTimers() const { size_t n = 0; for (const auto& [_, r] : m_realms) n += r->timers.size(); return n; }
 private:
 
     // Metrics.

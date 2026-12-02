@@ -3,6 +3,7 @@
 // creatures) is an entity in GameServer's EnTT registry with a Combatant; creatures also have a
 // Creature brain. Players keep their Player record and point at their entity.
 #include "bq/combat/Combat.h"
+#include "bq/net/CombatMessages.h"
 #include "bq/net/GameMessages.h"
 #include "bq/physics/CharacterController.h"
 
@@ -23,6 +24,7 @@ struct Combatant {
     net::NetId id = 0;
     bool isPlayer = false;
     u32 clientId = 0;                 // players
+    u32 realm = 0;                    // GameServer realm (0 = overworld)
     glm::vec3 position{0.0f};         // feet
     glm::vec3 size{0.6f, 1.8f, 0.6f}; // hit box (feet-centred)
     float yaw = 0.0f;
@@ -48,6 +50,18 @@ struct Combatant {
     u8 stateBits(double now) const;
 };
 
+// A cast in progress (cast time) or a channel, for players and creatures alike.
+struct ActiveCast {
+    const AbilityDef* ability = nullptr;
+    net::CastRequest req;
+    glm::vec3 from{0.0f};     // where the cast started (moving away interrupts)
+    double end = 0.0;         // cast finishes / channel stops
+    double nextTick = 0.0;    // channels
+    bool channel = false;
+};
+
+enum class AiState : u8 { Idle, Combat, Evade };
+
 struct Creature {
     const CreatureDef* def = nullptr;
     glm::vec3 home{0.0f};
@@ -62,6 +76,26 @@ struct Creature {
     bool evading = false;            // leashed: walking home, ignores damage
     int spawner = -1;                // index into GameServer's spawners (-1 = spawned by hand)
     float lastMoved = 0.0f;          // horizontal distance moved last step (stuck detection)
+    // Stage 5 brain (docs/AI_AND_NAVIGATION.md).
+    AiState state = AiState::Idle;
+    int group = -1;                  // creatures of one spawn group (room / camp) aggro together
+    ActiveCast cast;
+    std::unordered_map<const AbilityDef*, double> cooldownUntil;
+    double gcdUntil = 0.0;
+    std::vector<glm::vec3> path;     // waypoints to the current goal
+    size_t pathIndex = 0;
+    glm::vec3 pathGoal{0.0f};
+    double nextRepath = 0.0;
+    bool pathPending = false;        // waiting for this tick's path budget
+    double lastCloser = 0.0;         // last time it got closer to its target (leash on no progress)
+    float bestDistance = 1e9f;
+    glm::vec3 patrolTarget{0.0f};
+    double nextPatrol = 0.0;
+    double nextThink = 0.0;          // Lua onTick
+    int phase = 1;                   // boss scripts (bq.setPhase)
+    u32 instance = 0;                // realm it belongs to (dungeon encounters)
+    std::string room;                // dungeon room tag ("" = overworld)
+    net::NetId summoner = 0;         // spawned by a script (bq.spawnCreature): removed when the encounter resets
 };
 
 // A creature that comes back after it dies (arena, later POI spawners in Stage 5).
@@ -71,6 +105,12 @@ struct CreatureSpawner {
     float yaw = 0.0f;
     net::NetId current = 0;   // alive creature (0 = none)
     double respawnAt = 0.0;
+    // Stage 5: POI and dungeon markers.
+    bool fixedY = false;          // stand at position.y (a floor inside a building / dungeon) instead of the terrain top
+    int group = -1;               // its creatures aggro together
+    double respawnSeconds = -1.0; // < 0: the creature's own; 0 = never comes back
+    std::string room;             // dungeon room tag
+    bool spent = false;           // killed and doesn't come back
 };
 
 } // namespace bq::sim

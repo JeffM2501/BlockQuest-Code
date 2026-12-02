@@ -8,9 +8,10 @@
 // Edits (setVoxel) bump the column's version and mark the chunk modified; modified columns are
 // pinned in memory (Stage 6 persists them to region files) and always streamed as full data.
 #include "bq/core/JobSystem.h"
+#include "bq/nav/NavGrid.h"
 #include "bq/schema/Chunk.h"
 #include "bq/world/WorldCoords.h"
-#include "bq/worldgen/WorldGenerator.h"
+#include "bq/worldgen/ColumnSource.h"
 
 #include <array>
 #include <memory>
@@ -44,7 +45,7 @@ struct ServerWorldStats {
 
 class ServerWorld : public VoxelSampler {
 public:
-    ServerWorld(const WorldGenerator& gen, JobSystem& jobs);
+    ServerWorld(const ColumnSource& gen, JobSystem& jobs);
     ~ServerWorld() override;
 
     // Mark a column as needed now (starts generation if missing).
@@ -67,12 +68,12 @@ public:
     std::vector<AuditResult> takeAudits();
 
     ServerWorldStats stats() const;
-    const WorldGenerator& generator() const { return m_gen; }
+    const ColumnSource& generator() const { return m_gen; }
 
 private:
     struct GenResult { std::unique_ptr<ServerColumn> column; double ms; };
 
-    const WorldGenerator& m_gen;
+    const ColumnSource& m_gen;
     JobSystem& m_jobs;
     std::unordered_map<ColumnCoord, std::unique_ptr<ServerColumn>, ColumnCoordHash> m_columns;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_inFlight;
@@ -82,6 +83,22 @@ private:
     u32 m_auditsPending = 0;
     u64 m_generated = 0;
     double m_lastGenMs = 0.0;
+};
+
+// Navigation reads the server's loaded columns directly (docs/AI_AND_NAVIGATION.md).
+class ServerNavSource final : public nav::NavSource {
+public:
+    explicit ServerNavSource(const ServerWorld& w) : m_world(w) {}
+    bool columnReady(ColumnCoord c) const override { return m_world.loaded(c); }
+    u32 columnVersion(ColumnCoord c) const override { return m_world.version(c); }
+    const std::vector<Chunk>* columnChunks(ColumnCoord c) const override {
+        const ServerColumn* col = m_world.column(c);
+        return col ? &col->chunks : nullptr;
+    }
+    Voxel voxelAt(i32 x, i32 y, i32 z) const override { return m_world.voxelAt(x, y, z); }
+
+private:
+    const ServerWorld& m_world;
 };
 
 // Hashes of every chunk in a generated column (helper shared with the client).

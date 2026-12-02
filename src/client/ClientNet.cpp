@@ -55,6 +55,11 @@ void ClientApp::beginOnlineSession() {
     m_game.gather.reset();
     m_game.bar.reset();
     m_game.armedItem.clear();
+    m_game.gate.reset();
+    m_game.realm = 0;
+    m_game.inDungeon = false;
+    m_game.portal.reset();
+    m_game.encounter.reset();
     m_params = m_baseParams;
 }
 
@@ -74,12 +79,22 @@ void ClientApp::endOnlineSession() {
 void ClientApp::handleNetMessages(double now) {
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const bool allowFly = m_net.welcome() && m_net.welcome()->allowFly;
-    for (const auto& p : m_net.takeMessages()) {
+    for (const auto& msg : m_net.takeMessagesWithChannels()) {
+        const net::Packet& p = msg.data;
         auto type = net::peekType(p);
         if (!type) continue;
+        std::optional<net::RealmChange> change;
+        switch (m_game.gate.filter(msg.channel, *type, p, change)) {
+            case net::RealmGate::Verdict::Drop:
+            case net::RealmGate::Verdict::Duplicate: continue;
+            case net::RealmGate::Verdict::NewRealm:
+                enterRealm(*change);
+                continue;
+            case net::RealmGate::Verdict::Process: break;
+        }
         switch (*type) {
             case net::MessageType::Snapshot:
-                if (auto s = net::decodeSnapshot(p)) {
+                if (auto s = net::decodeSnapshot(p); s && !m_game.gate.staleSnapshot(s->serverTick)) {
                     ++m_netRates.snapshots;
                     m_lastSnapshotEntities = static_cast<u32>(s->entities.size());
                     m_game.self = s->self;

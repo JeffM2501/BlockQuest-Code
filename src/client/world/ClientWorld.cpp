@@ -47,9 +47,31 @@ ClientWorld::~ClientWorld() { m_jobs.waitIdle(); }
 void ClientWorld::reset(u64 seed) {
     // Jobs hold a pointer to the current generator; let them finish before replacing it.
     m_jobs.waitIdle();
-    ++m_epoch;
     m_seed = seed;
     m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
+    m_dungeon.reset();
+    m_source = m_generator.get();
+    clearColumns();
+    BQ_LOG_INFO("world", "client world reset, seed {}", seed);
+}
+
+bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed) {
+    std::string err;
+    auto layout = assembleDungeon(def, m_content.stamps, seed, &err);
+    if (!layout) {
+        BQ_LOG_ERROR("world", "{}", err);
+        return false;
+    }
+    m_jobs.waitIdle();
+    m_dungeon = std::make_unique<DungeonGenerator>(def, std::move(*layout), m_content.blockRegistry);
+    m_source = m_dungeon.get();
+    clearColumns();
+    BQ_LOG_INFO("world", "client world: dungeon {} (seed {}, {} rooms)", def.id, seed, m_dungeon->layout().rooms.size());
+    return true;
+}
+
+void ClientWorld::clearColumns() {
+    ++m_epoch;
     for (const auto& [c, _] : m_columns) m_unloaded.push_back(c);
     m_columns.clear();
     m_genInFlight.clear();
@@ -68,7 +90,6 @@ void ClientWorld::reset(u64 seed) {
         m_genResults.clear();
         m_meshResults.clear();
     }
-    BQ_LOG_INFO("world", "client world reset, seed {}", seed);
 }
 
 Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
@@ -82,7 +103,7 @@ Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
 bool ClientWorld::columnReadyAt(const glm::vec3& p) const { return m_columns.contains(columnOf(p)); }
 
 void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
-    if (!m_generator) return;
+    if (!m_source) return;
     const ColumnCoord center = columnOf(focus);
 
     std::vector<GenResult> gens;
@@ -294,7 +315,7 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
     }
     std::sort(todo.begin(), todo.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
 
-    const WorldGenerator* gen = m_generator.get();
+    const ColumnSource* gen = m_source;
     const BlockRegistry* blocks = &m_content.blockRegistry;
     const u64 epoch = m_epoch;
     for (const auto& cand : todo) {

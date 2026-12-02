@@ -24,7 +24,8 @@ inline constexpr u16 kStampFormatVersion = 1;
 // shape Empty). Anything else, including plain air, overwrites the terrain.
 inline constexpr Voxel kStampKeepVoxel{0xFFFu};
 
-enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, DungeonPortal, Custom };
+// Interactive (Stage 5): a lever, door or plate that scripts find by tag (bq.findMarker).
+enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, DungeonPortal, Custom, Interactive };
 
 struct StampMarker {
     StampMarkerType type = StampMarkerType::Custom;
@@ -45,6 +46,18 @@ struct StampPlacementRules {
     i32 maxSlope = 3;                // max terrain height range (metres) across the footprint
 };
 
+// Dungeon room stamps (type "dungeon_room", Stage 5): what part they play in a layout and where
+// their doorways are. A door is a 3 x 3 opening on the room's outer edge; `pos` is the local voxel
+// at the bottom centre of the opening and `dir` the side it faces (N = -z, E = +x, S = +z, W = -x).
+struct RoomDoor {
+    glm::ivec3 pos{0};
+    Orientation dir = Orientation::North;
+};
+struct RoomInfo {
+    std::string role; // entrance, corridor, combat, treasure, boss
+    std::vector<RoomDoor> doors;
+};
+
 struct StampMeta {
     std::string id;
     std::string type;          // camp, ruin, shrine, outpost, village, dungeon_entrance
@@ -53,6 +66,8 @@ struct StampMeta {
     StampBlendRules blend;
     StampPlacementRules placement;
     std::vector<StampMarker> markers;
+    std::optional<RoomInfo> room; // dungeon rooms only
+    bool isDungeonRoom() const { return type == "dungeon_room"; }
 };
 
 struct StampBody {

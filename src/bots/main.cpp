@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <charconv>
+#include <set>
 #include <cmath>
 #include <fstream>
 #include <memory>
@@ -80,7 +81,10 @@ int main(int argc, char** argv) {
         const float r = std::sqrt(unit(rng)) * (b.hub ? hubRadius : spread);
         b.spawn = {std::cos(a) * r, std::sin(a) * r};
         b.nodes = nodes.get();
-        b.combat = cli.has("combat");
+        b.combat = cli.has("combat") || cli.has("dungeon");
+        // --dungeon (Stage 5): every other bot heads for the dev portal (server --dungeon-portal) and
+        // fights in the instance its group gets.
+        if (cli.has("dungeon") && i % 2 == 0) b.portal = glm::vec3(-7.5f, 0.0f, 8.5f);
         bots.push_back(std::make_unique<sim::BotClient>(b));
     }
     std::printf("Bots: %d (%d hub, %d explorers) -> %s:%u for %.0f s, stream radius %u, joining %.0f/s%s\n", count, hubCount,
@@ -156,6 +160,13 @@ int main(int argc, char** argv) {
         total.deaths += s.deaths;
         maxKnown = std::max(maxKnown, s.maxKnown);
     }
+    std::set<u32> instances;
+    int inDungeons = 0;
+    for (auto& b : bots)
+        if (b->realm() != 0) {
+            ++inDungeons;
+            instances.insert(b->realm());
+        }
     for (auto& b : bots) b->stop();
 
     const double n = std::max(1, connected);
@@ -167,14 +178,15 @@ int main(int argc, char** argv) {
         "chunk stream: {} generate tokens, {} hash infos, {} chunk datas ({} bad), {} columns unloaded\n"
         "walked {:.0f} m total ({:.1f} m/bot), {} input commands, {} server corrections\n"
         "gathering: {} started, {} done, {} cancelled, {} failed actions | {} block updates received\n"
-        "combat: {} casts ({} rejected), {} hits dealt, {} hits taken, {} deaths\n",
+        "combat: {} casts ({} rejected), {} hits dealt, {} hits taken, {} deaths\n"
+        "dungeons: {} bots in {} instances at the end\n",
         connected, failed, seconds_ / n, down / n, up / n,
         seconds_ > 0 ? static_cast<double>(total.snapshots) / seconds_ : 0.0,
         total.snapshots ? static_cast<double>(total.entityUpdates) / static_cast<double>(total.snapshots) : 0.0, maxKnown,
         total.spawns, total.generateTokens, total.hashInfos, total.chunkDatas, total.badChunks, total.unloadedColumns,
         total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
-        total.hitsTaken, total.deaths);
+        total.hitsTaken, total.deaths, inDungeons, instances.size());
     std::printf("%s", report.c_str());
     if (auto path = cli.get("summary-out")) std::ofstream(*path) << report;
     return failed > 0 ? 2 : 0;

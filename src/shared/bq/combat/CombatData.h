@@ -131,9 +131,34 @@ struct CreatureDef {
     u32 xp = 0;
     double respawnSeconds = 20.0;
     std::string loot;            // loot table id
-    std::string script;          // Lua hooks: onAggro, onDeath
+    std::string script;          // Lua hooks: onAggro, onTick, onDamaged, onDeath, chooseAbility
     glm::vec3 size{0.8f, 1.9f, 0.8f};
     u32 color = 0x8A6A4AFF;
+    // Stage 5 (docs/AI_AND_NAVIGATION.md).
+    std::string ai = "melee";    // melee | ranged | caster | support (dummies ignore it)
+    struct Ability {
+        std::string id;
+        double weight = 1.0;
+        double minRange = 0.0;   // only when the target is at least this far
+        double belowHealth = 1.0; // only when the creature (support: the ally) is below this health fraction
+    };
+    std::vector<Ability> abilities; // cast through the player ability pipeline
+    double preferredRange = 12.0; // ranged / caster: stay about this far from the target
+    double fleeRange = 4.0;       // ranged / caster: back off when a player gets this close
+    double spellPower = 0.0, healingPower = 0.0;
+    double patrolRadius = 0.0;    // wander around home when idle
+    bool elite = false, boss = false;
+};
+
+// What a `mob_spawn` marker (POI stamps, dungeon rooms) puts there: `count` creatures picked by
+// weight, each with its own spawner (Stage 5; assets/data/spawns).
+struct SpawnTableDef {
+    std::string id;
+    struct Entry { std::string creature; double weight = 1.0; };
+    std::vector<Entry> entries;
+    int countMin = 1, countMax = 1;
+    double spread = 2.0;          // metres around the marker
+    double respawnSeconds = -1.0; // < 0: the creature's own respawn_seconds
 };
 
 class CombatDatabase {
@@ -141,7 +166,7 @@ public:
     void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
     // Cross-reference checks (classes -> abilities, abilities -> statuses, creatures -> loot).
     void validate(const ItemDatabase* items, std::vector<std::string>& errors);
-    // Load assets:/data/{classes,abilities,statuses,creatures}. Returns false with the first error.
+    // Load assets:/data/{classes,abilities,statuses,creatures,spawns}. Returns false with the first error.
     bool load(const vfs::Vfs& vfs, const ItemDatabase* items, std::string* error);
 
     const ProgressionDef& progression() const { return m_progression; }
@@ -149,6 +174,7 @@ public:
     const AbilityDef* ability(std::string_view id) const;
     const StatusDef* status(std::string_view id) const;
     const CreatureDef* creature(std::string_view id) const;
+    const SpawnTableDef* spawnTable(std::string_view id) const;
     const AbilityDef* abilityByHash(u32 h) const;
     const StatusDef* statusByHash(u32 h) const;
     const CreatureDef* creatureByHash(u32 h) const;
@@ -158,6 +184,7 @@ public:
     const std::vector<AbilityDef>& abilities() const { return m_abilities; }
     const std::vector<StatusDef>& statuses() const { return m_statuses; }
     const std::vector<CreatureDef>& creatures() const { return m_creatures; }
+    const std::vector<SpawnTableDef>& spawnTables() const { return m_spawnTables; }
 
     // Tier 1 classes, and the specializations of `parent`.
     std::vector<const ClassDef*> starters() const;
@@ -174,6 +201,7 @@ private:
     std::vector<AbilityDef> m_abilities;
     std::vector<StatusDef> m_statuses;
     std::vector<CreatureDef> m_creatures;
+    std::vector<SpawnTableDef> m_spawnTables;
     std::unordered_map<u32, size_t> m_abilityHash, m_statusHash, m_creatureHash, m_classHash;
 };
 

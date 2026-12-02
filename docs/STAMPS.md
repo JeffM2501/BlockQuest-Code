@@ -61,9 +61,24 @@ the sentinel voxel `kStampKeepVoxel` (material 4095, shape Empty).
 ### Markers
 
 Markers are gameplay anchors: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`,
-`dungeon_portal`, `custom`. `pos` is a local voxel inside `size`. Placed markers are transformed
-(rotated + translated) to world positions with `PlacedStamp::markers()`. Stage 1 lists them in the
-client overlay ("Points of interest → Markers"). Stages 3–5 spawn things there.
+`dungeon_portal`, `custom`, `interactive` (Stage 5). `pos` is a local voxel inside `size`. Placed
+markers are transformed (rotated + translated) to world positions with `PlacedStamp::markers()`.
+Stage 1 lists them in the client overlay ("Points of interest → Markers").
+
+What the markers do:
+
+| Marker | Effect |
+|---|---|
+| `mob_spawn` | Stage 5: its `tag` names a spawn table (`assets/data/spawns`). The POI's creatures form one aggro group (AI_AND_NAVIGATION.md) |
+| `loot_chest` | becomes a chest block (Stage 3) |
+| `crafting_station` | a tag naming a station block places it (Stage 3) |
+| `dungeon_portal` | Stage 5: its `tag` is a dungeon id. Standing there joins the portal's group (DUNGEONS.md) |
+| `interactive` | Stage 5: levers and similar props scripts find by tag (`bq.markers`). A `lever…` tag places a lever in dungeon rooms |
+| `custom` | free-form tags for scripts (dungeon rooms: `spawn`, `pillar_N`, `reward`, `exit`) |
+
+**Dungeon rooms.** Stamps with `"type": "dungeon_room"` and a `room` object (role, doorways) live in
+`assets/stamps/dungeon/`. They are never placed in the overworld and don't count toward the
+placer's margin. See DUNGEONS.md.
 
 ## Placement
 
@@ -112,6 +127,7 @@ Tests (`test_stamps.cpp`) check the following:
 | `ruined_tower` | ruin | mossy walls of uneven height, partial broken tops, an interior ramp stair onto the wall walk, torches |
 | `shrine` | shrine | stepped platform of 50% slabs, ramp ring with outer corners, torch circle, glowing crystal |
 | `outpost` | outpost | plank house with a thatch hip roof (ramps + outer corners), lantern, sunken fire pit lined with ramps + inner corners |
+| `crypt_entrance` (Stage 5) | dungeon_entrance | ruined mausoleum with a broken slab roof, a portal frame and the crypt portal, skeletons guarding it |
 
 ## Viewing them
 

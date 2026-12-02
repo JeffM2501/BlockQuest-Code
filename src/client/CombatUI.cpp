@@ -141,7 +141,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
         case net::MessageType::StatusUpdate:
             if (auto u = net::decodeStatusUpdate(p)) m_game.statuses[u->entity] = {*u, now};
             return true;
-        default: return false;
+        default: return handleDungeonMessage(type, p);
     }
 }
 

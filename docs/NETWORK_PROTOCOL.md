@@ -1,6 +1,6 @@
-# Network protocol (v6)
+# Network protocol (v7)
 
-ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, the Stage 3 gameplay messages in `ItemMessages.h`, and the Stage 4 combat messages in `CombatMessages.h`.
+ENet over UDP, default port **27015**. Code: `src/shared/bq/net/`: the handshake in `Protocol.h`, the in-session messages in `GameMessages.h`, the Stage 3 gameplay messages in `ItemMessages.h`, the Stage 4 combat messages in `CombatMessages.h`, and the Stage 5 dungeon messages in `DungeonMessages.h`.
 How the messages are used is in [NETCODE.md](NETCODE.md).
 
 ## Channels
@@ -144,6 +144,26 @@ Ability, status and class ids are 32-bit FNV hashes (like appearance). See COMBA
 (for ground AoEs, the landing delay so observers can draw the telegraph). Combat events go to
 anyone who can see either side.
 
+### Dungeon messages (v7, Stage 5)
+
+See DUNGEONS.md. Actions 46 `LeaveInstance` and 47 `JoinInstance` (Dev; strs: a player name) are new.
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `RealmChange` | 50 | Control **and** Stream, owner | `u32 realm, u32 tick, u8 kind (overworld, dungeon), str dungeonId (≤64; empty only for the overworld), u64 seed, f32 spawn[3], str name (≤96)` |
+| `PortalGroup` | 51 | Control, members | `str dungeonId, str name, f32 countdown (< 0 = you left the group), u8 members, u8 maxMembers` |
+| `EncounterState` | 52 | Control, realm | `u16 boss, u8 phase (0 = not pulled, ≤16), u8 flags (sealed, cleared), str name` |
+| `CreatureYell` | 53 | Control, realm | `u16 creature, str text (≤160)` |
+| `DebugPath` | 54 | Control, observers (Dev servers with `--debug-paths`) | `u16 creature, u8 n (≤48), n × f32 point[3]` |
+
+**RealmChange ordering:**
+- `RealmChange` goes out on both reliable channels that carry world traffic.
+- When the first copy arrives, the client rebuilds its world: an overworld from the seed, or the
+  dungeon layout from `(dungeonId, seed)`.
+- Until the second copy arrives, it drops world / entity messages still arriving on the other
+  channel.
+- It ignores snapshots older than `tick` (`RealmGate`, NETCODE.md).
+
 ## Handshake flow
 
 ```
@@ -185,6 +205,8 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, props |
 | `test_combat_loopback.cpp` | creatures, telegraphs, blocking, death and respawn; classes, abilities, cooldowns, soft lock, XP, specializations, channels, heals, saving |
 | `test_action_bar.cpp` | `ActionBarState` round trip and malformed packets; edits validated by the server; the bar restored on reconnect and after a server restart |
+| `test_dungeon_messages.cpp` | v7 round trips and malformed packets; the realm gate's ordering rules |
+| `test_dungeon_loopback.cpp` | portal groups, realm isolation, leaving, the boss encounter, creature AI over ENet |
 
 ## Version history
 
@@ -196,3 +218,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 4 | 3 | gameplay messages 20–28: actions and results, inventory state and deltas, stats, gather progress, block updates, entity appearance, server messages |
 | 5 | 3 (play tests) | action bar: `ActionBarState` (29), `SetBarSlot` / `SwapBarSlots` actions (30, 31); ADR-0015 |
 | 6 | 4 | combat: entity health and state in snapshots and spawns, creatures, own vitals and dodge state, block / dodge buttons, messages 40-46, actions 40-45, ability bar entries |
+| 7 | 5 | dungeons: realms (`RealmChange` on two channels), portal groups, encounter state, yells, debug paths (messages 50-54), actions 46-47 |

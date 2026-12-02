@@ -112,6 +112,17 @@ it in a gear template's part slot `accepts`.
 **A new gear piece:** add a `gear` entry with a slot and part slots. Optional `script` gives it
 Lua hooks (`modifyStats`, `onGather`, `gatherTime`, `tooltip`).
 
+**Rare dungeon materials (Stage 5):**
+- **Bone Dust**: from crypt creatures. It refines with steel into **Gravesteel** ingots, the tier 4
+  metal (multiplier 2.0, +5 max health).
+- **Warden's Core**: the Bone Warden's guaranteed drop. It's the material of the new **relic**
+  category, which only the **Warden's Blade** part accepts. That blade goes into the **Warden's
+  Edge** sword.
+- **Lifedrinker rune**: from the boss. It gives an affix whose `onDamageDealt` hook heals the wearer
+  for 8% of the damage they deal.
+- **Loot tables:** `crypt_trash`, `crypt_chest` (the vault's chests), `warden_core_drop` and
+  `warden_spoils` (rolled by every player when the boss dies), and `bandit_drops`.
+
 **A new affix:** add an `affixes` entry (stats, optional `glow`, `script`, `slots`) and a rune item
 with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table entry for the rune.
 

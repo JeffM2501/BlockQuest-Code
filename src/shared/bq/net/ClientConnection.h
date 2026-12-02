@@ -38,6 +38,9 @@ public:
     // Game messages (after the handshake). Unreliable messages on Channel::State are sequenced.
     bool send(Channel channel, const Packet& packet, bool reliable = true);
     std::vector<Packet> takeMessages();
+    // The same, with the channel each arrived on (realm changes order world traffic per channel).
+    struct Received { Channel channel = Channel::Control; Packet data; };
+    std::vector<Received> takeMessagesWithChannels();
     u64 payloadSent() const { return m_payloadSent; }
     u64 payloadReceived() const { return m_payloadReceived; }
     // ENet wire totals for this connection (payload + ENet headers + acks).
@@ -47,7 +50,7 @@ public:
     u64 datagramsReceived() const;
 
 private:
-    void handleReceive(std::span<const u8> data);
+    void handleReceive(std::span<const u8> data, u8 channel);
     void teardown();
 
     NetLibrary m_lib;
@@ -60,7 +63,7 @@ private:
     DisconnectReason m_lastReason = DisconnectReason::Unknown;
     double m_connectStarted = 0.0;
     u32 m_connectTimeoutMs = 5000;
-    std::vector<Packet> m_inbox;
+    std::vector<Received> m_inbox;
     u64 m_payloadSent = 0, m_payloadReceived = 0;
 };
 

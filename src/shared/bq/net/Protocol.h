@@ -11,7 +11,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 6; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat
+inline constexpr u32 kProtocolVersion = 7; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -71,6 +71,12 @@ enum class MessageType : u8 {
     ProjectileEnd = 44,
     StatusUpdate = 45,
     CharacterState = 46,
+    // Stage 5 dungeons (DungeonMessages.h), v7.
+    RealmChange = 50,
+    PortalGroup = 51,
+    EncounterState = 52,
+    CreatureYell = 53,
+    DebugPath = 54,
 };
 
 struct ClientHello {

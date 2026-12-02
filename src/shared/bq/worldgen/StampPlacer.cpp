@@ -63,6 +63,12 @@ float PlacedStamp::blendWeight(i32 x, i32 z) const {
     return t * t * (3.0f - 2.0f * t);
 }
 
+glm::ivec3 PlacedStamp::toWorld(const glm::ivec3& local) const {
+    i32 rx, rz;
+    fromStampLocal(local.x, local.z, rotation, stamp->meta.size.x, stamp->meta.size.z, rx, rz);
+    return {minX + rx, baseY() + local.y, minZ + rz};
+}
+
 std::vector<WorldMarker> PlacedStamp::markers() const {
     std::vector<WorldMarker> out;
     for (const auto& m : stamp->meta.markers) {
@@ -113,6 +119,7 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
     const i32 ox = rx * m_regionSize, oz = rz * m_regionSize;
     const auto& biomes = m_shaper.data().biomes;
     auto allowedIn = [&](const CookedStamp& s, int biome) {
+        if (s.meta.isDungeonRoom()) return false; // dungeon rooms only appear in dungeon layouts
         const auto& list = s.meta.placement.biomes;
         if (list.empty()) return true;
         return std::find(list.begin(), list.end(), biomes[static_cast<size_t>(biome)].name) != list.end();

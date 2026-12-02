@@ -30,7 +30,7 @@ class BlockRegistry;
 
 using StatMap = std::map<std::string, double>;
 
-enum class MaterialCategory : u8 { Metal, Wood, Hide, Cloth, Gem };
+enum class MaterialCategory : u8 { Metal, Wood, Hide, Cloth, Gem, Relic }; // relic: rare boss drops (Stage 5)
 std::optional<MaterialCategory> materialCategoryFromString(std::string_view s);
 const char* nameOf(MaterialCategory c);
 

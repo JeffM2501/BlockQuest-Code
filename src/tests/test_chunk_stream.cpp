@@ -5,6 +5,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/sim/ChunkStreamer.h"
 #include "bq/sim/ServerWorld.h"
+#include "bq/worldgen/WorldGenerator.h"
 
 #include <thread>
 #include <unordered_map>

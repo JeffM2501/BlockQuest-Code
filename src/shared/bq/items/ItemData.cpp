@@ -19,6 +19,7 @@ std::optional<MaterialCategory> materialCategoryFromString(std::string_view s) {
     if (s == "hide") return MaterialCategory::Hide;
     if (s == "cloth") return MaterialCategory::Cloth;
     if (s == "gem") return MaterialCategory::Gem;
+    if (s == "relic") return MaterialCategory::Relic;
     return std::nullopt;
 }
 
@@ -29,6 +30,7 @@ const char* nameOf(MaterialCategory c) {
         case MaterialCategory::Hide: return "hide";
         case MaterialCategory::Cloth: return "cloth";
         case MaterialCategory::Gem: return "gem";
+        case MaterialCategory::Relic: return "relic";
     }
     return "?";
 }
@@ -90,7 +92,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.name = m.value("name", d.id);
             auto cat = materialCategoryFromString(m.value("category", std::string()));
             if (!cat) {
-                err("material " + d.id + ": unknown category '" + m.value("category", std::string()) + "' (metal, wood, hide, cloth or gem)");
+                err("material " + d.id + ": unknown category '" + m.value("category", std::string()) + "' (metal, wood, hide, cloth, gem or relic)");
                 continue;
             }
             d.category = *cat;

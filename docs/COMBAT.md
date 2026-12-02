@@ -85,12 +85,17 @@ the Respawn button. Creatures drop loot (their `loot` table) for whoever dealt t
 (else the most damage), give XP to everyone who fought them within 60 m, linger 3 s and despawn;
 their spawner brings them back after `respawn_seconds`.
 
-## Creatures (Stage 4 stand-ins; real AI is Stage 5)
+## Creatures
+
+Stage 5 replaced the straight-line chase with nav-grid paths, group aggro, leashing on no progress,
+and ranged, caster and support roles that cast abilities through the player pipeline: see
+[AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md). Bosses and dungeons are in [DUNGEONS.md](DUNGEONS.md).
 
 | | |
 |---|---|
 | **Training dummies** | never die (health floors at 1), full again 8 s after the last hit; plain, armored, warded, and a sparring dummy that swings back every 3 s |
-| **Brutes** | aggro at 12 m, chase in a straight line (step up partial blocks, jump single blocks), telegraph a swing for 0.6 s (red ring), leash 30 m from home (then walk back, immune, healed) |
+| **Brutes** | aggro at 12 m, path to you, telegraph a swing for 0.6 s (red ring), leash 30 m from home (then walk back, immune, healed) |
+| **Bandits / archers** (camps), **skeletons / archers** (ruins, the crypt), **bone mages**, **grave acolytes** (healers), **the Bone Warden** (boss) | Stage 5 |
 
 Targets: a taunt wins, then highest threat (damage × ability threat), then the nearest player.
 

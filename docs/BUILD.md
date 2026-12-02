@@ -41,7 +41,9 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped)
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
-`--dev-commands` (Character window Dev buttons: levels, class reset, spawn creatures) `--start-level N`
+`--dev-commands` (Character window Dev buttons: levels, class reset, spawn creatures; `JoinInstance`) `--start-level N`
+`--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
+`--debug-paths` (Dev: send creature nav paths to clients for the F1 overlay)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
@@ -50,11 +52,13 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
+`--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
 `--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
-`--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--combat` (pick a class, fight the nearest creature) `--summary-out FILE` (see LOAD_TESTING.md)
+`--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--combat` (pick a class, fight the nearest creature)
+`--dungeon` (every other bot walks into the dev portal and fights in its instance) `--summary-out FILE` (see LOAD_TESTING.md)
 
 When connected, the client is server-authoritative: it predicts locally, the server decides, and F
 asks the server for fly mode (allowed by default on Dev servers).
@@ -88,6 +92,16 @@ hit becomes it if you have none. Abilities go to what's under the cursor, else t
 it's in range. At level 10
 choose a specialization in the Character window. See COMBAT.md and CLASSES_AND_ABILITIES.md.
 `play_test.bat` starts the server with the combat arena and Dev commands on.
+
+**Dungeons (connected, Stage 5):** walk into a dungeon portal. `play_test.bat` builds one a few
+metres north-west of spawn, and crypt entrances also appear in the world. Anyone else who steps in
+during the 10 s countdown comes with you. Inside:
+- the dungeon's name and a **Leave dungeon** button are top right;
+- the boss frame appears at the top when the boss sees you;
+- yells show over the boss.
+
+Leave through the entrance portal, the button, or the portal that opens where the boss fell. See
+DUNGEONS.md.
 
 **Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, hold E to gather a node or
 press E to open a chest, X to pick up your prop. **Action bar** (bottom, keys 1–9, 0, -, =):

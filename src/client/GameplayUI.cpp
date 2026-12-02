@@ -855,6 +855,7 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
         dl->AddRectFilled({x + 2, by + 2}, {x + 2 + (w - 4) * std::clamp(prog, 0.0f, 1.0f), by + h - 2}, IM_COL32(120, 220, 120, 230), 2.0f);
     }
     drawCombatHud(view);
+    drawDungeonHud(view);
     drawActionBar();
     drawInventoryWindow();
     drawCraftingWindow();

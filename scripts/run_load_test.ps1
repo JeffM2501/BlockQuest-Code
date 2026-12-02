@@ -1,11 +1,13 @@
 # Stage 2 load test: dedicated server + N simulated players (Bots) + optionally a real client that
 # orbits the bot crowd and records frame times. Writes cache/logs/loadtest_stage2.txt with PASS/FAIL
 # against the targets in assets/data/game.json ("load_test"). See docs/LOAD_TESTING.md.
-#   scripts\run_load_test.ps1 [-Bots 128] [-Seconds 120] [-Config Release] [-WithClient] [-StreamFull] [-Gather] [-DemoGear] [-Combat]
+#   scripts\run_load_test.ps1 [-Bots 128] [-Seconds 120] [-Config Release] [-WithClient] [-StreamFull] [-Gather] [-DemoGear] [-Combat] [-Dungeon]
 # Stage 3: -Gather makes bots walk to resource nodes and gather them (actions, gather timers,
 # BlockUpdate fan-out, regrow); -DemoGear dresses every player in a full gear set (appearance data).
 # Stage 4: -Combat builds the combat arena plus a ring of creatures, and bots pick a class and fight
 # them (casts, projectiles, statuses, combat events, creature AI).
+# Stage 5: -Dungeon puts a crypt portal near spawn; every other bot walks into it (portal groups of up
+# to 5 share an instance) and fights there, the rest fight in the overworld.
 param(
     [int]$Bots = 128,
     [int]$Seconds = 120,
@@ -15,6 +17,7 @@ param(
     [switch]$Gather,
     [switch]$DemoGear,
     [switch]$Combat,
+    [switch]$Dungeon,
     [int]$Port = 27015,
     [int]$Warmup = 20
 )
@@ -39,6 +42,7 @@ if ($StreamFull) { $serverArgs += '--stream-full' }
 if ($Gather) { $serverArgs += '--starter-kit' }
 if ($DemoGear) { $serverArgs += '--demo-gear' }
 if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40) }
+if ($Dungeon) { $serverArgs += @('--dungeon-portal', 'crypt') }
 $srv = Start-Process $server -ArgumentList $serverArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-server.log" -RedirectStandardError "$prefix-server.err.log"
 Start-Sleep -Seconds 2
@@ -46,6 +50,7 @@ Start-Sleep -Seconds 2
 $botArgs = @('--count', $Bots, '--connect', "127.0.0.1:$Port", '--seconds', $Seconds, '--summary-out', "$prefix-bots-summary.txt")
 if ($Gather) { $botArgs += '--gather' }
 if ($Combat) { $botArgs += '--combat' }
+if ($Dungeon) { $botArgs += '--dungeon' }
 $bot = Start-Process $botsExe -ArgumentList $botArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-bots.log" -RedirectStandardError "$prefix-bots.err.log"
 

@@ -5,6 +5,7 @@
 // generateColumn() is pure and thread-safe: the result depends only on the seed, the content and
 // the column coordinate, never on what was generated before. See docs/WORLDGEN.md.
 #include "bq/schema/Chunk.h"
+#include "bq/worldgen/ColumnSource.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/StampPlacer.h"
 #include "bq/worldgen/TerrainShaper.h"
@@ -19,19 +20,19 @@ struct ColumnSurface {
     int biome = 0;
 };
 
-class WorldGenerator {
+class WorldGenerator : public ColumnSource {
 public:
     WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps);
 
     // All kChunkRows chunks of a column, bottom (kMinChunkY) first.
-    std::vector<Chunk> generateColumn(ColumnCoord column) const;
+    std::vector<Chunk> generateColumn(ColumnCoord column) const override;
     Chunk generateChunk(ChunkCoord coord) const;
 
     // Final (POI-levelled) surface height at a column, before shaping into blocks.
-    float surfaceHeight(i32 x, i32 z) const;
+    float surfaceHeight(i32 x, i32 z) const override;
     int biomeAt(i32 x, i32 z) const { return m_shaper.biomeAt(static_cast<float>(x), static_cast<float>(z)); }
 
-    u64 seed() const { return m_seed; }
+    u64 seed() const override { return m_seed; }
     const TerrainShaper& shaper() const { return m_shaper; }
     const StampPlacer& placer() const { return m_placer; }
     const WorldGenData& data() const { return m_data; }

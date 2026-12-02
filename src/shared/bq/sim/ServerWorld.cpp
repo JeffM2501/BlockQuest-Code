@@ -10,7 +10,7 @@ std::array<u64, kChunkRows> hashColumn(const std::vector<Chunk>& chunks) {
     return h;
 }
 
-ServerWorld::ServerWorld(const WorldGenerator& gen, JobSystem& jobs)
+ServerWorld::ServerWorld(const ColumnSource& gen, JobSystem& jobs)
     : m_gen(gen), m_jobs(jobs) {}
 
 ServerWorld::~ServerWorld() { m_jobs.waitIdle(); }

@@ -40,11 +40,11 @@ u32 GameServer::rollCount(u32 min, u32 max) {
     return max <= min ? min : min + static_cast<u32>(z % (max - min + 1));
 }
 
-bool GameServer::editVoxel(const glm::ivec3& cell, Voxel v) {
-    if (!m_world->setVoxel(cell.x, cell.y, cell.z, v)) return false;
+bool GameServer::editVoxel(Realm& r, const glm::ivec3& cell, Voxel v) {
+    if (!r.world->setVoxel(cell.x, cell.y, cell.z, v)) return false;
     const ColumnCoord col{floorDiv(cell.x, kChunkSize), floorDiv(cell.z, kChunkSize)};
     const auto packet = net::encode(net::BlockUpdate{cell.x, cell.y, cell.z, v.bits});
-    m_streamer->notifyEdit(col, packet, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); });
+    r.streamer->notifyEdit(col, packet, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); });
     return true;
 }
 
@@ -114,21 +114,22 @@ void GameServer::finishGather(Player& p) {
     }
     const auto depletedId = m_content.blockRegistry.find(def.gather->depleted);
     const Voxel depleted = depletedId && *depletedId != 0 ? Voxel::make(*depletedId) : Voxel::air();
-    editVoxel(g.cell, depleted);
-    if (def.gather->regrowSeconds > 0.0f) m_timers.push_back({g.cell, depleted, g.node, m_now + def.gather->regrowSeconds * m_cfg.timerScale});
+    Realm& realm = realmOf(p);
+    editVoxel(realm, g.cell, depleted);
+    if (def.gather->regrowSeconds > 0.0f) realm.timers.push_back({g.cell, depleted, g.node, m_now + def.gather->regrowSeconds * m_cfg.timerScale});
     if (full) got += (got.empty() ? "" : " - ") + std::string("bag full");
     const auto& c = g.cell;
     m_host.send(p.clientId, net::Channel::Control,
                 net::encode(net::GatherProgress{c.x, c.y, c.z, 1.0f, static_cast<f32>(g.duration), net::GatherState::Done, got}), true);
 }
 
-bool GameServer::sinkableTerrain(const glm::ivec3& cell) const {
+bool GameServer::sinkableTerrain(const Realm& r, const glm::ivec3& cell) const {
     const BlockRegistry& blocks = m_content.blockRegistry;
-    const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+    const Voxel v = r.world->voxelAt(cell.x, cell.y, cell.z);
     if (v.isEmpty() || v.shape() == VoxelShape::Full) return false;
     const BlockDef& def = blocks.def(v.material());
-    if (def.replaceable || def.gather || def.loot || m_props.contains(packCell(cell))) return false;
-    const Voxel below = m_world->voxelAt(cell.x, cell.y - 1, cell.z);
+    if (def.replaceable || def.gather || def.loot || r.props.contains(packCell(cell))) return false;
+    const Voxel below = r.world->voxelAt(cell.x, cell.y - 1, cell.z);
     return !below.isEmpty() && below.shape() == VoxelShape::Full && blocks.opaqueCube(below.material());
 }
 
@@ -137,6 +138,7 @@ bool GameServer::sinkableTerrain(const glm::ivec3& cell) const {
 void GameServer::placeStarterStations(Player& p) {
     const BlockRegistry& blocks = m_content.blockRegistry;
     const glm::vec3 pos = p.sim.state.position;
+    Realm& realm = realmOf(p);
     static const char* kStations[] = {"workbench", "forge", "runeforge"};
     u32 placed = 0;
     for (int i = 0; i < 3; ++i) {
@@ -145,10 +147,10 @@ void GameServer::placeStarterStations(Player& p) {
         const i32 x = floorToInt(pos.x) + (i - 1) * 2, z = floorToInt(pos.z) - 3;
         // Highest solid, non-plant block in a band around the player's height.
         for (i32 y = floorToInt(pos.y) + 4; y >= floorToInt(pos.y) - 8; --y) {
-            const Voxel v = m_world->voxelAt(x, y, z);
+            const Voxel v = realm.world->voxelAt(x, y, z);
             if (v.isEmpty() || blocks.def(v.material()).replaceable) continue;
-            const glm::ivec3 cell = sinkableTerrain({x, y, z}) ? glm::ivec3{x, y, z} : glm::ivec3{x, y + 1, z};
-            if (editVoxel(cell, Voxel::make(*id))) ++placed;
+            const glm::ivec3 cell = sinkableTerrain(realm, {x, y, z}) ? glm::ivec3{x, y, z} : glm::ivec3{x, y + 1, z};
+            if (editVoxel(realm, cell, Voxel::make(*id))) ++placed;
             break;
         }
     }
@@ -167,18 +169,21 @@ void GameServer::tickWorldGameplay(double now) {
     for (auto& [_, p] : m_players) {
         auto& g = p.gather;
         if (!g.active) continue;
-        if (m_world->voxelAt(g.cell.x, g.cell.y, g.cell.z) != g.node) cancelGather(p, "Someone else got there first");
+        if (realmOf(p).world->voxelAt(g.cell.x, g.cell.y, g.cell.z) != g.node) cancelGather(p, "Someone else got there first");
         else if (glm::length(p.sim.state.position - g.from) > kGatherLeash) cancelGather(p, "Moved away");
         else if (now - g.start >= g.duration) finishGather(p);
     }
     // Regrow nodes / refill chests whose time has come (if nothing else changed the cell).
-    for (size_t i = 0; i < m_timers.size();) {
-        Timer& t = m_timers[i];
-        if (now < t.at) { ++i; continue; }
-        const ColumnCoord col{floorDiv(t.cell.x, kChunkSize), floorDiv(t.cell.z, kChunkSize)};
-        if (m_world->loaded(col) && m_world->voxelAt(t.cell.x, t.cell.y, t.cell.z) == t.from) editVoxel(t.cell, t.to);
-        m_timers[i] = m_timers.back();
-        m_timers.pop_back();
+    for (auto& [_, r] : m_realms) {
+        auto& timers = r->timers;
+        for (size_t i = 0; i < timers.size();) {
+            Timer& t = timers[i];
+            if (now < t.at) { ++i; continue; }
+            const ColumnCoord col{floorDiv(t.cell.x, kChunkSize), floorDiv(t.cell.z, kChunkSize)};
+            if (r->world->loaded(col) && r->world->voxelAt(t.cell.x, t.cell.y, t.cell.z) == t.from) editVoxel(*r, t.cell, t.to);
+            timers[i] = timers.back();
+            timers.pop_back();
+        }
     }
 }
 
@@ -186,12 +191,14 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
     const ItemDatabase& db = m_content.items;
     const BlockRegistry& blocks = m_content.blockRegistry;
     const glm::ivec3 cell{a.intAt(0), a.intAt(1), a.intAt(2)};
+    Realm& realm = realmOf(p);
+    ServerWorld& world = *realm.world;
 
     switch (a.kind) {
         case net::ActionKind::GatherStart: {
             if (p.gather.active) cancelGather(p, {});
             if (!inReach(p, cell)) return fail(a, "Too far away");
-            const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+            const Voxel v = world.voxelAt(cell.x, cell.y, cell.z);
             const BlockDef& def = blocks.def(v.material());
             if (v.isEmpty() || !def.gather) return fail(a, "Nothing to gather there");
             const std::string tool = equippedTool(p.inv, db);
@@ -223,7 +230,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             return done(a);
         case net::ActionKind::UseBlock: {
             if (!inReach(p, cell)) return fail(a, "Too far away");
-            const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+            const Voxel v = world.voxelAt(cell.x, cell.y, cell.z);
             const BlockDef& def = blocks.def(v.material());
             if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");
             const LootTable* table = db.lootTable(def.loot->table);
@@ -231,8 +238,8 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             const std::string got = rollLootInto(p, *table);
             const auto opened = blocks.find(def.loot->opened);
             const Voxel openedV = Voxel::make(opened ? *opened : 0, v.shape(), v.height(), v.orientation());
-            editVoxel(cell, openedV);
-            m_timers.push_back({cell, openedV, v, m_now + def.loot->refillSeconds * m_cfg.timerScale});
+            editVoxel(realm, cell, openedV);
+            realm.timers.push_back({cell, openedV, v, m_now + def.loot->refillSeconds * m_cfg.timerScale});
             return done(a, got.empty() ? "The chest is empty (bag full?)" : "Looted: " + got);
         }
         case net::ActionKind::PlaceProp: {
@@ -247,39 +254,41 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             // Gentle terrain is mostly partial-height blocks: the prop takes the partial's place,
             // standing on the full block beneath it.
             glm::ivec3 at = cellArg;
-            if (sinkableTerrain({at.x, at.y - 1, at.z})) at.y -= 1;
+            if (sinkableTerrain(realm, {at.x, at.y - 1, at.z})) at.y -= 1;
             if (!inReach(p, at)) return fail(a, "Too far away");
-            const Voxel there = sinkableTerrain(at) ? Voxel::air() : m_world->voxelAt(at.x, at.y, at.z);
+            const Voxel there = sinkableTerrain(realm, at) ? Voxel::air() : world.voxelAt(at.x, at.y, at.z);
             if (!there.isEmpty() && !blocks.def(there.material()).replaceable) return fail(a, "Something is in the way");
-            const Voxel replaced = m_world->voxelAt(at.x, at.y, at.z);
-            const Voxel below = m_world->voxelAt(at.x, at.y - 1, at.z);
+            const Voxel replaced = world.voxelAt(at.x, at.y, at.z);
+            const Voxel below = world.voxelAt(at.x, at.y - 1, at.z);
             if (below.isEmpty() || below.shape() != VoxelShape::Full || !blocks.opaqueCube(below.material())) return fail(a, "Needs flat, solid ground");
+            if (!realm.overworld()) return fail(a, "Props can't be placed here");
             for (const auto& ps : m_generator->placer().placementsTouching(at.x - 4, at.z - 4, at.x + 4, at.z + 4))
                 if (ps.distanceToFootprint(static_cast<float>(at.x) + 0.5f, static_cast<float>(at.z) + 0.5f) < kPoiPropMargin)
                     return fail(a, "Not inside a point of interest");
             if (blocks.solid(*blockId))
                 for (const auto& [_, other] : m_players) {
+                    if (other.realm != p.realm) continue;
                     const glm::vec3 q = other.sim.state.position;
                     if (std::abs(q.x - (static_cast<float>(at.x) + 0.5f)) < 0.8f && std::abs(q.z - (static_cast<float>(at.z) + 0.5f)) < 0.8f &&
                         q.y < static_cast<float>(at.y) + 1.0f && q.y + m_simCfg.params.height > static_cast<float>(at.y))
                         return fail(a, "Someone is standing there");
                 }
             const std::string itemId = item->id;
-            if (!p.inv.take(itemId, {}, 1) || !editVoxel(at, Voxel::make(*blockId))) return fail(a, "Can't place that");
-            m_props[packCell(at)] = {p.name, itemId, replaced};
+            if (!p.inv.take(itemId, {}, 1) || !editVoxel(realm, at, Voxel::make(*blockId))) return fail(a, "Can't place that");
+            realm.props[packCell(at)] = {p.name, itemId, replaced};
             ++p.props;
             return done(a, "Placed " + item->name);
         }
         case net::ActionKind::PickupProp: {
-            auto it = m_props.find(packCell(cell));
-            if (it == m_props.end()) return fail(a, "Not a prop");
+            auto it = realm.props.find(packCell(cell));
+            if (it == realm.props.end()) return fail(a, "Not a prop");
             if (it->second.owner != p.name) return fail(a, "That belongs to " + it->second.owner);
             if (!inReach(p, cell)) return fail(a, "Too far away");
             const std::string itemId = it->second.item;
             const Voxel restore = it->second.replaced;
             if (p.inv.add({itemId, {}, 1}, db) > 0) return fail(a, "Bag full");
-            editVoxel(cell, restore); // the terrain (or plant) it stood in
-            m_props.erase(it);
+            editVoxel(realm, cell, restore); // the terrain (or plant) it stood in
+            realm.props.erase(it);
             if (p.props > 0) --p.props;
             return done(a, "Picked up " + db.displayName(itemId));
         }

@@ -4,6 +4,7 @@
 
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
+#include "bq/script/ScriptHost.h"
 
 #include <glm/geometric.hpp>
 
@@ -50,11 +51,12 @@ u8 Combatant::stateBits(double now) const {
 
 // ---- lifecycle --------------------------------------------------------------------------------
 
-entt::entity GameServer::addCombatant(net::NetId id, bool isPlayer) {
+entt::entity GameServer::addCombatant(net::NetId id, bool isPlayer, u32 realmId) {
     const entt::entity e = m_reg.create();
     Combatant& c = m_reg.emplace<Combatant>(e);
     c.id = id;
     c.isPlayer = isPlayer;
+    c.realm = realmId;
     m_combatIds[id] = e;
     return e;
 }
@@ -84,25 +86,29 @@ std::vector<net::NetId> GameServer::creatures() const {
     return out;
 }
 
-net::NetId GameServer::spawnCreature(const std::string& creatureId, const glm::vec3& position, float yaw) {
+net::NetId GameServer::spawnCreature(const std::string& creatureId, const glm::vec3& position, float yaw, u32 realmId, int group) {
     const CreatureDef* def = m_content.combat.creature(creatureId);
-    return def ? spawnCreatureAt(*def, position, yaw, -1) : 0;
+    if (!def || !m_realms.contains(realmId)) return 0;
+    const net::NetId id = spawnCreatureAt(realm(realmId), *def, position, yaw, -1);
+    if (Creature* cr = m_reg.try_get<Creature>(entityOf(id))) cr->group = group;
+    return id;
 }
 
-net::NetId GameServer::spawnCreatureAt(const CreatureDef& def, const glm::vec3& position, float yaw, int spawner) {
+net::NetId GameServer::spawnCreatureAt(Realm& r, const CreatureDef& def, const glm::vec3& position, float yaw, int spawner) {
     net::NetId id;
     do {
         id = m_nextEntity++;
         if (m_nextEntity == 0) m_nextEntity = 1;
     } while (id == 0 || m_byEntity.contains(id) || m_combatIds.contains(id));
-    const entt::entity e = addCombatant(id, false);
+    const entt::entity e = addCombatant(id, false, r.id);
     Combatant& c = m_reg.get<Combatant>(e);
     c.position = position;
     c.yaw = yaw;
     c.size = def.size;
     c.level = def.level;
-    c.baseStats = {{"max_health", def.health}, {"armor", def.armor}, {"ward", def.ward}, {"damage", def.damage},
-                   {"max_stamina", 0.0},       {"max_mana", 0.0},    {"crit_chance", 0.0}, {"move_speed", 1.0}};
+    c.baseStats = {{"max_health", def.health}, {"armor", def.armor},  {"ward", def.ward},          {"damage", def.damage},
+                   {"max_stamina", 0.0},       {"max_mana", 0.0},     {"crit_chance", 0.0},        {"move_speed", 1.0},
+                   {"spell_power", def.spellPower}, {"healing_power", def.healingPower}};
     refreshCombatStats(c, nullptr);
     c.vitals.health = c.vitals.maxHealth;
     Creature& cr = m_reg.emplace<Creature>(e);
@@ -112,6 +118,9 @@ net::NetId GameServer::spawnCreatureAt(const CreatureDef& def, const glm::vec3& 
     cr.body.position = position;
     cr.spawner = spawner;
     cr.nextAttack = m_now + 1.0;
+    cr.lastCloser = m_now;
+    cr.instance = r.id;
+    cr.nextPatrol = m_now + 1.0 + static_cast<double>(rollCount(0, 3000)) / 1000.0;
     return id;
 }
 
@@ -138,6 +147,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     Combatant* dst = combatantOf(dstId);
     if (!dst || !dst->alive()) return std::nullopt;
     Combatant* src = srcId ? combatantOf(srcId) : nullptr;
+    if (src && src->realm != dst->realm) return std::nullopt; // realms never touch
     if (src && srcId != dstId && (hostile(*src, *dst) == spec.heal)) return std::nullopt; // heal allies, hurt enemies
     Creature* dstCreature = m_reg.try_get<Creature>(entityOf(dstId));
     if (dstCreature && dstCreature->evading && !spec.heal) {
@@ -187,6 +197,25 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     if (src) src->lastHostile = m_now;
     m_combatEvents.push_back({srcId, dstId, spec.what, static_cast<u8>(r.kind), static_cast<f32>(r.amount)});
 
+    // Gear and affix scripts react to damage their wearer deals (Lifedrinker).
+    if (src && src->isPlayer && !spec.fromStatus && r.amount > 0.0 && m_scripts)
+        if (Player* sp = playerByEntity(srcId)) {
+            const ItemDatabase& db = m_content.items;
+            const script::ScriptTable ctx{{"player", static_cast<double>(srcId)}, {"target", static_cast<double>(dstId)}};
+            std::vector<std::string> scripts;
+            for (const GearInstance* gi : sp->inv.equipped()) {
+                if (const GearDef* gd = db.gear(gi->gear); gd && !gd->script.empty()) scripts.push_back(gd->script);
+                for (const auto& af : gi->affixes)
+                    if (const AffixDef* ad = db.affix(af); ad && !ad->script.empty()) scripts.push_back(ad->script);
+            }
+            for (const auto& s : scripts)
+                if (m_scripts->hasHook(s, "onDamageDealt")) {
+                    std::map<std::string, double> v{{"amount", r.amount}};
+                    m_scripts->callHook(s, "onDamageDealt", ctx, v);
+                }
+            dst = combatantOf(dstId);
+            if (!dst) return r;
+        }
     // Reflect (Riposte, Retribution): direct hits bounce part of their damage back.
     if (src && !spec.fromStatus && srcId != dstId && r.amount > 0.0)
         if (const double frac = dst->statuses.reflect(); frac > 0.0) {
@@ -203,6 +232,10 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         }
     if (dstCreature && srcId) {
         dstCreature->threat[srcId] += std::max(1.0, r.amount) * spec.threat;
+        if (src && src->isPlayer && !dstCreature->def->dummy) creatureAggro(*dst, *dstCreature, srcId);
+        if (r.amount > 0.0) creatureHook(*dst, *dstCreature, "onDamaged", {{"source", static_cast<double>(srcId)}, {"amount", r.amount}});
+        dst = combatantOf(dstId);
+        if (!dst) return r;
         if (dstCreature->def->dummy) dst->vitals.health = std::max(1.0, dst->vitals.health); // dummies never die
     }
     if (!dst->alive()) killCombatant(dstId, srcId);
@@ -234,6 +267,7 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId) {
     v->statuses.purge(true);
     v->statuses.purge(false);
     const glm::vec3 at = v->position;
+    const u32 realmId = v->realm;
     if (v->isPlayer) {
         if (auto it = m_byEntity.find(victimId); it != m_byEntity.end())
             if (auto p = m_players.find(it->second); p != m_players.end()) {
@@ -245,6 +279,11 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId) {
     }
     Creature* cr = m_reg.try_get<Creature>(entityOf(victimId));
     if (!cr) return;
+    if (cr->cast.ability) {
+        Caster cs = casterFor(*v, *cr);
+        interruptCast(cs, "");
+    }
+    creatureHook(*v, *cr, "onDeath", {{"killer", static_cast<double>(killerId)}});
     // Credit: the killer if it's a player, else whoever did the most damage.
     net::NetId credit = 0;
     if (const Combatant* k = combatantOf(killerId); k && k->isPlayer) credit = killerId;
@@ -262,7 +301,7 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId) {
         for (const auto& [id, t] : cr->threat)
             if (id != credit) earners.push_back(id);
         for (net::NetId id : earners)
-            if (Player* p = playerByEntity(id); p && glm::length(p->sim.state.position - at) < 60.0f) grantXp(*p, cr->def->xp);
+            if (Player* p = playerByEntity(id); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f) grantXp(*p, cr->def->xp);
     }
     if (Player* p = playerByEntity(credit)) {
         if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot)) {
@@ -272,10 +311,14 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId) {
     }
     m_events.emit(GameEvent::OnCreatureKilled, {{"player", static_cast<double>(credit)}, {"creature", cr->def->id},
                                                 {"x", static_cast<double>(at.x)}, {"y", static_cast<double>(at.y)}, {"z", static_cast<double>(at.z)}});
-    if (cr->spawner >= 0 && static_cast<size_t>(cr->spawner) < m_spawners.size()) {
-        auto& sp = m_spawners[static_cast<size_t>(cr->spawner)];
+    auto& spawners = realm(realmId).spawners;
+    if (Realm& r = realm(realmId); r.dungeonGen) onDungeonCreatureKilled(r, victimId, *cr);
+    if (cr->spawner >= 0 && static_cast<size_t>(cr->spawner) < spawners.size()) {
+        auto& sp = spawners[static_cast<size_t>(cr->spawner)];
         sp.current = 0;
-        sp.respawnAt = m_now + cr->def->respawnSeconds * m_cfg.timerScale;
+        const double respawn = sp.respawnSeconds >= 0.0 ? sp.respawnSeconds : cr->def->respawnSeconds;
+        if (respawn <= 0.0) sp.spent = true;
+        sp.respawnAt = m_now + respawn * m_cfg.timerScale;
     }
     // The body stays briefly (dead state) so clients see the kill, then despawns (tickCombat).
 }
@@ -289,9 +332,8 @@ void GameServer::respawnPlayer(Player& p) {
     c->diedAt = -1.0;
     c->lastHostile = -1e9;
     auto& s = p.sim.state;
-    const float x = 0.5f, z = 0.5f;
     s = {};
-    s.position = {x, m_generator->surfaceHeight(floorToInt(x), floorToInt(z)) + 1.0f, z};
+    s.position = realmSpawn(realmOf(p));
     p.settled = false;
     p.sim.resetInputs(p.sim.lastAppliedSeq());
     c->history.clear();
@@ -303,7 +345,9 @@ void GameServer::respawnPlayer(Player& p) {
 void GameServer::tickCombat(double now, u32 tick) {
     const double dt = 1.0 / static_cast<double>(std::max<u32>(1, m_cfg.host.tickRate));
     m_tick = tick;
+    m_pathBudget = kPathsPerTick;
     if (m_cfg.combatArena && !m_arenaPlaced) placeCombatArena();
+    if (tick % 10 == 0) activatePoiSpawners();
 
     // Players: position, stance and stamina from their simulation.
     for (auto& [_, p] : m_players) {
@@ -325,9 +369,9 @@ void GameServer::tickCombat(double now, u32 tick) {
     }
 
     // Creatures: think and move.
-    VoxelCollision collision(*m_world, &m_content.blockRegistry);
     for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each()) {
         if (c.statsVersion != c.statuses.version()) refreshCombatStats(c, nullptr);
+        const VoxelCollision collision(*realmOf(c).world, &m_content.blockRegistry);
         tickCreature(c, cr, now, collision);
     }
 
@@ -367,137 +411,18 @@ void GameServer::tickCombat(double now, u32 tick) {
         m_removedEntities.push_back(id);
         for (auto& [_, p] : m_players) p.view->forget(id);
     }
-    for (size_t i = 0; i < m_spawners.size(); ++i) {
-        auto& sp = m_spawners[i];
-        if (sp.current != 0 || now < sp.respawnAt) continue;
-        if (!m_world->columnReadyAt(sp.position.x, sp.position.z)) continue;
-        const float y = m_generator->surfaceHeight(floorToInt(sp.position.x), floorToInt(sp.position.z)) + 1.0f;
-        sp.current = spawnCreatureAt(*sp.def, {sp.position.x, y, sp.position.z}, sp.yaw, static_cast<int>(i));
-    }
-}
-
-void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const VoxelCollision& collision) {
-    const CreatureDef& def = *cr.def;
-    const double dt = 1.0 / static_cast<double>(std::max<u32>(1, m_cfg.host.tickRate));
-    if (!c.alive()) return;
-    if (!m_world->columnReadyAt(cr.body.position.x, cr.body.position.z)) return; // frozen until its ground exists
-    if (!cr.settled) {
-        CharacterParams p = m_simCfg.params;
-        p.halfWidth = def.size.x * 0.5f;
-        p.height = def.size.y;
-        for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(cr.body.position, p)); ++i) cr.body.position.y += 1.0f;
-        cr.settled = true;
-    }
-
-    // Dummies heal back to full once nobody has hit them for a while.
-    if (def.dummy && !c.inCombat(now) && now - c.lastHostile > def.resetAfter) c.vitals.health = c.vitals.maxHealth;
-
-    // ---- target ----
-    auto valid = [&](net::NetId id, float maxDist) -> const Combatant* {
-        const Combatant* t = combatantOf(id);
-        if (!t || !t->isPlayer || !t->alive()) return nullptr;
-        if (glm::length(t->position - c.position) > maxDist) return nullptr;
-        return t;
-    };
-    const float aggro = def.dummy ? static_cast<float>(def.attackRange + 0.5) : static_cast<float>(def.aggroRadius);
-    const float leash = static_cast<float>(def.leashRadius);
-    const bool leashed = !def.dummy && flatDistance(c.position, cr.home) > leash;
-    if (leashed && !cr.evading) {
-        cr.evading = true; // drop everything and walk home
-        cr.target = 0;
-        cr.threat.clear();
-        cr.windupUntil = -1.0;
-    }
-    const Combatant* target = nullptr;
-    if (!cr.evading) {
-        if (const EntityRef taunter = c.statuses.taunter()) target = valid(static_cast<net::NetId>(taunter), leash);
-        if (!target && cr.target) target = valid(cr.target, std::max(aggro * 2.0f, 6.0f));
-        if (!target) {
-            // Highest threat first, then the nearest player in aggro range.
-            double best = 0.0;
-            for (const auto& [id, t] : cr.threat)
-                if (const Combatant* cand = valid(id, leash); cand && t > best) {
-                    best = t;
-                    target = cand;
-                }
-            float nearest = aggro;
-            if (!target)
-                for (const auto& [_, p] : m_players)
-                    if (const Combatant* cand = valid(p.id, aggro)) {
-                        const float d = glm::length(cand->position - c.position);
-                        if (d <= nearest) {
-                            nearest = d;
-                            target = cand;
-                        }
-                    }
+    for (auto& [_, r] : m_realms)
+        for (size_t i = 0; i < r->spawners.size(); ++i) {
+            auto& sp = r->spawners[i];
+            if (sp.current != 0 || sp.spent || now < sp.respawnAt) continue;
+            if (!r->world->columnReadyAt(sp.position.x, sp.position.z)) continue;
+            const float y = sp.fixedY ? sp.position.y : r->source->surfaceHeight(floorToInt(sp.position.x), floorToInt(sp.position.z)) + 1.0f;
+            sp.current = spawnCreatureAt(*r, *sp.def, {sp.position.x, y, sp.position.z}, sp.yaw, static_cast<int>(i));
+            if (Creature* cr = m_reg.try_get<Creature>(entityOf(sp.current))) {
+                cr->group = sp.group;
+                cr->room = sp.room;
+            }
         }
-    }
-    cr.target = target ? target->id : 0;
-    if (!target && cr.windupUntil < 0.0) cr.threat.clear();
-
-    const bool stunned = c.statuses.stunned();
-    const bool rooted = c.statuses.rooted();
-
-    // ---- attack: telegraphed wind-up, then the swing lands on whoever is still in the arc ----
-    if (cr.windupUntil >= 0.0 && stunned) cr.windupUntil = -1.0; // a stun interrupts
-    if (cr.windupUntil >= 0.0 && now >= cr.windupUntil) {
-        cr.windupUntil = -1.0;
-        cr.nextAttack = now + def.attackInterval;
-        for (auto& [_, p] : m_players) {
-            Combatant* victim = combatantOf(p.id);
-            if (!victim || !victim->alive()) continue;
-            if (std::abs(victim->position.y - c.position.y) > 2.5f) continue;
-            if (!insideArc(c.position, cr.windupYaw, victim->position, static_cast<float>(def.attackRange + 0.4), static_cast<float>(def.attackArc))) continue;
-            HitSpec h;
-            h.power = def.damage;
-            h.type = DamageType::Physical;
-            applyHit(c.id, victim->id, h);
-        }
-    }
-    const bool windingUp = cr.windupUntil >= 0.0;
-
-    // ---- movement ----
-    CharacterInput in;
-    in.yaw = c.yaw;
-    bool wantMove = false;
-    if (target) {
-        const float d = flatDistance(c.position, target->position);
-        if (!windingUp) in.yaw = c.yaw = yawTowards(c.position, target->position);
-        if (!windingUp && !stunned && d <= def.attackRange && now >= cr.nextAttack) {
-            cr.windupUntil = now + def.windup;
-            cr.windupYaw = c.yaw;
-            // Observers see the telegraph through the Windup state bit (its length is in the creature data).
-        }
-        wantMove = d > def.attackRange * 0.75;
-    } else if (!def.dummy && flatDistance(c.position, cr.home) > 1.0f) {
-        wantMove = true;
-        in.yaw = c.yaw = yawTowards(c.position, cr.home);
-    } else {
-        if (cr.evading) {
-            cr.evading = false;
-            c.vitals.health = c.vitals.maxHealth;
-            c.statuses.purge(true);
-        }
-        if (def.dummy && !target) c.yaw = cr.homeYaw;
-    }
-    if (def.moveSpeed > 0.0 && !stunned && !rooted && !windingUp && wantMove) {
-        in.move = {0.0f, 1.0f};
-        // Step-ups are automatic; jump a full block when stuck against one.
-        if (cr.lastMoved < 0.02f && cr.body.onGround) in.jump = true;
-    }
-    CharacterParams p = m_simCfg.params;
-    p.halfWidth = def.size.x * 0.5f;
-    p.height = def.size.y;
-    p.walkSpeed = p.sprintSpeed = static_cast<float>(def.moveSpeed * stat(c.stats, "move_speed", 1.0) * (cr.evading ? 1.6 : 1.0));
-    const glm::vec3 before = cr.body.position;
-    if (def.moveSpeed > 0.0 || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, p);
-    cr.lastMoved = flatDistance(before, cr.body.position);
-    if (cr.body.position.y < static_cast<float>(kWorldMinY)) { // fell out: home
-        cr.body = {};
-        cr.body.position = cr.home;
-    }
-    c.position = cr.body.position;
-    c.castAbility = 0;
 }
 
 // ---- arena ------------------------------------------------------------------------------------
@@ -517,7 +442,7 @@ void GameServer::placeCombatArena() {
         sp.def = def;
         sp.position = {s.x, 0.0f, s.z};
         sp.yaw = yawTowards({s.x, 0.0f, s.z}, {0.5f, 0.0f, 0.5f});
-        m_spawners.push_back(sp);
+        realm(kOverworld).spawners.push_back(sp);
         ++placed;
     }
     // Load tests: a ring of alternating brutes and dummies 20-45 m out, where hub bots crowd.
@@ -530,10 +455,69 @@ void GameServer::placeCombatArena() {
         sp.def = def;
         sp.position = {0.5f + std::cos(a) * r, 0.0f, 0.5f + std::sin(a) * r};
         sp.yaw = yawTowards(sp.position, {0.5f, 0.0f, 0.5f});
-        m_spawners.push_back(sp);
+        realm(kOverworld).spawners.push_back(sp);
         ++placed;
     }
     BQ_LOG_INFO("server", "combat arena: {} spawners near world spawn", placed);
+}
+
+// ---- world encounters ---------------------------------------------------------------------------
+
+void GameServer::addMarkerSpawners(Realm& r, const SpawnTableDef& table, const glm::vec3& pos, int group, const std::string& room) {
+    double total = 0.0;
+    for (const auto& e : table.entries) total += std::max(0.0, e.weight);
+    const int count = static_cast<int>(rollCount(static_cast<u32>(table.countMin), static_cast<u32>(table.countMax)));
+    for (int i = 0; i < count; ++i) {
+        double roll = static_cast<double>(rollCount(0, 9999)) / 10000.0 * total;
+        const SpawnTableDef::Entry* pick = &table.entries.back();
+        for (const auto& e : table.entries) {
+            roll -= std::max(0.0, e.weight);
+            if (roll <= 0.0) {
+                pick = &e;
+                break;
+            }
+        }
+        const CreatureDef* def = m_content.combat.creature(pick->creature);
+        if (!def) continue;
+        CreatureSpawner sp;
+        sp.def = def;
+        // Spread around the marker (the first one on it).
+        const float a = static_cast<float>(i) * 2.39996f, d = i == 0 ? 0.0f : static_cast<float>(table.spread);
+        sp.position = pos + glm::vec3(std::cos(a) * d, 0.0f, std::sin(a) * d);
+        sp.fixedY = true;
+        sp.yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+        sp.group = group;
+        sp.respawnSeconds = table.respawnSeconds;
+        sp.room = room;
+        r.spawners.push_back(sp);
+    }
+}
+
+void GameServer::activatePoiSpawners() {
+    Realm& world = realm(kOverworld);
+    for (const auto& [_, p] : m_players) {
+        if (p.realm != kOverworld) continue;
+        const i32 x = floorToInt(p.sim.state.position.x), z = floorToInt(p.sim.state.position.z);
+        for (const auto& ps : m_generator->placer().placementsTouching(x - 96, z - 96, x + 96, z + 96)) {
+            const u64 key = (static_cast<u64>(static_cast<u32>(ps.regionX)) << 32) | static_cast<u32>(ps.regionZ);
+            if (!m_activePois.insert(key).second) continue;
+            const int group = m_nextGroup++;
+            size_t before = world.spawners.size();
+            for (const auto& m : ps.markers()) {
+                if (m.type == StampMarkerType::DungeonPortal && m_content.dungeons.find(m.tag)) {
+                    m_portals.push_back({glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), m.tag});
+                    BQ_LOG_INFO("server", "portal to {} at {}, {}, {}", m.tag, m.pos.x, m.pos.y, m.pos.z);
+                    continue;
+                }
+                if (m.type != StampMarkerType::MobSpawn || !m_cfg.poiCreatures) continue;
+                const SpawnTableDef* table = m_content.combat.spawnTable(m.tag);
+                if (!table) continue;
+                addMarkerSpawners(world, *table, glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), group, {});
+            }
+            if (world.spawners.size() > before)
+                BQ_LOG_DEBUG("server", "POI {} at {}, {}: {} spawners", ps.stamp->meta.id, ps.minX, ps.minZ, world.spawners.size() - before);
+        }
+    }
 }
 
 // ---- replication of combat traffic ------------------------------------------------------------

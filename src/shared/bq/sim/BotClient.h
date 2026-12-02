@@ -12,11 +12,13 @@
 #include "bq/net/GameMessages.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
+#include "bq/net/RealmGate.h"
 
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
 #include <map>
+#include <optional>
 #include <random>
 #include <string>
 #include <unordered_map>
@@ -41,6 +43,8 @@ struct BotConfig {
     bool stationary = false; // stand still (gameplay tests drive the bot through actions)
     NodeIndex* nodes = nullptr; // --gather: walk to nearby nodes and gather them (shared index)
     bool combat = false;        // --combat: pick a class, fight the nearest creature (Stage 4 load)
+    // --dungeon (Stage 5 load): walk to this portal, step in, fight what comes in the dungeon.
+    std::optional<glm::vec3> portal;
 };
 
 struct BotStats {
@@ -90,6 +94,17 @@ public:
     std::optional<u32> archetypeOf(net::NetId id) const;
     const std::optional<net::CharacterState>& character() const { return m_character; }
     const net::StatusUpdate* statusesOf(net::NetId id) const;
+    // Stage 5 dungeons.
+    u32 realm() const { return m_realm; }
+    const std::string& dungeonId() const { return m_dungeonId; }
+    const std::optional<net::EncounterState>& encounter() const { return m_encounter; }
+    const std::optional<net::PortalGroup>& portalGroup() const { return m_portalGroup; }
+    const std::vector<std::string>& messages() const { return m_messages; } // ServerMessage texts
+    const std::vector<net::CreatureYell>& yells() const { return m_yells; }
+    std::vector<net::NetId> knownCreatures() const;
+    std::optional<glm::vec3> positionOf(net::NetId id) const;
+    // Walk toward a point (tests; overrides wandering until cleared with nullopt).
+    void setGoal(std::optional<glm::vec3> goal) { m_goal = goal; }
     // Buttons held on every command (e.g. kButtonBlock), and a one-command extra (e.g. dodge).
     void setHeldButtons(u8 b) { m_heldButtons = b; }
     void pulseButtons(u8 b) { m_pulseButtons |= b; }
@@ -99,6 +114,7 @@ public:
 
 private:
     void handle(const net::Packet& p);
+    void enterRealm(const net::RealmChange& rc);
     void think(double now);
     net::InputCommand makeCommand(double now);
     void pickWaypoint();
@@ -144,6 +160,14 @@ private:
     std::unordered_map<net::NetId, std::pair<net::EntityKind, u32>> m_kinds;
     std::optional<net::CharacterState> m_character;
     std::unordered_map<net::NetId, net::StatusUpdate> m_statuses;
+    net::RealmGate m_gate;
+    u32 m_realm = 0;
+    std::string m_dungeonId;
+    std::optional<net::EncounterState> m_encounter;
+    std::optional<net::PortalGroup> m_portalGroup;
+    std::vector<std::string> m_messages;
+    std::vector<net::CreatureYell> m_yells;
+    std::optional<glm::vec3> m_goal;
     u8 m_heldButtons = 0, m_pulseButtons = 0;
     u32 m_lastServerTick = 0;
     u32 m_nextCastSeq = 1;

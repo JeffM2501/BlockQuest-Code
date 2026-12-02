@@ -250,11 +250,55 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.script = c.value("script", std::string());
             d.size = vec3(c, "size", d.size);
             d.color = color(c, "color", d.color);
+            d.ai = c.value("ai", d.ai);
+            for (const auto& a : c.value("abilities", json::array())) {
+                CreatureDef::Ability ca;
+                if (a.is_string()) ca.id = a.get<std::string>();
+                else {
+                    ca.id = a.at("id").get<std::string>();
+                    ca.weight = a.value("weight", 1.0);
+                    ca.minRange = a.value("min_range", 0.0);
+                    ca.belowHealth = a.value("below_health", 1.0);
+                }
+                d.abilities.push_back(std::move(ca));
+            }
+            d.preferredRange = c.value("preferred_range", d.preferredRange);
+            d.fleeRange = c.value("flee_range", d.fleeRange);
+            d.spellPower = c.value("spell_power", 0.0);
+            d.healingPower = c.value("healing_power", 0.0);
+            d.patrolRadius = c.value("patrol_radius", 0.0);
+            d.elite = c.value("elite", false);
+            d.boss = c.value("boss", false);
+            if (d.ai != "melee" && d.ai != "ranged" && d.ai != "caster" && d.ai != "support") {
+                err("creature " + d.id + ": ai must be melee, ranged, caster or support");
+                continue;
+            }
             if (d.health <= 0 || d.level < 1 || d.windup < 0.1 || d.attackInterval < d.windup) {
                 err("creature " + d.id + ": health > 0, level >= 1, windup >= 0.1 s and attack_interval >= windup required");
                 continue;
             }
             m_creatures.push_back(std::move(d));
+        }
+        for (const auto& t : j.value("spawn_tables", json::array())) {
+            SpawnTableDef d;
+            d.id = t.at("id").get<std::string>();
+            for (const auto& e : t.value("entries", json::array())) d.entries.push_back({e.at("creature").get<std::string>(), e.value("weight", 1.0)});
+            if (t.contains("count")) {
+                const auto& c = t.at("count");
+                if (c.is_array() && c.size() == 2) {
+                    d.countMin = c[0].get<int>();
+                    d.countMax = c[1].get<int>();
+                } else {
+                    d.countMin = d.countMax = c.get<int>();
+                }
+            }
+            d.spread = t.value("spread", d.spread);
+            d.respawnSeconds = t.value("respawn_seconds", -1.0);
+            if (d.entries.empty() || d.countMin < 1 || d.countMax < d.countMin || d.countMax > 12) {
+                err("spawn table " + d.id + ": needs entries and a count of 1..12");
+                continue;
+            }
+            m_spawnTables.push_back(std::move(d));
         }
     } catch (const json::exception& e) {
         err(e.what());
@@ -305,13 +349,20 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
         if (!a.weapon.empty() && a.weapon != "melee" && a.weapon != "bow" && a.weapon != "staff" && a.weapon != "shield")
             errors.push_back("ability " + a.id + ": weapon must be melee, bow, staff or shield");
     }
-    for (const auto& c : m_creatures)
+    for (const auto& c : m_creatures) {
         if (!c.loot.empty() && items && !items->lootTable(c.loot)) errors.push_back("creature " + c.id + ": unknown loot table '" + c.loot + "'");
+        for (const auto& a : c.abilities)
+            if (!ability(a.id)) errors.push_back("creature " + c.id + ": unknown ability '" + a.id + "'");
+    }
+    unique(m_spawnTables, "spawn table");
+    for (const auto& t : m_spawnTables)
+        for (const auto& e : t.entries)
+            if (!creature(e.creature)) errors.push_back("spawn table " + t.id + ": unknown creature '" + e.creature + "'");
 }
 
 bool CombatDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, std::string* error) {
     std::vector<std::string> errors;
-    for (const char* dir : {"assets:/data/classes", "assets:/data/abilities", "assets:/data/statuses", "assets:/data/creatures"}) {
+    for (const char* dir : {"assets:/data/classes", "assets:/data/abilities", "assets:/data/statuses", "assets:/data/creatures", "assets:/data/spawns"}) {
         auto files = vfs.list(dir);
         std::sort(files.begin(), files.end());
         for (const auto& path : files)
@@ -340,6 +391,7 @@ const ClassDef* CombatDatabase::cls(std::string_view id) const { return findById
 const AbilityDef* CombatDatabase::ability(std::string_view id) const { return findById(m_abilities, id); }
 const StatusDef* CombatDatabase::status(std::string_view id) const { return findById(m_statuses, id); }
 const CreatureDef* CombatDatabase::creature(std::string_view id) const { return findById(m_creatures, id); }
+const SpawnTableDef* CombatDatabase::spawnTable(std::string_view id) const { return findById(m_spawnTables, id); }
 const AbilityDef* CombatDatabase::abilityByHash(u32 h) const { return byHash(m_abilities, m_abilityHash, h); }
 const StatusDef* CombatDatabase::statusByHash(u32 h) const { return byHash(m_statuses, m_statusHash, h); }
 const CreatureDef* CombatDatabase::creatureByHash(u32 h) const { return byHash(m_creatures, m_creatureHash, h); }

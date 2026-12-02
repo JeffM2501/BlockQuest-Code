@@ -12,6 +12,7 @@
 #include "bq/mesh/ChunkMesher.h"
 #include "bq/net/GameMessages.h"
 #include "bq/world/WorldCoords.h"
+#include "bq/worldgen/Dungeon.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <glm/vec3.hpp>
@@ -64,8 +65,13 @@ public:
 
     // (Re)start the world with a seed. Drops everything loaded so far.
     void reset(u64 seed);
+    // Stage 5: a dungeon instance instead (built locally from the seed the server sent, exactly
+    // like terrain). False if the layout can't be assembled. reset() goes back to the overworld.
+    bool resetDungeon(const DungeonDef& def, u64 seed);
     u64 seed() const { return m_seed; }
+    // The overworld generator (biomes, POIs), also while in a dungeon.
     const WorldGenerator& generator() const { return *m_generator; }
+    const DungeonGenerator* dungeon() const { return m_dungeon.get(); }
 
     // Per frame: request/unload columns around `focus`, collect job results, schedule meshing.
     void update(const glm::vec3& focus, const glm::vec3& viewDir);
@@ -116,6 +122,9 @@ private:
     const GameContent& m_content;
     JobSystem& m_jobs;
     std::unique_ptr<WorldGenerator> m_generator;
+    std::unique_ptr<DungeonGenerator> m_dungeon;
+    const ColumnSource* m_source = nullptr; // what columns are generated from: m_generator or m_dungeon
+    void clearColumns();
     u64 m_seed = 0;
     u64 m_epoch = 0;
     i32 m_viewRadius = 12;

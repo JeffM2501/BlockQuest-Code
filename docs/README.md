@@ -22,5 +22,7 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [SCRIPTING.md](SCRIPTING.md) | Lua sandbox and limits, events, hooks, server API, hot reload |
 | [COMBAT.md](COMBAT.md) | Combatants, damage formula, block / dodge, lag-compensated hits, statuses, death, creatures, HUD |
 | [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | Class tree, progression, ability / status / creature data, Lua ability hooks and combat API |
+| [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | Nav grid and A*, the creature brain, roles, creature abilities and hooks, spawn tables |
+| [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, dungeon data, layouts, the boss encounter |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

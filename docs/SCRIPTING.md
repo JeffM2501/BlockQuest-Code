@@ -1,4 +1,4 @@
-# Lua Scripting (Stage 3)
+# Lua Scripting (Stages 3-5)
 
 Gameplay scripts run **on the server only**, in a sandboxed Lua 5.4 (`bq/script/ScriptHost`). The
 client runs a separate, UI-only host for tooltip hooks. Nothing a client script does can change
@@ -47,8 +47,12 @@ an error at registration, so typos fail loudly.
 | `OnClassLevelUp` | `player, class, level` | per level gained (Stage 4) |
 | `OnCreatureKilled` | `player (0 = nobody), creature, x, y, z` | when a creature dies (Stage 4) |
 | `OnPlayerDied` | `player, killer` | when a player dies (Stage 4) |
-| `OnAbilityCast` | `player, ability, target` | when an ability goes off (Stage 4) |
-| `OnPOIDiscovered`, `OnDungeonCleared`, `OnNpcInteracted` | — | reserved, accepted now, emitted from Stage 5 |
+| `OnAbilityCast` | `player` (or `creature`), `ability, target` | when an ability goes off (Stage 4; creatures from Stage 5) |
+| `OnDungeonEntered` | `player, dungeon, instance` | a player arrives in a dungeon instance (Stage 5) |
+| `OnRoomCleared` | `dungeon, instance, room` | the last spawned creature of a dungeon room dies (Stage 5) |
+| `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts and the room seals (Stage 5) |
+| `OnBossDefeated`, `OnDungeonCleared` | `dungeon, instance` (+ `boss`) | the boss dies (Stage 5) |
+| `OnPOIDiscovered`, `OnNpcInteracted` | — | reserved |
 
 Events are notifications. To change a result as it happens, use a hook.
 
@@ -67,7 +71,13 @@ A gear or affix script returns a table of functions. The server calls them for *
 | `modifyStats(ctx, stats)` | whenever stats are recomputed | `ctx = {gear, upgrade}`; change `stats.<name>` |
 | `gatherTime(ctx, values)` | gather start | `ctx = {player, item, node, tool}`; change `values.seconds` |
 | `onGather(ctx, values)` | per drop, before it's given | same `ctx`; change `values.count` |
+| `onDamageDealt(ctx, values)` | the wearer deals direct damage (Stage 5) | `ctx = {player, target}`; `values.amount` (read; e.g. Lifedrinker heals 8% of it) |
 | `tooltip(ctx)` | client UI | return a string or a list of strings |
+
+Creature scripts (`onAggro`, `onTick`, `onDamaged`, `onDeath`, `chooseAbility`) are in
+[AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#lua-hooks-creature-script). Dungeon scripts
+(`onBossPulled`, `onEncounterReset`, `onRoomCleared`, `onCleared`; `ctx = {dungeon, instance}`) are
+in [DUNGEONS.md](DUNGEONS.md).
 
 ```lua
 -- assets/scripts/affixes/prospector.lua
@@ -100,3 +110,22 @@ see [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#lua-server).
 | `bq.require(path)` | the module's return value |
 
 Player ids are entity ids, as in event payloads.
+
+### Encounter API (Stage 5)
+
+For boss and dungeon scripts:
+
+| Function | Returns |
+|---|---|
+| `bq.now()` | server time in seconds (timers in scripts) |
+| `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | boss phase (1..16), shown in the boss frame |
+| `bq.say(creature, text)` | a yell everyone in its realm sees (≤160 characters) |
+| `bq.spawnCreature(id, x, y, z [, summoner])` | entity id: an add in the summoner's realm and room, removed if the encounter resets (at most 400 creatures per realm) |
+| `bq.summons(creature)` | `{ids}` of its living adds |
+| `bq.markers(entity, prefix)` | `{ {x, y, z, tag} }`: the dungeon markers of its instance whose tag starts with `prefix` |
+| `bq.playersNear(entity, radius)` | `{ids}` of living players in its realm (radius ≤ 80) |
+| `bq.telegraph(caster, abilityId, x, y, z)` | `true`: a `ground_aoe` ability lands there after its delay, telegraphed to everyone, with no cost or cooldown (≤ 60 m away, 64 pending per realm) |
+
+The combat API from Stage 4 (`bq.entity`, `bq.damage`, `bq.heal`, `bq.applyStatus`, `bq.removeStatus`,
+`bq.hasStatus`, `bq.entitiesInRadius`, ...) works on creatures too, and stays inside the caller's
+realm.

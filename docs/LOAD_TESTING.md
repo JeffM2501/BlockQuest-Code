@@ -30,6 +30,19 @@ The bot summary then adds a line with gathers started, done and cancelled, faile
 block updates received. Some gathers fail by design: bots don't know about depleted nodes or tool
 requirements, and the server refuses those as it would for a real client.
 
+Stage 4 added `-Combat` (arena creatures, bots fight). Stage 5 adds `-Dungeon`:
+- the server builds a crypt portal near spawn;
+- every other bot walks into it, and groups of up to 5 share an instance;
+- those bots fight their way in while the rest fight in the overworld (with `-Combat`, around the
+  arena ring).
+
+Overworld POIs have creatures now in every load test (`--no-poi-creatures` turns that off). The bot
+summary reports how many bots ended in how many instances.
+
+```powershell
+scriptsun_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon
+```
+
 `-StreamFull` re-runs with every chunk sent as data. That's the worst case for the full-data path,
 reported as informational in `loadtest_stage2_streamfull.txt`.
 

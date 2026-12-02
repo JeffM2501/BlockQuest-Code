@@ -40,6 +40,8 @@ struct PlacedStamp {
     // leveling band.
     float blendWeight(i32 x, i32 z) const;
     std::vector<WorldMarker> markers() const;
+    // A local stamp voxel position in world coordinates (rotated and translated).
+    glm::ivec3 toWorld(const glm::ivec3& local) const;
 };
 
 class StampPlacer {

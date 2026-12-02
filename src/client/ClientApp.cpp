@@ -270,6 +270,20 @@ void ClientApp::startWorld(u64 seed) {
                 }
         BQ_LOG_WARN("client", "no cave found near spawn");
     }
+    // --dungeon crypt [--dungeon-seed N]: walk a dungeon layout offline (designers previewing rooms).
+    if (auto dungeonId = m_cli.get("dungeon"); dungeonId && !m_net.welcome()) {
+        if (const DungeonDef* def = m_content.dungeons.find(*dungeonId)) {
+            if (m_world->resetDungeon(*def, static_cast<u64>(m_cli.getIntOr("dungeon-seed", 1)))) {
+                m_player = {};
+                m_player.position = m_world->dungeon()->layout().spawn;
+                m_playerPrev = m_player;
+                m_spawned = false;
+                return;
+            }
+        } else {
+            BQ_LOG_WARN("client", "--dungeon: unknown dungeon '{}'", *dungeonId);
+        }
+    }
     if (auto stampId = m_cli.get("spawn-stamp")) { // --spawn-stamp outpost: nearest POI of that stamp
         for (size_t i = 0; i < m_pois.size(); ++i)
             if (m_pois[i].stamp->meta.id == *stampId) {

@@ -81,7 +81,7 @@ void ClientConnection::service(u32 timeoutMs) {
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE:
-                handleReceive({ev.packet->data, ev.packet->dataLength});
+                handleReceive({ev.packet->data, ev.packet->dataLength}, ev.channelID);
                 enet_packet_destroy(ev.packet);
                 break;
             case ENET_EVENT_TYPE_DISCONNECT:
@@ -105,7 +105,7 @@ void ClientConnection::service(u32 timeoutMs) {
     }
 }
 
-void ClientConnection::handleReceive(std::span<const u8> data) {
+void ClientConnection::handleReceive(std::span<const u8> data, u8 channel) {
     auto type = peekType(data);
     if (type == MessageType::ServerWelcome) {
         m_welcome = decodeServerWelcome(data);
@@ -124,7 +124,7 @@ void ClientConnection::handleReceive(std::span<const u8> data) {
         }
     } else if (type && m_state == ConnectionState::Connected) {
         m_payloadReceived += data.size();
-        m_inbox.emplace_back(data.begin(), data.end());
+        m_inbox.push_back({static_cast<Channel>(channel), Packet(data.begin(), data.end())});
     } else {
         BQ_LOG_DEBUG("net", "ignoring {} byte message", data.size());
     }
@@ -143,6 +143,14 @@ bool ClientConnection::send(Channel channel, const Packet& packet, bool reliable
 
 std::vector<Packet> ClientConnection::takeMessages() {
     std::vector<Packet> out;
+    out.reserve(m_inbox.size());
+    for (auto& r : m_inbox) out.push_back(std::move(r.data));
+    m_inbox.clear();
+    return out;
+}
+
+std::vector<ClientConnection::Received> ClientConnection::takeMessagesWithChannels() {
+    std::vector<Received> out;
     out.swap(m_inbox);
     return out;
 }

@@ -94,9 +94,37 @@ proves they built the right thing:
 - **Edits:** `setVoxel` bumps the column version and pins the column in memory. Stage 6 persists
   pinned columns to region files.
 
+## Realms (Stage 5, ADR-0019)
+
+- **What a realm is:** the overworld is realm 0. Every dungeon instance is another realm, with its
+  own `ServerWorld`, `ChunkStreamer`, nav grid and creatures, inside the same `GameServer`.
+- **Isolation:**
+  - Replication builds one spatial grid per realm, so a player's view only finds entities of their
+    own realm.
+  - Combat and Lua refuse cross-realm pairs.
+- **What the server does on a move:**
+  1. Drops the player from the old realm's streamer and adds them to the new one.
+  2. Gives them a fresh `ClientView` (it knows nothing yet).
+  3. Resets their simulation at the new spawn.
+  4. Sends `RealmChange` on **Control and Stream**, then a `ServerCorrection`.
+- **Why two copies:** ENet orders each channel, but not one channel against another. When the
+  first `RealmChange` copy arrives, the client:
+  - rebuilds its world (the overworld from the seed, a dungeon from `(id, seed)`; see DUNGEONS.md);
+  - clears its entities and prediction.
+
+  Until the second copy arrives, its `RealmGate` drops old-realm traffic still arriving on the other
+  channel:
+  - on Stream: columns and block updates;
+  - on Control: spawns, despawns, appearance, statuses, casts, combat events, projectiles,
+    corrections, encounter messages.
+
+  Everything else (inventory, chat, character state) always goes through. Unreliable snapshots
+  from before the change's server tick are ignored.
+- **Bots** use the same gate.
+
 ## Metrics
 
-`GameServer` records one `ServerSecond` per second:
+`GameServer` records one `ServerSecond` per second (columns and stream bytes summed over all realms):
 - **tick time:** average, p99, max, and the sim / replication / stream split;
 - **players and entities:** player count, average entities in view, stalest entity update;
 - **traffic:** wire bytes and datagrams both ways, snapshot bytes, stream bytes;

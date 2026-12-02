@@ -42,6 +42,8 @@ enum class ActionKind : u8 {
     ChooseSpec = 43,   // strs: specialization id, at the specialization level  (v6)
     SetLevel = 44,     // Dev: ints: level                                       (v6)
     ResetClass = 45,   // Dev: back to no class, start level                    (v6)
+    LeaveInstance = 46, // in a dungeon: back to the portal you came through     (v7)
+    JoinInstance = 47,  // Dev: strs: player name: join the dungeon they're in   (v7)
 };
 const char* nameOf(ActionKind k);
 
