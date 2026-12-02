@@ -75,11 +75,15 @@ targeted. Changed in response:
   client then aims the request at it, so the server's soft-lock cone accepts it (range and line of
   sight are still checked).
 
-## Not verified by hand
+The project owner then re-tested targeting and ran the rest of the play-test case: sections D-G
+(specialization and the Lua Charge ability, Mage and Healer including healing a second client,
+the second client's view, and persistence across a server restart) all passed. **Every section of
+the play-test case has now passed by hand; Stage 4 is done.**
 
-Beyond the play test above: specializations and their abilities, ranged and healing classes, the
-second-client view and persistence (sections D-G of the play-test case). Avatars have no animation
-(Stage 7), so swings and casts show only as cast bars, numbers and flashes.
+## Known limits
+
+Avatars have no animation (Stage 7), so swings and casts show only as cast bars, numbers and
+flashes.
 
 ## Not in this stage
 
