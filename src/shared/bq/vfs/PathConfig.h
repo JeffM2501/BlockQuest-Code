@@ -14,16 +14,19 @@
 #include <optional>
 #include <string>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-struct WorkspacePaths {
+struct WorkspacePaths
+{
     std::filesystem::path assetsRoot;
     std::filesystem::path cacheRoot;
     std::string assetsSource; // "cli", "env", "config", "default" — for logs/overlay
     std::string cacheSource;
 };
 
-struct PathResolveInput {
+struct PathResolveInput
+{
     CommandLine cli;
     std::filesystem::path exeDir;
     std::filesystem::path workingDir;
@@ -31,7 +34,8 @@ struct PathResolveInput {
     std::optional<std::string> envCache;
 };
 
-struct PathResolveResult {
+struct PathResolveResult
+{
     std::optional<WorkspacePaths> paths;
     std::string error;
 };

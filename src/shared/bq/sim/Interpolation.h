@@ -16,16 +16,19 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-struct RemoteSample {
+struct RemoteSample
+{
     double time = 0.0; // server time (seconds)
     glm::vec3 position{0.0f};
     float yaw = 0.0f;
     u8 flags = 0;
 };
 
-struct RemoteEntity {
+struct RemoteEntity
+{
     net::NetId id = 0;
     net::EntityKind kind = net::EntityKind::Player;
     u32 archetype = 0; // creatures: CreatureDef id hash
@@ -38,7 +41,8 @@ struct RemoteEntity {
     RemoteSample current; // last evaluated
 };
 
-class EntityInterpolator {
+class EntityInterpolator
+{
 public:
     double delay = 0.1;
     double maxExtrapolation = 0.1;
@@ -46,7 +50,11 @@ public:
     void setTickRate(u32 hz) { m_tickSeconds = 1.0 / static_cast<double>(hz ? hz : 20); }
     void spawn(const net::EntitySpawn& s, double localNow);
     void despawn(net::NetId id) { m_entities.erase(id); }
-    void clear() { m_entities.clear(); m_clockValid = false; }
+    void clear()
+    {
+        m_entities.clear();
+        m_clockValid = false;
+    }
     void applySnapshot(const net::Snapshot& s, double localNow);
     // Evaluate every entity at the render time for `localNow`.
     void update(double localNow);

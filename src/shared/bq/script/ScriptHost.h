@@ -26,28 +26,39 @@
 #include <variant>
 #include <vector>
 
-namespace sol { class state; }
+namespace sol
+{
+class state;
+}
 
-namespace bq::vfs { class Vfs; class FileWatcher; }
+namespace bq::vfs
+{
+class Vfs;
+class FileWatcher;
+} // namespace bq::vfs
 
-namespace bq::script {
+namespace bq::script
+{
 
 using ScriptValue = std::variant<double, std::string, bool>;
 // Event payload / hook context: flat key -> value table. Handlers may modify values.
 using ScriptTable = std::map<std::string, ScriptValue>;
 
-struct ScriptLimits {
+struct ScriptLimits
+{
     u64 instructionsPerCall = 1'000'000;
     size_t memoryBytes = 64u << 20;
 };
 
-struct ScriptStats {
+struct ScriptStats
+{
     u64 calls = 0, errors = 0, reloads = 0, instructionAborts = 0;
     size_t memoryBytes = 0;
     std::string lastError;
 };
 
-class ScriptHost {
+class ScriptHost
+{
 public:
     ScriptHost(const vfs::Vfs& vfs, ScriptLimits limits = {});
     ~ScriptHost();
@@ -76,7 +87,7 @@ public:
     // Call `hook(ctx, values)` on the module table returned by `scriptPath` if it defines it.
     // `values` (e.g. stats) is passed as a table and read back. Returns false if absent/failed.
     bool callHook(const std::string& scriptPath, const std::string& hook, const ScriptTable& ctx,
-                  std::map<std::string, double>& values);
+        std::map<std::string, double>& values);
     // Like callHook, but collects returned strings (e.g. tooltip lines).
     std::vector<std::string> callHookStrings(const std::string& scriptPath, const std::string& hook, const ScriptTable& ctx);
     bool hasHook(const std::string& scriptPath, const std::string& hook) const;

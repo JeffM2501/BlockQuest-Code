@@ -6,15 +6,19 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq {
+namespace bq
+{
 
-namespace {
+namespace
+{
 
 // One clockwise quarter turn of a cell inside a w x d footprint: (x, z) -> (d-1-z, x).
 // The inverse, from the rotated d x w frame back: (x', z') -> (z', d-1-x').
-void toStampLocal(i32 rx, i32 rz, int rotation, i32 sx, i32 sz, i32& lx, i32& lz) {
+void toStampLocal(i32 rx, i32 rz, int rotation, i32 sx, i32 sz, i32& lx, i32& lz)
+{
     // Undo the rotations one at a time, last first.
-    for (int i = rotation; i >= 1; --i) {
+    for (int i = rotation; i >= 1; --i)
+    {
         const i32 d = ((i - 1) % 2 == 0) ? sz : sx; // depth of the frame before step i
         const i32 nx = rz, nz = d - 1 - rx;
         rx = nx;
@@ -24,9 +28,11 @@ void toStampLocal(i32 rx, i32 rz, int rotation, i32 sx, i32 sz, i32& lx, i32& lz
     lz = rz;
 }
 
-void fromStampLocal(i32 lx, i32 lz, int rotation, i32 sx, i32 sz, i32& rx, i32& rz) {
+void fromStampLocal(i32 lx, i32 lz, int rotation, i32 sx, i32 sz, i32& rx, i32& rz)
+{
     i32 w = sx, d = sz;
-    for (int i = 0; i < rotation; ++i) {
+    for (int i = 0; i < rotation; ++i)
+    {
         const i32 nx = d - 1 - lz, nz = lx;
         lx = nx;
         lz = nz;
@@ -38,7 +44,8 @@ void fromStampLocal(i32 lx, i32 lz, int rotation, i32 sx, i32 sz, i32& rx, i32& 
 
 } // namespace
 
-Voxel PlacedStamp::voxelAt(i32 wx, i32 wy, i32 wz) const {
+Voxel PlacedStamp::voxelAt(i32 wx, i32 wy, i32 wz) const
+{
     const i32 rx = wx - minX, rz = wz - minZ, ly = wy - baseY();
     if (rx < 0 || rz < 0 || rx >= sizeX || rz >= sizeZ || ly < 0 || ly >= stamp->meta.size.y) return kStampKeepVoxel;
     i32 lx, lz;
@@ -48,13 +55,15 @@ Voxel PlacedStamp::voxelAt(i32 wx, i32 wy, i32 wz) const {
     return rotateVoxelCW(v, rotation);
 }
 
-float PlacedStamp::distanceToFootprint(float x, float z) const {
+float PlacedStamp::distanceToFootprint(float x, float z) const
+{
     const float dx = std::max({static_cast<float>(minX) - x, 0.0f, x - static_cast<float>(minX + sizeX)});
     const float dz = std::max({static_cast<float>(minZ) - z, 0.0f, z - static_cast<float>(minZ + sizeZ)});
     return std::sqrt(dx * dx + dz * dz);
 }
 
-float PlacedStamp::blendWeight(i32 x, i32 z) const {
+float PlacedStamp::blendWeight(i32 x, i32 z) const
+{
     const float d = distanceToFootprint(static_cast<float>(x) + 0.5f, static_cast<float>(z) + 0.5f);
     if (d <= 0.0f) return 1.0f;
     const float r = static_cast<float>(levelingRadius()) + 0.5f;
@@ -63,15 +72,18 @@ float PlacedStamp::blendWeight(i32 x, i32 z) const {
     return t * t * (3.0f - 2.0f * t);
 }
 
-glm::ivec3 PlacedStamp::toWorld(const glm::ivec3& local) const {
+glm::ivec3 PlacedStamp::toWorld(const glm::ivec3& local) const
+{
     i32 rx, rz;
     fromStampLocal(local.x, local.z, rotation, stamp->meta.size.x, stamp->meta.size.z, rx, rz);
     return {minX + rx, baseY() + local.y, minZ + rz};
 }
 
-std::vector<WorldMarker> PlacedStamp::markers() const {
+std::vector<WorldMarker> PlacedStamp::markers() const
+{
     std::vector<WorldMarker> out;
-    for (const auto& m : stamp->meta.markers) {
+    for (const auto& m : stamp->meta.markers)
+    {
         i32 rx, rz;
         fromStampLocal(m.pos.x, m.pos.z, rotation, stamp->meta.size.x, stamp->meta.size.z, rx, rz);
         out.push_back({m.type, {minX + rx, baseY() + m.pos.y, minZ + rz}, m.tag});
@@ -80,10 +92,10 @@ std::vector<WorldMarker> PlacedStamp::markers() const {
 }
 
 StampPlacer::StampPlacer(u64 seed, const TerrainShaper& shaper, const StampLibrary& library)
-    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library),
-      m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2) {}
+    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library), m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2) {}
 
-std::optional<PlacedStamp> StampPlacer::placementInRegion(i32 rx, i32 rz) const {
+std::optional<PlacedStamp> StampPlacer::placementInRegion(i32 rx, i32 rz) const
+{
     const u64 key = (static_cast<u64>(static_cast<u32>(rx)) << 32) | static_cast<u32>(rz);
     {
         std::lock_guard lock(m_mutex);
@@ -96,11 +108,13 @@ std::optional<PlacedStamp> StampPlacer::placementInRegion(i32 rx, i32 rz) const 
     return result;
 }
 
-std::vector<PlacedStamp> StampPlacer::placementsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const {
+std::vector<PlacedStamp> StampPlacer::placementsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const
+{
     std::vector<PlacedStamp> out;
     for (i32 rz = regionOf(minZ); rz <= regionOf(maxZ); ++rz)
         for (i32 rx = regionOf(minX); rx <= regionOf(maxX); ++rx)
-            if (auto p = placementInRegion(rx, rz)) {
+            if (auto p = placementInRegion(rx, rz))
+            {
                 const i32 r = p->levelingRadius() + 1;
                 if (p->minX - r <= maxX && p->minX + p->sizeX + r >= minX && p->minZ - r <= maxZ &&
                     p->minZ + p->sizeZ + r >= minZ)
@@ -109,7 +123,8 @@ std::vector<PlacedStamp> StampPlacer::placementsTouching(i32 minX, i32 minZ, i32
     return out;
 }
 
-std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
+std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
+{
     const auto& stamps = m_library.stamps();
     if (stamps.empty()) return std::nullopt;
     const auto& params = m_shaper.data().params;
@@ -118,7 +133,8 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
 
     const i32 ox = rx * m_regionSize, oz = rz * m_regionSize;
     const auto& biomes = m_shaper.data().biomes;
-    auto allowedIn = [&](const CookedStamp& s, int biome) {
+    auto allowedIn = [&](const CookedStamp& s, int biome)
+    {
         if (s.meta.isDungeonRoom()) return false; // dungeon rooms only appear in dungeon layouts
         const auto& list = s.meta.placement.biomes;
         if (list.empty()) return true;
@@ -133,7 +149,8 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
     if (total <= 0.0f) return std::nullopt;
     float pick = gen::hashToUnit(gen::mix64(h ^ 1u)) * total;
     const CookedStamp* chosen = nullptr;
-    for (const auto& s : stamps) {
+    for (const auto& s : stamps)
+    {
         if (!allowedIn(s, centreBiome) || s.meta.placement.weight <= 0.0f) continue;
         chosen = &s;
         pick -= s.meta.placement.weight;
@@ -153,7 +170,8 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
     const i32 spanZ = m_regionSize - 2 * m_margin - p.sizeZ;
     if (spanX <= 0 || spanZ <= 0) return std::nullopt;
 
-    for (u64 attempt = 0; attempt < 8; ++attempt) {
+    for (u64 attempt = 0; attempt < 8; ++attempt)
+    {
         const u64 hc = gen::mix64(h ^ (16u + attempt));
         p.minX = ox + m_margin + static_cast<i32>(hc % static_cast<u64>(spanX));
         p.minZ = oz + m_margin + static_cast<i32>((hc >> 32) % static_cast<u64>(spanZ));
@@ -164,7 +182,8 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const {
         // Sample the natural terrain over the footprint (every other cell plus the far edges).
         float lo = 1e30f, hi = -1e30f, sum = 0.0f;
         int count = 0;
-        auto sampleAt = [&](i32 x, i32 z) {
+        auto sampleAt = [&](i32 x, i32 z)
+        {
             const float v = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
             lo = std::min(lo, v);
             hi = std::max(hi, v);

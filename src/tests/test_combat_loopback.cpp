@@ -18,9 +18,11 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-struct Harness {
+struct Harness
+{
     vfs::AssetSystem assets;
     std::optional<GameContent> content;
     JobSystem jobs;
@@ -30,7 +32,8 @@ struct Harness {
     double nextTick = 0.0;
     u64 tick = 0;
 
-    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path dataDir = {}) {
+    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path dataDir = {})
+    {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
         content = loadGameContent(assets.vfs, &err);
@@ -47,7 +50,8 @@ struct Harness {
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
-    sim::BotClient& addBot(const char* name, u16 port, glm::vec2 spawn) {
+    sim::BotClient& addBot(const char* name, u16 port, glm::vec2 spawn)
+    {
         sim::BotConfig b;
         b.port = port;
         b.name = name;
@@ -59,12 +63,15 @@ struct Harness {
         REQUIRE(bots.back()->start());
         return *bots.back();
     }
-    bool pumpUntil(double timeout, const std::function<bool()>& done) {
+    bool pumpUntil(double timeout, const std::function<bool()>& done)
+    {
         const double until = secondsSince(start) + timeout;
-        while (secondsSince(start) < until) {
+        while (secondsSince(start) < until)
+        {
             const double now = secondsSince(start);
             server->service(now, tick);
-            if (now >= nextTick) {
+            if (now >= nextTick)
+            {
                 server->tick(tick++, now);
                 nextTick += 0.05;
             }
@@ -78,20 +85,23 @@ struct Harness {
 
 glm::vec3 eyeOf(const sim::BotClient& b) { return b.position() + glm::vec3(0.0f, 1.62f, 0.0f); }
 
-size_t eventsWith(const sim::BotClient& bot, net::NetId target, const char* what) {
+size_t eventsWith(const sim::BotClient& bot, net::NetId target, const char* what)
+{
     size_t n = 0;
     for (const auto& e : bot.combatEvents())
         if (e.target == target && e.what == ItemDatabase::hashId(what)) ++n;
     return n;
 }
 
-const net::CastEvent* castEvent(const sim::BotClient& bot, u32 seq, net::CastPhase phase) {
+const net::CastEvent* castEvent(const sim::BotClient& bot, u32 seq, net::CastPhase phase)
+{
     for (const auto& e : bot.castEvents())
         if (e.seq == seq && e.phase == phase) return &e;
     return nullptr;
 }
 
-size_t countHits(const sim::BotClient& bot, net::NetId target, HitKind kind) {
+size_t countHits(const sim::BotClient& bot, net::NetId target, HitKind kind)
+{
     size_t n = 0;
     for (const auto& e : bot.combatEvents())
         if (e.target == target && e.kind == static_cast<u8>(kind)) ++n;
@@ -100,13 +110,17 @@ size_t countHits(const sim::BotClient& bot, net::NetId target, HitKind kind) {
 
 } // namespace
 
-TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death and respawn") {
+TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death and respawn")
+{
     Harness h(27221);
     auto& a = h.addBot("fighter", 27221, {0.5f, 0.5f});
     auto& watcher = h.addBot("watcher", 27221, {3.5f, 0.5f});
-    REQUIRE(h.pumpUntil(10.0, [&] { return a.connected() && watcher.connected() && a.self().maxHealth > 0; }));
-    REQUIRE(h.pumpUntil(20.0, [&] { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
-    h.pumpUntil(0.5, [] { return false; }); // settle onto the ground
+    REQUIRE(h.pumpUntil(10.0, [&]
+        { return a.connected() && watcher.connected() && a.self().maxHealth > 0; }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+        { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
+    h.pumpUntil(0.5, []
+        { return false; }); // settle onto the ground
     const net::NetId aid = a.entityId();
     a.setYaw(0.0f); // face -z, where the brute will stand
     CHECK(a.self().health == a.self().maxHealth);
@@ -116,23 +130,29 @@ TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death an
     const glm::vec3 pa = a.position();
     const net::NetId brute = h.server->spawnCreature("brute", pa + glm::vec3(0.0f, 0.5f, -2.0f));
     REQUIRE(brute != 0);
-    REQUIRE(h.pumpUntil(3.0, [&] { return a.knows(brute) && watcher.knows(brute); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.knows(brute) && watcher.knows(brute); }));
     CHECK(a.kindOf(brute) == net::EntityKind::Creature);
     CHECK(a.archetypeOf(brute) == ItemDatabase::hashId("brute"));
     CHECK(a.kindOf(aid) == std::nullopt); // own entity isn't spawned on the owner
 
     // It winds up and hits: both the victim and the watcher see the hit, and health drops.
-    REQUIRE(h.pumpUntil(6.0, [&] { return countHits(a, aid, HitKind::Hit) + countHits(a, aid, HitKind::Crit) > 0; }));
-    CHECK(h.pumpUntil(1.0, [&] { return countHits(watcher, aid, HitKind::Hit) + countHits(watcher, aid, HitKind::Crit) > 0; }));
-    REQUIRE(h.pumpUntil(1.0, [&] { return a.self().health < a.self().maxHealth; }));
+    REQUIRE(h.pumpUntil(6.0, [&]
+        { return countHits(a, aid, HitKind::Hit) + countHits(a, aid, HitKind::Crit) > 0; }));
+    CHECK(h.pumpUntil(1.0, [&]
+        { return countHits(watcher, aid, HitKind::Hit) + countHits(watcher, aid, HitKind::Crit) > 0; }));
+    REQUIRE(h.pumpUntil(1.0, [&]
+        { return a.self().health < a.self().maxHealth; }));
     CHECK((a.self().state & net::kStateInCombat) != 0);
 
     // Blocking while facing it: hits come in as Blocked, for less, and cost stamina.
     a.setHeldButtons(net::kButtonBlock);
     const u16 staminaBefore = a.self().stamina;
-    REQUIRE(h.pumpUntil(8.0, [&] { return countHits(a, aid, HitKind::Blocked) > 0; }));
+    REQUIRE(h.pumpUntil(8.0, [&]
+        { return countHits(a, aid, HitKind::Blocked) > 0; }));
     float hitAmount = 0.0f, blockedAmount = 0.0f;
-    for (const auto& e : a.combatEvents()) {
+    for (const auto& e : a.combatEvents())
+    {
         if (e.target != aid) continue;
         if (e.kind == static_cast<u8>(HitKind::Hit)) hitAmount = e.amount;
         if (e.kind == static_cast<u8>(HitKind::Blocked)) blockedAmount = e.amount;
@@ -144,36 +164,45 @@ TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death an
 
     // Nearly dead: the next swing kills. Dead players can't move, and Respawn brings them back.
     h.server->combatantOf(aid)->vitals.health = 1.0;
-    REQUIRE(h.pumpUntil(8.0, [&] { return (a.self().state & net::kStateDead) != 0; }));
+    REQUIRE(h.pumpUntil(8.0, [&]
+        { return (a.self().state & net::kStateDead) != 0; }));
     CHECK(a.self().health == 0);
     const u32 req = a.sendAction(net::ActionKind::Respawn);
-    REQUIRE(h.pumpUntil(3.0, [&] { return a.result(req).has_value(); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(req).has_value(); }));
     CHECK_MESSAGE(a.result(req)->ok, a.result(req)->message);
-    REQUIRE(h.pumpUntil(3.0, [&] { return (a.self().state & net::kStateDead) == 0 && a.self().health == a.self().maxHealth; }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return (a.self().state & net::kStateDead) == 0 && a.self().health == a.self().maxHealth; }));
 
     // Respawning when alive is refused; so is spawning creatures without dev commands (checked below).
     const u32 again = a.sendAction(net::ActionKind::Respawn);
-    REQUIRE(h.pumpUntil(3.0, [&] { return a.result(again).has_value(); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(again).has_value(); }));
     CHECK_FALSE(a.result(again)->ok);
 
     // Dev command: spawn a dummy in front of you.
     const u32 spawnReq = a.sendAction(net::ActionKind::SpawnCreature, {}, {"training_dummy"});
-    REQUIRE(h.pumpUntil(3.0, [&] { return a.result(spawnReq).has_value(); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(spawnReq).has_value(); }));
     CHECK(a.result(spawnReq)->ok);
     CHECK(h.server->creatures().size() == 2);
 }
 
-TEST_CASE("Combat loopback: dev commands are off unless enabled") {
+TEST_CASE("Combat loopback: dev commands are off unless enabled")
+{
     Harness h(27222, false);
     auto& a = h.addBot("plain", 27222, {0.5f, 0.5f});
-    REQUIRE(h.pumpUntil(10.0, [&] { return a.connected() && a.self().maxHealth > 0; }));
+    REQUIRE(h.pumpUntil(10.0, [&]
+        { return a.connected() && a.self().maxHealth > 0; }));
     const u32 r = a.sendAction(net::ActionKind::SpawnCreature, {}, {"brute"});
-    REQUIRE(h.pumpUntil(3.0, [&] { return a.result(r).has_value(); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(r).has_value(); }));
     CHECK_FALSE(a.result(r)->ok);
     CHECK(h.server->creatures().empty());
 }
 
-TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization and saving") {
+TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization and saving")
+{
     const auto dir = std::filesystem::temp_directory_path() / "bq_test_characters";
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -181,19 +210,26 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     auto& f = h.addBot("Fighter1", 27223, {0.5f, 0.5f});
     auto& m = h.addBot("Mage1", 27223, {2.5f, 0.5f});
     auto& hl = h.addBot("Healer1", 27223, {-1.5f, 0.5f});
-    REQUIRE(h.pumpUntil(10.0, [&] { return f.character() && m.character() && hl.character(); }));
-    REQUIRE(h.pumpUntil(20.0, [&] { return h.server->world().columnReadyAt(f.position().x, f.position().z); }));
-    h.pumpUntil(0.6, [] { return false; });
+    REQUIRE(h.pumpUntil(10.0, [&]
+        { return f.character() && m.character() && hl.character(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+        { return h.server->world().columnReadyAt(f.position().x, f.position().z); }));
+    h.pumpUntil(0.6, []
+        { return false; });
     for (auto* b : {&f, &m, &hl}) b->setYaw(0.0f);
     CHECK((f.character()->flags & net::kCharNeedsClass) != 0);
 
-    auto act = [&](sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs) {
+    auto act = [&](sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs)
+    {
         const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
-        REQUIRE(h.pumpUntil(5.0, [&] { return b.result(id).has_value(); }));
-        h.pumpUntil(0.15, [] { return false; });
+        REQUIRE(h.pumpUntil(5.0, [&]
+            { return b.result(id).has_value(); }));
+        h.pumpUntil(0.15, []
+            { return false; });
         return *b.result(id);
     };
-    auto cast = [&](sim::BotClient& b, const char* ability, glm::vec3 dir = {0, 0, -1}, net::NetId hint = 0) {
+    auto cast = [&](sim::BotClient& b, const char* ability, glm::vec3 dir = {0, 0, -1}, net::NetId hint = 0)
+    {
         return b.sendCast(ability, eyeOf(b), glm::normalize(dir), hint);
     };
 
@@ -203,7 +239,8 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     CHECK(act(hl, net::ActionKind::ChooseClass, {}, {"healer"}).ok);
     CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"berserker"}).ok); // level 1: too early
     CHECK_FALSE(act(f, net::ActionKind::ChooseClass, {}, {"guardian"}).ok); // not a starter
-    REQUIRE(h.pumpUntil(2.0, [&] { return f.character()->cls == ItemDatabase::hashId("fighter"); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return f.character()->cls == ItemDatabase::hashId("fighter"); }));
     const auto& known = f.character()->abilities;
     CHECK(std::find(known.begin(), known.end(), ItemDatabase::hashId("cleave")) != known.end());
     CHECK(std::find(known.begin(), known.end(), ItemDatabase::hashId("strike")) != known.end());
@@ -213,88 +250,116 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     // A training dummy in front of the fighter.
     const net::NetId dummy = h.server->spawnCreature("training_dummy", f.position() + glm::vec3(0.0f, 0.3f, -2.0f), 3.14159f);
     REQUIRE(dummy != 0);
-    REQUIRE(h.pumpUntil(3.0, [&] { return f.knows(dummy) && m.knows(dummy) && hl.knows(dummy); }));
-    h.pumpUntil(0.5, [] { return false; }); // let it settle and its position history fill
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return f.knows(dummy) && m.knows(dummy) && hl.knows(dummy); }));
+    h.pumpUntil(0.5, []
+        { return false; }); // let it settle and its position history fill
 
     // Strike hits; an immediate second strike is still on cooldown.
     const u32 s1 = cast(f, "strike");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, s1, net::CastPhase::Complete) || castEvent(f, s1, net::CastPhase::Rejected); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, s1, net::CastPhase::Complete) || castEvent(f, s1, net::CastPhase::Rejected); }));
     if (const auto* rej = castEvent(f, s1, net::CastPhase::Rejected)) FAIL("strike rejected: " << rej->reason);
-    REQUIRE(h.pumpUntil(2.0, [&] { return eventsWith(f, dummy, "strike") > 0; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return eventsWith(f, dummy, "strike") > 0; }));
     CHECK(castEvent(f, s1, net::CastPhase::Complete) != nullptr);
     CHECK(eventsWith(m, dummy, "strike") > 0); // observers see it too
     const u32 s2 = cast(f, "strike");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, s2, net::CastPhase::Rejected) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, s2, net::CastPhase::Rejected) != nullptr; }));
 
     // Cleave costs stamina; abilities you don't know, or lack the weapon for, are refused.
     const u16 staminaBefore = f.self().stamina;
-    h.pumpUntil(1.1, [] { return false; }); // global cooldown
+    h.pumpUntil(1.1, []
+        { return false; }); // global cooldown
     const u32 c1 = cast(f, "cleave");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, c1, net::CastPhase::Complete) || castEvent(f, c1, net::CastPhase::Rejected); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, c1, net::CastPhase::Complete) || castEvent(f, c1, net::CastPhase::Rejected); }));
     REQUIRE(castEvent(f, c1, net::CastPhase::Complete) != nullptr);
-    CHECK(h.pumpUntil(1.0, [&] { return eventsWith(f, dummy, "cleave") > 0; }));
+    CHECK(h.pumpUntil(1.0, [&]
+        { return eventsWith(f, dummy, "cleave") > 0; }));
     CHECK(f.self().stamina < staminaBefore);
     const u32 bad = cast(f, "meteor");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, bad, net::CastPhase::Rejected) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, bad, net::CastPhase::Rejected) != nullptr; }));
     CHECK(castEvent(f, bad, net::CastPhase::Rejected)->reason.find("know") != std::string::npos);
     const u32 noBow = cast(f, "shoot");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, noBow, net::CastPhase::Rejected) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, noBow, net::CastPhase::Rejected) != nullptr; }));
     CHECK(castEvent(f, noBow, net::CastPhase::Rejected)->reason.find("bow") != std::string::npos);
 
     // The mage's Arcane Bolt has a cast time, then flies to the soft-locked dummy.
     const u32 bolt = cast(m, "arcane_bolt", glm::vec3(-2.5f, 0.0f, -2.0f), dummy);
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(m, bolt, net::CastPhase::Start) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(m, bolt, net::CastPhase::Start) != nullptr; }));
     CHECK(castEvent(m, bolt, net::CastPhase::Start)->duration == doctest::Approx(1.0f));
-    REQUIRE(h.pumpUntil(4.0, [&] { return eventsWith(m, dummy, "arcane_bolt") > 0; }));
+    REQUIRE(h.pumpUntil(4.0, [&]
+        { return eventsWith(m, dummy, "arcane_bolt") > 0; }));
 
     // The healer heals the fighter after the dummy... the fighter is unhurt: hurt it first.
     h.server->combatantOf(f.entityId())->vitals.health = 40.0;
     const u32 heal = cast(hl, "heal", f.position() + glm::vec3(0.0f, 0.9f, 0.0f) - eyeOf(hl), f.entityId());
-    REQUIRE(h.pumpUntil(4.0, [&] { return countHits(hl, f.entityId(), HitKind::Heal) + countHits(hl, f.entityId(), HitKind::HealCrit) > 0; }));
+    REQUIRE(h.pumpUntil(4.0, [&]
+        { return countHits(hl, f.entityId(), HitKind::Heal) + countHits(hl, f.entityId(), HitKind::HealCrit) > 0; }));
     CHECK(castEvent(hl, heal, net::CastPhase::Complete) != nullptr);
     CHECK(h.server->combatantOf(f.entityId())->vitals.health > 40.0);
 
     // Renew with nobody under the cursor falls back to yourself: the status shows up on the healer.
     const u32 early = cast(hl, "renew", {0, 0, -1}); // unlocks at level 2
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(hl, early, net::CastPhase::Rejected) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(hl, early, net::CastPhase::Rejected) != nullptr; }));
     CHECK(act(hl, net::ActionKind::SetLevel, {2}, {}).ok);
-    h.pumpUntil(1.1, [] { return false; }); // global cooldown
+    h.pumpUntil(1.1, []
+        { return false; }); // global cooldown
     const u32 renew = cast(hl, "renew", {0, 0, -1});
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(hl, renew, net::CastPhase::Complete) || castEvent(hl, renew, net::CastPhase::Rejected); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(hl, renew, net::CastPhase::Complete) || castEvent(hl, renew, net::CastPhase::Rejected); }));
     if (const auto* rej = castEvent(hl, renew, net::CastPhase::Rejected)) FAIL("renew rejected: " << rej->reason);
-    REQUIRE(h.pumpUntil(2.0, [&] { const auto* st = hl.statusesOf(hl.entityId()); return st && !st->statuses.empty(); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { const auto* st = hl.statusesOf(hl.entityId()); return st && !st->statuses.empty(); }));
 
     // XP: a nearly dead brute in front of the fighter; killing it gives its XP.
     const net::NetId brute = h.server->spawnCreature("brute", f.position() + glm::vec3(1.0f, 0.3f, -2.0f), 0.0f);
-    REQUIRE(h.pumpUntil(3.0, [&] { return f.knows(brute); }));
-    h.pumpUntil(1.1, [] { return false; });
+    REQUIRE(h.pumpUntil(3.0, [&]
+        { return f.knows(brute); }));
+    h.pumpUntil(1.1, []
+        { return false; });
     h.server->combatantOf(brute)->vitals.health = 1.0; // (out of combat it regenerates, so right before the swing)
     cast(f, "strike", glm::vec3(0.5f, 0.0f, -1.0f));
-    REQUIRE(h.pumpUntil(4.0, [&] { return f.character()->xp >= 60; }));
+    REQUIRE(h.pumpUntil(4.0, [&]
+        { return f.character()->xp >= 60; }));
 
     // Dev: level to 10, specialize, and channel Whirlwind (several ticks on the dummy).
     CHECK(act(f, net::ActionKind::SetLevel, {10}, {}).ok);
-    REQUIRE(h.pumpUntil(2.0, [&] { return f.character()->level == 10 && (f.character()->flags & net::kCharCanSpecialize); }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return f.character()->level == 10 && (f.character()->flags & net::kCharCanSpecialize); }));
     CHECK(act(f, net::ActionKind::ChooseSpec, {}, {"berserker"}).ok);
-    REQUIRE(h.pumpUntil(2.0, [&] { return f.character()->spec == ItemDatabase::hashId("berserker"); }));
-    h.pumpUntil(1.1, [] { return false; });
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return f.character()->spec == ItemDatabase::hashId("berserker"); }));
+    h.pumpUntil(1.1, []
+        { return false; });
     const u32 ww = cast(f, "whirlwind");
-    REQUIRE(h.pumpUntil(2.0, [&] { return castEvent(f, ww, net::CastPhase::Start) != nullptr; }));
-    REQUIRE(h.pumpUntil(3.5, [&] { return castEvent(f, ww, net::CastPhase::Complete) != nullptr; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+        { return castEvent(f, ww, net::CastPhase::Start) != nullptr; }));
+    REQUIRE(h.pumpUntil(3.5, [&]
+        { return castEvent(f, ww, net::CastPhase::Complete) != nullptr; }));
     CHECK(eventsWith(f, dummy, "whirlwind") >= 3);
     CHECK(h.server->combatantOf(dummy)->alive()); // dummies never die
 
     // Saved: reconnecting brings back class, specialization and level.
     f.stop();
-    REQUIRE(h.pumpUntil(5.0, [&] { return h.server->playerCount() == 2; }));
+    REQUIRE(h.pumpUntil(5.0, [&]
+        { return h.server->playerCount() == 2; }));
     auto& f2 = h.addBot("Fighter1", 27223, {0.5f, 0.5f});
-    REQUIRE(h.pumpUntil(10.0, [&] { return f2.character().has_value(); }));
+    REQUIRE(h.pumpUntil(10.0, [&]
+        { return f2.character().has_value(); }));
     CHECK(f2.character()->cls == ItemDatabase::hashId("fighter"));
     CHECK(f2.character()->spec == ItemDatabase::hashId("berserker"));
     CHECK(f2.character()->level == 10);
     CHECK(std::filesystem::exists(dir / "game.db"));
     for (auto& b : h.bots) b->stop();
-    h.pumpUntil(0.3, [] { return false; });
+    h.pumpUntil(0.3, []
+        { return false; });
     h.server->shutdown();
     std::filesystem::remove_all(dir, ec);
 }

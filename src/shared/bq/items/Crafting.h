@@ -17,11 +17,16 @@
 
 #include <string>
 
-namespace bq::script { class ScriptHost; }
+namespace bq::script
+{
+class ScriptHost;
+}
 
-namespace bq {
+namespace bq
+{
 
-struct CraftResult {
+struct CraftResult
+{
     bool ok = false;
     std::string error;
     std::string produced; // display text, e.g. "Iron Blade" / "Steel Sword"

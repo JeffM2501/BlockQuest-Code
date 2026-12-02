@@ -8,13 +8,16 @@
 #include <algorithm>
 #include <set>
 
-namespace bq {
+namespace bq
+{
 
 using json = nlohmann::json;
 
-namespace {
+namespace
+{
 
-StatMap stats(const json& j, const char* key) {
+StatMap stats(const json& j, const char* key)
+{
     StatMap out;
     if (j.contains(key) && j[key].is_object())
         for (const auto& [k, v] : j[key].items())
@@ -22,38 +25,44 @@ StatMap stats(const json& j, const char* key) {
     return out;
 }
 
-u32 color(const json& j, const char* key, u32 def) {
+u32 color(const json& j, const char* key, u32 def)
+{
     if (!j.contains(key)) return def;
     if (j[key].is_string()) return parseColor(j[key].get<std::string>()).value_or(def);
     return j[key].get<u32>();
 }
 
-std::vector<std::string> strings(const json& j, const char* key) {
+std::vector<std::string> strings(const json& j, const char* key)
+{
     std::vector<std::string> out;
     if (j.contains(key) && j[key].is_array())
         for (const auto& s : j[key]) out.push_back(s.get<std::string>());
     return out;
 }
 
-glm::vec3 vec3(const json& j, const char* key, glm::vec3 def) {
+glm::vec3 vec3(const json& j, const char* key, glm::vec3 def)
+{
     if (!j.contains(key) || !j[key].is_array() || j[key].size() != 3) return def;
     return {j[key][0].get<float>(), j[key][1].get<float>(), j[key][2].get<float>()};
 }
 
-std::optional<ResourceKind> resourceKind(std::string_view s) {
+std::optional<ResourceKind> resourceKind(std::string_view s)
+{
     if (s.empty() || s == "none") return ResourceKind::None;
     if (s == "stamina") return ResourceKind::Stamina;
     if (s == "mana") return ResourceKind::Mana;
     return std::nullopt;
 }
 
-std::optional<DamageType> damageType(std::string_view s) {
+std::optional<DamageType> damageType(std::string_view s)
+{
     if (s.empty() || s == "physical") return DamageType::Physical;
     if (s == "magic") return DamageType::Magic;
     return std::nullopt;
 }
 
-std::optional<TargetFilter> targetFilter(std::string_view s) {
+std::optional<TargetFilter> targetFilter(std::string_view s)
+{
     if (s.empty() || s == "enemy") return TargetFilter::Enemy;
     if (s == "ally") return TargetFilter::Ally;
     if (s == "self") return TargetFilter::Self;
@@ -61,21 +70,24 @@ std::optional<TargetFilter> targetFilter(std::string_view s) {
 }
 
 template <class T>
-const T* findById(const std::vector<T>& v, std::string_view id) {
+const T* findById(const std::vector<T>& v, std::string_view id)
+{
     for (const auto& x : v)
         if (x.id == id) return &x;
     return nullptr;
 }
 
 template <class T>
-const T* byHash(const std::vector<T>& v, const std::unordered_map<u32, size_t>& m, u32 h) {
+const T* byHash(const std::vector<T>& v, const std::unordered_map<u32, size_t>& m, u32 h)
+{
     auto it = m.find(h);
     return it == m.end() ? nullptr : &v[it->second];
 }
 
 } // namespace
 
-std::optional<AbilityKind> abilityKindFromString(std::string_view s) {
+std::optional<AbilityKind> abilityKindFromString(std::string_view s)
+{
     if (s == "melee_arc") return AbilityKind::MeleeArc;
     if (s == "projectile") return AbilityKind::Projectile;
     if (s == "ground_aoe") return AbilityKind::GroundAoe;
@@ -86,8 +98,10 @@ std::optional<AbilityKind> abilityKindFromString(std::string_view s) {
     return std::nullopt;
 }
 
-const char* nameOf(AbilityKind k) {
-    switch (k) {
+const char* nameOf(AbilityKind k)
+{
+    switch (k)
+    {
         case AbilityKind::MeleeArc: return "melee_arc";
         case AbilityKind::Projectile: return "projectile";
         case AbilityKind::GroundAoe: return "ground_aoe";
@@ -99,21 +113,27 @@ const char* nameOf(AbilityKind k) {
     return "?";
 }
 
-u32 ProgressionDef::xpFor(int level) const {
+u32 ProgressionDef::xpFor(int level) const
+{
     if (level < 1 || level >= levelCap) return 0;
     const size_t i = static_cast<size_t>(level - 1);
     return i < xpToNext.size() ? xpToNext[i] : 0;
 }
 
-void CombatDatabase::parse(std::string_view text, const std::string& src, std::vector<std::string>& errors) {
+void CombatDatabase::parse(std::string_view text, const std::string& src, std::vector<std::string>& errors)
+{
     auto j = json::parse(text, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+    if (j.is_discarded() || !j.is_object())
+    {
         errors.push_back(src + ": invalid JSON");
         return;
     }
-    auto err = [&](const std::string& what) { errors.push_back(src + ": " + what); };
-    try {
-        if (j.contains("progression")) {
+    auto err = [&](const std::string& what)
+    { errors.push_back(src + ": " + what); };
+    try
+    {
+        if (j.contains("progression"))
+        {
             const auto& p = j["progression"];
             m_progression.levelCap = p.value("level_cap", m_progression.levelCap);
             m_progression.specLevel = p.value("spec_level", m_progression.specLevel);
@@ -121,7 +141,8 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             m_progression.xpToNext.clear();
             for (const auto& x : p.value("xp_to_next", json::array())) m_progression.xpToNext.push_back(x.get<u32>());
         }
-        for (const auto& c : j.value("classes", json::array())) {
+        for (const auto& c : j.value("classes", json::array()))
+        {
             ClassDef d;
             d.id = c.at("id").get<std::string>();
             d.name = c.value("name", d.id);
@@ -130,7 +151,11 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.parent = c.value("parent", std::string());
             d.unlockLevel = c.value("unlock_level", 1);
             const auto res = resourceKind(c.value("resource", std::string("stamina")));
-            if (!res) { err("class " + d.id + ": resource must be stamina, mana or none"); continue; }
+            if (!res)
+            {
+                err("class " + d.id + ": resource must be stamina, mana or none");
+                continue;
+            }
             d.resource = *res;
             d.color = color(c, "color", d.color);
             d.baseStats = stats(c, "stats");
@@ -139,7 +164,8 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
                 d.abilities.push_back({g.value("level", 1), g.at("ability").get<std::string>()});
             m_classes.push_back(std::move(d));
         }
-        for (const auto& s : j.value("statuses", json::array())) {
+        for (const auto& s : j.value("statuses", json::array()))
+        {
             StatusDef d;
             d.id = s.at("id").get<std::string>();
             d.name = s.value("name", d.id);
@@ -152,14 +178,22 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.tickPower = s.value("tick_power", 0.0);
             d.tickCoeff = s.value("tick_coeff", 0.0);
             const auto tt = damageType(s.value("tick_type", std::string("magic")));
-            if (!tt) { err("status " + d.id + ": tick_type must be physical or magic"); continue; }
+            if (!tt)
+            {
+                err("status " + d.id + ": tick_type must be physical or magic");
+                continue;
+            }
             d.tickType = *tt;
             d.tickHeals = s.value("tick_heals", false);
             const std::string stacking = s.value("stacking", std::string("refresh"));
             if (stacking == "refresh") d.stacking = StatusDef::Stacking::Refresh;
             else if (stacking == "stack") d.stacking = StatusDef::Stacking::Stack;
             else if (stacking == "per_caster") d.stacking = StatusDef::Stacking::PerCaster;
-            else { err("status " + d.id + ": stacking must be refresh, stack or per_caster"); continue; }
+            else
+            {
+                err("status " + d.id + ": stacking must be refresh, stack or per_caster");
+                continue;
+            }
             d.maxStacks = s.value("max_stacks", 1);
             d.stun = s.value("stun", false);
             d.root = s.value("root", false);
@@ -171,24 +205,49 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.reflect = std::clamp(s.value("reflect", 0.0), 0.0, 2.0);
             d.color = color(s, "color", d.color);
             d.script = s.value("script", std::string());
-            if (d.duration <= 0.0 || d.duration > 600.0) { err("status " + d.id + ": duration must be 0..600 s"); continue; }
-            if (d.tickInterval < 0.0 || (d.tickInterval > 0.0 && d.tickInterval < 0.25)) { err("status " + d.id + ": tick_interval must be 0 or >= 0.25 s"); continue; }
-            if (d.maxStacks < 1 || d.maxStacks > 20) { err("status " + d.id + ": max_stacks must be 1..20"); continue; }
+            if (d.duration <= 0.0 || d.duration > 600.0)
+            {
+                err("status " + d.id + ": duration must be 0..600 s");
+                continue;
+            }
+            if (d.tickInterval < 0.0 || (d.tickInterval > 0.0 && d.tickInterval < 0.25))
+            {
+                err("status " + d.id + ": tick_interval must be 0 or >= 0.25 s");
+                continue;
+            }
+            if (d.maxStacks < 1 || d.maxStacks > 20)
+            {
+                err("status " + d.id + ": max_stacks must be 1..20");
+                continue;
+            }
             m_statuses.push_back(std::move(d));
         }
-        for (const auto& a : j.value("abilities", json::array())) {
+        for (const auto& a : j.value("abilities", json::array()))
+        {
             AbilityDef d;
             d.id = a.at("id").get<std::string>();
             d.name = a.value("name", d.id);
             d.description = a.value("description", std::string());
             const auto kind = abilityKindFromString(a.value("kind", std::string()));
-            if (!kind) { err("ability " + d.id + ": unknown kind '" + a.value("kind", std::string()) + "'"); continue; }
+            if (!kind)
+            {
+                err("ability " + d.id + ": unknown kind '" + a.value("kind", std::string()) + "'");
+                continue;
+            }
             d.kind = *kind;
             const auto tf = targetFilter(a.value("targets", std::string(d.kind == AbilityKind::Self ? "self" : "enemy")));
-            if (!tf) { err("ability " + d.id + ": targets must be enemy, ally or self"); continue; }
+            if (!tf)
+            {
+                err("ability " + d.id + ": targets must be enemy, ally or self");
+                continue;
+            }
             d.targets = *tf;
             const auto res = resourceKind(a.value("resource", std::string()));
-            if (!res) { err("ability " + d.id + ": resource must be stamina, mana or none"); continue; }
+            if (!res)
+            {
+                err("ability " + d.id + ": resource must be stamina, mana or none");
+                continue;
+            }
             d.resource = *res;
             d.cost = a.value("cost", 0.0);
             d.cooldown = a.value("cooldown", 0.0);
@@ -206,7 +265,11 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.power = a.value("power", 0.0);
             d.coeff = a.value("coeff", 0.0);
             const auto dt = damageType(a.value("damage_type", std::string()));
-            if (!dt) { err("ability " + d.id + ": damage_type must be physical or magic"); continue; }
+            if (!dt)
+            {
+                err("ability " + d.id + ": damage_type must be physical or magic");
+                continue;
+            }
             d.damageType = *dt;
             d.heals = a.value("heals", false);
             d.threat = a.value("threat", 1.0);
@@ -215,17 +278,35 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.weapon = a.value("weapon", std::string());
             d.script = a.value("script", std::string());
             d.color = color(a, "color", d.color);
-            if (d.cost < 0 || d.cooldown < 0 || d.castTime < 0 || d.channel < 0 || d.range <= 0 || d.range > 60) {
+            if (d.cost < 0 || d.cooldown < 0 || d.castTime < 0 || d.channel < 0 || d.range <= 0 || d.range > 60)
+            {
                 err("ability " + d.id + ": cost, cooldown and cast times must be >= 0 and range 0..60 m");
                 continue;
             }
-            if (d.channel > 0 && d.tickInterval < 0.2) { err("ability " + d.id + ": channel tick_interval must be >= 0.2 s"); continue; }
-            if ((d.kind == AbilityKind::GroundAoe || d.kind == AbilityKind::SelfAoe) && d.radius <= 0) { err("ability " + d.id + ": an area ability needs a radius"); continue; }
-            if (d.kind == AbilityKind::Projectile && (d.speed < 5 || d.speed > 120)) { err("ability " + d.id + ": projectile speed must be 5..120 m/s"); continue; }
-            if (d.kind == AbilityKind::Dash && (d.dashDistance <= 0 || d.dashDistance > 15)) { err("ability " + d.id + ": dash_distance must be 0..15 m"); continue; }
+            if (d.channel > 0 && d.tickInterval < 0.2)
+            {
+                err("ability " + d.id + ": channel tick_interval must be >= 0.2 s");
+                continue;
+            }
+            if ((d.kind == AbilityKind::GroundAoe || d.kind == AbilityKind::SelfAoe) && d.radius <= 0)
+            {
+                err("ability " + d.id + ": an area ability needs a radius");
+                continue;
+            }
+            if (d.kind == AbilityKind::Projectile && (d.speed < 5 || d.speed > 120))
+            {
+                err("ability " + d.id + ": projectile speed must be 5..120 m/s");
+                continue;
+            }
+            if (d.kind == AbilityKind::Dash && (d.dashDistance <= 0 || d.dashDistance > 15))
+            {
+                err("ability " + d.id + ": dash_distance must be 0..15 m");
+                continue;
+            }
             m_abilities.push_back(std::move(d));
         }
-        for (const auto& c : j.value("creatures", json::array())) {
+        for (const auto& c : j.value("creatures", json::array()))
+        {
             CreatureDef d;
             d.id = c.at("id").get<std::string>();
             d.name = c.value("name", d.id);
@@ -252,10 +333,12 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.size = vec3(c, "size", d.size);
             d.color = color(c, "color", d.color);
             d.ai = c.value("ai", d.ai);
-            for (const auto& a : c.value("abilities", json::array())) {
+            for (const auto& a : c.value("abilities", json::array()))
+            {
                 CreatureDef::Ability ca;
                 if (a.is_string()) ca.id = a.get<std::string>();
-                else {
+                else
+                {
                     ca.id = a.at("id").get<std::string>();
                     ca.weight = a.value("weight", 1.0);
                     ca.minRange = a.value("min_range", 0.0);
@@ -270,48 +353,61 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.patrolRadius = c.value("patrol_radius", 0.0);
             d.elite = c.value("elite", false);
             d.boss = c.value("boss", false);
-            if (d.ai != "melee" && d.ai != "ranged" && d.ai != "caster" && d.ai != "support") {
+            if (d.ai != "melee" && d.ai != "ranged" && d.ai != "caster" && d.ai != "support")
+            {
                 err("creature " + d.id + ": ai must be melee, ranged, caster or support");
                 continue;
             }
-            if (d.health <= 0 || d.level < 1 || d.windup < 0.1 || d.attackInterval < d.windup) {
+            if (d.health <= 0 || d.level < 1 || d.windup < 0.1 || d.attackInterval < d.windup)
+            {
                 err("creature " + d.id + ": health > 0, level >= 1, windup >= 0.1 s and attack_interval >= windup required");
                 continue;
             }
             m_creatures.push_back(std::move(d));
         }
-        for (const auto& t : j.value("spawn_tables", json::array())) {
+        for (const auto& t : j.value("spawn_tables", json::array()))
+        {
             SpawnTableDef d;
             d.id = t.at("id").get<std::string>();
             for (const auto& e : t.value("entries", json::array())) d.entries.push_back({e.at("creature").get<std::string>(), e.value("weight", 1.0)});
-            if (t.contains("count")) {
+            if (t.contains("count"))
+            {
                 const auto& c = t.at("count");
-                if (c.is_array() && c.size() == 2) {
+                if (c.is_array() && c.size() == 2)
+                {
                     d.countMin = c[0].get<int>();
                     d.countMax = c[1].get<int>();
-                } else {
+                }
+                else
+                {
                     d.countMin = d.countMax = c.get<int>();
                 }
             }
             d.spread = t.value("spread", d.spread);
             d.respawnSeconds = t.value("respawn_seconds", -1.0);
-            if (d.entries.empty() || d.countMin < 1 || d.countMax < d.countMin || d.countMax > 12) {
+            if (d.entries.empty() || d.countMin < 1 || d.countMax < d.countMin || d.countMax > 12)
+            {
                 err("spawn table " + d.id + ": needs entries and a count of 1..12");
                 continue;
             }
             m_spawnTables.push_back(std::move(d));
         }
-    } catch (const json::exception& e) {
+    }
+    catch (const json::exception& e)
+    {
         err(e.what());
     }
 }
 
-void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string>& errors) {
+void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string>& errors)
+{
     index();
-    auto unique = [&](const auto& v, const char* what) {
+    auto unique = [&](const auto& v, const char* what)
+    {
         std::set<std::string> seen;
         std::set<u32> hashes;
-        for (const auto& x : v) {
+        for (const auto& x : v)
+        {
             if (!seen.insert(x.id).second) errors.push_back(std::string("duplicate ") + what + " '" + x.id + "'");
             if (!hashes.insert(ItemDatabase::hashId(x.id)).second) errors.push_back(std::string(what) + " '" + x.id + "': id hash collides with another");
         }
@@ -329,28 +425,35 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
     for (u32 x : p.xpToNext)
         if (x == 0) errors.push_back("progression: xp_to_next entries must be > 0");
 
-    for (const auto& c : m_classes) {
-        if (c.tier == 1) {
+    for (const auto& c : m_classes)
+    {
+        if (c.tier == 1)
+        {
             if (!c.parent.empty()) errors.push_back("class " + c.id + ": a tier 1 class has no parent");
-        } else {
+        }
+        else
+        {
             const ClassDef* parent = cls(c.parent);
             if (!parent) errors.push_back("class " + c.id + ": unknown parent '" + c.parent + "'");
             else if (parent->tier != c.tier - 1) errors.push_back("class " + c.id + ": parent must be one tier lower");
             if (c.unlockLevel < p.specLevel) errors.push_back("class " + c.id + ": unlock_level must be >= spec_level");
         }
-        for (const auto& g : c.abilities) {
+        for (const auto& g : c.abilities)
+        {
             if (!ability(g.ability)) errors.push_back("class " + c.id + ": unknown ability '" + g.ability + "'");
             if (g.level < 1 || g.level > p.levelCap) errors.push_back("class " + c.id + ": ability level out of range");
         }
     }
-    for (const auto& a : m_abilities) {
+    for (const auto& a : m_abilities)
+    {
         for (const auto* list : {&a.statuses, &a.selfStatuses})
             for (const auto& s : *list)
                 if (!status(s)) errors.push_back("ability " + a.id + ": unknown status '" + s + "'");
         if (!a.weapon.empty() && a.weapon != "melee" && a.weapon != "bow" && a.weapon != "staff" && a.weapon != "shield")
             errors.push_back("ability " + a.id + ": weapon must be melee, bow, staff or shield");
     }
-    for (const auto& c : m_creatures) {
+    for (const auto& c : m_creatures)
+    {
         if (!c.loot.empty() && items && !items->lootTable(c.loot)) errors.push_back("creature " + c.id + ": unknown loot table '" + c.loot + "'");
         for (const auto& a : c.abilities)
             if (!ability(a.id)) errors.push_back("creature " + c.id + ": unknown ability '" + a.id + "'");
@@ -361,23 +464,27 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
             if (!creature(e.creature)) errors.push_back("spawn table " + t.id + ": unknown creature '" + e.creature + "'");
 }
 
-bool CombatDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, std::string* error) {
+bool CombatDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, std::string* error)
+{
     std::vector<std::string> errors;
-    for (const char* dir : {"assets:/data/classes", "assets:/data/abilities", "assets:/data/statuses", "assets:/data/creatures", "assets:/data/spawns"}) {
+    for (const char* dir : {"assets:/data/classes", "assets:/data/abilities", "assets:/data/statuses", "assets:/data/creatures", "assets:/data/spawns"})
+    {
         auto files = vfs.list(dir);
         std::sort(files.begin(), files.end());
         for (const auto& path : files)
             if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
     }
     validate(items, errors);
-    if (!errors.empty()) {
+    if (!errors.empty())
+    {
         if (error) *error = errors.front();
         return false;
     }
     return true;
 }
 
-void CombatDatabase::index() {
+void CombatDatabase::index()
+{
     m_abilityHash.clear();
     m_statusHash.clear();
     m_creatureHash.clear();
@@ -398,23 +505,27 @@ const StatusDef* CombatDatabase::statusByHash(u32 h) const { return byHash(m_sta
 const CreatureDef* CombatDatabase::creatureByHash(u32 h) const { return byHash(m_creatures, m_creatureHash, h); }
 const ClassDef* CombatDatabase::classByHash(u32 h) const { return byHash(m_classes, m_classHash, h); }
 
-std::vector<const ClassDef*> CombatDatabase::starters() const {
+std::vector<const ClassDef*> CombatDatabase::starters() const
+{
     std::vector<const ClassDef*> out;
     for (const auto& c : m_classes)
         if (c.tier == 1) out.push_back(&c);
     return out;
 }
 
-std::vector<const ClassDef*> CombatDatabase::specializations(std::string_view parent) const {
+std::vector<const ClassDef*> CombatDatabase::specializations(std::string_view parent) const
+{
     std::vector<const ClassDef*> out;
     for (const auto& c : m_classes)
         if (c.parent == parent) out.push_back(&c);
     return out;
 }
 
-StatMap CombatDatabase::classStats(std::string_view starter, std::string_view spec, int level) const {
+StatMap CombatDatabase::classStats(std::string_view starter, std::string_view spec, int level) const
+{
     StatMap out;
-    auto add = [&](const ClassDef* c) {
+    auto add = [&](const ClassDef* c)
+    {
         if (!c) return;
         for (const auto& [k, v] : c->baseStats) out[k] += v;
         for (const auto& [k, v] : c->perLevel) out[k] += v * static_cast<double>(std::max(0, level - 1));
@@ -424,9 +535,11 @@ StatMap CombatDatabase::classStats(std::string_view starter, std::string_view sp
     return out;
 }
 
-std::vector<const AbilityDef*> CombatDatabase::knownAbilities(std::string_view starter, std::string_view spec, int level) const {
+std::vector<const AbilityDef*> CombatDatabase::knownAbilities(std::string_view starter, std::string_view spec, int level) const
+{
     std::vector<const AbilityDef*> out;
-    auto add = [&](const ClassDef* c) {
+    auto add = [&](const ClassDef* c)
+    {
         if (!c) return;
         for (const auto& g : c->abilities)
             if (g.level <= level)

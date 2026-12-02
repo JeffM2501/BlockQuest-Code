@@ -4,10 +4,13 @@
 #include "bq/core/Log.h"
 #include "bq/vfs/Vfs.h"
 
-namespace bq {
+namespace bq
+{
 
-std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error) {
-    auto fail = [&](std::string msg) -> std::optional<GameContent> {
+std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error)
+{
+    auto fail = [&](std::string msg) -> std::optional<GameContent>
+    {
         if (error) *error = std::move(msg);
         return std::nullopt;
     };
@@ -20,7 +23,8 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!cfg) return fail(err);
     content.config = *cfg;
 
-    for (const auto& path : vfs.list("assets:/data/blocks")) {
+    for (const auto& path : vfs.list("assets:/data/blocks"))
+    {
         if (!path.ends_with(".json")) continue;
         auto res = parseBlockDefs(vfs.readText(path).value_or(""));
         if (!res.ok()) return fail(path + ": " + res.errors.front());
@@ -46,14 +50,17 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
     if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
     if (!content.dungeons.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
-    for (const auto& v : content.items.vendors()) {
+    for (const auto& v : content.items.vendors())
+    {
         const CreatureDef* c = content.combat.creature(v.creature);
         if (!c || !c->npc) return fail("vendor '" + v.id + "': creature '" + v.creature + "' must exist and be an npc");
     }
 
     u64 h = fnv1a64(std::string_view("bq-content-v2"));
-    for (const char* root : {"assets:/data", "assets:/stamps"}) {
-        for (const auto& path : vfs.list(root)) {
+    for (const char* root : {"assets:/data", "assets:/stamps"})
+    {
+        for (const auto& path : vfs.list(root))
+        {
             auto bytes = vfs.read(path);
             if (!bytes) continue;
             h = fnv1a64(path, h);
@@ -64,9 +71,9 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     content.contentHash = h;
 
     BQ_LOG_INFO("content", "loaded '{}': {} blocks, {} items, {} biomes, {} stamps, {} files hashed, hash {:016x}",
-                content.config.name, content.blocks.size(), content.items.items().size() + content.items.parts().size() + content.items.gearTemplates().size(),
-                content.worldgen.biomes.size(),
-                content.stamps.stamps().size(), content.dataFileCount, content.contentHash);
+        content.config.name, content.blocks.size(), content.items.items().size() + content.items.parts().size() + content.items.gearTemplates().size(),
+        content.worldgen.biomes.size(),
+        content.stamps.stamps().size(), content.dataFileCount, content.contentHash);
     return content;
 }
 

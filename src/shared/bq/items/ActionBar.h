@@ -12,7 +12,8 @@
 #include <string_view>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 class CombatDatabase;
 class Inventory;
@@ -25,7 +26,8 @@ enum class BarKind : u8 { Empty = 0, Action = 1, Item = 2, Ability = 3 }; // Abi
 const char* nameOf(BarKind k);                       // "", "action", "item", "ability"
 std::optional<BarKind> barKindFromString(std::string_view s);
 
-struct BarSlot {
+struct BarSlot
+{
     BarKind kind = BarKind::Empty;
     std::string id; // action id or stackable item id
     friend bool operator==(const BarSlot&, const BarSlot&) = default;
@@ -33,7 +35,8 @@ struct BarSlot {
 using ActionBar = std::array<BarSlot, kActionBarSlots>;
 
 // Built-in actions. Their ids are what bars store, so they must stay stable.
-struct ActionDef {
+struct ActionDef
+{
     const char* id;
     const char* name;
     const char* description;

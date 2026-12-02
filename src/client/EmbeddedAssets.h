@@ -3,7 +3,8 @@
 
 #include <memory>
 
-namespace bq::client {
+namespace bq::client
+{
 
 // Files compiled into the Client binary (fallback shaders), mounted at embedded:/.
 std::unique_ptr<vfs::MemoryFileSource> makeEmbeddedSource();

@@ -7,14 +7,17 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-TileImage solid(const std::string& id, u8 r, u8 g, u8 b, i32 size = kTileSize) {
+TileImage solid(const std::string& id, u8 r, u8 g, u8 b, i32 size = kTileSize)
+{
     TileImage t;
     t.id = id;
     t.width = t.height = size;
     t.rgba.resize(static_cast<size_t>(size * size * 4));
-    for (size_t i = 0; i < t.rgba.size(); i += 4) {
+    for (size_t i = 0; i < t.rgba.size(); i += 4)
+    {
         t.rgba[i] = r;
         t.rgba[i + 1] = g;
         t.rgba[i + 2] = b;
@@ -27,7 +30,8 @@ const u8* pixel(const AtlasLayout& a, i32 x, i32 y) { return &a.mips[0][static_c
 
 } // namespace
 
-TEST_CASE("Atlas packing is reproducible, sorted and padded") {
+TEST_CASE("Atlas packing is reproducible, sorted and padded")
+{
     std::vector<TileImage> tiles = {solid("stone", 100, 100, 100), solid("dirt", 120, 80, 40), solid("grass_top", 60, 160, 40)};
     auto a = packAtlas(tiles, 4096);
     REQUIRE(a);
@@ -62,7 +66,8 @@ TEST_CASE("Atlas packing is reproducible, sorted and padded") {
     CHECK(a->mips.back()[static_cast<size_t>((cy * lastSize + cx) * 4)] == 100);
 }
 
-TEST_CASE("Wrong-size textures are skipped; the atlas fails loudly when too big") {
+TEST_CASE("Wrong-size textures are skipped; the atlas fails loudly when too big")
+{
     auto a = packAtlas({solid("ok", 1, 2, 3), solid("tall", 1, 2, 3, 32)}, 4096);
     REQUIRE(a);
     CHECK(a->tileOf("tall") == 0);
@@ -76,7 +81,8 @@ TEST_CASE("Wrong-size textures are skipped; the atlas fails loudly when too big"
     CHECK(err.find("atlas") != std::string::npos);
 }
 
-TEST_CASE("Face texture keys resolve from least to most specific") {
+TEST_CASE("Face texture keys resolve from least to most specific")
+{
     std::array<std::string, kTextureFaces> f;
     CHECK(resolveFaceTextures({{"all", "a"}, {"sides", "s"}, {"top", "t"}, {"north", "n"}}, f).empty());
     CHECK(f[static_cast<size_t>(TextureFace::Top)] == "t");
@@ -95,7 +101,8 @@ TEST_CASE("Face texture keys resolve from least to most specific") {
     CHECK(defs.items[0].faceTextures[static_cast<size_t>(TextureFace::South)] == "grass_side");
 }
 
-TEST_CASE("Lookup maps (material, face) to tiles; unknown ids use the missing tile") {
+TEST_CASE("Lookup maps (material, face) to tiles; unknown ids use the missing tile")
+{
     auto atlas = packAtlas({solid("dirt", 1, 1, 1), solid("grass_top", 2, 2, 2)}, 4096);
     REQUIRE(atlas);
     auto defs = parseBlockDefs(R"({"blocks":[{"id":0,"name":"air"},
@@ -107,7 +114,8 @@ TEST_CASE("Lookup maps (material, face) to tiles; unknown ids use the missing ti
     std::vector<std::string> warnings;
     const auto lookup = buildAtlasLookup(defs.items, *atlas, &warnings);
     REQUIRE(lookup.size() == 7u * kTextureFaces);
-    auto entry = [&](int mat, TextureFace f) { return lookup[static_cast<size_t>(mat * kTextureFaces + static_cast<int>(f))]; };
+    auto entry = [&](int mat, TextureFace f)
+    { return lookup[static_cast<size_t>(mat * kTextureFaces + static_cast<int>(f))]; };
     i32 x, y;
     atlas->tileOrigin(atlas->tileOf("grass_top"), x, y);
     CHECK(entry(3, TextureFace::Top).u0 == doctest::Approx(static_cast<float>(x) / static_cast<float>(atlas->size)));
@@ -120,7 +128,8 @@ TEST_CASE("Lookup maps (material, face) to tiles; unknown ids use the missing ti
     CHECK(entry(6, TextureFace::Cross).flags == kLookupTextured + kLookupCutout);
 }
 
-TEST_CASE("Real block textures decode and pack; every shipped mapping resolves") {
+TEST_CASE("Real block textures decode and pack; every shipped mapping resolves")
+{
     vfs::AssetSystem assets;
     REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
     std::string err;

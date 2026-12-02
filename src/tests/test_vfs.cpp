@@ -14,25 +14,34 @@ using namespace bq;
 using namespace bq::vfs;
 namespace fs = std::filesystem;
 
-namespace {
+namespace
+{
 // Temporary directory removed at scope exit.
-struct TempDir {
+struct TempDir
+{
     fs::path path;
-    TempDir() {
+    TempDir()
+    {
         path = fs::temp_directory_path() /
-               ("bq_test_" + std::to_string(std::hash<std::string>{}(std::to_string(reinterpret_cast<uintptr_t>(this)))));
+            ("bq_test_" + std::to_string(std::hash<std::string>{}(std::to_string(reinterpret_cast<uintptr_t>(this)))));
         fs::remove_all(path);
         fs::create_directories(path);
     }
-    ~TempDir() { std::error_code ec; fs::remove_all(path, ec); }
-    void write(const std::string& rel, const std::string& text) const {
+    ~TempDir()
+    {
+        std::error_code ec;
+        fs::remove_all(path, ec);
+    }
+    void write(const std::string& rel, const std::string& text) const
+    {
         fs::create_directories((path / rel).parent_path());
         std::ofstream(path / rel, std::ios::binary) << text;
     }
 };
 } // namespace
 
-TEST_CASE("normalizeRelative cleans paths and rejects escapes") {
+TEST_CASE("normalizeRelative cleans paths and rejects escapes")
+{
     CHECK(normalizeRelative("data/game.json") == "data/game.json");
     CHECK(normalizeRelative("data\\blocks\\core.json") == "data/blocks/core.json");
     CHECK(normalizeRelative("./data//x.json") == "data/x.json");
@@ -43,7 +52,8 @@ TEST_CASE("normalizeRelative cleans paths and rejects escapes") {
     CHECK_FALSE(normalizeRelative("C:/Windows").has_value());
 }
 
-TEST_CASE("parseVirtualPath splits mount and path") {
+TEST_CASE("parseVirtualPath splits mount and path")
+{
     auto vp = parseVirtualPath("assets:/data/game.json");
     REQUIRE(vp);
     CHECK(vp->mount == "assets");
@@ -53,7 +63,8 @@ TEST_CASE("parseVirtualPath splits mount and path") {
     CHECK_FALSE(parseVirtualPath("Assets:/x").has_value()); // mounts are lowercase
 }
 
-TEST_CASE("Vfs reads loose files and higher-priority sources shadow lower ones") {
+TEST_CASE("Vfs reads loose files and higher-priority sources shadow lower ones")
+{
     TempDir dir;
     dir.write("data/game.json", "loose");
     dir.write("data/only_loose.txt", "x");
@@ -76,7 +87,8 @@ TEST_CASE("Vfs reads loose files and higher-priority sources shadow lower ones")
     CHECK(all == std::vector<std::string>{"assets:/data/game.json", "assets:/data/only_loose.txt"});
 }
 
-TEST_CASE("Pack format rejects corrupt images") {
+TEST_CASE("Pack format rejects corrupt images")
+{
     std::map<std::string, Bytes> files{{"a.txt", Bytes{1, 2, 3}}};
     Bytes img = buildPack(files);
     CHECK(PackFileSource::fromBytes(img) != nullptr);
@@ -89,7 +101,8 @@ TEST_CASE("Pack format rejects corrupt images") {
     CHECK(PackFileSource::fromBytes(truncated) == nullptr);
 }
 
-TEST_CASE("MemoryFileSource list is filtered by directory") {
+TEST_CASE("MemoryFileSource list is filtered by directory")
+{
     auto mem = std::make_unique<MemoryFileSource>();
     mem->addText("shaders/a.dxil", "a");
     mem->addText("shaders/sub/b.dxil", "b");
@@ -100,7 +113,8 @@ TEST_CASE("MemoryFileSource list is filtered by directory") {
     CHECK(vfs.list("embedded:/shaders", true).size() == 2);
 }
 
-TEST_CASE("Workspace path resolution precedence: cli > env > default") {
+TEST_CASE("Workspace path resolution precedence: cli > env > default")
+{
     TempDir ws;
     ws.write("code/premake5.lua", "");
     ws.write("assets/data/game.json", "{}");
@@ -135,7 +149,8 @@ TEST_CASE("Workspace path resolution precedence: cli > env > default") {
     CHECK_FALSE(resolveWorkspacePaths(in).paths.has_value());
 }
 
-TEST_CASE("FileWatcher reports changed loose files") {
+TEST_CASE("FileWatcher reports changed loose files")
+{
     TempDir dir;
     dir.write("scripts/a.lua", "v1");
     Vfs vfs;
@@ -144,7 +159,7 @@ TEST_CASE("FileWatcher reports changed loose files") {
     watcher.watch("assets:/scripts/a.lua");
     CHECK(watcher.poll().empty());
     fs::last_write_time(dir.path / "scripts/a.lua",
-                        fs::last_write_time(dir.path / "scripts/a.lua") + std::chrono::seconds(5));
+        fs::last_write_time(dir.path / "scripts/a.lua") + std::chrono::seconds(5));
     CHECK(watcher.poll() == std::vector<std::string>{"assets:/scripts/a.lua"});
     CHECK(watcher.poll().empty());
 }

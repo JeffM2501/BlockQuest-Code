@@ -22,9 +22,13 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
 class BlockRegistry;
 
@@ -34,7 +38,8 @@ enum class MaterialCategory : u8 { Metal, Wood, Hide, Cloth, Gem, Relic }; // re
 std::optional<MaterialCategory> materialCategoryFromString(std::string_view s);
 const char* nameOf(MaterialCategory c);
 
-struct MaterialDef {
+struct MaterialDef
+{
     std::string id, name;
     MaterialCategory category = MaterialCategory::Metal;
     i32 tier = 1;
@@ -44,14 +49,16 @@ struct MaterialDef {
     std::string item;        // stackable item that supplies one "unit" (e.g. iron_ingot)
 };
 
-struct VisualBox {
+struct VisualBox
+{
     std::string attach = "hand_r"; // avatar attach point (see docs)
     glm::vec3 offset{0.0f};
     glm::vec3 size{0.1f};
     double shade = 1.0;            // multiplies the material colour
 };
 
-struct PartDef {
+struct PartDef
+{
     std::string id, name;
     std::vector<MaterialCategory> categories;
     i32 cost = 1; // material units
@@ -60,13 +67,15 @@ struct PartDef {
     bool accepts(MaterialCategory c) const;
 };
 
-struct GearPartSlot {
+struct GearPartSlot
+{
     std::string name;                // e.g. "blade"
     std::vector<std::string> accepts; // part ids
     bool optional = false;
 };
 
-struct GearDef {
+struct GearDef
+{
     std::string id, name;
     EquipSlot slot = EquipSlot::None;
     std::vector<GearPartSlot> parts;
@@ -77,7 +86,8 @@ struct GearDef {
 };
 
 enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc };
-struct StackItemDef {
+struct StackItemDef
+{
     std::string id, name;
     ItemCategory category = ItemCategory::Misc;
     u32 maxStack = 64;
@@ -87,7 +97,8 @@ struct StackItemDef {
     u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
 };
 
-struct AffixDef {
+struct AffixDef
+{
     std::string id, name;
     StatMap flat, percent;
     std::optional<u32> glow; // RGBA light colour if the affix makes the wearer glow
@@ -95,12 +106,14 @@ struct AffixDef {
     std::vector<EquipSlot> slots; // empty = any
 };
 
-struct ItemAmount {
+struct ItemAmount
+{
     std::string item;
     u32 count = 1;
 };
 
-struct RecipeDef {
+struct RecipeDef
+{
     std::string id, name;
     std::string station; // block name of the required station ("" = anywhere)
     std::vector<ItemAmount> inputs, outputs;
@@ -108,12 +121,14 @@ struct RecipeDef {
 
 // Loot table (assets:/data/loot/*.json): `rolls` weighted picks, each giving min..max of an item
 // (or of a part in a material, via `variant`).
-struct LootEntry {
+struct LootEntry
+{
     std::string item, variant;
     u32 min = 1, max = 1;
     u32 weight = 1;
 };
-struct LootTable {
+struct LootTable
+{
     std::string id;
     u32 rollsMin = 1, rollsMax = 1;
     std::vector<LootEntry> entries;
@@ -122,13 +137,15 @@ struct LootTable {
 
 // A merchant (Stage 6A, assets/data/vendors; docs/SOCIAL.md). Stands at `npc_anchor` markers whose
 // tag is its id, as the creature `creature` (an npc).
-struct VendorEntry {
+struct VendorEntry
+{
     std::string item, variant; // a stackable item, or a part + material
     u32 count = 1;             // per purchase
     u32 price = 0;             // per purchase (0 = value x count x markup)
     i32 stock = -1;            // per restock (-1 = unlimited)
 };
-struct VendorDef {
+struct VendorDef
+{
     std::string id, name, creature;
     std::vector<VendorEntry> sells;
     std::vector<std::string> buys; // categories: material, refined, rune, prop, misc, part, gear
@@ -137,7 +154,8 @@ struct VendorDef {
     double restockSeconds = 300.0;
 };
 
-class ItemDatabase {
+class ItemDatabase
+{
 public:
     // Parse one JSON file's sections into the database. Errors are appended (with the file name).
     void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);

@@ -8,12 +8,14 @@
 #include <string_view>
 #include <vector>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
 using Bytes = std::vector<u8>;
 using FileTime = i64; // opaque, monotonic per file; only compared for change detection
 
-class IFileSource {
+class IFileSource
+{
 public:
     virtual ~IFileSource() = default;
 

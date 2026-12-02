@@ -11,9 +11,11 @@
 #include <variant>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-struct ItemStack {
+struct ItemStack
+{
     std::string item;    // stackable item id, or a part id
     std::string variant; // material id for parts ("blade" + "iron"), empty otherwise
     u32 count = 0;
@@ -21,14 +23,16 @@ struct ItemStack {
     friend bool operator==(const ItemStack&, const ItemStack&) = default;
 };
 
-struct GearPartInstance {
+struct GearPartInstance
+{
     std::string slot;     // gear template part-slot name ("blade")
     std::string part;     // part id
     std::string material; // material id
     friend bool operator==(const GearPartInstance&, const GearPartInstance&) = default;
 };
 
-struct GearInstance {
+struct GearInstance
+{
     u64 uid = 0;
     std::string gear; // gear template id
     std::vector<GearPartInstance> parts;
@@ -55,7 +59,8 @@ int equipIndexFor(EquipSlot slot, bool second = false);
 EquipSlot equipSlotForIndex(int index);
 const char* equipSlotName(int index);
 
-class Inventory {
+class Inventory
+{
 public:
     static bool isBag(int ref) { return ref >= 0 && ref < kInventorySlots; }
     static bool isEquip(int ref) { return ref >= kEquipBase && ref < kEquipBase + kEquipSlots; }

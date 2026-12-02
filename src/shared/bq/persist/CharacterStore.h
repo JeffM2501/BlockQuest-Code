@@ -15,11 +15,13 @@
 #include <utility>
 #include <vector>
 
-namespace bq::persist {
+namespace bq::persist
+{
 
 inline constexpr int kGameSchemaVersion = 1;
 
-struct AccountRecord {
+struct AccountRecord
+{
     std::string key;     // folded name (primary key)
     std::string display; // the name as first typed
     std::string keyHash; // hex SHA-256 of salt + client key; empty = unclaimed (imported)
@@ -27,7 +29,8 @@ struct AccountRecord {
     i64 created = 0, lastLogin = 0; // unix seconds
 };
 
-struct CharacterRecord {
+struct CharacterRecord
+{
     std::string cls, spec;
     int level = 1;
     u32 xp = 0;
@@ -49,7 +52,8 @@ std::string hashAccountKey(std::string_view saltHex, std::span<const u8> key);
 struct SavedTimer { i32 x = 0, y = 0, z = 0; u32 from = 0, to = 0; double remaining = 0.0; }; // regrow / refill
 struct SavedProp { i32 x = 0, y = 0, z = 0; std::string owner, item; u32 replaced = 0; };   // placed props
 
-namespace store {
+namespace store
+{
 
 // Creates or upgrades the schema to kGameSchemaVersion. False if the file is newer than this
 // build understands or a statement failed.
@@ -60,7 +64,8 @@ bool upsertAccount(Database& db, const AccountRecord& a);
 bool touchLogin(Database& db, std::string_view key, i64 when);
 
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey);
-struct SaveRow {
+struct SaveRow
+{
     std::string account; // folded name
     CharacterRecord character;
     bool writeInventory = true; // false: the inventory rows are unchanged since the last save

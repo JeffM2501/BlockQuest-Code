@@ -12,12 +12,14 @@
 struct _ENetHost;
 struct _ENetPeer;
 
-namespace bq::net {
+namespace bq::net
+{
 
 enum class ConnectionState { Disconnected, Connecting, Handshaking, Connected, Rejected, Failed };
 const char* nameOf(ConnectionState s);
 
-class ClientConnection {
+class ClientConnection
+{
 public:
     ClientConnection();
     ~ClientConnection();

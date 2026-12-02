@@ -14,20 +14,24 @@
 #include <cmath>
 #include <cstring>
 
-namespace bq::client {
+namespace bq::client
+{
 
-namespace {
+namespace
+{
 
 constexpr u32 kArenaPageBytes = 32u << 20;    // 32 MB per mesh page
 constexpr u32 kMeshStagingBytes = 16u << 20;  // per-frame upload budget in bytes
 constexpr u32 kArenaAlign = 256;
 
-struct GpuMaterial {
+struct GpuMaterial
+{
     float color[4];
     float params[4];
 };
 
-struct ShadingUniforms {
+struct ShadingUniforms
+{
     float sunDir[4];
     float sunColor[4];
     float skyAmbient[4];
@@ -37,7 +41,8 @@ struct ShadingUniforms {
     float misc[4];
 };
 
-struct EntityShading {
+struct EntityShading
+{
     float sunDir[4];
     float sunColor[4];
     float skyAmbient[4];
@@ -46,21 +51,24 @@ struct EntityShading {
     float camPos[4];
 };
 
-struct CubeVertex {
+struct CubeVertex
+{
     float pos[3];
     float normal[3];
 };
 
 // Unit cube (-0.5..0.5), 36 vertices, counter-clockwise seen from outside.
-std::vector<CubeVertex> makeCube() {
+std::vector<CubeVertex> makeCube()
+{
     std::vector<CubeVertex> v;
     const glm::vec3 normals[6] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    for (const glm::vec3& n : normals) {
+    for (const glm::vec3& n : normals)
+    {
         // Two tangents spanning the face.
         const glm::vec3 t = std::abs(n.y) > 0.5f ? glm::vec3(1, 0, 0) : glm::vec3(0, 1, 0);
         const glm::vec3 b = glm::cross(n, t);
         glm::vec3 c[4] = {n * 0.5f - t * 0.5f - b * 0.5f, n * 0.5f + t * 0.5f - b * 0.5f, n * 0.5f + t * 0.5f + b * 0.5f,
-                          n * 0.5f - t * 0.5f + b * 0.5f};
+            n * 0.5f - t * 0.5f + b * 0.5f};
         if (glm::dot(glm::cross(c[1] - c[0], c[2] - c[0]), n) < 0.0f) std::swap(c[1], c[3]);
         const int idx[6] = {0, 1, 2, 0, 2, 3};
         for (int i : idx) v.push_back({{c[i].x, c[i].y, c[i].z}, {n.x, n.y, n.z}});
@@ -68,7 +76,8 @@ std::vector<CubeVertex> makeCube() {
     return v;
 }
 
-struct SkyUniforms {
+struct SkyUniforms
+{
     glm::mat4 invViewProj;
     float sunDir[4];
     float zenith[4];
@@ -76,7 +85,8 @@ struct SkyUniforms {
     float ground[4];
 };
 
-void put(float out[4], glm::vec3 v, float w = 0.0f) {
+void put(float out[4], glm::vec3 v, float w = 0.0f)
+{
     out[0] = v.x;
     out[1] = v.y;
     out[2] = v.z;
@@ -86,9 +96,11 @@ void put(float out[4], glm::vec3 v, float w = 0.0f) {
 float srgbToLinear(u32 channel) { return std::pow(static_cast<float>(channel) / 255.0f, 2.2f); }
 
 // Left/right/bottom/top planes of a view-projection (near/far are not needed for culling).
-struct Frustum {
+struct Frustum
+{
     glm::vec4 planes[4];
-    explicit Frustum(const glm::mat4& m) {
+    explicit Frustum(const glm::mat4& m)
+    {
         const glm::vec4 r0{m[0][0], m[1][0], m[2][0], m[3][0]};
         const glm::vec4 r1{m[0][1], m[1][1], m[2][1], m[3][1]};
         const glm::vec4 r3{m[0][3], m[1][3], m[2][3], m[3][3]};
@@ -97,8 +109,10 @@ struct Frustum {
         planes[2] = r3 + r1;
         planes[3] = r3 - r1;
     }
-    bool visible(const glm::vec3& lo, const glm::vec3& hi) const {
-        for (const auto& p : planes) {
+    bool visible(const glm::vec3& lo, const glm::vec3& hi) const
+    {
+        for (const auto& p : planes)
+        {
             const glm::vec3 v{p.x >= 0 ? hi.x : lo.x, p.y >= 0 ? hi.y : lo.y, p.z >= 0 ? hi.z : lo.z};
             if (p.x * v.x + p.y * v.y + p.z * v.z + p.w < 0.0f) return false;
         }
@@ -109,7 +123,8 @@ struct Frustum {
 } // namespace
 
 bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& preferredDriver, bool debugLayer,
-                    const BlockRegistry& blocks, bool vsync) {
+    const BlockRegistry& blocks, bool vsync)
+{
     m_window = window;
     const SDL_GPUShaderFormat formats = SDL_GPU_SHADERFORMAT_DXIL | SDL_GPU_SHADERFORMAT_SPIRV;
 
@@ -119,27 +134,31 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     if (!tryFirst) tryFirst = "direct3d12";
 #endif
     m_device = SDL_CreateGPUDevice(formats, debugLayer, tryFirst);
-    if (!m_device && tryFirst) {
+    if (!m_device && tryFirst)
+    {
         BQ_LOG_WARN("gpu", "driver '{}' unavailable ({}), trying default", tryFirst, SDL_GetError());
         m_device = SDL_CreateGPUDevice(formats, debugLayer, nullptr);
     }
-    if (!m_device) {
+    if (!m_device)
+    {
         BQ_LOG_ERROR("gpu", "SDL_CreateGPUDevice failed: {}", SDL_GetError());
         return false;
     }
     m_driver = SDL_GetGPUDeviceDriver(m_device);
-    if (!SDL_ClaimWindowForGPUDevice(m_device, window)) {
+    if (!SDL_ClaimWindowForGPUDevice(m_device, window))
+    {
         BQ_LOG_ERROR("gpu", "SDL_ClaimWindowForGPUDevice failed: {}", SDL_GetError());
         return false;
     }
     SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
-    if (!vsync) {
+    if (!vsync)
+    {
         if (SDL_WindowSupportsGPUPresentMode(m_device, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
         else if (SDL_WindowSupportsGPUPresentMode(m_device, window, SDL_GPU_PRESENTMODE_MAILBOX)) mode = SDL_GPU_PRESENTMODE_MAILBOX;
     }
     SDL_SetGPUSwapchainParameters(m_device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode);
     BQ_LOG_INFO("gpu", "SDL_GPU device ready: driver '{}', present mode {}", m_driver,
-                mode == SDL_GPU_PRESENTMODE_VSYNC ? "vsync" : (mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "mailbox"));
+        mode == SDL_GPU_PRESENTMODE_VSYNC ? "vsync" : (mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "mailbox"));
 
     if (!createPipelines(vfs)) return false;
     if (!createPalette(blocks)) return false;
@@ -153,7 +172,8 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     tb.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     tb.size = lb.size;
     m_lightUpload = SDL_CreateGPUTransferBuffer(m_device, &tb);
-    if (!m_lights || !m_lightUpload) {
+    if (!m_lights || !m_lightUpload)
+    {
         BQ_LOG_ERROR("gpu", "light buffer creation failed: {}", SDL_GetError());
         return false;
     }
@@ -161,24 +181,41 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
 }
 
 SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
-                                    u32 samplers) {
+    u32 samplers)
+{
     const SDL_GPUShaderFormat supported = SDL_GetGPUShaderFormats(m_device);
     SDL_GPUShaderFormat format;
     const char* dir;
     const char* ext;
-    if (supported & SDL_GPU_SHADERFORMAT_DXIL) { format = SDL_GPU_SHADERFORMAT_DXIL; dir = "dxil"; ext = "dxil"; }
-    else if (supported & SDL_GPU_SHADERFORMAT_SPIRV) { format = SDL_GPU_SHADERFORMAT_SPIRV; dir = "spirv"; ext = "spv"; }
-    else { BQ_LOG_ERROR("gpu", "no supported shader format"); return nullptr; }
+    if (supported & SDL_GPU_SHADERFORMAT_DXIL)
+    {
+        format = SDL_GPU_SHADERFORMAT_DXIL;
+        dir = "dxil";
+        ext = "dxil";
+    }
+    else if (supported & SDL_GPU_SHADERFORMAT_SPIRV)
+    {
+        format = SDL_GPU_SHADERFORMAT_SPIRV;
+        dir = "spirv";
+        ext = "spv";
+    }
+    else
+    {
+        BQ_LOG_ERROR("gpu", "no supported shader format");
+        return nullptr;
+    }
 
     const std::string rel = std::format("shaders/{}/{}.{}.{}", dir, name, vertex ? "vert" : "frag", ext);
     // Freshly compiled blobs in cache/ win; the binary's embedded copies are the fallback.
     std::string from = "cache:/" + rel;
     auto code = vfs.read(from);
-    if (!code) {
+    if (!code)
+    {
         from = "embedded:/" + rel;
         code = vfs.read(from);
     }
-    if (!code) {
+    if (!code)
+    {
         BQ_LOG_ERROR("gpu", "shader not found: {} (run scripts/compile_shaders.ps1)", rel);
         return nullptr;
     }
@@ -193,7 +230,8 @@ SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool 
     info.num_storage_buffers = storageBuffers;
     info.num_samplers = samplers;
     SDL_GPUShader* shader = SDL_CreateGPUShader(m_device, &info);
-    if (!shader) {
+    if (!shader)
+    {
         BQ_LOG_ERROR("gpu", "SDL_CreateGPUShader({}) failed: {}", from, SDL_GetError());
         return nullptr;
     }
@@ -202,7 +240,8 @@ SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool 
     return shader;
 }
 
-bool Renderer::createPipelines(const vfs::Vfs& vfs) {
+bool Renderer::createPipelines(const vfs::Vfs& vfs)
+{
     SDL_GPUShader* skyVs = loadShader(vfs, "sky", true, 0, 0);
     SDL_GPUShader* skyFs = loadShader(vfs, "sky", false, 1, 0);
     SDL_GPUShader* voxVs = loadShader(vfs, "voxel", true, 2, 0);
@@ -214,7 +253,8 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs) {
     SDL_GPUColorTargetDescription target{};
     target.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
 
-    if (ok) {
+    if (ok)
+    {
         SDL_GPUGraphicsPipelineCreateInfo pi{};
         pi.vertex_shader = skyVs;
         pi.fragment_shader = skyFs;
@@ -294,9 +334,11 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs) {
     return ok;
 }
 
-bool Renderer::createPalette(const BlockRegistry& blocks) {
+bool Renderer::createPalette(const BlockRegistry& blocks)
+{
     std::vector<GpuMaterial> mats(std::max<size_t>(blocks.size(), 1));
-    for (size_t i = 0; i < blocks.size(); ++i) {
+    for (size_t i = 0; i < blocks.size(); ++i)
+    {
         const BlockDef& d = blocks.def(static_cast<MaterialId>(i));
         const u32 c = d.debugColor;
         mats[i].color[0] = srgbToLinear((c >> 24) & 0xFF);
@@ -316,7 +358,8 @@ bool Renderer::createPalette(const BlockRegistry& blocks) {
     ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
     ti.size = bytes;
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &ti);
-    if (!m_palette || !tb) {
+    if (!m_palette || !tb)
+    {
         BQ_LOG_ERROR("gpu", "palette buffer creation failed: {}", SDL_GetError());
         return false;
     }
@@ -334,7 +377,8 @@ bool Renderer::createPalette(const BlockRegistry& blocks) {
     return true;
 }
 
-bool Renderer::createAvatarResources() {
+bool Renderer::createAvatarResources()
+{
     const auto cube = makeCube();
     const u32 bytes = static_cast<u32>(cube.size() * sizeof(CubeVertex));
     SDL_GPUBufferCreateInfo bi{};
@@ -349,7 +393,8 @@ bool Renderer::createAvatarResources() {
     m_instanceUpload = SDL_CreateGPUTransferBuffer(m_device, &ti);
     ti.size = bytes;
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &ti);
-    if (!m_cube || !m_instances || !m_instanceUpload || !tb) {
+    if (!m_cube || !m_instances || !m_instanceUpload || !tb)
+    {
         BQ_LOG_ERROR("gpu", "avatar buffers failed: {}", SDL_GetError());
         return false;
     }
@@ -366,8 +411,10 @@ bool Renderer::createAvatarResources() {
     return true;
 }
 
-bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup) {
-    if (!m_atlasSampler) {
+bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup)
+{
+    if (!m_atlasSampler)
+    {
         SDL_GPUSamplerCreateInfo si{};
         si.min_filter = SDL_GPU_FILTER_NEAREST; // crisp pixel art up close...
         si.mag_filter = SDL_GPU_FILTER_NEAREST;
@@ -391,7 +438,8 @@ bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupE
     bi.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
     bi.size = lookupBytes;
     SDL_GPUBuffer* buf = SDL_CreateGPUBuffer(m_device, &bi);
-    if (!tex || !buf || !m_atlasSampler) {
+    if (!tex || !buf || !m_atlasSampler)
+    {
         BQ_LOG_ERROR("gpu", "atlas resources failed: {}", SDL_GetError());
         if (tex) SDL_ReleaseGPUTexture(m_device, tex);
         if (buf) SDL_ReleaseGPUBuffer(m_device, buf);
@@ -406,7 +454,8 @@ bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupE
     SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &tbi);
     u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, tb, false));
     u32 offset = 0;
-    for (const auto& m : atlas.mips) {
+    for (const auto& m : atlas.mips)
+    {
         std::memcpy(dst + offset, m.data(), m.size());
         offset += static_cast<u32>(m.size());
     }
@@ -417,7 +466,8 @@ bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupE
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     offset = 0;
-    for (size_t level = 0; level < atlas.mips.size(); ++level) {
+    for (size_t level = 0; level < atlas.mips.size(); ++level)
+    {
         const u32 dim = static_cast<u32>(atlas.size) >> level;
         SDL_GPUTextureTransferInfo src{};
         src.transfer_buffer = tb;
@@ -446,11 +496,12 @@ bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupE
     m_lookup = buf;
     ++m_atlasVersion;
     BQ_LOG_INFO("gpu", "block atlas: {} x {} px, {} tiles, {} mips (version {})", atlas.size, atlas.size, atlas.ids.size(),
-                atlas.mips.size(), m_atlasVersion);
+        atlas.mips.size(), m_atlasVersion);
     return true;
 }
 
-void Renderer::ensureDepth(u32 w, u32 h) {
+void Renderer::ensureDepth(u32 w, u32 h)
+{
     if (m_depth && w == m_depthW && h == m_depthH) return;
     if (m_depth) SDL_ReleaseGPUTexture(m_device, m_depth);
     SDL_GPUTextureCreateInfo ti{};
@@ -466,23 +517,29 @@ void Renderer::ensureDepth(u32 w, u32 h) {
     m_depthH = h;
 }
 
-void Renderer::uploadMesh(ChunkCoord coord, const ChunkMesh& mesh) {
+void Renderer::uploadMesh(ChunkCoord coord, const ChunkMesh& mesh)
+{
     // Replace any queued upload for the same chunk.
-    std::erase_if(m_pending, [&](const PendingUpload& p) { return p.coord == coord; });
+    std::erase_if(m_pending, [&](const PendingUpload& p)
+        { return p.coord == coord; });
     m_pending.push_back({coord, mesh.vertices, mesh.indices});
 }
 
-bool Renderer::arenaAlloc(u32 size, ArenaAlloc& out) {
+bool Renderer::arenaAlloc(u32 size, ArenaAlloc& out)
+{
     size = (size + kArenaAlign - 1) / kArenaAlign * kArenaAlign;
     if (size > kArenaPageBytes) return false;
-    for (u32 pi = 0;; ++pi) {
-        if (pi == m_pages.size()) {
+    for (u32 pi = 0;; ++pi)
+    {
+        if (pi == m_pages.size())
+        {
             SDL_GPUBufferCreateInfo bi{};
             bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX | SDL_GPU_BUFFERUSAGE_INDEX;
             bi.size = kArenaPageBytes;
             ArenaPage page;
             page.buffer = SDL_CreateGPUBuffer(m_device, &bi);
-            if (!page.buffer) {
+            if (!page.buffer)
+            {
                 BQ_LOG_ERROR("gpu", "mesh arena page creation failed: {}", SDL_GetError());
                 return false;
             }
@@ -492,7 +549,8 @@ bool Renderer::arenaAlloc(u32 size, ArenaAlloc& out) {
             BQ_LOG_DEBUG("gpu", "mesh arena: page {} ({} MB)", pi, kArenaPageBytes >> 20);
         }
         auto& fl = m_pages[pi].freeList;
-        for (size_t i = 0; i < fl.size(); ++i) {
+        for (size_t i = 0; i < fl.size(); ++i)
+        {
             if (fl[i].second < size) continue;
             out = {pi, fl[i].first, size};
             fl[i].first += size;
@@ -503,19 +561,23 @@ bool Renderer::arenaAlloc(u32 size, ArenaAlloc& out) {
     }
 }
 
-void Renderer::arenaFree(ArenaAlloc& a) {
+void Renderer::arenaFree(ArenaAlloc& a)
+{
     if (!a.valid()) return;
     auto& fl = m_pages[a.page].freeList;
     auto it = std::lower_bound(fl.begin(), fl.end(), std::make_pair(a.offset, 0u));
     it = fl.insert(it, {a.offset, a.size});
     // Merge with the next and previous free blocks.
-    if (auto next = it + 1; next != fl.end() && it->first + it->second == next->first) {
+    if (auto next = it + 1; next != fl.end() && it->first + it->second == next->first)
+    {
         it->second += next->second;
         fl.erase(next);
     }
-    if (it != fl.begin()) {
+    if (it != fl.begin())
+    {
         auto prev = it - 1;
-        if (prev->first + prev->second == it->first) {
+        if (prev->first + prev->second == it->first)
+        {
             prev->second += it->second;
             fl.erase(it);
         }
@@ -523,31 +585,38 @@ void Renderer::arenaFree(ArenaAlloc& a) {
     a = {};
 }
 
-void Renderer::releaseMesh(GpuMesh& m) {
+void Renderer::releaseMesh(GpuMesh& m)
+{
     arenaFree(m.vertices);
     arenaFree(m.indices);
     m_stats.gpuBytes -= std::min(m_stats.gpuBytes, m.bytes);
     m = {};
 }
 
-void Renderer::removeColumn(ColumnCoord column) {
-    for (i32 row = kMinChunkY; row <= kMaxChunkY; ++row) {
+void Renderer::removeColumn(ColumnCoord column)
+{
+    for (i32 row = kMinChunkY; row <= kMaxChunkY; ++row)
+    {
         const ChunkCoord c{column.x, row, column.z};
-        if (auto it = m_meshes.find(c); it != m_meshes.end()) {
+        if (auto it = m_meshes.find(c); it != m_meshes.end())
+        {
             releaseMesh(it->second);
             m_meshes.erase(it);
         }
-        std::erase_if(m_pending, [&](const PendingUpload& p) { return p.coord == c; });
+        std::erase_if(m_pending, [&](const PendingUpload& p)
+            { return p.coord == c; });
     }
 }
 
-void Renderer::clearMeshes() {
+void Renderer::clearMeshes()
+{
     for (auto& [_, m] : m_meshes) releaseMesh(m);
     m_meshes.clear();
     m_pending.clear();
 }
 
-void Renderer::flushUploads(void* cmdPtr) {
+void Renderer::flushUploads(void* cmdPtr)
+{
     auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
     m_stats.uploadsLastFrame = 0;
     if (m_pending.empty()) return;
@@ -555,7 +624,8 @@ void Renderer::flushUploads(void* cmdPtr) {
     // Take as many pending meshes as fit in the staging buffer this frame; the rest wait.
     size_t count = 0;
     u32 total = 0;
-    for (; count < m_pending.size(); ++count) {
+    for (; count < m_pending.size(); ++count)
+    {
         const u32 bytes = static_cast<u32>(m_pending[count].vertices.size() * sizeof(MeshVertex) + m_pending[count].indices.size() * sizeof(u32));
         if (count > 0 && total + bytes > kMeshStagingBytes) break;
         total += bytes;
@@ -563,18 +633,22 @@ void Renderer::flushUploads(void* cmdPtr) {
 
     u8* mapped = nullptr;
     SDL_GPUCopyPass* copy = nullptr;
-    if (total > 0) {
-        if (!m_meshUpload) {
+    if (total > 0)
+    {
+        if (!m_meshUpload)
+        {
             SDL_GPUTransferBufferCreateInfo ti{};
             ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
             ti.size = kMeshStagingBytes;
             m_meshUpload = SDL_CreateGPUTransferBuffer(m_device, &ti);
-            if (!m_meshUpload) {
+            if (!m_meshUpload)
+            {
                 BQ_LOG_ERROR("gpu", "mesh staging buffer failed: {}", SDL_GetError());
                 return;
             }
         }
-        if (total > kMeshStagingBytes) { // a single huge mesh: give it a one-off staging buffer
+        if (total > kMeshStagingBytes)
+        { // a single huge mesh: give it a one-off staging buffer
             BQ_LOG_WARN("gpu", "mesh of {} bytes exceeds the staging buffer; skipped", total);
             m_pending.erase(m_pending.begin());
             return;
@@ -584,9 +658,11 @@ void Renderer::flushUploads(void* cmdPtr) {
     }
 
     u32 offset = 0;
-    for (size_t i = 0; i < count; ++i) {
+    for (size_t i = 0; i < count; ++i)
+    {
         auto& p = m_pending[i];
-        if (auto it = m_meshes.find(p.coord); it != m_meshes.end()) {
+        if (auto it = m_meshes.find(p.coord); it != m_meshes.end())
+        {
             releaseMesh(it->second);
             m_meshes.erase(it);
         }
@@ -594,7 +670,8 @@ void Renderer::flushUploads(void* cmdPtr) {
         GpuMesh g;
         const u32 vBytes = static_cast<u32>(p.vertices.size() * sizeof(MeshVertex));
         const u32 iBytes = static_cast<u32>(p.indices.size() * sizeof(u32));
-        if (!arenaAlloc(vBytes, g.vertices) || !arenaAlloc(iBytes, g.indices)) {
+        if (!arenaAlloc(vBytes, g.vertices) || !arenaAlloc(iBytes, g.indices))
+        {
             releaseMesh(g);
             continue;
         }
@@ -614,16 +691,19 @@ void Renderer::flushUploads(void* cmdPtr) {
         m_meshes[p.coord] = g;
         ++m_stats.uploadsLastFrame;
     }
-    if (copy) {
+    if (copy)
+    {
         SDL_UnmapGPUTransferBuffer(m_device, m_meshUpload);
         SDL_EndGPUCopyPass(copy);
     }
     m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
-bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
+bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui)
+{
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
-    if (!cmd) {
+    if (!cmd)
+    {
         BQ_LOG_ERROR("gpu", "SDL_AcquireGPUCommandBuffer failed: {}", SDL_GetError());
         return false;
     }
@@ -634,7 +714,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
 
     // Point lights.
     const u32 lightCount = static_cast<u32>(std::min<size_t>(view.lights.size(), kMaxPointLights));
-    if (lightCount > 0) {
+    if (lightCount > 0)
+    {
         void* dst = SDL_MapGPUTransferBuffer(m_device, m_lightUpload, true);
         std::memcpy(dst, view.lights.data(), lightCount * sizeof(GpuPointLight));
         SDL_UnmapGPUTransferBuffer(m_device, m_lightUpload);
@@ -647,7 +728,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
 
     // Avatar instances.
     const u32 avatarCount = static_cast<u32>(std::min<size_t>(view.avatars.size(), kMaxAvatarInstances));
-    if (avatarCount > 0) {
+    if (avatarCount > 0)
+    {
         void* dst = SDL_MapGPUTransferBuffer(m_device, m_instanceUpload, true);
         std::memcpy(dst, view.avatars.data(), avatarCount * sizeof(AvatarInstance));
         SDL_UnmapGPUTransferBuffer(m_device, m_instanceUpload);
@@ -662,12 +744,14 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
     t0 = Clock::now();
     const bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &m_width, &m_height);
     m_stats.acquireMs = secondsSince(t0) * 1000.0;
-    if (!acquired) {
+    if (!acquired)
+    {
         BQ_LOG_ERROR("gpu", "swapchain acquire failed: {}", SDL_GetError());
         SDL_SubmitGPUCommandBuffer(cmd);
         return false;
     }
-    if (!swapchain) { // minimised
+    if (!swapchain)
+    { // minimised
         SDL_SubmitGPUCommandBuffer(cmd);
         return false;
     }
@@ -704,15 +788,18 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
     m_stats.meshes = static_cast<u32>(m_meshes.size());
     m_stats.drawn = m_stats.culled = 0;
     m_stats.triangles = 0;
-    if (!m_meshes.empty()) {
+    if (!m_meshes.empty())
+    {
         const Frustum frustum(view.viewProj);
         struct Draw { float dist; const GpuMesh* mesh; glm::vec3 origin; };
         std::vector<Draw> draws;
         draws.reserve(m_meshes.size());
-        for (const auto& [c, m] : m_meshes) {
+        for (const auto& [c, m] : m_meshes)
+        {
             const glm::vec3 lo(static_cast<float>(c.x * kChunkSize), static_cast<float>(c.y * kChunkSize), static_cast<float>(c.z * kChunkSize));
             const glm::vec3 hi = lo + glm::vec3(static_cast<float>(kChunkSize));
-            if (!frustum.visible(lo, hi)) {
+            if (!frustum.visible(lo, hi))
+            {
                 ++m_stats.culled;
                 continue;
             }
@@ -720,7 +807,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
             const glm::vec3 d = centre - view.cameraPos;
             draws.push_back({glm::dot(d, d), &m, lo});
         }
-        std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b) { return a.dist < b.dist; });
+        std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b)
+            { return a.dist < b.dist; });
 
         ShadingUniforms su{};
         put(su.sunDir, view.sunDir, view.sunIntensity);
@@ -740,7 +828,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
         SDL_BindGPUFragmentSamplers(pass, 0, &atlasBinding, 1);
         SDL_GPUBuffer* storage[3] = {m_palette, m_lights, m_lookup};
         SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
-        for (const auto& d : draws) {
+        for (const auto& d : draws)
+        {
             const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
             SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
             SDL_GPUBufferBinding vb{m_pages[d.mesh->vertices.page].buffer, d.mesh->vertices.offset};
@@ -752,7 +841,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
             m_stats.triangles += d.mesh->indexCount / 3;
         }
     }
-    if (avatarCount > 0) {
+    if (avatarCount > 0)
+    {
         EntityShading es{};
         put(es.sunDir, view.sunDir, view.sunIntensity);
         put(es.sunColor, view.sunColor);
@@ -771,7 +861,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
     SDL_EndGPURenderPass(pass);
 
     // ---- Overlay pass (no depth) ------------------------------------------------------------
-    if (drawImgui) {
+    if (drawImgui)
+    {
         SDL_GPUColorTargetInfo ui{};
         ui.texture = swapchain;
         ui.load_op = SDL_GPU_LOADOP_LOAD;
@@ -786,7 +877,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui) {
     return true;
 }
 
-void Renderer::shutdown() {
+void Renderer::shutdown()
+{
     if (!m_device) return;
     SDL_WaitForGPUIdle(m_device);
     clearMeshes();

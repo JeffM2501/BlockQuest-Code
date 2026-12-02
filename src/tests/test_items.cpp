@@ -12,45 +12,53 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
 // Real shipped content, loaded once (blocks are needed to validate stations and props).
-struct Content {
+struct Content
+{
     vfs::AssetSystem assets;
     BlockRegistry blocks;
     ItemDatabase db;
     bool ok = false;
     std::string error;
-    Content() {
+    Content()
+    {
         if (!vfs::initAssetSystem(assets, CommandLine{})) return;
         blocks = BlockRegistry(parseBlockDefs(assets.vfs.readText("assets:/data/blocks/core.json").value_or("")).items);
         ok = db.load(assets.vfs, &blocks, &error);
     }
 };
 
-Content& content() {
+Content& content()
+{
     static Content c;
     return c;
 }
 
-const ItemDatabase& db() {
+const ItemDatabase& db()
+{
     REQUIRE_MESSAGE(content().ok, content().error);
     return content().db;
 }
 
-int slotOf(const Inventory& inv, const std::string& item, const std::string& variant = {}) {
+int slotOf(const Inventory& inv, const std::string& item, const std::string& variant = {})
+{
     for (int i = 0; i < kInventorySlots; ++i)
         if (const auto* s = std::get_if<ItemStack>(&inv.at(i)); s && s->item == item && s->variant == variant) return i;
     return -1;
 }
 
-int gearSlot(const Inventory& inv) {
+int gearSlot(const Inventory& inv)
+{
     for (int i = 0; i < kInventorySlots; ++i)
         if (std::holds_alternative<GearInstance>(inv.at(i))) return i;
     return -1;
 }
 
-GearInstance makeGear(const std::string& gear, std::vector<GearPartInstance> parts, int upgrade = 0, std::vector<std::string> affixes = {}) {
+GearInstance makeGear(const std::string& gear, std::vector<GearPartInstance> parts, int upgrade = 0, std::vector<std::string> affixes = {})
+{
     GearInstance g;
     g.uid = 1;
     g.gear = gear;
@@ -62,7 +70,8 @@ GearInstance makeGear(const std::string& gear, std::vector<GearPartInstance> par
 
 } // namespace
 
-TEST_CASE("items: shipped data loads and validates") {
+TEST_CASE("items: shipped data loads and validates")
+{
     const auto& d = db();
     CHECK(d.materials().size() == 12);     // + gravesteel and warden (Stage 5)
     CHECK(d.gearTemplates().size() == 13); // + bow and staff (Stage 4), Warden's Edge (Stage 5)
@@ -79,7 +88,8 @@ TEST_CASE("items: shipped data loads and validates") {
     CHECK(d.maxStack("iron_ore") == 64);
     CHECK(d.displayName("blade", "steel") == "Steel Blade");
     // Every equipment slot has at least one gear template.
-    for (int i = 0; i < kEquipSlots; ++i) {
+    for (int i = 0; i < kEquipSlots; ++i)
+    {
         bool found = false;
         for (const auto& g : d.gearTemplates()) found |= equipIndexFor(g.slot) == i || equipIndexFor(g.slot, true) == i;
         CHECK_MESSAGE(found, equipSlotName(i));
@@ -90,7 +100,8 @@ TEST_CASE("items: shipped data loads and validates") {
     CHECK(d.partByHash(ItemDatabase::hashId("nope")) == nullptr);
 }
 
-TEST_CASE("items: validation reports bad data") {
+TEST_CASE("items: validation reports bad data")
+{
     BlockRegistry blocks(parseBlockDefs(R"({"blocks":[{"id":0,"name":"air","solid":false,"render":"none"},{"id":1,"name":"workbench"}]})").items);
     ItemDatabase d;
     std::vector<std::string> errors;
@@ -104,9 +115,11 @@ TEST_CASE("items: validation reports bad data") {
                        { "id": "rune_x", "category": "rune", "affix": "nothing" },
                        { "id": "anvil", "category": "prop", "place_block": "anvil" } ],
         "recipes":   [ { "id": "r", "station": "forge", "inputs": [ { "item": "copper", "count": 1 } ], "outputs": [ { "item": "iron_ingot" } ] } ]
-    })", "test.json", errors);
+    })",
+        "test.json", errors);
     d.validate(&blocks, errors);
-    auto has = [&](const std::string& needle) {
+    auto has = [&](const std::string& needle)
+    {
         for (const auto& e : errors)
             if (e.find(needle) != std::string::npos) return true;
         return false;
@@ -132,7 +145,8 @@ TEST_CASE("items: validation reports bad data") {
     CHECK(!bad.empty());
 }
 
-TEST_CASE("items: gear stat pipeline") {
+TEST_CASE("items: gear stat pipeline")
+{
     const auto& d = db();
     // Iron blade + oak hilt, no guard: damage 2 + 6*1.3 = 9.8, attack speed 1.0 + 0.1, armor 0.5 (iron bonus).
     GearInstance sword = makeGear("sword", {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}});
@@ -152,7 +166,8 @@ TEST_CASE("items: gear stat pipeline") {
     CHECK(gearStats(sword, d)["light_radius"] == doctest::Approx(6.0));
 }
 
-TEST_CASE("items: player stats combine gear, percent affixes and clamps") {
+TEST_CASE("items: player stats combine gear, percent affixes and clamps")
+{
     const auto& d = db();
     const StatMap base = GameConfig{}.playerStats;
     REQUIRE(base.at("move_speed") == 1.0);
@@ -182,7 +197,8 @@ TEST_CASE("items: player stats combine gear, percent affixes and clamps") {
     CHECK(playerStats(fast, inv, d)["move_speed"] == doctest::Approx(3.0));
 }
 
-TEST_CASE("items: Lua stat and gather hooks") {
+TEST_CASE("items: Lua stat and gather hooks")
+{
     auto& c = content();
     REQUIRE(c.ok);
     script::ScriptHost host(c.assets.vfs);
@@ -204,7 +220,8 @@ TEST_CASE("items: Lua stat and gather hooks") {
 
     // Prospector doubles roughly a quarter of ore drops and never touches logs.
     int doubled = 0;
-    for (int i = 0; i < 1000; ++i) {
+    for (int i = 0; i < 1000; ++i)
+    {
         std::map<std::string, double> v{{"count", 1}};
         host.callHook("assets:/scripts/affixes/prospector.lua", "onGather", {{"player", 1.0}, {"item", std::string("iron_ore")}}, v);
         doubled += v["count"] == 2 ? 1 : 0;
@@ -220,7 +237,8 @@ TEST_CASE("items: Lua stat and gather hooks") {
     CHECK(t["seconds"] == doctest::Approx(1.2));
 }
 
-TEST_CASE("items: inventory add, take, move, split, merge") {
+TEST_CASE("items: inventory add, take, move, split, merge")
+{
     const auto& d = db();
     Inventory inv;
     CHECK(inv.add({"iron_ore", {}, 100}, d) == 0); // 64 + 36
@@ -262,7 +280,8 @@ TEST_CASE("items: inventory add, take, move, split, merge") {
     CHECK_FALSE(full.addGear(makeGear("ring", {})));
 }
 
-TEST_CASE("items: equip rules") {
+TEST_CASE("items: equip rules")
+{
     const auto& d = db();
     Inventory inv;
     inv.set(0, ItemStack{"coal", {}, 1});
@@ -292,7 +311,8 @@ TEST_CASE("items: equip rules") {
     CHECK(std::string(equipSlotName(8)) == "Amulet");
 }
 
-TEST_CASE("items: crafting is atomic") {
+TEST_CASE("items: crafting is atomic")
+{
     const auto& d = db();
     Inventory inv;
 
@@ -349,7 +369,8 @@ TEST_CASE("items: crafting is atomic") {
     CHECK(inv.gearAt(sword)->upgrade == kMaxUpgrade);
 }
 
-TEST_CASE("items: affixes respect the limit, duplicates and slots") {
+TEST_CASE("items: affixes respect the limit, duplicates and slots")
+{
     const auto& d = db();
     Inventory inv;
     REQUIRE(inv.addGear(makeGear("sword", {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}})));

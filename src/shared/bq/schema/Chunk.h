@@ -13,13 +13,15 @@
 #include <span>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 inline constexpr i32 kChunkSize = 32;
 inline constexpr i32 kChunkVolume = kChunkSize * kChunkSize * kChunkSize;
 inline constexpr u16 kChunkFormatVersion = 1;
 
-struct ChunkCoord {
+struct ChunkCoord
+{
     i32 x = 0, y = 0, z = 0;
     friend constexpr bool operator==(ChunkCoord, ChunkCoord) = default;
 };
@@ -29,19 +31,22 @@ enum class ChunkCompression : u8 { Raw = 0, Rle = 1 };
 // Storage is compact: a uniform chunk (all air, all stone) holds one value; otherwise voxels are
 // stored as u8 indices into a palette of up to 256 distinct values, falling back to raw u32s.
 // A typical terrain chunk costs ~32 KB instead of 128 KB. The wire/disk format is unaffected.
-class Chunk {
+class Chunk
+{
 public:
     explicit Chunk(ChunkCoord coord = {}, Voxel fillWith = Voxel::air()) : m_coord(coord), m_uniform(fillWith) {}
     // Builds a chunk from kChunkVolume voxels in index order, choosing the smallest storage.
     static Chunk fromVoxels(ChunkCoord coord, std::span<const Voxel> voxels);
 
     static constexpr i32 index(i32 x, i32 y, i32 z) { return x + z * kChunkSize + y * kChunkSize * kChunkSize; }
-    static constexpr bool inBounds(i32 x, i32 y, i32 z) {
+    static constexpr bool inBounds(i32 x, i32 y, i32 z)
+    {
         return x >= 0 && y >= 0 && z >= 0 && x < kChunkSize && y < kChunkSize && z < kChunkSize;
     }
 
     Voxel get(i32 x, i32 y, i32 z) const { return at(index(x, y, z)); }
-    Voxel at(i32 i) const {
+    Voxel at(i32 i) const
+    {
         if (!m_raw.empty()) return m_raw[static_cast<size_t>(i)];
         if (!m_indices.empty()) return m_palette[m_indices[static_cast<size_t>(i)]];
         return m_uniform;

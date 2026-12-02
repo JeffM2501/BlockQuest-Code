@@ -12,12 +12,14 @@
 #include <string>
 #include <vector>
 
-namespace bq::net {
+namespace bq::net
+{
 
 // S->C (reliable): you are now in another realm. Drop every entity and column and build the new
 // world: the overworld from the welcome seed, or dungeon `dungeonId` assembled from `seed`.
 enum class RealmKind : u8 { Overworld = 0, Dungeon = 1 };
-struct RealmChange {
+struct RealmChange
+{
     u32 realm = 0;
     u32 tick = 0;     // server tick of the change: snapshots from before it are ignored
     RealmKind kind = RealmKind::Overworld;
@@ -28,7 +30,8 @@ struct RealmChange {
 };
 
 // S->C (reliable): you're standing in a dungeon portal's group. countdown < 0 = you left it.
-struct PortalGroup {
+struct PortalGroup
+{
     std::string dungeonId;
     std::string name;
     f32 countdown = -1.0f;
@@ -37,7 +40,8 @@ struct PortalGroup {
 };
 
 // S->C (reliable): the dungeon's boss encounter, for the boss frame.
-struct EncounterState {
+struct EncounterState
+{
     NetId boss = 0;
     u8 phase = 0;     // 0 = not started
     bool sealed = false;
@@ -47,14 +51,16 @@ struct EncounterState {
 
 // S->C (reliable): a creature shouts (boss scripts' bq.say).
 inline constexpr size_t kMaxYellLength = 160;
-struct CreatureYell {
+struct CreatureYell
+{
     NetId creature = 0;
     std::string text;
 };
 
 // S->C (reliable, Dev servers only): a creature's current nav path, for the debug overlay.
 inline constexpr size_t kMaxDebugPathPoints = 48;
-struct DebugPath {
+struct DebugPath
+{
     NetId creature = 0;
     std::vector<glm::vec3> points;
 };

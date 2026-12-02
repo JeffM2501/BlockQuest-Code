@@ -6,30 +6,35 @@
 #include <cmath>
 #include <limits>
 
-namespace bq {
+namespace bq
+{
 
-namespace {
+namespace
+{
 constexpr float kEps = 1e-3f;
 } // namespace
 
-ShapeGeom VoxelCollision::geomAt(i32 x, i32 y, i32 z) const {
+ShapeGeom VoxelCollision::geomAt(i32 x, i32 y, i32 z) const
+{
     const Voxel v = m_sampler.voxelAt(x, y, z);
     if (v.isEmpty()) return ShapeGeom{};
     return m_blocks ? m_blocks->collisionGeom(v) : shapeGeom(v);
 }
 
-bool VoxelCollision::overlapsSolid(const Aabb& box) const {
+bool VoxelCollision::overlapsSolid(const Aabb& box) const
+{
     const i32 x0 = floorToInt(box.min.x + kEps), x1 = floorToInt(box.max.x - kEps);
     const i32 y0 = floorToInt(box.min.y + kEps), y1 = floorToInt(box.max.y - kEps);
     const i32 z0 = floorToInt(box.min.z + kEps), z1 = floorToInt(box.max.z - kEps);
     for (i32 y = y0; y <= y1; ++y)
         for (i32 z = z0; z <= z1; ++z)
-            for (i32 x = x0; x <= x1; ++x) {
+            for (i32 x = x0; x <= x1; ++x)
+            {
                 const ShapeGeom g = geomAt(x, y, z);
                 if (g.empty) continue;
                 const float top = static_cast<float>(y) +
-                                  maxSurfaceHeightInRect(g, box.min.x - static_cast<float>(x), box.max.x - static_cast<float>(x),
-                                                         box.min.z - static_cast<float>(z), box.max.z - static_cast<float>(z));
+                    maxSurfaceHeightInRect(g, box.min.x - static_cast<float>(x), box.max.x - static_cast<float>(x),
+                        box.min.z - static_cast<float>(z), box.max.z - static_cast<float>(z));
                 const float bottom = static_cast<float>(y);
                 if (top > box.min.y + kEps && bottom < box.max.y - kEps) return true;
             }
@@ -37,37 +42,41 @@ bool VoxelCollision::overlapsSolid(const Aabb& box) const {
 }
 
 std::optional<float> VoxelCollision::highestSurface(float x0f, float x1f, float z0f, float z1f, float yLo,
-                                                    float yHi) const {
+    float yHi) const
+{
     const i32 x0 = floorToInt(x0f + kEps), x1 = floorToInt(x1f - kEps);
     const i32 z0 = floorToInt(z0f + kEps), z1 = floorToInt(z1f - kEps);
     const i32 y0 = floorToInt(yLo), y1 = floorToInt(yHi - kEps);
     std::optional<float> best;
     for (i32 y = y0; y <= y1; ++y)
         for (i32 z = z0; z <= z1; ++z)
-            for (i32 x = x0; x <= x1; ++x) {
+            for (i32 x = x0; x <= x1; ++x)
+            {
                 const ShapeGeom g = geomAt(x, y, z);
                 if (g.empty) continue;
                 const float top = static_cast<float>(y) +
-                                  maxSurfaceHeightInRect(g, x0f - static_cast<float>(x), x1f - static_cast<float>(x),
-                                                         z0f - static_cast<float>(z), z1f - static_cast<float>(z));
+                    maxSurfaceHeightInRect(g, x0f - static_cast<float>(x), x1f - static_cast<float>(x),
+                        z0f - static_cast<float>(z), z1f - static_cast<float>(z));
                 if (top > yLo + kEps && static_cast<float>(y) < yHi - kEps) best = std::max(best.value_or(top), top);
             }
     return best;
 }
 
-bool VoxelCollision::slopeEntryWalkable(const Aabb& box, float feetY, float stepHeight, Face entryFace) const {
+bool VoxelCollision::slopeEntryWalkable(const Aabb& box, float feetY, float stepHeight, Face entryFace) const
+{
     const i32 x0 = floorToInt(box.min.x + kEps), x1 = floorToInt(box.max.x - kEps);
     const i32 z0 = floorToInt(box.min.z + kEps), z1 = floorToInt(box.max.z - kEps);
     const i32 y0 = floorToInt(feetY + kEps), y1 = floorToInt(box.max.y - kEps);
     bool anySlope = false;
     for (i32 y = y0; y <= y1; ++y)
         for (i32 z = z0; z <= z1; ++z)
-            for (i32 x = x0; x <= x1; ++x) {
+            for (i32 x = x0; x <= x1; ++x)
+            {
                 const ShapeGeom g = geomAt(x, y, z);
                 if (g.empty) continue;
                 const float top = static_cast<float>(y) +
-                                  maxSurfaceHeightInRect(g, box.min.x - static_cast<float>(x), box.max.x - static_cast<float>(x),
-                                                         box.min.z - static_cast<float>(z), box.max.z - static_cast<float>(z));
+                    maxSurfaceHeightInRect(g, box.min.x - static_cast<float>(x), box.max.x - static_cast<float>(x),
+                        box.min.z - static_cast<float>(z), box.max.z - static_cast<float>(z));
                 if (top <= feetY + stepHeight + kEps) continue; // low enough to step anyway
                 if (g.flatTop()) return false;                   // full block / partial: a real wall
                 if (static_cast<float>(y) > feetY + 0.05f) return false; // slope sitting higher up
@@ -78,9 +87,11 @@ bool VoxelCollision::slopeEntryWalkable(const Aabb& box, float feetY, float step
     return anySlope;
 }
 
-std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop, float maxDrop) const {
+std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop, float maxDrop) const
+{
     const i32 cx = floorToInt(x), cz = floorToInt(z);
-    for (i32 y = floorToInt(yTop); static_cast<float>(y) >= yTop - maxDrop - 1.0f; --y) {
+    for (i32 y = floorToInt(yTop); static_cast<float>(y) >= yTop - maxDrop - 1.0f; --y)
+    {
         const ShapeGeom g = geomAt(cx, y, cz);
         if (g.empty) continue;
         const float top = static_cast<float>(y) + surfaceHeight(g, x - static_cast<float>(cx), z - static_cast<float>(cz));
@@ -90,7 +101,8 @@ std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop
     return std::nullopt;
 }
 
-std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm::vec3& dirIn, float maxDistance, bool solidOnly) const {
+std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm::vec3& dirIn, float maxDistance, bool solidOnly) const
+{
     const float len = glm::length(dirIn);
     if (len < 1e-6f) return std::nullopt;
     const glm::vec3 dir = dirIn / len;
@@ -99,11 +111,15 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
     const glm::ivec3 step{dir.x > 0 ? 1 : -1, dir.y > 0 ? 1 : -1, dir.z > 0 ? 1 : -1};
     constexpr float inf = std::numeric_limits<float>::infinity();
     glm::vec3 tDelta, tMax;
-    for (int a = 0; a < 3; ++a) {
-        if (std::abs(dir[a]) < 1e-9f) {
+    for (int a = 0; a < 3; ++a)
+    {
+        if (std::abs(dir[a]) < 1e-9f)
+        {
             tDelta[a] = inf;
             tMax[a] = inf;
-        } else {
+        }
+        else
+        {
             tDelta[a] = std::abs(1.0f / dir[a]);
             const float boundary = static_cast<float>(cell[a]) + (step[a] > 0 ? 1.0f : 0.0f);
             tMax[a] = (boundary - origin[a]) / dir[a];
@@ -112,25 +128,26 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
 
     glm::ivec3 enteredNormal{0};
     float tEnter = 0.0f;
-    while (tEnter <= maxDistance) {
+    while (tEnter <= maxDistance)
+    {
         const Voxel v = m_sampler.voxelAt(cell.x, cell.y, cell.z);
         // Decoration (replaceable foliage) doesn't stop the ray: you aim through grass.
         const ShapeGeom solid = solidOnly && !v.isEmpty() ? (m_blocks ? m_blocks->collisionGeom(v) : shapeGeom(v)) : ShapeGeom{};
-        const bool rendered = solidOnly ? !solid.empty
-                                        : !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None &&
-                                                                        !m_blocks->def(v.material()).replaceable));
-        if (rendered) {
-            const ShapeGeom g = solidOnly ? solid
-                              : (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube) ? shapeGeom(Voxel::make(v.material()))
-                                                                                                  : shapeGeom(v);
+        const bool rendered = solidOnly ? !solid.empty : !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None && !m_blocks->def(v.material()).replaceable));
+        if (rendered)
+        {
+            const ShapeGeom g = solidOnly ? solid : (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube) ? shapeGeom(Voxel::make(v.material())) :
+                                                                                                                        shapeGeom(v);
             const float tExit = std::min({tMax.x, tMax.y, tMax.z, maxDistance});
             if (g.isFullCube()) return RayHit{cell, enteredNormal, tEnter, v};
             // Non-cube shapes: march through the cell and test against the surface.
             constexpr int kSamples = 16;
-            for (int i = 0; i <= kSamples; ++i) {
+            for (int i = 0; i <= kSamples; ++i)
+            {
                 const float t = tEnter + (tExit - tEnter) * (static_cast<float>(i) / kSamples);
                 const glm::vec3 p = origin + dir * t - glm::vec3(cell);
-                if (p.y <= surfaceHeight(g, p.x, p.z) + 1e-4f) {
+                if (p.y <= surfaceHeight(g, p.x, p.z) + 1e-4f)
+                {
                     const glm::ivec3 n = i == 0 ? enteredNormal : glm::ivec3{0, 1, 0};
                     return RayHit{cell, n, t, v};
                 }

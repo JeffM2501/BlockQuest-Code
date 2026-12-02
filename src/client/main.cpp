@@ -8,7 +8,8 @@
 
 #include <SDL3/SDL_main.h> // provides WinMain for the Release (windowed) build
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv)
+{
     bq::CommandLine cli(argc, argv);
     if (cli.getOr("log", "") == "debug") bq::log::setMinLevel(bq::log::Level::Debug);
     bq::client::ClientApp app(cli);

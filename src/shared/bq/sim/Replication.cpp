@@ -5,13 +5,16 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
 void SpatialGrid::insert(net::NetId id, const glm::vec3& p) { m_cells[key(cellOf(p.x), cellOf(p.z))].push_back(id); }
 
-namespace {
+namespace
+{
 
-float flatDistance(const glm::vec3& a, const glm::vec3& b) {
+float flatDistance(const glm::vec3& a, const glm::vec3& b)
+{
     const float dx = a.x - b.x, dz = a.z - b.z;
     return std::sqrt(dx * dx + dz * dz);
 }
@@ -19,7 +22,8 @@ float flatDistance(const glm::vec3& a, const glm::vec3& b) {
 } // namespace
 
 ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, ReplicatedEntity>& entities, const SpatialGrid& grid,
-                                     const net::Snapshot& selfHeader, double now, const ReplicationConfig& cfg) {
+    const net::Snapshot& selfHeader, double now, const ReplicationConfig& cfg)
+{
     ReplicationOutput out;
     const glm::vec3 centre = selfHeader.selfPosition;
 
@@ -29,16 +33,21 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
     m_forgotten.clear();
 
     const float leaveRadius = cfg.aoiRadius + cfg.hysteresis;
-    for (auto it = m_known.begin(); it != m_known.end();) {
+    for (auto it = m_known.begin(); it != m_known.end();)
+    {
         auto e = entities.find(it->first);
-        if (e == entities.end() || flatDistance(e->second.position, centre) > leaveRadius) {
+        if (e == entities.end() || flatDistance(e->second.position, centre) > leaveRadius)
+        {
             out.reliable.push_back(net::encode(net::EntityDespawn{it->first}));
             it = m_known.erase(it);
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
-    grid.query(centre, cfg.aoiRadius, [&](net::NetId id) {
+    grid.query(centre, cfg.aoiRadius, [&](net::NetId id)
+        {
         if (id == m_self || m_known.contains(id)) return;
         const auto& e = entities.at(id);
         if (flatDistance(e.position, centre) > cfg.aoiRadius) return;
@@ -51,8 +60,7 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         k.sentHealth = e.health;
         k.sentState = e.state;
         k.sentAt = now;
-        m_known.emplace(id, k);
-    });
+        m_known.emplace(id, k); });
 
     // ---- snapshot: own state + budgeted entity updates -----------------------------------------
     net::Snapshot head = selfHeader;
@@ -63,10 +71,11 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
     std::vector<Candidate> candidates;
     candidates.reserve(m_known.size());
     double oldest = 0.0;
-    for (auto& [id, k] : m_known) {
+    for (auto& [id, k] : m_known)
+    {
         const auto& e = entities.at(id);
         const bool changed = glm::length(e.position - k.sentPos) > 1.0f / 64.0f || std::abs(std::remainder(e.yaw - k.sentYaw, 6.2831853f)) > 0.02f ||
-                             e.flags != k.sentFlags || e.health != k.sentHealth || e.state != k.sentState;
+            e.flags != k.sentFlags || e.health != k.sentHealth || e.state != k.sentState;
         const bool combat = e.health != k.sentHealth || e.state != k.sentState; // hits and telegraphs can't wait
         const bool refresh = now - k.sentAt >= cfg.refreshSeconds;
         oldest = std::max(oldest, now - k.sentAt);
@@ -76,14 +85,15 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         if (combat) k.priority += 40.0f;
         candidates.push_back({id, k.priority});
     }
-    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b) {
-        return a.priority != b.priority ? a.priority > b.priority : a.id < b.id;
-    });
+    std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
+        { return a.priority != b.priority ? a.priority > b.priority : a.id < b.id; });
 
     const size_t limit = out.snapshot.size() + cfg.budgetBytes;
     u32 sent = 0, skipped = 0;
-    for (const auto& c : candidates) {
-        if (out.snapshot.size() + net::kEntityUpdateBytes > limit) {
+    for (const auto& c : candidates)
+    {
+        if (out.snapshot.size() + net::kEntityUpdateBytes > limit)
+        {
             ++skipped;
             continue;
         }

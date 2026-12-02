@@ -7,17 +7,21 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-struct GridSampler : VoxelSampler {
+struct GridSampler : VoxelSampler
+{
     std::unordered_map<ChunkCoord, Voxel, ChunkCoordHash> cells;
-    Voxel voxelAt(i32 x, i32 y, i32 z) const override {
+    Voxel voxelAt(i32 x, i32 y, i32 z) const override
+    {
         auto it = cells.find(ChunkCoord{x, y, z});
         return it == cells.end() ? Voxel::air() : it->second;
     }
     void set(i32 x, i32 y, i32 z, Voxel v) { cells[ChunkCoord{x, y, z}] = v; }
     // Flat floor: top surface at y = 0 over [-r, r].
-    void floor(i32 r) {
+    void floor(i32 r)
+    {
         for (i32 x = -r; x <= r; ++x)
             for (i32 z = -r; z <= r; ++z) set(x, -1, z, Voxel::make(1));
     }
@@ -26,7 +30,8 @@ struct GridSampler : VoxelSampler {
 Voxel partial(HeightLevel h) { return Voxel::make(1, VoxelShape::Partial, h); }
 
 // Walk east for `seconds` at 60 Hz. Returns the final state.
-CharacterState walkEast(const VoxelCollision& world, glm::vec3 start, float seconds, bool jump = false) {
+CharacterState walkEast(const VoxelCollision& world, glm::vec3 start, float seconds, bool jump = false)
+{
     CharacterState s;
     s.position = start;
     CharacterInput in;
@@ -35,7 +40,8 @@ CharacterState walkEast(const VoxelCollision& world, glm::vec3 start, float seco
     const float dt = 1.0f / 60.0f;
     // settle
     for (int i = 0; i < 10; ++i) stepCharacter(s, CharacterInput{}, dt, world);
-    for (int i = 0; i < static_cast<int>(seconds * 60.0f); ++i) {
+    for (int i = 0; i < static_cast<int>(seconds * 60.0f); ++i)
+    {
         in.jump = jump;
         stepCharacter(s, in, dt, world);
     }
@@ -44,7 +50,8 @@ CharacterState walkEast(const VoxelCollision& world, glm::vec3 start, float seco
 
 } // namespace
 
-TEST_CASE("AABB overlap respects partial and ramp height fields") {
+TEST_CASE("AABB overlap respects partial and ramp height fields")
+{
     GridSampler g;
     g.set(0, 0, 0, partial(HeightLevel::Half));
     VoxelCollision c(g, nullptr);
@@ -61,7 +68,8 @@ TEST_CASE("AABB overlap respects partial and ramp height fields") {
     CHECK(*top == doctest::Approx(0.5f));
 }
 
-TEST_CASE("Character stands on flat ground") {
+TEST_CASE("Character stands on flat ground")
+{
     GridSampler g;
     g.floor(8);
     VoxelCollision c(g, nullptr);
@@ -72,26 +80,32 @@ TEST_CASE("Character stands on flat ground") {
     CHECK(s.position.y == doctest::Approx(0.0f).epsilon(0.001));
 }
 
-TEST_CASE("Character auto-steps 0.25 m and 0.5 m partials but not 0.75 m") {
+TEST_CASE("Character auto-steps 0.25 m and 0.5 m partials but not 0.75 m")
+{
     for (auto [level, climbs] : {std::pair{HeightLevel::Quarter, true}, std::pair{HeightLevel::Half, true},
-                                 std::pair{HeightLevel::ThreeQuarter, false}}) {
+             std::pair{HeightLevel::ThreeQuarter, false}})
+    {
         GridSampler g;
         g.floor(16);
         for (i32 x = 3; x <= 10; ++x)
             for (i32 z = -3; z <= 3; ++z) g.set(x, 0, z, partial(level));
         VoxelCollision c(g, nullptr);
         const CharacterState s = walkEast(c, {0.5f, 0.0f, 0.5f}, 1.5f);
-        if (climbs) {
+        if (climbs)
+        {
             CHECK(s.position.x > 4.0f);
             CHECK(s.position.y == doctest::Approx(0.25f * (static_cast<float>(level) + 1.0f)).epsilon(0.01));
-        } else {
+        }
+        else
+        {
             CHECK(s.position.x < 3.0f);
             CHECK(s.position.y == doctest::Approx(0.0f).epsilon(0.01));
         }
     }
 }
 
-TEST_CASE("Character jumps onto a 0.75 m step") {
+TEST_CASE("Character jumps onto a 0.75 m step")
+{
     GridSampler g;
     g.floor(16);
     for (i32 x = 3; x <= 10; ++x)
@@ -101,13 +115,16 @@ TEST_CASE("Character jumps onto a 0.75 m step") {
     CHECK(s.position.x > 4.0f);
 }
 
-TEST_CASE("Character walks up a ramp staircase without jumping and back down") {
+TEST_CASE("Character walks up a ramp staircase without jumping and back down")
+{
     // A line of east-facing ramps, each one block higher than the last, with solid fill below.
     GridSampler g;
     g.floor(32);
-    for (i32 i = 0; i < 6; ++i) {
+    for (i32 i = 0; i < 6; ++i)
+    {
         const i32 x = 3 + i;
-        for (i32 z = -2; z <= 2; ++z) {
+        for (i32 z = -2; z <= 2; ++z)
+        {
             for (i32 y = 0; y < i; ++y) g.set(x, y, z, Voxel::make(1));
             g.set(x, i, z, Voxel::make(1, VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
         }
@@ -129,7 +146,8 @@ TEST_CASE("Character walks up a ramp staircase without jumping and back down") {
     in.yaw = -1.5707963f;
     in.move = {0.0f, 1.0f};
     bool alwaysGrounded = true;
-    for (int i = 0; i < 200; ++i) {
+    for (int i = 0; i < 200; ++i)
+    {
         stepCharacter(s, in, 1.0f / 60.0f, c);
         if (s.position.x > 3.5f && s.position.x < 8.5f && !s.onGround) alwaysGrounded = false;
     }
@@ -138,7 +156,8 @@ TEST_CASE("Character walks up a ramp staircase without jumping and back down") {
     CHECK(s.position.y == doctest::Approx(0.0f).epsilon(0.01));
 }
 
-TEST_CASE("Character is blocked by a full-block wall") {
+TEST_CASE("Character is blocked by a full-block wall")
+{
     GridSampler g;
     g.floor(16);
     for (i32 z = -3; z <= 3; ++z) g.set(4, 0, z, Voxel::make(1));
@@ -148,7 +167,8 @@ TEST_CASE("Character is blocked by a full-block wall") {
     CHECK(s.position.x > 3.5f); // walked right up to it
 }
 
-TEST_CASE("Character crosses chunk borders on negative coordinates") {
+TEST_CASE("Character crosses chunk borders on negative coordinates")
+{
     GridSampler g;
     for (i32 x = -40; x <= 0; ++x)
         for (i32 z = -2; z <= 2; ++z) g.set(x, -1, z, Voxel::make(1));
@@ -164,7 +184,8 @@ TEST_CASE("Character crosses chunk borders on negative coordinates") {
     CHECK(s.position.y == doctest::Approx(0.0f).epsilon(0.01));
 }
 
-TEST_CASE("Raycast hits full and partial blocks") {
+TEST_CASE("Raycast hits full and partial blocks")
+{
     GridSampler g;
     g.set(5, 0, 0, Voxel::make(1));
     g.set(2, 0, 3, partial(HeightLevel::Quarter));
@@ -184,7 +205,8 @@ TEST_CASE("Raycast hits full and partial blocks") {
     CHECK(down->distance == doctest::Approx(2.75f).epsilon(0.05));
 }
 
-TEST_CASE("Character climbs onto a ramp from its side but not up its back") {
+TEST_CASE("Character climbs onto a ramp from its side but not up its back")
+{
     // A north-rising ramp row at x = 3, entered from the west: its west face is a triangle (low at
     // the south end), so the character steps onto the slope.
     GridSampler g;

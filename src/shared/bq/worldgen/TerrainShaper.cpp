@@ -4,32 +4,40 @@
 
 #include <algorithm>
 
-namespace bq {
+namespace bq
+{
 
 TerrainShaper::TerrainShaper(u64 seed, const WorldGenData& data)
-    : m_seed(seed), m_data(data), m_seedT(gen::subSeed(seed, 0x7E3D)), m_seedM(gen::subSeed(seed, 0x3015)),
-      m_seedRoll(gen::subSeed(seed, 0x2011)), m_seedDetail(gen::subSeed(seed, 0xDE7A)), m_seedRidge(gen::subSeed(seed, 0x21D6)) {}
+    : m_seed(seed), m_data(data), m_seedT(gen::subSeed(seed, 0x7E3D)), m_seedM(gen::subSeed(seed, 0x3015)), m_seedRoll(gen::subSeed(seed, 0x2011)), m_seedDetail(gen::subSeed(seed, 0xDE7A)), m_seedRidge(gen::subSeed(seed, 0x21D6)) {}
 
-void TerrainShaper::climate(float x, float z, float& t, float& m) const {
+void TerrainShaper::climate(float x, float z, float& t, float& m) const
+{
     const float s = 1.0f / m_data.params.climateScale;
     t = std::clamp(gen::fbm2(m_seedT, x * s, z * s, 3) * 1.6f, -1.0f, 1.0f);
     m = std::clamp(gen::fbm2(m_seedM, x * s + 31.7f, z * s - 12.3f, 3) * 1.6f, -1.0f, 1.0f);
 }
 
-int TerrainShaper::biomeAt(float x, float z) const {
+int TerrainShaper::biomeAt(float x, float z) const
+{
     float t, m;
     climate(x, z, t, m);
     int best = 0;
     float bestD = 1e30f;
-    for (size_t i = 0; i < m_data.biomes.size(); ++i) {
+    for (size_t i = 0; i < m_data.biomes.size(); ++i)
+    {
         const float dt = t - m_data.biomes[i].temperature, dm = m - m_data.biomes[i].moisture;
         const float d = dt * dt + dm * dm;
-        if (d < bestD) { bestD = d; best = static_cast<int>(i); }
+        if (d < bestD)
+        {
+            bestD = d;
+            best = static_cast<int>(i);
+        }
     }
     return best;
 }
 
-TerrainSample TerrainShaper::sample(float x, float z) const {
+TerrainSample TerrainShaper::sample(float x, float z) const
+{
     const auto& biomes = m_data.biomes;
     const auto& p = m_data.params;
     float t, m;
@@ -41,15 +49,21 @@ TerrainSample TerrainShaper::sample(float x, float z) const {
     const size_t n = std::min<size_t>(biomes.size(), 32);
     float dMin = 1e30f;
     int nearest = 0;
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
+    {
         const float dt = t - biomes[i].temperature, dm = m - biomes[i].moisture;
         dist[i] = dt * dt + dm * dm;
-        if (dist[i] < dMin) { dMin = dist[i]; nearest = static_cast<int>(i); }
+        if (dist[i] < dMin)
+        {
+            dMin = dist[i];
+            nearest = static_cast<int>(i);
+        }
     }
 
     float wSum = 0.0f, base = 0.0f, roll = 0.0f, detail = 0.0f, ridge = 0.0f;
     const float band = p.biomeBlend * p.biomeBlend;
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
+    {
         float w = 1.0f - (dist[i] - dMin) / band;
         if (w <= 0.0f) continue;
         w = w * w;

@@ -6,9 +6,11 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-class CommandLine {
+class CommandLine
+{
 public:
     CommandLine() = default;
     CommandLine(int argc, char** argv);

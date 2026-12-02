@@ -11,10 +11,12 @@
 #include <string>
 #include <vector>
 
-namespace bq::net {
+namespace bq::net
+{
 
 // ---- client -> server -----------------------------------------------------------------------
-struct CastRequest {
+struct CastRequest
+{
     u32 seq = 0;            // client counter, echoed in the CastEvent so prediction can match it
     u32 ability = 0;        // hash
     u32 viewTick = 0;       // server tick the client was rendering (lag compensation)
@@ -26,7 +28,8 @@ struct CastRequest {
 // ---- server -> client -----------------------------------------------------------------------
 enum class CastPhase : u8 { Start = 0, Complete = 1, Interrupt = 2, Rejected = 3 };
 
-struct CastEvent {
+struct CastEvent
+{
     NetId caster = 0;
     u32 ability = 0;
     CastPhase phase = CastPhase::Start;
@@ -37,17 +40,20 @@ struct CastEvent {
     std::string reason;     // Rejected: why ("not enough mana", "out of range")
 };
 
-struct CombatEvent {
+struct CombatEvent
+{
     NetId source = 0, target = 0;
     u32 what = 0;           // ability or status hash (0 = creature attack)
     u8 kind = 0;            // HitKind
     f32 amount = 0.0f;
 };
-struct CombatEvents {
+struct CombatEvents
+{
     std::vector<CombatEvent> events; // at most 64 per message
 };
 
-struct ProjectileSpawn {
+struct ProjectileSpawn
+{
     u32 id = 0;
     NetId owner = 0;
     u32 ability = 0;
@@ -55,28 +61,33 @@ struct ProjectileSpawn {
     f32 gravity = 0.0f;
     f32 maxDistance = 0.0f;
 };
-struct ProjectileEnd {
+struct ProjectileEnd
+{
     u32 id = 0;
     glm::vec3 position{0.0f};
     NetId hit = 0; // entity hit (0 = terrain or out of range)
 };
 
-struct StatusEntry {
+struct StatusEntry
+{
     u32 status = 0;
     u8 stacks = 1;
     f32 remaining = 0.0f, duration = 0.0f;
 };
-struct StatusUpdate {
+struct StatusUpdate
+{
     NetId entity = 0;
     std::vector<StatusEntry> statuses; // the full set (at most 32)
 };
 
-struct CooldownEntry {
+struct CooldownEntry
+{
     u32 ability = 0;
     f32 remaining = 0.0f, total = 0.0f;
 };
 enum CharacterFlag : u8 { kCharNeedsClass = 1 << 0, kCharCanSpecialize = 1 << 1, kCharDevCommands = 1 << 2 };
-struct CharacterState {
+struct CharacterState
+{
     u32 cls = 0, spec = 0;  // class hashes (0 = none yet)
     u8 level = 1;
     u32 xp = 0, xpToNext = 0;

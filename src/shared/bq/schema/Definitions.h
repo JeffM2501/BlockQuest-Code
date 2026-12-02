@@ -11,10 +11,12 @@
 #include <string_view>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 // ---- game.json --------------------------------------------------------------------
-struct NetworkConfig {
+struct NetworkConfig
+{
     float aoiRadius = 128.0f;          // metres: players see entities within this
     u32 snapshotBudgetBytes = 1100;    // entity-update bytes per client per tick
     u8 streamRadiusMax = 12;           // chunk columns streamed around a player (cap)
@@ -25,7 +27,8 @@ struct NetworkConfig {
 };
 
 // Pass/fail targets for scripts/run_load_test.ps1 (Stage 2 Definition of Done).
-struct LoadTestTargets {
+struct LoadTestTargets
+{
     double tickAvgMs = 10.0;
     double tickP99Ms = 25.0;
     double downKBps = 32.0;  // per player, steady state
@@ -33,7 +36,8 @@ struct LoadTestTargets {
     double clientFrameP99Ms = 16.7;
 };
 
-struct GameConfig {
+struct GameConfig
+{
     std::string name = "BlockQuest";
     u32 protocolVersion = 1;
     u16 defaultPort = 27015;
@@ -44,12 +48,12 @@ struct GameConfig {
     LoadTestTargets loadTest;
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
-                                              {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
-                                              {"armor", 0.0},        {"attack_speed", 1.0},
+        {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
+        {"armor", 0.0}, {"attack_speed", 1.0},
                                               // Stage 4 combat.
-                                              {"max_stamina", 100.0}, {"max_mana", 100.0}, {"stamina_regen", 12.0},
-                                              {"mana_regen", 3.0},    {"spell_power", 0.0}, {"healing_power", 0.0},
-                                              {"crit_chance", 0.05},  {"block_power", 0.4}, {"ward", 0.0}};
+        {"max_stamina", 100.0}, {"max_mana", 100.0}, {"stamina_regen", 12.0},
+        {"mana_regen", 3.0}, {"spell_power", 0.0}, {"healing_power", 0.0},
+        {"crit_chance", 0.05}, {"block_power", 0.4}, {"ward", 0.0}};
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------
@@ -61,7 +65,8 @@ enum class BlockRender : u8 { None, Cube, Post, Cross };
 enum class TextureFace : u8 { East = 0, West = 1, Top = 2, Bottom = 3, South = 4, North = 5, Slope = 6, Cross = 7 };
 inline constexpr int kTextureFaces = 8;
 
-struct BlockLight {
+struct BlockLight
+{
     float color[3] = {1.0f, 0.8f, 0.5f}; // linear RGB
     float radius = 8.0f;                 // metres; no light beyond this
     float intensity = 1.0f;
@@ -70,12 +75,14 @@ struct BlockLight {
 
 // Gatherable node (Stage 3): hold E on the block to harvest it. The node turns into `depleted`
 // and grows back after `regrowSeconds` (server-side timer).
-struct GatherDrop {
+struct GatherDrop
+{
     std::string item;
     u32 min = 1, max = 1;
     float chance = 1.0f;
 };
-struct GatherDef {
+struct GatherDef
+{
     std::vector<GatherDrop> drops;
     float seconds = 1.5f;          // base time with gather_speed 1
     std::string depleted = "air";  // block the node becomes
@@ -85,13 +92,15 @@ struct GatherDef {
 };
 // Loot container (Stage 3): use (E) to roll `table` (assets:/data/loot/<table>.json) into the
 // player's bag; the block becomes `opened` and refills after `refillSeconds`.
-struct LootSourceDef {
+struct LootSourceDef
+{
     std::string table;
     std::string opened;
     float refillSeconds = 600.0f;
 };
 
-struct BlockDef {
+struct BlockDef
+{
     MaterialId id = 0;
     std::string name;
     bool solid = true;           // collides with players/creatures
@@ -108,7 +117,8 @@ struct BlockDef {
     bool replaceable = false;    // decoration (grass, flowers): raycasts pass through, props replace it
     std::optional<GatherDef> gather;
     std::optional<LootSourceDef> loot;
-    bool hasTextures() const {
+    bool hasTextures() const
+    {
         for (const auto& t : faceTextures)
             if (!t.empty()) return true;
         return false;
@@ -118,13 +128,14 @@ struct BlockDef {
 // Resolve a `textures` object ({ "all", "sides", "top", "bottom", "north"... , "slope" }) into
 // per-face ids. Returns an error string for unknown keys or non-string values.
 std::string resolveFaceTextures(const std::vector<std::pair<std::string, std::string>>& keys,
-                                std::array<std::string, kTextureFaces>& out);
+    std::array<std::string, kTextureFaces>& out);
 
 // Equipment slots (gear templates live in bq/items/ItemData.h).
 enum class EquipSlot : u8 { None, Weapon, Offhand, Helm, Chest, Legs, Boots, Ring, Amulet };
 
 template <class T>
-struct ParseResult {
+struct ParseResult
+{
     std::vector<T> items;
     std::vector<std::string> errors;
     bool ok() const { return errors.empty(); }

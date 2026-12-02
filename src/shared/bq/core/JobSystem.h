@@ -12,9 +12,11 @@
 #include <thread>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-class JobSystem {
+class JobSystem
+{
 public:
     // workers = 0 picks hardware_concurrency - 1 (at least 1).
     explicit JobSystem(u32 workers = 0);

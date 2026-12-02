@@ -4,9 +4,11 @@
 
 #include <filesystem>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-class LooseFileSource final : public IFileSource {
+class LooseFileSource final : public IFileSource
+{
 public:
     explicit LooseFileSource(std::filesystem::path root);
 

@@ -7,17 +7,21 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq {
+namespace bq
+{
 
-namespace {
+namespace
+{
 constexpr double kPi = 3.14159265358979323846;
 
-double stat(const StatMap& s, const char* k, double def = 0.0) {
+double stat(const StatMap& s, const char* k, double def = 0.0)
+{
     auto it = s.find(k);
     return it == s.end() ? def : it->second;
 }
 
-float wrapAngle(float a) {
+float wrapAngle(float a)
+{
     while (a > static_cast<float>(kPi)) a -= static_cast<float>(2.0 * kPi);
     while (a < -static_cast<float>(kPi)) a += static_cast<float>(2.0 * kPi);
     return a;
@@ -26,31 +30,38 @@ float wrapAngle(float a) {
 
 // ---- damage and healing ---------------------------------------------------------------------
 
-double mitigation(double resist, int attackerLevel) {
+double mitigation(double resist, int attackerLevel)
+{
     if (resist <= 0.0) return 0.0;
     return resist / (resist + 50.0 + 10.0 * static_cast<double>(std::max(1, attackerLevel)));
 }
 
-HitResult computeHit(const HitInput& in) {
+HitResult computeHit(const HitInput& in)
+{
     HitResult r;
     const bool crit = in.roll < std::clamp(in.critChance, 0.0, 1.0);
     double amount = std::max(0.0, in.power + in.coeff * std::max(0.0, in.attackerStat));
     if (crit) amount *= kCritMultiplier;
-    if (in.heal) {
+    if (in.heal)
+    {
         r.amount = amount;
         r.kind = crit ? HitKind::HealCrit : HitKind::Heal;
         return r;
     }
-    if (in.invulnerable) {
+    if (in.invulnerable)
+    {
         r.kind = HitKind::Dodged;
         return r;
     }
     amount *= std::max(0.0, in.damageDoneMult);
     amount *= 1.0 - mitigation(in.resist, in.attackerLevel);
-    if (in.blocked && in.type == DamageType::Physical) {
+    if (in.blocked && in.type == DamageType::Physical)
+    {
         amount *= 1.0 - std::clamp(in.blockPower, 0.0, 0.9);
         r.kind = HitKind::Blocked;
-    } else {
+    }
+    else
+    {
         r.kind = crit ? HitKind::Crit : HitKind::Hit;
     }
     amount *= std::max(0.0, in.damageTakenMult);
@@ -58,11 +69,13 @@ HitResult computeHit(const HitInput& in) {
     return r;
 }
 
-bool insideBlockArc(const glm::vec3& defenderPos, float defenderYaw, const glm::vec3& attackerPos) {
+bool insideBlockArc(const glm::vec3& defenderPos, float defenderYaw, const glm::vec3& attackerPos)
+{
     return insideArc(defenderPos, defenderYaw, attackerPos, 1e6f, static_cast<float>(kBlockArcDegrees));
 }
 
-bool insideArc(const glm::vec3& origin, float yaw, const glm::vec3& target, float range, float arcDegrees) {
+bool insideArc(const glm::vec3& origin, float yaw, const glm::vec3& target, float range, float arcDegrees)
+{
     const glm::vec3 d = target - origin;
     const float flat = std::sqrt(d.x * d.x + d.z * d.z);
     if (glm::length(d) > range) return false;
@@ -73,8 +86,10 @@ bool insideArc(const glm::vec3& origin, float yaw, const glm::vec3& target, floa
 
 // ---- vitals -----------------------------------------------------------------------------------
 
-double Vitals::resource(ResourceKind k) const {
-    switch (k) {
+double Vitals::resource(ResourceKind k) const
+{
+    switch (k)
+    {
         case ResourceKind::Stamina: return stamina;
         case ResourceKind::Mana: return mana;
         case ResourceKind::None: break;
@@ -82,7 +97,8 @@ double Vitals::resource(ResourceKind k) const {
     return 1e9;
 }
 
-bool Vitals::spend(ResourceKind k, double amount) {
+bool Vitals::spend(ResourceKind k, double amount)
+{
     if (amount <= 0.0 || k == ResourceKind::None) return true;
     double& pool = k == ResourceKind::Stamina ? stamina : mana;
     if (pool + 1e-9 < amount) return false;
@@ -90,9 +106,11 @@ bool Vitals::spend(ResourceKind k, double amount) {
     return true;
 }
 
-void applyMaxima(Vitals& v, const StatMap& s) {
+void applyMaxima(Vitals& v, const StatMap& s)
+{
     const double mh = std::max(1.0, stat(s, "max_health", 100.0));
-    if (std::abs(mh - v.maxHealth) > 1e-9) {
+    if (std::abs(mh - v.maxHealth) > 1e-9)
+    {
         const double frac = v.maxHealth > 0.0 ? v.health / v.maxHealth : 1.0;
         v.maxHealth = mh;
         if (v.health > 0.0) v.health = std::clamp(frac * mh, 1.0, mh);
@@ -103,7 +121,8 @@ void applyMaxima(Vitals& v, const StatMap& s) {
     v.mana = std::min(v.mana, v.maxMana);
 }
 
-void regenerate(Vitals& v, const StatMap& s, double dt, bool inCombat) {
+void regenerate(Vitals& v, const StatMap& s, double dt, bool inCombat)
+{
     if (!v.alive()) return;
     v.stamina = std::min(v.maxStamina, v.stamina + stat(s, "stamina_regen", 12.0) * dt);
     v.mana = std::min(v.maxMana, v.mana + stat(s, "mana_regen", 3.0) * dt * (inCombat ? 1.0 : 3.0));
@@ -112,8 +131,10 @@ void regenerate(Vitals& v, const StatMap& s, double dt, bool inCombat) {
 
 // ---- status effects ---------------------------------------------------------------------------
 
-bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel) {
-    auto make = [&] {
+bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel)
+{
+    auto make = [&]
+    {
         ActiveStatus a;
         a.def = &def;
         a.caster = caster;
@@ -124,7 +145,8 @@ bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower
         a.absorbLeft = def.absorb + def.absorbCoeff * casterPower;
         return a;
     };
-    for (auto& a : m_active) {
+    for (auto& a : m_active)
+    {
         if (a.def != &def) continue;
         if (def.stacking == StatusDef::Stacking::PerCaster && a.caster != caster) continue;
         a.remaining = def.duration;
@@ -141,29 +163,37 @@ bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower
     return true;
 }
 
-bool StatusSet::remove(std::string_view id, EntityRef caster) {
+bool StatusSet::remove(std::string_view id, EntityRef caster)
+{
     const size_t before = m_active.size();
-    std::erase_if(m_active, [&](const ActiveStatus& a) { return a.def->id == id && (caster == 0 || a.caster == caster); });
+    std::erase_if(m_active, [&](const ActiveStatus& a)
+        { return a.def->id == id && (caster == 0 || a.caster == caster); });
     if (m_active.size() == before) return false;
     ++m_version;
     return true;
 }
 
-size_t StatusSet::purge(bool harmful) {
+size_t StatusSet::purge(bool harmful)
+{
     const size_t before = m_active.size();
-    std::erase_if(m_active, [&](const ActiveStatus& a) { return a.def->harmful == harmful; });
+    std::erase_if(m_active, [&](const ActiveStatus& a)
+        { return a.def->harmful == harmful; });
     if (m_active.size() != before) ++m_version;
     return before - m_active.size();
 }
 
-void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<const StatusDef*>& expired) {
+void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<const StatusDef*>& expired)
+{
     bool changed = false;
-    for (auto& a : m_active) {
+    for (auto& a : m_active)
+    {
         const StatusDef& d = *a.def;
-        if (d.tickInterval > 0.0) {
+        if (d.tickInterval > 0.0)
+        {
             a.nextTick -= dt;
             // At most one tick per step, plus a final one if the status ends within the step.
-            while (a.nextTick <= 1e-9 && a.remaining > 1e-9) {
+            while (a.nextTick <= 1e-9 && a.remaining > 1e-9)
+            {
                 StatusTick t;
                 t.def = &d;
                 t.caster = a.caster;
@@ -177,55 +207,84 @@ void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<co
         }
         a.remaining -= dt;
     }
-    for (auto it = m_active.begin(); it != m_active.end();) {
+    for (auto it = m_active.begin(); it != m_active.end();)
+    {
         const bool shieldGone = it->def->absorb + it->def->absorbCoeff > 0.0 && it->absorbLeft <= 1e-6;
-        if (it->remaining <= 1e-9 || shieldGone) {
+        if (it->remaining <= 1e-9 || shieldGone)
+        {
             expired.push_back(it->def);
             it = m_active.erase(it);
             changed = true;
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
     if (changed) ++m_version;
 }
 
-bool StatusSet::has(std::string_view id) const {
-    return std::any_of(m_active.begin(), m_active.end(), [&](const ActiveStatus& a) { return a.def->id == id; });
+bool StatusSet::has(std::string_view id) const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [&](const ActiveStatus& a)
+        { return a.def->id == id; });
 }
-bool StatusSet::stunned() const { return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a) { return a.def->stun; }); }
-bool StatusSet::rooted() const { return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a) { return a.def->root || a.def->stun; }); }
-bool StatusSet::silenced() const { return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a) { return a.def->silence || a.def->stun; }); }
-bool StatusSet::invulnerable() const { return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a) { return a.def->invulnerable; }); }
+bool StatusSet::stunned() const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
+        { return a.def->stun; });
+}
+bool StatusSet::rooted() const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
+        { return a.def->root || a.def->stun; });
+}
+bool StatusSet::silenced() const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
+        { return a.def->silence || a.def->stun; });
+}
+bool StatusSet::invulnerable() const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
+        { return a.def->invulnerable; });
+}
 
-EntityRef StatusSet::taunter() const {
+EntityRef StatusSet::taunter() const
+{
     EntityRef out = 0;
     double best = -1.0;
     for (const auto& a : m_active)
-        if (a.def->taunt && a.remaining > best) {
+        if (a.def->taunt && a.remaining > best)
+        {
             best = a.remaining;
             out = a.caster;
         }
     return out;
 }
 
-double StatusSet::reflect() const {
+double StatusSet::reflect() const
+{
     double r = 0.0;
     for (const auto& a : m_active) r += a.def->reflect * a.stacks;
     return r;
 }
 
-void StatusSet::modify(StatMap& s) const {
+void StatusSet::modify(StatMap& s) const
+{
     StatMap percent;
-    for (const auto& a : m_active) {
+    for (const auto& a : m_active)
+    {
         for (const auto& [k, v] : a.def->flat) s[k] += v * a.stacks;
         for (const auto& [k, v] : a.def->percent) percent[k] += v * a.stacks;
     }
     for (const auto& [k, v] : percent) s[k] = s[k] * std::max(0.0, 1.0 + v);
 }
 
-double StatusSet::absorb(double amount) {
-    for (auto& a : m_active) {
+double StatusSet::absorb(double amount)
+{
+    for (auto& a : m_active)
+    {
         if (amount <= 0.0) break;
         if (a.absorbLeft <= 0.0) continue;
         const double soak = std::min(a.absorbLeft, amount);
@@ -238,20 +297,24 @@ double StatusSet::absorb(double amount) {
 
 // ---- lag compensation -------------------------------------------------------------------------
 
-void PositionHistory::record(u32 tick, const glm::vec3& position, float yaw) {
+void PositionHistory::record(u32 tick, const glm::vec3& position, float yaw)
+{
     m_samples[m_head] = {tick, position, yaw};
     m_head = (m_head + 1) % kSize;
     m_count = std::min(m_count + 1, kSize);
 }
 
-std::optional<glm::vec3> PositionHistory::at(u32 tick) const {
+std::optional<glm::vec3> PositionHistory::at(u32 tick) const
+{
     if (m_count == 0) return std::nullopt;
     const Sample* best = nullptr;
     u32 bestDist = ~0u;
-    for (size_t i = 0; i < m_count; ++i) {
+    for (size_t i = 0; i < m_count; ++i)
+    {
         const Sample& s = m_samples[(m_head + kSize - 1 - i) % kSize];
         const u32 d = s.tick > tick ? s.tick - tick : tick - s.tick;
-        if (d < bestDist) {
+        if (d < bestDist)
+        {
             bestDist = d;
             best = &s;
         }
@@ -260,19 +323,23 @@ std::optional<glm::vec3> PositionHistory::at(u32 tick) const {
     return best->position;
 }
 
-u32 rewindTick(u32 serverTick, u32 clientViewTick, u32 maxRewindTicks) {
+u32 rewindTick(u32 serverTick, u32 clientViewTick, u32 maxRewindTicks)
+{
     if (clientViewTick > serverTick) return serverTick;
     return std::max(clientViewTick, serverTick > maxRewindTicks ? serverTick - maxRewindTicks : 0u);
 }
 
 // ---- geometry ---------------------------------------------------------------------------------
 
-std::optional<float> rayBox(const glm::vec3& o, const glm::vec3& d, float maxDist, const glm::vec3& feet, const glm::vec3& size) {
+std::optional<float> rayBox(const glm::vec3& o, const glm::vec3& d, float maxDist, const glm::vec3& feet, const glm::vec3& size)
+{
     const glm::vec3 lo{feet.x - size.x * 0.5f, feet.y, feet.z - size.z * 0.5f};
     const glm::vec3 hi{feet.x + size.x * 0.5f, feet.y + size.y, feet.z + size.z * 0.5f};
     float t0 = 0.0f, t1 = maxDist;
-    for (int a = 0; a < 3; ++a) {
-        if (std::abs(d[a]) < 1e-8f) {
+    for (int a = 0; a < 3; ++a)
+    {
+        if (std::abs(d[a]) < 1e-8f)
+        {
             if (o[a] < lo[a] || o[a] > hi[a]) return std::nullopt;
             continue;
         }
@@ -285,12 +352,14 @@ std::optional<float> rayBox(const glm::vec3& o, const glm::vec3& d, float maxDis
     return t0;
 }
 
-float segmentBoxDistance(const glm::vec3& a, const glm::vec3& b, const glm::vec3& feet, const glm::vec3& size) {
+float segmentBoxDistance(const glm::vec3& a, const glm::vec3& b, const glm::vec3& feet, const glm::vec3& size)
+{
     const glm::vec3 lo{feet.x - size.x * 0.5f, feet.y, feet.z - size.z * 0.5f};
     const glm::vec3 hi{feet.x + size.x * 0.5f, feet.y + size.y, feet.z + size.z * 0.5f};
     // Sample the segment (projectile steps are short, so 8 samples is plenty).
     float best = 1e9f;
-    for (int i = 0; i <= 8; ++i) {
+    for (int i = 0; i <= 8; ++i)
+    {
         const glm::vec3 p = a + (b - a) * (static_cast<float>(i) / 8.0f);
         const glm::vec3 c = glm::clamp(p, lo, hi);
         best = std::min(best, glm::length(p - c));

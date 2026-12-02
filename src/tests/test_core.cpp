@@ -6,7 +6,8 @@
 
 using namespace bq;
 
-TEST_CASE("BinaryIO round-trips all primitive types little-endian") {
+TEST_CASE("BinaryIO round-trips all primitive types little-endian")
+{
     std::vector<u8> buf;
     BinaryWriter w(buf);
     w.magic("TEST");
@@ -35,7 +36,8 @@ TEST_CASE("BinaryIO round-trips all primitive types little-endian") {
     CHECK(r.remaining() == 0);
 }
 
-TEST_CASE("BinaryReader fails safely on truncated input") {
+TEST_CASE("BinaryReader fails safely on truncated input")
+{
     std::vector<u8> buf{1, 2};
     BinaryReader r(buf);
     CHECK(r.u32v() == 0);
@@ -49,7 +51,8 @@ TEST_CASE("BinaryReader fails safely on truncated input") {
     CHECK_FALSE(r2.ok());
 }
 
-TEST_CASE("CommandLine parses --key value, --key=value and flags") {
+TEST_CASE("CommandLine parses --key value, --key=value and flags")
+{
     CommandLine cl(std::vector<std::string>{"prog", "--port", "1234", "--name=bob", "--verbose", "--assets", "../a"});
     CHECK(cl.getIntOr("port", 0) == 1234);
     CHECK(cl.getOr("name", "") == "bob");
@@ -58,7 +61,8 @@ TEST_CASE("CommandLine parses --key value, --key=value and flags") {
     CHECK(cl.getIntOr("missing", 7) == 7);
 }
 
-TEST_CASE("FNV-1a hash is stable") {
+TEST_CASE("FNV-1a hash is stable")
+{
     static_assert(fnv1a64(std::string_view("")) == 0xcbf29ce484222325ull);
     CHECK(fnv1a64(std::string_view("a")) == 0xaf63dc4c8601ec8cull);
 }

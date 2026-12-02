@@ -24,20 +24,23 @@
 #include <climits>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 inline constexpr i32 kMeshPad = kChunkSize + 2; // chunk plus a one-voxel border on every side
 inline constexpr i32 kNoColumnTop = INT_MIN / 2;
 
 // Voxels of the chunk plus its one-voxel neighbourhood, and the world-space height of the highest
 // cube block in every column of that 34 x 34 area (including chunks above this one).
-struct MeshInput {
+struct MeshInput
+{
     ChunkCoord coord;
     std::vector<Voxel> voxels = std::vector<Voxel>(static_cast<size_t>(kMeshPad * kMeshPad * kMeshPad));
     std::vector<i32> columnTop = std::vector<i32>(static_cast<size_t>(kMeshPad * kMeshPad), kNoColumnTop);
 
     // x, y, z in [-1, 32]
-    static constexpr size_t index(i32 x, i32 y, i32 z) {
+    static constexpr size_t index(i32 x, i32 y, i32 z)
+    {
         return static_cast<size_t>((x + 1) + (z + 1) * kMeshPad + (y + 1) * kMeshPad * kMeshPad);
     }
     Voxel at(i32 x, i32 y, i32 z) const { return voxels[index(x, y, z)]; }
@@ -50,17 +53,20 @@ struct MeshInput {
     static MeshInput fromSampler(const VoxelSampler& sampler, const BlockRegistry& blocks, ChunkCoord coord, i32 scanAbove = 64);
 };
 
-struct MeshVertex {
+struct MeshVertex
+{
     u32 a = 0, b = 0;
 };
 static_assert(sizeof(MeshVertex) == 8);
 
-struct MeshLight {
+struct MeshLight
+{
     glm::vec3 position{0.0f}; // world space
     MaterialId material = 0;
 };
 
-struct ChunkMesh {
+struct ChunkMesh
+{
     std::vector<MeshVertex> vertices;
     std::vector<u32> indices;
     std::vector<MeshLight> lights;
@@ -73,7 +79,8 @@ ChunkMesh meshChunk(const MeshInput& input, const BlockRegistry& blocks);
 inline constexpr int kNormalCount = 10;
 extern const std::array<glm::vec3, kNormalCount> kMeshNormals;
 
-struct DecodedVertex {
+struct DecodedVertex
+{
     glm::vec3 position; // chunk-local metres
     int normal;
     int ao;

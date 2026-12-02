@@ -14,12 +14,14 @@
 struct sqlite3;
 struct sqlite3_stmt;
 
-namespace bq::persist {
+namespace bq::persist
+{
 
 class Database;
 
 // A prepared statement. Bind indexes are 1-based (SQLite's convention), column indexes 0-based.
-class Statement {
+class Statement
+{
 public:
     Statement() = default;
     Statement(Database& db, std::string_view sql);
@@ -56,7 +58,8 @@ private:
     bool m_failed = false;
 };
 
-class Database {
+class Database
+{
 public:
     Database() = default;
     ~Database();
@@ -88,7 +91,8 @@ private:
 };
 
 // BEGIN IMMEDIATE ... COMMIT; rolls back unless commit() was called.
-class Transaction {
+class Transaction
+{
 public:
     explicit Transaction(Database& db);
     ~Transaction();

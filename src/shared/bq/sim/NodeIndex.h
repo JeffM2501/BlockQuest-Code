@@ -14,9 +14,11 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-class NodeIndex {
+class NodeIndex
+{
 public:
     explicit NodeIndex(const GameContent& content) : m_content(content) {}
 

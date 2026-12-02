@@ -10,14 +10,17 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-struct MesherFixture {
+struct MesherFixture
+{
     test::TestWorld world{false};
     test::GridSampler grid;
     MaterialId stone() const { return *world.blocks.find("stone"); }
     MaterialId planks() const { return *world.blocks.find("planks"); }
-    ChunkMesh mesh(ChunkCoord c = {0, 0, 0}) const {
+    ChunkMesh mesh(ChunkCoord c = {0, 0, 0}) const
+    {
         return meshChunk(MeshInput::fromSampler(grid, world.blocks, c), world.blocks);
     }
 };
@@ -25,8 +28,10 @@ struct MesherFixture {
 size_t quadCount(const ChunkMesh& m) { return m.indices.size() / 6; }
 
 // Every triangle's winding must agree with its encoded normal (front faces are CCW).
-void checkWinding(const ChunkMesh& m) {
-    for (size_t i = 0; i + 2 < m.indices.size(); i += 3) {
+void checkWinding(const ChunkMesh& m)
+{
+    for (size_t i = 0; i + 2 < m.indices.size(); i += 3)
+    {
         const auto a = decodeVertex(m.vertices[m.indices[i]]);
         const auto b = decodeVertex(m.vertices[m.indices[i + 1]]);
         const auto c = decodeVertex(m.vertices[m.indices[i + 2]]);
@@ -37,14 +42,16 @@ void checkWinding(const ChunkMesh& m) {
 
 } // namespace
 
-TEST_CASE("A single cube produces six quads with outward winding") {
+TEST_CASE("A single cube produces six quads with outward winding")
+{
     MesherFixture f;
     f.grid.set(5, 5, 5, Voxel::make(f.stone()));
     const auto m = f.mesh();
     CHECK(quadCount(m) == 6);
     CHECK(m.vertices.size() == 24);
     checkWinding(m);
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const auto d = decodeVertex(v);
         CHECK(d.material == f.stone());
         CHECK(d.ao == 3); // nothing around it
@@ -54,7 +61,8 @@ TEST_CASE("A single cube produces six quads with outward winding") {
     }
 }
 
-TEST_CASE("Adjacent cubes cull their shared faces and greedy-merge") {
+TEST_CASE("Adjacent cubes cull their shared faces and greedy-merge")
+{
     MesherFixture f;
     f.grid.set(5, 5, 5, Voxel::make(f.stone()));
     f.grid.set(6, 5, 5, Voxel::make(f.stone()));
@@ -63,7 +71,8 @@ TEST_CASE("Adjacent cubes cull their shared faces and greedy-merge") {
     checkWinding(m);
 }
 
-TEST_CASE("A flat 32 x 32 floor merges into one quad per side") {
+TEST_CASE("A flat 32 x 32 floor merges into one quad per side")
+{
     MesherFixture f;
     for (i32 z = -1; z <= 32; ++z)
         for (i32 x = -1; x <= 32; ++x) f.grid.set(x, 3, z, Voxel::make(f.stone()));
@@ -72,7 +81,8 @@ TEST_CASE("A flat 32 x 32 floor merges into one quad per side") {
     CHECK(quadCount(m) == 2);
 }
 
-TEST_CASE("Different materials or AO do not merge") {
+TEST_CASE("Different materials or AO do not merge")
+{
     MesherFixture f;
     for (i32 x = 0; x < 4; ++x) f.grid.set(x, 0, 0, Voxel::make(x < 2 ? f.stone() : f.planks()));
     const auto m = f.mesh();
@@ -80,14 +90,16 @@ TEST_CASE("Different materials or AO do not merge") {
     CHECK(quadCount(m) == 10);
 }
 
-TEST_CASE("Ambient occlusion darkens the corner next to a wall") {
+TEST_CASE("Ambient occlusion darkens the corner next to a wall")
+{
     MesherFixture f;
     for (i32 x = 0; x < 3; ++x)
         for (i32 z = 0; z < 3; ++z) f.grid.set(x, 0, z, Voxel::make(f.stone()));
     f.grid.set(0, 1, 0, Voxel::make(f.stone())); // a block sitting on the corner
     const auto m = f.mesh();
     int darkest = 3;
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const auto d = decodeVertex(v);
         if (d.normal == static_cast<int>(Face::PosY) && d.position.y == doctest::Approx(1.0f) &&
             d.position.x == doctest::Approx(1.0f) && d.position.z == doctest::Approx(1.0f))
@@ -96,16 +108,19 @@ TEST_CASE("Ambient occlusion darkens the corner next to a wall") {
     CHECK(darkest < 3);
 }
 
-TEST_CASE("Sky visibility darkens faces under an overhang") {
+TEST_CASE("Sky visibility darkens faces under an overhang")
+{
     MesherFixture f;
     f.grid.set(2, 0, 2, Voxel::make(f.stone()));
     for (i32 x = 0; x < 6; ++x)
         for (i32 z = 0; z < 6; ++z) f.grid.set(x, 8, z, Voxel::make(f.stone())); // roof 8 m up
     const auto m = f.mesh();
     bool found = false;
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const auto d = decodeVertex(v);
-        if (d.normal == static_cast<int>(Face::PosY) && d.position.y == doctest::Approx(1.0f)) {
+        if (d.normal == static_cast<int>(Face::PosY) && d.position.y == doctest::Approx(1.0f))
+        {
             CHECK(d.sky < 15);
             found = true;
         }
@@ -113,7 +128,8 @@ TEST_CASE("Sky visibility darkens faces under an overhang") {
     CHECK(found);
 }
 
-TEST_CASE("Ramps and partials emit sloped/partial geometry and cull against full blocks") {
+TEST_CASE("Ramps and partials emit sloped/partial geometry and cull against full blocks")
+{
     MesherFixture f;
     // Ramp rising east, with a full block to its east: the ramp's high (east) face is hidden,
     // and the full block's west face is hidden behind the ramp's full-height back.
@@ -123,7 +139,8 @@ TEST_CASE("Ramps and partials emit sloped/partial geometry and cull against full
     checkWinding(m);
     int slopeTris = 0, sideTris = 0;
     bool eastFaceOfRamp = false, westFaceOfCube = false;
-    for (size_t i = 0; i < m.indices.size(); i += 3) {
+    for (size_t i = 0; i < m.indices.size(); i += 3)
+    {
         const auto a = decodeVertex(m.vertices[m.indices[i]]);
         const auto b = decodeVertex(m.vertices[m.indices[i + 1]]);
         const auto c = decodeVertex(m.vertices[m.indices[i + 2]]);
@@ -148,21 +165,24 @@ TEST_CASE("Ramps and partials emit sloped/partial geometry and cull against full
     CHECK(pm.indices.size() == (2 * 3) + 4 * 6 + 6); // top tris + 4 side quads + bottom
 }
 
-TEST_CASE("Corner ramps produce both slope planes") {
+TEST_CASE("Corner ramps produce both slope planes")
+{
     MesherFixture f;
     f.grid.set(3, 0, 3, Voxel::make(f.stone(), VoxelShape::InnerCorner, HeightLevel::Full, Orientation::North));
     f.grid.set(6, 0, 3, Voxel::make(f.stone(), VoxelShape::OuterCorner, HeightLevel::Full, Orientation::South));
     const auto m = f.mesh();
     checkWinding(m);
     std::set<int> slopeNormals;
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const int n = decodeVertex(v).normal;
         if (n >= 6) slopeNormals.insert(n);
     }
     CHECK(slopeNormals.size() == 4); // inner N: (0,1,1) + (-1,1,0); outer S: (0,1,-1) + (1,1,0)
 }
 
-TEST_CASE("Emissive posts become lights and do not cull neighbours") {
+TEST_CASE("Emissive posts become lights and do not cull neighbours")
+{
     MesherFixture f;
     f.grid.set(2, 0, 2, Voxel::make(f.stone()));
     f.grid.set(2, 1, 2, Voxel::make(*f.world.blocks.find("torch")));
@@ -172,14 +192,16 @@ TEST_CASE("Emissive posts become lights and do not cull neighbours") {
     CHECK(m.lights[0].position.y > 1.0f);
     // The stone's top face is still drawn under the torch.
     bool top = false;
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const auto d = decodeVertex(v);
         if (d.normal == 2 && d.material == f.stone()) top = true;
     }
     CHECK(top);
 }
 
-TEST_CASE("Chunk border faces use neighbour voxels") {
+TEST_CASE("Chunk border faces use neighbour voxels")
+{
     MesherFixture f;
     f.grid.set(31, 0, 0, Voxel::make(f.stone()));
     f.grid.set(32, 0, 0, Voxel::make(f.stone())); // lives in the next chunk
@@ -189,11 +211,13 @@ TEST_CASE("Chunk border faces use neighbour voxels") {
     CHECK(empty.empty());
 }
 
-TEST_CASE("Cross plants sink onto partial blocks below them") {
+TEST_CASE("Cross plants sink onto partial blocks below them")
+{
     const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
         {"id":0,"name":"air","solid":false,"render":"none"},
         {"id":1,"name":"dirt"},
-        {"id":2,"name":"flower","solid":false,"render":"cross","replaceable":true}]})").items);
+        {"id":2,"name":"flower","solid":false,"render":"cross","replaceable":true}]})")
+            .items);
     test::GridSampler grid;
     grid.set(5, 4, 5, Voxel::make(1, VoxelShape::Partial, HeightLevel::Quarter)); // top at y = 4.25
     grid.set(5, 5, 5, Voxel::make(2));
@@ -201,7 +225,8 @@ TEST_CASE("Cross plants sink onto partial blocks below them") {
     grid.set(9, 5, 9, Voxel::make(2));
     const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
     float lowOnPartial = 99.0f, lowOnFull = 99.0f;
-    for (const auto& v : m.vertices) {
+    for (const auto& v : m.vertices)
+    {
         const auto d = decodeVertex(v);
         if (!d.cross) continue;
         if (d.position.x < 7.0f) lowOnPartial = std::min(lowOnPartial, d.position.y);

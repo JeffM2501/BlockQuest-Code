@@ -14,11 +14,13 @@
 #include <utility>
 #include <vector>
 
-namespace bq::persist {
+namespace bq::persist
+{
 
 inline constexpr i32 kRegionColumns = 32; // per side
 
-struct SavedColumn {
+struct SavedColumn
+{
     ColumnCoord coord;
     u32 version = 0;
     std::vector<std::pair<u8, std::vector<u8>>> chunks; // chunk row (0 = bottom), Chunk::serialize blob
@@ -26,7 +28,8 @@ struct SavedColumn {
 
 using SavedColumns = std::unordered_map<ColumnCoord, SavedColumn, ColumnCoordHash>;
 
-namespace region {
+namespace region
+{
 
 std::filesystem::path fileFor(const std::filesystem::path& dir, i32 rx, i32 rz);
 inline i32 regionOf(i32 column) { return floorDiv(column, kRegionColumns); }

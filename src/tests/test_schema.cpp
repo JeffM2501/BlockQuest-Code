@@ -7,13 +7,18 @@
 
 using namespace bq;
 
-TEST_CASE("Voxel bitfield packs and unpacks every field") {
-    for (MaterialId m : {MaterialId{0}, MaterialId{1}, MaterialId{77}, kMaxMaterial}) {
-        for (int s = 0; s <= 5; ++s) {
-            for (int h = 0; h <= 3; ++h) {
-                for (int o = 0; o <= 3; ++o) {
+TEST_CASE("Voxel bitfield packs and unpacks every field")
+{
+    for (MaterialId m : {MaterialId{0}, MaterialId{1}, MaterialId{77}, kMaxMaterial})
+    {
+        for (int s = 0; s <= 5; ++s)
+        {
+            for (int h = 0; h <= 3; ++h)
+            {
+                for (int o = 0; o <= 3; ++o)
+                {
                     const Voxel v = Voxel::make(m, static_cast<VoxelShape>(s), static_cast<HeightLevel>(h),
-                                                static_cast<Orientation>(o));
+                        static_cast<Orientation>(o));
                     CHECK(v.material() == m);
                     CHECK(v.shape() == static_cast<VoxelShape>(s));
                     CHECK(v.height() == static_cast<HeightLevel>(h));
@@ -29,14 +34,16 @@ TEST_CASE("Voxel bitfield packs and unpacks every field") {
     CHECK(Voxel::make(5).topHeight() == doctest::Approx(1.0f));
 }
 
-TEST_CASE("Chunk serialization round-trips (raw and RLE)") {
+TEST_CASE("Chunk serialization round-trips (raw and RLE)")
+{
     Chunk c({3, -1, 7});
     c.fill(Voxel::make(1));
     for (int x = 0; x < kChunkSize; ++x) c.set(x, 31, x % 7, Voxel::air());
     c.set(5, 10, 5, Voxel::make(9, VoxelShape::Ramp, HeightLevel::Full, Orientation::West));
     c.set(6, 10, 5, Voxel::make(9, VoxelShape::Partial, HeightLevel::ThreeQuarter));
 
-    for (auto comp : {ChunkCompression::Raw, ChunkCompression::Rle}) {
+    for (auto comp : {ChunkCompression::Raw, ChunkCompression::Rle})
+    {
         auto bytes = c.serialize(comp);
         auto back = Chunk::deserialize(bytes);
         REQUIRE(back);
@@ -50,7 +57,8 @@ TEST_CASE("Chunk serialization round-trips (raw and RLE)") {
     CHECK_FALSE(Chunk::deserialize(bytes).has_value());
 }
 
-TEST_CASE("Chunk storage stays compact and correct across modes") {
+TEST_CASE("Chunk storage stays compact and correct across modes")
+{
     Chunk c({0, 0, 0});
     CHECK(c.isEmpty());
     CHECK(c.memoryBytes() < 256);
@@ -70,14 +78,16 @@ TEST_CASE("Chunk storage stays compact and correct across modes") {
     CHECK(Chunk::fromVoxels({}, Chunk({}, Voxel::make(2)).toVector()).isUniform());
 }
 
-TEST_CASE("Chunk index order is x + z*32 + y*1024") {
+TEST_CASE("Chunk index order is x + z*32 + y*1024")
+{
     CHECK(Chunk::index(1, 0, 0) == 1);
     CHECK(Chunk::index(0, 0, 1) == 32);
     CHECK(Chunk::index(0, 1, 0) == 1024);
     CHECK(Chunk::index(31, 31, 31) == kChunkVolume - 1);
 }
 
-TEST_CASE("Stamp metadata parses and validates") {
+TEST_CASE("Stamp metadata parses and validates")
+{
     auto ok = parseStampMeta(R"({
         "id": "camp_small", "type": "camp", "size": [9, 6, 9], "anchor": [4, 1, 4],
         "blend": { "foundation_depth": 3, "leveling_radius": 2 },
@@ -95,7 +105,8 @@ TEST_CASE("Stamp metadata parses and validates") {
     CHECK_FALSE(parseStampMeta("not json").meta);
 }
 
-TEST_CASE("Stamp body round-trips") {
+TEST_CASE("Stamp body round-trips")
+{
     StampBody b;
     b.size = {2, 3, 4};
     b.voxels.resize(24, Voxel::make(2));
@@ -106,7 +117,8 @@ TEST_CASE("Stamp body round-trips") {
     CHECK(back->voxels == b.voxels);
 }
 
-TEST_CASE("Block and item definitions parse with validation") {
+TEST_CASE("Block and item definitions parse with validation")
+{
     auto blocks = parseBlockDefs(R"({"blocks":[{"id":0,"name":"air","solid":false},{"id":1,"name":"stone"}]})");
     CHECK(blocks.ok());
     CHECK(blocks.items.size() == 2);
@@ -121,7 +133,8 @@ TEST_CASE("Block and item definitions parse with validation") {
     CHECK_FALSE(equipSlotFromString("tail"));
 }
 
-TEST_CASE("EnTT registry works with core components") {
+TEST_CASE("EnTT registry works with core components")
+{
     Registry reg;
     auto e = reg.create();
     reg.emplace<Transform>(e).position = {1, 2, 3};

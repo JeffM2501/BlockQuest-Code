@@ -5,7 +5,8 @@
 
 #include "bq/core/Log.h"
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv)
+{
     bq::CommandLine cli(argc, argv);
     if (cli.getOr("log", "") == "debug") bq::log::setMinLevel(bq::log::Level::Debug);
     bq::server::ServerApp app(cli);

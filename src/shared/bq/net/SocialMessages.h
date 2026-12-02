@@ -13,7 +13,8 @@
 #include <string>
 #include <vector>
 
-namespace bq::net {
+namespace bq::net
+{
 
 inline constexpr size_t kMaxChatLength = 200;     // bytes of UTF-8
 inline constexpr size_t kMaxPartySize = 5;
@@ -25,14 +26,16 @@ enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System
 const char* nameOf(ChatChannel c);
 
 // C->S (reliable).
-struct ChatSend {
+struct ChatSend
+{
     ChatChannel channel = ChatChannel::Say;
     std::string target; // whisper: the recipient's name
     std::string text;
 };
 
 // S->C (reliable). Whispers come back to their sender too, with `to` filled in.
-struct ChatMessage {
+struct ChatMessage
+{
     ChatChannel channel = ChatChannel::Say;
     std::string from;   // empty for System
     std::string to;     // whisper recipient
@@ -41,7 +44,8 @@ struct ChatMessage {
 };
 
 // S->C (reliable): your party, after every change (no members = not in a party).
-struct PartyMember {
+struct PartyMember
+{
     std::string name;
     NetId entity = 0;   // 0 while offline
     bool online = true;
@@ -51,25 +55,29 @@ struct PartyMember {
     u32 cls = 0;        // class hash (spec if chosen)
     u8 health = 255;    // 0..255 of max
 };
-struct PartyState {
+struct PartyState
+{
     u32 partyId = 0;
     std::vector<PartyMember> members;
 };
 
 // S->C (reliable): someone invites you to their party (answer with PartyRespond).
-struct PartyInvite {
+struct PartyInvite
+{
     std::string from;
 };
 
 // S->C (reliable): the trade window. Each side offers gold and whole bag slots.
 enum class TradePhase : u8 { Closed = 0, Incoming = 1, Outgoing = 2, Open = 3 };
-struct TradeSide {
+struct TradeSide
+{
     u64 gold = 0;
     std::vector<SlotContent> items; // at most kMaxTradeSlots
     std::vector<i32> slots;         // bag slots offered (your side only; empty for theirs)
     bool accepted = false;
 };
-struct TradeState {
+struct TradeState
+{
     TradePhase phase = TradePhase::Closed;
     std::string partner;
     TradeSide mine, theirs;
@@ -77,16 +85,19 @@ struct TradeState {
 };
 
 // S->C (reliable): a vendor's window. Sell prices are value x sellRate for the listed categories.
-struct VendorItem {
+struct VendorItem
+{
     SlotContent item;  // an ItemStack (count = how many one purchase gives)
     u32 price = 0;     // per purchase
     i32 stock = -1;    // -1 = unlimited
 };
-struct VendorBuyback {
+struct VendorBuyback
+{
     SlotContent item;
     u32 price = 0;
 };
-struct VendorStock {
+struct VendorStock
+{
     NetId vendor = 0;   // 0 = closed
     std::string name;
     std::vector<VendorItem> items;
@@ -97,7 +108,8 @@ struct VendorStock {
 
 // S->C (reliable): your duel.
 enum class DuelPhase : u8 { None = 0, Incoming = 1, Outgoing = 2, Countdown = 3, Active = 4 };
-struct DuelState {
+struct DuelState
+{
     DuelPhase phase = DuelPhase::None;
     std::string opponent;
     NetId opponentEntity = 0;

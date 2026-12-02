@@ -10,9 +10,11 @@
 #include <algorithm>
 #include <format>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-namespace {
+namespace
+{
 
 constexpr double kChatWindow = 5.0;     // seconds
 constexpr size_t kChatBurst = 5;        // messages per window
@@ -33,13 +35,15 @@ net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { retur
 
 // ---- hostility --------------------------------------------------------------------------------
 
-bool GameServer::hostile(const Combatant& a, const Combatant& b) const {
+bool GameServer::hostile(const Combatant& a, const Combatant& b) const
+{
     if (a.npc || b.npc) return false;
     if (a.isPlayer != b.isPlayer) return true;
     return a.isPlayer && dueling(a.id, b.id);
 }
 
-bool GameServer::dueling(net::NetId a, net::NetId b) const {
+bool GameServer::dueling(net::NetId a, net::NetId b) const
+{
     auto ia = m_byEntity.find(a), ib = m_byEntity.find(b);
     if (ia == m_byEntity.end() || ib == m_byEntity.end()) return false;
     auto pa = m_players.find(ia->second);
@@ -48,20 +52,23 @@ bool GameServer::dueling(net::NetId a, net::NetId b) const {
 
 // ---- lookups ----------------------------------------------------------------------------------
 
-GameServer::Player* GameServer::playerByName(std::string_view name) {
+GameServer::Player* GameServer::playerByName(std::string_view name)
+{
     const std::string key = persist::foldName(name);
     for (auto& [_, p] : m_players)
         if (p.account == key) return &p;
     return nullptr;
 }
 
-GameServer::Party* GameServer::partyOf(const Player& p) {
+GameServer::Party* GameServer::partyOf(const Player& p)
+{
     if (!p.party) return nullptr;
     auto it = m_parties.find(p.party);
     return it == m_parties.end() ? nullptr : &it->second;
 }
 
-std::vector<GameServer::Player*> GameServer::partyMembersNear(const Player& p, float radius) {
+std::vector<GameServer::Player*> GameServer::partyMembersNear(const Player& p, float radius)
+{
     std::vector<Player*> out;
     if (!p.party) return out;
     for (auto& [_, o] : m_players)
@@ -73,19 +80,24 @@ std::vector<GameServer::Player*> GameServer::partyMembersNear(const Player& p, f
 // ---- chat -------------------------------------------------------------------------------------
 
 void GameServer::sendChat(Player& to, net::ChatChannel ch, const std::string& from, const std::string& text, net::NetId fromEntity,
-                          const std::string& whisperTo) {
+    const std::string& whisperTo)
+{
     m_host.send(to.clientId, net::Channel::Control, net::encode(net::ChatMessage{ch, from, whisperTo, fromEntity, text}), true);
 }
 
-void GameServer::handleChat(Player& p, const net::ChatSend& m) {
+void GameServer::handleChat(Player& p, const net::ChatSend& m)
+{
     std::string text = net::sanitizeChat(m.text);
     if (text.empty()) return;
-    if (m_now < p.mutedUntil) {
+    if (m_now < p.mutedUntil)
+    {
         systemChat(p, std::format("You're muted for {:.0f} more seconds.", std::ceil(p.mutedUntil - m_now)));
         return;
     }
-    std::erase_if(p.chatTimes, [&](double t) { return m_now - t > kChatWindow; });
-    if (p.chatTimes.size() >= kChatBurst) {
+    std::erase_if(p.chatTimes, [&](double t)
+        { return m_now - t > kChatWindow; });
+    if (p.chatTimes.size() >= kChatBurst)
+    {
         p.mutedUntil = m_now + kChatMute;
         p.chatTimes.clear();
         systemChat(p, "You're sending messages too fast: muted for 10 seconds.");
@@ -94,23 +106,27 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m) {
     p.chatTimes.push_back(m_now);
 
     // Lua may rewrite or drop a message (OnChat, called right away so its answer counts).
-    if (m_scripts && m_scripts->handlerCount("OnChat") > 0) {
+    if (m_scripts && m_scripts->handlerCount("OnChat") > 0)
+    {
         script::ScriptTable payload{{"player", static_cast<double>(p.id)}, {"channel", std::string(net::nameOf(m.channel))},
-                                    {"text", text}, {"drop", false}};
+            {"text", text}, {"drop", false}};
         m_scripts->dispatch("OnChat", payload);
         if (const bool* drop = std::get_if<bool>(&payload["drop"]); drop && *drop) return;
         if (const auto* t = std::get_if<std::string>(&payload["text"])) text = net::sanitizeChat(*t);
         if (text.empty()) return;
     }
 
-    switch (m.channel) {
+    switch (m.channel)
+    {
         case net::ChatChannel::Say:
             for (auto& [_, o] : m_players)
                 if (o.realm == p.realm && glm::length(o.sim.state.position - p.sim.state.position) <= kSayRange)
                     sendChat(o, net::ChatChannel::Say, p.name, text, p.id);
             break;
-        case net::ChatChannel::Party: {
-            if (!p.party) {
+        case net::ChatChannel::Party:
+        {
+            if (!p.party)
+            {
                 systemChat(p, "You're not in a party.");
                 return;
             }
@@ -118,9 +134,11 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m) {
                 if (o.party == p.party) sendChat(o, net::ChatChannel::Party, p.name, text, p.id);
             break;
         }
-        case net::ChatChannel::Whisper: {
+        case net::ChatChannel::Whisper:
+        {
             Player* to = playerByName(m.target);
-            if (!to) {
+            if (!to)
+            {
                 systemChat(p, m.target.empty() ? "Whisper to whom?" : m.target + " is not online.");
                 return;
             }
@@ -140,9 +158,11 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m) {
 
 // ---- parties ----------------------------------------------------------------------------------
 
-void GameServer::onSocialJoin(Player& p) {
+void GameServer::onSocialJoin(Player& p)
+{
     for (auto& [id, party] : m_parties)
-        if (std::find(party.members.begin(), party.members.end(), p.account) != party.members.end()) {
+        if (std::find(party.members.begin(), party.members.end(), p.account) != party.members.end())
+        {
             p.party = id;
             party.offlineSince.erase(p.account);
             party.names[p.account] = p.name;
@@ -153,17 +173,21 @@ void GameServer::onSocialJoin(Player& p) {
         }
 }
 
-void GameServer::onSocialLeave(Player& p) {
+void GameServer::onSocialLeave(Player& p)
+{
     if (p.trade.partner) closeTrade(p, p.name + " left");
-    if (p.duel.phase != net::DuelPhase::None) {
+    if (p.duel.phase != net::DuelPhase::None)
+    {
         if (auto it = m_players.find(p.duel.opponent); it != m_players.end()) endDuel(it->second, it->second.name, p.name + " left");
         p.duel = {};
     }
-    if (Party* party = partyOf(p)) {
+    if (Party* party = partyOf(p))
+    {
         party->offlineSince[p.account] = m_now;
         if (party->leader == p.account)
             for (const auto& acc : party->members)
-                if (!party->offlineSince.contains(acc)) {
+                if (!party->offlineSince.contains(acc))
+                {
                     party->leader = acc;
                     break;
                 }
@@ -171,7 +195,8 @@ void GameServer::onSocialLeave(Player& p) {
     }
 }
 
-void GameServer::leaveParty(Player& p, const char* why) {
+void GameServer::leaveParty(Player& p, const char* why)
+{
     Party* party = partyOf(p);
     p.party = 0;
     p.partySent = ~0u;
@@ -184,9 +209,11 @@ void GameServer::leaveParty(Player& p, const char* why) {
     // Two people make a party: one left alone disbands it.
     size_t online = 0;
     for (const auto& acc : party->members) online += party->offlineSince.contains(acc) ? 0u : 1u;
-    if (party->members.size() <= 1 || online == 0) {
+    if (party->members.size() <= 1 || online == 0)
+    {
         for (auto& [_, o] : m_players)
-            if (o.party == id) {
+            if (o.party == id)
+            {
                 o.party = 0;
                 o.partySent = ~0u;
                 systemChat(o, "Your party has disbanded.");
@@ -196,30 +223,36 @@ void GameServer::leaveParty(Player& p, const char* why) {
     }
     if (party->leader == p.account)
         for (const auto& acc : party->members)
-            if (!party->offlineSince.contains(acc)) {
+            if (!party->offlineSince.contains(acc))
+            {
                 party->leader = acc;
                 break;
             }
     ++party->version;
 }
 
-void GameServer::sendPartyStates() {
-    for (auto& [_, p] : m_players) {
+void GameServer::sendPartyStates()
+{
+    for (auto& [_, p] : m_players)
+    {
         const Party* party = partyOf(p);
-        if (!party) {
+        if (!party)
+        {
             if (p.partySent != 0) m_host.send(p.clientId, net::Channel::Control, net::encode(net::PartyState{}), true);
             p.partySent = 0;
             continue;
         }
         net::PartyState st;
         st.partyId = party->id;
-        for (const auto& acc : party->members) {
+        for (const auto& acc : party->members)
+        {
             net::PartyMember m;
             auto nameIt = party->names.find(acc);
             m.name = nameIt != party->names.end() ? nameIt->second : acc;
             m.leader = party->leader == acc;
             m.online = !party->offlineSince.contains(acc);
-            if (const Player* o = m.online ? playerByName(acc) : nullptr) {
+            if (const Player* o = m.online ? playerByName(acc) : nullptr)
+            {
                 m.entity = o->id;
                 m.level = static_cast<u8>(std::clamp(o->level, 1, 255));
                 m.cls = ItemDatabase::hashId(o->spec.empty() ? o->cls : o->spec);
@@ -235,8 +268,10 @@ void GameServer::sendPartyStates() {
 
 // ---- duels ------------------------------------------------------------------------------------
 
-void GameServer::endDuel(Player& p, const std::string& winner, const std::string& why) {
-    auto clear = [&](Player& x) {
+void GameServer::endDuel(Player& p, const std::string& winner, const std::string& why)
+{
+    auto clear = [&](Player& x)
+    {
         x.duel = {};
         x.duel.dirty = true;
         // Harmful statuses from the fight go with it.
@@ -246,7 +281,8 @@ void GameServer::endDuel(Player& p, const std::string& winner, const std::string
     if (auto it = m_players.find(p.duel.opponent); it != m_players.end()) other = &it->second;
     const bool wasFight = p.duel.phase == net::DuelPhase::Active || p.duel.phase == net::DuelPhase::Countdown;
     const std::string text = winner.empty() ? "The duel is over: " + why : winner + " wins the duel (" + why + ")";
-    if (wasFight) {
+    if (wasFight)
+    {
         systemChat(p, text);
         if (other) systemChat(*other, text);
         m_events.emit(GameEvent::OnDuelEnd, {{"winner", winner}, {"reason", why}, {"a", p.name}, {"b", other ? other->name : std::string()}});
@@ -257,14 +293,18 @@ void GameServer::endDuel(Player& p, const std::string& winner, const std::string
 
 // ---- actions ----------------------------------------------------------------------------------
 
-net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction& a) {
-    switch (a.kind) {
-        case net::ActionKind::PartyInvite: {
+net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction& a)
+{
+    switch (a.kind)
+    {
+        case net::ActionKind::PartyInvite:
+        {
             Player* t = playerByName(a.strAt(0));
             if (!t) return fail(a, a.strAt(0) + " is not online");
             if (t == &p) return fail(a, "You can't invite yourself");
             if (t->party) return fail(a, t->name + " is already in a party");
-            if (const Party* party = partyOf(p)) {
+            if (const Party* party = partyOf(p))
+            {
                 if (party->leader != p.account) return fail(a, "Only the party leader can invite");
                 if (party->members.size() >= net::kMaxPartySize) return fail(a, "Your party is full");
             }
@@ -273,18 +313,21 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             m_host.send(t->clientId, net::Channel::Control, net::encode(net::PartyInvite{p.name}), true);
             return done(a, "Invited " + t->name);
         }
-        case net::ActionKind::PartyRespond: {
+        case net::ActionKind::PartyRespond:
+        {
             if (p.partyInviteFrom.empty() || m_now - p.partyInviteAt > kInviteTimeout) return fail(a, "No party invite to answer");
             Player* inviter = playerByName(p.partyInviteFrom);
             p.partyInviteFrom.clear();
             if (!inviter) return fail(a, "They're no longer online");
-            if (a.intAt(0) == 0) {
+            if (a.intAt(0) == 0)
+            {
                 systemChat(*inviter, p.name + " declined your invite.");
                 return done(a);
             }
             if (p.party) return fail(a, "Leave your party first");
             Party* party = partyOf(*inviter);
-            if (!party) {
+            if (!party)
+            {
                 const u32 id = m_nextParty++;
                 Party np;
                 np.id = id;
@@ -293,7 +336,9 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
                 np.leader = inviter->account;
                 party = &m_parties.emplace(id, std::move(np)).first->second;
                 inviter->party = id;
-            } else if (party->leader != inviter->account || party->members.size() >= net::kMaxPartySize) {
+            }
+            else if (party->leader != inviter->account || party->members.size() >= net::kMaxPartySize)
+            {
                 return fail(a, "That invite is no longer valid");
             }
             party->members.push_back(p.account);
@@ -309,14 +354,16 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             leaveParty(p, "left");
             return done(a);
         case net::ActionKind::PartyKick:
-        case net::ActionKind::PartyPromote: {
+        case net::ActionKind::PartyPromote:
+        {
             Party* party = partyOf(p);
             if (!party) return fail(a, "You're not in a party");
             if (party->leader != p.account) return fail(a, "Only the party leader can do that");
             const std::string key = persist::foldName(a.strAt(0));
             if (key == p.account || std::find(party->members.begin(), party->members.end(), key) == party->members.end())
                 return fail(a, a.strAt(0) + " isn't in your party");
-            if (a.kind == net::ActionKind::PartyPromote) {
+            if (a.kind == net::ActionKind::PartyPromote)
+            {
                 if (party->offlineSince.contains(key)) return fail(a, a.strAt(0) + " is offline");
                 party->leader = key;
                 ++party->version;
@@ -324,9 +371,12 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
                     if (o.party == party->id) systemChat(o, party->names[key] + " now leads the party.");
                 return done(a);
             }
-            if (Player* t = playerByName(key)) {
+            if (Player* t = playerByName(key))
+            {
                 leaveParty(*t, "was removed from");
-            } else {
+            }
+            else
+            {
                 // Kicking someone offline: drop their slot directly.
                 const std::string name = party->names[key];
                 std::erase(party->members, key);
@@ -338,7 +388,8 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             }
             return done(a);
         }
-        case net::ActionKind::DuelRequest: {
+        case net::ActionKind::DuelRequest:
+        {
             Player* t = playerByName(a.strAt(0));
             if (!t || t == &p) return fail(a, t ? "You can't duel yourself" : a.strAt(0) + " is not online");
             if (p.realm != kOverworld || t->realm != p.realm) return fail(a, "Duels are only allowed in the open world");
@@ -352,16 +403,19 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             systemChat(*t, p.name + " challenges you to a duel.");
             return done(a, "Challenged " + t->name);
         }
-        case net::ActionKind::DuelRespond: {
+        case net::ActionKind::DuelRespond:
+        {
             if (p.duel.phase != net::DuelPhase::Incoming) return fail(a, "No duel to answer");
             auto it = m_players.find(p.duel.opponent);
-            if (it == m_players.end()) {
+            if (it == m_players.end())
+            {
                 p.duel = {};
                 p.duel.dirty = true;
                 return fail(a, "They're no longer online");
             }
             Player& t = it->second;
-            if (a.intAt(0) == 0) {
+            if (a.intAt(0) == 0)
+            {
                 systemChat(t, p.name + " declined the duel.");
                 t.duel = {};
                 t.duel.dirty = true;
@@ -371,7 +425,8 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             }
             if (t.realm != p.realm || glm::length(t.sim.state.position - p.sim.state.position) > kDuelRequestRange) return fail(a, t.name + " is too far away");
             const glm::vec3 centre = (p.sim.state.position + t.sim.state.position) * 0.5f;
-            for (Player* x : {&p, &t}) {
+            for (Player* x : {&p, &t})
+            {
                 x->duel.phase = net::DuelPhase::Countdown;
                 x->duel.startsAt = m_now + kDuelCountdown;
                 x->duel.endsAt = x->duel.startsAt + kDuelTimeLimit;
@@ -381,7 +436,8 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             }
             return done(a);
         }
-        case net::ActionKind::DuelForfeit: {
+        case net::ActionKind::DuelForfeit:
+        {
             if (p.duel.phase == net::DuelPhase::None) return fail(a, "You're not in a duel");
             auto it = m_players.find(p.duel.opponent);
             if (p.duel.phase == net::DuelPhase::Active || p.duel.phase == net::DuelPhase::Countdown)
@@ -397,48 +453,63 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
 
 // ---- per tick ---------------------------------------------------------------------------------
 
-void GameServer::tickSocial(double now) {
+void GameServer::tickSocial(double now)
+{
     // Invites and duel challenges expire.
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         if (!p.partyInviteFrom.empty() && now - p.partyInviteAt > kInviteTimeout) p.partyInviteFrom.clear();
         if ((p.duel.phase == net::DuelPhase::Incoming || p.duel.phase == net::DuelPhase::Outgoing) && now - p.duel.requestedAt > kInviteTimeout)
             endDuel(p, {}, "the challenge expired");
     }
     // Disconnected members lose their slot after a while.
-    for (auto it = m_parties.begin(); it != m_parties.end();) {
+    for (auto it = m_parties.begin(); it != m_parties.end();)
+    {
         Party& party = it->second;
-        for (auto o = party.offlineSince.begin(); o != party.offlineSince.end();) {
-            if (now - o->second > kOfflineKeep) {
+        for (auto o = party.offlineSince.begin(); o != party.offlineSince.end();)
+        {
+            if (now - o->second > kOfflineKeep)
+            {
                 std::erase(party.members, o->first);
                 o = party.offlineSince.erase(o);
                 ++party.version;
-            } else {
+            }
+            else
+            {
                 ++o;
             }
         }
         size_t online = party.members.size() - party.offlineSince.size();
-        if (party.members.size() <= 1 || online == 0) {
+        if (party.members.size() <= 1 || online == 0)
+        {
             for (auto& [_, p] : m_players)
-                if (p.party == party.id) {
+                if (p.party == party.id)
+                {
                     p.party = 0;
                     systemChat(p, "Your party has disbanded.");
                 }
             it = m_parties.erase(it);
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
     // Duels: countdown, ring, time limit.
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         auto& d = p.duel;
-        if (d.phase == net::DuelPhase::Countdown && now >= d.startsAt) {
+        if (d.phase == net::DuelPhase::Countdown && now >= d.startsAt)
+        {
             d.phase = net::DuelPhase::Active;
             d.dirty = true;
             systemChat(p, "Fight!");
         }
-        if (d.phase == net::DuelPhase::Active || d.phase == net::DuelPhase::Countdown) {
+        if (d.phase == net::DuelPhase::Active || d.phase == net::DuelPhase::Countdown)
+        {
             auto it = m_players.find(d.opponent);
-            if (it == m_players.end()) {
+            if (it == m_players.end())
+            {
                 endDuel(p, p.name, "the opponent left");
                 continue;
             }
@@ -450,22 +521,26 @@ void GameServer::tickSocial(double now) {
     }
     // Party frames: on changes, and twice a second for health.
     static constexpr double kPartyRefresh = 0.5;
-    if (now - m_lastPartyRefresh >= kPartyRefresh) {
+    if (now - m_lastPartyRefresh >= kPartyRefresh)
+    {
         m_lastPartyRefresh = now;
         for (auto& [_, p] : m_players) p.partySent = ~0u;
     }
     bool any = false;
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         const Party* party = partyOf(p);
         any |= party ? p.partySent != party->version : p.partySent != 0;
     }
     if (any) sendPartyStates();
     for (auto& [_, p] : m_players)
-        if (p.duel.dirty) {
+        if (p.duel.dirty)
+        {
             p.duel.dirty = false;
             net::DuelState st;
             st.phase = p.duel.phase;
-            if (auto it = m_players.find(p.duel.opponent); it != m_players.end() && st.phase != net::DuelPhase::None) {
+            if (auto it = m_players.find(p.duel.opponent); it != m_players.end() && st.phase != net::DuelPhase::None)
+            {
                 st.opponent = it->second.name;
                 st.opponentEntity = it->second.id;
             }

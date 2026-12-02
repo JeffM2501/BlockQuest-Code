@@ -7,9 +7,11 @@
 #include <string>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-struct PreviewImage {
+struct PreviewImage
+{
     i32 width = 0, height = 0;
     std::vector<u8> rgb; // width * height * 3
 };

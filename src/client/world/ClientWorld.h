@@ -25,16 +25,19 @@
 #include <unordered_set>
 #include <vector>
 
-namespace bq::client {
+namespace bq::client
+{
 
-struct ColumnData {
+struct ColumnData
+{
     ColumnCoord coord;
     std::vector<Chunk> chunks;                       // kChunkRows, bottom first
     std::array<i32, kChunkSize * kChunkSize> top{};  // world y of the highest cube block, per x/z
     std::array<u64, kChunkRows> hashes{};             // Chunk::contentHash per row (network verification)
 };
 
-struct StreamVerifyStats {
+struct StreamVerifyStats
+{
     u64 announced = 0;   // columns the server told us about
     u64 verified = 0;    // columns whose hashes matched our generation
     u64 mismatched = 0;  // chunks whose hash differed (we asked for data)
@@ -42,12 +45,14 @@ struct StreamVerifyStats {
     u64 revoked = 0;
 };
 
-struct ReadyMesh {
+struct ReadyMesh
+{
     ChunkCoord coord;
     ChunkMesh mesh;
 };
 
-struct WorldStats {
+struct WorldStats
+{
     u32 columnsLoaded = 0;
     u32 columnsPending = 0;  // generation jobs in flight
     u32 meshesPending = 0;   // meshing jobs in flight
@@ -58,7 +63,8 @@ struct WorldStats {
     double lastGenMs = 0.0, lastMeshMs = 0.0;
 };
 
-class ClientWorld : public VoxelSampler {
+class ClientWorld : public VoxelSampler
+{
 public:
     ClientWorld(const GameContent& content, JobSystem& jobs);
     ~ClientWorld() override;
@@ -148,7 +154,8 @@ private:
     // Network mode.
     bool m_network = false;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_authorized;
-    struct Expected {
+    struct Expected
+    {
         std::array<u64, kChunkRows> hashes{};
         int waitFrames = 0; // edited columns: give the pushed ChunkData a moment to arrive first
     };

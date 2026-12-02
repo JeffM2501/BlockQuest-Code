@@ -14,17 +14,21 @@
 using namespace bq;
 using namespace bq::sim;
 
-namespace {
+namespace
+{
 
 // Hilly test terrain: flat floor plus a ramp staircase and a partial step, so prediction is
 // exercised on the shapes that matter.
-struct Terrain {
+struct Terrain
+{
     test::GridSampler grid;
-    Terrain() {
+    Terrain()
+    {
         for (i32 x = -40; x <= 80; ++x)
             for (i32 z = -40; z <= 40; ++z) grid.set(x, -1, z, Voxel::make(1));
         for (i32 i = 0; i < 4; ++i)
-            for (i32 z = -40; z <= 40; ++z) {
+            for (i32 z = -40; z <= 40; ++z)
+            {
                 for (i32 y = 0; y < i; ++y) grid.set(10 + i, y, z, Voxel::make(1));
                 grid.set(10 + i, i, z, Voxel::make(1, VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
             }
@@ -36,19 +40,25 @@ struct Terrain {
 };
 
 template <class T>
-struct Link { // one-way network link with latency, jitter and loss
+struct Link
+{ // one-way network link with latency, jitter and loss
     std::deque<std::pair<double, T>> inFlight;
     std::mt19937 rng{42};
     double latency = 0.05, jitter = 0.015, loss = 0.1;
-    void send(const T& v, double now) {
+    void send(const T& v, double now)
+    {
         std::uniform_real_distribution<double> u(0.0, 1.0);
         if (u(rng) < loss) return;
         inFlight.push_back({now + latency + u(rng) * jitter, v});
     }
-    template <class Fn> void deliver(double now, Fn&& fn, bool inOrder) {
-        std::stable_sort(inFlight.begin(), inFlight.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    template <class Fn>
+    void deliver(double now, Fn&& fn, bool inOrder)
+    {
+        std::stable_sort(inFlight.begin(), inFlight.end(), [](const auto& a, const auto& b)
+            { return a.first < b.first; });
         double newest = -1e9;
-        while (!inFlight.empty() && inFlight.front().first <= now) {
+        while (!inFlight.empty() && inFlight.front().first <= now)
+        {
             auto v = inFlight.front();
             inFlight.pop_front();
             if (inOrder && v.first < newest) continue;
@@ -58,7 +68,8 @@ struct Link { // one-way network link with latency, jitter and loss
     }
 };
 
-net::InputCommand inputAt(double t) {
+net::InputCommand inputAt(double t)
+{
     net::InputCommand c;
     c.moveY = 127;
     // Mostly east, with some weaving and a jump now and then.
@@ -70,7 +81,8 @@ net::InputCommand inputAt(double t) {
 
 } // namespace
 
-TEST_CASE("Prediction matches the authoritative server under latency, jitter and loss") {
+TEST_CASE("Prediction matches the authoritative server under latency, jitter and loss")
+{
     Terrain terrain;
     VoxelCollision world(terrain.grid, nullptr);
     const CharacterParams params;
@@ -89,21 +101,29 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
     u32 tick = 0, sinceSend = 0;
     float maxSeen = 0.0f;
     const double inputSeconds = 8.0;
-    while (now < inputSeconds + 1.0) {
-        if (now >= nextCmd) {
+    while (now < inputSeconds + 1.0)
+    {
+        if (now >= nextCmd)
+        {
             nextCmd += kInputStep;
-            if (now < inputSeconds) {
+            if (now < inputSeconds)
+            {
                 client.addCommand(inputAt(now), world, params, false);
-                if (++sinceSend >= 2) {
+                if (++sinceSend >= 2)
+                {
                     up.send(client.batch(6), now);
                     sinceSend = 0;
                 }
-            } else if (client.pending() > 0) {
+            }
+            else if (client.pending() > 0)
+            {
                 up.send(client.batch(6), now); // keep re-sending the tail until acknowledged
             }
         }
-        up.deliver(now, [&](const net::InputBatch& b) { server.receive(b, now); }, false);
-        if (now >= nextTick) {
+        up.deliver(now, [&](const net::InputBatch& b)
+            { server.receive(b, now); }, false);
+        if (now >= nextTick)
+        {
             nextTick += 0.05;
             server.tick(world, true, now, cfg);
             net::Snapshot s;
@@ -114,15 +134,15 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
             s.selfFlags = static_cast<u8>((server.state.onGround ? net::kEntityOnGround : 0) | (server.state.flying ? net::kEntityFlying : 0));
             down.send(s, now);
         }
-        down.deliver(now, [&](const net::Snapshot& s) {
+        down.deliver(now, [&](const net::Snapshot& s)
+            {
             client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false);
-            maxSeen = std::max(maxSeen, client.stats().lastError);
-        }, true);
+            maxSeen = std::max(maxSeen, client.stats().lastError); }, true);
         client.decay(0.004f);
         now += 0.004;
     }
     MESSAGE("reconciliations ", client.stats().reconciliations, ", corrections ", client.stats().corrections, ", max error ", maxSeen,
-            " m, server gaps ", server.stats().gaps, ", walked to x = ", server.state.position.x);
+        " m, server gaps ", server.stats().gaps, ", walked to x = ", server.state.position.x);
     CHECK(server.state.position.x > 30.0f);                // really climbed the ramps and the partial step
     CHECK(server.stats().gaps == 0);                       // redundancy covered 10% loss
     CHECK(client.pending() == 0);                          // everything acknowledged
@@ -131,7 +151,8 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
     CHECK(client.stats().corrections <= client.stats().reconciliations / 20); // rare
 }
 
-TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
+TEST_CASE("Dodge and block predict exactly like the server (Stage 4)")
+{
     Terrain terrain;
     VoxelCollision world(terrain.grid, nullptr);
     const CharacterParams params;
@@ -145,9 +166,11 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
     client.reset(start);
 
     // East with weaving; a dodge every 2 s (one command, sideways or back), blocking from 5 to 6.5 s.
-    auto input = [](double t, int i) {
+    auto input = [](double t, int i)
+    {
         net::InputCommand c = inputAt(t);
-        if (i % 120 == 60) {
+        if (i % 120 == 60)
+        {
             c.buttons |= net::kButtonDodge;
             if ((i / 120) % 2) c.moveY = 0; // no direction: backwards
             else c.moveX = 127;
@@ -162,21 +185,29 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
     u32 tick = 0, sinceSend = 0;
     int cmdIndex = 0;
     const double inputSeconds = 8.0;
-    while (now < inputSeconds + 1.0) {
-        if (now >= nextCmd) {
+    while (now < inputSeconds + 1.0)
+    {
+        if (now >= nextCmd)
+        {
             nextCmd += kInputStep;
-            if (now < inputSeconds) {
+            if (now < inputSeconds)
+            {
                 client.addCommand(input(now, cmdIndex++), world, params, false);
-                if (++sinceSend >= 2) {
+                if (++sinceSend >= 2)
+                {
                     up.send(client.batch(6), now);
                     sinceSend = 0;
                 }
-            } else if (client.pending() > 0) {
+            }
+            else if (client.pending() > 0)
+            {
                 up.send(client.batch(6), now);
             }
         }
-        up.deliver(now, [&](const net::InputBatch& b) { server.receive(b, now); }, false);
-        if (now >= nextTick) {
+        up.deliver(now, [&](const net::InputBatch& b)
+            { server.receive(b, now); }, false);
+        if (now >= nextTick)
+        {
             nextTick += 0.05;
             server.tick(world, true, now, cfg);
             net::Snapshot s;
@@ -191,9 +222,8 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
             s.self.dodgeDirZ = static_cast<i8>(std::lround(server.state.dodgeDir.y * 127.0f));
             down.send(s, now);
         }
-        down.deliver(now, [&](const net::Snapshot& s) {
-            client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false, &s.self);
-        }, true);
+        down.deliver(now, [&](const net::Snapshot& s)
+            { client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false, &s.self); }, true);
         client.decay(0.004f);
         now += 0.004;
     }
@@ -204,7 +234,8 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)") {
     CHECK(client.stats().corrections <= client.stats().reconciliations / 20);
 }
 
-TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves speed; immobile stays put") {
+TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves speed; immobile stays put")
+{
     Terrain terrain;
     VoxelCollision world(terrain.grid, nullptr);
     const CharacterParams params;
@@ -239,7 +270,8 @@ TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves sp
     CharacterState a = s, b = s;
     net::InputCommand blockWalk = walk;
     blockWalk.buttons = net::kButtonBlock | net::kButtonSprint;
-    for (int i = 0; i < 60; ++i) {
+    for (int i = 0; i < 60; ++i)
+    {
         applyCommand(a, walk, world, params, false);
         applyCommand(b, blockWalk, world, params, false);
     }
@@ -255,7 +287,8 @@ TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves sp
     CHECK(glm::length(c.position - s.position) < 0.01f);
 }
 
-TEST_CASE("A server correction converges and smoothing hides small errors") {
+TEST_CASE("A server correction converges and smoothing hides small errors")
+{
     Terrain terrain;
     VoxelCollision world(terrain.grid, nullptr);
     Predictor p;
@@ -275,11 +308,13 @@ TEST_CASE("A server correction converges and smoothing hides small errors") {
     CHECK(p.renderPosition() == p.state().position);
 }
 
-TEST_CASE("Remote entities interpolate between snapshots and hold through gaps") {
+TEST_CASE("Remote entities interpolate between snapshots and hold through gaps")
+{
     EntityInterpolator in;
     in.setTickRate(20);
     in.spawn({7, net::EntityKind::Player, "bob", 0xFF0000FF, {0, 0, 0}, 0.0f}, 0.0);
-    for (u32 tick = 0; tick <= 20; ++tick) {
+    for (u32 tick = 0; tick <= 20; ++tick)
+    {
         net::Snapshot s;
         s.serverTick = tick;
         s.entities.push_back({7, {static_cast<float>(tick), 0.0f, 0.0f}, 0.0f, 0});

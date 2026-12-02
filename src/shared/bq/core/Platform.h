@@ -3,7 +3,8 @@
 #include <optional>
 #include <string>
 
-namespace bq::platform {
+namespace bq::platform
+{
 
 // Directory containing the running executable.
 std::filesystem::path executableDir();

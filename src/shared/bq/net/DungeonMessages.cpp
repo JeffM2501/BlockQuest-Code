@@ -4,17 +4,21 @@
 
 #include <cmath>
 
-namespace bq::net {
+namespace bq::net
+{
 
-namespace {
+namespace
+{
 
-BinaryWriter begin(Packet& p, MessageType t) {
+BinaryWriter begin(Packet& p, MessageType t)
+{
     BinaryWriter w(p);
     w.u8v(static_cast<u8>(t));
     return w;
 }
 
-std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected) {
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected)
+{
     if (peekType(packet) != expected) return std::nullopt;
     BinaryReader r(packet);
     r.u8v();
@@ -23,26 +27,30 @@ std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expecte
 
 bool finished(const BinaryReader& r) { return r.ok() && r.remaining() == 0; }
 
-void putVec3(BinaryWriter& w, const glm::vec3& v) {
+void putVec3(BinaryWriter& w, const glm::vec3& v)
+{
     w.f32v(v.x);
     w.f32v(v.y);
     w.f32v(v.z);
 }
-glm::vec3 getVec3(BinaryReader& r) {
+glm::vec3 getVec3(BinaryReader& r)
+{
     glm::vec3 v;
     v.x = r.f32v();
     v.y = r.f32v();
     v.z = r.f32v();
     return v;
 }
-bool finite(const glm::vec3& v) {
+bool finite(const glm::vec3& v)
+{
     return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z) && std::abs(v.x) < 1e7f && std::abs(v.y) < 1e7f && std::abs(v.z) < 1e7f;
 }
 bool shortId(const std::string& s) { return s.size() <= 64; }
 
 } // namespace
 
-Packet encode(const RealmChange& m) {
+Packet encode(const RealmChange& m)
+{
     Packet p;
     auto w = begin(p, MessageType::RealmChange);
     w.u32v(m.realm);
@@ -55,7 +63,8 @@ Packet encode(const RealmChange& m) {
     return p;
 }
 
-std::optional<RealmChange> decodeRealmChange(std::span<const u8> p) {
+std::optional<RealmChange> decodeRealmChange(std::span<const u8> p)
+{
     auto r = open(p, MessageType::RealmChange);
     if (!r) return std::nullopt;
     RealmChange m;
@@ -72,7 +81,8 @@ std::optional<RealmChange> decodeRealmChange(std::span<const u8> p) {
     return m;
 }
 
-Packet encode(const PortalGroup& m) {
+Packet encode(const PortalGroup& m)
+{
     Packet p;
     auto w = begin(p, MessageType::PortalGroup);
     w.str(m.dungeonId);
@@ -83,7 +93,8 @@ Packet encode(const PortalGroup& m) {
     return p;
 }
 
-std::optional<PortalGroup> decodePortalGroup(std::span<const u8> p) {
+std::optional<PortalGroup> decodePortalGroup(std::span<const u8> p)
+{
     auto r = open(p, MessageType::PortalGroup);
     if (!r) return std::nullopt;
     PortalGroup m;
@@ -97,7 +108,8 @@ std::optional<PortalGroup> decodePortalGroup(std::span<const u8> p) {
     return m;
 }
 
-Packet encode(const EncounterState& m) {
+Packet encode(const EncounterState& m)
+{
     Packet p;
     auto w = begin(p, MessageType::EncounterState);
     w.u16v(m.boss);
@@ -107,7 +119,8 @@ Packet encode(const EncounterState& m) {
     return p;
 }
 
-std::optional<EncounterState> decodeEncounterState(std::span<const u8> p) {
+std::optional<EncounterState> decodeEncounterState(std::span<const u8> p)
+{
     auto r = open(p, MessageType::EncounterState);
     if (!r) return std::nullopt;
     EncounterState m;
@@ -121,7 +134,8 @@ std::optional<EncounterState> decodeEncounterState(std::span<const u8> p) {
     return m;
 }
 
-Packet encode(const CreatureYell& m) {
+Packet encode(const CreatureYell& m)
+{
     Packet p;
     auto w = begin(p, MessageType::CreatureYell);
     w.u16v(m.creature);
@@ -129,7 +143,8 @@ Packet encode(const CreatureYell& m) {
     return p;
 }
 
-std::optional<CreatureYell> decodeCreatureYell(std::span<const u8> p) {
+std::optional<CreatureYell> decodeCreatureYell(std::span<const u8> p)
+{
     auto r = open(p, MessageType::CreatureYell);
     if (!r) return std::nullopt;
     CreatureYell m;
@@ -139,7 +154,8 @@ std::optional<CreatureYell> decodeCreatureYell(std::span<const u8> p) {
     return m;
 }
 
-Packet encode(const DebugPath& m) {
+Packet encode(const DebugPath& m)
+{
     Packet p;
     auto w = begin(p, MessageType::DebugPath);
     w.u16v(m.creature);
@@ -149,14 +165,16 @@ Packet encode(const DebugPath& m) {
     return p;
 }
 
-std::optional<DebugPath> decodeDebugPath(std::span<const u8> p) {
+std::optional<DebugPath> decodeDebugPath(std::span<const u8> p)
+{
     auto r = open(p, MessageType::DebugPath);
     if (!r) return std::nullopt;
     DebugPath m;
     m.creature = r->u16v();
     const u8 n = r->u8v();
     if (n > kMaxDebugPathPoints) return std::nullopt;
-    for (u8 i = 0; i < n && r->ok(); ++i) {
+    for (u8 i = 0; i < n && r->ok(); ++i)
+    {
         m.points.push_back(getVec3(*r));
         if (!finite(m.points.back())) return std::nullopt;
     }

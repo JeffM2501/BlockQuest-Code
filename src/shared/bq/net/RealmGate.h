@@ -13,18 +13,23 @@
 #include <optional>
 #include <span>
 
-namespace bq::net {
+namespace bq::net
+{
 
-class RealmGate {
+class RealmGate
+{
 public:
     enum class Verdict { Process, Drop, NewRealm, Duplicate };
 
     // `change` is filled for NewRealm.
-    Verdict filter(Channel channel, MessageType type, std::span<const u8> data, std::optional<RealmChange>& change) {
-        if (type == MessageType::RealmChange) {
+    Verdict filter(Channel channel, MessageType type, std::span<const u8> data, std::optional<RealmChange>& change)
+    {
+        if (type == MessageType::RealmChange)
+        {
             auto rc = decodeRealmChange(data);
             if (!rc) return Verdict::Drop;
-            if (rc->realm != m_realm) {
+            if (rc->realm != m_realm)
+            {
                 m_realm = rc->realm;
                 m_tick = rc->tick;
                 m_waitControl = channel != Channel::Control;
@@ -46,11 +51,14 @@ public:
     void reset() { *this = RealmGate{}; }
 
 private:
-    static bool worldType(MessageType t) {
+    static bool worldType(MessageType t)
+    {
         return t == MessageType::ColumnInfo || t == MessageType::ChunkData || t == MessageType::ColumnUnload || t == MessageType::BlockUpdate;
     }
-    static bool entityType(MessageType t) {
-        switch (t) {
+    static bool entityType(MessageType t)
+    {
+        switch (t)
+        {
             case MessageType::EntitySpawn:
             case MessageType::EntityDespawn:
             case MessageType::EntityAppearance:

@@ -7,17 +7,20 @@
 // GCC/Clang. Golden values in test_worldgen.cpp catch any drift. See ADR-0006.
 #include "bq/core/Types.h"
 
-namespace bq::gen {
+namespace bq::gen
+{
 
 // SplitMix64 finaliser.
-constexpr u64 mix64(u64 x) {
+constexpr u64 mix64(u64 x)
+{
     x += 0x9E3779B97F4A7C15ull;
     x = (x ^ (x >> 30)) * 0xBF58476D1CE4E5B9ull;
     x = (x ^ (x >> 27)) * 0x94D049BB133111EBull;
     return x ^ (x >> 31);
 }
 
-constexpr u64 hashCoords(u64 seed, i32 a, i32 b = 0, i32 c = 0) {
+constexpr u64 hashCoords(u64 seed, i32 a, i32 b = 0, i32 c = 0)
+{
     u64 h = mix64(seed);
     h = mix64(h ^ static_cast<u64>(static_cast<u32>(a)));
     h = mix64(h ^ (static_cast<u64>(static_cast<u32>(b)) << 1));

@@ -20,16 +20,19 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-namespace {
+namespace
+{
 
 constexpr float kPortalRadius = 1.6f;   // stand this close to a portal's marker to join its group
 constexpr float kPortalLeave = 3.0f;    // walk this far away to leave the group
 constexpr float kPartyPortalPull = 25.0f; // a party leader's group takes members this close to the portal
 constexpr float kExitRadius = 1.2f;     // dungeon exit portals
 
-float flatDistance(const glm::vec3& a, const glm::vec3& b) {
+float flatDistance(const glm::vec3& a, const glm::vec3& b)
+{
     const float dx = a.x - b.x, dz = a.z - b.z;
     return std::sqrt(dx * dx + dz * dz);
 }
@@ -38,30 +41,35 @@ float flatDistance(const glm::vec3& a, const glm::vec3& b) {
 
 // ---- helpers ----------------------------------------------------------------------------------
 
-const DungeonLayout* GameServer::layoutOf(u32 realmId) const {
+const DungeonLayout* GameServer::layoutOf(u32 realmId) const
+{
     auto it = m_realms.find(realmId);
     return it != m_realms.end() && it->second->dungeonGen ? &it->second->dungeonGen->layout() : nullptr;
 }
 
-void GameServer::debugTeleport(net::NetId player, const glm::vec3& pos) {
+void GameServer::debugTeleport(net::NetId player, const glm::vec3& pos)
+{
     Player* p = playerByEntity(player);
     if (!p) return;
     p->sim.state = {};
     p->sim.state.position = pos;
     p->settled = false;
     p->sim.resetInputs(p->sim.lastAppliedSeq());
-    if (Combatant* c = combatantOf(player)) {
+    if (Combatant* c = combatantOf(player))
+    {
         c->position = pos;
         c->history.clear();
     }
     m_host.send(p->clientId, net::Channel::Control, net::encode(net::ServerCorrection{pos, p->sim.lastAppliedSeq()}));
 }
 
-void GameServer::debugKill(net::NetId victim, net::NetId killer) {
+void GameServer::debugKill(net::NetId victim, net::NetId killer)
+{
     if (Combatant* c = combatantOf(victim); c && c->alive()) killCombatant(victim, killer);
 }
 
-std::vector<net::NetId> GameServer::playersInRealm(u32 realmId) const {
+std::vector<net::NetId> GameServer::playersInRealm(u32 realmId) const
+{
     std::vector<net::NetId> out;
     for (const auto& [_, p] : m_players)
         if (p.realm == realmId) out.push_back(p.id);
@@ -69,12 +77,14 @@ std::vector<net::NetId> GameServer::playersInRealm(u32 realmId) const {
     return out;
 }
 
-void GameServer::sendToRealm(u32 realmId, const net::Packet& pk) {
+void GameServer::sendToRealm(u32 realmId, const net::Packet& pk)
+{
     for (auto& [_, p] : m_players)
         if (p.realm == realmId) m_host.send(p.clientId, net::Channel::Control, pk, true);
 }
 
-void GameServer::dungeonHook(const Realm& r, const char* hook, const std::map<std::string, double>& args) {
+void GameServer::dungeonHook(const Realm& r, const char* hook, const std::map<std::string, double>& args)
+{
     if (!m_scripts || !r.dungeon || r.dungeon->script.empty() || !m_scripts->hasHook(r.dungeon->script, hook)) return;
     script::ScriptTable ctx{{"dungeon", r.dungeon->id}, {"instance", static_cast<double>(r.id)}};
     for (const auto& [k, v] : args) ctx[k] = v;
@@ -84,14 +94,16 @@ void GameServer::dungeonHook(const Realm& r, const char* hook, const std::map<st
 
 // ---- realms -----------------------------------------------------------------------------------
 
-u32 GameServer::createInstance(const DungeonDef& def) {
+u32 GameServer::createInstance(const DungeonDef& def)
+{
     size_t instances = 0;
     for (const auto& [_, r] : m_realms) instances += r->overworld() ? 0 : 1;
     if (instances >= static_cast<size_t>(std::max(0, m_cfg.maxInstances))) return 0;
     const u64 seed = (static_cast<u64>(rollCount(0, 0x7FFFFFFF)) << 31) ^ rollCount(0, 0x7FFFFFFF);
     std::string err;
     auto layout = assembleDungeon(def, m_content.stamps, seed, &err);
-    if (!layout) {
+    if (!layout)
+    {
         BQ_LOG_WARN("server", "{}", err);
         return 0;
     }
@@ -108,13 +120,16 @@ u32 GameServer::createInstance(const DungeonDef& def) {
     return id;
 }
 
-void GameServer::populateInstance(Realm& r) {
+void GameServer::populateInstance(Realm& r)
+{
     const DungeonLayout& L = r.dungeonGen->layout();
     for (const auto& room : L.rooms) r.roomGroups[room.tag] = m_nextGroup++;
-    for (const auto& m : L.markers) {
+    for (const auto& m : L.markers)
+    {
         if (m.marker.type != StampMarkerType::MobSpawn) continue;
         const SpawnTableDef* table = m_content.combat.spawnTable(m.marker.tag);
-        if (!table) {
+        if (!table)
+        {
             BQ_LOG_WARN("server", "dungeon {}: unknown spawn table '{}'", r.dungeonId, m.marker.tag);
             continue;
         }
@@ -125,14 +140,16 @@ void GameServer::populateInstance(Realm& r) {
     }
 }
 
-void GameServer::destroyRealm(u32 id) {
+void GameServer::destroyRealm(u32 id)
+{
     if (id == kOverworld) return;
     auto it = m_realms.find(id);
     if (it == m_realms.end()) return;
     std::vector<net::NetId> gone;
     for (auto [e, c] : m_reg.view<Combatant>().each())
         if (c.realm == id && !c.isPlayer) gone.push_back(c.id);
-    for (net::NetId cid : gone) {
+    for (net::NetId cid : gone)
+    {
         removeCombatant(cid);
         m_removedEntities.push_back(cid);
         for (auto& [_, p] : m_players) p.view->forget(cid);
@@ -142,17 +159,20 @@ void GameServer::destroyRealm(u32 id) {
     m_realms.erase(it);
 }
 
-void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos) {
+void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
+{
     if (!m_realms.contains(realmId)) return;
     Realm& from = realmOf(p);
     Realm& to = realm(realmId);
-    if (p.cast.ability) {
+    if (p.cast.ability)
+    {
         Caster cs = casterFor(p);
         interruptCast(cs, "");
     }
     cancelGather(p, {});
     if (p.trade.partner) closeTrade(p, p.name + " left the area");
-    if (p.vendorOpen) {
+    if (p.vendorOpen)
+    {
         p.vendorOpen = 0;
         sendVendorStock(p, 0);
     }
@@ -178,7 +198,8 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     s.position = pos;
     p.settled = false;
     p.sim.resetInputs(p.sim.lastAppliedSeq());
-    if (Combatant* c = combatantOf(p.id)) {
+    if (Combatant* c = combatantOf(p.id))
+    {
         c->realm = realmId;
         c->position = pos;
         c->history.clear();
@@ -192,14 +213,16 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     m_host.send(p.clientId, net::Channel::Control, net::encode(net::ServerCorrection{pos, p.sim.lastAppliedSeq()}));
     // Leaving any portal group.
     for (auto& g : m_portalGroups) std::erase(g.members, p.clientId);
-    if (to.dungeon) {
+    if (to.dungeon)
+    {
         m_events.emit(GameEvent::OnDungeonEntered, {{"player", static_cast<double>(p.id)}, {"dungeon", to.dungeonId}, {"instance", static_cast<double>(to.id)}});
         message(p, "You enter " + to.dungeon->name + ". (Leave through the portal you came in by, or the Leave button.)");
         to.encounterSent = ~0u; // they need the encounter state too
     }
 }
 
-void GameServer::leaveInstance(Player& p) {
+void GameServer::leaveInstance(Player& p)
+{
     if (realmOf(p).overworld()) return;
     glm::vec3 back = p.returnPos;
     if (back == glm::vec3(0.0f)) back = realmSpawn(realm(kOverworld));
@@ -208,16 +231,19 @@ void GameServer::leaveInstance(Player& p) {
 
 // ---- portals ----------------------------------------------------------------------------------
 
-void GameServer::placeDevPortal() {
+void GameServer::placeDevPortal()
+{
     const DungeonDef* def = m_content.dungeons.find(m_cfg.dungeonPortal);
-    if (!def) {
+    if (!def)
+    {
         BQ_LOG_WARN("server", "--dungeon-portal: unknown dungeon '{}'", m_cfg.dungeonPortal);
         m_devPortalPlaced = true;
         return;
     }
     Realm& w = realm(kOverworld);
     const i32 x = -8, z = 8;
-    if (!w.world->loaded({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)})) {
+    if (!w.world->loaded({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}))
+    {
         w.world->require({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}, m_now);
         return;
     }
@@ -228,24 +254,30 @@ void GameServer::placeDevPortal() {
     if (!frame || !portal) return;
     // A 3-wide frame facing south (toward spawn), with the portal blocks inside.
     for (i32 dy = -1; dy <= 3; ++dy)
-        for (i32 dx = -2; dx <= 2; ++dx) {
+        for (i32 dx = -2; dx <= 2; ++dx)
+        {
             const bool edge = dx == -2 || dx == 2 || dy == -1 || dy == 3;
             const bool inside = std::abs(dx) <= 1 && dy >= 0 && dy <= 2;
-            editVoxel(w, {x + dx, ground + dy, z}, edge ? Voxel::make(*frame) : inside ? Voxel::make(*portal) : Voxel::air());
+            editVoxel(w, {x + dx, ground + dy, z}, edge ? Voxel::make(*frame) : inside ? Voxel::make(*portal) :
+                                                                                         Voxel::air());
             if (dy >= 0) editVoxel(w, {x + dx, ground + dy, z + 1}, Voxel::air()); // clear the approach
         }
     m_portals.push_back({glm::vec3(static_cast<float>(x) + 0.5f, static_cast<float>(ground), static_cast<float>(z) + 0.5f), def->id});
     BQ_LOG_INFO("server", "dev portal to {} at {}, {}, {}", def->id, x, ground, z);
 }
 
-void GameServer::tickPortals(double now) {
-    auto playerAt = [&](u32 clientId) -> Player* {
+void GameServer::tickPortals(double now)
+{
+    auto playerAt = [&](u32 clientId) -> Player*
+    {
         auto it = m_players.find(clientId);
         return it == m_players.end() ? nullptr : &it->second;
     };
-    auto send = [&](Player& p, const PortalGroup* g) {
+    auto send = [&](Player& p, const PortalGroup* g)
+    {
         net::PortalGroup m;
-        if (g) {
+        if (g)
+        {
             const DungeonDef* def = m_content.dungeons.find(m_portals[g->portal].dungeonId);
             m.dungeonId = m_portals[g->portal].dungeonId;
             m.name = def ? def->name : m.dungeonId;
@@ -258,48 +290,56 @@ void GameServer::tickPortals(double now) {
 
     // Members who walked away, died or left.
     for (auto& g : m_portalGroups)
-        for (auto it = g.members.begin(); it != g.members.end();) {
+        for (auto it = g.members.begin(); it != g.members.end();)
+        {
             Player* p = playerAt(*it);
             const Combatant* c = p ? combatantOf(p->id) : nullptr;
             const bool pulled = std::find(g.pulled.begin(), g.pulled.end(), *it) != g.pulled.end();
             const float reach = pulled ? kPartyPortalPull + 5.0f : kPortalLeave;
             const bool stay = p && p->realm == kOverworld && c && c->alive() && flatDistance(p->sim.state.position, m_portals[g.portal].centre) <= reach;
-            if (stay) {
+            if (stay)
+            {
                 ++it;
                 continue;
             }
             if (p) send(*p, nullptr);
             it = g.members.erase(it);
         }
-    std::erase_if(m_portalGroups, [](const PortalGroup& g) { return g.members.empty(); });
+    std::erase_if(m_portalGroups, [](const PortalGroup& g)
+        { return g.members.empty(); });
 
     // Players stepping into a portal join its open group (or start one).
-    for (auto& [clientId, p] : m_players) {
+    for (auto& [clientId, p] : m_players)
+    {
         if (p.realm != kOverworld) continue;
         const Combatant* c = combatantOf(p.id);
         if (!c || !c->alive()) continue;
         bool grouped = false;
         for (const auto& g : m_portalGroups) grouped |= std::find(g.members.begin(), g.members.end(), clientId) != g.members.end();
         if (grouped) continue;
-        for (size_t i = 0; i < m_portals.size(); ++i) {
+        for (size_t i = 0; i < m_portals.size(); ++i)
+        {
             const Portal& portal = m_portals[i];
             if (flatDistance(p.sim.state.position, portal.centre) > kPortalRadius || std::abs(p.sim.state.position.y - portal.centre.y) > 2.5f) continue;
             const DungeonDef* def = m_content.dungeons.find(portal.dungeonId);
             if (!def) continue;
             const size_t cap = static_cast<size_t>(def->maxPlayers);
             const Party* party = partyOf(p);
-            auto inParty = [&](u32 otherClient) {
+            auto inParty = [&](u32 otherClient)
+            {
                 const Player* o = playerAt(otherClient);
                 return party && o && o->party == party->id;
             };
             // A party already inside this dungeon: go straight to them (Stage 6A, docs/SOCIAL.md).
-            if (party) {
+            if (party)
+            {
                 u32 target = 0;
                 for (const auto& [_, o] : m_players)
                     if (o.party == party->id && o.realm != kOverworld && realm(o.realm).dungeonId == portal.dungeonId &&
                         playersInRealm(o.realm).size() < cap)
                         target = o.realm;
-                if (target) {
+                if (target)
+                {
                     p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
                     systemChat(p, "Joining your party in " + def->name);
                     movePlayerToRealm(p, target, realmSpawn(realm(target)));
@@ -313,7 +353,8 @@ void GameServer::tickPortals(double now) {
             if (!g)
                 for (auto& og : m_portalGroups)
                     if (og.portal == i && og.members.size() < cap && !party) g = &og;
-            if (!g) {
+            if (!g)
+            {
                 m_portalGroups.push_back({i, {}, now + m_cfg.portalWindow, 0.0});
                 g = &m_portalGroups.back();
             }
@@ -322,7 +363,8 @@ void GameServer::tickPortals(double now) {
             p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
             // A party leader brings the members standing near the portal along.
             if (party && party->leader == p.account)
-                for (auto& [oid, o] : m_players) {
+                for (auto& [oid, o] : m_players)
+                {
                     if (oid == clientId || o.party != party->id || o.realm != kOverworld || g->members.size() >= cap) continue;
                     const Combatant* oc = combatantOf(o.id);
                     if (!oc || !oc->alive() || flatDistance(o.sim.state.position, portal.centre) > kPartyPortalPull) continue;
@@ -339,10 +381,13 @@ void GameServer::tickPortals(double now) {
     }
 
     // Countdown updates; launch the ones whose time has come.
-    for (auto it = m_portalGroups.begin(); it != m_portalGroups.end();) {
+    for (auto it = m_portalGroups.begin(); it != m_portalGroups.end();)
+    {
         PortalGroup& g = *it;
-        if (now < g.launchAt) {
-            if (now >= g.nextUpdate) {
+        if (now < g.launchAt)
+        {
+            if (now >= g.nextUpdate)
+            {
                 g.nextUpdate = now + 1.0;
                 for (u32 id : g.members)
                     if (Player* p = playerAt(id)) send(*p, &g);
@@ -352,7 +397,8 @@ void GameServer::tickPortals(double now) {
         }
         const DungeonDef* def = m_content.dungeons.find(m_portals[g.portal].dungeonId);
         const u32 inst = def ? createInstance(*def) : 0;
-        for (u32 id : g.members) {
+        for (u32 id : g.members)
+        {
             Player* p = playerAt(id);
             if (!p) continue;
             send(*p, nullptr);
@@ -365,15 +411,18 @@ void GameServer::tickPortals(double now) {
 
 // ---- per tick ---------------------------------------------------------------------------------
 
-void GameServer::tickDungeons(double now) {
+void GameServer::tickDungeons(double now)
+{
     if (!m_cfg.dungeonPortal.empty() && !m_devPortalPlaced) placeDevPortal();
     tickPortals(now);
 
     std::vector<u32> doomed;
-    for (auto& [id, r] : m_realms) {
+    for (auto& [id, r] : m_realms)
+    {
         if (r->overworld()) continue;
         const auto players = playersInRealm(id);
-        if (players.empty()) {
+        if (players.empty())
+        {
             if (r->emptySince < 0.0) r->emptySince = now;
             if (now - r->emptySince >= m_cfg.instanceLinger) doomed.push_back(id);
             continue;
@@ -381,16 +430,19 @@ void GameServer::tickDungeons(double now) {
         r->emptySince = -1.0;
         tickEncounter(*r, now);
         // Exit portals: the entrance's, and the boss room's once the dungeon is cleared.
-        for (net::NetId pid : players) {
+        for (net::NetId pid : players)
+        {
             Player* p = playerByEntity(pid);
             if (!p) continue;
-            for (const auto& m : r->dungeonGen->layout().markers) {
+            for (const auto& m : r->dungeonGen->layout().markers)
+            {
                 const bool exitPortal = (m.marker.type == StampMarkerType::DungeonPortal) ||
-                                        (r->cleared && m.marker.type == StampMarkerType::Custom && m.marker.tag == "exit");
+                    (r->cleared && m.marker.type == StampMarkerType::Custom && m.marker.tag == "exit");
                 if (!exitPortal) continue;
                 const glm::vec3 c = glm::vec3(m.marker.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
                 if (flatDistance(p->sim.state.position, c) <= kExitRadius && std::abs(p->sim.state.position.y - c.y) < 2.0f &&
-                    now - r->createdAt > 3.0) {
+                    now - r->createdAt > 3.0)
+                {
                     leaveInstance(*p);
                     break;
                 }
@@ -402,17 +454,21 @@ void GameServer::tickDungeons(double now) {
 
 // ---- the boss encounter -----------------------------------------------------------------------
 
-void GameServer::sealBossRoom(Realm& r, bool seal) {
+void GameServer::sealBossRoom(Realm& r, bool seal)
+{
     const DungeonLayout& L = r.dungeonGen->layout();
     if (L.bossRoom < 0) return;
     const DungeonRoom& room = L.rooms[static_cast<size_t>(L.bossRoom)];
-    if (seal) {
+    if (seal)
+    {
         r.sealCells.clear();
         for (const auto& d : room.doors)
             if (d.used)
                 for (const auto& cell : DungeonGenerator::doorCells(d))
                     if (r.world->voxelAt(cell.x, cell.y, cell.z).isEmpty() && editVoxel(r, cell, r.dungeonGen->barrier())) r.sealCells.push_back(cell);
-    } else {
+    }
+    else
+    {
         for (const auto& cell : r.sealCells) editVoxel(r, cell, Voxel::air());
         r.sealCells.clear();
     }
@@ -420,14 +476,17 @@ void GameServer::sealBossRoom(Realm& r, bool seal) {
     ++r.encounterVersion;
 }
 
-void GameServer::resetEncounter(Realm& r) {
+void GameServer::resetEncounter(Realm& r)
+{
     // Everyone in the boss room died or left: the Warden goes back to waiting.
     sealBossRoom(r, false);
     std::vector<net::NetId> summons;
-    for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each()) {
+    for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
+    {
         if (c.realm != r.id) continue;
         if (cr.summoner) summons.push_back(c.id);
-        if (c.id == r.boss) {
+        if (c.id == r.boss)
+        {
             c.vitals.health = c.vitals.maxHealth;
             c.statuses.purge(true);
             c.statuses.purge(false);
@@ -442,7 +501,8 @@ void GameServer::resetEncounter(Realm& r) {
             c.position = cr.home;
         }
     }
-    for (net::NetId id : summons) {
+    for (net::NetId id : summons)
+    {
         removeCombatant(id);
         m_removedEntities.push_back(id);
         for (auto& [_, p] : m_players) p.view->forget(id);
@@ -454,42 +514,50 @@ void GameServer::resetEncounter(Realm& r) {
         if (Player* p = playerByEntity(pid)) message(*p, "The Warden's chamber falls silent again.");
 }
 
-void GameServer::tickEncounter(Realm& r, double now) {
+void GameServer::tickEncounter(Realm& r, double now)
+{
     (void)now;
     const DungeonLayout& L = r.dungeonGen->layout();
     // Find the boss once it exists.
     if (!r.boss && !r.cleared)
         for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
-            if (c.realm == r.id && cr.def->boss) {
+            if (c.realm == r.id && cr.def->boss)
+            {
                 r.boss = c.id;
                 ++r.encounterVersion;
             }
     Combatant* boss = r.boss ? combatantOf(r.boss) : nullptr;
     Creature* bossCr = r.boss ? m_reg.try_get<Creature>(entityOf(r.boss)) : nullptr;
-    if (boss && bossCr && !r.cleared) {
-        if (r.bossPhase == 0 && bossCr->state == AiState::Combat) {
+    if (boss && bossCr && !r.cleared)
+    {
+        if (r.bossPhase == 0 && bossCr->state == AiState::Combat)
+        {
             // Pulled: seal the room behind the players.
             r.bossPhase = std::max(1, bossCr->phase);
             sealBossRoom(r, true);
             m_events.emit(GameEvent::OnBossPulled, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}, {"boss", static_cast<double>(r.boss)}});
             dungeonHook(r, "onBossPulled", {{"boss", static_cast<double>(r.boss)}});
         }
-        if (r.bossPhase > 0 && bossCr->phase != r.bossPhase) {
+        if (r.bossPhase > 0 && bossCr->phase != r.bossPhase)
+        {
             r.bossPhase = bossCr->phase;
             ++r.encounterVersion;
         }
-        if (r.bossPhase > 0 && L.bossRoom >= 0) {
+        if (r.bossPhase > 0 && L.bossRoom >= 0)
+        {
             // A wipe: nobody alive is left inside the boss room.
             const DungeonRoom& room = L.rooms[static_cast<size_t>(L.bossRoom)];
             bool anyone = false;
-            for (net::NetId pid : playersInRealm(r.id)) {
+            for (net::NetId pid : playersInRealm(r.id))
+            {
                 const Combatant* pc = combatantOf(pid);
                 anyone |= pc && pc->alive() && room.contains(pc->position.x, pc->position.y, pc->position.z);
             }
             if (!anyone || bossCr->evading) resetEncounter(r);
         }
     }
-    if (r.encounterSent != r.encounterVersion) {
+    if (r.encounterSent != r.encounterVersion)
+    {
         r.encounterSent = r.encounterVersion;
         net::EncounterState es;
         es.boss = r.boss;
@@ -502,14 +570,17 @@ void GameServer::tickEncounter(Realm& r, double now) {
     }
 }
 
-void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Creature& cr) {
+void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Creature& cr)
+{
     // Room cleared: the last creature of its group (not counting script summons) is dead.
-    if (!cr.room.empty() && !cr.summoner && !r.roomsCleared.contains(cr.room)) {
+    if (!cr.room.empty() && !cr.summoner && !r.roomsCleared.contains(cr.room))
+    {
         bool left = false;
         for (const auto [e, c, ocr] : m_reg.view<const Combatant, const Creature>().each())
             left |= c.realm == r.id && c.id != victim && c.alive() && ocr.room == cr.room && !ocr.summoner;
         for (const auto& sp : r.spawners) left |= sp.room == cr.room && !sp.spent && sp.current == 0; // not spawned yet
-        if (!left) {
+        if (!left)
+        {
             r.roomsCleared.insert(cr.room);
             m_events.emit(GameEvent::OnRoomCleared, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}, {"room", cr.room}});
             dungeonHook(r, "onRoomCleared", {});
@@ -524,12 +595,14 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
     m_events.emit(GameEvent::OnBossDefeated, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}, {"boss", static_cast<double>(victim)}});
     m_events.emit(GameEvent::OnDungeonCleared, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}});
     dungeonHook(r, "onCleared", {});
-    for (net::NetId pid : playersInRealm(r.id)) {
+    for (net::NetId pid : playersInRealm(r.id))
+    {
         Player* p = playerByEntity(pid);
         if (!p) continue;
         std::string got;
         for (const auto& tableId : r.dungeon->rewards)
-            if (const LootTable* t = m_content.items.lootTable(tableId)) {
+            if (const LootTable* t = m_content.items.lootTable(tableId))
+            {
                 const std::string g = rollLootInto(*p, *t);
                 if (!g.empty()) got += (got.empty() ? "" : ", ") + g;
             }
@@ -544,31 +617,34 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
 
 // ---- Lua: boss and dungeon API ----------------------------------------------------------------
 
-void GameServer::bindDungeonApi() {
+void GameServer::bindDungeonApi()
+{
     sol::state& lua = m_scripts->lua();
     sol::table bq = lua["bq"];
 
-    bq.set_function("now", [this]() { return m_now; });
+    bq.set_function("now", [this]()
+        { return m_now; });
     // bq.getPhase(creature) / bq.setPhase(creature, n): boss phases (shown in the boss frame).
-    bq.set_function("getPhase", [this](double id) -> double {
+    bq.set_function("getPhase", [this](double id) -> double
+        {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         const Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
-        return cr ? cr->phase : 0;
-    });
-    bq.set_function("setPhase", [this](double id, double phase) {
+        return cr ? cr->phase : 0; });
+    bq.set_function("setPhase", [this](double id, double phase)
+        {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
-        if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16);
-    });
+        if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16); });
     // bq.say(creature, text): a yell everyone in its realm sees.
-    bq.set_function("say", [this](double id, const std::string& text) {
+    bq.set_function("say", [this](double id, const std::string& text)
+        {
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
         if (!c) return;
-        sendToRealm(c->realm, net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)}));
-    });
+        sendToRealm(c->realm, net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)})); });
     // bq.spawnCreature(id, x, y, z [, summoner]) -> entity id: an add in the summoner's realm (or
     // the overworld). Adds are removed if the encounter resets.
-    bq.set_function("spawnCreature", [this](const std::string& creature, double x, double y, double z, sol::optional<double> summoner) -> double {
+    bq.set_function("spawnCreature", [this](const std::string& creature, double x, double y, double z, sol::optional<double> summoner) -> double
+        {
         const CreatureDef* def = m_content.combat.creature(creature);
         if (!def) throw sol::error("bq.spawnCreature: unknown creature '" + creature + "'");
         u32 realmId = kOverworld;
@@ -591,20 +667,20 @@ void GameServer::bindDungeonApi() {
             cr->room = room;
             cr->group = group;
         }
-        return static_cast<double>(id);
-    });
+        return static_cast<double>(id); });
     // bq.summons(creature) -> { ids } of its living adds.
-    bq.set_function("summons", [this](sol::this_state s, double id) {
+    bq.set_function("summons", [this](sol::this_state s, double id)
+        {
         sol::state_view L(s);
         sol::table out = L.create_table();
         int n = 1;
         for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
             if (cr.summoner == static_cast<net::NetId>(id) && c.alive()) out[n++] = c.id;
-        return out;
-    });
+        return out; });
     // bq.markers(entity, prefix) -> { {x, y, z, tag} } of the dungeon markers (custom / interactive)
     // whose tag starts with prefix, in that entity's instance.
-    bq.set_function("markers", [this](sol::this_state s, double id, const std::string& prefix) {
+    bq.set_function("markers", [this](sol::this_state s, double id, const std::string& prefix)
+        {
         sol::state_view L(s);
         sol::table out = L.create_table();
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
@@ -621,10 +697,10 @@ void GameServer::bindDungeonApi() {
                 t["tag"] = m.marker.tag;
                 out[n++] = t;
             }
-        return out;
-    });
+        return out; });
     // bq.playersNear(entity, radius) -> { ids } of living players in its realm within radius.
-    bq.set_function("playersNear", [this](sol::this_state s, double id, double radius) {
+    bq.set_function("playersNear", [this](sol::this_state s, double id, double radius)
+        {
         sol::state_view L(s);
         sol::table out = L.create_table();
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
@@ -632,11 +708,11 @@ void GameServer::bindDungeonApi() {
         int n = 1;
         for (const auto [e, t] : m_reg.view<const Combatant>().each())
             if (t.isPlayer && t.alive() && t.realm == c->realm && glm::length(t.position - c->position) <= std::clamp(radius, 0.0, 80.0)) out[n++] = t.id;
-        return out;
-    });
+        return out; });
     // bq.telegraph(caster, abilityId, x, y, z): a ground AoE of that ability lands at (x, y, z) after
     // its delay, telegraphed to everyone (boss mechanics; no cooldown or cost).
-    bq.set_function("telegraph", [this](double casterId, const std::string& abilityId, double x, double y, double z) -> bool {
+    bq.set_function("telegraph", [this](double casterId, const std::string& abilityId, double x, double y, double z) -> bool
+        {
         const AbilityDef* a = m_content.combat.ability(abilityId);
         if (!a || a->kind != AbilityKind::GroundAoe) throw sol::error("bq.telegraph: '" + abilityId + "' isn't a ground_aoe ability");
         Combatant* c = combatantOf(static_cast<net::NetId>(casterId));
@@ -648,8 +724,7 @@ void GameServer::bindDungeonApi() {
         r.aoes.push_back({a, c->id, at, m_now + a->delay});
         net::CastEvent ev{c->id, ItemDatabase::hashId(a->id), net::CastPhase::Complete, static_cast<f32>(a->delay), 0, at, 0, {}};
         sendCastEvent(c->id, ev);
-        return true;
-    });
+        return true; });
 }
 
 } // namespace bq::sim

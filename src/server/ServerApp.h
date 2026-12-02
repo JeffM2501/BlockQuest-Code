@@ -10,10 +10,12 @@
 #include <memory>
 #include <vector>
 
-namespace bq::server {
+namespace bq::server
+{
 
 // Headless dedicated server: fixed-rate tick loop (20 Hz default) around sim::GameServer.
-class ServerApp {
+class ServerApp
+{
 public:
     explicit ServerApp(CommandLine cli) : m_cli(std::move(cli)) {}
     int run();

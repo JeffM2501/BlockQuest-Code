@@ -8,17 +8,21 @@
 using namespace bq;
 using namespace bq::sim;
 
-namespace {
+namespace
+{
 
-struct FlatWorld {
+struct FlatWorld
+{
     test::GridSampler grid;
-    FlatWorld() {
+    FlatWorld()
+    {
         for (i32 x = -80; x <= 80; ++x)
             for (i32 z = -80; z <= 80; ++z) grid.set(x, -1, z, Voxel::make(1));
     }
 };
 
-net::InputCommand forward(u8 buttons = 0) {
+net::InputCommand forward(u8 buttons = 0)
+{
     net::InputCommand c;
     c.moveY = 127;
     c.yaw = net::quantizeYaw16(1.5707963f); // east
@@ -27,11 +31,13 @@ net::InputCommand forward(u8 buttons = 0) {
 }
 
 // Feed `perTick` commands per 50 ms tick for `seconds`, return the distance walked.
-float run(PlayerSim& p, const VoxelCollision& world, int perTick, float seconds, const PlayerSimConfig& cfg) {
+float run(PlayerSim& p, const VoxelCollision& world, int perTick, float seconds, const PlayerSimConfig& cfg)
+{
     const float x0 = p.state.position.x;
     u32 seq = p.lastAppliedSeq() + 1;
     double now = 0.0;
-    for (int t = 0; t < static_cast<int>(seconds * 20.0f); ++t, now += 0.05) {
+    for (int t = 0; t < static_cast<int>(seconds * 20.0f); ++t, now += 0.05)
+    {
         net::InputBatch b;
         b.firstSeq = seq;
         for (int i = 0; i < perTick && i < 8; ++i) b.cmds.push_back(forward());
@@ -44,7 +50,8 @@ float run(PlayerSim& p, const VoxelCollision& world, int perTick, float seconds,
 
 } // namespace
 
-TEST_CASE("Server applies input at real-time speed however fast it arrives") {
+TEST_CASE("Server applies input at real-time speed however fast it arrives")
+{
     FlatWorld w;
     VoxelCollision world(w.grid, nullptr);
     PlayerSimConfig cfg;
@@ -61,7 +68,8 @@ TEST_CASE("Server applies input at real-time speed however fast it arrives") {
     CHECK(cheater.stats().dropped > 0);
 }
 
-TEST_CASE("Redundant input copies are applied once, gaps are counted") {
+TEST_CASE("Redundant input copies are applied once, gaps are counted")
+{
     FlatWorld w;
     VoxelCollision world(w.grid, nullptr);
     PlayerSim p;
@@ -80,16 +88,17 @@ TEST_CASE("Redundant input copies are applied once, gaps are counted") {
     CHECK(p.lastAppliedSeq() == 9);
 }
 
-TEST_CASE("Fly is only honoured when the server allows it") {
+TEST_CASE("Fly is only honoured when the server allows it")
+{
     FlatWorld w;
     VoxelCollision world(w.grid, nullptr);
-    for (bool allow : {false, true}) {
+    for (bool allow : {false, true})
+    {
         PlayerSim p;
         p.state.position = {0.5f, 0.0f, 0.5f};
         PlayerSimConfig cfg;
         cfg.allowFly = allow;
-        net::InputBatch b{1, {forward(net::kButtonFly | net::kButtonFlyUp), forward(net::kButtonFly | net::kButtonFlyUp),
-                              forward(net::kButtonFly | net::kButtonFlyUp)}};
+        net::InputBatch b{1, {forward(net::kButtonFly | net::kButtonFlyUp), forward(net::kButtonFly | net::kButtonFlyUp), forward(net::kButtonFly | net::kButtonFlyUp)}};
         p.receive(b, 0.0);
         p.tick(world, true, 0.0, cfg);
         CHECK(p.state.flying == allow);
@@ -98,7 +107,8 @@ TEST_CASE("Fly is only honoured when the server allows it") {
     }
 }
 
-TEST_CASE("Players are held while the server has no terrain for them") {
+TEST_CASE("Players are held while the server has no terrain for them")
+{
     FlatWorld w;
     VoxelCollision world(w.grid, nullptr);
     PlayerSim p;
@@ -111,7 +121,8 @@ TEST_CASE("Players are held while the server has no terrain for them") {
     CHECK(p.state.position.y < 10.0f); // falls once terrain is there
 }
 
-TEST_CASE("A silent client still falls (no hovering)") {
+TEST_CASE("A silent client still falls (no hovering)")
+{
     FlatWorld w;
     VoxelCollision world(w.grid, nullptr);
     PlayerSim p;

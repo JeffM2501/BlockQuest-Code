@@ -20,9 +20,11 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-struct StreamConfig {
+struct StreamConfig
+{
     u8 radiusMax = 12;
     u8 simRadius = 2;
     u32 budgetBytesPerTick = 4096;
@@ -31,12 +33,14 @@ struct StreamConfig {
     bool streamFull = false; // send every chunk as data (worst-case bandwidth test)
 };
 
-struct StreamStats {
+struct StreamStats
+{
     u64 generateTokens = 0, hashInfos = 0, chunkDatas = 0, unloads = 0, audits = 0, requests = 0;
     u64 bytes = 0;
 };
 
-class ChunkStreamer {
+class ChunkStreamer
+{
 public:
     using SendFn = std::function<void(u32 clientId, const net::Packet& packet)>;
 
@@ -47,7 +51,7 @@ public:
     void onChunkRequest(u32 clientId, const net::ChunkRequest& r);
     // Called once per tick. `inFlight(clientId)` = unacknowledged reliable bytes for the client.
     void update(const std::unordered_map<u32, glm::vec3>& clientPositions, double now, const SendFn& send,
-                const std::function<u32(u32)>& inFlight);
+        const std::function<u32(u32)>& inFlight);
 
     // A single voxel changed (after ServerWorld::setVoxel): send `blockUpdate` to every client that
     // already has the column and mark the new version as delivered, so the column isn't re-sent.
@@ -59,7 +63,8 @@ public:
     const StreamStats& stats() const { return m_stats; }
 
 private:
-    struct Client {
+    struct Client
+    {
         u8 radius = 12;
         std::unordered_set<ColumnCoord, ColumnCoordHash> sent;      // announced (Generate or hashes)
         std::unordered_set<ColumnCoord, ColumnCoordHash> hashed;    // got real hashes

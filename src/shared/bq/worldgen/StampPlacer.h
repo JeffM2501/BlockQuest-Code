@@ -13,15 +13,18 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-struct WorldMarker {
+struct WorldMarker
+{
     StampMarkerType type;
     glm::ivec3 pos; // world voxel coordinates
     std::string tag;
 };
 
-struct PlacedStamp {
+struct PlacedStamp
+{
     const CookedStamp* stamp = nullptr;
     i32 regionX = 0, regionZ = 0;
     int rotation = 0;           // clockwise quarter turns
@@ -44,7 +47,8 @@ struct PlacedStamp {
     glm::ivec3 toWorld(const glm::ivec3& local) const;
 };
 
-class StampPlacer {
+class StampPlacer
+{
 public:
     StampPlacer(u64 seed, const TerrainShaper& shaper, const StampLibrary& library);
 

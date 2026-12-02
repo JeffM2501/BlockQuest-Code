@@ -19,14 +19,19 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
 enum class DamageType : u8 { Physical = 0, Magic = 1 };
 enum class ResourceKind : u8 { None = 0, Stamina = 1, Mana = 2 };
 
-enum class AbilityKind : u8 {
+enum class AbilityKind : u8
+{
     MeleeArc = 0,  // sweep an arc in front of the caster
     Projectile = 1, // server-simulated projectile along the aim
     GroundAoe = 2, // circle where the aim ray meets the ground (optional delay)
@@ -41,7 +46,8 @@ const char* nameOf(AbilityKind k);
 // Who an ability may affect.
 enum class TargetFilter : u8 { Enemy = 0, Ally = 1, Self = 2 };
 
-struct ProgressionDef {
+struct ProgressionDef
+{
     int levelCap = 20;
     int specLevel = 10;           // tier 2 specializations unlock here
     double globalCooldown = 1.0;  // seconds
@@ -49,7 +55,8 @@ struct ProgressionDef {
     u32 xpFor(int level) const;   // XP needed to leave `level` (0 at the cap)
 };
 
-struct ClassDef {
+struct ClassDef
+{
     std::string id, name, description;
     int tier = 1;
     std::string parent;          // tier 2+: the class it branches from
@@ -62,7 +69,8 @@ struct ClassDef {
     std::vector<Grant> abilities;
 };
 
-struct StatusDef {
+struct StatusDef
+{
     std::string id, name, description;
     bool harmful = true;
     double duration = 5.0;
@@ -72,7 +80,12 @@ struct StatusDef {
     double tickCoeff = 0.0;      // × caster's spell_power (or damage for physical)
     DamageType tickType = DamageType::Magic;
     bool tickHeals = false;
-    enum class Stacking : u8 { Refresh, Stack, PerCaster } stacking = Stacking::Refresh;
+    enum class Stacking : u8
+    {
+        Refresh,
+        Stack,
+        PerCaster
+    } stacking = Stacking::Refresh;
     int maxStacks = 1;
     bool stun = false, root = false, silence = false, taunt = false, invulnerable = false;
     double absorb = 0.0;         // shield points (absorbs damage before health)
@@ -82,7 +95,8 @@ struct StatusDef {
     std::string script;          // Lua hooks: onApply, onTick, onExpire, modifyDamage
 };
 
-struct AbilityDef {
+struct AbilityDef
+{
     std::string id, name, description;
     AbilityKind kind = AbilityKind::MeleeArc;
     TargetFilter targets = TargetFilter::Enemy;
@@ -112,7 +126,8 @@ struct AbilityDef {
     u32 color = 0xCCCCCCFF;
 };
 
-struct CreatureDef {
+struct CreatureDef
+{
     std::string id, name;
     bool dummy = false;          // training dummy: never dies, resets after `resetAfter` idle seconds
     double health = 100.0;
@@ -136,7 +151,8 @@ struct CreatureDef {
     u32 color = 0x8A6A4AFF;
     // Stage 5 (docs/AI_AND_NAVIGATION.md).
     std::string ai = "melee";    // melee | ranged | caster | support (dummies ignore it)
-    struct Ability {
+    struct Ability
+    {
         std::string id;
         double weight = 1.0;
         double minRange = 0.0;   // only when the target is at least this far
@@ -153,7 +169,8 @@ struct CreatureDef {
 
 // What a `mob_spawn` marker (POI stamps, dungeon rooms) puts there: `count` creatures picked by
 // weight, each with its own spawner (Stage 5; assets/data/spawns).
-struct SpawnTableDef {
+struct SpawnTableDef
+{
     std::string id;
     struct Entry { std::string creature; double weight = 1.0; };
     std::vector<Entry> entries;
@@ -162,7 +179,8 @@ struct SpawnTableDef {
     double respawnSeconds = -1.0; // < 0: the creature's own respawn_seconds
 };
 
-class CombatDatabase {
+class CombatDatabase
+{
 public:
     void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
     // Cross-reference checks (classes -> abilities, abilities -> statuses, creatures -> loot).

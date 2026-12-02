@@ -6,15 +6,20 @@
 #include <chrono>
 #include <utility>
 
-namespace bq::persist {
+namespace bq::persist
+{
 
-IoThread::IoThread(std::filesystem::path dbFile, Job setup) {
-    m_thread = std::thread([this, f = std::move(dbFile), s = std::move(setup)]() mutable { run(std::move(f), std::move(s)); });
+IoThread::IoThread(std::filesystem::path dbFile, Job setup)
+{
+    m_thread = std::thread([this, f = std::move(dbFile), s = std::move(setup)]() mutable
+        { run(std::move(f), std::move(s)); });
     std::unique_lock lock(m_mutex);
-    m_idle.wait(lock, [&] { return m_started; });
+    m_idle.wait(lock, [&]
+        { return m_started; });
 }
 
-IoThread::~IoThread() {
+IoThread::~IoThread()
+{
     {
         std::lock_guard lock(m_mutex);
         m_stop = true;
@@ -23,12 +28,14 @@ IoThread::~IoThread() {
     if (m_thread.joinable()) m_thread.join();
 }
 
-bool IoThread::ok() {
+bool IoThread::ok()
+{
     std::lock_guard lock(m_mutex);
     return m_ok;
 }
 
-void IoThread::post(Job job) {
+void IoThread::post(Job job)
+{
     {
         std::lock_guard lock(m_mutex);
         m_jobs.push_back(std::move(job));
@@ -36,25 +43,31 @@ void IoThread::post(Job job) {
     m_wake.notify_one();
 }
 
-void IoThread::flush() {
+void IoThread::flush()
+{
     std::unique_lock lock(m_mutex);
-    m_idle.wait(lock, [&] { return m_jobs.empty() && !m_busy; });
+    m_idle.wait(lock, [&]
+        { return m_jobs.empty() && !m_busy; });
 }
 
-size_t IoThread::pending() {
+size_t IoThread::pending()
+{
     std::lock_guard lock(m_mutex);
     return m_jobs.size() + (m_busy ? 1 : 0);
 }
 
-double IoThread::takeMaxJobMs() {
+double IoThread::takeMaxJobMs()
+{
     std::lock_guard lock(m_mutex);
     return std::exchange(m_maxJobMs, 0.0);
 }
 
-void IoThread::run(std::filesystem::path dbFile, Job setup) {
+void IoThread::run(std::filesystem::path dbFile, Job setup)
+{
     Database db;
     bool ok = false;
-    if (!dbFile.empty()) {
+    if (!dbFile.empty())
+    {
         std::error_code ec;
         if (dbFile.has_parent_path()) std::filesystem::create_directories(dbFile.parent_path(), ec);
         ok = db.open(dbFile);
@@ -68,20 +81,25 @@ void IoThread::run(std::filesystem::path dbFile, Job setup) {
     }
     m_idle.notify_all();
 
-    for (;;) {
+    for (;;)
+    {
         Job job;
         {
             std::unique_lock lock(m_mutex);
-            m_wake.wait(lock, [&] { return m_stop || !m_jobs.empty(); });
+            m_wake.wait(lock, [&]
+                { return m_stop || !m_jobs.empty(); });
             if (m_jobs.empty()) break; // stopping, and everything has run
             job = std::move(m_jobs.front());
             m_jobs.pop_front();
             m_busy = true;
         }
         const auto t0 = std::chrono::steady_clock::now();
-        try {
+        try
+        {
             job(db);
-        } catch (const std::exception& e) {
+        }
+        catch (const std::exception& e)
+        {
             BQ_LOG_ERROR("db", "persistence job failed: {}", e.what());
         }
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();

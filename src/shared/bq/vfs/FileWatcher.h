@@ -5,9 +5,11 @@
 
 #include <unordered_map>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-class FileWatcher {
+class FileWatcher
+{
 public:
     explicit FileWatcher(const Vfs& vfs) : m_vfs(vfs) {}
 
@@ -22,7 +24,8 @@ public:
 private:
     const Vfs& m_vfs;
     std::unordered_map<std::string, std::optional<FileTime>> m_times;
-    struct WatchedDir {
+    struct WatchedDir
+    {
         std::string dir, suffix;
         std::unordered_map<std::string, std::optional<FileTime>> files;
     };

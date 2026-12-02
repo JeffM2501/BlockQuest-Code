@@ -30,16 +30,27 @@
 #include <unordered_set>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
-namespace bq::script { class ScriptHost; }
-namespace bq::persist { class IoThread; }
+namespace bq::vfs
+{
+class Vfs;
+}
+namespace bq::script
+{
+class ScriptHost;
+}
+namespace bq::persist
+{
+class IoThread;
+}
 
-namespace bq::sim {
+namespace bq::sim
+{
 
 // The colour a player's avatar gets from their name (the server sends it to everyone else).
 u32 playerColorFor(std::string_view name);
 
-struct GameServerConfig {
+struct GameServerConfig
+{
     net::ServerHostConfig host;
     bool allowFly = false;
     bool allowDebugSpawn = false; // honour ClientHello debug spawn positions (bots, tests)
@@ -80,7 +91,8 @@ struct GameServerConfig {
 std::vector<ItemStack> demoStarterKit();
 
 // One second of server metrics.
-struct ServerSecond {
+struct ServerSecond
+{
     double time = 0.0;
     double duration = 0.0; // length of this window (just over 1 s)
     u32 ticks = 0;
@@ -96,7 +108,8 @@ struct ServerSecond {
     std::vector<double> tickSamples; // every tick's duration this second (ms)
 };
 
-class GameServer {
+class GameServer
+{
 public:
     GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg);
     ~GameServer();
@@ -151,7 +164,8 @@ public:
 
 private:
     struct Realm;
-    struct Player {
+    struct Player
+    {
         u32 clientId = 0;
         net::NetId id = 0;
         u32 realm = kOverworld;
@@ -170,7 +184,8 @@ private:
         net::Packet appearance;     // encoded EntityAppearance (cached for new observers)
         net::EntityAppearance appearanceData;
         std::vector<std::string> pendingMessages; // ServerMessage text queued by scripts / systems
-        struct Gather {
+        struct Gather
+        {
             bool active = false;
             glm::ivec3 cell{0};
             Voxel node;
@@ -206,7 +221,8 @@ private:
         std::string lastWhisperFrom;  // for /r
         std::vector<double> chatTimes; // recent messages (rate limit)
         double mutedUntil = 0.0;
-        struct Trade {
+        struct Trade
+        {
             u32 partner = 0;          // clientId (0 = none)
             bool incoming = false;    // they asked us (we answer with TradeRespond)
             bool open = false;
@@ -217,7 +233,8 @@ private:
             bool dirty = false;       // send TradeState at the end of the tick
             std::string closedWhy;
         } trade;
-        struct Duel {
+        struct Duel
+        {
             u32 opponent = 0;         // clientId
             net::DuelPhase phase = net::DuelPhase::None;
             double requestedAt = 0.0, startsAt = 0.0, endsAt = 0.0;
@@ -250,7 +267,8 @@ private:
     std::optional<net::ServerHost::Refusal> validateHello(const net::ConnectedClient& c);
     void openDatabase();
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
-    struct Party {
+    struct Party
+    {
         u32 id = 0;
         std::vector<std::string> members;               // accounts, in join order
         std::unordered_map<std::string, std::string> names; // account -> display name
@@ -295,7 +313,8 @@ private:
     std::string castBlocker(Player& p, const AbilityDef& a) const; // why it can't be cast now ("" = it can)
     // Who is using an ability: a player (aiming with the camera, cooldowns sent to the client) or a
     // creature (aiming where its brain points). Both go through the same pipeline (Stage 5).
-    struct Caster {
+    struct Caster
+    {
         net::NetId id = 0;
         Combatant* me = nullptr;
         Player* player = nullptr;
@@ -345,7 +364,8 @@ private:
     std::string rollLootInto(Player& p, const LootTable& table);
 
     // Combat (GameServerCombat.cpp; docs/COMBAT.md).
-    struct HitSpec {
+    struct HitSpec
+    {
         double power = 0.0, coeff = 0.0;
         DamageType type = DamageType::Physical;
         bool heal = false;
@@ -380,7 +400,8 @@ private:
     void activatePoiSpawners();
     // Dungeons (GameServerDungeons.cpp; docs/DUNGEONS.md).
     struct Portal { glm::vec3 centre{0.0f}; std::string dungeonId; };
-    struct PortalGroup {
+    struct PortalGroup
+    {
         size_t portal = 0;
         std::vector<u32> members; // clientIds
         double launchAt = 0.0;
@@ -451,7 +472,8 @@ private:
     struct VendorNpc { std::string vendor; std::vector<i32> stock; double restockedAt = 0.0; }; // stock left per item (-1 unlimited)
     bool m_devVendorsPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
-    struct Projectile {
+    struct Projectile
+    {
         u32 id = 0;
         net::NetId owner = 0;
         const AbilityDef* ability = nullptr;
@@ -463,7 +485,8 @@ private:
     // A world with its own voxels, streaming, creatures and effects: the overworld or a dungeon
     // instance (ADR-0019). Players and combatants carry the id of the realm they're in; nothing
     // (replication, hits, AoE, Lua queries) crosses realms.
-    struct Realm {
+    struct Realm
+    {
         u32 id = kOverworld;
         std::string dungeonId;                     // "" = the overworld
         u64 seed = 0;
@@ -494,7 +517,8 @@ private:
         std::vector<glm::ivec3> sealCells;
         u32 encounterVersion = 0, encounterSent = ~0u;
     };
-    glm::vec3 realmSpawn(const Realm& r) const {
+    glm::vec3 realmSpawn(const Realm& r) const
+    {
         return {r.spawn.x, r.source->surfaceHeight(floorToInt(r.spawn.x), floorToInt(r.spawn.z)) + 1.0f, r.spawn.z};
     }
     std::unordered_map<u32, std::unique_ptr<Realm>> m_realms;
@@ -517,9 +541,13 @@ private:
 public:
     static constexpr float kReach = 5.0f;
     static constexpr u32 kMaxProps = 8;
-    size_t pendingTimers() const { size_t n = 0; for (const auto& [_, r] : m_realms) n += r->timers.size(); return n; }
+    size_t pendingTimers() const
+    {
+        size_t n = 0;
+        for (const auto& [_, r] : m_realms) n += r->timers.size();
+        return n;
+    }
 private:
-
     // Metrics.
     std::vector<double> m_tickMs;
     double m_simAcc = 0, m_replAcc = 0, m_streamAcc = 0;

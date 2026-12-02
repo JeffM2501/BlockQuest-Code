@@ -8,7 +8,8 @@
 //   bits 19..31  reserved         (future: flags, light, damage)
 #include "bq/core/Types.h"
 
-namespace bq {
+namespace bq
+{
 
 enum class VoxelShape : u8 { Empty = 0, Full = 1, Partial = 2, Ramp = 3, InnerCorner = 4, OuterCorner = 5 };
 enum class HeightLevel : u8 { Quarter = 0, Half = 1, ThreeQuarter = 2, Full = 3 };
@@ -25,16 +26,18 @@ inline constexpr u32 kUsedBits = kOrientShift + kOrientBits;
 inline constexpr MaterialId kMaxMaterial = (1u << kMaterialBits) - 1;
 static_assert(kUsedBits == 19, "voxel layout changed: bump chunk format version");
 
-struct Voxel {
+struct Voxel
+{
     u32 bits = 0;
 
     static constexpr Voxel make(MaterialId material, VoxelShape shape = VoxelShape::Full,
-                                HeightLevel height = HeightLevel::Full,
-                                Orientation orient = Orientation::North) {
+        HeightLevel height = HeightLevel::Full,
+        Orientation orient = Orientation::North)
+    {
         return Voxel{(static_cast<u32>(material & kMaxMaterial) << kMaterialShift) |
-                     (static_cast<u32>(shape) << kShapeShift) |
-                     (static_cast<u32>(height) << kHeightShift) |
-                     (static_cast<u32>(orient) << kOrientShift)};
+            (static_cast<u32>(shape) << kShapeShift) |
+            (static_cast<u32>(height) << kHeightShift) |
+            (static_cast<u32>(orient) << kOrientShift)};
     }
     static constexpr Voxel air() { return Voxel{0}; }
 
@@ -45,8 +48,10 @@ struct Voxel {
     constexpr bool isEmpty() const { return shape() == VoxelShape::Empty; }
 
     // Top surface height in metres within the 1 m cell (for Partial; Full = 1.0).
-    constexpr float topHeight() const {
-        switch (shape()) {
+    constexpr float topHeight() const
+    {
+        switch (shape())
+        {
             case VoxelShape::Empty: return 0.0f;
             case VoxelShape::Partial: return 0.25f * (static_cast<float>(height()) + 1.0f);
             default: return 1.0f;

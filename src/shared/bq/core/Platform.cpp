@@ -9,9 +9,11 @@
 #include <unistd.h>
 #endif
 
-namespace bq::platform {
+namespace bq::platform
+{
 
-std::filesystem::path executableDir() {
+std::filesystem::path executableDir()
+{
 #if defined(_WIN32)
     wchar_t buf[MAX_PATH * 4]{};
     const DWORD n = GetModuleFileNameW(nullptr, buf, static_cast<DWORD>(std::size(buf)));
@@ -25,18 +27,21 @@ std::filesystem::path executableDir() {
 #endif
 }
 
-std::optional<std::string> getEnv(const char* name) {
+std::optional<std::string> getEnv(const char* name)
+{
     const char* v = std::getenv(name);
     if (!v || !*v) return std::nullopt;
     return std::string(v);
 }
 
-namespace {
+namespace
+{
 volatile bool g_shutdownRequested = false;
 extern "C" void onSignal(int) { g_shutdownRequested = true; }
 } // namespace
 
-const volatile bool& installShutdownSignalHandler() {
+const volatile bool& installShutdownSignalHandler()
+{
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
     return g_shutdownRequested;

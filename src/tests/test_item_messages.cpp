@@ -5,8 +5,10 @@
 using namespace bq;
 using namespace bq::net;
 
-TEST_CASE("item messages: round trips") {
-    SUBCASE("PlayerAction") {
+TEST_CASE("item messages: round trips")
+{
+    SUBCASE("PlayerAction")
+    {
         PlayerAction a{42, ActionKind::Assemble, {3, -1, 7}, {"sword"}};
         auto d = decodePlayerAction(encode(a));
         REQUIRE(d);
@@ -16,13 +18,15 @@ TEST_CASE("item messages: round trips") {
         CHECK(d->strs == std::vector<std::string>{"sword"});
         CHECK(d->intAt(5, -9) == -9);
     }
-    SUBCASE("ActionResult") {
+    SUBCASE("ActionResult")
+    {
         auto d = decodeActionResult(encode(ActionResult{7, false, "needs a forge"}));
         REQUIRE(d);
         CHECK_FALSE(d->ok);
         CHECK(d->message == "needs a forge");
     }
-    SUBCASE("Inventory state and delta") {
+    SUBCASE("Inventory state and delta")
+    {
         GearInstance g;
         g.uid = 99;
         g.gear = "sword";
@@ -45,7 +49,8 @@ TEST_CASE("item messages: round trips") {
         CHECK(peekType(encode(u)) == MessageType::InventoryDelta);
         CHECK_FALSE(decodeInventoryUpdate(encode(u))->full);
     }
-    SUBCASE("PlayerStats, GatherProgress, BlockUpdate, ServerMessage") {
+    SUBCASE("PlayerStats, GatherProgress, BlockUpdate, ServerMessage")
+    {
         PlayerStats ps;
         ps.stats = {{"move_speed", 1.25f}, {"damage", 9.5f}};
         CHECK(decodePlayerStats(encode(ps))->stats == ps.stats);
@@ -59,7 +64,8 @@ TEST_CASE("item messages: round trips") {
         CHECK(b->voxel == 0xABCD1234u);
         CHECK(decodeServerMessage(encode(ServerMessage{"hello"}))->text == "hello");
     }
-    SUBCASE("EntityAppearance from an inventory") {
+    SUBCASE("EntityAppearance from an inventory")
+    {
         Inventory inv;
         GearInstance g;
         g.gear = "helm";
@@ -78,7 +84,8 @@ TEST_CASE("item messages: round trips") {
     }
 }
 
-TEST_CASE("item messages: malformed packets are rejected") {
+TEST_CASE("item messages: malformed packets are rejected")
+{
     auto pk = encode(PlayerAction{1, ActionKind::Move, {1, 2}, {}});
     pk[5] = 200; // unknown action kind
     CHECK_FALSE(decodePlayerAction(pk));

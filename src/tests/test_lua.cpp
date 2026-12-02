@@ -14,7 +14,8 @@
 
 using namespace bq;
 
-TEST_CASE("Lua runs scripts and exposes the bq table") {
+TEST_CASE("Lua runs scripts and exposes the bq table")
+{
     script::LuaState lua;
     CHECK_FALSE(lua.runString("x = 6 * 7; bq.log('hello from lua')").has_value());
     CHECK(lua.raw()["x"].get<int>() == 42);
@@ -26,7 +27,8 @@ TEST_CASE("Lua runs scripts and exposes the bq table") {
     CHECK(lua.runString("this is not lua").has_value());
 }
 
-TEST_CASE("Lua sandbox hides io/os/package/dofile") {
+TEST_CASE("Lua sandbox hides io/os/package/dofile")
+{
     script::LuaState lua;
     CHECK_FALSE(lua.runString("assert(io == nil and os == nil and package == nil and debug == nil)").has_value());
     CHECK_FALSE(lua.runString("assert(dofile == nil and loadfile == nil)").has_value());
@@ -35,7 +37,8 @@ TEST_CASE("Lua sandbox hides io/os/package/dofile") {
     CHECK_FALSE(lua.runString("assert(load(string.dump(function() end)) == nil)").has_value());
 }
 
-TEST_CASE("Lua loads scripts through the VFS") {
+TEST_CASE("Lua loads scripts through the VFS")
+{
     auto mem = std::make_unique<vfs::MemoryFileSource>();
     mem->addText("scripts/t.lua", "loaded_value = 'yes'");
     vfs::Vfs fs;

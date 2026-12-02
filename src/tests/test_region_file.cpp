@@ -13,23 +13,27 @@
 using namespace bq;
 using namespace bq::persist;
 
-namespace {
+namespace
+{
 
-std::filesystem::path freshDir(const char* name) {
+std::filesystem::path freshDir(const char* name)
+{
     const auto dir = std::filesystem::temp_directory_path() / name;
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     return dir;
 }
 
-SavedColumn column(i32 x, i32 z, u32 version, u8 fill) {
+SavedColumn column(i32 x, i32 z, u32 version, u8 fill)
+{
     SavedColumn c{{x, z}, version, {}};
     c.chunks.emplace_back(static_cast<u8>(2), std::vector<u8>(100, fill));
     c.chunks.emplace_back(static_cast<u8>(5), std::vector<u8>(7, static_cast<u8>(fill + 1)));
     return c;
 }
 
-void loadNow(sim::ServerWorld& w, JobSystem& jobs, ColumnCoord c) {
+void loadNow(sim::ServerWorld& w, JobSystem& jobs, ColumnCoord c)
+{
     w.require(c, 0.0);
     jobs.waitIdle();
     w.update(0.0);
@@ -38,7 +42,8 @@ void loadNow(sim::ServerWorld& w, JobSystem& jobs, ColumnCoord c) {
 
 } // namespace
 
-TEST_CASE("Region files: encode / decode, negative regions, corruption") {
+TEST_CASE("Region files: encode / decode, negative regions, corruption")
+{
     std::vector<SavedColumn> cols{column(-1, -32, 3, 9), column(-32, -1, 1, 40)};
     const auto data = region::encode(-1, -1, cols);
     auto back = region::decode(data, -1, -1);
@@ -64,7 +69,8 @@ TEST_CASE("Region files: encode / decode, negative regions, corruption") {
     CHECK_FALSE(region::decode(trailing, -1, -1));
 }
 
-TEST_CASE("Region files: update merges columns and survives a corrupt file") {
+TEST_CASE("Region files: update merges columns and survives a corrupt file")
+{
     const auto dir = freshDir("bq_test_regions");
     REQUIRE(region::update(dir, {column(1, 1, 1, 1), column(40, 2, 1, 2)}));
     CHECK(std::filesystem::exists(region::fileFor(dir, 0, 0)));
@@ -83,7 +89,8 @@ TEST_CASE("Region files: update merges columns and survives a corrupt file") {
     CHECK(region::loadAll(dir).size() == 3);
 }
 
-TEST_CASE("ServerWorld: edited columns are saved and load back over generated terrain") {
+TEST_CASE("ServerWorld: edited columns are saved and load back over generated terrain")
+{
     test::TestWorld content{false};
     WorldGenerator gen{4242, content.data, content.blocks, content.stamps};
     JobSystem jobs{2};

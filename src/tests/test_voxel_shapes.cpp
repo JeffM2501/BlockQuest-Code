@@ -6,14 +6,16 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 Voxel ramp(Orientation o) { return Voxel::make(1, VoxelShape::Ramp, HeightLevel::Full, o); }
 Voxel inner(Orientation o) { return Voxel::make(1, VoxelShape::InnerCorner, HeightLevel::Full, o); }
 Voxel outer(Orientation o) { return Voxel::make(1, VoxelShape::OuterCorner, HeightLevel::Full, o); }
 Voxel partial(HeightLevel h) { return Voxel::make(1, VoxelShape::Partial, h); }
 } // namespace
 
-TEST_CASE("Partial blocks are flat at their quarter height") {
+TEST_CASE("Partial blocks are flat at their quarter height")
+{
     CHECK(surfaceHeight(partial(HeightLevel::Quarter), 0.3f, 0.7f) == doctest::Approx(0.25f));
     CHECK(surfaceHeight(partial(HeightLevel::Half), 0.9f, 0.1f) == doctest::Approx(0.5f));
     CHECK(surfaceHeight(partial(HeightLevel::ThreeQuarter), 0.5f, 0.5f) == doctest::Approx(0.75f));
@@ -22,7 +24,8 @@ TEST_CASE("Partial blocks are flat at their quarter height") {
     CHECK(shapeGeom(Voxel::air()).empty);
 }
 
-TEST_CASE("Ramps rise toward their orientation") {
+TEST_CASE("Ramps rise toward their orientation")
+{
     // North = -Z: high at fz = 0.
     CHECK(surfaceHeight(ramp(Orientation::North), 0.5f, 0.0f) == doctest::Approx(1.0f));
     CHECK(surfaceHeight(ramp(Orientation::North), 0.5f, 1.0f) == doctest::Approx(0.0f));
@@ -34,12 +37,15 @@ TEST_CASE("Ramps rise toward their orientation") {
     CHECK(surfaceHeight(ramp(Orientation::West), 0.7f, 0.5f) == doctest::Approx(0.3f));
 }
 
-TEST_CASE("Corner ramps are the max (inner) and min (outer) of two ramps") {
+TEST_CASE("Corner ramps are the max (inner) and min (outer) of two ramps")
+{
     const Orientation all[] = {Orientation::North, Orientation::East, Orientation::South, Orientation::West};
-    for (Orientation o : all) {
+    for (Orientation o : all)
+    {
         const Voxel a = ramp(o), b = ramp(rotateCW(o));
         for (float fx = 0.0f; fx <= 1.0f; fx += 0.125f)
-            for (float fz = 0.0f; fz <= 1.0f; fz += 0.125f) {
+            for (float fz = 0.0f; fz <= 1.0f; fz += 0.125f)
+            {
                 const float ha = surfaceHeight(a, fx, fz), hb = surfaceHeight(b, fx, fz);
                 CHECK(surfaceHeight(inner(o), fx, fz) == doctest::Approx(std::max(ha, hb)));
                 CHECK(surfaceHeight(outer(o), fx, fz) == doctest::Approx(std::min(ha, hb)));
@@ -47,10 +53,12 @@ TEST_CASE("Corner ramps are the max (inner) and min (outer) of two ramps") {
     }
 }
 
-TEST_CASE("Rotating a voxel rotates its surface") {
+TEST_CASE("Rotating a voxel rotates its surface")
+{
     // Rotating ramp N clockwise once gives ramp E: the point (x,z) maps to (1-z, x).
     for (float fx = 0.0f; fx <= 1.0f; fx += 0.25f)
-        for (float fz = 0.0f; fz <= 1.0f; fz += 0.25f) {
+        for (float fz = 0.0f; fz <= 1.0f; fz += 0.25f)
+        {
             const float before = surfaceHeight(outer(Orientation::North), fx, fz);
             const float after = surfaceHeight(rotateVoxelCW(outer(Orientation::North), 1), 1.0f - fz, fx);
             CHECK(before == doctest::Approx(after));
@@ -59,7 +67,8 @@ TEST_CASE("Rotating a voxel rotates its surface") {
     CHECK(rotateVoxelCW(ramp(Orientation::North), 6).orientation() == Orientation::South);
 }
 
-TEST_CASE("maxSurfaceHeightInRect is exact for sloped shapes") {
+TEST_CASE("maxSurfaceHeightInRect is exact for sloped shapes")
+{
     const ShapeGeom r = shapeGeom(ramp(Orientation::East)); // h = fx
     CHECK(maxSurfaceHeightInRect(r, 0.1f, 0.4f, 0.0f, 1.0f) == doctest::Approx(0.4f));
     const ShapeGeom o = shapeGeom(outer(Orientation::North)); // single high NE corner, h = min(fx, 1-fz)
@@ -70,7 +79,8 @@ TEST_CASE("maxSurfaceHeightInRect is exact for sloped shapes") {
     CHECK(maxSurfaceHeightInRect(i, 0.0f, 0.5f, 0.5f, 1.0f) == doctest::Approx(0.5f));
 }
 
-TEST_CASE("Face culling only hides fully covered faces") {
+TEST_CASE("Face culling only hides fully covered faces")
+{
     const ShapeGeom full = shapeGeom(Voxel::make(1));
     const ShapeGeom half = shapeGeom(partial(HeightLevel::Half));
     const ShapeGeom quarter = shapeGeom(partial(HeightLevel::Quarter));
@@ -103,7 +113,8 @@ TEST_CASE("Face culling only hides fully covered faces") {
     CHECK_FALSE(faceOccluded(full, Face::NegX, rn));
 }
 
-TEST_CASE("World coordinate helpers floor correctly for negatives") {
+TEST_CASE("World coordinate helpers floor correctly for negatives")
+{
     CHECK(floorDiv(-1, 32) == -1);
     CHECK(floorDiv(-32, 32) == -1);
     CHECK(floorDiv(-33, 32) == -2);
@@ -113,11 +124,19 @@ TEST_CASE("World coordinate helpers floor correctly for negatives") {
     CHECK(chunkOf(-1, 40, 64) == ChunkCoord{-1, 1, 2});
 }
 
-TEST_CASE("BlockRegistry builds lookups from definitions") {
+TEST_CASE("BlockRegistry builds lookups from definitions")
+{
     std::vector<BlockDef> defs(3);
-    defs[0].id = 0; defs[0].name = "air"; defs[0].solid = false; defs[0].render = BlockRender::None;
-    defs[1].id = 1; defs[1].name = "stone";
-    defs[2].id = 7; defs[2].name = "torch"; defs[2].solid = false; defs[2].render = BlockRender::Post;
+    defs[0].id = 0;
+    defs[0].name = "air";
+    defs[0].solid = false;
+    defs[0].render = BlockRender::None;
+    defs[1].id = 1;
+    defs[1].name = "stone";
+    defs[2].id = 7;
+    defs[2].name = "torch";
+    defs[2].solid = false;
+    defs[2].render = BlockRender::Post;
     defs[2].light = BlockLight{};
     BlockRegistry reg(defs);
     CHECK(reg.find("torch") == MaterialId{7});

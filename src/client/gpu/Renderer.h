@@ -24,27 +24,34 @@ struct SDL_GPUTransferBuffer;
 struct SDL_GPUSampler;
 struct ImDrawData;
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq::client {
+namespace bq::client
+{
 
 inline constexpr u32 kMaxPointLights = 64;
 inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
 
 // One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).
-struct AvatarInstance {
+struct AvatarInstance
+{
     float posYaw[4];  // entity feet position, yaw (radians)
     float offset[4];  // part centre in entity space
     float size[4];    // part size
     float color[4];   // sRGB colour
 };
 
-struct GpuPointLight {
+struct GpuPointLight
+{
     float posRadius[4];
     float colorIntensity[4];
 };
 
-struct FrameView {
+struct FrameView
+{
     glm::mat4 viewProj{1.0f};
     glm::mat4 skyInvViewProj{1.0f}; // inverse(proj * rotation-only view)
     glm::vec3 cameraPos{0.0f};
@@ -63,7 +70,8 @@ struct FrameView {
     std::vector<AvatarInstance> avatars;
 };
 
-struct RenderStats {
+struct RenderStats
+{
     u32 meshes = 0;
     u32 arenaPages = 0;
     u32 drawn = 0;
@@ -75,11 +83,12 @@ struct RenderStats {
     double uploadMs = 0.0, acquireMs = 0.0, submitMs = 0.0; // CPU time of the last frame's phases
 };
 
-class Renderer {
+class Renderer
+{
 public:
     // preferredDriver: "" (SDL default order), "direct3d12" or "vulkan".
     bool init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& preferredDriver, bool debugLayer,
-              const BlockRegistry& blocks, bool vsync);
+        const BlockRegistry& blocks, bool vsync);
     void shutdown();
 
     // Block texture atlas + (material, face) lookup. Can be called again at runtime (hot reload):
@@ -106,29 +115,33 @@ public:
 private:
     // Chunk meshes are sub-allocated from a few large GPU buffers ("pages") instead of creating
     // two D3D12/Vulkan resources per chunk: resource creation cost ~1 ms each and caused hitches.
-    struct ArenaAlloc {
+    struct ArenaAlloc
+    {
         u32 page = UINT32_MAX;
         u32 offset = 0;
         u32 size = 0;
         bool valid() const { return page != UINT32_MAX; }
     };
-    struct ArenaPage {
+    struct ArenaPage
+    {
         SDL_GPUBuffer* buffer = nullptr;
         std::vector<std::pair<u32, u32>> freeList; // (offset, size), sorted by offset
     };
-    struct GpuMesh {
+    struct GpuMesh
+    {
         ArenaAlloc vertices, indices;
         u32 indexCount = 0;
         u64 bytes = 0;
     };
-    struct PendingUpload {
+    struct PendingUpload
+    {
         ChunkCoord coord;
         std::vector<MeshVertex> vertices;
         std::vector<u32> indices;
     };
 
     SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
-                              u32 samplers = 0);
+        u32 samplers = 0);
     bool createPipelines(const vfs::Vfs& vfs);
     bool createPalette(const BlockRegistry& blocks);
     bool createAvatarResources();

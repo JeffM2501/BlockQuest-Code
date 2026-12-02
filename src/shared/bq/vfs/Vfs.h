@@ -9,9 +9,11 @@
 #include <memory>
 #include <unordered_map>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-class Vfs {
+class Vfs
+{
 public:
     void mount(std::string mountName, std::unique_ptr<IFileSource> source, int priority = 0);
     void unmountAll(std::string_view mountName);
@@ -30,7 +32,8 @@ public:
     std::vector<std::string> describeMounts() const;
 
 private:
-    struct Mounted {
+    struct Mounted
+    {
         int priority;
         std::unique_ptr<IFileSource> source;
     };

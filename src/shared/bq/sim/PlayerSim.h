@@ -16,12 +16,14 @@
 
 #include <deque>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
 inline constexpr float kInputStep = 1.0f / 60.0f;
 
 // Stage 4: what the player may do this step (from server-owned combat state).
-struct MoveLimits {
+struct MoveLimits
+{
     bool immobile = false; // dead, stunned or rooted: no movement or jumping (turning is fine)
     bool canDodge = true;  // enough stamina for a dodge
 };
@@ -30,7 +32,8 @@ inline constexpr u8 kDodgeCooldownSteps = 40;  // 0.67 s between dodges
 inline constexpr float kDodgeDistance = 4.5f;  // metres
 inline constexpr float kBlockSpeedFactor = 0.5f;
 
-struct PlayerSimConfig {
+struct PlayerSimConfig
+{
     float tickSeconds = 0.05f;    // server tick length; earns tickSeconds / kInputStep commands
     float burstCommands = 6.0f;   // max saved-up budget (absorbs network jitter)
     size_t maxQueued = 12;        // ~200 ms of input
@@ -51,9 +54,10 @@ CharacterInput toCharacterInput(const net::InputCommand& cmd);
 
 // One input command: movement (block slows, no sprint), dodge start / dash, then physics.
 void applyCommand(CharacterState& state, const net::InputCommand& cmd, const VoxelCollision& world,
-                  const CharacterParams& params, bool allowFly, const MoveLimits& limits = {});
+    const CharacterParams& params, bool allowFly, const MoveLimits& limits = {});
 
-struct PlayerSimStats {
+struct PlayerSimStats
+{
     u64 applied = 0;     // commands simulated
     u64 duplicates = 0;  // redundant copies ignored
     u64 dropped = 0;     // over the queue cap (sent too fast)
@@ -61,7 +65,8 @@ struct PlayerSimStats {
     u64 idleSteps = 0;   // steps simulated with no input (client silent)
 };
 
-class PlayerSim {
+class PlayerSim
+{
 public:
     CharacterState state;
     float yaw = 0.0f;

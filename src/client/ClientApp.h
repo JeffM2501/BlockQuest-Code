@@ -27,11 +27,16 @@
 struct SDL_Window;
 union SDL_Event;
 
-namespace bq::script { class ScriptHost; }
+namespace bq::script
+{
+class ScriptHost;
+}
 
-namespace bq::client {
+namespace bq::client
+{
 
-class ClientApp {
+class ClientApp
+{
 public:
     explicit ClientApp(CommandLine cli) : m_cli(std::move(cli)) {}
     int run();
@@ -199,7 +204,8 @@ private:
     float m_fps = 0.0f;
 
     // Benchmark (--bench seconds): fly a fixed route over POIs and record frame times.
-    struct Bench {
+    struct Bench
+    {
         bool active = false;
         bool observe = false; // --bench-observe: orbit the bot crowd at the hub while connected
         float orbit = 0.0f;
@@ -228,7 +234,8 @@ private:
     double m_inputClock = -1.0;
     u32 m_sinceSend = 0;
     u32 m_lastSnapshotEntities = 0;
-    struct NetRates {
+    struct NetRates
+    {
         double since = 0.0;
         u64 lastIn = 0, lastOut = 0;
         u32 snapshots = 0;
@@ -245,7 +252,8 @@ private:
     // Stage 3 gameplay state (mirrors the server; the server stays authoritative).
     CharacterParams m_baseParams;
     std::unique_ptr<script::ScriptHost> m_uiScripts; // client UI hooks only (tooltips)
-    struct GameplayState {
+    struct GameplayState
+    {
         Inventory inv;
         StatMap stats;
         bool haveInventory = false;

@@ -11,9 +11,11 @@
 #include <mutex>
 #include <thread>
 
-namespace bq::persist {
+namespace bq::persist
+{
 
-class IoThread {
+class IoThread
+{
 public:
     using Job = std::function<void(Database&)>;
 

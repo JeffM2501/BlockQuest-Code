@@ -14,15 +14,18 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-int findSlot(const Inventory& inv, const std::string& item, const std::string& variant = {}) {
+int findSlot(const Inventory& inv, const std::string& item, const std::string& variant = {})
+{
     for (int i = 0; i < kInventorySlots; ++i)
         if (const auto* s = std::get_if<ItemStack>(&inv.at(i)); s && s->item == item && s->variant == variant) return i;
     return -1;
 }
 
-int findGear(const Inventory& inv, const std::string& gear) {
+int findGear(const Inventory& inv, const std::string& gear)
+{
     for (int i = 0; i < kInventorySlots; ++i)
         if (const auto* g = std::get_if<GearInstance>(&inv.at(i)); g && g->gear == gear) return i;
     return -1;
@@ -30,7 +33,8 @@ int findGear(const Inventory& inv, const std::string& gear) {
 
 } // namespace
 
-TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance replicate") {
+TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance replicate")
+{
     vfs::AssetSystem assets;
     REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
     std::string err;
@@ -50,7 +54,8 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     REQUIRE(server.start());
 
     std::vector<std::unique_ptr<sim::BotClient>> bots;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2; ++i)
+    {
         sim::BotConfig b;
         b.port = 27217;
         b.name = i == 0 ? "crafter" : "watcher";
@@ -67,12 +72,15 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     const auto start = Clock::now();
     double nextTick = 0.0;
     u64 tick = 0;
-    auto pumpUntil = [&](double timeout, const std::function<bool()>& done) {
+    auto pumpUntil = [&](double timeout, const std::function<bool()>& done)
+    {
         const double until = secondsSince(start) + timeout;
-        while (secondsSince(start) < until) {
+        while (secondsSince(start) < until)
+        {
             const double now = secondsSince(start);
             server.service(now, tick);
-            if (now >= nextTick) {
+            if (now >= nextTick)
+            {
                 server.tick(tick++, now);
                 nextTick += 0.05;
             }
@@ -84,18 +92,23 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     };
     // Send an action and wait for its result; also wait one more round trip so the inventory
     // delta (sent after the result in the same tick) has arrived.
-    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs) -> net::ActionResult {
+    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs) -> net::ActionResult
+    {
         const u32 id = a.sendAction(kind, std::move(ints), std::move(strs));
         net::ActionResult r;
-        REQUIRE(pumpUntil(5.0, [&] { return a.result(id).has_value(); }));
+        REQUIRE(pumpUntil(5.0, [&]
+            { return a.result(id).has_value(); }));
         r = *a.result(id);
-        pumpUntil(0.15, [] { return false; });
+        pumpUntil(0.15, []
+            { return false; });
         return r;
     };
 
-    REQUIRE(pumpUntil(10.0, [&] { return a.connected() && b.connected() && a.haveInventory() && b.knows(a.entityId()); }));
+    REQUIRE(pumpUntil(10.0, [&]
+        { return a.connected() && b.connected() && a.haveInventory() && b.knows(a.entityId()); }));
     // The server generates columns on worker threads (slow in Debug): wait until ours exists before editing it.
-    REQUIRE(pumpUntil(20.0, [&] { return server.world().columnReadyAt(a.position().x, a.position().z); }));
+    REQUIRE(pumpUntil(20.0, [&]
+        { return server.world().columnReadyAt(a.position().x, a.position().z); }));
     CHECK(a.inventory().count("oak_log") == 16);
     CHECK(a.playerStats().at("move_speed") == doctest::Approx(1.0));
     const net::NetId aid = a.entityId();
@@ -110,7 +123,8 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
 
     // Put stations next to the crafter (prop placement arrives with gathering).
     const glm::vec3 pa = a.position();
-    const auto placeNear = [&](const char* block, int dx) {
+    const auto placeNear = [&](const char* block, int dx)
+    {
         const i32 x = static_cast<i32>(std::floor(pa.x)) + dx, z = static_cast<i32>(std::floor(pa.z)) + 1;
         const i32 y = static_cast<i32>(std::floor(pa.y));
         REQUIRE(server.world().setVoxel(x, y, z, Voxel::make(*content->blockRegistry.find(block))));
@@ -133,7 +147,8 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     CHECK(a.playerStats().at("damage") == doctest::Approx(1.0 + 9.8));
 
     // The watcher sees the sword on the crafter.
-    REQUIRE(pumpUntil(3.0, [&] { return b.appearanceOf(aid) && !b.appearanceOf(aid)->slots.empty(); }));
+    REQUIRE(pumpUntil(3.0, [&]
+        { return b.appearanceOf(aid) && !b.appearanceOf(aid)->slots.empty(); }));
     CHECK(b.appearanceOf(aid)->slots[0].gear == ItemDatabase::hashId("sword"));
     CHECK(b.appearanceOf(aid)->slots[0].parts[0].material == ItemDatabase::hashId("iron"));
 
@@ -154,7 +169,8 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     // Glowing sword: the appearance carries the light.
     r = act(net::ActionKind::Affix, {kEquipBase, findSlot(a.inventory(), "rune_glowing")}, {});
     CHECK_MESSAGE(r.ok, r.message);
-    REQUIRE(pumpUntil(3.0, [&] { return b.appearanceOf(aid) && b.appearanceOf(aid)->light != 0; }));
+    REQUIRE(pumpUntil(3.0, [&]
+        { return b.appearanceOf(aid) && b.appearanceOf(aid)->light != 0; }));
     CHECK(b.appearanceOf(aid)->lightRadius == doctest::Approx(6.0));
 
     // Bad requests fail cleanly and change nothing.
@@ -168,6 +184,7 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     for (int i = 0; i < kInventorySlots; ++i) CHECK(server.inventoryOf(aid)->at(i) == a.inventory().at(i));
 
     for (auto& bot : bots) bot->stop();
-    pumpUntil(0.3, [] { return false; });
+    pumpUntil(0.3, []
+        { return false; });
     server.shutdown();
 }

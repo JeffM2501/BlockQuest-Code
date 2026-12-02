@@ -17,12 +17,15 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-struct Loaded {
+struct Loaded
+{
     vfs::AssetSystem assets;
     std::optional<GameContent> content;
-    Loaded() {
+    Loaded()
+    {
         if (!vfs::initAssetSystem(assets, CommandLine{})) return;
         std::string err;
         content = loadGameContent(assets.vfs, &err);
@@ -30,19 +33,22 @@ struct Loaded {
     }
 };
 
-Loaded& loaded() {
+Loaded& loaded()
+{
     static Loaded l;
     return l;
 }
 
 } // namespace
 
-TEST_CASE("gather: node blocks and features are defined and generated deterministically") {
+TEST_CASE("gather: node blocks and features are defined and generated deterministically")
+{
     auto& l = loaded();
     REQUIRE(l.content);
     const GameContent& c = *l.content;
     const auto& reg = c.blockRegistry;
-    for (const char* n : {"copper_ore", "iron_ore", "coal_ore", "clay", "log", "pine_log", "flax_plant", "wildflower", "amethyst_cluster"}) {
+    for (const char* n : {"copper_ore", "iron_ore", "coal_ore", "clay", "log", "pine_log", "flax_plant", "wildflower", "amethyst_cluster"})
+    {
         const auto id = reg.find(n);
         REQUIRE_MESSAGE(id, n);
         CHECK_MESSAGE(reg.def(*id).gather.has_value(), n);
@@ -60,14 +66,17 @@ TEST_CASE("gather: node blocks and features are defined and generated determinis
     int foliage = 0;
     bool same = true;
     for (i32 cz = -6; cz < 6; ++cz)
-        for (i32 cx = -6; cx < 6; ++cx) {
+        for (i32 cx = -6; cx < 6; ++cx)
+        {
             const auto ca = a.generateColumn({cx, cz});
             const auto cb = b.generateColumn({cx, cz});
-            for (size_t r = 0; r < ca.size(); ++r) {
+            for (size_t r = 0; r < ca.size(); ++r)
+            {
                 same &= ca[r].contentHash() == cb[r].contentHash();
                 for (i32 y = 0; y < kChunkSize; ++y)
                     for (i32 z = 0; z < kChunkSize; ++z)
-                        for (i32 x = 0; x < kChunkSize; ++x) {
+                        for (i32 x = 0; x < kChunkSize; ++x)
+                        {
                             const Voxel v = ca[r].get(x, y, z);
                             if (!v.isEmpty() && reg.def(v.material()).gather) ++counts[reg.def(v.material()).name];
                             if (!v.isEmpty() && reg.def(v.material()).replaceable) ++foliage;
@@ -77,7 +86,8 @@ TEST_CASE("gather: node blocks and features are defined and generated determinis
     CHECK(same);
     for (const auto& [name, n] : counts) MESSAGE(name << ": " << n);
     // A feature can never place more blocks than columns that pass its density test.
-    for (const auto& f : c.worldgen.features) {
+    for (const auto& f : c.worldgen.features)
+    {
         int attempts = 0;
         for (i32 z = -6 * kChunkSize; z < 6 * kChunkSize; ++z)
             for (i32 x = -6 * kChunkSize; x < 6 * kChunkSize; ++x)
@@ -93,7 +103,8 @@ TEST_CASE("gather: node blocks and features are defined and generated determinis
     CHECK(counts["copper_ore"] + counts["coal_ore"] + counts["iron_ore"] > 0);
 }
 
-TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props") {
+TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props")
+{
     auto& l = loaded();
     REQUIRE(l.content);
     const GameContent& content = *l.content;
@@ -113,7 +124,8 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     REQUIRE(server.start());
 
     std::vector<std::unique_ptr<sim::BotClient>> bots;
-    for (int i = 0; i < 2; ++i) {
+    for (int i = 0; i < 2; ++i)
+    {
         sim::BotConfig b;
         b.port = 27218;
         b.name = i == 0 ? "gatherer" : "neighbour";
@@ -130,12 +142,15 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     const auto start = Clock::now();
     double nextTick = 0.0;
     u64 tick = 0;
-    auto pumpUntil = [&](double timeout, const std::function<bool()>& done) {
+    auto pumpUntil = [&](double timeout, const std::function<bool()>& done)
+    {
         const double until = secondsSince(start) + timeout;
-        while (secondsSince(start) < until) {
+        while (secondsSince(start) < until)
+        {
             const double now = secondsSince(start);
             server.service(now, tick);
-            if (now >= nextTick) {
+            if (now >= nextTick)
+            {
                 server.tick(tick++, now);
                 nextTick += 0.05;
             }
@@ -145,22 +160,30 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
         }
         return false;
     };
-    auto act = [&](sim::BotClient& who, net::ActionKind kind, std::vector<i32> ints) {
+    auto act = [&](sim::BotClient& who, net::ActionKind kind, std::vector<i32> ints)
+    {
         const u32 id = who.sendAction(kind, std::move(ints));
-        REQUIRE(pumpUntil(5.0, [&] { return who.result(id).has_value(); }));
-        pumpUntil(0.15, [] { return false; });
+        REQUIRE(pumpUntil(5.0, [&]
+            { return who.result(id).has_value(); }));
+        pumpUntil(0.15, []
+            { return false; });
         return *who.result(id);
     };
 
-    REQUIRE(pumpUntil(10.0, [&] { return a.connected() && nb.connected() && a.haveInventory() && nb.haveInventory(); }));
+    REQUIRE(pumpUntil(10.0, [&]
+        { return a.connected() && nb.connected() && a.haveInventory() && nb.haveInventory(); }));
     // The server generates columns on worker threads (slow in Debug): wait until ours exists before editing it.
-    REQUIRE(pumpUntil(20.0, [&] { return server.world().columnReadyAt(a.position().x, a.position().z); }));
+    REQUIRE(pumpUntil(20.0, [&]
+        { return server.world().columnReadyAt(a.position().x, a.position().z); }));
     // Let both clients receive their columns so BlockUpdates have somewhere to go.
-    pumpUntil(1.5, [] { return false; });
+    pumpUntil(1.5, []
+        { return false; });
     const glm::vec3 pa = a.position();
     const i32 fx = static_cast<i32>(std::floor(pa.x)), fy = static_cast<i32>(std::floor(pa.y)), fz = static_cast<i32>(std::floor(pa.z));
-    auto set = [&](glm::ivec3 c, const char* block) { REQUIRE(server.world().setVoxel(c.x, c.y, c.z, Voxel::make(*reg.find(block)))); };
-    auto at = [&](glm::ivec3 c) { return server.world().voxelAt(c.x, c.y, c.z); };
+    auto set = [&](glm::ivec3 c, const char* block)
+    { REQUIRE(server.world().setVoxel(c.x, c.y, c.z, Voxel::make(*reg.find(block)))); };
+    auto at = [&](glm::ivec3 c)
+    { return server.world().voxelAt(c.x, c.y, c.z); };
 
     // ---- copper ore by hand: depletes to stone, both clients get the BlockUpdate, then it regrows.
     const glm::ivec3 ore{fx + 1, fy, fz - 1};
@@ -168,17 +191,22 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     auto r = act(a, net::ActionKind::GatherStart, {ore.x, ore.y, ore.z});
     CHECK_MESSAGE(r.ok, r.message);
     const u32 copperBefore = a.inventory().count("copper_ore");
-    REQUIRE(pumpUntil(6.0, [&] { return a.inventory().count("copper_ore") > copperBefore; }));
+    REQUIRE(pumpUntil(6.0, [&]
+        { return a.inventory().count("copper_ore") > copperBefore; }));
     CHECK(a.inventory().count("copper_ore") - copperBefore >= 1);
     CHECK(at(ore).material() == *reg.find("stone"));
-    auto sawUpdate = [&](sim::BotClient& who, glm::ivec3 c, const char* block) {
+    auto sawUpdate = [&](sim::BotClient& who, glm::ivec3 c, const char* block)
+    {
         for (const auto& u : who.blockUpdates())
             if (u.x == c.x && u.y == c.y && u.z == c.z && Voxel{u.voxel}.material() == *reg.find(block)) return true;
         return false;
     };
-    REQUIRE(pumpUntil(2.0, [&] { return sawUpdate(a, ore, "stone") && sawUpdate(nb, ore, "stone"); }));
-    REQUIRE(pumpUntil(4.0, [&] { return at(ore).material() == *reg.find("copper_ore"); })); // regrown
-    REQUIRE(pumpUntil(2.0, [&] { return sawUpdate(nb, ore, "copper_ore"); }));
+    REQUIRE(pumpUntil(2.0, [&]
+        { return sawUpdate(a, ore, "stone") && sawUpdate(nb, ore, "stone"); }));
+    REQUIRE(pumpUntil(4.0, [&]
+        { return at(ore).material() == *reg.find("copper_ore"); })); // regrown
+    REQUIRE(pumpUntil(2.0, [&]
+        { return sawUpdate(nb, ore, "copper_ore"); }));
 
     // ---- iron needs a pickaxe; with one equipped it works (and goes faster).
     const glm::ivec3 iron{fx - 1, fy, fz - 1};
@@ -192,12 +220,14 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
         pick.gear = "pickaxe";
         pick.parts = {{"head", "pick_head", "copper"}, {"haft", "haft", "oak"}};
         server.inventoryOf(a.entityId())->set(35, pick);
-        pumpUntil(0.2, [] { return false; });
+        pumpUntil(0.2, []
+            { return false; });
         CHECK(act(a, net::ActionKind::Equip, {35}).ok);
     }
     r = act(a, net::ActionKind::GatherStart, {iron.x, iron.y, iron.z});
     CHECK_MESSAGE(r.ok, r.message);
-    REQUIRE(pumpUntil(4.0, [&] { return a.inventory().count("iron_ore") > 24; })); // starter kit has 24
+    REQUIRE(pumpUntil(4.0, [&]
+        { return a.inventory().count("iron_ore") > 24; })); // starter kit has 24
 
     // ---- out of reach / not a node / walking away cancels.
     CHECK_FALSE(act(a, net::ActionKind::GatherStart, {fx + 20, fy, fz}).ok);
@@ -208,7 +238,8 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(act(a, net::ActionKind::GatherStart, {coal.x, coal.y, coal.z}).ok);
     server.world().setVoxel(coal.x, coal.y, coal.z, Voxel::air());
     const u32 coalBefore = a.inventory().count("coal");
-    pumpUntil(2.0, [] { return false; });
+    pumpUntil(2.0, []
+        { return false; });
     CHECK(a.inventory().count("coal") == coalBefore);
 
     // ---- loot chest: rolls items, becomes chest_open, refills.
@@ -219,10 +250,12 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(r.message.find("Looted") != std::string::npos);
     CHECK(at(chest).material() == *reg.find("chest_open"));
     CHECK_FALSE(act(a, net::ActionKind::UseBlock, {chest.x, chest.y, chest.z}).ok); // already open
-    REQUIRE(pumpUntil(5.0, [&] { return at(chest).material() == *reg.find("chest"); }));
+    REQUIRE(pumpUntil(5.0, [&]
+        { return at(chest).material() == *reg.find("chest"); }));
 
     // ---- props: place the starter workbench on solid ground, pickup rules.
-    const int wbSlot = [&] {
+    const int wbSlot = [&]
+    {
         for (int i = 0; i < kInventorySlots; ++i)
             if (const auto* s = std::get_if<ItemStack>(&a.inventory().at(i)); s && s->item == "workbench") return i;
         return -1;
@@ -237,7 +270,8 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK_MESSAGE(r.ok, r.message);
     CHECK(at(spot).material() == *reg.find("workbench"));
     CHECK(a.inventory().count("workbench") == 0);
-    REQUIRE(pumpUntil(2.0, [&] { return sawUpdate(nb, spot, "workbench"); }));
+    REQUIRE(pumpUntil(2.0, [&]
+        { return sawUpdate(nb, spot, "workbench"); }));
     r = act(nb, net::ActionKind::PickupProp, {spot.x, spot.y, spot.z});
     CHECK_FALSE(r.ok); // not theirs
     CHECK(r.message.find("gatherer") != std::string::npos);
@@ -260,11 +294,13 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(at(slab) == half);
 
     for (auto& bot : bots) bot->stop();
-    pumpUntil(0.3, [] { return false; });
+    pumpUntil(0.3, []
+        { return false; });
     server.shutdown();
 }
 
-TEST_CASE("Play-test stations: a joining player finds a workbench, forge and runeforge ahead") {
+TEST_CASE("Play-test stations: a joining player finds a workbench, forge and runeforge ahead")
+{
     static Loaded l;
     REQUIRE(l.content);
     const GameContent& content = *l.content;
@@ -295,12 +331,15 @@ TEST_CASE("Play-test stations: a joining player finds a workbench, forge and run
     const auto start = Clock::now();
     double nextTick = 0.0;
     u64 tick = 0;
-    auto pumpUntil = [&](double timeout, const std::function<bool()>& done) {
+    auto pumpUntil = [&](double timeout, const std::function<bool()>& done)
+    {
         const double until = secondsSince(start) + timeout;
-        while (secondsSince(start) < until) {
+        while (secondsSince(start) < until)
+        {
             const double now = secondsSince(start);
             server.service(now, tick);
-            if (now >= nextTick) {
+            if (now >= nextTick)
+            {
                 server.tick(tick++, now);
                 nextTick += 0.05;
             }
@@ -311,7 +350,8 @@ TEST_CASE("Play-test stations: a joining player finds a workbench, forge and run
         return false;
     };
     // Each station, within 4 cells of where the player stands (crafting reach).
-    auto stationNear = [&](const char* block) {
+    auto stationNear = [&](const char* block)
+    {
         const glm::vec3 p = bot.position();
         const auto id = *reg.find(block);
         for (i32 y = static_cast<i32>(std::floor(p.y)) - 4; y <= static_cast<i32>(std::floor(p.y)) + 5; ++y)
@@ -320,10 +360,13 @@ TEST_CASE("Play-test stations: a joining player finds a workbench, forge and run
                     if (server.world().voxelAt(x, y, z).material() == id) return true;
         return false;
     };
-    REQUIRE(pumpUntil(10.0, [&] { return bot.connected(); }));
-    CHECK(pumpUntil(25.0, [&] { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
+    REQUIRE(pumpUntil(10.0, [&]
+        { return bot.connected(); }));
+    CHECK(pumpUntil(25.0, [&]
+        { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
 
     bot.stop();
-    pumpUntil(0.3, [] { return false; });
+    pumpUntil(0.3, []
+        { return false; });
     server.shutdown();
 }

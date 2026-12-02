@@ -20,9 +20,13 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
 class BlockRegistry;
 
@@ -31,7 +35,8 @@ inline constexpr i32 kTileGutter = 8;
 inline constexpr i32 kTileSlot = kTileSize + 2 * kTileGutter; // 32
 inline constexpr i32 kAtlasMips = 4;                          // 16, 8, 4, 2 px tiles
 
-struct TileImage {
+struct TileImage
+{
     std::string id;
     i32 width = 0, height = 0;
     std::vector<u8> rgba; // width * height * 4
@@ -40,7 +45,8 @@ struct TileImage {
 // Decode a PNG (RGBA8). nullopt + error on failure.
 std::optional<TileImage> decodePng(std::span<const u8> bytes, std::string id, std::string* error = nullptr);
 
-struct AtlasLayout {
+struct AtlasLayout
+{
     i32 size = 0;                        // atlas width = height, power of two
     std::vector<std::string> ids;        // tile index -> id ("" for tile 0, the missing tile)
     std::unordered_map<std::string, i32> index;
@@ -62,12 +68,13 @@ std::optional<AtlasLayout> buildBlockAtlas(const vfs::Vfs& vfs, i32 maxSize, std
 // One lookup entry per (material, face): float4 {u0, v0, tileUV, flags}.
 inline constexpr float kLookupTextured = 1.0f;  // flags bit 0: has a texture (else debug colour)
 inline constexpr float kLookupCutout = 2.0f;    // flags bit 1: alpha-tested sprite (cross plants)
-struct AtlasLookupEntry {
+struct AtlasLookupEntry
+{
     float u0 = 0, v0 = 0, scale = 0, flags = 0;
 };
 // Index = material * kTextureFaces + face. Unknown texture ids map to the missing tile and add a
 // warning to `warnings`.
 std::vector<AtlasLookupEntry> buildAtlasLookup(const std::vector<BlockDef>& defs, const AtlasLayout& atlas,
-                                               std::vector<std::string>* warnings = nullptr);
+    std::vector<std::string>* warnings = nullptr);
 
 } // namespace bq

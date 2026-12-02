@@ -10,7 +10,8 @@
 #include <string>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 using EntityRef = u32; // combat id of whoever caused something (the server uses NetIds; 0 = none)
 
@@ -22,7 +23,8 @@ inline constexpr double kBlockArcDegrees = 120.0;
 // Fraction of damage removed by armor (physical) or ward (magic): r / (r + 50 + 10 × level).
 double mitigation(double resist, int attackerLevel);
 
-struct HitInput {
+struct HitInput
+{
     double power = 0.0;        // ability base
     double coeff = 0.0;        // × attacker's damage (physical), spell_power (magic) or healing_power (heals)
     DamageType type = DamageType::Physical;
@@ -41,7 +43,8 @@ struct HitInput {
 
 enum class HitKind : u8 { Hit = 0, Crit = 1, Blocked = 2, Dodged = 3, Immune = 4, Heal = 5, HealCrit = 6, Absorbed = 7 };
 
-struct HitResult {
+struct HitResult
+{
     double amount = 0.0; // after everything (health change magnitude, before absorb shields)
     HitKind kind = HitKind::Hit;
 };
@@ -55,7 +58,8 @@ bool insideArc(const glm::vec3& origin, float yaw, const glm::vec3& target, floa
 
 // ---- vitals -----------------------------------------------------------------------------------
 
-struct Vitals {
+struct Vitals
+{
     double health = 100.0, maxHealth = 100.0;
     double stamina = 100.0, maxStamina = 100.0;
     double mana = 100.0, maxMana = 100.0;
@@ -71,7 +75,8 @@ void regenerate(Vitals& v, const StatMap& stats, double dt, bool inCombat);
 
 // ---- status effects ---------------------------------------------------------------------------
 
-struct ActiveStatus {
+struct ActiveStatus
+{
     const StatusDef* def = nullptr;
     EntityRef caster = 0;
     int stacks = 1;
@@ -82,7 +87,8 @@ struct ActiveStatus {
     int casterLevel = 1;
 };
 
-struct StatusTick {
+struct StatusTick
+{
     const StatusDef* def = nullptr;
     EntityRef caster = 0;
     double amount = 0.0; // unmitigated damage or healing for this tick
@@ -91,7 +97,8 @@ struct StatusTick {
     int casterLevel = 1;
 };
 
-class StatusSet {
+class StatusSet
+{
 public:
     // Apply or refresh / stack per the status's rules. Returns true if anything changed.
     bool apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel);
@@ -122,7 +129,8 @@ private:
 
 // The last second of an entity's positions at 20 Hz (server ticks), for rewinding hit tests to
 // what a client saw when it attacked (ADR-0016).
-class PositionHistory {
+class PositionHistory
+{
 public:
     static constexpr size_t kSize = 24;
     void record(u32 tick, const glm::vec3& position, float yaw);

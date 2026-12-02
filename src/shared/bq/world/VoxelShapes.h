@@ -23,25 +23,33 @@
 
 #include <array>
 
-namespace bq {
+namespace bq
+{
 
 enum class Face : u8 { PosX = 0, NegX = 1, PosY = 2, NegY = 3, PosZ = 4, NegZ = 5 };
 inline constexpr int kFaceCount = 6;
 
 inline constexpr std::array<std::array<int, 3>, 6> kFaceDir = {{
-    {1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1},
+    {1, 0, 0},
+    {-1, 0, 0},
+    {0, 1, 0},
+    {0, -1, 0},
+    {0, 0, 1},
+    {0, 0, -1},
 }};
 
 constexpr Face opposite(Face f) { return static_cast<Face>(static_cast<u8>(f) ^ 1u); }
 
-struct ShapeGeom {
+struct ShapeGeom
+{
     std::array<u8, 4> h{};   // corner heights in quarters (0..4), index x + 2*z
     bool mainDiagonal = true; // split along c0-c3 (true) or c1-c2 (false)
     bool empty = true;
 
     constexpr bool isFullCube() const { return !empty && h[0] == 4 && h[1] == 4 && h[2] == 4 && h[3] == 4; }
     constexpr bool flatTop() const { return h[0] == h[1] && h[1] == h[2] && h[2] == h[3]; }
-    constexpr u8 maxHeight() const {
+    constexpr u8 maxHeight() const
+    {
         u8 m = h[0];
         for (u8 v : h) m = v > m ? v : m;
         return m;
@@ -62,7 +70,8 @@ float maxSurfaceHeightInRect(const ShapeGeom& g, float x0, float x1, float z0, f
 // Profile of a side face (PosX/NegX/PosZ/NegZ): the solid's height at the two ends of that edge, in
 // quarters. "a" is at the lower world coordinate along the edge, "b" at the higher one, so the
 // matching face of the neighbour cell uses the same convention and can be compared directly.
-struct EdgeProfile {
+struct EdgeProfile
+{
     u8 a = 0, b = 0;
 };
 EdgeProfile sideProfile(const ShapeGeom& g, Face f);
@@ -72,7 +81,8 @@ EdgeProfile sideProfile(const ShapeGeom& g, Face f);
 bool faceOccluded(const ShapeGeom& a, Face f, const ShapeGeom& b);
 
 // Orientation helpers.
-constexpr Orientation rotateCW(Orientation o, int steps = 1) {
+constexpr Orientation rotateCW(Orientation o, int steps = 1)
+{
     return static_cast<Orientation>((static_cast<int>(o) + steps) & 3);
 }
 // Rotate a whole voxel 90 degrees clockwise `steps` times (only orientation changes).

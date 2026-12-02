@@ -18,23 +18,30 @@
 #include <string_view>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
 class BlockRegistry;
 
-struct CookedStamp {
+struct CookedStamp
+{
     StampMeta meta;
     StampBody body;
     MaterialId foundationId = 0; // 0 = use the stamp's own bottom-layer block per column
 
-    Voxel at(i32 x, i32 y, i32 z) const {
+    Voxel at(i32 x, i32 y, i32 z) const
+    {
         return body.voxels[static_cast<size_t>(x + z * body.size.x + y * body.size.x * body.size.z)];
     }
 };
 
-struct StampCookResult {
+struct StampCookResult
+{
     std::optional<StampBody> body;
     std::string error;
 };
@@ -43,12 +50,13 @@ struct StampCookResult {
 StampCookResult cookStampLayers(std::string_view jsonText, const StampMeta& meta, const BlockRegistry& blocks);
 
 // Full load: metadata + body (layers or body_file) + foundation block.
-struct StampLoadResult {
+struct StampLoadResult
+{
     std::optional<CookedStamp> stamp;
     std::string error;
 };
 StampLoadResult loadStamp(std::string_view jsonText, const BlockRegistry& blocks, const vfs::Vfs* vfs = nullptr,
-                          std::string_view jsonVirtualPath = {});
+    std::string_view jsonVirtualPath = {});
 
 // Cooked stamp cache (Release packs, docs/VFS_AND_ASSETS.md): assets:/cooked/stamps/<id>.bqstamp
 // holds the body cooked from the stamp JSON plus that JSON's hash. A stale entry (the JSON
@@ -57,7 +65,8 @@ std::string cookedStampPath(std::string_view id);
 std::vector<u8> encodeCookedStamp(std::string_view jsonText, const StampBody& body);
 bool stampFromCookedCache(std::span<const u8> data, std::string_view jsonText, glm::ivec3 size, StampBody& out);
 
-class StampLibrary {
+class StampLibrary
+{
 public:
     // Loads every assets:/stamps/**/*.stamp.json. Returns false (with error) on the first bad stamp.
     bool load(const vfs::Vfs& vfs, const BlockRegistry& blocks, std::string* error);

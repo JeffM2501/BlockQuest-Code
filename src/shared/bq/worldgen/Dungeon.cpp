@@ -11,23 +11,29 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq {
+namespace bq
+{
 
 using nlohmann::json;
 
 // ---- definitions ----------------------------------------------------------------------------
 
-void DungeonDatabase::parse(std::string_view text, const std::string& sourceName, std::vector<std::string>& errors) {
-    auto err = [&](const std::string& e) { errors.push_back(sourceName + ": " + e); };
-    try {
+void DungeonDatabase::parse(std::string_view text, const std::string& sourceName, std::vector<std::string>& errors)
+{
+    auto err = [&](const std::string& e)
+    { errors.push_back(sourceName + ": " + e); };
+    try
+    {
         const json j = json::parse(text);
-        for (const auto& d : j.value("dungeons", json::array())) {
+        for (const auto& d : j.value("dungeons", json::array()))
+        {
             DungeonDef def;
             def.id = d.at("id").get<std::string>();
             def.name = d.value("name", def.id);
             def.level = d.value("level", 1);
             def.maxPlayers = d.value("max_players", 5);
-            if (d.contains("rooms")) {
+            if (d.contains("rooms"))
+            {
                 def.roomsMin = d["rooms"].value("min", def.roomsMin);
                 def.roomsMax = d["rooms"].value("max", def.roomsMax);
             }
@@ -43,26 +49,32 @@ void DungeonDatabase::parse(std::string_view text, const std::string& sourceName
             def.boss = d.value("boss", std::string());
             def.script = d.value("script", std::string());
             if (def.roomsMin < 3 || def.roomsMax < def.roomsMin || def.roomsMax > 24 || def.treasureRooms < 0 || def.treasureRooms > def.roomsMin - 3 ||
-                def.maxPlayers < 1 || def.maxPlayers > 16) {
+                def.maxPlayers < 1 || def.maxPlayers > 16)
+            {
                 err("dungeon " + def.id + ": rooms 3..24 (min <= max), treasure_rooms <= rooms.min - 3, max_players 1..16");
                 continue;
             }
             m_dungeons.push_back(std::move(def));
         }
-    } catch (const json::exception& e) {
+    }
+    catch (const json::exception& e)
+    {
         err(e.what());
     }
 }
 
-void DungeonDatabase::validate(const StampLibrary& stamps, const BlockRegistry& blocks, std::vector<std::string>& errors) const {
-    for (const auto& d : m_dungeons) {
+void DungeonDatabase::validate(const StampLibrary& stamps, const BlockRegistry& blocks, std::vector<std::string>& errors) const
+{
+    for (const auto& d : m_dungeons)
+    {
         for (const char* role : {"entrance", "boss"})
             if (!d.pool.contains(role) || d.pool.at(role).empty()) errors.push_back("dungeon " + d.id + ": needs at least one " + role + " room");
         if (!d.pool.contains("corridor") && !d.pool.contains("combat")) errors.push_back("dungeon " + d.id + ": needs corridor or combat rooms");
         if (d.treasureRooms > 0 && (!d.pool.contains("treasure") || d.pool.at("treasure").empty()))
             errors.push_back("dungeon " + d.id + ": treasure_rooms > 0 needs treasure rooms");
         for (const auto& [role, list] : d.pool)
-            for (const auto& id : list) {
+            for (const auto& id : list)
+            {
                 const CookedStamp* s = stamps.find(id);
                 if (!s) errors.push_back("dungeon " + d.id + ": unknown room stamp '" + id + "'");
                 else if (!s->meta.room) errors.push_back("dungeon " + d.id + ": stamp '" + id + "' isn't a dungeon_room");
@@ -73,21 +85,24 @@ void DungeonDatabase::validate(const StampLibrary& stamps, const BlockRegistry& 
     }
 }
 
-bool DungeonDatabase::load(const vfs::Vfs& vfs, const StampLibrary& stamps, const BlockRegistry& blocks, std::string* error) {
+bool DungeonDatabase::load(const vfs::Vfs& vfs, const StampLibrary& stamps, const BlockRegistry& blocks, std::string* error)
+{
     std::vector<std::string> errors;
     auto files = vfs.list("assets:/data/dungeons");
     std::sort(files.begin(), files.end());
     for (const auto& path : files)
         if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
     if (errors.empty()) validate(stamps, blocks, errors);
-    if (!errors.empty()) {
+    if (!errors.empty())
+    {
         if (error) *error = errors.front();
         return false;
     }
     return true;
 }
 
-const DungeonDef* DungeonDatabase::find(std::string_view id) const {
+const DungeonDef* DungeonDatabase::find(std::string_view id) const
+{
     for (const auto& d : m_dungeons)
         if (d.id == id) return &d;
     return nullptr;
@@ -95,10 +110,13 @@ const DungeonDef* DungeonDatabase::find(std::string_view id) const {
 
 // ---- layout ---------------------------------------------------------------------------------
 
-namespace {
+namespace
+{
 
-glm::ivec3 dirVec(Orientation o) {
-    switch (o) {
+glm::ivec3 dirVec(Orientation o)
+{
+    switch (o)
+    {
         case Orientation::North: return {0, 0, -1};
         case Orientation::East: return {1, 0, 0};
         case Orientation::South: return {0, 0, 1};
@@ -107,26 +125,32 @@ glm::ivec3 dirVec(Orientation o) {
     return {0, 0, 0};
 }
 
-struct Rng {
+struct Rng
+{
     u64 s;
-    u64 next() {
+    u64 next()
+    {
         u64 z = (s += 0x9E3779B97F4A7C15ull);
         z = (z ^ (z >> 30)) * 0xBF58476D1CE4E5B9ull;
         z = (z ^ (z >> 27)) * 0x94D049BB133111EBull;
         return z ^ (z >> 31);
     }
     int range(int lo, int hi) { return hi <= lo ? lo : lo + static_cast<int>(next() % static_cast<u64>(hi - lo + 1)); }
-    template <class T> void shuffle(std::vector<T>& v) {
+    template <class T>
+    void shuffle(std::vector<T>& v)
+    {
         for (size_t i = v.size(); i > 1; --i) std::swap(v[i - 1], v[static_cast<size_t>(next() % i)]);
     }
 };
 
-bool overlaps(const DungeonRoom& a, const glm::ivec3& mn, const glm::ivec3& mx) {
+bool overlaps(const DungeonRoom& a, const glm::ivec3& mn, const glm::ivec3& mx)
+{
     return a.min.x < mx.x && mn.x < a.max.x && a.min.y < mx.y && mn.y < a.max.y && a.min.z < mx.z && mn.z < a.max.z;
 }
 
 // Place `stamp` so that its door `doorIndex` sits on world cell `target` facing `facing`.
-std::optional<DungeonRoom> placeRoom(const CookedStamp& stamp, size_t doorIndex, const glm::ivec3& target, Orientation facing) {
+std::optional<DungeonRoom> placeRoom(const CookedStamp& stamp, size_t doorIndex, const glm::ivec3& target, Orientation facing)
+{
     const RoomDoor& d = stamp.meta.room->doors[doorIndex];
     const int rotation = (static_cast<int>(facing) - static_cast<int>(d.dir) + 4) % 4;
     DungeonRoom r;
@@ -152,9 +176,11 @@ std::optional<DungeonRoom> placeRoom(const CookedStamp& stamp, size_t doorIndex,
     return r;
 }
 
-std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibrary& stamps, u64 seed, int attempt) {
+std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibrary& stamps, u64 seed, int attempt)
+{
     Rng rng{fnv1a64(def.id) ^ (seed * 0x9E3779B97F4A7C15ull) ^ (static_cast<u64>(attempt) << 48)};
-    auto poolOf = [&](const std::string& role) {
+    auto poolOf = [&](const std::string& role)
+    {
         std::vector<const CookedStamp*> out;
         if (auto it = def.pool.find(role); it != def.pool.end())
             for (const auto& id : it->second)
@@ -185,7 +211,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
     }
 
     // Attach a room of `role` to one of `from`'s free doors. Returns its index or -1.
-    auto attach = [&](int from, const std::string& role) -> int {
+    auto attach = [&](int from, const std::string& role) -> int
+    {
         auto candidates = poolOf(role);
         if (candidates.empty() && role == "corridor") candidates = poolOf("combat");
         if (candidates.empty() && role == "combat") candidates = poolOf("corridor");
@@ -195,15 +222,18 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
             if (!L.rooms[static_cast<size_t>(from)].doors[i].used) freeDoors.push_back(static_cast<int>(i));
         rng.shuffle(freeDoors);
         rng.shuffle(candidates);
-        for (int di : freeDoors) {
+        for (int di : freeDoors)
+        {
             const DungeonRoom::Door door = L.rooms[static_cast<size_t>(from)].doors[static_cast<size_t>(di)];
             const glm::ivec3 target = door.cell + dirVec(door.dir);
             const Orientation facing = rotateCW(door.dir, 2);
-            for (const CookedStamp* s : candidates) {
+            for (const CookedStamp* s : candidates)
+            {
                 std::vector<size_t> doorOrder(s->meta.room->doors.size());
                 for (size_t i = 0; i < doorOrder.size(); ++i) doorOrder[i] = i;
                 rng.shuffle(doorOrder);
-                for (size_t sd : doorOrder) {
+                for (size_t sd : doorOrder)
+                {
                     auto r = placeRoom(*s, sd, target, facing);
                     if (!r) continue;
                     bool clear = true;
@@ -225,7 +255,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
     const int total = rng.range(def.roomsMin, def.roomsMax);
     const int chain = total - def.treasureRooms; // entrance .. boss
     int last = 0;
-    for (int i = 1; i < chain; ++i) {
+    for (int i = 1; i < chain; ++i)
+    {
         const std::string role = i == chain - 1 ? "boss" : (i % 2 == 1 ? "corridor" : "combat");
         const int next = attach(last, role);
         if (next < 0) return std::nullopt;
@@ -233,7 +264,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
     }
     L.bossRoom = last;
     // Treasure rooms branch off the chain (not the boss room; the entrance only as a last resort).
-    for (int t = 0; t < def.treasureRooms; ++t) {
+    for (int t = 0; t < def.treasureRooms; ++t)
+    {
         std::vector<int> hosts;
         for (int i = 1; i < static_cast<int>(L.rooms.size()); ++i)
             if (i != L.bossRoom && L.rooms[static_cast<size_t>(i)].role != "treasure") hosts.push_back(i);
@@ -241,7 +273,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
         hosts.push_back(0);
         bool placed = false;
         for (int h : hosts)
-            if (attach(h, "treasure") >= 0) {
+            if (attach(h, "treasure") >= 0)
+            {
                 placed = true;
                 break;
             }
@@ -252,7 +285,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
     std::map<std::string, int> counts;
     L.min = L.rooms[0].min;
     L.max = L.rooms[0].max;
-    for (size_t i = 0; i < L.rooms.size(); ++i) {
+    for (size_t i = 0; i < L.rooms.size(); ++i)
+    {
         DungeonRoom& r = L.rooms[i];
         r.tag = r.role + "_" + std::to_string(++counts[r.role]);
         L.min = glm::min(L.min, r.min);
@@ -269,15 +303,18 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
 
 } // namespace
 
-int DungeonLayout::roomAt(const glm::vec3& feet) const {
+int DungeonLayout::roomAt(const glm::vec3& feet) const
+{
     for (size_t i = 0; i < rooms.size(); ++i)
         if (rooms[i].contains(feet.x, feet.y, feet.z)) return static_cast<int>(i);
     return -1;
 }
 
-std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error) {
+std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error)
+{
     for (int attempt = 0; attempt < 16; ++attempt)
-        if (auto L = tryAssemble(def, stamps, seed, attempt)) {
+        if (auto L = tryAssemble(def, stamps, seed, attempt))
+        {
             L->attempts = attempt + 1;
             return L;
         }
@@ -288,8 +325,10 @@ std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampL
 // ---- voxels ---------------------------------------------------------------------------------
 
 DungeonGenerator::DungeonGenerator(const DungeonDef& def, DungeonLayout layout, const BlockRegistry& blocks)
-    : m_def(def), m_layout(std::move(layout)), m_blocks(blocks) {
-    auto block = [&](const std::string& name, MaterialId fallback) { return Voxel::make(blocks.find(name).value_or(fallback)); };
+    : m_def(def), m_layout(std::move(layout)), m_blocks(blocks)
+{
+    auto block = [&](const std::string& name, MaterialId fallback)
+    { return Voxel::make(blocks.find(name).value_or(fallback)); };
     m_wall = block(def.wallBlock, 1);
     m_chest = block(def.chestBlock, 1);
     m_portal = block(def.portalBlock, 0);
@@ -297,7 +336,8 @@ DungeonGenerator::DungeonGenerator(const DungeonDef& def, DungeonLayout layout, 
     m_lever = block("lever", 0);
 }
 
-std::vector<glm::ivec3> DungeonGenerator::doorCells(const DungeonRoom::Door& d) {
+std::vector<glm::ivec3> DungeonGenerator::doorCells(const DungeonRoom::Door& d)
+{
     std::vector<glm::ivec3> out;
     const bool alongX = d.dir == Orientation::North || d.dir == Orientation::South;
     for (int y = 0; y < 3; ++y)
@@ -305,17 +345,20 @@ std::vector<glm::ivec3> DungeonGenerator::doorCells(const DungeonRoom::Door& d) 
     return out;
 }
 
-std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const {
+std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const
+{
     std::vector<Chunk> chunks;
     chunks.reserve(kChunkRows);
     const i32 x0 = col.x * kChunkSize, z0 = col.z * kChunkSize;
-    for (i32 cy = kMinChunkY; cy <= kMaxChunkY; ++cy) {
+    for (i32 cy = kMinChunkY; cy <= kMaxChunkY; ++cy)
+    {
         const i32 y0 = cy * kChunkSize;
         const bool allRock = y0 >= kDungeonRockMin && y0 + kChunkSize <= kDungeonRockMax;
         const bool noRock = y0 >= kDungeonRockMax || y0 + kChunkSize <= kDungeonRockMin;
         Chunk c({col.x, cy, col.z}, allRock ? m_wall : Voxel::air());
         if (!allRock && !noRock)
-            for (i32 ly = 0; ly < kChunkSize; ++ly) {
+            for (i32 ly = 0; ly < kChunkSize; ++ly)
+            {
                 const i32 y = y0 + ly;
                 if (y < kDungeonRockMin || y >= kDungeonRockMax) continue;
                 for (i32 lz = 0; lz < kChunkSize; ++lz)
@@ -323,18 +366,21 @@ std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const {
             }
         chunks.push_back(std::move(c));
     }
-    auto set = [&](const glm::ivec3& w, Voxel v) {
+    auto set = [&](const glm::ivec3& w, Voxel v)
+    {
         if (w.x < x0 || w.x >= x0 + kChunkSize || w.z < z0 || w.z >= z0 + kChunkSize || w.y < kWorldMinY || w.y >= kWorldMaxY) return;
         const i32 ry = w.y - kWorldMinY;
         chunks[static_cast<size_t>(ry / kChunkSize)].set(w.x - x0, ry % kChunkSize, w.z - z0, v);
     };
-    for (const auto& r : m_layout.rooms) {
+    for (const auto& r : m_layout.rooms)
+    {
         if (r.max.x <= x0 || r.min.x >= x0 + kChunkSize || r.max.z <= z0 || r.min.z >= z0 + kChunkSize) continue;
         const i32 ax = std::max(r.min.x, x0), bx = std::min(r.max.x, x0 + kChunkSize);
         const i32 az = std::max(r.min.z, z0), bz = std::min(r.max.z, z0 + kChunkSize);
         for (i32 y = r.min.y; y < r.max.y; ++y)
             for (i32 z = az; z < bz; ++z)
-                for (i32 x = ax; x < bx; ++x) {
+                for (i32 x = ax; x < bx; ++x)
+                {
                     const Voxel v = r.placed.voxelAt(x, y, z);
                     if (v != kStampKeepVoxel) set({x, y, z}, v);
                 }
@@ -343,7 +389,8 @@ std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const {
             if (!d.used)
                 for (const auto& cell : doorCells(d)) set(cell, m_wall);
     }
-    for (const auto& m : m_layout.markers) {
+    for (const auto& m : m_layout.markers)
+    {
         const auto& w = m.marker;
         if (w.type == StampMarkerType::LootChest) set(w.pos, m_chest);
         else if (w.type == StampMarkerType::DungeonPortal)
@@ -353,7 +400,8 @@ std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const {
     return chunks;
 }
 
-float DungeonGenerator::surfaceHeight(i32 x, i32 z) const {
+float DungeonGenerator::surfaceHeight(i32 x, i32 z) const
+{
     const float fx = static_cast<float>(x) + 0.5f, fz = static_cast<float>(z) + 0.5f;
     for (const auto& r : m_layout.rooms)
         if (fx >= static_cast<float>(r.min.x) && fx < static_cast<float>(r.max.x) && fz >= static_cast<float>(r.min.z) && fz < static_cast<float>(r.max.z))

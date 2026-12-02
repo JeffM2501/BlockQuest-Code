@@ -10,7 +10,8 @@
 #include <string_view>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 class BlockRegistry;
 
@@ -18,7 +19,8 @@ class BlockRegistry;
 inline constexpr i32 kMinTerrainY = kWorldMinY + 8;
 inline constexpr i32 kMaxTerrainY = kWorldMaxY - 24;
 
-struct BiomeDef {
+struct BiomeDef
+{
     std::string name;
     float temperature = 0.0f, moisture = 0.0f; // position in climate space, -1..1
     u32 mapColor = 0x808080FF;                  // RGBA for --gen-preview maps
@@ -36,7 +38,8 @@ struct BiomeDef {
     MaterialId surfaceId = 0, subsurfaceId = 0, treeLogId = 0, treeLeavesId = 0;
 };
 
-struct CaveParams {
+struct CaveParams
+{
     bool enabled = true;
     float scale = 36.0f;      // metres per noise feature
     float threshold = 0.075f; // tunnel radius in noise units (both fields must be within it)
@@ -44,7 +47,8 @@ struct CaveParams {
     i32 floorY = -56;         // never carve below this
 };
 
-struct GenParams {
+struct GenParams
+{
     float seaLevel = 24.0f;     // world Y of "zero" terrain height
     float climateScale = 700.0f;
     float biomeBlend = 0.25f;   // climate-space width of the biome transition band
@@ -68,7 +72,8 @@ struct GenParams {
 //   cave_floor      on an `on` block below the surface with cave air above (crystals)
 enum class FeaturePlacement : u8 { Ground, ReplaceSurface, Embedded, CaveFloor };
 
-struct FeatureDef {
+struct FeatureDef
+{
     std::string name, block;
     FeaturePlacement placement = FeaturePlacement::Ground;
     std::vector<std::string> on, biomes; // biomes empty = all
@@ -81,7 +86,8 @@ struct FeatureDef {
     u64 salt = 0;
 };
 
-struct WorldGenData {
+struct WorldGenData
+{
     GenParams params;
     std::vector<BiomeDef> biomes;
     std::vector<FeatureDef> features;

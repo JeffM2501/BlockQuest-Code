@@ -4,10 +4,13 @@
 
 #include <cmath>
 
-namespace bq::net {
+namespace bq::net
+{
 
-const char* nameOf(DisconnectReason r) {
-    switch (r) {
+const char* nameOf(DisconnectReason r)
+{
+    switch (r)
+    {
         case DisconnectReason::Unknown: return "Unknown";
         case DisconnectReason::ClientQuit: return "ClientQuit";
         case DisconnectReason::VersionMismatch: return "VersionMismatch";
@@ -22,15 +25,18 @@ const char* nameOf(DisconnectReason r) {
     return "Unknown";
 }
 
-namespace {
-BinaryWriter begin(Packet& p, MessageType t) {
+namespace
+{
+BinaryWriter begin(Packet& p, MessageType t)
+{
     BinaryWriter w(p);
     w.u8v(static_cast<u8>(t));
     return w;
 }
 
 // Positions a reader after the type byte if it matches.
-std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected) {
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected)
+{
     if (peekType(packet) != expected) return std::nullopt;
     BinaryReader r(packet);
     r.u8v();
@@ -38,7 +44,8 @@ std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expecte
 }
 } // namespace
 
-Packet encode(const ClientHello& m) {
+Packet encode(const ClientHello& m)
+{
     Packet p;
     auto w = begin(p, MessageType::ClientHello);
     w.u32v(m.protocolVersion);
@@ -52,7 +59,8 @@ Packet encode(const ClientHello& m) {
     return p;
 }
 
-Packet encode(const ServerWelcome& m) {
+Packet encode(const ServerWelcome& m)
+{
     Packet p;
     auto w = begin(p, MessageType::ServerWelcome);
     w.u32v(m.clientId);
@@ -70,7 +78,8 @@ Packet encode(const ServerWelcome& m) {
     return p;
 }
 
-Packet encode(const ServerReject& m) {
+Packet encode(const ServerReject& m)
+{
     Packet p;
     auto w = begin(p, MessageType::ServerReject);
     w.u32v(static_cast<u32>(m.reason));
@@ -78,7 +87,8 @@ Packet encode(const ServerReject& m) {
     return p;
 }
 
-std::optional<MessageType> peekType(std::span<const u8> packet) {
+std::optional<MessageType> peekType(std::span<const u8> packet)
+{
     if (packet.empty()) return std::nullopt;
     const u8 t = packet[0];
     const bool handshake = t >= static_cast<u8>(MessageType::ClientHello) && t <= static_cast<u8>(MessageType::ServerReject);
@@ -91,13 +101,15 @@ std::optional<MessageType> peekType(std::span<const u8> packet) {
     return static_cast<MessageType>(t);
 }
 
-std::optional<u32> peekHelloVersion(std::span<const u8> packet) {
+std::optional<u32> peekHelloVersion(std::span<const u8> packet)
+{
     if (peekType(packet) != MessageType::ClientHello || packet.size() < 5) return std::nullopt;
     BinaryReader r(packet.subspan(1, 4));
     return r.u32v();
 }
 
-std::optional<ClientHello> decodeClientHello(std::span<const u8> packet) {
+std::optional<ClientHello> decodeClientHello(std::span<const u8> packet)
+{
     auto r = open(packet, MessageType::ClientHello);
     if (!r) return std::nullopt;
     ClientHello m;
@@ -115,7 +127,8 @@ std::optional<ClientHello> decodeClientHello(std::span<const u8> packet) {
     return m;
 }
 
-std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet) {
+std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet)
+{
     auto r = open(packet, MessageType::ServerWelcome);
     if (!r) return std::nullopt;
     ServerWelcome m;
@@ -135,7 +148,8 @@ std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet) {
     return m;
 }
 
-std::optional<ServerReject> decodeServerReject(std::span<const u8> packet) {
+std::optional<ServerReject> decodeServerReject(std::span<const u8> packet)
+{
     auto r = open(packet, MessageType::ServerReject);
     if (!r) return std::nullopt;
     ServerReject m;

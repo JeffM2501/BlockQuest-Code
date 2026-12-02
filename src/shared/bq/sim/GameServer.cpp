@@ -9,30 +9,64 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-u32 playerColorFor(std::string_view name) {
+u32 playerColorFor(std::string_view name)
+{
     // Bright, distinct colours from the name (hue from the hash).
     const float h = static_cast<float>(fnv1a64(name) % 360u) / 60.0f;
     const float s = 0.65f, v = 0.95f;
     const float c = v * s, x = c * (1.0f - std::abs(std::fmod(h, 2.0f) - 1.0f)), m = v - c;
     float r = 0, g = 0, b = 0;
-    if (h < 1) { r = c; g = x; } else if (h < 2) { r = x; g = c; } else if (h < 3) { g = c; b = x; }
-    else if (h < 4) { g = x; b = c; } else if (h < 5) { r = x; b = c; } else { r = c; b = x; }
-    auto to8 = [&](float f) { return static_cast<u32>(std::lround((f + m) * 255.0f)) & 0xFFu; };
+    if (h < 1)
+    {
+        r = c;
+        g = x;
+    }
+    else if (h < 2)
+    {
+        r = x;
+        g = c;
+    }
+    else if (h < 3)
+    {
+        g = c;
+        b = x;
+    }
+    else if (h < 4)
+    {
+        g = x;
+        b = c;
+    }
+    else if (h < 5)
+    {
+        r = x;
+        b = c;
+    }
+    else
+    {
+        r = c;
+        b = x;
+    }
+    auto to8 = [&](float f)
+    { return static_cast<u32>(std::lround((f + m) * 255.0f)) & 0xFFu; };
     return (to8(r) << 24) | (to8(g) << 16) | (to8(b) << 8) | 0xFFu;
 }
 
-namespace {
+namespace
+{
 
-ColumnCoord columnOf(const glm::vec3& p) {
+ColumnCoord columnOf(const glm::vec3& p)
+{
     return {floorDiv(floorToInt(p.x), kChunkSize), floorDiv(floorToInt(p.z), kChunkSize)};
 }
 
 } // namespace
 
 GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg)
-    : m_content(content), m_cfg(std::move(cfg)), m_jobs(jobs) {
+    : m_content(content), m_cfg(std::move(cfg)), m_jobs(jobs)
+{
     m_generator = std::make_unique<WorldGenerator>(seed, content.worldgen, content.blockRegistry, content.stamps);
     addRealm(kOverworld, *m_generator, nullptr, {});
     const auto& n = content.config.network;
@@ -42,10 +76,14 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     m_simCfg.allowFly = m_cfg.allowFly;
     m_cfg.host.worldSeed = seed;
 
-    m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w) { onJoin(c, w); };
-    m_host.onClientJoined = [this](const net::ConnectedClient& c) { onJoined(c); };
-    m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason) { onLeft(c); };
-    m_host.onValidateHello = [this](const net::ConnectedClient& c) { return validateHello(c); };
+    m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w)
+    { onJoin(c, w); };
+    m_host.onClientJoined = [this](const net::ConnectedClient& c)
+    { onJoined(c); };
+    m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason)
+    { onLeft(c); };
+    m_host.onValidateHello = [this](const net::ConnectedClient& c)
+    { return validateHello(c); };
     m_rngState = seed ^ 0xC0FFEE5EEDull;
     openDatabase();
     loadWorld();
@@ -54,7 +92,8 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
 
 GameServer::~GameServer() { shutdown(); }
 
-GameServer::Realm& GameServer::addRealm(u32 id, const ColumnSource& source, std::unique_ptr<ColumnSource> owned, std::string dungeonId) {
+GameServer::Realm& GameServer::addRealm(u32 id, const ColumnSource& source, std::unique_ptr<ColumnSource> owned, std::string dungeonId)
+{
     auto r = std::make_unique<Realm>();
     r->id = id;
     r->dungeonId = std::move(dungeonId);
@@ -77,7 +116,8 @@ GameServer::Realm& GameServer::addRealm(u32 id, const ColumnSource& source, std:
     return out;
 }
 
-u32 GameServer::realmOfEntity(net::NetId id) const {
+u32 GameServer::realmOfEntity(net::NetId id) const
+{
     if (auto it = m_combatIds.find(id); it != m_combatIds.end())
         if (const Combatant* c = m_reg.try_get<Combatant>(it->second)) return c->realm;
     return kOverworld;
@@ -85,17 +125,22 @@ u32 GameServer::realmOfEntity(net::NetId id) const {
 
 bool GameServer::start() { return m_host.start(m_cfg.host); }
 
-void GameServer::shutdown() {
+void GameServer::shutdown()
+{
     if (m_host.running()) m_host.shutdown();
     flushPersistence(); // after the disconnects: everyone's last state is in
 }
 
-glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c) {
+glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c)
+{
     float x, z;
-    if (m_cfg.allowDebugSpawn && c.hello.hasDebugSpawn) {
+    if (m_cfg.allowDebugSpawn && c.hello.hasDebugSpawn)
+    {
         x = c.hello.debugSpawnX;
         z = c.hello.debugSpawnZ;
-    } else {
+    }
+    else
+    {
         // Sunflower spiral around world spawn so players don't stack.
         const float k = static_cast<float>(m_joinCount);
         const float r = std::min(static_cast<float>(m_content.config.network.spawnRadius), 1.3f * std::sqrt(k));
@@ -106,10 +151,12 @@ glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c) {
     return {x, m_generator->surfaceHeight(floorToInt(x), floorToInt(z)) + 1.0f, z};
 }
 
-void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
+void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
+{
     Player p;
     p.clientId = c.clientId;
-    do {
+    do
+    {
         p.id = m_nextEntity++;
         if (m_nextEntity == 0) m_nextEntity = 1;
     } while (p.id == 0 || m_byEntity.contains(p.id));
@@ -135,14 +182,17 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
     m_players.emplace(c.clientId, std::move(p));
 }
 
-void GameServer::onJoined(const net::ConnectedClient& c) {
-    if (auto it = m_players.find(c.clientId); it != m_players.end()) {
+void GameServer::onJoined(const net::ConnectedClient& c)
+{
+    if (auto it = m_players.find(c.clientId); it != m_players.end())
+    {
         realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
         onSocialJoin(it->second);
     }
 }
 
-void GameServer::onLeft(const net::ConnectedClient& c) {
+void GameServer::onLeft(const net::ConnectedClient& c)
+{
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
@@ -152,9 +202,11 @@ void GameServer::onLeft(const net::ConnectedClient& c) {
         Player& p = it->second;
         persist::store::SaveRow row{p.account, recordOf(p), true};
         m_characters[p.account] = row.character;
-        if (m_io && !p.account.empty()) {
+        if (m_io && !p.account.empty())
+        {
             std::vector<persist::store::SaveRow> rows{std::move(row)};
-            m_io->post([rows = std::move(rows)](persist::Database& db) { persist::store::saveCharacters(db, rows); });
+            m_io->post([rows = std::move(rows)](persist::Database& db)
+                { persist::store::saveCharacters(db, rows); });
         }
     }
     realmOf(it->second).streamer->removeClient(c.clientId);
@@ -165,17 +217,21 @@ void GameServer::onLeft(const net::ConnectedClient& c) {
     for (auto& g : m_portalGroups) std::erase(g.members, c.clientId);
 }
 
-void GameServer::service(double now, u64 tick) {
+void GameServer::service(double now, u64 tick)
+{
     m_now = now;
     m_host.service(now, tick, 0);
 }
 
-void GameServer::handleMessages(double now) {
-    for (auto& m : m_host.takeMessages()) {
+void GameServer::handleMessages(double now)
+{
+    for (auto& m : m_host.takeMessages())
+    {
         auto type = net::peekType(m.data);
         auto it = m_players.find(m.clientId);
         if (it == m_players.end() || !type) continue;
-        switch (*type) {
+        switch (*type)
+        {
             case net::MessageType::InputBatch:
                 if (auto b = net::decodeInputBatch(m.data)) it->second.sim.receive(*b, now);
                 break;
@@ -201,7 +257,8 @@ void GameServer::handleMessages(double now) {
     }
 }
 
-void GameServer::applyTestEdits() {
+void GameServer::applyTestEdits()
+{
     // A 6-block cobblestone pillar topped with a lantern, 4 m from world spawn.
     const i32 x = 4, z = 4;
     const i32 base = static_cast<i32>(std::floor(m_generator->surfaceHeight(x, z)));
@@ -214,13 +271,16 @@ void GameServer::applyTestEdits() {
     BQ_LOG_INFO("server", "test edits: pillar at {}, {}, {} (column version {})", x, base, z, w.version({0, 0}));
 }
 
-void GameServer::tick(u64 tickIndex, double now) {
-    if (m_secondStart < 0.0) {
+void GameServer::tick(u64 tickIndex, double now)
+{
+    if (m_secondStart < 0.0)
+    {
         m_secondStart = now;
         m_trafficAtSecond = m_host.traffic();
     }
     const auto t0 = Clock::now();
-    if (m_timersRelative) { // timers loaded from disk count from now
+    if (m_timersRelative)
+    { // timers loaded from disk count from now
         for (auto& t : m_realms.at(kOverworld)->timers) t.at += now;
         m_timersRelative = false;
     }
@@ -228,15 +288,18 @@ void GameServer::tick(u64 tickIndex, double now) {
 
     // ---- world: keep the simulation radius around every player loaded ---------------------------
     const i32 sr = m_content.config.network.simRadius;
-    for (const auto& [_, p] : m_players) {
+    for (const auto& [_, p] : m_players)
+    {
         const ColumnCoord c = columnOf(p.sim.state.position);
         ServerWorld& w = *realmOf(p).world;
         for (i32 dz = -sr; dz <= sr; ++dz)
             for (i32 dx = -sr; dx <= sr; ++dx) w.require({c.x + dx, c.z + dz}, now);
     }
-    if (m_cfg.testEdits && !m_editsApplied) {
+    if (m_cfg.testEdits && !m_editsApplied)
+    {
         world().require({0, 0}, now);
-        if (world().loaded({0, 0})) {
+        if (world().loaded({0, 0}))
+        {
             applyTestEdits();
             m_editsApplied = true;
         }
@@ -244,23 +307,27 @@ void GameServer::tick(u64 tickIndex, double now) {
     for (auto& [_, r] : m_realms) r->world->update(now);
 
     // ---- simulation ---------------------------------------------------------------------------
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         auto& s = p.sim.state;
         Realm& realm = realmOf(p);
         VoxelCollision collision(*realm.world, &m_content.blockRegistry);
         const bool ready = realm.world->columnReadyAt(s.position.x, s.position.z);
-        if (ready && !p.settled) {
+        if (ready && !p.settled)
+        {
             for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(s.position, m_simCfg.params)); ++i) s.position.y += 1.0f;
             p.settled = true;
         }
         PlayerSimConfig pc = m_simCfg;
         pc.params = p.params; // stat-scaled movement
-        if (const Combatant* c = combatantOf(p.id)) {
+        if (const Combatant* c = combatantOf(p.id))
+        {
             pc.limits.immobile = !c->alive() || c->statuses.rooted();
             pc.limits.canDodge = c->vitals.stamina >= kDodgeStaminaCost;
         }
         p.sim.tick(collision, ready, now, pc);
-        if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f) { // fell out of the world
+        if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f)
+        { // fell out of the world
             s.position = {s.position.x, realm.source->surfaceHeight(floorToInt(s.position.x), floorToInt(s.position.z)) + 2.0f, s.position.z};
             s.velocity = glm::vec3(0.0f);
             p.settled = false;
@@ -286,15 +353,18 @@ void GameServer::tick(u64 tickIndex, double now) {
     std::unordered_map<net::NetId, ReplicatedEntity> entities;
     entities.reserve(m_players.size() + m_combatIds.size());
     std::unordered_map<u32, SpatialGrid> grids;
-    auto gridFor = [&](u32 realmId) -> SpatialGrid& { return grids.try_emplace(realmId, m_repl.cellSize).first->second; };
-    for (const auto& [_, p] : m_players) {
+    auto gridFor = [&](u32 realmId) -> SpatialGrid&
+    { return grids.try_emplace(realmId, m_repl.cellSize).first->second; };
+    for (const auto& [_, p] : m_players)
+    {
         const auto& s = p.sim.state;
         u8 flags = 0;
         if (s.onGround) flags |= net::kEntityOnGround;
         if (s.flying) flags |= net::kEntityFlying;
         if (p.sim.sprinting()) flags |= net::kEntitySprinting;
         ReplicatedEntity r{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance};
-        if (const Combatant* c = combatantOf(p.id)) {
+        if (const Combatant* c = combatantOf(p.id))
+        {
             r.level = static_cast<u8>(std::clamp(c->level, 1, 255));
             r.health = c->healthByte();
             r.state = c->stateBits(now);
@@ -302,7 +372,8 @@ void GameServer::tick(u64 tickIndex, double now) {
         entities.emplace(p.id, std::move(r));
         gridFor(p.realm).insert(p.id, s.position);
     }
-    for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each()) {
+    for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
+    {
         ReplicatedEntity r{c.id, c.position, c.yaw, static_cast<u8>(cr.body.onGround ? net::kEntityOnGround : 0), cr.def->name, cr.def->color, nullptr};
         r.kind = net::EntityKind::Creature;
         r.archetype = ItemDatabase::hashId(cr.def->id);
@@ -313,15 +384,18 @@ void GameServer::tick(u64 tickIndex, double now) {
         entities.emplace(c.id, std::move(r));
         gridFor(c.realm).insert(c.id, c.position);
     }
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         net::Snapshot head;
         head.serverTick = static_cast<u32>(tickIndex);
         head.lastInputSeq = p.sim.lastAppliedSeq();
         head.selfPosition = p.sim.state.position;
         head.selfVelocity = p.sim.state.velocity;
         head.selfFlags = entities.at(p.id).flags;
-        if (const Combatant* c = combatantOf(p.id)) {
-            auto u16of = [](double v) { return static_cast<u16>(std::clamp(std::ceil(v), 0.0, 65535.0)); };
+        if (const Combatant* c = combatantOf(p.id))
+        {
+            auto u16of = [](double v)
+            { return static_cast<u16>(std::clamp(std::ceil(v), 0.0, 65535.0)); };
             head.self.health = u16of(c->vitals.health);
             head.self.maxHealth = u16of(c->vitals.maxHealth);
             head.self.stamina = u16of(c->vitals.stamina);
@@ -349,19 +423,23 @@ void GameServer::tick(u64 tickIndex, double now) {
     const auto t2 = Clock::now();
 
     // ---- chunk streaming ----------------------------------------------------------------------
-    for (auto& [realmId, r] : m_realms) {
+    for (auto& [realmId, r] : m_realms)
+    {
         std::unordered_map<u32, glm::vec3> positions;
         for (const auto& [id, p] : m_players)
             if (p.realm == realmId) positions[id] = p.sim.state.position;
         r->streamer->update(
-            positions, now, [this](u32 id, const net::Packet& pk) { m_host.send(id, net::Channel::Stream, pk, true); },
-            [this](u32 id) { return m_host.reliableBytesInFlight(id); });
+            positions, now, [this](u32 id, const net::Packet& pk)
+            { m_host.send(id, net::Channel::Stream, pk, true); },
+            [this](u32 id)
+            { return m_host.reliableBytesInFlight(id); });
     }
     m_host.flush();
     const auto t3 = Clock::now();
 
     // ---- persistence: hand changed characters and world edits to the I/O thread ----------------
-    if (now - m_lastFlush >= m_cfg.saveInterval) {
+    if (now - m_lastFlush >= m_cfg.saveInterval)
+    {
         const bool all = now - m_lastPositionSave >= m_cfg.positionSaveInterval;
         if (all) m_lastPositionSave = now;
         flushCharacters(all);
@@ -373,7 +451,8 @@ void GameServer::tick(u64 tickIndex, double now) {
     m_simAcc += Seconds(t1 - t0).count() * 1000.0;
     m_replAcc += Seconds(t2 - t1).count() * 1000.0;
     m_streamAcc += Seconds(t3 - t2).count() * 1000.0;
-    if (now - m_secondStart >= 1.0) {
+    if (now - m_secondStart >= 1.0)
+    {
         ServerSecond s;
         s.time = now;
         s.duration = now - m_secondStart;
@@ -382,7 +461,8 @@ void GameServer::tick(u64 tickIndex, double now) {
         std::sort(sorted.begin(), sorted.end());
         double sum = 0;
         for (double v : sorted) sum += v;
-        if (!sorted.empty()) {
+        if (!sorted.empty())
+        {
             s.tickAvgMs = sum / static_cast<double>(sorted.size());
             s.tickP99Ms = sorted[std::min(sorted.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(sorted.size())))];
             s.tickMaxMs = sorted.back();
@@ -398,7 +478,8 @@ void GameServer::tick(u64 tickIndex, double now) {
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
         s.snapshotBytes = m_snapshotBytes;
         u64 streamed = m_streamBytesRetired;
-        for (const auto& [_, r] : m_realms) {
+        for (const auto& [_, r] : m_realms)
+        {
             streamed += r->streamer->stats().bytes;
             const auto ws = r->world->stats();
             s.columnsLoaded += ws.loaded;
@@ -422,13 +503,15 @@ void GameServer::tick(u64 tickIndex, double now) {
     }
 }
 
-std::vector<ServerSecond> GameServer::takeSeconds() {
+std::vector<ServerSecond> GameServer::takeSeconds()
+{
     std::vector<ServerSecond> out;
     out.swap(m_seconds);
     return out;
 }
 
-std::vector<GameServer::PlayerInfo> GameServer::players() const {
+std::vector<GameServer::PlayerInfo> GameServer::players() const
+{
     std::vector<PlayerInfo> out;
     for (const auto& [id, p] : m_players) out.push_back({id, p.id, p.sim.state.position, p.sim.lastAppliedSeq()});
     return out;

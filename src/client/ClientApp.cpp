@@ -24,13 +24,16 @@
 #include <format>
 #include <fstream>
 
-namespace bq::client {
-namespace {
+namespace bq::client
+{
+namespace
+{
 
 constexpr float kPhysicsStep = 1.0f / 60.0f;
 constexpr float kPi = 3.14159265f;
 
-const char* buildFlavor() {
+const char* buildFlavor()
+{
 #if defined(BQ_SHIPPING)
     return "Release";
 #elif defined(BQ_DEBUG)
@@ -41,17 +44,24 @@ const char* buildFlavor() {
 }
 
 // "host:port" or "host"
-void parseEndpoint(const std::string& s, std::string& host, u16& port) {
+void parseEndpoint(const std::string& s, std::string& host, u16& port)
+{
     const auto colon = s.rfind(':');
-    if (colon == std::string::npos) { if (!s.empty()) host = s; return; }
+    if (colon == std::string::npos)
+    {
+        if (!s.empty()) host = s;
+        return;
+    }
     host = s.substr(0, colon);
     unsigned p = port;
     std::from_chars(s.data() + colon + 1, s.data() + s.size(), p);
     port = static_cast<u16>(p);
 }
 
-ImVec4 stateColor(net::ConnectionState s) {
-    switch (s) {
+ImVec4 stateColor(net::ConnectionState s)
+{
+    switch (s)
+    {
         case net::ConnectionState::Connected: return {0.4f, 1.0f, 0.4f, 1.0f};
         case net::ConnectionState::Connecting:
         case net::ConnectionState::Handshaking: return {1.0f, 0.9f, 0.3f, 1.0f};
@@ -59,8 +69,10 @@ ImVec4 stateColor(net::ConnectionState s) {
     }
 }
 
-const char* shapeName(VoxelShape s) {
-    switch (s) {
+const char* shapeName(VoxelShape s)
+{
+    switch (s)
+    {
         case VoxelShape::Empty: return "empty";
         case VoxelShape::Full: return "full";
         case VoxelShape::Partial: return "partial";
@@ -71,13 +83,16 @@ const char* shapeName(VoxelShape s) {
     return "?";
 }
 
-const char* orientName(Orientation o) {
+const char* orientName(Orientation o)
+{
     static const char* names[] = {"N", "E", "S", "W"};
     return names[static_cast<int>(o) & 3];
 }
 
-const char* markerName(StampMarkerType t) {
-    switch (t) {
+const char* markerName(StampMarkerType t)
+{
+    switch (t)
+    {
         case StampMarkerType::MobSpawn: return "mob_spawn";
         case StampMarkerType::LootChest: return "loot_chest";
         case StampMarkerType::NpcAnchor: return "npc_anchor";
@@ -92,26 +107,30 @@ const char* markerName(StampMarkerType t) {
 
 // ---- setup ----------------------------------------------------------------------------------
 
-bool ClientApp::init() {
+bool ClientApp::init()
+{
     BQ_LOG_INFO("client", "BlockQuest client starting ({} build)", buildFlavor());
     if (!vfs::initAssetSystem(m_assets, m_cli, makeEmbeddedSource())) return false;
 
     std::string err;
     auto content = loadGameContent(m_assets.vfs, &err);
-    if (!content) {
+    if (!content)
+    {
         BQ_LOG_ERROR("client", "content load failed: {}", err);
         return false;
     }
     m_content = std::move(*content);
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
+    {
         BQ_LOG_ERROR("client", "SDL_Init failed: {}", SDL_GetError());
         return false;
     }
     m_sdlReady = true;
     const int w = m_cli.getIntOr("width", 1280), h = m_cli.getIntOr("height", 720);
     m_window = SDL_CreateWindow("BlockQuest", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
-    if (!m_window) {
+    if (!m_window)
+    {
         BQ_LOG_ERROR("client", "SDL_CreateWindow failed: {}", SDL_GetError());
         return false;
     }
@@ -173,14 +192,18 @@ bool ClientApp::init() {
     return true;
 }
 
-void ClientApp::rebuildAtlas(bool initial) {
+void ClientApp::rebuildAtlas(bool initial)
+{
     std::vector<BlockDef> defs = m_content.blocks;
-    if (!initial) {
+    if (!initial)
+    {
         std::vector<BlockDef> fresh;
-        for (const auto& path : m_assets.vfs.list("assets:/data/blocks")) {
+        for (const auto& path : m_assets.vfs.list("assets:/data/blocks"))
+        {
             if (!path.ends_with(".json")) continue;
             auto res = parseBlockDefs(m_assets.vfs.readText(path).value_or(""));
-            if (!res.ok()) {
+            if (!res.ok())
+            {
                 BQ_LOG_WARN("textures", "{}: {} (keeping the previous texture mapping)", path, res.errors.front());
                 return;
             }
@@ -191,18 +214,20 @@ void ClientApp::rebuildAtlas(bool initial) {
     const auto t0 = Clock::now();
     std::string err;
     auto atlas = buildBlockAtlas(m_assets.vfs, m_renderer.maxTextureSize(), &err);
-    if (!atlas) {
+    if (!atlas)
+    {
         BQ_LOG_ERROR("textures", "block atlas failed: {}", err);
         return;
     }
     std::vector<std::string> warnings = atlas->warnings;
     const auto lookup = buildAtlasLookup(defs, *atlas, &warnings);
     for (const auto& w : warnings) BQ_LOG_WARN("textures", "{}", w);
-    if (m_renderer.setAtlas(*atlas, lookup)) {
+    if (m_renderer.setAtlas(*atlas, lookup))
+    {
         m_atlasTiles = static_cast<u32>(atlas->ids.size());
         if (!initial) ++m_atlasReloads;
         BQ_LOG_INFO("textures", "{} {} textures in {:.1f} ms", initial ? "packed" : "hot-reloaded", atlas->ids.size() - 1,
-                    secondsSince(t0) * 1000.0);
+            secondsSince(t0) * 1000.0);
     }
 }
 
@@ -210,17 +235,19 @@ void ClientApp::rebuildAtlas(bool initial) {
 // on first connect and kept in cache/client/identity/<host>_<port>.key. --key-file overrides the
 // path (several clients with different names on one machine can share the default file: the key
 // is per name on the server side, so sharing is harmless).
-std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string& host, u16 port) {
+std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string& host, u16 port)
+{
     std::array<u8, net::kAccountKeySize> key{};
     std::string safe;
     for (char c : host) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-') ? c : '_';
-    const auto file = m_cli.has("key-file") ? std::filesystem::path(m_cli.getOr("key-file", ""))
-                                            : m_assets.paths.cacheRoot / "client" / "identity" / std::format("{}_{}.key", safe, port);
-    if (std::ifstream f(file, std::ios::binary); f) {
+    const auto file = m_cli.has("key-file") ? std::filesystem::path(m_cli.getOr("key-file", "")) : m_assets.paths.cacheRoot / "client" / "identity" / std::format("{}_{}.key", safe, port);
+    if (std::ifstream f(file, std::ios::binary); f)
+    {
         f.read(reinterpret_cast<char*>(key.data()), static_cast<std::streamsize>(key.size()));
         if (f.gcount() == static_cast<std::streamsize>(key.size())) return key;
     }
-    if (!secureRandomBytes(key)) {
+    if (!secureRandomBytes(key))
+    {
         BQ_LOG_ERROR("net", "no secure random source: cannot create an account key");
         return key;
     }
@@ -233,7 +260,8 @@ std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string&
     return key;
 }
 
-void ClientApp::connect() {
+void ClientApp::connect()
+{
     net::ClientHello hello;
     hello.protocolVersion = m_protocolVersion;
     hello.contentHash = m_content.contentHash;
@@ -241,7 +269,8 @@ void ClientApp::connect() {
     hello.streamRadius = static_cast<u8>(m_world->viewRadius());
     hello.accountKey = accountKeyFor(m_host, m_port);
     // --spawn x,z asks for a debug spawn (honoured only by servers run with --allow-debug-spawn).
-    if (auto spawn = m_cli.get("spawn"); spawn && spawn->find(',') != std::string::npos) {
+    if (auto spawn = m_cli.get("spawn"); spawn && spawn->find(',') != std::string::npos)
+    {
         hello.hasDebugSpawn = true;
         hello.debugSpawnX = std::stof(spawn->substr(0, spawn->find(','))) + 0.5f;
         hello.debugSpawnZ = std::stof(spawn->substr(spawn->find(',') + 1)) + 0.5f;
@@ -249,47 +278,56 @@ void ClientApp::connect() {
     m_net.connect(m_host, m_port, hello);
 }
 
-void ClientApp::startWorld(u64 seed) {
+void ClientApp::startWorld(u64 seed)
+{
     m_renderer.clearMeshes();
     m_world->reset(seed);
     m_pois = placementsAround(m_world->generator(), 0, 0, 1024);
-    std::sort(m_pois.begin(), m_pois.end(), [](const PlacedStamp& a, const PlacedStamp& b) {
+    std::sort(m_pois.begin(), m_pois.end(), [](const PlacedStamp& a, const PlacedStamp& b)
+        {
         const auto d = [](const PlacedStamp& p) {
             const float x = static_cast<float>(p.minX + p.sizeX / 2), z = static_cast<float>(p.minZ + p.sizeZ / 2);
             return x * x + z * z;
         };
-        return d(a) < d(b);
-    });
+        return d(a) < d(b); });
     BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x}", seed, m_pois.size(), placementDigest(placementsAround(m_world->generator(), 0, 0, 1024)));
     for (size_t i = 0; i < std::min<size_t>(m_pois.size(), 12); ++i)
         BQ_LOG_DEBUG("world", "  POI #{}: {}", i + 1, describePlacement(m_pois[i]));
     m_poiIndex = -1;
 
     float sx = 0.5f, sz = 0.5f;
-    if (auto spawn = m_cli.get("spawn")) {
+    if (auto spawn = m_cli.get("spawn"))
+    {
         const auto comma = spawn->find(',');
-        if (comma != std::string::npos) {
+        if (comma != std::string::npos)
+        {
             sx = std::stof(spawn->substr(0, comma)) + 0.5f;
             sz = std::stof(spawn->substr(comma + 1)) + 0.5f;
         }
     }
-    if (m_cli.has("spawn-cave")) { // --spawn-cave: stand inside the nearest cave tunnel (debug)
+    if (m_cli.has("spawn-cave"))
+    { // --spawn-cave: stand inside the nearest cave tunnel (debug)
         const auto& gen = m_world->generator();
         for (i32 ring = 0; ring < 6; ++ring)
             for (i32 cz = -ring; cz <= ring; ++cz)
-                for (i32 cx = -ring; cx <= ring; ++cx) {
+                for (i32 cx = -ring; cx <= ring; ++cx)
+                {
                     if (std::max(std::abs(cx), std::abs(cz)) != ring) continue;
                     const auto column = gen.generateColumn({cx, cz});
                     for (i32 lz = 4; lz < kChunkSize - 4; lz += 3)
-                        for (i32 lx = 4; lx < kChunkSize - 4; lx += 3) {
+                        for (i32 lx = 4; lx < kChunkSize - 4; lx += 3)
+                        {
                             const i32 wx = cx * kChunkSize + lx, wz = cz * kChunkSize + lz;
                             const i32 surface = static_cast<i32>(gen.surfaceHeight(wx, wz));
-                            for (i32 wy = surface - 8; wy > kWorldMinY + 4; --wy) {
-                                auto at = [&](i32 y) {
+                            for (i32 wy = surface - 8; wy > kWorldMinY + 4; --wy)
+                            {
+                                auto at = [&](i32 y)
+                                {
                                     const i32 ry = y - kWorldMinY;
                                     return column[static_cast<size_t>(ry / kChunkSize)].get(lx, ry % kChunkSize, lz);
                                 };
-                                if (!at(wy - 1).isEmpty() && at(wy).isEmpty() && at(wy + 1).isEmpty() && at(wy + 2).isEmpty()) {
+                                if (!at(wy - 1).isEmpty() && at(wy).isEmpty() && at(wy + 1).isEmpty() && at(wy + 2).isEmpty())
+                                {
                                     m_player = {};
                                     m_player.position = {static_cast<float>(wx) + 0.5f, static_cast<float>(wy), static_cast<float>(wz) + 0.5f};
                                     m_playerPrev = m_player;
@@ -303,40 +341,52 @@ void ClientApp::startWorld(u64 seed) {
         BQ_LOG_WARN("client", "no cave found near spawn");
     }
     // --dungeon crypt [--dungeon-seed N]: walk a dungeon layout offline (designers previewing rooms).
-    if (auto dungeonId = m_cli.get("dungeon"); dungeonId && !m_net.welcome()) {
-        if (const DungeonDef* def = m_content.dungeons.find(*dungeonId)) {
-            if (m_world->resetDungeon(*def, static_cast<u64>(m_cli.getIntOr("dungeon-seed", 1)))) {
+    if (auto dungeonId = m_cli.get("dungeon"); dungeonId && !m_net.welcome())
+    {
+        if (const DungeonDef* def = m_content.dungeons.find(*dungeonId))
+        {
+            if (m_world->resetDungeon(*def, static_cast<u64>(m_cli.getIntOr("dungeon-seed", 1))))
+            {
                 m_player = {};
                 m_player.position = m_world->dungeon()->layout().spawn;
                 m_playerPrev = m_player;
                 m_spawned = false;
                 return;
             }
-        } else {
+        }
+        else
+        {
             BQ_LOG_WARN("client", "--dungeon: unknown dungeon '{}'", *dungeonId);
         }
     }
-    if (auto stampId = m_cli.get("spawn-stamp")) { // --spawn-stamp outpost: nearest POI of that stamp
+    if (auto stampId = m_cli.get("spawn-stamp"))
+    { // --spawn-stamp outpost: nearest POI of that stamp
         for (size_t i = 0; i < m_pois.size(); ++i)
-            if (m_pois[i].stamp->meta.id == *stampId) {
+            if (m_pois[i].stamp->meta.id == *stampId)
+            {
                 m_poiIndex = static_cast<int>(i) - 1;
                 teleportToPoi(1);
                 return;
             }
         BQ_LOG_WARN("client", "no '{}' POI within 1 km", *stampId);
     }
-    if (m_cli.has("spawn-poi") && !m_pois.empty()) {
+    if (m_cli.has("spawn-poi") && !m_pois.empty())
+    {
         m_poiIndex = m_cli.getIntOr("spawn-poi", 1) - 2; // --spawn-poi N: the N-th nearest POI (1-based)
         teleportToPoi(1);
-    } else {
+    }
+    else
+    {
         spawnAt(sx, sz);
     }
 }
 
-void ClientApp::spawnAt(float x, float z) {
+void ClientApp::spawnAt(float x, float z)
+{
     // Connected, the server owns our position: moving m_player here would only be overwritten by
     // the predictor, and clearing m_spawned would hide our body for good.
-    if (m_online) {
+    if (m_online)
+    {
         toast("Teleporting is offline-only; the server decides where you are", true);
         return;
     }
@@ -348,9 +398,11 @@ void ClientApp::spawnAt(float x, float z) {
     m_spawned = false; // physics waits until the column is loaded
 }
 
-void ClientApp::teleportToPoi(int direction) {
+void ClientApp::teleportToPoi(int direction)
+{
     if (m_pois.empty()) return;
-    if (m_online) {
+    if (m_online)
+    {
         spawnAt(0.0f, 0.0f); // explains why it doesn't work
         return;
     }
@@ -368,7 +420,8 @@ void ClientApp::teleportToPoi(int direction) {
 
 // ---- input ----------------------------------------------------------------------------------
 
-void ClientApp::setMouseLook(bool on) {
+void ClientApp::setMouseLook(bool on)
+{
     if (!on) m_lmbLook = m_rmbLook = false;
     if (on == m_mouseLook) return;
     m_mouseLook = on;
@@ -379,11 +432,13 @@ void ClientApp::setMouseLook(bool on) {
     else io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
 }
 
-bool ClientApp::gameKeysEnabled() const {
+bool ClientApp::gameKeysEnabled() const
+{
     return !m_bench.active && !(m_imguiReady && ImGui::GetIO().WantTextInput);
 }
 
-ClientApp::MoveKeys ClientApp::readMoveKeys(float dt) {
+ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
+{
     MoveKeys k;
     if (!gameKeysEnabled()) return k;
     const bool* keys = SDL_GetKeyboardState(nullptr);
@@ -398,17 +453,20 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt) {
     k.sprint = keys[SDL_SCANCODE_LSHIFT];
     k.block = keys[SDL_SCANCODE_Q];
     // The camera swings back behind the character once it moves, unless the left button holds it.
-    if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f)) {
+    if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f))
+    {
         m_camYawOffset *= std::exp(-dt / 0.25f);
         if (std::abs(m_camYawOffset) < 0.001f) m_camYawOffset = 0.0f;
     }
     return k;
 }
 
-void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
+void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
+{
     ImGui_ImplSDL3_ProcessEvent(&ev);
     const ImGuiIO& io = ImGui::GetIO();
-    switch (ev.type) {
+    switch (ev.type)
+    {
         case SDL_EVENT_QUIT: running = false; break;
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
             if (ev.window.windowID == SDL_GetWindowID(m_window)) running = false;
@@ -417,7 +475,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             setMouseLook(false);
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (m_mouseLook) {
+            if (m_mouseLook)
+            {
                 constexpr float sens = 0.0022f;
                 m_lookTravel += std::abs(ev.motion.xrel) + std::abs(ev.motion.yrel);
                 if (m_rmbLook) m_yaw += ev.motion.xrel * sens; // steer: the character turns with the view
@@ -428,16 +487,23 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
         case SDL_EVENT_MOUSE_WHEEL:
             // Scroll back from first person to leave the head; scroll forward past the closest
             // distance to return to it.
-            if ((m_mouseLook || !io.WantCaptureMouse) && !m_cameraOverride && !m_bench.active) {
+            if ((m_mouseLook || !io.WantCaptureMouse) && !m_cameraOverride && !m_bench.active)
+            {
                 constexpr float kMinDist = 1.5f, kMaxDist = 15.0f;
-                if (!m_thirdPerson) {
-                    if (ev.wheel.y < 0.0f) {
+                if (!m_thirdPerson)
+                {
+                    if (ev.wheel.y < 0.0f)
+                    {
                         m_thirdPerson = true;
                         m_camDistance = 3.0f; // eases out from the head (m_camZoom)
                     }
-                } else if (ev.wheel.y > 0.0f && m_camDistance <= kMinDist + 0.01f) {
+                }
+                else if (ev.wheel.y > 0.0f && m_camDistance <= kMinDist + 0.01f)
+                {
                     m_thirdPerson = false;
-                } else {
+                }
+                else
+                {
                     const float step = std::max(0.5f, m_camDistance * 0.15f); // finer steps up close
                     m_camDistance = std::clamp(m_camDistance - ev.wheel.y * step, kMinDist, kMaxDist);
                 }
@@ -447,23 +513,32 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             // Presses in the world (not on a window) start looking. While looking ImGui gets no
             // mouse, so a second button always reaches us.
             if (m_bench.active || (!m_mouseLook && io.WantCaptureMouse)) break;
-            if (ev.button.button == SDL_BUTTON_RIGHT && !m_game.armedItem.empty()) { // right click cancels placing
+            if (ev.button.button == SDL_BUTTON_RIGHT && !m_game.armedItem.empty())
+            { // right click cancels placing
                 m_game.armedItem.clear();
                 break;
             }
-            if (!m_mouseLook) { m_lookCursorX = ev.button.x; m_lookCursorY = ev.button.y; } // the cursor returns here
-            if (ev.button.button == SDL_BUTTON_RIGHT) {
+            if (!m_mouseLook)
+            {
+                m_lookCursorX = ev.button.x;
+                m_lookCursorY = ev.button.y;
+            } // the cursor returns here
+            if (ev.button.button == SDL_BUTTON_RIGHT)
+            {
                 m_rmbLook = true;
                 m_yaw = cameraYaw(); // the character turns to face where the camera looks
                 m_camYawOffset = 0.0f;
                 setMouseLook(true);
-            } else if (ev.button.button == SDL_BUTTON_LEFT) {
+            }
+            else if (ev.button.button == SDL_BUTTON_LEFT)
+            {
                 m_lmbLook = true;
                 m_lookTravel = 0.0f;
                 setMouseLook(true);
             }
             break;
-        case SDL_EVENT_MOUSE_BUTTON_UP: {
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        {
             // A left press that barely moved is a click: place the selected prop.
             const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
             if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
@@ -486,13 +561,14 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) ||
-                                           ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
+            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
-            else if (!io.WantTextInput) {
+            else if (!io.WantTextInput)
+            {
                 if (ev.key.key == SDLK_F) toggleFly();
-                else if (ev.key.key == SDLK_P && m_online) {
+                else if (ev.key.key == SDLK_P && m_online)
+                {
                     m_game.showCharacter = !m_game.showCharacter;
                     if (m_game.showCharacter) setMouseLook(false);
                 }
@@ -504,9 +580,11 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
     }
 }
 
-void ClientApp::toggleFly() {
+void ClientApp::toggleFly()
+{
     if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
-    else {
+    else
+    {
         m_player.flying = !m_player.flying;
         m_player.velocity = glm::vec3(0.0f);
     }
@@ -514,12 +592,14 @@ void ClientApp::toggleFly() {
 
 void ClientApp::toggleCamera() { m_thirdPerson = !m_thirdPerson; } // eases out from the head (m_camZoom)
 
-glm::vec3 ClientApp::viewForward() const {
+glm::vec3 ClientApp::viewForward() const
+{
     const float yaw = cameraYaw();
     return {std::sin(yaw) * std::cos(m_pitch), std::sin(m_pitch), -std::cos(yaw) * std::cos(m_pitch)};
 }
 
-glm::vec2 ClientApp::targetScreenPoint() const {
+glm::vec2 ClientApp::targetScreenPoint() const
+{
     int w = 1, h = 1;
     SDL_GetWindowSize(m_window, &w, &h);
     if (!m_thirdPerson || m_cameraOverride) return {static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f};
@@ -529,17 +609,20 @@ glm::vec2 ClientApp::targetScreenPoint() const {
     return {x, y};
 }
 
-glm::vec3 ClientApp::rawFeet() const {
+glm::vec3 ClientApp::rawFeet() const
+{
     if (m_online) return m_predictor.renderPosition();
     const float alpha = std::clamp(m_physicsAccum / kPhysicsStep, 0.0f, 1.0f);
     return m_playerPrev.position + (m_player.position - m_playerPrev.position) * alpha;
 }
 
-glm::vec3 ClientApp::eyePosition() const {
+glm::vec3 ClientApp::eyePosition() const
+{
     return rawFeet() + glm::vec3(0.0f, m_params.eyeHeight + m_stepOffset, 0.0f);
 }
 
-glm::vec3 ClientApp::cameraPosition() const {
+glm::vec3 ClientApp::cameraPosition() const
+{
     if (m_cameraOverride) return *m_cameraOverride;
     return m_thirdPerson ? m_cameraPos : eyePosition();
 }
@@ -547,14 +630,16 @@ glm::vec3 ClientApp::cameraPosition() const {
 // Auto-step and ground snap move the character up or down a partial block (0.25-0.5 m) in a
 // single physics step. Physics must stay identical to the server's, so the view hides it instead:
 // the jump is taken into a render offset that eases back to zero.
-void ClientApp::noteStep(const CharacterState& before, const CharacterState& after) {
+void ClientApp::noteStep(const CharacterState& before, const CharacterState& after)
+{
     if (!before.onGround || !after.onGround || after.flying) return; // jumps and falls stay as they are
     const float dy = after.position.y - before.position.y;
     // Walking down a ramp moves at most ~0.13 m per 60 Hz step; anything bigger is a step.
     if (std::abs(dy) > 0.2f && std::abs(dy) < 1.1f) m_stepOffset = std::clamp(m_stepOffset - dy, -1.2f, 1.2f);
 }
 
-glm::vec3 ClientApp::aimDirection() const {
+glm::vec3 ClientApp::aimDirection() const
+{
     // Ray through targetScreenPoint (same projection as buildFrameView).
     int w = 1, h = 1;
     SDL_GetWindowSize(m_window, &w, &h);
@@ -567,7 +652,8 @@ glm::vec3 ClientApp::aimDirection() const {
     return glm::normalize(fwd + right * (nx * t * aspect) + glm::cross(right, fwd) * (ny * t));
 }
 
-std::optional<RayHit> ClientApp::targetRay(float reach) const {
+std::optional<RayHit> ClientApp::targetRay(float reach) const
+{
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const glm::vec3 cam = cameraPosition(), head = eyePosition();
     const glm::vec3 dir = aimDirection();
@@ -576,13 +662,15 @@ std::optional<RayHit> ClientApp::targetRay(float reach) const {
     return hit;
 }
 
-void ClientApp::updateCamera(float dt) {
+void ClientApp::updateCamera(float dt)
+{
     constexpr float kStepSmoothSeconds = 0.075f;
     m_stepOffset *= std::exp(-dt / kStepSmoothSeconds);
     if (std::abs(m_stepOffset) < 0.001f) m_stepOffset = 0.0f;
 
     const glm::vec3 head = eyePosition();
-    if (!m_thirdPerson || m_bench.active) {
+    if (!m_thirdPerson || m_bench.active)
+    {
         m_cameraPos = head;
         m_camZoom = m_camCurrent = 0.3f; // the next switch to third person eases out from the head
         return;
@@ -601,9 +689,11 @@ void ClientApp::updateCamera(float dt) {
     m_cameraPos = head + dir * m_camCurrent;
 }
 
-void ClientApp::updatePlayer(float dt) {
+void ClientApp::updatePlayer(float dt)
+{
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
-    if (!m_spawned) {
+    if (!m_spawned)
+    {
         if (!m_world->columnReadyAt(m_player.position)) return;
         // Make sure we don't start inside terrain or a POI building.
         for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(m_player.position, m_params)); ++i) m_player.position.y += 1.0f;
@@ -622,7 +712,8 @@ void ClientApp::updatePlayer(float dt) {
     in.sprint = k.sprint;
     m_physicsAccum += std::min(dt, 0.1f);
     int steps = 0;
-    while (m_physicsAccum >= kPhysicsStep && steps < 6) {
+    while (m_physicsAccum >= kPhysicsStep && steps < 6)
+    {
         m_playerPrev = m_player;
         stepCharacter(m_player, in, kPhysicsStep, collision, m_params);
         noteStep(m_playerPrev, m_player);
@@ -634,23 +725,28 @@ void ClientApp::updatePlayer(float dt) {
 
 // ---- rendering --------------------------------------------------------------------------------
 
-std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float time) const {
+std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float time) const
+{
     struct Cand { float d2; MeshLight light; };
     std::vector<Cand> cands;
     constexpr float kRange = 96.0f;
-    for (const auto& [coord, lights] : m_world->lights()) {
+    for (const auto& [coord, lights] : m_world->lights())
+    {
         const glm::vec3 centre(static_cast<float>(coord.x * kChunkSize + 16), static_cast<float>(coord.y * kChunkSize + 16),
-                               static_cast<float>(coord.z * kChunkSize + 16));
+            static_cast<float>(coord.z * kChunkSize + 16));
         if (glm::length(centre - eye) > kRange + 28.0f) continue;
-        for (const auto& l : lights) {
+        for (const auto& l : lights)
+        {
             const glm::vec3 d = l.position - eye;
             const float d2 = glm::dot(d, d);
             if (d2 < kRange * kRange) cands.push_back({d2, l});
         }
     }
-    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)
+        { return a.d2 < b.d2; });
     std::vector<GpuPointLight> out;
-    for (const auto& c : cands) {
+    for (const auto& c : cands)
+    {
         if (out.size() >= kMaxPointLights) break;
         const auto& def = m_content.blockRegistry.def(c.light.material);
         if (!def.light) continue;
@@ -673,7 +769,8 @@ std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float t
     return out;
 }
 
-FrameView ClientApp::buildFrameView(float time) {
+FrameView ClientApp::buildFrameView(float time)
+{
     FrameView v;
     const float aspect = m_renderer.height() ? static_cast<float>(m_renderer.width()) / static_cast<float>(m_renderer.height()) : 16.0f / 9.0f;
     const float farPlane = static_cast<float>(m_world->viewRadius() * kChunkSize + 96);
@@ -706,9 +803,11 @@ FrameView ClientApp::buildFrameView(float time) {
     return v;
 }
 
-void ClientApp::drawOverlay(float frameMs) {
+void ClientApp::drawOverlay(float frameMs)
+{
     // Crosshair in first person (the online HUD draws its own).
-    if (!m_online && !m_thirdPerson) {
+    if (!m_online && !m_thirdPerson)
+    {
         ImDrawList* dl = ImGui::GetForegroundDrawList();
         const ImVec2 c{ImGui::GetIO().DisplaySize.x * 0.5f, ImGui::GetIO().DisplaySize.y * 0.5f};
         dl->AddLine({c.x - 7, c.y}, {c.x + 7, c.y}, IM_COL32(255, 255, 255, 200), 2.0f);
@@ -725,7 +824,7 @@ void ClientApp::drawOverlay(float frameMs) {
     float maxMs = 0.0f;
     for (float f : m_frameMs) maxMs = std::max(maxMs, f);
     ImGui::PlotLines("##frametimes", m_frameMs.data(), static_cast<int>(m_frameMs.size()), static_cast<int>(m_frameIndex), nullptr,
-                     0.0f, std::max(20.0f, maxMs), ImVec2(300, 46));
+        0.0f, std::max(20.0f, maxMs), ImVec2(300, 46));
     ImGui::SameLine();
     ImGui::Text("max %.1f ms\n16.7 = 60 FPS", maxMs);
 
@@ -737,8 +836,9 @@ void ClientApp::drawOverlay(float frameMs) {
     const int biome = gen.biomeAt(floorToInt(p.x), floorToInt(p.z));
     ImGui::Text("Pos %.1f, %.1f, %.1f  chunk (%d, %d, %d)", p.x, p.y, p.z, cc.x, cc.y, cc.z);
     ImGui::Text("Biome: %s   %s%s", m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str(),
-                m_player.flying ? "FLYING" : (m_player.onGround ? "on ground" : "airborne"), m_spawned ? "" : " (waiting for terrain)");
-    if (auto hit = targetRay(12.0f)) {
+        m_player.flying ? "FLYING" : (m_player.onGround ? "on ground" : "airborne"), m_spawned ? "" : " (waiting for terrain)");
+    if (auto hit = targetRay(12.0f))
+    {
         const auto& def = m_content.blockRegistry.def(hit->voxel.material());
         ImGui::Text("Looking at: %s (%s", def.name.c_str(), shapeName(hit->voxel.shape()));
         ImGui::SameLine(0, 0);
@@ -750,7 +850,9 @@ void ClientApp::drawOverlay(float frameMs) {
             ImGui::Text(")");
         ImGui::SameLine();
         ImGui::TextDisabled("at %d,%d,%d  %.1f m", hit->cell.x, hit->cell.y, hit->cell.z, hit->distance);
-    } else {
+    }
+    else
+    {
         ImGui::TextDisabled("Looking at: nothing within 12 m");
     }
     ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, A/D turn, mouse: left-drag orbit, right-drag steer, both run, F1 overlay");
@@ -760,12 +862,12 @@ void ClientApp::drawOverlay(float frameMs) {
     const auto ws = m_world->stats();
     const auto& rs = m_renderer.stats();
     ImGui::Text("Seed %llu | %u columns loaded, %u generating, %u meshing, %u to upload",
-                static_cast<unsigned long long>(m_world->seed()), ws.columnsLoaded, ws.columnsPending, ws.meshesPending, ws.meshesQueued);
+        static_cast<unsigned long long>(m_world->seed()), ws.columnsLoaded, ws.columnsPending, ws.meshesPending, ws.meshesQueued);
     ImGui::Text("Chunks: %u meshes, %u drawn, %u culled | %.2f M tris", rs.meshes, rs.drawn, rs.culled,
-                static_cast<double>(rs.triangles) / 1e6);
+        static_cast<double>(rs.triangles) / 1e6);
     ImGui::Text("Memory: voxels %.1f MB, GPU meshes %.1f MB | gen %.1f ms, mesh %.1f ms (last job)",
-                static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
-                ws.lastGenMs, ws.lastMeshMs);
+        static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
+        ws.lastGenMs, ws.lastMeshMs);
     ImGui::Text("Textures: %u tiles in the atlas, %u hot reloads", m_atlasTiles > 0 ? m_atlasTiles - 1 : 0, m_atlasReloads);
     ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(cameraPosition(), 0.0f).size()), ws.lights);
 
@@ -776,15 +878,22 @@ void ClientApp::drawOverlay(float frameMs) {
     ImGui::Text("%zu POIs within 1 km of spawn", m_pois.size());
     const PlacedStamp* nearest = nullptr;
     float nearestD = 1e9f;
-    for (const auto& poi : m_pois) {
+    for (const auto& poi : m_pois)
+    {
         const float dx = static_cast<float>(poi.minX + poi.sizeX / 2) - p.x, dz = static_cast<float>(poi.minZ + poi.sizeZ / 2) - p.z;
         const float d = std::sqrt(dx * dx + dz * dz);
-        if (d < nearestD) { nearestD = d; nearest = &poi; }
+        if (d < nearestD)
+        {
+            nearestD = d;
+            nearest = &poi;
+        }
     }
-    if (nearest) {
+    if (nearest)
+    {
         ImGui::Text("Nearest: %s (%s) %.0f m away, rotated %d deg", nearest->stamp->meta.id.c_str(), nearest->stamp->meta.type.c_str(),
-                    nearestD, nearest->rotation * 90);
-        if (ImGui::TreeNode("Markers")) {
+            nearestD, nearest->rotation * 90);
+        if (ImGui::TreeNode("Markers"))
+        {
             for (const auto& m : nearest->markers())
                 ImGui::BulletText("%s '%s' at %d, %d, %d", markerName(m.type), m.tag.c_str(), m.pos.x, m.pos.y, m.pos.z);
             ImGui::TreePop();
@@ -808,16 +917,20 @@ void ClientApp::drawOverlay(float frameMs) {
     ImGui::Checkbox("Fly (F)", &m_player.flying);
 
     // Network.
-    if (ImGui::CollapsingHeader("Network & assets")) {
+    if (ImGui::CollapsingHeader("Network & assets"))
+    {
         const auto state = m_net.state();
         ImGui::Text("Server: %s:%u   Player: %s", m_host.c_str(), m_port, m_playerName.c_str());
         ImGui::TextColored(stateColor(state), "State: %s", net::nameOf(state));
-        if (state == net::ConnectionState::Connected && m_net.welcome()) {
+        if (state == net::ConnectionState::Connected && m_net.welcome())
+        {
             const auto& w = *m_net.welcome();
             ImGui::Text("clientId %u on '%s' | %u Hz | seed %llu | RTT %u ms", w.clientId, w.serverName.c_str(), w.tickRate,
-                        static_cast<unsigned long long>(w.worldSeed), m_net.roundTripMs());
+                static_cast<unsigned long long>(w.worldSeed), m_net.roundTripMs());
             if (ImGui::Button("Disconnect")) m_net.disconnect(net::DisconnectReason::ClientQuit);
-        } else {
+        }
+        else
+        {
             if (state == net::ConnectionState::Rejected && m_net.rejection())
                 ImGui::TextWrapped("Rejected: %s - %s", net::nameOf(m_net.rejection()->reason), m_net.rejection()->message.c_str());
             const bool busy = state == net::ConnectionState::Connecting || state == net::ConnectionState::Handshaking;
@@ -828,27 +941,33 @@ void ClientApp::drawOverlay(float frameMs) {
         ImGui::Text("assets: %s (%s)", m_assets.paths.assetsRoot.generic_string().c_str(), m_assets.paths.assetsSource.c_str());
         ImGui::Text("cache:  %s (%s)", m_assets.paths.cacheRoot.generic_string().c_str(), m_assets.paths.cacheSource.c_str());
         ImGui::Text("Content hash %016llx | shaders from %s", static_cast<unsigned long long>(m_content.contentHash),
-                    m_renderer.shaderSource().c_str());
+            m_renderer.shaderSource().c_str());
     }
     ImGui::End();
 }
 
 // ---- benchmark ------------------------------------------------------------------------------
 
-void ClientApp::updateBench(float dt) {
+void ClientApp::updateBench(float dt)
+{
     m_bench.elapsed += dt;
-    if (m_bench.observe) {
+    if (m_bench.observe)
+    {
         // Orbit the hub (world spawn) where the hub bots crowd, everyone in view.
-        if (!m_bench.recording) {
+        if (!m_bench.recording)
+        {
             m_bench.warmup += dt;
             const bool ready = m_online && m_world->settled() && m_remotes.entities().size() >= m_bench.minPlayers;
-            if (ready || m_bench.warmup > 60.0f) {
+            if (ready || m_bench.warmup > 60.0f)
+            {
                 m_bench.recording = true;
                 m_bench.elapsed = 0.0f;
                 BQ_LOG_INFO("bench", "observer ready after {:.1f} s ({} players in view); recording {} s", m_bench.warmup,
-                            m_remotes.entities().size(), m_bench.duration);
+                    m_remotes.entities().size(), m_bench.duration);
             }
-        } else {
+        }
+        else
+        {
             m_bench.samples.push_back(dt * 1000.0f);
             m_bench.avatarSum += static_cast<double>(m_renderer.stats().avatars) / 3.0;
         }
@@ -862,21 +981,24 @@ void ClientApp::updateBench(float dt) {
         if (m_bench.recording && m_bench.elapsed >= m_bench.duration) finishBench();
         return;
     }
-    if (!m_bench.recording) {
+    if (!m_bench.recording)
+    {
         m_bench.warmup += dt;
-        if (m_world->settled() || m_bench.warmup > 45.0f) {
+        if (m_world->settled() || m_bench.warmup > 45.0f)
+        {
             // Route: hop between the nearest POIs, 14 m above their ground.
             glm::vec3 at = m_player.position;
             std::vector<const PlacedStamp*> left;
             for (const auto& p : m_pois) left.push_back(&p);
-            for (int i = 0; i < 10 && !left.empty(); ++i) {
-                auto best = std::min_element(left.begin(), left.end(), [&](const PlacedStamp* a, const PlacedStamp* b) {
+            for (int i = 0; i < 10 && !left.empty(); ++i)
+            {
+                auto best = std::min_element(left.begin(), left.end(), [&](const PlacedStamp* a, const PlacedStamp* b)
+                    {
                     auto d = [&](const PlacedStamp* s) {
                         const float dx = static_cast<float>(s->minX) - at.x, dz = static_cast<float>(s->minZ) - at.z;
                         return dx * dx + dz * dz;
                     };
-                    return d(a) < d(b);
-                });
+                    return d(a) < d(b); });
                 const PlacedStamp* s = *best;
                 left.erase(best);
                 at = {static_cast<float>(s->minX + s->sizeX / 2), static_cast<float>(s->groundY) + 14.0f, static_cast<float>(s->minZ + s->sizeZ / 2)};
@@ -885,18 +1007,22 @@ void ClientApp::updateBench(float dt) {
             m_bench.recording = true;
             m_bench.elapsed = 0.0f;
             BQ_LOG_INFO("bench", "world settled after {:.1f} s; recording {} s over {} waypoints", m_bench.warmup, m_bench.duration,
-                        m_bench.route.size());
+                m_bench.route.size());
         }
         return;
     }
     m_bench.samples.push_back(dt * 1000.0f);
-    if (!m_bench.route.empty()) {
+    if (!m_bench.route.empty())
+    {
         const glm::vec3 target = m_bench.route[m_bench.leg % m_bench.route.size()];
         glm::vec3 d = target - m_player.position;
         const float dist = glm::length(d);
-        if (dist < 4.0f) {
+        if (dist < 4.0f)
+        {
             ++m_bench.leg;
-        } else {
+        }
+        else
+        {
             constexpr float speed = 22.0f; // ~80 km/h: fast enough to stream new terrain all the time
             m_playerPrev = m_player;
             m_player.position += d / dist * std::min(dist, speed * dt);
@@ -908,9 +1034,11 @@ void ClientApp::updateBench(float dt) {
     if (m_bench.elapsed >= m_bench.duration) finishBench();
 }
 
-void ClientApp::finishBench() {
+void ClientApp::finishBench()
+{
     auto s = m_bench.samples;
-    if (s.empty()) {
+    if (s.empty())
+    {
         m_quitRequested = true;
         return;
     }
@@ -918,23 +1046,20 @@ void ClientApp::finishBench() {
     double sum = 0.0;
     for (float v : s) sum += v;
     const double avg = sum / static_cast<double>(s.size());
-    auto pct = [&](double q) { return s[std::min(s.size() - 1, static_cast<size_t>(q * static_cast<double>(s.size())))]; };
-    const auto slow = std::count_if(s.begin(), s.end(), [](float v) { return v > 1000.0f / 60.0f; });
+    auto pct = [&](double q)
+    { return s[std::min(s.size() - 1, static_cast<size_t>(q * static_cast<double>(s.size())))]; };
+    const auto slow = std::count_if(s.begin(), s.end(), [](float v)
+        { return v > 1000.0f / 60.0f; });
     const auto ws = m_world->stats();
     const auto& rs = m_renderer.stats();
-    const std::string title = m_bench.observe
-                                  ? std::format("BlockQuest Stage 2 observer benchmark (orbiting the hub, avg {:.1f} players drawn, {} in view at end)",
-                                                m_bench.avatarSum / static_cast<double>(s.size()), m_remotes.entities().size())
-                                  : std::string("BlockQuest Stage 1 benchmark");
-    const std::string report = title + "\n" + std::format(
-        "build {} | driver {} | {}x{} | view radius {} columns | seed {}\n"
-        "frames {} over {:.1f} s (route: {} POIs, 22 m/s)\n"
-        "avg {:.2f} ms ({:.0f} FPS) | p50 {:.2f} ms | p95 {:.2f} ms | p99 {:.2f} ms | max {:.2f} ms | {} frames over 16.7 ms\n"
-        "end state: {} columns, {} meshes, {} drawn, {:.2f} M tris, GPU meshes {:.1f} MB, voxels {:.1f} MB, {} lights\n",
-        buildFlavor(), m_renderer.driverName(), m_renderer.width(), m_renderer.height(), m_world->viewRadius(), m_world->seed(),
-        s.size(), m_bench.duration, m_bench.route.size(), avg, 1000.0 / avg, pct(0.5), pct(0.95), pct(0.99), s.back(), slow,
-        ws.columnsLoaded, rs.meshes, rs.drawn, static_cast<double>(rs.triangles) / 1e6, static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
-        static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), ws.lights);
+    const std::string title = m_bench.observe ? std::format("BlockQuest Stage 2 observer benchmark (orbiting the hub, avg {:.1f} players drawn, {} in view at end)",
+                                                    m_bench.avatarSum / static_cast<double>(s.size()), m_remotes.entities().size()) :
+                                                std::string("BlockQuest Stage 1 benchmark");
+    const std::string report = title + "\n" + std::format("build {} | driver {} | {}x{} | view radius {} columns | seed {}\n"
+                                                          "frames {} over {:.1f} s (route: {} POIs, 22 m/s)\n"
+                                                          "avg {:.2f} ms ({:.0f} FPS) | p50 {:.2f} ms | p95 {:.2f} ms | p99 {:.2f} ms | max {:.2f} ms | {} frames over 16.7 ms\n"
+                                                          "end state: {} columns, {} meshes, {} drawn, {:.2f} M tris, GPU meshes {:.1f} MB, voxels {:.1f} MB, {} lights\n",
+                                                  buildFlavor(), m_renderer.driverName(), m_renderer.width(), m_renderer.height(), m_world->viewRadius(), m_world->seed(), s.size(), m_bench.duration, m_bench.route.size(), avg, 1000.0 / avg, pct(0.5), pct(0.95), pct(0.99), s.back(), slow, ws.columnsLoaded, rs.meshes, rs.drawn, static_cast<double>(rs.triangles) / 1e6, static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0), static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), ws.lights);
     BQ_LOG_INFO("bench", "\n{}", report);
     if (auto out = m_cli.get("bench-summary")) std::ofstream(*out) << report; // overwrite: one result for scripts
     const auto path = m_assets.paths.cacheRoot / "logs" / m_cli.getOr("bench-out", "bench_stage1.txt");
@@ -947,8 +1072,10 @@ void ClientApp::finishBench() {
 
 // ---- main loop ------------------------------------------------------------------------------
 
-int ClientApp::run() {
-    if (!init()) {
+int ClientApp::run()
+{
+    if (!init())
+    {
         shutdown();
         return 1;
     }
@@ -962,10 +1089,12 @@ int ClientApp::run() {
     double prevSections[6] = {};
     const char* sectionNames[6] = {"events", "sim", "world", "upload", "ui", "render"};
     bool running = true;
-    while (running && !m_quitRequested) {
+    while (running && !m_quitRequested)
+    {
         double sections[6] = {};
         auto mark = Clock::now();
-        auto lap = [&](int i) {
+        auto lap = [&](int i)
+        {
             const auto n = Clock::now();
             sections[i] = Seconds(n - mark).count() * 1000.0;
             mark = n;
@@ -979,12 +1108,12 @@ int ClientApp::run() {
         if (quitAfter > 0 && t >= quitAfter) running = false;
         if (dt > 0.025f && t > 2.0)
             BQ_LOG_DEBUG("perf", "slow frame {:.1f} ms: {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f}", dt * 1000.0f,
-                         sectionNames[0], prevSections[0], sectionNames[1], prevSections[1], sectionNames[2], prevSections[2],
-                         sectionNames[3], prevSections[3], sectionNames[4], prevSections[4], sectionNames[5], prevSections[5]);
+                sectionNames[0], prevSections[0], sectionNames[1], prevSections[1], sectionNames[2], prevSections[2],
+                sectionNames[3], prevSections[3], sectionNames[4], prevSections[4], sectionNames[5], prevSections[5]);
         if (dt > 0.025f && t > 2.0)
             BQ_LOG_DEBUG("perf", "  render phases: upload {:.1f} ms ({} meshes), acquire {:.1f} ms, submit {:.1f} ms",
-                         m_renderer.stats().uploadMs, m_renderer.stats().uploadsLastFrame, m_renderer.stats().acquireMs,
-                         m_renderer.stats().submitMs);
+                m_renderer.stats().uploadMs, m_renderer.stats().uploadsLastFrame, m_renderer.stats().acquireMs,
+                m_renderer.stats().submitMs);
         lap(0);
 
         m_net.service(0);
@@ -993,7 +1122,8 @@ int ClientApp::run() {
         else if (!connected && m_online) endOnlineSession();
         m_frameTime = t;
         if (m_online) handleNetMessages(t);
-        if (m_textureWatch && t >= m_nextTexturePoll) {
+        if (m_textureWatch && t >= m_nextTexturePoll)
+        {
             m_nextTexturePoll = t + 0.5;
             if (!m_textureWatch->poll().empty()) rebuildAtlas(false);
         }
@@ -1014,7 +1144,8 @@ int ClientApp::run() {
         m_frameIndex = (m_frameIndex + 1) % m_frameMs.size();
         ++fpsFrames;
         fpsTimer += dt;
-        if (fpsTimer >= 0.5) {
+        if (fpsTimer >= 0.5)
+        {
             m_fps = static_cast<float>(fpsFrames / fpsTimer);
             fpsFrames = 0;
             fpsTimer = 0.0;
@@ -1043,13 +1174,15 @@ int ClientApp::run() {
     return 0;
 }
 
-void ClientApp::shutdown() {
+void ClientApp::shutdown()
+{
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking)
         m_net.disconnect(net::DisconnectReason::ClientQuit);
     m_world.reset(); // waits for its jobs
     m_jobs.reset();
-    if (m_imguiReady) {
+    if (m_imguiReady)
+    {
         SDL_WaitForGPUIdle(m_renderer.device());
         ImGui_ImplSDL3_Shutdown();
         ImGui_ImplSDLGPU3_Shutdown();
@@ -1057,8 +1190,16 @@ void ClientApp::shutdown() {
         m_imguiReady = false;
     }
     m_renderer.shutdown();
-    if (m_window) { SDL_DestroyWindow(m_window); m_window = nullptr; }
-    if (m_sdlReady) { SDL_Quit(); m_sdlReady = false; }
+    if (m_window)
+    {
+        SDL_DestroyWindow(m_window);
+        m_window = nullptr;
+    }
+    if (m_sdlReady)
+    {
+        SDL_Quit();
+        m_sdlReady = false;
+    }
 }
 
 } // namespace bq::client

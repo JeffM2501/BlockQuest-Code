@@ -10,9 +10,11 @@
 #include <format>
 #include <set>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-namespace {
+namespace
+{
 
 constexpr float kTradeRange = 5.0f;   // to start a trade
 constexpr float kTradeKeep = 8.0f;    // walking farther apart cancels it
@@ -24,11 +26,16 @@ net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
 
 // Adds every item to `inv`; false if anything doesn't fit (inv is then partly changed: use a copy).
-bool addAll(Inventory& inv, const std::vector<SlotContent>& items, const ItemDatabase& db) {
-    for (const auto& c : items) {
-        if (const auto* st = std::get_if<ItemStack>(&c)) {
+bool addAll(Inventory& inv, const std::vector<SlotContent>& items, const ItemDatabase& db)
+{
+    for (const auto& c : items)
+    {
+        if (const auto* st = std::get_if<ItemStack>(&c))
+        {
             if (inv.add(*st, db) > 0) return false;
-        } else if (const auto* g = std::get_if<GearInstance>(&c)) {
+        }
+        else if (const auto* g = std::get_if<GearInstance>(&c))
+        {
             if (!inv.addGear(*g)) return false;
         }
     }
@@ -39,14 +46,16 @@ bool addAll(Inventory& inv, const std::vector<SlotContent>& items, const ItemDat
 
 // ---- gold -------------------------------------------------------------------------------------
 
-void GameServer::giveGold(Player& p, u64 amount) {
+void GameServer::giveGold(Player& p, u64 amount)
+{
     if (amount == 0) return;
     p.gold = std::min<u64>(p.gold + amount, 999'999'999'999ull);
     p.characterSent = false; // CharacterState carries gold
     p.saveDirty = true;
 }
 
-bool GameServer::takeGold(Player& p, u64 amount) {
+bool GameServer::takeGold(Player& p, u64 amount)
+{
     if (p.gold < amount) return false;
     p.gold -= amount;
     p.characterSent = false;
@@ -54,17 +63,20 @@ bool GameServer::takeGold(Player& p, u64 amount) {
     return true;
 }
 
-void GameServer::debugGiveGold(net::NetId player, u64 amount) {
+void GameServer::debugGiveGold(net::NetId player, u64 amount)
+{
     if (Player* p = playerByEntity(player)) giveGold(*p, amount);
 }
 
-u64 GameServer::goldOf(net::NetId player) const {
+u64 GameServer::goldOf(net::NetId player) const
+{
     if (auto it = m_byEntity.find(player); it != m_byEntity.end())
         if (auto p = m_players.find(it->second); p != m_players.end()) return p->second.gold;
     return 0;
 }
 
-std::vector<net::NetId> GameServer::vendors() const {
+std::vector<net::NetId> GameServer::vendors() const
+{
     std::vector<net::NetId> out;
     for (const auto& [id, _] : m_vendors) out.push_back(id);
     return out;
@@ -72,18 +84,24 @@ std::vector<net::NetId> GameServer::vendors() const {
 
 // ---- trade ------------------------------------------------------------------------------------
 
-void GameServer::sendTradeState(Player& p) {
+void GameServer::sendTradeState(Player& p)
+{
     p.trade.dirty = false;
     net::TradeState st;
     auto it = p.trade.partner ? m_players.find(p.trade.partner) : m_players.end();
-    if (it == m_players.end()) {
+    if (it == m_players.end())
+    {
         st.phase = net::TradePhase::Closed;
         st.message = p.trade.closedWhy;
-    } else {
+    }
+    else
+    {
         const Player& o = it->second;
         st.partner = o.name;
-        st.phase = p.trade.open ? net::TradePhase::Open : p.trade.incoming ? net::TradePhase::Incoming : net::TradePhase::Outgoing;
-        auto side = [&](const Player& x, bool mine) {
+        st.phase = p.trade.open ? net::TradePhase::Open : p.trade.incoming ? net::TradePhase::Incoming :
+                                                                             net::TradePhase::Outgoing;
+        auto side = [&](const Player& x, bool mine)
+        {
             net::TradeSide s;
             s.gold = x.trade.gold;
             for (int slot : x.trade.slots) s.items.push_back(x.inv.at(slot));
@@ -97,9 +115,11 @@ void GameServer::sendTradeState(Player& p) {
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
 }
 
-void GameServer::closeTrade(Player& p, const std::string& why) {
+void GameServer::closeTrade(Player& p, const std::string& why)
+{
     if (!p.trade.partner) return;
-    if (auto it = m_players.find(p.trade.partner); it != m_players.end() && it->second.trade.partner == p.clientId) {
+    if (auto it = m_players.find(p.trade.partner); it != m_players.end() && it->second.trade.partner == p.clientId)
+    {
         it->second.trade = {};
         it->second.trade.closedWhy = why;
         it->second.trade.dirty = true;
@@ -111,7 +131,8 @@ void GameServer::closeTrade(Player& p, const std::string& why) {
 
 // ---- vendors ----------------------------------------------------------------------------------
 
-void GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw) {
+void GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw)
+{
     const VendorDef* v = m_content.items.vendor(vendorId);
     const CreatureDef* def = v ? m_content.combat.creature(v->creature) : nullptr;
     if (!def) return;
@@ -124,14 +145,17 @@ void GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::v
     BQ_LOG_INFO("server", "{} at {:.0f}, {:.0f}, {:.0f}", v->name, at.x, at.y, at.z);
 }
 
-void GameServer::sendVendorStock(Player& p, net::NetId vendor) {
+void GameServer::sendVendorStock(Player& p, net::NetId vendor)
+{
     net::VendorStock st;
     auto it = m_vendors.find(vendor);
     const VendorDef* def = it != m_vendors.end() ? m_content.items.vendor(it->second.vendor) : nullptr;
-    if (def) {
+    if (def)
+    {
         st.vendor = vendor;
         st.name = def->name;
-        for (size_t i = 0; i < def->sells.size(); ++i) {
+        for (size_t i = 0; i < def->sells.size(); ++i)
+        {
             const VendorEntry& e = def->sells[i];
             const u32 price = e.price ? e.price : static_cast<u32>(std::ceil(m_content.items.valueOf(e.item, e.variant) * e.count * def->markup));
             st.items.push_back({ItemStack{e.item, e.variant, e.count}, std::max<u32>(1, price), it->second.stock[i]});
@@ -145,11 +169,14 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor) {
 
 // ---- actions ----------------------------------------------------------------------------------
 
-net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerAction& a) {
+net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerAction& a)
+{
     const ItemDatabase& db = m_content.items;
-    switch (a.kind) {
+    switch (a.kind)
+    {
         // ---- trade ----
-        case net::ActionKind::TradeRequest: {
+        case net::ActionKind::TradeRequest:
+        {
             Player* t = playerByName(a.strAt(0));
             if (!t || t == &p) return fail(a, t ? "You can't trade with yourself" : a.strAt(0) + " is not online");
             if (t->realm != p.realm || glm::length(t->sim.state.position - p.sim.state.position) > kTradeRange) return fail(a, t->name + " is too far away");
@@ -168,14 +195,17 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             systemChat(*t, p.name + " wants to trade with you.");
             return done(a);
         }
-        case net::ActionKind::TradeRespond: {
+        case net::ActionKind::TradeRespond:
+        {
             if (!p.trade.partner || !p.trade.incoming || p.trade.open) return fail(a, "No trade request to answer");
             auto it = m_players.find(p.trade.partner);
-            if (it == m_players.end()) {
+            if (it == m_players.end())
+            {
                 closeTrade(p, "They left");
                 return fail(a, "They left");
             }
-            if (a.intAt(0) == 0) {
+            if (a.intAt(0) == 0)
+            {
                 closeTrade(p, p.name + " declined");
                 return done(a);
             }
@@ -183,12 +213,14 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             p.trade.dirty = it->second.trade.dirty = true;
             return done(a);
         }
-        case net::ActionKind::TradeOffer: {
+        case net::ActionKind::TradeOffer:
+        {
             if (!p.trade.open) return fail(a, "You're not trading");
             const i32 gold = a.intAt(0);
             if (gold < 0 || static_cast<u64>(gold) > p.gold) return fail(a, "You don't have that much gold");
             std::vector<int> slots;
-            for (size_t i = 1; i < a.ints.size(); ++i) {
+            for (size_t i = 1; i < a.ints.size(); ++i)
+            {
                 const int s = a.ints[i];
                 if (!Inventory::isBag(s) || std::holds_alternative<std::monostate>(p.inv.at(s))) return fail(a, "Offer items from your bag");
                 if (std::find(slots.begin(), slots.end(), s) != slots.end()) continue;
@@ -203,7 +235,8 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             p.trade.dirty = o.trade.dirty = true;
             return done(a);
         }
-        case net::ActionKind::TradeAccept: {
+        case net::ActionKind::TradeAccept:
+        {
             if (!p.trade.open) return fail(a, "You're not trading");
             Player& o = m_players.at(p.trade.partner);
             p.trade.accepted = true;
@@ -211,23 +244,28 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             if (!o.trade.accepted) return done(a);
 
             // Both accepted: check everything again, then swap all at once (or nothing).
-            auto offered = [&](const Player& x) {
+            auto offered = [&](const Player& x)
+            {
                 std::vector<SlotContent> v;
                 for (int s : x.trade.slots) v.push_back(x.inv.at(s));
                 return v;
             };
             const auto fromP = offered(p), fromO = offered(o);
-            auto bad = [](const std::vector<SlotContent>& v) {
-                return std::any_of(v.begin(), v.end(), [](const SlotContent& c) { return std::holds_alternative<std::monostate>(c); });
+            auto bad = [](const std::vector<SlotContent>& v)
+            {
+                return std::any_of(v.begin(), v.end(), [](const SlotContent& c)
+                    { return std::holds_alternative<std::monostate>(c); });
             };
-            if (bad(fromP) || bad(fromO) || p.gold < p.trade.gold || o.gold < o.trade.gold) {
+            if (bad(fromP) || bad(fromO) || p.gold < p.trade.gold || o.gold < o.trade.gold)
+            {
                 closeTrade(p, "The offer changed");
                 return fail(a, "The offer changed");
             }
             Inventory invP = p.inv, invO = o.inv;
             for (int s : p.trade.slots) invP.set(s, std::monostate{});
             for (int s : o.trade.slots) invO.set(s, std::monostate{});
-            if (!addAll(invP, fromO, db) || !addAll(invO, fromP, db)) {
+            if (!addAll(invP, fromO, db) || !addAll(invO, fromP, db))
+            {
                 closeTrade(p, "Not enough bag space");
                 return fail(a, "Not enough bag space");
             }
@@ -238,13 +276,12 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             o.inv.markAllDirty();
             p.gold = p.gold - goldP + goldO;
             o.gold = o.gold - goldO + goldP;
-            for (Player* x : {&p, &o}) {
+            for (Player* x : {&p, &o})
+            {
                 x->characterSent = false;
                 x->saveDirty = x->inventorySaveDirty = true;
             }
-            m_events.emit(GameEvent::OnTrade, {{"a", static_cast<double>(p.id)}, {"b", static_cast<double>(o.id)}, {"gold_a", static_cast<double>(goldP)},
-                                               {"gold_b", static_cast<double>(goldO)}, {"items_a", static_cast<double>(fromP.size())},
-                                               {"items_b", static_cast<double>(fromO.size())}});
+            m_events.emit(GameEvent::OnTrade, {{"a", static_cast<double>(p.id)}, {"b", static_cast<double>(o.id)}, {"gold_a", static_cast<double>(goldP)}, {"gold_b", static_cast<double>(goldO)}, {"items_a", static_cast<double>(fromP.size())}, {"items_b", static_cast<double>(fromO.size())}});
             BQ_LOG_INFO("server", "trade: {} gave {} gold + {} item(s), {} gave {} gold + {} item(s)", p.name, goldP, fromP.size(), o.name, goldO, fromO.size());
             closeTrade(p, "Trade complete");
             flushCharacters(false); // both sides in one transaction, now
@@ -259,7 +296,8 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
         case net::ActionKind::VendorOpen:
         case net::ActionKind::VendorBuy:
         case net::ActionKind::VendorSell:
-        case net::ActionKind::VendorBuyback: {
+        case net::ActionKind::VendorBuyback:
+        {
             const net::NetId vid = static_cast<net::NetId>(a.intAt(0));
             auto vit = m_vendors.find(vid);
             const Combatant* vc = combatantOf(vid);
@@ -267,13 +305,15 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             if (!def || !vc || vc->realm != p.realm) return fail(a, "That's not a merchant");
             if (glm::length(vc->position - p.sim.state.position) > kVendorRange) return fail(a, "Too far away");
             p.vendorOpen = vid;
-            if (a.kind == net::ActionKind::VendorOpen) {
+            if (a.kind == net::ActionKind::VendorOpen)
+            {
                 sendVendorStock(p, vid);
                 m_events.emit(GameEvent::OnNpcInteracted, {{"player", static_cast<double>(p.id)}, {"npc", def->id}});
                 return done(a);
             }
             std::string result;
-            if (a.kind == net::ActionKind::VendorBuy) {
+            if (a.kind == net::ActionKind::VendorBuy)
+            {
                 const int idx = a.intAt(1, -1);
                 const u32 n = static_cast<u32>(std::clamp(a.intAt(2, 1), 1, static_cast<int>(kMaxPurchases)));
                 if (idx < 0 || static_cast<size_t>(idx) >= def->sells.size()) return fail(a, "Not for sale");
@@ -289,7 +329,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 takeGold(p, total);
                 if (stock >= 0) stock -= static_cast<i32>(n);
                 result = std::format("Bought {} x {} for {} gold", e.count * n, db.displayName(e.item, e.variant), total);
-            } else if (a.kind == net::ActionKind::VendorSell) {
+            }
+            else if (a.kind == net::ActionKind::VendorSell)
+            {
                 const int slot = a.intAt(1, -1);
                 if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Sell something from your bag");
                 SlotContent item = p.inv.at(slot);
@@ -298,17 +340,23 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 const u32 unit = itemValue(db, item);
                 const u32 each = unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * def->sellRate)));
                 u32 n = 1;
-                if (auto* st = std::get_if<ItemStack>(&item)) {
+                if (auto* st = std::get_if<ItemStack>(&item))
+                {
                     n = a.intAt(2) > 0 ? std::min<u32>(static_cast<u32>(a.intAt(2)), st->count) : st->count;
-                    if (n < st->count) {
+                    if (n < st->count)
+                    {
                         ItemStack keep = *st;
                         keep.count -= n;
                         p.inv.set(slot, keep);
-                    } else {
+                    }
+                    else
+                    {
                         p.inv.set(slot, std::monostate{});
                     }
                     st->count = n;
-                } else {
+                }
+                else
+                {
                     p.inv.set(slot, std::monostate{});
                 }
                 const u64 total = static_cast<u64>(each) * n;
@@ -316,7 +364,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 p.buyback.push_back({item, static_cast<u32>(std::min<u64>(total, 0xFFFFFFFFull))});
                 if (p.buyback.size() > net::kMaxBuyback) p.buyback.erase(p.buyback.begin());
                 result = std::format("Sold for {} gold", total);
-            } else {
+            }
+            else
+            {
                 const int idx = a.intAt(1, -1);
                 if (idx < 0 || static_cast<size_t>(idx) >= p.buyback.size()) return fail(a, "Nothing to buy back");
                 const auto b = p.buyback[static_cast<size_t>(idx)];
@@ -339,20 +389,27 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
 
 // ---- per tick ---------------------------------------------------------------------------------
 
-void GameServer::tickEconomy(double now) {
-    if (m_cfg.devVendors && !m_devVendorsPlaced) {
+void GameServer::tickEconomy(double now)
+{
+    if (m_cfg.devVendors && !m_devVendorsPlaced)
+    {
         m_devVendorsPlaced = true;
         const std::pair<const char*, glm::vec2> spots[] = {{"outpost_trader", {-6.5f, 4.5f}}, {"shrine_keeper", {-9.5f, 4.5f}}};
         for (const auto& [id, xz] : spots)
             spawnVendor(realm(kOverworld), id, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
     }
-    for (auto& [_, p] : m_players) {
-        if (p.trade.partner) {
+    for (auto& [_, p] : m_players)
+    {
+        if (p.trade.partner)
+        {
             auto it = m_players.find(p.trade.partner);
             const Combatant* me = combatantOf(p.id);
-            if (it == m_players.end()) {
+            if (it == m_players.end())
+            {
                 closeTrade(p, "They left");
-            } else {
+            }
+            else
+            {
                 Player& o = it->second;
                 if (!p.trade.open && now - p.trade.requestedAt > 60.0) closeTrade(p, "The request expired");
                 else if (o.realm != p.realm || glm::length(o.sim.state.position - p.sim.state.position) > kTradeKeep) closeTrade(p, "Out of range");
@@ -360,9 +417,11 @@ void GameServer::tickEconomy(double now) {
                 else if (p.trade.open && me->inCombat(now)) closeTrade(p, p.name + " is in combat");
             }
         }
-        if (p.vendorOpen) {
+        if (p.vendorOpen)
+        {
             const Combatant* vc = combatantOf(p.vendorOpen);
-            if (!vc || vc->realm != p.realm || glm::length(vc->position - p.sim.state.position) > kVendorKeep) {
+            if (!vc || vc->realm != p.realm || glm::length(vc->position - p.sim.state.position) > kVendorKeep)
+            {
                 p.vendorOpen = 0;
                 sendVendorStock(p, 0); // closes the window
             }
@@ -371,7 +430,8 @@ void GameServer::tickEconomy(double now) {
     for (auto& [_, p] : m_players)
         if (p.trade.dirty) sendTradeState(p);
     // Vendors restock.
-    for (auto& [id, v] : m_vendors) {
+    for (auto& [id, v] : m_vendors)
+    {
         const VendorDef* def = m_content.items.vendor(v.vendor);
         if (!def || now - v.restockedAt < def->restockSeconds) continue;
         v.restockedAt = now;

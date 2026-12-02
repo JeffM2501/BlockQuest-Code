@@ -9,13 +9,21 @@
 #include <string>
 #include <string_view>
 
-namespace sol { class state; }
+namespace sol
+{
+class state;
+}
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq::script {
+namespace bq::script
+{
 
-class LuaState {
+class LuaState
+{
 public:
     LuaState();
     ~LuaState();

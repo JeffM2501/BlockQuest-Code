@@ -22,9 +22,11 @@
 #include <unordered_set>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-struct ServerColumn {
+struct ServerColumn
+{
     ColumnCoord coord;
     std::vector<Chunk> chunks; // kChunkRows, bottom first
     std::array<u64, kChunkRows> hashes{};
@@ -33,18 +35,21 @@ struct ServerColumn {
     double lastWanted = 0.0;
 };
 
-struct AuditResult {
+struct AuditResult
+{
     ColumnCoord coord;
     std::array<u64, kChunkRows> hashes{};
 };
 
-struct ServerWorldStats {
+struct ServerWorldStats
+{
     u32 loaded = 0, pinned = 0, generating = 0, auditsPending = 0;
     u64 generated = 0;
     double lastGenMs = 0.0;
 };
 
-class ServerWorld : public VoxelSampler {
+class ServerWorld : public VoxelSampler
+{
 public:
     ServerWorld(const ColumnSource& gen, JobSystem& jobs);
     ~ServerWorld() override;
@@ -96,12 +101,14 @@ private:
 };
 
 // Navigation reads the server's loaded columns directly (docs/AI_AND_NAVIGATION.md).
-class ServerNavSource final : public nav::NavSource {
+class ServerNavSource final : public nav::NavSource
+{
 public:
     explicit ServerNavSource(const ServerWorld& w) : m_world(w) {}
     bool columnReady(ColumnCoord c) const override { return m_world.loaded(c); }
     u32 columnVersion(ColumnCoord c) const override { return m_world.version(c); }
-    const std::vector<Chunk>* columnChunks(ColumnCoord c) const override {
+    const std::vector<Chunk>* columnChunks(ColumnCoord c) const override
+    {
         const ServerColumn* col = m_world.column(c);
         return col ? &col->chunks : nullptr;
     }

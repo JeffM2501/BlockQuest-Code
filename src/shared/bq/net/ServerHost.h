@@ -15,9 +15,11 @@
 struct _ENetHost;
 struct _ENetPeer;
 
-namespace bq::net {
+namespace bq::net
+{
 
-struct ServerHostConfig {
+struct ServerHostConfig
+{
     u16 port = kDefaultPort;
     u32 maxPlayers = kMaxPlayers;
     u32 protocolVersion = kProtocolVersion;
@@ -29,7 +31,8 @@ struct ServerHostConfig {
     bool bindLoopbackOnly = false;
 };
 
-struct ConnectedClient {
+struct ConnectedClient
+{
     u32 clientId = 0;
     std::string name;
     bool active = false;          // completed handshake
@@ -41,19 +44,22 @@ struct ConnectedClient {
     u32 messagesSent = 0, messagesReceived = 0;
 };
 
-struct ReceivedMessage {
+struct ReceivedMessage
+{
     u32 clientId = 0;
     Packet data;
 };
 
 // Totals as seen on the wire by ENet (payload + ENet protocol headers + acks). The 28-byte
 // UDP/IP header per datagram is not included; datagram counts let reports add it.
-struct HostTraffic {
+struct HostTraffic
+{
     u64 wireBytesSent = 0, wireBytesReceived = 0;
     u64 datagramsSent = 0, datagramsReceived = 0;
 };
 
-class ServerHost {
+class ServerHost
+{
 public:
     // Called during the handshake, before ServerWelcome is sent: fill in game fields (entity id,
     // spawn). onClientJoined follows right after the welcome went out.

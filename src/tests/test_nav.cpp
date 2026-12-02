@@ -11,9 +11,11 @@
 using namespace bq;
 using namespace bq::nav;
 
-namespace {
+namespace
+{
 
-struct GridSource : NavSource {
+struct GridSource : NavSource
+{
     test::GridSampler grid;
     bool columnReady(ColumnCoord) const override { return true; }
     u32 columnVersion(ColumnCoord) const override { return version; }
@@ -21,7 +23,8 @@ struct GridSource : NavSource {
     u32 version = 0;
 };
 
-struct NavFixture {
+struct NavFixture
+{
     test::TestWorld tw{false};
     GridSource src;
     NavGrid nav{src, tw.blocks};
@@ -31,18 +34,21 @@ struct NavFixture {
     static Voxel ramp(Orientation o) { return Voxel::make(1, VoxelShape::Ramp, HeightLevel::Full, o); }
 
     // Stone floor (top at y = 1) over [x0, x1] x [z0, z1].
-    void plane(i32 x0, i32 z0, i32 x1, i32 z1) {
+    void plane(i32 x0, i32 z0, i32 x1, i32 z1)
+    {
         for (i32 z = z0; z <= z1; ++z)
             for (i32 x = x0; x <= x1; ++x) src.grid.set(x, 0, z, stone());
     }
-    void column(i32 x, i32 z, i32 y0, i32 y1) {
+    void column(i32 x, i32 z, i32 y0, i32 y1)
+    {
         for (i32 y = y0; y <= y1; ++y) src.grid.set(x, y, z, stone());
     }
     static glm::vec3 at(float x, float y, float z) { return {x + 0.5f, y, z + 0.5f}; }
 };
 
 // Same source, but jumping isn't allowed: a path found with it climbs by steps and ramps only.
-NavConfig noJumps() {
+NavConfig noJumps()
+{
     NavConfig c;
     c.jumpHeight = c.stepHeight;
     return c;
@@ -50,7 +56,8 @@ NavConfig noJumps() {
 
 } // namespace
 
-TEST_CASE_FIXTURE(NavFixture, "nav: floors are solid tops with head room, partials and ramps included") {
+TEST_CASE_FIXTURE(NavFixture, "nav: floors are solid tops with head room, partials and ramps included")
+{
     plane(0, 0, 3, 3);
     src.grid.set(1, 1, 1, slab(HeightLevel::Half));
     src.grid.set(2, 1, 2, ramp(Orientation::East));
@@ -65,7 +72,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: floors are solid tops with head room, partia
     CHECK_FALSE(nav.floorNear({0.5f, 5.0f, 0.5f}).has_value());
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: open ground gives a straight, smoothed path") {
+TEST_CASE_FIXTURE(NavFixture, "nav: open ground gives a straight, smoothed path")
+{
     plane(0, 0, 20, 20);
     const auto p = nav.findPath(at(1, 1, 1), at(15, 1, 15));
     REQUIRE(p.found);
@@ -77,7 +85,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: open ground gives a straight, smoothed path"
     CHECK(again.points == p.points);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: walls force a detour through the gap; no gap means a partial path") {
+TEST_CASE_FIXTURE(NavFixture, "nav: walls force a detour through the gap; no gap means a partial path")
+{
     plane(0, 0, 20, 20);
     for (i32 z = 0; z <= 20; ++z)
         if (z != 15) column(10, z, 1, 3);
@@ -86,8 +95,10 @@ TEST_CASE_FIXTURE(NavFixture, "nav: walls force a detour through the gap; no gap
     // Where the (smoothed) path crosses the wall's line, it's at the gap.
     glm::vec3 prev = at(5, 1, 5);
     int crossings = 0;
-    for (const auto& q : p.points) {
-        if ((prev.x - 10.5f) * (q.x - 10.5f) <= 0.0f && prev.x != q.x) {
+    for (const auto& q : p.points)
+    {
+        if ((prev.x - 10.5f) * (q.x - 10.5f) <= 0.0f && prev.x != q.x)
+        {
             const float z = prev.z + (q.z - prev.z) * (10.5f - prev.x) / (q.x - prev.x);
             CHECK(z == doctest::Approx(15.5f).epsilon(0.04));
             ++crossings;
@@ -104,7 +115,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: walls force a detour through the gap; no gap
     CHECK(p.points.back().x < 10.0f); // got as close as it could on this side
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: quarter and half steps and ramps climb without jumping; a sheer 2 m wall doesn't") {
+TEST_CASE_FIXTURE(NavFixture, "nav: quarter and half steps and ramps climb without jumping; a sheer 2 m wall doesn't")
+{
     plane(0, 0, 20, 4);
     // Half-slab staircase up to a 2 m platform at x >= 10: 1.5, 2.0, 2.5, 3.0.
     src.grid.set(6, 1, 2, slab(HeightLevel::Half));
@@ -113,7 +125,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: quarter and half steps and ramps climb witho
     for (i32 x = 9; x <= 20; ++x)
         for (i32 z = 0; z <= 4; ++z) column(x, z, 1, 2);
     // Walls either side of the staircase so it's the only way up.
-    for (i32 x = 6; x <= 8; ++x) {
+    for (i32 x = 6; x <= 8; ++x)
+    {
         column(x, 0, 1, 4);
         column(x, 1, 1, 4);
         column(x, 3, 1, 4);
@@ -144,7 +157,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: quarter and half steps and ramps climb witho
     CHECK(NavGrid(src, tw.blocks, noJumps()).findPath(start, at(15, 3, 2)).found);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: single blocks are jumped (with head room), drops up to 3 m are taken") {
+TEST_CASE_FIXTURE(NavFixture, "nav: single blocks are jumped (with head room), drops up to 3 m are taken")
+{
     plane(0, 0, 12, 2);
     for (i32 x = 6; x <= 12; ++x)
         for (i32 z = 0; z <= 2; ++z) column(x, z, 1, 1); // 1 m step at x = 6
@@ -171,9 +185,11 @@ TEST_CASE_FIXTURE(NavFixture, "nav: single blocks are jumped (with head room), d
     CHECK_FALSE(f2.nav.findPath(at(1, 6, 1), at(7, 1, 1)).found);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: tunnels need 1.8 m of head room") {
+TEST_CASE_FIXTURE(NavFixture, "nav: tunnels need 1.8 m of head room")
+{
     plane(0, 0, 12, 2);
-    for (i32 x = 4; x <= 8; ++x) {
+    for (i32 x = 4; x <= 8; ++x)
+    {
         column(x, 0, 1, 3);
         column(x, 2, 1, 3);
         src.grid.set(x, 3, 1, stone()); // roof: 2 m of clearance in the tunnel (y 1..3)
@@ -184,7 +200,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: tunnels need 1.8 m of head room") {
     CHECK_FALSE(nav.findPath(at(1, 1, 1), at(11, 1, 1)).found);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: diagonal moves never cut corners") {
+TEST_CASE_FIXTURE(NavFixture, "nav: diagonal moves never cut corners")
+{
     // A diagonal wall of single blocks touching only at their corners.
     plane(0, 0, 10, 10);
     for (i32 i = 0; i <= 10; ++i) column(i, 10 - i, 1, 3);
@@ -192,7 +209,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: diagonal moves never cut corners") {
     CHECK_FALSE(p.found);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: the node cap gives a partial path toward the goal") {
+TEST_CASE_FIXTURE(NavFixture, "nav: the node cap gives a partial path toward the goal")
+{
     plane(0, 0, 60, 60);
     for (i32 z = 0; z <= 55; ++z) column(30, z, 1, 3); // long wall: the goal is far around it
     PathQuery q;
@@ -206,7 +224,8 @@ TEST_CASE_FIXTURE(NavFixture, "nav: the node cap gives a partial path toward the
     CHECK(nav.findPath(at(25, 1, 10), at(35, 1, 10), q).found);
 }
 
-TEST_CASE_FIXTURE(NavFixture, "nav: columns rebuild when their version changes") {
+TEST_CASE_FIXTURE(NavFixture, "nav: columns rebuild when their version changes")
+{
     plane(0, 0, 4, 4);
     CHECK(nav.floors(2, 2) == std::vector<float>{1.0f});
     src.grid.set(2, 1, 2, stone());

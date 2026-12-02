@@ -16,7 +16,8 @@
 #include <string_view>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
 inline constexpr u16 kStampFormatVersion = 1;
 
@@ -27,20 +28,23 @@ inline constexpr Voxel kStampKeepVoxel{0xFFFu};
 // Interactive (Stage 5): a lever, door or plate that scripts find by tag (bq.findMarker).
 enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, DungeonPortal, Custom, Interactive };
 
-struct StampMarker {
+struct StampMarker
+{
     StampMarkerType type = StampMarkerType::Custom;
     glm::ivec3 pos{0};     // local voxel coords
     std::string tag;       // e.g. spawner table id, chest loot table, portal target
 };
 
-struct StampBlendRules {
+struct StampBlendRules
+{
     i32 foundationDepth = 4;   // skirt extends this far down below the anchor plane
     i32 levelingRadius = 3;    // terrain smoothing band around the footprint
     bool useRamps = true;      // blend with ramp/partial blocks instead of steps
     std::string foundationBlock; // block used for the skirt; empty = the stamp's own bottom layer
 };
 
-struct StampPlacementRules {
+struct StampPlacementRules
+{
     std::vector<std::string> biomes; // empty = any biome
     float weight = 1.0f;             // relative pick chance among eligible stamps
     i32 maxSlope = 3;                // max terrain height range (metres) across the footprint
@@ -49,16 +53,19 @@ struct StampPlacementRules {
 // Dungeon room stamps (type "dungeon_room", Stage 5): what part they play in a layout and where
 // their doorways are. A door is a 3 x 3 opening on the room's outer edge; `pos` is the local voxel
 // at the bottom centre of the opening and `dir` the side it faces (N = -z, E = +x, S = +z, W = -x).
-struct RoomDoor {
+struct RoomDoor
+{
     glm::ivec3 pos{0};
     Orientation dir = Orientation::North;
 };
-struct RoomInfo {
+struct RoomInfo
+{
     std::string role; // entrance, corridor, combat, treasure, boss
     std::vector<RoomDoor> doors;
 };
 
-struct StampMeta {
+struct StampMeta
+{
     std::string id;
     std::string type;          // camp, ruin, shrine, outpost, village, dungeon_entrance
     glm::ivec3 size{0};        // voxel bounds
@@ -70,7 +77,8 @@ struct StampMeta {
     bool isDungeonRoom() const { return type == "dungeon_room"; }
 };
 
-struct StampBody {
+struct StampBody
+{
     glm::ivec3 size{0};
     std::vector<Voxel> voxels; // x + z*sx + y*sx*sz
 
@@ -78,7 +86,8 @@ struct StampBody {
     static std::optional<StampBody> deserialize(std::span<const u8> data);
 };
 
-struct StampParseResult {
+struct StampParseResult
+{
     std::optional<StampMeta> meta;
     std::string error;
 };

@@ -2,33 +2,38 @@
 
 #include <cmath>
 
-namespace bq::gen {
+namespace bq::gen
+{
 
-namespace {
+namespace
+{
 
 // 8 unit gradients at 22.5 + 45k degrees. Axis-aligned gradients make ridged noise draw straight
 // creases along lattice lines; offsetting the directions removes those seams.
 constexpr float kC = 0.92387953f, kSn = 0.38268343f;
 constexpr float kGrad2[8][2] = {{kC, kSn}, {kSn, kC}, {-kSn, kC}, {-kC, kSn}, {-kC, -kSn}, {-kSn, -kC}, {kSn, -kC}, {kC, -kSn}};
 constexpr float kGrad3[12][3] = {{1, 1, 0}, {-1, 1, 0}, {1, -1, 0}, {-1, -1, 0}, {1, 0, 1}, {-1, 0, 1},
-                                 {1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
+    {1, 0, -1}, {-1, 0, -1}, {0, 1, 1}, {0, -1, 1}, {0, 1, -1}, {0, -1, -1}};
 
 inline float fade(float t) { return t * t * t * (t * (t * 6.0f - 15.0f) + 10.0f); }
 inline float lerp(float a, float b, float t) { return a + (b - a) * t; }
 
-inline float dot2(u64 seed, i32 ix, i32 iz, float dx, float dz) {
+inline float dot2(u64 seed, i32 ix, i32 iz, float dx, float dz)
+{
     const auto& g = kGrad2[hashCoords(seed, ix, iz) & 7u];
     return g[0] * dx + g[1] * dz;
 }
 
-inline float dot3(u64 seed, i32 ix, i32 iy, i32 iz, float dx, float dy, float dz) {
+inline float dot3(u64 seed, i32 ix, i32 iy, i32 iz, float dx, float dy, float dz)
+{
     const auto& g = kGrad3[(hashCoords(seed, ix, iy, iz) >> 8) % 12u];
     return g[0] * dx + g[1] * dy + g[2] * dz;
 }
 
 } // namespace
 
-float gradient2(u64 seed, float x, float z) {
+float gradient2(u64 seed, float x, float z)
+{
     const float fx0 = std::floor(x), fz0 = std::floor(z);
     const i32 ix = static_cast<i32>(fx0), iz = static_cast<i32>(fz0);
     const float dx = x - fx0, dz = z - fz0;
@@ -40,7 +45,8 @@ float gradient2(u64 seed, float x, float z) {
     return lerp(lerp(n00, n10, u), lerp(n01, n11, u), v) * 1.4142135f;
 }
 
-float gradient3(u64 seed, float x, float y, float z) {
+float gradient3(u64 seed, float x, float y, float z)
+{
     const float fx0 = std::floor(x), fy0 = std::floor(y), fz0 = std::floor(z);
     const i32 ix = static_cast<i32>(fx0), iy = static_cast<i32>(fy0), iz = static_cast<i32>(fz0);
     const float dx = x - fx0, dy = y - fy0, dz = z - fz0;
@@ -53,9 +59,11 @@ float gradient3(u64 seed, float x, float y, float z) {
     return lerp(lerp(x00, x10, v), lerp(x01, x11, v), w);
 }
 
-float fbm2(u64 seed, float x, float z, int octaves, float gain, float lacunarity) {
+float fbm2(u64 seed, float x, float z, int octaves, float gain, float lacunarity)
+{
     float sum = 0.0f, amp = 1.0f, norm = 0.0f, freq = 1.0f;
-    for (int i = 0; i < octaves; ++i) {
+    for (int i = 0; i < octaves; ++i)
+    {
         sum += gradient2(seed + static_cast<u64>(i) * 0x51ED27ull, x * freq, z * freq) * amp;
         norm += amp;
         amp *= gain;
@@ -64,9 +72,11 @@ float fbm2(u64 seed, float x, float z, int octaves, float gain, float lacunarity
     return sum / norm;
 }
 
-float ridged2(u64 seed, float x, float z, int octaves) {
+float ridged2(u64 seed, float x, float z, int octaves)
+{
     float sum = 0.0f, amp = 1.0f, norm = 0.0f, freq = 1.0f, weight = 1.0f;
-    for (int i = 0; i < octaves; ++i) {
+    for (int i = 0; i < octaves; ++i)
+    {
         float n = gradient2(seed + static_cast<u64>(i) * 0x9E37ull, x * freq, z * freq);
         n = 1.0f - (n < 0.0f ? -n : n);
         n *= n;

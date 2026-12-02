@@ -10,7 +10,8 @@
 
 using namespace bq;
 
-TEST_CASE("Cooker: the pack loads the same content, with the same hash, and pre-cooked stamps") {
+TEST_CASE("Cooker: the pack loads the same content, with the same hash, and pre-cooked stamps")
+{
     vfs::AssetSystem assets;
     REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
     std::string err;
@@ -36,7 +37,8 @@ TEST_CASE("Cooker: the pack loads the same content, with the same hash, and pre-
     REQUIRE_MESSAGE(fromPack, err);
     CHECK(fromPack->contentHash == loose->contentHash);
     REQUIRE(fromPack->stamps.stamps().size() == loose->stamps.stamps().size());
-    for (size_t i = 0; i < loose->stamps.stamps().size(); ++i) {
+    for (size_t i = 0; i < loose->stamps.stamps().size(); ++i)
+    {
         const auto& a = loose->stamps.stamps()[i];
         const CookedStamp* b = fromPack->stamps.find(a.meta.id);
         REQUIRE(b);

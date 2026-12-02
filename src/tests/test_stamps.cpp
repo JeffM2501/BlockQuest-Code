@@ -14,7 +14,8 @@
 
 using namespace bq;
 
-TEST_CASE("Stamp layers cook into a body with palette shapes and keep cells") {
+TEST_CASE("Stamp layers cook into a body with palette shapes and keep cells")
+{
     test::TestWorld w(false);
     auto res = loadStamp(test::kTestStampJson, w.blocks);
     REQUIRE_MESSAGE(res.stamp, res.error);
@@ -30,9 +31,11 @@ TEST_CASE("Stamp layers cook into a body with palette shapes and keep cells") {
     CHECK(s.at(3, 3, 2).height() == HeightLevel::Half);
 }
 
-TEST_CASE("Stamp cooking reports authoring mistakes clearly") {
+TEST_CASE("Stamp cooking reports authoring mistakes clearly")
+{
     test::TestWorld w(false);
-    auto cook = [&](const char* json) { return loadStamp(json, w.blocks); };
+    auto cook = [&](const char* json)
+    { return loadStamp(json, w.blocks); };
     // Wrong number of layers.
     auto a = cook(R"({"id":"x","size":[2,2,1],"anchor":[0,0,0],"palette":{"#":"stone"},"layers":[["##"]]})");
     CHECK_FALSE(a.stamp);
@@ -51,14 +54,16 @@ TEST_CASE("Stamp cooking reports authoring mistakes clearly") {
     CHECK_FALSE(cook(R"({"id":"x","size":[1,1,1],"anchor":[0,0,0],"palette":{"#":{"block":"log","shape":"ramp"}},"layers":[["#"]]})").stamp);
     // Marker outside the stamp.
     CHECK_FALSE(cook(R"({"id":"x","size":[1,1,1],"anchor":[0,0,0],"markers":[{"type":"mob_spawn","pos":[3,0,0]}],
-                        "palette":{"#":"stone"},"layers":[["#"]]})").stamp);
+                        "palette":{"#":"stone"},"layers":[["#"]]})")
+            .stamp);
     // Spaces are always "keep".
     auto k = cook(R"({"id":"x","size":[2,1,1],"anchor":[0,0,0],"palette":{"#":"stone"},"layers":[["# "]]})");
     REQUIRE(k.stamp);
     CHECK(k.stamp->at(1, 0, 0) == kStampKeepVoxel);
 }
 
-TEST_CASE("Stamp placement is deterministic and independent of query order") {
+TEST_CASE("Stamp placement is deterministic and independent of query order")
+{
     test::TestWorld w;
     const WorldGenerator a(4242, w.data, w.blocks, w.stamps);
     const WorldGenerator b(4242, w.data, w.blocks, w.stamps);
@@ -80,12 +85,14 @@ TEST_CASE("Stamp placement is deterministic and independent of query order") {
     CHECK(placementDigest(placementsAround(a, 0, 0, 800)) != placementDigest(placementsAround(other, 0, 0, 800)));
 }
 
-TEST_CASE("POIs never overlap and respect their slope limit over a 4 x 4 km area") {
+TEST_CASE("POIs never overlap and respect their slope limit over a 4 x 4 km area")
+{
     test::TestWorld w;
     const WorldGenerator g(9001, w.data, w.blocks, w.stamps);
     const auto pois = placementsAround(g, 0, 0, 2048);
     REQUIRE(pois.size() > 300);
-    for (size_t i = 0; i < pois.size(); ++i) {
+    for (size_t i = 0; i < pois.size(); ++i)
+    {
         const auto& p = pois[i];
         // Footprint + leveling band stays inside the POI's own region.
         const i32 rs = g.placer().regionSize();
@@ -97,30 +104,34 @@ TEST_CASE("POIs never overlap and respect their slope limit over a 4 x 4 km area
         // Natural slope across the footprint is within the stamp's limit.
         float lo = 1e9f, hi = -1e9f;
         for (i32 z = 0; z < p.sizeZ; z += 2)
-            for (i32 x = 0; x < p.sizeX; x += 2) {
+            for (i32 x = 0; x < p.sizeX; x += 2)
+            {
                 const float h = g.shaper().naturalHeight(static_cast<float>(p.minX + x), static_cast<float>(p.minZ + z));
                 lo = std::min(lo, h);
                 hi = std::max(hi, h);
             }
         CHECK(hi - lo <= static_cast<float>(p.stamp->meta.placement.maxSlope) + 1e-3f);
         // Pairwise: expanded footprints are disjoint (cheap check against the next few in scan order).
-        for (size_t j = i + 1; j < std::min(pois.size(), i + 40); ++j) {
+        for (size_t j = i + 1; j < std::min(pois.size(), i + 40); ++j)
+        {
             const auto& q = pois[j];
             const bool apart = p.minX + p.sizeX + r <= q.minX - q.levelingRadius() ||
-                               q.minX + q.sizeX + q.levelingRadius() <= p.minX - r ||
-                               p.minZ + p.sizeZ + r <= q.minZ - q.levelingRadius() ||
-                               q.minZ + q.sizeZ + q.levelingRadius() <= p.minZ - r;
+                q.minX + q.sizeX + q.levelingRadius() <= p.minX - r ||
+                p.minZ + p.sizeZ + r <= q.minZ - q.levelingRadius() ||
+                q.minZ + q.sizeZ + q.levelingRadius() <= p.minZ - r;
             CHECK(apart);
         }
     }
 }
 
-TEST_CASE("Terrain is levelled under a POI and blends smoothly at its edge") {
+TEST_CASE("Terrain is levelled under a POI and blends smoothly at its edge")
+{
     test::TestWorld w;
     const WorldGenerator g(31337, w.data, w.blocks, w.stamps);
     const auto pois = placementsAround(g, 0, 0, 512);
     REQUIRE_FALSE(pois.empty());
-    for (const auto& p : pois) {
+    for (const auto& p : pois)
+    {
         // Inside the footprint the surface is exactly the ground height.
         for (i32 z = p.minZ; z < p.minZ + p.sizeZ; ++z)
             for (i32 x = p.minX; x < p.minX + p.sizeX; ++x)
@@ -128,35 +139,40 @@ TEST_CASE("Terrain is levelled under a POI and blends smoothly at its edge") {
         // Walking outward across the band, neighbouring columns never jump more than the natural
         // terrain does plus one metre (no cliffs created by the blend).
         const i32 z = p.minZ + p.sizeZ / 2;
-        for (i32 x = p.minX + p.sizeX; x < p.minX + p.sizeX + p.levelingRadius() + 2; ++x) {
+        for (i32 x = p.minX + p.sizeX; x < p.minX + p.sizeX + p.levelingRadius() + 2; ++x)
+        {
             const float step = std::abs(g.surfaceHeight(x + 1, z) - g.surfaceHeight(x, z));
             const float natural = std::abs(g.shaper().naturalHeight(static_cast<float>(x + 1), static_cast<float>(z)) -
-                                           g.shaper().naturalHeight(static_cast<float>(x), static_cast<float>(z)));
-            CHECK(step <= natural + 1.0f + std::abs(g.shaper().naturalHeight(static_cast<float>(x), static_cast<float>(z)) -
-                                                    static_cast<float>(p.groundY)) * 0.5f);
+                g.shaper().naturalHeight(static_cast<float>(x), static_cast<float>(z)));
+            CHECK(step <= natural + 1.0f + std::abs(g.shaper().naturalHeight(static_cast<float>(x), static_cast<float>(z)) - static_cast<float>(p.groundY)) * 0.5f);
         }
     }
 }
 
-TEST_CASE("Stamp voxels appear in generated chunks with rotation and foundation") {
+TEST_CASE("Stamp voxels appear in generated chunks with rotation and foundation")
+{
     test::TestWorld w;
     const WorldGenerator g(2024, w.data, w.blocks, w.stamps);
     const auto pois = placementsAround(g, 0, 0, 1024);
     REQUIRE(pois.size() > 10);
     std::set<int> rotationsSeen;
-    for (size_t i = 0; i < 12; ++i) {
+    for (size_t i = 0; i < 12; ++i)
+    {
         const auto& p = pois[i];
         rotationsSeen.insert(p.rotation);
         // Generate the chunks under the POI and compare every stamp voxel.
         for (i32 z = p.minZ; z < p.minZ + p.sizeZ; ++z)
-            for (i32 x = p.minX; x < p.minX + p.sizeX; ++x) {
+            for (i32 x = p.minX; x < p.minX + p.sizeX; ++x)
+            {
                 const ChunkCoord cc = chunkOf(x, 0, z);
                 const auto column = g.generateColumn({cc.x, cc.z});
-                auto at = [&](i32 wy) {
+                auto at = [&](i32 wy)
+                {
                     const i32 ry = wy - kWorldMinY;
                     return column[static_cast<size_t>(ry / kChunkSize)].get(localOf(x), ry % kChunkSize, localOf(z));
                 };
-                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly) {
+                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly)
+                {
                     const Voxel expected = p.voxelAt(x, p.baseY() + ly, z);
                     if (expected != kStampKeepVoxel) CHECK(at(p.baseY() + ly) == expected);
                 }
@@ -166,7 +182,8 @@ TEST_CASE("Stamp voxels appear in generated chunks with rotation and foundation"
                 x += 2; // sample every third column to keep the test fast
             }
         // Markers land inside the rotated footprint at the right height.
-        for (const auto& m : p.markers()) {
+        for (const auto& m : p.markers())
+        {
             CHECK(m.pos.x >= p.minX);
             CHECK(m.pos.x < p.minX + p.sizeX);
             CHECK(m.pos.z >= p.minZ);
@@ -177,15 +194,18 @@ TEST_CASE("Stamp voxels appear in generated chunks with rotation and foundation"
     CHECK(rotationsSeen.size() >= 2);
 }
 
-TEST_CASE("Rotating a stamp rotates ramps with it") {
+TEST_CASE("Rotating a stamp rotates ramps with it")
+{
     test::TestWorld w;
     const WorldGenerator g(2024, w.data, w.blocks, w.stamps);
-    for (const auto& p : placementsAround(g, 0, 0, 1024)) {
+    for (const auto& p : placementsAround(g, 0, 0, 1024))
+    {
         // The roof's first row (z = 0) is ramps rising south in the stamp's own frame.
         // Find that roof voxel in world space and check its orientation turned with the stamp.
         const i32 roofY = p.baseY() + 3;
         for (i32 z = p.minZ; z < p.minZ + p.sizeZ; ++z)
-            for (i32 x = p.minX; x < p.minX + p.sizeX; ++x) {
+            for (i32 x = p.minX; x < p.minX + p.sizeX; ++x)
+            {
                 const Voxel v = p.voxelAt(x, roofY, z);
                 if (v.shape() != VoxelShape::Ramp) continue;
                 const Orientation o = v.orientation();
@@ -195,7 +215,8 @@ TEST_CASE("Rotating a stamp rotates ramps with it") {
     }
 }
 
-TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generates") {
+TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generates")
+{
     vfs::AssetSystem assets;
     REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
     std::string err;
@@ -207,7 +228,8 @@ TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generat
     // Every overworld stamp uses at least one non-full shape (the DoD asks for partial and ramp
     // blocks). Dungeon rooms (Stage 5) are checked in test_dungeon_layout.cpp.
     size_t overworld = 0;
-    for (const auto& s : content->stamps.stamps()) {
+    for (const auto& s : content->stamps.stamps())
+    {
         if (s.meta.isDungeonRoom()) continue;
         ++overworld;
         bool shaped = false;

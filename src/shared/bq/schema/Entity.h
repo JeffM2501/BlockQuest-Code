@@ -6,7 +6,8 @@
 #include <glm/gtc/quaternion.hpp>
 #include <glm/vec3.hpp>
 
-namespace bq {
+namespace bq
+{
 
 using Registry = entt::registry;
 using Entity = entt::entity;
@@ -15,16 +16,19 @@ using Entity = entt::entity;
 // which is process-local). 0 = invalid.
 using NetId = u32;
 
-struct Transform {
+struct Transform
+{
     glm::vec3 position{0.0f};
     glm::quat rotation{1.0f, 0.0f, 0.0f, 0.0f};
 };
 
-struct NetReplicated {
+struct NetReplicated
+{
     NetId netId = 0;
 };
 
-struct PlayerTag {
+struct PlayerTag
+{
     u32 clientId = 0;
 };
 

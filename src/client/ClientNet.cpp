@@ -14,13 +14,16 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::client {
+namespace bq::client
+{
 
-namespace {
+namespace
+{
 
 constexpr float kAvatarDrawDistance = 220.0f;
 
-void putColor(float out[4], u32 rgba, float scale = 1.0f) {
+void putColor(float out[4], u32 rgba, float scale = 1.0f)
+{
     out[0] = static_cast<float>((rgba >> 24) & 0xFF) / 255.0f * scale;
     out[1] = static_cast<float>((rgba >> 16) & 0xFF) / 255.0f * scale;
     out[2] = static_cast<float>((rgba >> 8) & 0xFF) / 255.0f * scale;
@@ -31,10 +34,11 @@ void putColor(float out[4], u32 rgba, float scale = 1.0f) {
 
 bool ClientApp::online() const { return m_online; }
 
-void ClientApp::beginOnlineSession() {
+void ClientApp::beginOnlineSession()
+{
     const auto& w = *m_net.welcome();
     BQ_LOG_INFO("client", "online: entity {} at ({:.1f}, {:.1f}, {:.1f}), seed {}, stream radius {}, fly {}", w.entityId, w.spawnX,
-                w.spawnY, w.spawnZ, w.worldSeed, w.streamRadius, w.allowFly ? "allowed" : "off");
+        w.spawnY, w.spawnZ, w.worldSeed, w.streamRadius, w.allowFly ? "allowed" : "off");
     m_world->setNetworkMode(true);
     startWorld(w.worldSeed);
     m_player = {};
@@ -63,7 +67,8 @@ void ClientApp::beginOnlineSession() {
     m_params = m_baseParams;
 }
 
-void ClientApp::endOnlineSession() {
+void ClientApp::endOnlineSession()
+{
     BQ_LOG_INFO("client", "offline: back to local generation");
     m_online = false;
     m_remotes.clear();
@@ -76,15 +81,18 @@ void ClientApp::endOnlineSession() {
     spawnAt(keep.x, keep.z);
 }
 
-void ClientApp::handleNetMessages(double now) {
+void ClientApp::handleNetMessages(double now)
+{
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const bool allowFly = m_net.welcome() && m_net.welcome()->allowFly;
-    for (const auto& msg : m_net.takeMessagesWithChannels()) {
+    for (const auto& msg : m_net.takeMessagesWithChannels())
+    {
         const net::Packet& p = msg.data;
         auto type = net::peekType(p);
         if (!type) continue;
         std::optional<net::RealmChange> change;
-        switch (m_game.gate.filter(msg.channel, *type, p, change)) {
+        switch (m_game.gate.filter(msg.channel, *type, p, change))
+        {
             case net::RealmGate::Verdict::Drop:
             case net::RealmGate::Verdict::Duplicate: continue;
             case net::RealmGate::Verdict::NewRealm:
@@ -92,9 +100,11 @@ void ClientApp::handleNetMessages(double now) {
                 continue;
             case net::RealmGate::Verdict::Process: break;
         }
-        switch (*type) {
+        switch (*type)
+        {
             case net::MessageType::Snapshot:
-                if (auto s = net::decodeSnapshot(p); s && !m_game.gate.staleSnapshot(s->serverTick)) {
+                if (auto s = net::decodeSnapshot(p); s && !m_game.gate.staleSnapshot(s->serverTick))
+                {
                     ++m_netRates.snapshots;
                     m_lastSnapshotEntities = static_cast<u32>(s->entities.size());
                     m_game.self = s->self;
@@ -102,9 +112,12 @@ void ClientApp::handleNetMessages(double now) {
                     // Server-owned limits: dead / stunned / rooted can't move; dodging needs stamina.
                     m_predictor.limits.immobile = s->self.state & (net::kStateDead | net::kStateStunned);
                     m_predictor.limits.canDodge = s->self.stamina >= 25;
-                    if (m_world->columnReadyAt(s->selfPosition)) {
+                    if (m_world->columnReadyAt(s->selfPosition))
+                    {
                         m_predictor.reconcile(s->selfPosition, s->selfVelocity, s->selfFlags, s->lastInputSeq, collision, m_params, allowFly, &s->self);
-                    } else {
+                    }
+                    else
+                    {
                         // No terrain here yet: take the server's word (nothing to replay against).
                         CharacterState st;
                         st.position = s->selfPosition;
@@ -126,7 +139,8 @@ void ClientApp::handleNetMessages(double now) {
                 if (auto c = net::decodeColumnInfo(p)) m_world->authorize(*c);
                 break;
             case net::MessageType::ChunkData:
-                if (auto c = net::decodeChunkData(p)) {
+                if (auto c = net::decodeChunkData(p))
+                {
                     if (auto chunk = Chunk::deserialize(c->blob)) m_world->applyChunkData(std::move(*chunk));
                     else BQ_LOG_WARN("client", "bad ChunkData ({} bytes)", c->blob.size());
                 }
@@ -136,7 +150,8 @@ void ClientApp::handleNetMessages(double now) {
                     for (const auto& [x, z] : u->columns) m_world->revoke({x, z});
                 break;
             case net::MessageType::ServerCorrection:
-                if (auto c = net::decodeServerCorrection(p)) {
+                if (auto c = net::decodeServerCorrection(p))
+                {
                     BQ_LOG_INFO("client", "server correction to ({:.1f}, {:.1f}, {:.1f})", c->position.x, c->position.y, c->position.z);
                     m_predictor.correct(c->position, c->inputSeq);
                 }
@@ -146,7 +161,8 @@ void ClientApp::handleNetMessages(double now) {
     }
 }
 
-void ClientApp::updateOnlinePlayer(float dt, double now) {
+void ClientApp::updateOnlinePlayer(float dt, double now)
+{
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const bool allowFly = m_net.welcome() && m_net.welcome()->allowFly;
 
@@ -165,20 +181,23 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     // repeated (an unreliable packet can be lost without losing input).
     if (m_inputClock < 0.0) m_inputClock = now;
     int produced = 0;
-    while (now - m_inputClock >= sim::kInputStep && produced < 6) {
+    while (now - m_inputClock >= sim::kInputStep && produced < 6)
+    {
         m_inputClock += sim::kInputStep;
         ++produced;
         if (!m_world->columnReadyAt(m_predictor.state().position)) continue; // hold until our terrain exists
         m_playerPrev = m_player;
         const CharacterState before = m_predictor.state();
         net::InputCommand c = cmd;
-        if (m_game.dodgeQueued) { // exactly one command carries the dodge
+        if (m_game.dodgeQueued)
+        { // exactly one command carries the dodge
             c.buttons |= net::kButtonDodge;
             m_game.dodgeQueued = false;
         }
         m_predictor.addCommand(c, collision, m_params, allowFly);
         noteStep(before, m_predictor.state());
-        if (++m_sinceSend >= 2) {
+        if (++m_sinceSend >= 2)
+        {
             m_net.send(net::Channel::State, net::encode(m_predictor.batch(6)), false);
             m_sinceSend = 0;
         }
@@ -190,11 +209,13 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     for (const auto& cc : m_world->takeChunkRequests()) m_net.send(net::Channel::Stream, net::encode(net::ChunkRequest{cc.x, cc.y, cc.z}));
 
     // Traffic rates, once per second.
-    if (now - m_netRates.since >= 1.0) {
+    if (now - m_netRates.since >= 1.0)
+    {
         const double span = now - m_netRates.since;
         const u64 in = m_net.wireBytesReceived() + 28 * m_net.datagramsReceived();
         const u64 out = m_net.wireBytesSent() + 28 * m_net.datagramsSent();
-        if (m_netRates.since > 0.0) {
+        if (m_netRates.since > 0.0)
+        {
             m_netRates.inKBps = static_cast<float>(static_cast<double>(in - m_netRates.lastIn) / 1024.0 / span);
             m_netRates.outKBps = static_cast<float>(static_cast<double>(out - m_netRates.lastOut) / 1024.0 / span);
             m_netRates.snapshotRate = static_cast<float>(static_cast<double>(m_netRates.snapshots) / span);
@@ -206,16 +227,19 @@ void ClientApp::updateOnlinePlayer(float dt, double now) {
     }
 }
 
-void ClientApp::buildAvatars(FrameView& view, double now) {
+void ClientApp::buildAvatars(FrameView& view, double now)
+{
     // One avatar: body, head, facing nub, then gear boxes. False when the instance budget is full.
-    auto avatar = [&](const glm::vec3& pos, float yaw, u32 color, const net::EntityAppearance* look) {
+    auto avatar = [&](const glm::vec3& pos, float yaw, u32 color, const net::EntityAppearance* look)
+    {
         size_t gearBoxes = 0;
         if (look)
             for (const auto& slot : look->slots)
                 for (const auto& part : slot.parts)
                     if (const PartDef* pd = m_content.items.partByHash(part.part)) gearBoxes += pd->visuals.size();
         if (view.avatars.size() + 3 + gearBoxes > kMaxAvatarInstances) return false;
-        auto part = [&](glm::vec3 offset, glm::vec3 size, float shade) {
+        auto part = [&](glm::vec3 offset, glm::vec3 size, float shade)
+        {
             AvatarInstance a{};
             a.posYaw[0] = pos.x;
             a.posYaw[1] = pos.y;
@@ -238,7 +262,8 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
     };
 
     // Our own body in third person, at the smoothed position the camera follows.
-    if (m_thirdPerson && !m_cameraOverride && m_spawned) {
+    if (m_thirdPerson && !m_cameraOverride && m_spawned)
+    {
         const net::EntityAppearance* look = nullptr;
         if (m_online && m_net.welcome())
             if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) look = &it->second;
@@ -248,10 +273,12 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
     if (m_online) addCombatAvatars(view, now);
     if (!m_online && m_remotes.entities().empty()) return;
     m_remotes.update(now);
-    for (const auto& [id, e] : m_remotes.entities()) {
+    for (const auto& [id, e] : m_remotes.entities())
+    {
         const auto& s = e.current;
         if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
-        if (e.kind == net::EntityKind::Creature) {
+        if (e.kind == net::EntityKind::Creature)
+        {
             // Creatures: one box their size, a head and a facing nub. Red while winding up a swing,
             // dark and flattened when dead.
             const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
@@ -261,8 +288,10 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
             const bool windup = e.state & net::kStateWindup;
             const auto flash = m_game.hitFlash.find(id);
             const bool hit = flash != m_game.hitFlash.end() && now - flash->second < 0.15 && m_frameTime - flash->second < 0.15;
-            const u32 color = hit ? 0xFF6050FF : windup ? 0xD8402CFF : e.color;
-            auto box = [&](glm::vec3 offset, glm::vec3 size, float shade) {
+            const u32 color = hit ? 0xFF6050FF : windup ? 0xD8402CFF :
+                                                          e.color;
+            auto box = [&](glm::vec3 offset, glm::vec3 size, float shade)
+            {
                 AvatarInstance a{};
                 a.posYaw[0] = s.position.x;
                 a.posYaw[1] = s.position.y;
@@ -277,9 +306,12 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
                 putColor(a.color, color, dead ? shade * 0.35f : shade);
                 view.avatars.push_back(a);
             };
-            if (dead) {
+            if (dead)
+            {
                 box({0.0f, 0.2f, 0.0f}, {sz.x, 0.4f, sz.y * 0.8f}, 1.0f);
-            } else {
+            }
+            else
+            {
                 const float bodyH = sz.y * 0.78f, headH = sz.y - bodyH;
                 box({0.0f, bodyH * 0.5f, 0.0f}, {sz.x, bodyH, sz.z * 0.8f}, 1.0f);
                 box({0.0f, bodyH + headH * 0.5f, 0.0f}, {sz.x * 0.6f, headH, sz.z * 0.6f}, 1.15f);
@@ -297,7 +329,8 @@ void ClientApp::buildAvatars(FrameView& view, double now) {
 // Avatar attach points in entity space (feet at the origin, facing -Z, +X = right hand side).
 // Part visual boxes (data/items/parts.json) are offset from these. Stage 7 replaces the boxes with
 // models driven by the same appearance data.
-static glm::vec3 attachPoint(const std::string& name) {
+static glm::vec3 attachPoint(const std::string& name)
+{
     if (name == "head") return {0.0f, 1.62f, 0.0f};
     if (name == "neck") return {0.0f, 1.38f, -0.05f};
     if (name == "chest") return {0.0f, 1.05f, 0.0f};
@@ -310,15 +343,19 @@ static glm::vec3 attachPoint(const std::string& name) {
     return {0.0f, 1.0f, 0.0f};
 }
 
-void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const {
+void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const
+{
     const ItemDatabase& db = m_content.items;
-    for (const auto& slot : look.slots) {
+    for (const auto& slot : look.slots)
+    {
         const float upgradeGlow = 1.0f + 0.05f * static_cast<float>(slot.upgrade);
-        for (const auto& part : slot.parts) {
+        for (const auto& part : slot.parts)
+        {
             const PartDef* pd = db.partByHash(part.part);
             const MaterialDef* m = db.materialByHash(part.material);
             if (!pd || !m) continue;
-            for (const auto& box : pd->visuals) {
+            for (const auto& box : pd->visuals)
+            {
                 if (out.size() >= kMaxAvatarInstances) return;
                 const glm::vec3 o = attachPoint(box.attach) + box.offset;
                 AvatarInstance a{};
@@ -339,11 +376,13 @@ void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec
     }
 }
 
-void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const {
+void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const
+{
     if (m_game.appearances.empty()) return;
     struct Cand { float d2; GpuPointLight light; };
     std::vector<Cand> cands;
-    auto add = [&](const glm::vec3& feet, const net::EntityAppearance& a) {
+    auto add = [&](const glm::vec3& feet, const net::EntityAppearance& a)
+    {
         if (!a.light || a.lightRadius <= 0.0f) return;
         const glm::vec3 p = feet + glm::vec3(0.0f, 1.3f, 0.0f);
         const glm::vec3 d = p - eye;
@@ -364,7 +403,8 @@ void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::v
     if (m_online && m_net.welcome())
         if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) add(m_player.position, it->second);
     if (cands.empty()) return;
-    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b) { return a.d2 < b.d2; });
+    std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)
+        { return a.d2 < b.d2; });
     // Player glows go first (they move, so they matter more than distant torches); the farthest
     // block lights make room.
     std::vector<GpuPointLight> merged;
@@ -374,12 +414,14 @@ void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::v
     lights = std::move(merged);
 }
 
-void ClientApp::drawNameTags(const FrameView& view) {
+void ClientApp::drawNameTags(const FrameView& view)
+{
     if (m_remotes.entities().empty()) return;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
     struct Tag { float d; ImVec2 pos; const std::string* name; const sim::RemoteEntity* e; };
     std::vector<Tag> tags;
-    for (const auto& [id, e] : m_remotes.entities()) {
+    for (const auto& [id, e] : m_remotes.entities())
+    {
         float top = 2.15f;
         if (e.kind == net::EntityKind::Creature)
             if (const CreatureDef* def = m_content.combat.creatureByHash(e.archetype)) top = def->size.y + 0.35f;
@@ -395,13 +437,14 @@ void ClientApp::drawNameTags(const FrameView& view) {
     }
     // Nearest first (drawn last, on top) - except the current target, which always goes on top.
     const net::NetId focus = m_game.currentTarget;
-    std::sort(tags.begin(), tags.end(), [focus](const Tag& a, const Tag& b) {
+    std::sort(tags.begin(), tags.end(), [focus](const Tag& a, const Tag& b)
+        {
         const bool af = a.e->id == focus, bf = b.e->id == focus;
-        return af != bf ? af : a.d < b.d;
-    });
+        return af != bf ? af : a.d < b.d; });
     if (tags.size() > 32) tags.resize(32);
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
-    for (auto it = tags.rbegin(); it != tags.rend(); ++it) { // far first, near on top
+    for (auto it = tags.rbegin(); it != tags.rend(); ++it)
+    { // far first, near on top
         const sim::RemoteEntity& e = *it->e;
         const bool creature = e.kind == net::EntityKind::Creature;
         const std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + ")" : *it->name;
@@ -414,12 +457,14 @@ void ClientApp::drawNameTags(const FrameView& view) {
         // The current target's nameplate is framed (red enemy, green ally); hover gets a thin yellow one.
         if (e.id == m_game.currentTarget)
             dl->AddRect({a.x - 2.0f, a.y - 2.0f}, {a.x + ts.x + 10.0f, a.y + ts.y + 6.0f + (bar ? bh + 5.0f : 0.0f)},
-                        creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
+                creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
         else if (e.id == m_game.softTarget)
             dl->AddRect({a.x - 1.0f, a.y - 1.0f}, {a.x + ts.x + 9.0f, a.y + ts.y + 5.0f + (bar ? bh + 5.0f : 0.0f)}, IM_COL32(255, 220, 90, 180), 3.0f);
-        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : creature ? IM_COL32(255, 190, 150, 240) : IM_COL32(255, 255, 255, 230);
+        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : creature ? IM_COL32(255, 190, 150, 240) :
+                                                                                                    IM_COL32(255, 255, 255, 230);
         dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
-        if (bar) {
+        if (bar)
+        {
             const ImVec2 b0{it->pos.x - bw * 0.5f, a.y + ts.y + 5.0f};
             const float frac = static_cast<float>(e.health) / 255.0f;
             dl->AddRectFilled(b0, {b0.x + bw, b0.y + bh}, IM_COL32(20, 20, 20, 200), 2.0f);
@@ -428,20 +473,21 @@ void ClientApp::drawNameTags(const FrameView& view) {
     }
 }
 
-void ClientApp::drawNetworkPanel() {
+void ClientApp::drawNetworkPanel()
+{
     if (!m_online) return;
     ImGui::SeparatorText("Network (server-authoritative)");
     const auto& ps = m_predictor.stats();
     const auto& vs = m_world->verifyStats();
     ImGui::Text("RTT %u ms | snapshots %.0f/s | down %.1f KB/s, up %.1f KB/s", m_net.roundTripMs(), m_netRates.snapshotRate,
-                m_netRates.inKBps, m_netRates.outKBps);
+        m_netRates.inKBps, m_netRates.outKBps);
     ImGui::Text("Players in view: %zu (last snapshot updated %u) | avatars drawn %u", m_remotes.entities().size(),
-                m_lastSnapshotEntities, m_renderer.stats().avatars);
+        m_lastSnapshotEntities, m_renderer.stats().avatars);
     ImGui::Text("Prediction: %zu unacked inputs, %llu corrections, %llu snaps, last error %.3f m (max %.2f)", m_predictor.pending(),
-                static_cast<unsigned long long>(ps.corrections), static_cast<unsigned long long>(ps.snaps), ps.lastError, ps.maxError);
+        static_cast<unsigned long long>(ps.corrections), static_cast<unsigned long long>(ps.snaps), ps.lastError, ps.maxError);
     ImGui::Text("Chunk stream: %llu columns announced, %llu verified by hash, %llu mismatched, %llu chunks downloaded",
-                static_cast<unsigned long long>(vs.announced), static_cast<unsigned long long>(vs.verified),
-                static_cast<unsigned long long>(vs.mismatched), static_cast<unsigned long long>(vs.downloaded));
+        static_cast<unsigned long long>(vs.announced), static_cast<unsigned long long>(vs.verified),
+        static_cast<unsigned long long>(vs.mismatched), static_cast<unsigned long long>(vs.downloaded));
 }
 
 } // namespace bq::client

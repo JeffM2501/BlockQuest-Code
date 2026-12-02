@@ -12,9 +12,11 @@
 #include <glm/vec2.hpp>
 #include <glm/vec3.hpp>
 
-namespace bq {
+namespace bq
+{
 
-struct CharacterParams {
+struct CharacterParams
+{
     float halfWidth = 0.3f;   // 0.6 m wide
     float height = 1.8f;
     float eyeHeight = 1.62f;
@@ -28,7 +30,8 @@ struct CharacterParams {
     float airControl = 0.15f; // fraction of ground acceleration in the air
 };
 
-struct CharacterState {
+struct CharacterState
+{
     glm::vec3 position{0.0f}; // feet, centre of the footprint
     glm::vec3 velocity{0.0f};
     bool onGround = false;
@@ -39,7 +42,8 @@ struct CharacterState {
     glm::vec2 dodgeDir{0.0f}; // world x / z, unit length
 };
 
-struct CharacterInput {
+struct CharacterInput
+{
     glm::vec2 move{0.0f}; // x = strafe right, y = forward; length <= 1
     float yaw = 0.0f;     // radians, 0 = facing north (-Z), positive turns right (toward +X)
     bool jump = false;
@@ -51,7 +55,7 @@ struct CharacterInput {
 Aabb characterBox(const glm::vec3& feet, const CharacterParams& p);
 
 void stepCharacter(CharacterState& state, const CharacterInput& input, float dt, const VoxelCollision& world,
-                   const CharacterParams& params = {});
+    const CharacterParams& params = {});
 
 // Facing vectors for a yaw angle (horizontal, unit length).
 glm::vec3 yawForward(float yaw);

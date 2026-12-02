@@ -10,9 +10,11 @@
 #include <string>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-enum class GameEvent : u8 {
+enum class GameEvent : u8
+{
     OnItemGathered,   // {player, item, count, node, x, y, z}
     OnItemCrafted,    // {player, item, recipe, station, kind}
     // Reserved for later stages (accepted by bq.events.on now, emitted from Stage 4+):
@@ -36,7 +38,8 @@ enum class GameEvent : u8 {
 const char* nameOf(GameEvent e);
 std::vector<std::string> gameEventNames();
 
-class EventBus {
+class EventBus
+{
 public:
     using Handler = std::function<void(const script::ScriptTable&)>;
 

@@ -6,9 +6,11 @@
 #include <string>
 #include <string_view>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-struct VirtualPath {
+struct VirtualPath
+{
     std::string mount;
     std::string path;
 

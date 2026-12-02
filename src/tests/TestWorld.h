@@ -10,12 +10,15 @@
 #include <string>
 #include <unordered_map>
 
-namespace test {
+namespace test
+{
 
 // Sparse voxel grid for collision/mesher tests.
-struct GridSampler : bq::VoxelSampler {
+struct GridSampler : bq::VoxelSampler
+{
     std::unordered_map<bq::ChunkCoord, bq::Voxel, bq::ChunkCoordHash> cells;
-    bq::Voxel voxelAt(bq::i32 x, bq::i32 y, bq::i32 z) const override {
+    bq::Voxel voxelAt(bq::i32 x, bq::i32 y, bq::i32 z) const override
+    {
         auto it = cells.find(bq::ChunkCoord{x, y, z});
         return it == cells.end() ? bq::Voxel::air() : it->second;
     }
@@ -53,12 +56,14 @@ inline const char* kTestStampJson = R"({
   ]
 })";
 
-struct TestWorld {
+struct TestWorld
+{
     bq::BlockRegistry blocks;
     bq::WorldGenData data;
     bq::StampLibrary stamps;
 
-    explicit TestWorld(bool withStamps = true) {
+    explicit TestWorld(bool withStamps = true)
+    {
         auto defs = bq::parseBlockDefs(kTestBlocksJson);
         REQUIRE(defs.ok());
         blocks = bq::BlockRegistry(defs.items);
@@ -82,7 +87,8 @@ struct TestWorld {
         std::string err;
         REQUIRE(data.resolve(blocks, &err));
 
-        if (withStamps) {
+        if (withStamps)
+        {
             auto res = bq::loadStamp(kTestStampJson, blocks);
             REQUIRE_MESSAGE(res.stamp, res.error);
             stamps.add(std::move(*res.stamp));

@@ -23,9 +23,11 @@
 #include <fstream>
 #include <sstream>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-namespace {
+namespace
+{
 
 constexpr i32 kStationReach = 4; // blocks: a recipe's station must be this close
 
@@ -34,17 +36,19 @@ net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { retur
 
 } // namespace
 
-std::vector<ItemStack> demoStarterKit() {
+std::vector<ItemStack> demoStarterKit()
+{
     // Placeables first, so the default action bar lists them in this order.
-    return {{"workbench", {}, 1},  {"forge", {}, 1},        {"runeforge", {}, 1},       {"campfire_kit", {}, 2},
-            {"lantern_kit", {}, 2},
-            {"oak_log", {}, 16},   {"pine_log", {}, 8},     {"iron_ore", {}, 24},       {"copper_ore", {}, 12},
-            {"coal", {}, 32},      {"clay", {}, 8},         {"hide", {}, 8},            {"flax", {}, 6},
-            {"amethyst_shard", {}, 8}, {"sapphire", {}, 2}, {"ruby", {}, 2},
-            {"rune_swift", {}, 1}, {"rune_glowing", {}, 1}};
+    return {{"workbench", {}, 1}, {"forge", {}, 1}, {"runeforge", {}, 1}, {"campfire_kit", {}, 2},
+        {"lantern_kit", {}, 2},
+        {"oak_log", {}, 16}, {"pine_log", {}, 8}, {"iron_ore", {}, 24}, {"copper_ore", {}, 12},
+        {"coal", {}, 32}, {"clay", {}, 8}, {"hide", {}, 8}, {"flax", {}, 6},
+        {"amethyst_shard", {}, 8}, {"sapphire", {}, 2}, {"ruby", {}, 2},
+        {"rune_swift", {}, 1}, {"rune_glowing", {}, 1}};
 }
 
-void GameServer::initGameplay() {
+void GameServer::initGameplay()
+{
     if (!m_cfg.vfs) return;
     m_scripts = std::make_unique<script::ScriptHost>(*m_cfg.vfs);
     m_scripts->setKnownEvents(gameEventNames());
@@ -55,7 +59,8 @@ void GameServer::initGameplay() {
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
-    for (const auto& f : files) {
+    for (const auto& f : files)
+    {
         if (!f.ends_with(".lua") || f.find("/scripts/client/") != std::string::npos || f.find("/scripts/lib/") != std::string::npos) continue;
         if (m_scripts->loadScript(f)) ++loaded;
     }
@@ -65,7 +70,8 @@ void GameServer::initGameplay() {
     BQ_LOG_INFO("server", "scripts: {} loaded, {} event handlers{}", loaded, handlers, m_cfg.scriptHotReload ? ", hot reload on" : "");
 }
 
-GameServer::Player* GameServer::playerByEntity(net::NetId id) {
+GameServer::Player* GameServer::playerByEntity(net::NetId id)
+{
     auto it = m_byEntity.find(id);
     if (it == m_byEntity.end()) return nullptr;
     auto p = m_players.find(it->second);
@@ -73,28 +79,33 @@ GameServer::Player* GameServer::playerByEntity(net::NetId id) {
 }
 
 const Inventory* GameServer::inventoryOf(net::NetId id) const { return const_cast<GameServer*>(this)->inventoryOf(id); }
-Inventory* GameServer::inventoryOf(net::NetId id) {
+Inventory* GameServer::inventoryOf(net::NetId id)
+{
     Player* p = playerByEntity(id);
     return p ? &p->inv : nullptr;
 }
-const StatMap* GameServer::statsOf(net::NetId id) const {
+const StatMap* GameServer::statsOf(net::NetId id) const
+{
     Player* p = const_cast<GameServer*>(this)->playerByEntity(id);
     return p ? &p->stats : nullptr;
 }
-const ActionBar* GameServer::actionBarOf(net::NetId id) const {
+const ActionBar* GameServer::actionBarOf(net::NetId id) const
+{
     Player* p = const_cast<GameServer*>(this)->playerByEntity(id);
     return p ? &p->bar : nullptr;
 }
 
 void GameServer::message(Player& p, std::string text) { p.pendingMessages.push_back(std::move(text)); }
 
-void GameServer::bindScriptApi() {
+void GameServer::bindScriptApi()
+{
     sol::state& lua = m_scripts->lua();
     sol::table bq = lua["bq"];
     const ItemDatabase& db = m_content.items;
 
     // bq.player(id) -> { id, name, x, y, z, stats = {...} } or nil
-    bq.set_function("player", [this](sol::this_state s, double id) -> sol::object {
+    bq.set_function("player", [this](sol::this_state s, double id) -> sol::object
+        {
         sol::state_view L(s);
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) return sol::make_object(L, sol::lua_nil);
@@ -107,40 +118,40 @@ void GameServer::bindScriptApi() {
         sol::table st = L.create_table();
         for (const auto& [k, v] : p->stats) st[k] = v;
         t["stats"] = st;
-        return t;
-    });
+        return t; });
     // bq.give(id, item, n [, variant]) -> leftover that didn't fit
-    bq.set_function("give", [this, &db](double id, const std::string& item, double n, sol::optional<std::string> variant) -> double {
+    bq.set_function("give", [this, &db](double id, const std::string& item, double n, sol::optional<std::string> variant) -> double
+        {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) throw sol::error("bq.give: no player " + std::to_string(static_cast<long long>(id)));
         const std::string var = variant.value_or("");
         const bool known = var.empty() ? db.item(item) != nullptr : (db.part(item) && db.material(var));
         if (!known) throw sol::error("bq.give: unknown item '" + item + (var.empty() ? "" : ":" + var) + "'");
         if (n < 1 || n > 10000) throw sol::error("bq.give: count must be 1..10000");
-        return static_cast<double>(p->inv.add({item, var, static_cast<u32>(n)}, db));
-    });
+        return static_cast<double>(p->inv.add({item, var, static_cast<u32>(n)}, db)); });
     // bq.take(id, item, n) -> true if exactly n were removed
-    bq.set_function("take", [this](double id, const std::string& item, double n) -> bool {
+    bq.set_function("take", [this](double id, const std::string& item, double n) -> bool
+        {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
-        return p && n >= 1 && p->inv.take(item, {}, static_cast<u32>(n));
-    });
-    bq.set_function("count", [this](double id, const std::string& item) -> double {
+        return p && n >= 1 && p->inv.take(item, {}, static_cast<u32>(n)); });
+    bq.set_function("count", [this](double id, const std::string& item) -> double
+        {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
-        return p ? static_cast<double>(p->inv.count(item)) : 0.0;
-    });
+        return p ? static_cast<double>(p->inv.count(item)) : 0.0; });
     // bq.hasAffix(id, affix) -> number of equipped pieces carrying it
-    bq.set_function("hasAffix", [this](double id, const std::string& affix) -> double {
+    bq.set_function("hasAffix", [this](double id, const std::string& affix) -> double
+        {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) return 0.0;
         double n = 0;
         for (const GearInstance* g : p->inv.equipped()) n += static_cast<double>(std::count(g->affixes.begin(), g->affixes.end(), affix));
-        return n;
-    });
-    bq.set_function("message", [this](double id, const std::string& text) {
-        if (Player* p = playerByEntity(static_cast<net::NetId>(id))) message(*p, text.substr(0, 256));
-    });
+        return n; });
+    bq.set_function("message", [this](double id, const std::string& text)
+        {
+        if (Player* p = playerByEntity(static_cast<net::NetId>(id))) message(*p, text.substr(0, 256)); });
     // bq.item(id) -> read-only item data { id, name, category, max_stack } or nil
-    bq.set_function("item", [&db](sol::this_state s, const std::string& id) -> sol::object {
+    bq.set_function("item", [&db](sol::this_state s, const std::string& id) -> sol::object
+        {
         sol::state_view L(s);
         const StackItemDef* d = db.item(id);
         if (!d) return sol::make_object(L, sol::lua_nil);
@@ -150,21 +161,23 @@ void GameServer::bindScriptApi() {
         t["name"] = d->name;
         t["category"] = kCats[static_cast<int>(d->category)];
         t["max_stack"] = d->maxStack;
-        return t;
-    });
+        return t; });
 }
 
-void GameServer::initPlayerItems(Player& p) {
+void GameServer::initPlayerItems(Player& p)
+{
     p.params = m_simCfg.params;
     p.stationsPending = m_cfg.spawnStations;
     for (const auto& s : m_cfg.starterKit) p.inv.add(s, m_content.items);
-    if (m_cfg.demoGear) {
+    if (m_cfg.demoGear)
+    {
         // A full set in one of three material schemes, so crowds show the appearance variety.
         static const char* kMetals[] = {"iron", "copper", "steel"};
         static const char* kGems[] = {"ruby", "sapphire", "amethyst"};
         const int k = static_cast<int>(p.id % 3);
         const std::string metal = kMetals[k], gem = kGems[k];
-        auto gear = [&](const char* id, std::vector<GearPartInstance> parts, std::vector<std::string> affixes = {}) {
+        auto gear = [&](const char* id, std::vector<GearPartInstance> parts, std::vector<std::string> affixes = {})
+        {
             GearInstance g;
             g.uid = m_nextGearUid++;
             g.gear = id;
@@ -188,7 +201,8 @@ void GameServer::initPlayerItems(Player& p) {
     loadCharacter(p); // after the starter kit: a new character's bar lists the props it carries
 }
 
-bool GameServer::nearStation(const Player& p, const std::string& block) const {
+bool GameServer::nearStation(const Player& p, const std::string& block) const
+{
     if (block.empty()) return true;
     const auto id = m_content.blockRegistry.find(block);
     if (!id) return false;
@@ -201,53 +215,65 @@ bool GameServer::nearStation(const Player& p, const std::string& block) const {
     return false;
 }
 
-void GameServer::handleAction(Player& p, const net::PlayerAction& a) {
+void GameServer::handleAction(Player& p, const net::PlayerAction& a)
+{
     net::ActionResult r = runAction(p, a);
     if (!r.ok) BQ_LOG_DEBUG("server", "{}: {} failed: {}", p.name, net::nameOf(a.kind), r.message);
     m_host.send(p.clientId, net::Channel::Control, net::encode(r), true);
 }
 
-net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
+net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
+{
     const ItemDatabase& db = m_content.items;
     Inventory& inv = p.inv;
-    auto crafted = [&](const std::string& item, const std::string& recipe, const std::string& station, const char* kind) {
-        m_events.emit(GameEvent::OnItemCrafted, {{"player", static_cast<double>(p.id)}, {"item", item}, {"recipe", recipe},
-                                                 {"station", station}, {"kind", std::string(kind)}});
+    auto crafted = [&](const std::string& item, const std::string& recipe, const std::string& station, const char* kind)
+    {
+        m_events.emit(GameEvent::OnItemCrafted, {{"player", static_cast<double>(p.id)}, {"item", item}, {"recipe", recipe}, {"station", station}, {"kind", std::string(kind)}});
     };
-    auto needStation = [&](const std::string& block) -> std::string {
+    auto needStation = [&](const std::string& block) -> std::string
+    {
         if (nearStation(p, block)) return {};
         const auto id = m_content.blockRegistry.find(block);
         return "needs a " + (id ? block : std::string("station")) + " within " + std::to_string(kStationReach) + " blocks";
     };
 
-    switch (a.kind) {
-        case net::ActionKind::Move: {
+    switch (a.kind)
+    {
+        case net::ActionKind::Move:
+        {
             auto e = inv.move(a.intAt(0, -1), a.intAt(1, -1), static_cast<u32>(std::max(0, a.intAt(2))), db);
             return e.empty() ? done(a) : fail(a, e);
         }
-        case net::ActionKind::Equip: {
+        case net::ActionKind::Equip:
+        {
             auto e = inv.equip(a.intAt(0, -1), db);
             return e.empty() ? done(a) : fail(a, e);
         }
-        case net::ActionKind::Unequip: {
+        case net::ActionKind::Unequip:
+        {
             auto e = inv.unequip(a.intAt(0, -1));
             return e.empty() ? done(a) : fail(a, e);
         }
-        case net::ActionKind::Discard: {
+        case net::ActionKind::Discard:
+        {
             const int ref = a.intAt(0, -1);
             if (!Inventory::valid(ref)) return fail(a, "invalid slot");
             SlotContent& c = inv.at(ref);
-            if (auto* s = std::get_if<ItemStack>(&c); s && a.intAt(1) > 0 && static_cast<u32>(a.intAt(1)) < s->count) {
+            if (auto* s = std::get_if<ItemStack>(&c); s && a.intAt(1) > 0 && static_cast<u32>(a.intAt(1)) < s->count)
+            {
                 ItemStack keep = *s;
                 keep.count -= static_cast<u32>(a.intAt(1));
                 inv.set(ref, keep);
-            } else {
+            }
+            else
+            {
                 if (std::holds_alternative<std::monostate>(c)) return fail(a, "nothing there");
                 inv.set(ref, std::monostate{});
             }
             return done(a);
         }
-        case net::ActionKind::Refine: {
+        case net::ActionKind::Refine:
+        {
             const RecipeDef* r = db.recipe(a.strAt(0));
             if (!r) return fail(a, "unknown recipe");
             if (auto e = needStation(r->station); !e.empty()) return fail(a, e);
@@ -256,14 +282,16 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             crafted(r->outputs.front().item, r->id, r->station, "refine");
             return done(a, "Crafted " + res.produced);
         }
-        case net::ActionKind::CraftPart: {
+        case net::ActionKind::CraftPart:
+        {
             if (auto e = needStation("workbench"); !e.empty()) return fail(a, e);
             auto res = craftPart(inv, db, a.strAt(0), a.strAt(1));
             if (!res.ok) return fail(a, res.error);
             crafted(a.strAt(0), "part", "workbench", "part");
             return done(a, "Crafted " + res.produced);
         }
-        case net::ActionKind::Assemble: {
+        case net::ActionKind::Assemble:
+        {
             if (auto e = needStation("workbench"); !e.empty()) return fail(a, e);
             auto res = assemble(inv, db, a.strAt(0), a.ints, m_nextGearUid);
             if (!res.ok) return fail(a, res.error);
@@ -271,7 +299,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             crafted(a.strAt(0), "assemble", "workbench", "assemble");
             return done(a, "Assembled " + res.produced);
         }
-        case net::ActionKind::Upgrade: {
+        case net::ActionKind::Upgrade:
+        {
             if (auto e = needStation("forge"); !e.empty()) return fail(a, e);
             const int ref = a.intAt(0, -1);
             auto res = upgrade(inv, db, ref);
@@ -279,7 +308,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             if (const GearInstance* g = inv.gearAt(ref)) crafted(g->gear, "upgrade", "forge", "upgrade");
             return done(a, "Upgraded to " + res.produced);
         }
-        case net::ActionKind::Affix: {
+        case net::ActionKind::Affix:
+        {
             if (auto e = needStation("runeforge"); !e.empty()) return fail(a, e);
             const int ref = a.intAt(0, -1);
             auto res = applyAffix(inv, db, ref, a.intAt(1, -1));
@@ -287,7 +317,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             if (const GearInstance* g = inv.gearAt(ref)) crafted(g->gear, "affix", "runeforge", "affix");
             return done(a, "Applied " + res.produced);
         }
-        case net::ActionKind::SetBarSlot: {
+        case net::ActionKind::SetBarSlot:
+        {
             const int slot = a.intAt(0, -1);
             if (slot < 0 || slot >= kActionBarSlots) return fail(a, "invalid bar slot");
             const auto kind = barKindFromString(a.strAt(0));
@@ -300,7 +331,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             saveCharacter(p);
             return done(a);
         }
-        case net::ActionKind::SwapBarSlots: {
+        case net::ActionKind::SwapBarSlots:
+        {
             const int x = a.intAt(0, -1), y = a.intAt(1, -1);
             if (x < 0 || y < 0 || x >= kActionBarSlots || y >= kActionBarSlots) return fail(a, "invalid bar slot");
             if (x == y) return done(a);
@@ -309,13 +341,15 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             saveCharacter(p);
             return done(a);
         }
-        case net::ActionKind::Respawn: {
+        case net::ActionKind::Respawn:
+        {
             const Combatant* c = combatantOf(p.id);
             if (!c || c->alive()) return fail(a, "You're not dead");
             respawnPlayer(p);
             return done(a);
         }
-        case net::ActionKind::SpawnCreature: {
+        case net::ActionKind::SpawnCreature:
+        {
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
             const CreatureDef* def = m_content.combat.creature(a.strAt(0));
             if (!def) return fail(a, "Unknown creature '" + a.strAt(0) + "'");
@@ -332,14 +366,16 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             if (realmOf(p).overworld()) return {a.requestId, false, "You're not in a dungeon"};
             leaveInstance(p);
             return {a.requestId, true, {}};
-        case net::ActionKind::JoinInstance: {
+        case net::ActionKind::JoinInstance:
+        {
             // Party members may follow each other in from anywhere (Stage 6A); Dev servers let anyone.
             Player* target = playerByName(a.strAt(0));
             const bool partyMate = target && p.party && target->party == p.party;
             if (!m_cfg.devCommands && !partyMate) return {a.requestId, false, "You can only join your own party"};
             if (partyMate && !realmOf(p).overworld()) return {a.requestId, false, "Leave this dungeon first"};
             for (auto& [_, other] : m_players)
-                if (&other == target && !realmOf(other).overworld()) {
+                if (&other == target && !realmOf(other).overworld())
+                {
                     p.returnPos = p.sim.state.position;
                     movePlayerToRealm(p, other.realm, other.sim.state.position);
                     return {a.requestId, true, {}};
@@ -375,9 +411,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
     return fail(a, "unknown action");
 }
 
-void GameServer::syncPlayerItems(Player& p) {
+void GameServer::syncPlayerItems(Player& p)
+{
     const ItemDatabase& db = m_content.items;
-    if (!p.inventorySent) {
+    if (!p.inventorySent)
+    {
         net::InventoryUpdate full;
         full.full = true;
         for (int i = 0; i < kInventorySlots; ++i)
@@ -387,30 +425,38 @@ void GameServer::syncPlayerItems(Player& p) {
         m_host.send(p.clientId, net::Channel::Control, net::encode(full), true);
         p.inv.takeDirty();
         p.inventorySent = true;
-    } else if (auto dirty = p.inv.takeDirty(); !dirty.empty()) {
+    }
+    else if (auto dirty = p.inv.takeDirty(); !dirty.empty())
+    {
         p.inventorySaveDirty = true; // any inventory change is saved with the next flush
         net::InventoryUpdate delta;
-        for (int ref : dirty) {
+        for (int ref : dirty)
+        {
             delta.slots.push_back({ref, p.inv.at(ref)});
             if (Inventory::isEquip(ref)) p.statsDirty = true;
         }
         m_host.send(p.clientId, net::Channel::Control, net::encode(delta), true);
     }
 
-    if (p.statsDirty) {
+    if (p.statsDirty)
+    {
         p.statsDirty = false;
         p.stats = playerStats(baseStatsFor(p), p.inv, db, m_scripts.get());
-        if (Combatant* c = combatantOf(p.id)) {
+        if (Combatant* c = combatantOf(p.id))
+        {
             // Final stats = these + status modifiers; also scales movement and goes to the owner.
             c->baseStats = p.stats;
             const bool fresh = c->statsVersion == ~0u;
             refreshCombatStats(*c, &p);
-            if (fresh) {
+            if (fresh)
+            {
                 c->vitals.health = c->vitals.maxHealth;
                 c->vitals.stamina = c->vitals.maxStamina;
                 c->vitals.mana = c->vitals.maxMana;
             }
-        } else {
+        }
+        else
+        {
             p.params = scaledParams(m_simCfg.params, static_cast<float>(p.stats["move_speed"]), static_cast<float>(p.stats["jump_power"]));
             net::PlayerStats ps;
             for (const auto& [k, v] : p.stats) ps.stats[k] = static_cast<f32>(v);
@@ -418,7 +464,8 @@ void GameServer::syncPlayerItems(Player& p) {
         }
 
         auto look = net::appearanceOf(p.id, p.inv, playerGlow(p.inv, db), static_cast<f32>(p.stats["light_radius"]));
-        if (look != p.appearanceData || p.appearance.empty()) {
+        if (look != p.appearanceData || p.appearance.empty())
+        {
             p.appearanceData = std::move(look);
             p.appearance = net::encode(p.appearanceData);
             m_host.send(p.clientId, net::Channel::Control, p.appearance, true); // own avatar / UI
@@ -427,7 +474,8 @@ void GameServer::syncPlayerItems(Player& p) {
         }
     }
     if (!p.characterSent) sendCharacterState(p);
-    if (!p.barSent) {
+    if (!p.barSent)
+    {
         p.barSent = true;
         m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionBarState{p.bar}), true);
     }

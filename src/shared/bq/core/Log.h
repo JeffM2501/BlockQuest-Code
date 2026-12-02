@@ -4,7 +4,8 @@
 #include <string_view>
 #include <utility>
 
-namespace bq::log {
+namespace bq::log
+{
 
 enum class Level { Trace, Debug, Info, Warn, Error };
 
@@ -13,7 +14,8 @@ Level minLevel();
 void write(Level level, std::string_view tag, std::string_view message);
 
 template <class... Args>
-void print(Level level, std::string_view tag, std::format_string<Args...> fmt, Args&&... args) {
+void print(Level level, std::string_view tag, std::format_string<Args...> fmt, Args&&... args)
+{
     if (level < minLevel()) return;
     write(level, tag, std::format(fmt, std::forward<Args>(args)...));
 }
@@ -22,6 +24,6 @@ void print(Level level, std::string_view tag, std::format_string<Args...> fmt, A
 
 #define BQ_LOG_TRACE(tag, ...) ::bq::log::print(::bq::log::Level::Trace, tag, __VA_ARGS__)
 #define BQ_LOG_DEBUG(tag, ...) ::bq::log::print(::bq::log::Level::Debug, tag, __VA_ARGS__)
-#define BQ_LOG_INFO(tag, ...)  ::bq::log::print(::bq::log::Level::Info,  tag, __VA_ARGS__)
-#define BQ_LOG_WARN(tag, ...)  ::bq::log::print(::bq::log::Level::Warn,  tag, __VA_ARGS__)
+#define BQ_LOG_INFO(tag, ...) ::bq::log::print(::bq::log::Level::Info, tag, __VA_ARGS__)
+#define BQ_LOG_WARN(tag, ...) ::bq::log::print(::bq::log::Level::Warn, tag, __VA_ARGS__)
 #define BQ_LOG_ERROR(tag, ...) ::bq::log::print(::bq::log::Level::Error, tag, __VA_ARGS__)

@@ -10,7 +10,8 @@
 using namespace bq;
 using namespace bq::net;
 
-TEST_CASE("v7 dungeon messages round-trip and reject garbage") {
+TEST_CASE("v7 dungeon messages round-trip and reject garbage")
+{
     CHECK(kProtocolVersion >= 7);
     RealmChange rc{9, 1234, RealmKind::Dungeon, "crypt", 0x1122334455667788ull, {1.5f, 2.0f, -3.5f}, "The Sunken Crypt"};
     auto p = encode(rc);
@@ -71,7 +72,8 @@ TEST_CASE("v7 dungeon messages round-trip and reject garbage") {
     CHECK(decodePlayerAction(encode(a)));
 }
 
-TEST_CASE("the realm gate drops old-realm traffic until both channels have switched") {
+TEST_CASE("the realm gate drops old-realm traffic until both channels have switched")
+{
     RealmGate gate;
     std::optional<RealmChange> change;
     const Packet rc = encode(RealmChange{3, 500, RealmKind::Dungeon, "crypt", 1, {}, "Crypt"});

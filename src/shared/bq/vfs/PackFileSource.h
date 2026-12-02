@@ -14,14 +14,16 @@
 #include <map>
 #include <memory>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
 inline constexpr u16 kPackVersion = 1;
 
 // Build a pack image from (relPath -> bytes). Used by tests now and the cooker later.
 Bytes buildPack(const std::map<std::string, Bytes>& files);
 
-class PackFileSource final : public IFileSource {
+class PackFileSource final : public IFileSource
+{
 public:
     // Returns nullptr on a malformed pack.
     static std::unique_ptr<PackFileSource> fromBytes(Bytes image, std::string label = "pack");

@@ -2,9 +2,11 @@
 
 #include <algorithm>
 
-namespace bq {
+namespace bq
+{
 
-BlockRegistry::BlockRegistry(const std::vector<BlockDef>& defs) {
+BlockRegistry::BlockRegistry(const std::vector<BlockDef>& defs)
+{
     MaterialId maxId = 0;
     for (const auto& d : defs) maxId = std::max(maxId, d.id);
     m_defs.resize(static_cast<size_t>(maxId) + 1);
@@ -15,20 +17,23 @@ BlockRegistry::BlockRegistry(const std::vector<BlockDef>& defs) {
 
     m_solid.resize(m_defs.size());
     m_render.resize(m_defs.size());
-    for (size_t i = 0; i < m_defs.size(); ++i) {
+    for (size_t i = 0; i < m_defs.size(); ++i)
+    {
         m_solid[i] = (i != 0 && m_defs[i].solid) ? 1 : 0;
         m_render[i] = i == 0 ? BlockRender::None : m_defs[i].render;
         if (!m_defs[i].name.empty()) m_byName[m_defs[i].name] = static_cast<MaterialId>(i);
     }
 }
 
-std::optional<MaterialId> BlockRegistry::find(std::string_view name) const {
+std::optional<MaterialId> BlockRegistry::find(std::string_view name) const
+{
     auto it = m_byName.find(std::string(name));
     if (it == m_byName.end()) return std::nullopt;
     return it->second;
 }
 
-ShapeGeom BlockRegistry::collisionGeom(Voxel v) const {
+ShapeGeom BlockRegistry::collisionGeom(Voxel v) const
+{
     if (v.isEmpty() || !solid(v.material())) return ShapeGeom{};
     if (render(v.material()) == BlockRender::Post || render(v.material()) == BlockRender::Cross)
         return shapeGeom(Voxel::make(v.material()));

@@ -18,12 +18,14 @@
 #include <string>
 #include <vector>
 
-namespace bq::net {
+namespace bq::net
+{
 
 using NetId = u16; // 0 = none
 
 // ---- input --------------------------------------------------------------------------------
-enum InputButton : u8 {
+enum InputButton : u8
+{
     kButtonJump = 1 << 0,
     kButtonSprint = 1 << 1,
     kButtonFlyUp = 1 << 2,
@@ -33,7 +35,8 @@ enum InputButton : u8 {
     kButtonDodge = 1 << 6, // v6: start a dodge in the move direction (backwards if none)
 };
 
-struct InputCommand {
+struct InputCommand
+{
     i8 moveX = 0; // strafe right
     i8 moveY = 0; // forward
     u16 yaw = 0;  // quantised: yaw / 2pi * 65536
@@ -43,7 +46,8 @@ struct InputCommand {
 
 inline constexpr size_t kMaxInputsPerBatch = 8;
 
-struct InputBatch {
+struct InputBatch
+{
     u32 firstSeq = 0;                 // seq of cmds[0]; cmds[i] has seq firstSeq + i
     std::vector<InputCommand> cmds;   // oldest first, newest last (redundant copies of recent inputs)
 };
@@ -52,14 +56,16 @@ u16 quantizeYaw16(float radians);
 float dequantizeYaw16(u16 q);
 
 // ---- snapshots ----------------------------------------------------------------------------
-enum EntityFlag : u8 {
+enum EntityFlag : u8
+{
     kEntityOnGround = 1 << 0,
     kEntityFlying = 1 << 1,
     kEntitySprinting = 1 << 2,
 };
 
 // Combat state bits (v6), in EntityUpdate / EntitySpawn / the snapshot's own state.
-enum EntityState : u8 {
+enum EntityState : u8
+{
     kStateCasting = 1 << 0,
     kStateBlocking = 1 << 1,
     kStateDodging = 1 << 2,
@@ -69,7 +75,8 @@ enum EntityState : u8 {
     kStateInCombat = 1 << 6,
 };
 
-struct EntityUpdate {
+struct EntityUpdate
+{
     NetId id = 0;
     glm::vec3 position{0.0f}; // feet; quantised to 1/32 m
     float yaw = 0.0f;         // quantised to 1/256 turn
@@ -80,7 +87,8 @@ struct EntityUpdate {
 inline constexpr size_t kEntityUpdateBytes = 14;
 
 // The receiving player's own vitals (exact enough for bars: whole points).
-struct SelfVitals {
+struct SelfVitals
+{
     u16 health = 0, maxHealth = 0;
     u16 stamina = 0, maxStamina = 0;
     u16 mana = 0, maxMana = 0;
@@ -91,7 +99,8 @@ struct SelfVitals {
     friend bool operator==(const SelfVitals&, const SelfVitals&) = default;
 };
 
-struct Snapshot {
+struct Snapshot
+{
     u32 serverTick = 0;
     u32 lastInputSeq = 0;      // last input command the server applied for this client
     glm::vec3 selfPosition{0.0f};
@@ -105,7 +114,8 @@ inline constexpr size_t kSnapshotHeaderBytes = 1 + 4 + 4 + 12 + 12 + 1 + 17 + 2;
 // ---- entity lifecycle (reliable) ----------------------------------------------------------
 enum class EntityKind : u8 { Player = 1, Creature = 2 };
 
-struct EntitySpawn {
+struct EntitySpawn
+{
     NetId id = 0;
     EntityKind kind = EntityKind::Player;
     std::string name;
@@ -118,33 +128,39 @@ struct EntitySpawn {
     u8 state = 0;
 };
 
-struct EntityDespawn {
+struct EntityDespawn
+{
     NetId id = 0;
 };
 
 // ---- chunk streaming ----------------------------------------------------------------------
 inline constexpr i32 kColumnChunks = 8; // must equal kChunkRows
 
-struct ColumnInfo {
+struct ColumnInfo
+{
     i32 cx = 0, cz = 0;
     u32 version = 0;        // 0 = unmodified: pure function of seed + content
     bool hasHashes = false; // false: "generate locally" token
     std::array<u64, kColumnChunks> hashes{};
 };
 
-struct ChunkData {
+struct ChunkData
+{
     std::vector<u8> blob; // Chunk::serialize() (BQCH, includes the coordinate)
 };
 
-struct ColumnUnload {
+struct ColumnUnload
+{
     std::vector<std::pair<i32, i32>> columns;
 };
 
-struct ChunkRequest {
+struct ChunkRequest
+{
     i32 cx = 0, cy = 0, cz = 0;
 };
 
-struct ServerCorrection {
+struct ServerCorrection
+{
     glm::vec3 position{0.0f};
     u32 inputSeq = 0; // inputs up to this seq are superseded
 };

@@ -9,12 +9,15 @@
 #include <fstream>
 #include <map>
 
-namespace bq {
+namespace bq
+{
 
-namespace {
+namespace
+{
 
 // Authoring-only files stay out of the pack.
-bool shipped(const std::filesystem::path& rel) {
+bool shipped(const std::filesystem::path& rel)
+{
     for (const auto& part : rel)
         if (!part.empty() && part.generic_string()[0] == '.') return false; // .git, .gitattributes, editor folders
     const auto ext = rel.extension().generic_string();
@@ -23,10 +26,12 @@ bool shipped(const std::filesystem::path& rel) {
 
 } // namespace
 
-CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& pack) {
+CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& pack)
+{
     CookReport r;
     std::error_code ec;
-    if (!std::filesystem::is_directory(assetsRoot, ec)) {
+    if (!std::filesystem::is_directory(assetsRoot, ec))
+    {
         r.error = "no assets folder at " + assetsRoot.generic_string();
         return r;
     }
@@ -36,18 +41,21 @@ CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& 
     loose.mount("assets", std::make_unique<vfs::LooseFileSource>(assetsRoot), 0);
     std::string err;
     auto content = loadGameContent(loose, &err);
-    if (!content) {
+    if (!content)
+    {
         r.error = "content does not load: " + err;
         return r;
     }
 
     // 2. Every shipped file, by its path relative to assets/.
     std::map<std::string, vfs::Bytes> files;
-    for (auto it = std::filesystem::recursive_directory_iterator(assetsRoot, ec); it != std::filesystem::recursive_directory_iterator(); it.increment(ec)) {
+    for (auto it = std::filesystem::recursive_directory_iterator(assetsRoot, ec); it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
+    {
         if (ec) break;
         if (!it->is_regular_file()) continue;
         const auto rel = std::filesystem::relative(it->path(), assetsRoot, ec);
-        if (!shipped(rel)) {
+        if (!shipped(rel))
+        {
             r.skipped.push_back(rel.generic_string());
             continue;
         }
@@ -57,7 +65,8 @@ CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& 
     r.files = files.size();
 
     // 3. Stamp bodies cooked from their text layers once, here, instead of at every load.
-    for (const auto& path : loose.list("assets:/stamps")) {
+    for (const auto& path : loose.list("assets:/stamps"))
+    {
         if (!path.ends_with(".stamp.json")) continue;
         const auto text = loose.readText(path);
         auto meta = text ? parseStampMeta(*text) : StampParseResult{};
@@ -75,18 +84,21 @@ CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& 
 
     // 4. The pack must produce the same content (and hash) as the loose folder.
     auto source = vfs::PackFileSource::fromBytes(pack, "cooked pack");
-    if (!source) {
+    if (!source)
+    {
         r.error = "the pack image does not open";
         return r;
     }
     vfs::Vfs packed;
     packed.mount("assets", std::move(source), 100);
     auto again = loadGameContent(packed, &err);
-    if (!again) {
+    if (!again)
+    {
         r.error = "content does not load from the pack: " + err;
         return r;
     }
-    if (again->contentHash != content->contentHash) {
+    if (again->contentHash != content->contentHash)
+    {
         r.error = "the pack's content hash differs from the loose assets";
         return r;
     }
@@ -95,7 +107,8 @@ CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& 
     return r;
 }
 
-bool writePackFile(const std::filesystem::path& file, const std::vector<u8>& pack) {
+bool writePackFile(const std::filesystem::path& file, const std::vector<u8>& pack)
+{
     std::error_code ec;
     std::filesystem::create_directories(file.parent_path(), ec);
     const auto tmp = std::filesystem::path(file).concat(".tmp");

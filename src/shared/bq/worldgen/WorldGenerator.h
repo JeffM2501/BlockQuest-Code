@@ -12,15 +12,18 @@
 
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-struct ColumnSurface {
+struct ColumnSurface
+{
     float height = 0.0f;  // final surface height (natural, levelled under POIs), metres
     i32 quarters = 0;     // quantised surface height in 0.25 m units
     int biome = 0;
 };
 
-class WorldGenerator : public ColumnSource {
+class WorldGenerator : public ColumnSource
+{
 public:
     WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps);
 

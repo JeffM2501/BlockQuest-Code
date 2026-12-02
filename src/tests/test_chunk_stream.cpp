@@ -13,9 +13,11 @@
 using namespace bq;
 using namespace bq::sim;
 
-namespace {
+namespace
+{
 
-struct StreamFixture {
+struct StreamFixture
+{
     test::TestWorld content{false};
     WorldGenerator gen{77, content.data, content.blocks, content.stamps};
     JobSystem jobs{4};
@@ -23,24 +25,27 @@ struct StreamFixture {
     std::vector<net::Packet> sent;
     size_t bytesThisTick = 0, maxBytesPerTick = 0;
 
-    void tick(ChunkStreamer& s, glm::vec3 pos, double now, u8 simRadius = 2) {
+    void tick(ChunkStreamer& s, glm::vec3 pos, double now, u8 simRadius = 2)
+    {
         const ColumnCoord c{floorDiv(floorToInt(pos.x), kChunkSize), floorDiv(floorToInt(pos.z), kChunkSize)};
         for (i32 dz = -simRadius; dz <= simRadius; ++dz)
             for (i32 dx = -simRadius; dx <= simRadius; ++dx) world.require({c.x + dx, c.z + dz}, now);
         jobs.waitIdle();
         world.update(now);
         bytesThisTick = 0;
-        s.update({{1u, pos}}, now, [&](u32, const net::Packet& p) {
+        s.update({{1u, pos}}, now, [&](u32, const net::Packet& p)
+            {
             sent.push_back(p);
-            bytesThisTick += p.size();
-        }, [](u32) { return 0u; });
+            bytesThisTick += p.size(); }, [](u32)
+            { return 0u; });
         maxBytesPerTick = std::max(maxBytesPerTick, bytesThisTick);
     }
 };
 
 } // namespace
 
-TEST_CASE("Columns are announced nearest-first; hashes match what a client generates") {
+TEST_CASE("Columns are announced nearest-first; hashes match what a client generates")
+{
     StreamFixture f;
     StreamConfig cfg;
     cfg.radiusMax = 4;
@@ -51,15 +56,19 @@ TEST_CASE("Columns are announced nearest-first; hashes match what a client gener
 
     size_t tokens = 0, hashed = 0;
     std::vector<ColumnCoord> order;
-    for (const auto& p : f.sent) {
+    for (const auto& p : f.sent)
+    {
         auto info = net::decodeColumnInfo(p);
         if (!info) continue;
-        if (info->hasHashes) {
+        if (info->hasHashes)
+        {
             ++hashed;
             // The client generates the column from the seed and must get the same hashes.
             const auto local = f.gen.generateColumn({info->cx, info->cz});
             for (size_t i = 0; i < local.size(); ++i) CHECK(local[i].contentHash() == info->hashes[i]);
-        } else {
+        }
+        else
+        {
             ++tokens;
             order.push_back({info->cx, info->cz});
         }
@@ -68,12 +77,14 @@ TEST_CASE("Columns are announced nearest-first; hashes match what a client gener
     CHECK(hashed == 25); // simulation radius 2: 5 x 5 verified
     CHECK(order.front() == ColumnCoord{0, 0});
     // Nearest first: distances never shrink much along the announcement order.
-    auto d2 = [](ColumnCoord c) { return c.x * c.x + c.z * c.z; };
+    auto d2 = [](ColumnCoord c)
+    { return c.x * c.x + c.z * c.z; };
     for (size_t i = 1; i < order.size(); ++i) CHECK(d2(order[i]) >= d2(order[i - 1]));
     CHECK(f.maxBytesPerTick <= cfg.budgetBytesPerTick + 100);
 }
 
-TEST_CASE("Edited columns are streamed as data; moving away unloads; requests are served") {
+TEST_CASE("Edited columns are streamed as data; moving away unloads; requests are served")
+{
     StreamFixture f;
     StreamConfig cfg;
     cfg.radiusMax = 3;
@@ -88,11 +99,14 @@ TEST_CASE("Edited columns are streamed as data; moving away unloads; requests ar
     CHECK(f.world.version({0, 0}) == 1);
     for (int t = 10; t < 14; ++t) f.tick(s, {16, 40, 16}, t * 0.05);
     bool gotInfo = false, gotData = false;
-    for (const auto& p : f.sent) {
-        if (auto info = net::decodeColumnInfo(p); info && info->cx == 0 && info->cz == 0) {
+    for (const auto& p : f.sent)
+    {
+        if (auto info = net::decodeColumnInfo(p); info && info->cx == 0 && info->cz == 0)
+        {
             gotInfo = info->hasHashes && info->version == 1;
         }
-        if (auto d = net::decodeChunkData(p)) {
+        if (auto d = net::decodeChunkData(p))
+        {
             auto c = Chunk::deserialize(d->blob);
             REQUIRE(c);
             CHECK(c->coord() == chunkOf(5, 10, 5));
@@ -121,7 +135,8 @@ TEST_CASE("Edited columns are streamed as data; moving away unloads; requests ar
     CHECK(unloaded > 20);
 }
 
-TEST_CASE("Spot audits send real hashes for columns outside the simulation radius") {
+TEST_CASE("Spot audits send real hashes for columns outside the simulation radius")
+{
     StreamFixture f;
     StreamConfig cfg;
     cfg.radiusMax = 4;
@@ -132,7 +147,8 @@ TEST_CASE("Spot audits send real hashes for columns outside the simulation radiu
     for (int t = 30; t < 34; ++t) f.tick(s, {16, 40, 16}, t * 0.05); // let audit jobs land
     size_t farHashed = 0;
     for (const auto& p : f.sent)
-        if (auto info = net::decodeColumnInfo(p); info && info->hasHashes && (std::abs(info->cx) > 2 || std::abs(info->cz) > 2)) {
+        if (auto info = net::decodeColumnInfo(p); info && info->hasHashes && (std::abs(info->cx) > 2 || std::abs(info->cz) > 2))
+        {
             ++farHashed;
             const auto local = f.gen.generateColumn({info->cx, info->cz});
             for (size_t i = 0; i < local.size(); ++i) CHECK(local[i].contentHash() == info->hashes[i]);

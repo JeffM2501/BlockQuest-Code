@@ -12,7 +12,8 @@
 
 using namespace bq;
 
-TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other") {
+TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other")
+{
     vfs::AssetSystem assets;
     REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
     std::string err;
@@ -31,7 +32,8 @@ TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other"
 
     constexpr int kBots = 16;
     std::vector<std::unique_ptr<sim::BotClient>> bots;
-    for (int i = 0; i < kBots; ++i) {
+    for (int i = 0; i < kBots; ++i)
+    {
         sim::BotConfig b;
         b.port = 27216;
         b.name = "lb" + std::to_string(i);
@@ -50,13 +52,16 @@ TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other"
     u64 tick = 0;
     double down = 0.0, up = 0.0;
     u32 seconds = 0;
-    while (secondsSince(start) < 8.0) {
+    while (secondsSince(start) < 8.0)
+    {
         const double now = secondsSince(start);
         server.service(now, tick);
-        if (now >= nextTick) {
+        if (now >= nextTick)
+        {
             server.tick(tick++, now);
             nextTick += 0.05;
-            for (const auto& s : server.takeSeconds()) {
+            for (const auto& s : server.takeSeconds())
+            {
                 if (s.time < 3.0 || s.players == 0) continue; // skip the join burst
                 down += (static_cast<double>(s.wireSent) + 28.0 * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players;
                 up += (static_cast<double>(s.wireReceived) + 28.0 * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players;
@@ -68,7 +73,8 @@ TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other"
     }
 
     CHECK(server.playerCount() == kBots);
-    for (const auto& b : bots) {
+    for (const auto& b : bots)
+    {
         CHECK(b->connected());
         CHECK(b->knownEntities() == kBots - 1); // everyone is within everyone's area of interest
         const auto s = b->stats();
@@ -89,7 +95,8 @@ TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other"
 
     for (auto& b : bots) b->stop();
     const auto stopAt = Clock::now();
-    while (server.playerCount() > 0 && secondsSince(stopAt) < 3.0) {
+    while (server.playerCount() > 0 && secondsSince(stopAt) < 3.0)
+    {
         server.service(secondsSince(start), tick);
         std::this_thread::sleep_for(std::chrono::milliseconds(5));
     }

@@ -9,11 +9,13 @@
 #include <algorithm>
 #include <set>
 
-namespace bq {
+namespace bq
+{
 
 using nlohmann::json;
 
-std::optional<MaterialCategory> materialCategoryFromString(std::string_view s) {
+std::optional<MaterialCategory> materialCategoryFromString(std::string_view s)
+{
     if (s == "metal") return MaterialCategory::Metal;
     if (s == "wood") return MaterialCategory::Wood;
     if (s == "hide") return MaterialCategory::Hide;
@@ -23,8 +25,10 @@ std::optional<MaterialCategory> materialCategoryFromString(std::string_view s) {
     return std::nullopt;
 }
 
-const char* nameOf(MaterialCategory c) {
-    switch (c) {
+const char* nameOf(MaterialCategory c)
+{
+    switch (c)
+    {
         case MaterialCategory::Metal: return "metal";
         case MaterialCategory::Wood: return "wood";
         case MaterialCategory::Hide: return "hide";
@@ -39,9 +43,11 @@ bool PartDef::accepts(MaterialCategory c) const { return std::find(categories.be
 
 u32 ItemDatabase::hashId(std::string_view id) { return static_cast<u32>(fnv1a64(id) & 0xFFFFFFFFu); }
 
-namespace {
+namespace
+{
 
-StatMap stats(const json& j, const char* key) {
+StatMap stats(const json& j, const char* key)
+{
     StatMap out;
     if (j.contains(key) && j[key].is_object())
         for (const auto& [k, v] : j[key].items())
@@ -49,18 +55,21 @@ StatMap stats(const json& j, const char* key) {
     return out;
 }
 
-glm::vec3 vec3(const json& j, const char* key, glm::vec3 def) {
+glm::vec3 vec3(const json& j, const char* key, glm::vec3 def)
+{
     if (!j.contains(key) || !j[key].is_array() || j[key].size() != 3) return def;
     return {j[key][0].get<float>(), j[key][1].get<float>(), j[key][2].get<float>()};
 }
 
-u32 color(const json& j, const char* key, u32 def) {
+u32 color(const json& j, const char* key, u32 def)
+{
     if (!j.contains(key)) return def;
     if (j[key].is_string()) return parseColor(j[key].get<std::string>()).value_or(def);
     return j[key].get<u32>();
 }
 
-std::optional<ItemCategory> itemCategory(std::string_view s) {
+std::optional<ItemCategory> itemCategory(std::string_view s)
+{
     if (s == "material") return ItemCategory::Material;
     if (s == "refined") return ItemCategory::Refined;
     if (s == "rune") return ItemCategory::Rune;
@@ -69,7 +78,8 @@ std::optional<ItemCategory> itemCategory(std::string_view s) {
     return std::nullopt;
 }
 
-std::vector<ItemAmount> amounts(const json& j, const char* key) {
+std::vector<ItemAmount> amounts(const json& j, const char* key)
+{
     std::vector<ItemAmount> out;
     if (j.contains(key) && j[key].is_array())
         for (const auto& a : j[key]) out.push_back({a.at("item").get<std::string>(), a.value("count", 1u)});
@@ -78,20 +88,26 @@ std::vector<ItemAmount> amounts(const json& j, const char* key) {
 
 } // namespace
 
-void ItemDatabase::parse(std::string_view text, const std::string& src, std::vector<std::string>& errors) {
+void ItemDatabase::parse(std::string_view text, const std::string& src, std::vector<std::string>& errors)
+{
     auto j = json::parse(text, nullptr, false);
-    if (j.is_discarded() || !j.is_object()) {
+    if (j.is_discarded() || !j.is_object())
+    {
         errors.push_back(src + ": invalid JSON");
         return;
     }
-    auto err = [&](const std::string& what) { errors.push_back(src + ": " + what); };
-    try {
-        for (const auto& m : j.value("materials", json::array())) {
+    auto err = [&](const std::string& what)
+    { errors.push_back(src + ": " + what); };
+    try
+    {
+        for (const auto& m : j.value("materials", json::array()))
+        {
             MaterialDef d;
             d.id = m.at("id").get<std::string>();
             d.name = m.value("name", d.id);
             auto cat = materialCategoryFromString(m.value("category", std::string()));
-            if (!cat) {
+            if (!cat)
+            {
                 err("material " + d.id + ": unknown category '" + m.value("category", std::string()) + "' (metal, wood, hide, cloth, gem or relic)");
                 continue;
             }
@@ -101,25 +117,45 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.color = color(m, "color", d.color);
             d.bonus = stats(m, "bonus");
             d.item = m.value("item", std::string());
-            if (d.tier < 1 || d.tier > 5 || d.multiplier <= 0.0) { err("material " + d.id + ": tier 1..5 and multiplier > 0 required"); continue; }
+            if (d.tier < 1 || d.tier > 5 || d.multiplier <= 0.0)
+            {
+                err("material " + d.id + ": tier 1..5 and multiplier > 0 required");
+                continue;
+            }
             m_materials.push_back(std::move(d));
         }
-        for (const auto& p : j.value("parts", json::array())) {
+        for (const auto& p : j.value("parts", json::array()))
+        {
             PartDef d;
             d.id = p.at("id").get<std::string>();
             d.name = p.value("name", d.id);
             bool ok = true;
-            for (const auto& c : p.value("categories", json::array())) {
+            for (const auto& c : p.value("categories", json::array()))
+            {
                 auto cat = materialCategoryFromString(c.get<std::string>());
-                if (!cat) { err("part " + d.id + ": unknown material category " + c.get<std::string>()); ok = false; break; }
+                if (!cat)
+                {
+                    err("part " + d.id + ": unknown material category " + c.get<std::string>());
+                    ok = false;
+                    break;
+                }
                 d.categories.push_back(*cat);
             }
             if (!ok) continue;
-            if (d.categories.empty()) { err("part " + d.id + ": needs at least one material category"); continue; }
+            if (d.categories.empty())
+            {
+                err("part " + d.id + ": needs at least one material category");
+                continue;
+            }
             d.cost = p.value("cost", 1);
-            if (d.cost < 1) { err("part " + d.id + ": cost must be >= 1"); continue; }
+            if (d.cost < 1)
+            {
+                err("part " + d.id + ": cost must be >= 1");
+                continue;
+            }
             d.stats = stats(p, "stats");
-            for (const auto& v : p.value("visuals", json::array())) {
+            for (const auto& v : p.value("visuals", json::array()))
+            {
                 VisualBox b;
                 b.attach = v.value("attach", b.attach);
                 b.offset = vec3(v, "offset", b.offset);
@@ -129,21 +165,31 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             }
             m_parts.push_back(std::move(d));
         }
-        for (const auto& g : j.value("gear", json::array())) {
+        for (const auto& g : j.value("gear", json::array()))
+        {
             GearDef d;
             d.id = g.at("id").get<std::string>();
             d.name = g.value("name", d.id);
             auto slot = equipSlotFromString(g.value("slot", std::string("none")));
-            if (!slot || *slot == EquipSlot::None) { err("gear " + d.id + ": needs an equipment slot"); continue; }
+            if (!slot || *slot == EquipSlot::None)
+            {
+                err("gear " + d.id + ": needs an equipment slot");
+                continue;
+            }
             d.slot = *slot;
-            for (const auto& s : g.value("parts", json::array())) {
+            for (const auto& s : g.value("parts", json::array()))
+            {
                 GearPartSlot ps;
                 ps.name = s.at("name").get<std::string>();
                 for (const auto& a : s.value("accepts", json::array())) ps.accepts.push_back(a.get<std::string>());
                 ps.optional = s.value("optional", false);
                 d.parts.push_back(std::move(ps));
             }
-            if (d.parts.empty()) { err("gear " + d.id + ": needs at least one part slot"); continue; }
+            if (d.parts.empty())
+            {
+                err("gear " + d.id + ": needs at least one part slot");
+                continue;
+            }
             d.stats = stats(g, "stats");
             d.tool = g.value("tool", std::string());
             d.weapon = g.value("weapon", std::string());
@@ -153,12 +199,17 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.script = g.value("script", std::string());
             m_gear.push_back(std::move(d));
         }
-        for (const auto& i : j.value("items", json::array())) {
+        for (const auto& i : j.value("items", json::array()))
+        {
             StackItemDef d;
             d.id = i.at("id").get<std::string>();
             d.name = i.value("name", d.id);
             auto cat = itemCategory(i.value("category", std::string("misc")));
-            if (!cat) { err("item " + d.id + ": unknown category"); continue; }
+            if (!cat)
+            {
+                err("item " + d.id + ": unknown category");
+                continue;
+            }
             d.category = *cat;
             d.maxStack = i.value("max_stack", 64u);
             d.color = color(i, "color", d.color);
@@ -166,10 +217,15 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.placeBlock = i.value("place_block", std::string());
             static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4}; // material, refined, rune, prop, misc
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
-            if (d.maxStack < 1 || d.maxStack > 999) { err("item " + d.id + ": max_stack 1..999"); continue; }
+            if (d.maxStack < 1 || d.maxStack > 999)
+            {
+                err("item " + d.id + ": max_stack 1..999");
+                continue;
+            }
             m_items.push_back(std::move(d));
         }
-        for (const auto& a : j.value("affixes", json::array())) {
+        for (const auto& a : j.value("affixes", json::array()))
+        {
             AffixDef d;
             d.id = a.at("id").get<std::string>();
             d.name = a.value("name", d.id);
@@ -177,34 +233,47 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.percent = stats(a, "percent");
             if (a.contains("glow")) d.glow = color(a, "glow", 0xFFFFFFFF);
             d.script = a.value("script", std::string());
-            for (const auto& s : a.value("slots", json::array())) {
+            for (const auto& s : a.value("slots", json::array()))
+            {
                 auto slot = equipSlotFromString(s.get<std::string>());
                 if (slot) d.slots.push_back(*slot);
             }
             m_affixes.push_back(std::move(d));
         }
-        for (const auto& r : j.value("recipes", json::array())) {
+        for (const auto& r : j.value("recipes", json::array()))
+        {
             RecipeDef d;
             d.id = r.at("id").get<std::string>();
             d.name = r.value("name", d.id);
             d.station = r.value("station", std::string());
             d.inputs = amounts(r, "inputs");
             d.outputs = amounts(r, "outputs");
-            if (d.inputs.empty() || d.outputs.empty()) { err("recipe " + d.id + ": needs inputs and outputs"); continue; }
+            if (d.inputs.empty() || d.outputs.empty())
+            {
+                err("recipe " + d.id + ": needs inputs and outputs");
+                continue;
+            }
             m_recipes.push_back(std::move(d));
         }
-        for (const auto& t : j.value("loot_tables", json::array())) {
+        for (const auto& t : j.value("loot_tables", json::array()))
+        {
             LootTable d;
             d.id = t.at("id").get<std::string>();
             d.rollsMin = t.value("rolls_min", 1u);
             d.rollsMax = t.value("rolls_max", d.rollsMin);
-            if (t.contains("gold")) {
+            if (t.contains("gold"))
+            {
                 const auto& g = t.at("gold");
-                if (!g.is_array() || g.size() != 2) { err("loot table " + d.id + ": gold must be [min, max]"); continue; }
+                if (!g.is_array() || g.size() != 2)
+                {
+                    err("loot table " + d.id + ": gold must be [min, max]");
+                    continue;
+                }
                 d.goldMin = g[0].get<u32>();
                 d.goldMax = g[1].get<u32>();
             }
-            for (const auto& e : t.value("entries", json::array())) {
+            for (const auto& e : t.value("entries", json::array()))
+            {
                 LootEntry le;
                 le.item = e.at("item").get<std::string>();
                 le.variant = e.value("variant", std::string());
@@ -215,10 +284,15 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             }
             bool bad = (d.entries.empty() && d.goldMax == 0) || d.rollsMax < d.rollsMin || d.rollsMax > 16 || d.goldMax < d.goldMin;
             for (const auto& e : d.entries) bad |= e.max < e.min || e.weight == 0;
-            if (bad) { err("loot table " + d.id + ": needs entries (min <= max, weight > 0) and rolls 0..16"); continue; }
+            if (bad)
+            {
+                err("loot table " + d.id + ": needs entries (min <= max, weight > 0) and rolls 0..16");
+                continue;
+            }
             m_loot.push_back(std::move(d));
         }
-        for (const auto& v : j.value("vendors", json::array())) {
+        for (const auto& v : j.value("vendors", json::array()))
+        {
             VendorDef d;
             d.id = v.at("id").get<std::string>();
             d.name = v.value("name", d.id);
@@ -227,7 +301,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.markup = v.value("markup", d.markup);
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
             for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
-            for (const auto& e : v.value("sells", json::array())) {
+            for (const auto& e : v.value("sells", json::array()))
+            {
                 VendorEntry ve;
                 ve.item = e.at("item").get<std::string>();
                 ve.variant = e.value("variant", std::string());
@@ -236,19 +311,23 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 ve.stock = e.value("stock", -1);
                 d.sells.push_back(std::move(ve));
             }
-            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0) {
+            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0)
+            {
                 err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate 0..1 and markup > 0");
                 continue;
             }
             m_vendors.push_back(std::move(d));
         }
-    } catch (const json::exception& e) {
+    }
+    catch (const json::exception& e)
+    {
         err(std::string("wrong field type: ") + e.what());
     }
     index();
 }
 
-void ItemDatabase::index() {
+void ItemDatabase::index()
+{
     m_gearHash.clear();
     m_partHash.clear();
     m_materialHash.clear();
@@ -259,10 +338,12 @@ void ItemDatabase::index() {
     for (size_t i = 0; i < m_affixes.size(); ++i) m_affixHash[hashId(m_affixes[i].id)] = i;
 }
 
-void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string>& errors) {
+void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string>& errors)
+{
     // Unique ids across stackable items and parts (both live in inventory slots by id).
     std::set<std::string> ids;
-    auto unique = [&](const std::string& kind, const std::string& id) {
+    auto unique = [&](const std::string& kind, const std::string& id)
+    {
         if (!ids.insert(id).second) errors.push_back(kind + " '" + id + "': duplicate id");
     };
     for (const auto& i : m_items) unique("item", i.id);
@@ -282,24 +363,29 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         for (const auto& s : g.parts)
             for (const auto& a : s.accepts)
                 if (!part(a)) errors.push_back("gear '" + g.id + "' slot '" + s.name + "': unknown part '" + a + "'");
-    for (const auto& i : m_items) {
+    for (const auto& i : m_items)
+    {
         if (i.category == ItemCategory::Rune && !affix(i.affix)) errors.push_back("rune '" + i.id + "': unknown affix '" + i.affix + "'");
         if (i.category == ItemCategory::Prop && blocks && !blocks->find(i.placeBlock))
             errors.push_back("prop '" + i.id + "': unknown block '" + i.placeBlock + "'");
     }
     std::set<std::string> lootIds;
-    for (const auto& t : m_loot) {
+    for (const auto& t : m_loot)
+    {
         if (!lootIds.insert(t.id).second) errors.push_back("loot table '" + t.id + "': duplicate id");
-        for (const auto& e : t.entries) {
+        for (const auto& e : t.entries)
+        {
             const bool ok = e.variant.empty() ? item(e.item) != nullptr : (part(e.item) && material(e.variant));
             if (!ok) errors.push_back("loot table '" + t.id + "': unknown item '" + e.item + (e.variant.empty() ? "" : ":" + e.variant) + "'");
         }
     }
     std::set<std::string> vendorIds;
     static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "part", "gear"};
-    for (const auto& v : m_vendors) {
+    for (const auto& v : m_vendors)
+    {
         if (!vendorIds.insert(v.id).second) errors.push_back("vendor '" + v.id + "': duplicate id");
-        for (const auto& e : v.sells) {
+        for (const auto& e : v.sells)
+        {
             const bool ok = e.variant.empty() ? item(e.item) != nullptr : (part(e.item) && material(e.variant));
             if (!ok || e.count == 0 || e.stock < -1) errors.push_back("vendor '" + v.id + "': bad item '" + e.item + "'");
         }
@@ -308,19 +394,23 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
     }
     // Block gather / loot references (blocks are parsed before items).
     if (blocks)
-        for (size_t id = 1; id < blocks->size(); ++id) {
+        for (size_t id = 1; id < blocks->size(); ++id)
+        {
             const BlockDef& b = blocks->def(static_cast<MaterialId>(id));
-            if (b.gather) {
+            if (b.gather)
+            {
                 if (!blocks->find(b.gather->depleted)) errors.push_back("block '" + b.name + "': gather.depleted '" + b.gather->depleted + "' is not a block");
                 for (const auto& d : b.gather->drops)
                     if (!item(d.item)) errors.push_back("block '" + b.name + "': gather drop '" + d.item + "' is not an item");
             }
-            if (b.loot) {
+            if (b.loot)
+            {
                 if (!blocks->find(b.loot->opened)) errors.push_back("block '" + b.name + "': loot.opened '" + b.loot->opened + "' is not a block");
                 if (!lootTable(b.loot->table)) errors.push_back("block '" + b.name + "': unknown loot table '" + b.loot->table + "'");
             }
         }
-    for (const auto& r : m_recipes) {
+    for (const auto& r : m_recipes)
+    {
         for (const auto& a : r.inputs)
             if (!item(a.item)) errors.push_back("recipe '" + r.id + "': unknown input '" + a.item + "'");
         for (const auto& a : r.outputs)
@@ -330,13 +420,15 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
     }
 }
 
-bool ItemDatabase::load(const vfs::Vfs& vfs, const BlockRegistry* blocks, std::string* error) {
+bool ItemDatabase::load(const vfs::Vfs& vfs, const BlockRegistry* blocks, std::string* error)
+{
     std::vector<std::string> errors;
     for (const char* dir : {"assets:/data/items", "assets:/data/loot", "assets:/data/vendors"})
         for (const auto& path : vfs.list(dir))
             if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
     validate(blocks, errors);
-    if (!errors.empty()) {
+    if (!errors.empty())
+    {
         if (error) *error = errors.front();
         return false;
     }
@@ -344,7 +436,8 @@ bool ItemDatabase::load(const vfs::Vfs& vfs, const BlockRegistry* blocks, std::s
 }
 
 template <class T>
-static const T* findById(const std::vector<T>& v, std::string_view id) {
+static const T* findById(const std::vector<T>& v, std::string_view id)
+{
     for (const auto& x : v)
         if (x.id == id) return &x;
     return nullptr;
@@ -358,8 +451,10 @@ const AffixDef* ItemDatabase::affix(std::string_view id) const { return findById
 const RecipeDef* ItemDatabase::recipe(std::string_view id) const { return findById(m_recipes, id); }
 const VendorDef* ItemDatabase::vendor(std::string_view id) const { return findById(m_vendors, id); }
 
-u32 ItemDatabase::valueOf(std::string_view itemId, std::string_view variant) const {
-    if (variant.empty()) {
+u32 ItemDatabase::valueOf(std::string_view itemId, std::string_view variant) const
+{
+    if (variant.empty())
+    {
         const StackItemDef* d = item(itemId);
         return d ? d->value : 0;
     }
@@ -372,31 +467,38 @@ u32 ItemDatabase::valueOf(std::string_view itemId, std::string_view variant) con
 }
 const LootTable* ItemDatabase::lootTable(std::string_view id) const { return findById(m_loot, id); }
 
-const MaterialDef* ItemDatabase::materialForItem(std::string_view itemId) const {
+const MaterialDef* ItemDatabase::materialForItem(std::string_view itemId) const
+{
     for (const auto& m : m_materials)
         if (m.item == itemId) return &m;
     return nullptr;
 }
 
-const GearDef* ItemDatabase::gearByHash(u32 h) const {
+const GearDef* ItemDatabase::gearByHash(u32 h) const
+{
     auto it = m_gearHash.find(h);
     return it == m_gearHash.end() ? nullptr : &m_gear[it->second];
 }
-const PartDef* ItemDatabase::partByHash(u32 h) const {
+const PartDef* ItemDatabase::partByHash(u32 h) const
+{
     auto it = m_partHash.find(h);
     return it == m_partHash.end() ? nullptr : &m_parts[it->second];
 }
-const MaterialDef* ItemDatabase::materialByHash(u32 h) const {
+const MaterialDef* ItemDatabase::materialByHash(u32 h) const
+{
     auto it = m_materialHash.find(h);
     return it == m_materialHash.end() ? nullptr : &m_materials[it->second];
 }
-const AffixDef* ItemDatabase::affixByHash(u32 h) const {
+const AffixDef* ItemDatabase::affixByHash(u32 h) const
+{
     auto it = m_affixHash.find(h);
     return it == m_affixHash.end() ? nullptr : &m_affixes[it->second];
 }
 
-std::string ItemDatabase::displayName(std::string_view itemId, std::string_view variant) const {
-    if (const auto* p = part(itemId)) {
+std::string ItemDatabase::displayName(std::string_view itemId, std::string_view variant) const
+{
+    if (const auto* p = part(itemId))
+    {
         const auto* m = material(variant);
         return (m ? m->name + " " : std::string()) + p->name;
     }
@@ -404,7 +506,8 @@ std::string ItemDatabase::displayName(std::string_view itemId, std::string_view 
     return std::string(itemId);
 }
 
-u32 ItemDatabase::maxStack(std::string_view itemId) const {
+u32 ItemDatabase::maxStack(std::string_view itemId) const
+{
     if (const auto* i = item(itemId)) return i->maxStack;
     if (part(itemId)) return 16;
     return 1;

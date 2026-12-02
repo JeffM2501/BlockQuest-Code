@@ -8,21 +8,25 @@
 
 #include <optional>
 
-namespace bq {
+namespace bq
+{
 
-struct Aabb {
+struct Aabb
+{
     glm::vec3 min{0.0f};
     glm::vec3 max{0.0f};
 };
 
-struct RayHit {
+struct RayHit
+{
     glm::ivec3 cell{0};
     glm::ivec3 normal{0}; // face entered through (zero if the ray started inside)
     float distance = 0.0f;
     Voxel voxel;
 };
 
-class VoxelCollision {
+class VoxelCollision
+{
 public:
     // blocks may be null: then every non-empty voxel collides with its shape.
     VoxelCollision(const VoxelSampler& sampler, const BlockRegistry* blocks) : m_sampler(sampler), m_blocks(blocks) {}

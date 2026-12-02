@@ -26,7 +26,8 @@
 
 using namespace bq;
 
-int main(int argc, char** argv) {
+int main(int argc, char** argv)
+{
     CommandLine cli(argc, argv);
     if (cli.getOr("log", "") == "debug") log::setMinLevel(log::Level::Debug);
     else log::setMinLevel(log::Level::Warn); // 128 bots would drown the console in connect logs
@@ -35,7 +36,8 @@ int main(int argc, char** argv) {
     if (!vfs::initAssetSystem(assets, cli)) return 1;
     std::string err;
     auto content = loadGameContent(assets.vfs, &err);
-    if (!content) {
+    if (!content)
+    {
         std::fprintf(stderr, "content load failed: %s\n", err.c_str());
         return 1;
     }
@@ -49,10 +51,12 @@ int main(int argc, char** argv) {
     const double joinRate = std::max(1, cli.getIntOr("join-rate", 32)); // bots per second
     std::string host = "127.0.0.1";
     u16 port = content->config.defaultPort;
-    if (auto c = cli.get("connect")) {
+    if (auto c = cli.get("connect"))
+    {
         const auto colon = c->rfind(':');
         host = c->substr(0, colon);
-        if (colon != std::string::npos) {
+        if (colon != std::string::npos)
+        {
             unsigned p = port;
             std::from_chars(c->data() + colon + 1, c->data() + c->size(), p);
             port = static_cast<u16>(p);
@@ -68,7 +72,8 @@ int main(int argc, char** argv) {
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     std::vector<std::unique_ptr<sim::BotClient>> bots;
     const int hubCount = static_cast<int>(std::lround(static_cast<float>(count) * hubShare));
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < count; ++i)
+    {
         sim::BotConfig b;
         b.host = host;
         b.port = port;
@@ -95,14 +100,16 @@ int main(int argc, char** argv) {
     // survived: level, gold and bag contents (docs/LOAD_TESTING.md).
     const bool social = cli.has("social");
     const bool reconnect = cli.has("reconnect");
-    struct SocialState {
+    struct SocialState
+    {
         bool invited = false, answered = false;
         double nextChat = 0.0, nextTrade = 0.0;
         u32 tradeAt = 0; // trade step for pair leaders
         int walkTicks = 0;
     };
     std::vector<SocialState> soc(static_cast<size_t>(count));
-    for (int i = 0; i < count; ++i) {
+    for (int i = 0; i < count; ++i)
+    {
         soc[static_cast<size_t>(i)].nextChat = 10.0 + unit(rng) * 20.0;
         soc[static_cast<size_t>(i)].nextTrade = 20.0 + unit(rng) * 10.0;
     }
@@ -112,9 +119,11 @@ int main(int argc, char** argv) {
     std::vector<double> lostAt(static_cast<size_t>(count), -1.0);
     int reconnected = 0, kept = 0, lostProgress = 0;
     sim::BotStats retired; // stats of bot objects replaced on reconnect
-    auto itemTotal = [](const Inventory& inv) {
+    auto itemTotal = [](const Inventory& inv)
+    {
         u32 n = 0;
-        for (int r = 0; r < kInventorySlots; ++r) {
+        for (int r = 0; r < kInventorySlots; ++r)
+        {
             if (const auto* st = std::get_if<ItemStack>(&inv.at(r))) n += st->count;
             else if (std::holds_alternative<GearInstance>(inv.at(r))) ++n;
         }
@@ -122,64 +131,77 @@ int main(int argc, char** argv) {
         return n;
     };
     std::printf("Bots: %d (%d hub, %d explorers) -> %s:%u for %.0f s, stream radius %u, joining %.0f/s%s\n", count, hubCount,
-                count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate, nodes ? ", gathering" : cli.has("combat") ? ", fighting" : "");
+        count - hubCount, host.c_str(), port, seconds, streamRadius, joinRate, nodes ? ", gathering" : cli.has("combat") ? ", fighting" :
+                                                                                                                           "");
 
     const volatile bool& quit = platform::installShutdownSignalHandler();
     const auto start = Clock::now();
     int started = 0;
     double lastReport = 0.0;
     double frameMaxMs = 0.0;
-    while (!quit) {
+    while (!quit)
+    {
         const auto frameStart = Clock::now();
         const double now = secondsSince(start);
         if (now >= seconds) break;
-        while (started < count && now * joinRate >= started) {
+        while (started < count && now * joinRate >= started)
+        {
             if (!bots[static_cast<size_t>(started)]->start()) std::fprintf(stderr, "bot %d failed to start\n", started + 1);
             ++started;
         }
         for (int i = 0; i < started; ++i) bots[static_cast<size_t>(i)]->update(now);
 
         if (social)
-            for (int i = 0; i < started; ++i) {
+            for (int i = 0; i < started; ++i)
+            {
                 auto& b = *bots[static_cast<size_t>(i)];
                 auto& st = soc[static_cast<size_t>(i)];
                 if (!b.connected() || !b.character()) continue;
                 const int lead = i - i % 4;
-                if (i == lead && !st.invited && now > 6.0) {
+                if (i == lead && !st.invited && now > 6.0)
+                {
                     st.invited = true;
                     for (int m = lead + 1; m < std::min(count, lead + 4); ++m)
                         b.sendAction(net::ActionKind::PartyInvite, {}, {bots[static_cast<size_t>(m)]->config().name});
                 }
-                if (i != lead && !st.answered && b.partyInvite()) {
+                if (i != lead && !st.answered && b.partyInvite())
+                {
                     st.answered = true;
                     b.sendAction(net::ActionKind::PartyRespond, {1});
                 }
-                if (i == lead && b.party() && b.party()->members.size() >= 2 && st.answered == false) {
+                if (i == lead && b.party() && b.party()->members.size() >= 2 && st.answered == false)
+                {
                     st.answered = true; // count each party once
                     ++partiesFormed;
                 }
-                if (now >= st.nextChat) {
+                if (now >= st.nextChat)
+                {
                     st.nextChat = now + 20.0 + unit(rng) * 20.0;
                     b.sendChat(b.party() ? net::ChatChannel::Party : net::ChatChannel::Say, std::format("{} checking in at {:.0f}s", b.config().name, now));
                     ++chatsSent;
                 }
                 // Pairs (8k, 8k + 1): the partner walks over, then they trade their first bag items.
-                if (i % 8 == 0 && i + 1 < started && now >= st.nextTrade) {
+                if (i % 8 == 0 && i + 1 < started && now >= st.nextTrade)
+                {
                     auto& o = *bots[static_cast<size_t>(i + 1)];
                     if (!o.connected() || b.realm() != o.realm()) continue;
                     const float apart = glm::length(o.position() - b.position());
-                    auto giveUp = [&] {
+                    auto giveUp = [&]
+                    {
                         o.setGoal(std::nullopt);
                         if (b.trade() && b.trade()->phase != net::TradePhase::Closed) b.sendAction(net::ActionKind::TradeCancel);
                         st.tradeAt = 0;
                         st.nextTrade = now + 30.0 + unit(rng) * 15.0;
                     };
-                    switch (st.tradeAt) {
+                    switch (st.tradeAt)
+                    {
                         case 0: // walk together (up to ~20 s)
-                            if (apart > 3.5f) {
+                            if (apart > 3.5f)
+                            {
                                 o.setGoal(b.position());
                                 st.nextTrade = now + 1.0;
-                                if (++st.walkTicks > 20) {
+                                if (++st.walkTicks > 20)
+                                {
                                     st.walkTicks = 0;
                                     giveUp();
                                 }
@@ -198,7 +220,8 @@ int main(int argc, char** argv) {
                             break;
                         case 2:
                             for (int s = 0; s < kInventorySlots; ++s)
-                                if (!std::holds_alternative<std::monostate>(b.inventory().at(s))) {
+                                if (!std::holds_alternative<std::monostate>(b.inventory().at(s)))
+                                {
                                     b.sendAction(net::ActionKind::TradeOffer, {0, s});
                                     break;
                                 }
@@ -206,12 +229,15 @@ int main(int argc, char** argv) {
                             st.nextTrade = now + 0.5;
                             break;
                         case 3:
-                            if (b.trade() && b.trade()->phase == net::TradePhase::Open) {
+                            if (b.trade() && b.trade()->phase == net::TradePhase::Open)
+                            {
                                 b.sendAction(net::ActionKind::TradeAccept);
                                 o.sendAction(net::ActionKind::TradeAccept);
                                 st.tradeAt = 4;
                                 st.nextTrade = now + 1.0;
-                            } else {
+                            }
+                            else
+                            {
                                 giveUp(); // out of range, in combat, or busy: try again later
                             }
                             break;
@@ -224,28 +250,33 @@ int main(int argc, char** argv) {
             }
 
         if (reconnect)
-            for (int i = 0; i < started; ++i) {
+            for (int i = 0; i < started; ++i)
+            {
                 auto& slot = bots[static_cast<size_t>(i)];
                 const auto state = slot->state();
                 const size_t k = static_cast<size_t>(i);
-                if (state == net::ConnectionState::Connected) {
-                    if (expect[k] && !expect[k]->checked && slot->character() && slot->haveInventory()) {
+                if (state == net::ConnectionState::Connected)
+                {
+                    if (expect[k] && !expect[k]->checked && slot->character() && slot->haveInventory())
+                    {
                         expect[k]->checked = true;
                         ++reconnected;
                         const bool same = slot->character()->level == expect[k]->level && slot->gold() == expect[k]->gold &&
-                                          itemTotal(slot->inventory()) == expect[k]->items;
+                            itemTotal(slot->inventory()) == expect[k]->items;
                         if (same) ++kept;
-                        else {
+                        else
+                        {
                             ++lostProgress;
                             std::fprintf(stderr, "%s: level %d->%d gold %llu->%llu items %u->%u\n", slot->config().name.c_str(), expect[k]->level,
-                                         slot->character()->level, static_cast<unsigned long long>(expect[k]->gold),
-                                         static_cast<unsigned long long>(slot->gold()), expect[k]->items, itemTotal(slot->inventory()));
+                                slot->character()->level, static_cast<unsigned long long>(expect[k]->gold),
+                                static_cast<unsigned long long>(slot->gold()), expect[k]->items, itemTotal(slot->inventory()));
                         }
                     }
                     continue;
                 }
                 if (state != net::ConnectionState::Disconnected && state != net::ConnectionState::Failed) continue;
-                if (lostAt[k] < 0.0) {
+                if (lostAt[k] < 0.0)
+                {
                     lostAt[k] = now;
                     if (slot->character() && slot->haveInventory() && !expect[k])
                         expect[k] = Expect{slot->character()->level, slot->gold(), itemTotal(slot->inventory()), false};
@@ -261,16 +292,18 @@ int main(int argc, char** argv) {
                 lostAt[k] = now; // retry in 3 s if the server isn't up yet
             }
 
-        if (now - lastReport >= 10.0) {
+        if (now - lastReport >= 10.0)
+        {
             lastReport = now;
             int connected = 0;
             size_t known = 0;
-            for (const auto& b : bots) {
+            for (const auto& b : bots)
+            {
                 connected += b->connected() ? 1 : 0;
                 known += b->knownEntities();
             }
             std::printf("[%5.0fs] %d/%d connected, avg %.1f entities in view, harness frame max %.1f ms\n", now, connected, count,
-                        connected ? static_cast<double>(known) / connected : 0.0, frameMaxMs);
+                connected ? static_cast<double>(known) / connected : 0.0, frameMaxMs);
             std::fflush(stdout);
             frameMaxMs = 0.0;
         }
@@ -284,11 +317,13 @@ int main(int argc, char** argv) {
     int connected = 0, failed = 0;
     double down = 0, up = 0, seconds_ = 0;
     size_t maxKnown = 0;
-    for (auto& b : bots) {
+    for (auto& b : bots)
+    {
         const auto s = b->stats();
         if (b->connected()) ++connected;
         else ++failed;
-        if (s.connectedSeconds > 1.0) {
+        if (s.connectedSeconds > 1.0)
+        {
             down += (static_cast<double>(s.wireReceived) + 28.0 * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.connectedSeconds;
             up += (static_cast<double>(s.wireSent) + 28.0 * static_cast<double>(s.datagramsSent)) / 1024.0 / s.connectedSeconds;
             seconds_ += s.connectedSeconds;
@@ -319,7 +354,8 @@ int main(int argc, char** argv) {
     std::set<u32> instances;
     int inDungeons = 0;
     for (auto& b : bots)
-        if (b->realm() != 0) {
+        if (b->realm() != 0)
+        {
             ++inDungeons;
             instances.insert(b->realm());
         }
@@ -348,10 +384,11 @@ int main(int argc, char** argv) {
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
         total.hitsTaken, total.deaths, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
     std::string full = report;
-    if (reconnect) {
+    if (reconnect)
+    {
         const bool ok = reconnected > 0 && lostProgress == 0;
         full += std::format("{} persistence: {} bots came back after the restart, {} kept level, gold and items, {} did not\n",
-                            ok ? "PASS" : "FAIL", reconnected, kept, lostProgress);
+            ok ? "PASS" : "FAIL", reconnected, kept, lostProgress);
     }
     std::printf("%s", full.c_str());
     if (auto path = cli.get("summary-out")) std::ofstream(*path) << full;

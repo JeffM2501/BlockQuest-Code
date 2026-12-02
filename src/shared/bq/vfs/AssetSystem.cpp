@@ -6,14 +6,17 @@
 
 namespace fs = std::filesystem;
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
 const char* nameOf(AssetMode mode) { return mode == AssetMode::Packed ? "packed" : "loose"; }
 
 bool initAssetSystem(AssetSystem& out, const CommandLine& cli,
-                     std::unique_ptr<MemoryFileSource> embedded, AssetMode mode) {
+    std::unique_ptr<MemoryFileSource> embedded, AssetMode mode)
+{
     auto resolved = resolveWorkspacePaths(cli);
-    if (!resolved.paths) {
+    if (!resolved.paths)
+    {
         BQ_LOG_ERROR("vfs", "{}", resolved.error);
         return false;
     }
@@ -25,20 +28,27 @@ bool initAssetSystem(AssetSystem& out, const CommandLine& cli,
         BQ_LOG_WARN("vfs", "could not create cache layout under {}", out.paths.cacheRoot.generic_string());
 
     bool mountedPack = false;
-    if (mode == AssetMode::Packed) {
+    if (mode == AssetMode::Packed)
+    {
         std::error_code ec;
-        for (const auto& e : fs::directory_iterator(out.paths.cacheRoot / "packs", ec)) {
+        for (const auto& e : fs::directory_iterator(out.paths.cacheRoot / "packs", ec))
+        {
             if (e.path().extension() != ".bqpak") continue;
-            if (auto pack = PackFileSource::fromFile(e.path())) {
+            if (auto pack = PackFileSource::fromFile(e.path()))
+            {
                 out.vfs.mount("assets", std::move(pack), 100);
                 mountedPack = true;
-            } else {
+            }
+            else
+            {
                 BQ_LOG_ERROR("vfs", "failed to open pack {}", e.path().generic_string());
             }
         }
-        if (!mountedPack) {
+        if (!mountedPack)
+        {
             // Release runs from cooked packs (scripts\cook.ps1). Loose files only on request.
-            if (!cli.has("loose-assets")) {
+            if (!cli.has("loose-assets"))
+            {
                 BQ_LOG_ERROR("vfs", "no .bqpak in {}: run scripts/cook.ps1 (or pass --loose-assets)", (out.paths.cacheRoot / "packs").generic_string());
                 return false;
             }

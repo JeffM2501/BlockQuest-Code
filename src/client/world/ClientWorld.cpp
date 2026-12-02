@@ -8,26 +8,34 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::client {
+namespace bq::client
+{
 
-namespace {
+namespace
+{
 
-ColumnCoord columnOf(const glm::vec3& p) {
+ColumnCoord columnOf(const glm::vec3& p)
+{
     return {floorDiv(floorToInt(p.x), kChunkSize), floorDiv(floorToInt(p.z), kChunkSize)};
 }
 
 // Highest cube-rendered voxel per x/z (sky visibility input for the mesher).
-void computeTops(ColumnData& col, const BlockRegistry& blocks) {
+void computeTops(ColumnData& col, const BlockRegistry& blocks)
+{
     col.top.fill(kNoColumnTop);
     for (i32 z = 0; z < kChunkSize; ++z)
-        for (i32 x = 0; x < kChunkSize; ++x) {
-            for (i32 row = kChunkRows - 1; row >= 0; --row) {
+        for (i32 x = 0; x < kChunkSize; ++x)
+        {
+            for (i32 row = kChunkRows - 1; row >= 0; --row)
+            {
                 const Chunk& c = col.chunks[static_cast<size_t>(row)];
                 if (c.isEmpty()) continue;
                 bool found = false;
-                for (i32 y = kChunkSize - 1; y >= 0; --y) {
+                for (i32 y = kChunkSize - 1; y >= 0; --y)
+                {
                     const Voxel v = c.get(x, y, z);
-                    if (!v.isEmpty() && blocks.opaqueCube(v.material())) {
+                    if (!v.isEmpty() && blocks.opaqueCube(v.material()))
+                    {
                         col.top[static_cast<size_t>(z * kChunkSize + x)] = (kMinChunkY + row) * kChunkSize + y;
                         found = true;
                         break;
@@ -44,7 +52,8 @@ ClientWorld::ClientWorld(const GameContent& content, JobSystem& jobs) : m_conten
 
 ClientWorld::~ClientWorld() { m_jobs.waitIdle(); }
 
-void ClientWorld::reset(u64 seed) {
+void ClientWorld::reset(u64 seed)
+{
     // Jobs hold a pointer to the current generator; let them finish before replacing it.
     m_jobs.waitIdle();
     m_seed = seed;
@@ -55,10 +64,12 @@ void ClientWorld::reset(u64 seed) {
     BQ_LOG_INFO("world", "client world reset, seed {}", seed);
 }
 
-bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed) {
+bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed)
+{
     std::string err;
     auto layout = assembleDungeon(def, m_content.stamps, seed, &err);
-    if (!layout) {
+    if (!layout)
+    {
         BQ_LOG_ERROR("world", "{}", err);
         return false;
     }
@@ -70,7 +81,8 @@ bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed) {
     return true;
 }
 
-void ClientWorld::clearColumns() {
+void ClientWorld::clearColumns()
+{
     ++m_epoch;
     for (const auto& [c, _] : m_columns) m_unloaded.push_back(c);
     m_columns.clear();
@@ -92,7 +104,8 @@ void ClientWorld::clearColumns() {
     }
 }
 
-Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
+Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const
+{
     if (wy < kWorldMinY || wy >= kWorldMaxY) return Voxel::air();
     auto it = m_columns.find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
     if (it == m_columns.end()) return Voxel::air();
@@ -102,7 +115,8 @@ Voxel ClientWorld::voxelAt(i32 wx, i32 wy, i32 wz) const {
 
 bool ClientWorld::columnReadyAt(const glm::vec3& p) const { return m_columns.contains(columnOf(p)); }
 
-void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
+void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
+{
     if (!m_source) return;
     const ColumnCoord center = columnOf(focus);
 
@@ -114,7 +128,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
         meshes.swap(m_meshResults);
     }
     const i32 keep = m_viewRadius + 2;
-    for (auto& g : gens) {
+    for (auto& g : gens)
+    {
         m_genInFlight.erase(g.column->coord);
         if (g.epoch != m_epoch) continue;
         const ColumnCoord c = g.column->coord;
@@ -123,7 +138,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
         m_lastGenMs = g.ms;
     }
     if (m_network) verifyPending();
-    for (auto& m : meshes) {
+    for (auto& m : meshes)
+    {
         if (m_meshInFlight > 0) --m_meshInFlight;
         if (m.epoch != m_epoch) continue;
         if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
@@ -140,36 +156,45 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir) {
     m_lastCenter = center;
 }
 
-void ClientWorld::insertColumn(std::shared_ptr<const ColumnData> col) {
+void ClientWorld::insertColumn(std::shared_ptr<const ColumnData> col)
+{
     const ColumnCoord c = col->coord;
     // Server data that arrived before our generation finished wins over the generated chunk.
     bool patched = false;
     auto copy = std::make_shared<ColumnData>(*col);
-    for (i32 row = 0; row < kChunkRows; ++row) {
+    for (i32 row = 0; row < kChunkRows; ++row)
+    {
         auto it = m_overrides.find({c.x, kMinChunkY + row, c.z});
         if (it == m_overrides.end()) continue;
         copy->chunks[static_cast<size_t>(row)] = it->second;
         copy->hashes[static_cast<size_t>(row)] = it->second.contentHash();
         patched = true;
     }
-    if (patched) {
+    if (patched)
+    {
         computeTops(*copy, m_content.blockRegistry);
         m_columns[c] = std::move(copy);
-    } else {
+    }
+    else
+    {
         m_columns[c] = std::move(col);
     }
 }
 
-void ClientWorld::verifyPending() {
-    for (auto it = m_expected.begin(); it != m_expected.end();) {
+void ClientWorld::verifyPending()
+{
+    for (auto it = m_expected.begin(); it != m_expected.end();)
+    {
         auto col = m_columns.find(it->first);
-        if (col == m_columns.end() || it->second.waitFrames > 0) {
+        if (col == m_columns.end() || it->second.waitFrames > 0)
+        {
             if (it->second.waitFrames > 0) --it->second.waitFrames;
             ++it;
             continue;
         }
         bool ok = true;
-        for (i32 row = 0; row < kChunkRows; ++row) {
+        for (i32 row = 0; row < kChunkRows; ++row)
+        {
             const ChunkCoord cc{it->first.x, kMinChunkY + row, it->first.z};
             if (col->second->hashes[static_cast<size_t>(row)] == it->second.hashes[static_cast<size_t>(row)]) continue;
             if (m_overrides.contains(cc)) continue; // server data already applied / on its way
@@ -183,10 +208,12 @@ void ClientWorld::verifyPending() {
     }
 }
 
-void ClientWorld::authorize(const net::ColumnInfo& info) {
+void ClientWorld::authorize(const net::ColumnInfo& info)
+{
     const ColumnCoord c{info.cx, info.cz};
     if (m_authorized.insert(c).second) ++m_verify.announced;
-    if (info.hasHashes) {
+    if (info.hasHashes)
+    {
         Expected e;
         for (size_t i = 0; i < e.hashes.size(); ++i) e.hashes[i] = info.hashes[i];
         e.waitFrames = info.version > 0 ? 30 : 0; // the server pushes data for edited chunks right after
@@ -194,7 +221,8 @@ void ClientWorld::authorize(const net::ColumnInfo& info) {
     }
 }
 
-void ClientWorld::revoke(ColumnCoord c) {
+void ClientWorld::revoke(ColumnCoord c)
+{
     if (!m_authorized.erase(c)) return;
     ++m_verify.revoked;
     m_expected.erase(c);
@@ -202,26 +230,31 @@ void ClientWorld::revoke(ColumnCoord c) {
     if (m_columns.contains(c)) dropColumn(c);
 }
 
-void ClientWorld::markRemesh(ChunkCoord cc) {
+void ClientWorld::markRemesh(ChunkCoord cc)
+{
     for (i32 dz = -1; dz <= 1; ++dz)
-        for (i32 dx = -1; dx <= 1; ++dx) {
+        for (i32 dx = -1; dx <= 1; ++dx)
+        {
             auto it = m_meshedRows.find({cc.x + dx, cc.z + dz});
             if (it == m_meshedRows.end()) continue;
-            for (i32 dy = -1; dy <= 1; ++dy) {
+            for (i32 dy = -1; dy <= 1; ++dy)
+            {
                 const i32 row = cc.y + dy - kMinChunkY;
                 if (row >= 0 && row < kChunkRows) it->second &= ~(1u << row);
             }
         }
 }
 
-void ClientWorld::applyChunkData(Chunk chunk) {
+void ClientWorld::applyChunkData(Chunk chunk)
+{
     const ChunkCoord cc = chunk.coord();
     if (cc.y < kMinChunkY || cc.y > kMaxChunkY) return;
     const ColumnCoord c{cc.x, cc.z};
     if (m_network && !m_authorized.contains(c)) return;
     ++m_verify.downloaded;
     auto it = m_columns.find(c);
-    if (it != m_columns.end()) {
+    if (it != m_columns.end())
+    {
         auto copy = std::make_shared<ColumnData>(*it->second);
         copy->chunks[static_cast<size_t>(cc.y - kMinChunkY)] = chunk;
         copy->hashes[static_cast<size_t>(cc.y - kMinChunkY)] = chunk.contentHash();
@@ -232,7 +265,8 @@ void ClientWorld::applyChunkData(Chunk chunk) {
     m_overrides.insert_or_assign(cc, std::move(chunk));
 }
 
-bool ClientWorld::applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v) {
+bool ClientWorld::applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v)
+{
     if (wy < kWorldMinY || wy >= kWorldMaxY) return false;
     const ColumnCoord c{floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)};
     if (m_network && !m_authorized.contains(c)) return false;
@@ -240,8 +274,10 @@ bool ClientWorld::applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v) {
     const i32 row = ry / kChunkSize;
     const ChunkCoord cc{c.x, kMinChunkY + row, c.z};
     auto it = m_columns.find(c);
-    if (it == m_columns.end()) {
-        if (auto o = m_overrides.find(cc); o != m_overrides.end()) {
+    if (it == m_columns.end())
+    {
+        if (auto o = m_overrides.find(cc); o != m_overrides.end())
+        {
             o->second.set(localOf(wx), ry % kChunkSize, localOf(wz), v);
             return true;
         }
@@ -259,36 +295,44 @@ bool ClientWorld::applyBlockUpdate(i32 wx, i32 wy, i32 wz, Voxel v) {
     return true;
 }
 
-std::vector<ChunkCoord> ClientWorld::takeChunkRequests() {
+std::vector<ChunkCoord> ClientWorld::takeChunkRequests()
+{
     std::vector<ChunkCoord> out;
     out.swap(m_requests);
     return out;
 }
 
-void ClientWorld::dropColumn(ColumnCoord c) {
+void ClientWorld::dropColumn(ColumnCoord c)
+{
     m_unloaded.push_back(c);
     m_meshedRows.erase(c);
     for (i32 row = 0; row < kChunkRows; ++row) m_lights.erase({c.x, kMinChunkY + row, c.z});
     m_columns.erase(c);
 }
 
-void ClientWorld::unloadFar(ColumnCoord center) {
+void ClientWorld::unloadFar(ColumnCoord center)
+{
     if (m_network) return; // the server unloads columns explicitly (revoke)
     const i32 keep = m_viewRadius + 2;
-    for (auto it = m_columns.begin(); it != m_columns.end();) {
+    for (auto it = m_columns.begin(); it != m_columns.end();)
+    {
         const ColumnCoord c = it->first;
-        if (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep) {
+        if (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep)
+        {
             m_unloaded.push_back(c);
             m_meshedRows.erase(c);
             for (i32 row = 0; row < kChunkRows; ++row) m_lights.erase({c.x, kMinChunkY + row, c.z});
             it = m_columns.erase(it);
-        } else {
+        }
+        else
+        {
             ++it;
         }
     }
 }
 
-void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDir) {
+void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDir)
+{
     const u32 maxInFlight = std::max(2u, m_jobs.workerCount() * 2);
     if (m_genInFlight.size() >= maxInFlight) return;
 
@@ -298,31 +342,38 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
 
     struct Candidate { ColumnCoord c; float score; };
     std::vector<Candidate> todo;
-    auto consider = [&](ColumnCoord c) {
+    auto consider = [&](ColumnCoord c)
+    {
         if (m_columns.contains(c) || m_genInFlight.contains(c)) return;
         const i32 dx = c.x - center.x, dz = c.z - center.z;
         const float d = std::sqrt(static_cast<float>(dx * dx + dz * dz));
         const float facing = d > 0.0f ? (dir.x * static_cast<float>(dx) + dir.y * static_cast<float>(dz)) / d : 1.0f;
         todo.push_back({c, d - facing * std::min(d, 3.0f)}); // prefer what the player looks at
     };
-    if (m_network) {
+    if (m_network)
+    {
         for (ColumnCoord c : m_authorized) consider(c);
-    } else {
+    }
+    else
+    {
         const i32 r = m_viewRadius;
         for (i32 dz = -r; dz <= r; ++dz)
             for (i32 dx = -r; dx <= r; ++dx)
                 if (dx * dx + dz * dz <= r * r) consider({center.x + dx, center.z + dz});
     }
-    std::sort(todo.begin(), todo.end(), [](const Candidate& a, const Candidate& b) { return a.score < b.score; });
+    std::sort(todo.begin(), todo.end(), [](const Candidate& a, const Candidate& b)
+        { return a.score < b.score; });
 
     const ColumnSource* gen = m_source;
     const BlockRegistry* blocks = &m_content.blockRegistry;
     const u64 epoch = m_epoch;
-    for (const auto& cand : todo) {
+    for (const auto& cand : todo)
+    {
         if (m_genInFlight.size() >= maxInFlight) break;
         const ColumnCoord c = cand.c;
         m_genInFlight.insert(c);
-        m_jobs.submit([this, gen, blocks, c, epoch] {
+        m_jobs.submit([this, gen, blocks, c, epoch]
+            {
             const auto t0 = Clock::now();
             auto col = std::make_shared<ColumnData>();
             col->coord = c;
@@ -331,54 +382,65 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
             for (size_t i = 0; i < col->hashes.size(); ++i) col->hashes[i] = col->chunks[i].contentHash();
             const double ms = secondsSince(t0) * 1000.0;
             std::lock_guard lock(m_resultMutex);
-            m_genResults.push_back({epoch, std::move(col), ms});
-        });
+            m_genResults.push_back({epoch, std::move(col), ms}); });
     }
 }
 
-void ClientWorld::scheduleMeshing(ColumnCoord center) {
+void ClientWorld::scheduleMeshing(ColumnCoord center)
+{
     const u32 maxInFlight = std::max(2u, m_jobs.workerCount() * 2);
     if (m_meshInFlight >= maxInFlight) return;
 
     // Nearest columns first.
     std::vector<std::pair<i32, ColumnCoord>> order;
     order.reserve(m_columns.size());
-    for (const auto& [c, _] : m_columns) {
+    for (const auto& [c, _] : m_columns)
+    {
         const u32 rows = m_meshedRows.contains(c) ? m_meshedRows.at(c) : 0u;
         if (rows == (1u << kChunkRows) - 1u) continue;
         const i32 dx = c.x - center.x, dz = c.z - center.z;
         if (dx * dx + dz * dz > m_viewRadius * m_viewRadius) continue;
         order.push_back({dx * dx + dz * dz, c});
     }
-    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+    std::sort(order.begin(), order.end(), [](const auto& a, const auto& b)
+        { return a.first < b.first; });
 
     const BlockRegistry* blocks = &m_content.blockRegistry;
     const u64 epoch = m_epoch;
-    for (const auto& [dist, c] : order) {
+    for (const auto& [dist, c] : order)
+    {
         if (m_meshInFlight >= maxInFlight) break;
         std::array<std::shared_ptr<const ColumnData>, 9> hood;
         bool complete = true;
         for (i32 dz = -1; dz <= 1 && complete; ++dz)
-            for (i32 dx = -1; dx <= 1; ++dx) {
+            for (i32 dx = -1; dx <= 1; ++dx)
+            {
                 auto it = m_columns.find({c.x + dx, c.z + dz});
-                if (it == m_columns.end()) { complete = false; break; }
+                if (it == m_columns.end())
+                {
+                    complete = false;
+                    break;
+                }
                 hood[static_cast<size_t>((dz + 1) * 3 + (dx + 1))] = it->second;
             }
         if (!complete) continue;
 
         u32& rows = m_meshedRows[c];
-        for (i32 row = 0; row < kChunkRows; ++row) {
+        for (i32 row = 0; row < kChunkRows; ++row)
+        {
             if (rows & (1u << row)) continue;
             if (m_meshInFlight >= maxInFlight) break;
             rows |= 1u << row;
             const ChunkCoord cc{c.x, kMinChunkY + row, c.z};
-            if (hood[4]->chunks[static_cast<size_t>(row)].isEmpty()) {
+            if (hood[4]->chunks[static_cast<size_t>(row)].isEmpty())
+            {
                 m_lights.erase(cc);
                 m_ready.push_back({cc, {}}); // clears any mesh it had (e.g. after an edit emptied it)
                 continue;
             }
             ++m_meshInFlight;
-            m_jobs.submit([this, hood, blocks, cc, row, epoch] {
+            m_jobs.submit([this, hood, blocks, cc, row, epoch]
+                {
                 const auto t0 = Clock::now();
                 MeshInput in;
                 in.coord = cc;
@@ -410,15 +472,16 @@ void ClientWorld::scheduleMeshing(ColumnCoord center) {
                 ChunkMesh mesh = meshChunk(in, *blocks);
                 const double ms = secondsSince(t0) * 1000.0;
                 std::lock_guard lock(m_resultMutex);
-                m_meshResults.push_back({epoch, cc, std::move(mesh), ms});
-            });
+                m_meshResults.push_back({epoch, cc, std::move(mesh), ms}); });
         }
     }
 }
 
-std::vector<ReadyMesh> ClientWorld::takeMeshes(size_t budget) {
+std::vector<ReadyMesh> ClientWorld::takeMeshes(size_t budget)
+{
     std::vector<ReadyMesh> out;
-    while (!m_ready.empty() && out.size() < budget) {
+    while (!m_ready.empty() && out.size() < budget)
+    {
         ReadyMesh m = std::move(m_ready.front());
         m_ready.pop_front();
         if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
@@ -427,13 +490,15 @@ std::vector<ReadyMesh> ClientWorld::takeMeshes(size_t budget) {
     return out;
 }
 
-std::vector<ColumnCoord> ClientWorld::takeUnloaded() {
+std::vector<ColumnCoord> ClientWorld::takeUnloaded()
+{
     std::vector<ColumnCoord> out;
     out.swap(m_unloaded);
     return out;
 }
 
-WorldStats ClientWorld::stats() const {
+WorldStats ClientWorld::stats() const
+{
     WorldStats s;
     s.columnsLoaded = static_cast<u32>(m_columns.size());
     s.columnsPending = static_cast<u32>(m_genInFlight.size());
@@ -448,9 +513,11 @@ WorldStats ClientWorld::stats() const {
     return s;
 }
 
-bool ClientWorld::settled() const {
+bool ClientWorld::settled() const
+{
     if (!m_genInFlight.empty() || m_meshInFlight > 0 || !m_ready.empty()) return false;
-    if (m_network) {
+    if (m_network)
+    {
         if (m_authorized.empty()) return false;
         for (ColumnCoord c : m_authorized)
             if (!m_columns.contains(c)) return false;
@@ -458,7 +525,8 @@ bool ClientWorld::settled() const {
     }
     const i32 r = m_viewRadius;
     for (i32 dz = -r; dz <= r; ++dz)
-        for (i32 dx = -r; dx <= r; ++dx) {
+        for (i32 dx = -r; dx <= r; ++dx)
+        {
             if (dx * dx + dz * dz > r * r) continue;
             const ColumnCoord c{m_lastCenter.x + dx, m_lastCenter.z + dz};
             if (!m_columns.contains(c)) return false;
@@ -467,8 +535,13 @@ bool ClientWorld::settled() const {
             bool hoodLoaded = true;
             for (i32 nz = -1; nz <= 1 && hoodLoaded; ++nz)
                 for (i32 nx = -1; nx <= 1; ++nx)
-                    if (!m_columns.contains({c.x + nx, c.z + nz})) { hoodLoaded = false; break; }
-            if (hoodLoaded) {
+                    if (!m_columns.contains({c.x + nx, c.z + nz}))
+                    {
+                        hoodLoaded = false;
+                        break;
+                    }
+            if (hoodLoaded)
+            {
                 auto it = m_meshedRows.find(c);
                 if (it == m_meshedRows.end() || it->second != (1u << kChunkRows) - 1u) return false;
             }

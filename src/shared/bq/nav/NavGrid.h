@@ -26,15 +26,18 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 class Chunk;
 }
 
-namespace bq::nav {
+namespace bq::nav
+{
 
 inline constexpr int kMaxFloors = 4;
 
-struct NavConfig {
+struct NavConfig
+{
     float clearance = 1.8f;  // free height needed above a floor
     float stepHeight = 0.51f; // matches CharacterParams::stepHeight
     float jumpHeight = 1.01f; // a single full block
@@ -45,7 +48,8 @@ struct NavConfig {
 
 // Where the voxels come from. ServerWorld adapts to this (fast path through its chunks); tests
 // use a sparse sampler.
-class NavSource {
+class NavSource
+{
 public:
     virtual ~NavSource() = default;
     virtual bool columnReady(ColumnCoord c) const = 0;
@@ -55,24 +59,28 @@ public:
     virtual Voxel voxelAt(i32 x, i32 y, i32 z) const = 0;
 };
 
-struct PathQuery {
+struct PathQuery
+{
     u32 maxNodes = 2048;     // A* expansion cap
     float maxRadius = 64.0f; // nodes further than this (x/z) from the start are ignored
     bool allowPartial = true;
 };
 
-struct NavPath {
+struct NavPath
+{
     bool found = false;   // reached the goal cell
     bool partial = false; // ends at the closest reachable cell instead
     std::vector<glm::vec3> points; // waypoints (cell centres at floor height), start excluded
     u32 expanded = 0;
 };
 
-struct NavStats {
+struct NavStats
+{
     u64 columnsBuilt = 0, searches = 0, expanded = 0;
 };
 
-class NavGrid {
+class NavGrid
+{
 public:
     NavGrid(const NavSource& source, const BlockRegistry& blocks, NavConfig cfg = {});
     ~NavGrid();
@@ -94,7 +102,8 @@ public:
     const NavConfig& config() const { return m_cfg; }
 
 private:
-    struct Cell {
+    struct Cell
+    {
         std::array<i16, kMaxFloors> floor{};   // quarters of a metre
         std::array<i16, kMaxFloors> ceiling{}; // quarters: bottom of the first solid above the floor
         // Highest point of the surface along each side (+x, -x, +z, -z), quarters. Equal to the
@@ -103,7 +112,8 @@ private:
         std::array<std::array<i16, 4>, kMaxFloors> edge{};
         u8 count = 0;
     };
-    struct Column {
+    struct Column
+    {
         u32 version = 0;
         std::array<Cell, kChunkSize * kChunkSize> cells;
     };

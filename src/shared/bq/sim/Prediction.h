@@ -11,9 +11,11 @@
 
 #include <deque>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-struct PredictionStats {
+struct PredictionStats
+{
     u64 commands = 0;
     u64 reconciliations = 0;
     u64 corrections = 0;   // reconciliations that moved the predicted position by > 1 cm
@@ -21,7 +23,8 @@ struct PredictionStats {
     float lastError = 0.0f, maxError = 0.0f;
 };
 
-class Predictor {
+class Predictor
+{
 public:
     float snapDistance = 2.0f;
     float smoothingSeconds = 0.1f;
@@ -32,7 +35,7 @@ public:
     // Authoritative state after command `ackSeq` (from a Snapshot).
     // `self` (v6) carries the server's dodge state at ackSeq; without it dodges replay from rest.
     void reconcile(const glm::vec3& position, const glm::vec3& velocity, u8 flags, u32 ackSeq, const VoxelCollision& world,
-                   const CharacterParams& params, bool allowFly, const net::SelfVitals* self = nullptr);
+        const CharacterParams& params, bool allowFly, const net::SelfVitals* self = nullptr);
     // Server-owned limits (dead / stunned / rooted, stamina for dodging), applied to new and
     // replayed commands alike. The client sets them from the latest snapshot.
     MoveLimits limits;

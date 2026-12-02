@@ -8,11 +8,13 @@
 #include "bq/vfs/PathConfig.h"
 #include "bq/vfs/Vfs.h"
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
 enum class AssetMode { Loose, Packed };
 
-constexpr AssetMode defaultAssetMode() {
+constexpr AssetMode defaultAssetMode()
+{
 #if defined(BQ_SHIPPING)
     return AssetMode::Packed;
 #else
@@ -20,7 +22,8 @@ constexpr AssetMode defaultAssetMode() {
 #endif
 }
 
-struct AssetSystem {
+struct AssetSystem
+{
     WorkspacePaths paths;
     AssetMode mode = AssetMode::Loose;
     Vfs vfs;
@@ -28,8 +31,8 @@ struct AssetSystem {
 
 // Returns false (and logs why) if assets/ cannot be resolved.
 bool initAssetSystem(AssetSystem& out, const CommandLine& cli,
-                     std::unique_ptr<MemoryFileSource> embedded = nullptr,
-                     AssetMode mode = defaultAssetMode());
+    std::unique_ptr<MemoryFileSource> embedded = nullptr,
+    AssetMode mode = defaultAssetMode());
 
 const char* nameOf(AssetMode mode);
 

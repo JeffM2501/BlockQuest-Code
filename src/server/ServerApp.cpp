@@ -11,9 +11,11 @@
 #include <map>
 #include <thread>
 
-namespace bq::server {
+namespace bq::server
+{
 
-namespace {
+namespace
+{
 
 const char* passFail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
@@ -22,13 +24,15 @@ constexpr double kUdpIpHeader = 28.0;
 
 } // namespace
 
-bool ServerApp::init() {
+bool ServerApp::init()
+{
     if (!vfs::initAssetSystem(m_assets, m_cli)) return false;
     BQ_LOG_INFO("server", "asset mode: {}", vfs::nameOf(m_assets.mode));
 
     std::string err;
     auto content = loadGameContent(m_assets.vfs, &err);
-    if (!content) {
+    if (!content)
+    {
         BQ_LOG_ERROR("server", "content load failed: {}", err);
         return false;
     }
@@ -41,11 +45,10 @@ bool ServerApp::init() {
         const auto t0 = Clock::now();
         const auto pois = placementsAround(*m_previewGen, 0, 0, 1024);
         BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x} ({:.0f} ms)", m_worldSeed, pois.size(),
-                    placementDigest(pois), secondsSince(t0) * 1000.0);
+            placementDigest(pois), secondsSince(t0) * 1000.0);
         for (const auto& p : pois) BQ_LOG_DEBUG("world", "  {}", describePlacement(p));
     }
     if (m_cli.has("gen-preview")) return true; // no networking needed for the preview
-
 
     const auto& cfg = m_content.config;
     m_tickRate = static_cast<u32>(m_cli.getIntOr("tick-rate", static_cast<int>(cfg.tickRate)));
@@ -71,9 +74,9 @@ bool ServerApp::init() {
     gc.vfs = &m_assets.vfs;
     // Stage 6A persistence: one data folder per world seed (docs/PERSISTENCE.md). --no-save runs
     // without one (nothing is read or written); --data-dir picks another folder.
-    if (!m_cli.has("no-save")) {
-        gc.dataDir = m_cli.has("data-dir") ? std::filesystem::path(m_cli.getOr("data-dir", ""))
-                                           : m_assets.paths.cacheRoot / "server" / std::format("world_{}", m_worldSeed);
+    if (!m_cli.has("no-save"))
+    {
+        gc.dataDir = m_cli.has("data-dir") ? std::filesystem::path(m_cli.getOr("data-dir", "")) : m_assets.paths.cacheRoot / "server" / std::format("world_{}", m_worldSeed);
         gc.legacyCharacterDir = m_assets.paths.cacheRoot / "server" / "characters";
     }
     // The arena is test content (load tests run Release), so every build accepts it.
@@ -95,13 +98,14 @@ bool ServerApp::init() {
 #endif
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
-                gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
+        gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 
     m_jobs = std::make_unique<JobSystem>(static_cast<u32>(std::max(0, m_cli.getIntOr("workers", 0))));
     m_game = std::make_unique<sim::GameServer>(m_content, m_worldSeed, *m_jobs, gc);
 
     m_warmup = m_cli.getIntOr("stats-warmup", 15);
-    if (auto csv = m_cli.get("stats-csv")) {
+    if (auto csv = m_cli.get("stats-csv"))
+    {
         m_csv.open(*csv);
         if (m_csv)
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
@@ -113,7 +117,8 @@ bool ServerApp::init() {
     return m_game->start();
 }
 
-int ServerApp::writeGenPreview() {
+int ServerApp::writeGenPreview()
+{
     const i32 radius = m_cli.getIntOr("radius", 1024);
     const i32 mpp = m_cli.getIntOr("preview-scale", 2);
     const auto t0 = Clock::now();
@@ -122,7 +127,8 @@ int ServerApp::writeGenPreview() {
     if (name.empty()) name = "world_preview.png";
     const auto out = m_assets.paths.cacheRoot / "debug" / name;
     const bool ok = out.extension() == ".ppm" ? writePpm(img, out) : writePng(img, out);
-    if (!ok) {
+    if (!ok)
+    {
         BQ_LOG_ERROR("server", "could not write {}", out.string());
         return 1;
     }
@@ -131,36 +137,42 @@ int ServerApp::writeGenPreview() {
     for (const auto& p : pois) ++byType[p.stamp->meta.id];
     for (const auto& [id, n] : byType) BQ_LOG_INFO("world", "  {} x {}", n, id);
     BQ_LOG_INFO("server", "wrote {}x{} preview ({} m radius, {} POIs) to {} in {:.1f} s", img.width, img.height, radius,
-                pois.size(), out.string(), secondsSince(t0));
+        pois.size(), out.string(), secondsSince(t0));
     return 0;
 }
 
-void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds) {
-    for (const auto& s : seconds) {
+void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
+{
+    for (const auto& s : seconds)
+    {
         m_peakPlayers = std::max(m_peakPlayers, s.players);
         if (m_csv)
             m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f}\n", s.time,
-                                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
-                                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
-                                 s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate);
-        if (s.time >= m_warmup && s.players > 0) {
+                s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
+                s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
+                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate);
+        if (s.time >= m_warmup && s.players > 0)
+        {
             m_steady.push_back(s);
             m_steadyTicks.insert(m_steadyTicks.end(), s.tickSamples.begin(), s.tickSamples.end());
         }
-        if (static_cast<u64>(s.time) % 10 == 0) {
+        if (static_cast<u64>(s.time) % 10 == 0)
+        {
             const double down = s.players ? (static_cast<double>(s.wireSent) + kUdpIpHeader * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players : 0.0;
             const double up = s.players ? (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players : 0.0;
             BQ_LOG_INFO("stats", "{:.0f}s: {} players | tick avg {:.2f} p99 {:.2f} max {:.2f} ms (sim {:.2f} repl {:.2f} stream {:.2f}) | "
                                  "per player down {:.1f} up {:.1f} KB/s | {} columns ({} generating) | {:.0f} entities in view",
-                        s.time, s.players, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs, down, up,
-                        s.columnsLoaded, s.generating, s.avgEntitiesKnown);
+                s.time, s.players, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs, down, up,
+                s.columnsLoaded, s.generating, s.avgEntitiesKnown);
         }
     }
     if (m_csv) m_csv.flush();
 }
 
-void ServerApp::writeSummary() {
-    if (m_steady.empty()) {
+void ServerApp::writeSummary()
+{
+    if (m_steady.empty())
+    {
         BQ_LOG_INFO("stats", "no steady-state samples (players: peak {}, warm-up {:.0f} s)", m_peakPlayers, m_warmup);
         return;
     }
@@ -168,13 +180,13 @@ void ServerApp::writeSummary() {
     double sum = 0;
     for (double v : m_steadyTicks) sum += v;
     const double tickAvg = m_steadyTicks.empty() ? 0.0 : sum / static_cast<double>(m_steadyTicks.size());
-    const double tickP99 = m_steadyTicks.empty() ? 0.0
-                                                 : m_steadyTicks[std::min(m_steadyTicks.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(m_steadyTicks.size())))];
+    const double tickP99 = m_steadyTicks.empty() ? 0.0 : m_steadyTicks[std::min(m_steadyTicks.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(m_steadyTicks.size())))];
     const double tickMax = m_steadyTicks.empty() ? 0.0 : m_steadyTicks.back();
     double down = 0, up = 0, downMax = 0, upMax = 0, players = 0, known = 0, oldest = 0;
     u64 ticks = 0;
     double duration = 0.0;
-    for (const auto& s : m_steady) {
+    for (const auto& s : m_steady)
+    {
         duration += s.duration;
         const double d = (static_cast<double>(s.wireSent) + kUdpIpHeader * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players;
         const double u = (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players;
@@ -204,15 +216,18 @@ void ServerApp::writeSummary() {
         t.tickAvgMs, passFail(tickP99 <= t.tickP99Ms), tickP99, t.tickP99Ms, tickMax, passFail(down <= t.downKBps), down, t.downKBps,
         downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
     BQ_LOG_INFO("stats", "\n{}", report);
-    if (auto path = m_cli.get("summary-out")) {
+    if (auto path = m_cli.get("summary-out"))
+    {
         std::ofstream f(*path);
         f << report;
     }
 }
 
-int ServerApp::run() {
+int ServerApp::run()
+{
     BQ_LOG_INFO("server", "BlockQuest dedicated server starting");
-    if (!init()) {
+    if (!init())
+    {
         BQ_LOG_ERROR("server", "startup failed");
         return 1;
     }
@@ -227,24 +242,28 @@ int ServerApp::run() {
     double nextTick = 0.0;
     double lastStatus = 0.0;
     u32 overruns = 0;
-    while (!quit) {
+    while (!quit)
+    {
         double now = secondsSince(start);
         if (runFor > 0 && now >= runFor) break;
 
         // Network is serviced every loop so handshakes and input are not quantized to the tick.
         m_game->service(now, tickIndex);
 
-        if (now >= nextTick) {
+        if (now >= nextTick)
+        {
             m_game->tick(tickIndex++, now);
             recordSeconds(m_game->takeSeconds());
             nextTick += dt;
-            if (now - nextTick > dt * 5) { // fell far behind: resync instead of spiralling
+            if (now - nextTick > dt * 5)
+            { // fell far behind: resync instead of spiralling
                 ++overruns;
                 BQ_LOG_WARN("server", "tick overrun ({:.1f} ms behind), resyncing", (now - nextTick) * 1000.0);
                 nextTick = now + dt;
             }
         }
-        if (now - lastStatus >= 30.0) {
+        if (now - lastStatus >= 30.0)
+        {
             lastStatus = now;
             BQ_LOG_INFO("server", "status: tick {}, {} player(s), {} overrun(s)", tickIndex, m_game->playerCount(), overruns);
         }

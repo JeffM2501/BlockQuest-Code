@@ -8,9 +8,11 @@
 
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-class ColumnSource {
+class ColumnSource
+{
 public:
     virtual ~ColumnSource() = default;
     // All kChunkRows chunks of a column, bottom (kMinChunkY) first.

@@ -4,14 +4,17 @@
 
 #include <map>
 
-namespace bq::vfs {
+namespace bq::vfs
+{
 
-class MemoryFileSource final : public IFileSource {
+class MemoryFileSource final : public IFileSource
+{
 public:
     explicit MemoryFileSource(std::string label = "memory") : m_label(std::move(label)) {}
 
     void add(std::string relPath, Bytes data) { m_files[std::move(relPath)] = std::move(data); }
-    void addText(std::string relPath, std::string_view text) {
+    void addText(std::string relPath, std::string_view text)
+    {
         add(std::move(relPath), Bytes(text.begin(), text.end()));
     }
 

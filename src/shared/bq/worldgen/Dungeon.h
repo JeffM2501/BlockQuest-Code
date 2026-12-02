@@ -20,11 +20,16 @@
 #include <string_view>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
-struct DungeonDef {
+struct DungeonDef
+{
     std::string id, name;
     int level = 1;
     int maxPlayers = 5;
@@ -40,7 +45,8 @@ struct DungeonDef {
     std::string script;               // Lua: encounter hooks (docs/DUNGEONS.md)
 };
 
-class DungeonDatabase {
+class DungeonDatabase
+{
 public:
     void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
     void validate(const StampLibrary& stamps, const BlockRegistry& blocks, std::vector<std::string>& errors) const;
@@ -52,14 +58,16 @@ private:
     std::vector<DungeonDef> m_dungeons;
 };
 
-struct DungeonRoom {
+struct DungeonRoom
+{
     const CookedStamp* stamp = nullptr;
     PlacedStamp placed;           // rotation, footprint and height (regionX/Z unused)
     std::string role;
     std::string tag;              // "<role>_<index>": how scripts and spawners name the room
     int depth = 0;                // rooms from the entrance
     int parent = -1;
-    struct Door {
+    struct Door
+    {
         glm::ivec3 cell{0};       // world voxel at the bottom centre of the opening
         Orientation dir = Orientation::North;
         bool used = false;
@@ -67,18 +75,21 @@ struct DungeonRoom {
     std::vector<Door> doors;
     glm::ivec3 min{0}, max{0};    // world bounds (max exclusive)
     int entryDoor = -1;           // the door it was attached through (sealed during the boss fight)
-    bool contains(float x, float y, float z) const {
+    bool contains(float x, float y, float z) const
+    {
         return x >= static_cast<float>(min.x) && x < static_cast<float>(max.x) && z >= static_cast<float>(min.z) && z < static_cast<float>(max.z) &&
-               y >= static_cast<float>(min.y) - 1.0f && y < static_cast<float>(max.y);
+            y >= static_cast<float>(min.y) - 1.0f && y < static_cast<float>(max.y);
     }
 };
 
-struct DungeonMarker {
+struct DungeonMarker
+{
     WorldMarker marker;
     int room = 0;
 };
 
-struct DungeonLayout {
+struct DungeonLayout
+{
     u64 seed = 0;
     int attempts = 0;
     std::vector<DungeonRoom> rooms; // rooms[0] is the entrance; the boss room is `bossRoom`
@@ -96,7 +107,8 @@ std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampL
 inline constexpr i32 kDungeonRockMin = -16;
 inline constexpr i32 kDungeonRockMax = 48;
 
-class DungeonGenerator final : public ColumnSource {
+class DungeonGenerator final : public ColumnSource
+{
 public:
     DungeonGenerator(const DungeonDef& def, DungeonLayout layout, const BlockRegistry& blocks);
 

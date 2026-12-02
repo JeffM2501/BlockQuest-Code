@@ -1,9 +1,12 @@
 #include "bq/sim/EventBus.h"
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-const char* nameOf(GameEvent e) {
-    switch (e) {
+const char* nameOf(GameEvent e)
+{
+    switch (e)
+    {
         case GameEvent::OnItemGathered: return "OnItemGathered";
         case GameEvent::OnItemCrafted: return "OnItemCrafted";
         case GameEvent::OnClassLevelUp: return "OnClassLevelUp";
@@ -25,16 +28,19 @@ const char* nameOf(GameEvent e) {
     return "?";
 }
 
-std::vector<std::string> gameEventNames() {
+std::vector<std::string> gameEventNames()
+{
     std::vector<std::string> out;
     for (int i = 0; i < static_cast<int>(GameEvent::Count); ++i) out.emplace_back(nameOf(static_cast<GameEvent>(i)));
     return out;
 }
 
-size_t EventBus::dispatch(script::ScriptHost* scripts) {
+size_t EventBus::dispatch(script::ScriptHost* scripts)
+{
     size_t n = 0;
     // Index loop: handlers may emit follow-up events, which are appended and handled in order.
-    for (size_t i = 0; i < m_queue.size() && i < 10000; ++i) {
+    for (size_t i = 0; i < m_queue.size() && i < 10000; ++i)
+    {
         Queued q = m_queue[i];
         for (const auto& h : m_subscribers[static_cast<size_t>(q.event)]) h(q.payload);
         if (scripts) scripts->dispatch(nameOf(q.event), q.payload);

@@ -12,11 +12,16 @@
 #include <string>
 #include <vector>
 
-namespace bq::vfs { class Vfs; }
+namespace bq::vfs
+{
+class Vfs;
+}
 
-namespace bq {
+namespace bq
+{
 
-struct GameContent {
+struct GameContent
+{
     GameConfig config;
     std::vector<BlockDef> blocks;
     ItemDatabase items;      // assets:/data/items/**.json (materials, parts, gear, items, affixes, recipes)

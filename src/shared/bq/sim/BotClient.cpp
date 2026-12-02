@@ -12,16 +12,19 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-std::array<u8, net::kAccountKeySize> botAccountKey(std::string_view name) {
+std::array<u8, net::kAccountKeySize> botAccountKey(std::string_view name)
+{
     const std::string seed = "blockquest-bot:" + std::string(name);
     return sha256({reinterpret_cast<const u8*>(seed.data()), seed.size()});
 }
 
 BotClient::BotClient(BotConfig cfg) : m_cfg(std::move(cfg)), m_rng(m_cfg.seed) {}
 
-bool BotClient::start() {
+bool BotClient::start()
+{
     net::ClientHello hello;
     hello.contentHash = m_cfg.contentHash;
     hello.playerName = m_cfg.name;
@@ -33,11 +36,13 @@ bool BotClient::start() {
     return m_conn.connect(m_cfg.host, m_cfg.port, hello);
 }
 
-void BotClient::sendChat(net::ChatChannel ch, const std::string& text, const std::string& target) {
+void BotClient::sendChat(net::ChatChannel ch, const std::string& text, const std::string& target)
+{
     m_conn.send(net::Channel::Control, net::encode(net::ChatSend{ch, target, text}), true);
 }
 
-void BotClient::stop() {
+void BotClient::stop()
+{
     m_finalWireSent = m_conn.wireBytesSent();
     m_finalWireReceived = m_conn.wireBytesReceived();
     m_finalDgSent = m_conn.datagramsSent();
@@ -45,7 +50,8 @@ void BotClient::stop() {
     if (m_conn.state() == net::ConnectionState::Connected) m_conn.disconnect(net::DisconnectReason::ClientQuit, 500);
 }
 
-BotStats BotClient::stats() const {
+BotStats BotClient::stats() const
+{
     BotStats s = m_stats;
     const bool live = m_conn.state() == net::ConnectionState::Connected;
     s.wireSent = live ? m_conn.wireBytesSent() : m_finalWireSent;
@@ -55,7 +61,8 @@ BotStats BotClient::stats() const {
     return s;
 }
 
-void BotClient::enterRealm(const net::RealmChange& rc) {
+void BotClient::enterRealm(const net::RealmChange& rc)
+{
     m_realm = rc.realm;
     m_dungeonId = rc.dungeonId;
     m_known.clear();
@@ -72,7 +79,8 @@ void BotClient::enterRealm(const net::RealmChange& rc) {
     m_progressFrom = m_position;
 }
 
-std::vector<net::NetId> BotClient::knownCreatures() const {
+std::vector<net::NetId> BotClient::knownCreatures() const
+{
     std::vector<net::NetId> out;
     for (const auto& [id, k] : m_kinds)
         if (k.first == net::EntityKind::Creature && m_known.contains(id)) out.push_back(id);
@@ -80,18 +88,22 @@ std::vector<net::NetId> BotClient::knownCreatures() const {
     return out;
 }
 
-std::optional<glm::vec3> BotClient::positionOf(net::NetId id) const {
+std::optional<glm::vec3> BotClient::positionOf(net::NetId id) const
+{
     auto it = m_entityPos.find(id);
     if (it == m_entityPos.end()) return std::nullopt;
     return it->second;
 }
 
-void BotClient::handle(const net::Packet& p) {
+void BotClient::handle(const net::Packet& p)
+{
     auto type = net::peekType(p);
     if (!type) return;
-    switch (*type) {
+    switch (*type)
+    {
         case net::MessageType::PortalGroup:
-            if (auto m = net::decodePortalGroup(p)) {
+            if (auto m = net::decodePortalGroup(p))
+            {
                 if (m->countdown < 0.0f) m_portalGroup.reset();
                 else m_portalGroup = *m;
             }
@@ -106,13 +118,15 @@ void BotClient::handle(const net::Packet& p) {
             if (auto m = net::decodeServerMessage(p)) m_messages.push_back(m->text);
             break;
         case net::MessageType::ChatMessage:
-            if (auto m = net::decodeChatMessage(p)) {
+            if (auto m = net::decodeChatMessage(p))
+            {
                 m_chat.push_back(std::move(*m));
                 if (m_chat.size() > 512) m_chat.erase(m_chat.begin());
             }
             break;
         case net::MessageType::PartyState:
-            if (auto m = net::decodePartyState(p)) {
+            if (auto m = net::decodePartyState(p))
+            {
                 if (m->members.empty()) m_party.reset();
                 else m_party = std::move(*m);
             }
@@ -124,7 +138,8 @@ void BotClient::handle(const net::Packet& p) {
             if (auto m = net::decodeTradeState(p)) m_trade = std::move(*m);
             break;
         case net::MessageType::VendorStock:
-            if (auto m = net::decodeVendorStock(p)) {
+            if (auto m = net::decodeVendorStock(p))
+            {
                 if (m->vendor == 0) m_vendor.reset();
                 else m_vendor = std::move(*m);
             }
@@ -133,13 +148,15 @@ void BotClient::handle(const net::Packet& p) {
             if (auto m = net::decodeDuelState(p)) m_duel = *m;
             break;
         case net::MessageType::Snapshot:
-            if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick)) {
+            if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick))
+            {
                 if (m_havePosition) m_stats.distanceWalked += glm::length(s->selfPosition - m_position);
                 m_position = s->selfPosition;
                 m_havePosition = true;
                 m_self = s->self;
                 m_lastServerTick = s->serverTick;
-                for (const auto& e : s->entities) {
+                for (const auto& e : s->entities)
+                {
                     m_entityPos[e.id] = e.position;
                     m_entityState[e.id] = e.state;
                 }
@@ -148,7 +165,8 @@ void BotClient::handle(const net::Packet& p) {
             }
             break;
         case net::MessageType::EntitySpawn:
-            if (auto s = net::decodeEntitySpawn(p)) {
+            if (auto s = net::decodeEntitySpawn(p))
+            {
                 m_known.insert(s->id);
                 m_kinds[s->id] = {s->kind, s->archetype};
                 m_entityPos[s->id] = s->position;
@@ -158,14 +176,16 @@ void BotClient::handle(const net::Packet& p) {
             }
             break;
         case net::MessageType::EntityDespawn:
-            if (auto s = net::decodeEntityDespawn(p)) {
+            if (auto s = net::decodeEntityDespawn(p))
+            {
                 m_known.erase(s->id);
                 ++m_stats.despawns;
             }
             break;
         case net::MessageType::InventoryState:
         case net::MessageType::InventoryDelta:
-            if (auto u = net::decodeInventoryUpdate(p)) {
+            if (auto u = net::decodeInventoryUpdate(p))
+            {
                 if (u->full) m_inventory = Inventory{};
                 for (auto& sl : u->slots) m_inventory.set(sl.ref, std::move(sl.content));
                 m_inventory.takeDirty();
@@ -174,7 +194,8 @@ void BotClient::handle(const net::Packet& p) {
             }
             break;
         case net::MessageType::ActionResult:
-            if (auto r = net::decodeActionResult(p)) {
+            if (auto r = net::decodeActionResult(p))
+            {
                 ++m_stats.actionResults;
                 if (!r->ok) ++m_stats.actionFailures;
                 m_results[r->requestId] = *r;
@@ -187,8 +208,10 @@ void BotClient::handle(const net::Packet& p) {
             if (auto b = net::decodeActionBarState(p)) m_actionBar = b->bar;
             break;
         case net::MessageType::CombatEvents:
-            if (auto c = net::decodeCombatEvents(p)) {
-                for (const auto& e : c->events) {
+            if (auto c = net::decodeCombatEvents(p))
+            {
+                for (const auto& e : c->events)
+                {
                     if (e.source == m_entityId && e.target != m_entityId) ++m_stats.hitsDealt;
                     if (e.target == m_entityId && e.source != m_entityId) ++m_stats.hitsTaken;
                 }
@@ -196,7 +219,8 @@ void BotClient::handle(const net::Packet& p) {
             }
             break;
         case net::MessageType::CastEvent:
-            if (auto c = net::decodeCastEvent(p)) {
+            if (auto c = net::decodeCastEvent(p))
+            {
                 if (c->caster == m_entityId && c->phase == net::CastPhase::Rejected) ++m_stats.castsRejected;
                 if (!m_cfg.combat) m_castEvents.push_back(*c);
             }
@@ -208,20 +232,23 @@ void BotClient::handle(const net::Packet& p) {
             if (auto u = net::decodeStatusUpdate(p)) m_statuses[u->entity] = *u;
             break;
         case net::MessageType::EntityAppearance:
-            if (auto a = net::decodeEntityAppearance(p)) {
+            if (auto a = net::decodeEntityAppearance(p))
+            {
                 ++m_stats.appearances;
                 m_appearances[a->id] = std::move(*a);
             }
             break;
         case net::MessageType::GatherProgress:
-            if (auto g = net::decodeGatherProgress(p); g && g->state != net::GatherState::Active) {
+            if (auto g = net::decodeGatherProgress(p); g && g->state != net::GatherState::Active)
+            {
                 (g->state == net::GatherState::Done ? m_stats.gathersDone : m_stats.gathersCancelled)++;
                 m_gathering = false;
                 m_gatherTarget.reset();
             }
             break;
         case net::MessageType::BlockUpdate:
-            if (auto b = net::decodeBlockUpdate(p)) {
+            if (auto b = net::decodeBlockUpdate(p))
+            {
                 ++m_stats.blockUpdates;
                 if (m_blockUpdates.size() < 4096) m_blockUpdates.push_back(*b);
             }
@@ -230,7 +257,8 @@ void BotClient::handle(const net::Packet& p) {
             if (auto c = net::decodeColumnInfo(p)) (c->hasHashes ? m_stats.hashInfos : m_stats.generateTokens)++;
             break;
         case net::MessageType::ChunkData:
-            if (auto c = net::decodeChunkData(p)) {
+            if (auto c = net::decodeChunkData(p))
+            {
                 if (Chunk::deserialize(c->blob)) ++m_stats.chunkDatas;
                 else ++m_stats.badChunks;
             }
@@ -239,7 +267,8 @@ void BotClient::handle(const net::Packet& p) {
             if (auto u = net::decodeColumnUnload(p)) m_stats.unloadedColumns += u->columns.size();
             break;
         case net::MessageType::ServerCorrection:
-            if (auto c = net::decodeServerCorrection(p)) {
+            if (auto c = net::decodeServerCorrection(p))
+            {
                 m_position = c->position;
                 ++m_stats.corrections;
             }
@@ -248,23 +277,30 @@ void BotClient::handle(const net::Packet& p) {
     }
 }
 
-void BotClient::pickWaypoint() {
+void BotClient::pickWaypoint()
+{
     std::uniform_real_distribution<float> unit(0.0f, 1.0f);
     const float a = unit(m_rng) * 6.2831853f;
-    if (m_cfg.hub) {
+    if (m_cfg.hub)
+    {
         const float r = std::sqrt(unit(m_rng)) * m_cfg.hubRadius;
         m_waypoint = m_cfg.hubCentre + glm::vec2(std::cos(a), std::sin(a)) * r;
-    } else {
+    }
+    else
+    {
         const float r = std::sqrt(unit(m_rng)) * m_cfg.spread;
         m_waypoint = glm::vec2(std::cos(a), std::sin(a)) * r;
     }
     m_sprint = unit(m_rng) < 0.3f;
 }
 
-void BotClient::thinkGather(double now) {
+void BotClient::thinkGather(double now)
+{
     std::uniform_real_distribution<double> jitter(4.0, 10.0);
-    if (m_gathering) {
-        if (now > m_gatherTimeout) { // no answer: give up on this one
+    if (m_gathering)
+    {
+        if (now > m_gatherTimeout)
+        { // no answer: give up on this one
             m_gathering = false;
             m_gatherTarget.reset();
             m_nextGatherAt = now + jitter(m_rng);
@@ -272,7 +308,8 @@ void BotClient::thinkGather(double now) {
         m_pauseUntil = now + 0.2; // stand still while gathering
         return;
     }
-    if (!m_gatherTarget) {
+    if (!m_gatherTarget)
+    {
         if (now < m_nextGatherAt || !m_conn.welcome()) return;
         m_nextGatherAt = now + jitter(m_rng);
         m_gatherTarget = m_cfg.nodes->nearest(m_conn.welcome()->worldSeed, m_position, 24.0f);
@@ -280,20 +317,25 @@ void BotClient::thinkGather(double now) {
     }
     const glm::vec2 node{static_cast<float>(m_gatherTarget->x) + 0.5f, static_cast<float>(m_gatherTarget->z) + 0.5f};
     const glm::vec2 here{m_position.x, m_position.z};
-    if (glm::length(node - here) < 2.5f) {
+    if (glm::length(node - here) < 2.5f)
+    {
         sendAction(net::ActionKind::GatherStart, {m_gatherTarget->x, m_gatherTarget->y, m_gatherTarget->z});
         ++m_stats.gathersStarted;
         m_gathering = true;
         m_gatherTimeout = now + 10.0;
         m_pauseUntil = now + 0.2;
-    } else {
+    }
+    else
+    {
         m_waypoint = node;
     }
 }
 
-bool BotClient::thinkCombat(double now) {
+bool BotClient::thinkCombat(double now)
+{
     // Pick a class once the server has said we need one.
-    if (m_character && (m_character->flags & net::kCharNeedsClass) && !m_classChosen) {
+    if (m_character && (m_character->flags & net::kCharNeedsClass) && !m_classChosen)
+    {
         static const char* kClasses[] = {"fighter", "mage", "healer"};
         sendAction(net::ActionKind::ChooseClass, {}, {kClasses[m_cfg.seed % 3]});
         m_classChosen = true;
@@ -301,8 +343,10 @@ bool BotClient::thinkCombat(double now) {
     const bool dead = m_self.state & net::kStateDead;
     if (dead && !m_wasDead) ++m_stats.deaths;
     m_wasDead = dead;
-    if (dead) {
-        if (now >= m_nextCast) {
+    if (dead)
+    {
+        if (now >= m_nextCast)
+        {
             sendAction(net::ActionKind::Respawn);
             m_nextCast = now + 3.0;
         }
@@ -311,14 +355,16 @@ bool BotClient::thinkCombat(double now) {
     // Nearest living creature within 60 m.
     net::NetId foe = 0;
     float best = 60.0f;
-    for (const auto& [id, kind] : m_kinds) {
+    for (const auto& [id, kind] : m_kinds)
+    {
         if (kind.first != net::EntityKind::Creature || !m_known.contains(id)) continue;
         const auto st = m_entityState.find(id);
         if (st != m_entityState.end() && (st->second & net::kStateDead)) continue;
         const auto pos = m_entityPos.find(id);
         if (pos == m_entityPos.end()) continue;
         const float d = glm::length(glm::vec2(pos->second.x - m_position.x, pos->second.z - m_position.z));
-        if (d < best) {
+        if (d < best)
+        {
             best = d;
             foe = id;
         }
@@ -332,15 +378,18 @@ bool BotClient::thinkCombat(double now) {
     if (best > want) m_waypoint = {at.x, at.z};
     else m_pauseUntil = now + 0.15; // in range: stand and fight
     // Dodge a telegraphed swing once.
-    if ((m_entityState[foe] & net::kStateWindup) && best < 3.5f && m_self.stamina >= 25 && m_dodgedWindupOf != foe) {
+    if ((m_entityState[foe] & net::kStateWindup) && best < 3.5f && m_self.stamina >= 25 && m_dodgedWindupOf != foe)
+    {
         pulseButtons(net::kButtonDodge);
         m_dodgedWindupOf = foe;
     }
     if (!(m_entityState[foe] & net::kStateWindup)) m_dodgedWindupOf = 0;
     // Rotation: the basic attack, then the class's first ability, alternating.
-    if (now >= m_nextCast && best <= want + 1.0f) {
+    if (now >= m_nextCast && best <= want + 1.0f)
+    {
         const char* ability = "strike";
-        if (m_character && m_character->abilities.size() > 3 && (m_rotation++ % 2)) {
+        if (m_character && m_character->abilities.size() > 3 && (m_rotation++ % 2))
+        {
             // Known list: the three weapon basics first, then class abilities in grant order.
             const u32 h = m_character->abilities[3];
             static const char* kFirst[] = {"cleave", "arcane_bolt", "smite"};
@@ -357,14 +406,17 @@ bool BotClient::thinkCombat(double now) {
     return true;
 }
 
-void BotClient::think(double now) {
-    if (m_goal) { // tests: walk straight at a point
+void BotClient::think(double now)
+{
+    if (m_goal)
+    { // tests: walk straight at a point
         const glm::vec2 d = glm::vec2(m_goal->x, m_goal->z) - glm::vec2(m_position.x, m_position.z);
         m_waypoint = {m_goal->x, m_goal->z};
         if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
         return;
     }
-    if (m_cfg.portal && m_realm == 0 && !(m_self.state & net::kStateDead)) { // --dungeon: head for the portal
+    if (m_cfg.portal && m_realm == 0 && !(m_self.state & net::kStateDead))
+    { // --dungeon: head for the portal
         m_waypoint = {m_cfg.portal->x, m_cfg.portal->z};
         const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
         if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
@@ -372,37 +424,47 @@ void BotClient::think(double now) {
         return;
     }
     if (m_cfg.stationary) return; // stands still facing wherever it was told (setYaw)
-    if (m_cfg.combat && thinkCombat(now)) {
-        if (now >= m_pauseUntil) {
+    if (m_cfg.combat && thinkCombat(now))
+    {
+        if (now >= m_pauseUntil)
+        {
             const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
             if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
         }
         return;
     }
-    if (m_cfg.nodes) {
+    if (m_cfg.nodes)
+    {
         thinkGather(now);
-        if (m_gatherTarget) {
+        if (m_gatherTarget)
+        {
             const glm::vec2 d = m_waypoint - glm::vec2(m_position.x, m_position.z);
             if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y);
             return;
         }
     }
     const glm::vec2 here{m_position.x, m_position.z};
-    if (glm::length(m_waypoint - here) < 3.0f || m_waypoint == glm::vec2(0.0f)) {
+    if (glm::length(m_waypoint - here) < 3.0f || m_waypoint == glm::vec2(0.0f))
+    {
         pickWaypoint();
         std::uniform_real_distribution<double> pause(0.0, 1.0);
         if (pause(m_rng) < 0.2) m_pauseUntil = now + 1.0 + pause(m_rng) * 2.0;
     }
     // Stuck detection: little progress for 1.5 s while trying to move -> jump, then give up.
-    if (now >= m_progressCheck) {
+    if (now >= m_progressCheck)
+    {
         const bool moving = now >= m_pauseUntil;
-        if (moving && glm::length(glm::vec2(m_position.x - m_progressFrom.x, m_position.z - m_progressFrom.z)) < 0.75f) {
+        if (moving && glm::length(glm::vec2(m_position.x - m_progressFrom.x, m_position.z - m_progressFrom.z)) < 0.75f)
+        {
             m_jumpUntil = now + 0.25;
-            if (++m_stuckCount >= 3) {
+            if (++m_stuckCount >= 3)
+            {
                 pickWaypoint();
                 m_stuckCount = 0;
             }
-        } else {
+        }
+        else
+        {
             m_stuckCount = 0;
         }
         m_progressFrom = m_position;
@@ -412,7 +474,8 @@ void BotClient::think(double now) {
     if (glm::length(d) > 0.01f) m_yaw = std::atan2(d.x, -d.y); // yaw 0 = north (-Z)
 }
 
-u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs) {
+u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs)
+{
     net::PlayerAction a;
     a.requestId = m_nextRequest++;
     a.kind = kind;
@@ -422,35 +485,41 @@ u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vect
     return a.requestId;
 }
 
-std::optional<net::ActionResult> BotClient::result(u32 requestId) const {
+std::optional<net::ActionResult> BotClient::result(u32 requestId) const
+{
     auto it = m_results.find(requestId);
     if (it == m_results.end()) return std::nullopt;
     return it->second;
 }
 
-const net::EntityAppearance* BotClient::appearanceOf(net::NetId id) const {
+const net::EntityAppearance* BotClient::appearanceOf(net::NetId id) const
+{
     auto it = m_appearances.find(id);
     return it == m_appearances.end() ? nullptr : &it->second;
 }
 
-std::optional<net::EntityKind> BotClient::kindOf(net::NetId id) const {
+std::optional<net::EntityKind> BotClient::kindOf(net::NetId id) const
+{
     auto it = m_kinds.find(id);
     if (it == m_kinds.end()) return std::nullopt;
     return it->second.first;
 }
 
-std::optional<u32> BotClient::archetypeOf(net::NetId id) const {
+std::optional<u32> BotClient::archetypeOf(net::NetId id) const
+{
     auto it = m_kinds.find(id);
     if (it == m_kinds.end()) return std::nullopt;
     return it->second.second;
 }
 
-const net::StatusUpdate* BotClient::statusesOf(net::NetId id) const {
+const net::StatusUpdate* BotClient::statusesOf(net::NetId id) const
+{
     auto it = m_statuses.find(id);
     return it == m_statuses.end() ? nullptr : &it->second;
 }
 
-u32 BotClient::sendCast(const std::string& abilityId, const glm::vec3& origin, const glm::vec3& dir, net::NetId hint) {
+u32 BotClient::sendCast(const std::string& abilityId, const glm::vec3& origin, const glm::vec3& dir, net::NetId hint)
+{
     net::CastRequest r;
     r.seq = m_nextCastSeq++;
     r.ability = ItemDatabase::hashId(abilityId);
@@ -462,17 +531,20 @@ u32 BotClient::sendCast(const std::string& abilityId, const glm::vec3& origin, c
     return r.seq;
 }
 
-net::InputCommand BotClient::makeCommand(double now) {
+net::InputCommand BotClient::makeCommand(double now)
+{
     net::InputCommand c;
     c.yaw = net::quantizeYaw16(m_yaw);
     c.buttons = m_heldButtons | m_pulseButtons;
     m_pulseButtons = 0;
-    if (m_goal) { // tests: walk at the goal, stop on it
+    if (m_goal)
+    { // tests: walk at the goal, stop on it
         if (glm::length(glm::vec2(m_goal->x - m_position.x, m_goal->z - m_position.z)) > 0.4f) c.moveY = 127;
         return c;
     }
     if (m_cfg.stationary) return c;
-    if (now >= m_pauseUntil) {
+    if (now >= m_pauseUntil)
+    {
         c.moveY = 127;
         if (m_sprint) c.buttons |= net::kButtonSprint;
     }
@@ -480,20 +552,24 @@ net::InputCommand BotClient::makeCommand(double now) {
     return c;
 }
 
-void BotClient::update(double now) {
+void BotClient::update(double now)
+{
     m_conn.service(0);
-    for (const auto& msg : m_conn.takeMessagesWithChannels()) {
+    for (const auto& msg : m_conn.takeMessagesWithChannels())
+    {
         const auto type = net::peekType(msg.data);
         if (!type) continue;
         std::optional<net::RealmChange> change;
-        switch (m_gate.filter(msg.channel, *type, msg.data, change)) {
+        switch (m_gate.filter(msg.channel, *type, msg.data, change))
+        {
             case net::RealmGate::Verdict::NewRealm: enterRealm(*change); break;
             case net::RealmGate::Verdict::Process: handle(msg.data); break;
             default: break;
         }
     }
     if (m_conn.state() != net::ConnectionState::Connected) return;
-    if (m_entityId == 0 && m_conn.welcome()) {
+    if (m_entityId == 0 && m_conn.welcome())
+    {
         m_entityId = m_conn.welcome()->entityId;
         m_position = {m_conn.welcome()->spawnX, m_conn.welcome()->spawnY, m_conn.welcome()->spawnZ};
         m_connectedAt = now;
@@ -504,14 +580,16 @@ void BotClient::update(double now) {
 
     // 60 Hz commands (catch up at most a few if the harness hitched), batches at 30 Hz.
     int produced = 0;
-    while (now - m_inputClock >= kInputStep && produced < 4) {
+    while (now - m_inputClock >= kInputStep && produced < 4)
+    {
         m_inputClock += kInputStep;
         m_recent.push_back(makeCommand(now));
         if (m_recent.size() > 6) m_recent.erase(m_recent.begin());
         ++m_nextSeq;
         ++m_stats.commands;
         ++produced;
-        if (++m_sinceSend >= 2) {
+        if (++m_sinceSend >= 2)
+        {
             net::InputBatch b;
             b.firstSeq = m_nextSeq - static_cast<u32>(m_recent.size());
             b.cmds = m_recent;

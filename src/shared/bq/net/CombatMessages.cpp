@@ -5,17 +5,21 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::net {
+namespace bq::net
+{
 
-namespace {
+namespace
+{
 
-BinaryWriter begin(Packet& p, MessageType t) {
+BinaryWriter begin(Packet& p, MessageType t)
+{
     BinaryWriter w(p);
     w.u8v(static_cast<u8>(t));
     return w;
 }
 
-std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected) {
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected)
+{
     if (peekType(packet) != expected) return std::nullopt;
     BinaryReader r(packet);
     r.u8v();
@@ -24,12 +28,14 @@ std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expecte
 
 bool finished(const BinaryReader& r) { return r.ok() && r.remaining() == 0; }
 
-void putVec3(BinaryWriter& w, const glm::vec3& v) {
+void putVec3(BinaryWriter& w, const glm::vec3& v)
+{
     w.f32v(v.x);
     w.f32v(v.y);
     w.f32v(v.z);
 }
-glm::vec3 getVec3(BinaryReader& r) {
+glm::vec3 getVec3(BinaryReader& r)
+{
     glm::vec3 v;
     v.x = r.f32v();
     v.y = r.f32v();
@@ -42,7 +48,8 @@ bool finite(f32 v) { return std::isfinite(v) && std::abs(v) < 1e7f; }
 } // namespace
 
 // ---- CastRequest ------------------------------------------------------------------------------
-Packet encode(const CastRequest& m) {
+Packet encode(const CastRequest& m)
+{
     Packet p;
     auto w = begin(p, MessageType::CastRequest);
     w.u32v(m.seq);
@@ -54,7 +61,8 @@ Packet encode(const CastRequest& m) {
     return p;
 }
 
-std::optional<CastRequest> decodeCastRequest(std::span<const u8> p) {
+std::optional<CastRequest> decodeCastRequest(std::span<const u8> p)
+{
     auto r = open(p, MessageType::CastRequest);
     if (!r) return std::nullopt;
     CastRequest m;
@@ -72,7 +80,8 @@ std::optional<CastRequest> decodeCastRequest(std::span<const u8> p) {
 }
 
 // ---- CastEvent --------------------------------------------------------------------------------
-Packet encode(const CastEvent& m) {
+Packet encode(const CastEvent& m)
+{
     Packet p;
     auto w = begin(p, MessageType::CastEvent);
     w.u16v(m.caster);
@@ -86,7 +95,8 @@ Packet encode(const CastEvent& m) {
     return p;
 }
 
-std::optional<CastEvent> decodeCastEvent(std::span<const u8> p) {
+std::optional<CastEvent> decodeCastEvent(std::span<const u8> p)
+{
     auto r = open(p, MessageType::CastEvent);
     if (!r) return std::nullopt;
     CastEvent m;
@@ -104,12 +114,14 @@ std::optional<CastEvent> decodeCastEvent(std::span<const u8> p) {
 }
 
 // ---- CombatEvents -----------------------------------------------------------------------------
-Packet encode(const CombatEvents& m) {
+Packet encode(const CombatEvents& m)
+{
     Packet p;
     auto w = begin(p, MessageType::CombatEvents);
     const size_t n = std::min(m.events.size(), kMaxCombatEventsPerMessage);
     w.u8v(static_cast<u8>(n));
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
+    {
         const auto& e = m.events[i];
         w.u16v(e.source);
         w.u16v(e.target);
@@ -120,14 +132,16 @@ Packet encode(const CombatEvents& m) {
     return p;
 }
 
-std::optional<CombatEvents> decodeCombatEvents(std::span<const u8> p) {
+std::optional<CombatEvents> decodeCombatEvents(std::span<const u8> p)
+{
     auto r = open(p, MessageType::CombatEvents);
     if (!r) return std::nullopt;
     CombatEvents m;
     const u8 n = r->u8v();
     if (n > kMaxCombatEventsPerMessage) return std::nullopt;
     m.events.resize(n);
-    for (auto& e : m.events) {
+    for (auto& e : m.events)
+    {
         e.source = r->u16v();
         e.target = r->u16v();
         e.what = r->u32v();
@@ -140,7 +154,8 @@ std::optional<CombatEvents> decodeCombatEvents(std::span<const u8> p) {
 }
 
 // ---- projectiles ------------------------------------------------------------------------------
-Packet encode(const ProjectileSpawn& m) {
+Packet encode(const ProjectileSpawn& m)
+{
     Packet p;
     auto w = begin(p, MessageType::ProjectileSpawn);
     w.u32v(m.id);
@@ -153,7 +168,8 @@ Packet encode(const ProjectileSpawn& m) {
     return p;
 }
 
-std::optional<ProjectileSpawn> decodeProjectileSpawn(std::span<const u8> p) {
+std::optional<ProjectileSpawn> decodeProjectileSpawn(std::span<const u8> p)
+{
     auto r = open(p, MessageType::ProjectileSpawn);
     if (!r) return std::nullopt;
     ProjectileSpawn m;
@@ -168,7 +184,8 @@ std::optional<ProjectileSpawn> decodeProjectileSpawn(std::span<const u8> p) {
     return m;
 }
 
-Packet encode(const ProjectileEnd& m) {
+Packet encode(const ProjectileEnd& m)
+{
     Packet p;
     auto w = begin(p, MessageType::ProjectileEnd);
     w.u32v(m.id);
@@ -177,7 +194,8 @@ Packet encode(const ProjectileEnd& m) {
     return p;
 }
 
-std::optional<ProjectileEnd> decodeProjectileEnd(std::span<const u8> p) {
+std::optional<ProjectileEnd> decodeProjectileEnd(std::span<const u8> p)
+{
     auto r = open(p, MessageType::ProjectileEnd);
     if (!r) return std::nullopt;
     ProjectileEnd m;
@@ -189,13 +207,15 @@ std::optional<ProjectileEnd> decodeProjectileEnd(std::span<const u8> p) {
 }
 
 // ---- StatusUpdate -----------------------------------------------------------------------------
-Packet encode(const StatusUpdate& m) {
+Packet encode(const StatusUpdate& m)
+{
     Packet p;
     auto w = begin(p, MessageType::StatusUpdate);
     w.u16v(m.entity);
     const size_t n = std::min<size_t>(m.statuses.size(), 32);
     w.u8v(static_cast<u8>(n));
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < n; ++i)
+    {
         w.u32v(m.statuses[i].status);
         w.u8v(m.statuses[i].stacks);
         w.f32v(m.statuses[i].remaining);
@@ -204,7 +224,8 @@ Packet encode(const StatusUpdate& m) {
     return p;
 }
 
-std::optional<StatusUpdate> decodeStatusUpdate(std::span<const u8> p) {
+std::optional<StatusUpdate> decodeStatusUpdate(std::span<const u8> p)
+{
     auto r = open(p, MessageType::StatusUpdate);
     if (!r) return std::nullopt;
     StatusUpdate m;
@@ -212,7 +233,8 @@ std::optional<StatusUpdate> decodeStatusUpdate(std::span<const u8> p) {
     const u8 n = r->u8v();
     if (n > 32) return std::nullopt;
     m.statuses.resize(n);
-    for (auto& s : m.statuses) {
+    for (auto& s : m.statuses)
+    {
         s.status = r->u32v();
         s.stacks = r->u8v();
         s.remaining = r->f32v();
@@ -224,7 +246,8 @@ std::optional<StatusUpdate> decodeStatusUpdate(std::span<const u8> p) {
 }
 
 // ---- CharacterState ---------------------------------------------------------------------------
-Packet encode(const CharacterState& m) {
+Packet encode(const CharacterState& m)
+{
     Packet p;
     auto w = begin(p, MessageType::CharacterState);
     w.u32v(m.cls);
@@ -238,7 +261,8 @@ Packet encode(const CharacterState& m) {
     for (size_t i = 0; i < na; ++i) w.u32v(m.abilities[i]);
     const size_t nc = std::min<size_t>(m.cooldowns.size(), 64);
     w.u8v(static_cast<u8>(nc));
-    for (size_t i = 0; i < nc; ++i) {
+    for (size_t i = 0; i < nc; ++i)
+    {
         w.u32v(m.cooldowns[i].ability);
         w.f32v(m.cooldowns[i].remaining);
         w.f32v(m.cooldowns[i].total);
@@ -248,7 +272,8 @@ Packet encode(const CharacterState& m) {
     return p;
 }
 
-std::optional<CharacterState> decodeCharacterState(std::span<const u8> p) {
+std::optional<CharacterState> decodeCharacterState(std::span<const u8> p)
+{
     auto r = open(p, MessageType::CharacterState);
     if (!r) return std::nullopt;
     CharacterState m;
@@ -265,7 +290,8 @@ std::optional<CharacterState> decodeCharacterState(std::span<const u8> p) {
     const u8 nc = r->u8v();
     if (nc > 64) return std::nullopt;
     m.cooldowns.resize(nc);
-    for (auto& c : m.cooldowns) {
+    for (auto& c : m.cooldowns)
+    {
         c.ability = r->u32v();
         c.remaining = r->f32v();
         c.total = r->f32v();

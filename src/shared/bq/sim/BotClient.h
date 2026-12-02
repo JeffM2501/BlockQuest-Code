@@ -25,11 +25,13 @@
 #include <unordered_map>
 #include <unordered_set>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
 class NodeIndex;
 
-struct BotConfig {
+struct BotConfig
+{
     std::string host = "127.0.0.1";
     u16 port = net::kDefaultPort;
     std::string name = "bot";
@@ -54,7 +56,8 @@ struct BotConfig {
 // The key a bot named `name` uses when BotConfig::accountKey is unset.
 std::array<u8, net::kAccountKeySize> botAccountKey(std::string_view name);
 
-struct BotStats {
+struct BotStats
+{
     u64 snapshots = 0, entityUpdates = 0, spawns = 0, despawns = 0;
     u64 generateTokens = 0, hashInfos = 0, chunkDatas = 0, badChunks = 0, unloadedColumns = 0, corrections = 0;
     u64 commands = 0, batches = 0;
@@ -67,7 +70,8 @@ struct BotStats {
     float distanceWalked = 0.0f;
 };
 
-class BotClient {
+class BotClient
+{
 public:
     explicit BotClient(BotConfig cfg);
     bool start();

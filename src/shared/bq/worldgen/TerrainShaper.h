@@ -3,14 +3,17 @@
 // any chunk can be generated independently and client/server agree. See docs/WORLDGEN.md.
 #include "bq/worldgen/WorldGenData.h"
 
-namespace bq {
+namespace bq
+{
 
-struct TerrainSample {
+struct TerrainSample
+{
     float height = 0.0f; // world Y of the natural surface, metres
     int biome = 0;       // index into WorldGenData::biomes (nearest in climate space)
 };
 
-class TerrainShaper {
+class TerrainShaper
+{
 public:
     TerrainShaper(u64 seed, const WorldGenData& data);
 

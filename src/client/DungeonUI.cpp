@@ -12,11 +12,14 @@
 #include <algorithm>
 #include <cmath>
 
-namespace bq::client {
+namespace bq::client
+{
 
-namespace {
+namespace
+{
 
-std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds) {
+std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds)
+{
     const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
     if (clip.w <= 0.1f) return std::nullopt;
     return ImVec2{(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
@@ -24,12 +27,14 @@ std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 
 
 } // namespace
 
-void ClientApp::enterRealm(const net::RealmChange& rc) {
+void ClientApp::enterRealm(const net::RealmChange& rc)
+{
     BQ_LOG_INFO("client", "realm {} ({}{}), spawn ({:.1f}, {:.1f}, {:.1f})", rc.realm, rc.kind == net::RealmKind::Dungeon ? "dungeon " : "overworld",
-                rc.dungeonId, rc.spawn.x, rc.spawn.y, rc.spawn.z);
+        rc.dungeonId, rc.spawn.x, rc.spawn.y, rc.spawn.z);
     bool built = false;
     if (rc.kind == net::RealmKind::Dungeon)
-        if (const DungeonDef* def = m_content.dungeons.find(rc.dungeonId)) {
+        if (const DungeonDef* def = m_content.dungeons.find(rc.dungeonId))
+        {
             m_renderer.clearMeshes();
             built = m_world->resetDungeon(*def, rc.seed);
         }
@@ -65,27 +70,33 @@ void ClientApp::enterRealm(const net::RealmChange& rc) {
     for (auto it = g.appearances.begin(); it != g.appearances.end();) it = it->first == me ? std::next(it) : g.appearances.erase(it);
 }
 
-bool ClientApp::handleDungeonMessage(net::MessageType type, const net::Packet& p) {
+bool ClientApp::handleDungeonMessage(net::MessageType type, const net::Packet& p)
+{
     auto& g = m_game;
-    switch (type) {
+    switch (type)
+    {
         case net::MessageType::PortalGroup:
-            if (auto m = net::decodePortalGroup(p)) {
+            if (auto m = net::decodePortalGroup(p))
+            {
                 if (m->countdown < 0.0f) g.portal.reset();
-                else {
+                else
+                {
                     g.portal = *m;
                     g.portalAt = m_frameTime;
                 }
             }
             return true;
         case net::MessageType::EncounterState:
-            if (auto m = net::decodeEncounterState(p)) {
+            if (auto m = net::decodeEncounterState(p))
+            {
                 const bool wasCleared = g.encounter && g.encounter->cleared;
                 g.encounter = *m;
                 if (m->cleared && !wasCleared) toast(g.realmName + " cleared! An exit portal opened where the boss fell.");
             }
             return true;
         case net::MessageType::CreatureYell:
-            if (auto m = net::decodeCreatureYell(p)) {
+            if (auto m = net::decodeCreatureYell(p))
+            {
                 g.yells.push_back({m->creature, m->text, m_frameTime + 5.0});
                 while (g.yells.size() > 4) g.yells.pop_front();
                 std::string who = "Someone";
@@ -100,7 +111,8 @@ bool ClientApp::handleDungeonMessage(net::MessageType type, const net::Packet& p
     }
 }
 
-void ClientApp::drawDungeonHud(const FrameView& view) {
+void ClientApp::drawDungeonHud(const FrameView& view)
+{
     if (!m_online) return;
     auto& g = m_game;
     const double now = m_frameTime;
@@ -108,11 +120,12 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
 
     // Portal countdown.
-    if (g.portal) {
+    if (g.portal)
+    {
         const float left = std::max(0.0f, g.portal->countdown - static_cast<float>(now - g.portalAt));
         char text[192];
         std::snprintf(text, sizeof(text), "Entering %s in %d...   %d / %d in the group (others can still step in)", g.portal->name.c_str(),
-                      static_cast<int>(std::ceil(left)), g.portal->members, g.portal->maxMembers);
+            static_cast<int>(std::ceil(left)), g.portal->members, g.portal->maxMembers);
         const ImVec2 ts = ImGui::CalcTextSize(text);
         const ImVec2 a{(ds.x - ts.x) * 0.5f - 12.0f, ds.y * 0.28f};
         dl->AddRectFilled(a, {a.x + ts.x + 24.0f, a.y + ts.y + 14.0f}, IM_COL32(40, 20, 70, 210), 6.0f);
@@ -120,22 +133,24 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
         dl->AddText({a.x + 12.0f, a.y + 7.0f}, IM_COL32(240, 230, 255, 255), text);
     }
 
-    if (g.inDungeon) {
+    if (g.inDungeon)
+    {
         // Banner on entering, then a small name tag with the Leave button.
-        if (now < g.realmBanner) {
+        if (now < g.realmBanner)
+        {
             const float alpha = static_cast<float>(std::clamp(g.realmBanner - now, 0.0, 1.0));
             ImGui::PushFont(nullptr);
             const std::string& name = g.realmName;
             const float scale = 2.2f;
             const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
             dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * scale, {(ds.x - ts.x * scale) * 0.5f, ds.y * 0.2f},
-                        IM_COL32(230, 220, 255, static_cast<int>(255 * alpha)), name.c_str());
+                IM_COL32(230, 220, 255, static_cast<int>(255 * alpha)), name.c_str());
             ImGui::PopFont();
         }
         ImGui::SetNextWindowPos({ds.x - 230.0f, 10.0f}, ImGuiCond_Always);
         ImGui::SetNextWindowBgAlpha(0.55f);
-        if (ImGui::Begin("##dungeon", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings |
-                                                   ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav)) {
+        if (ImGui::Begin("##dungeon", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
+        {
             ImGui::TextColored({0.8f, 0.7f, 1.0f, 1.0f}, "%s", g.realmName.c_str());
             if (g.encounter && g.encounter->cleared) ImGui::TextDisabled("Cleared");
             if (ImGui::Button("Leave dungeon")) sendAction(net::ActionKind::LeaveInstance);
@@ -144,10 +159,12 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
     }
 
     // Boss frame: once the encounter starts (or the boss is in view).
-    if (g.encounter && g.encounter->boss && !g.encounter->cleared) {
+    if (g.encounter && g.encounter->boss && !g.encounter->cleared)
+    {
         const auto it = m_remotes.entities().find(g.encounter->boss);
         const bool visible = it != m_remotes.entities().end();
-        if (g.encounter->phase > 0 || visible) {
+        if (g.encounter->phase > 0 || visible)
+        {
             const float w = std::min(560.0f, ds.x * 0.5f), h = 22.0f;
             const ImVec2 a{(ds.x - w) * 0.5f, 64.0f};
             const float frac = visible ? static_cast<float>(it->second.health) / 255.0f : 1.0f;
@@ -156,7 +173,7 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
             dl->AddRect(a, {a.x + w, a.y + h}, IM_COL32(220, 200, 255, 220), 3.0f, 0, 1.5f);
             char title[160];
             std::snprintf(title, sizeof(title), "[Boss] %s   %s", g.encounter->name.c_str(),
-                          g.encounter->phase > 0 ? ("Phase " + std::to_string(g.encounter->phase)).c_str() : "");
+                g.encounter->phase > 0 ? ("Phase " + std::to_string(g.encounter->phase)).c_str() : "");
             dl->AddText({a.x, a.y - 19}, IM_COL32(240, 230, 255, 255), title);
             char pct[16];
             std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(std::round(frac * 100.0f)));
@@ -167,9 +184,11 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
     }
 
     // Yells: over the creature's head when visible, else under the boss frame.
-    std::erase_if(g.yells, [&](const auto& y) { return now > y.until; });
+    std::erase_if(g.yells, [&](const auto& y)
+        { return now > y.until; });
     float stackY = 112.0f;
-    for (const auto& y : g.yells) {
+    for (const auto& y : g.yells)
+    {
         const auto it = m_remotes.entities().find(y.who);
         std::optional<ImVec2> at;
         if (it != m_remotes.entities().end())
@@ -183,15 +202,18 @@ void ClientApp::drawDungeonHud(const FrameView& view) {
 
     // Dev overlay: creature nav paths (servers started with --debug-paths), with F1's overlay on.
     if (m_showOverlay)
-        for (auto it = g.debugPaths.begin(); it != g.debugPaths.end();) {
-            if (now > it->second.until) {
+        for (auto it = g.debugPaths.begin(); it != g.debugPaths.end();)
+        {
+            if (now > it->second.until)
+            {
                 it = g.debugPaths.erase(it);
                 continue;
             }
             std::optional<ImVec2> prev;
             if (auto e = m_remotes.entities().find(it->first); e != m_remotes.entities().end())
                 prev = project(view, e->second.current.position + glm::vec3(0.0f, 0.1f, 0.0f), ds);
-            for (const auto& pt : it->second.points) {
+            for (const auto& pt : it->second.points)
+            {
                 const auto cur = project(view, pt + glm::vec3(0.0f, 0.1f, 0.0f), ds);
                 if (prev && cur) dl->AddLine(*prev, *cur, IM_COL32(80, 230, 255, 200), 2.0f);
                 if (cur) dl->AddCircleFilled(*cur, 3.0f, IM_COL32(80, 230, 255, 230));

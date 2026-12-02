@@ -16,12 +16,18 @@
 #include <string>
 #include <vector>
 
-namespace bq { class BinaryWriter; class BinaryReader; }
+namespace bq
+{
+class BinaryWriter;
+class BinaryReader;
+} // namespace bq
 
-namespace bq::net {
+namespace bq::net
+{
 
 // ---- client -> server -----------------------------------------------------------------------
-enum class ActionKind : u8 {
+enum class ActionKind : u8
+{
     Move = 1,        // ints: from, to, count (0 = all)
     Equip = 2,       // ints: bag slot
     Unequip = 3,     // ints: equipment ref (kEquipBase + i)
@@ -75,7 +81,8 @@ inline constexpr size_t kMaxActionInts = 16;
 inline constexpr size_t kMaxActionStrings = 4;
 inline constexpr size_t kMaxIdLength = 64;
 
-struct PlayerAction {
+struct PlayerAction
+{
     u32 requestId = 0;
     ActionKind kind = ActionKind::Move;
     std::vector<i32> ints;
@@ -85,30 +92,35 @@ struct PlayerAction {
 };
 
 // ---- server -> client -----------------------------------------------------------------------
-struct ActionResult {
+struct ActionResult
+{
     u32 requestId = 0;
     bool ok = false;
     std::string message; // error, or what happened ("Crafted Iron Sword")
 };
 
-struct InventorySlotUpdate {
+struct InventorySlotUpdate
+{
     i32 ref = 0; // 0..35 bag, kEquipBase + 0..8 equipment
     SlotContent content;
 };
 
 // InventoryState (full, on join) and InventoryDelta (changed slots) share this layout.
-struct InventoryUpdate {
+struct InventoryUpdate
+{
     bool full = false;
     std::vector<InventorySlotUpdate> slots;
 };
 
-struct PlayerStats {
+struct PlayerStats
+{
     std::map<std::string, f32> stats;
 };
 
 enum class GatherState : u8 { Active = 0, Done = 1, Cancelled = 2 };
 
-struct GatherProgress {
+struct GatherProgress
+{
     i32 x = 0, y = 0, z = 0;
     f32 progress = 0.0f; // 0..1
     f32 seconds = 0.0f;  // total time for this node with the player's gather speed
@@ -116,17 +128,20 @@ struct GatherProgress {
     std::string message; // why it was cancelled, or what dropped
 };
 
-struct BlockUpdate {
+struct BlockUpdate
+{
     i32 x = 0, y = 0, z = 0;
     u32 voxel = 0; // Voxel::bits
 };
 
-struct AppearancePart {
+struct AppearancePart
+{
     u32 part = 0, material = 0; // id hashes
     friend bool operator==(const AppearancePart&, const AppearancePart&) = default;
 };
 
-struct AppearanceSlot {
+struct AppearanceSlot
+{
     u8 slot = 0;  // equipment index 0..8
     u32 gear = 0; // gear template hash
     u8 upgrade = 0;
@@ -134,7 +149,8 @@ struct AppearanceSlot {
     friend bool operator==(const AppearanceSlot&, const AppearanceSlot&) = default;
 };
 
-struct EntityAppearance {
+struct EntityAppearance
+{
     NetId id = 0;
     u32 light = 0; // RGBA glow colour, 0 = none
     f32 lightRadius = 0.0f;
@@ -142,12 +158,14 @@ struct EntityAppearance {
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };
 
-struct ServerMessage {
+struct ServerMessage
+{
     std::string text; // toast / chat line (Lua bq.message, loot, etc.)
 };
 
 // The owner's whole action bar: on join and after every accepted edit (12 small entries).
-struct ActionBarState {
+struct ActionBarState
+{
     ActionBar bar;
 };
 

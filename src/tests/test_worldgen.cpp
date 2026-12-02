@@ -14,7 +14,8 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
 // Golden values lock the noise implementation across compilers/platforms (ADR-0006). If you change
 // Noise.cpp on purpose, every world changes: update these and bump the protocol version.
@@ -27,14 +28,16 @@ constexpr u64 kGoldenChunk = 13663160006781947108ull;    // hash of a generated 
 
 u32 bits(float f) { return std::bit_cast<u32>(f); }
 
-u64 chunkHash(const Chunk& c) {
+u64 chunkHash(const Chunk& c)
+{
     const auto v = c.toVector();
     return fnv1a64(std::span<const u8>(reinterpret_cast<const u8*>(v.data()), v.size() * sizeof(Voxel)));
 }
 
 } // namespace
 
-TEST_CASE("Noise is deterministic and matches golden values") {
+TEST_CASE("Noise is deterministic and matches golden values")
+{
     CHECK(gen::mix64(0) == 0xE220A8397B1DCDAFull);
     CHECK(gen::hashCoords(1337, 10, -20, 30) == kGoldenHashCoords);
     CHECK(gen::gradient2(42, 0.0f, 0.0f) == 0.0f); // lattice points are zero
@@ -43,7 +46,8 @@ TEST_CASE("Noise is deterministic and matches golden values") {
     CHECK(bits(gen::fbm2(7, 100.5f, 33.25f, 5)) == kGoldenFbm2);
     CHECK(bits(gen::ridged2(7, -50.5f, 9.75f, 5)) == kGoldenRidged2);
 
-    for (float x = -20.0f; x < 20.0f; x += 0.37f) {
+    for (float x = -20.0f; x < 20.0f; x += 0.37f)
+    {
         const float n = gen::gradient2(99, x, x * 0.7f);
         CHECK(n >= -1.01f);
         CHECK(n <= 1.01f);
@@ -51,12 +55,14 @@ TEST_CASE("Noise is deterministic and matches golden values") {
     }
 }
 
-TEST_CASE("Generated chunks are deterministic across runs, instances and threads") {
+TEST_CASE("Generated chunks are deterministic across runs, instances and threads")
+{
     test::TestWorld w;
     const WorldGenerator a(1337, w.data, w.blocks, w.stamps);
     const WorldGenerator b(1337, w.data, w.blocks, w.stamps);
     const ColumnCoord cols[] = {{0, 0}, {-3, 5}, {7, -2}};
-    for (auto col : cols) {
+    for (auto col : cols)
+    {
         const auto ca = a.generateColumn(col);
         const auto cb = b.generateColumn(col);
         REQUIRE(ca.size() == static_cast<size_t>(kChunkRows));
@@ -66,7 +72,8 @@ TEST_CASE("Generated chunks are deterministic across runs, instances and threads
     std::vector<u64> hashes(4);
     std::vector<std::thread> threads;
     for (size_t t = 0; t < hashes.size(); ++t)
-        threads.emplace_back([&, t] { hashes[t] = chunkHash(a.generateChunk({-3, 1, 5})); });
+        threads.emplace_back([&, t]
+            { hashes[t] = chunkHash(a.generateChunk({-3, 1, 5})); });
     for (auto& t : threads) t.join();
     for (u64 h : hashes) CHECK(h == hashes[0]);
     CHECK(hashes[0] == chunkHash(b.generateChunk({-3, 1, 5})));
@@ -79,15 +86,18 @@ TEST_CASE("Generated chunks are deterministic across runs, instances and threads
     CHECK(chunkHash(c.generateChunk({0, 0, 0})) != chunkHash(a.generateChunk({0, 0, 0})));
 }
 
-TEST_CASE("Terrain fills columns: solid below the surface, air above") {
+TEST_CASE("Terrain fills columns: solid below the surface, air above")
+{
     test::TestWorld w(/*withStamps=*/false);
     const WorldGenerator g(5, w.data, w.blocks, w.stamps);
     auto column = g.generateColumn({2, 3});
     for (i32 lx = 0; lx < kChunkSize; lx += 7)
-        for (i32 lz = 0; lz < kChunkSize; lz += 7) {
+        for (i32 lz = 0; lz < kChunkSize; lz += 7)
+        {
             const float h = g.surfaceHeight(2 * kChunkSize + lx, 3 * kChunkSize + lz);
             const i32 top = static_cast<i32>(std::floor(h + 0.5f));
-            auto at = [&](i32 wy) {
+            auto at = [&](i32 wy)
+            {
                 const i32 ry = wy - kWorldMinY;
                 return column[static_cast<size_t>(ry / kChunkSize)].get(lx, ry % kChunkSize, lz);
             };
@@ -97,17 +107,21 @@ TEST_CASE("Terrain fills columns: solid below the surface, air above") {
         }
 }
 
-TEST_CASE("Slope smoother turns a one-block rise into ramps, gentle slopes into partials") {
+TEST_CASE("Slope smoother turns a one-block rise into ramps, gentle slopes into partials")
+{
     test::TestWorld w;
     const WorldGenerator g(1337, w.data, w.blocks, w.stamps);
     // Scan a large area and count shaped surface voxels: a real terrain must produce all kinds.
     int partial = 0, ramps = 0, inner = 0, outer = 0;
     for (i32 cx = -4; cx < 4; ++cx)
         for (i32 cz = -4; cz < 4; ++cz)
-            for (const auto& chunk : g.generateColumn({cx, cz})) {
+            for (const auto& chunk : g.generateColumn({cx, cz}))
+            {
                 if (chunk.isUniform()) continue;
-                for (i32 i = 0; i < kChunkVolume; ++i) {
-                    switch (chunk.at(i).shape()) {
+                for (i32 i = 0; i < kChunkVolume; ++i)
+                {
+                    switch (chunk.at(i).shape())
+                    {
                         case VoxelShape::Partial: ++partial; break;
                         case VoxelShape::Ramp: ++ramps; break;
                         case VoxelShape::InnerCorner: ++inner; break;
@@ -123,17 +137,20 @@ TEST_CASE("Slope smoother turns a one-block rise into ramps, gentle slopes into 
     CHECK(outer > 10);
 }
 
-TEST_CASE("Every ramp leans against a higher neighbour (no floating wedges)") {
+TEST_CASE("Every ramp leans against a higher neighbour (no floating wedges)")
+{
     test::TestWorld w;
     const WorldGenerator g(77, w.data, w.blocks, w.stamps);
     auto column = g.generateColumn({1, 1});
     int checked = 0;
-    for (size_t row = 0; row < column.size(); ++row) {
+    for (size_t row = 0; row < column.size(); ++row)
+    {
         const auto& c = column[row];
         if (c.isUniform()) continue;
         for (i32 y = 0; y < kChunkSize; ++y)
             for (i32 z = 1; z < kChunkSize - 1; ++z)
-                for (i32 x = 1; x < kChunkSize - 1; ++x) {
+                for (i32 x = 1; x < kChunkSize - 1; ++x)
+                {
                     const Voxel v = c.get(x, y, z);
                     if (v.shape() != VoxelShape::Ramp) continue;
                     // The cell the ramp rises toward must be solid at the same level.
@@ -148,14 +165,17 @@ TEST_CASE("Every ramp leans against a higher neighbour (no floating wedges)") {
     CHECK(checked > 0);
 }
 
-namespace {
+namespace
+{
 
 // Lazily generates columns from a WorldGenerator so physics can run on real terrain.
-struct GeneratedSampler : VoxelSampler {
+struct GeneratedSampler : VoxelSampler
+{
     const WorldGenerator& gen;
     mutable std::unordered_map<ColumnCoord, std::vector<Chunk>, ColumnCoordHash> cache;
     explicit GeneratedSampler(const WorldGenerator& g) : gen(g) {}
-    Voxel voxelAt(i32 x, i32 y, i32 z) const override {
+    Voxel voxelAt(i32 x, i32 y, i32 z) const override
+    {
         if (y < kWorldMinY || y >= kWorldMaxY) return Voxel::air();
         const ColumnCoord c{floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)};
         auto it = cache.find(c);
@@ -167,19 +187,23 @@ struct GeneratedSampler : VoxelSampler {
 
 } // namespace
 
-namespace {
+namespace
+{
 
-struct WalkResult {
+struct WalkResult
+{
     float covered = 0.0f, ideal = 0.0f;
     int steppedUp = 0;
 };
 
 // Walk 25 s in 8 directions from the origin with no jump input.
-WalkResult walkStar(const WorldGenerator& g, const BlockRegistry& blocks) {
+WalkResult walkStar(const WorldGenerator& g, const BlockRegistry& blocks)
+{
     GeneratedSampler sampler(g);
     VoxelCollision world(sampler, &blocks);
     WalkResult r;
-    for (int dir = 0; dir < 8; ++dir) {
+    for (int dir = 0; dir < 8; ++dir)
+    {
         CharacterState s;
         const float x0 = 0.5f, z0 = 0.5f;
         s.position = {x0, g.surfaceHeight(0, 0) + 1.0f, z0};
@@ -187,7 +211,8 @@ WalkResult walkStar(const WorldGenerator& g, const BlockRegistry& blocks) {
         in.yaw = static_cast<float>(dir) * 0.7853982f;
         in.move = {0.0f, 1.0f};
         float lastY = s.position.y;
-        for (int i = 0; i < 25 * 60; ++i) {
+        for (int i = 0; i < 25 * 60; ++i)
+        {
             stepCharacter(s, in, 1.0f / 60.0f, world);
             if (s.onGround && s.position.y > lastY + 0.2f) ++r.steppedUp;
             lastY = s.position.y;
@@ -200,7 +225,8 @@ WalkResult walkStar(const WorldGenerator& g, const BlockRegistry& blocks) {
 
 } // namespace
 
-TEST_CASE("A character walks across generated terrain without jumping") {
+TEST_CASE("A character walks across generated terrain without jumping")
+{
     // Gentle terrain (one rolling biome): partial blocks and ramps keep every slope walkable.
     test::TestWorld gentle(false);
     gentle.data.biomes.resize(1);

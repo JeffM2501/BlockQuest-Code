@@ -8,7 +8,8 @@
 using namespace bq;
 using namespace bq::net;
 
-TEST_CASE("Handshake messages carry the Stage 2 fields") {
+TEST_CASE("Handshake messages carry the Stage 2 fields")
+{
     ClientHello h;
     h.playerName = "bot7";
     h.contentHash = 0xABCDEFull;
@@ -41,7 +42,8 @@ TEST_CASE("Handshake messages carry the Stage 2 fields") {
     CHECK(wb->allowFly);
 }
 
-TEST_CASE("Input batches round-trip and reject oversize or truncated packets") {
+TEST_CASE("Input batches round-trip and reject oversize or truncated packets")
+{
     InputBatch b;
     b.firstSeq = 1000;
     for (int i = 0; i < 6; ++i) b.cmds.push_back({static_cast<i8>(i * 20 - 60), 127, static_cast<u16>(i * 1000), static_cast<u8>(i)});
@@ -62,22 +64,26 @@ TEST_CASE("Input batches round-trip and reject oversize or truncated packets") {
     CHECK_FALSE(decodeSnapshot(p)); // wrong type
 }
 
-TEST_CASE("Yaw quantisation wraps and stays within one step") {
-    for (float a = -20.0f; a < 20.0f; a += 0.37f) {
+TEST_CASE("Yaw quantisation wraps and stays within one step")
+{
+    for (float a = -20.0f; a < 20.0f; a += 0.37f)
+    {
         const float back = dequantizeYaw16(quantizeYaw16(a));
         const float diff = std::remainder(back - a, 6.28318530718f);
         CHECK(std::abs(diff) < 0.0002f);
     }
 }
 
-TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state") {
+TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state")
+{
     Snapshot s;
     s.serverTick = 12345;
     s.lastInputSeq = 999;
     s.selfPosition = {1234.567f, 40.125f, -98765.4321f};
     s.selfVelocity = {1.0f, -2.5f, 0.0f};
     s.selfFlags = kEntityOnGround;
-    for (int i = 0; i < 50; ++i) {
+    for (int i = 0; i < 50; ++i)
+    {
         EntityUpdate e;
         e.id = static_cast<NetId>(i + 1);
         e.position = {-200000.0f + static_cast<float>(i) * 1000.37f, -60.0f + static_cast<float>(i) * 4.9f, 250000.0f - static_cast<float>(i) * 13.1f};
@@ -93,7 +99,8 @@ TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state") {
     CHECK(back->lastInputSeq == 999);
     CHECK(back->selfPosition == s.selfPosition); // exact
     REQUIRE(back->entities.size() == 50);
-    for (size_t i = 0; i < 50; ++i) {
+    for (size_t i = 0; i < 50; ++i)
+    {
         const auto& a = s.entities[i];
         const auto& b = back->entities[i];
         CHECK(b.id == a.id);
@@ -116,7 +123,8 @@ TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state") {
     CHECK_FALSE(decodeSnapshot(cut));
 }
 
-TEST_CASE("Entity lifecycle and streaming messages round-trip") {
+TEST_CASE("Entity lifecycle and streaming messages round-trip")
+{
     EntitySpawn sp{17, EntityKind::Player, "alice", 0x3366CCFF, {1, 2, 3}, 1.0f};
     auto spb = decodeEntitySpawn(encode(sp));
     REQUIRE(spb);
@@ -157,7 +165,8 @@ TEST_CASE("Entity lifecycle and streaming messages round-trip") {
     CHECK(corr->inputSeq == 88);
 }
 
-TEST_CASE("Chunk content hash is stable and sensitive to edits") {
+TEST_CASE("Chunk content hash is stable and sensitive to edits")
+{
     Chunk a({0, 0, 0});
     a.set(1, 1, 1, Voxel::make(2));
     Chunk b = Chunk::fromVoxels({0, 0, 0}, a.toVector());

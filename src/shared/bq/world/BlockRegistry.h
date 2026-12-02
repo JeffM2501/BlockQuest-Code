@@ -10,9 +10,11 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-class BlockRegistry {
+class BlockRegistry
+{
 public:
     BlockRegistry() = default;
     explicit BlockRegistry(const std::vector<BlockDef>& defs);

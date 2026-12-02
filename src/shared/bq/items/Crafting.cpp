@@ -4,9 +4,11 @@
 
 #include <algorithm>
 
-namespace bq {
+namespace bq
+{
 
-CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& r) {
+CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& r)
+{
     for (const auto& in : r.inputs)
         if (inv.count(in.item) < in.count) return CraftResult::fail("missing " + std::to_string(in.count) + " x " + db.displayName(in.item));
     // Make sure the outputs fit before consuming anything.
@@ -19,7 +21,8 @@ CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& r) {
     return {true, {}, db.displayName(r.outputs.front().item)};
 }
 
-CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string& partId, const std::string& materialId) {
+CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string& partId, const std::string& materialId)
+{
     const PartDef* p = db.part(partId);
     const MaterialDef* m = db.material(materialId);
     if (!p || !m) return CraftResult::fail("unknown part or material");
@@ -35,7 +38,8 @@ CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string&
     return {true, {}, db.displayName(partId, materialId)};
 }
 
-CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid) {
+CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid)
+{
     const GearDef* g = db.gear(gearId);
     if (!g) return CraftResult::fail("unknown gear");
     if (partSlots.size() != g->parts.size()) return CraftResult::fail("choose one part per slot");
@@ -43,32 +47,36 @@ CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& 
     out.uid = uid;
     out.gear = gearId;
     std::vector<int> used;
-    for (size_t i = 0; i < g->parts.size(); ++i) {
+    for (size_t i = 0; i < g->parts.size(); ++i)
+    {
         const auto& slot = g->parts[i];
         const int ref = partSlots[i];
-        if (ref < 0) {
+        if (ref < 0)
+        {
             if (!slot.optional) return CraftResult::fail(slot.name + " is required");
             continue;
         }
         if (!Inventory::isBag(ref) || std::find(used.begin(), used.end(), ref) != used.end()) return CraftResult::fail("invalid part slot");
         const auto* st = std::get_if<ItemStack>(&inv.at(ref));
         if (!st || std::find(slot.accepts.begin(), slot.accepts.end(), st->item) == slot.accepts.end())
-            return CraftResult::fail(slot.name + " needs one of: " + [&] {
+            return CraftResult::fail(slot.name + " needs one of: " + [&]
+                {
                 std::string s;
                 for (const auto& a : slot.accepts) s += (s.empty() ? "" : ", ") + db.displayName(a);
-                return s;
-            }());
+                return s; }());
         out.parts.push_back({slot.name, st->item, st->variant});
         used.push_back(ref);
     }
     // Consume one of each part, then place the gear (a consumed stack may free a slot).
     for (const auto& p : out.parts) inv.take(p.part, p.material, 1);
-    if (!inv.addGear(out)) {
+    if (!inv.addGear(out))
+    {
         for (const auto& p : out.parts) inv.add({p.part, p.material, 1}, db); // roll back
         return CraftResult::fail("not enough bag space");
     }
     std::string name = g->name;
-    if (!out.parts.empty()) {
+    if (!out.parts.empty())
+    {
         if (const auto* m = db.material(out.parts.front().material)) name = m->name + " " + name;
     }
     return {true, {}, name};
@@ -76,7 +84,8 @@ CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& 
 
 u32 upgradeCost(const GearInstance& g) { return static_cast<u32>(2 + g.upgrade); }
 
-CraftResult upgrade(Inventory& inv, const ItemDatabase& db, int gearRef) {
+CraftResult upgrade(Inventory& inv, const ItemDatabase& db, int gearRef)
+{
     GearInstance* g = inv.gearAt(gearRef);
     if (!g) return CraftResult::fail("select a piece of gear");
     if (g->upgrade >= kMaxUpgrade) return CraftResult::fail("already at +" + std::to_string(kMaxUpgrade));
@@ -90,7 +99,8 @@ CraftResult upgrade(Inventory& inv, const ItemDatabase& db, int gearRef) {
     return {true, {}, "+" + std::to_string(g->upgrade)};
 }
 
-CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int runeRef) {
+CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int runeRef)
+{
     GearInstance* g = inv.gearAt(gearRef);
     if (!g) return CraftResult::fail("select a piece of gear");
     const auto* rune = std::get_if<ItemStack>(&inv.at(runeRef));
@@ -111,11 +121,13 @@ CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int 
     return {true, {}, a->name};
 }
 
-StatMap gearStats(const GearInstance& g, const ItemDatabase& db) {
+StatMap gearStats(const GearInstance& g, const ItemDatabase& db)
+{
     StatMap s;
     if (const GearDef* gd = db.gear(g.gear))
         for (const auto& [k, v] : gd->stats) s[k] += v;
-    for (const auto& p : g.parts) {
+    for (const auto& p : g.parts)
+    {
         const PartDef* pd = db.part(p.part);
         const MaterialDef* m = db.material(p.material);
         if (!pd || !m) continue;
@@ -130,18 +142,22 @@ StatMap gearStats(const GearInstance& g, const ItemDatabase& db) {
     return s;
 }
 
-StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts) {
+StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts)
+{
     StatMap total = base, percent;
     const auto gear = inv.equipped();
-    for (const GearInstance* g : gear) {
+    for (const GearInstance* g : gear)
+    {
         for (const auto& [k, v] : gearStats(*g, db)) total[k] += v;
         for (const auto& id : g->affixes)
             if (const AffixDef* a = db.affix(id))
                 for (const auto& [k, v] : a->percent) percent[k] += v;
     }
     for (auto& [k, v] : total) v *= 1.0 + (percent.contains(k) ? percent.at(k) : 0.0);
-    if (scripts) {
-        for (const GearInstance* g : gear) {
+    if (scripts)
+    {
+        for (const GearInstance* g : gear)
+        {
             const GearDef* gd = db.gear(g->gear);
             const script::ScriptTable ctx{{"gear", g->gear}, {"upgrade", static_cast<double>(g->upgrade)}};
             if (gd && !gd->script.empty()) scripts->callHook(gd->script, "modifyStats", ctx, total);
@@ -156,16 +172,19 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
     return total;
 }
 
-u32 playerGlow(const Inventory& inv, const ItemDatabase& db) {
+u32 playerGlow(const Inventory& inv, const ItemDatabase& db)
+{
     for (const GearInstance* g : inv.equipped())
         for (const auto& id : g->affixes)
             if (const AffixDef* a = db.affix(id); a && a->glow) return *a->glow;
     return 0;
 }
 
-bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view weapon) {
+bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view weapon)
+{
     if (weapon.empty()) return true;
-    auto kindAt = [&](int ref) -> std::string {
+    auto kindAt = [&](int ref) -> std::string
+    {
         const GearInstance* g = inv.gearAt(ref);
         const GearDef* gd = g ? db.gear(g->gear) : nullptr;
         return gd ? gd->weapon : std::string();
@@ -176,13 +195,15 @@ bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view
     return main == weapon;
 }
 
-const char* basicAttackFor(const Inventory& inv, const ItemDatabase& db) {
+const char* basicAttackFor(const Inventory& inv, const ItemDatabase& db)
+{
     if (hasWeaponFor(inv, db, "bow")) return "shoot";
     if (hasWeaponFor(inv, db, "staff")) return "bolt";
     return "strike";
 }
 
-std::string equippedTool(const Inventory& inv, const ItemDatabase& db) {
+std::string equippedTool(const Inventory& inv, const ItemDatabase& db)
+{
     if (const GearInstance* g = inv.gearAt(kEquipBase + 0))
         if (const GearDef* gd = db.gear(g->gear)) return gd->tool;
     return {};

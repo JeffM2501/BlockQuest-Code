@@ -18,9 +18,11 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-struct ReplicationConfig {
+struct ReplicationConfig
+{
     float aoiRadius = 128.0f;
     float hysteresis = 16.0f;
     size_t budgetBytes = 1100;     // per client per tick, entity updates only
@@ -28,7 +30,8 @@ struct ReplicationConfig {
     float cellSize = 32.0f;
 };
 
-struct ReplicatedEntity {
+struct ReplicatedEntity
+{
     net::NetId id = 0;
     glm::vec3 position{0.0f};
     float yaw = 0.0f;
@@ -45,13 +48,16 @@ struct ReplicatedEntity {
 };
 
 // Uniform grid over x/z, rebuilt every tick (cheap for hundreds of entities).
-class SpatialGrid {
+class SpatialGrid
+{
 public:
     explicit SpatialGrid(float cellSize = 32.0f) : m_cell(cellSize) {}
     void clear() { m_cells.clear(); }
     void insert(net::NetId id, const glm::vec3& p);
     // Calls `fn(id)` for entities in cells overlapping the circle (caller does the exact test).
-    template <class Fn> void query(const glm::vec3& centre, float radius, Fn&& fn) const {
+    template <class Fn>
+    void query(const glm::vec3& centre, float radius, Fn&& fn) const
+    {
         const i32 x0 = cellOf(centre.x - radius), x1 = cellOf(centre.x + radius);
         const i32 z0 = cellOf(centre.z - radius), z1 = cellOf(centre.z + radius);
         for (i32 z = z0; z <= z1; ++z)
@@ -67,25 +73,28 @@ private:
     std::unordered_map<u64, std::vector<net::NetId>> m_cells;
 };
 
-struct ClientViewStats {
+struct ClientViewStats
+{
     u32 known = 0;          // entities currently spawned on the client
     u32 sentLastTick = 0;   // entity updates in the last snapshot
     u32 skippedBudget = 0;  // changed entities that didn't fit in the last snapshot
     double oldestUpdate = 0.0; // seconds since the stalest known entity was last sent
 };
 
-struct ReplicationOutput {
+struct ReplicationOutput
+{
     std::vector<net::Packet> reliable; // spawns / despawns, in order
     net::Packet snapshot;
 };
 
-class ClientView {
+class ClientView
+{
 public:
     ClientView(u32 clientId, net::NetId self) : m_clientId(clientId), m_self(self) {}
 
     // Builds this tick's messages for the client. `self` is the client's own entity state.
     ReplicationOutput update(const std::unordered_map<net::NetId, ReplicatedEntity>& entities, const SpatialGrid& grid,
-                             const net::Snapshot& selfHeader, double now, const ReplicationConfig& cfg);
+        const net::Snapshot& selfHeader, double now, const ReplicationConfig& cfg);
     // Entity removed from the world: the next update despawns it if it was known.
     void forget(net::NetId id) { m_forgotten.push_back(id); }
 
@@ -95,7 +104,8 @@ public:
     bool knows(net::NetId id) const { return m_known.contains(id); }
 
 private:
-    struct Known {
+    struct Known
+    {
         float priority = 0.0f;
         glm::vec3 sentPos{0.0f};
         float sentYaw = 0.0f;

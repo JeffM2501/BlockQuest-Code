@@ -1,8 +1,10 @@
 #pragma once
 // RAII guard for enet_initialize / enet_deinitialize (reference counted, thread-safe).
-namespace bq::net {
+namespace bq::net
+{
 
-class NetLibrary {
+class NetLibrary
+{
 public:
     NetLibrary();
     ~NetLibrary();

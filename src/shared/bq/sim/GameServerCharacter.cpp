@@ -18,9 +18,11 @@
 #include <fstream>
 #include <sstream>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
-namespace {
+namespace
+{
 
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
@@ -31,7 +33,8 @@ constexpr const char* kBasics[] = {"strike", "shoot", "bolt"};
 } // namespace
 
 // What goes on a fresh bar: known abilities, minus weapon basics for weapons not equipped.
-static std::vector<const AbilityDef*> barAbilities(const std::vector<const AbilityDef*>& known, const Inventory& inv, const ItemDatabase& items) {
+static std::vector<const AbilityDef*> barAbilities(const std::vector<const AbilityDef*>& known, const Inventory& inv, const ItemDatabase& items)
+{
     std::vector<const AbilityDef*> out;
     for (const AbilityDef* a : known)
         if ((a->id != "shoot" && a->id != "bolt") || hasWeaponFor(inv, items, a->weapon)) out.push_back(a);
@@ -40,12 +43,14 @@ static std::vector<const AbilityDef*> barAbilities(const std::vector<const Abili
 
 // ---- persistence (docs/PERSISTENCE.md) --------------------------------------------------------
 
-void GameServer::openDatabase() {
+void GameServer::openDatabase()
+{
     if (m_cfg.dataDir.empty()) return;
     const auto file = m_cfg.dataDir / "game.db";
     const auto legacy = m_cfg.legacyCharacterDir;
     bool migrated = false;
-    m_io = std::make_unique<persist::IoThread>(file, [&](persist::Database& db) {
+    m_io = std::make_unique<persist::IoThread>(file, [&](persist::Database& db)
+        {
         migrated = persist::store::migrate(db);
         if (!migrated) {
             db.close();
@@ -54,10 +59,10 @@ void GameServer::openDatabase() {
         if (!legacy.empty() && !persist::store::meta(db, "imported_stage4")) {
             persist::store::importJsonCharacters(db, legacy);
             persist::store::setMeta(db, "imported_stage4", "1");
-        }
-    });
+        } });
     m_dbRead = std::make_unique<persist::Database>();
-    if (!m_io->ok() || !migrated || !m_dbRead->open(file)) {
+    if (!m_io->ok() || !migrated || !m_dbRead->open(file))
+    {
         BQ_LOG_ERROR("server", "game database {} unusable: progress will NOT be saved", file.generic_string());
         m_io.reset();
         m_dbRead.reset();
@@ -71,7 +76,8 @@ void GameServer::openDatabase() {
     BQ_LOG_INFO("server", "game database {}: {} account(s)", file.generic_string(), m_accounts.size());
 }
 
-std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::ConnectedClient& c) {
+std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::ConnectedClient& c)
+{
     const std::string key = persist::foldName(c.name);
     auto it = m_accounts.find(key);
     const bool claimed = it != m_accounts.end() && !it->second.keyHash.empty();
@@ -91,12 +97,14 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
     a.keyHash = persist::hashAccountKey(a.salt, c.hello.accountKey);
     a.created = a.created ? a.created : static_cast<i64>(std::time(nullptr));
     m_accounts[key] = a;
-    if (m_io) m_io->post([a](persist::Database& db) { persist::store::upsertAccount(db, a); });
+    if (m_io) m_io->post([a](persist::Database& db)
+        { persist::store::upsertAccount(db, a); });
     BQ_LOG_INFO("server", "{}: account {}", c.name, existed ? "claimed" : "created");
     return std::nullopt;
 }
 
-void GameServer::loadCharacter(Player& p) {
+void GameServer::loadCharacter(Player& p)
+{
     const CombatDatabase& cdb = m_content.combat;
     p.barSent = false;
     p.characterSent = false;
@@ -106,25 +114,33 @@ void GameServer::loadCharacter(Player& p) {
     else if (m_dbRead) rec = persist::store::loadCharacter(*m_dbRead, p.account);
 
     std::optional<ActionBar> bar;
-    if (rec) {
+    if (rec)
+    {
         p.cls = rec->cls;
         p.spec = rec->spec;
         p.level = rec->level;
         p.xp = rec->xp;
         p.gold = rec->gold;
         if (!rec->actionBar.empty()) bar = actionBarFromJson(rec->actionBar, m_content.items, &cdb);
-        if (rec->inventorySaved) {
+        if (rec->inventorySaved)
+        {
             // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
             p.inv = Inventory();
-            for (const auto& [ref, content] : rec->inventory) {
+            for (const auto& [ref, content] : rec->inventory)
+            {
                 if (!Inventory::valid(ref)) continue;
-                if (const auto* st = std::get_if<ItemStack>(&content)) {
-                    if (!m_content.items.item(st->item) && !m_content.items.part(st->item)) {
+                if (const auto* st = std::get_if<ItemStack>(&content))
+                {
+                    if (!m_content.items.item(st->item) && !m_content.items.part(st->item))
+                    {
                         BQ_LOG_WARN("server", "{}: dropping unknown saved item '{}'", p.name, st->item);
                         continue;
                     }
-                } else if (const auto* g = std::get_if<GearInstance>(&content)) {
-                    if (!m_content.items.gear(g->gear)) {
+                }
+                else if (const auto* g = std::get_if<GearInstance>(&content))
+                {
+                    if (!m_content.items.gear(g->gear))
+                    {
                         BQ_LOG_WARN("server", "{}: dropping unknown saved gear '{}'", p.name, g->gear);
                         continue;
                     }
@@ -134,13 +150,16 @@ void GameServer::loadCharacter(Player& p) {
             p.inventorySaved = true;
             p.stationsPending = false; // a returning character keeps what it has
         }
-        if (rec->hasPosition && std::isfinite(rec->x) && std::isfinite(rec->y) && std::isfinite(rec->z)) {
+        if (rec->hasPosition && std::isfinite(rec->x) && std::isfinite(rec->y) && std::isfinite(rec->z))
+        {
             p.sim.state.position = {rec->x, rec->y, rec->z};
             p.sim.yaw = rec->yaw;
             p.returnPos = p.sim.state.position;
         }
         BQ_LOG_INFO("server", "{}: character loaded ({} {} level {}, {} gold)", p.name, p.cls.empty() ? "no class" : p.cls, p.spec, p.level, p.gold);
-    } else {
+    }
+    else
+    {
         p.level = std::max(1, m_cfg.startLevel);
     }
 
@@ -160,7 +179,8 @@ void GameServer::loadCharacter(Player& p) {
     p.saveDirty = p.inventorySaveDirty = true;
 }
 
-persist::CharacterRecord GameServer::recordOf(const Player& p) const {
+persist::CharacterRecord GameServer::recordOf(const Player& p) const
+{
     persist::CharacterRecord r;
     r.cls = p.cls;
     r.spec = p.spec;
@@ -183,14 +203,17 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const {
     return r;
 }
 
-void GameServer::saveCharacter(Player& p, bool now) {
+void GameServer::saveCharacter(Player& p, bool now)
+{
     p.saveDirty = true;
     if (now) flushCharacters(false);
 }
 
-void GameServer::flushCharacters(bool all) {
+void GameServer::flushCharacters(bool all)
+{
     std::vector<persist::store::SaveRow> rows;
-    for (auto& [_, p] : m_players) {
+    for (auto& [_, p] : m_players)
+    {
         if (p.account.empty() || (!all && !p.saveDirty && !p.inventorySaveDirty)) continue;
         persist::store::SaveRow row{p.account, recordOf(p), p.inventorySaveDirty};
         m_characters[p.account] = row.character;
@@ -202,13 +225,14 @@ void GameServer::flushCharacters(bool all) {
     const u64 uid = m_nextGearUid;
     if (rows.empty() && uid == m_gearUidSaved) return;
     m_gearUidSaved = uid;
-    m_io->post([rows = std::move(rows), uid](persist::Database& db) {
+    m_io->post([rows = std::move(rows), uid](persist::Database& db)
+        {
         if (!persist::store::saveCharacters(db, rows)) BQ_LOG_ERROR("db", "saving {} character(s) failed; will retry on the next change", rows.size());
-        persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
-    });
+        persist::store::setMeta(db, "next_gear_uid", std::to_string(uid)); });
 }
 
-void GameServer::flushPersistence() {
+void GameServer::flushPersistence()
+{
     flushCharacters(true);
     flushWorld();
     if (m_io) m_io->flush();
@@ -216,7 +240,8 @@ void GameServer::flushPersistence() {
 
 // ---- class, level, abilities ------------------------------------------------------------------
 
-void GameServer::recomputeKnown(Player& p) {
+void GameServer::recomputeKnown(Player& p)
+{
     const CombatDatabase& cdb = m_content.combat;
     p.known.clear();
     for (const char* id : kBasics)
@@ -227,14 +252,16 @@ void GameServer::recomputeKnown(Player& p) {
     p.characterSent = false;
 }
 
-StatMap GameServer::baseStatsFor(const Player& p) const {
+StatMap GameServer::baseStatsFor(const Player& p) const
+{
     StatMap s = m_content.config.playerStats;
     if (!p.cls.empty())
         for (const auto& [k, v] : m_content.combat.classStats(p.cls, p.spec, p.level)) s[k] += v;
     return s;
 }
 
-void GameServer::setLevel(Player& p, int level) {
+void GameServer::setLevel(Player& p, int level)
+{
     const auto& prog = m_content.combat.progression();
     level = std::clamp(level, 1, prog.levelCap);
     const int before = p.level;
@@ -249,17 +276,20 @@ void GameServer::setLevel(Player& p, int level) {
     saveCharacter(p, level != before); // a level up is written right away
 }
 
-void GameServer::grantXp(Player& p, u32 xp) {
+void GameServer::grantXp(Player& p, u32 xp)
+{
     const auto& prog = m_content.combat.progression();
     if (p.cls.empty() || p.level >= prog.levelCap || xp == 0) return;
     p.xp += xp;
     int level = p.level;
     u32 left = p.xp;
-    while (level < prog.levelCap && left >= prog.xpFor(level)) {
+    while (level < prog.levelCap && left >= prog.xpFor(level))
+    {
         left -= prog.xpFor(level);
         ++level;
     }
-    if (level != p.level) {
+    if (level != p.level)
+    {
         setLevel(p, level);
         p.xp = level >= prog.levelCap ? 0 : left;
         message(p, "Level " + std::to_string(level) + "!");
@@ -270,7 +300,8 @@ void GameServer::grantXp(Player& p, u32 xp) {
     saveCharacter(p);
 }
 
-void GameServer::sendCharacterState(Player& p) {
+void GameServer::sendCharacterState(Player& p)
+{
     p.characterSent = true;
     const auto& prog = m_content.combat.progression();
     net::CharacterState s;
@@ -290,10 +321,13 @@ void GameServer::sendCharacterState(Player& p) {
     m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
 }
 
-net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAction& a) {
+net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAction& a)
+{
     const CombatDatabase& cdb = m_content.combat;
-    switch (a.kind) {
-        case net::ActionKind::ChooseClass: {
+    switch (a.kind)
+    {
+        case net::ActionKind::ChooseClass:
+        {
             const ClassDef* c = cdb.cls(a.strAt(0));
             if (!c || c->tier != 1) return fail(a, "Unknown class");
             if (!p.cls.empty() && !m_cfg.devCommands) return fail(a, "You already have a class");
@@ -303,12 +337,15 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             if (!fresh) p.level = std::max(1, m_cfg.startLevel), p.xp = 0;
             setLevel(p, p.level);
             // A first class: its abilities go to the front of the bar.
-            if (fresh) {
+            if (fresh)
+            {
                 ActionBar bar = defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
                 // Keep anything the player already put on the bar that the default doesn't have.
                 for (const auto& s : p.bar)
-                    if (s.kind != BarKind::Empty && std::find(bar.begin(), bar.end(), s) == bar.end()) {
-                        auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b) { return b.kind == BarKind::Empty; });
+                    if (s.kind != BarKind::Empty && std::find(bar.begin(), bar.end(), s) == bar.end())
+                    {
+                        auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
+                            { return b.kind == BarKind::Empty; });
                         if (free != bar.end()) *free = s;
                     }
                 p.bar = bar;
@@ -317,7 +354,8 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             saveCharacter(p);
             return done(a, "You are now a " + c->name);
         }
-        case net::ActionKind::ChooseSpec: {
+        case net::ActionKind::ChooseSpec:
+        {
             const ClassDef* s = cdb.cls(a.strAt(0));
             if (!s || s->parent != p.cls || p.cls.empty()) return fail(a, "That isn't a specialization of your class");
             if (p.level < s->unlockLevel) return fail(a, "Reach level " + std::to_string(s->unlockLevel) + " first");
@@ -326,14 +364,16 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             setLevel(p, p.level);
             return done(a, "Specialized as " + s->name);
         }
-        case net::ActionKind::SetLevel: {
+        case net::ActionKind::SetLevel:
+        {
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
             if (p.cls.empty()) return fail(a, "Choose a class first");
             setLevel(p, a.intAt(0, p.level));
             if (Combatant* c = combatantOf(p.id)) c->vitals.health = c->vitals.maxHealth;
             return done(a, "Level " + std::to_string(p.level));
         }
-        case net::ActionKind::ResetClass: {
+        case net::ActionKind::ResetClass:
+        {
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
             p.cls.clear();
             p.spec.clear();
@@ -341,7 +381,8 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             p.xp = 0;
             recomputeKnown(p);
             for (auto& s : p.bar) // abilities of the old class leave the bar
-                if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k) { return k->id == s.id; }) == p.known.end())
+                if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k)
+                                                      { return k->id == s.id; }) == p.known.end())
                     s = {};
             p.barSent = false;
             p.statsDirty = true;

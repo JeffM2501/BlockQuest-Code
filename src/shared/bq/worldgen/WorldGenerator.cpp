@@ -6,26 +6,31 @@
 #include <array>
 #include <cmath>
 
-namespace bq {
+namespace bq
+{
 
-namespace {
+namespace
+{
 
 constexpr i32 kMargin = 4;                       // grid border around the column (trees + slopes)
 constexpr i32 kGrid = kChunkSize + 2 * kMargin;  // 40 x 40 height samples per column
 
 inline i32 roundToInt(float v) { return static_cast<i32>(std::floor(v + 0.5f)); }
 
-struct ColumnBuffer {
+struct ColumnBuffer
+{
     std::vector<Voxel> voxels;
     ColumnBuffer() : voxels(static_cast<size_t>(kChunkRows) * kChunkVolume) {}
     void clear() { std::fill(voxels.begin(), voxels.end(), Voxel::air()); }
     static bool inRange(i32 wy) { return wy >= kWorldMinY && wy < kWorldMaxY; }
-    size_t index(i32 lx, i32 wy, i32 lz) const {
+    size_t index(i32 lx, i32 wy, i32 lz) const
+    {
         const i32 ry = wy - kWorldMinY;
         return static_cast<size_t>(ry / kChunkSize) * kChunkVolume + static_cast<size_t>(Chunk::index(lx, ry % kChunkSize, lz));
     }
     Voxel get(i32 lx, i32 wy, i32 lz) const { return inRange(wy) ? voxels[index(lx, wy, lz)] : Voxel::air(); }
-    void set(i32 lx, i32 wy, i32 lz, Voxel v) {
+    void set(i32 lx, i32 wy, i32 lz, Voxel v)
+    {
         if (inRange(wy)) voxels[index(lx, wy, lz)] = v;
     }
 };
@@ -33,26 +38,28 @@ struct ColumnBuffer {
 } // namespace
 
 WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
-    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps),
-      m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)),
-      m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
+    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)), m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
 
-float WorldGenerator::surfaceHeight(i32 x, i32 z) const {
+float WorldGenerator::surfaceHeight(i32 x, i32 z) const
+{
     float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
-    if (auto p = m_placer.placementInRegion(m_placer.regionOf(x), m_placer.regionOf(z))) {
+    if (auto p = m_placer.placementInRegion(m_placer.regionOf(x), m_placer.regionOf(z)))
+    {
         const float w = p->blendWeight(x, z);
         if (w > 0.0f) h += (static_cast<float>(p->groundY) - h) * w;
     }
     return h;
 }
 
-Chunk WorldGenerator::generateChunk(ChunkCoord coord) const {
+Chunk WorldGenerator::generateChunk(ChunkCoord coord) const
+{
     if (coord.y < kMinChunkY || coord.y > kMaxChunkY) return Chunk(coord);
     auto column = generateColumn({coord.x, coord.z});
     return std::move(column[static_cast<size_t>(coord.y - kMinChunkY)]);
 }
 
-std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
+std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
+{
     const auto& params = m_data.params;
     const auto& biomes = m_data.biomes;
     const i32 bx = col.x * kChunkSize, bz = col.z * kChunkSize;
@@ -64,14 +71,17 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     std::vector<int> biome(kGrid * kGrid);
     std::vector<u8> nearPoi(kGrid * kGrid, 0), noRamps(kGrid * kGrid, 0);
     for (i32 gz = 0; gz < kGrid; ++gz)
-        for (i32 gx = 0; gx < kGrid; ++gx) {
+        for (i32 gx = 0; gx < kGrid; ++gx)
+        {
             const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
             const auto s = m_shaper.sample(static_cast<float>(wx), static_cast<float>(wz));
             float h = s.height;
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
-            for (const auto& p : placements) {
+            for (const auto& p : placements)
+            {
                 const float w = p.blendWeight(wx, wz);
-                if (w > 0.0f) {
+                if (w > 0.0f)
+                {
                     h += (static_cast<float>(p.groundY) - h) * w;
                     if (!p.stamp->meta.blend.useRamps) noRamps[g] = 1;
                 }
@@ -86,14 +96,18 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     std::vector<i32> quarters(kGrid * kGrid, 0);
     std::vector<u8> rampOk(kGrid * kGrid, 0), gentle(kGrid * kGrid, 0);
     for (i32 gz = 1; gz < kGrid - 1; ++gz)
-        for (i32 gx = 1; gx < kGrid - 1; ++gx) {
+        for (i32 gx = 1; gx < kGrid - 1; ++gx)
+        {
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const float slope = std::max(std::abs(height[g + 1] - height[g - 1]), std::abs(height[g + kGrid] - height[g - kGrid])) * 0.5f;
             const auto& def = m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId);
-            if (slope < params.partialMaxSlope && def.allowPartial) {
+            if (slope < params.partialMaxSlope && def.allowPartial)
+            {
                 quarters[g] = roundToInt(height[g] * 4.0f);
                 gentle[g] = 1;
-            } else {
+            }
+            else
+            {
                 quarters[g] = roundToInt(height[g]) * 4;
             }
             rampOk[g] = (slope >= params.partialMaxSlope && slope < params.rampMaxSlope && def.allowRamp && !noRamps[g]) ? 1 : 0;
@@ -103,7 +117,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     // Decided from the original quantised heights so every chunk agrees on its neighbours' shapes.
     std::vector<Voxel> shape(kGrid * kGrid, Voxel::air());
     for (i32 gz = 2; gz < kGrid - 2; ++gz)
-        for (i32 gx = 2; gx < kGrid - 2; ++gx) {
+        for (i32 gx = 2; gx < kGrid - 2; ++gx)
+        {
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const i32 s = quarters[g];
             if (!rampOk[g] || (s & 3) != 0) continue;
@@ -112,17 +127,29 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
             const bool n = quarters[g - kGrid] >= hiLevel, so = quarters[g + kGrid] >= hiLevel;
             const bool e = quarters[g + 1] >= hiLevel, w = quarters[g - 1] >= hiLevel;
             const int cardinals = int(n) + int(so) + int(e) + int(w);
-            if (cardinals == 1) {
-                const Orientation o = n ? Orientation::North : e ? Orientation::East : so ? Orientation::South : Orientation::West;
+            if (cardinals == 1)
+            {
+                const Orientation o = n ? Orientation::North : e ? Orientation::East :
+                    so                                           ? Orientation::South :
+                                                                   Orientation::West;
                 shape[g] = Voxel::make(surface, VoxelShape::Ramp, HeightLevel::Full, o);
-            } else if (cardinals == 2 && !(n && so) && !(e && w)) {
-                const Orientation o = (n && e) ? Orientation::North : (e && so) ? Orientation::East : (so && w) ? Orientation::South : Orientation::West;
+            }
+            else if (cardinals == 2 && !(n && so) && !(e && w))
+            {
+                const Orientation o = (n && e) ? Orientation::North : (e && so) ? Orientation::East :
+                    (so && w)                                                   ? Orientation::South :
+                                                                                  Orientation::West;
                 shape[g] = Voxel::make(surface, VoxelShape::InnerCorner, HeightLevel::Full, o);
-            } else if (cardinals == 0) {
+            }
+            else if (cardinals == 0)
+            {
                 const bool ne = quarters[g - kGrid + 1] >= hiLevel, se = quarters[g + kGrid + 1] >= hiLevel;
                 const bool sw = quarters[g + kGrid - 1] >= hiLevel, nw = quarters[g - kGrid - 1] >= hiLevel;
-                if (int(ne) + int(se) + int(sw) + int(nw) == 1) {
-                    const Orientation o = ne ? Orientation::North : se ? Orientation::East : sw ? Orientation::South : Orientation::West;
+                if (int(ne) + int(se) + int(sw) + int(nw) == 1)
+                {
+                    const Orientation o = ne ? Orientation::North : se ? Orientation::East :
+                        sw                                             ? Orientation::South :
+                                                                         Orientation::West;
                     shape[g] = Voxel::make(surface, VoxelShape::OuterCorner, HeightLevel::Full, o);
                 }
             }
@@ -134,7 +161,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     // looks at the original heights (pure, chunk-independent). Cliffs (> 1.5 m) stay cliffs.
     std::vector<i32> surface(kGrid * kGrid, 0);
     for (i32 gz = 2; gz < kGrid - 2; ++gz)
-        for (i32 gx = 2; gx < kGrid - 2; ++gx) {
+        for (i32 gx = 2; gx < kGrid - 2; ++gx)
+        {
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const i32 s = quarters[g];
             surface[g] = s;
@@ -151,23 +179,28 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     // ---- 3. Terrain columns ----------------------------------------------------------------
     const MaterialId stone = params.stoneId;
     for (i32 lz = 0; lz < kChunkSize; ++lz)
-        for (i32 lx = 0; lx < kChunkSize; ++lx) {
+        for (i32 lx = 0; lx < kChunkSize; ++lx)
+        {
             const size_t g = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
             const auto& b = biomes[static_cast<size_t>(biome[g])];
             const i32 s = surface[g];
             const i32 k = floorDiv(s, 4), f = s - 4 * k;
             const i32 top = f > 0 ? k : k - 1;
             topSolid[static_cast<size_t>(lz * kChunkSize + lx)] = top;
-            for (i32 wy = kWorldMinY; wy <= top; ++wy) {
+            for (i32 wy = kWorldMinY; wy <= top; ++wy)
+            {
                 MaterialId m = stone;
                 if (wy == top) m = b.surfaceId;
                 else if (wy >= top - b.subsurfaceDepth) m = b.subsurfaceId;
                 buf.set(lx, wy, lz, Voxel::make(m));
             }
-            if (f > 0) {
+            if (f > 0)
+            {
                 buf.set(lx, k, lz, Voxel::make(b.surfaceId, VoxelShape::Partial, static_cast<HeightLevel>(f - 1)));
                 buf.set(lx, k - 1, lz, Voxel::make(b.subsurfaceId));
-            } else if (!shape[g].isEmpty()) {
+            }
+            else if (!shape[g].isEmpty())
+            {
                 buf.set(lx, k, lz, shape[g]);
                 buf.set(lx, k - 1, lz, Voxel::make(b.subsurfaceId));
                 topSolid[static_cast<size_t>(lz * kChunkSize + lx)] = k;
@@ -175,12 +208,14 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
         }
 
     // ---- 4. Caves (two-field "spaghetti" tunnels, sampled every 4 m and interpolated) -------
-    if (params.caves.enabled) {
+    if (params.caves.enabled)
+    {
         const auto& cp = params.caves;
         const i32 caveFloor = std::max(cp.floorY, kWorldMinY + 2);
         i32 caveTop = caveFloor;
         for (i32 t : topSolid) caveTop = std::max(caveTop, t - cp.minDepth);
-        if (caveTop > caveFloor) {
+        if (caveTop > caveFloor)
+        {
             const i32 y0 = floorDiv(caveFloor, 4) * 4;
             const i32 ny = (caveTop - y0) / 4 + 2;
             constexpr i32 nxz = kChunkSize / 4 + 1;
@@ -188,27 +223,33 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
             const float inv = 1.0f / cp.scale, invY = 1.0f / (cp.scale * 0.75f);
             for (i32 iy = 0; iy < ny; ++iy)
                 for (i32 iz = 0; iz < nxz; ++iz)
-                    for (i32 ix = 0; ix < nxz; ++ix) {
+                    for (i32 ix = 0; ix < nxz; ++ix)
+                    {
                         const float wx = static_cast<float>(bx + ix * 4), wy = static_cast<float>(y0 + iy * 4), wz = static_cast<float>(bz + iz * 4);
                         const size_t i = static_cast<size_t>((iy * nxz + iz) * nxz + ix);
                         fa[i] = gen::gradient3(m_seedCaveA, wx * inv, wy * invY, wz * inv);
                         fb[i] = gen::gradient3(m_seedCaveB, wx * inv, wy * invY, wz * inv);
                     }
-            auto lerp = [](float a, float b, float t) { return a + (b - a) * t; };
-            auto sampleField = [&](const std::vector<float>& f, i32 lx, i32 wy, i32 lz) {
+            auto lerp = [](float a, float b, float t)
+            { return a + (b - a) * t; };
+            auto sampleField = [&](const std::vector<float>& f, i32 lx, i32 wy, i32 lz)
+            {
                 const i32 ix = lx / 4, iz = lz / 4, iy = (wy - y0) / 4;
                 const float tx = static_cast<float>(lx % 4) * 0.25f, tz = static_cast<float>(lz % 4) * 0.25f,
                             ty = static_cast<float>((wy - y0) % 4) * 0.25f;
-                auto at = [&](i32 x, i32 y, i32 z) { return f[static_cast<size_t>(((iy + y) * nxz + (iz + z)) * nxz + (ix + x))]; };
+                auto at = [&](i32 x, i32 y, i32 z)
+                { return f[static_cast<size_t>(((iy + y) * nxz + (iz + z)) * nxz + (ix + x))]; };
                 const float c00 = lerp(at(0, 0, 0), at(1, 0, 0), tx), c10 = lerp(at(0, 1, 0), at(1, 1, 0), tx);
                 const float c01 = lerp(at(0, 0, 1), at(1, 0, 1), tx), c11 = lerp(at(0, 1, 1), at(1, 1, 1), tx);
                 return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
             };
             for (i32 lz = 0; lz < kChunkSize; ++lz)
-                for (i32 lx = 0; lx < kChunkSize; ++lx) {
+                for (i32 lx = 0; lx < kChunkSize; ++lx)
+                {
                     if (nearPoi[static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin))]) continue;
                     const i32 limit = topSolid[static_cast<size_t>(lz * kChunkSize + lx)] - cp.minDepth;
-                    for (i32 wy = caveFloor; wy <= limit; ++wy) {
+                    for (i32 wy = caveFloor; wy <= limit; ++wy)
+                    {
                         const float a = sampleField(fa, lx, wy, lz);
                         if (a > cp.threshold || a < -cp.threshold) continue;
                         const float b = sampleField(fb, lx, wy, lz);
@@ -223,7 +264,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     struct Tree { i32 lx, lz, base, trunk; u64 hash; const BiomeDef* biome; };
     std::vector<Tree> trees;
     for (i32 gz = kMargin - 2; gz <= kMargin + kChunkSize + 1; ++gz)
-        for (i32 gx = kMargin - 2; gx <= kMargin + kChunkSize + 1; ++gx) {
+        for (i32 gx = kMargin - 2; gx <= kMargin + kChunkSize + 1; ++gx)
+        {
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const auto& b = biomes[static_cast<size_t>(biome[g])];
             if (b.treeDensity <= 0.0f || nearPoi[g] || !gentle[g] || surface[g] != quarters[g] || (quarters[g] & 3) != 0) continue;
@@ -232,17 +274,21 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
             if (gen::hashToUnit(h) >= b.treeDensity) continue;
             trees.push_back({gx - kMargin, gz - kMargin, quarters[g] / 4, 4 + static_cast<i32>((h >> 8) % 3u), h, &b});
         }
-    auto inChunk = [](i32 lx, i32 lz) { return lx >= 0 && lz >= 0 && lx < kChunkSize && lz < kChunkSize; };
+    auto inChunk = [](i32 lx, i32 lz)
+    { return lx >= 0 && lz >= 0 && lx < kChunkSize && lz < kChunkSize; };
     for (const auto& t : trees)
         if (inChunk(t.lx, t.lz))
             for (i32 y = 0; y < t.trunk; ++y)
                 if (buf.get(t.lx, t.base + y, t.lz).isEmpty()) buf.set(t.lx, t.base + y, t.lz, Voxel::make(t.biome->treeLogId));
-    for (const auto& t : trees) {
+    for (const auto& t : trees)
+    {
         const i32 crown = t.base + t.trunk - 1;
-        for (i32 dy = -2; dy <= 1; ++dy) {
+        for (i32 dy = -2; dy <= 1; ++dy)
+        {
             const i32 r = dy >= 0 ? 1 : 2;
             for (i32 dz = -r; dz <= r; ++dz)
-                for (i32 dx = -r; dx <= r; ++dx) {
+                for (i32 dx = -r; dx <= r; ++dx)
+                {
                     if (r == 2 && std::abs(dx) == 2 && std::abs(dz) == 2 && ((t.hash >> (20 + (dx + 2) + (dz + 2) * 5)) & 1u)) continue;
                     if (dy == 1 && std::abs(dx) == 1 && std::abs(dz) == 1) continue;
                     const i32 lx = t.lx + dx, lz = t.lz + dz;
@@ -258,21 +304,26 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     if (!m_data.features.empty())
         for (i32 lz = 0; lz < kChunkSize; ++lz)
             for (i32 lx = 0; lx < kChunkSize; ++lx) columnHash[static_cast<size_t>(lz * kChunkSize + lx)] = gen::hashCoords(m_seedFeatures, bx + lx, bz + lz);
-    for (const auto& f : m_data.features) {
-        auto isOn = [&](Voxel v) {
+    for (const auto& f : m_data.features)
+    {
+        auto isOn = [&](Voxel v)
+        {
             return !v.isEmpty() && v.shape() == VoxelShape::Full && std::find(f.onIds.begin(), f.onIds.end(), v.material()) != f.onIds.end();
         };
-        auto touchesAir = [&](i32 lx, i32 wy, i32 lz) {
+        auto touchesAir = [&](i32 lx, i32 wy, i32 lz)
+        {
             if (buf.get(lx, wy + 1, lz).isEmpty() || buf.get(lx, wy - 1, lz).isEmpty()) return true;
             const i32 d[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-            for (const auto& o : d) {
+            for (const auto& o : d)
+            {
                 const i32 x = lx + o[0], z = lz + o[1];
                 if (inChunk(x, z) && buf.get(x, wy, z).isEmpty()) return true;
             }
             return false;
         };
         for (i32 lz = 0; lz < kChunkSize; ++lz)
-            for (i32 lx = 0; lx < kChunkSize; ++lx) {
+            for (i32 lx = 0; lx < kChunkSize; ++lx)
+            {
                 const u64 h = gen::mix64(columnHash[static_cast<size_t>(lz * kChunkSize + lx)] ^ f.salt);
                 if (gen::hashToUnit(h) >= f.density) continue;
                 const size_t g = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
@@ -281,26 +332,30 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
                     std::find(f.biomeIndices.begin(), f.biomeIndices.end(), static_cast<u8>(biome[g])) == f.biomeIndices.end())
                     continue;
                 const i32 top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
-                switch (f.placement) {
-                    case FeaturePlacement::Ground: {
+                switch (f.placement)
+                {
+                    case FeaturePlacement::Ground:
+                    {
                         // Plants may stand on partial tops too (the mesher lowers them onto the surface).
                         const Voxel ground = buf.get(lx, top, lz);
                         const bool partialOn = ground.shape() == VoxelShape::Partial &&
-                                               std::find(f.onIds.begin(), f.onIds.end(), ground.material()) != f.onIds.end();
+                            std::find(f.onIds.begin(), f.onIds.end(), ground.material()) != f.onIds.end();
                         if ((isOn(ground) || partialOn) && buf.get(lx, top + 1, lz).isEmpty()) buf.set(lx, top + 1, lz, Voxel::make(f.blockId));
                         break;
                     }
                     case FeaturePlacement::ReplaceSurface:
                         if (isOn(buf.get(lx, top, lz)) && buf.get(lx, top + 1, lz).isEmpty()) buf.set(lx, top, lz, Voxel::make(f.blockId));
                         break;
-                    case FeaturePlacement::Embedded: {
+                    case FeaturePlacement::Embedded:
+                    {
                         const i32 y = top - static_cast<i32>((h >> 24) % static_cast<u64>(f.depth + 1));
                         if (y > kWorldMinY && isOn(buf.get(lx, y, lz)) && touchesAir(lx, y, lz)) buf.set(lx, y, lz, Voxel::make(f.blockId));
                         break;
                     }
                     case FeaturePlacement::CaveFloor:
                         for (i32 y = top - 3; y >= std::max(kWorldMinY + 1, top - f.depth); --y)
-                            if (buf.get(lx, y + 1, lz).isEmpty() && isOn(buf.get(lx, y, lz))) {
+                            if (buf.get(lx, y + 1, lz).isEmpty() && isOn(buf.get(lx, y, lz)))
+                            {
                                 buf.set(lx, y + 1, lz, Voxel::make(f.blockId));
                                 break;
                             }
@@ -310,14 +365,17 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     }
 
     // ---- 6. POI stamps + foundation skirts -------------------------------------------------
-    for (const auto& p : placements) {
+    for (const auto& p : placements)
+    {
         const i32 x0 = std::max(bx, p.minX), x1 = std::min(bx + kChunkSize - 1, p.minX + p.sizeX - 1);
         const i32 z0 = std::max(bz, p.minZ), z1 = std::min(bz + kChunkSize - 1, p.minZ + p.sizeZ - 1);
         const i32 baseY = p.baseY();
         for (i32 wz = z0; wz <= z1; ++wz)
-            for (i32 wx = x0; wx <= x1; ++wx) {
+            for (i32 wx = x0; wx <= x1; ++wx)
+            {
                 const i32 lx = wx - bx, lz = wz - bz;
-                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly) {
+                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly)
+                {
                     const Voxel v = p.voxelAt(wx, baseY + ly, wz);
                     if (v != kStampKeepVoxel) buf.set(lx, baseY + ly, lz, v);
                 }
@@ -327,7 +385,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
                 for (i32 d = 1; d <= p.stamp->meta.blend.foundationDepth; ++d) buf.set(lx, baseY - d, lz, Voxel::make(fm));
             }
         // Markers that become blocks: loot chests, and crafting stations whose tag names a block.
-        for (const auto& m : p.markers()) {
+        for (const auto& m : p.markers())
+        {
             const i32 lx = m.pos.x - bx, lz = m.pos.z - bz;
             if (!inChunk(lx, lz)) continue;
             MaterialId id = 0;
@@ -341,7 +400,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const {
     // ---- 7. Pack into compact chunks ---------------------------------------------------------
     std::vector<Chunk> out;
     out.reserve(kChunkRows);
-    for (i32 row = 0; row < kChunkRows; ++row) {
+    for (i32 row = 0; row < kChunkRows; ++row)
+    {
         const std::span<const Voxel> slice(buf.voxels.data() + static_cast<size_t>(row) * kChunkVolume, kChunkVolume);
         out.push_back(Chunk::fromVoxels({col.x, kMinChunkY + row, col.z}, slice));
     }

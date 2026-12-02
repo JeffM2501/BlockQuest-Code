@@ -9,16 +9,20 @@
 using namespace bq;
 using namespace bq::sim;
 
-namespace {
+namespace
+{
 
-struct Scene {
+struct Scene
+{
     std::unordered_map<net::NetId, ReplicatedEntity> entities;
     SpatialGrid grid;
-    void rebuild() {
+    void rebuild()
+    {
         grid.clear();
         for (const auto& [id, e] : entities) grid.insert(id, e.position);
     }
-    void add(net::NetId id, glm::vec3 p) {
+    void add(net::NetId id, glm::vec3 p)
+    {
         ReplicatedEntity e;
         e.id = id;
         e.position = p;
@@ -27,7 +31,8 @@ struct Scene {
     }
 };
 
-net::Snapshot selfAt(glm::vec3 p, u32 tick) {
+net::Snapshot selfAt(glm::vec3 p, u32 tick)
+{
     net::Snapshot s;
     s.serverTick = tick;
     s.selfPosition = p;
@@ -35,8 +40,10 @@ net::Snapshot selfAt(glm::vec3 p, u32 tick) {
 }
 
 // Apply reliable messages to a client-side "known" set.
-void applyReliable(const ReplicationOutput& out, std::unordered_set<net::NetId>& known) {
-    for (const auto& p : out.reliable) {
+void applyReliable(const ReplicationOutput& out, std::unordered_set<net::NetId>& known)
+{
+    for (const auto& p : out.reliable)
+    {
         if (auto s = net::decodeEntitySpawn(p)) known.insert(s->id);
         else if (auto d = net::decodeEntityDespawn(p)) known.erase(d->id);
     }
@@ -44,7 +51,8 @@ void applyReliable(const ReplicationOutput& out, std::unordered_set<net::NetId>&
 
 } // namespace
 
-TEST_CASE("AOI spawns nearby entities only, with hysteresis at the edge") {
+TEST_CASE("AOI spawns nearby entities only, with hysteresis at the edge")
+{
     Scene scene;
     scene.add(1, {0, 0, 0});     // the client itself
     scene.add(2, {50, 0, 0});    // inside
@@ -80,11 +88,13 @@ TEST_CASE("AOI spawns nearby entities only, with hysteresis at the edge") {
     CHECK(known.empty());
 }
 
-TEST_CASE("Snapshots respect the byte budget and still refresh every entity within a second") {
+TEST_CASE("Snapshots respect the byte budget and still refresh every entity within a second")
+{
     // 127 others crowded within 20 m, all moving every tick: the worst case for one client.
     Scene scene;
     scene.add(1, {0, 0, 0});
-    for (net::NetId id = 2; id <= 128; ++id) {
+    for (net::NetId id = 2; id <= 128; ++id)
+    {
         const float a = static_cast<float>(id) * 0.7f;
         scene.add(id, {std::cos(a) * (2.0f + static_cast<float>(id % 18)), 0.0f, std::sin(a) * (2.0f + static_cast<float>(id % 18))});
     }
@@ -94,7 +104,8 @@ TEST_CASE("Snapshots respect the byte budget and still refresh every entity with
     std::unordered_map<net::NetId, double> lastUpdate;
     double worstGap = 0.0;
     std::unordered_set<net::NetId> known;
-    for (u32 tick = 0; tick < 100; ++tick) {
+    for (u32 tick = 0; tick < 100; ++tick)
+    {
         const double now = tick * 0.05;
         for (auto& [id, e] : scene.entities)
             if (id != 1) e.position.x += 0.2f; // everyone moves
@@ -104,7 +115,8 @@ TEST_CASE("Snapshots respect the byte budget and still refresh every entity with
         CHECK(out.snapshot.size() <= net::kSnapshotHeaderBytes + cfg.budgetBytes);
         auto snap = net::decodeSnapshot(out.snapshot);
         REQUIRE(snap);
-        for (const auto& u : snap->entities) {
+        for (const auto& u : snap->entities)
+        {
             CHECK(known.contains(u.id));
             if (lastUpdate.contains(u.id)) worstGap = std::max(worstGap, now - lastUpdate[u.id]);
             lastUpdate[u.id] = now;
@@ -116,7 +128,8 @@ TEST_CASE("Snapshots respect the byte budget and still refresh every entity with
     CHECK(worstGap <= 1.0 + 1e-6);
 }
 
-TEST_CASE("Unchanged entities are not resent every tick") {
+TEST_CASE("Unchanged entities are not resent every tick")
+{
     Scene scene;
     scene.add(1, {0, 0, 0});
     scene.add(2, {10, 0, 0});
@@ -124,7 +137,8 @@ TEST_CASE("Unchanged entities are not resent every tick") {
     ReplicationConfig cfg;
     ClientView view(1, 1);
     size_t updates = 0;
-    for (u32 tick = 0; tick < 40; ++tick) { // 2 s standing still
+    for (u32 tick = 0; tick < 40; ++tick)
+    { // 2 s standing still
         auto out = view.update(scene.entities, scene.grid, selfAt({0, 0, 0}, tick), tick * 0.05, cfg);
         updates += net::decodeSnapshot(out.snapshot)->entities.size();
     }

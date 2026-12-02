@@ -10,9 +10,11 @@
 using namespace bq;
 using namespace bq::persist;
 
-namespace {
+namespace
+{
 
-std::filesystem::path freshDir(const char* name) {
+std::filesystem::path freshDir(const char* name)
+{
     const auto dir = std::filesystem::temp_directory_path() / name;
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
@@ -20,7 +22,8 @@ std::filesystem::path freshDir(const char* name) {
     return dir;
 }
 
-GearInstance sword(u64 uid) {
+GearInstance sword(u64 uid)
+{
     GearInstance g;
     g.uid = uid;
     g.gear = "sword";
@@ -32,12 +35,14 @@ GearInstance sword(u64 uid) {
 
 } // namespace
 
-TEST_CASE("SHA-256 matches the FIPS test vectors") {
-    auto hex = [](std::string_view s) { return toHex(sha256({reinterpret_cast<const u8*>(s.data()), s.size()})); };
+TEST_CASE("SHA-256 matches the FIPS test vectors")
+{
+    auto hex = [](std::string_view s)
+    { return toHex(sha256({reinterpret_cast<const u8*>(s.data()), s.size()})); };
     CHECK(hex("") == "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");
     CHECK(hex("abc") == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
     CHECK(hex("abcdbcdecdefdefgefghfghighijhijkijkljklmklmnlmnomnopnopq") ==
-          "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
+        "248d6a61d20638b8e5c026930c3e6039a33ce45964ff2167f6ecedd419db06c1");
     std::string million(1000000, 'a');
     CHECK(hex(million) == "cdc76e5c9914fb9281a1c7e284d73e67f1809a48a497200e046d39ccc7112cd0");
     std::array<u8, 32> a{}, b{};
@@ -46,7 +51,8 @@ TEST_CASE("SHA-256 matches the FIPS test vectors") {
     CHECK(a != b);
 }
 
-TEST_CASE("Database: schema, accounts, characters with inventory and gear round-trip") {
+TEST_CASE("Database: schema, accounts, characters with inventory and gear round-trip")
+{
     Database db;
     REQUIRE(db.open(":memory:"));
     REQUIRE(store::migrate(db));
@@ -137,7 +143,8 @@ TEST_CASE("Database: schema, accounts, characters with inventory and gear round-
     CHECK(p2[0].item == "workbench");
 }
 
-TEST_CASE("Database: newer schemas, corrupt files and Stage 4 imports") {
+TEST_CASE("Database: newer schemas, corrupt files and Stage 4 imports")
+{
     const auto dir = freshDir("bq_test_db");
     {
         Database db;
@@ -173,16 +180,20 @@ TEST_CASE("Database: newer schemas, corrupt files and Stage 4 imports") {
     CHECK_FALSE(c->inventorySaved);
 }
 
-TEST_CASE("IoThread runs jobs in order and flushes on demand") {
+TEST_CASE("IoThread runs jobs in order and flushes on demand")
+{
     const auto dir = freshDir("bq_test_io");
     std::vector<int> order;
     {
-        IoThread io(dir / "io.db", [](Database& db) { store::migrate(db); });
+        IoThread io(dir / "io.db", [](Database& db)
+            { store::migrate(db); });
         REQUIRE(io.ok());
-        for (int i = 0; i < 50; ++i) io.post([&order, i](Database&) { order.push_back(i); });
+        for (int i = 0; i < 50; ++i) io.post([&order, i](Database&)
+            { order.push_back(i); });
         io.flush();
         CHECK(order.size() == 50);
-        io.post([&order](Database&) { order.push_back(50); });
+        io.post([&order](Database&)
+            { order.push_back(50); });
     } // the destructor runs what's left
     REQUIRE(order.size() == 51);
     for (int i = 0; i < 51; ++i) CHECK(order[static_cast<size_t>(i)] == i);

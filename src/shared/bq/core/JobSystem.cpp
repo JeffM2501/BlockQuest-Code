@@ -2,15 +2,19 @@
 
 #include <algorithm>
 
-namespace bq {
+namespace bq
+{
 
-JobSystem::JobSystem(u32 workers) {
+JobSystem::JobSystem(u32 workers)
+{
     if (workers == 0) workers = std::max(1u, std::thread::hardware_concurrency() - 1);
     m_threads.reserve(workers);
-    for (u32 i = 0; i < workers; ++i) m_threads.emplace_back([this] { workerLoop(); });
+    for (u32 i = 0; i < workers; ++i) m_threads.emplace_back([this]
+        { workerLoop(); });
 }
 
-JobSystem::~JobSystem() {
+JobSystem::~JobSystem()
+{
     {
         std::lock_guard lock(m_mutex);
         m_stop = true;
@@ -21,7 +25,8 @@ JobSystem::~JobSystem() {
     for (auto& t : m_threads) t.join();
 }
 
-void JobSystem::submit(std::function<void()> job) {
+void JobSystem::submit(std::function<void()> job)
+{
     {
         std::lock_guard lock(m_mutex);
         m_queue.push_back(std::move(job));
@@ -30,17 +35,22 @@ void JobSystem::submit(std::function<void()> job) {
     m_wake.notify_one();
 }
 
-void JobSystem::waitIdle() {
+void JobSystem::waitIdle()
+{
     std::unique_lock lock(m_mutex);
-    m_idle.wait(lock, [this] { return m_pending.load() == 0; });
+    m_idle.wait(lock, [this]
+        { return m_pending.load() == 0; });
 }
 
-void JobSystem::workerLoop() {
-    for (;;) {
+void JobSystem::workerLoop()
+{
+    for (;;)
+    {
         std::function<void()> job;
         {
             std::unique_lock lock(m_mutex);
-            m_wake.wait(lock, [this] { return m_stop || !m_queue.empty(); });
+            m_wake.wait(lock, [this]
+                { return m_stop || !m_queue.empty(); });
             if (m_stop) return;
             job = std::move(m_queue.front());
             m_queue.pop_front();

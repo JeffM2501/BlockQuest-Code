@@ -9,9 +9,11 @@
 
 using namespace bq;
 
-namespace {
+namespace
+{
 
-CombatDatabase parseDb(const char* json, std::vector<std::string>& errors) {
+CombatDatabase parseDb(const char* json, std::vector<std::string>& errors)
+{
     CombatDatabase db;
     db.parse(json, "test.json", errors);
     db.validate(nullptr, errors);
@@ -20,7 +22,8 @@ CombatDatabase parseDb(const char* json, std::vector<std::string>& errors) {
 
 } // namespace
 
-TEST_CASE("Combat: damage, mitigation, crits, blocks and heals") {
+TEST_CASE("Combat: damage, mitigation, crits, blocks and heals")
+{
     CHECK(mitigation(0, 1) == 0.0);
     CHECK(mitigation(60, 1) == doctest::Approx(0.5));         // 60 / (60 + 50 + 10)
     CHECK(mitigation(60, 6) == doctest::Approx(60.0 / 170.0)); // higher-level attackers punch through more
@@ -78,7 +81,8 @@ TEST_CASE("Combat: damage, mitigation, crits, blocks and heals") {
     CHECK(computeHit(mult).amount == doctest::Approx(7.5));
 }
 
-TEST_CASE("Combat: arcs, block arc and geometry") {
+TEST_CASE("Combat: arcs, block arc and geometry")
+{
     const glm::vec3 o{0, 0, 0};
     // yaw 0 faces -z.
     CHECK(insideArc(o, 0.0f, {0, 0, -2}, 3.0f, 90.0f));
@@ -100,7 +104,8 @@ TEST_CASE("Combat: arcs, block arc and geometry") {
     CHECK(segmentBoxDistance({2, 1, -3}, {2, 1, -7}, feet, size) == doctest::Approx(1.7f));
 }
 
-TEST_CASE("Combat: vitals, resources and regen") {
+TEST_CASE("Combat: vitals, resources and regen")
+{
     Vitals v;
     StatMap s{{"max_health", 200}, {"max_stamina", 80}, {"max_mana", 50}, {"stamina_regen", 10}, {"mana_regen", 2}};
     applyMaxima(v, s);
@@ -129,7 +134,8 @@ TEST_CASE("Combat: vitals, resources and regen") {
     CHECK(w.health == doctest::Approx(100)); // half health stays half
 }
 
-TEST_CASE("Combat: statuses stack, tick, shield, control and expire") {
+TEST_CASE("Combat: statuses stack, tick, shield, control and expire")
+{
     std::vector<std::string> errors;
     const auto db = parseDb(R"({
         "statuses": [
@@ -142,7 +148,8 @@ TEST_CASE("Combat: statuses stack, tick, shield, control and expire") {
           { "id": "rage", "harmful": false, "duration": 5, "flat": { "damage": 4 }, "percent": { "damage": 0.25 } },
           { "id": "taunt", "duration": 4, "taunt": true }
         ]
-    })", errors);
+    })",
+        errors);
     REQUIRE(errors.empty());
 
     StatusSet set;
@@ -213,7 +220,8 @@ TEST_CASE("Combat: statuses stack, tick, shield, control and expire") {
     CHECK(ticks[0].amount == doctest::Approx(8));
 }
 
-TEST_CASE("Combat: position history and rewind limits") {
+TEST_CASE("Combat: position history and rewind limits")
+{
     PositionHistory h;
     CHECK_FALSE(h.at(10));
     for (u32 t = 100; t < 140; ++t) h.record(t, {static_cast<float>(t), 0, 0}, 0.0f);
@@ -228,7 +236,8 @@ TEST_CASE("Combat: position history and rewind limits") {
     CHECK(rewindTick(3, 0, 5) == 0);
 }
 
-TEST_CASE("Combat data: classes, abilities, progression and validation") {
+TEST_CASE("Combat data: classes, abilities, progression and validation")
+{
     std::vector<std::string> errors;
     const auto db = parseDb(R"({
         "progression": { "level_cap": 4, "spec_level": 3, "xp_to_next": [100, 200, 300] },
@@ -244,7 +253,8 @@ TEST_CASE("Combat data: classes, abilities, progression and validation") {
           { "id": "whirlwind", "kind": "self_aoe", "radius": 4, "channel": 2, "tick_interval": 0.5, "statuses": ["bleed"] }
         ],
         "statuses": [ { "id": "bleed", "duration": 4, "tick_interval": 1, "tick_power": 2 } ]
-    })", errors);
+    })",
+        errors);
     CHECK(errors.empty());
     CHECK(db.progression().xpFor(1) == 100);
     CHECK(db.progression().xpFor(3) == 300);
@@ -259,7 +269,8 @@ TEST_CASE("Combat data: classes, abilities, progression and validation") {
     CHECK(db.knownAbilities("fighter", "berserker", 3).size() == 3);
     CHECK(db.abilityByHash(ItemDatabase::hashId("cleave")) == db.ability("cleave"));
 
-    auto bad = [](const char* json) {
+    auto bad = [](const char* json)
+    {
         std::vector<std::string> e;
         parseDb(json, e);
         return !e.empty();

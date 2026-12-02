@@ -23,6 +23,7 @@
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
 | `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
 | `run_multi_client.ps1 -Count N [-Seconds S]` | Loopback server + N clients. Logs to `cache/logs`, and checks every client handshook and quit cleanly |
+| `format.py [--check] [files]` | clang-format over `src/` with `code/.clang-format` (Allman braces, 4 spaces, no rewrapping); keeps one-line structs and enums on one line. Needs Python and clang-format (Visual Studio's "C++ Clang tools" ship one) |
 | `cook.ps1 [-Config Release]` | Packs `assets/` into `cache/packs/game.bqpak` for Release (also run by `build.ps1 -Config Release`) |
 | `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull] [-Combat] [-Dungeon] [-Social] [-Restart]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
@@ -135,3 +136,11 @@ scripts\setup.ps1
 scripts\build.ps1 -Config Debug
 scripts\run_tests.ps1 -NoBuild
 ```
+
+## Code style
+
+`code/.clang-format` is the style: Allman braces (every `{` on its own line), 4-space indents,
+pointers and references on the type, no automatic line wrapping. Bodies written on one line
+(getters, small lambdas, one-line structs and enums) stay on one line. Visual Studio's Format
+Document (Ctrl+K, Ctrl+D) uses the file; `python scripts\format.py` formats everything, and
+`--check` lists files that are off.

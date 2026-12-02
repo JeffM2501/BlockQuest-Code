@@ -9,9 +9,11 @@
 #include <string>
 #include <vector>
 
-namespace bq {
+namespace bq
+{
 
-struct CookReport {
+struct CookReport
+{
     bool ok = false;
     std::string error;
     size_t files = 0;        // asset files packed

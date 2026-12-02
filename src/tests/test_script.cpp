@@ -13,9 +13,11 @@
 using namespace bq;
 using namespace bq::script;
 
-namespace {
+namespace
+{
 
-std::unique_ptr<vfs::Vfs> memVfs(std::vector<std::pair<std::string, std::string>> files) {
+std::unique_ptr<vfs::Vfs> memVfs(std::vector<std::pair<std::string, std::string>> files)
+{
     auto mem = std::make_unique<vfs::MemoryFileSource>();
     for (auto& [p, t] : files) mem->addText(p, t);
     auto fs = std::make_unique<vfs::Vfs>();
@@ -25,9 +27,10 @@ std::unique_ptr<vfs::Vfs> memVfs(std::vector<std::pair<std::string, std::string>
 
 } // namespace
 
-TEST_CASE("Scripts run in private environments inside the sandbox") {
+TEST_CASE("Scripts run in private environments inside the sandbox")
+{
     auto fs = memVfs({{"scripts/a.lua", "secret = 1; return { value = function() return secret end }"},
-                      {"scripts/b.lua", "assert(secret == nil, 'globals must not leak between scripts')"}});
+        {"scripts/b.lua", "assert(secret == nil, 'globals must not leak between scripts')"}});
     ScriptHost host(*fs);
     CHECK(host.loadDirectory("assets:/scripts") == 2);
     CHECK_FALSE(host.runString("assert(io == nil and os == nil and package == nil and debug == nil)").has_value());
@@ -36,7 +39,8 @@ TEST_CASE("Scripts run in private environments inside the sandbox") {
     CHECK(host.runString("bq.require('../secret')").has_value()); // only scripts/ paths
 }
 
-TEST_CASE("Runaway scripts hit the instruction limit; errors never escape") {
+TEST_CASE("Runaway scripts hit the instruction limit; errors never escape")
+{
     auto fs = memVfs({});
     ScriptLimits limits;
     limits.instructionsPerCall = 200'000;
@@ -51,7 +55,8 @@ TEST_CASE("Runaway scripts hit the instruction limit; errors never escape") {
     CHECK(boom->find("boom") != std::string::npos);
 }
 
-TEST_CASE("The memory cap stops scripts from exhausting the server") {
+TEST_CASE("The memory cap stops scripts from exhausting the server")
+{
     auto fs = memVfs({});
     ScriptLimits limits;
     limits.memoryBytes = 8u << 20;
@@ -63,10 +68,11 @@ TEST_CASE("The memory cap stops scripts from exhausting the server") {
     CHECK_FALSE(host.runString("local s = 'still works'").has_value());
 }
 
-TEST_CASE("Event handlers run in order, can modify the payload, and reject unknown events") {
+TEST_CASE("Event handlers run in order, can modify the payload, and reject unknown events")
+{
     auto fs = memVfs({{"scripts/a.lua", "bq.events.on('OnItemGathered', function(e) e.count = e.count * 2; e.seen_a = true end)"},
-                      {"scripts/b.lua", "bq.events.on('OnItemGathered', function(e) e.count = e.count + 1 end)"},
-                      {"scripts/bad.lua", "bq.events.on('OnItemGatherd', function(e) end)"}});
+        {"scripts/b.lua", "bq.events.on('OnItemGathered', function(e) e.count = e.count + 1 end)"},
+        {"scripts/bad.lua", "bq.events.on('OnItemGatherd', function(e) end)"}});
     ScriptHost host(*fs);
     host.setKnownEvents(sim::gameEventNames());
     CHECK(host.loadDirectory("assets:/scripts") == 2); // bad.lua fails: typo in the event name
@@ -78,7 +84,8 @@ TEST_CASE("Event handlers run in order, can modify the payload, and reject unkno
 
     sim::EventBus bus;
     int cppSeen = 0;
-    bus.subscribe(sim::GameEvent::OnItemGathered, [&](const ScriptTable& p) { cppSeen += static_cast<int>(std::get<double>(p.at("count"))); });
+    bus.subscribe(sim::GameEvent::OnItemGathered, [&](const ScriptTable& p)
+        { cppSeen += static_cast<int>(std::get<double>(p.at("count"))); });
     bus.emit(sim::GameEvent::OnItemGathered, {{"count", 1.0}});
     bus.emit(sim::GameEvent::OnItemCrafted, {{"item", std::string("sword")}});
     CHECK(bus.dispatch(&host) == 2);
@@ -86,7 +93,8 @@ TEST_CASE("Event handlers run in order, can modify the payload, and reject unkno
     CHECK(bus.queued() == 0);
 }
 
-TEST_CASE("Hooks are called by script path and can change values") {
+TEST_CASE("Hooks are called by script path and can change values")
+{
     auto fs = memVfs({{"scripts/affixes/swift.lua", R"(
         return {
             modifyStats = function(ctx, stats) stats.move_speed = stats.move_speed * (1 + ctx.level * 0.1) end,
@@ -103,11 +111,13 @@ TEST_CASE("Hooks are called by script path and can change values") {
     CHECK(lines[0] == "Swift 2");
 }
 
-TEST_CASE("Hot reload replaces a script's handlers") {
+TEST_CASE("Hot reload replaces a script's handlers")
+{
     const auto dir = std::filesystem::temp_directory_path() / "bq_hotreload_test";
     std::filesystem::remove_all(dir);
     std::filesystem::create_directories(dir / "scripts");
-    auto write = [&](const char* text) {
+    auto write = [&](const char* text)
+    {
         std::ofstream(dir / "scripts" / "h.lua") << text;
     };
     write("bq.events.on('OnItemCrafted', function(e) e.v = 1 end)");

@@ -6,7 +6,8 @@
 #include <span>
 #include <string>
 
-namespace bq {
+namespace bq
+{
 
 using Sha256Digest = std::array<u8, 32>;
 

@@ -12,7 +12,8 @@
 #include <unordered_map>
 #include <vector>
 
-namespace bq::sim {
+namespace bq::sim
+{
 
 inline constexpr double kCombatLingerSeconds = 5.0; // "in combat" for this long after dealing or taking damage
 inline constexpr double kPlayerRespawnSeconds = 15.0;
@@ -20,7 +21,8 @@ inline constexpr double kDodgeStaminaCost = 25.0;
 inline constexpr double kBlockStaminaPerHit = 8.0;
 inline constexpr double kSprintStaminaPerSecond = 6.0;
 
-struct Combatant {
+struct Combatant
+{
     net::NetId id = 0;
     bool isPlayer = false;
     bool npc = false;                 // vendors and other townsfolk: nobody's enemy, never hurt (Stage 6A)
@@ -52,7 +54,8 @@ struct Combatant {
 };
 
 // A cast in progress (cast time) or a channel, for players and creatures alike.
-struct ActiveCast {
+struct ActiveCast
+{
     const AbilityDef* ability = nullptr;
     net::CastRequest req;
     glm::vec3 from{0.0f};     // where the cast started (moving away interrupts)
@@ -63,7 +66,8 @@ struct ActiveCast {
 
 enum class AiState : u8 { Idle, Combat, Evade };
 
-struct Creature {
+struct Creature
+{
     const CreatureDef* def = nullptr;
     glm::vec3 home{0.0f};
     float homeYaw = 0.0f;
@@ -100,7 +104,8 @@ struct Creature {
 };
 
 // A creature that comes back after it dies (arena, later POI spawners in Stage 5).
-struct CreatureSpawner {
+struct CreatureSpawner
+{
     const CreatureDef* def = nullptr;
     glm::vec3 position{0.0f}; // x/z used; y found from the terrain when it spawns
     float yaw = 0.0f;
