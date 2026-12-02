@@ -73,11 +73,11 @@ the way.
 - **Interactive markers** exist (levers placed, found by scripts with `bq.markers`), but the crypt
   doesn't use them yet.
 
-## Not verified by hand
+## Play test
 
-Everything in STAGE_5_PLAYTEST.md. Checked in the client so far: an offline preview of a crypt
-layout renders (the antechamber with its lit portal and torches, the doorway into the next
-corridor). Avatars still have no animation (Stage 7).
+STAGE_5_PLAYTEST.md was played through by the project owner and passed (world creatures, entering
+the crypt together, fighting through, the Bone Warden, rewards). Avatars still have no animation
+(Stage 7).
 
 ## Not in this stage
 
