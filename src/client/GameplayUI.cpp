@@ -222,6 +222,7 @@ void ClientApp::onGameplayMouse(int button) {
     // targeted face. Shift keeps it armed for another one.
     if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
     if (m_game.armedItem.empty()) {
+        if (m_game.softTarget) m_game.currentTarget = m_game.softTarget; // clicking a mob selects it
         if (const AbilityDef* basic = m_content.combat.ability(basicAttackFor(m_game.inv, m_content.items))) castAbility(*basic);
         return;
     }

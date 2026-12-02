@@ -21,7 +21,8 @@ feels wrong (lag, misleading feedback); write down what you saw.
 | A1 | Join | "Choose your class" window: Fighter, Mage, Healer with descriptions and their specializations | |
 | A2 | Click **Fighter** | Toast "You are now a Fighter"; bar slot 1 Strike, 2 Cleave; player frame shows "Lv 1 Fighter", health / stamina / mana bars | |
 | A3 | Walk ~10 m east to the arena | Four dummies in a row (labels with F1), two brutes further out | |
-| A4 | Point at the **Training Dummy**, left click | Yellow marker over it; white damage number rises; dummy flashes red; target frame shows it and "your DPS" | |
+| A4 | Point at the **Training Dummy**, left click | It becomes your target: red ring under it, marker over its framed nameplate; white damage number rises; it flashes red; target frame shows it and "your DPS" | |
+| A4b | Press **Tab** a few times, then Esc | The target moves dummy to dummy (nearest first), then clears | |
 | A5 | Spam left click | Hits at most about once a second (Strike's cooldown curtain on slot 1) | |
 | A6 | Press 2 (Cleave) facing two dummies | Both take damage; stamina bar drops; slot 2 shows a 5 s cooldown | |
 | A7 | Cleave the **Armored Dummy**, then the plain one | Armored takes noticeably less | |

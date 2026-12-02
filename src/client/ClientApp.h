@@ -122,6 +122,9 @@ private:
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
     void castAbility(const AbilityDef& a);
     void updateSoftTarget();
+    void cycleTarget();               // Tab: next enemy in front of you, nearest first
+    bool hasCombatTarget() const { return m_game.currentTarget != 0; }
+    glm::vec3 entityCentre(const sim::RemoteEntity& e) const;
     u32 viewTick() const;
     void drawCombatHud(const FrameView& view);
     void drawCharacterWindow();
@@ -268,8 +271,8 @@ private:
         std::unordered_map<u32, Projectile> projectiles;
         struct Telegraph { glm::vec3 centre{0.0f}; float radius = 1.0f; double from = 0.0, until = 0.0; u32 color = 0; };
         std::vector<Telegraph> telegraphs;
-        net::NetId softTarget = 0;     // entity under the cursor (aim assist hint)
-        net::NetId lastFoe = 0;        // last entity you hit or targeted (target frame)
+        net::NetId softTarget = 0;     // entity under the cursor (hover; the first aim assist hint)
+        net::NetId currentTarget = 0;  // selected: click, Tab, or the first thing you hit (Esc clears)
         struct Dps { double start = 0.0, last = 0.0, total = 0.0; };
         std::unordered_map<net::NetId, Dps> dps; // your damage per target (training dummies)
         bool showCharacter = false;

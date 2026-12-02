@@ -81,7 +81,11 @@ the player unless a text field has focus.
 **Combat (connected, Stage 4):** pick a class when you first join (or later from the Character
 window, P). Your class abilities are on the action bar; press a key or click to cast where the cursor
 points (in third person) or at the crosshair (first person). The yellow marker over an enemy (or
-ally) under the cursor is your soft lock: projectiles and targeted spells go to it. At level 10
+ally) under the cursor is what you're hovering. Your **current target** has a pulsing ring
+under it (red enemy, green ally), a marker over its head and a framed nameplate: click a mob or
+press **Tab** (next enemy in front, nearest first) to pick one, Esc to clear; the first thing you
+hit becomes it if you have none. Abilities go to what's under the cursor, else to your target if
+it's in range. At level 10
 choose a specialization in the Character window. See COMBAT.md and CLASSES_AND_ABILITIES.md.
 `play_test.bat` starts the server with the combat arena and Dev commands on.
 

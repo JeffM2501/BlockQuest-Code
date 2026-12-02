@@ -58,11 +58,27 @@ PASS. Upstream rose from ~2.4 KB/s (casts are reliable messages) but stays under
 - **The client cast in front of nothing in third person:** the aim direction is now shared by
   block targeting and casting (`aimDirection`).
 
+## Play test (project owner, 2026-12-01)
+
+Ran the play-test case (STAGE_4_PLAYTEST.md) in the real client: attacked the dummies, was killed
+by a brute and killed one; the red telegraph read well. Feedback: it wasn't clear which mob was
+targeted. Changed in response:
+
+- **Current target** separate from hover: click a mob, press **Tab** (enemies in front within
+  40 m, nearest first, cycling), or hit something with nothing selected; **Esc** clears; it drops
+  when the mob despawns or is 60 m away.
+- It gets a pulsing ground ring (red enemy, green ally), a bobbing marker above its nameplate, a
+  red / green framed nameplate drawn above all others, and a framed target frame. Hover (under the
+  cursor) gets a thin yellow ring and nameplate frame; the target frame shows hover only when
+  nothing is targeted, labelled as such.
+- Abilities use the mob under the cursor first, else the current target if it's in range: the
+  client then aims the request at it, so the server's soft-lock cone accepts it (range and line of
+  sight are still checked).
+
 ## Not verified by hand
 
-The whole loop runs in the loopback tests and the load test, and the client builds, but no person
-has played it yet: class picker, casting with the cursor, the HUD, telegraph rings, dodging a
-brute's swing, a specialization's abilities and the Character window. Avatars have no animation
+Beyond the play test above: specializations and their abilities, ranged and healing classes, the
+second-client view and persistence (sections D-G of the play-test case). Avatars have no animation
 (Stage 7), so swings and casts show only as cast bars, numbers and flashes.
 
 ## Not in this stage

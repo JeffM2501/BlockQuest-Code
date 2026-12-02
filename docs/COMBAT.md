@@ -100,8 +100,10 @@ SpawnCreature / SetLevel / ResetClass actions (Character window, P).
 
 ## Client feedback (ImGui prototype)
 
-Player frame (health, stamina, mana, level, XP), target frame (soft lock or last hit: health,
-cast, statuses, your DPS on dummies), cast/channel bar, cooldown curtains on bar buttons,
+Player frame (health, stamina, mana, level, XP), target frame (the current target, framed; else
+what's under the cursor: health, cast, statuses, your DPS on dummies), target ring, head marker and
+framed nameplate for the current target (Tab cycles, click selects, Esc clears), a thin yellow ring
+on what's under the cursor, cast/channel bar, cooldown curtains on bar buttons,
 status icons, floating numbers (yours and heals; crits bigger, damage to you red), red hit
 flash, telegraph rings, projectiles as glowing boxes, death overlay. Animation arrives with the
 Stage 7 editor.

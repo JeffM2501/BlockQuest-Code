@@ -82,7 +82,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                             if (a && a->kind != AbilityKind::GroundAoe && e->duration > 0.0f && a->channel <= 0.0) m_game.cooldowns[e->ability] = {now + e->duration, e->duration};
                             if (a && a->kind == AbilityKind::GroundAoe && a->cooldown > 0.0) m_game.cooldowns[e->ability] = {now + a->cooldown, a->cooldown};
                             if (a && a->globalCooldown && a->castTime <= 0.0 && a->channel <= 0.0) m_game.gcdUntil = now + cdb.progression().globalCooldown;
-                            if (e->target) m_game.lastFoe = e->target;
+                            if (e->target && !m_game.currentTarget) m_game.currentTarget = e->target;
                             break;
                         case net::CastPhase::Interrupt:
                             m_game.cast.reset();
@@ -122,7 +122,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                     m_game.floats.push_back(f);
                     if (!heal && ev.amount > 0.0f) m_game.hitFlash[ev.target] = now;
                     if (byMe && !heal && ev.target != me) {
-                        m_game.lastFoe = ev.target;
+                        if (!m_game.currentTarget) m_game.currentTarget = ev.target; // first thing you hit, if nothing is selected
                         auto& d = m_game.dps[ev.target];
                         if (now - d.last > 8.0) d = {now, now, 0.0};
                         d.last = now;
@@ -172,16 +172,64 @@ void ClientApp::castAbility(const AbilityDef& a) {
     r.viewTick = viewTick();
     r.origin = cameraPosition();
     r.dir = aimDirection();
-    // Soft lock: the entity under the cursor if it's the right kind for this ability.
-    if (const auto it = m_remotes.entities().find(m_game.softTarget); it != m_remotes.entities().end()) {
-        const bool creature = it->second.kind == net::EntityKind::Creature;
-        if ((a.targets == TargetFilter::Enemy) == creature) r.hint = m_game.softTarget;
+    // Soft lock: the entity under the cursor if it's the right kind for this ability, else the
+    // current target - then aim at it, so the server's cone check passes even though the cursor is
+    // elsewhere (range and line of sight are still the server's call).
+    const bool wantEnemy = a.targets == TargetFilter::Enemy;
+    auto fits = [&](net::NetId id) -> const sim::RemoteEntity* {
+        const auto it = m_remotes.entities().find(id);
+        if (it == m_remotes.entities().end() || (it->second.state & net::kStateDead)) return nullptr;
+        return (it->second.kind == net::EntityKind::Creature) == wantEnemy ? &it->second : nullptr;
+    };
+    if (fits(m_game.softTarget)) {
+        r.hint = m_game.softTarget;
+        if (wantEnemy) m_game.currentTarget = m_game.softTarget;
+    } else if (const sim::RemoteEntity* t = fits(m_game.currentTarget)) {
+        const glm::vec3 c = entityCentre(*t);
+        if (glm::length(c - eyePosition()) <= static_cast<float>(a.range) + 2.0f) {
+            r.hint = m_game.currentTarget;
+            if (a.kind != AbilityKind::GroundAoe && a.kind != AbilityKind::Dash) r.dir = glm::normalize(c - r.origin);
+        }
     }
     m_net.send(net::Channel::Control, net::encode(r), true);
 }
 
+glm::vec3 ClientApp::entityCentre(const sim::RemoteEntity& e) const {
+    float h = 1.8f;
+    if (e.kind == net::EntityKind::Creature)
+        if (const CreatureDef* d = m_content.combat.creatureByHash(e.archetype)) h = d->size.y;
+    return e.current.position + glm::vec3(0.0f, h * 0.5f, 0.0f);
+}
+
+void ClientApp::cycleTarget() {
+    // Enemies within 40 m in front of the camera, nearest first; Tab moves to the next one.
+    const glm::vec3 eye = eyePosition(), fwd = viewForward();
+    std::vector<std::pair<float, net::NetId>> cands;
+    for (const auto& [id, e] : m_remotes.entities()) {
+        if (e.kind != net::EntityKind::Creature || (e.state & net::kStateDead)) continue;
+        const glm::vec3 d = entityCentre(e) - eye;
+        const float dist = glm::length(d);
+        if (dist > 40.0f || (dist > 3.0f && glm::dot(d / dist, fwd) < 0.3f)) continue;
+        cands.emplace_back(dist, id);
+    }
+    if (cands.empty()) {
+        m_game.currentTarget = 0;
+        return;
+    }
+    std::sort(cands.begin(), cands.end());
+    size_t next = 0;
+    for (size_t i = 0; i < cands.size(); ++i)
+        if (cands[i].second == m_game.currentTarget) next = (i + 1) % cands.size();
+    m_game.currentTarget = cands[next].second;
+}
+
 void ClientApp::updateSoftTarget() {
     m_game.softTarget = 0;
+    // The current target goes when it despawns or you walk away from it.
+    if (m_game.currentTarget) {
+        const auto it = m_remotes.entities().find(m_game.currentTarget);
+        if (it == m_remotes.entities().end() || glm::length(it->second.current.position - eyePosition()) > 60.0f) m_game.currentTarget = 0;
+    }
     if (!m_online) return;
     const glm::vec3 origin = cameraPosition(), dir = aimDirection();
     float best = 60.0f;
@@ -264,14 +312,36 @@ void ClientApp::drawCombatHud(const FrameView& view) {
         ring(t.centre, t.radius * k, rgba(t.color, 1.2f, 160), 1.5f);
     }
 
-    // Soft-lock outline: a bracket over the entity under the cursor.
-    if (const auto it = m_remotes.entities().find(m_game.softTarget); it != m_remotes.entities().end()) {
-        float top = 2.0f;
-        if (it->second.kind == net::EntityKind::Creature)
-            if (const CreatureDef* d = cdb.creatureByHash(it->second.archetype)) top = d->size.y;
-        if (auto p = project(view, it->second.current.position + glm::vec3(0.0f, top + 0.15f, 0.0f), ds))
-            bg->AddTriangleFilled({p->x - 7, p->y - 10}, {p->x + 7, p->y - 10}, {p->x, p->y - 2}, IM_COL32(255, 220, 90, 230));
+    // Targets: the current one gets a pulsing ground ring (red enemy, green ally) and a marker over
+    // its head; whatever is under the cursor gets a thin yellow ring.
+    auto footprint = [&](const sim::RemoteEntity& e) {
+        float r = 0.55f;
+        if (e.kind == net::EntityKind::Creature)
+            if (const CreatureDef* d = cdb.creatureByHash(e.archetype)) r = std::max(d->size.x, d->size.z) * 0.7f + 0.25f;
+        return r;
+    };
+    auto headTop = [&](const sim::RemoteEntity& e) { return entityCentre(e) * 2.0f - e.current.position; };
+    if (const auto it = m_remotes.entities().find(m_game.currentTarget); it != m_remotes.entities().end()) {
+        const auto& e = it->second;
+        const bool enemy = e.kind == net::EntityKind::Creature;
+        const bool dead = e.state & net::kStateDead;
+        const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(now * 5.0));
+        const ImU32 col = dead ? IM_COL32(150, 150, 150, 200) : enemy ? IM_COL32(255, 60, 50, 235) : IM_COL32(80, 230, 110, 235);
+        const float r = footprint(e);
+        ring(e.current.position, r, col, 3.5f);
+        ring(e.current.position, r + 0.12f + 0.12f * pulse, enemy ? IM_COL32(255, 120, 90, static_cast<int>(90 + 110 * pulse)) : IM_COL32(140, 255, 160, static_cast<int>(90 + 110 * pulse)), 2.0f);
+        if (auto p0 = project(view, headTop(e) + glm::vec3(0.0f, 0.35f, 0.0f), ds)) {
+            // Above the nameplate (which sits at this point, with a health bar under the name).
+            const ImVec2 at{p0->x, p0->y - ImGui::GetFontSize() - 12.0f};
+            const ImVec2* p = &at;
+            const float bob = 3.0f * pulse;
+            bg->AddTriangleFilled({p->x - 10, p->y - 16 - bob}, {p->x + 10, p->y - 16 - bob}, {p->x, p->y - 3 - bob}, col);
+            bg->AddTriangle({p->x - 10, p->y - 16 - bob}, {p->x + 10, p->y - 16 - bob}, {p->x, p->y - 3 - bob}, IM_COL32(0, 0, 0, 200), 1.5f);
+        }
     }
+    if (m_game.softTarget != m_game.currentTarget)
+        if (const auto it = m_remotes.entities().find(m_game.softTarget); it != m_remotes.entities().end())
+            ring(it->second.current.position, footprint(it->second), IM_COL32(255, 220, 90, 190), 1.5f);
 
     // Floating combat text: rises and fades over 1.2 s.
     std::erase_if(m_game.floats, [&](const auto& f) { return now - f.born > 1.2; });
@@ -345,13 +415,15 @@ void ClientApp::drawCombatHud(const FrameView& view) {
         }
     }
 
-    // ---- target frame (soft lock, else whatever you last hit) ----
-    net::NetId tid = m_game.softTarget ? m_game.softTarget : m_game.lastFoe;
+    // ---- target frame: the current target (else what's under the cursor, marked as hover) ----
+    const bool hoverOnly = !m_game.currentTarget;
+    net::NetId tid = m_game.currentTarget ? m_game.currentTarget : m_game.softTarget;
     if (const auto it = m_remotes.entities().find(tid); it != m_remotes.entities().end()) {
         const auto& e = it->second;
         const float tw = 260.0f, tx = ds.x * 0.5f - tw * 0.5f, ty = 18.0f;
         const bool creature = e.kind == net::EntityKind::Creature;
-        std::snprintf(buf, sizeof buf, "%s  (%u)%s", e.name.c_str(), e.level, (e.state & net::kStateDead) ? "  dead" : "");
+        std::snprintf(buf, sizeof buf, "%s  (%u)%s%s", e.name.c_str(), e.level, (e.state & net::kStateDead) ? "  dead" : "", hoverOnly ? "   (hover - click or Tab to target)" : "");
+        if (!hoverOnly) fg->AddRect({tx - 6.0f, ty - 4.0f}, {tx + tw + 6.0f, ty + 34.0f}, creature ? IM_COL32(255, 70, 50, 200) : IM_COL32(80, 230, 110, 200), 4.0f, 0, 2.0f);
         fg->AddText({tx, ty}, creature ? IM_COL32(255, 190, 150, 255) : IM_COL32(220, 240, 255, 255), buf);
         bar(fg, {tx, ty + 18.0f}, {tw, 12.0f}, static_cast<float>(e.health) / 255.0f, creature ? IM_COL32(200, 60, 50, 235) : IM_COL32(70, 190, 80, 235),
             (std::to_string(static_cast<int>(std::lround(e.health / 2.55))) + "%").c_str());

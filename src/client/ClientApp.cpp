@@ -433,6 +433,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
+            else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
+            else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));

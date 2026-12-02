@@ -378,7 +378,12 @@ void ClientApp::drawNameTags(const FrameView& view) {
         if (x < 0 || y < 0 || x > size.x || y > size.y) continue;
         tags.push_back({d, {x, y}, &e.name, &e});
     }
-    std::sort(tags.begin(), tags.end(), [](const Tag& a, const Tag& b) { return a.d < b.d; });
+    // Nearest first (drawn last, on top) - except the current target, which always goes on top.
+    const net::NetId focus = m_game.currentTarget;
+    std::sort(tags.begin(), tags.end(), [focus](const Tag& a, const Tag& b) {
+        const bool af = a.e->id == focus, bf = b.e->id == focus;
+        return af != bf ? af : a.d < b.d;
+    });
     if (tags.size() > 32) tags.resize(32);
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     for (auto it = tags.rbegin(); it != tags.rend(); ++it) { // far first, near on top
@@ -391,6 +396,12 @@ void ClientApp::drawNameTags(const FrameView& view) {
         const float bw = std::max(ts.x, 70.0f), bh = 5.0f;
         const ImVec2 a{it->pos.x - ts.x * 0.5f - 4.0f, it->pos.y - ts.y - 2.0f - (bar ? bh + 3.0f : 0.0f)};
         dl->AddRectFilled(a, {a.x + ts.x + 8.0f, a.y + ts.y + 4.0f}, IM_COL32(0, 0, 0, 140), 3.0f);
+        // The current target's nameplate is framed (red enemy, green ally); hover gets a thin yellow one.
+        if (e.id == m_game.currentTarget)
+            dl->AddRect({a.x - 2.0f, a.y - 2.0f}, {a.x + ts.x + 10.0f, a.y + ts.y + 6.0f + (bar ? bh + 5.0f : 0.0f)},
+                        creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
+        else if (e.id == m_game.softTarget)
+            dl->AddRect({a.x - 1.0f, a.y - 1.0f}, {a.x + ts.x + 9.0f, a.y + ts.y + 5.0f + (bar ? bh + 5.0f : 0.0f)}, IM_COL32(255, 220, 90, 180), 3.0f);
         const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : creature ? IM_COL32(255, 190, 150, 240) : IM_COL32(255, 255, 255, 230);
         dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
         if (bar) {
