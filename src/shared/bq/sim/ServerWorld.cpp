@@ -2,6 +2,9 @@
 
 #include "bq/core/Clock.h"
 
+#include <algorithm>
+#include <optional>
+
 namespace bq::sim {
 
 std::array<u64, kChunkRows> hashColumn(const std::vector<Chunk>& chunks) {
@@ -22,11 +25,27 @@ void ServerWorld::require(ColumnCoord c, double now) {
     }
     if (m_inFlight.contains(c)) return;
     m_inFlight.insert(c);
-    m_jobs.submit([this, c] {
+    std::optional<persist::SavedColumn> saved;
+    if (auto it = m_saved.find(c); it != m_saved.end()) {
+        saved = std::move(it->second);
+        m_saved.erase(it);
+    }
+    m_jobs.submit([this, c, saved = std::move(saved)] {
         const auto t0 = Clock::now();
         auto col = std::make_unique<ServerColumn>();
         col->coord = c;
         col->chunks = m_gen.generateColumn(c);
+        if (saved) {
+            // Edited chunks from the region file replace the generated ones.
+            for (const auto& [row, blob] : saved->chunks) {
+                auto chunk = Chunk::deserialize(blob);
+                const ChunkCoord want{c.x, kMinChunkY + row, c.z};
+                if (!chunk || chunk->coord() != want || row >= col->chunks.size()) continue;
+                col->chunks[row] = std::move(*chunk);
+                col->modified[row] = true;
+            }
+            col->version = std::max<u32>(1, saved->version);
+        }
         col->hashes = hashColumn(col->chunks);
         const double ms = secondsSince(t0) * 1000.0;
         std::lock_guard lock(m_mutex);
@@ -83,7 +102,29 @@ bool ServerWorld::setVoxel(i32 wx, i32 wy, i32 wz, Voxel v) {
     col.hashes[row] = col.chunks[row].contentHash();
     col.modified[row] = true;
     ++col.version;
+    m_dirty.insert(col.coord);
     return true;
+}
+
+void ServerWorld::setSavedColumns(persist::SavedColumns saved) { m_saved = std::move(saved); }
+
+std::vector<persist::SavedColumn> ServerWorld::takeDirtyColumns(bool all) {
+    std::vector<persist::SavedColumn> out;
+    auto save = [&](const ServerColumn& col) {
+        persist::SavedColumn s{col.coord, col.version, {}};
+        for (size_t row = 0; row < col.chunks.size(); ++row)
+            if (col.modified[row]) s.chunks.emplace_back(static_cast<u8>(row), col.chunks[row].serialize());
+        out.push_back(std::move(s));
+    };
+    if (all) {
+        for (const auto& [_, col] : m_columns)
+            if (col->version > 0) save(*col);
+    } else {
+        for (ColumnCoord c : m_dirty)
+            if (auto it = m_columns.find(c); it != m_columns.end()) save(*it->second);
+    }
+    m_dirty.clear();
+    return out;
 }
 
 u32 ServerWorld::version(ColumnCoord c) const {

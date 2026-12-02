@@ -84,6 +84,7 @@ struct StackItemDef {
     u32 color = 0xCCCCCCFF;
     std::string affix;      // runes: the affix they apply
     std::string placeBlock; // props: the block they place
+    u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
 };
 
 struct AffixDef {
@@ -116,6 +117,24 @@ struct LootTable {
     std::string id;
     u32 rollsMin = 1, rollsMax = 1;
     std::vector<LootEntry> entries;
+    u32 goldMin = 0, goldMax = 0; // Stage 6A: "gold": [min, max] paid on top of the rolls
+};
+
+// A merchant (Stage 6A, assets/data/vendors; docs/SOCIAL.md). Stands at `npc_anchor` markers whose
+// tag is its id, as the creature `creature` (an npc).
+struct VendorEntry {
+    std::string item, variant; // a stackable item, or a part + material
+    u32 count = 1;             // per purchase
+    u32 price = 0;             // per purchase (0 = value x count x markup)
+    i32 stock = -1;            // per restock (-1 = unlimited)
+};
+struct VendorDef {
+    std::string id, name, creature;
+    std::vector<VendorEntry> sells;
+    std::vector<std::string> buys; // categories: material, refined, rune, prop, misc, part, gear
+    double sellRate = 0.25;        // what it pays, as a fraction of value
+    double markup = 1.0;
+    double restockSeconds = 300.0;
 };
 
 class ItemDatabase {
@@ -134,6 +153,11 @@ public:
     const AffixDef* affix(std::string_view id) const;
     const RecipeDef* recipe(std::string_view id) const;
     const LootTable* lootTable(std::string_view id) const;
+    const VendorDef* vendor(std::string_view id) const;
+    const std::vector<VendorDef>& vendors() const { return m_vendors; }
+    // Gold value of one stackable item or one part made of `variant` (Stage 6A). Gear: itemValue()
+    // in Inventory.h.
+    u32 valueOf(std::string_view item, std::string_view variant = {}) const;
     // Material whose refined item is `itemId` (e.g. iron_ingot -> iron).
     const MaterialDef* materialForItem(std::string_view itemId) const;
 
@@ -165,6 +189,7 @@ private:
     std::vector<AffixDef> m_affixes;
     std::vector<RecipeDef> m_recipes;
     std::vector<LootTable> m_loot;
+    std::vector<VendorDef> m_vendors;
     std::unordered_map<u32, size_t> m_gearHash, m_partHash, m_materialHash, m_affixHash;
 };
 

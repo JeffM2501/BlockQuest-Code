@@ -24,5 +24,7 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | Class tree, progression, ability / status / creature data, Lua ability hooks and combat API |
 | [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | Nav grid and A*, the creature brain, roles, creature abilities and hooks, spawn tables |
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, dungeon data, layouts, the boss encounter |
+| [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
+| [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

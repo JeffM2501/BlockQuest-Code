@@ -3,6 +3,8 @@
 // that have the column (ADR-0013). See docs/ITEMS_AND_CRAFTING.md.
 #include "bq/sim/GameServer.h"
 
+#include "bq/persist/IoThread.h"
+
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
@@ -52,8 +54,15 @@ std::string GameServer::rollLootInto(Player& p, const LootTable& table) {
     const ItemDatabase& db = m_content.items;
     u32 totalWeight = 0;
     for (const auto& e : table.entries) totalWeight += e.weight;
-    if (totalWeight == 0 || table.entries.empty()) return {};
     std::string got;
+    if (table.goldMax > 0) { // Stage 6A
+        const u32 gold = rollCount(table.goldMin, table.goldMax);
+        if (gold > 0) {
+            giveGold(p, gold);
+            got = std::to_string(gold) + " gold";
+        }
+    }
+    if (totalWeight == 0 || table.entries.empty()) return got;
     const u32 rolls = rollCount(table.rollsMin, table.rollsMax);
     for (u32 r = 0; r < rolls; ++r) {
         u32 pick = rollCount(0, totalWeight - 1);
@@ -275,7 +284,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
                 }
             const std::string itemId = item->id;
             if (!p.inv.take(itemId, {}, 1) || !editVoxel(realm, at, Voxel::make(*blockId))) return fail(a, "Can't place that");
-            realm.props[packCell(at)] = {p.name, itemId, replaced};
+            realm.props[packCell(at)] = {p.name, itemId, replaced, at};
             ++p.props;
             return done(a, "Placed " + item->name);
         }
@@ -295,6 +304,43 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
         default: break;
     }
     return fail(a, "unknown action");
+}
+
+// ---- persistence (docs/PERSISTENCE.md) --------------------------------------------------------
+
+void GameServer::loadWorld() {
+    if (!m_io || !m_dbRead) return;
+    Realm& r = *m_realms.at(kOverworld);
+    r.world->setSavedColumns(persist::region::loadAll(m_cfg.dataDir / "regions"));
+    std::vector<persist::SavedTimer> timers;
+    std::vector<persist::SavedProp> props;
+    persist::store::loadWorldState(*m_dbRead, timers, props);
+    for (const auto& t : timers) r.timers.push_back({{t.x, t.y, t.z}, Voxel{t.from}, Voxel{t.to}, t.remaining * m_cfg.timerScale});
+    for (const auto& p : props) {
+        const glm::ivec3 cell{p.x, p.y, p.z};
+        r.props[packCell(cell)] = {p.owner, p.item, Voxel{p.replaced}, cell};
+    }
+    m_timersRelative = !r.timers.empty();
+}
+
+void GameServer::flushWorld() {
+    if (!m_io) return;
+    Realm& r = *m_realms.at(kOverworld);
+    const bool all = !m_worldSavedOnce;
+    auto columns = r.world->takeDirtyColumns(all);
+    if (columns.empty() && !all) return;
+    m_worldSavedOnce = true;
+    // Timers and props change only together with voxel edits, so they ride along with them.
+    std::vector<persist::SavedTimer> timers;
+    for (const auto& t : r.timers)
+        timers.push_back({t.cell.x, t.cell.y, t.cell.z, t.from.bits, t.to.bits, std::max(0.0, t.at - m_now) / std::max(1e-6, m_cfg.timerScale)});
+    std::vector<persist::SavedProp> props;
+    for (const auto& [_, p] : r.props) props.push_back({p.cell.x, p.cell.y, p.cell.z, p.owner, p.item, p.replaced.bits});
+    const auto dir = m_cfg.dataDir / "regions";
+    m_io->post([dir, columns = std::move(columns), timers = std::move(timers), props = std::move(props)](persist::Database& db) mutable {
+        if (!columns.empty() && !persist::region::update(dir, std::move(columns))) BQ_LOG_ERROR("world", "saving region files failed");
+        if (!persist::store::saveWorldState(db, timers, props)) BQ_LOG_ERROR("world", "saving world timers / props failed");
+    });
 }
 
 } // namespace bq::sim

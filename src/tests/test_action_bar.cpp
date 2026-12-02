@@ -131,7 +131,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
         cfg.host.contentHash = content->contentHash;
         cfg.host.tickRate = 20;
         cfg.starterKit = sim::demoStarterKit();
-        cfg.characterDir = dir;
+        cfg.dataDir = dir;
         return std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
     };
     auto makeBot = [&](const char* name) {
@@ -195,7 +195,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar") {
     CHECK(expected[11] == BarSlot{BarKind::Ability, "strike"});
     CHECK(expected[4].kind == BarKind::Empty);
     CHECK(*a->actionBar() == expected);
-    CHECK(std::filesystem::exists(dir / "Barkeeper.json"));
+    CHECK(std::filesystem::exists(dir / "game.db"));
 
     // Reconnecting with the same name restores it; another name gets the default.
     a->stop();

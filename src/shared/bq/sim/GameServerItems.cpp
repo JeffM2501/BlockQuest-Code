@@ -333,15 +333,38 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a) {
             leaveInstance(p);
             return {a.requestId, true, {}};
         case net::ActionKind::JoinInstance: {
-            if (!m_cfg.devCommands) return {a.requestId, false, "Dev commands are off on this server"};
+            // Party members may follow each other in from anywhere (Stage 6A); Dev servers let anyone.
+            Player* target = playerByName(a.strAt(0));
+            const bool partyMate = target && p.party && target->party == p.party;
+            if (!m_cfg.devCommands && !partyMate) return {a.requestId, false, "You can only join your own party"};
+            if (partyMate && !realmOf(p).overworld()) return {a.requestId, false, "Leave this dungeon first"};
             for (auto& [_, other] : m_players)
-                if (other.name == a.strAt(0) && !realmOf(other).overworld()) {
+                if (&other == target && !realmOf(other).overworld()) {
                     p.returnPos = p.sim.state.position;
                     movePlayerToRealm(p, other.realm, other.sim.state.position);
                     return {a.requestId, true, {}};
                 }
             return {a.requestId, false, a.strAt(0) + " isn't in a dungeon"};
         }
+        case net::ActionKind::PartyInvite:
+        case net::ActionKind::PartyRespond:
+        case net::ActionKind::PartyLeave:
+        case net::ActionKind::PartyKick:
+        case net::ActionKind::PartyPromote:
+        case net::ActionKind::DuelRequest:
+        case net::ActionKind::DuelRespond:
+        case net::ActionKind::DuelForfeit:
+            return runSocialAction(p, a);
+        case net::ActionKind::TradeRequest:
+        case net::ActionKind::TradeRespond:
+        case net::ActionKind::TradeOffer:
+        case net::ActionKind::TradeAccept:
+        case net::ActionKind::TradeCancel:
+        case net::ActionKind::VendorOpen:
+        case net::ActionKind::VendorBuy:
+        case net::ActionKind::VendorSell:
+        case net::ActionKind::VendorBuyback:
+            return runEconomyAction(p, a);
         case net::ActionKind::GatherStart:
         case net::ActionKind::GatherStop:
         case net::ActionKind::UseBlock:
@@ -365,6 +388,7 @@ void GameServer::syncPlayerItems(Player& p) {
         p.inv.takeDirty();
         p.inventorySent = true;
     } else if (auto dirty = p.inv.takeDirty(); !dirty.empty()) {
+        p.inventorySaveDirty = true; // any inventory change is saved with the next flush
         net::InventoryUpdate delta;
         for (int ref : dirty) {
             delta.slots.push_back({ref, p.inv.at(ref)});

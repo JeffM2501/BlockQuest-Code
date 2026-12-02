@@ -47,15 +47,29 @@ Each mount is a priority-ordered stack of `IFileSource`s. The highest priority t
 | `MemoryFileSource` | `embedded:/` fallbacks and tests |
 
 - **Debug/Dev** (`AssetMode::Loose`): `assets:/` comes from the loose `assets/` folder.
-- **Release** (`AssetMode::Packed`): `assets:/` comes from every `.bqpak` in `cache/packs`. Until the
-  cooker exists (Stage 6), Release logs a warning and falls back to loose files.
+- **Release** (`AssetMode::Packed`): `assets:/` comes from every `.bqpak` in `cache/packs`. With no
+  pack, Release refuses to start unless given `--loose-assets`.
+
+## The cooker (Stage 6A)
+
+`Cooker` (`src/tools/cooker`, `bq/game/AssetCooker`) packs `assets/` into `cache/packs/game.bqpak`.
+`scripts\build.ps1 -Config Release` runs it after every Release build; `scripts\cook.ps1` runs it
+alone (re-run it after editing assets if you use Release binaries).
+
+1. It loads the full game content from the loose folder: any bad data fails the cook.
+2. It packs every file except hidden files, `*.md`, `*.tmp` and `*.bak`.
+3. It pre-cooks every text-layer stamp body to `cooked/stamps/<id>.bqstamp`: `"BQCS"`, the
+   FNV-1a of the stamp JSON, then the `.bqstamp` body. `loadStamp` uses it when the hash matches
+   the JSON next to it and cooks the layers otherwise.
+4. It loads the content again from the finished pack and requires the same content hash. Dev
+   (loose) and Release (packed) builds of the same assets always agree.
 
 `FileWatcher` polls watched virtual paths and reports changes. Stage 3 hooks it to Lua and data
 hot reload.
 
 ## `.bqpak` format (v1)
 
-Little-endian; built by `vfs::buildPack()` (the future cooker will call this).
+Little-endian; built by `vfs::buildPack()` (the cooker calls it).
 
 ```
 char[4]  magic "BQPK"

@@ -1,0 +1,344 @@
+#include "bq/net/SocialMessages.h"
+
+#include "bq/core/BinaryIO.h"
+
+#include <cmath>
+
+namespace bq::net {
+
+namespace {
+
+BinaryWriter begin(Packet& p, MessageType t) {
+    BinaryWriter w(p);
+    w.u8v(static_cast<u8>(t));
+    return w;
+}
+
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected) {
+    if (peekType(packet) != expected) return std::nullopt;
+    BinaryReader r(packet);
+    r.u8v();
+    return r;
+}
+
+bool finished(const BinaryReader& r) { return r.ok() && r.remaining() == 0; }
+bool nameOk(const std::string& s) { return s.size() <= kMaxPlayerNameLength; }
+bool finite(f32 v) { return std::isfinite(v) && std::abs(v) < 1e7f; }
+
+void putSide(BinaryWriter& w, const TradeSide& s) {
+    w.u64v(s.gold);
+    const size_t n = std::min(s.items.size(), kMaxTradeSlots);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) writeSlotContent(w, s.items[i]);
+    const size_t ns = std::min(s.slots.size(), kMaxTradeSlots);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i) w.u8v(static_cast<u8>(s.slots[i]));
+    w.u8v(s.accepted ? 1 : 0);
+}
+
+bool getSide(BinaryReader& r, TradeSide& s) {
+    s.gold = r.u64v();
+    const u8 n = r.u8v();
+    if (n > kMaxTradeSlots) return false;
+    s.items.resize(n);
+    for (auto& it : s.items)
+        if (!readSlotContent(r, it) || std::holds_alternative<std::monostate>(it)) return false;
+    const u8 ns = r.u8v();
+    if (ns > kMaxTradeSlots) return false;
+    s.slots.resize(ns);
+    for (auto& sl : s.slots) {
+        sl = r.u8v();
+        if (sl >= kInventorySlots) return false;
+    }
+    const u8 acc = r.u8v();
+    s.accepted = acc == 1;
+    return r.ok() && acc <= 1;
+}
+
+} // namespace
+
+const char* nameOf(ChatChannel c) {
+    switch (c) {
+        case ChatChannel::Say: return "say";
+        case ChatChannel::Party: return "party";
+        case ChatChannel::Whisper: return "whisper";
+        case ChatChannel::World: return "world";
+        case ChatChannel::System: return "system";
+    }
+    return "unknown";
+}
+
+std::string sanitizeChat(std::string_view in) {
+    std::string out;
+    out.reserve(std::min(in.size(), kMaxChatLength));
+    size_t i = 0;
+    while (i < in.size()) {
+        const u8 c = static_cast<u8>(in[i]);
+        size_t len = c < 0x80 ? 1 : (c >> 5) == 0x6 ? 2 : (c >> 4) == 0xE ? 3 : (c >> 3) == 0x1E ? 4 : 0;
+        bool valid = len > 0 && i + len <= in.size();
+        u32 cp = len == 1 ? c : len == 2 ? (c & 0x1Fu) : len == 3 ? (c & 0x0Fu) : (c & 0x07u);
+        for (size_t k = 1; valid && k < len; ++k) {
+            const u8 cc = static_cast<u8>(in[i + k]);
+            valid = (cc & 0xC0) == 0x80;
+            cp = (cp << 6) | (cc & 0x3Fu);
+        }
+        // Reject overlong forms, surrogates and out-of-range code points.
+        if (valid && ((len == 2 && cp < 0x80) || (len == 3 && cp < 0x800) || (len == 4 && (cp < 0x10000 || cp > 0x10FFFF)) ||
+                      (cp >= 0xD800 && cp <= 0xDFFF)))
+            valid = false;
+        if (!valid) {
+            ++i;
+            continue;
+        }
+        const bool control = cp < 0x20 || cp == 0x7F || (cp >= 0x80 && cp < 0xA0) || cp == 0x2028 || cp == 0x2029 ||
+                             (cp >= 0x202A && cp <= 0x202E) || (cp >= 0x2066 && cp <= 0x2069); // incl. bidi overrides
+        if (!control) {
+            if (out.size() + len > kMaxChatLength) break;
+            out.append(in.substr(i, len));
+        } else if (cp == '\t' && out.size() < kMaxChatLength) {
+            out += ' ';
+        }
+        i += len;
+    }
+    const size_t a = out.find_first_not_of(' ');
+    if (a == std::string::npos) return {};
+    const size_t b = out.find_last_not_of(' ');
+    return out.substr(a, b - a + 1);
+}
+
+// ---- chat -------------------------------------------------------------------------------------
+
+Packet encode(const ChatSend& m) {
+    Packet p;
+    auto w = begin(p, MessageType::ChatSend);
+    w.u8v(static_cast<u8>(m.channel));
+    w.str(m.target.substr(0, kMaxPlayerNameLength));
+    w.str(m.text.substr(0, kMaxChatLength * 2));
+    return p;
+}
+
+std::optional<ChatSend> decodeChatSend(std::span<const u8> p) {
+    auto r = open(p, MessageType::ChatSend);
+    if (!r) return std::nullopt;
+    ChatSend m;
+    const u8 ch = r->u8v();
+    m.target = r->str();
+    m.text = r->str();
+    // Clients can't speak on System; text is sanitized by the server, so allow some slack here.
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::World) || !nameOk(m.target) || m.text.size() > kMaxChatLength * 2) return std::nullopt;
+    m.channel = static_cast<ChatChannel>(ch);
+    return m;
+}
+
+Packet encode(const ChatMessage& m) {
+    Packet p;
+    auto w = begin(p, MessageType::ChatMessage);
+    w.u8v(static_cast<u8>(m.channel));
+    w.str(m.from.substr(0, kMaxPlayerNameLength * 2));
+    w.str(m.to.substr(0, kMaxPlayerNameLength));
+    w.u16v(m.fromEntity);
+    w.str(m.text.substr(0, 512));
+    return p;
+}
+
+std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p) {
+    auto r = open(p, MessageType::ChatMessage);
+    if (!r) return std::nullopt;
+    ChatMessage m;
+    const u8 ch = r->u8v();
+    m.from = r->str();
+    m.to = r->str();
+    m.fromEntity = r->u16v();
+    m.text = r->str();
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::System) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
+        m.text.size() > 512)
+        return std::nullopt;
+    m.channel = static_cast<ChatChannel>(ch);
+    return m;
+}
+
+// ---- parties ----------------------------------------------------------------------------------
+
+Packet encode(const PartyState& m) {
+    Packet p;
+    auto w = begin(p, MessageType::PartyState);
+    w.u32v(m.partyId);
+    const size_t n = std::min(m.members.size(), kMaxPartySize);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) {
+        const auto& mb = m.members[i];
+        w.str(mb.name.substr(0, kMaxPlayerNameLength));
+        w.u16v(mb.entity);
+        w.u8v(static_cast<u8>((mb.online ? 1 : 0) | (mb.leader ? 2 : 0) | (mb.inDungeon ? 4 : 0)));
+        w.u8v(mb.level);
+        w.u32v(mb.cls);
+        w.u8v(mb.health);
+    }
+    return p;
+}
+
+std::optional<PartyState> decodePartyState(std::span<const u8> p) {
+    auto r = open(p, MessageType::PartyState);
+    if (!r) return std::nullopt;
+    PartyState m;
+    m.partyId = r->u32v();
+    const u8 n = r->u8v();
+    if (n > kMaxPartySize) return std::nullopt;
+    m.members.resize(n);
+    int leaders = 0;
+    for (auto& mb : m.members) {
+        mb.name = r->str();
+        mb.entity = r->u16v();
+        const u8 flags = r->u8v();
+        mb.online = flags & 1;
+        mb.leader = flags & 2;
+        mb.inDungeon = flags & 4;
+        mb.level = r->u8v();
+        mb.cls = r->u32v();
+        mb.health = r->u8v();
+        if (flags > 7 || !nameOk(mb.name) || mb.level == 0) return std::nullopt;
+        leaders += mb.leader ? 1 : 0;
+    }
+    if (!finished(*r) || (n > 0 && leaders != 1) || (n == 0) != (m.partyId == 0)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const PartyInvite& m) {
+    Packet p;
+    auto w = begin(p, MessageType::PartyInvite);
+    w.str(m.from.substr(0, kMaxPlayerNameLength));
+    return p;
+}
+
+std::optional<PartyInvite> decodePartyInvite(std::span<const u8> p) {
+    auto r = open(p, MessageType::PartyInvite);
+    if (!r) return std::nullopt;
+    PartyInvite m;
+    m.from = r->str();
+    if (!finished(*r) || m.from.empty() || !nameOk(m.from)) return std::nullopt;
+    return m;
+}
+
+// ---- trade ------------------------------------------------------------------------------------
+
+Packet encode(const TradeState& m) {
+    Packet p;
+    auto w = begin(p, MessageType::TradeState);
+    w.u8v(static_cast<u8>(m.phase));
+    w.str(m.partner.substr(0, kMaxPlayerNameLength));
+    putSide(w, m.mine);
+    putSide(w, m.theirs);
+    w.str(m.message.substr(0, 128));
+    return p;
+}
+
+std::optional<TradeState> decodeTradeState(std::span<const u8> p) {
+    auto r = open(p, MessageType::TradeState);
+    if (!r) return std::nullopt;
+    TradeState m;
+    const u8 phase = r->u8v();
+    m.partner = r->str();
+    if (!getSide(*r, m.mine) || !getSide(*r, m.theirs)) return std::nullopt;
+    m.message = r->str();
+    if (!finished(*r) || phase > static_cast<u8>(TradePhase::Open) || !nameOk(m.partner) || m.message.size() > 128) return std::nullopt;
+    m.phase = static_cast<TradePhase>(phase);
+    return m;
+}
+
+// ---- vendors ----------------------------------------------------------------------------------
+
+Packet encode(const VendorStock& m) {
+    Packet p;
+    auto w = begin(p, MessageType::VendorStock);
+    w.u16v(m.vendor);
+    w.str(m.name.substr(0, 64));
+    const size_t n = std::min(m.items.size(), kMaxVendorItems);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) {
+        writeSlotContent(w, m.items[i].item);
+        w.u32v(m.items[i].price);
+        w.i32v(m.items[i].stock);
+    }
+    const size_t nb = std::min(m.buyback.size(), kMaxBuyback);
+    w.u8v(static_cast<u8>(nb));
+    for (size_t i = 0; i < nb; ++i) {
+        writeSlotContent(w, m.buyback[i].item);
+        w.u32v(m.buyback[i].price);
+    }
+    const size_t nc = std::min<size_t>(m.buys.size(), 16);
+    w.u8v(static_cast<u8>(nc));
+    for (size_t i = 0; i < nc; ++i) w.str(m.buys[i].substr(0, 32));
+    w.f32v(m.sellRate);
+    return p;
+}
+
+std::optional<VendorStock> decodeVendorStock(std::span<const u8> p) {
+    auto r = open(p, MessageType::VendorStock);
+    if (!r) return std::nullopt;
+    VendorStock m;
+    m.vendor = r->u16v();
+    m.name = r->str();
+    const u8 n = r->u8v();
+    if (n > kMaxVendorItems) return std::nullopt;
+    m.items.resize(n);
+    for (auto& it : m.items) {
+        if (!readSlotContent(*r, it.item) || std::holds_alternative<std::monostate>(it.item)) return std::nullopt;
+        it.price = r->u32v();
+        it.stock = r->i32v();
+        if (it.stock < -1) return std::nullopt;
+    }
+    const u8 nb = r->u8v();
+    if (nb > kMaxBuyback) return std::nullopt;
+    m.buyback.resize(nb);
+    for (auto& b : m.buyback) {
+        if (!readSlotContent(*r, b.item) || std::holds_alternative<std::monostate>(b.item)) return std::nullopt;
+        b.price = r->u32v();
+    }
+    const u8 nc = r->u8v();
+    if (nc > 16) return std::nullopt;
+    m.buys.resize(nc);
+    for (auto& c : m.buys) {
+        c = r->str();
+        if (c.size() > 32) return std::nullopt;
+    }
+    m.sellRate = r->f32v();
+    if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f) return std::nullopt;
+    return m;
+}
+
+// ---- duels ------------------------------------------------------------------------------------
+
+Packet encode(const DuelState& m) {
+    Packet p;
+    auto w = begin(p, MessageType::DuelState);
+    w.u8v(static_cast<u8>(m.phase));
+    w.str(m.opponent.substr(0, kMaxPlayerNameLength));
+    w.u16v(m.opponentEntity);
+    w.f32v(m.centre.x);
+    w.f32v(m.centre.y);
+    w.f32v(m.centre.z);
+    w.f32v(m.radius);
+    w.f32v(m.timeLeft);
+    return p;
+}
+
+std::optional<DuelState> decodeDuelState(std::span<const u8> p) {
+    auto r = open(p, MessageType::DuelState);
+    if (!r) return std::nullopt;
+    DuelState m;
+    const u8 phase = r->u8v();
+    m.opponent = r->str();
+    m.opponentEntity = r->u16v();
+    m.centre.x = r->f32v();
+    m.centre.y = r->f32v();
+    m.centre.z = r->f32v();
+    m.radius = r->f32v();
+    m.timeLeft = r->f32v();
+    if (!finished(*r) || phase > static_cast<u8>(DuelPhase::Active) || !nameOk(m.opponent) || !finite(m.centre.x) || !finite(m.centre.y) ||
+        !finite(m.centre.z) || !finite(m.radius) || !finite(m.timeLeft) || m.radius < 0.0f)
+        return std::nullopt;
+    m.phase = static_cast<DuelPhase>(phase);
+    return m;
+}
+
+} // namespace bq::net

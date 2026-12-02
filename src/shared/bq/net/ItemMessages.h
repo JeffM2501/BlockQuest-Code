@@ -16,6 +16,8 @@
 #include <string>
 #include <vector>
 
+namespace bq { class BinaryWriter; class BinaryReader; }
+
 namespace bq::net {
 
 // ---- client -> server -----------------------------------------------------------------------
@@ -43,9 +45,31 @@ enum class ActionKind : u8 {
     SetLevel = 44,     // Dev: ints: level                                       (v6)
     ResetClass = 45,   // Dev: back to no class, start level                    (v6)
     LeaveInstance = 46, // in a dungeon: back to the portal you came through     (v7)
-    JoinInstance = 47,  // Dev: strs: player name: join the dungeon they're in   (v7)
+    JoinInstance = 47,  // party members (Dev: anyone): strs: player name: join their dungeon (v7)
+    // Stage 6A social and economy (v8; docs/SOCIAL.md).
+    PartyInvite = 50,   // strs: player name
+    PartyRespond = 51,  // ints: 1 accept / 0 decline (the newest invite)
+    PartyLeave = 52,
+    PartyKick = 53,     // leader: strs: player name
+    PartyPromote = 54,  // leader: strs: player name
+    TradeRequest = 60,  // strs: player name (within 5 m)
+    TradeRespond = 61,  // ints: 1 accept / 0 decline
+    TradeOffer = 62,    // ints: gold (0..2^31-1), then up to 8 bag slots (each offered whole)
+    TradeAccept = 63,   // lock in the current offers
+    TradeCancel = 64,
+    VendorOpen = 70,    // ints: vendor entity id
+    VendorBuy = 71,     // ints: vendor entity, stock index, count
+    VendorSell = 72,    // ints: vendor entity, bag slot, count (0 = all)
+    VendorBuyback = 73, // ints: vendor entity, buyback index
+    DuelRequest = 80,   // strs: player name
+    DuelRespond = 81,   // ints: 1 accept / 0 decline
+    DuelForfeit = 82,
 };
 const char* nameOf(ActionKind k);
+
+// Slot contents in the InventoryUpdate encoding (also used by TradeState / VendorStock).
+void writeSlotContent(BinaryWriter& w, const SlotContent& c);
+bool readSlotContent(BinaryReader& r, SlotContent& out);
 
 inline constexpr size_t kMaxActionInts = 16;
 inline constexpr size_t kMaxActionStrings = 4;

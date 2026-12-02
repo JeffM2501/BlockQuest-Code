@@ -21,13 +21,22 @@ A peer that sends an unknown message type after the handshake is disconnected wi
 
 | Type | Id | Direction | Payload |
 |---|---|---|---|
-| `ClientHello` | 1 | C→S | `u32 protocolVersion, u64 contentHash, str playerName (≤32), u8 streamRadius, u8 hasDebugSpawn, f32 spawnX, f32 spawnZ` |
+| `ClientHello` | 1 | C→S | `u32 protocolVersion, u64 contentHash, str playerName (≤32), u8 streamRadius, u8 hasDebugSpawn, f32 spawnX, f32 spawnZ, u8 accountKey[32]` (v8) |
 | `ServerWelcome` | 2 | S→C | `u32 clientId, u32 tickRate, u64 serverTick, u64 worldSeed, str serverName, u16 entityId, f32 spawn[3], f32 aoiRadius, u8 streamRadius, u8 allowFly` |
 | `ServerReject` | 3 | S→C | `u32 reason, str message` |
 
 The server reads the protocol version first (`peekHelloVersion`), so a client with a different
 hello layout still gets `VersionMismatch` rather than `BadMessage`. The debug spawn is honoured only
 by servers started with `--allow-debug-spawn` (the bot harness and tests).
+
+**Account key (v8, ADR-0023).**
+- The first key a name connects with claims it.
+- After that, the name is refused with `NameTaken` unless the hello carries the same key.
+- A name that is already in the world is refused with `AlreadyOnline`.
+- The server checks the key before the online check, so a stranger can't tell whether the owner is
+  online.
+- The client keeps its key in `cache/client/identity/<host>_<port>.key`. Bots derive theirs from
+  their name.
 
 ### In-session messages (v3)
 
@@ -164,6 +173,31 @@ See DUNGEONS.md. Actions 46 `LeaveInstance` and 47 `JoinInstance` (Dev; strs: a 
   channel.
 - It ignores snapshots older than `tick` (`RealmGate`, NETCODE.md).
 
+### Social and economy messages (v8, Stage 6A)
+
+See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
+
+**New actions:**
+- parties: 50 `PartyInvite`, 51 `PartyRespond`, 52 `PartyLeave`, 53 `PartyKick`, 54 `PartyPromote`;
+- trade: 60 `TradeRequest`, 61 `TradeRespond`, 62 `TradeOffer` (ints: gold, then bag slots), 63
+  `TradeAccept`, 64 `TradeCancel`;
+- vendors: 70 `VendorOpen`, 71 `VendorBuy`, 72 `VendorSell`, 73 `VendorBuyback`;
+- duels: 80 `DuelRequest`, 81 `DuelRespond`, 82 `DuelForfeit`.
+
+`JoinInstance` (47) now works for party members on any server.
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `ChatSend` | 60 | C→S | `u8 channel (say, party, whisper, world; never system), str target (whisper), str text (≤400; the server cleans and cuts it to 200)` |
+| `ChatMessage` | 61 | Control | `u8 channel (+ system), str from, str to (whisper recipient), u16 fromEntity, str text (≤512)` |
+| `PartyState` | 62 | Control, members | `u32 partyId (0 = none), u8 n (≤5), n × {str name, u16 entity, u8 flags (online, leader, inDungeon), u8 level, u32 class, u8 health}`; exactly one leader |
+| `PartyInvite` | 63 | Control, invitee | `str from` |
+| `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × u8 bag slot (yours only), u8 accepted` |
+| `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1)` |
+| `DuelState` | 66 | Control, duellists | `u8 phase (none, incoming, outgoing, countdown, active), str opponent, u16 opponentEntity, f32 centre[3], f32 radius, f32 timeLeft` |
+
+Slot contents use the `InventoryUpdate` encoding (`writeSlotContent`).
+
 ## Handshake flow
 
 ```
@@ -186,7 +220,7 @@ client                                  server
 ## Disconnect reasons
 
 `ClientQuit (1)`, `VersionMismatch (2)`, `ContentMismatch (3)`, `ServerFull (4)`, `Timeout (5)`,
-`ServerShutdown (6)`, `BadMessage (7)`.
+`ServerShutdown (6)`, `BadMessage (7)`, `NameTaken (8)`, `AlreadyOnline (9)`.
 
 ## Versioning
 
@@ -207,6 +241,8 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_action_bar.cpp` | `ActionBarState` round trip and malformed packets; edits validated by the server; the bar restored on reconnect and after a server restart |
 | `test_dungeon_messages.cpp` | v7 round trips and malformed packets; the realm gate's ordering rules |
 | `test_dungeon_loopback.cpp` | portal groups, realm isolation, leaving, the boss encounter, creature AI over ENet |
+| `test_persistence_loopback.cpp` | names claimed by key (`NameTaken`, `AlreadyOnline`); progress over a server restart |
+| `test_social_loopback.cpp` | v8 round trips and malformed packets, chat cleaning; chat, parties, trades, merchants and duels over ENet |
 
 ## Version history
 
@@ -219,3 +255,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 5 | 3 (play tests) | action bar: `ActionBarState` (29), `SetBarSlot` / `SwapBarSlots` actions (30, 31); ADR-0015 |
 | 6 | 4 | combat: entity health and state in snapshots and spawns, creatures, own vitals and dodge state, block / dodge buttons, messages 40-46, actions 40-45, ability bar entries |
 | 7 | 5 | dungeons: realms (`RealmChange` on two channels), portal groups, encounter state, yells, debug paths (messages 50-54), actions 46-47 |
+| 8 | 6A | account keys in the hello and `NameTaken` / `AlreadyOnline`; chat, parties, trade, vendors, duels (messages 60-66, actions 50-82); gold in `CharacterState` |

@@ -164,6 +164,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.color = color(i, "color", d.color);
             d.affix = i.value("affix", std::string());
             d.placeBlock = i.value("place_block", std::string());
+            static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4}; // material, refined, rune, prop, misc
+            d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
             if (d.maxStack < 1 || d.maxStack > 999) { err("item " + d.id + ": max_stack 1..999"); continue; }
             m_items.push_back(std::move(d));
         }
@@ -196,6 +198,12 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.id = t.at("id").get<std::string>();
             d.rollsMin = t.value("rolls_min", 1u);
             d.rollsMax = t.value("rolls_max", d.rollsMin);
+            if (t.contains("gold")) {
+                const auto& g = t.at("gold");
+                if (!g.is_array() || g.size() != 2) { err("loot table " + d.id + ": gold must be [min, max]"); continue; }
+                d.goldMin = g[0].get<u32>();
+                d.goldMax = g[1].get<u32>();
+            }
             for (const auto& e : t.value("entries", json::array())) {
                 LootEntry le;
                 le.item = e.at("item").get<std::string>();
@@ -205,10 +213,34 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 le.weight = e.value("weight", 1u);
                 d.entries.push_back(std::move(le));
             }
-            bool bad = d.entries.empty() || d.rollsMax < d.rollsMin || d.rollsMax > 16;
+            bool bad = (d.entries.empty() && d.goldMax == 0) || d.rollsMax < d.rollsMin || d.rollsMax > 16 || d.goldMax < d.goldMin;
             for (const auto& e : d.entries) bad |= e.max < e.min || e.weight == 0;
             if (bad) { err("loot table " + d.id + ": needs entries (min <= max, weight > 0) and rolls 0..16"); continue; }
             m_loot.push_back(std::move(d));
+        }
+        for (const auto& v : j.value("vendors", json::array())) {
+            VendorDef d;
+            d.id = v.at("id").get<std::string>();
+            d.name = v.value("name", d.id);
+            d.creature = v.value("creature", std::string());
+            d.sellRate = v.value("sell_rate", d.sellRate);
+            d.markup = v.value("markup", d.markup);
+            d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
+            for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
+            for (const auto& e : v.value("sells", json::array())) {
+                VendorEntry ve;
+                ve.item = e.at("item").get<std::string>();
+                ve.variant = e.value("variant", std::string());
+                ve.count = e.value("count", 1u);
+                ve.price = e.value("price", 0u);
+                ve.stock = e.value("stock", -1);
+                d.sells.push_back(std::move(ve));
+            }
+            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0) {
+                err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate 0..1 and markup > 0");
+                continue;
+            }
+            m_vendors.push_back(std::move(d));
         }
     } catch (const json::exception& e) {
         err(std::string("wrong field type: ") + e.what());
@@ -263,6 +295,17 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
             if (!ok) errors.push_back("loot table '" + t.id + "': unknown item '" + e.item + (e.variant.empty() ? "" : ":" + e.variant) + "'");
         }
     }
+    std::set<std::string> vendorIds;
+    static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "part", "gear"};
+    for (const auto& v : m_vendors) {
+        if (!vendorIds.insert(v.id).second) errors.push_back("vendor '" + v.id + "': duplicate id");
+        for (const auto& e : v.sells) {
+            const bool ok = e.variant.empty() ? item(e.item) != nullptr : (part(e.item) && material(e.variant));
+            if (!ok || e.count == 0 || e.stock < -1) errors.push_back("vendor '" + v.id + "': bad item '" + e.item + "'");
+        }
+        for (const auto& c : v.buys)
+            if (!kCats.contains(c)) errors.push_back("vendor '" + v.id + "': unknown category '" + c + "' in buys");
+    }
     // Block gather / loot references (blocks are parsed before items).
     if (blocks)
         for (size_t id = 1; id < blocks->size(); ++id) {
@@ -289,7 +332,7 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
 
 bool ItemDatabase::load(const vfs::Vfs& vfs, const BlockRegistry* blocks, std::string* error) {
     std::vector<std::string> errors;
-    for (const char* dir : {"assets:/data/items", "assets:/data/loot"})
+    for (const char* dir : {"assets:/data/items", "assets:/data/loot", "assets:/data/vendors"})
         for (const auto& path : vfs.list(dir))
             if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
     validate(blocks, errors);
@@ -313,6 +356,20 @@ const GearDef* ItemDatabase::gear(std::string_view id) const { return findById(m
 const StackItemDef* ItemDatabase::item(std::string_view id) const { return findById(m_items, id); }
 const AffixDef* ItemDatabase::affix(std::string_view id) const { return findById(m_affixes, id); }
 const RecipeDef* ItemDatabase::recipe(std::string_view id) const { return findById(m_recipes, id); }
+const VendorDef* ItemDatabase::vendor(std::string_view id) const { return findById(m_vendors, id); }
+
+u32 ItemDatabase::valueOf(std::string_view itemId, std::string_view variant) const {
+    if (variant.empty()) {
+        const StackItemDef* d = item(itemId);
+        return d ? d->value : 0;
+    }
+    // A part: its material units at the material's item value, plus a little for the work.
+    const PartDef* p = part(itemId);
+    const MaterialDef* m = material(variant);
+    if (!p || !m) return 0;
+    const u32 unit = m->item.empty() ? 4u : std::max<u32>(1, valueOf(m->item));
+    return static_cast<u32>(p->cost) * unit + 5u;
+}
 const LootTable* ItemDatabase::lootTable(std::string_view id) const { return findById(m_loot, id); }
 
 const MaterialDef* ItemDatabase::materialForItem(std::string_view itemId) const {

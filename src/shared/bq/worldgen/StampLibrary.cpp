@@ -1,5 +1,7 @@
 #include "bq/worldgen/StampLibrary.h"
 
+#include "bq/core/BinaryIO.h"
+#include "bq/core/Hash.h"
 #include "bq/core/Log.h"
 #include "bq/vfs/Vfs.h"
 #include "bq/world/BlockRegistry.h"
@@ -119,6 +121,27 @@ StampCookResult cookStampLayers(std::string_view jsonText, const StampMeta& meta
     return res;
 }
 
+std::string cookedStampPath(std::string_view id) { return "assets:/cooked/stamps/" + std::string(id) + ".bqstamp"; }
+
+// Cooked cache: "BQCS" u64 fnv1a64(stamp JSON) followed by a .bqstamp body.
+std::vector<u8> encodeCookedStamp(std::string_view jsonText, const StampBody& body) {
+    std::vector<u8> out;
+    BinaryWriter w(out);
+    w.magic("BQCS");
+    w.u64v(fnv1a64(jsonText));
+    w.bytes(body.serialize());
+    return out;
+}
+
+bool stampFromCookedCache(std::span<const u8> data, std::string_view jsonText, glm::ivec3 size, StampBody& out) {
+    BinaryReader r(data);
+    if (!r.expectMagic("BQCS") || r.u64v() != fnv1a64(jsonText) || !r.ok()) return false; // stale: cook from JSON
+    auto body = StampBody::deserialize(data.subspan(r.position()));
+    if (!body || body->size != size) return false;
+    out = std::move(*body);
+    return true;
+}
+
 StampLoadResult loadStamp(std::string_view jsonText, const BlockRegistry& blocks, const vfs::Vfs* vfs,
                           std::string_view jsonVirtualPath) {
     StampLoadResult res;
@@ -138,9 +161,15 @@ StampLoadResult loadStamp(std::string_view jsonText, const BlockRegistry& blocks
         if (!body || body->size != stamp.meta.size) { res.error = stamp.meta.id + ": bad or mismatched body_file"; return res; }
         stamp.body = std::move(*body);
     } else {
-        auto cooked = cookStampLayers(jsonText, stamp.meta, blocks);
-        if (!cooked.body) { res.error = cooked.error; return res; }
-        stamp.body = std::move(*cooked.body);
+        // Release packs carry the body already cooked from this exact JSON (the asset cooker).
+        bool fromCache = false;
+        if (vfs)
+            if (auto pre = vfs->read(cookedStampPath(stamp.meta.id))) fromCache = stampFromCookedCache(*pre, jsonText, stamp.meta.size, stamp.body);
+        if (!fromCache) {
+            auto cooked = cookStampLayers(jsonText, stamp.meta, blocks);
+            if (!cooked.body) { res.error = cooked.error; return res; }
+            stamp.body = std::move(*cooked.body);
+        }
     }
 
     if (!stamp.meta.blend.foundationBlock.empty()) {

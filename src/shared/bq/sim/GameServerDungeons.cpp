@@ -26,6 +26,7 @@ namespace {
 
 constexpr float kPortalRadius = 1.6f;   // stand this close to a portal's marker to join its group
 constexpr float kPortalLeave = 3.0f;    // walk this far away to leave the group
+constexpr float kPartyPortalPull = 25.0f; // a party leader's group takes members this close to the portal
 constexpr float kExitRadius = 1.2f;     // dungeon exit portals
 
 float flatDistance(const glm::vec3& a, const glm::vec3& b) {
@@ -150,6 +151,11 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
         interruptCast(cs, "");
     }
     cancelGather(p, {});
+    if (p.trade.partner) closeTrade(p, p.name + " left the area");
+    if (p.vendorOpen) {
+        p.vendorOpen = 0;
+        sendVendorStock(p, 0);
+    }
     const u8 radius = from.streamer->radiusFor(p.clientId);
     from.streamer->removeClient(p.clientId);
     // Tell the client first, on both reliable channels it orders world traffic on: everything
@@ -255,7 +261,9 @@ void GameServer::tickPortals(double now) {
         for (auto it = g.members.begin(); it != g.members.end();) {
             Player* p = playerAt(*it);
             const Combatant* c = p ? combatantOf(p->id) : nullptr;
-            const bool stay = p && p->realm == kOverworld && c && c->alive() && flatDistance(p->sim.state.position, m_portals[g.portal].centre) <= kPortalLeave;
+            const bool pulled = std::find(g.pulled.begin(), g.pulled.end(), *it) != g.pulled.end();
+            const float reach = pulled ? kPartyPortalPull + 5.0f : kPortalLeave;
+            const bool stay = p && p->realm == kOverworld && c && c->alive() && flatDistance(p->sim.state.position, m_portals[g.portal].centre) <= reach;
             if (stay) {
                 ++it;
                 continue;
@@ -278,9 +286,33 @@ void GameServer::tickPortals(double now) {
             if (flatDistance(p.sim.state.position, portal.centre) > kPortalRadius || std::abs(p.sim.state.position.y - portal.centre.y) > 2.5f) continue;
             const DungeonDef* def = m_content.dungeons.find(portal.dungeonId);
             if (!def) continue;
+            const size_t cap = static_cast<size_t>(def->maxPlayers);
+            const Party* party = partyOf(p);
+            auto inParty = [&](u32 otherClient) {
+                const Player* o = playerAt(otherClient);
+                return party && o && o->party == party->id;
+            };
+            // A party already inside this dungeon: go straight to them (Stage 6A, docs/SOCIAL.md).
+            if (party) {
+                u32 target = 0;
+                for (const auto& [_, o] : m_players)
+                    if (o.party == party->id && o.realm != kOverworld && realm(o.realm).dungeonId == portal.dungeonId &&
+                        playersInRealm(o.realm).size() < cap)
+                        target = o.realm;
+                if (target) {
+                    p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
+                    systemChat(p, "Joining your party in " + def->name);
+                    movePlayerToRealm(p, target, realmSpawn(realm(target)));
+                    break;
+                }
+            }
+            // Join the group your party is in, else any open group, else start one.
             PortalGroup* g = nullptr;
             for (auto& og : m_portalGroups)
-                if (og.portal == i && og.members.size() < static_cast<size_t>(def->maxPlayers)) g = &og;
+                if (og.portal == i && og.members.size() < cap && std::any_of(og.members.begin(), og.members.end(), inParty)) g = &og;
+            if (!g)
+                for (auto& og : m_portalGroups)
+                    if (og.portal == i && og.members.size() < cap && !party) g = &og;
             if (!g) {
                 m_portalGroups.push_back({i, {}, now + m_cfg.portalWindow, 0.0});
                 g = &m_portalGroups.back();
@@ -288,6 +320,20 @@ void GameServer::tickPortals(double now) {
             g->members.push_back(clientId);
             g->nextUpdate = 0.0; // tell everyone the new count now
             p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
+            // A party leader brings the members standing near the portal along.
+            if (party && party->leader == p.account)
+                for (auto& [oid, o] : m_players) {
+                    if (oid == clientId || o.party != party->id || o.realm != kOverworld || g->members.size() >= cap) continue;
+                    const Combatant* oc = combatantOf(o.id);
+                    if (!oc || !oc->alive() || flatDistance(o.sim.state.position, portal.centre) > kPartyPortalPull) continue;
+                    bool already = false;
+                    for (auto& og : m_portalGroups) already |= std::find(og.members.begin(), og.members.end(), oid) != og.members.end();
+                    if (already) continue;
+                    g->members.push_back(oid);
+                    g->pulled.push_back(oid);
+                    o.returnPos = p.returnPos;
+                    systemChat(o, p.name + " is taking the party into " + def->name);
+                }
             break;
         }
     }

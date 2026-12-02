@@ -9,6 +9,7 @@
 // pinned in memory (Stage 6 persists them to region files) and always streamed as full data.
 #include "bq/core/JobSystem.h"
 #include "bq/nav/NavGrid.h"
+#include "bq/persist/RegionFile.h"
 #include "bq/schema/Chunk.h"
 #include "bq/world/WorldCoords.h"
 #include "bq/worldgen/ColumnSource.h"
@@ -70,6 +71,13 @@ public:
     ServerWorldStats stats() const;
     const ColumnSource& generator() const { return m_gen; }
 
+    // Persistence (Stage 6A). Columns saved by an earlier run: require() loads these instead of
+    // generating them (generate, then lay the saved chunks over), and they stay pinned.
+    void setSavedColumns(persist::SavedColumns saved);
+    bool hasSaved(ColumnCoord c) const { return m_saved.contains(c); }
+    // Edited columns changed since the last call, as their modified chunks (for region files).
+    std::vector<persist::SavedColumn> takeDirtyColumns(bool all = false);
+
 private:
     struct GenResult { std::unique_ptr<ServerColumn> column; double ms; };
 
@@ -77,6 +85,8 @@ private:
     JobSystem& m_jobs;
     std::unordered_map<ColumnCoord, std::unique_ptr<ServerColumn>, ColumnCoordHash> m_columns;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_inFlight;
+    persist::SavedColumns m_saved;                                  // on disk, not loaded yet
+    std::unordered_set<ColumnCoord, ColumnCoordHash> m_dirty;      // edited since the last save
     std::mutex m_mutex;
     std::vector<GenResult> m_results;
     std::vector<AuditResult> m_audits;

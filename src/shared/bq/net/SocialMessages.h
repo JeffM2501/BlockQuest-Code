@@ -1,0 +1,129 @@
+#pragma once
+// Stage 6A social and economy messages (protocol v8): chat, parties, trade, vendors and duels.
+// See docs/NETWORK_PROTOCOL.md and docs/SOCIAL.md. Encoders return complete packets; decoders
+// return nullopt on any malformed or out-of-range input.
+#include "bq/net/GameMessages.h"
+#include "bq/net/ItemMessages.h"
+#include "bq/net/Protocol.h"
+
+#include <glm/vec3.hpp>
+
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+namespace bq::net {
+
+inline constexpr size_t kMaxChatLength = 200;     // bytes of UTF-8
+inline constexpr size_t kMaxPartySize = 5;
+inline constexpr size_t kMaxTradeSlots = 8;
+inline constexpr size_t kMaxVendorItems = 48;
+inline constexpr size_t kMaxBuyback = 10;
+
+enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4 };
+const char* nameOf(ChatChannel c);
+
+// C->S (reliable).
+struct ChatSend {
+    ChatChannel channel = ChatChannel::Say;
+    std::string target; // whisper: the recipient's name
+    std::string text;
+};
+
+// S->C (reliable). Whispers come back to their sender too, with `to` filled in.
+struct ChatMessage {
+    ChatChannel channel = ChatChannel::Say;
+    std::string from;   // empty for System
+    std::string to;     // whisper recipient
+    NetId fromEntity = 0;
+    std::string text;
+};
+
+// S->C (reliable): your party, after every change (no members = not in a party).
+struct PartyMember {
+    std::string name;
+    NetId entity = 0;   // 0 while offline
+    bool online = true;
+    bool leader = false;
+    bool inDungeon = false;
+    u8 level = 1;
+    u32 cls = 0;        // class hash (spec if chosen)
+    u8 health = 255;    // 0..255 of max
+};
+struct PartyState {
+    u32 partyId = 0;
+    std::vector<PartyMember> members;
+};
+
+// S->C (reliable): someone invites you to their party (answer with PartyRespond).
+struct PartyInvite {
+    std::string from;
+};
+
+// S->C (reliable): the trade window. Each side offers gold and whole bag slots.
+enum class TradePhase : u8 { Closed = 0, Incoming = 1, Outgoing = 2, Open = 3 };
+struct TradeSide {
+    u64 gold = 0;
+    std::vector<SlotContent> items; // at most kMaxTradeSlots
+    std::vector<i32> slots;         // bag slots offered (your side only; empty for theirs)
+    bool accepted = false;
+};
+struct TradeState {
+    TradePhase phase = TradePhase::Closed;
+    std::string partner;
+    TradeSide mine, theirs;
+    std::string message; // why it closed ("Trade complete", "Out of range", ...)
+};
+
+// S->C (reliable): a vendor's window. Sell prices are value x sellRate for the listed categories.
+struct VendorItem {
+    SlotContent item;  // an ItemStack (count = how many one purchase gives)
+    u32 price = 0;     // per purchase
+    i32 stock = -1;    // -1 = unlimited
+};
+struct VendorBuyback {
+    SlotContent item;
+    u32 price = 0;
+};
+struct VendorStock {
+    NetId vendor = 0;   // 0 = closed
+    std::string name;
+    std::vector<VendorItem> items;
+    std::vector<VendorBuyback> buyback;
+    std::vector<std::string> buys; // item categories it buys ("material", "gear", ...)
+    f32 sellRate = 0.0f;
+};
+
+// S->C (reliable): your duel.
+enum class DuelPhase : u8 { None = 0, Incoming = 1, Outgoing = 2, Countdown = 3, Active = 4 };
+struct DuelState {
+    DuelPhase phase = DuelPhase::None;
+    std::string opponent;
+    NetId opponentEntity = 0;
+    glm::vec3 centre{0.0f};
+    f32 radius = 0.0f;
+    f32 timeLeft = 0.0f; // countdown or the time limit
+};
+
+Packet encode(const ChatSend& m);
+Packet encode(const ChatMessage& m);
+Packet encode(const PartyState& m);
+Packet encode(const PartyInvite& m);
+Packet encode(const TradeState& m);
+Packet encode(const VendorStock& m);
+Packet encode(const DuelState& m);
+
+std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
+std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
+std::optional<PartyState> decodePartyState(std::span<const u8> p);
+std::optional<PartyInvite> decodePartyInvite(std::span<const u8> p);
+std::optional<TradeState> decodeTradeState(std::span<const u8> p);
+std::optional<VendorStock> decodeVendorStock(std::span<const u8> p);
+std::optional<DuelState> decodeDuelState(std::span<const u8> p);
+
+// Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
+// trimmed, at most kMaxChatLength bytes (never cutting a character in half).
+std::string sanitizeChat(std::string_view text);
+
+} // namespace bq::net

@@ -41,7 +41,8 @@ shields   = absorb statuses soak what's left before health
 Dodging (or an `invulnerable` status) makes a hit miss ("Dodged"). Reflect statuses
 (Riposte, Retribution) send a share of direct damage back as magic damage.
 
-Players can't hurt players (PvE only; duels are Stage 6). Heals only land on allies.
+Players can't hurt players, except in an opt-in duel with each other (Stage 6A, SOCIAL.md); NPCs
+(merchants) are nobody's enemy. `GameServer::hostile` decides, everywhere. Heals only land on allies.
 
 ## Block, dodge, stamina
 

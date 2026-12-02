@@ -54,8 +54,10 @@ One server process hosts the overworld (realm 0) and every running instance as *
     countdown (`portalWindow`). The client shows "Entering … in N".
   - Walking 3 m away, dying or disconnecting leaves the group.
   - A full group (the dungeon's `max_players`, 5) starts another.
-- **Launch:** at 0, the group's members enter **one new instance** together. Stage 6 parties will
-  replace the time window.
+- **Launch:** at 0, the group's members enter **one new instance** together.
+- **Parties (Stage 6A, SOCIAL.md):** a leader brings members within 25 m into the group; party
+  members join their party's group; a member stepping in while the party is inside goes straight
+  to its instance; `JoinInstance` works for party members.
 - **Getting out:**
   - Leaving returns you to just in front of the portal you came through. There are three ways:
     walk into the exit portal in the entrance room, use the **Leave dungeon** button

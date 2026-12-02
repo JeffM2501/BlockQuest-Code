@@ -9,6 +9,7 @@
 // everyone's area of interest); "explorer" bots walk to far waypoints, streaming new terrain.
 // They sometimes sprint or pause, and jump when they stop making progress.
 #include "bq/net/ClientConnection.h"
+#include "bq/net/SocialMessages.h"
 #include "bq/net/GameMessages.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
@@ -45,7 +46,13 @@ struct BotConfig {
     bool combat = false;        // --combat: pick a class, fight the nearest creature (Stage 4 load)
     // --dungeon (Stage 5 load): walk to this portal, step in, fight what comes in the dungeon.
     std::optional<glm::vec3> portal;
+    // Account key (ADR-0023). Unset: derived from the name, so a bot keeps its character across
+    // reconnects and server restarts.
+    std::optional<std::array<u8, net::kAccountKeySize>> accountKey;
 };
+
+// The key a bot named `name` uses when BotConfig::accountKey is unset.
+std::array<u8, net::kAccountKeySize> botAccountKey(std::string_view name);
 
 struct BotStats {
     u64 snapshots = 0, entityUpdates = 0, spawns = 0, despawns = 0;
@@ -70,6 +77,7 @@ public:
 
     net::ConnectionState state() const { return m_conn.state(); }
     bool connected() const { return m_conn.state() == net::ConnectionState::Connected; }
+    const std::optional<net::ServerReject>& rejection() const { return m_conn.rejection(); }
     const glm::vec3& position() const { return m_position; }
     net::NetId entityId() const { return m_entityId; }
     size_t knownEntities() const { return m_known.size(); }
@@ -101,6 +109,15 @@ public:
     const std::optional<net::PortalGroup>& portalGroup() const { return m_portalGroup; }
     const std::vector<std::string>& messages() const { return m_messages; } // ServerMessage texts
     const std::vector<net::CreatureYell>& yells() const { return m_yells; }
+    // Stage 6A social and economy.
+    void sendChat(net::ChatChannel ch, const std::string& text, const std::string& target = {});
+    const std::vector<net::ChatMessage>& chat() const { return m_chat; }
+    const std::optional<net::PartyState>& party() const { return m_party; }
+    const std::optional<net::PartyInvite>& partyInvite() const { return m_partyInvite; }
+    const std::optional<net::TradeState>& trade() const { return m_trade; }
+    const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
+    const net::DuelState& duel() const { return m_duel; }
+    u64 gold() const { return m_character ? m_character->gold : 0; }
     std::vector<net::NetId> knownCreatures() const;
     std::optional<glm::vec3> positionOf(net::NetId id) const;
     // Walk toward a point (tests; overrides wandering until cleared with nullopt).
@@ -167,6 +184,12 @@ private:
     std::optional<net::PortalGroup> m_portalGroup;
     std::vector<std::string> m_messages;
     std::vector<net::CreatureYell> m_yells;
+    std::vector<net::ChatMessage> m_chat;
+    std::optional<net::PartyState> m_party;
+    std::optional<net::PartyInvite> m_partyInvite;
+    std::optional<net::TradeState> m_trade;
+    std::optional<net::VendorStock> m_vendor;
+    net::DuelState m_duel;
     std::optional<glm::vec3> m_goal;
     u8 m_heldButtons = 0, m_pulseButtons = 0;
     u32 m_lastServerTick = 0;

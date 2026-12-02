@@ -230,6 +230,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.id = c.at("id").get<std::string>();
             d.name = c.value("name", d.id);
             d.dummy = c.value("dummy", false);
+            d.npc = c.value("npc", false);
             d.health = c.value("health", d.health);
             d.armor = c.value("armor", 0.0);
             d.ward = c.value("ward", 0.0);
@@ -239,7 +240,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.attackArc = c.value("attack_arc", d.attackArc);
             d.windup = c.value("windup", d.windup);
             d.attackInterval = c.value("attack_interval", d.attackInterval);
-            d.moveSpeed = c.value("move_speed", d.dummy ? 0.0 : d.moveSpeed);
+            d.moveSpeed = c.value("move_speed", (d.dummy || d.npc) ? 0.0 : d.moveSpeed);
             d.aggroRadius = c.value("aggro_radius", d.aggroRadius);
             d.leashRadius = c.value("leash_radius", d.leashRadius);
             d.resetAfter = c.value("reset_after", d.resetAfter);

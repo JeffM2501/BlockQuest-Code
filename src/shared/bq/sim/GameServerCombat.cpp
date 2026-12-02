@@ -238,6 +238,13 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         if (!dst) return r;
         if (dstCreature->def->dummy) dst->vitals.health = std::max(1.0, dst->vitals.health); // dummies never die
     }
+    // A duel ends at 1 health: nobody dies in one (Stage 6A, docs/SOCIAL.md).
+    if (!dst->alive() && src && srcId != dstId && dst->isPlayer && src->isPlayer && dueling(srcId, dstId)) {
+        dst->vitals.health = 1.0;
+        Player* winner = playerByEntity(srcId);
+        if (Player* loser = playerByEntity(dstId)) endDuel(*loser, winner ? winner->name : std::string(), loser->name + " yields");
+        return r;
+    }
     if (!dst->alive()) killCombatant(dstId, srcId);
     return r;
 }
@@ -300,6 +307,11 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId) {
         if (credit) earners.push_back(credit);
         for (const auto& [id, t] : cr->threat)
             if (id != credit) earners.push_back(id);
+        // Party members near the kill share it (Stage 6A), whether or not they landed a hit.
+        for (size_t i = 0, n = earners.size(); i < n; ++i)
+            if (Player* p = playerByEntity(earners[i]))
+                for (Player* m : partyMembersNear(*p, 40.0f))
+                    if (std::find(earners.begin(), earners.end(), m->id) == earners.end()) earners.push_back(m->id);
         for (net::NetId id : earners)
             if (Player* p = playerByEntity(id); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f) grantXp(*p, cr->def->xp);
     }
@@ -507,6 +519,10 @@ void GameServer::activatePoiSpawners() {
                 if (m.type == StampMarkerType::DungeonPortal && m_content.dungeons.find(m.tag)) {
                     m_portals.push_back({glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), m.tag});
                     BQ_LOG_INFO("server", "portal to {} at {}, {}, {}", m.tag, m.pos.x, m.pos.y, m.pos.z);
+                    continue;
+                }
+                if (m.type == StampMarkerType::NpcAnchor && m_content.items.vendor(m.tag)) { // Stage 6A merchants
+                    spawnVendor(world, m.tag, glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), 0.0f);
                     continue;
                 }
                 if (m.type != StampMarkerType::MobSpawn || !m_cfg.poiCreatures) continue;

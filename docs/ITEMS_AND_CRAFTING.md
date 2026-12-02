@@ -4,7 +4,7 @@ Everything here is **server-authoritative**. Clients send `PlayerAction`s; the s
 changes the inventory, and replicates the result. The rules live in Shared (`bq/items/`), so the
 server, the client's preview UI and the tests use the same code.
 
-## Data (`assets/data/items/`, `assets/data/loot/`)
+## Data (`assets/data/items/`, `assets/data/loot/`, `assets/data/vendors/`)
 
 All `*.json` files in both folders are merged into one `ItemDatabase`. Each file may contain any of
 the sections below. Ids are global: stackable items and parts share one namespace because both
@@ -15,10 +15,11 @@ sit in inventory slots by id.
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
 | `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes |
 | `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script` |
-| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props) |
+| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props), `value` (gold; Stage 6A, defaults by category) |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
-| `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`) |
+| `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
+| `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
 
 **Validation** happens at load: every reference must resolve (materials → items, gear → parts,
 runes → affixes, props and stations → blocks, block `gather`/`loot` → items, blocks and tables),

@@ -3,6 +3,7 @@
 // Bump kProtocolVersion on any incompatible change. See docs/NETWORK_PROTOCOL.md.
 #include "bq/core/Types.h"
 
+#include <array>
 #include <optional>
 #include <span>
 #include <string>
@@ -11,7 +12,7 @@
 
 namespace bq::net {
 
-inline constexpr u32 kProtocolVersion = 7; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons
+inline constexpr u32 kProtocolVersion = 8; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -34,6 +35,8 @@ enum class DisconnectReason : u32 {
     Timeout = 5,
     ServerShutdown = 6,
     BadMessage = 7,
+    NameTaken = 8,     // v8: the name belongs to another account key
+    AlreadyOnline = 9, // v8: this character is already in the world
 };
 const char* nameOf(DisconnectReason r);
 
@@ -77,7 +80,17 @@ enum class MessageType : u8 {
     EncounterState = 52,
     CreatureYell = 53,
     DebugPath = 54,
+    // Stage 6A social and economy (SocialMessages.h), v8.
+    ChatSend = 60,
+    ChatMessage = 61,
+    PartyState = 62,
+    PartyInvite = 63,
+    TradeState = 64,
+    VendorStock = 65,
+    DuelState = 66,
 };
+
+inline constexpr size_t kAccountKeySize = 32;
 
 struct ClientHello {
     u32 protocolVersion = kProtocolVersion;
@@ -86,6 +99,10 @@ struct ClientHello {
     u8 streamRadius = 12;   // chunk columns the client wants streamed (server clamps)
     bool hasDebugSpawn = false; // honoured only by servers started with --allow-debug-spawn
     f32 debugSpawnX = 0.0f, debugSpawnZ = 0.0f;
+    // v8: the client's secret for this server (ADR-0023). The first key a name connects with
+    // claims it; later connections must present the same key. All zero = no key (refused when the
+    // server requires one).
+    std::array<u8, kAccountKeySize> accountKey{};
 };
 
 struct ServerWelcome {

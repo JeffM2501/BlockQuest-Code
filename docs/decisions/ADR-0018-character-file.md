@@ -1,6 +1,6 @@
 # ADR-0018: A JSON character file until SQLite
 
-**Status:** accepted (Stage 4, 2026-12-01)
+**Status:** superseded by ADR-0022 (Stage 6A): characters live in SQLite; these files are imported once.
 
 **Context.** Classes, levels and XP are pointless if a server restart forgets them, but the
 spec puts proper persistence (SQLite characters, inventories, region files) in Stage 6. Stage 3

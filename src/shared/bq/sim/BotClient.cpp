@@ -7,10 +7,17 @@
 
 #include <glm/geometric.hpp>
 
+#include "bq/core/Sha256.h"
+
 #include <algorithm>
 #include <cmath>
 
 namespace bq::sim {
+
+std::array<u8, net::kAccountKeySize> botAccountKey(std::string_view name) {
+    const std::string seed = "blockquest-bot:" + std::string(name);
+    return sha256({reinterpret_cast<const u8*>(seed.data()), seed.size()});
+}
 
 BotClient::BotClient(BotConfig cfg) : m_cfg(std::move(cfg)), m_rng(m_cfg.seed) {}
 
@@ -22,7 +29,12 @@ bool BotClient::start() {
     hello.hasDebugSpawn = true;
     hello.debugSpawnX = m_cfg.spawn.x;
     hello.debugSpawnZ = m_cfg.spawn.y;
+    hello.accountKey = m_cfg.accountKey ? *m_cfg.accountKey : botAccountKey(m_cfg.name);
     return m_conn.connect(m_cfg.host, m_cfg.port, hello);
+}
+
+void BotClient::sendChat(net::ChatChannel ch, const std::string& text, const std::string& target) {
+    m_conn.send(net::Channel::Control, net::encode(net::ChatSend{ch, target, text}), true);
 }
 
 void BotClient::stop() {
@@ -92,6 +104,33 @@ void BotClient::handle(const net::Packet& p) {
             break;
         case net::MessageType::ServerMessage:
             if (auto m = net::decodeServerMessage(p)) m_messages.push_back(m->text);
+            break;
+        case net::MessageType::ChatMessage:
+            if (auto m = net::decodeChatMessage(p)) {
+                m_chat.push_back(std::move(*m));
+                if (m_chat.size() > 512) m_chat.erase(m_chat.begin());
+            }
+            break;
+        case net::MessageType::PartyState:
+            if (auto m = net::decodePartyState(p)) {
+                if (m->members.empty()) m_party.reset();
+                else m_party = std::move(*m);
+            }
+            break;
+        case net::MessageType::PartyInvite:
+            if (auto m = net::decodePartyInvite(p)) m_partyInvite = *m;
+            break;
+        case net::MessageType::TradeState:
+            if (auto m = net::decodeTradeState(p)) m_trade = std::move(*m);
+            break;
+        case net::MessageType::VendorStock:
+            if (auto m = net::decodeVendorStock(p)) {
+                if (m->vendor == 0) m_vendor.reset();
+                else m_vendor = std::move(*m);
+            }
+            break;
+        case net::MessageType::DuelState:
+            if (auto m = net::decodeDuelState(p)) m_duel = *m;
             break;
         case net::MessageType::Snapshot:
             if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick)) {

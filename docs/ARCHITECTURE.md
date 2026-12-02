@@ -17,10 +17,11 @@ Executables never hard-code these paths. They go through the Asset Loader (see
 |---|---|---|---|---|
 | `enet`, `lua` | static lib | — | Win, Linux | vendored C sources |
 | `imgui` | static lib | SDL3 headers | Win | core + SDL3 / SDL_GPU backends |
-| `Shared` | static lib | enet, lua, glm, EnTT, sol2, json | Win, Linux | **never** includes SDL |
+| `Shared` | static lib | enet, lua, glm, EnTT, sol2, json, sqlite | Win, Linux | **never** includes SDL |
 | `Server` | console app | Shared | Win, Linux | headless dedicated server |
 | `Client` | console (Debug/Dev) / windowed (Release) | Shared, SDL3, imgui | Win | game client |
 | `Bots` | console app | Shared | Win, Linux | load-test harness: N simulated players over real ENet |
+| `Cooker` | console app | Shared | Win, Linux | packs `assets/` into `cache/packs/game.bqpak` for Release (Stage 6A) |
 | `Tests` | console app | Shared, doctest | Win, Linux | unit + loopback integration tests |
 | `Tools` | — | — | — | added in Stage 7 (or earlier per tool) |
 
@@ -32,7 +33,8 @@ hot-reload hooks), and **Release** (`BQ_SHIPPING`: packed assets). Our own code 
 
 ```
 shared/bq/
-  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Platform, JobSystem
+  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Sha256, Platform, JobSystem
+  persist/  Database (SQLite), IoThread, CharacterStore (accounts, characters, world state), RegionFile (Stage 6A)
   vfs/      VirtualPath, FileSource (Loose/Memory/Pack), Vfs, PathConfig, AssetSystem, FileWatcher
   schema/   Voxel, Chunk (compact storage), Stamp, Entity (EnTT components), Definitions
   world/    WorldCoords (+ VoxelSampler), VoxelShapes (shape geometry), BlockRegistry
@@ -43,19 +45,22 @@ shared/bq/
   sim/      GameServer (authoritative session; GameServerItems: actions, inventory/stats/appearance
             sync, Lua API; GameServerWorld: gathering, chests, props), ServerWorld, PlayerSim,
             Replication (AOI), ChunkStreamer, Prediction, Interpolation, EventBus, BotClient,
-            NodeIndex (bots: where nodes are)
+            NodeIndex (bots: where nodes are); Stage 4-6A: GameServerCombat / Abilities / AI /
+            Dungeons / Character / Social (chat, parties, duels) / Economy (gold, trades, vendors)
   net/      Protocol, GameMessages, ItemMessages (v4 gameplay), NetLibrary, ServerHost, ClientConnection
   items/    ItemData (materials, parts, gear, items, affixes, recipes, loot), Inventory, Crafting
             (crafting rules + stat pipeline)
   render/   AtlasPacker (PNG decode, atlas packing, block texture lookup; client uses it)
   script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
-  game/     GameContent (loads data defs, worldgen data and stamps; computes content hash)
+  game/     GameContent (loads data defs, worldgen data and stamps; computes content hash), AssetCooker
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
 bots/       main (load-test harness)
 client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars
             with gear boxes, player glow lights), GameplayUI (inventory, crafting, HUD, interaction),
+            CombatUI, DungeonUI, SocialUI (chat, party, trade, vendor, duel windows),
             world/ClientWorld (local or server-driven streaming), gpu/Renderer (sky, chunks,
             avatars, lights), EmbeddedAssets
+tools/cooker/ the asset cooker (Stage 6A)
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 

@@ -244,6 +244,7 @@ Packet encode(const CharacterState& m) {
         w.f32v(m.cooldowns[i].total);
     }
     w.f32v(m.globalCooldown);
+    w.u64v(m.gold);
     return p;
 }
 
@@ -271,6 +272,7 @@ std::optional<CharacterState> decodeCharacterState(std::span<const u8> p) {
         if (!finite(c.remaining) || !finite(c.total)) return std::nullopt;
     }
     m.globalCooldown = r->f32v();
+    m.gold = r->u64v();
     if (!finished(*r) || m.level == 0 || !finite(m.globalCooldown)) return std::nullopt;
     return m;
 }

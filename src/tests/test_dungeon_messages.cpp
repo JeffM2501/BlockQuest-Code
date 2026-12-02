@@ -11,7 +11,7 @@ using namespace bq;
 using namespace bq::net;
 
 TEST_CASE("v7 dungeon messages round-trip and reject garbage") {
-    CHECK(kProtocolVersion == 7);
+    CHECK(kProtocolVersion >= 7);
     RealmChange rc{9, 1234, RealmKind::Dungeon, "crypt", 0x1122334455667788ull, {1.5f, 2.0f, -3.5f}, "The Sunken Crypt"};
     auto p = encode(rc);
     auto back = decodeRealmChange(p);

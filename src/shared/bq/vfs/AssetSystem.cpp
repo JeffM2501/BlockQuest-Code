@@ -36,8 +36,14 @@ bool initAssetSystem(AssetSystem& out, const CommandLine& cli,
                 BQ_LOG_ERROR("vfs", "failed to open pack {}", e.path().generic_string());
             }
         }
-        if (!mountedPack)
-            BQ_LOG_WARN("vfs", "packed mode: no .bqpak in cache/packs, falling back to loose assets/");
+        if (!mountedPack) {
+            // Release runs from cooked packs (scripts\cook.ps1). Loose files only on request.
+            if (!cli.has("loose-assets")) {
+                BQ_LOG_ERROR("vfs", "no .bqpak in {}: run scripts/cook.ps1 (or pass --loose-assets)", (out.paths.cacheRoot / "packs").generic_string());
+                return false;
+            }
+            BQ_LOG_WARN("vfs", "--loose-assets: reading loose files from assets/");
+        }
     }
     if (!mountedPack) out.vfs.mount("assets", std::make_unique<LooseFileSource>(out.paths.assetsRoot), 0);
 

@@ -36,6 +36,17 @@ project "stb"
     local dir = path.join(BQ.ExtDir, "stb")
     files { path.join(dir, "stb_image_impl.c"), path.join(dir, "stb_image.h") }
 
+-- SQLite amalgamation (Stage 6 persistence, ADR-0022). Threadsafe build; the server uses one
+-- connection on its database thread.
+project "sqlite"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "sqlite")
+    files { path.join(dir, "sqlite3.c"), path.join(dir, "sqlite3.h") }
+    defines { "SQLITE_THREADSAFE=1", "SQLITE_DEFAULT_WAL_SYNCHRONOUS=1", "SQLITE_OMIT_LOAD_EXTENSION",
+              "SQLITE_OMIT_DEPRECATED", "SQLITE_DQS=0" }
+
 if os.target() == "windows" then
 project "imgui"
     kind "StaticLib"

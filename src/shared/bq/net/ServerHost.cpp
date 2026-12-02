@@ -114,10 +114,15 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 ser
             reject(peer, DisconnectReason::ServerFull, "server is full");
             return;
         }
-        client.active = true;
         client.clientId = m_nextClientId++;
         client.name = hello->playerName.empty() ? std::format("player{}", client.clientId) : hello->playerName;
         client.hello = *hello;
+        if (onValidateHello)
+            if (auto refusal = onValidateHello(client)) {
+                reject(peer, refusal->reason, refusal->message);
+                return;
+            }
+        client.active = true;
         m_peerById[client.clientId] = peer;
 
         ServerWelcome welcome;

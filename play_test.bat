@@ -5,6 +5,8 @@ rem Stage 4: a combat arena (training dummies, brutes) is a little east of spawn
 rem on (Character window, P: levels, class reset, spawn creatures).
 rem Stage 5: a portal to the Sunken Crypt stands a few metres north-west of spawn (walk into it;
 rem a second client that steps in within 10 s joins you). Camps and ruins have creatures.
+rem Stage 6A: progress is saved in cache\server\world_<seed> (stop the server and start it again:
+rem you keep everything). Two merchants stand a few metres south-west of spawn. Enter opens chat.
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself
@@ -27,7 +29,7 @@ if errorlevel 1 (
 set "BIN=%~dp0..\cache\build\bin\Dev-x64"
 
 echo Starting server...
-start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths %KIT%
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths --dev-vendors %KIT%
 
 rem Give the server a moment to load content and open the port.
 timeout /t 3 /nobreak >nul

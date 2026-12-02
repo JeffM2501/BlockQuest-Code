@@ -171,7 +171,7 @@ void ClientApp::onGameplayKey(int key) {
         return;
     }
     if (key == SDLK_E) {
-        interact(true);
+        if (!interactWithNpc()) interact(true);
         return;
     }
     if (key == SDLK_X) {
@@ -856,6 +856,7 @@ void ClientApp::drawGameplayHud(const FrameView& view) {
     }
     drawCombatHud(view);
     drawDungeonHud(view);
+    drawSocialHud(view);
     drawActionBar();
     drawInventoryWindow();
     drawCraftingWindow();

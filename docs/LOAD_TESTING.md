@@ -40,7 +40,20 @@ Overworld POIs have creatures now in every load test (`--no-poi-creatures` turns
 summary reports how many bots ended in how many instances.
 
 ```powershell
-scriptsun_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon
+scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon
+```
+
+Stage 6A adds `-Social` and `-Restart`, and every run now uses a fresh data folder
+(`loadtest-<time>-data`):
+- `-Social`: bots form parties of four, send a chat line every 20-40 s (party chat once in a party),
+  and pairs walk together and trade their first bag items.
+- `-Restart`: the server stops cleanly halfway (`--run-seconds`, saving everything), a new server
+  starts on the same data folder, and the bots (`--reconnect`) reconnect. Each bot checks it got
+  back the level, gold and item count it had: the bot summary's `PASS persistence` / `FAIL
+  persistence` line counts toward the result. Both servers' summaries are judged.
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon -Social -Restart
 ```
 
 `-StreamFull` re-runs with every chunk sent as data. That's the worst case for the full-data path,

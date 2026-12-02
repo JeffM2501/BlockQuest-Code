@@ -96,7 +96,7 @@ bool ClientApp::handleDungeonMessage(net::MessageType type, const net::Packet& p
         case net::MessageType::DebugPath:
             if (auto m = net::decodeDebugPath(p)) g.debugPaths[m->creature] = {m->points, m_frameTime + 3.0};
             return true;
-        default: return false;
+        default: return handleSocialMessage(type, p);
     }
 }
 

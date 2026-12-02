@@ -1,0 +1,144 @@
+# Persistence (Stage 6A)
+
+Players keep their progress across server restarts. Everything a server saves lives in one data
+folder per world:
+
+```
+cache/server/world_<seed>/
+    game.db        SQLite: accounts, characters, inventories, gear, world timers and props
+    game.db-wal    SQLite's write-ahead log (part of the database while the server runs)
+    regions/       binary region files: the overworld's edited columns
+        r.<rx>.<rz>.bqr
+```
+
+**Server flags:**
+- `--data-dir DIR` picks another folder.
+- `--no-save` runs with nothing read or written (the old in-memory behaviour).
+
+**Code:**
+- `bq/persist/`: `Database`, `IoThread`, `CharacterStore`, `RegionFile`;
+- `GameServerCharacter.cpp` (characters);
+- `GameServerWorld.cpp` (world).
+
+## The database (ADR-0022)
+
+SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_version`;
+`store::migrate` brings older files up step by step and refuses a newer file.
+
+| Table | Holds |
+|---|---|
+| `accounts` | `name` (folded, the key), `display`, `key_hash`, `salt`, `created`, `last_login` |
+| `characters` | per account: class, spec, level, xp, gold, position + yaw, action bar (JSON), `inventory_saved` |
+| `inventory` | per account and slot (0-35 bag, 100-108 equipment): a stack (`item`, `variant`, `count`) or gear (`gear_uid`, `gear`, `parts` JSON, `affixes` JSON, `upgrade`) |
+| `world_timers` | overworld regrowing nodes and refilling chests: cell, from / to voxel, seconds left |
+| `world_props` | placed props: cell, owner, item, the voxel they replaced |
+| `meta` | `next_gear_uid`, `imported_stage4` |
+
+**Who touches it:**
+- **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The
+  tick never waits on disk.
+- **Reads** happen at join, on the tick thread, through a second connection: one character and its
+  inventory is a few indexed queries, well under a millisecond. WAL mode lets them run while the
+  I/O thread writes.
+- **The newest copy** of every character touched this session stays in memory
+  (`m_characters`). A player who reconnects before their last save is written still gets their
+  newest state.
+
+**When characters are saved:**
+- Changed characters are flushed together in one transaction every `saveInterval` (5 s).
+  - Inventory rows are rewritten only when the inventory changed.
+  - Every online character, position included, at least every 30 s.
+- **Right away:**
+  - logout;
+  - a level up;
+  - a completed trade (both traders in one transaction);
+  - shutdown: Ctrl+C and `--run-seconds` both save everything before exiting.
+
+**What a character keeps:** class, specialization, level, XP, gold, inventory and equipment
+(gear uids included), action bar, and where they stood.
+- In a dungeon, the overworld spot in front of the portal is saved instead: instances don't
+  outlive the server.
+- Health, mana and statuses aren't kept: you come back at full health.
+
+**Gear uids** come from one server-wide counter. It's saved as `meta.next_gear_uid` with every
+flush, and restored as at least one more than the largest uid stored, so a uid is never reused.
+
+**Re-validation.** Saved data is checked against today's content on load:
+- items, parts and gear templates the data no longer has are dropped (with a log line);
+- unknown classes are cleared;
+- levels are clamped.
+
+**Stage 4 character files.** `cache/server/characters/*.json` (ADR-0018) are imported once:
+- each becomes an unclaimed account;
+- the first key that connects with that name claims it;
+- an imported character has no inventory saved yet, so it gets the starter kit.
+
+## Accounts and keys (ADR-0023)
+
+There are no passwords. A name belongs to the first client key that used it.
+- **The client** makes 32 random bytes the first time it connects to a host and port, and keeps
+  them in `cache/client/identity/<host>_<port>.key`. `--key-file` overrides the path.
+- **The server** stores `SHA-256(salt + key)` with a random salt.
+- **Refusals:**
+  - a different key for a claimed name is refused with `NameTaken`;
+  - a second connection for a character already in the world is refused with `AlreadyOnline`.
+- Names compare without case (`Keeper` and `KEEPER` are one account).
+- **This is not authentication:**
+  - the key travels unencrypted;
+  - anyone who copies the key file is that player.
+
+  A real login comes later.
+
+## Region files (ADR-0024)
+
+**What's saved.** Only edited overworld columns are saved, and only their edited chunks, as the
+standard chunk blob (SCHEMAS.md). Everything else regenerates from the seed.
+
+**Format** (`r.<rx>.<rz>.bqr`, 32 × 32 columns each):
+
+```
+"BQRG" u16 version (1) u16 flags i32 rx i32 rz u32 columnCount
+column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
+                      chunk[chunkCount] { u8 row (0 = bottom), u32 size, u8 blob[size] } }
+```
+
+**Writing:**
+- `ServerWorld::setVoxel` marks the column dirty.
+- Every 5 s, `flushWorld` hands the dirty columns' edited chunks to the I/O thread. The timers and
+  props go with them.
+- The I/O thread reads each affected region file, replaces those columns, and writes the whole
+  region to a temporary file, then renames it over the old one. A crash leaves the old file or
+  the new one, never half of one.
+- A corrupt region file is renamed to `.corrupt` and rebuilt from what the server has.
+
+**Loading:**
+- At startup the server reads every region file's columns.
+- When `require` first needs one of them, the job worker generates the column as usual, then lays
+  the saved chunks over it. It keeps the saved version and stays pinned (edited).
+- Clients already get edited columns as full data (ADR-0009), so nothing changes for them.
+
+**Timers and props** are saved with the world:
+- loaded timers count down from the server's first tick;
+- props keep their owner, so only they can pick them up.
+
+**Dungeon instances** are never saved.
+
+## Backups and restore
+
+- Stop the server (Ctrl+C) before copying the data folder. It saves and closes the database on
+  the way out.
+- To back up a running server, use SQLite's online backup (`sqlite3 game.db ".backup copy.db"`)
+  and copy `regions/`. Region files are only ever replaced whole, so copying them is safe.
+- To restore, put the folder back. To start a world over, delete it.
+
+## Tests
+
+| File | Covers |
+|---|---|
+| `test_database.cpp` | SHA-256 vectors; schema create / migrate, a newer schema refused, a corrupt file refused; characters with stacks and gear round-trip; inventory rewritten only when asked; a failing batch rolls back entirely; meta; timers and props; Stage 4 import; `IoThread` ordering and flush |
+| `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
+| `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
+| `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
+
+**Load:** `run_load_test.ps1 -Restart` restarts the server halfway through a 128-bot run. The bots
+reconnect and check their level, gold and items (LOAD_TESTING.md).

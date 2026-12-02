@@ -16,6 +16,8 @@ const char* nameOf(DisconnectReason r) {
         case DisconnectReason::Timeout: return "Timeout";
         case DisconnectReason::ServerShutdown: return "ServerShutdown";
         case DisconnectReason::BadMessage: return "BadMessage";
+        case DisconnectReason::NameTaken: return "NameTaken";
+        case DisconnectReason::AlreadyOnline: return "AlreadyOnline";
     }
     return "Unknown";
 }
@@ -46,6 +48,7 @@ Packet encode(const ClientHello& m) {
     w.u8v(m.hasDebugSpawn ? 1 : 0);
     w.f32v(m.debugSpawnX);
     w.f32v(m.debugSpawnZ);
+    w.bytes(m.accountKey);
     return p;
 }
 
@@ -83,7 +86,8 @@ std::optional<MessageType> peekType(std::span<const u8> packet) {
     const bool items = t >= static_cast<u8>(MessageType::PlayerAction) && t <= static_cast<u8>(MessageType::ActionBarState);
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
     const bool dungeon = t >= static_cast<u8>(MessageType::RealmChange) && t <= static_cast<u8>(MessageType::DebugPath);
-    if (!handshake && !game && !items && !combat && !dungeon) return std::nullopt;
+    const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::DuelState);
+    if (!handshake && !game && !items && !combat && !dungeon && !social) return std::nullopt;
     return static_cast<MessageType>(t);
 }
 
@@ -105,6 +109,7 @@ std::optional<ClientHello> decodeClientHello(std::span<const u8> packet) {
     m.hasDebugSpawn = dbg == 1;
     m.debugSpawnX = r->f32v();
     m.debugSpawnZ = r->f32v();
+    r->bytes(m.accountKey);
     if (!r->ok() || r->remaining() != 0 || m.playerName.size() > kMaxPlayerNameLength || dbg > 1) return std::nullopt;
     if (!std::isfinite(m.debugSpawnX) || !std::isfinite(m.debugSpawnZ)) return std::nullopt;
     return m;

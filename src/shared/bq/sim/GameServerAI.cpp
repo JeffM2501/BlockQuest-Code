@@ -201,7 +201,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     const glm::vec3 eye = c.position + glm::vec3(0.0f, c.size.y * 0.85f, 0.0f);
     auto valid = [&](net::NetId id, float maxDist) -> const Combatant* {
         const Combatant* t = combatantOf(id);
-        if (!t || !t->isPlayer || !t->alive() || t->realm != c.realm) return nullptr;
+        if (!t || !t->isPlayer || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr; // npcs pick no fights
         if (glm::length(t->position - c.position) > maxDist) return nullptr;
         return t;
     };

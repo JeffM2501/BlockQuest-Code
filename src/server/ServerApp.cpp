@@ -6,6 +6,8 @@
 #include "bq/worldgen/WorldPreview.h"
 
 #include <algorithm>
+#include <filesystem>
+#include <format>
 #include <map>
 #include <thread>
 
@@ -67,8 +69,13 @@ bool ServerApp::init() {
     gc.streamFull = m_cli.has("stream-full");
     gc.testEdits = m_cli.has("test-edits");
     gc.vfs = &m_assets.vfs;
-    gc.characterDir = m_assets.paths.cacheRoot / "server" / "characters";
-    gc.legacyActionBarDir = m_assets.paths.cacheRoot / "server" / "actionbars";
+    // Stage 6A persistence: one data folder per world seed (docs/PERSISTENCE.md). --no-save runs
+    // without one (nothing is read or written); --data-dir picks another folder.
+    if (!m_cli.has("no-save")) {
+        gc.dataDir = m_cli.has("data-dir") ? std::filesystem::path(m_cli.getOr("data-dir", ""))
+                                           : m_assets.paths.cacheRoot / "server" / std::format("world_{}", m_worldSeed);
+        gc.legacyCharacterDir = m_assets.paths.cacheRoot / "server" / "characters";
+    }
     // The arena is test content (load tests run Release), so every build accepts it.
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
@@ -78,6 +85,7 @@ bool ServerApp::init() {
     gc.devCommands = m_cli.has("dev-commands");
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.debugPaths = m_cli.has("debug-paths");
+    gc.devVendors = m_cli.has("dev-vendors");
 #endif
 #if !defined(BQ_SHIPPING)
     gc.scriptHotReload = !m_cli.has("no-hot-reload");
@@ -85,6 +93,7 @@ bool ServerApp::init() {
     gc.demoGear = m_cli.has("demo-gear");
     gc.spawnStations = m_cli.has("spawn-stations");
 #endif
+    BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
                 gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 

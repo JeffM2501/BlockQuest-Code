@@ -52,7 +52,11 @@ an error at registration, so typos fail loudly.
 | `OnRoomCleared` | `dungeon, instance, room` | the last spawned creature of a dungeon room dies (Stage 5) |
 | `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts and the room seals (Stage 5) |
 | `OnBossDefeated`, `OnDungeonCleared` | `dungeon, instance` (+ `boss`) | the boss dies (Stage 5) |
-| `OnPOIDiscovered`, `OnNpcInteracted` | — | reserved |
+| `OnNpcInteracted` | `player, npc` (vendor id) | a merchant's window opens (Stage 6A) |
+| `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes (Stage 6A) |
+| `OnDuelEnd` | `winner ("" = none), reason, a, b` | a duel ends (Stage 6A) |
+| `OnChat` | `player, channel, text, drop` | **called at once**, before the message goes out: a handler may rewrite `text` or set `drop = true` (Stage 6A, SOCIAL.md) |
+| `OnPOIDiscovered` | — | reserved |
 
 Events are notifications. To change a result as it happens, use a hook.
 

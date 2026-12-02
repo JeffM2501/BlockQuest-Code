@@ -84,6 +84,7 @@ struct CharacterState {
     std::vector<u32> abilities;          // known ability hashes
     std::vector<CooldownEntry> cooldowns; // running cooldowns (the client counts them down)
     f32 globalCooldown = 0.0f;            // remaining
+    u64 gold = 0;                         // v8
 };
 
 inline constexpr size_t kMaxCombatEventsPerMessage = 64;

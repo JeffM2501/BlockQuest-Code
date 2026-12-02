@@ -63,7 +63,9 @@ the sentinel voxel `kStampKeepVoxel` (material 4095, shape Empty).
 Markers are gameplay anchors: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`,
 `dungeon_portal`, `custom`, `interactive` (Stage 5). `pos` is a local voxel inside `size`. Placed
 markers are transformed (rotated + translated) to world positions with `PlacedStamp::markers()`.
-Stage 1 lists them in the client overlay ("Points of interest → Markers").
+Stage 1 lists them in the client overlay ("Points of interest → Markers"). Since Stage 6A an
+`npc_anchor` whose `tag` is a vendor id (`assets/data/vendors`) gets that merchant standing on it
+(SOCIAL.md).
 
 What the markers do:
 

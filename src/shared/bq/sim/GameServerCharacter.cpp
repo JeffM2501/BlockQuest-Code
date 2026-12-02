@@ -1,14 +1,19 @@
-// GameServer, Stage 4 characters: class, specialization, level and XP, the abilities they grant,
-// and the character file (ADR-0018) that also holds the action bar (ADR-0015).
-// See docs/CLASSES_AND_ABILITIES.md.
+// GameServer characters: class, specialization, level and XP, the abilities they grant
+// (docs/CLASSES_AND_ABILITIES.md), and saving them with their inventory, gold and position to the
+// game database (Stage 6A, docs/PERSISTENCE.md).
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/core/Sha256.h"
+#include "bq/persist/IoThread.h"
 #include "bq/items/Crafting.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
+#include <ctime>
+#include <format>
 #include <cctype>
 #include <fstream>
 #include <sstream>
@@ -19,14 +24,6 @@ namespace {
 
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
-
-std::optional<std::string> readFile(const std::filesystem::path& path) {
-    std::ifstream f(path, std::ios::binary);
-    if (!f) return std::nullopt;
-    std::stringstream ss;
-    ss << f.rdbuf();
-    return ss.str();
-}
 
 // Weapon basic attacks every character knows.
 constexpr const char* kBasics[] = {"strike", "shoot", "bolt"};
@@ -41,51 +38,111 @@ static std::vector<const AbilityDef*> barAbilities(const std::vector<const Abili
     return out;
 }
 
-// ---- persistence ------------------------------------------------------------------------------
+// ---- persistence (docs/PERSISTENCE.md) --------------------------------------------------------
 
-std::filesystem::path GameServer::characterPath(const std::filesystem::path& dir, const std::string& name) const {
-    // Names are player-chosen: keep a safe file name (letters, digits, - and _).
-    std::string file;
-    for (char ch : name.substr(0, 48)) file += (std::isalnum(static_cast<unsigned char>(ch)) || ch == '-' || ch == '_') ? ch : '_';
-    if (file.empty()) file = "player";
-    return dir / (file + ".json");
+void GameServer::openDatabase() {
+    if (m_cfg.dataDir.empty()) return;
+    const auto file = m_cfg.dataDir / "game.db";
+    const auto legacy = m_cfg.legacyCharacterDir;
+    bool migrated = false;
+    m_io = std::make_unique<persist::IoThread>(file, [&](persist::Database& db) {
+        migrated = persist::store::migrate(db);
+        if (!migrated) {
+            db.close();
+            return;
+        }
+        if (!legacy.empty() && !persist::store::meta(db, "imported_stage4")) {
+            persist::store::importJsonCharacters(db, legacy);
+            persist::store::setMeta(db, "imported_stage4", "1");
+        }
+    });
+    m_dbRead = std::make_unique<persist::Database>();
+    if (!m_io->ok() || !migrated || !m_dbRead->open(file)) {
+        BQ_LOG_ERROR("server", "game database {} unusable: progress will NOT be saved", file.generic_string());
+        m_io.reset();
+        m_dbRead.reset();
+        return;
+    }
+    for (auto& a : persist::store::loadAccounts(*m_dbRead)) m_accounts[a.key] = std::move(a);
+    u64 next = persist::store::maxGearUid(*m_dbRead) + 1;
+    if (auto m = persist::store::meta(*m_dbRead, "next_gear_uid")) next = std::max<u64>(next, std::strtoull(m->c_str(), nullptr, 10));
+    m_nextGearUid = std::max(m_nextGearUid, next);
+    m_gearUidSaved = m_nextGearUid;
+    BQ_LOG_INFO("server", "game database {}: {} account(s)", file.generic_string(), m_accounts.size());
+}
+
+std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::ConnectedClient& c) {
+    const std::string key = persist::foldName(c.name);
+    auto it = m_accounts.find(key);
+    const bool claimed = it != m_accounts.end() && !it->second.keyHash.empty();
+    // The key first: a stranger learns only that the name is taken, not whether its owner is online.
+    if (claimed && persist::hashAccountKey(it->second.salt, c.hello.accountKey) != it->second.keyHash)
+        return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
+    for (const auto& [_, p] : m_players)
+        if (p.account == key) return net::ServerHost::Refusal{net::DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
+    if (claimed) return std::nullopt;
+    // A new name, or an unclaimed (imported) one: the first key claims it.
+    std::array<u8, 16> saltBytes{};
+    if (!secureRandomBytes(saltBytes))
+        for (u8& b : saltBytes) b = static_cast<u8>(rollCount(0, 255));
+    const bool existed = it != m_accounts.end();
+    persist::AccountRecord a = existed ? it->second : persist::AccountRecord{key, c.name, {}, {}, 0, 0};
+    a.salt = toHex(saltBytes);
+    a.keyHash = persist::hashAccountKey(a.salt, c.hello.accountKey);
+    a.created = a.created ? a.created : static_cast<i64>(std::time(nullptr));
+    m_accounts[key] = a;
+    if (m_io) m_io->post([a](persist::Database& db) { persist::store::upsertAccount(db, a); });
+    BQ_LOG_INFO("server", "{}: account {}", c.name, existed ? "claimed" : "created");
+    return std::nullopt;
 }
 
 void GameServer::loadCharacter(Player& p) {
     const CombatDatabase& cdb = m_content.combat;
     p.barSent = false;
     p.characterSent = false;
+    p.account = persist::foldName(p.name);
+    std::optional<persist::CharacterRecord> rec;
+    if (auto it = m_characters.find(p.account); it != m_characters.end()) rec = it->second;
+    else if (m_dbRead) rec = persist::store::loadCharacter(*m_dbRead, p.account);
+
     std::optional<ActionBar> bar;
-    bool found = false;
-    if (auto it = m_characters.find(p.name); it != m_characters.end()) {
-        p.cls = it->second.cls;
-        p.spec = it->second.spec;
-        p.level = it->second.level;
-        p.xp = it->second.xp;
-        bar = it->second.bar;
-        found = true;
-    } else if (!m_cfg.characterDir.empty()) {
-        if (auto text = readFile(characterPath(m_cfg.characterDir, p.name))) {
-            const auto j = nlohmann::json::parse(*text, nullptr, false);
-            if (!j.is_discarded() && j.is_object()) {
-                p.cls = j.value("class", std::string());
-                p.spec = j.value("spec", std::string());
-                p.level = j.value("level", 1);
-                p.xp = j.value("xp", 0u);
-                if (j.contains("action_bar")) bar = actionBarFromJson(j["action_bar"].dump(), m_content.items, &cdb);
-                found = true;
-                BQ_LOG_INFO("server", "{}: character loaded ({} {} level {})", p.name, p.cls.empty() ? "no class" : p.cls, p.spec, p.level);
-            } else {
-                BQ_LOG_WARN("server", "{}: unreadable character file, starting fresh", p.name);
+    if (rec) {
+        p.cls = rec->cls;
+        p.spec = rec->spec;
+        p.level = rec->level;
+        p.xp = rec->xp;
+        p.gold = rec->gold;
+        if (!rec->actionBar.empty()) bar = actionBarFromJson(rec->actionBar, m_content.items, &cdb);
+        if (rec->inventorySaved) {
+            // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
+            p.inv = Inventory();
+            for (const auto& [ref, content] : rec->inventory) {
+                if (!Inventory::valid(ref)) continue;
+                if (const auto* st = std::get_if<ItemStack>(&content)) {
+                    if (!m_content.items.item(st->item) && !m_content.items.part(st->item)) {
+                        BQ_LOG_WARN("server", "{}: dropping unknown saved item '{}'", p.name, st->item);
+                        continue;
+                    }
+                } else if (const auto* g = std::get_if<GearInstance>(&content)) {
+                    if (!m_content.items.gear(g->gear)) {
+                        BQ_LOG_WARN("server", "{}: dropping unknown saved gear '{}'", p.name, g->gear);
+                        continue;
+                    }
+                }
+                p.inv.set(ref, content);
             }
+            p.inventorySaved = true;
+            p.stationsPending = false; // a returning character keeps what it has
         }
+        if (rec->hasPosition && std::isfinite(rec->x) && std::isfinite(rec->y) && std::isfinite(rec->z)) {
+            p.sim.state.position = {rec->x, rec->y, rec->z};
+            p.sim.yaw = rec->yaw;
+            p.returnPos = p.sim.state.position;
+        }
+        BQ_LOG_INFO("server", "{}: character loaded ({} {} level {}, {} gold)", p.name, p.cls.empty() ? "no class" : p.cls, p.spec, p.level, p.gold);
+    } else {
+        p.level = std::max(1, m_cfg.startLevel);
     }
-    if (!found && !m_cfg.legacyActionBarDir.empty())
-        if (auto text = readFile(characterPath(m_cfg.legacyActionBarDir, p.name))) {
-            bar = actionBarFromJson(*text, m_content.items, &cdb); // Stage 3 action bar: migrate
-            if (bar) BQ_LOG_INFO("server", "{}: action bar migrated into the character file", p.name);
-        }
-    if (!found) p.level = std::max(1, m_cfg.startLevel);
 
     // Whatever was saved must still make sense with today's data.
     const ClassDef* c = cdb.cls(p.cls);
@@ -94,33 +151,67 @@ void GameServer::loadCharacter(Player& p) {
     if (!s || s->parent != p.cls) p.spec.clear();
     p.level = std::clamp(p.level, 1, cdb.progression().levelCap);
     recomputeKnown(p);
-    if (bar) {
-        p.bar = *bar;
-    } else {
-        p.bar = defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
-        saveCharacter(p);
-    }
+    p.bar = bar ? *bar : defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
+    p.inv.markAllDirty();
+    p.props = 0;
+    for (const auto& [_, prop] : m_realms.at(kOverworld)->props) p.props += prop.owner == p.name ? 1u : 0u;
+    // Every character is written once at join, so the row and its inventory exist from now on.
+    p.inventorySaved = true;
+    p.saveDirty = p.inventorySaveDirty = true;
 }
 
-void GameServer::saveCharacter(const Player& p) {
-    m_characters[p.name] = {p.cls, p.spec, p.level, p.xp, p.bar};
-    if (m_cfg.characterDir.empty()) return;
-    nlohmann::json j{{"version", 1}, {"class", p.cls}, {"spec", p.spec}, {"level", p.level}, {"xp", p.xp},
-                     {"action_bar", nlohmann::json::parse(actionBarToJson(p.bar))}};
-    std::error_code ec;
-    std::filesystem::create_directories(m_cfg.characterDir, ec);
-    const auto path = characterPath(m_cfg.characterDir, p.name);
-    const auto tmp = std::filesystem::path(path).concat(".tmp");
-    {
-        std::ofstream f(tmp, std::ios::binary | std::ios::trunc);
-        f << j.dump(2);
-        if (!f) {
-            BQ_LOG_WARN("server", "{}: could not write {}", p.name, tmp.generic_string());
-            return;
-        }
+persist::CharacterRecord GameServer::recordOf(const Player& p) const {
+    persist::CharacterRecord r;
+    r.cls = p.cls;
+    r.spec = p.spec;
+    r.level = p.level;
+    r.xp = p.xp;
+    r.gold = p.gold;
+    // In a dungeon the overworld spot to come back to is saved: instances don't outlive the server.
+    const glm::vec3 pos = p.realm == kOverworld ? p.sim.state.position : p.returnPos;
+    r.hasPosition = p.settled || p.realm != kOverworld;
+    r.x = pos.x;
+    r.y = pos.y;
+    r.z = pos.z;
+    r.yaw = p.sim.yaw;
+    r.actionBar = actionBarToJson(p.bar);
+    r.inventorySaved = p.inventorySaved;
+    for (int ref = 0; ref < kInventorySlots; ++ref)
+        if (!std::holds_alternative<std::monostate>(p.inv.at(ref))) r.inventory.emplace_back(ref, p.inv.at(ref));
+    for (int i = 0; i < kEquipSlots; ++i)
+        if (!std::holds_alternative<std::monostate>(p.inv.at(kEquipBase + i))) r.inventory.emplace_back(kEquipBase + i, p.inv.at(kEquipBase + i));
+    return r;
+}
+
+void GameServer::saveCharacter(Player& p, bool now) {
+    p.saveDirty = true;
+    if (now) flushCharacters(false);
+}
+
+void GameServer::flushCharacters(bool all) {
+    std::vector<persist::store::SaveRow> rows;
+    for (auto& [_, p] : m_players) {
+        if (p.account.empty() || (!all && !p.saveDirty && !p.inventorySaveDirty)) continue;
+        persist::store::SaveRow row{p.account, recordOf(p), p.inventorySaveDirty};
+        m_characters[p.account] = row.character;
+        p.saveDirty = p.inventorySaveDirty = false;
+        if (m_io) rows.push_back(std::move(row));
     }
-    std::filesystem::rename(tmp, path, ec); // replace in one step so a crash never leaves half a file
-    if (ec) BQ_LOG_WARN("server", "{}: could not save character: {}", p.name, ec.message());
+    m_lastFlush = m_now;
+    if (!m_io) return;
+    const u64 uid = m_nextGearUid;
+    if (rows.empty() && uid == m_gearUidSaved) return;
+    m_gearUidSaved = uid;
+    m_io->post([rows = std::move(rows), uid](persist::Database& db) {
+        if (!persist::store::saveCharacters(db, rows)) BQ_LOG_ERROR("db", "saving {} character(s) failed; will retry on the next change", rows.size());
+        persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
+    });
+}
+
+void GameServer::flushPersistence() {
+    flushCharacters(true);
+    flushWorld();
+    if (m_io) m_io->flush();
 }
 
 // ---- class, level, abilities ------------------------------------------------------------------
@@ -155,7 +246,7 @@ void GameServer::setLevel(Player& p, int level) {
     if (Combatant* c = combatantOf(p.id)) c->level = level;
     for (int l = before + 1; l <= level; ++l)
         m_events.emit(GameEvent::OnClassLevelUp, {{"player", static_cast<double>(p.id)}, {"class", p.spec.empty() ? p.cls : p.spec}, {"level", static_cast<double>(l)}});
-    saveCharacter(p);
+    saveCharacter(p, level != before); // a level up is written right away
 }
 
 void GameServer::grantXp(Player& p, u32 xp) {
@@ -195,6 +286,7 @@ void GameServer::sendCharacterState(Player& p) {
     for (const auto& [a, until] : p.cooldownUntil)
         if (until > m_now) s.cooldowns.push_back({ItemDatabase::hashId(a->id), static_cast<f32>(until - m_now), static_cast<f32>(a->cooldown)});
     s.globalCooldown = static_cast<f32>(std::max(0.0, p.gcdUntil - m_now));
+    s.gold = p.gold;
     m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
 }
 

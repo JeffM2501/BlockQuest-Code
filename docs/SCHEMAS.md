@@ -34,8 +34,8 @@ compression 1 (RLE): u32 runCount, run[runCount] { u16 length-1, u32 voxelBits }
 RLE is the default. A uniform chunk is about 30 bytes, against 128 KB raw. In memory, `Chunk` stores
 uniform / 8-bit palette / raw forms (see [WORLD_ENGINE.md](WORLD_ENGINE.md#chunk-storage)); this
 doesn't affect the format. The same blob is used for
-network chunk streaming (Stage 2) and region files (Stage 6). Region files wrap chunk blobs. They
-don't define a new voxel layout.
+network chunk streaming (Stage 2) and region files (Stage 6A). Region files wrap chunk blobs and
+don't define a new voxel layout: see PERSISTENCE.md for the `.bqr` format.
 
 ## Stamp (`schema/Stamp.h`)
 

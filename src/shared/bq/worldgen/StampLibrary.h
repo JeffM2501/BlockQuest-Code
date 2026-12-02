@@ -13,6 +13,7 @@
 #include "bq/schema/Stamp.h"
 
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -48,6 +49,13 @@ struct StampLoadResult {
 };
 StampLoadResult loadStamp(std::string_view jsonText, const BlockRegistry& blocks, const vfs::Vfs* vfs = nullptr,
                           std::string_view jsonVirtualPath = {});
+
+// Cooked stamp cache (Release packs, docs/VFS_AND_ASSETS.md): assets:/cooked/stamps/<id>.bqstamp
+// holds the body cooked from the stamp JSON plus that JSON's hash. A stale entry (the JSON
+// changed) is ignored and the layers are cooked as usual.
+std::string cookedStampPath(std::string_view id);
+std::vector<u8> encodeCookedStamp(std::string_view jsonText, const StampBody& body);
+bool stampFromCookedCache(std::span<const u8> data, std::string_view jsonText, glm::ivec3 size, StampBody& out);
 
 class StampLibrary {
 public:

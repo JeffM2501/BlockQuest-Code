@@ -6,6 +6,7 @@
 #include "bq/net/Protocol.h"
 
 #include <functional>
+#include <optional>
 #include <span>
 #include <string>
 #include <unordered_map>
@@ -57,6 +58,10 @@ public:
     // Called during the handshake, before ServerWelcome is sent: fill in game fields (entity id,
     // spawn). onClientJoined follows right after the welcome went out.
     std::function<void(const ConnectedClient&, ServerWelcome&)> onPrepareWelcome;
+    // Called before onPrepareWelcome with the client's name and hello filled in: return a
+    // reason and message to refuse it (name taken, already online), or nullopt to accept.
+    struct Refusal { DisconnectReason reason; std::string message; };
+    std::function<std::optional<Refusal>(const ConnectedClient&)> onValidateHello;
     std::function<void(const ConnectedClient&)> onClientJoined;
     std::function<void(const ConnectedClient&, DisconnectReason)> onClientLeft;
 

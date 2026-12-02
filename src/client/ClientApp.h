@@ -7,6 +7,7 @@
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/RealmGate.h"
+#include "bq/net/SocialMessages.h"
 #include "bq/physics/CharacterController.h"
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/Interpolation.h"
@@ -39,6 +40,7 @@ private:
     bool init();
     void shutdown();
     void connect();
+    std::array<u8, net::kAccountKeySize> accountKeyFor(const std::string& host, u16 port);
     void startWorld(u64 seed);
     void spawnAt(float x, float z);
     void teleportToPoi(int direction);
@@ -136,6 +138,18 @@ private:
     void enterRealm(const net::RealmChange& rc);
     bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
     void drawDungeonHud(const FrameView& view);
+    // Stage 6A social and economy (SocialUI.cpp; docs/SOCIAL.md).
+    bool handleSocialMessage(net::MessageType type, const net::Packet& p);
+    void drawSocialHud(const FrameView& view);
+    void drawChatWindow();
+    void drawPartyFrame();
+    void drawTradeWindow();
+    void drawVendorWindow();
+    void drawTargetActions();
+    void openChat(const std::string& prefill);
+    void runChatLine(const std::string& line);
+    bool interactWithNpc(); // E on a merchant: opens its window (true if one was in front of you)
+    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -298,6 +312,23 @@ private:
         std::deque<Yell> yells;
         struct PathView { std::vector<glm::vec3> points; double until = 0.0; };
         std::unordered_map<net::NetId, PathView> debugPaths;
+        // Stage 6A social and economy.
+        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text; };
+        std::deque<ChatLine> chat;
+        std::array<char, 256> chatInput{};
+        bool chatOpen = false, chatFocusNext = false, chatScroll = false;
+        int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world
+        std::string replyTo;              // last whisper from (/r)
+        std::optional<net::PartyState> party;
+        std::string partyInvite;          // inviter, empty = none
+        double partyInviteAt = 0.0;
+        std::optional<net::TradeState> trade;
+        int tradeGold = 0;
+        std::vector<int> tradeSlots;      // what we're offering (mirrors the server's echo)
+        std::optional<net::VendorStock> vendor;
+        int vendorTab = 0;
+        net::DuelState duel;
+        double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
     } m_game;
 };
 

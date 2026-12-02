@@ -91,8 +91,8 @@ proves they built the right thing:
 - **What's loaded:** only the simulation radius (5 × 5 columns) around each player is generated on
   the server, on `JobSystem` workers.
 - **Unloading:** columns unload 10 s after nobody needs them.
-- **Edits:** `setVoxel` bumps the column version and pins the column in memory. Stage 6 persists
-  pinned columns to region files.
+- **Edits:** `setVoxel` bumps the column version and pins the column in memory. Since Stage 6A the
+  edited chunks are saved to region files and come back pinned after a restart (PERSISTENCE.md).
 
 ## Realms (Stage 5, ADR-0019)
 

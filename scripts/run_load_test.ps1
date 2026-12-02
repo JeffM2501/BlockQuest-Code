@@ -8,6 +8,9 @@
 # them (casts, projectiles, statuses, combat events, creature AI).
 # Stage 5: -Dungeon puts a crypt portal near spawn; every other bot walks into it (portal groups of up
 # to 5 share an instance) and fights there, the rest fight in the overworld.
+# Stage 6A: -Social makes bots form parties of four, chat and trade. -Restart stops the server
+# halfway (a clean shutdown that saves everything), starts it again on the same data folder, and the
+# bots reconnect and check they kept their level, gold and items. Every run uses a fresh data folder.
 param(
     [int]$Bots = 128,
     [int]$Seconds = 120,
@@ -18,6 +21,8 @@ param(
     [switch]$DemoGear,
     [switch]$Combat,
     [switch]$Dungeon,
+    [switch]$Social,
+    [switch]$Restart,
     [int]$Port = 27015,
     [int]$Warmup = 20
 )
@@ -35,8 +40,9 @@ $prefix = Join-Path $logs "loadtest-$stamp"
 $ErrorActionPreference = 'Continue'
 
 # The DoD is N bots *plus* real clients, so leave room above the bot count.
-$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', ($Seconds + 15),
-    '--max-players', ($Bots + 8),
+$firstRun = if ($Restart) { [int]($Seconds / 2) } else { $Seconds + 15 }
+$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', $firstRun,
+    '--max-players', ($Bots + 8), '--data-dir', "$prefix-data",
     '--stats-warmup', $Warmup, '--stats-csv', "$prefix-server.csv", '--summary-out', "$prefix-server-summary.txt")
 if ($StreamFull) { $serverArgs += '--stream-full' }
 if ($Gather) { $serverArgs += '--starter-kit' }
@@ -51,6 +57,8 @@ $botArgs = @('--count', $Bots, '--connect', "127.0.0.1:$Port", '--seconds', $Sec
 if ($Gather) { $botArgs += '--gather' }
 if ($Combat) { $botArgs += '--combat' }
 if ($Dungeon) { $botArgs += '--dungeon' }
+if ($Social) { $botArgs += '--social' }
+if ($Restart) { $botArgs += '--reconnect' }
 $bot = Start-Process $botsExe -ArgumentList $botArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-bots.log" -RedirectStandardError "$prefix-bots.err.log"
 
@@ -62,7 +70,18 @@ if ($WithClient) {
         '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay') -PassThru `
         -RedirectStandardOutput "$prefix-client.log" -RedirectStandardError "$prefix-client.err.log"
 }
-Write-Host "Load test running: $Bots bots for $Seconds s ($Config$(if ($StreamFull) { ', stream-full' })$(if ($WithClient) { ', with observer client' })). Logs: $prefix-*"
+Write-Host "Load test running: $Bots bots for $Seconds s ($Config$(if ($StreamFull) { ', stream-full' })$(if ($WithClient) { ', with observer client' })$(if ($Restart) { ', restart halfway' })). Logs: $prefix-*"
+if ($Restart) {
+    # Second half: the same world and database, a fresh server process.
+    $srv.WaitForExit()
+    $second = $serverArgs.Clone()
+    $second[[array]::IndexOf($second, '--run-seconds') + 1] = $Seconds - $firstRun + 15
+    $second[[array]::IndexOf($second, '--stats-csv') + 1] = "$prefix-server2.csv"
+    $second[[array]::IndexOf($second, '--summary-out') + 1] = "$prefix-server2-summary.txt"
+    $second[[array]::IndexOf($second, '--stats-warmup') + 1] = 10
+    $srv = Start-Process $server -ArgumentList $second -PassThru -NoNewWindow `
+        -RedirectStandardOutput "$prefix-server2.log" -RedirectStandardError "$prefix-server2.err.log"
+}
 $bot.WaitForExit()
 if ($cli) { $cli.WaitForExit() }
 $srv.WaitForExit()
@@ -72,13 +91,14 @@ $report = [System.Text.StringBuilder]::new()
 [void]$report.AppendLine("$Bots bots, $Seconds s, $Config build, stream $(if ($StreamFull) { 'FULL' } else { 'hybrid' })$(if ($WithClient) { ', observer client' })")
 [void]$report.AppendLine('')
 $fail = 0
-foreach ($part in @('server', 'bots', 'client')) {
+foreach ($part in @('server', 'server2', 'bots', 'client')) {
+    if ($part -eq 'server2' -and -not $Restart) { continue }
     $f = "$prefix-$part-summary.txt"
     if (Test-Path $f) {
         $text = Get-Content $f -Raw
         [void]$report.AppendLine($text.TrimEnd())
         [void]$report.AppendLine('')
-        if ($part -eq 'server') { $fail += ([regex]::Matches($text, '(?m)^FAIL')).Count }
+        if ($part -ne 'client') { $fail += ([regex]::Matches($text, '(?m)^FAIL')).Count }
     } elseif ($part -ne 'client' -or $WithClient) {
         [void]$report.AppendLine("($part summary missing - see $prefix-$part.log)")
         $fail++

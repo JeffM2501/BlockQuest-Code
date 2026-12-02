@@ -23,6 +23,7 @@ inline constexpr double kSprintStaminaPerSecond = 6.0;
 struct Combatant {
     net::NetId id = 0;
     bool isPlayer = false;
+    bool npc = false;                 // vendors and other townsfolk: nobody's enemy, never hurt (Stage 6A)
     u32 clientId = 0;                 // players
     u32 realm = 0;                    // GameServer realm (0 = overworld)
     glm::vec3 position{0.0f};         // feet

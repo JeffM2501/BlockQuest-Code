@@ -3,6 +3,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/Hash.h"
 #include "bq/core/Log.h"
+#include "bq/persist/IoThread.h"
 #include "bq/script/ScriptHost.h"
 
 #include <algorithm>
@@ -44,7 +45,10 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w) { onJoin(c, w); };
     m_host.onClientJoined = [this](const net::ConnectedClient& c) { onJoined(c); };
     m_host.onClientLeft = [this](const net::ConnectedClient& c, net::DisconnectReason) { onLeft(c); };
+    m_host.onValidateHello = [this](const net::ConnectedClient& c) { return validateHello(c); };
     m_rngState = seed ^ 0xC0FFEE5EEDull;
+    openDatabase();
+    loadWorld();
     initGameplay();
 }
 
@@ -83,6 +87,7 @@ bool GameServer::start() { return m_host.start(m_cfg.host); }
 
 void GameServer::shutdown() {
     if (m_host.running()) m_host.shutdown();
+    flushPersistence(); // after the disconnects: everyone's last state is in
 }
 
 glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c) {
@@ -131,14 +136,27 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w) {
 }
 
 void GameServer::onJoined(const net::ConnectedClient& c) {
-    if (auto it = m_players.find(c.clientId); it != m_players.end())
+    if (auto it = m_players.find(c.clientId); it != m_players.end()) {
         realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
+        onSocialJoin(it->second);
+    }
 }
 
 void GameServer::onLeft(const net::ConnectedClient& c) {
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
+    onSocialLeave(it->second);
+    {
+        // Logging out writes the character now (and keeps the newest copy for a reconnect).
+        Player& p = it->second;
+        persist::store::SaveRow row{p.account, recordOf(p), true};
+        m_characters[p.account] = row.character;
+        if (m_io && !p.account.empty()) {
+            std::vector<persist::store::SaveRow> rows{std::move(row)};
+            m_io->post([rows = std::move(rows)](persist::Database& db) { persist::store::saveCharacters(db, rows); });
+        }
+    }
     realmOf(it->second).streamer->removeClient(c.clientId);
     removeCombatant(id);
     m_byEntity.erase(id);
@@ -169,6 +187,10 @@ void GameServer::handleMessages(double now) {
                 if (auto c = net::decodeCastRequest(m.data)) handleCast(it->second, *c);
                 else BQ_LOG_DEBUG("server", "client {}: malformed CastRequest", m.clientId);
                 break;
+            case net::MessageType::ChatSend:
+                if (auto c = net::decodeChatSend(m.data)) handleChat(it->second, *c);
+                else BQ_LOG_DEBUG("server", "client {}: malformed ChatSend", m.clientId);
+                break;
             case net::MessageType::ChunkRequest:
                 if (auto r = net::decodeChunkRequest(m.data)) realmOf(it->second).streamer->onChunkRequest(m.clientId, *r);
                 break;
@@ -198,6 +220,10 @@ void GameServer::tick(u64 tickIndex, double now) {
         m_trafficAtSecond = m_host.traffic();
     }
     const auto t0 = Clock::now();
+    if (m_timersRelative) { // timers loaded from disk count from now
+        for (auto& t : m_realms.at(kOverworld)->timers) t.at += now;
+        m_timersRelative = false;
+    }
     handleMessages(now);
 
     // ---- world: keep the simulation radius around every player loaded ---------------------------
@@ -247,6 +273,8 @@ void GameServer::tick(u64 tickIndex, double now) {
     tickCombat(now, static_cast<u32>(tickIndex));
     tickAbilities(now);
     tickDungeons(now);
+    tickSocial(now);
+    tickEconomy(now);
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
     for (auto& [_, p] : m_players) syncPlayerItems(p);
@@ -331,6 +359,14 @@ void GameServer::tick(u64 tickIndex, double now) {
     }
     m_host.flush();
     const auto t3 = Clock::now();
+
+    // ---- persistence: hand changed characters and world edits to the I/O thread ----------------
+    if (now - m_lastFlush >= m_cfg.saveInterval) {
+        const bool all = now - m_lastPositionSave >= m_cfg.positionSaveInterval;
+        if (all) m_lastPositionSave = now;
+        flushCharacters(all);
+        flushWorld();
+    }
 
     // ---- metrics ------------------------------------------------------------------------------
     m_tickMs.push_back(Seconds(t3 - t0).count() * 1000.0);

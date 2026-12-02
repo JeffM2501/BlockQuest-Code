@@ -17,6 +17,9 @@ const char* nameOf(GameEvent e) {
         case GameEvent::OnRoomCleared: return "OnRoomCleared";
         case GameEvent::OnBossPulled: return "OnBossPulled";
         case GameEvent::OnBossDefeated: return "OnBossDefeated";
+        case GameEvent::OnChat: return "OnChat";
+        case GameEvent::OnTrade: return "OnTrade";
+        case GameEvent::OnDuelEnd: return "OnDuelEnd";
         case GameEvent::Count: break;
     }
     return "?";

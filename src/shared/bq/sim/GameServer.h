@@ -9,6 +9,8 @@
 #include "bq/net/ItemMessages.h"
 #include "bq/net/ServerHost.h"
 #include "bq/net/CombatMessages.h"
+#include "bq/net/SocialMessages.h"
+#include "bq/persist/CharacterStore.h"
 #include "bq/sim/ChunkStreamer.h"
 #include "bq/sim/CombatState.h"
 #include "bq/sim/EventBus.h"
@@ -30,6 +32,7 @@
 
 namespace bq::vfs { class Vfs; }
 namespace bq::script { class ScriptHost; }
+namespace bq::persist { class IoThread; }
 
 namespace bq::sim {
 
@@ -49,11 +52,14 @@ struct GameServerConfig {
     double timerScale = 1.0;           // scales regrow / chest refill times (tests use small values)
     bool demoGear = false;             // Dev: every joining player wears a full gear set (visual QA)
     bool spawnStations = false;        // Dev play tests: put a workbench, forge and runeforge in front of each joining player
-    // Characters (class, level, XP, action bar) are saved here as <name>.json (ADR-0015,
-    // ADR-0018). Empty: kept in memory for the server's lifetime only (tests).
-    std::filesystem::path characterDir;
-    // Stage 3 saved only action bars, here; read once to migrate them into character files.
-    std::filesystem::path legacyActionBarDir;
+    // Stage 6 persistence (docs/PERSISTENCE.md): game.db (accounts, characters, inventories) and
+    // regions/ (world edits) live here. Empty: everything is kept in memory for the server's
+    // lifetime only (tests).
+    std::filesystem::path dataDir;
+    // Stage 4 character files (ADR-0018) imported into the database once.
+    std::filesystem::path legacyCharacterDir;
+    double saveInterval = 5.0;      // seconds between character flushes
+    double positionSaveInterval = 30.0; // every online character is saved at least this often
     // Stage 4 combat.
     bool combatArena = false;   // Dev: training dummies and brute spawners near world spawn
     int arenaCreatures = 0;     // load tests: this many more dummy / brute spawners in a ring around spawn
@@ -66,6 +72,8 @@ struct GameServerConfig {
     int maxInstances = 32;
     double instanceLinger = 60.0; // an empty instance is torn down after this long
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
+    // Stage 6A.
+    bool devVendors = false;    // Dev / play tests: a general trader and a smith a few metres from world spawn
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -99,6 +107,9 @@ public:
     // One fixed simulation step: inputs -> physics -> replication -> streaming.
     void tick(u64 tickIndex, double now);
     void shutdown();
+    // Writes every online character and world edit and waits for the disk (shutdown, tests).
+    void flushPersistence();
+    bool persistent() const { return m_io != nullptr; }
 
     size_t playerCount() const { return m_players.size(); }
     const net::ServerHost& host() const { return m_host; }
@@ -130,6 +141,10 @@ public:
     const DungeonLayout* layoutOf(u32 realmId) const;
     void debugTeleport(net::NetId player, const glm::vec3& pos); // within the player's realm
     void debugKill(net::NetId victim, net::NetId killer);
+    // Stage 6A test access.
+    void debugGiveGold(net::NetId player, u64 amount);
+    u64 goldOf(net::NetId player) const;
+    std::vector<net::NetId> vendors() const;
     std::vector<net::NetId> creatures() const;
     EventBus& events() { return m_events; }
     script::ScriptHost* scripts() { return m_scripts.get(); }
@@ -177,6 +192,42 @@ private:
         double gcdUntil = 0.0;
         bool characterSent = false;   // CharacterState goes out on the first sync and after changes
         ActiveCast cast;
+        // Stage 6A persistence.
+        std::string account;          // folded name: the accounts / characters key
+        u64 gold = 0;
+        bool saveDirty = false;       // character row changed since the last flush
+        bool inventorySaveDirty = false;
+        bool inventorySaved = false;  // the saved record has inventory rows (else the starter kit stands)
+        // Stage 6A social (GameServerSocial.cpp) and economy (GameServerEconomy.cpp).
+        u32 party = 0;
+        std::string partyInviteFrom;  // account of the newest pending invite
+        double partyInviteAt = -1.0;
+        u32 partySent = ~0u;          // party version last sent
+        std::string lastWhisperFrom;  // for /r
+        std::vector<double> chatTimes; // recent messages (rate limit)
+        double mutedUntil = 0.0;
+        struct Trade {
+            u32 partner = 0;          // clientId (0 = none)
+            bool incoming = false;    // they asked us (we answer with TradeRespond)
+            bool open = false;
+            double requestedAt = 0.0;
+            u64 gold = 0;
+            std::vector<int> slots;   // bag slots offered
+            bool accepted = false;
+            bool dirty = false;       // send TradeState at the end of the tick
+            std::string closedWhy;
+        } trade;
+        struct Duel {
+            u32 opponent = 0;         // clientId
+            net::DuelPhase phase = net::DuelPhase::None;
+            double requestedAt = 0.0, startsAt = 0.0, endsAt = 0.0;
+            glm::vec3 centre{0.0f};
+            bool dirty = false;
+        } duel;
+        net::NetId vendorOpen = 0;    // the vendor whose window is open
+        struct Buyback { SlotContent item; u32 price = 0; };
+        std::vector<Buyback> buyback; // newest last, at most kMaxBuyback
+        bool goldDirty = false;
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -191,8 +242,48 @@ private:
     void initPlayerItems(Player& p);
     // Characters (GameServerCharacter.cpp; docs/CLASSES_AND_ABILITIES.md).
     void loadCharacter(Player& p);
-    void saveCharacter(const Player& p);
-    std::filesystem::path characterPath(const std::filesystem::path& dir, const std::string& name) const;
+    // Marks the character for the next flush (and, with `now`, flushes right away: level ups,
+    // trades, boss rewards).
+    void saveCharacter(Player& p, bool now = false);
+    persist::CharacterRecord recordOf(const Player& p) const;
+    void flushCharacters(bool all);            // dirty players (all: every online player) -> I/O thread
+    std::optional<net::ServerHost::Refusal> validateHello(const net::ConnectedClient& c);
+    void openDatabase();
+    // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
+    struct Party {
+        u32 id = 0;
+        std::vector<std::string> members;               // accounts, in join order
+        std::unordered_map<std::string, std::string> names; // account -> display name
+        std::unordered_map<std::string, double> offlineSince;
+        std::string leader;
+        u32 version = 1;
+    };
+    void handleChat(Player& p, const net::ChatSend& m);
+    void sendChat(Player& to, net::ChatChannel ch, const std::string& from, const std::string& text, net::NetId fromEntity = 0, const std::string& whisperTo = {});
+    void systemChat(Player& to, const std::string& text) { sendChat(to, net::ChatChannel::System, {}, text); }
+    net::ActionResult runSocialAction(Player& p, const net::PlayerAction& a);
+    Player* playerByName(std::string_view name);
+    Party* partyOf(const Player& p);
+    void leaveParty(Player& p, const char* why);
+    void tickSocial(double now);
+    void sendPartyStates();
+    void onSocialJoin(Player& p);
+    void onSocialLeave(Player& p);
+    std::vector<Player*> partyMembersNear(const Player& p, float radius);
+    // Duels.
+    bool dueling(net::NetId a, net::NetId b) const;
+    void endDuel(Player& p, const std::string& winner, const std::string& why);
+    // Stage 6A economy (GameServerEconomy.cpp).
+    net::ActionResult runEconomyAction(Player& p, const net::PlayerAction& a);
+    void giveGold(Player& p, u64 amount);
+    bool takeGold(Player& p, u64 amount);
+    void closeTrade(Player& p, const std::string& why);
+    void sendTradeState(Player& p);
+    void sendVendorStock(Player& p, net::NetId vendor);
+    void tickEconomy(double now);
+    void spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
+    void flushWorld();
+    void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
     void recomputeKnown(Player& p);
     StatMap baseStatsFor(const Player& p) const; // game.json base + class / specialization at level
     void grantXp(Player& p, u32 xp);
@@ -294,6 +385,7 @@ private:
         std::vector<u32> members; // clientIds
         double launchAt = 0.0;
         double nextUpdate = 0.0;
+        std::vector<u32> pulled;  // party members brought along by their leader (may stand farther off)
     };
     std::vector<Portal> m_portals;
     std::vector<PortalGroup> m_portalGroups;
@@ -320,7 +412,9 @@ private:
     std::unordered_set<u64> m_activePois; // placement regions whose spawners exist
     int m_nextGroup = 1;
     void sendCombatTraffic();
-    bool hostile(const Combatant& a, const Combatant& b) const { return a.isPlayer != b.isPlayer; }
+    // Who may hurt whom (docs/SOCIAL.md): creatures and players, and players in a duel with each
+    // other. NPCs are nobody's enemy.
+    bool hostile(const Combatant& a, const Combatant& b) const;
 
     const GameContent& m_content;
     GameServerConfig m_cfg;
@@ -339,10 +433,24 @@ private:
     EventBus m_events;
     u64 m_nextGearUid = 1;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests
-    struct Prop { std::string owner; std::string item; Voxel replaced; }; // replaced: restored on pickup
+    struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;
-    struct CharacterRecord { std::string cls, spec; int level = 1; u32 xp = 0; ActionBar bar; };
-    std::unordered_map<std::string, CharacterRecord> m_characters; // by name: survives reconnects
+    // Persistence (GameServerCharacter.cpp). m_characters is the newest copy of every character
+    // touched this session (by account), so reconnects never read a row still waiting to be written.
+    std::unordered_map<std::string, persist::CharacterRecord> m_characters;
+    std::unordered_map<std::string, persist::AccountRecord> m_accounts; // by folded name
+    std::unique_ptr<persist::IoThread> m_io;      // writes (null: memory only)
+    std::unique_ptr<persist::Database> m_dbRead;  // loads at join
+    double m_lastFlush = 0.0, m_lastPositionSave = 0.0;
+    u64 m_gearUidSaved = 0;
+    bool m_worldSavedOnce = false;
+    bool m_timersRelative = false;
+    std::unordered_map<u32, Party> m_parties;
+    u32 m_nextParty = 1;
+    double m_lastPartyRefresh = 0.0;
+    struct VendorNpc { std::string vendor; std::vector<i32> stock; double restockedAt = 0.0; }; // stock left per item (-1 unlimited)
+    bool m_devVendorsPlaced = false;
+    std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile {
         u32 id = 0;
         net::NetId owner = 0;

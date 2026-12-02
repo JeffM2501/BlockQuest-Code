@@ -23,7 +23,8 @@
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
 | `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
 | `run_multi_client.ps1 -Count N [-Seconds S]` | Loopback server + N clients. Logs to `cache/logs`, and checks every client handshook and quit cleanly |
-| `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
+| `cook.ps1 [-Config Release]` | Packs `assets/` into `cache/packs/game.bqpak` for Release (also run by `build.ps1 -Config Release`) |
+| `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull] [-Combat] [-Dungeon] [-Social] [-Restart]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
 | `bench_client.ps1 [-Seconds 60] [-Driver vulkan]` | Release client benchmark (fly route, vsync off) → `cache/logs/bench_stage1.txt` |
 | `clean_cache.ps1 [-KeepTools]` | Deletes `cache/` contents |
@@ -43,13 +44,15 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
 `--dev-commands` (Character window Dev buttons: levels, class reset, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
-`--debug-paths` (Dev: send creature nav paths to clients for the F1 overlay)
+`--debug-paths` (Dev: send creature nav paths to clients for the F1 overlay) `--dev-vendors` (Dev: the two merchants near spawn)
+`--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
+`--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)

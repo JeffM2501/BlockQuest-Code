@@ -98,6 +98,9 @@ bool getSlot(BinaryReader& r, SlotContent& out) {
 
 } // namespace
 
+void writeSlotContent(BinaryWriter& w, const SlotContent& c) { putSlot(w, c); }
+bool readSlotContent(BinaryReader& r, SlotContent& out) { return getSlot(r, out); }
+
 const char* nameOf(ActionKind k) {
     switch (k) {
         case ActionKind::Move: return "move";
@@ -124,6 +127,23 @@ const char* nameOf(ActionKind k) {
         case ActionKind::ResetClass: return "reset_class";
         case ActionKind::LeaveInstance: return "leave_instance";
         case ActionKind::JoinInstance: return "join_instance";
+        case ActionKind::PartyInvite: return "party_invite";
+        case ActionKind::PartyRespond: return "party_respond";
+        case ActionKind::PartyLeave: return "party_leave";
+        case ActionKind::PartyKick: return "party_kick";
+        case ActionKind::PartyPromote: return "party_promote";
+        case ActionKind::TradeRequest: return "trade_request";
+        case ActionKind::TradeRespond: return "trade_respond";
+        case ActionKind::TradeOffer: return "trade_offer";
+        case ActionKind::TradeAccept: return "trade_accept";
+        case ActionKind::TradeCancel: return "trade_cancel";
+        case ActionKind::VendorOpen: return "vendor_open";
+        case ActionKind::VendorBuy: return "vendor_buy";
+        case ActionKind::VendorSell: return "vendor_sell";
+        case ActionKind::VendorBuyback: return "vendor_buyback";
+        case ActionKind::DuelRequest: return "duel_request";
+        case ActionKind::DuelRespond: return "duel_respond";
+        case ActionKind::DuelForfeit: return "duel_forfeit";
     }
     return "unknown";
 }

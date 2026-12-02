@@ -148,6 +148,7 @@ struct CreatureDef {
     double spellPower = 0.0, healingPower = 0.0;
     double patrolRadius = 0.0;    // wander around home when idle
     bool elite = false, boss = false;
+    bool npc = false;             // Stage 6A: townsfolk (vendors): no AI, nobody's enemy, can't be hurt
 };
 
 // What a `mob_spawn` marker (POI stamps, dungeon rooms) puts there: `count` creatures picked by

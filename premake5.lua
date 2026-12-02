@@ -109,6 +109,22 @@ project "Bots"
     bq_link_shared_deps()
 
 -------------------------------------------------------------------------------
+-- Cooker: packs assets/ into cache/packs/game.bqpak for Release (Windows + Linux).
+-------------------------------------------------------------------------------
+project "Cooker"
+    kind "ConsoleApp"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "tools/cooker/**.h"),
+        path.join(BQ.SrcDir, "tools/cooker/**.cpp"),
+    }
+    includedirs { path.join(BQ.SrcDir, "shared") }
+    links { "Shared" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+    debugdir (BQ.CodeDir)
+
+-------------------------------------------------------------------------------
 -- Tests: doctest runner for Shared systems (Windows + Linux).
 -------------------------------------------------------------------------------
 project "Tests"

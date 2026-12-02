@@ -3,6 +3,7 @@
 #include "EmbeddedAssets.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
+#include "bq/core/Sha256.h"
 #include "bq/worldgen/WorldPreview.h"
 
 #include <SDL3/SDL.h>
@@ -16,8 +17,11 @@
 #include <glm/matrix.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <charconv>
 #include <cmath>
+#include <filesystem>
+#include <format>
 #include <fstream>
 
 namespace bq::client {
@@ -202,12 +206,40 @@ void ClientApp::rebuildAtlas(bool initial) {
     }
 }
 
+// The secret that proves this client owns its name on a server (ADR-0023): 32 random bytes made
+// on first connect and kept in cache/client/identity/<host>_<port>.key. --key-file overrides the
+// path (several clients with different names on one machine can share the default file: the key
+// is per name on the server side, so sharing is harmless).
+std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string& host, u16 port) {
+    std::array<u8, net::kAccountKeySize> key{};
+    std::string safe;
+    for (char c : host) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-') ? c : '_';
+    const auto file = m_cli.has("key-file") ? std::filesystem::path(m_cli.getOr("key-file", ""))
+                                            : m_assets.paths.cacheRoot / "client" / "identity" / std::format("{}_{}.key", safe, port);
+    if (std::ifstream f(file, std::ios::binary); f) {
+        f.read(reinterpret_cast<char*>(key.data()), static_cast<std::streamsize>(key.size()));
+        if (f.gcount() == static_cast<std::streamsize>(key.size())) return key;
+    }
+    if (!secureRandomBytes(key)) {
+        BQ_LOG_ERROR("net", "no secure random source: cannot create an account key");
+        return key;
+    }
+    std::error_code ec;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out.write(reinterpret_cast<const char*>(key.data()), static_cast<std::streamsize>(key.size()));
+    if (!out) BQ_LOG_WARN("net", "could not save the account key to {}", file.generic_string());
+    else BQ_LOG_INFO("net", "new account key saved to {}", file.generic_string());
+    return key;
+}
+
 void ClientApp::connect() {
     net::ClientHello hello;
     hello.protocolVersion = m_protocolVersion;
     hello.contentHash = m_content.contentHash;
     hello.playerName = m_playerName;
     hello.streamRadius = static_cast<u8>(m_world->viewRadius());
+    hello.accountKey = accountKeyFor(m_host, m_port);
     // --spawn x,z asks for a debug spawn (honoured only by servers run with --allow-debug-spawn).
     if (auto spawn = m_cli.get("spawn"); spawn && spawn->find(',') != std::string::npos) {
         hello.hasDebugSpawn = true;
@@ -449,6 +481,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running) {
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
             else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
+            else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
+            else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));

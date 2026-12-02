@@ -1,0 +1,341 @@
+#include "bq/persist/CharacterStore.h"
+
+#include "bq/core/Log.h"
+#include "bq/core/Sha256.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <chrono>
+#include <fstream>
+#include <sstream>
+
+namespace bq::persist {
+
+std::string foldName(std::string_view name) {
+    std::string s(name);
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string hashAccountKey(std::string_view saltHex, std::span<const u8> key) {
+    std::vector<u8> buf(saltHex.begin(), saltHex.end());
+    buf.insert(buf.end(), key.begin(), key.end());
+    const auto d = sha256(buf);
+    return toHex(d);
+}
+
+namespace store {
+
+namespace {
+
+constexpr const char* kSchemaV1 = R"SQL(
+CREATE TABLE IF NOT EXISTS accounts (
+    name       TEXT PRIMARY KEY,
+    display    TEXT NOT NULL,
+    key_hash   TEXT NOT NULL DEFAULT '',
+    salt       TEXT NOT NULL DEFAULT '',
+    created    INTEGER NOT NULL DEFAULT 0,
+    last_login INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS characters (
+    account         TEXT PRIMARY KEY REFERENCES accounts(name) ON DELETE CASCADE,
+    class           TEXT NOT NULL DEFAULT '',
+    spec            TEXT NOT NULL DEFAULT '',
+    level           INTEGER NOT NULL DEFAULT 1,
+    xp              INTEGER NOT NULL DEFAULT 0,
+    gold            INTEGER NOT NULL DEFAULT 0,
+    has_pos         INTEGER NOT NULL DEFAULT 0,
+    x REAL NOT NULL DEFAULT 0, y REAL NOT NULL DEFAULT 0, z REAL NOT NULL DEFAULT 0, yaw REAL NOT NULL DEFAULT 0,
+    action_bar      TEXT NOT NULL DEFAULT '',
+    inventory_saved INTEGER NOT NULL DEFAULT 0,
+    saved_at        INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS inventory (
+    account  TEXT NOT NULL REFERENCES characters(account) ON DELETE CASCADE,
+    slot     INTEGER NOT NULL,
+    item     TEXT NOT NULL DEFAULT '',
+    variant  TEXT NOT NULL DEFAULT '',
+    count    INTEGER NOT NULL DEFAULT 0,
+    gear_uid INTEGER,
+    gear     TEXT,
+    parts    TEXT,
+    affixes  TEXT,
+    upgrade  INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account, slot)
+);
+CREATE INDEX IF NOT EXISTS inventory_gear_uid ON inventory(gear_uid);
+CREATE TABLE IF NOT EXISTS world_timers (
+    x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL,
+    from_bits INTEGER NOT NULL, to_bits INTEGER NOT NULL, remaining REAL NOT NULL
+);
+CREATE TABLE IF NOT EXISTS world_props (
+    x INTEGER NOT NULL, y INTEGER NOT NULL, z INTEGER NOT NULL,
+    owner TEXT NOT NULL, item TEXT NOT NULL, replaced INTEGER NOT NULL,
+    PRIMARY KEY (x, y, z)
+);
+CREATE TABLE IF NOT EXISTS meta (
+    key   TEXT PRIMARY KEY,
+    value TEXT NOT NULL
+);
+)SQL";
+
+i64 unixNow() {
+    return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
+}
+
+std::string partsToJson(const std::vector<GearPartInstance>& parts) {
+    nlohmann::json j = nlohmann::json::array();
+    for (const auto& p : parts) j.push_back({p.slot, p.part, p.material});
+    return j.dump();
+}
+
+std::vector<GearPartInstance> partsFromJson(const std::string& text) {
+    std::vector<GearPartInstance> out;
+    const auto j = nlohmann::json::parse(text, nullptr, false);
+    if (!j.is_array()) return out;
+    for (const auto& e : j)
+        if (e.is_array() && e.size() == 3 && e[0].is_string() && e[1].is_string() && e[2].is_string())
+            out.push_back({e[0].get<std::string>(), e[1].get<std::string>(), e[2].get<std::string>()});
+    return out;
+}
+
+std::string affixesToJson(const std::vector<std::string>& a) { return nlohmann::json(a).dump(); }
+
+std::vector<std::string> affixesFromJson(const std::string& text) {
+    std::vector<std::string> out;
+    const auto j = nlohmann::json::parse(text, nullptr, false);
+    if (j.is_array())
+        for (const auto& e : j)
+            if (e.is_string()) out.push_back(e.get<std::string>());
+    return out;
+}
+
+std::optional<std::string> readFile(const std::filesystem::path& p) {
+    std::ifstream f(p, std::ios::binary);
+    if (!f) return std::nullopt;
+    std::stringstream ss;
+    ss << f.rdbuf();
+    return ss.str();
+}
+
+} // namespace
+
+bool migrate(Database& db) {
+    const int v = db.userVersion();
+    if (v < 0) return false;
+    if (v > kGameSchemaVersion) {
+        BQ_LOG_ERROR("db", "game database schema v{} is newer than this server (v{})", v, kGameSchemaVersion);
+        return false;
+    }
+    if (v == kGameSchemaVersion) return true;
+    Transaction t(db);
+    if (!t.active()) return false;
+    // v0 -> v1: the first schema. Later versions add steps here, one per version.
+    if (v < 1 && !db.exec(kSchemaV1)) return false;
+    if (!db.setUserVersion(kGameSchemaVersion)) return false;
+    if (!t.commit()) return false;
+    BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
+    return true;
+}
+
+std::vector<AccountRecord> loadAccounts(Database& db) {
+    std::vector<AccountRecord> out;
+    auto s = db.prepare("SELECT name, display, key_hash, salt, created, last_login FROM accounts;");
+    while (s.step())
+        out.push_back({s.getText(0), s.getText(1), s.getText(2), s.getText(3), s.getInt(4), s.getInt(5)});
+    return out;
+}
+
+bool upsertAccount(Database& db, const AccountRecord& a) {
+    auto s = db.prepare(
+        "INSERT INTO accounts (name, display, key_hash, salt, created, last_login) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
+        "ON CONFLICT(name) DO UPDATE SET display = ?2, key_hash = ?3, salt = ?4, last_login = ?6;");
+    s.bind(1, a.key).bind(2, a.display).bind(3, a.keyHash).bind(4, a.salt);
+    s.bind(5, a.created ? a.created : unixNow()).bind(6, a.lastLogin);
+    return s.run();
+}
+
+bool touchLogin(Database& db, std::string_view key, i64 when) {
+    auto s = db.prepare("UPDATE accounts SET last_login = ?2 WHERE name = ?1;");
+    s.bind(1, key).bind(2, when);
+    return s.run();
+}
+
+std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey) {
+    auto s = db.prepare(
+        "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved "
+        "FROM characters WHERE account = ?1;");
+    s.bind(1, accountKey);
+    if (!s.step()) return std::nullopt;
+    CharacterRecord c;
+    c.cls = s.getText(0);
+    c.spec = s.getText(1);
+    c.level = static_cast<int>(s.getInt(2));
+    c.xp = static_cast<u32>(std::max<i64>(0, s.getInt(3)));
+    c.gold = static_cast<u64>(std::max<i64>(0, s.getInt(4)));
+    c.hasPosition = s.getInt(5) != 0;
+    c.x = static_cast<float>(s.getDouble(6));
+    c.y = static_cast<float>(s.getDouble(7));
+    c.z = static_cast<float>(s.getDouble(8));
+    c.yaw = static_cast<float>(s.getDouble(9));
+    c.actionBar = s.getText(10);
+    c.inventorySaved = s.getInt(11) != 0;
+
+    auto inv = db.prepare(
+        "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade FROM inventory WHERE account = ?1 ORDER BY slot;");
+    inv.bind(1, accountKey);
+    while (inv.step()) {
+        const int ref = static_cast<int>(inv.getInt(0));
+        if (!inv.isNull(5)) {
+            GearInstance g;
+            g.uid = static_cast<u64>(inv.getInt(4));
+            g.gear = inv.getText(5);
+            g.parts = partsFromJson(inv.getText(6));
+            g.affixes = affixesFromJson(inv.getText(7));
+            g.upgrade = static_cast<i32>(inv.getInt(8));
+            c.inventory.emplace_back(ref, std::move(g));
+        } else {
+            ItemStack st{inv.getText(1), inv.getText(2), static_cast<u32>(std::max<i64>(0, inv.getInt(3)))};
+            if (st.count > 0) c.inventory.emplace_back(ref, std::move(st));
+        }
+    }
+    return c;
+}
+
+bool saveCharacters(Database& db, std::span<const SaveRow> rows) {
+    if (rows.empty()) return true;
+    Transaction t(db);
+    if (!t.active()) return false;
+    auto up = db.prepare(
+        "INSERT INTO characters (account, class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, "
+        "inventory_saved, saved_at) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14) "
+        "ON CONFLICT(account) DO UPDATE SET class = ?2, spec = ?3, level = ?4, xp = ?5, gold = ?6, has_pos = ?7, x = ?8, "
+        "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14;");
+    auto clear = db.prepare("DELETE FROM inventory WHERE account = ?1;");
+    auto add = db.prepare(
+        "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);");
+    const i64 now = unixNow();
+    for (const SaveRow& row : rows) {
+        const std::string& key = row.account;
+        const CharacterRecord& c = row.character;
+        up.reset();
+        up.bind(1, key).bind(2, c.cls).bind(3, c.spec).bind(4, static_cast<i64>(c.level)).bind(5, static_cast<i64>(c.xp));
+        up.bind(6, static_cast<i64>(c.gold)).bind(7, static_cast<i64>(c.hasPosition ? 1 : 0));
+        up.bind(8, static_cast<double>(c.x)).bind(9, static_cast<double>(c.y)).bind(10, static_cast<double>(c.z));
+        up.bind(11, static_cast<double>(c.yaw)).bind(12, c.actionBar).bind(13, static_cast<i64>(c.inventorySaved ? 1 : 0)).bind(14, now);
+        if (!up.run()) return false;
+        if (!c.inventorySaved || !row.writeInventory) continue;
+        clear.reset();
+        clear.bind(1, key);
+        if (!clear.run()) return false;
+        for (const auto& [ref, content] : c.inventory) {
+            add.reset();
+            add.bind(1, key).bind(2, static_cast<i64>(ref));
+            if (const auto* st = std::get_if<ItemStack>(&content)) {
+                add.bind(3, st->item).bind(4, st->variant).bind(5, static_cast<i64>(st->count));
+                add.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0});
+            } else if (const auto* g = std::get_if<GearInstance>(&content)) {
+                add.bind(3, std::string_view()).bind(4, std::string_view()).bind(5, i64{1});
+                add.bind(6, static_cast<i64>(g->uid)).bind(7, g->gear).bind(8, partsToJson(g->parts));
+                add.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade));
+            } else {
+                continue;
+            }
+            if (!add.run()) return false;
+        }
+    }
+    return t.commit();
+}
+
+std::optional<std::string> meta(Database& db, std::string_view key) {
+    auto s = db.prepare("SELECT value FROM meta WHERE key = ?1;");
+    s.bind(1, key);
+    if (!s.step()) return std::nullopt;
+    return s.getText(0);
+}
+
+bool setMeta(Database& db, std::string_view key, std::string_view value) {
+    auto s = db.prepare("INSERT INTO meta (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = ?2;");
+    s.bind(1, key).bind(2, value);
+    return s.run();
+}
+
+u64 maxGearUid(Database& db) {
+    auto s = db.prepare("SELECT MAX(gear_uid) FROM inventory;");
+    return s.step() && !s.isNull(0) ? static_cast<u64>(s.getInt(0)) : 0;
+}
+
+bool saveWorldState(Database& db, std::span<const SavedTimer> timers, std::span<const SavedProp> props) {
+    Transaction t(db);
+    if (!t.active() || !db.exec("DELETE FROM world_timers; DELETE FROM world_props;")) return false;
+    auto ti = db.prepare("INSERT INTO world_timers (x, y, z, from_bits, to_bits, remaining) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+    for (const auto& tm : timers) {
+        ti.reset();
+        ti.bind(1, i64{tm.x}).bind(2, i64{tm.y}).bind(3, i64{tm.z}).bind(4, i64{tm.from}).bind(5, i64{tm.to}).bind(6, tm.remaining);
+        if (!ti.run()) return false;
+    }
+    auto pi = db.prepare("INSERT OR REPLACE INTO world_props (x, y, z, owner, item, replaced) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+    for (const auto& p : props) {
+        pi.reset();
+        pi.bind(1, i64{p.x}).bind(2, i64{p.y}).bind(3, i64{p.z}).bind(4, p.owner).bind(5, p.item).bind(6, i64{p.replaced});
+        if (!pi.run()) return false;
+    }
+    return t.commit();
+}
+
+void loadWorldState(Database& db, std::vector<SavedTimer>& timers, std::vector<SavedProp>& props) {
+    auto ts = db.prepare("SELECT x, y, z, from_bits, to_bits, remaining FROM world_timers;");
+    while (ts.step())
+        timers.push_back({static_cast<i32>(ts.getInt(0)), static_cast<i32>(ts.getInt(1)), static_cast<i32>(ts.getInt(2)),
+                          static_cast<u32>(ts.getInt(3)), static_cast<u32>(ts.getInt(4)), ts.getDouble(5)});
+    auto ps = db.prepare("SELECT x, y, z, owner, item, replaced FROM world_props;");
+    while (ps.step())
+        props.push_back({static_cast<i32>(ps.getInt(0)), static_cast<i32>(ps.getInt(1)), static_cast<i32>(ps.getInt(2)),
+                         ps.getText(3), ps.getText(4), static_cast<u32>(ps.getInt(5))});
+}
+
+int importJsonCharacters(Database& db, const std::filesystem::path& dir) {
+    std::error_code ec;
+    if (dir.empty() || !std::filesystem::is_directory(dir, ec)) return 0;
+    int imported = 0;
+    for (const auto& entry : std::filesystem::directory_iterator(dir, ec)) {
+        if (!entry.is_regular_file() || entry.path().extension() != ".json") continue;
+        const auto text = readFile(entry.path());
+        if (!text) continue;
+        const auto j = nlohmann::json::parse(*text, nullptr, false);
+        if (!j.is_object()) {
+            BQ_LOG_WARN("db", "skipping unreadable character file {}", entry.path().filename().generic_string());
+            continue;
+        }
+        // The file name is the sanitized player name (ADR-0018).
+        const std::string display = entry.path().stem().generic_string();
+        const std::string key = foldName(display);
+        auto exists = db.prepare("SELECT 1 FROM accounts WHERE name = ?1;");
+        exists.bind(1, key);
+        if (exists.step()) continue;
+        AccountRecord a{key, display, {}, {}, unixNow(), 0};
+        CharacterRecord c;
+        c.cls = j.value("class", std::string());
+        c.spec = j.value("spec", std::string());
+        c.level = j.value("level", 1);
+        c.xp = j.value("xp", 0u);
+        if (j.contains("action_bar")) c.actionBar = j["action_bar"].dump();
+        Transaction t(db);
+        if (!t.active() || !upsertAccount(db, a)) continue;
+        // saveCharacters opens its own transaction; insert the one row here instead.
+        auto up = db.prepare(
+            "INSERT INTO characters (account, class, spec, level, xp, action_bar) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+        up.bind(1, key).bind(2, c.cls).bind(3, c.spec).bind(4, static_cast<i64>(c.level)).bind(5, static_cast<i64>(c.xp)).bind(6, c.actionBar);
+        if (!up.run() || !t.commit()) continue;
+        ++imported;
+    }
+    if (imported) BQ_LOG_INFO("db", "imported {} Stage 4 character file(s) from {}", imported, dir.generic_string());
+    return imported;
+}
+
+} // namespace store
+
+} // namespace bq::persist

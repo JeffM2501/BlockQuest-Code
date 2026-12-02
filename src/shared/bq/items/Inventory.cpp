@@ -190,4 +190,27 @@ void Inventory::markAllDirty() {
     for (int i = 0; i < kEquipSlots; ++i) m_dirty.insert(kEquipBase + i);
 }
 
+u32 itemValue(const ItemDatabase& db, const SlotContent& c) {
+    if (const auto* st = std::get_if<ItemStack>(&c)) return db.valueOf(st->item, st->variant);
+    if (const auto* g = std::get_if<GearInstance>(&c)) {
+        u32 v = 10;
+        for (const auto& p : g->parts) v += db.valueOf(p.part, p.material);
+        v += static_cast<u32>(std::max(0, g->upgrade)) * 25u;
+        v += static_cast<u32>(g->affixes.size()) * 40u;
+        return v;
+    }
+    return 0;
+}
+
+std::string tradeCategory(const ItemDatabase& db, const SlotContent& c) {
+    if (std::holds_alternative<GearInstance>(c)) return "gear";
+    const auto* st = std::get_if<ItemStack>(&c);
+    if (!st) return {};
+    if (!st->variant.empty()) return "part";
+    const StackItemDef* d = db.item(st->item);
+    if (!d) return {};
+    static const char* kNames[] = {"material", "refined", "rune", "prop", "misc"};
+    return kNames[static_cast<int>(d->category)];
+}
+
 } // namespace bq

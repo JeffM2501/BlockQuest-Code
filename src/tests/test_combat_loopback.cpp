@@ -30,7 +30,7 @@ struct Harness {
     double nextTick = 0.0;
     u64 tick = 0;
 
-    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path characterDir = {}) {
+    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path dataDir = {}) {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
         content = loadGameContent(assets.vfs, &err);
@@ -42,7 +42,7 @@ struct Harness {
         cfg.host.tickRate = 20;
         cfg.allowDebugSpawn = true;
         cfg.devCommands = devCommands;
-        cfg.characterDir = characterDir;
+        cfg.dataDir = dataDir;
         cfg.vfs = &assets.vfs;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
@@ -292,7 +292,7 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     CHECK(f2.character()->cls == ItemDatabase::hashId("fighter"));
     CHECK(f2.character()->spec == ItemDatabase::hashId("berserker"));
     CHECK(f2.character()->level == 10);
-    CHECK(std::filesystem::exists(dir / "Fighter1.json"));
+    CHECK(std::filesystem::exists(dir / "game.db"));
     for (auto& b : h.bots) b->stop();
     h.pumpUntil(0.3, [] { return false; });
     h.server->shutdown();
