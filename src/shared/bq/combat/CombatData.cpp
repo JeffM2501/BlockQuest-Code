@@ -253,6 +253,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.cooldown = a.value("cooldown", 0.0);
             d.globalCooldown = a.value("global_cooldown", true);
             d.castTime = a.value("cast_time", 0.0);
+            d.icon = a.value("icon", std::string());
             d.channel = a.value("channel", 0.0);
             d.tickInterval = a.value("tick_interval", d.tickInterval);
             d.range = a.value("range", d.range);

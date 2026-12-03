@@ -105,7 +105,7 @@ void GameServer::bindScriptApi()
 
     // bq.player(id) -> { id, name, x, y, z, stats = {...} } or nil
     bq.set_function("player", [this](sol::this_state s, double id) -> sol::object
-        {
+    {
         sol::state_view L(s);
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) return sol::make_object(L, sol::lua_nil);
@@ -118,40 +118,46 @@ void GameServer::bindScriptApi()
         sol::table st = L.create_table();
         for (const auto& [k, v] : p->stats) st[k] = v;
         t["stats"] = st;
-        return t; });
+        return t;
+    });
     // bq.give(id, item, n [, variant]) -> leftover that didn't fit
     bq.set_function("give", [this, &db](double id, const std::string& item, double n, sol::optional<std::string> variant) -> double
-        {
+    {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) throw sol::error("bq.give: no player " + std::to_string(static_cast<long long>(id)));
         const std::string var = variant.value_or("");
         const bool known = var.empty() ? db.item(item) != nullptr : (db.part(item) && db.material(var));
         if (!known) throw sol::error("bq.give: unknown item '" + item + (var.empty() ? "" : ":" + var) + "'");
         if (n < 1 || n > 10000) throw sol::error("bq.give: count must be 1..10000");
-        return static_cast<double>(p->inv.add({item, var, static_cast<u32>(n)}, db)); });
+        return static_cast<double>(p->inv.add({item, var, static_cast<u32>(n)}, db));
+    });
     // bq.take(id, item, n) -> true if exactly n were removed
     bq.set_function("take", [this](double id, const std::string& item, double n) -> bool
-        {
+    {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
-        return p && n >= 1 && p->inv.take(item, {}, static_cast<u32>(n)); });
+        return p && n >= 1 && p->inv.take(item, {}, static_cast<u32>(n));
+    });
     bq.set_function("count", [this](double id, const std::string& item) -> double
-        {
+    {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
-        return p ? static_cast<double>(p->inv.count(item)) : 0.0; });
+        return p ? static_cast<double>(p->inv.count(item)) : 0.0;
+    });
     // bq.hasAffix(id, affix) -> number of equipped pieces carrying it
     bq.set_function("hasAffix", [this](double id, const std::string& affix) -> double
-        {
+    {
         Player* p = playerByEntity(static_cast<net::NetId>(id));
         if (!p) return 0.0;
         double n = 0;
         for (const GearInstance* g : p->inv.equipped()) n += static_cast<double>(std::count(g->affixes.begin(), g->affixes.end(), affix));
-        return n; });
+        return n;
+    });
     bq.set_function("message", [this](double id, const std::string& text)
-        {
-        if (Player* p = playerByEntity(static_cast<net::NetId>(id))) message(*p, text.substr(0, 256)); });
+    {
+        if (Player* p = playerByEntity(static_cast<net::NetId>(id))) message(*p, text.substr(0, 256));
+    });
     // bq.item(id) -> read-only item data { id, name, category, max_stack } or nil
     bq.set_function("item", [&db](sol::this_state s, const std::string& id) -> sol::object
-        {
+    {
         sol::state_view L(s);
         const StackItemDef* d = db.item(id);
         if (!d) return sol::make_object(L, sol::lua_nil);
@@ -161,7 +167,8 @@ void GameServer::bindScriptApi()
         t["name"] = d->name;
         t["category"] = kCats[static_cast<int>(d->category)];
         t["max_stack"] = d->maxStack;
-        return t; });
+        return t;
+    });
 }
 
 void GameServer::initPlayerItems(Player& p)

@@ -5,7 +5,7 @@ Chat, parties, gold, trades, merchants and opt-in duels.
 **Code:**
 - server: `GameServerSocial.cpp` (chat, parties, duels, the hostility rule) and
   `GameServerEconomy.cpp` (gold, trades, vendors);
-- client: `src/client/SocialUI.cpp` (ImGui windows until the Stage 6B game UI);
+- client: `src/client/ui/SocialScreens.cpp` (the game UI; the ImGui versions in `SocialUI.cpp` stay behind `--imgui-ui`);
 - messages: `bq/net/SocialMessages.h`.
 
 ## Chat
@@ -39,7 +39,8 @@ Chat, parties, gold, trades, merchants and opt-in duels.
 
 **Size and lifetime:**
 - Up to 5 members.
-- Parties live in server memory only; a restart dissolves them.
+- Parties are saved (Stage 6B): after a server restart, members are back in theirs when they log in
+  (PERSISTENCE.md).
 
 **Invites:**
 - **Inviting.** Use `/invite name`, or select the player (click them) and press Invite in the
@@ -53,12 +54,13 @@ Chat, parties, gold, trades, merchants and opt-in duels.
 - `/kick name` removes a member.
 - `/leave` leaves the party.
 
-**Disbanding.** A party left with one member, or with no one online, disbands.
+**Disbanding.** A party disbands when it's down to one member. A party with nobody online keeps
+everyone's slot until it expires.
 
 **Disconnects.** A member who disconnects keeps their slot for 5 minutes and is back in the party
 on return. If the leader drops, the lead passes to the next online member.
 
-**The party frame** lists members with level, class, a health bar, `*` for the leader, and
+**The party frame** lists members with level, class, a health bar, a crown for the leader, and
 `(dungeon)` / `(offline)`.
 
 **XP.** When a creature dies, party members within 40 m of anyone who earned XP from it get the
@@ -88,7 +90,9 @@ same XP, whether or not they hit it. Loot stays personal.
 
 1. `/trade name` (within 5 m) or the Player panel's **Trade** button.
 2. The other player accepts.
-3. Both see the same window. Each side offers gold and up to 8 bag slots (whole stacks or gear).
+3. Both see the same window. Each side offers gold and up to 8 bag slots: gear, whole stacks, or
+   part of a stack (v9: a count per slot; in the window, right click a bag item → 1 / Half / All, or
+   use the - / + buttons).
 4. **Any change to either offer clears both accepts.**
 5. When both have accepted, the server checks everything again. Then it swaps the items and gold
    all at once and saves both characters in one transaction.

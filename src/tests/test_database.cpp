@@ -186,14 +186,20 @@ TEST_CASE("IoThread runs jobs in order and flushes on demand")
     std::vector<int> order;
     {
         IoThread io(dir / "io.db", [](Database& db)
-            { store::migrate(db); });
+        {
+            store::migrate(db);
+        });
         REQUIRE(io.ok());
         for (int i = 0; i < 50; ++i) io.post([&order, i](Database&)
-            { order.push_back(i); });
+        {
+            order.push_back(i);
+        });
         io.flush();
         CHECK(order.size() == 50);
         io.post([&order](Database&)
-            { order.push_back(50); });
+        {
+            order.push_back(50);
+        });
     } // the destructor runs what's left
     REQUIRE(order.size() == 51);
     for (int i = 0; i < 51; ++i) CHECK(order[static_cast<size_t>(i)] == i);

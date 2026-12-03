@@ -97,18 +97,20 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
         const u32 id = a.sendAction(kind, std::move(ints), std::move(strs));
         net::ActionResult r;
         REQUIRE(pumpUntil(5.0, [&]
-            { return a.result(id).has_value(); }));
+        { return a.result(id).has_value(); }));
         r = *a.result(id);
         pumpUntil(0.15, []
-            { return false; });
+        {
+            return false;
+        });
         return r;
     };
 
     REQUIRE(pumpUntil(10.0, [&]
-        { return a.connected() && b.connected() && a.haveInventory() && b.knows(a.entityId()); }));
+    { return a.connected() && b.connected() && a.haveInventory() && b.knows(a.entityId()); }));
     // The server generates columns on worker threads (slow in Debug): wait until ours exists before editing it.
     REQUIRE(pumpUntil(20.0, [&]
-        { return server.world().columnReadyAt(a.position().x, a.position().z); }));
+    { return server.world().columnReadyAt(a.position().x, a.position().z); }));
     CHECK(a.inventory().count("oak_log") == 16);
     CHECK(a.playerStats().at("move_speed") == doctest::Approx(1.0));
     const net::NetId aid = a.entityId();
@@ -148,7 +150,7 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
 
     // The watcher sees the sword on the crafter.
     REQUIRE(pumpUntil(3.0, [&]
-        { return b.appearanceOf(aid) && !b.appearanceOf(aid)->slots.empty(); }));
+    { return b.appearanceOf(aid) && !b.appearanceOf(aid)->slots.empty(); }));
     CHECK(b.appearanceOf(aid)->slots[0].gear == ItemDatabase::hashId("sword"));
     CHECK(b.appearanceOf(aid)->slots[0].parts[0].material == ItemDatabase::hashId("iron"));
 
@@ -170,7 +172,7 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     r = act(net::ActionKind::Affix, {kEquipBase, findSlot(a.inventory(), "rune_glowing")}, {});
     CHECK_MESSAGE(r.ok, r.message);
     REQUIRE(pumpUntil(3.0, [&]
-        { return b.appearanceOf(aid) && b.appearanceOf(aid)->light != 0; }));
+    { return b.appearanceOf(aid) && b.appearanceOf(aid)->light != 0; }));
     CHECK(b.appearanceOf(aid)->lightRadius == doctest::Approx(6.0));
 
     // Bad requests fail cleanly and change nothing.
@@ -185,6 +187,8 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
 
     for (auto& bot : bots) bot->stop();
     pumpUntil(0.3, []
-        { return false; });
+    {
+        return false;
+    });
     server.shutdown();
 }

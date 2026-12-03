@@ -34,6 +34,7 @@ hot-reload hooks), and **Release** (`BQ_SHIPPING`: packed assets). Our own code 
 ```
 shared/bq/
   core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Sha256, Platform, JobSystem
+  ui/       Font (stb_truetype, atlas), TextEdit, Ui (nodes, layout, input, JSON, draw list), SoftRaster (Stage 6B)
   persist/  Database (SQLite), IoThread, CharacterStore (accounts, characters, world state), RegionFile (Stage 6A)
   vfs/      VirtualPath, FileSource (Loose/Memory/Pack), Vfs, PathConfig, AssetSystem, FileWatcher
   schema/   Voxel, Chunk (compact storage), Stamp, Entity (EnTT components), Definitions
@@ -57,7 +58,9 @@ server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/s
 bots/       main (load-test harness)
 client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars
             with gear boxes, player glow lights), GameplayUI (inventory, crafting, HUD, interaction),
-            CombatUI, DungeonUI, SocialUI (chat, party, trade, vendor, duel windows),
+            CombatUI, DungeonUI, SocialUI (the ImGui screens, behind --imgui-ui since 6B),
+            GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
+            CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
             world/ClientWorld (local or server-driven streaming), gpu/Renderer (sky, chunks,
             avatars, lights), EmbeddedAssets
 tools/cooker/ the asset cooker (Stage 6A)

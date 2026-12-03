@@ -10,7 +10,9 @@ JobSystem::JobSystem(u32 workers)
     if (workers == 0) workers = std::max(1u, std::thread::hardware_concurrency() - 1);
     m_threads.reserve(workers);
     for (u32 i = 0; i < workers; ++i) m_threads.emplace_back([this]
-        { workerLoop(); });
+    {
+        workerLoop();
+    });
 }
 
 JobSystem::~JobSystem()
@@ -39,7 +41,9 @@ void JobSystem::waitIdle()
 {
     std::unique_lock lock(m_mutex);
     m_idle.wait(lock, [this]
-        { return m_pending.load() == 0; });
+    {
+        return m_pending.load() == 0;
+    });
 }
 
 void JobSystem::workerLoop()
@@ -50,7 +54,9 @@ void JobSystem::workerLoop()
         {
             std::unique_lock lock(m_mutex);
             m_wake.wait(lock, [this]
-                { return m_stop || !m_queue.empty(); });
+            {
+                return m_stop || !m_queue.empty();
+            });
             if (m_stop) return;
             job = std::move(m_queue.front());
             m_queue.pop_front();

@@ -192,7 +192,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     auto a = makeBot("Barkeeper");
     bots = {a.get()};
     REQUIRE(pumpUntil(10.0, [&]
-        { return a->actionBar().has_value(); }));
+    { return a->actionBar().has_value(); }));
     // A new character's bar: the basic attack, actions, then the starter kit's placeables in kit order.
     CHECK((*a->actionBar())[0] == BarSlot{BarKind::Ability, "strike"});
     CHECK((*a->actionBar())[1] == BarSlot{BarKind::Action, "interact"});
@@ -203,9 +203,9 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     {
         const u32 id = a->sendAction(kind, std::move(ints), std::move(strs));
         REQUIRE(pumpUntil(5.0, [&]
-            { return a->result(id).has_value(); }));
+        { return a->result(id).has_value(); }));
         pumpUntil(0.15, []
-            { return false; }); // the ActionBarState follows the result
+        { return false; }); // the ActionBarState follows the result
         return *a->result(id);
     };
     CHECK(act(net::ActionKind::SetBarSlot, {11}, {"action", "camera"}).ok);
@@ -225,12 +225,12 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     // Reconnecting with the same name restores it; another name gets the default.
     a->stop();
     REQUIRE(pumpUntil(5.0, [&]
-        { return server->playerCount() == 0; }));
+    { return server->playerCount() == 0; }));
     auto a2 = makeBot("Barkeeper");
     auto other = makeBot("Newcomer");
     bots = {a2.get(), other.get()};
     REQUIRE(pumpUntil(10.0, [&]
-        { return a2->actionBar().has_value() && other->actionBar().has_value(); }));
+    { return a2->actionBar().has_value() && other->actionBar().has_value(); }));
     CHECK(*a2->actionBar() == expected);
     CHECK((*other->actionBar())[1] == BarSlot{BarKind::Action, "interact"});
 
@@ -238,7 +238,9 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     a2->stop();
     other->stop();
     pumpUntil(1.0, [&]
-        { return server->playerCount() == 0; });
+    {
+        return server->playerCount() == 0;
+    });
     bots.clear();
     server->shutdown();
     server = makeServer();
@@ -246,11 +248,13 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     auto a3 = makeBot("Barkeeper");
     bots = {a3.get()};
     REQUIRE(pumpUntil(10.0, [&]
-        { return a3->actionBar().has_value(); }));
+    { return a3->actionBar().has_value(); }));
     CHECK(*a3->actionBar() == expected);
     a3->stop();
     pumpUntil(0.5, []
-        { return false; });
+    {
+        return false;
+    });
     bots.clear();
     server->shutdown();
     std::filesystem::remove_all(dir, ec);

@@ -117,6 +117,7 @@ int main(int argc, char** argv)
     struct Expect { int level = 0; u64 gold = 0; u32 items = 0; bool checked = false; };
     std::vector<std::optional<Expect>> expect(static_cast<size_t>(count));
     std::vector<double> lostAt(static_cast<size_t>(count), -1.0);
+    std::vector<int> drops(static_cast<size_t>(count), 0); // times each bot lost the server
     int reconnected = 0, kept = 0, lostProgress = 0;
     sim::BotStats retired; // stats of bot objects replaced on reconnect
     auto itemTotal = [](const Inventory& inv)
@@ -257,6 +258,7 @@ int main(int argc, char** argv)
                 const size_t k = static_cast<size_t>(i);
                 if (state == net::ConnectionState::Connected)
                 {
+                    lostAt[k] = -1.0; // back: the next loss counts again
                     if (expect[k] && !expect[k]->checked && slot->character() && slot->haveInventory())
                     {
                         expect[k]->checked = true;
@@ -278,6 +280,7 @@ int main(int argc, char** argv)
                 if (lostAt[k] < 0.0)
                 {
                     lostAt[k] = now;
+                    ++drops[k];
                     if (slot->character() && slot->haveInventory() && !expect[k])
                         expect[k] = Expect{slot->character()->level, slot->gold(), itemTotal(slot->inventory()), false};
                 }
@@ -389,6 +392,10 @@ int main(int argc, char** argv)
         const bool ok = reconnected > 0 && lostProgress == 0;
         full += std::format("{} persistence: {} bots came back after the restart, {} kept level, gold and items, {} did not\n",
             ok ? "PASS" : "FAIL", reconnected, kept, lostProgress);
+        const int extra = static_cast<int>(std::count_if(drops.begin(), drops.end(), [](int d)
+        { return d > 1; }));
+        full += std::format("{} connections: {} bot(s) lost the server more than once (only the planned restart is expected)\n",
+            extra == 0 ? "PASS" : "FAIL", extra);
     }
     std::printf("%s", full.c_str());
     if (auto path = cli.get("summary-out")) std::ofstream(*path) << full;

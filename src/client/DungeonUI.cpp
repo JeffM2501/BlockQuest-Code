@@ -119,8 +119,8 @@ void ClientApp::drawDungeonHud(const FrameView& view)
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
 
-    // Portal countdown.
-    if (g.portal)
+    // Portal countdown (the game UI draws these screens unless --imgui-ui).
+    if (g.portal && m_legacyUi)
     {
         const float left = std::max(0.0f, g.portal->countdown - static_cast<float>(now - g.portalAt));
         char text[192];
@@ -133,7 +133,7 @@ void ClientApp::drawDungeonHud(const FrameView& view)
         dl->AddText({a.x + 12.0f, a.y + 7.0f}, IM_COL32(240, 230, 255, 255), text);
     }
 
-    if (g.inDungeon)
+    if (g.inDungeon && m_legacyUi)
     {
         // Banner on entering, then a small name tag with the Leave button.
         if (now < g.realmBanner)
@@ -159,7 +159,7 @@ void ClientApp::drawDungeonHud(const FrameView& view)
     }
 
     // Boss frame: once the encounter starts (or the boss is in view).
-    if (g.encounter && g.encounter->boss && !g.encounter->cleared)
+    if (g.encounter && g.encounter->boss && !g.encounter->cleared && m_legacyUi)
     {
         const auto it = m_remotes.entities().find(g.encounter->boss);
         const bool visible = it != m_remotes.entities().end();
@@ -185,7 +185,9 @@ void ClientApp::drawDungeonHud(const FrameView& view)
 
     // Yells: over the creature's head when visible, else under the boss frame.
     std::erase_if(g.yells, [&](const auto& y)
-        { return now > y.until; });
+    {
+        return now > y.until;
+    });
     float stackY = 112.0f;
     for (const auto& y : g.yells)
     {

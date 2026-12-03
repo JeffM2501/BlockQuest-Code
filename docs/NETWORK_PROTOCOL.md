@@ -179,7 +179,7 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 
 **New actions:**
 - parties: 50 `PartyInvite`, 51 `PartyRespond`, 52 `PartyLeave`, 53 `PartyKick`, 54 `PartyPromote`;
-- trade: 60 `TradeRequest`, 61 `TradeRespond`, 62 `TradeOffer` (ints: gold, then bag slots), 63
+- trade: 60 `TradeRequest`, 61 `TradeRespond`, 62 `TradeOffer` (ints: gold, then (bag slot, count) pairs, count 0 = the whole stack; v9), 63
   `TradeAccept`, 64 `TradeCancel`;
 - vendors: 70 `VendorOpen`, 71 `VendorBuy`, 72 `VendorSell`, 73 `VendorBuyback`;
 - duels: 80 `DuelRequest`, 81 `DuelRespond`, 82 `DuelForfeit`.
@@ -192,7 +192,7 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 | `ChatMessage` | 61 | Control | `u8 channel (+ system), str from, str to (whisper recipient), u16 fromEntity, str text (≤512)` |
 | `PartyState` | 62 | Control, members | `u32 partyId (0 = none), u8 n (≤5), n × {str name, u16 entity, u8 flags (online, leader, inDungeon), u8 level, u32 class, u8 health}`; exactly one leader |
 | `PartyInvite` | 63 | Control, invitee | `str from` |
-| `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × u8 bag slot (yours only), u8 accepted` |
+| `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × {u8 bag slot, u16 count (0 = all)} (yours only; the count since v9), u8 accepted` |
 | `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1)` |
 | `DuelState` | 66 | Control, duellists | `u8 phase (none, incoming, outgoing, countdown, active), str opponent, u16 opponentEntity, f32 centre[3], f32 radius, f32 timeLeft` |
 
@@ -256,3 +256,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 6 | 4 | combat: entity health and state in snapshots and spawns, creatures, own vitals and dodge state, block / dodge buttons, messages 40-46, actions 40-45, ability bar entries |
 | 7 | 5 | dungeons: realms (`RealmChange` on two channels), portal groups, encounter state, yells, debug paths (messages 50-54), actions 46-47 |
 | 8 | 6A | account keys in the hello and `NameTaken` / `AlreadyOnline`; chat, parties, trade, vendors, duels (messages 60-66, actions 50-82); gold in `CharacterState` |
+| 9 | 6B | trades offer part of a stack: (slot, count) pairs in `TradeOffer`, a count per slot in `TradeState`; actions may carry 24 ints |

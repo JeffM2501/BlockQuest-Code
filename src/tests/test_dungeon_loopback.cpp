@@ -88,7 +88,9 @@ struct Harness
     void settle(double s)
     {
         pumpUntil(s, []
-            { return false; });
+        {
+            return false;
+        });
     }
 };
 
@@ -113,17 +115,17 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     auto& b = h.addBot("bravo", {-6.5f, 12.5f});
     auto& c = h.addBot("charlie", {-8.5f, 13.5f});
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return a.connected() && b.connected() && c.connected() && a.self().maxHealth > 0; }));
+    { return a.connected() && b.connected() && c.connected() && a.self().maxHealth > 0; }));
     h.settle(1.5); // the portal gets built once its column loads
 
     // Alpha and Bravo walk into the portal together; Charlie stays back.
     a.setGoal(kPortal);
     b.setGoal(kPortal);
     REQUIRE(h.pumpUntil(8.0, [&]
-        { return a.portalGroup().has_value() && b.portalGroup().has_value(); }));
+    { return a.portalGroup().has_value() && b.portalGroup().has_value(); }));
     CHECK(a.portalGroup()->dungeonId == "crypt");
     REQUIRE(h.pumpUntil(8.0, [&]
-        { return a.realm() != 0 && b.realm() != 0; }));
+    { return a.realm() != 0 && b.realm() != 0; }));
     a.setGoal(std::nullopt);
     b.setGoal(std::nullopt);
     CHECK(a.realm() == b.realm());
@@ -135,15 +137,15 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     CHECK(glm::length(glm::vec2(a.position().x - layout->spawn.x, a.position().z - layout->spawn.z)) < 4.0f);
     // They see each other in there; Charlie (overworld) sees neither.
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.knows(b.entityId()) && b.knows(a.entityId()); }));
+    { return a.knows(b.entityId()) && b.knows(a.entityId()); }));
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return !c.knows(a.entityId()) && !c.knows(b.entityId()); }));
+    { return !c.knows(a.entityId()) && !c.knows(b.entityId()); }));
     CHECK_FALSE(a.knows(c.entityId()));
 
     // Charlie, after the window closed, gets an instance of his own.
     c.setGoal(kPortal);
     REQUIRE(h.pumpUntil(8.0, [&]
-        { return c.realm() != 0; }));
+    { return c.realm() != 0; }));
     c.setGoal(std::nullopt);
     CHECK(c.realm() != inst);
     h.settle(1.0);
@@ -153,13 +155,13 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     // Leaving: back in the overworld, a couple of metres from the portal.
     const u32 req = a.sendAction(net::ActionKind::LeaveInstance);
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.result(req).has_value() && a.realm() == 0; }));
+    { return a.result(req).has_value() && a.realm() == 0; }));
     CHECK(a.result(req)->ok);
     CHECK(glm::length(glm::vec2(a.position().x - kPortal.x, a.position().z - kPortal.z)) < 4.0f);
     // Charlie leaves too; his empty instance closes after the linger time.
     c.sendAction(net::ActionKind::LeaveInstance);
     REQUIRE(h.pumpUntil(6.0, [&]
-        { return h.server->realmCount() == 2; }));
+    { return h.server->realmCount() == 2; }));
 }
 
 TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets on a wipe and pays out on the kill")
@@ -167,16 +169,20 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
     Harness h(27232);
     auto& a = h.addBot("hero", {-7.5f, 12.5f});
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return a.connected() && a.self().maxHealth > 0; }));
+    { return a.connected() && a.self().maxHealth > 0; }));
     int cleared = 0, pulled = 0;
     h.server->events().subscribe(sim::GameEvent::OnDungeonCleared, [&](const script::ScriptTable&)
-        { ++cleared; });
+    {
+        ++cleared;
+    });
     h.server->events().subscribe(sim::GameEvent::OnBossPulled, [&](const script::ScriptTable&)
-        { ++pulled; });
+    {
+        ++pulled;
+    });
     h.settle(1.5);
     a.setGoal(kPortal);
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return a.realm() != 0; }));
+    { return a.realm() != 0; }));
     a.setGoal(std::nullopt);
     const u32 inst = a.realm();
     const DungeonLayout* L = h.server->layoutOf(inst);
@@ -200,20 +206,20 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
 
     // The Warden spawns, sees the hero and the room seals.
     REQUIRE(h.pumpUntil(15.0, [&]
-        { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
+    { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
     CHECK(pulled == 1);
     CHECK(a.encounter()->name == "The Bone Warden");
     const net::NetId boss = a.encounter()->boss;
     REQUIRE(boss != 0);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return !a.yells().empty(); }));
+    { return !a.yells().empty(); }));
 
     // Below two thirds: phase 2, archers at the pillars.
     sim::Combatant* bc = h.server->combatantOf(boss);
     REQUIRE(bc);
     bc->vitals.health = bc->vitals.maxHealth * 0.6;
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.encounter()->phase == 2; }));
+    { return a.encounter()->phase == 2; }));
     const u32 archer = ItemDatabase::hashId("skeleton_archer");
     auto archers = [&]
     {
@@ -222,12 +228,12 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
         return n;
     };
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return archers() >= 4; }));
+    { return archers() >= 4; }));
 
     // A wipe: the hero leaves the room (here: is moved out). The encounter resets and the adds go.
     h.server->debugTeleport(a.entityId(), L->spawn + glm::vec3(0.0f, 0.05f, 0.0f));
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return !a.encounter()->sealed && a.encounter()->phase == 0; }));
+    { return !a.encounter()->sealed && a.encounter()->phase == 0; }));
     bc = h.server->combatantOf(boss);
     REQUIRE(bc);
     CHECK(bc->vitals.health == doctest::Approx(bc->vitals.maxHealth));
@@ -235,13 +241,13 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
     // Second attempt: the kill clears the dungeon and everyone in it gets the Warden's rewards.
     h.server->debugTeleport(a.entityId(), inside);
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return a.encounter()->sealed; }));
+    { return a.encounter()->sealed; }));
     h.server->debugKill(boss, a.entityId());
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.encounter()->cleared && !a.encounter()->sealed; }));
+    { return a.encounter()->cleared && !a.encounter()->sealed; }));
     CHECK(cleared == 1);
     REQUIRE(h.pumpUntil(2.0, [&]
-        { return sawMessage(a, "cleared!"); }));
+    { return sawMessage(a, "cleared!"); }));
     const Inventory* inv = h.server->inventoryOf(a.entityId());
     REQUIRE(inv);
     CHECK(inv->count("warden_core") == 1);
@@ -252,9 +258,9 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
     Harness h(27233, false);
     auto& a = h.addBot("target", {40.5f, 40.5f});
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return a.connected() && a.self().maxHealth > 0; }));
+    { return a.connected() && a.self().maxHealth > 0; }));
     REQUIRE(h.pumpUntil(20.0, [&]
-        { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
+    { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
     h.settle(0.5);
     const glm::vec3 pa = a.position();
 
@@ -269,7 +275,7 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
         return n;
     };
     REQUIRE(h.pumpUntil(12.0, [&]
-        { return arrowsAtMe() >= 2; }));
+    { return arrowsAtMe() >= 2; }));
     const sim::Combatant* ac = h.server->combatantOf(archer);
     REQUIRE(ac);
     CHECK(flat(ac->position, pa) > 4.5f);
@@ -281,7 +287,7 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
     const net::NetId loner = h.server->spawnCreature("bandit", pa + glm::vec3(0.0f, 0.5f, 28.0f)); // no group
     REQUIRE((b1 && b2 && loner));
     REQUIRE(h.pumpUntil(15.0, [&]
-        { return flat(h.server->combatantOf(b2)->position, pa) < 4.0f; }));
+    { return flat(h.server->combatantOf(b2)->position, pa) < 4.0f; }));
     CHECK(flat(h.server->combatantOf(loner)->position, pa) > 20.0f);
     h.server->debugKill(b1, a.entityId());
     h.server->debugKill(b2, a.entityId());
@@ -297,8 +303,8 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
     const net::NetId sk = h.server->spawnCreature("skeleton", home);
     REQUIRE(sk);
     REQUIRE(h.pumpUntil(6.0, [&]
-        { return flat(h.server->combatantOf(sk)->position, pa) < 2.5f; })); // runs to the pillar
+    { return flat(h.server->combatantOf(sk)->position, pa) < 2.5f; })); // runs to the pillar
     // ~8 s without getting closer: it walks home.
     REQUIRE(h.pumpUntil(18.0, [&]
-        { return flat(h.server->combatantOf(sk)->position, home) < 1.6f; }));
+    { return flat(h.server->combatantOf(sk)->position, home) < 1.6f; }));
 }

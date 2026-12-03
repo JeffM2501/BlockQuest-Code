@@ -104,9 +104,11 @@ struct Rig
     {
         const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
         REQUIRE(pumpUntil(5.0, [&]
-            { return b.result(id).has_value(); }));
+        { return b.result(id).has_value(); }));
         pumpUntil(0.15, []
-            { return false; });
+        {
+            return false;
+        });
         return *b.result(id);
     }
 };
@@ -135,12 +137,22 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
     Rig rig;
     rig.startServer();
     auto keeper = rig.bot("Keeper", {6.5f, 6.5f});
+    auto pal = rig.bot("Pal", {6.5f, 9.5f});
     REQUIRE(rig.pumpUntil(10.0, [&]
-        { return keeper->character() && keeper->haveInventory(); }));
+    { return keeper->character() && keeper->haveInventory() && pal->character(); }));
+    // A party (Stage 6B: parties are saved too).
+    CHECK(rig.act(*keeper, net::ActionKind::PartyInvite, {}, {"Pal"}).ok);
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return pal->partyInvite().has_value(); }));
+    CHECK(rig.act(*pal, net::ActionKind::PartyRespond, {1}).ok);
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return keeper->party() && keeper->party()->members.size() == 2; }));
     REQUIRE(rig.pumpUntil(20.0, [&]
-        { return rig.server->world().columnReadyAt(keeper->position().x, keeper->position().z); }));
+    { return rig.server->world().columnReadyAt(keeper->position().x, keeper->position().z); }));
     rig.pumpUntil(0.6, []
-        { return false; });
+    {
+        return false;
+    });
 
     // Progress: a class, a level, an inventory change and a placed prop.
     CHECK(rig.act(*keeper, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
@@ -164,7 +176,9 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
     const glm::ivec3 pillar{spot.x, spot.y + 4, spot.z + 2}; // a plain world edit too
     world.setVoxel(pillar.x, pillar.y, pillar.z, Voxel::make(*cobble));
     rig.pumpUntil(0.5, []
-        { return false; });
+    {
+        return false;
+    });
 
     const Inventory before = keeper->inventory();
     const u64 uidBefore = maxUid(before);
@@ -176,19 +190,20 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
     otherKey.fill(7);
     auto impostor = rig.bot("KEEPER", {0.5f, 0.5f}, otherKey);
     REQUIRE(rig.pumpUntil(5.0, [&]
-        { return impostor->state() == net::ConnectionState::Rejected; }));
+    { return impostor->state() == net::ConnectionState::Rejected; }));
     CHECK(impostor->rejection()->reason == net::DisconnectReason::NameTaken);
     auto twin = rig.bot("Keeper", {0.5f, 0.5f});
     REQUIRE(rig.pumpUntil(5.0, [&]
-        { return twin->state() == net::ConnectionState::Rejected; }));
+    { return twin->state() == net::ConnectionState::Rejected; }));
     CHECK(twin->rejection()->reason == net::DisconnectReason::AlreadyOnline);
 
     // ---- restart ----
     keeper->stop();
+    pal->stop();
     impostor->stop();
     twin->stop();
     REQUIRE(rig.pumpUntil(5.0, [&]
-        { return rig.server->playerCount() == 0; }));
+    { return rig.server->playerCount() == 0; }));
     rig.stopServer();
     CHECK(std::filesystem::exists(rig.dir / "game.db"));
     CHECK(std::filesystem::exists(rig.dir / "regions"));
@@ -196,17 +211,27 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
 
     auto back = rig.bot("Keeper", {-30.5f, 40.5f}); // asks for a spawn far away: the saved spot wins
     REQUIRE(rig.pumpUntil(10.0, [&]
-        { return back->character() && back->haveInventory(); }));
+    { return back->character() && back->haveInventory(); }));
+    // The party came back: Keeper is in it (Pal still offline), and Pal rejoins it on login.
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return back->party().has_value(); }));
+    CHECK(back->party()->members.size() == 2);
+    CHECK(back->party()->members[1].leader); // Keeper logged out first, so the lead passed to Pal
+    CHECK_FALSE(back->party()->members[1].online);
+    auto palBack = rig.bot("Pal", {6.5f, 9.5f});
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return palBack->party() && back->party() && back->party()->members[1].online; }));
+    palBack->stop();
     CHECK(back->character()->cls == ItemDatabase::hashId("fighter"));
     CHECK(back->character()->level == 6);
     for (int r = 0; r < kInventorySlots; ++r) CHECK_MESSAGE(back->inventory().at(r) == before.at(r), "bag slot " << r);
     for (int i = 0; i < kEquipSlots; ++i) CHECK_MESSAGE(back->inventory().at(kEquipBase + i) == before.at(kEquipBase + i), "equip slot " << i);
     REQUIRE(rig.pumpUntil(10.0, [&]
-        { return glm::distance(back->position(), posBefore) < 2.0f; }));
+    { return glm::distance(back->position(), posBefore) < 2.0f; }));
 
     // The world edits came back from the region file, and the prop is still Keeper's.
     REQUIRE(rig.pumpUntil(20.0, [&]
-        { return rig.server->world().columnReadyAt(static_cast<float>(spot.x), static_cast<float>(spot.z)); }));
+    { return rig.server->world().columnReadyAt(static_cast<float>(spot.x), static_cast<float>(spot.z)); }));
     CHECK(rig.server->world().voxelAt(pillar.x, pillar.y, pillar.z).material() == *cobble);
     CHECK(rig.server->world().voxelAt(spot.x, spot.y, spot.z).material() == *rig.content->blockRegistry.find("workbench"));
     const auto pickup = rig.act(*back, net::ActionKind::PickupProp, {spot.x, spot.y, spot.z});
@@ -216,7 +241,7 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
     // New gear never reuses a saved uid.
     auto newbie = rig.bot("Newbie", {2.5f, 2.5f});
     REQUIRE(rig.pumpUntil(10.0, [&]
-        { return newbie->haveInventory(); }));
+    { return newbie->haveInventory(); }));
     u64 minNew = ~0ull;
     for (int i = 0; i < kEquipSlots; ++i)
         if (const auto* g = std::get_if<GearInstance>(&newbie->inventory().at(kEquipBase + i))) minNew = std::min(minNew, g->uid);
@@ -225,7 +250,9 @@ TEST_CASE("Persistence: characters, inventories, gear and world edits survive a 
     back->stop();
     newbie->stop();
     rig.pumpUntil(0.5, []
-        { return false; });
+    {
+        return false;
+    });
     rig.stopServer();
     std::error_code ec;
     std::filesystem::remove_all(rig.dir, ec);

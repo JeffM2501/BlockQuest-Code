@@ -15,7 +15,9 @@ void Vfs::mount(std::string mountName, std::unique_ptr<IFileSource> source, int 
     stack.push_back({priority, std::move(source)});
     std::stable_sort(stack.begin(), stack.end(),
         [](const Mounted& a, const Mounted& b)
-        { return a.priority > b.priority; });
+    {
+        return a.priority > b.priority;
+    });
 }
 
 void Vfs::unmountAll(std::string_view mountName) { m_mounts.erase(std::string(mountName)); }

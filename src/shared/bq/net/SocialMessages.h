@@ -74,6 +74,7 @@ struct TradeSide
     u64 gold = 0;
     std::vector<SlotContent> items; // at most kMaxTradeSlots
     std::vector<i32> slots;         // bag slots offered (your side only; empty for theirs)
+    std::vector<u32> counts;        // v9: how many of each slot's stack (0 = all; your side only)
     bool accepted = false;
 };
 struct TradeState

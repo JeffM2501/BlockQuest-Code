@@ -362,7 +362,9 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
                 if (dx * dx + dz * dz <= r * r) consider({center.x + dx, center.z + dz});
     }
     std::sort(todo.begin(), todo.end(), [](const Candidate& a, const Candidate& b)
-        { return a.score < b.score; });
+    {
+        return a.score < b.score;
+    });
 
     const ColumnSource* gen = m_source;
     const BlockRegistry* blocks = &m_content.blockRegistry;
@@ -373,7 +375,7 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
         const ColumnCoord c = cand.c;
         m_genInFlight.insert(c);
         m_jobs.submit([this, gen, blocks, c, epoch]
-            {
+        {
             const auto t0 = Clock::now();
             auto col = std::make_shared<ColumnData>();
             col->coord = c;
@@ -382,7 +384,8 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
             for (size_t i = 0; i < col->hashes.size(); ++i) col->hashes[i] = col->chunks[i].contentHash();
             const double ms = secondsSince(t0) * 1000.0;
             std::lock_guard lock(m_resultMutex);
-            m_genResults.push_back({epoch, std::move(col), ms}); });
+            m_genResults.push_back({epoch, std::move(col), ms});
+        });
     }
 }
 
@@ -403,7 +406,9 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
         order.push_back({dx * dx + dz * dz, c});
     }
     std::sort(order.begin(), order.end(), [](const auto& a, const auto& b)
-        { return a.first < b.first; });
+    {
+        return a.first < b.first;
+    });
 
     const BlockRegistry* blocks = &m_content.blockRegistry;
     const u64 epoch = m_epoch;
@@ -440,17 +445,20 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
             }
             ++m_meshInFlight;
             m_jobs.submit([this, hood, blocks, cc, row, epoch]
-                {
+            {
                 const auto t0 = Clock::now();
                 MeshInput in;
                 in.coord = cc;
-                for (i32 y = -1; y <= kChunkSize; ++y) {
+                for (i32 y = -1; y <= kChunkSize; ++y)
+                {
                     const i32 r = row + (y < 0 ? -1 : (y >= kChunkSize ? 1 : 0));
                     const i32 ly = (y + kChunkSize) % kChunkSize;
-                    for (i32 z = -1; z <= kChunkSize; ++z) {
+                    for (i32 z = -1; z <= kChunkSize; ++z)
+                    {
                         const i32 cz = z < 0 ? 0 : (z >= kChunkSize ? 2 : 1);
                         const i32 lz = (z + kChunkSize) % kChunkSize;
-                        for (i32 x = -1; x <= kChunkSize; ++x) {
+                        for (i32 x = -1; x <= kChunkSize; ++x)
+                        {
                             const i32 cx = x < 0 ? 0 : (x >= kChunkSize ? 2 : 1);
                             const i32 lx = (x + kChunkSize) % kChunkSize;
                             Voxel v = Voxel::air();
@@ -460,10 +468,12 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
                         }
                     }
                 }
-                for (i32 z = -1; z <= kChunkSize; ++z) {
+                for (i32 z = -1; z <= kChunkSize; ++z)
+                {
                     const i32 cz = z < 0 ? 0 : (z >= kChunkSize ? 2 : 1);
                     const i32 lz = (z + kChunkSize) % kChunkSize;
-                    for (i32 x = -1; x <= kChunkSize; ++x) {
+                    for (i32 x = -1; x <= kChunkSize; ++x)
+                    {
                         const i32 cx = x < 0 ? 0 : (x >= kChunkSize ? 2 : 1);
                         const i32 lx = (x + kChunkSize) % kChunkSize;
                         in.top(x, z) = hood[static_cast<size_t>(cz * 3 + cx)]->top[static_cast<size_t>(lz * kChunkSize + lx)];
@@ -472,7 +482,8 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
                 ChunkMesh mesh = meshChunk(in, *blocks);
                 const double ms = secondsSince(t0) * 1000.0;
                 std::lock_guard lock(m_resultMutex);
-                m_meshResults.push_back({epoch, cc, std::move(mesh), ms}); });
+                m_meshResults.push_back({epoch, cc, std::move(mesh), ms});
+            });
         }
     }
 }

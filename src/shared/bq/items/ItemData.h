@@ -64,6 +64,7 @@ struct PartDef
     i32 cost = 1; // material units
     StatMap stats;
     std::vector<VisualBox> visuals;
+    std::string icon; // RPG Awesome icon name for slots (assets/ui/icons.json); empty = initials
     bool accepts(MaterialCategory c) const;
 };
 
@@ -83,6 +84,7 @@ struct GearDef
     std::string tool;   // "pick", "axe", "" (gathering tool kind)
     std::string script; // optional assets:/scripts/... hook module
     std::string weapon; // Stage 4: "melee", "bow", "staff", "shield" (abilities may require one); defaults by slot
+    std::string icon;   // RPG Awesome icon name for slots; empty = initials
 };
 
 enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc };
@@ -95,6 +97,7 @@ struct StackItemDef
     std::string affix;      // runes: the affix they apply
     std::string placeBlock; // props: the block they place
     u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
+    std::string icon;       // RPG Awesome icon name for slots; empty = initials
 };
 
 struct AffixDef

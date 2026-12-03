@@ -40,7 +40,8 @@ struct ActionDef
     const char* id;
     const char* name;
     const char* description;
-    u32 color; // RGBA button colour
+    u32 color;        // RGBA button colour
+    const char* icon; // RPG Awesome icon name
 };
 std::span<const ActionDef> actionDefs();
 const ActionDef* findAction(std::string_view id);

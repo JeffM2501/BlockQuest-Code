@@ -85,7 +85,9 @@ TEST_CASE("Event handlers run in order, can modify the payload, and reject unkno
     sim::EventBus bus;
     int cppSeen = 0;
     bus.subscribe(sim::GameEvent::OnItemGathered, [&](const ScriptTable& p)
-        { cppSeen += static_cast<int>(std::get<double>(p.at("count"))); });
+    {
+        cppSeen += static_cast<int>(std::get<double>(p.at("count")));
+    });
     bus.emit(sim::GameEvent::OnItemGathered, {{"count", 1.0}});
     bus.emit(sim::GameEvent::OnItemCrafted, {{"item", std::string("sword")}});
     CHECK(bus.dispatch(&host) == 2);

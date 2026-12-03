@@ -56,6 +56,23 @@ Stage 6A adds `-Social` and `-Restart`, and every run now uses a fresh data fold
 scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon -Social -Restart
 ```
 
+**Stage 6B: `-Final`, the Stage 6 gate.**
+- **Setup:**
+  - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);
+  - an observer client (`--bench-observe`, running the game UI) for the first half.
+- **Reports:** written to `loadtest_stage2.txt` and `loadtest_stage6.txt`.
+- **Extra server checks:**
+  - the I/O thread's slowest job (≤ 250 ms);
+  - memory growth from minute 2 to the end (≤ +20%, a leak guard);
+  - the data folder's size.
+- **Extra bot check:** no bot loses the server more than once (only the planned restart).
+- **`-NoClient`** skips the observer window: for headless machines, or when someone is using the
+  desktop.
+
+```powershell
+scripts\run_load_test.ps1 -Final
+```
+
 `-StreamFull` re-runs with every chunk sent as data. That's the worst case for the full-data path,
 reported as informational in `loadtest_stage2_streamfull.txt`.
 

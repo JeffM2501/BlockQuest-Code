@@ -9,17 +9,21 @@
 #include "bq/net/RealmGate.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/physics/CharacterController.h"
+#include "bq/render/AtlasPacker.h"
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/Interpolation.h"
 #include "bq/sim/Prediction.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/vfs/FileWatcher.h"
 #include "bq/worldgen/StampPlacer.h"
+#include "bq/ui/Minimap.h"
+#include "bq/ui/Ui.h"
 #include "gpu/Renderer.h"
 #include "world/ClientWorld.h"
 
 #include <array>
 #include <deque>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -144,6 +148,38 @@ private:
     bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
     void drawDungeonHud(const FrameView& view);
     // Stage 6A social and economy (SocialUI.cpp; docs/SOCIAL.md).
+    // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions of these
+    // screens stay behind --imgui-ui for one stage.
+    void initGameUi();
+    void bindGameUi();                          // after every (re)load: hook buttons and lists
+    void updateGameUi(const FrameView& view, double t);
+    bool routeUiEvent(const SDL_Event& ev);     // true: the game UI used it
+    void saveUiLayout();
+    bool uiWantsMouse() const;
+    bool uiWantsText() const;
+    int runUiScreenshots(const std::string& dir); // --ui-screenshot: render every screen offline
+    void bindHud();
+    void updateHud(const FrameView& view, double t);
+    void bindInventoryUi();
+    void updateInventoryUi();
+    void bindCraftingUi();
+    void updateCraftingUi();
+    void bindCharacterUi();
+    void updateCharacterUi();
+    void bindDungeonUi();
+    void updateDungeonUi(const FrameView& view, double t);
+    // The minimap (client/ui/MinimapUi.cpp).
+    void bindMinimap();
+    void updateMinimap(double t);
+    void setMapBlockColors(const AtlasLayout& atlas, const std::vector<BlockDef>& defs);
+    ui::MapTile paintMapTile(const ColumnData& col, const ColumnData* west, const ColumnData* north, i32 ceiling) const;
+    void drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r);
+    void bindSocialUi();
+    void updateSocialUi(const FrameView& view, double t);
+    void fillSlot(ui::Node& slot, const SlotContent& c);
+    // A small menu at the cursor (right clicks); any click elsewhere closes it.
+    using MenuItems = std::vector<std::pair<std::string, std::function<void()>>>;
+    void openMenu(const std::string& title, MenuItems items);
     bool handleSocialMessage(net::MessageType type, const net::Packet& p);
     void drawSocialHud(const FrameView& view);
     void drawChatWindow();
@@ -152,6 +188,7 @@ private:
     void drawVendorWindow();
     void drawTargetActions();
     void openChat(const std::string& prefill);
+    void sendTradeOffer();
     void runChatLine(const std::string& line);
     bool interactWithNpc(); // E on a merchant: opens its window (true if one was in front of you)
     void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
@@ -333,11 +370,48 @@ private:
         std::optional<net::TradeState> trade;
         int tradeGold = 0;
         std::vector<int> tradeSlots;      // what we're offering (mirrors the server's echo)
+        std::vector<u32> tradeCounts;     // of each (0 = the whole stack)
         std::optional<net::VendorStock> vendor;
         int vendorTab = 0;
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
     } m_game;
+
+    // Stage 6B game UI.
+    ui::Ui m_ui;
+    ui::DrawList m_uiDraw;
+    bool m_uiReady = false, m_legacyUi = false, m_uiTextInput = false;
+    std::unique_ptr<vfs::FileWatcher> m_uiWatch;
+    double m_nextUiPoll = 0.0;
+    float m_uiScaleOverride = 0.0f;
+    struct UiCache
+    {
+        size_t chatLines = ~size_t(0);
+        u32 partyVersion = 0;
+        std::string craftTab = "refine";
+        int craftSel = -1;
+    } m_uiCache;
+    struct Minimap
+    {
+        bool shown = true;
+        int zoom = 0;                 // index into kZooms (blocks per pixel)
+        std::vector<u32> blockColors; // per material, from the top textures
+        ui::MinimapTiles tiles;
+        struct Source
+        {
+            std::shared_ptr<const ColumnData> col, west, north; // the edges are shaded from the neighbours
+        };
+        std::unordered_map<ColumnCoord, Source, ColumnCoordHash> sources; // what each tile was painted from
+        std::vector<u8> pixels;
+        float cx = 0.0f, cz = 0.0f;   // the composed image's centre (world x / z)
+        double nextCompose = 0.0;
+        bool dirty = true, inDungeon = false;
+        i32 ceiling = INT32_MAX;      // dungeons: blocks at or above this are cut away
+        const ClientWorld* world = nullptr;
+        u64 seed = 0;
+        ColumnCoord poiCentre{INT32_MIN, INT32_MIN};
+        std::vector<PlacedStamp> pois;
+    } m_map;
 };
 
 } // namespace bq::client

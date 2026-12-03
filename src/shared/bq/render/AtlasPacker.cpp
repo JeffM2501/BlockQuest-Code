@@ -97,9 +97,11 @@ std::optional<AtlasLayout> packAtlas(std::vector<TileImage> tiles, i32 maxSize, 
         valid.push_back(std::move(t));
     }
     std::sort(valid.begin(), valid.end(), [](const TileImage& a, const TileImage& b)
-        { return a.id < b.id; });
+    {
+        return a.id < b.id;
+    });
     valid.erase(std::unique(valid.begin(), valid.end(), [](const TileImage& a, const TileImage& b)
-                    { return a.id == b.id; }),
+    { return a.id == b.id; }),
         valid.end());
     valid.insert(valid.begin(), missingTile());
 

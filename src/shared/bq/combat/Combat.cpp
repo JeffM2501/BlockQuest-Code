@@ -167,7 +167,9 @@ bool StatusSet::remove(std::string_view id, EntityRef caster)
 {
     const size_t before = m_active.size();
     std::erase_if(m_active, [&](const ActiveStatus& a)
-        { return a.def->id == id && (caster == 0 || a.caster == caster); });
+    {
+        return a.def->id == id && (caster == 0 || a.caster == caster);
+    });
     if (m_active.size() == before) return false;
     ++m_version;
     return true;
@@ -177,7 +179,9 @@ size_t StatusSet::purge(bool harmful)
 {
     const size_t before = m_active.size();
     std::erase_if(m_active, [&](const ActiveStatus& a)
-        { return a.def->harmful == harmful; });
+    {
+        return a.def->harmful == harmful;
+    });
     if (m_active.size() != before) ++m_version;
     return before - m_active.size();
 }
@@ -227,27 +231,37 @@ void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<co
 bool StatusSet::has(std::string_view id) const
 {
     return std::any_of(m_active.begin(), m_active.end(), [&](const ActiveStatus& a)
-        { return a.def->id == id; });
+    {
+        return a.def->id == id;
+    });
 }
 bool StatusSet::stunned() const
 {
     return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
-        { return a.def->stun; });
+    {
+        return a.def->stun;
+    });
 }
 bool StatusSet::rooted() const
 {
     return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
-        { return a.def->root || a.def->stun; });
+    {
+        return a.def->root || a.def->stun;
+    });
 }
 bool StatusSet::silenced() const
 {
     return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
-        { return a.def->silence || a.def->stun; });
+    {
+        return a.def->silence || a.def->stun;
+    });
 }
 bool StatusSet::invulnerable() const
 {
     return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
-        { return a.def->invulnerable; });
+    {
+        return a.def->invulnerable;
+    });
 }
 
 EntityRef StatusSet::taunter() const

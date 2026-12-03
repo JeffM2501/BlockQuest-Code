@@ -121,6 +121,19 @@ bool ClientApp::init()
     }
     m_content = std::move(*content);
 
+    // --ui-screenshot DIR: the game UI's screens drawn offline (no window or GPU needed).
+    if (m_cli.has("ui-screenshot"))
+    {
+        initGameplayClient();
+        initGameUi();
+        // A local world for the minimap, with the block colours from the textures.
+        m_jobs = std::make_unique<JobSystem>();
+        m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
+        m_world->reset(m_content.config.worldSeed);
+        if (auto atlas = buildBlockAtlas(m_assets.vfs, 8192, &err)) setMapBlockColors(*atlas, m_content.blocks);
+        return m_uiReady;
+    }
+
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
     {
         BQ_LOG_ERROR("client", "SDL_Init failed: {}", SDL_GetError());
@@ -170,6 +183,7 @@ bool ClientApp::init()
     ii.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(m_renderer.device(), m_window);
     ImGui_ImplSDLGPU3_Init(&ii);
     m_imguiReady = true;
+    initGameUi();
 
     m_jobs = std::make_unique<JobSystem>();
     m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
@@ -221,6 +235,7 @@ void ClientApp::rebuildAtlas(bool initial)
     }
     std::vector<std::string> warnings = atlas->warnings;
     const auto lookup = buildAtlasLookup(defs, *atlas, &warnings);
+    setMapBlockColors(*atlas, defs);
     for (const auto& w : warnings) BQ_LOG_WARN("textures", "{}", w);
     if (m_renderer.setAtlas(*atlas, lookup))
     {
@@ -284,12 +299,14 @@ void ClientApp::startWorld(u64 seed)
     m_world->reset(seed);
     m_pois = placementsAround(m_world->generator(), 0, 0, 1024);
     std::sort(m_pois.begin(), m_pois.end(), [](const PlacedStamp& a, const PlacedStamp& b)
+    {
+        const auto d = [](const PlacedStamp& p)
         {
-        const auto d = [](const PlacedStamp& p) {
             const float x = static_cast<float>(p.minX + p.sizeX / 2), z = static_cast<float>(p.minZ + p.sizeZ / 2);
             return x * x + z * z;
         };
-        return d(a) < d(b); });
+        return d(a) < d(b);
+    });
     BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x}", seed, m_pois.size(), placementDigest(placementsAround(m_world->generator(), 0, 0, 1024)));
     for (size_t i = 0; i < std::min<size_t>(m_pois.size(), 12); ++i)
         BQ_LOG_DEBUG("world", "  POI #{}: {}", i + 1, describePlacement(m_pois[i]));
@@ -434,7 +451,7 @@ void ClientApp::setMouseLook(bool on)
 
 bool ClientApp::gameKeysEnabled() const
 {
-    return !m_bench.active && !(m_imguiReady && ImGui::GetIO().WantTextInput);
+    return !m_bench.active && !uiWantsText();
 }
 
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
@@ -464,7 +481,12 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
 void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
 {
     ImGui_ImplSDL3_ProcessEvent(&ev);
-    const ImGuiIO& io = ImGui::GetIO();
+    // The game UI sees input first; what it uses doesn't reach the game.
+    if (routeUiEvent(ev) && ev.type != SDL_EVENT_QUIT && ev.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
+    struct
+    {
+        bool WantCaptureMouse, WantTextInput;
+    } io{uiWantsMouse(), uiWantsText()};
     switch (ev.type)
     {
         case SDL_EVENT_QUIT: running = false; break;
@@ -561,6 +583,11 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));
+            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online)
+            {
+                m_map.shown = !m_map.shown;
+                saveUiLayout();
+            }
             else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
@@ -743,7 +770,9 @@ std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float t
         }
     }
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)
-        { return a.d2 < b.d2; });
+    {
+        return a.d2 < b.d2;
+    });
     std::vector<GpuPointLight> out;
     for (const auto& c : cands)
     {
@@ -993,12 +1022,14 @@ void ClientApp::updateBench(float dt)
             for (int i = 0; i < 10 && !left.empty(); ++i)
             {
                 auto best = std::min_element(left.begin(), left.end(), [&](const PlacedStamp* a, const PlacedStamp* b)
+                {
+                    auto d = [&](const PlacedStamp* s)
                     {
-                    auto d = [&](const PlacedStamp* s) {
                         const float dx = static_cast<float>(s->minX) - at.x, dz = static_cast<float>(s->minZ) - at.z;
                         return dx * dx + dz * dz;
                     };
-                    return d(a) < d(b); });
+                    return d(a) < d(b);
+                });
                 const PlacedStamp* s = *best;
                 left.erase(best);
                 at = {static_cast<float>(s->minX + s->sizeX / 2), static_cast<float>(s->groundY) + 14.0f, static_cast<float>(s->minZ + s->sizeZ / 2)};
@@ -1049,7 +1080,9 @@ void ClientApp::finishBench()
     auto pct = [&](double q)
     { return s[std::min(s.size() - 1, static_cast<size_t>(q * static_cast<double>(s.size())))]; };
     const auto slow = std::count_if(s.begin(), s.end(), [](float v)
-        { return v > 1000.0f / 60.0f; });
+    {
+        return v > 1000.0f / 60.0f;
+    });
     const auto ws = m_world->stats();
     const auto& rs = m_renderer.stats();
     const std::string title = m_bench.observe ? std::format("BlockQuest Stage 2 observer benchmark (orbiting the hub, avg {:.1f} players drawn, {} in view at end)",
@@ -1078,6 +1111,12 @@ int ClientApp::run()
     {
         shutdown();
         return 1;
+    }
+    if (auto dir = m_cli.get("ui-screenshot"))
+    {
+        const int rc = runUiScreenshots(dir->empty() ? (m_assets.paths.cacheRoot / "debug" / "ui").generic_string() : *dir);
+        shutdown();
+        return rc;
     }
     const double quitAfter = m_cli.getIntOr("quit-after", 0); // used by run/smoke scripts
     const auto start = Clock::now();
@@ -1160,10 +1199,13 @@ int ClientApp::run()
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);
+        if (m_uiReady) m_renderer.drawUiAfterImguiBackground(); // world markers stay under the game UI
         ImGui::Render();
+        updateGameUi(view, t);
         lap(4);
 
-        if (!m_renderer.renderFrame(view, ImGui::GetDrawData()) && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
+        if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), m_uiReady ? &m_uiDraw : nullptr, m_uiReady ? &m_ui.atlas() : nullptr) &&
+            (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
             SDL_Delay(16);
         lap(5);
         std::copy(std::begin(sections), std::end(sections), std::begin(prevSections));
@@ -1176,6 +1218,7 @@ int ClientApp::run()
 
 void ClientApp::shutdown()
 {
+    saveUiLayout();
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking)
         m_net.disconnect(net::DisconnectReason::ClientQuit);

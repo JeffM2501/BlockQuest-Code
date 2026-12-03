@@ -1,0 +1,496 @@
+// Social screens in the game UI (Stage 6B): chat, party frame and invites, the selected player's
+// panel, trades (with part stacks, v9), merchants and duels. The duel ring stays in the world
+// layer (ImGui background); everything else is here.
+#include "ClientApp.h"
+
+#include "ui/UiHelpers.h"
+
+#include <SDL3/SDL.h>
+
+#include <algorithm>
+#include <charconv>
+#include <cmath>
+#include <format>
+
+namespace bq::client
+{
+
+namespace
+{
+const char* const kChannels[] = {"Say", "Party", "World"};
+
+ui::Color channelColor(net::ChatChannel c)
+{
+    switch (c)
+    {
+        case net::ChatChannel::Say: return 0xEBEBEBFF;
+        case net::ChatChannel::Party: return 0x78BEFFFF;
+        case net::ChatChannel::Whisper: return 0xF08CE6FF;
+        case net::ChatChannel::World: return 0xFFC878FF;
+        case net::ChatChannel::System: return 0xFFEB6EFF;
+    }
+    return 0xFFFFFFFF;
+}
+} // namespace
+
+void ClientApp::bindSocialUi()
+{
+    if (ui::Node* r = m_ui.screen("chat"))
+    {
+        if (ui::Node* in = r->find("chat.input"))
+            in->onSubmit = [this, in](const std::string& text)
+            {
+                runChatLine(text);
+                in->edit.setText("");
+                m_ui.setFocus(nullptr);
+            };
+        if (ui::Node* ch = r->find("chat.channel")) ch->onClick = [this]
+        { m_game.chatChannel = (m_game.chatChannel + 1) % 3; };
+        if (ui::Node* lines = r->find("chat.lines")) lines->userText.clear();
+        m_uiCache.chatLines = ~size_t(0);
+    }
+    if (ui::Node* r = m_ui.screen("party"))
+    {
+        if (ui::Node* b = r->find("party.leave")) b->onClick = [this]
+        { sendAction(net::ActionKind::PartyLeave); };
+        if (ui::Node* m = r->find("party.members")) m->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("party_invite"))
+    {
+        if (ui::Node* b = r->find("invite.accept")) b->onClick = [this]
+        { sendAction(net::ActionKind::PartyRespond, {1}); m_game.partyInvite.clear(); };
+        if (ui::Node* b = r->find("invite.decline")) b->onClick = [this]
+        { sendAction(net::ActionKind::PartyRespond, {0}); m_game.partyInvite.clear(); };
+    }
+    if (ui::Node* r = m_ui.screen("player"))
+    {
+        auto target = [this]() -> std::string
+        {
+            const auto it = m_remotes.entities().find(m_game.currentTarget);
+            return it == m_remotes.entities().end() ? std::string() : it->second.name;
+        };
+        if (ui::Node* b = r->find("pp.invite")) b->onClick = [this, target]
+        { sendAction(net::ActionKind::PartyInvite, {}, {target()}); };
+        if (ui::Node* b = r->find("pp.trade")) b->onClick = [this, target]
+        { sendAction(net::ActionKind::TradeRequest, {}, {target()}); };
+        if (ui::Node* b = r->find("pp.duel")) b->onClick = [this, target]
+        { sendAction(net::ActionKind::DuelRequest, {}, {target()}); };
+        if (ui::Node* b = r->find("pp.whisper")) b->onClick = [this, target]
+        { openChat("/w " + target() + " "); };
+    }
+    if (ui::Node* r = m_ui.screen("trade"))
+    {
+        auto cancel = [this]
+        { sendAction(net::ActionKind::TradeCancel); };
+        if (ui::Node* b = r->find("trade.close")) b->onClick = cancel;
+        if (ui::Node* b = r->find("trade.cancel")) b->onClick = cancel;
+        if (ui::Node* b = r->find("trade.accept")) b->onClick = [this]
+        { sendAction(net::ActionKind::TradeAccept); };
+        if (ui::Node* b = r->find("trade.respond.yes")) b->onClick = [this]
+        { sendAction(net::ActionKind::TradeRespond, {1}); };
+        if (ui::Node* b = r->find("trade.respond.no")) b->onClick = [this]
+        { sendAction(net::ActionKind::TradeRespond, {0}); };
+        if (ui::Node* g = r->find("trade.gold"))
+            g->onSubmit = [this, g](const std::string& text)
+            {
+                long long v = 0;
+                std::from_chars(text.data(), text.data() + text.size(), v);
+                const u64 have = m_game.character ? m_game.character->gold : 0;
+                m_game.tradeGold = static_cast<int>(std::clamp<long long>(v, 0, static_cast<long long>(std::min<u64>(have, 0x7FFFFFFF))));
+                g->edit.setText(std::to_string(m_game.tradeGold));
+                m_ui.setFocus(nullptr);
+                sendTradeOffer();
+            };
+        for (const char* id : {"trade.mine", "trade.theirs", "trade.bag"})
+            if (ui::Node* n = r->find(id)) n->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("vendor"))
+    {
+        if (ui::Node* b = r->find("vendor.close")) b->onClick = [this]
+        { m_game.vendor.reset(); };
+        const char* tabs[] = {"vtab.buy", "vtab.sell", "vtab.buyback"};
+        for (int i = 0; i < 3; ++i)
+            if (ui::Node* b = r->find(tabs[i])) b->onClick = [this, i]
+            { m_game.vendorTab = i; };
+        if (ui::Node* l = r->find("vendor.list")) l->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("duel"))
+    {
+        if (ui::Node* b = r->find("duel.fight")) b->onClick = [this]
+        { sendAction(net::ActionKind::DuelRespond, {1}); };
+        if (ui::Node* b = r->find("duel.decline")) b->onClick = [this]
+        { sendAction(net::ActionKind::DuelRespond, {0}); };
+    }
+}
+
+void ClientApp::updateSocialUi(const FrameView&, double)
+{
+    auto& g = m_game;
+    const ItemDatabase& db = m_content.items;
+
+    // ---- chat ----
+    if (ui::Node* r = m_ui.screen("chat"))
+    {
+        if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 2)];
+        if (ui::Node* lines = r->find("chat.lines"); lines && m_uiCache.chatLines != g.chat.size() + (g.chat.empty() ? 0 : g.chat.back().text.size() * 1000003))
+        {
+            m_uiCache.chatLines = g.chat.size() + (g.chat.empty() ? 0 : g.chat.back().text.size() * 1000003);
+            lines->clearChildren();
+            for (const auto& l : g.chat)
+            {
+                std::string text;
+                switch (l.ch)
+                {
+                    case net::ChatChannel::Say: text = l.from + ": " + l.text; break;
+                    case net::ChatChannel::Party: text = "[Party] " + l.from + ": " + l.text; break;
+                    case net::ChatChannel::World: text = "[World] " + l.from + ": " + l.text; break;
+                    case net::ChatChannel::Whisper: text = (l.from == m_playerName ? "To " + l.to : l.from + " whispers") + ": " + l.text; break;
+                    case net::ChatChannel::System: text = l.text; break;
+                }
+                auto line = uih::wrapped(text, 402, "small");
+                line->color = channelColor(l.ch);
+                if (l.ch != net::ChatChannel::System && l.from != m_playerName && !l.from.empty())
+                    line->onRightClick = [this, from = l.from]
+                    {
+                        openMenu(from, {{"Whisper", [this, from]
+                        { openChat("/w " + from + " "); }},
+                                           {"Invite to party", [this, from]
+                        { sendAction(net::ActionKind::PartyInvite, {}, {from}); }},
+                                           {"Trade", [this, from]
+                        { sendAction(net::ActionKind::TradeRequest, {}, {from}); }}});
+                    };
+                lines->add(std::move(line));
+            }
+            lines->scrollY = 1e9f; // to the newest (clamped by layout)
+        }
+    }
+
+    // ---- party ----
+    m_ui.show("party", g.party.has_value());
+    if (g.party)
+        if (ui::Node* r = m_ui.screen("party"); r && r->find("party.members"))
+        {
+            ui::Node& list = *r->find("party.members");
+            bool iLead = false;
+            for (const auto& m : g.party->members) iLead |= m.leader && m.name == m_playerName;
+            std::string key = iLead ? "L" : "M";
+            for (const auto& m : g.party->members) key += m.name + (m.online ? "1" : "0") + (m.leader ? "L" : "") + (m.inDungeon ? "D" : "") + std::to_string(m.level) + ";";
+            if (uih::changed(list, key))
+                for (const auto& m : g.party->members)
+                {
+                    auto box = uih::column(2);
+                    auto head = uih::row(5);
+                    if (m.leader)
+                    {
+                        auto crown = uih::node(ui::NodeType::Icon);
+                        crown->icon = "crown";
+                        crown->color = 0xD4AF37FF;
+                        crown->fontOverride = "icons";
+                        crown->size = {18, 18};
+                        head->add(std::move(crown));
+                    }
+                    const ClassDef* cls = m.cls ? m_content.combat.classByHash(m.cls) : nullptr;
+                    auto name = uih::label(std::format("{}  {}{}", m.name, m.level, cls ? " " + cls->name : std::string()), "bold", m.online ? 0xEDE3CFFF : 0x808080FF);
+                    if (iLead && m.name != m_playerName)
+                        name->onRightClick = [this, n = m.name, online = m.online]
+                        {
+                            openMenu(n, {{"Make leader", online ? std::function<void()>([this, n]
+                            { sendAction(net::ActionKind::PartyPromote, {}, {n}); }) :
+                                                                  nullptr},
+                                            {"Remove from party", [this, n]
+                            { sendAction(net::ActionKind::PartyKick, {}, {n}); }}});
+                        };
+                    head->add(std::move(name));
+                    if (m.inDungeon) head->add(uih::label("(dungeon)", "small"));
+                    if (!m.online) head->add(uih::label("(offline)", "small"));
+                    box->add(std::move(head));
+                    if (m.online)
+                    {
+                        auto hp = uih::bar(static_cast<float>(m.health) / 255.0f, 0xB8312FFF, "", {220, 9});
+                        hp->id = "party.hp." + m.name;
+                        box->add(std::move(hp));
+                    }
+                    if (m.inDungeon && !g.inDungeon && m.name != m_playerName)
+                        box->add(uih::button("Join in dungeon", [this, n = m.name]
+                        { sendAction(net::ActionKind::JoinInstance, {}, {n}); }, "tab"));
+                    list.add(std::move(box));
+                }
+            // Health changes without a rebuild.
+            for (const auto& m : g.party->members)
+                if (ui::Node* hp = list.find("party.hp." + m.name)) hp->value = static_cast<float>(m.health) / 255.0f;
+        }
+
+    // ---- party invite ----
+    if (!g.partyInvite.empty() && m_frameTime - g.partyInviteAt > 60.0) g.partyInvite.clear();
+    m_ui.show("party_invite", !g.partyInvite.empty());
+    if (ui::Node* r = m_ui.screen("party_invite"))
+        if (ui::Node* t = r->find("invite.text")) t->text = g.partyInvite + " invites you to a party.";
+
+    // ---- the selected player ----
+    const auto sel = m_remotes.entities().find(g.currentTarget);
+    const bool playerSelected = sel != m_remotes.entities().end() && sel->second.kind == net::EntityKind::Player;
+    m_ui.show("player", playerSelected);
+    if (playerSelected)
+        if (ui::Node* r = m_ui.screen("player"))
+            if (ui::Node* n = r->find("pp.name")) n->text = sel->second.name;
+
+    // ---- trade ----
+    m_ui.show("trade", g.trade.has_value());
+    if (g.trade)
+        if (ui::Node* r = m_ui.screen("trade"))
+        {
+            const auto& t = *g.trade;
+            const bool open = t.phase == net::TradePhase::Open;
+            if (ui::Node* n = r->find("trade.title")) n->text = "Trade with " + t.partner;
+            if (ui::Node* n = r->find("trade.prompt"))
+            {
+                n->visible = !open;
+                if (ui::Node* p = n->find("trade.prompt.text"))
+                    p->text = t.phase == net::TradePhase::Incoming ? t.partner + " wants to trade with you." : "Waiting for " + t.partner + " to answer...";
+                for (const char* id : {"trade.respond.yes", "trade.respond.no"})
+                    if (ui::Node* b = n->find(id)) b->visible = t.phase == net::TradePhase::Incoming;
+            }
+            if (ui::Node* n = r->find("trade.open")) n->visible = open;
+            if (open)
+            {
+                const u64 have = g.character ? g.character->gold : 0;
+                if (ui::Node* n = r->find("trade.have")) n->text = std::format("of {} g", have);
+                if (ui::Node* n = r->find("trade.gold"); n && m_ui.focus() != n) n->edit.setText(std::to_string(t.mine.gold));
+                if (ui::Node* n = r->find("trade.theirs.gold")) n->text = std::to_string(t.theirs.gold);
+                if (ui::Node* n = r->find("trade.theirs.title")) n->text = t.partner + " offers";
+                if (ui::Node* n = r->find("trade.mine.state"))
+                {
+                    n->text = t.mine.accepted ? "You accepted" : "Not accepted yet";
+                    n->color = t.mine.accepted ? 0x6CC36CFF : 0;
+                }
+                if (ui::Node* n = r->find("trade.theirs.state"))
+                {
+                    n->text = t.theirs.accepted ? "They accepted" : "Not accepted yet";
+                    n->color = t.theirs.accepted ? 0x6CC36CFF : 0;
+                }
+                if (ui::Node* b = r->find("trade.accept")) b->text = t.mine.accepted ? "Accepted" : "Accept trade";
+                auto itemRow = [&](const SlotContent& c, std::function<void()> remove, std::function<void(int)> step)
+                {
+                    auto row = uih::row(6);
+                    auto s = uih::node(ui::NodeType::Slot, "slot");
+                    s->size = {36, 36};
+                    fillSlot(*s, c);
+                    row->add(std::move(s));
+                    const auto d = describeSlot(c);
+                    auto name = uih::label(d.empty() ? "?" : d.front(), "small");
+                    name->size.x = remove ? 150.0f : 230.0f;
+                    row->add(std::move(name));
+                    if (step)
+                    {
+                        row->add(uih::button("-", [step]
+                        { step(-1); }, "tab"));
+                        row->add(uih::button("+", [step]
+                        { step(1); }, "tab"));
+                    }
+                    if (remove) row->add(uih::button("x", std::move(remove), "tab"));
+                    return row;
+                };
+                if (ui::Node* mine = r->find("trade.mine"))
+                {
+                    std::string key;
+                    for (size_t i = 0; i < t.mine.slots.size(); ++i) key += std::format("{}:{};", t.mine.slots[i], i < t.mine.counts.size() ? t.mine.counts[i] : 0);
+                    if (uih::changed(*mine, key))
+                        for (size_t i = 0; i < t.mine.items.size() && i < t.mine.slots.size(); ++i)
+                        {
+                            const int slot = t.mine.slots[i];
+                            auto remove = [this, slot]
+                            {
+                                const auto at = std::find(m_game.tradeSlots.begin(), m_game.tradeSlots.end(), slot) - m_game.tradeSlots.begin();
+                                if (static_cast<size_t>(at) >= m_game.tradeSlots.size()) return;
+                                m_game.tradeSlots.erase(m_game.tradeSlots.begin() + at);
+                                if (static_cast<size_t>(at) < m_game.tradeCounts.size()) m_game.tradeCounts.erase(m_game.tradeCounts.begin() + at);
+                                sendTradeOffer();
+                            };
+                            std::function<void(int)> step;
+                            if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(slot)); st && st->count > 1)
+                                step = [this, slot, full = st->count](int d)
+                                {
+                                    const auto at = std::find(m_game.tradeSlots.begin(), m_game.tradeSlots.end(), slot) - m_game.tradeSlots.begin();
+                                    if (static_cast<size_t>(at) >= m_game.tradeSlots.size()) return;
+                                    m_game.tradeCounts.resize(m_game.tradeSlots.size(), 0);
+                                    u32& c = m_game.tradeCounts[static_cast<size_t>(at)];
+                                    const int cur = c == 0 ? static_cast<int>(full) : static_cast<int>(c);
+                                    const int next = std::clamp(cur + d * ((SDL_GetModState() & SDL_KMOD_SHIFT) ? 10 : 1), 1, static_cast<int>(full));
+                                    c = next >= static_cast<int>(full) ? 0u : static_cast<u32>(next);
+                                    sendTradeOffer();
+                                };
+                            mine->add(itemRow(t.mine.items[i], remove, step));
+                        }
+                }
+                if (ui::Node* theirs = r->find("trade.theirs"))
+                {
+                    std::string key;
+                    for (const auto& c : t.theirs.items) key += describeSlot(c).empty() ? "?" : describeSlot(c).front() + ";";
+                    if (uih::changed(*theirs, key))
+                        for (const auto& c : t.theirs.items) theirs->add(itemRow(c, nullptr, nullptr));
+                }
+                if (ui::Node* bag = r->find("trade.bag"))
+                {
+                    std::string key;
+                    for (int s = 0; s < kInventorySlots; ++s)
+                    {
+                        const bool offered = std::find(g.tradeSlots.begin(), g.tradeSlots.end(), s) != g.tradeSlots.end();
+                        if (const auto* st = std::get_if<ItemStack>(&g.inv.at(s))) key += st->item + std::to_string(st->count) + (offered ? "*" : "") + ";";
+                        else key += std::holds_alternative<GearInstance>(g.inv.at(s)) ? (offered ? "G*;" : "G;") : "-;";
+                    }
+                    if (uih::changed(*bag, key))
+                    {
+                        std::unique_ptr<ui::Node> row;
+                        for (int s = 0; s < kInventorySlots; ++s)
+                        {
+                            if (s % 12 == 0)
+                            {
+                                if (row) bag->add(std::move(row));
+                                row = uih::row(3);
+                            }
+                            auto slot = uih::node(ui::NodeType::Slot, "slot");
+                            slot->size = {38, 38};
+                            fillSlot(*slot, g.inv.at(s));
+                            const bool offered = std::find(g.tradeSlots.begin(), g.tradeSlots.end(), s) != g.tradeSlots.end();
+                            slot->checked = offered;
+                            slot->enabled = !std::holds_alternative<std::monostate>(g.inv.at(s)) && !offered;
+                            auto offer = [this, s](u32 count)
+                            {
+                                if (m_game.tradeSlots.size() >= net::kMaxTradeSlots) return toast("At most 8 items in a trade", true);
+                                m_game.tradeSlots.push_back(s);
+                                m_game.tradeCounts.resize(m_game.tradeSlots.size() - 1, 0);
+                                m_game.tradeCounts.push_back(count);
+                                sendTradeOffer();
+                            };
+                            slot->onClick = [offer]
+                            { offer(0); };
+                            if (const auto* st = std::get_if<ItemStack>(&g.inv.at(s)); st && st->count > 1)
+                                slot->onRightClick = [this, offer, n = st->count]
+                                {
+                                    openMenu("Offer how many?", {{"1", [offer]
+                                    { offer(1); }},
+                                                                    {std::format("Half ({})", n / 2), [offer, n]
+                                    { offer(std::max<u32>(1, n / 2)); }},
+                                                                    {std::format("All ({})", n), [offer]
+                                    { offer(0); }}});
+                                };
+                            row->add(std::move(slot));
+                        }
+                        if (row) bag->add(std::move(row));
+                    }
+                }
+            }
+        }
+
+    // ---- merchant ----
+    m_ui.show("vendor", g.vendor.has_value());
+    if (g.vendor)
+        if (ui::Node* r = m_ui.screen("vendor"))
+        {
+            const auto& v = *g.vendor;
+            const u64 have = g.character ? g.character->gold : 0;
+            const i32 vid = static_cast<i32>(v.vendor);
+            if (ui::Node* n = r->find("vendor.name")) n->text = v.name;
+            if (ui::Node* n = r->find("vendor.gold")) n->text = std::format("{} g", have);
+            const char* tabs[] = {"vtab.buy", "vtab.sell", "vtab.buyback"};
+            for (int i = 0; i < 3; ++i)
+                if (ui::Node* b = r->find(tabs[i])) b->style = g.vendorTab == i ? "tab_active" : "tab";
+            std::string cats;
+            for (const auto& c : v.buys) cats += (cats.empty() ? "" : ", ") + c;
+            if (ui::Node* n = r->find("vendor.hint"))
+                n->text = g.vendorTab == 0 ? "Click Buy (shift: five at once)." : g.vendorTab == 1 ? "Buys: " + (cats.empty() ? std::string("nothing") : cats) :
+                                                                                                     "Your last sales, at what you were paid.";
+            if (ui::Node* list = r->find("vendor.list"))
+            {
+                std::string key = std::format("{}:{}:{}:", g.vendorTab, have, v.vendor);
+                for (const auto& it : v.items) key += std::to_string(it.stock) + ",";
+                for (const auto& b : v.buyback) key += std::to_string(b.price) + ",";
+                for (int s = 0; s < kInventorySlots; ++s)
+                    if (const auto* st = std::get_if<ItemStack>(&g.inv.at(s))) key += st->item + std::to_string(st->count) + ";";
+                    else key += std::holds_alternative<GearInstance>(g.inv.at(s)) ? "G;" : "-;";
+                if (uih::changed(*list, key))
+                {
+                    auto line = [&](const SlotContent& c, const std::string& price, const std::string& extra, std::unique_ptr<ui::Node> button)
+                    {
+                        auto row = uih::row(8);
+                        auto s = uih::node(ui::NodeType::Slot, "slot");
+                        s->size = {36, 36};
+                        fillSlot(*s, c);
+                        row->add(std::move(s));
+                        const auto d = describeSlot(c);
+                        auto name = uih::label(d.empty() ? "?" : d.front(), "small");
+                        name->size.x = 230;
+                        row->add(std::move(name));
+                        auto p = uih::label(price, "bold", 0xF2D27AFF);
+                        p->size.x = 70;
+                        p->textAlign = ui::Align::End;
+                        row->add(std::move(p));
+                        row->add(std::move(button));
+                        if (!extra.empty()) row->add(uih::label(extra, "small"));
+                        list->add(std::move(row));
+                    };
+                    if (g.vendorTab == 0)
+                        for (size_t i = 0; i < v.items.size(); ++i)
+                        {
+                            const auto& it = v.items[i];
+                            auto b = uih::button("Buy", [this, vid, i]
+                            { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) ? 5 : 1}); }, "tab");
+                            b->enabled = have >= it.price && it.stock != 0;
+                            line(it.item, std::format("{} g", it.price), it.stock >= 0 ? std::format("{} left", it.stock) : "", std::move(b));
+                        }
+                    else if (g.vendorTab == 1)
+                    {
+                        int shown = 0;
+                        for (int s = 0; s < kInventorySlots; ++s)
+                        {
+                            const SlotContent& c = g.inv.at(s);
+                            if (std::holds_alternative<std::monostate>(c)) continue;
+                            if (std::find(v.buys.begin(), v.buys.end(), tradeCategory(db, c)) == v.buys.end()) continue;
+                            const u32 unit = itemValue(db, c);
+                            const u32 each = unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * v.sellRate)));
+                            const u32 n = std::holds_alternative<ItemStack>(c) ? std::get<ItemStack>(c).count : 1;
+                            auto b = uih::button("Sell", [this, vid, s]
+                            { sendAction(net::ActionKind::VendorSell, {vid, s, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0}); }, "tab");
+                            b->tooltip = "Sells the whole stack (shift: just one)";
+                            line(c, std::format("{} g", each * n), n > 1 ? std::format("{} each", each) : "", std::move(b));
+                            ++shown;
+                        }
+                        if (!shown) list->add(uih::label("Nothing in your bag that this merchant buys.", "small"));
+                    }
+                    else
+                    {
+                        if (v.buyback.empty()) list->add(uih::label("Nothing sold yet.", "small"));
+                        for (size_t i = 0; i < v.buyback.size(); ++i)
+                        {
+                            auto b = uih::button("Buy back", [this, vid, i]
+                            { sendAction(net::ActionKind::VendorBuyback, {vid, static_cast<i32>(i)}); }, "tab");
+                            b->enabled = have >= v.buyback[i].price;
+                            line(v.buyback[i].item, std::format("{} g", v.buyback[i].price), "", std::move(b));
+                        }
+                    }
+                }
+            }
+        }
+
+    // ---- duel ----
+    if (ui::Node* r = m_ui.screen("duel"))
+    {
+        m_ui.show("duel", true);
+        const auto& d = g.duel;
+        const float left = std::max(0.0f, d.timeLeft - static_cast<float>(m_frameTime - g.duelAt));
+        if (ui::Node* ask = r->find("duel.ask"))
+        {
+            ask->visible = d.phase == net::DuelPhase::Incoming;
+            if (ui::Node* t = ask->find("duel.ask.text")) t->text = d.opponent + " challenges you to a duel.";
+        }
+        if (ui::Node* banner = r->find("duel.banner"))
+        {
+            banner->visible = d.phase == net::DuelPhase::Countdown || d.phase == net::DuelPhase::Active || d.phase == net::DuelPhase::Outgoing;
+            if (ui::Node* t = banner->find("duel.text"))
+                t->text = d.phase == net::DuelPhase::Countdown ? std::format("Duel vs {} in {:.0f}", d.opponent, std::ceil(left)) : d.phase == net::DuelPhase::Active ? std::format("Duel vs {}   {:.0f}:{:02.0f}   (/forfeit)", d.opponent, std::floor(left / 60.0f), std::fmod(std::floor(left), 60.0f)) :
+                                                                                                                                                                        "Waiting for " + d.opponent + " to accept the duel";
+        }
+    }
+}
+
+} // namespace bq::client

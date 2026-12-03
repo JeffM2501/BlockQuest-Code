@@ -55,7 +55,9 @@ struct Link
     void deliver(double now, Fn&& fn, bool inOrder)
     {
         std::stable_sort(inFlight.begin(), inFlight.end(), [](const auto& a, const auto& b)
-            { return a.first < b.first; });
+        {
+            return a.first < b.first;
+        });
         double newest = -1e9;
         while (!inFlight.empty() && inFlight.front().first <= now)
         {
@@ -121,7 +123,7 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
             }
         }
         up.deliver(now, [&](const net::InputBatch& b)
-            { server.receive(b, now); }, false);
+        { server.receive(b, now); }, false);
         if (now >= nextTick)
         {
             nextTick += 0.05;
@@ -135,7 +137,7 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
             down.send(s, now);
         }
         down.deliver(now, [&](const net::Snapshot& s)
-            {
+        {
             client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false);
             maxSeen = std::max(maxSeen, client.stats().lastError); }, true);
         client.decay(0.004f);
@@ -205,7 +207,7 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)")
             }
         }
         up.deliver(now, [&](const net::InputBatch& b)
-            { server.receive(b, now); }, false);
+        { server.receive(b, now); }, false);
         if (now >= nextTick)
         {
             nextTick += 0.05;
@@ -223,7 +225,7 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)")
             down.send(s, now);
         }
         down.deliver(now, [&](const net::Snapshot& s)
-            { client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false, &s.self); }, true);
+        { client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false, &s.self); }, true);
         client.decay(0.004f);
         now += 0.004;
     }

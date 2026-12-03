@@ -38,6 +38,6 @@ EmptyLineBeforeAccessModifier: Leave
 BreakConstructorInitializers: BeforeColon
 PackConstructorInitializers: NextLine
 IndentPPDirectives: None
-LambdaBodyIndentation: Signature
+LambdaBodyIndentation: OuterScope
 InsertNewlineAtEOF: true
 BreakBeforeTernaryOperators: false

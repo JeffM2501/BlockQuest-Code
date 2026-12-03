@@ -3,6 +3,7 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/persist/IoThread.h"
 #include "bq/script/ScriptHost.h"
 
 #include <glm/geometric.hpp>
@@ -21,7 +22,6 @@ constexpr size_t kChatBurst = 5;        // messages per window
 constexpr double kChatMute = 10.0;      // seconds muted after spamming
 constexpr float kSayRange = 30.0f;      // metres
 constexpr double kInviteTimeout = 60.0;
-constexpr double kOfflineKeep = 300.0;  // a disconnected member keeps their party slot this long
 constexpr float kPartyXpRange = 40.0f;
 constexpr double kDuelCountdown = 3.0;
 constexpr float kDuelRadius = 40.0f;
@@ -95,7 +95,9 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
         return;
     }
     std::erase_if(p.chatTimes, [&](double t)
-        { return m_now - t > kChatWindow; });
+    {
+        return m_now - t > kChatWindow;
+    });
     if (p.chatTimes.size() >= kChatBurst)
     {
         p.mutedUntil = m_now + kChatMute;
@@ -165,6 +167,7 @@ void GameServer::onSocialJoin(Player& p)
         {
             p.party = id;
             party.offlineSince.erase(p.account);
+            party.restored = false;
             party.names[p.account] = p.name;
             ++party.version;
             for (auto& [_, o] : m_players)
@@ -468,7 +471,7 @@ void GameServer::tickSocial(double now)
         Party& party = it->second;
         for (auto o = party.offlineSince.begin(); o != party.offlineSince.end();)
         {
-            if (now - o->second > kOfflineKeep)
+            if (now - o->second > kOfflinePartyKeep)
             {
                 std::erase(party.members, o->first);
                 o = party.offlineSince.erase(o);
@@ -479,8 +482,9 @@ void GameServer::tickSocial(double now)
                 ++o;
             }
         }
-        size_t online = party.members.size() - party.offlineSince.size();
-        if (party.members.size() <= 1 || online == 0)
+        // A party everyone has left disbands once their slots expire (offline members keep theirs
+        // for kOfflinePartyKeep, or kRestoredPartyKeep after a restart).
+        if (party.members.size() <= 1)
         {
             for (auto& [_, p] : m_players)
                 if (p.party == party.id)
@@ -549,6 +553,33 @@ void GameServer::tickSocial(double now)
             st.timeLeft = static_cast<f32>(std::max(0.0, (st.phase == net::DuelPhase::Countdown ? p.duel.startsAt : p.duel.endsAt) - now));
             m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
         }
+    // Parties are saved whenever they change (Stage 6B).
+    if (m_io)
+    {
+        std::string sig;
+        std::vector<persist::SavedParty> rows;
+        for (const auto& [id, party] : m_parties)
+        {
+            persist::SavedParty sp{id, party.leader, {}};
+            sig += std::to_string(id) + ":" + party.leader + ":";
+            for (const auto& acc : party.members)
+            {
+                auto it = party.names.find(acc);
+                sp.members.emplace_back(acc, it != party.names.end() ? it->second : acc);
+                sig += acc + ",";
+            }
+            sig += ";";
+            rows.push_back(std::move(sp));
+        }
+        if (sig != m_partiesSaved)
+        {
+            m_partiesSaved = sig;
+            m_io->post([rows = std::move(rows)](persist::Database& db)
+            {
+                persist::store::saveParties(db, rows);
+            });
+        }
+    }
 }
 
 } // namespace bq::sim

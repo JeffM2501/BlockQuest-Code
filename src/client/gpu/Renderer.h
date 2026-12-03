@@ -6,6 +6,7 @@
 #include "bq/render/AtlasPacker.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
+#include "bq/ui/Ui.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -23,6 +24,8 @@ struct SDL_GPUTexture;
 struct SDL_GPUTransferBuffer;
 struct SDL_GPUSampler;
 struct ImDrawData;
+struct ImDrawList;
+struct ImDrawCmd;
 
 namespace bq::vfs
 {
@@ -102,7 +105,13 @@ public:
     void clearMeshes();
 
     // Returns false if the swapchain was unavailable (minimised window) - not an error.
-    bool renderFrame(const FrameView& view, ImDrawData* imgui);
+    // `ui` (the game UI, Stage 6B) is drawn over the world and ImGui's background layer, and under
+    // ImGui's windows (dev tools).
+    bool renderFrame(const FrameView& view, ImDrawData* imgui, const ui::DrawList* ui = nullptr, const ui::Atlas* uiAtlas = nullptr);
+    // Call between ImGui::NewFrame() and ImGui::Render(), after the world markers: the game UI is
+    // then drawn at the end of ImGui's background layer, so name tags and target rings stay under
+    // the game's windows while ImGui's own windows (dev tools) stay on top.
+    void drawUiAfterImguiBackground();
 
     SDL_GPUDevice* device() const { return m_device; }
     SDL_Window* window() const { return m_window; }
@@ -157,6 +166,21 @@ private:
     SDL_GPUGraphicsPipeline* m_voxelPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_wirePipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_entityPipeline = nullptr;
+    // Game UI (Stage 6B).
+    bool uploadUi(void* cmd, const ui::DrawList& list, const ui::Atlas& atlas);
+    void drawUi(void* pass);
+    static void imguiUiCallback(const ImDrawList* list, const ImDrawCmd* cmd);
+    const ui::DrawList* m_uiFrameList = nullptr; // set while the overlay pass runs
+    void* m_uiFramePass = nullptr;
+    void* m_uiFrameCmd = nullptr;
+    bool m_uiQueuedInImgui = false;
+    SDL_GPUGraphicsPipeline* m_uiPipeline = nullptr;
+    SDL_GPUTexture* m_uiTexture = nullptr;
+    SDL_GPUSampler* m_uiSampler = nullptr;
+    SDL_GPUBuffer* m_uiVertices = nullptr;
+    SDL_GPUTransferBuffer* m_uiUpload = nullptr;
+    u32 m_uiVertexCapacity = 0, m_uiAtlasVersion = 0;
+    i32 m_uiAtlasSize = 0;
     SDL_GPUBuffer* m_cube = nullptr;
     SDL_GPUBuffer* m_instances = nullptr;
     SDL_GPUTransferBuffer* m_instanceUpload = nullptr;

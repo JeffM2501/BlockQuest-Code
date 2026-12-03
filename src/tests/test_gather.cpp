@@ -164,20 +164,24 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     {
         const u32 id = who.sendAction(kind, std::move(ints));
         REQUIRE(pumpUntil(5.0, [&]
-            { return who.result(id).has_value(); }));
+        { return who.result(id).has_value(); }));
         pumpUntil(0.15, []
-            { return false; });
+        {
+            return false;
+        });
         return *who.result(id);
     };
 
     REQUIRE(pumpUntil(10.0, [&]
-        { return a.connected() && nb.connected() && a.haveInventory() && nb.haveInventory(); }));
+    { return a.connected() && nb.connected() && a.haveInventory() && nb.haveInventory(); }));
     // The server generates columns on worker threads (slow in Debug): wait until ours exists before editing it.
     REQUIRE(pumpUntil(20.0, [&]
-        { return server.world().columnReadyAt(a.position().x, a.position().z); }));
+    { return server.world().columnReadyAt(a.position().x, a.position().z); }));
     // Let both clients receive their columns so BlockUpdates have somewhere to go.
     pumpUntil(1.5, []
-        { return false; });
+    {
+        return false;
+    });
     const glm::vec3 pa = a.position();
     const i32 fx = static_cast<i32>(std::floor(pa.x)), fy = static_cast<i32>(std::floor(pa.y)), fz = static_cast<i32>(std::floor(pa.z));
     auto set = [&](glm::ivec3 c, const char* block)
@@ -192,7 +196,7 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK_MESSAGE(r.ok, r.message);
     const u32 copperBefore = a.inventory().count("copper_ore");
     REQUIRE(pumpUntil(6.0, [&]
-        { return a.inventory().count("copper_ore") > copperBefore; }));
+    { return a.inventory().count("copper_ore") > copperBefore; }));
     CHECK(a.inventory().count("copper_ore") - copperBefore >= 1);
     CHECK(at(ore).material() == *reg.find("stone"));
     auto sawUpdate = [&](sim::BotClient& who, glm::ivec3 c, const char* block)
@@ -202,11 +206,11 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
         return false;
     };
     REQUIRE(pumpUntil(2.0, [&]
-        { return sawUpdate(a, ore, "stone") && sawUpdate(nb, ore, "stone"); }));
+    { return sawUpdate(a, ore, "stone") && sawUpdate(nb, ore, "stone"); }));
     REQUIRE(pumpUntil(4.0, [&]
-        { return at(ore).material() == *reg.find("copper_ore"); })); // regrown
+    { return at(ore).material() == *reg.find("copper_ore"); })); // regrown
     REQUIRE(pumpUntil(2.0, [&]
-        { return sawUpdate(nb, ore, "copper_ore"); }));
+    { return sawUpdate(nb, ore, "copper_ore"); }));
 
     // ---- iron needs a pickaxe; with one equipped it works (and goes faster).
     const glm::ivec3 iron{fx - 1, fy, fz - 1};
@@ -221,13 +225,15 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
         pick.parts = {{"head", "pick_head", "copper"}, {"haft", "haft", "oak"}};
         server.inventoryOf(a.entityId())->set(35, pick);
         pumpUntil(0.2, []
-            { return false; });
+        {
+            return false;
+        });
         CHECK(act(a, net::ActionKind::Equip, {35}).ok);
     }
     r = act(a, net::ActionKind::GatherStart, {iron.x, iron.y, iron.z});
     CHECK_MESSAGE(r.ok, r.message);
     REQUIRE(pumpUntil(4.0, [&]
-        { return a.inventory().count("iron_ore") > 24; })); // starter kit has 24
+    { return a.inventory().count("iron_ore") > 24; })); // starter kit has 24
 
     // ---- out of reach / not a node / walking away cancels.
     CHECK_FALSE(act(a, net::ActionKind::GatherStart, {fx + 20, fy, fz}).ok);
@@ -239,7 +245,9 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     server.world().setVoxel(coal.x, coal.y, coal.z, Voxel::air());
     const u32 coalBefore = a.inventory().count("coal");
     pumpUntil(2.0, []
-        { return false; });
+    {
+        return false;
+    });
     CHECK(a.inventory().count("coal") == coalBefore);
 
     // ---- loot chest: rolls items, becomes chest_open, refills.
@@ -251,7 +259,7 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(at(chest).material() == *reg.find("chest_open"));
     CHECK_FALSE(act(a, net::ActionKind::UseBlock, {chest.x, chest.y, chest.z}).ok); // already open
     REQUIRE(pumpUntil(5.0, [&]
-        { return at(chest).material() == *reg.find("chest"); }));
+    { return at(chest).material() == *reg.find("chest"); }));
 
     // ---- props: place the starter workbench on solid ground, pickup rules.
     const int wbSlot = [&]
@@ -271,7 +279,7 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     CHECK(at(spot).material() == *reg.find("workbench"));
     CHECK(a.inventory().count("workbench") == 0);
     REQUIRE(pumpUntil(2.0, [&]
-        { return sawUpdate(nb, spot, "workbench"); }));
+    { return sawUpdate(nb, spot, "workbench"); }));
     r = act(nb, net::ActionKind::PickupProp, {spot.x, spot.y, spot.z});
     CHECK_FALSE(r.ok); // not theirs
     CHECK(r.message.find("gatherer") != std::string::npos);
@@ -295,7 +303,9 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
 
     for (auto& bot : bots) bot->stop();
     pumpUntil(0.3, []
-        { return false; });
+    {
+        return false;
+    });
     server.shutdown();
 }
 
@@ -361,12 +371,14 @@ TEST_CASE("Play-test stations: a joining player finds a workbench, forge and run
         return false;
     };
     REQUIRE(pumpUntil(10.0, [&]
-        { return bot.connected(); }));
+    { return bot.connected(); }));
     CHECK(pumpUntil(25.0, [&]
-        { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
+    { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
 
     bot.stop();
     pumpUntil(0.3, []
-        { return false; });
+    {
+        return false;
+    });
     server.shutdown();
 }

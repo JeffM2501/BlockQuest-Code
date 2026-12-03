@@ -404,7 +404,9 @@ void ClientApp::addPlayerLights(std::vector<GpuPointLight>& lights, const glm::v
         if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) add(m_player.position, it->second);
     if (cands.empty()) return;
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)
-        { return a.d2 < b.d2; });
+    {
+        return a.d2 < b.d2;
+    });
     // Player glows go first (they move, so they matter more than distant torches); the farthest
     // block lights make room.
     std::vector<GpuPointLight> merged;
@@ -438,9 +440,10 @@ void ClientApp::drawNameTags(const FrameView& view)
     // Nearest first (drawn last, on top) - except the current target, which always goes on top.
     const net::NetId focus = m_game.currentTarget;
     std::sort(tags.begin(), tags.end(), [focus](const Tag& a, const Tag& b)
-        {
+    {
         const bool af = a.e->id == focus, bf = b.e->id == focus;
-        return af != bf ? af : a.d < b.d; });
+        return af != bf ? af : a.d < b.d;
+    });
     if (tags.size() > 32) tags.resize(32);
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     for (auto it = tags.rbegin(); it != tags.rend(); ++it)

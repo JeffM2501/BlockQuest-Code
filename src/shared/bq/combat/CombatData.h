@@ -98,6 +98,7 @@ struct StatusDef
 struct AbilityDef
 {
     std::string id, name, description;
+    std::string icon; // RPG Awesome icon name for the action bar; empty = initials
     AbilityKind kind = AbilityKind::MeleeArc;
     TargetFilter targets = TargetFilter::Enemy;
     ResourceKind resource = ResourceKind::None;

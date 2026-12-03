@@ -12,10 +12,14 @@ namespace bq::persist
 IoThread::IoThread(std::filesystem::path dbFile, Job setup)
 {
     m_thread = std::thread([this, f = std::move(dbFile), s = std::move(setup)]() mutable
-        { run(std::move(f), std::move(s)); });
+    {
+        run(std::move(f), std::move(s));
+    });
     std::unique_lock lock(m_mutex);
     m_idle.wait(lock, [&]
-        { return m_started; });
+    {
+        return m_started;
+    });
 }
 
 IoThread::~IoThread()
@@ -47,7 +51,9 @@ void IoThread::flush()
 {
     std::unique_lock lock(m_mutex);
     m_idle.wait(lock, [&]
-        { return m_jobs.empty() && !m_busy; });
+    {
+        return m_jobs.empty() && !m_busy;
+    });
 }
 
 size_t IoThread::pending()
@@ -87,7 +93,9 @@ void IoThread::run(std::filesystem::path dbFile, Job setup)
         {
             std::unique_lock lock(m_mutex);
             m_wake.wait(lock, [&]
-                { return m_stop || !m_jobs.empty(); });
+            {
+                return m_stop || !m_jobs.empty();
+            });
             if (m_jobs.empty()) break; // stopping, and everything has run
             job = std::move(m_jobs.front());
             m_jobs.pop_front();

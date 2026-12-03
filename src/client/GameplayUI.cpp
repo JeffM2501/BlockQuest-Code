@@ -3,6 +3,7 @@
 // authoritative: every change is a PlayerAction, and the UI only shows what the server sent.
 // See docs/ITEMS_AND_CRAFTING.md.
 #include "ClientApp.h"
+#include "GameText.h"
 
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
@@ -27,7 +28,6 @@ namespace
 {
 
 constexpr double kToastSeconds = 4.0;
-const char* const kBarKeys[kActionBarSlots] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="};
 
 int barSlotForKey(int key)
 {
@@ -49,22 +49,6 @@ ImU32 toImColor(u32 rgba, float shade = 1.0f, u8 alpha = 255)
     auto c = [&](int shift)
     { return static_cast<u8>(std::clamp(static_cast<float>((rgba >> shift) & 0xFF) * shade, 0.0f, 255.0f)); };
     return IM_COL32(c(24), c(16), c(8), alpha);
-}
-
-std::string statLabel(const std::string& key)
-{
-    std::string s = key;
-    std::replace(s.begin(), s.end(), '_', ' ');
-    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
-    return s;
-}
-
-std::string formatStat(double v)
-{
-    char buf[32];
-    if (std::abs(v - std::round(v)) < 1e-4) std::snprintf(buf, sizeof buf, "%.0f", v);
-    else std::snprintf(buf, sizeof buf, "%.2f", v);
-    return buf;
 }
 
 void statLines(std::vector<std::string>& out, const StatMap& s, const char* prefix = "  ")
@@ -151,7 +135,7 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
                 if (g->state == net::GatherState::Active)
                 {
                     m_game.gather = *g;
-                    m_game.gatherStart = ImGui::GetTime();
+                    m_game.gatherStart = m_frameTime;
                 }
                 else
                 {
@@ -182,7 +166,7 @@ u32 ClientApp::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vect
 
 void ClientApp::toast(std::string text, bool error)
 {
-    m_game.toasts.push_back({std::move(text), ImGui::GetTime() + kToastSeconds, error});
+    m_game.toasts.push_back({std::move(text), m_frameTime + kToastSeconds, error});
     while (m_game.toasts.size() > 6) m_game.toasts.pop_front();
 }
 
@@ -327,7 +311,7 @@ void ClientApp::updateInteraction(double)
     }
     // In third person the cursor aims; over a window it aims at nothing (the last world target is
     // kept, so clicking Interact on the bar still has something to act on).
-    if (m_thirdPerson && !m_mouseLook && ImGui::GetIO().WantCaptureMouse && !m_game.holdingUse) return;
+    if (m_thirdPerson && !m_mouseLook && uiWantsMouse() && !m_game.holdingUse) return;
     m_game.target = targetRay(5.5f);
     m_game.lastTarget = m_game.target;
     // Looking away from the node while holding E cancels the gather.
@@ -873,7 +857,7 @@ void ClientApp::drawCraftingWindow()
 
 void ClientApp::drawGameplayHud(const FrameView& view)
 {
-    const double now = ImGui::GetTime();
+    const double now = m_frameTime;
     updateInteraction(now);
     // Stations (client-side scan of streamed voxels; the server re-checks): the ones within reach
     // enable recipes, and every one within kStationLabelRange gets a debug label.
@@ -934,10 +918,10 @@ void ClientApp::drawGameplayHud(const FrameView& view)
         }
     }
     ImDrawList* dl = ImGui::GetForegroundDrawList();
-    // Toasts, bottom-left upward.
+    // Toasts, bottom-left upward (the game UI shows them itself unless --imgui-ui).
     while (!m_game.toasts.empty() && m_game.toasts.front().until < now) m_game.toasts.pop_front();
     float y = ds.y - 120.0f;
-    for (auto it = m_game.toasts.rbegin(); it != m_game.toasts.rend(); ++it)
+    for (auto it = m_game.toasts.rbegin(); m_legacyUi && it != m_game.toasts.rend(); ++it)
     {
         const float a = static_cast<float>(std::clamp(it->until - now, 0.0, 1.0));
         const ImVec2 ts = ImGui::CalcTextSize(it->text.c_str());
@@ -1009,7 +993,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
         dl->AddLine({ds.x * 0.5f, ds.y * 0.5f - 6}, {ds.x * 0.5f, ds.y * 0.5f + 6}, IM_COL32(255, 255, 255, 200), 1.5f);
     }
     // Gather progress bar (animated locally from the server's duration).
-    if (m_game.gather)
+    if (m_game.gather && m_legacyUi)
     {
         const float prog = m_game.gather->seconds > 0.0f ? static_cast<float>((now - m_game.gatherStart) / m_game.gather->seconds) : 0.0f;
         const float w = 240.0f, h = 14.0f, x = ds.x * 0.5f - w * 0.5f, by = ds.y * 0.5f + 40.0f;
@@ -1019,6 +1003,8 @@ void ClientApp::drawGameplayHud(const FrameView& view)
     drawCombatHud(view);
     drawDungeonHud(view);
     drawSocialHud(view);
+    // Stage 6B: these screens are in the game UI now; the ImGui versions stay behind --imgui-ui.
+    if (!m_legacyUi) return;
     drawActionBar();
     drawInventoryWindow();
     drawCraftingWindow();

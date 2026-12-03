@@ -23,9 +23,17 @@ param(
     [switch]$Dungeon,
     [switch]$Social,
     [switch]$Restart,
+    # Stage 6B: the Stage 6 gate. 128 bots for 10 minutes with everything on, a restart halfway, and
+    # an observer client running the game UI. Also writes cache/logs/loadtest_stage6.txt.
+    [switch]$Final,
+    [switch]$NoClient, # -Final without the observer client window (headless machines)
     [int]$Port = 27015,
     [int]$Warmup = 20
 )
+if ($Final) {
+    $Bots = 128; $Seconds = 600
+    $Combat = $true; $Dungeon = $true; $Social = $true; $Restart = $true; $WithClient = -not $NoClient
+}
 . "$PSScriptRoot\common.ps1"
 $server = Join-Path (Get-BinDir $Config 'Server') 'Server.exe'
 $botsExe = Join-Path (Get-BinDir $Config 'Bots') 'Bots.exe'
@@ -65,7 +73,8 @@ $bot = Start-Process $botsExe -ArgumentList $botArgs -PassThru -NoNewWindow `
 $cli = $null
 if ($WithClient) {
     Start-Sleep -Seconds 5
-    $observe = [Math]::Max(20, $Seconds - 50)
+    # With a restart the observer watches the first half (it doesn't reconnect).
+    $observe = if ($Restart) { [Math]::Max(20, $firstRun - 30) } else { [Math]::Max(20, $Seconds - 50) }
     $cli = Start-Process $client -ArgumentList @('--connect', "127.0.0.1:$Port", '--name', 'observer', '--bench-observe', $observe,
         '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay') -PassThru `
         -RedirectStandardOutput "$prefix-client.log" -RedirectStandardError "$prefix-client.err.log"
@@ -131,5 +140,6 @@ if ($StreamFull) {
 }
 $out = Join-Path $logs $(if ($StreamFull) { 'loadtest_stage2_streamfull.txt' } else { 'loadtest_stage2.txt' })
 [System.IO.File]::WriteAllText($out, $report.ToString())
+if ($Final) { [System.IO.File]::WriteAllText((Join-Path $logs 'loadtest_stage6.txt'), $report.ToString()) }
 Get-Content $out
 exit $(if ($fail -eq 0) { 0 } else { 1 })

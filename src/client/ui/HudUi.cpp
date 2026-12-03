@@ -1,0 +1,401 @@
+// The HUD in the game UI (Stage 6B): player frame, statuses, cast and gather bars, target frame,
+// toasts, gold, the action bar and the menu buttons, the death screen, and floating combat text.
+#include "ClientApp.h"
+
+#include "GameText.h"
+#include "bq/items/Crafting.h"
+#include "ui/UiHelpers.h"
+
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+
+namespace bq::client
+{
+
+namespace
+{
+
+// Slot ids name what a drag carries: "bag.12", "equip.103", "bar.3", "act.interact", "abil.cleave".
+std::pair<std::string, std::string> payloadOf(const ui::Node& n)
+{
+    const auto dot = n.id.find('.');
+    if (dot == std::string::npos) return {};
+    return {n.id.substr(0, dot), n.id.substr(dot + 1)};
+}
+
+std::optional<glm::vec2> projectTo(const FrameView& view, const glm::vec3& p, glm::vec2 logical)
+{
+    const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+    if (clip.w <= 0.1f) return std::nullopt;
+    return glm::vec2{(clip.x / clip.w * 0.5f + 0.5f) * logical.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * logical.y};
+}
+
+ui::Color opaque(u32 rgba, float shade = 1.0f)
+{
+    auto c = [&](int shift)
+    { return static_cast<u32>(std::clamp(static_cast<float>((rgba >> shift) & 0xFF) * shade, 0.0f, 255.0f)); };
+    return (c(24) << 24) | (c(16) << 16) | (c(8) << 8) | 0xFFu;
+}
+
+} // namespace
+
+void ClientApp::bindHud()
+{
+    if (ui::Node* root = m_ui.screen("hud"))
+    {
+        auto toggle = [this](bool& flag)
+        { return [this, &flag]
+          { flag = !flag; if (flag) setMouseLook(false); }; };
+        if (ui::Node* b = root->find("menu.inventory")) b->onClick = toggle(m_game.showInventory);
+        if (ui::Node* b = root->find("menu.crafting")) b->onClick = toggle(m_game.showCrafting);
+        if (ui::Node* b = root->find("menu.character")) b->onClick = toggle(m_game.showCharacter);
+        if (ui::Node* b = root->find("menu.actions")) b->onClick = toggle(m_game.showActions);
+        if (ui::Node* bar = root->find("actionbar"))
+        {
+            bar->userText.clear();
+            bar->clearChildren();
+            for (int i = 0; i < kActionBarSlots; ++i)
+            {
+                auto s = uih::node(ui::NodeType::Slot, "slot");
+                s->id = "bar." + std::to_string(i);
+                s->size = {44, 44};
+                s->user = i;
+                s->onClick = [this, i]
+                { useBarSlot(i, 0); };
+                s->onRightClick = [this, i]
+                {
+                    if (m_game.bar && (*m_game.bar)[static_cast<size_t>(i)].kind != BarKind::Empty) setBarSlot(i, BarKind::Empty, {});
+                };
+                // Drops: another bar button (swap), an action / ability (Actions window), a placeable.
+                s->onDrop = [this, i](ui::Node& from)
+                {
+                    const auto [kind, what] = payloadOf(from);
+                    if (kind == "bar")
+                    {
+                        const int f = std::stoi(what);
+                        if (f != i) sendAction(net::ActionKind::SwapBarSlots, {f, i});
+                    }
+                    else if (kind == "act") setBarSlot(i, BarKind::Action, what);
+                    else if (kind == "abil") setBarSlot(i, BarKind::Ability, what);
+                    else if (kind == "bag")
+                    {
+                        const auto* st = std::get_if<ItemStack>(&m_game.inv.at(std::stoi(what)));
+                        const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
+                        if (d && d->category == ItemCategory::Prop) setBarSlot(i, BarKind::Item, d->id);
+                        else toast("Only placeable items go on the action bar", true);
+                    }
+                };
+                bar->add(std::move(s));
+            }
+        }
+    }
+    if (ui::Node* root = m_ui.screen("respawn"))
+        if (ui::Node* b = root->find("respawn.now")) b->onClick = [this]
+        { sendAction(net::ActionKind::Respawn); };
+}
+
+void ClientApp::updateHud(const FrameView& view, double t)
+{
+    ui::Node* root = m_ui.screen("hud");
+    if (!root) return;
+    const CombatDatabase& cdb = m_content.combat;
+    const auto& s = m_game.self;
+    const double now = m_frameTime > 0.0 ? m_frameTime : t;
+    auto set = [&](const char* id, auto fn)
+    {
+        if (ui::Node* n = root->find(id)) fn(*n);
+    };
+    auto frac = [](u32 a, u32 b)
+    { return b ? static_cast<float>(a) / static_cast<float>(b) : 0.0f; };
+
+    // ---- player frame ----
+    set("player", [&](ui::Node& n)
+    {
+        n.visible = m_game.haveSelf;
+    });
+    set("player.health", [&](ui::Node& n)
+    {
+        n.value = frac(s.health, s.maxHealth);
+        n.text = std::format("{} / {}", s.health, s.maxHealth);
+    });
+    set("player.stamina", [&](ui::Node& n)
+    {
+        n.value = frac(s.stamina, s.maxStamina);
+    });
+    set("player.mana", [&](ui::Node& n)
+    {
+        n.value = frac(s.mana, s.maxMana);
+    });
+    if (m_game.character)
+    {
+        const auto& c = *m_game.character;
+        const ClassDef* cls = cdb.classByHash(c.spec ? c.spec : c.cls);
+        set("player.level", [&](ui::Node& n)
+        {
+            n.text = std::format("Lv {}  {}", c.level, cls ? cls->name : std::string("(no class)"));
+        });
+        set("player.xp", [&](ui::Node& n)
+        {
+            n.value = c.xpToNext ? static_cast<float>(c.xp) / static_cast<float>(c.xpToNext) : 1.0f;
+            n.tooltip = c.xpToNext ? std::format("Experience {} / {}", c.xp, c.xpToNext) : "Experience (level cap)";
+        });
+        set("gold.text", [&](ui::Node& n)
+        {
+            n.text = std::to_string(c.gold);
+        });
+    }
+
+    // ---- statuses (own and target) ----
+    const net::NetId me = m_net.welcome() ? m_net.welcome()->entityId : 0;
+    auto fillStatuses = [&](ui::Node& row, net::NetId who, float size)
+    {
+        std::string key;
+        std::vector<std::tuple<const StatusDef*, float, u8>> list;
+        if (const auto it = m_game.statuses.find(who); it != m_game.statuses.end())
+            for (const auto& st : it->second.update.statuses)
+                if (const StatusDef* d = cdb.statusByHash(st.status))
+                {
+                    const float left = st.remaining - static_cast<float>(now - it->second.at);
+                    if (left <= 0.0f) continue;
+                    list.emplace_back(d, left, st.stacks);
+                    key += d->id + std::to_string(st.stacks) + ",";
+                }
+        if (uih::changed(row, key))
+            for (const auto& [d, left, stacks] : list)
+            {
+                auto icon = uih::node(ui::NodeType::Slot, "status");
+                icon->size = {size, size};
+                icon->color = opaque(d->color, 0.85f);
+                icon->text = d->name.substr(0, 1);
+                icon->corner = stacks > 1 ? std::to_string(stacks) : "";
+                icon->tooltip = d->name + (d->description.empty() ? "" : "\n" + d->description);
+                icon->tooltipLines = [name = d->name, desc = d->description, harmful = d->harmful]
+                {
+                    std::vector<std::string> l{name};
+                    if (!desc.empty()) l.push_back(desc);
+                    l.push_back(harmful ? "Harmful" : "Helpful");
+                    return l;
+                };
+                row.add(std::move(icon));
+            }
+        // Seconds left as the badge (kept current without rebuilding).
+        size_t i = 0;
+        for (auto& c : row.children)
+            if (i < list.size()) c->badge = std::format("{:.0f}", std::ceil(std::get<1>(list[i++])));
+    };
+    set("statuses", [&](ui::Node& n)
+    {
+        fillStatuses(n, me, 30.0f);
+    });
+
+    // ---- cast and gather bars ----
+    set("cast", [&](ui::Node& n)
+    {
+        n.visible = false;
+        if (!m_game.cast) return;
+        const auto& c = *m_game.cast;
+        const AbilityDef* a = cdb.abilityByHash(c.ability);
+        const float k = static_cast<float>((now - c.start) / std::max(0.01, c.end - c.start));
+        if (k > 1.05f) return;
+        n.visible = true;
+        n.value = c.channel ? 1.0f - k : k;
+        n.color = a ? opaque(a->color) : 0xD4AF37FF;
+        n.text = std::format("{}  {:.1f}", a ? a->name : std::string("?"), std::max(0.0, c.end - now));
+    });
+    set("gather", [&](ui::Node& n)
+    {
+        n.visible = m_game.gather.has_value();
+        if (!n.visible) return;
+        const double dur = std::max(0.01, static_cast<double>(m_game.gather->seconds));
+        n.value = static_cast<float>(std::clamp((now - m_game.gatherStart) / dur, 0.0, 1.0));
+        n.text = "Gathering";
+    });
+
+    // ---- target frame: the selected target, else what's under the cursor ----
+    const net::NetId tid = m_game.currentTarget ? m_game.currentTarget : m_game.softTarget;
+    const auto tit = m_remotes.entities().find(tid);
+    set("target", [&](ui::Node& n)
+    {
+        n.visible = tit != m_remotes.entities().end();
+    });
+    if (tit != m_remotes.entities().end())
+    {
+        const auto& e = tit->second;
+        const bool creature = e.kind == net::EntityKind::Creature;
+        const CreatureDef* cd = creature ? cdb.creatureByHash(e.archetype) : nullptr;
+        set("target.name", [&](ui::Node& n)
+        {
+            n.text = std::format("{}  ({}){}{}", e.name, e.level, (e.state & net::kStateDead) ? "  - dead" : "", m_game.currentTarget ? "" : "   (hover)");
+            n.color = cd && cd->npc ? 0x9BD38AFF : creature ? 0xFFBE96FF :
+                                                              0xDCF0FFFF;
+        });
+        set("target.health", [&](ui::Node& n)
+        {
+            n.value = static_cast<float>(e.health) / 255.0f;
+            n.color = creature ? 0xC8403AFF : 0x46BE50FF;
+            n.text = std::to_string(static_cast<int>(std::lround(e.health / 2.55))) + "%";
+        });
+        set("target.cast", [&](ui::Node& n)
+        {
+            const auto cit = m_game.remoteCasts.find(tid);
+            n.visible = cit != m_game.remoteCasts.end() && now < cit->second.end;
+            if (!n.visible) return;
+            const AbilityDef* a = cdb.abilityByHash(cit->second.ability);
+            n.value = static_cast<float>((now - cit->second.start) / std::max(0.01, cit->second.end - cit->second.start));
+            n.text = a ? a->name : "casting";
+        });
+        set("target.statuses", [&](ui::Node& n)
+        {
+            fillStatuses(n, tid, 20.0f);
+        });
+        set("target.dps", [&](ui::Node& n)
+        {
+            const auto dit = m_game.dps.find(tid);
+            n.visible = dit != m_game.dps.end() && now - dit->second.last < 8.0;
+            if (!n.visible) return;
+            const double span = std::max(1.0, dit->second.last - dit->second.start);
+            n.text = std::format("your DPS {:.1f}  ({:.0f} in {:.0f} s)", dit->second.total / span, dit->second.total, span);
+        });
+    }
+
+    // ---- toasts ----
+    std::erase_if(m_game.toasts, [&](const auto& tt)
+    {
+        return tt.until < now;
+    });
+    set("toasts", [&](ui::Node& n)
+    {
+            std::string key;
+            for (const auto& tt : m_game.toasts) key += tt.text + (tt.error ? "!" : "") + "\n";
+            if (uih::changed(n, key))
+                for (const auto& tt : m_game.toasts)
+                {
+                    auto p = uih::node(ui::NodeType::Panel, tt.error ? "toast_error" : "toast");
+                    p->add(uih::label(tt.text, tt.error ? "toast_error" : "toast"));
+                    p->children.back()->padding = ui::Insets{};
+                    p->passThrough = true;
+                    n.add(std::move(p));
+                } });
+
+    // ---- action bar ----
+    if (ui::Node* bar = root->find("actionbar"); bar && m_game.bar)
+        for (int i = 0; i < kActionBarSlots && i < static_cast<int>(bar->children.size()); ++i)
+        {
+            ui::Node& sn = *bar->children[static_cast<size_t>(i)];
+            const BarSlot& slot = (*m_game.bar)[static_cast<size_t>(i)];
+            u32 color = 0;
+            std::string name, desc, icon;
+            bool usable = true;
+            std::string corner;
+            float cd = 0.0f;
+            if (slot.kind == BarKind::Action)
+            {
+                if (const ActionDef* a = findAction(slot.id))
+                {
+                    color = a->color;
+                    name = a->name;
+                    desc = a->description;
+                    icon = a->icon;
+                }
+                const auto& tg = m_game.target ? m_game.target : m_game.lastTarget;
+                if (slot.id == "interact")
+                {
+                    const BlockDef* def = tg ? &m_content.blockRegistry.def(tg->voxel.material()) : nullptr;
+                    usable = def && (def->gather || def->loot);
+                }
+                else if (slot.id == "pickup") usable = tg.has_value();
+                else if (slot.id == "fly") usable = m_net.welcome() && m_net.welcome()->allowFly;
+            }
+            else if (slot.kind == BarKind::Item)
+            {
+                if (const StackItemDef* d = m_content.items.item(slot.id))
+                {
+                    color = d->color;
+                    name = d->name;
+                    icon = d->icon;
+                    desc = "Click to arm it, then left click the ground to place it (shift: keep placing).";
+                }
+                const u32 count = m_game.haveInventory ? m_game.inv.count(slot.id) : 0;
+                corner = std::to_string(count);
+                usable = count > 0;
+            }
+            else if (slot.kind == BarKind::Ability)
+            {
+                if (const AbilityDef* a = cdb.ability(slot.id))
+                {
+                    color = a->color;
+                    name = a->name;
+                    icon = a->icon;
+                    desc = a->description;
+                    if (a->cost > 0.0) desc += std::format("\nCosts {:.0f} {}", a->cost, a->resource == ResourceKind::Mana ? "mana" : "stamina");
+                    if (a->cooldown > 0.0) desc += std::format("   Cooldown {:.0f} s", a->cooldown);
+                    const u32 h = ItemDatabase::hashId(a->id);
+                    const bool known = m_game.character && std::find(m_game.character->abilities.begin(), m_game.character->abilities.end(), h) != m_game.character->abilities.end();
+                    const double have = a->resource == ResourceKind::Mana ? m_game.self.mana : a->resource == ResourceKind::Stamina ? m_game.self.stamina :
+                                                                                                                                      1e9;
+                    usable = known && have + 1e-6 >= a->cost && hasWeaponFor(m_game.inv, m_content.items, a->weapon);
+                    const double left = abilityCooldownLeft(*a);
+                    double total = 0.0;
+                    if (auto cdi = m_game.cooldowns.find(h); cdi != m_game.cooldowns.end() && cdi->second.until > m_frameTime) total = cdi->second.total;
+                    if (total <= 0.0 || (a->globalCooldown && m_game.gcdUntil - m_frameTime >= left - 1e-6)) total = cdb.progression().globalCooldown;
+                    if (left > 0.0 && total > 0.0) cd = static_cast<float>(std::clamp(left / total, 0.0, 1.0));
+                    if (left >= 1.0) corner = std::to_string(static_cast<int>(std::ceil(left)));
+                    if (!known) desc += "\n(You don't know this ability.)";
+                }
+            }
+            sn.icon = icon;
+            // Icons fade when unusable; swatches (no icon) darken as before.
+            sn.color = !color ? 0 : !icon.empty() ? ((opaque(color) & 0xFFFFFF00u) | (usable ? 0xFFu : 0x55u)) :
+                                                    opaque(color, usable ? 1.0f : 0.4f);
+            sn.text.clear();
+            for (size_t k = 0; k < name.size() && sn.text.size() < 2; ++k)
+                if (k == 0 || name[k - 1] == ' ') sn.text += name[k];
+            sn.badge = kBarKeys[i];
+            sn.corner = corner;
+            sn.cooldown = cd;
+            sn.checked = slot.kind == BarKind::Item && m_game.armedItem == slot.id;
+            sn.tooltipLines = name.empty() ? std::function<std::vector<std::string>()>{} : [name, desc]
+            {
+                std::vector<std::string> l{name};
+                size_t a = 0;
+                while (a <= desc.size() && !desc.empty())
+                {
+                    const size_t b = desc.find('\n', a);
+                    l.push_back(desc.substr(a, b == std::string::npos ? std::string::npos : b - a));
+                    if (b == std::string::npos) break;
+                    a = b + 1;
+                }
+                l.push_back("Click or press the key. Drag to move, right click to clear.");
+                return l;
+            };
+        }
+
+    // ---- death ----
+    m_ui.show("respawn", m_game.haveSelf && (s.state & net::kStateDead));
+
+    // ---- floating combat text (drawn under the windows, over the world) ----
+    m_ui.worldLayer = [this, view, now, me](ui::DrawList& out)
+    {
+        const glm::vec2 logical = m_ui.logicalSize();
+        for (const auto& f : m_game.floats)
+        {
+            glm::vec3 at = f.at;
+            if (f.on == me) at = eyePosition() + glm::vec3(0.0f, 0.6f, 0.0f);
+            else if (const auto it = m_remotes.entities().find(f.on); it != m_remotes.entities().end()) at = it->second.current.position + glm::vec3(0.0f, 2.2f, 0.0f);
+            const float age = static_cast<float>(now - f.born);
+            if (age < 0.0f || age > 1.2f) continue;
+            if (auto p = projectTo(view, at + glm::vec3(f.drift, age * 0.9f, 0.0f), logical))
+            {
+                const float fade = std::clamp(1.0f - (age - 0.7f) / 0.5f, 0.0f, 1.0f);
+                const u32 a = static_cast<u32>(255.0f * fade);
+                m_ui.drawText(out, "float", {p->x + 1.5f, p->y - 10.0f + 1.5f}, f.text, a & 0xFFu, ui::Align::Center);
+                m_ui.drawText(out, "float", {p->x, p->y - 10.0f}, f.text, (opaque(f.color) & 0xFFFFFF00u) | (a & 0xFFu), ui::Align::Center);
+            }
+        }
+    };
+}
+
+} // namespace bq::client

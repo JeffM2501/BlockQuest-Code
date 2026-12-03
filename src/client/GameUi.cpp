@@ -1,0 +1,417 @@
+// ClientApp, Stage 6B: the game UI (docs/GAME_UI.md, ADR-0025). bq::ui::Ui holds the screens
+// loaded from assets/ui; this file feeds it SDL input, keeps it in step with the game state every
+// frame, hot-reloads it in Dev, and remembers where the player moved its windows. The screens'
+// bindings live in ui/*.cpp. Dear ImGui stays for the F1 overlay and the Dev tools.
+#include "ClientApp.h"
+
+#include "GameText.h"
+#include "bq/core/Clock.h"
+#include "bq/core/Log.h"
+#include "bq/sim/GameServer.h"
+#include "bq/ui/SoftRaster.h"
+#include "ui/UiHelpers.h"
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <sstream>
+#include <thread>
+
+namespace bq::client
+{
+
+namespace
+{
+
+std::filesystem::path layoutFile(const std::filesystem::path& cacheRoot) { return cacheRoot / "client" / "ui_layout.json"; }
+
+ui::Key mapKey(SDL_Keycode k)
+{
+    switch (k)
+    {
+        case SDLK_RETURN:
+        case SDLK_KP_ENTER: return ui::Key::Enter;
+        case SDLK_ESCAPE: return ui::Key::Escape;
+        case SDLK_TAB: return ui::Key::Tab;
+        case SDLK_BACKSPACE: return ui::Key::Backspace;
+        case SDLK_DELETE: return ui::Key::Delete;
+        case SDLK_LEFT: return ui::Key::Left;
+        case SDLK_RIGHT: return ui::Key::Right;
+        case SDLK_UP: return ui::Key::Up;
+        case SDLK_DOWN: return ui::Key::Down;
+        case SDLK_HOME: return ui::Key::Home;
+        case SDLK_END: return ui::Key::End;
+        case SDLK_A: return ui::Key::A;
+        case SDLK_C: return ui::Key::C;
+        case SDLK_V: return ui::Key::V;
+        case SDLK_X: return ui::Key::X;
+        default: return ui::Key::None;
+    }
+}
+
+} // namespace
+
+void ClientApp::initGameUi()
+{
+    m_legacyUi = m_cli.has("imgui-ui");
+    if (auto s = m_cli.get("ui-scale")) m_uiScaleOverride = std::clamp(std::stof(*s), 0.5f, 3.0f);
+    m_ui.getClipboard = []
+    {
+        char* t = SDL_GetClipboardText();
+        std::string s = t ? t : "";
+        SDL_free(t);
+        return s;
+    };
+    m_ui.setClipboard = [](const std::string& s)
+    { SDL_SetClipboardText(s.c_str()); };
+    std::string err;
+    m_uiReady = m_ui.load(m_assets.vfs, &err);
+    if (!m_uiReady)
+    {
+        BQ_LOG_ERROR("ui", "game UI failed to load: {} (falling back to the ImGui screens)", err);
+        m_legacyUi = true;
+        return;
+    }
+    // Where the player left the windows last time.
+    if (std::ifstream f(layoutFile(m_assets.paths.cacheRoot)); f)
+    {
+        const auto j = nlohmann::json::parse(f, nullptr, false);
+        if (j.is_object())
+        {
+            std::map<std::string, glm::vec2> pos;
+            for (const auto& [k, v] : j.value("windows", nlohmann::json::object()).items())
+                if (v.is_array() && v.size() == 2) pos[k] = {v[0].get<float>(), v[1].get<float>()};
+            m_ui.setWindowPositions(pos);
+            if (m_uiScaleOverride <= 0.0f && j.contains("scale")) m_uiScaleOverride = j["scale"].get<float>();
+            m_map.shown = j.value("minimap", true);
+            m_map.zoom = j.value("minimap_zoom", 0);
+        }
+    }
+    bindGameUi();
+#if defined(BQ_DEV)
+    m_uiWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
+    m_uiWatch->watchDirectory("assets:/ui", ".json");
+    m_uiWatch->watchDirectory("assets:/ui/images", ".png");
+#endif
+    BQ_LOG_INFO("ui", "game UI loaded{}", m_legacyUi ? " (ImGui screens in use: --imgui-ui)" : "");
+}
+
+void ClientApp::saveUiLayout()
+{
+    if (!m_uiReady) return;
+    nlohmann::json j;
+    for (const auto& [k, v] : m_ui.windowPositions()) j["windows"][k] = {v.x, v.y};
+    if (m_uiScaleOverride > 0.0f) j["scale"] = m_uiScaleOverride;
+    j["minimap"] = m_map.shown;
+    j["minimap_zoom"] = m_map.zoom;
+    const auto path = layoutFile(m_assets.paths.cacheRoot);
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream(path) << j.dump(2);
+}
+
+bool ClientApp::uiWantsMouse() const
+{
+    return (m_imguiReady && ImGui::GetIO().WantCaptureMouse) || (m_uiReady && !m_legacyUi && m_ui.wantsMouse());
+}
+
+bool ClientApp::uiWantsText() const
+{
+    return (m_imguiReady && ImGui::GetIO().WantTextInput) || (m_uiReady && !m_legacyUi && m_ui.wantsKeyboard());
+}
+
+bool ClientApp::routeUiEvent(const SDL_Event& ev)
+{
+    if (!m_uiReady || m_legacyUi || m_bench.active) return false;
+    if (m_imguiReady && ImGui::GetIO().WantCaptureMouse && (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_WHEEL))
+        return false; // a Dev window is on top
+    const float d = SDL_GetWindowPixelDensity(m_window);
+    switch (ev.type)
+    {
+        case SDL_EVENT_MOUSE_MOTION:
+            if (m_mouseLook) return false;
+            m_ui.mouseMove({ev.motion.x * d, ev.motion.y * d});
+            return false; // the game still tracks the cursor
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        {
+            if (m_mouseLook) return false;
+            m_ui.mouseMove({ev.button.x * d, ev.button.y * d});
+            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
+                                                                                                           2;
+            return m_ui.mouseButton(b, true);
+        }
+        case SDL_EVENT_MOUSE_BUTTON_UP:
+        {
+            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
+                                                                                                           2;
+            const bool used = m_ui.mouseButton(b, false);
+            return used && !m_mouseLook;
+        }
+        case SDL_EVENT_MOUSE_WHEEL:
+            if (m_mouseLook) return false;
+            return m_ui.mouseWheel(ev.wheel.y);
+        case SDL_EVENT_KEY_DOWN:
+        {
+            if (!m_ui.wantsKeyboard()) return false;
+            const SDL_Keymod mod = SDL_GetModState();
+            m_ui.key({mapKey(ev.key.key), (mod & SDL_KMOD_SHIFT) != 0, (mod & SDL_KMOD_CTRL) != 0});
+            return true;
+        }
+        case SDL_EVENT_KEY_UP: return m_ui.wantsKeyboard();
+        case SDL_EVENT_TEXT_INPUT: return m_ui.text(ev.text.text);
+        default: return false;
+    }
+}
+
+void ClientApp::updateGameUi(const FrameView& view, double t)
+{
+    if (!m_uiReady) return;
+#if defined(BQ_DEV)
+    if (m_uiWatch && t >= m_nextUiPoll)
+    {
+        m_nextUiPoll = t + 0.5;
+        if (!m_uiWatch->poll().empty())
+        {
+            std::string err;
+            if (m_ui.load(m_assets.vfs, &err))
+            {
+                bindGameUi();
+                BQ_LOG_INFO("ui", "game UI reloaded");
+            }
+            else
+            {
+                BQ_LOG_WARN("ui", "UI reload failed: {}", err);
+                toast("UI reload failed: " + err, true);
+            }
+        }
+    }
+#endif
+    int w = 0, h = 0;
+    if (m_window) SDL_GetWindowSizeInPixels(m_window, &w, &h);
+    if (w <= 0 || h <= 0)
+    {
+        w = 1600;
+        h = 900;
+    }
+    // Scale with the window height (1080 p = 1.0), in quarter steps, unless the player chose one.
+    const float autoScale = std::clamp(std::round(static_cast<float>(h) / 1080.0f * 4.0f) / 4.0f, 1.0f, 2.0f);
+    m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, m_uiScaleOverride > 0.0f ? m_uiScaleOverride : autoScale);
+
+    const bool live = m_online && !m_legacyUi;
+    for (const char* s : {"hud", "chat", "party"}) m_ui.show(s, live);
+    if (live)
+    {
+        updateHud(view, t);
+        updateInventoryUi();
+        updateCraftingUi();
+        updateCharacterUi();
+        updateDungeonUi(view, t);
+        updateSocialUi(view, t);
+        updateMinimap(t);
+    }
+    else
+    {
+        for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor",
+                 "party_invite", "duel", "player", "menu"})
+            m_ui.show(s, false);
+    }
+    m_ui.layout();
+    m_ui.draw(m_uiDraw, t);
+
+    // Text input follows the game UI's focus (ImGui manages its own while a Dev field has it).
+    const bool wantText = m_ui.wantsKeyboard();
+    if (wantText != m_uiTextInput && m_window && !(m_imguiReady && ImGui::GetIO().WantTextInput))
+    {
+        if (wantText) SDL_StartTextInput(m_window);
+        else SDL_StopTextInput(m_window);
+        m_uiTextInput = wantText;
+    }
+}
+
+void ClientApp::bindGameUi()
+{
+    bindHud();
+    bindInventoryUi();
+    bindCraftingUi();
+    bindCharacterUi();
+    bindDungeonUi();
+    bindSocialUi();
+    bindMinimap();
+}
+
+// The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
+// an upgrade badge, and its full description as the tooltip.
+void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
+{
+    const ItemDatabase& db = m_content.items;
+    slot.color = 0;
+    slot.icon.clear();
+    slot.text.clear();
+    slot.corner.clear();
+    slot.badge.clear();
+    std::string label;
+    if (const auto* s = std::get_if<ItemStack>(&c))
+    {
+        if (const MaterialDef* m = db.material(s->variant)) slot.color = m->color;
+        else if (const StackItemDef* d = db.item(s->item)) slot.color = d->color;
+        label = db.displayName(s->item, s->variant);
+        if (s->count > 1) slot.corner = std::to_string(s->count);
+        if (const StackItemDef* d = db.item(s->item)) slot.icon = d->icon;
+        else if (const PartDef* p = db.part(s->item)) slot.icon = p->icon; // a part (its variant is the material)
+    }
+    else if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        if (!g->parts.empty())
+            if (const MaterialDef* m = db.material(g->parts.front().material)) slot.color = m->color;
+        const GearDef* gd = db.gear(g->gear);
+        label = gd ? gd->name : g->gear;
+        if (gd) slot.icon = gd->icon;
+        if (g->upgrade > 0) slot.badge = "+" + std::to_string(g->upgrade);
+    }
+    for (size_t i = 0; i < label.size() && slot.text.size() < 2; ++i)
+        if (i == 0 || label[i - 1] == ' ') slot.text += label[i];
+    if (slot.color) slot.color = (slot.color & 0xFFFFFF00u) | 0xFFu;
+    const SlotContent copy = c;
+    if (std::holds_alternative<std::monostate>(c)) slot.tooltipLines = nullptr;
+    else slot.tooltipLines = [this, copy]
+    { return describeSlot(copy); };
+}
+
+void ClientApp::openMenu(const std::string& title, MenuItems items)
+{
+    ui::Node* root = m_ui.screen("menu");
+    ui::Node* box = root ? root->find("menu.box") : nullptr;
+    if (!box || items.empty()) return;
+    root->onClick = [this]
+    { m_ui.show("menu", false); };
+    box->clearChildren();
+    if (!title.empty()) box->add(uih::label(title, "heading"));
+    for (auto& [text, fn] : items)
+    {
+        auto b = uih::button(text, [this, f = fn]
+        { m_ui.show("menu", false); if (f) f(); }, "menu_item");
+        b->textAlign = ui::Align::Start;
+        b->fillW = true;
+        b->enabled = static_cast<bool>(fn);
+        box->add(std::move(b));
+    }
+    float mx = 0.0f, my = 0.0f;
+    if (m_window) SDL_GetMouseState(&mx, &my);
+    const float d = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
+    box->offset = glm::vec2(mx, my) * d / m_ui.scale() + glm::vec2(4.0f, 4.0f);
+    m_ui.show("menu", true);
+}
+
+// --ui-screenshot DIR: every screen drawn offline (no window, no GPU) with sample data, as PNGs.
+int ClientApp::runUiScreenshots(const std::string& dir)
+{
+    std::filesystem::create_directories(dir);
+    m_online = true; // the screens show their in-game state
+    m_game.haveInventory = true;
+    m_game.haveSelf = true;
+    m_game.self.health = 140;
+    m_game.self.maxHealth = 180;
+    m_game.self.stamina = 70;
+    m_game.self.maxStamina = 100;
+    m_game.self.mana = 40;
+    m_game.self.maxMana = 120;
+    net::CharacterState cs;
+    cs.cls = ItemDatabase::hashId("fighter");
+    cs.level = 7;
+    cs.xp = 230;
+    cs.xpToNext = 600;
+    cs.gold = 1234;
+    m_game.character = cs;
+    for (const auto& s : sim::demoStarterKit()) m_game.inv.add(s, m_content.items);
+    m_game.bar = defaultActionBar(m_game.inv, m_content.items, {});
+    m_game.chat.push_back({net::ChatChannel::System, "", "", "Welcome to BlockQuest."});
+    m_game.chat.push_back({net::ChatChannel::Say, "Watcher", "", "Hello there!"});
+    m_game.chat.push_back({net::ChatChannel::Party, "Tester", "", "Ready for the crypt?"});
+    m_game.chat.push_back({net::ChatChannel::Whisper, "Watcher", "Tester", "psst"});
+    net::PartyState party;
+    party.partyId = 1;
+    party.members = {{"Tester", 1, true, true, false, 7, ItemDatabase::hashId("fighter"), 200}, {"Watcher", 2, true, false, false, 5, ItemDatabase::hashId("mage"), 120},
+        {"Absent", 0, false, false, false, 3, 0, 255}};
+    m_game.party = party;
+    m_playerName = "Tester";
+    FrameView view{};
+    // Load the ground around the origin so the minimap has something to show.
+    if (m_world)
+    {
+        m_world->setViewRadius(5);
+        const auto until = Clock::now() + std::chrono::seconds(20);
+        while (!m_world->settled() && Clock::now() < until)
+        {
+            m_world->update({0.5f, 70.0f, 0.5f}, {0.0f, 0.0f, -1.0f});
+            (void)m_world->takeMeshes(100000);
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        for (int i = 0; i < 20; ++i) updateMinimap(1.0 + i);
+    }
+    const std::vector<std::pair<std::string, std::vector<std::string>>> shots = {
+        {"hud", {}},
+        {"inventory", {"inventory"}},
+        {"crafting", {"crafting"}},
+        {"character", {"character"}},
+        {"actions", {"actions"}},
+        {"social", {"trade", "vendor"}},
+    };
+    const i32 w = 1600, h = 900;
+    m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
+    for (const auto& [name, screens] : shots)
+    {
+        m_game.showInventory = std::find(screens.begin(), screens.end(), "inventory") != screens.end();
+        m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
+        m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
+        m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
+        if (name == "social")
+        {
+            net::TradeState ts;
+            ts.phase = net::TradePhase::Open;
+            ts.partner = "Watcher";
+            ts.mine.gold = 50;
+            ts.theirs.gold = 10;
+            ts.theirs.items = {ItemStack{"iron_ingot", "", 4}};
+            m_game.trade = ts;
+            net::VendorStock vs;
+            vs.vendor = 9;
+            vs.name = "Outpost Trader";
+            vs.items = {{ItemStack{"coal", "", 8}, 24, -1}, {ItemStack{"forge", "", 1}, 90, 3}};
+            vs.buys = {"material", "refined"};
+            vs.sellRate = 0.3f;
+            m_game.vendor = vs;
+        }
+        else
+        {
+            m_game.trade.reset();
+            m_game.vendor.reset();
+        }
+        for (int pass = 0; pass < 2; ++pass) // the second pass sees the first one's layout
+        {
+            updateHud(view, 1.0);
+            updateInventoryUi();
+            updateCraftingUi();
+            updateCharacterUi();
+            updateDungeonUi(view, 1.0);
+            updateSocialUi(view, 1.0);
+            updateMinimap(30.0 + pass);
+            m_ui.show("hud", true);
+            m_ui.show("chat", true);
+            m_ui.show("party", true);
+            m_ui.layout();
+            m_ui.draw(m_uiDraw, 1.0);
+        }
+        const auto img = ui::rasterize(m_uiDraw, m_ui.atlas(), w, h, 0x3A5068FF);
+        const auto out = std::filesystem::path(dir) / (name + ".png");
+        if (!ui::writePng(img, out)) return 1;
+        BQ_LOG_INFO("ui", "wrote {}", out.generic_string());
+    }
+    return 0;
+}
+
+} // namespace bq::client

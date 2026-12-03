@@ -96,6 +96,7 @@ bool ServerApp::init()
     gc.demoGear = m_cli.has("demo-gear");
     gc.spawnStations = m_cli.has("spawn-stations");
 #endif
+    m_dataDir = gc.dataDir;
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
         gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
@@ -146,6 +147,10 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
     for (const auto& s : seconds)
     {
         m_peakPlayers = std::max(m_peakPlayers, s.players);
+        m_runTime = s.time;
+        m_ioMaxMs = std::max(m_ioMaxMs, s.ioMaxMs);
+        if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
+        if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
             m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
@@ -215,11 +220,36 @@ void ServerApp::writeSummary()
         n, m_warmup, players / n, m_peakPlayers, tickRate, m_tickRate, known / n, oldest, passFail(tickAvg <= t.tickAvgMs), tickAvg,
         t.tickAvgMs, passFail(tickP99 <= t.tickP99Ms), tickP99, t.tickP99Ms, tickMax, passFail(down <= t.downKBps), down, t.downKBps,
         downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
-    BQ_LOG_INFO("stats", "\n{}", report);
+    std::string extra;
+    // Stage 6B: the I/O thread never stalls long, memory doesn't creep, and how big the save got.
+    if (!m_dataDir.empty()) extra += std::format("{} I/O thread slowest job {:.1f} ms (target <= 250)\n", passFail(m_ioMaxMs <= 250.0), m_ioMaxMs);
+    if (m_memAt2Min > 0 && m_runTime >= 180.0)
+    {
+        const double growth = 100.0 * (static_cast<double>(m_memEnd) - static_cast<double>(m_memAt2Min)) / static_cast<double>(m_memAt2Min);
+        extra += std::format("{} memory {:.0f} MB at 2 min, {:.0f} MB at the end ({:+.1f}%, target <= +20%)\n", passFail(growth <= 20.0),
+            static_cast<double>(m_memAt2Min) / 1048576.0, static_cast<double>(m_memEnd) / 1048576.0, growth);
+    }
+    if (!m_dataDir.empty())
+    {
+        std::error_code ec;
+        u64 db = 0, regions = 0, files = 0;
+        for (const auto& e : std::filesystem::directory_iterator(m_dataDir, ec))
+            if (e.is_regular_file() && e.path().filename().string().starts_with("game.db")) db += e.file_size();
+        for (const auto& e : std::filesystem::directory_iterator(m_dataDir / "regions", ec))
+            if (e.is_regular_file())
+            {
+                regions += e.file_size();
+                ++files;
+            }
+        extra += std::format("data folder: game.db {:.0f} KB, regions {:.0f} KB in {} file(s)\n", static_cast<double>(db) / 1024.0,
+            static_cast<double>(regions) / 1024.0, files);
+    }
+    const std::string full = report + extra;
+    BQ_LOG_INFO("stats", "\n{}", full);
     if (auto path = m_cli.get("summary-out"))
     {
         std::ofstream f(*path);
-        f << report;
+        f << full;
     }
 }
 

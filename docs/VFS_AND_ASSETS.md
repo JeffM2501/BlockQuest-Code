@@ -50,6 +50,13 @@ Each mount is a priority-ordered stack of `IFileSource`s. The highest priority t
 - **Release** (`AssetMode::Packed`): `assets:/` comes from every `.bqpak` in `cache/packs`. With no
   pack, Release refuses to start unless given `--loose-assets`.
 
+## Game UI files (Stage 6B)
+
+`assets/ui/theme.json`, `assets/ui/screens/*.json` and `assets/ui/images/*.png`, plus the fonts in
+`assets/fonts/` (GAME_UI.md). They load through the VFS like everything else. In Dev they
+hot-reload; Release reads them from the pack. They're not part of the content hash, so a UI change
+never stops a client connecting.
+
 ## The cooker (Stage 6A)
 
 `Cooker` (`src/tools/cooker`, `bq/game/AssetCooker`) packs `assets/` into `cache/packs/game.bqpak`.

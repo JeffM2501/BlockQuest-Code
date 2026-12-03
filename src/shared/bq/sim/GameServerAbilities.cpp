@@ -687,7 +687,7 @@ void GameServer::bindCombatApi()
 
     // bq.entity(id) -> { id, player, alive, health, max_health, level, x, y, z } or nil
     bq.set_function("entity", [this](sol::this_state s, double id) -> sol::object
-        {
+    {
         sol::state_view L(s);
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
         if (!c) return sol::make_object(L, sol::lua_nil);
@@ -701,64 +701,73 @@ void GameServer::bindCombatApi()
         t["x"] = c->position.x;
         t["y"] = c->position.y;
         t["z"] = c->position.z;
-        return t; });
+        return t;
+    });
     // bq.damage(src, dst, amount [, "physical" | "magic"]) -> amount dealt (0 if not allowed)
     bq.set_function("damage", [this](double src, double dst, double amount, sol::optional<std::string> type) -> double
-        {
+    {
         if (!(amount >= 0.0) || amount > 100000.0) throw sol::error("bq.damage: amount must be 0..100000");
         HitSpec h;
         h.power = amount;
         h.type = type.value_or("physical") == "magic" ? DamageType::Magic : DamageType::Physical;
         h.canBlock = false;
         const auto r = applyHit(static_cast<net::NetId>(src), static_cast<net::NetId>(dst), h);
-        return r ? r->amount : 0.0; });
+        return r ? r->amount : 0.0;
+    });
     // bq.heal(src, dst, amount) -> amount healed
     bq.set_function("heal", [this](double src, double dst, double amount) -> double
-        {
+    {
         if (!(amount >= 0.0) || amount > 100000.0) throw sol::error("bq.heal: amount must be 0..100000");
         HitSpec h;
         h.power = amount;
         h.heal = true;
         const auto r = applyHit(static_cast<net::NetId>(src), static_cast<net::NetId>(dst), h);
-        return r ? r->amount : 0.0; });
+        return r ? r->amount : 0.0;
+    });
     bq.set_function("applyStatus", [this, &cdb](double dst, const std::string& status, sol::optional<double> caster) -> bool
-        {
+    {
         const StatusDef* d = cdb.status(status);
         if (!d) throw sol::error("bq.applyStatus: unknown status '" + status + "'");
-        return applyStatus(static_cast<net::NetId>(dst), *d, static_cast<net::NetId>(caster.value_or(0.0))); });
+        return applyStatus(static_cast<net::NetId>(dst), *d, static_cast<net::NetId>(caster.value_or(0.0)));
+    });
     bq.set_function("removeStatus", [this](double dst, const std::string& status) -> bool
-        {
+    {
         Combatant* c = combatantOf(static_cast<net::NetId>(dst));
-        return c && c->statuses.remove(status); });
+        return c && c->statuses.remove(status);
+    });
     // bq.purge(id [, harmful = true]) -> number of statuses removed
     bq.set_function("purge", [this](double id, sol::optional<bool> harmful) -> double
-        {
+    {
         Combatant* c = combatantOf(static_cast<net::NetId>(id));
-        return c ? static_cast<double>(c->statuses.purge(harmful.value_or(true))) : 0.0; });
+        return c ? static_cast<double>(c->statuses.purge(harmful.value_or(true))) : 0.0;
+    });
     bq.set_function("hasStatus", [this](double id, const std::string& status) -> bool
-        {
+    {
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
-        return c && c->statuses.has(status); });
+        return c && c->statuses.has(status);
+    });
     // bq.entitiesInRadius(id, radius, "enemy" | "ally" | "any") -> { ids } around entity `id`,
     // relative to it (enemies of it, allies of it). The entity itself is never included.
     bq.set_function("entitiesInRadius", [this](sol::this_state s, double id, double radius, sol::optional<std::string> filter)
-        {
+    {
         sol::state_view L(s);
         sol::table out = L.create_table();
         const Combatant* me = combatantOf(static_cast<net::NetId>(id));
         if (!me) return out;
         const std::string f = filter.value_or("enemy");
         int n = 1;
-        for (const auto [e, t] : m_reg.view<const Combatant>().each()) {
+        for (const auto [e, t] : m_reg.view<const Combatant>().each())
+        {
             if (t.id == me->id || !t.alive() || t.realm != me->realm) continue;
             if (f == "enemy" && !hostile(*me, t)) continue;
             if (f == "ally" && hostile(*me, t)) continue;
             if (glm::length(t.position - me->position) <= std::clamp(radius, 0.0, 30.0)) out[n++] = t.id;
         }
-        return out; });
+        return out;
+    });
     // bq.knockback(id, fromId, strength): pushes a creature away from another entity.
     bq.set_function("knockback", [this](double id, double from, double strength)
-        {
+    {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
         const Combatant* src = combatantOf(static_cast<net::NetId>(from));
@@ -768,7 +777,8 @@ void GameServer::bindCombatApi()
         if (glm::length(d) < 1e-3f) return;
         const float k = static_cast<float>(std::clamp(strength, 0.0, 12.0));
         cr->body.velocity += glm::normalize(d) * k + glm::vec3(0.0f, k * 0.4f, 0.0f);
-        cr->body.onGround = false; });
+        cr->body.onGround = false;
+    });
 }
 
 } // namespace bq::sim

@@ -104,8 +104,17 @@ void GameServer::sendTradeState(Player& p)
         {
             net::TradeSide s;
             s.gold = x.trade.gold;
-            for (int slot : x.trade.slots) s.items.push_back(x.inv.at(slot));
-            if (mine) s.slots = x.trade.slots;
+            for (size_t i = 0; i < x.trade.slots.size(); ++i)
+            {
+                SlotContent c = x.inv.at(x.trade.slots[i]);
+                if (auto* st = std::get_if<ItemStack>(&c); st && i < x.trade.counts.size() && x.trade.counts[i] > 0) st->count = std::min(st->count, x.trade.counts[i]);
+                s.items.push_back(std::move(c));
+            }
+            if (mine)
+            {
+                s.slots = x.trade.slots;
+                s.counts = x.trade.counts;
+            }
             s.accepted = x.trade.accepted;
             return s;
         };
@@ -218,17 +227,25 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             if (!p.trade.open) return fail(a, "You're not trading");
             const i32 gold = a.intAt(0);
             if (gold < 0 || static_cast<u64>(gold) > p.gold) return fail(a, "You don't have that much gold");
+            // ints after the gold: (bag slot, count) pairs; count 0 offers the whole stack (v9).
             std::vector<int> slots;
-            for (size_t i = 1; i < a.ints.size(); ++i)
+            std::vector<u32> counts;
+            for (size_t i = 1; i < a.ints.size(); i += 2)
             {
                 const int s = a.ints[i];
-                if (!Inventory::isBag(s) || std::holds_alternative<std::monostate>(p.inv.at(s))) return fail(a, "Offer items from your bag");
+                const i32 n = i + 1 < a.ints.size() ? a.ints[i + 1] : 0;
+                if (!Inventory::isBag(s) || std::holds_alternative<std::monostate>(p.inv.at(s)) || n < 0) return fail(a, "Offer items from your bag");
                 if (std::find(slots.begin(), slots.end(), s) != slots.end()) continue;
+                u32 count = static_cast<u32>(n);
+                const auto* st = std::get_if<ItemStack>(&p.inv.at(s));
+                if (!st || count >= st->count) count = 0; // gear, or all of the stack
                 slots.push_back(s);
+                counts.push_back(count);
             }
             if (slots.size() > net::kMaxTradeSlots) return fail(a, "At most 8 items in a trade");
             p.trade.gold = static_cast<u64>(gold);
             p.trade.slots = std::move(slots);
+            p.trade.counts = std::move(counts);
             // Any change makes both sides look again.
             Player& o = m_players.at(p.trade.partner);
             p.trade.accepted = o.trade.accepted = false;
@@ -244,17 +261,45 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             if (!o.trade.accepted) return done(a);
 
             // Both accepted: check everything again, then swap all at once (or nothing).
+            // What each side hands over (a stack offered in part gives just that many).
             auto offered = [&](const Player& x)
             {
                 std::vector<SlotContent> v;
-                for (int s : x.trade.slots) v.push_back(x.inv.at(s));
+                for (size_t i = 0; i < x.trade.slots.size(); ++i)
+                {
+                    SlotContent c = x.inv.at(x.trade.slots[i]);
+                    const u32 n = i < x.trade.counts.size() ? x.trade.counts[i] : 0;
+                    if (auto* st = std::get_if<ItemStack>(&c); st && n > 0)
+                    {
+                        if (st->count < n) c = std::monostate{}; // the stack shrank since the offer
+                        else st->count = n;
+                    }
+                    v.push_back(std::move(c));
+                }
                 return v;
+            };
+            auto takeOffered = [](Inventory& inv, const Player& x)
+            {
+                for (size_t i = 0; i < x.trade.slots.size(); ++i)
+                {
+                    const int s = x.trade.slots[i];
+                    const u32 n = i < x.trade.counts.size() ? x.trade.counts[i] : 0;
+                    if (auto* st = std::get_if<ItemStack>(&inv.at(s)); st && n > 0 && n < st->count)
+                    {
+                        ItemStack keep = *st;
+                        keep.count -= n;
+                        inv.set(s, keep);
+                    }
+                    else inv.set(s, std::monostate{});
+                }
             };
             const auto fromP = offered(p), fromO = offered(o);
             auto bad = [](const std::vector<SlotContent>& v)
             {
                 return std::any_of(v.begin(), v.end(), [](const SlotContent& c)
-                    { return std::holds_alternative<std::monostate>(c); });
+                {
+                    return std::holds_alternative<std::monostate>(c);
+                });
             };
             if (bad(fromP) || bad(fromO) || p.gold < p.trade.gold || o.gold < o.trade.gold)
             {
@@ -262,8 +307,8 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 return fail(a, "The offer changed");
             }
             Inventory invP = p.inv, invO = o.inv;
-            for (int s : p.trade.slots) invP.set(s, std::monostate{});
-            for (int s : o.trade.slots) invO.set(s, std::monostate{});
+            takeOffered(invP, p);
+            takeOffered(invO, o);
             if (!addAll(invP, fromO, db) || !addAll(invO, fromP, db))
             {
                 closeTrade(p, "Not enough bag space");

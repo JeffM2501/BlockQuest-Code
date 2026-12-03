@@ -47,7 +47,9 @@ silently wrong on D3D12, which is how Stage 1 first rendered every block magenta
 | `voxel.vert` | vertex input `uint2` (`TEXCOORD0`); `b0`: view-proj; `b1`: chunk origin | decodes the 8-byte packed vertex (see WORLD_ENGINE.md) |
 | `voxel.frag` | `t0`: materials (32 B each), `t1`: point lights (32 B each); `b0`: shading uniforms | sun + ambient + AO + sky visibility + point lights + fog + ACES |
 
-All four are engine shaders. They live in `code/shaders` and are embedded as fallbacks (`-Embed`),
+| `ui.vert` / `ui.frag` | vertex input `float2` pixel position, `float2` UV, `ubyte4` colour; vert `b0`: 2 / framebuffer size; frag `t0` / `s0`: the UI atlas | the game UI (Stage 6B, GAME_UI.md): textured quads, straight alpha, scissored |
+
+All of these are engine shaders. They live in `code/shaders` and are embedded as fallbacks (`-Embed`),
 so the client renders with an empty cache. The Stage 0 `debug_triangle` was retired.
 
 ## Adding a shader

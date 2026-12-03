@@ -110,11 +110,13 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     if (g.trade && !m->message.empty()) toast(m->message, m->message != "Trade complete");
                     g.trade.reset();
                     g.tradeSlots.clear();
+                    g.tradeCounts.clear();
                     g.tradeGold = 0;
                 }
                 else
                 {
                     g.tradeSlots = m->mine.slots;
+                    g.tradeCounts = m->mine.counts;
                     g.tradeGold = static_cast<int>(std::min<u64>(m->mine.gold, 0x7FFFFFFF));
                     g.trade = std::move(*m);
                     setMouseLook(false);
@@ -147,6 +149,15 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
 
 void ClientApp::openChat(const std::string& prefill)
 {
+    if (m_uiReady && !m_legacyUi)
+        if (ui::Node* chat = m_ui.screen("chat"))
+            if (ui::Node* in = chat->find("chat.input"))
+            {
+                in->edit.setText(prefill);
+                m_ui.setFocus(in);
+                setMouseLook(false);
+                return;
+            }
     m_game.chatOpen = true;
     m_game.chatFocusNext = true;
     std::snprintf(m_game.chatInput.data(), m_game.chatInput.size(), "%s", prefill.c_str());
@@ -169,7 +180,9 @@ void ClientApp::runChatLine(const std::string& raw)
     }
     auto [cmd, rest] = splitFirst(line.substr(1));
     std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c)
-        { return static_cast<char>(std::tolower(c)); });
+    {
+        return static_cast<char>(std::tolower(c));
+    });
     const auto [arg, tail] = splitFirst(rest);
     if (cmd == "s" || cmd == "say") say(net::ChatChannel::Say, rest);
     else if (cmd == "p" || cmd == "party") say(net::ChatChannel::Party, rest);
@@ -367,11 +380,7 @@ void ClientApp::drawTradeWindow()
         return;
     }
     auto sendOffer = [&]
-    {
-        std::vector<i32> ints{std::max(0, g.tradeGold)};
-        for (int s : g.tradeSlots) ints.push_back(s);
-        sendAction(net::ActionKind::TradeOffer, std::move(ints));
-    };
+    { sendTradeOffer(); };
     if (ImGui::BeginTable("sides", 2, ImGuiTableFlags_BordersInnerV))
     {
         ImGui::TableNextColumn();
@@ -390,7 +399,9 @@ void ClientApp::drawTradeWindow()
             ImGui::PushID(s);
             if (ImGui::SmallButton("x"))
             {
-                std::erase(g.tradeSlots, s);
+                const auto at = std::find(g.tradeSlots.begin(), g.tradeSlots.end(), s) - g.tradeSlots.begin();
+                g.tradeSlots.erase(g.tradeSlots.begin() + at);
+                if (static_cast<size_t>(at) < g.tradeCounts.size()) g.tradeCounts.erase(g.tradeCounts.begin() + at);
                 sendOffer();
             }
             ImGui::SameLine();
@@ -427,6 +438,7 @@ void ClientApp::drawTradeWindow()
         if (ImGui::Button(d.empty() ? "?" : d.front().c_str(), {170, 0}) && g.tradeSlots.size() < net::kMaxTradeSlots)
         {
             g.tradeSlots.push_back(s);
+            g.tradeCounts.push_back(0);
             sendOffer();
         }
         ImGui::PopID();
@@ -436,6 +448,18 @@ void ClientApp::drawTradeWindow()
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) sendAction(net::ActionKind::TradeCancel);
     ImGui::End();
+}
+
+void ClientApp::sendTradeOffer()
+{
+    // Gold, then (bag slot, count) pairs; count 0 offers the whole stack (protocol v9).
+    std::vector<i32> ints{std::max(0, m_game.tradeGold)};
+    for (size_t i = 0; i < m_game.tradeSlots.size(); ++i)
+    {
+        ints.push_back(m_game.tradeSlots[i]);
+        ints.push_back(static_cast<i32>(i < m_game.tradeCounts.size() ? m_game.tradeCounts[i] : 0));
+    }
+    sendAction(net::ActionKind::TradeOffer, std::move(ints));
 }
 
 // ---- merchants --------------------------------------------------------------------------------
@@ -582,18 +606,21 @@ void ClientApp::drawSocialHud(const FrameView& view)
 {
     if (!m_online) return;
     auto& g = m_game;
-    drawChatWindow();
-    drawPartyFrame();
-    drawTradeWindow();
-    drawVendorWindow();
-    drawTargetActions();
+    if (m_legacyUi)
+    {
+        drawChatWindow();
+        drawPartyFrame();
+        drawTradeWindow();
+        drawVendorWindow();
+        drawTargetActions();
+    }
 
     // Duels: the challenge, the countdown / timer, and the ring on the ground.
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const auto& d = g.duel;
     const float left = std::max(0.0f, d.timeLeft - static_cast<float>(m_frameTime - g.duelAt));
-    if (d.phase == net::DuelPhase::Incoming)
+    if (d.phase == net::DuelPhase::Incoming && m_legacyUi)
     {
         ImGui::SetNextWindowPos({ds.x * 0.5f, ds.y * 0.36f}, ImGuiCond_Always, {0.5f, 0.5f});
         if (ImGui::Begin("Duel", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse))
@@ -610,8 +637,11 @@ void ClientApp::drawSocialHud(const FrameView& view)
         const std::string text = d.phase == net::DuelPhase::Countdown ? std::format("Duel vs {} in {:.0f}", d.opponent, std::ceil(left)) : std::format("Duel vs {}   {:.0f}:{:02.0f}   (/forfeit)", d.opponent, std::floor(left / 60.0f), std::fmod(std::floor(left), 60.0f));
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
         const ImVec2 at{(ds.x - ts.x) * 0.5f, 70.0f};
-        dl->AddRectFilled({at.x - 10, at.y - 5}, {at.x + ts.x + 10, at.y + ts.y + 5}, IM_COL32(40, 10, 10, 200), 5.0f);
-        dl->AddText(at, IM_COL32(255, 170, 120, 255), text.c_str());
+        if (m_legacyUi)
+        {
+            dl->AddRectFilled({at.x - 10, at.y - 5}, {at.x + ts.x + 10, at.y + ts.y + 5}, IM_COL32(40, 10, 10, 200), 5.0f);
+            dl->AddText(at, IM_COL32(255, 170, 120, 255), text.c_str());
+        }
         // The ring: leaving it loses the duel.
         constexpr int kSegs = 64;
         std::optional<ImVec2> prev;
@@ -624,7 +654,7 @@ void ClientApp::drawSocialHud(const FrameView& view)
             prev = cur;
         }
     }
-    else if (d.phase == net::DuelPhase::Outgoing)
+    else if (d.phase == net::DuelPhase::Outgoing && m_legacyUi)
     {
         const std::string text = "Waiting for " + d.opponent + " to accept the duel";
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
@@ -632,7 +662,7 @@ void ClientApp::drawSocialHud(const FrameView& view)
     }
 
     // Gold, beside the action bar.
-    if (g.character)
+    if (g.character && m_legacyUi)
     {
         const std::string text = goldText(g.character->gold);
         const ImVec2 ts = ImGui::CalcTextSize(text.c_str());

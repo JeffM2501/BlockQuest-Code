@@ -36,14 +36,16 @@ void ServerWorld::require(ColumnCoord c, double now)
         m_saved.erase(it);
     }
     m_jobs.submit([this, c, saved = std::move(saved)]
-        {
+    {
         const auto t0 = Clock::now();
         auto col = std::make_unique<ServerColumn>();
         col->coord = c;
         col->chunks = m_gen.generateColumn(c);
-        if (saved) {
+        if (saved)
+        {
             // Edited chunks from the region file replace the generated ones.
-            for (const auto& [row, blob] : saved->chunks) {
+            for (const auto& [row, blob] : saved->chunks)
+            {
                 auto chunk = Chunk::deserialize(blob);
                 const ChunkCoord want{c.x, kMinChunkY + row, c.z};
                 if (!chunk || chunk->coord() != want || row >= col->chunks.size()) continue;
@@ -55,7 +57,8 @@ void ServerWorld::require(ColumnCoord c, double now)
         col->hashes = hashColumn(col->chunks);
         const double ms = secondsSince(t0) * 1000.0;
         std::lock_guard lock(m_mutex);
-        m_results.push_back({std::move(col), ms}); });
+        m_results.push_back({std::move(col), ms});
+    });
 }
 
 void ServerWorld::update(double now, double keepSeconds)
@@ -160,10 +163,11 @@ void ServerWorld::requestAudit(ColumnCoord c)
     }
     ++m_auditsPending;
     m_jobs.submit([this, c]
-        {
+    {
         AuditResult r{c, hashColumn(m_gen.generateColumn(c))};
         std::lock_guard lock(m_mutex);
-        m_audits.push_back(r); });
+        m_audits.push_back(r);
+    });
 }
 
 std::vector<AuditResult> ServerWorld::takeAudits()

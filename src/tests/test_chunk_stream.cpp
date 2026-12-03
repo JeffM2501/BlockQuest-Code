@@ -34,10 +34,12 @@ struct StreamFixture
         world.update(now);
         bytesThisTick = 0;
         s.update({{1u, pos}}, now, [&](u32, const net::Packet& p)
-            {
+        {
             sent.push_back(p);
             bytesThisTick += p.size(); }, [](u32)
-            { return 0u; });
+        {
+            return 0u;
+        });
         maxBytesPerTick = std::max(maxBytesPerTick, bytesThisTick);
     }
 };

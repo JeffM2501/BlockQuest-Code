@@ -15,12 +15,12 @@ namespace
 {
 
 constexpr ActionDef kActions[] = {
-    {"interact", "Interact", "Gather the targeted node or open the targeted chest (same as E).", 0x4F9A5AFF},
-    {"pickup", "Pick Up", "Pick up the targeted prop you placed (same as X).", 0xB07A3CFF},
-    {"inventory", "Inventory", "Open or close the inventory (same as I).", 0x7A6A55FF},
-    {"crafting", "Crafting", "Open or close crafting (same as C).", 0x8A5A2EFF},
-    {"fly", "Fly", "Toggle flying, where the server allows it (same as F).", 0x4F7FC0FF},
-    {"camera", "Camera", "Switch first / third person (same as V).", 0x6B6B80FF},
+    {"interact", "Interact", "Gather the targeted node or open the targeted chest (same as E).", 0x4F9A5AFF, "hand"},
+    {"pickup", "Pick Up", "Pick up the targeted prop you placed (same as X).", 0xB07A3CFF, "grappling-hook"},
+    {"inventory", "Inventory", "Open or close the inventory (same as I).", 0x7A6A55FF, "ammo-bag"},
+    {"crafting", "Crafting", "Open or close crafting (same as C).", 0x8A5A2EFF, "anvil"},
+    {"fly", "Fly", "Toggle flying, where the server allows it (same as F).", 0x4F7FC0FF, "feathered-wing"},
+    {"camera", "Camera", "Switch first / third person (same as V).", 0x6B6B80FF, "telescope"},
 };
 
 } // namespace
@@ -85,7 +85,9 @@ int addAbilitiesToBar(ActionBar& bar, const std::vector<const AbilityDef*>& abil
         const BarSlot s{BarKind::Ability, a->id};
         if (std::find(bar.begin(), bar.end(), s) != bar.end()) continue;
         auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
-            { return b.kind == BarKind::Empty; });
+        {
+            return b.kind == BarKind::Empty;
+        });
         if (free == bar.end()) break;
         *free = s;
         ++added;

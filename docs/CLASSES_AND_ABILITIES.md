@@ -37,6 +37,7 @@ specialization, setting the level and resetting; `--start-level N` sets new char
 | Field | |
 |---|---|
 | `kind` | `melee_arc`, `projectile`, `ground_aoe`, `self`, `targeted`, `dash`, `self_aoe` |
+| `icon` | RPG Awesome name for the action bar and the Actions window (Stage 6B; see ITEMS_AND_CRAFTING.md); drawn in the ability's `color` |
 | `targets` | `enemy` (default), `ally` (any player; falls back to yourself), `self` |
 | `resource`, `cost` | paid when it goes off (channels: up front) |
 | `cooldown`, `global_cooldown` | the 1 s global cooldown applies unless `false` |

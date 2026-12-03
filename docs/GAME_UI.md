@@ -1,0 +1,247 @@
+# The game UI (Stage 6B)
+
+Everything the player sees on screen is drawn by BlockQuest's own UI kit through SDL_GPU (ADR-0025):
+- the HUD, minimap, action bar, inventory, crafting, character, abilities, chat, party, trade,
+  merchant, dungeon and duel screens.
+
+Dear ImGui stays for the developer tools: the F1 overlay, the network panel, debug labels, the
+world-space rings and markers.
+
+**Layout:**
+- `bq/ui/` (Shared, no SDL or GPU): fonts and text, the edit model, the node tree, layout, input,
+  JSON loading and the draw list. Unit-tested and usable offline.
+- `src/client/GameUi.cpp`: SDL input in, hot reload, scaling, remembered window positions,
+  `--ui-screenshot`.
+- `src/client/ui/*.cpp`: one file per group of screens (HUD, inventory, crafting, character,
+  dungeon, social) that binds the screens to the game state.
+- `src/client/gpu/Renderer.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload, scissored
+  draws.
+- `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.
+
+`--imgui-ui` brings back the Stage 3-6A ImGui screens for one more stage (fallback while the new
+UI settles).
+
+## How it fits together
+
+```
+assets/ui/theme.json + screens/*.json ──load──▶ ui::Ui (nodes, fonts, atlas)
+SDL events ──GameUi::routeUiEvent──▶ ui::Ui input   (what it uses never reaches the game)
+game state ──updateHud / updateInventoryUi / ...──▶ node text, values, lists
+ui::Ui::layout() ▶ ui::Ui::draw() ──▶ DrawList (pixels, UVs, colours, scissor) ──▶ Renderer (one pipeline, one atlas)
+```
+
+- Every frame:
+  1. the bindings copy game state into nodes (text, bar values, visibility);
+  2. the UI lays everything out;
+  3. it produces a draw list of quads in physical pixels;
+  4. the renderer uploads the changed atlas rows and the vertices, then draws them with one
+     pipeline and scissor rectangles. The draw order is: the world, ImGui's background layer (name
+     tags, target rings, telegraphs), the game UI, then ImGui's windows (dev tools). The game UI
+     is drawn by a callback added at the end of ImGui's background layer
+     (`Renderer::drawUiAfterImguiBackground`), so world markers never cover a game window.
+- Lists that change (chat lines, bag contents, party members) are rebuilt only when their contents
+  change (`uih::changed`), so hover and press state survive.
+- The UI drops any pointer to a node a binding removed (`Ui::layout`).
+
+## Screens (`assets/ui/screens/*.json`)
+
+A screen is a named root node. `layer` orders screens (higher draws on top); `visible` is the
+initial state. The client shows and hides screens (`Ui::show`).
+
+```json
+{ "name": "inventory", "layer": 2,
+  "root": { "id": "inventory", "type": "window", "style": "window", "anchor": "right", "offset": [-24, -40],
+            "children": [ { "type": "panel", "stack": "column", "spacing": 8, "children": [ ... ] } ] } }
+```
+
+| Node field | |
+|---|---|
+| `type` | `panel`, `window` (draggable by its top strip), `label`, `image`, `icon`, `button`, `slot`, `bar`, `list` (scrolls), `input`, `checkbox`, `spacer` |
+| `id` | how C++ finds it (`root->find("inv.gold")`) |
+| `style` | a theme style; unset = `default` |
+| `anchor`, `pivot`, `offset` | position in the parent: `"top_left"`, `"center"`, `"bottom_right"`, ... or `[x, y]` fractions; the pivot defaults to the anchor; offset in logical pixels |
+| `size`, `min`, `max`, `fill` | `[w, h]` (0 = from the content); `fill`: `"w"`, `"h"`, `"both"` (take the parent's space; in stacks, share what's left) |
+| `stack`, `spacing`, `align`, `padding` | `"row"` / `"column"` children; `align` across the stack (`start`, `center`, `end`, `stretch`); padding (number, `[x, y]`, `[l, t, r, b]`) overrides the style's |
+| `text`, `wrap`, `text_align`, `font`, `color` | label / button text; inputs use `text` as the placeholder |
+| `icon`, `image`, `value`, `tooltip` | an icon name from the theme; an image name; a bar's 0..1; a one-line tooltip |
+| `visible`, `enabled`, `pass_through`, `draggable`, `max_length` | |
+
+Slots also have:
+- `badge` (top right, e.g. `+2` upgrades or key labels);
+- `corner` (bottom right, stack count or seconds);
+- `cooldown` (a dark sweep);
+- `checked` (highlight).
+
+All are set from C++.
+
+## The theme (`assets/ui/theme.json`)
+
+| Section | |
+|---|---|
+| `fonts` | name → `{file, size}` (logical pixels). Needs `body`; `icons` is the icon font. Fonts are re-baked at size × UI scale, so text stays sharp at every scale |
+| `colors` | name → `#RRGGBB` / `#RRGGBBAA`; styles and nodes may use the name |
+| `images` | name → `{file, slice}`. `slice` is the 9-slice margin in pixels (number or `[l, t, r, b]`; 0 stretches the whole image). Corners keep their size, edges and the centre stretch |
+| `icons` | name → code point (hex) in the icon font (`rpgawesome.ttf`) |
+| `styles` | name → `frame`, `frame_hover`, `frame_pressed`, `frame_disabled`, `tint`, `font`, `text`, `text_hover`, `text_disabled`, `fill`, `padding`, `base` (inherit another style) |
+
+**Validation.** Loading checks that:
+- every image and font file loads;
+- slice margins fit their image;
+- styles use only known images;
+- `body` exists.
+
+**Hot reload.** In Dev builds, editing anything under `assets/ui` reloads it within half a second.
+Screens keep their visibility and windows keep their place. A broken file keeps the old UI and
+shows the error as a toast.
+
+**Fonts:**
+- Alegreya Sans (body; SIL OFL);
+- Cinzel (titles, banners; SIL OFL);
+- RPG Awesome (icons; SIL OFL / BSD).
+
+Their licence files sit beside them in `assets/fonts/`.
+
+## Art
+
+`scripts/make_ui_art.py` generates the starting stone and parchment images procedurally, with the
+standard library only:
+- window, parchment, panel, hud_panel;
+- button (normal, hover, down, disabled);
+- slot (normal, hover), input, tooltip;
+- bar_back, bar_fill (white, tinted per bar);
+- checkbox.
+
+To replace one, draw a PNG with the same name, then keep or adjust its `slice` in the theme. The
+atlas is 2048² RGBA, packed at load.
+
+**Icons.** RPG Awesome (`fonts/rpgawesome.ttf`). An icon is named three ways, tried in order:
+1. the theme's own aliases (`"icons"` in theme.json: `"bag"`, `"close"`...), whose values are a
+   code point or an RPG Awesome name;
+2. RPG Awesome's names, from `assets/ui/icons.json` (496 names, e.g. `"crossed-swords"`);
+3. a hex code point (`"e97d"`).
+
+**Item and ability icons.** Items, parts, gear and abilities name an `icon` in their data, and the
+built-in actions have one in code. A slot with an icon draws it centred in the `slot_icon` font
+(26 px), in the item's colour, over a faint wash of that colour. Dark colours are lifted towards grey
+so they read (`ui::iconTint`). An unusable bar button fades rather than darkens. A slot without an
+icon falls back to the colour swatch and initials. Status icons still use initials.
+
+**Picking icons.** Browse `icons.json`, or `Cooker --icon-sheet FILE [--icon-range e900-e97f]
+[--icon-scale 2]` to render the font's glyphs with their code points.
+
+## Binding a screen from C++
+
+```cpp
+void ClientApp::bindInventoryUi()          // after every (re)load
+{
+    ui::Node* root = m_ui.screen("inventory");
+    root->find("inv.close")->onClick = [this] { m_game.showInventory = false; };
+    ...                                    // build slots, set onDrop / onRightClick / onDoubleClick
+}
+void ClientApp::updateInventoryUi()        // every frame
+{
+    m_ui.show("inventory", m_game.showInventory);
+    root->find("inv.gold")->text = std::to_string(gold);
+}
+```
+
+**Events** on a node:
+- `onClick`, `onRightClick`, `onDoubleClick`;
+- `onSubmit` / `onChange` (inputs);
+- `onDrop(from)` (slots);
+- `tooltipLines()` (rich tooltips built on hover).
+
+**Drag and drop.** Pressing a slot and moving 5 px starts a drag; the slot follows the cursor. A
+slot's `id` says what it carries:
+- `bag.12`, `equip.103`, `bar.3`, `act.interact`, `abil.cleave`;
+- the target's `onDrop` reads it.
+
+**Menus.** `openMenu(title, {{"Equip", fn}, {"Split stack", fn}})` shows a small menu at the cursor.
+An item without a function is shown disabled. Any click elsewhere closes the menu.
+
+**Helpers** for nodes made in code are in `client/ui/UiHelpers.h`: `label`, `wrapped`, `button`,
+`row`, `column`, `bar`, `changed`.
+
+## Input
+
+- **Order.** The game UI gets SDL events before the game (and after ImGui, which still sees
+  everything). What it uses stops there:
+  - clicks on its windows;
+  - wheel over lists;
+  - keys while an input has focus.
+- **Mouse look.** While the mouse is looking (a button held in the world), the UI is skipped.
+- **Text input.**
+  - Enter opens chat with the box focused (`/` too, with a slash).
+  - Escape lets go of the keyboard.
+  - Ctrl+A / C / X / V select, copy, cut and paste.
+  - SDL text input is on only while a game-UI input has focus.
+- **Key ownership.** `gameKeysEnabled()` and the camera checks ask both ImGui and the game UI
+  (`uiWantsMouse`, `uiWantsText`).
+
+## Scale and windows
+
+- **Scale.** The UI scale follows the window height (1080 p = 1.0, in quarter steps, 1.0–2.0).
+  `--ui-scale 1.5` overrides it.
+- **Saved layout.** The scale and where the player dragged each window are saved to
+  `cache/client/ui_layout.json` at exit.
+- **On screen.** Windows are kept on screen.
+
+## The minimap
+
+A north-up map of the ground around the player, top right (`screens/minimap.json`,
+`client/ui/MinimapUi.cpp`, `bq/ui/Minimap`).
+
+- **Showing it.** M shows or hides it; - / + zoom between 1, 2 and 4 blocks a pixel. Both are
+  saved in `ui_layout.json`. The title is the biome (or the dungeon's name), with the coordinates
+  under the map.
+- **The picture.** 160 x 160 pixels, painted from the columns the client has loaded:
+  - Each 32 x 32 column becomes a tile, one pixel per block: the top block's colour, shaded by the
+    slope towards the north-west. Blocks on a tile's west and north edges compare with the
+    neighbouring column, so there are no seams, and a tile is repainted when one of those two
+    neighbours arrives or changes.
+  - A block's colour is the average of its top texture (its debug colour if it has none),
+    recomputed when the textures hot-reload.
+  - A column is repainted only when it (or its west / north neighbour) changes. Columns are
+    immutable, so a new pointer means new contents. At most 12 tiles are painted a frame, nearest first.
+  - The tiles are composed around the player at most 15 times a second, and only when something
+    changed. The image lives in the UI atlas (`Ui::setImagePixels`), so only its rows are uploaded.
+  - **In a dungeon** the roof is cut away a few blocks above the player's feet, so the map shows
+    the floor they're on.
+- **Markers.** Drawn by the image node's `onDraw` hook, on top of the picture:
+  - the player: a gold arrow pointing where the character faces;
+  - party members: green, kept on the map's edge when they're further away;
+  - other players: blue; creatures: red; the current target: a yellow ring;
+  - points of interest (overworld): dungeon entrances get the portal icon, villages and outposts
+    a gold square, everything else a tan one.
+- **Art.** Nothing to replace: the frame uses the `hud` style, and the colours come from the block
+  textures.
+
+## Offline screenshots
+
+`Client.exe --ui-screenshot [DIR]` (default `cache/debug/ui`):
+- draws every screen with sample data, with no window or GPU (the minimap shows the generated
+  ground around the origin);
+- uses the same layout and draw list, rasterized in software (`ui::rasterize`);
+- writes `hud.png`, `inventory.png`, `crafting.png`, `character.png`, `actions.png` and
+  `social.png`.
+
+It's useful for checking a theme or screen change without running the game.
+
+## Tests
+
+`test_ui.cpp`:
+- **Text:** UTF-8; the edit model (limits, words, selection, never half a character, control
+  characters); font metrics, wrapping and glyph baking.
+- **Layout:** anchors, stacks, fill, padding, min / max, scrolling and its clamp, clipped
+  children.
+- **Input:**
+  - clicks, disabled buttons, press-and-leave;
+  - focus, typing, paste and submit;
+  - drag and drop;
+  - window dragging;
+  - nodes removed under the cursor.
+- **Data:**
+  - every shipped screen and the theme load, every icon is in the font;
+  - bad screens and themes are refused with the reason.
+- **Drawing:** 9-slice output, software rasterizing, the scale re-bakes fonts and keeps logical
+  sizes.

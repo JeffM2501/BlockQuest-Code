@@ -42,6 +42,10 @@ private:
     std::vector<sim::ServerSecond> m_steady;
     std::vector<double> m_steadyTicks;
     u32 m_peakPlayers = 0;
+    // Stage 6B load gate: leak guard (memory at 2 min vs the end), the I/O thread, the data folder.
+    u64 m_memAt2Min = 0, m_memEnd = 0;
+    double m_ioMaxMs = 0.0, m_runTime = 0.0;
+    std::filesystem::path m_dataDir;
 };
 
 } // namespace bq::server

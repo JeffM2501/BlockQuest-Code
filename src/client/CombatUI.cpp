@@ -352,7 +352,9 @@ void ClientApp::drawCombatHud(const FrameView& view)
         if (e.kind == net::EntityKind::Creature && (e.state & net::kStateWindup))
             if (const CreatureDef* d = cdb.creatureByHash(e.archetype)) ring(e.current.position, static_cast<float>(d->attackRange), IM_COL32(255, 70, 40, 220), 3.0f);
     std::erase_if(m_game.telegraphs, [&](const auto& t)
-        { return now > t.until; });
+    {
+        return now > t.until;
+    });
     for (const auto& t : m_game.telegraphs)
     {
         const float k = static_cast<float>((now - t.from) / std::max(0.01, t.until - t.from));
@@ -396,9 +398,12 @@ void ClientApp::drawCombatHud(const FrameView& view)
         if (const auto it = m_remotes.entities().find(m_game.softTarget); it != m_remotes.entities().end())
             ring(it->second.current.position, footprint(it->second), IM_COL32(255, 220, 90, 190), 1.5f);
 
-    // Floating combat text: rises and fades over 1.2 s.
+    // Floating combat text: rises and fades over 1.2 s (drawn by the game UI unless --imgui-ui).
     std::erase_if(m_game.floats, [&](const auto& f)
-        { return now - f.born > 1.2; });
+    {
+        return now - f.born > 1.2;
+    });
+    if (!m_legacyUi) return; // the rest of the HUD is in the game UI (Stage 6B)
     for (const auto& f : m_game.floats)
     {
         glm::vec3 at = f.at;

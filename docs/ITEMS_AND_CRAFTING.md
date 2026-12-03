@@ -13,13 +13,19 @@ sit in inventory slots by id.
 | Section | Defines | Key fields |
 |---|---|---|
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
-| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes |
-| `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script` |
-| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props), `value` (gold; Stage 6A, defaults by category) |
+| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon` |
+| `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script`, `icon` |
+| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props), `value` (gold; Stage 6A, defaults by category), `icon` |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
 | `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
 | `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
+
+**Icons (Stage 6B).** `icon` is an RPG Awesome name without the `ra-` prefix (`"sword"`,
+`"gold-bar"`; the full list is `assets/ui/icons.json`). Slots draw it in the item's colour: the
+material's colour for parts and stacks with a variant, so an iron blade and a copper blade share
+the `blade-bite` icon in different colours. Without an icon a slot shows a colour swatch and the
+initials. `test_ui` fails on a name the font doesn't have.
 
 **Validation** happens at load: every reference must resolve (materials → items, gear → parts,
 runes → affixes, props and stations → blocks, block `gather`/`loot` → items, blocks and tables),

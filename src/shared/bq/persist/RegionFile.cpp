@@ -141,7 +141,9 @@ bool update(const std::filesystem::path& dir, std::vector<SavedColumn> changed)
         for (auto& c : cols)
         {
             auto it = std::find_if(existing->begin(), existing->end(), [&](const SavedColumn& e)
-                { return e.coord == c.coord; });
+            {
+                return e.coord == c.coord;
+            });
             if (it != existing->end()) *it = std::move(c);
             else existing->push_back(std::move(c));
         }

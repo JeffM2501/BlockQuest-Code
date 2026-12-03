@@ -1,10 +1,13 @@
 #include "bq/core/Platform.h"
 
 #include <csignal>
+#include <cstdio>
 #include <cstdlib>
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <psapi.h>
+#pragma comment(lib, "psapi.lib")
 #else
 #include <unistd.h>
 #endif
@@ -45,6 +48,23 @@ const volatile bool& installShutdownSignalHandler()
     std::signal(SIGINT, onSignal);
     std::signal(SIGTERM, onSignal);
     return g_shutdownRequested;
+}
+
+u64 processMemoryBytes()
+{
+#if defined(_WIN32)
+    PROCESS_MEMORY_COUNTERS pmc{};
+    if (GetProcessMemoryInfo(GetCurrentProcess(), &pmc, sizeof(pmc))) return static_cast<u64>(pmc.WorkingSetSize);
+    return 0;
+#else
+    long pages = 0, resident = 0;
+    if (FILE* f = std::fopen("/proc/self/statm", "r"))
+    {
+        if (std::fscanf(f, "%ld %ld", &pages, &resident) != 2) resident = 0;
+        std::fclose(f);
+    }
+    return static_cast<u64>(resident) * static_cast<u64>(sysconf(_SC_PAGESIZE));
+#endif
 }
 
 } // namespace bq::platform

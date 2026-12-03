@@ -306,7 +306,9 @@ void GameServer::tickPortals(double now)
             it = g.members.erase(it);
         }
     std::erase_if(m_portalGroups, [](const PortalGroup& g)
-        { return g.members.empty(); });
+    {
+        return g.members.empty();
+    });
 
     // Players stepping into a portal join its open group (or start one).
     for (auto& [clientId, p] : m_players)
@@ -623,37 +625,44 @@ void GameServer::bindDungeonApi()
     sol::table bq = lua["bq"];
 
     bq.set_function("now", [this]()
-        { return m_now; });
+    {
+        return m_now;
+    });
     // bq.getPhase(creature) / bq.setPhase(creature, n): boss phases (shown in the boss frame).
     bq.set_function("getPhase", [this](double id) -> double
-        {
+    {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         const Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
-        return cr ? cr->phase : 0; });
+        return cr ? cr->phase : 0;
+    });
     bq.set_function("setPhase", [this](double id, double phase)
-        {
+    {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
-        if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16); });
+        if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16);
+    });
     // bq.say(creature, text): a yell everyone in its realm sees.
     bq.set_function("say", [this](double id, const std::string& text)
-        {
+    {
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
         if (!c) return;
-        sendToRealm(c->realm, net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)})); });
+        sendToRealm(c->realm, net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)}));
+    });
     // bq.spawnCreature(id, x, y, z [, summoner]) -> entity id: an add in the summoner's realm (or
     // the overworld). Adds are removed if the encounter resets.
     bq.set_function("spawnCreature", [this](const std::string& creature, double x, double y, double z, sol::optional<double> summoner) -> double
-        {
+    {
         const CreatureDef* def = m_content.combat.creature(creature);
         if (!def) throw sol::error("bq.spawnCreature: unknown creature '" + creature + "'");
         u32 realmId = kOverworld;
         std::string room;
         int group = -1;
         if (summoner)
-            if (const Combatant* s = combatantOf(static_cast<net::NetId>(*summoner))) {
+            if (const Combatant* s = combatantOf(static_cast<net::NetId>(*summoner)))
+            {
                 realmId = s->realm;
-                if (const Creature* scr = m_reg.try_get<Creature>(entityOf(s->id))) {
+                if (const Creature* scr = m_reg.try_get<Creature>(entityOf(s->id)))
+                {
                     room = scr->room;
                     group = scr->group;
                 }
@@ -662,25 +671,28 @@ void GameServer::bindDungeonApi()
         for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each()) count += c.realm == realmId;
         if (count > 400) return 0.0; // runaway scripts
         const net::NetId id = spawnCreatureAt(realm(realmId), *def, {static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)}, 0.0f, -1);
-        if (Creature* cr = m_reg.try_get<Creature>(entityOf(id))) {
+        if (Creature* cr = m_reg.try_get<Creature>(entityOf(id)))
+        {
             cr->summoner = summoner ? static_cast<net::NetId>(*summoner) : 0;
             cr->room = room;
             cr->group = group;
         }
-        return static_cast<double>(id); });
+        return static_cast<double>(id);
+    });
     // bq.summons(creature) -> { ids } of its living adds.
     bq.set_function("summons", [this](sol::this_state s, double id)
-        {
+    {
         sol::state_view L(s);
         sol::table out = L.create_table();
         int n = 1;
         for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
             if (cr.summoner == static_cast<net::NetId>(id) && c.alive()) out[n++] = c.id;
-        return out; });
+        return out;
+    });
     // bq.markers(entity, prefix) -> { {x, y, z, tag} } of the dungeon markers (custom / interactive)
     // whose tag starts with prefix, in that entity's instance.
     bq.set_function("markers", [this](sol::this_state s, double id, const std::string& prefix)
-        {
+    {
         sol::state_view L(s);
         sol::table out = L.create_table();
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
@@ -689,7 +701,8 @@ void GameServer::bindDungeonApi()
         if (!r.dungeonGen) return out;
         int n = 1;
         for (const auto& m : r.dungeonGen->layout().markers)
-            if (m.marker.tag.rfind(prefix, 0) == 0) {
+            if (m.marker.tag.rfind(prefix, 0) == 0)
+            {
                 sol::table t = L.create_table();
                 t["x"] = m.marker.pos.x + 0.5;
                 t["y"] = m.marker.pos.y;
@@ -697,10 +710,11 @@ void GameServer::bindDungeonApi()
                 t["tag"] = m.marker.tag;
                 out[n++] = t;
             }
-        return out; });
+        return out;
+    });
     // bq.playersNear(entity, radius) -> { ids } of living players in its realm within radius.
     bq.set_function("playersNear", [this](sol::this_state s, double id, double radius)
-        {
+    {
         sol::state_view L(s);
         sol::table out = L.create_table();
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
@@ -708,11 +722,12 @@ void GameServer::bindDungeonApi()
         int n = 1;
         for (const auto [e, t] : m_reg.view<const Combatant>().each())
             if (t.isPlayer && t.alive() && t.realm == c->realm && glm::length(t.position - c->position) <= std::clamp(radius, 0.0, 80.0)) out[n++] = t.id;
-        return out; });
+        return out;
+    });
     // bq.telegraph(caster, abilityId, x, y, z): a ground AoE of that ability lands at (x, y, z) after
     // its delay, telegraphed to everyone (boss mechanics; no cooldown or cost).
     bq.set_function("telegraph", [this](double casterId, const std::string& abilityId, double x, double y, double z) -> bool
-        {
+    {
         const AbilityDef* a = m_content.combat.ability(abilityId);
         if (!a || a->kind != AbilityKind::GroundAoe) throw sol::error("bq.telegraph: '" + abilityId + "' isn't a ground_aoe ability");
         Combatant* c = combatantOf(static_cast<net::NetId>(casterId));
@@ -724,7 +739,8 @@ void GameServer::bindDungeonApi()
         r.aoes.push_back({a, c->id, at, m_now + a->delay});
         net::CastEvent ev{c->id, ItemDatabase::hashId(a->id), net::CastPhase::Complete, static_cast<f32>(a->delay), 0, at, 0, {}};
         sendCastEvent(c->id, ev);
-        return true; });
+        return true;
+    });
 }
 
 } // namespace bq::sim

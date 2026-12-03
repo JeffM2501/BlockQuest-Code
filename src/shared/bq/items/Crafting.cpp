@@ -60,7 +60,7 @@ CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& 
         const auto* st = std::get_if<ItemStack>(&inv.at(ref));
         if (!st || std::find(slot.accepts.begin(), slot.accepts.end(), st->item) == slot.accepts.end())
             return CraftResult::fail(slot.name + " needs one of: " + [&]
-                {
+            {
                 std::string s;
                 for (const auto& a : slot.accepts) s += (s.empty() ? "" : ", ") + db.displayName(a);
                 return s; }());

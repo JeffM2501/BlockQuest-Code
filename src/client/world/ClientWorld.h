@@ -90,6 +90,12 @@ public:
 
     Voxel voxelAt(i32 wx, i32 wy, i32 wz) const override;
     bool columnLoaded(ColumnCoord c) const { return m_columns.contains(c); }
+    // The loaded column (immutable: an edit replaces the pointer), or null.
+    std::shared_ptr<const ColumnData> column(ColumnCoord c) const
+    {
+        const auto it = m_columns.find(c);
+        return it == m_columns.end() ? nullptr : it->second;
+    }
     bool columnReadyAt(const glm::vec3& p) const;
     const std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash>& lights() const { return m_lights; }
 

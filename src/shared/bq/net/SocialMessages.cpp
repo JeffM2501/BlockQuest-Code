@@ -37,7 +37,11 @@ void putSide(BinaryWriter& w, const TradeSide& s)
     for (size_t i = 0; i < n; ++i) writeSlotContent(w, s.items[i]);
     const size_t ns = std::min(s.slots.size(), kMaxTradeSlots);
     w.u8v(static_cast<u8>(ns));
-    for (size_t i = 0; i < ns; ++i) w.u8v(static_cast<u8>(s.slots[i]));
+    for (size_t i = 0; i < ns; ++i)
+    {
+        w.u8v(static_cast<u8>(s.slots[i]));
+        w.u16v(static_cast<u16>(std::min<u32>(i < s.counts.size() ? s.counts[i] : 0u, 0xFFFF)));
+    }
     w.u8v(s.accepted ? 1 : 0);
 }
 
@@ -52,10 +56,12 @@ bool getSide(BinaryReader& r, TradeSide& s)
     const u8 ns = r.u8v();
     if (ns > kMaxTradeSlots) return false;
     s.slots.resize(ns);
-    for (auto& sl : s.slots)
+    s.counts.resize(ns);
+    for (size_t i = 0; i < ns; ++i)
     {
-        sl = r.u8v();
-        if (sl >= kInventorySlots) return false;
+        s.slots[i] = r.u8v();
+        s.counts[i] = r.u16v();
+        if (s.slots[i] >= kInventorySlots) return false;
     }
     const u8 acc = r.u8v();
     s.accepted = acc == 1;

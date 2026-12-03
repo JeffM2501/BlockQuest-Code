@@ -7,6 +7,8 @@ rem Stage 5: a portal to the Sunken Crypt stands a few metres north-west of spaw
 rem a second client that steps in within 10 s joins you). Camps and ruins have creatures.
 rem Stage 6A: progress is saved in cache\server\world_<seed> (stop the server and start it again:
 rem you keep everything). Two merchants stand a few metres south-west of spawn. Enter opens chat.
+rem Stage 6B: the screens are the new game UI (assets\ui; edit theme.json while playing to restyle).
+rem Add --imgui-ui to the client line below for the old ImGui screens.
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself

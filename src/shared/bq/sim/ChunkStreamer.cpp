@@ -152,10 +152,11 @@ void ChunkStreamer::update(const std::unordered_map<u32, glm::vec3>& clientPosit
                 for (i32 dx = -r; dx <= r; ++dx)
                     if (dx * dx + dz * dz <= r * r) c.order.push_back({centre.x + dx, centre.z + dz});
             std::sort(c.order.begin(), c.order.end(), [&](ColumnCoord a, ColumnCoord b)
-                {
+            {
                 const i32 da = (a.x - centre.x) * (a.x - centre.x) + (a.z - centre.z) * (a.z - centre.z);
                 const i32 db = (b.x - centre.x) * (b.x - centre.x) + (b.z - centre.z) * (b.z - centre.z);
-                return da != db ? da < db : (a.x != b.x ? a.x < b.x : a.z < b.z); });
+                return da != db ? da < db : (a.x != b.x ? a.x < b.x : a.z < b.z);
+            });
             // Unload what fell out of radius + 2.
             net::ColumnUnload unload;
             for (auto it = c.sent.begin(); it != c.sent.end();)
@@ -175,7 +176,9 @@ void ChunkStreamer::update(const std::unordered_map<u32, glm::vec3>& clientPosit
             if (!unload.columns.empty())
             {
                 std::erase_if(c.dataQueue, [&](ChunkCoord cc)
-                    { return !c.sent.contains({cc.x, cc.z}); });
+                {
+                    return !c.sent.contains({cc.x, cc.z});
+                });
                 const auto p = net::encode(unload);
                 send(id, p);
                 m_stats.bytes += p.size();
@@ -239,7 +242,9 @@ void ChunkStreamer::update(const std::unordered_map<u32, glm::vec3>& clientPosit
             if (!candidates.empty())
             {
                 std::sort(candidates.begin(), candidates.end(), [](ColumnCoord a, ColumnCoord b)
-                    { return a.x != b.x ? a.x < b.x : a.z < b.z; });
+                {
+                    return a.x != b.x ? a.x < b.x : a.z < b.z;
+                });
                 const ColumnCoord pick = candidates[std::uniform_int_distribution<size_t>(0, candidates.size() - 1)(m_rng)];
                 auto& waiters = m_auditWaiters[pick];
                 if (waiters.empty()) m_world.requestAudit(pick);

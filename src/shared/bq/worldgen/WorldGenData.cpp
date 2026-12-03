@@ -206,7 +206,9 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         for (const auto& bn : f.biomes)
         {
             auto it = std::find_if(biomes.begin(), biomes.end(), [&](const BiomeDef& b)
-                { return b.name == bn; });
+            {
+                return b.name == bn;
+            });
             if (it == biomes.end())
             {
                 if (error) *error = "feature " + f.name + ": unknown biome '" + bn + "'";

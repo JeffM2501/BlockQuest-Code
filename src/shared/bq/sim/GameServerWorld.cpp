@@ -53,7 +53,9 @@ bool GameServer::editVoxel(Realm& r, const glm::ivec3& cell, Voxel v)
     const ColumnCoord col{floorDiv(cell.x, kChunkSize), floorDiv(cell.z, kChunkSize)};
     const auto packet = net::encode(net::BlockUpdate{cell.x, cell.y, cell.z, v.bits});
     r.streamer->notifyEdit(col, packet, [this](u32 id, const net::Packet& pk)
-        { m_host.send(id, net::Channel::Stream, pk, true); });
+    {
+        m_host.send(id, net::Channel::Stream, pk, true);
+    });
     return true;
 }
 
@@ -384,9 +386,10 @@ void GameServer::flushWorld()
     for (const auto& [_, p] : r.props) props.push_back({p.cell.x, p.cell.y, p.cell.z, p.owner, p.item, p.replaced.bits});
     const auto dir = m_cfg.dataDir / "regions";
     m_io->post([dir, columns = std::move(columns), timers = std::move(timers), props = std::move(props)](persist::Database& db) mutable
-        {
+    {
         if (!columns.empty() && !persist::region::update(dir, std::move(columns))) BQ_LOG_ERROR("world", "saving region files failed");
-        if (!persist::store::saveWorldState(db, timers, props)) BQ_LOG_ERROR("world", "saving world timers / props failed"); });
+        if (!persist::store::saveWorldState(db, timers, props)) BQ_LOG_ERROR("world", "saving world timers / props failed");
+    });
 }
 
 } // namespace bq::sim

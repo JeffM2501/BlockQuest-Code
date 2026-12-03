@@ -109,7 +109,7 @@ sol::table toTable(sol::state& lua, const ScriptTable& t)
             out[k] = static_cast<long long>(*d); // whole numbers are Lua integers ("2", not "2.0")
         else
             std::visit([&](const auto& x)
-                { out[k] = x; }, v);
+            { out[k] = x; }, v);
     }
     return out;
 }
@@ -153,27 +153,33 @@ ScriptHost::ScriptHost(const vfs::Vfs& vfs, ScriptLimits limits) : m_impl(std::m
 
     sol::table bq = lua.create_named_table("bq");
     bq.set_function("log", [](const std::string& msg)
-        { BQ_LOG_INFO("lua", "{}", msg); });
+    {
+        BQ_LOG_INFO("lua", "{}", msg);
+    });
     bq["version"] = "stage3";
     // bq.random() -> [0, 1); bq.random(n) -> integer 1..n. Seeded by the host, never by scripts.
     bq.set_function("random", [this](sol::optional<long long> n) -> sol::object
-        {
+    {
         const double r = m_impl->nextRandom();
         if (n && *n >= 1) return sol::make_object(*m_impl->lua, static_cast<long long>(r * static_cast<double>(*n)) + 1);
-        return sol::make_object(*m_impl->lua, r); });
+        return sol::make_object(*m_impl->lua, r);
+    });
     sol::table events = lua.create_table();
     bq["events"] = events;
     events.set_function("on", [this](const std::string& name, sol::protected_function fn, sol::this_state s)
+    {
+        if (!m_knownEvents.empty() && std::find(m_knownEvents.begin(), m_knownEvents.end(), name) == m_knownEvents.end())
         {
-        if (!m_knownEvents.empty() && std::find(m_knownEvents.begin(), m_knownEvents.end(), name) == m_knownEvents.end()) {
             (void)s;
             throw sol::error("unknown event '" + name + "'");
         }
-        m_impl->handlers.push_back({m_impl->current.empty() ? std::string("<chunk>") : m_impl->current, name, fn}); });
+        m_impl->handlers.push_back({m_impl->current.empty() ? std::string("<chunk>") : m_impl->current, name, fn});
+    });
     bq.set_function("require", [this](const std::string& path, sol::this_state s) -> sol::object
-        {
+    {
         sol::state_view L(s);
-        if (!path.starts_with("scripts/") || path.find("..") != std::string::npos) {
+        if (!path.starts_with("scripts/") || path.find("..") != std::string::npos)
+        {
             throw sol::error("bq.require: '" + path + "' must be a path under scripts/");
         }
         const std::string vpath = "assets:/" + path + ".lua";
@@ -181,7 +187,8 @@ ScriptHost::ScriptHost(const vfs::Vfs& vfs, ScriptLimits limits) : m_impl(std::m
         auto text = m_vfs.readText(vpath);
         if (!text) throw sol::error("bq.require: " + vpath + " not found");
         sol::load_result chunk = L.load(*text, "@" + vpath, sol::load_mode::text);
-        if (!chunk.valid()) {
+        if (!chunk.valid())
+        {
             sol::error e = chunk;
             throw e;
         }
@@ -189,13 +196,15 @@ ScriptHost::ScriptHost(const vfs::Vfs& vfs, ScriptLimits limits) : m_impl(std::m
         sol::environment env(L, sol::create, L.globals());
         sol::set_environment(env, f);
         auto r = f();
-        if (!r.valid()) {
+        if (!r.valid())
+        {
             sol::error e = r;
             throw e;
         }
         sol::object module = r.get_type() == sol::type::none ? sol::object(sol::nil) : r.get<sol::object>();
         m_impl->modules[vpath] = module;
-        return module; });
+        return module;
+    });
 }
 
 ScriptHost::~ScriptHost()
@@ -222,7 +231,7 @@ void ScriptHost::unloadScript(const std::string& path)
 {
     auto& h = m_impl->handlers;
     h.erase(std::remove_if(h.begin(), h.end(), [&](const Impl::Handler& x)
-                { return x.owner == path; }),
+    { return x.owner == path; }),
         h.end());
     m_impl->scripts.erase(path);
     m_impl->modules.clear(); // modules may depend on anything; they are cheap to reload
@@ -331,7 +340,7 @@ size_t ScriptHost::handlerCount(const std::string& event) const
 {
     return static_cast<size_t>(std::count_if(m_impl->handlers.begin(), m_impl->handlers.end(),
         [&](const Impl::Handler& h)
-        { return h.event == event; }));
+    { return h.event == event; }));
 }
 
 bool ScriptHost::hasHook(const std::string& scriptPath, const std::string& hook) const

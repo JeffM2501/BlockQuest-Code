@@ -105,6 +105,7 @@ struct ServerSecond
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
+    double ioMaxMs = 0.0; // the I/O thread's slowest job this second (Stage 6B)
     std::vector<double> tickSamples; // every tick's duration this second (ms)
 };
 
@@ -229,6 +230,7 @@ private:
             double requestedAt = 0.0;
             u64 gold = 0;
             std::vector<int> slots;   // bag slots offered
+            std::vector<u32> counts;  // of each (0 = the whole stack)
             bool accepted = false;
             bool dirty = false;       // send TradeState at the end of the tick
             std::string closedWhy;
@@ -275,6 +277,7 @@ private:
         std::unordered_map<std::string, double> offlineSince;
         std::string leader;
         u32 version = 1;
+        bool restored = false; // loaded after a restart: kept with nobody online until kRestoredPartyKeep
     };
     void handleChat(Player& p, const net::ChatSend& m);
     void sendChat(Player& to, net::ChatChannel ch, const std::string& from, const std::string& text, net::NetId fromEntity = 0, const std::string& whisperTo = {});
@@ -468,6 +471,9 @@ private:
     bool m_timersRelative = false;
     std::unordered_map<u32, Party> m_parties;
     u32 m_nextParty = 1;
+    std::string m_partiesSaved; // what the database has (saved again when it differs)
+    static constexpr double kOfflinePartyKeep = 300.0;   // a disconnected member keeps their slot this long
+    static constexpr double kRestoredPartyKeep = 1800.0; // after a restart, everyone gets this long to come back
     double m_lastPartyRefresh = 0.0;
     struct VendorNpc { std::string vendor; std::vector<i32> stock; double restockedAt = 0.0; }; // stock left per item (-1 unlimited)
     bool m_devVendorsPlaced = false;

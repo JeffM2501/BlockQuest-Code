@@ -18,7 +18,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 1;
+inline constexpr int kGameSchemaVersion = 2; // 1: Stage 6A; 2: parties (Stage 6B)
 
 struct AccountRecord
 {
@@ -52,6 +52,14 @@ std::string hashAccountKey(std::string_view saltHex, std::span<const u8> key);
 struct SavedTimer { i32 x = 0, y = 0, z = 0; u32 from = 0, to = 0; double remaining = 0.0; }; // regrow / refill
 struct SavedProp { i32 x = 0, y = 0, z = 0; std::string owner, item; u32 replaced = 0; };   // placed props
 
+// A party as saved (Stage 6B): its members' accounts and display names, in join order.
+struct SavedParty
+{
+    u32 id = 0;
+    std::string leader;
+    std::vector<std::pair<std::string, std::string>> members; // account, display name
+};
+
 namespace store
 {
 
@@ -78,6 +86,10 @@ std::optional<std::string> meta(Database& db, std::string_view key);
 bool setMeta(Database& db, std::string_view key, std::string_view value);
 // The largest gear uid stored anywhere (0 if none).
 u64 maxGearUid(Database& db);
+
+// Replaces every saved party (one transaction); parties are few.
+bool saveParties(Database& db, std::span<const SavedParty> parties);
+std::vector<SavedParty> loadParties(Database& db);
 
 // Replaces the saved timers and props (one transaction).
 bool saveWorldState(Database& db, std::span<const SavedTimer> timers, std::span<const SavedProp> props);

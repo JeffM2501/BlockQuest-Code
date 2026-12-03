@@ -31,7 +31,9 @@ LuaState::LuaState() : m_lua(std::make_unique<sol::state>())
 
     sol::table bqTable = lua.create_named_table("bq");
     bqTable.set_function("log", [](const std::string& msg)
-        { BQ_LOG_INFO("lua", "{}", msg); });
+    {
+        BQ_LOG_INFO("lua", "{}", msg);
+    });
     bqTable["version"] = "stage0";
 }
 

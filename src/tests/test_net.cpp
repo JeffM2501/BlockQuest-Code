@@ -94,7 +94,7 @@ TEST_CASE("Loopback handshake and clean disconnect")
         ClientConnection client;
         REQUIRE(client.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion, 0xABCD, "alice"}));
         REQUIRE(pumpUntil(server, {&client}, [&]
-            { return client.state() == ConnectionState::Connected; }));
+        { return client.state() == ConnectionState::Connected; }));
         REQUIRE(client.welcome());
         CHECK(client.welcome()->clientId == 1);
         CHECK(joined == 1);
@@ -103,7 +103,7 @@ TEST_CASE("Loopback handshake and clean disconnect")
         client.disconnect(DisconnectReason::ClientQuit, 0);
         // Client tears down immediately; the server learns the reason from the ENet disconnect.
         CHECK(pumpUntil(server, {}, [&]
-            { return left == 1; }));
+        { return left == 1; }));
         CHECK(leftReason == DisconnectReason::ClientQuit);
         CHECK(server.activeClientCount() == 0);
     }
@@ -113,7 +113,7 @@ TEST_CASE("Loopback handshake and clean disconnect")
         ClientConnection client;
         REQUIRE(client.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion + 1, 0xABCD, "old"}));
         REQUIRE(pumpUntil(server, {&client}, [&]
-            { return client.state() == ConnectionState::Rejected; }));
+        { return client.state() == ConnectionState::Rejected; }));
         REQUIRE(client.rejection());
         CHECK(client.rejection()->reason == DisconnectReason::VersionMismatch);
         CHECK(joined == 0);
@@ -124,7 +124,7 @@ TEST_CASE("Loopback handshake and clean disconnect")
         ClientConnection client;
         REQUIRE(client.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion, 0x9999, "modded"}));
         REQUIRE(pumpUntil(server, {&client}, [&]
-            { return client.state() == ConnectionState::Rejected; }));
+        { return client.state() == ConnectionState::Rejected; }));
         CHECK(client.rejection()->reason == DisconnectReason::ContentMismatch);
     }
 
@@ -134,10 +134,10 @@ TEST_CASE("Loopback handshake and clean disconnect")
         REQUIRE(a.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion, 0xABCD, "a"}));
         REQUIRE(b.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion, 0xABCD, "b"}));
         REQUIRE(pumpUntil(server, {&a, &b}, [&]
-            { return a.state() == ConnectionState::Connected && b.state() == ConnectionState::Connected; }));
+        { return a.state() == ConnectionState::Connected && b.state() == ConnectionState::Connected; }));
         REQUIRE(c.connect("127.0.0.1", kTestPort, ClientHello{kProtocolVersion, 0xABCD, "c"}));
         REQUIRE(pumpUntil(server, {&a, &b, &c}, [&]
-            { return c.state() == ConnectionState::Rejected; }));
+        { return c.state() == ConnectionState::Rejected; }));
         CHECK(c.rejection()->reason == DisconnectReason::ServerFull);
         CHECK(server.activeClientCount() == 2);
         CHECK(a.welcome()->clientId != b.welcome()->clientId);
@@ -146,7 +146,10 @@ TEST_CASE("Loopback handshake and clean disconnect")
         // Here we just verify the server side completes and clients observe ServerShutdown.
         std::atomic<bool> shutDown{false};
         std::thread t([&]
-            { server.shutdown(); shutDown = true; });
+        {
+            server.shutdown();
+            shutDown = true;
+        });
         const auto start = Clock::now();
         while (!shutDown && secondsSince(start) < 3.0)
         {

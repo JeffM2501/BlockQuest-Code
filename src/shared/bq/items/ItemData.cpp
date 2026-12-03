@@ -129,6 +129,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             PartDef d;
             d.id = p.at("id").get<std::string>();
             d.name = p.value("name", d.id);
+            d.icon = p.value("icon", std::string());
             bool ok = true;
             for (const auto& c : p.value("categories", json::array()))
             {
@@ -197,6 +198,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (!d.weapon.empty() && d.weapon != "melee" && d.weapon != "bow" && d.weapon != "staff" && d.weapon != "shield")
                 err("gear " + d.id + ": weapon must be melee, bow, staff or shield");
             d.script = g.value("script", std::string());
+            d.icon = g.value("icon", std::string());
             m_gear.push_back(std::move(d));
         }
         for (const auto& i : j.value("items", json::array()))
@@ -215,6 +217,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.color = color(i, "color", d.color);
             d.affix = i.value("affix", std::string());
             d.placeBlock = i.value("place_block", std::string());
+            d.icon = i.value("icon", std::string());
             static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4}; // material, refined, rune, prop, misc
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
             if (d.maxStack < 1 || d.maxStack > 999)

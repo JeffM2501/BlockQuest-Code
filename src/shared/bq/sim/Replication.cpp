@@ -47,7 +47,7 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         }
     }
     grid.query(centre, cfg.aoiRadius, [&](net::NetId id)
-        {
+    {
         if (id == m_self || m_known.contains(id)) return;
         const auto& e = entities.at(id);
         if (flatDistance(e.position, centre) > cfg.aoiRadius) return;
@@ -60,7 +60,8 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         k.sentHealth = e.health;
         k.sentState = e.state;
         k.sentAt = now;
-        m_known.emplace(id, k); });
+        m_known.emplace(id, k);
+    });
 
     // ---- snapshot: own state + budgeted entity updates -----------------------------------------
     net::Snapshot head = selfHeader;
@@ -86,7 +87,9 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         candidates.push_back({id, k.priority});
     }
     std::sort(candidates.begin(), candidates.end(), [](const Candidate& a, const Candidate& b)
-        { return a.priority != b.priority ? a.priority > b.priority : a.id < b.id; });
+    {
+        return a.priority != b.priority ? a.priority > b.priority : a.id < b.id;
+    });
 
     const size_t limit = out.snapshot.size() + cfg.budgetBytes;
     u32 sent = 0, skipped = 0;

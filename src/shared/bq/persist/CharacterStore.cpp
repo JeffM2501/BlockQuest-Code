@@ -35,6 +35,20 @@ namespace store
 namespace
 {
 
+constexpr const char* kSchemaV2 = R"SQL(
+CREATE TABLE IF NOT EXISTS parties (
+    id     INTEGER PRIMARY KEY,
+    leader TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS party_members (
+    party   INTEGER NOT NULL REFERENCES parties(id) ON DELETE CASCADE,
+    account TEXT NOT NULL,
+    display TEXT NOT NULL,
+    ord     INTEGER NOT NULL,
+    PRIMARY KEY (party, account)
+);
+)SQL";
+
 constexpr const char* kSchemaV1 = R"SQL(
 CREATE TABLE IF NOT EXISTS accounts (
     name       TEXT PRIMARY KEY,
@@ -146,6 +160,7 @@ bool migrate(Database& db)
     if (!t.active()) return false;
     // v0 -> v1: the first schema. Later versions add steps here, one per version.
     if (v < 1 && !db.exec(kSchemaV1)) return false;
+    if (v < 2 && !db.exec(kSchemaV2)) return false; // Stage 6B: parties
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -297,6 +312,46 @@ u64 maxGearUid(Database& db)
 {
     auto s = db.prepare("SELECT MAX(gear_uid) FROM inventory;");
     return s.step() && !s.isNull(0) ? static_cast<u64>(s.getInt(0)) : 0;
+}
+
+bool saveParties(Database& db, std::span<const SavedParty> parties)
+{
+    Transaction t(db);
+    if (!t.active() || !db.exec("DELETE FROM party_members; DELETE FROM parties;")) return false;
+    auto pi = db.prepare("INSERT INTO parties (id, leader) VALUES (?1, ?2);");
+    auto mi = db.prepare("INSERT INTO party_members (party, account, display, ord) VALUES (?1, ?2, ?3, ?4);");
+    for (const auto& p : parties)
+    {
+        pi.reset();
+        pi.bind(1, static_cast<i64>(p.id)).bind(2, p.leader);
+        if (!pi.run()) return false;
+        for (size_t i = 0; i < p.members.size(); ++i)
+        {
+            mi.reset();
+            mi.bind(1, static_cast<i64>(p.id)).bind(2, p.members[i].first).bind(3, p.members[i].second).bind(4, static_cast<i64>(i));
+            if (!mi.run()) return false;
+        }
+    }
+    return t.commit();
+}
+
+std::vector<SavedParty> loadParties(Database& db)
+{
+    std::vector<SavedParty> out;
+    auto ps = db.prepare("SELECT id, leader FROM parties ORDER BY id;");
+    while (ps.step()) out.push_back({static_cast<u32>(ps.getInt(0)), ps.getText(1), {}});
+    auto ms = db.prepare("SELECT account, display FROM party_members WHERE party = ?1 ORDER BY ord;");
+    for (auto& p : out)
+    {
+        ms.reset();
+        ms.bind(1, static_cast<i64>(p.id));
+        while (ms.step()) p.members.emplace_back(ms.getText(0), ms.getText(1));
+    }
+    std::erase_if(out, [](const SavedParty& p)
+    {
+        return p.members.size() < 2;
+    });
+    return out;
 }
 
 bool saveWorldState(Database& db, std::span<const SavedTimer> timers, std::span<const SavedProp> props)

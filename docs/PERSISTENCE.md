@@ -33,6 +33,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `world_timers` | overworld regrowing nodes and refilling chests: cell, from / to voxel, seconds left |
 | `world_props` | placed props: cell, owner, item, the voxel they replaced |
 | `meta` | `next_gear_uid`, `imported_stage4` |
+| `parties`, `party_members` | Stage 6B (schema v2): each party's leader, and its members' accounts and names in join order |
 
 **Who touches it:**
 - **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The
@@ -62,6 +63,11 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 
 **Gear uids** come from one server-wide counter. It's saved as `meta.next_gear_uid` with every
 flush, and restored as at least one more than the largest uid stored, so a uid is never reused.
+
+**Parties** (Stage 6B) are saved whenever one changes. After a restart everyone in them is offline.
+- They have 30 minutes (`kRestoredPartyKeep`) to log back in before their slot expires.
+- Logging in puts you straight back in your party.
+- A party with nobody online also waits for its members' slots to run out before it disbands.
 
 **Re-validation.** Saved data is checked against today's content on load:
 - items, parts and gear templates the data no longer has are dropped (with a log line);

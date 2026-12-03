@@ -1,4 +1,6 @@
 #pragma once
+#include "bq/core/Types.h"
+
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -15,5 +17,9 @@ std::optional<std::string> getEnv(const char* name);
 // Install a Ctrl+C / SIGTERM handler that sets the returned flag.
 // Safe to call more than once; always returns the same flag.
 const volatile bool& installShutdownSignalHandler();
+
+// The process's resident memory in bytes (working set on Windows), 0 if unknown. Load tests use
+// it as a leak guard.
+u64 processMemoryBytes();
 
 } // namespace bq::platform

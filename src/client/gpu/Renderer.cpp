@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#include <utility>
 
 namespace bq::client
 {
@@ -331,7 +332,141 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
     }
     for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, entVs, entFs})
         if (s) SDL_ReleaseGPUShader(m_device, s);
+
+    // Game UI: 2D triangles, straight alpha blending, no depth (Stage 6B).
+    SDL_GPUShader* uiVs = loadShader(vfs, "ui", true, 1, 0);
+    SDL_GPUShader* uiFs = loadShader(vfs, "ui", false, 0, 0, 1);
+    if (uiVs && uiFs)
+    {
+        SDL_GPUVertexBufferDescription ub{};
+        ub.slot = 0;
+        ub.pitch = sizeof(ui::DrawVertex);
+        ub.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+        SDL_GPUVertexAttribute ua[3]{};
+        ua[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 0};
+        ua[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 8};
+        ua[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 16};
+        SDL_GPUColorTargetDescription blend{};
+        blend.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
+        blend.blend_state.enable_blend = true;
+        blend.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        blend.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        blend.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        blend.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        blend.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        SDL_GPUGraphicsPipelineCreateInfo ui{};
+        ui.vertex_shader = uiVs;
+        ui.fragment_shader = uiFs;
+        ui.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        ui.vertex_input_state.num_vertex_buffers = 1;
+        ui.vertex_input_state.vertex_buffer_descriptions = &ub;
+        ui.vertex_input_state.num_vertex_attributes = 3;
+        ui.vertex_input_state.vertex_attributes = ua;
+        ui.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        ui.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        ui.target_info.num_color_targets = 1;
+        ui.target_info.color_target_descriptions = &blend;
+        m_uiPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &ui);
+        if (!m_uiPipeline) BQ_LOG_ERROR("gpu", "UI pipeline creation failed: {}", SDL_GetError());
+        SDL_GPUSamplerCreateInfo si{};
+        si.min_filter = SDL_GPU_FILTER_LINEAR;
+        si.mag_filter = SDL_GPU_FILTER_LINEAR;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        m_uiSampler = SDL_CreateGPUSampler(m_device, &si);
+    }
+    else
+    {
+        BQ_LOG_WARN("gpu", "UI shaders missing: the game UI is off (run scripts/compile_shaders.ps1)");
+    }
+    for (SDL_GPUShader* s : {uiVs, uiFs})
+        if (s) SDL_ReleaseGPUShader(m_device, s);
     return ok;
+}
+
+bool Renderer::uploadUi(void* cmdPtr, const ui::DrawList& list, const ui::Atlas& atlas)
+{
+    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
+    if (!m_uiPipeline) return false;
+    const bool newTexture = !m_uiTexture || m_uiAtlasSize != atlas.size();
+    if (newTexture)
+    {
+        if (m_uiTexture) SDL_ReleaseGPUTexture(m_device, m_uiTexture);
+        SDL_GPUTextureCreateInfo ti{};
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
+        ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = ti.height = static_cast<u32>(atlas.size());
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        m_uiTexture = SDL_CreateGPUTexture(m_device, &ti);
+        m_uiAtlasSize = atlas.size();
+        m_uiAtlasVersion = 0;
+        if (m_uiUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_uiUpload);
+        m_uiUpload = nullptr;
+        if (!m_uiTexture) return false;
+    }
+    // Only the atlas rows that changed (all of them for a new texture).
+    auto [y0, y1] = atlas.takeDirtyRows();
+    if (newTexture)
+    {
+        y0 = 0;
+        y1 = atlas.size();
+    }
+    const u32 rowBytes = static_cast<u32>(atlas.size()) * 4;
+    const u32 atlasBytes = y1 > y0 ? static_cast<u32>(y1 - y0) * rowBytes : 0u;
+    const u32 vertexBytes = static_cast<u32>(list.vertices.size() * sizeof(ui::DrawVertex));
+    if (vertexBytes > m_uiVertexCapacity)
+    {
+        if (m_uiVertices) SDL_ReleaseGPUBuffer(m_device, m_uiVertices);
+        m_uiVertexCapacity = std::max<u32>(vertexBytes * 2, 64 * 1024);
+        SDL_GPUBufferCreateInfo bi{};
+        bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
+        bi.size = m_uiVertexCapacity;
+        m_uiVertices = SDL_CreateGPUBuffer(m_device, &bi);
+        if (m_uiUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_uiUpload);
+        m_uiUpload = nullptr;
+    }
+    const u32 need = m_uiVertexCapacity + static_cast<u32>(atlas.pixels().size());
+    if (!m_uiUpload)
+    {
+        SDL_GPUTransferBufferCreateInfo tbi{};
+        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tbi.size = need;
+        m_uiUpload = SDL_CreateGPUTransferBuffer(m_device, &tbi);
+    }
+    if (!m_uiVertices || !m_uiUpload) return false;
+    if (vertexBytes == 0 && atlasBytes == 0) return true;
+    u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_uiUpload, true));
+    if (vertexBytes) std::memcpy(dst, list.vertices.data(), vertexBytes);
+    if (atlasBytes) std::memcpy(dst + m_uiVertexCapacity, atlas.pixels().data() + static_cast<size_t>(y0) * rowBytes, atlasBytes);
+    SDL_UnmapGPUTransferBuffer(m_device, m_uiUpload);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    if (vertexBytes)
+    {
+        SDL_GPUTransferBufferLocation src{m_uiUpload, 0};
+        SDL_GPUBufferRegion region{m_uiVertices, 0, vertexBytes};
+        SDL_UploadToGPUBuffer(copy, &src, &region, true);
+    }
+    if (atlasBytes)
+    {
+        SDL_GPUTextureTransferInfo src{};
+        src.transfer_buffer = m_uiUpload;
+        src.offset = m_uiVertexCapacity;
+        src.pixels_per_row = static_cast<u32>(atlas.size());
+        src.rows_per_layer = static_cast<u32>(y1 - y0);
+        SDL_GPUTextureRegion region{};
+        region.texture = m_uiTexture;
+        region.y = static_cast<u32>(y0);
+        region.w = static_cast<u32>(atlas.size());
+        region.h = static_cast<u32>(y1 - y0);
+        region.d = 1;
+        SDL_UploadToGPUTexture(copy, &src, &region, false);
+        m_uiAtlasVersion = atlas.version();
+    }
+    SDL_EndGPUCopyPass(copy);
+    return true;
 }
 
 bool Renderer::createPalette(const BlockRegistry& blocks)
@@ -521,7 +656,9 @@ void Renderer::uploadMesh(ChunkCoord coord, const ChunkMesh& mesh)
 {
     // Replace any queued upload for the same chunk.
     std::erase_if(m_pending, [&](const PendingUpload& p)
-        { return p.coord == coord; });
+    {
+        return p.coord == coord;
+    });
     m_pending.push_back({coord, mesh.vertices, mesh.indices});
 }
 
@@ -604,7 +741,9 @@ void Renderer::removeColumn(ColumnCoord column)
             m_meshes.erase(it);
         }
         std::erase_if(m_pending, [&](const PendingUpload& p)
-            { return p.coord == c; });
+        {
+            return p.coord == c;
+        });
     }
 }
 
@@ -699,8 +838,9 @@ void Renderer::flushUploads(void* cmdPtr)
     m_pending.erase(m_pending.begin(), m_pending.begin() + static_cast<std::ptrdiff_t>(count));
 }
 
-bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui)
+bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::DrawList* uiList, const ui::Atlas* uiAtlas)
 {
+    const bool uiQueuedInImgui = std::exchange(m_uiQueuedInImgui, false);
     SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
     if (!cmd)
     {
@@ -710,6 +850,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui)
     // Uploads go first so new chunks are visible this frame, even if the window is minimised.
     auto t0 = Clock::now();
     flushUploads(cmd);
+    const bool haveUi = uiList && uiAtlas && !uiList->commands.empty() && uploadUi(cmd, *uiList, *uiAtlas);
     m_stats.uploadMs = secondsSince(t0) * 1000.0;
 
     // Point lights.
@@ -808,7 +949,9 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui)
             draws.push_back({glm::dot(d, d), &m, lo});
         }
         std::sort(draws.begin(), draws.end(), [](const Draw& a, const Draw& b)
-            { return a.dist < b.dist; });
+        {
+            return a.dist < b.dist;
+        });
 
         ShadingUniforms su{};
         put(su.sunDir, view.sunDir, view.sunIntensity);
@@ -860,21 +1003,73 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui)
     m_stats.avatars = avatarCount;
     SDL_EndGPURenderPass(pass);
 
-    // ---- Overlay pass (no depth) ------------------------------------------------------------
-    if (drawImgui)
+    // ---- Overlay pass (no depth): ImGui background (world markers), the game UI, ImGui windows
+    if (drawImgui || haveUi)
     {
         SDL_GPUColorTargetInfo ui{};
         ui.texture = swapchain;
         ui.load_op = SDL_GPU_LOADOP_LOAD;
         ui.store_op = SDL_GPU_STOREOP_STORE;
         SDL_GPURenderPass* uiPass = SDL_BeginGPURenderPass(cmd, &ui, 1, nullptr);
-        ImGui_ImplSDLGPU3_RenderDrawData(imgui, cmd, uiPass);
+        // Normally the game UI is drawn by a callback at the end of ImGui's background layer
+        // (drawUiAfterImguiBackground); without ImGui it's drawn here.
+        const bool viaImgui = drawImgui && uiQueuedInImgui;
+        m_uiFrameList = haveUi ? uiList : nullptr;
+        m_uiFramePass = uiPass;
+        m_uiFrameCmd = cmd;
+        if (haveUi && !viaImgui) drawUi(uiPass);
+        if (drawImgui) ImGui_ImplSDLGPU3_RenderDrawData(imgui, cmd, uiPass);
+        m_uiFrameList = nullptr;
+        m_uiFramePass = nullptr;
+        m_uiFrameCmd = nullptr;
         SDL_EndGPURenderPass(uiPass);
     }
     t0 = Clock::now();
     SDL_SubmitGPUCommandBuffer(cmd);
     m_stats.submitMs = secondsSince(t0) * 1000.0;
     return true;
+}
+
+void Renderer::drawUi(void* passPtr)
+{
+    auto* pass = static_cast<SDL_GPURenderPass*>(passPtr);
+    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(m_uiFrameCmd);
+    if (!m_uiFrameList || !pass || !cmd) return;
+    const ui::DrawList& list = *m_uiFrameList;
+    SDL_BindGPUGraphicsPipeline(pass, m_uiPipeline);
+    const float vp[4] = {2.0f / static_cast<float>(m_width), 2.0f / static_cast<float>(m_height), 0.0f, 0.0f};
+    SDL_PushGPUVertexUniformData(cmd, 0, vp, sizeof(vp));
+    SDL_GPUBufferBinding vb{m_uiVertices, 0};
+    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+    SDL_GPUTextureSamplerBinding tsb{m_uiTexture, m_uiSampler};
+    SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+    for (const auto& c : list.commands)
+    {
+        if (c.count == 0) continue;
+        const i32 x0 = std::clamp(c.clip.x, 0, static_cast<i32>(m_width)), y0 = std::clamp(c.clip.y, 0, static_cast<i32>(m_height));
+        const i32 x1 = std::clamp(c.clip.x + c.clip.w, 0, static_cast<i32>(m_width)), y1 = std::clamp(c.clip.y + c.clip.h, 0, static_cast<i32>(m_height));
+        if (x1 <= x0 || y1 <= y0) continue;
+        SDL_Rect sc{x0, y0, x1 - x0, y1 - y0};
+        SDL_SetGPUScissor(pass, &sc);
+        SDL_DrawGPUPrimitives(pass, c.count, 1, c.first, 0);
+    }
+    SDL_Rect full{0, 0, static_cast<int>(m_width), static_cast<int>(m_height)};
+    SDL_SetGPUScissor(pass, &full);
+    m_uiFrameList = nullptr; // once per frame
+}
+
+void Renderer::imguiUiCallback(const ImDrawList*, const ImDrawCmd* c)
+{
+    auto* self = static_cast<Renderer*>(c->UserCallbackData);
+    self->drawUi(self->m_uiFramePass);
+}
+
+void Renderer::drawUiAfterImguiBackground()
+{
+    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    bg->AddCallback(&Renderer::imguiUiCallback, this);
+    bg->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+    m_uiQueuedInImgui = true;
 }
 
 void Renderer::shutdown()
@@ -886,9 +1081,17 @@ void Renderer::shutdown()
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);
     m_meshUpload = nullptr;
-    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_entityPipeline})
+    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_entityPipeline, m_uiPipeline})
         if (p) SDL_ReleaseGPUGraphicsPipeline(m_device, p);
-    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_entityPipeline = nullptr;
+    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_entityPipeline = m_uiPipeline = nullptr;
+    if (m_uiTexture) SDL_ReleaseGPUTexture(m_device, m_uiTexture);
+    if (m_uiSampler) SDL_ReleaseGPUSampler(m_device, m_uiSampler);
+    if (m_uiVertices) SDL_ReleaseGPUBuffer(m_device, m_uiVertices);
+    if (m_uiUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_uiUpload);
+    m_uiTexture = nullptr;
+    m_uiSampler = nullptr;
+    m_uiVertices = nullptr;
+    m_uiUpload = nullptr;
     for (SDL_GPUBuffer* b : {m_cube, m_instances})
         if (b) SDL_ReleaseGPUBuffer(m_device, b);
     m_cube = m_instances = nullptr;

@@ -73,7 +73,9 @@ TEST_CASE("Generated chunks are deterministic across runs, instances and threads
     std::vector<std::thread> threads;
     for (size_t t = 0; t < hashes.size(); ++t)
         threads.emplace_back([&, t]
-            { hashes[t] = chunkHash(a.generateChunk({-3, 1, 5})); });
+        {
+            hashes[t] = chunkHash(a.generateChunk({-3, 1, 5}));
+        });
     for (auto& t : threads) t.join();
     for (u64 h : hashes) CHECK(h == hashes[0]);
     CHECK(hashes[0] == chunkHash(b.generateChunk({-3, 1, 5})));

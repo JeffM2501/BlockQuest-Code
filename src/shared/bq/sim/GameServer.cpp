@@ -206,7 +206,9 @@ void GameServer::onLeft(const net::ConnectedClient& c)
         {
             std::vector<persist::store::SaveRow> rows{std::move(row)};
             m_io->post([rows = std::move(rows)](persist::Database& db)
-                { persist::store::saveCharacters(db, rows); });
+            {
+                persist::store::saveCharacters(db, rows);
+            });
         }
     }
     realmOf(it->second).streamer->removeClient(c.clientId);
@@ -430,9 +432,11 @@ void GameServer::tick(u64 tickIndex, double now)
             if (p.realm == realmId) positions[id] = p.sim.state.position;
         r->streamer->update(
             positions, now, [this](u32 id, const net::Packet& pk)
-            { m_host.send(id, net::Channel::Stream, pk, true); },
+        { m_host.send(id, net::Channel::Stream, pk, true); },
             [this](u32 id)
-            { return m_host.reliableBytesInFlight(id); });
+        {
+            return m_host.reliableBytesInFlight(id);
+        });
     }
     m_host.flush();
     const auto t3 = Clock::now();
@@ -488,6 +492,7 @@ void GameServer::tick(u64 tickIndex, double now)
         s.streamBytes = streamed - m_streamBytesAtSecond;
         s.avgEntitiesKnown = m_knownSamples ? m_knownAcc / m_knownSamples : 0.0;
         s.maxOldestUpdate = m_oldestMax;
+        s.ioMaxMs = m_io ? m_io->takeMaxJobMs() : 0.0;
         s.tickSamples = m_tickMs;
         m_seconds.push_back(std::move(s));
 

@@ -50,7 +50,7 @@ void GameServer::openDatabase()
     const auto legacy = m_cfg.legacyCharacterDir;
     bool migrated = false;
     m_io = std::make_unique<persist::IoThread>(file, [&](persist::Database& db)
-        {
+    {
         migrated = persist::store::migrate(db);
         if (!migrated) {
             db.close();
@@ -69,6 +69,24 @@ void GameServer::openDatabase()
         return;
     }
     for (auto& a : persist::store::loadAccounts(*m_dbRead)) m_accounts[a.key] = std::move(a);
+    // Parties from the last run (Stage 6B): everyone is offline until they log in again, and they
+    // have kRestoredPartyKeep to do so.
+    for (auto& sp : persist::store::loadParties(*m_dbRead))
+    {
+        Party party;
+        party.id = sp.id;
+        party.leader = sp.leader;
+        party.restored = true;
+        for (auto& [acc, display] : sp.members)
+        {
+            party.members.push_back(acc);
+            party.names[acc] = display;
+            party.offlineSince[acc] = kRestoredPartyKeep - kOfflinePartyKeep; // expires kRestoredPartyKeep after start
+        }
+        m_nextParty = std::max(m_nextParty, sp.id + 1);
+        m_parties[party.id] = std::move(party);
+    }
+    if (!m_parties.empty()) BQ_LOG_INFO("server", "{} saved part{} restored", m_parties.size(), m_parties.size() == 1 ? "y" : "ies");
     u64 next = persist::store::maxGearUid(*m_dbRead) + 1;
     if (auto m = persist::store::meta(*m_dbRead, "next_gear_uid")) next = std::max<u64>(next, std::strtoull(m->c_str(), nullptr, 10));
     m_nextGearUid = std::max(m_nextGearUid, next);
@@ -98,7 +116,9 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
     a.created = a.created ? a.created : static_cast<i64>(std::time(nullptr));
     m_accounts[key] = a;
     if (m_io) m_io->post([a](persist::Database& db)
-        { persist::store::upsertAccount(db, a); });
+    {
+        persist::store::upsertAccount(db, a);
+    });
     BQ_LOG_INFO("server", "{}: account {}", c.name, existed ? "claimed" : "created");
     return std::nullopt;
 }
@@ -226,9 +246,10 @@ void GameServer::flushCharacters(bool all)
     if (rows.empty() && uid == m_gearUidSaved) return;
     m_gearUidSaved = uid;
     m_io->post([rows = std::move(rows), uid](persist::Database& db)
-        {
+    {
         if (!persist::store::saveCharacters(db, rows)) BQ_LOG_ERROR("db", "saving {} character(s) failed; will retry on the next change", rows.size());
-        persist::store::setMeta(db, "next_gear_uid", std::to_string(uid)); });
+        persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
+    });
 }
 
 void GameServer::flushPersistence()
@@ -345,7 +366,9 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
                     if (s.kind != BarKind::Empty && std::find(bar.begin(), bar.end(), s) == bar.end())
                     {
                         auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
-                            { return b.kind == BarKind::Empty; });
+                        {
+                            return b.kind == BarKind::Empty;
+                        });
                         if (free != bar.end()) *free = s;
                     }
                 p.bar = bar;
@@ -382,7 +405,7 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             recomputeKnown(p);
             for (auto& s : p.bar) // abilities of the old class leave the bar
                 if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k)
-                                                      { return k->id == s.id; }) == p.known.end())
+                { return k->id == s.id; }) == p.known.end())
                     s = {};
             p.barSent = false;
             p.statsDirty = true;

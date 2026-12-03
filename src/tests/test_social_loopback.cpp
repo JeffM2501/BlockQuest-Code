@@ -89,23 +89,26 @@ struct Harness
     void settle(double s)
     {
         pumpUntil(s, []
-            { return false; });
+        {
+            return false;
+        });
     }
     net::ActionResult act(sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints = {}, std::vector<std::string> strs = {})
     {
         const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
         REQUIRE(pumpUntil(5.0, [&]
-            { return b.result(id).has_value(); }));
+        { return b.result(id).has_value(); }));
         settle(0.2);
         return *b.result(id);
     }
     bool connectAll()
     {
         return pumpUntil(10.0, [&]
-            {
+        {
             for (auto& b : bots)
                 if (!b->connected() || !b->character() || !b->haveInventory()) return false;
-            return true; });
+            return true;
+        });
     }
 };
 
@@ -218,25 +221,25 @@ TEST_CASE("Social loopback: chat channels, whispers, mutes and the OnChat hook")
 
     a.sendChat(net::ChatChannel::Say, "hello near");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(b, net::ChatChannel::Say, "hello near") == 1; }));
+    { return count(b, net::ChatChannel::Say, "hello near") == 1; }));
     CHECK(count(a, net::ChatChannel::Say, "hello near") == 1); // you hear yourself
     h.settle(0.3);
     CHECK(count(c, net::ChatChannel::Say, "hello near") == 0); // 30 m
 
     a.sendChat(net::ChatChannel::World, "hello world");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(c, net::ChatChannel::World, "hello world") == 1; }));
+    { return count(c, net::ChatChannel::World, "hello world") == 1; }));
 
     a.sendChat(net::ChatChannel::Whisper, "psst", "cid");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(c, net::ChatChannel::Whisper, "psst") == 1 && count(a, net::ChatChannel::Whisper, "psst") == 1; }));
+    { return count(c, net::ChatChannel::Whisper, "psst") == 1 && count(a, net::ChatChannel::Whisper, "psst") == 1; }));
     CHECK(count(b, net::ChatChannel::Whisper, "psst") == 0);
     a.sendChat(net::ChatChannel::Whisper, "anyone?", "Nobody");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::System, "Nobody is not online") == 1; }));
+    { return count(a, net::ChatChannel::System, "Nobody is not online") == 1; }));
     a.sendChat(net::ChatChannel::Party, "team?");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::System, "not in a party") == 1; }));
+    { return count(a, net::ChatChannel::System, "not in a party") == 1; }));
 
     // Lua can rewrite or drop messages.
     REQUIRE(h.server->scripts());
@@ -249,19 +252,19 @@ TEST_CASE("Social loopback: chat channels, whispers, mutes and the OnChat hook")
     b.sendChat(net::ChatChannel::Say, "darn it");
     b.sendChat(net::ChatChannel::Say, "big spoiler here");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::Say, "d**n it") == 1; }));
+    { return count(a, net::ChatChannel::Say, "d**n it") == 1; }));
     h.settle(0.3);
     CHECK(count(a, net::ChatChannel::Say, "spoiler") == 0);
 
     // Spamming mutes: Cid (who hasn't spoken) sends 8 at once.
     for (int i = 0; i < 8; ++i) c.sendChat(net::ChatChannel::World, "spam " + std::to_string(i));
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(c, net::ChatChannel::System, "too fast") == 1; }));
+    { return count(c, net::ChatChannel::System, "too fast") == 1; }));
     h.settle(0.3);
     CHECK(count(a, net::ChatChannel::World, "spam") == 5);
     c.sendChat(net::ChatChannel::World, "still muted?"); // the 7th, 8th and this one are refused
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(c, net::ChatChannel::System, "more seconds") == 3; }));
+    { return count(c, net::ChatChannel::System, "more seconds") == 3; }));
 }
 
 TEST_CASE("Social loopback: parties share XP, change leader and enter a dungeon together")
@@ -276,11 +279,11 @@ TEST_CASE("Social loopback: parties share XP, change leader and enter a dungeon 
     CHECK_FALSE(h.act(a, net::ActionKind::PartyInvite, {}, {"Nobody"}).ok);
     CHECK(h.act(a, net::ActionKind::PartyInvite, {}, {"mate"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.partyInvite().has_value(); }));
+    { return b.partyInvite().has_value(); }));
     CHECK(b.partyInvite()->from == "Lead");
     CHECK(h.act(b, net::ActionKind::PartyRespond, {1}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.party() && b.party() && a.party()->members.size() == 2; }));
+    { return a.party() && b.party() && a.party()->members.size() == 2; }));
     CHECK(a.party()->members[0].name == "Lead");
     CHECK(a.party()->members[0].leader);
     CHECK_FALSE(h.act(c, net::ActionKind::PartyInvite, {}, {"Lead"}).ok); // already in a party
@@ -289,7 +292,7 @@ TEST_CASE("Social loopback: parties share XP, change leader and enter a dungeon 
     // Party chat reaches members only.
     b.sendChat(net::ChatChannel::Party, "ready");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::Party, "ready") == 1; }));
+    { return count(a, net::ChatChannel::Party, "ready") == 1; }));
     CHECK(count(c, net::ChatChannel::Party, "ready") == 0);
 
     // Shared XP: Lead kills a brute; Mate, nearby, gets the XP too without touching it.
@@ -300,30 +303,30 @@ TEST_CASE("Social loopback: parties share XP, change leader and enter a dungeon 
     h.settle(0.3);
     h.server->debugKill(brute, a.entityId());
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.character()->xp > 0 && b.character()->xp > 0; }));
+    { return a.character()->xp > 0 && b.character()->xp > 0; }));
     CHECK(c.character()->xp == 0);
 
     // The leader walks into the portal: the party goes in together.
     const glm::vec3 portal{-7.5f, 0.0f, 8.5f};
     a.setGoal(portal);
     REQUIRE(h.pumpUntil(8.0, [&]
-        { return a.portalGroup().has_value() && b.portalGroup().has_value(); }));
+    { return a.portalGroup().has_value() && b.portalGroup().has_value(); }));
     CHECK(b.portalGroup()->members == 2);
     REQUIRE(h.pumpUntil(8.0, [&]
-        { return a.realm() != 0 && b.realm() != 0; }));
+    { return a.realm() != 0 && b.realm() != 0; }));
     a.setGoal(std::nullopt);
     CHECK(a.realm() == b.realm());
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.party()->members[1].inDungeon; }));
+    { return a.party()->members[1].inDungeon; }));
 
     // A latecomer who joins the party and steps into the portal goes straight to them.
     CHECK(h.act(a, net::ActionKind::PartyInvite, {}, {"Late"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return c.partyInvite().has_value(); }));
+    { return c.partyInvite().has_value(); }));
     CHECK(h.act(c, net::ActionKind::PartyRespond, {1}).ok);
     c.setGoal(portal);
     REQUIRE(h.pumpUntil(10.0, [&]
-        { return c.realm() != 0; }));
+    { return c.realm() != 0; }));
     c.setGoal(std::nullopt);
     CHECK(c.realm() == a.realm());
 
@@ -331,13 +334,13 @@ TEST_CASE("Social loopback: parties share XP, change leader and enter a dungeon 
     CHECK_FALSE(h.act(b, net::ActionKind::PartyKick, {}, {"Lead"}).ok);
     CHECK(h.act(a, net::ActionKind::PartyPromote, {}, {"Mate"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.party() && b.party()->members[1].leader; }));
+    { return b.party() && b.party()->members[1].leader; }));
     CHECK(h.act(b, net::ActionKind::PartyKick, {}, {"Lead"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return !a.party() && b.party() && b.party()->members.size() == 2; }));
+    { return !a.party() && b.party() && b.party()->members.size() == 2; }));
     CHECK(h.act(c, net::ActionKind::PartyLeave).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return !b.party() && !c.party(); }));
+    { return !b.party() && !c.party(); }));
 }
 
 TEST_CASE("Social loopback: trades swap atomically and reset on any change")
@@ -349,15 +352,15 @@ TEST_CASE("Social loopback: trades swap atomically and reset on any change")
     REQUIRE(h.connectAll());
     h.server->debugGiveGold(b.entityId(), 500);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.gold() == 500; }));
+    { return b.gold() == 500; }));
 
     CHECK_FALSE(h.act(a, net::ActionKind::TradeRequest, {}, {"Faraway"}).ok); // too far
     CHECK(h.act(a, net::ActionKind::TradeRequest, {}, {"Buyer"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.trade() && b.trade()->phase == net::TradePhase::Incoming; }));
+    { return b.trade() && b.trade()->phase == net::TradePhase::Incoming; }));
     CHECK(h.act(b, net::ActionKind::TradeRespond, {1}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.trade() && a.trade()->phase == net::TradePhase::Open; }));
+    { return a.trade() && a.trade()->phase == net::TradePhase::Open; }));
 
     const int logs = slotOf(a.inventory(), "oak_log");
     REQUIRE(logs >= 0);
@@ -367,30 +370,48 @@ TEST_CASE("Social loopback: trades swap atomically and reset on any change")
     CHECK(h.act(a, net::ActionKind::TradeOffer, {0, logs}).ok);
     CHECK(h.act(b, net::ActionKind::TradeOffer, {120}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.trade()->theirs.items.size() == 1 && a.trade()->theirs.gold == 120; }));
+    { return b.trade()->theirs.items.size() == 1 && a.trade()->theirs.gold == 120; }));
     CHECK(h.act(a, net::ActionKind::TradeAccept).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.trade()->theirs.accepted; }));
+    { return b.trade()->theirs.accepted; }));
     // Buyer changes the offer: Seller's accept is cleared.
     CHECK(h.act(b, net::ActionKind::TradeOffer, {100}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return !b.trade()->theirs.accepted && a.trade()->theirs.gold == 100; }));
+    { return !b.trade()->theirs.accepted && a.trade()->theirs.gold == 100; }));
     CHECK(h.act(a, net::ActionKind::TradeAccept).ok);
     CHECK(h.act(b, net::ActionKind::TradeAccept).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.trade() && b.trade()->phase == net::TradePhase::Closed; }));
+    { return b.trade() && b.trade()->phase == net::TradePhase::Closed; }));
     CHECK(b.trade()->message == "Trade complete");
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.gold() == 100 && b.gold() == 400; }));
+    { return a.gold() == 100 && b.gold() == 400; }));
     CHECK(b.inventory().count("oak_log") == buyerLogs + logCount);
     CHECK(slotOf(a.inventory(), "oak_log") == -1);
+
+    // Part of a stack (v9): Seller gives 3 coal and keeps the rest.
+    const int coal = slotOf(a.inventory(), "coal");
+    REQUIRE(coal >= 0);
+    const u32 coalHave = std::get<ItemStack>(a.inventory().at(coal)).count;
+    REQUIRE(coalHave > 3);
+    const u32 buyerCoal = b.inventory().count("coal");
+    CHECK(h.act(a, net::ActionKind::TradeRequest, {}, {"Buyer"}).ok);
+    CHECK(h.act(b, net::ActionKind::TradeRespond, {1}).ok);
+    CHECK(h.act(a, net::ActionKind::TradeOffer, {0, coal, 3}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.trade() && b.trade()->theirs.items.size() == 1 && std::get<ItemStack>(b.trade()->theirs.items[0]).count == 3; }));
+    CHECK(a.trade()->mine.counts == std::vector<u32>{3});
+    CHECK(h.act(a, net::ActionKind::TradeAccept).ok);
+    CHECK(h.act(b, net::ActionKind::TradeAccept).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.inventory().count("coal") == buyerCoal + 3; }));
+    CHECK(a.inventory().count("coal") == coalHave - 3);
 
     // Walking apart cancels a trade.
     CHECK(h.act(a, net::ActionKind::TradeRequest, {}, {"Buyer"}).ok);
     CHECK(h.act(b, net::ActionKind::TradeRespond, {1}).ok);
     h.server->debugTeleport(b.entityId(), b.position() + glm::vec3(20.0f, 0.0f, 0.0f));
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.trade() && a.trade()->phase == net::TradePhase::Closed; }));
+    { return a.trade() && a.trade()->phase == net::TradePhase::Closed; }));
     CHECK(a.trade()->message == "Out of range");
     (void)far;
 }
@@ -401,7 +422,7 @@ TEST_CASE("Social loopback: merchants buy, sell and buy back for gold")
     auto& a = h.addBot("Shopper", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
     REQUIRE(h.connectAll());
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return h.server->vendors().size() == 2; }));
+    { return h.server->vendors().size() == 2; }));
     net::NetId trader = 0;
     for (net::NetId v : h.server->vendors())
         if (const sim::Combatant* c = h.server->combatantOf(v); c && std::abs(c->position.x + 6.5f) < 0.6f) trader = v;
@@ -417,7 +438,7 @@ TEST_CASE("Social loopback: merchants buy, sell and buy back for gold")
 
     CHECK(h.act(a, net::ActionKind::VendorOpen, {static_cast<i32>(trader)}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.vendor().has_value(); }));
+    { return a.vendor().has_value(); }));
     CHECK(a.vendor()->name == "Outpost Trader");
     REQUIRE(!a.vendor()->items.empty());
 
@@ -429,21 +450,21 @@ TEST_CASE("Social loopback: merchants buy, sell and buy back for gold")
     const auto sold = h.act(a, net::ActionKind::VendorSell, {static_cast<i32>(trader), hides, 0});
     REQUIRE_MESSAGE(sold.ok, sold.message);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.gold() > 0; }));
+    { return a.gold() > 0; }));
     const u64 earned = a.gold();
     CHECK(earned == n * std::max<u64>(1, static_cast<u64>(2 * 0.3))); // hide: value 2 x sell rate 0.3 -> 1 each
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.vendor()->buyback.size() == 1; }));
+    { return a.vendor()->buyback.size() == 1; }));
     const int runes = slotOf(a.inventory(), "rune_swift");
     if (runes >= 0) CHECK_FALSE(h.act(a, net::ActionKind::VendorSell, {static_cast<i32>(trader), runes, 1}).ok); // doesn't buy runes
 
     // Buy back, then buy something with the rest.
     CHECK(h.act(a, net::ActionKind::VendorBuyback, {static_cast<i32>(trader), 0}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.inventory().count("hide") == n && a.gold() == 0; }));
+    { return a.inventory().count("hide") == n && a.gold() == 0; }));
     h.server->debugGiveGold(a.entityId(), 1000);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.gold() == 1000; }));
+    { return a.gold() == 1000; }));
     const u32 coalBefore = a.inventory().count("coal");
     size_t coalIdx = 0;
     for (size_t i = 0; i < a.vendor()->items.size(); ++i)
@@ -451,14 +472,14 @@ TEST_CASE("Social loopback: merchants buy, sell and buy back for gold")
     const u32 price = a.vendor()->items[coalIdx].price;
     CHECK(h.act(a, net::ActionKind::VendorBuy, {static_cast<i32>(trader), static_cast<i32>(coalIdx), 2}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.inventory().count("coal") == coalBefore + 16; }));
+    { return a.inventory().count("coal") == coalBefore + 16; }));
     CHECK(a.gold() == 1000 - 2 * price);
     CHECK(h.server->combatantOf(trader)->vitals.health == hp);
 
     // Walking away closes the window.
     h.server->debugTeleport(a.entityId(), a.position() + glm::vec3(0.0f, 0.0f, -12.0f));
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return !a.vendor().has_value(); }));
+    { return !a.vendor().has_value(); }));
     CHECK_FALSE(h.act(a, net::ActionKind::VendorBuy, {static_cast<i32>(trader), 0, 1}).ok);
 }
 
@@ -470,7 +491,7 @@ TEST_CASE("Social loopback: duels hurt only the duellists and end at 1 health")
     auto& c = h.addBot("Bystander", {2.5f, -1.5f});
     REQUIRE(h.connectAll());
     REQUIRE(h.pumpUntil(20.0, [&]
-        { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
+    { return h.server->world().columnReadyAt(a.position().x, a.position().z); }));
     for (auto* x : {&a, &b, &c}) CHECK(h.act(*x, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
     a.setYaw(0.0f); // facing -z: Rival
     h.settle(1.2);
@@ -490,12 +511,12 @@ TEST_CASE("Social loopback: duels hurt only the duellists and end at 1 health")
 
     CHECK(h.act(a, net::ActionKind::DuelRequest, {}, {"Rival"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return b.duel().phase == net::DuelPhase::Incoming; }));
+    { return b.duel().phase == net::DuelPhase::Incoming; }));
     CHECK(h.act(b, net::ActionKind::DuelRespond, {1}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.duel().phase == net::DuelPhase::Countdown; }));
+    { return a.duel().phase == net::DuelPhase::Countdown; }));
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.duel().phase == net::DuelPhase::Active && b.duel().phase == net::DuelPhase::Active; }));
+    { return a.duel().phase == net::DuelPhase::Active && b.duel().phase == net::DuelPhase::Active; }));
 
     // Now Duelist's strikes land on Rival, but not on the bystander.
     strikeAt(a, c);
@@ -503,18 +524,18 @@ TEST_CASE("Social loopback: duels hurt only the duellists and end at 1 health")
     CHECK_FALSE(hurt(c));
     strikeAt(a, b);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return hurt(b); }));
+    { return hurt(b); }));
 
     // Rival at the brink: the next hit ends the duel at 1 health instead of killing.
     h.server->combatantOf(b.entityId())->vitals.health = 1.5;
     h.settle(1.2);
     strikeAt(a, b);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return a.duel().phase == net::DuelPhase::None; }));
+    { return a.duel().phase == net::DuelPhase::None; }));
     CHECK(h.server->combatantOf(b.entityId())->alive());
     CHECK(h.server->combatantOf(b.entityId())->vitals.health == doctest::Approx(1.0));
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(c, net::ChatChannel::System, "wins") == 0 && count(a, net::ChatChannel::System, "Duelist wins") == 1; }));
+    { return count(c, net::ChatChannel::System, "wins") == 0 && count(a, net::ChatChannel::System, "Duelist wins") == 1; }));
     h.settle(1.2);
     strikeAt(a, b); // over: no more damage
     h.settle(1.0);
@@ -524,15 +545,15 @@ TEST_CASE("Social loopback: duels hurt only the duellists and end at 1 health")
     CHECK(h.act(a, net::ActionKind::DuelRequest, {}, {"Rival"}).ok);
     CHECK(h.act(b, net::ActionKind::DuelRespond, {1}).ok);
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.duel().phase == net::DuelPhase::Active; }));
+    { return a.duel().phase == net::DuelPhase::Active; }));
     CHECK(h.act(b, net::ActionKind::DuelForfeit).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::System, "Rival forfeited") == 1; }));
+    { return count(a, net::ChatChannel::System, "Rival forfeited") == 1; }));
     CHECK(h.act(a, net::ActionKind::DuelRequest, {}, {"Rival"}).ok);
     CHECK(h.act(b, net::ActionKind::DuelRespond, {1}).ok);
     REQUIRE(h.pumpUntil(5.0, [&]
-        { return a.duel().phase == net::DuelPhase::Active; }));
+    { return a.duel().phase == net::DuelPhase::Active; }));
     h.server->debugTeleport(b.entityId(), b.position() + glm::vec3(50.0f, 0.0f, 0.0f));
     REQUIRE(h.pumpUntil(3.0, [&]
-        { return count(a, net::ChatChannel::System, "left the ring") == 1; }));
+    { return count(a, net::ChatChannel::System, "left the ring") == 1; }));
 }

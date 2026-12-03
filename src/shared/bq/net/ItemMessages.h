@@ -60,7 +60,7 @@ enum class ActionKind : u8
     PartyPromote = 54,  // leader: strs: player name
     TradeRequest = 60,  // strs: player name (within 5 m)
     TradeRespond = 61,  // ints: 1 accept / 0 decline
-    TradeOffer = 62,    // ints: gold (0..2^31-1), then up to 8 bag slots (each offered whole)
+    TradeOffer = 62,    // ints: gold (0..2^31-1), then up to 8 pairs (bag slot, count; 0 = the whole stack) (v9)
     TradeAccept = 63,   // lock in the current offers
     TradeCancel = 64,
     VendorOpen = 70,    // ints: vendor entity id
@@ -77,7 +77,7 @@ const char* nameOf(ActionKind k);
 void writeSlotContent(BinaryWriter& w, const SlotContent& c);
 bool readSlotContent(BinaryReader& r, SlotContent& out);
 
-inline constexpr size_t kMaxActionInts = 16;
+inline constexpr size_t kMaxActionInts = 24; // v9: room for a trade offer (gold + 8 slot, count pairs)
 inline constexpr size_t kMaxActionStrings = 4;
 inline constexpr size_t kMaxIdLength = 64;
 

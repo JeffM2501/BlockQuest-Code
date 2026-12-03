@@ -119,7 +119,7 @@ bool Inventory::take(const std::string& item, const std::string& variant, u32 n)
 int Inventory::freeBagSlots() const
 {
     return static_cast<int>(std::count_if(m_bag.begin(), m_bag.end(), [](const SlotContent& s)
-        { return std::holds_alternative<std::monostate>(s); }));
+    { return std::holds_alternative<std::monostate>(s); }));
 }
 
 std::string Inventory::move(int from, int to, u32 n, const ItemDatabase& db)

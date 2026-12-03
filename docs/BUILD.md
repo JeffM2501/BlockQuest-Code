@@ -24,6 +24,7 @@
 | `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
 | `run_multi_client.ps1 -Count N [-Seconds S]` | Loopback server + N clients. Logs to `cache/logs`, and checks every client handshook and quit cleanly |
 | `format.py [--check] [files]` | clang-format over `src/` with `code/.clang-format` (Allman braces, 4 spaces, no rewrapping); keeps one-line structs and enums on one line. Needs Python and clang-format (Visual Studio's "C++ Clang tools" ship one) |
+| `make_ui_art.py` | Regenerates the placeholder game UI images in `assets/ui/images` (GAME_UI.md) |
 | `cook.ps1 [-Config Release]` | Packs `assets/` into `cache/packs/game.bqpak` for Release (also run by `build.ps1 -Config Release`) |
 | `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull] [-Combat] [-Dungeon] [-Social] [-Restart]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
@@ -53,6 +54,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
+`--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit) `--imgui-ui` (the Stage 3-6A ImGui screens instead of the game UI)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
