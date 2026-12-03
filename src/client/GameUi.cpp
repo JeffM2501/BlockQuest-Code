@@ -84,7 +84,10 @@ void ClientApp::initGameUi()
         if (j.is_object())
         {
             std::map<std::string, glm::vec2> pos;
-            for (const auto& [k, v] : j.value("windows", nlohmann::json::object()).items())
+            // Keep the object alive: items() only refers to it, and a temporary from value() would
+            // die before the loop body runs (crashed Debug builds).
+            const auto windows = j.value("windows", nlohmann::json::object());
+            for (const auto& [k, v] : windows.items())
                 if (v.is_array() && v.size() == 2) pos[k] = {v[0].get<float>(), v[1].get<float>()};
             m_ui.setWindowPositions(pos);
             if (m_uiScaleOverride <= 0.0f && j.contains("scale")) m_uiScaleOverride = j["scale"].get<float>();

@@ -364,6 +364,16 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             spawnCreatureAt(realmOf(p), *def, at, p.sim.yaw + 3.14159265f, -1);
             return done(a, "Spawned " + def->name);
         }
+        case net::ActionKind::ReturnToSpawn:
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const glm::vec3 at = realmSpawn(realm(kOverworld));
+            if (realmOf(p).overworld())
+                debugTeleport(p.id, at);
+            else
+                movePlayerToRealm(p, kOverworld, at);
+            return done(a, "Back at the spawn point");
+        }
         case net::ActionKind::ChooseClass:
         case net::ActionKind::ChooseSpec:
         case net::ActionKind::SetLevel:

@@ -39,32 +39,34 @@ players keep their progress across server restarts, and the server stays stable 
 
 Debug, Dev and Release: 169 test cases, 73,436 assertions, all passing; zero warnings; `format.py --check` clean.
 
-## The Stage 6 load gate (Release, `-Final -NoClient`)
+## The Stage 6 load gate (Release, `-Final`, with the observer client)
 
-128 bots for 600 s with combat, dungeons, social and a server restart at 300 s.
+128 bots for 600 s with combat, dungeons, social and a server restart at 300 s, plus an observer
+client running the game UI. Run on 2026-12-03 (an earlier headless run, `-NoClient`, also passed).
 
 | Metric | First half | Second half (after the restart) | Target |
 |---|---|---|---|
-| tick avg / p99 / max | 6.73 / 9.82 / 16.7 ms | 6.34 / 12.60 / 57.5 ms | 10 / 25 ms |
-| down / up per player | 6.49 / 2.87 KB/s | 5.45 / 2.82 KB/s | 32 / 4 KB/s |
-| I/O thread slowest job | 3.0 ms | 3.3 ms | 250 ms |
-| memory (2 min → end) | 169 → 166 MB | see below | +20% |
-| data folder | game.db 4.2 MB, regions 7 KB | | |
+| tick avg / p99 / max | 8.16 / 13.95 / 27.6 ms | 6.16 / 8.85 / 29.4 ms | 10 / 25 ms |
+| down / up per player | 5.80 / 2.76 KB/s | 5.17 / 2.80 KB/s | 32 / 4 KB/s |
+| I/O thread slowest job | 3.1 ms | 3.1 ms | 250 ms |
+| memory (2 min → end) | 180 → 179 MB | 169 → 173 MB | +20% |
+| data folder | game.db 4.2 MB, regions 7 KB | game.db 4.2 MB | |
+
+**Observer client** (D3D12, 1280×720, about 100 players drawn): average frame 1.67 ms, p99
+2.50 ms (target 16.7 ms). 22 of 161,641 frames were over 16.7 ms, the worst 628 ms, which matches
+the server restart and reconnect.
 
 **Other results:**
 - **Persistence:** all 128 bots came back after the restart, and all 128 kept their level, gold
   and items.
 - **Connections:** no bot lost the server other than at the planned restart.
-- **Activity:** 32,859 casts, 420 deaths, 64 bots in 31 dungeon instances, 32 parties, 2,538 chat
-  lines, 49 trades.
+- **Activity:** 30,440 casts, 495 deaths, 61 bots in 31 dungeon instances, 32 parties, 2,539 chat
+  lines, 41 trades.
 
 PASS.
 
-**Memory in the second half.** The second server's "end" memory was read after the bots had left
-(49 MB, the working set trimmed). The check now uses the last second with players on.
-
-**Not covered.** The observer client's frame-time check didn't run (`-NoClient`). Run
-`scripts\run_load_test.ps1 -Final` once with nobody at the desktop to cover it.
+**Memory check.** It compares minute 2 with the last second that still had players on, because
+the working set is trimmed once the bots leave.
 
 ## Bugs found and fixed during the stage
 
@@ -93,8 +95,6 @@ PASS.
   so these markers stay under the game's windows.
 - **No combo boxes:** crafting choices are selectable lists and clickable part slots.
 - **Window positions are remembered** for screens whose root is a window (all the movable ones).
-- **The gate ran headless** (`-NoClient`) because the observer opens a client window on the
-  desktop. Its frame-time check still needs a run with the client.
 - **The ImGui screens stay behind `--imgui-ui`.** Delete them in Stage 7 once 6B is play-tested.
 
 ## Not verified by hand

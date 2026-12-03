@@ -152,6 +152,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::ResetClass: return "reset_class";
         case ActionKind::LeaveInstance: return "leave_instance";
         case ActionKind::JoinInstance: return "join_instance";
+        case ActionKind::ReturnToSpawn: return "return_to_spawn";
         case ActionKind::PartyInvite: return "party_invite";
         case ActionKind::PartyRespond: return "party_respond";
         case ActionKind::PartyLeave: return "party_leave";

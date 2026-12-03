@@ -13,7 +13,7 @@ The script runs four steps:
 2. It starts **`Bots`**, the harness.
 3. With `-WithClient`, it starts a real game client in `--bench-observe` mode. The client orbits
    the hub where half the bots crowd, with the crowd in view and name tags on, and records frame
-   times after the world and the crowd have arrived.
+   times after the world and the crowd have arrived. It never shows the class picker.
 4. It writes `cache/logs/loadtest_stage2.txt`: the server summary, the bot summary and the client
    summary, each target PASS/FAIL. Raw logs and `loadtest-<time>-server.csv` sit next to it.
 

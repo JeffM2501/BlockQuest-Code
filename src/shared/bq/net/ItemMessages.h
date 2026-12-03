@@ -52,6 +52,7 @@ enum class ActionKind : u8
     ResetClass = 45,   // Dev: back to no class, start level                    (v6)
     LeaveInstance = 46, // in a dungeon: back to the portal you came through     (v7)
     JoinInstance = 47,  // party members (Dev: anyone): strs: player name: join their dungeon (v7)
+    ReturnToSpawn = 48, // Dev: back to the world spawn point (leaves a dungeon)    (v9)
     // Stage 6A social and economy (v8; docs/SOCIAL.md).
     PartyInvite = 50,   // strs: player name
     PartyRespond = 51,  // ints: 1 accept / 0 decline (the newest invite)

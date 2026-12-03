@@ -94,6 +94,11 @@ public:
         const BlockRegistry& blocks, bool vsync);
     void shutdown();
 
+    // Switches the swapchain between vsync and uncapped (immediate, else mailbox) at runtime.
+    bool setVsync(bool vsync);
+    bool vsync() const { return m_vsync; }
+    const char* presentMode() const { return m_presentMode; }
+
     // Block texture atlas + (material, face) lookup. Can be called again at runtime (hot reload):
     // the old texture is released once the GPU is done with it; meshes are untouched.
     bool setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup);
@@ -196,6 +201,8 @@ private:
     std::string m_driver;
     std::string m_shaderSource = "none";
     u32 m_width = 0, m_height = 0;
+    bool m_vsync = true;
+    const char* m_presentMode = "vsync";
 
     std::vector<ArenaPage> m_pages;
     SDL_GPUTransferBuffer* m_meshUpload = nullptr; // persistent staging buffer, cycled per frame

@@ -127,6 +127,7 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | ChooseClass | 42 | strs: starter class (once; Dev servers may change it) (v6) |
 | ChooseSpec | 43 | strs: specialization at its unlock level (v6) |
 | SetLevel / ResetClass | 44 / 45 | ints: level / —; Dev servers (v6) |
+| ReturnToSpawn | 48 | back to the world spawn point, leaving a dungeon; Dev servers (v9, no version bump: older servers answer "unknown action") |
 
 Every action gets exactly one `ActionResult`. Inventory, stats and appearance changes follow in
 the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item data ids

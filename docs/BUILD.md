@@ -44,7 +44,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped)
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
-`--dev-commands` (Character window Dev buttons: levels, class reset, spawn creatures; `JoinInstance`) `--start-level N`
+`--dev-commands` (Character window Dev buttons: levels, class reset, return to spawn, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
 `--debug-paths` (Dev: send creature nav paths to clients for the F1 overlay) `--dev-vendors` (Dev: the two merchants near spawn)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
@@ -56,7 +56,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit) `--imgui-ui` (the Stage 3-6A ImGui screens instead of the game UI)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
-`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync`
+`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the overlay checkbox toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
 `--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`

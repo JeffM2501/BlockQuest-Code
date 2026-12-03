@@ -53,7 +53,7 @@ void ClientApp::updateCharacterUi()
     };
 
     // ---- class picker ----
-    const bool needClass = m_game.character && (m_game.character->flags & net::kCharNeedsClass) && !m_game.classPickerDismissed;
+    const bool needClass = m_game.character && (m_game.character->flags & net::kCharNeedsClass) && !m_game.classPickerDismissed && !m_bench.observe; // the load test's observer never picks
     m_ui.show("class_picker", needClass);
     if (needClass)
         if (ui::Node* r = m_ui.screen("class_picker"))
@@ -162,6 +162,8 @@ void ClientApp::updateCharacterUi()
                         { sendAction(net::ActionKind::SetLevel, {10}); }));
                         row->add(uih::button("Level 20", [this]
                         { sendAction(net::ActionKind::SetLevel, {20}); }));
+                        row->add(uih::button("Return to spawn", [this]
+                        { sendAction(net::ActionKind::ReturnToSpawn); }));
                         row->add(uih::button("Reset class", [this]
                         {
                                 sendAction(net::ActionKind::ResetClass);

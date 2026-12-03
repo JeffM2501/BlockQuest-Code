@@ -39,7 +39,7 @@ Record each step as Pass / Fail / Notes.
 | # | Do | Expect | Result |
 |---|---|---|---|
 | C1 | New character | The class picker on parchment, readable | |
-| C2 | P | Character window; Dev buttons; Level 10 → specialization buttons | |
+| C2 | P | Character window; Dev buttons; Level 10 → specialization buttons; Return to spawn (also from a dungeon) | |
 | C3 | K, drag an ability onto the bar | It's on the bar and casts | |
 
 ## D. Social and dungeon

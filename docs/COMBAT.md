@@ -102,7 +102,7 @@ Targets: a taunt wins, then highest threat (damage × ability threat), then the 
 
 `--combat-arena` (Dev) puts 4 dummies and 2 brute spawners a little east of spawn;
 `--arena-creatures N` adds a ring of N more for load tests; `--dev-commands` enables the
-SpawnCreature / SetLevel / ResetClass actions (Character window, P).
+SpawnCreature / SetLevel / ResetClass / ReturnToSpawn actions (Character window, P).
 
 ## Client feedback (ImGui prototype)
 

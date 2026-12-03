@@ -545,7 +545,7 @@ void ClientApp::drawCombatHud(const FrameView& view)
 
 void ClientApp::drawClassPicker()
 {
-    if (!m_online || !m_game.character || !(m_game.character->flags & net::kCharNeedsClass) || m_game.classPickerDismissed) return;
+    if (!m_online || !m_game.character || !(m_game.character->flags & net::kCharNeedsClass) || m_game.classPickerDismissed || m_bench.observe) return;
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImGui::SetNextWindowPos({ds.x * 0.5f, ds.y * 0.4f}, ImGuiCond_Always, {0.5f, 0.5f});
     ImGui::SetNextWindowSize({620, 0});
@@ -658,6 +658,8 @@ void ClientApp::drawCharacterWindow()
         if (ImGui::Button("Level 10")) sendAction(net::ActionKind::SetLevel, {10});
         ImGui::SameLine();
         if (ImGui::Button("Level 20")) sendAction(net::ActionKind::SetLevel, {20});
+        ImGui::SameLine();
+        if (ImGui::Button("Return to spawn")) sendAction(net::ActionKind::ReturnToSpawn);
         ImGui::SameLine();
         if (ImGui::Button("Reset class"))
         {

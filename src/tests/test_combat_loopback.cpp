@@ -186,6 +186,16 @@ TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death an
     { return a.result(spawnReq).has_value(); }));
     CHECK(a.result(spawnReq)->ok);
     CHECK(h.server->creatures().size() == 2);
+
+    // Dev command: return to the world spawn point from far away.
+    h.server->debugTeleport(aid, {300.5f, 80.0f, -300.5f});
+    const u32 home = a.sendAction(net::ActionKind::ReturnToSpawn);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.result(home).has_value(); }));
+    CHECK_MESSAGE(a.result(home)->ok, a.result(home)->message);
+    const glm::vec3 back = h.server->combatantOf(aid)->position;
+    CHECK(std::abs(back.x) < 16.0f);
+    CHECK(std::abs(back.z) < 16.0f);
 }
 
 TEST_CASE("Combat loopback: dev commands are off unless enabled")
@@ -199,6 +209,10 @@ TEST_CASE("Combat loopback: dev commands are off unless enabled")
     { return a.result(r).has_value(); }));
     CHECK_FALSE(a.result(r)->ok);
     CHECK(h.server->creatures().empty());
+    const u32 home = a.sendAction(net::ActionKind::ReturnToSpawn);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.result(home).has_value(); }));
+    CHECK_FALSE(a.result(home)->ok);
 }
 
 TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization and saving")

@@ -151,15 +151,8 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
         BQ_LOG_ERROR("gpu", "SDL_ClaimWindowForGPUDevice failed: {}", SDL_GetError());
         return false;
     }
-    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
-    if (!vsync)
-    {
-        if (SDL_WindowSupportsGPUPresentMode(m_device, window, SDL_GPU_PRESENTMODE_IMMEDIATE)) mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
-        else if (SDL_WindowSupportsGPUPresentMode(m_device, window, SDL_GPU_PRESENTMODE_MAILBOX)) mode = SDL_GPU_PRESENTMODE_MAILBOX;
-    }
-    SDL_SetGPUSwapchainParameters(m_device, window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode);
-    BQ_LOG_INFO("gpu", "SDL_GPU device ready: driver '{}', present mode {}", m_driver,
-        mode == SDL_GPU_PRESENTMODE_VSYNC ? "vsync" : (mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "mailbox"));
+    BQ_LOG_INFO("gpu", "SDL_GPU device ready: driver '{}'", m_driver);
+    setVsync(vsync);
 
     if (!createPipelines(vfs)) return false;
     if (!createPalette(blocks)) return false;
@@ -1070,6 +1063,26 @@ void Renderer::drawUiAfterImguiBackground()
     bg->AddCallback(&Renderer::imguiUiCallback, this);
     bg->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
     m_uiQueuedInImgui = true;
+}
+
+bool Renderer::setVsync(bool vsync)
+{
+    if (!m_device || !m_window) return false;
+    SDL_GPUPresentMode mode = SDL_GPU_PRESENTMODE_VSYNC;
+    if (!vsync)
+    {
+        if (SDL_WindowSupportsGPUPresentMode(m_device, m_window, SDL_GPU_PRESENTMODE_IMMEDIATE)) mode = SDL_GPU_PRESENTMODE_IMMEDIATE;
+        else if (SDL_WindowSupportsGPUPresentMode(m_device, m_window, SDL_GPU_PRESENTMODE_MAILBOX)) mode = SDL_GPU_PRESENTMODE_MAILBOX;
+    }
+    if (!SDL_SetGPUSwapchainParameters(m_device, m_window, SDL_GPU_SWAPCHAINCOMPOSITION_SDR, mode))
+    {
+        BQ_LOG_WARN("gpu", "SDL_SetGPUSwapchainParameters failed: {}", SDL_GetError());
+        return false;
+    }
+    m_vsync = mode == SDL_GPU_PRESENTMODE_VSYNC;
+    m_presentMode = mode == SDL_GPU_PRESENTMODE_VSYNC ? "vsync" : (mode == SDL_GPU_PRESENTMODE_IMMEDIATE ? "immediate" : "mailbox");
+    BQ_LOG_INFO("gpu", "present mode {}{}", m_presentMode, m_vsync ? "" : " (uncapped)");
+    return true;
 }
 
 void Renderer::shutdown()

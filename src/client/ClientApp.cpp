@@ -158,7 +158,7 @@ bool ClientApp::init()
     if (m_bench.active) m_thirdPerson = false; // benchmarks fly a first-person camera
     m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr(m_bench.observe ? "bench-observe" : "bench", 60)));
     m_bench.minPlayers = static_cast<u32>(std::max(0, m_cli.getIntOr("bench-min-players", 32)));
-    const bool vsync = !m_bench.active && !m_cli.has("no-vsync");
+    const bool vsync = !m_bench.active && !m_cli.has("no-vsync") && !m_cli.has("uncapped");
     if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
         return false;
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
@@ -581,6 +581,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
             else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
+            else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online)
@@ -856,6 +857,10 @@ void ClientApp::drawOverlay(float frameMs)
         0.0f, std::max(20.0f, maxMs), ImVec2(300, 46));
     ImGui::SameLine();
     ImGui::Text("max %.1f ms\n16.7 = 60 FPS", maxMs);
+    bool uncapped = !m_renderer.vsync();
+    if (ImGui::Checkbox("Uncapped FPS (F2)", &uncapped)) m_renderer.setVsync(!uncapped);
+    ImGui::SameLine();
+    ImGui::TextDisabled("present: %s", m_renderer.presentMode());
 
     // Player.
     ImGui::SeparatorText("Player");
@@ -884,7 +889,7 @@ void ClientApp::drawOverlay(float frameMs)
     {
         ImGui::TextDisabled("Looking at: nothing within 12 m");
     }
-    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, A/D turn, mouse: left-drag orbit, right-drag steer, both run, F1 overlay");
+    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, A/D turn, mouse: left-drag orbit, right-drag steer, both run, F1 overlay, F2 uncapped FPS");
 
     // World.
     ImGui::SeparatorText("World");
