@@ -1,8 +1,8 @@
 #pragma once
 // Loads POI stamps from assets:/stamps/<id>/<id>.stamp.json and cooks their voxel bodies.
 //
-// Until the Stage 7 Stamp Builder exists, stamp bodies are authored as JSON text layers
-// (see docs/STAMPS.md, ADR-0008):
+// Stamp bodies are JSON text layers (see docs/STAMPS.md, ADR-0008), written by the Editor's Stamp
+// Builder (Stage 7) or by hand:
 //
 //   "palette": { "#": "cobblestone", ".": "air", "^": {"block":"thatch","shape":"ramp","orient":"N"} },
 //   "layers":  [ [ "#####", "#...#", ... ],   // layer 0 = bottom (y = 0); rows are z (north first);

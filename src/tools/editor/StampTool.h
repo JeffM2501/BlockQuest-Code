@@ -1,0 +1,128 @@
+#pragma once
+// The Stamp Builder tab (Stage 7 milestone 4, docs/TOOLS_EDITOR.md): brushes, shapes, layers,
+// regions, markers, doorways, settings, live validation, a terrain preview through the game's own
+// generator, and Test in game.
+#include "EditorTool.h"
+
+#include "bq/edit/StampDocument.h"
+#include "bq/edit/StampPreview.h"
+#include "bq/mesh/ChunkMesher.h"
+#include "gpu/Renderer.h"
+
+#include <optional>
+#include <unordered_map>
+#include <vector>
+
+namespace bq::editor
+{
+
+enum class StampMode : u8 { Place, Erase, Paint, Pick, Select, Marker, Door, Anchor };
+enum class StampBrush : u8 { Voxel, Line, Box, HollowBox, Flood };
+enum class StampInk : u8 { Block, Air, Keep }; // what Place puts down
+
+// Keeps the renderer's chunk meshes in step with the stamp: remeshes only the chunks around
+// cells that changed.
+class StampScene
+{
+public:
+    void invalidate() { m_valid = false; }
+    void forget(); // the renderer dropped its meshes
+    // `revision`: the document's; nothing is compared while it and the layers stay the same.
+    void update(const VoxelSampler& sampler, const edit::StampState& s, u64 revision, i32 lo, i32 hi, client::Renderer& r, const BlockRegistry& blocks);
+    void showChunks(const VoxelSampler& sampler, const std::vector<ChunkCoord>& chunks, client::Renderer& r, const BlockRegistry& blocks);
+    void clear(client::Renderer& r);
+    void appendLights(const BlockRegistry& blocks, glm::vec3 eye, float time, std::vector<client::GpuPointLight>& out) const;
+
+private:
+    void mesh(const VoxelSampler& sampler, ChunkCoord c, client::Renderer& r, const BlockRegistry& blocks);
+    bool m_valid = false;
+    std::vector<Voxel> m_voxels;
+    glm::ivec3 m_size{-1};
+    i32 m_lo = -1, m_hi = -1;
+    u64 m_revision = ~0ull;
+    std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash> m_chunks; // uploaded
+};
+
+class StampTool final : public DocumentTool<edit::StampDocument>
+{
+public:
+    explicit StampTool(const GameContent& content);
+    const char* name() const override { return "Stamp"; }
+    const char* extension() const override { return ".stamp.json"; }
+    std::filesystem::path folder(const vfs::WorkspacePaths& p) const override { return p.assetsRoot / "stamps"; }
+    std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override;
+    void newDocument() override;
+    std::string openFile(const std::filesystem::path& file) override;
+    std::string saveFile(const std::filesystem::path& file) override;
+    void drawPanels(EditorContext& ctx) override;
+    void drawViewport(EditorContext& ctx) override;
+    void buildScene(EditorContext& ctx, client::FrameView& view) override;
+    void sceneReset() override;
+    bool focusBounds(glm::vec3& lo, glm::vec3& hi) const override;
+
+    // The voxel Place puts down with the current block, shape and orientation.
+    Voxel ink() const;
+
+private:
+    void drawBlocks(EditorContext& ctx);
+    void drawToolbar(EditorContext& ctx);
+    void drawLayers(EditorContext& ctx);
+    void drawRegion(EditorContext& ctx);
+    void drawSettings(EditorContext& ctx);
+    void drawMarkers(EditorContext& ctx);
+    void drawProblems(EditorContext& ctx);
+    void drawPreview(EditorContext& ctx);
+    void shortcuts(EditorContext& ctx);
+    void applyClick(EditorContext& ctx, const edit::StampPick& pick);
+    void applyDrag(glm::ivec3 a, glm::ivec3 b);
+    std::optional<glm::ivec3> cursorCell(const edit::StampPick& pick) const;
+    void resetView();
+    void testInGame(EditorContext& ctx);
+    i32 minLayer() const { return solo ? cutLayer : 0; }
+    i32 maxLayer() const { return cutLayer; }
+
+public:
+    const GameContent* content;
+    StampMode mode = StampMode::Place;
+    StampBrush brush = StampBrush::Voxel;
+    StampInk inkKind = StampInk::Block;
+    MaterialId block = 1;
+    VoxelShape shape = VoxelShape::Full;
+    HeightLevel height = HeightLevel::Half;
+    Orientation orient = Orientation::North;
+    i32 cutLayer = 0;  // highest layer shown
+    bool solo = false; // only the cut layer
+    bool showLayerCells = true;
+
+    bool hasSelection = false;
+    glm::ivec3 selA{0}, selB{0};
+    edit::StampClipboard clipboard;
+    bool pasting = false;
+
+    int markerType = 0;
+    char markerTag[64] = {};
+    int selectedMarker = -1;
+    std::optional<glm::ivec3> highlight; // a problem's voxel
+
+private:
+    StampScene m_scene;
+    bool m_dragging = false;
+    glm::ivec3 m_dragStart{0}, m_dragEnd{0};
+    std::optional<glm::ivec3> m_lastStrokeCell;
+    u64 m_strokeKey = 0;
+    edit::StampPick m_pick;
+    char m_blockFilter[64] = {};
+    char m_idBuf[64] = {};
+    glm::ivec3 m_resize{0}, m_shift{0};
+    u64 m_issuesRevision = ~0ull;
+    std::vector<edit::StampIssue> m_issues;
+
+    bool m_previewOn = false;
+    edit::TerrainPreview m_preview;
+    edit::TerrainPreviewOptions m_previewOpts;
+    u64 m_previewRevision = 0;
+    u64 m_previewBuild = 0, m_previewShown = 0; // which preview the renderer holds (0 = the stamp)
+    std::string m_previewError;
+};
+
+} // namespace bq::editor

@@ -1,0 +1,408 @@
+"""One-time bootstrap: writes the Stage 7 starter models (docs/MODELS_AND_ANIMATION.md).
+
+From here on the models are edited in the Editor's Model tab; this script only exists to make the
+first set, and running it again overwrites any edits. It writes the --dump JSON form of each model
+to cache/starter_models and converts it with `Editor --import IN.json --out OUT.bqmodel`.
+
+  python scripts/make_starter_models.py [--editor PATH] [--only ID[,ID...]]
+
+Conventions (shared with the game's attach points in ClientNet.cpp):
+  * metres, +Y up, the model faces -Z, +X is its right hand;
+  * humanoids share node names (root, hips, torso, head, upper_arm_l/r, lower_arm_l/r, hand_l/r,
+    upper_leg_l/r, lower_leg_l/r, foot_l/r) so clips play on all of them;
+  * sockets sit where today's attach points are in the rest pose;
+  * gear part models are built at their socket's origin, +Y along the grip.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+CODE = os.path.dirname(HERE)
+WORKSPACE = os.path.dirname(CODE)
+ASSETS = os.path.join(WORKSPACE, "assets")
+OUT_JSON = os.path.join(WORKSPACE, "cache", "starter_models")
+
+
+class Builder:
+    def __init__(self):
+        self.nodes = []
+        self.sockets = []
+        self.sets = {}
+        self.slots = {}
+
+    def node(self, name, parent=None, pos=(0, 0, 0), prim="none", size=None, offset=None, slot=None,
+             color=None, euler=None, scale=None, segments=None):
+        n = {"name": name, "position": list(pos), "primitive": prim}
+        if parent:
+            n["parent"] = parent
+        if euler:
+            n["euler"] = list(euler)
+        if scale:
+            n["scale"] = list(scale) if isinstance(scale, (list, tuple)) else [scale] * 3
+        if prim != "none":
+            n["size"] = list(size or (1, 1, 1))
+            n["offset"] = list(offset or (0, 0, 0))
+            n["slot"] = slot or ("fixed" if color else "primary")
+            if color:
+                n["color"] = color
+            if segments:
+                n["segments"] = segments
+        self.nodes.append(n)
+        return name
+
+    def socket(self, name, node, pos, euler=None):
+        s = {"name": name, "node": node, "position": list(pos)}
+        if euler:
+            s["euler"] = list(euler)
+        self.sockets.append(s)
+
+    def find(self, name):
+        return next(n for n in self.nodes if n["name"] == name)
+
+    def descendants(self, root):
+        out, frontier = [root], [root]
+        while frontier:
+            kids = [n["name"] for n in self.nodes if n.get("parent") in frontier]
+            out += kids
+            frontier = kids
+        return out
+
+    def json(self):
+        return {"slot_colors": self.slots, "nodes": self.nodes, "sockets": self.sockets, "sets": self.sets}
+
+
+# ---- humanoids ----------------------------------------------------------------------------------
+
+def humanoid(skin="#E0B48C", primary="#5A78B4", accent="#4A4A5A", boots="#5A3A22", width=1.0, limb=1.0,
+             bones=False):
+    """The shared humanoid skeleton. `width` widens the torso and shoulders, `limb` thickens limbs;
+    `bones` makes the thin skeleton build (ribs, spine, skull)."""
+    b = Builder()
+    b.slots = {"skin": skin, "primary": primary, "accent": accent}
+    w, t = width, limb
+    sx = 0.34 * w  # shoulder x
+    b.node("root")
+    if bones:
+        b.node("hips", "root", (0, 0.88, 0), "box", (0.36 * w, 0.1, 0.16), (0, 0.02, 0), "skin")
+        b.node("torso", "hips", (0, 0.1, 0), "box", (0.07, 0.46, 0.07), (0, 0.23, 0.04), "skin")  # spine
+        for i, y in enumerate((0.16, 0.26, 0.36)):
+            b.node(f"rib_{i}", "torso", (0, y, 0), "box", ((0.42 - 0.06 * (i == 0)) * w, 0.05, 0.24), (0, 0, 0), "skin")
+        b.node("collar", "torso", (0, 0.43, 0), "box", (0.58 * w, 0.05, 0.12), (0, 0, 0), "skin")
+        b.node("head", "torso", (0, 0.46, 0), "box", (0.32, 0.34, 0.34), (0, 0.18, 0), "skin")
+        b.node("jaw", "head", (0, 0.02, -0.02), "box", (0.24, 0.07, 0.26), (0, 0, 0), "skin")
+        for side, x in (("l", -0.08), ("r", 0.08)):
+            b.node(f"eye_{side}", "head", (x, 0.2, -0.171), "box", (0.08, 0.07, 0.01), (0, 0, 0), color="#1A1418")
+        limb_w = 0.06
+    else:
+        b.node("hips", "root", (0, 0.88, 0), "box", (0.46 * w, 0.16, 0.28), (0, 0.02, 0), "accent")
+        b.node("torso", "hips", (0, 0.1, 0), "box", (0.52 * w, 0.46, 0.3 * min(w, 1.25)), (0, 0.23, 0), "primary")
+        b.node("head", "torso", (0, 0.46, 0), "box", (0.36, 0.36, 0.36), (0, 0.18, 0), "skin")
+        for side, x in (("l", -0.08), ("r", 0.08)):
+            b.node(f"eye_{side}", "head", (x, 0.2, -0.181), "box", (0.06, 0.05, 0.01), (0, 0, 0), color="#20202A")
+        limb_w = 0.13 * t
+    for side, sgn in (("l", -1), ("r", 1)):
+        b.node(f"upper_arm_{side}", "torso", (sgn * sx, 0.42, 0), "box", (limb_w + 0.01, 0.34, limb_w + 0.01), (0, -0.17, 0),
+               "skin" if bones else "primary")
+        b.node(f"lower_arm_{side}", f"upper_arm_{side}", (0, -0.34, 0), "box", (limb_w, 0.28, limb_w), (0, -0.14, 0), "skin")
+        hand = 0.08 if bones else 0.12 * t
+        b.node(f"hand_{side}", f"lower_arm_{side}", (0, -0.28, 0), "box", (hand, 0.12, hand), (0, -0.06, 0), "skin")
+    for side, sgn in (("l", -1), ("r", 1)):
+        lx = 0.13 * w
+        b.node(f"upper_leg_{side}", "hips", (sgn * lx, 0, 0), "box", (limb_w + 0.04, 0.40, limb_w + 0.06), (0, -0.2, 0),
+               "skin" if bones else "accent")
+        b.node(f"lower_leg_{side}", f"upper_leg_{side}", (0, -0.40, 0), "box", (limb_w + 0.02, 0.36, limb_w + 0.04), (0, -0.18, 0),
+               "skin" if bones else "accent")
+        if bones:
+            b.node(f"foot_{side}", f"lower_leg_{side}", (0, -0.36, 0), "box", (0.1, 0.08, 0.24), (0, -0.04, -0.04), "skin")
+        else:
+            b.node(f"foot_{side}", f"lower_leg_{side}", (0, -0.36, 0), "box", (0.18 * t, 0.12, 0.28), (0, -0.06, -0.04), color=boots)
+    # Sockets where ClientNet.cpp's attachPoint() puts gear today (rest pose).
+    b.socket("head", "head", (0, 0.18, 0))
+    b.socket("neck", "torso", (0, 0.40, -0.05))
+    b.socket("chest", "torso", (0, 0.07, 0))
+    b.socket("back", "torso", (0, 0.02, 0.26 * min(w, 1.25)))
+    b.socket("legs", "hips", (0, -0.46, 0))
+    b.socket("feet", "root", (0, 0.08, 0))
+    b.socket("hand_r", "hand_r", (0.04 * w, -0.06, -0.14))
+    b.socket("hand_l", "hand_l", (-0.04 * w, -0.06, -0.14))
+    b.socket("finger", "hand_r", (0.06 * w, -0.14, -0.14))
+    upper = b.descendants("torso")
+    b.sets["upper_body"] = upper
+    b.sets["lower_body"] = [n for n in b.descendants("hips") if n not in upper] + ["root"]
+    b.sets["first_person"] = [n for n in upper if n.startswith(("upper_arm", "lower_arm", "hand"))]
+    return b
+
+
+def hood(b, color_slot="primary", deep=False):
+    b.node("hood", "head", (0, 0.18, 0.0), "box", (0.42, 0.42, 0.34), (0, 0.02, 0.06), color_slot)  # open at the face
+    if deep:
+        b.node("hood_peak", "hood", (0, 0.2, 0.12), "wedge", (0.3, 0.14, 0.2), (0, 0.04, 0), color_slot, euler=(0, 180, 0))
+    b.sets["upper_body"] += ["hood"] + (["hood_peak"] if deep else [])
+
+
+def robe(b, color_slot="primary", length=0.66):
+    b.node("robe", "hips", (0, 0.02, 0), "box", (0.5, length, 0.34), (0, -length / 2, 0), color_slot)
+    b.node("robe_hem", "robe", (0, -length, 0), "box", (0.56, 0.08, 0.4), (0, 0.04, 0), "accent")
+    b.sets["lower_body"] += ["robe", "robe_hem"]
+
+
+def player():
+    return humanoid()
+
+
+def bandit(archer=False):
+    b = humanoid(primary="#6A7A3A" if archer else "#8A5A3A", accent="#3C3228")
+    hood(b, "primary")
+    b.node("mask", "head", (0, 0.1, -0.19), "box", (0.34, 0.12, 0.03), (0, 0, 0), color="#2A2422")
+    b.node("belt", "hips", (0, 0.1, 0), "box", (0.5, 0.06, 0.31), (0, 0, 0), color="#4A3020")
+    b.sets["upper_body"] += ["mask"]
+    b.sets["lower_body"] += ["belt"]
+    if archer:
+        b.node("quiver", "torso", (0.1, 0.22, 0.2), "cylinder", (0.12, 0.44, 0.12), (0, 0, 0), color="#5A3A22",
+               euler=(0, 0, -20), segments=8)
+        b.node("arrows", "quiver", (0, 0.24, 0), "box", (0.08, 0.1, 0.08), (0, 0, 0), color="#C8C0A8")
+        b.sets["upper_body"] += ["quiver", "arrows"]
+    return b
+
+
+def brute():
+    b = humanoid(skin="#7A9A50", primary="#5E7A3A", accent="#4A3A28", width=1.35, limb=1.35)
+    b.find("root")["scale"] = [1.1, 1.1, 1.1]
+    b.find("head")["size"] = [0.4, 0.34, 0.38]
+    for side, x in (("l", -0.1), ("r", 0.1)):
+        b.node(f"tusk_{side}", "head", (x, 0.04, -0.19), "box", (0.04, 0.09, 0.04), (0, 0.04, 0), color="#F0E8D0")
+        b.sets["upper_body"].append(f"tusk_{side}")
+    b.node("belt", "hips", (0, 0.1, 0), "box", (0.66, 0.08, 0.4), (0, 0, 0), color="#3A2A1A")
+    b.sets["lower_body"].append("belt")
+    return b
+
+
+def skeleton(color="#D8D0B8"):
+    return humanoid(skin=color, primary="#6A5A48", accent="#4A4038", bones=True)
+
+
+def bone_mage():
+    b = humanoid(skin="#D8D0B8", primary="#8C78C0", accent="#4A3A70", bones=True)
+    b.find("root")["scale"] = [1.03, 1.03, 1.03]
+    robe(b)
+    b.node("mantle", "torso", (0, 0.34, 0), "box", (0.56, 0.16, 0.34), (0, 0, 0), "primary")
+    hood(b, "primary", deep=True)
+    b.sets["upper_body"].append("mantle")
+    return b
+
+
+def grave_acolyte():
+    b = humanoid(skin="#D8D0B8", primary="#5C9A70", accent="#2E4A38", bones=True)
+    b.find("root")["scale"] = [1.03, 1.03, 1.03]
+    robe(b, length=0.72)
+    hood(b, "primary")
+    b.node("censer", "hips", (0.3, -0.1, -0.06), "sphere", (0.12, 0.12, 0.12), (0, 0, 0), color="#7ACF90", segments=8)
+    b.sets["lower_body"].append("censer")
+    return b
+
+
+def bone_warden():
+    b = humanoid(skin="#B8B0E0", primary="#4A4070", accent="#D0B050", width=1.2, bones=True)
+    b.find("root")["scale"] = [1.72, 1.72, 1.72]
+    for i in range(4):
+        x = -0.12 + i * 0.08
+        b.node(f"crown_{i}", "head", (x, 0.36, 0), "box", (0.05, 0.1, 0.05), (0, 0.05, 0), "accent")
+    b.node("crown_band", "head", (0, 0.34, 0), "box", (0.36, 0.05, 0.36), (0, 0, 0), "accent")
+    for side, sgn in (("l", -1), ("r", 1)):
+        b.node(f"pauldron_{side}", f"upper_arm_{side}", (0, 0.02, 0), "box", (0.24, 0.12, 0.28), (sgn * 0.02, 0, 0), "primary")
+    b.node("cape", "torso", (0, 0.42, 0.1), "box", (0.56, 0.9, 0.04), (0, -0.45, 0.02), "primary")
+    b.sets["upper_body"] += [f"crown_{i}" for i in range(4)] + ["crown_band", "pauldron_l", "pauldron_r", "cape"]
+    return b
+
+
+def trader():
+    b = humanoid(primary="#D9A441", accent="#6A4A2A")
+    b.node("apron", "torso", (0, 0.0, -0.16), "box", (0.42, 0.62, 0.02), (0, 0.12, 0), color="#E8DCC0")
+    b.node("hat_brim", "head", (0, 0.36, 0), "cylinder", (0.56, 0.03, 0.56), (0, 0, 0), color="#7A5A30", segments=12)
+    b.node("hat_top", "hat_brim", (0, 0.015, 0), "cylinder", (0.34, 0.16, 0.34), (0, 0.08, 0), color="#7A5A30", segments=12)
+    b.node("pack", "torso", (0, 0.24, 0.2), "box", (0.4, 0.42, 0.14), (0, 0, 0), color="#8A6A40")
+    b.sets["upper_body"] += ["apron", "hat_brim", "hat_top", "pack"]
+    return b
+
+
+def keeper():
+    b = humanoid(primary="#7FB2E5", accent="#E8E0F0")
+    robe(b, length=0.78)
+    hood(b, "primary")
+    b.node("stole", "torso", (0, 0.42, -0.16), "box", (0.12, 0.5, 0.02), (0, -0.25, 0), "accent")
+    b.sets["upper_body"].append("stole")
+    return b
+
+
+# ---- dummies ------------------------------------------------------------------------------------
+
+def dummy(color, kind):
+    b = Builder()
+    b.slots = {"primary": color, "accent": "#8A8E96" if kind == "armored" else "#9A7AE8", "skin": "#C8A878"}
+    b.node("root")
+    b.node("base", "root", (0, 0, 0), "cylinder", (0.6, 0.1, 0.6), (0, 0.05, 0), color="#5A4632", segments=10)
+    b.node("post", "base", (0, 0.1, 0), "cylinder", (0.12, 0.8, 0.12), (0, 0.4, 0), color="#6A5238", segments=8)
+    b.node("torso", "post", (0, 0.8, 0), "box", (0.56, 0.6, 0.36), (0, 0.3, 0), "primary")
+    b.node("head", "torso", (0, 0.62, 0), "sphere", (0.36, 0.36, 0.36), (0, 0.18, 0), "skin", segments=10)
+    b.node("arm_l", "torso", (-0.28, 0.5, 0), "cylinder", (0.1, 0.5, 0.1), (-0.25, 0, 0), color="#6A5238",
+           euler=(0, 0, 90), segments=6)
+    b.node("arm_r", "torso", (0.28, 0.5, 0), "cylinder", (0.1, 0.5, 0.1), (0.25, 0, 0), color="#6A5238",
+           euler=(0, 0, -90), segments=6)
+    for name in ("arm_l", "arm_r"):
+        n = b.find(name)
+        n["offset"] = [0, 0.25, 0]  # along the cylinder, which the rotation lays sideways
+    b.node("target", "torso", (0, 0.3, -0.185), "cylinder", (0.22, 0.01, 0.22), (0, 0, 0), color="#E04030",
+           euler=(90, 0, 0), segments=12)
+    if kind == "armored":
+        b.node("plate", "torso", (0, 0.32, 0), "box", (0.62, 0.44, 0.42), (0, 0, 0), "accent")
+        b.node("helm", "head", (0, 0.24, 0), "box", (0.4, 0.2, 0.4), (0, 0, 0), "accent")
+    if kind == "warded":
+        b.node("rune", "torso", (0, 0.78, 0), "sphere", (0.14, 0.14, 0.14), (0, 0.3, 0), "accent", segments=8)
+        b.node("rune_ring", "base", (0, 0.11, 0), "cylinder", (0.7, 0.02, 0.7), (0, 0, 0), "accent", segments=16)
+    if kind == "sparring":
+        for side, sgn in (("l", -1), ("r", 1)):
+            b.node(f"pad_{side}", f"arm_{side}", (0, 0.48, 0), "box", (0.16, 0.16, 0.16), (0, 0, 0), color="#3A2A20")
+    b.socket("head", "head", (0, 0.18, 0))
+    b.socket("chest", "torso", (0, 0.3, 0))
+    b.sets["upper_body"] = b.descendants("torso")
+    return b
+
+
+# ---- gear parts ---------------------------------------------------------------------------------
+
+def part(nodes, material="#A0A4AA", accent="#C8A050"):
+    b = Builder()
+    b.slots = {"material": material, "accent": accent}
+    b.node("root")
+    for n in nodes:
+        n = dict(n)
+        name = n.pop("name")
+        b.node(name, n.pop("parent", "root"), **n)
+    return b
+
+
+def m(name, pos, prim, size, offset=(0, 0, 0), slot="material", **kw):
+    return dict(name=name, pos=pos, prim=prim, size=size, offset=offset, slot=slot, **kw)
+
+
+def gear_parts():
+    p = {}
+    p["blade"] = part([m("blade", (0, 0.11, 0), "box", (0.03, 0.62, 0.11), (0, 0.31, 0)),
+                       m("tip", (0, 0.73, 0), "box", (0.03, 0.078, 0.078), euler=(45, 0, 0)),
+                       m("fuller", (0, 0.14, 0), "box", (0.034, 0.48, 0.02), (0, 0.24, 0), slot="accent")])
+    p["warden_blade"] = part([m("blade", (0, 0.13, 0), "box", (0.05, 0.8, 0.16), (0, 0.4, 0)),
+                              m("tip", (0, 0.93, 0), "box", (0.05, 0.113, 0.113), euler=(45, 0, 0)),
+                              m("fuller", (0, 0.18, 0), "box", (0.054, 0.62, 0.03), (0, 0.31, 0), slot="accent")])
+    p["hilt"] = part([m("grip", (0, 0, 0), "cylinder", (0.05, 0.22, 0.05), segments=8),
+                      m("pommel", (0, -0.12, 0), "sphere", (0.07, 0.07, 0.07), segments=8)])
+    p["guard"] = part([m("guard", (0, 0.12, 0), "box", (0.06, 0.05, 0.26)),
+                       m("end_f", (0, 0.12, -0.14), "box", (0.07, 0.07, 0.04)),
+                       m("end_b", (0, 0.12, 0.14), "box", (0.07, 0.07, 0.04))])
+    p["haft"] = part([m("haft", (0, 0.3, 0), "cylinder", (0.05, 0.78, 0.05), segments=8),
+                      m("cap", (0, -0.09, 0), "cylinder", (0.06, 0.04, 0.06), segments=8, slot="accent")])
+    # Axe: two wedges make a head that is tall at the edge (-Z) and narrows to the haft.
+    p["axe_head"] = part([m("socket_block", (0, 0.6, 0), "box", (0.07, 0.12, 0.08)),
+                          m("head_top", (0, 0.6, -0.12), "wedge", (0.045, 0.12, 0.2), (0, 0.06, 0)),
+                          m("head_bottom", (0, 0.6, -0.12), "wedge", (0.045, 0.12, 0.2), (0, 0.06, 0), euler=(0, 0, 180))])
+    p["pick_head"] = part([m("core", (0, 0.66, 0), "box", (0.07, 0.07, 0.16)),
+                           m("spike_f", (0, 0.66, -0.08), "wedge", (0.05, 0.06, 0.18), (0, 0, 0.09), euler=(0, 180, 0)),
+                           m("spike_b", (0, 0.66, 0.08), "wedge", (0.05, 0.06, 0.18), (0, 0, 0.09))])
+    p["staff_shaft"] = part([m("shaft", (0, 0.3, 0), "cylinder", (0.06, 1.5, 0.06), segments=8),
+                             m("wrap", (0, 0.0, 0), "cylinder", (0.07, 0.2, 0.07), segments=8, slot="accent"),
+                             m("crook", (0, 1.04, 0), "cylinder", (0.08, 0.06, 0.08), segments=8)])
+    p["focus_gem"] = part([m("gem", (0, 1.12, 0), "sphere", (0.16, 0.16, 0.16), slot="accent", segments=10),
+                           m("cradle", (0, 1.04, 0), "cylinder", (0.12, 0.03, 0.12), segments=10)])
+    # Bow: a grip and two limbs bent back toward the string (+Z).
+    p["bow_limbs"] = part([m("grip", (0, 0.1, 0), "box", (0.05, 0.16, 0.08)),
+                           m("limb_top", (0, 0.18, 0), "box", (0.04, 0.44, 0.06), (0, 0.22, 0), euler=(9, 0, 0)),
+                           m("limb_bottom", (0, 0.02, 0), "box", (0.04, 0.44, 0.06), (0, -0.22, 0), euler=(-9, 0, 0))])
+    p["bowstring"] = part([m("string", (0, 0.1, 0.07), "box", (0.015, 0.9, 0.015), slot="fixed", color="#E8E0C8")])
+    p["shield_face"] = part([m("face", (-0.04, 0.1, 0), "box", (0.05, 0.56, 0.46)),
+                             m("boss", (-0.07, 0.1, 0), "sphere", (0.06, 0.12, 0.12), slot="accent", segments=10)])
+    p["rim"] = part([m("top", (-0.07, 0.395, 0), "box", (0.02, 0.03, 0.52)),
+                     m("bottom", (-0.07, -0.195, 0), "box", (0.02, 0.03, 0.52)),
+                     m("front", (-0.07, 0.1, -0.245), "box", (0.02, 0.56, 0.03)),
+                     m("back", (-0.07, 0.1, 0.245), "box", (0.02, 0.56, 0.03))])
+    p["helm_shell"] = part([m("dome", (0, 0.13, 0), "box", (0.42, 0.2, 0.42)),
+                            m("crown", (0, 0.24, 0), "box", (0.3, 0.06, 0.3)),
+                            m("neck_guard", (0, -0.02, 0.2), "box", (0.42, 0.2, 0.06)),
+                            m("cheek_l", (-0.2, 0.0, -0.06), "box", (0.04, 0.18, 0.22)),
+                            m("cheek_r", (0.2, 0.0, -0.06), "box", (0.04, 0.18, 0.22)),
+                            m("nasal", (0, 0.02, -0.22), "box", (0.05, 0.16, 0.03), slot="accent")])
+    p["chest_plate"] = part([m("plate", (0, 0.05, 0), "box", (0.58, 0.5, 0.36)),
+                             m("fauld", (0, -0.24, 0), "box", (0.54, 0.12, 0.34)),
+                             m("pauldron_l", (-0.36, 0.32, 0), "box", (0.2, 0.1, 0.32)),
+                             m("pauldron_r", (0.36, 0.32, 0), "box", (0.2, 0.1, 0.32)),
+                             m("trim", (0, 0.31, 0), "box", (0.6, 0.04, 0.38), slot="accent")])
+    p["leg_guards"] = part([m("belt", (0, 0.24, 0), "box", (0.52, 0.06, 0.32), slot="accent"),
+                            m("guard_l", (-0.13, 0, 0), "box", (0.22, 0.42, 0.24)),
+                            m("guard_r", (0.13, 0, 0), "box", (0.22, 0.42, 0.24))])
+    p["boot_soles"] = part([m("boot_l", (-0.13, 0, -0.04), "box", (0.21, 0.16, 0.32)),
+                            m("boot_r", (0.13, 0, -0.04), "box", (0.21, 0.16, 0.32)),
+                            m("cuff_l", (-0.13, 0.1, 0), "box", (0.22, 0.05, 0.22), slot="accent"),
+                            m("cuff_r", (0.13, 0.1, 0), "box", (0.22, 0.05, 0.22), slot="accent")])
+    p["band"] = part([m("band", (0, 0, 0), "cylinder", (0.07, 0.04, 0.07), segments=10)])
+    p["gem_setting"] = part([m("gem", (0, 0.045, 0), "sphere", (0.05, 0.05, 0.05), slot="accent", segments=8)])
+    p["chain"] = part([m("side_l", (-0.16, 0.1, 0.18), "box", (0.02, 0.02, 0.36)),
+                       m("side_r", (0.16, 0.1, 0.18), "box", (0.02, 0.02, 0.36)),
+                       m("back", (0, 0.1, 0.35), "box", (0.34, 0.02, 0.02)),
+                       m("front_l", (-0.08, 0.05, 0.0), "box", (0.18, 0.02, 0.02), euler=(0, 0, -32)),
+                       m("front_r", (0.08, 0.05, 0.0), "box", (0.18, 0.02, 0.02), euler=(0, 0, 32))])
+    p["pendant"] = part([m("pendant", (0, 0, 0), "box", (0.09, 0.12, 0.03)),
+                         m("stone", (0, -0.005, -0.02), "sphere", (0.05, 0.05, 0.03), slot="accent", segments=8)])
+    return p
+
+
+def all_models():
+    models = {
+        "humanoid": player(),
+        "bandit": bandit(),
+        "bandit_archer": bandit(archer=True),
+        "brute": brute(),
+        "skeleton": skeleton(),
+        "skeleton_archer": skeleton("#C0B898"),
+        "bone_mage": bone_mage(),
+        "grave_acolyte": grave_acolyte(),
+        "bone_warden": bone_warden(),
+        "trader_npc": trader(),
+        "keeper_npc": keeper(),
+        "training_dummy": dummy("#B08A5A", "plain"),
+        "armored_dummy": dummy("#7C7F86", "armored"),
+        "warded_dummy": dummy("#6B5BB0", "warded"),
+        "sparring_dummy": dummy("#A8553A", "sparring"),
+    }
+    for pid, b in gear_parts().items():
+        models["parts/" + pid] = b
+    return models
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--editor", default=os.path.join(WORKSPACE, "cache", "build", "bin", "Dev-x64", "Editor", "Editor.exe"))
+    ap.add_argument("--only", default="")
+    args = ap.parse_args()
+    only = set(filter(None, args.only.split(",")))
+    failures = 0
+    for mid, b in all_models().items():
+        if only and mid not in only:
+            continue
+        js = os.path.join(OUT_JSON, mid + ".json")
+        out = os.path.join(ASSETS, "models", mid + ".bqmodel")
+        os.makedirs(os.path.dirname(js), exist_ok=True)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(js, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(b.json(), f, indent=2)
+        r = subprocess.run([args.editor, "--import", js, "--out", out], capture_output=True, text=True)
+        sys.stdout.write(r.stdout)
+        if r.returncode != 0:
+            sys.stderr.write(r.stderr)
+            failures += 1
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

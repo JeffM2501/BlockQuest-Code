@@ -1,0 +1,333 @@
+#include "bq/edit/ModelDocument.h"
+
+#include <glm/common.hpp>
+
+#include <algorithm>
+#include <format>
+
+namespace bq::edit
+{
+
+using namespace bq::model;
+
+namespace
+{
+
+// Nodes in the subtree rooted at `root` (root included), in model order.
+std::vector<i32> subtree(const Model& m, i32 root)
+{
+    std::vector<u8> in(m.nodes.size(), 0);
+    std::vector<i32> out;
+    in[static_cast<size_t>(root)] = 1;
+    out.push_back(root);
+    for (size_t i = static_cast<size_t>(root) + 1; i < m.nodes.size(); ++i)
+    {
+        const i32 p = m.nodes[i].parent;
+        if (p >= 0 && in[static_cast<size_t>(p)])
+        {
+            in[i] = 1;
+            out.push_back(static_cast<i32>(i));
+        }
+    }
+    return out;
+}
+
+// Applies an old -> new index map (-1 = removed) to parents, sockets and sets.
+void remap(Model& m, const std::vector<i32>& map, std::vector<ModelNode> nodes)
+{
+    for (auto& n : nodes)
+        if (n.parent >= 0) n.parent = map[static_cast<size_t>(n.parent)];
+    m.nodes = std::move(nodes);
+    std::erase_if(m.sockets, [&](const Socket& s)
+    { return map[static_cast<size_t>(s.node)] < 0; });
+    for (auto& s : m.sockets) s.node = map[static_cast<size_t>(s.node)];
+    for (auto& set : m.sets)
+    {
+        std::vector<u16> keep;
+        for (u16 n : set.nodes)
+            if (map[n] >= 0) keep.push_back(static_cast<u16>(map[n]));
+        set.nodes = std::move(keep);
+    }
+}
+
+} // namespace
+
+std::string swapSideName(std::string_view name)
+{
+    std::string s(name);
+    auto endsWith = [&](std::string_view suf)
+    { return s.size() > suf.size() && s.ends_with(suf); };
+    for (const auto& [a, b] : {std::pair{"_l", "_r"}, std::pair{"_r", "_l"}, std::pair{"_L", "_R"}, std::pair{"_R", "_L"}})
+        if (endsWith(a)) return s.substr(0, s.size() - 2) + b;
+    for (const auto& [a, b] : {std::pair{"left", "right"}, std::pair{"right", "left"}})
+        if (const auto pos = s.find(a); pos != std::string::npos) return s.substr(0, pos) + b + s.substr(pos + std::string_view(a).size());
+    return s;
+}
+
+void ModelDocument::newModel()
+{
+    Model m;
+    ModelNode root;
+    root.name = "root";
+    m.nodes.push_back(root);
+    reset(std::move(m));
+}
+
+std::string ModelDocument::open(std::span<const u8> bytes)
+{
+    auto r = readModel(bytes);
+    if (!r.model) return r.error;
+    reset(std::move(*r.model));
+    return {};
+}
+
+std::vector<u8> ModelDocument::save() const
+{
+    Model m = state();
+    computeBounds(m);
+    return writeModel(m);
+}
+
+std::string ModelDocument::uniqueName(std::string_view base) const
+{
+    std::string b = base.empty() ? std::string("node") : std::string(base);
+    if (state().findNode(b) < 0) return b;
+    for (int i = 2;; ++i)
+        if (auto n = std::format("{}_{}", b, i); state().findNode(n) < 0) return n;
+}
+
+i32 ModelDocument::addNode(i32 parent, Primitive primitive, std::string_view name)
+{
+    if (parent < -1 || parent >= static_cast<i32>(state().nodes.size()) || state().nodes.size() >= kMaxModelNodes) return -1;
+    ModelNode n;
+    n.name = uniqueName(name.empty() ? primitiveName(primitive) : name);
+    n.parent = parent;
+    n.primitive = primitive;
+    if (primitive != Primitive::None) n.size = glm::vec3(0.25f);
+    auto& m = edit("Add node");
+    m.nodes.push_back(std::move(n));
+    return static_cast<i32>(m.nodes.size() - 1);
+}
+
+bool ModelDocument::removeNode(i32 index)
+{
+    if (index < 0 || index >= static_cast<i32>(state().nodes.size())) return false;
+    const auto sub = subtree(state(), index);
+    auto& m = edit("Delete node");
+    std::vector<i32> map(m.nodes.size(), -1);
+    std::vector<ModelNode> keep;
+    size_t s = 0;
+    for (size_t i = 0; i < m.nodes.size(); ++i)
+    {
+        if (s < sub.size() && sub[s] == static_cast<i32>(i))
+        {
+            ++s;
+            continue;
+        }
+        map[i] = static_cast<i32>(keep.size());
+        keep.push_back(m.nodes[i]);
+    }
+    remap(m, map, std::move(keep));
+    return true;
+}
+
+template <class F>
+i32 ModelDocument::copySubtree(Model& m, i32 index, F&& transform)
+{
+    const auto sub = subtree(m, index);
+    if (m.nodes.size() + sub.size() > kMaxModelNodes) return -1;
+    std::vector<i32> map(m.nodes.size(), -1);
+    const i32 first = static_cast<i32>(m.nodes.size());
+    for (i32 old : sub)
+    {
+        ModelNode n = m.nodes[static_cast<size_t>(old)];
+        if (old != index) n.parent = map[static_cast<size_t>(n.parent)];
+        transform(n, old == index);
+        map[static_cast<size_t>(old)] = static_cast<i32>(m.nodes.size());
+        m.nodes.push_back(std::move(n));
+    }
+    return first;
+}
+
+i32 ModelDocument::duplicate(i32 index)
+{
+    if (index < 0 || index >= static_cast<i32>(state().nodes.size())) return -1;
+    auto& m = edit("Duplicate node");
+    return copySubtree(m, index, [&](ModelNode& n, bool)
+    { n.name = uniqueName(n.name); });
+}
+
+i32 ModelDocument::mirror(i32 index)
+{
+    if (index < 0 || index >= static_cast<i32>(state().nodes.size())) return -1;
+    const auto sub = subtree(state(), index);
+    auto& m = edit("Mirror node");
+    const i32 first = copySubtree(m, index,
+        [&](ModelNode& n, bool)
+    {
+        std::string swapped = swapSideName(n.name);
+        n.name = uniqueName(swapped == n.name ? n.name + "_mirror" : swapped);
+            // Reflect across the x = 0 plane: negate x, and turn rotations the other way about y and z.
+        n.position.x = -n.position.x;
+        n.offset.x = -n.offset.x;
+        n.rotation = glm::quat(n.rotation.w, n.rotation.x, -n.rotation.y, -n.rotation.z);
+        std::swap(n.faceColor[0], n.faceColor[1]);
+        std::swap(n.faceTexture[0], n.faceTexture[1]);
+    });
+    if (first < 0) return -1;
+    // Sockets on mirrored nodes come along with their side swapped.
+    std::vector<Socket> extra;
+    for (const auto& s : m.sockets)
+    {
+        const auto it = std::find(sub.begin(), sub.end(), s.node);
+        if (it == sub.end()) continue;
+        Socket c = s;
+        c.name = swapSideName(s.name);
+        if (c.name == s.name || m.findSocket(c.name)) continue;
+        c.node = first + static_cast<i32>(it - sub.begin());
+        c.position.x = -c.position.x;
+        c.rotation = glm::quat(c.rotation.w, c.rotation.x, -c.rotation.y, -c.rotation.z);
+        extra.push_back(c);
+    }
+    m.sockets.insert(m.sockets.end(), extra.begin(), extra.end());
+    return first;
+}
+
+void ModelDocument::reorder(Model& m)
+{
+    const size_t n = m.nodes.size();
+    std::vector<i32> map(n, -1);
+    std::vector<ModelNode> out;
+    out.reserve(n);
+    // Repeatedly take, in model order, every node whose parent is already placed.
+    while (out.size() < n)
+    {
+        bool progress = false;
+        for (size_t i = 0; i < n; ++i)
+        {
+            if (map[i] >= 0) continue;
+            const i32 p = m.nodes[i].parent;
+            if (p >= 0 && map[static_cast<size_t>(p)] < 0) continue;
+            map[i] = static_cast<i32>(out.size());
+            out.push_back(m.nodes[i]);
+            progress = true;
+        }
+        if (!progress) break; // a cycle; reparent refuses those, so this never happens
+    }
+    remap(m, map, std::move(out));
+}
+
+bool ModelDocument::reparent(i32 index, i32 newParent)
+{
+    const i32 count = static_cast<i32>(state().nodes.size());
+    if (index < 0 || index >= count || newParent < -1 || newParent >= count || newParent == index) return false;
+    if (state().nodes[static_cast<size_t>(index)].parent == newParent) return false;
+    if (newParent >= 0)
+    {
+        const auto sub = subtree(state(), index);
+        if (std::find(sub.begin(), sub.end(), newParent) != sub.end()) return false; // under itself
+    }
+    auto& m = edit("Re-parent node");
+    m.nodes[static_cast<size_t>(index)].parent = newParent;
+    reorder(m);
+    return true;
+}
+
+bool ModelDocument::rename(i32 index, std::string_view name)
+{
+    if (index < 0 || index >= static_cast<i32>(state().nodes.size()) || name.empty()) return false;
+    const i32 other = state().findNode(name);
+    if (other == index) return false;
+    if (other >= 0) return false; // taken
+    edit("Rename node").nodes[static_cast<size_t>(index)].name = std::string(name);
+    return true;
+}
+
+bool ModelDocument::setNode(i32 index, const ModelNode& node, u64 mergeKey)
+{
+    if (index < 0 || index >= static_cast<i32>(state().nodes.size())) return false;
+    ModelNode n = node;
+    const ModelNode& cur = state().nodes[static_cast<size_t>(index)];
+    n.name = cur.name;
+    n.parent = cur.parent;
+    n.rotation = glm::normalize(n.rotation);
+    n.segments = std::clamp<u8>(n.segments, 3, 64);
+    n.size = glm::max(n.size, glm::vec3(0.0f));
+    if (n == cur) return false;
+    edit("Edit node", mergeKey).nodes[static_cast<size_t>(index)] = std::move(n);
+    return true;
+}
+
+bool ModelDocument::addSocket(const Socket& s)
+{
+    if (s.name.empty() || state().findSocket(s.name) || s.node < 0 || s.node >= static_cast<i32>(state().nodes.size())) return false;
+    edit("Add socket").sockets.push_back(s);
+    return true;
+}
+
+bool ModelDocument::removeSocket(size_t index)
+{
+    if (index >= state().sockets.size()) return false;
+    auto& m = edit("Remove socket");
+    m.sockets.erase(m.sockets.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+bool ModelDocument::setSocket(size_t index, const Socket& s, u64 mergeKey)
+{
+    if (index >= state().sockets.size() || s.name.empty() || s.node < 0 || s.node >= static_cast<i32>(state().nodes.size())) return false;
+    if (const Socket* other = state().findSocket(s.name); other && other != &state().sockets[index]) return false;
+    if (state().sockets[index] == s) return false;
+    Socket c = s;
+    c.rotation = glm::normalize(c.rotation);
+    edit("Edit socket", mergeKey).sockets[index] = std::move(c);
+    return true;
+}
+
+bool ModelDocument::setNodeSet(const NodeSet& set)
+{
+    if (set.name.empty()) return false;
+    for (u16 n : set.nodes)
+        if (n >= state().nodes.size()) return false;
+    NodeSet s = set;
+    std::sort(s.nodes.begin(), s.nodes.end());
+    s.nodes.erase(std::unique(s.nodes.begin(), s.nodes.end()), s.nodes.end());
+    if (const NodeSet* cur = state().findSet(s.name); cur && *cur == s) return false;
+    auto& m = edit("Edit node set");
+    for (auto& existing : m.sets)
+        if (existing.name == s.name)
+        {
+            existing = std::move(s);
+            return true;
+        }
+    m.sets.push_back(std::move(s));
+    return true;
+}
+
+bool ModelDocument::removeNodeSet(std::string_view name)
+{
+    if (!state().findSet(name)) return false;
+    std::erase_if(edit("Remove node set").sets, [&](const NodeSet& s)
+    { return s.name == name; });
+    return true;
+}
+
+i32 ModelDocument::addTexture(std::string_view id)
+{
+    if (id.empty()) return -1;
+    const auto& t = state().textures;
+    if (auto it = std::find(t.begin(), t.end(), id); it != t.end()) return static_cast<i32>(it - t.begin());
+    auto& m = edit("Add texture");
+    m.textures.emplace_back(id);
+    return static_cast<i32>(m.textures.size() - 1);
+}
+
+bool ModelDocument::setSlotColor(MaterialSlot slot, u32 rgba)
+{
+    const auto i = static_cast<size_t>(slot);
+    if (slot == MaterialSlot::Fixed || i >= kMaterialSlotCount || state().slotColors[i] == rgba) return false;
+    edit("Slot colour").slotColors[i] = rgba;
+    return true;
+}
+
+} // namespace bq::edit

@@ -18,7 +18,7 @@
 | `generate.ps1 [-Action vs2026\|vs2022]` | Runs premake. Output: `cache/build/BlockQuest.sln(x)` |
 | `build.ps1 [-Config Debug\|Dev\|Release] [-Target A,B] [-NoGenerate]` | Generate + MSBuild |
 | `compile_shaders.ps1 [-Embed]` | HLSL → `cache/shaders/{dxil,spirv}`. `-Embed` refreshes `embedded/EmbeddedShaders.inc` |
-| `run_tests.ps1 [-NoBuild] [doctest args]` | Builds + runs `Tests` |
+| `run_tests.ps1 [-NoBuild] [doctest args]` | Builds + runs `Tests`, then `Editor --selftest` (Stage 7) |
 | `run_server.ps1 [-Public]` | Starts the server, bound to 127.0.0.1 unless `-Public` |
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
 | `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
@@ -57,7 +57,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit) `--imgui-ui` (the Stage 3-6A ImGui screens instead of the game UI)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the overlay checkbox toggles it at runtime)
-`--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--spawn-cave`
+`--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave`
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
 `--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
@@ -65,6 +65,13 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 **Bots:** `--count N` `--connect host:port` `--seconds S` `--hub-share 0.5` `--hub-radius m` `--spread m`
 `--stream-radius N` `--join-rate N/s` `--gather` (walk to nodes and gather them) `--combat` (pick a class, fight the nearest creature)
 `--dungeon` (every other bot walks into the dev portal and fights in its instance) `--summary-out FILE` (see LOAD_TESTING.md)
+
+**Editor (Stage 7, TOOLS_EDITOR.md):** `--open FILE` (a `.stamp.json`, `.bqmodel` or `.bqanim`)
+`--dump FILE` (print a model or clip as JSON and exit) `--import IN.json --out OUT.bqmodel` (write a
+model from that JSON) `--screenshot FILE.png` (write the 20th frame) `--selftest` (save and reload one asset of each
+kind, exit code 0 = pass) `--hidden --quit-after N` (smoke test without showing the window)
+`--gpu-driver` `--gpu-debug` / `--no-gpu-debug` `--width/--height` `--assets DIR` `--cache DIR` `--log debug`.
+The Editor always edits the loose `assets/` folder, in every build.
 
 When connected, the client is server-authoritative: it predicts locally, the server decides, and F
 asks the server for fly mode (allowed by default on Dev servers).

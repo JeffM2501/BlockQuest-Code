@@ -1,6 +1,7 @@
 # ADR-0008: Author stamps as JSON text layers until the Stamp Builder exists
 
-**Status:** accepted (Stage 1, 2026-11-30)
+**Status:** accepted (Stage 1, 2026-11-30). Stage 7: the Stamp Builder writes this same format,
+so text layers stay the saved form; stamps over 32,768 cells switch to `body_file` (ADR-0027).
 
 **Context.** Stage 1 needs several hand-built POI stamps that use full, partial and ramp blocks.
 The visual Stamp Builder is Stage 7. The binary `BQST` body defined in Stage 0 can't be edited by

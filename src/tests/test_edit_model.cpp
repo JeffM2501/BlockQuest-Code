@@ -1,0 +1,137 @@
+#include <doctest.h>
+
+#include "bq/edit/ModelDocument.h"
+
+#include <glm/gtc/quaternion.hpp>
+
+using namespace bq;
+using namespace bq::edit;
+using namespace bq::model;
+
+TEST_CASE("Model document: add, rename, edit and delete nodes with undo")
+{
+    ModelDocument d;
+    d.newModel();
+    REQUIRE(d.state().nodes.size() == 1);
+    const i32 torso = d.addNode(0, Primitive::Box, "torso");
+    const i32 arm = d.addNode(torso, Primitive::Box, "arm_r");
+    const i32 hand = d.addNode(arm, Primitive::Sphere, "hand_r");
+    CHECK(d.addNode(7, Primitive::Box) == -1);
+    CHECK(d.addNode(torso, Primitive::Box, "torso") == 4); // a taken name gets a suffix
+    CHECK(d.state().nodes[4].name == "torso_2");
+    CHECK(d.addSocket({"hand_r", hand, {}, glm::quat(1, 0, 0, 0)}));
+    CHECK(!d.addSocket({"hand_r", hand, {}, glm::quat(1, 0, 0, 0)})); // duplicate name
+    CHECK(d.setNodeSet({"upper_body", {static_cast<u16>(torso), static_cast<u16>(arm), static_cast<u16>(hand)}}));
+
+    CHECK(!d.rename(arm, "torso")); // taken
+    CHECK(d.rename(arm, "upper_arm_r"));
+
+    ModelNode n = d.state().nodes[static_cast<size_t>(arm)];
+    n.position = {0.3f, 0.2f, 0.0f};
+    n.name = "ignored";
+    CHECK(d.setNode(arm, n));
+    CHECK(d.state().nodes[static_cast<size_t>(arm)].name == "upper_arm_r");
+    CHECK(d.state().nodes[static_cast<size_t>(arm)].position.x == doctest::Approx(0.3f));
+    CHECK(!d.setNode(arm, n)); // unchanged
+
+    // Deleting the arm takes the hand, its socket and set entries with it.
+    CHECK(d.removeNode(arm));
+    CHECK(d.state().nodes.size() == 3);
+    CHECK(d.state().findNode("hand_r") == -1);
+    CHECK(d.state().sockets.empty());
+    CHECK(d.state().findSet("upper_body")->nodes.size() == 1);
+    CHECK(validate(d.state()).empty());
+    d.undo();
+    CHECK(d.state().nodes.size() == 5);
+    CHECK(d.state().sockets.size() == 1);
+}
+
+TEST_CASE("Model document: re-parenting keeps parent-first order and refuses cycles")
+{
+    ModelDocument d;
+    d.newModel();
+    const i32 a = d.addNode(0, Primitive::Box, "a");
+    const i32 b = d.addNode(0, Primitive::Box, "b");
+    const i32 c = d.addNode(a, Primitive::Box, "c");
+    d.addSocket({"tip", c, {}, glm::quat(1, 0, 0, 0)});
+    CHECK(!d.reparent(a, c)); // under its own child
+    CHECK(!d.reparent(a, a));
+    // a goes under b, which comes after it: the order is rebuilt so parents stay first.
+    CHECK(d.reparent(a, b));
+    CHECK(validate(d.state()).empty());
+    const auto& m = d.state();
+    CHECK(m.nodes[static_cast<size_t>(m.findNode("a"))].parent == m.findNode("b"));
+    CHECK(m.nodes[static_cast<size_t>(m.findNode("c"))].parent == m.findNode("a"));
+    CHECK(m.findSocket("tip")->node == m.findNode("c"));
+    CHECK(d.reparent(m.findNode("c"), -1)); // to a root
+    CHECK(validate(d.state()).empty());
+}
+
+TEST_CASE("Model document: duplicate and mirror copy a whole subtree")
+{
+    ModelDocument d;
+    d.newModel();
+    const i32 arm = d.addNode(0, Primitive::Box, "arm_r");
+    const i32 hand = d.addNode(arm, Primitive::Box, "hand_r");
+    ModelNode n = d.state().nodes[static_cast<size_t>(arm)];
+    n.position = {0.4f, 1.3f, 0.1f};
+    n.offset = {0.05f, -0.3f, 0.0f};
+    n.rotation = glm::angleAxis(glm::radians(30.0f), glm::normalize(glm::vec3(0, 1, 1)));
+    n.faceColor[0] = 0xFF0000FFu;
+    d.setNode(arm, n);
+    d.addSocket({"hand_r", hand, {0.02f, 0, 0}, glm::quat(1, 0, 0, 0)});
+
+    const i32 copy = d.duplicate(arm);
+    REQUIRE(copy == 3);
+    CHECK(d.state().nodes[3].name == "arm_r_2");
+    CHECK(d.state().nodes[4].parent == 3);
+
+    const i32 left = d.mirror(arm);
+    REQUIRE(left == 5);
+    const auto& m = d.state();
+    CHECK(m.nodes[5].name == "arm_l");
+    CHECK(m.nodes[6].name == "hand_l");
+    CHECK(m.nodes[6].parent == 5);
+    CHECK(m.nodes[5].position.x == doctest::Approx(-0.4f));
+    CHECK(m.nodes[5].offset.x == doctest::Approx(-0.05f));
+    CHECK(m.nodes[5].faceColor[1] == 0xFF0000FFu); // +x face colour moved to -x
+    REQUIRE(m.findSocket("hand_l"));
+    CHECK(m.findSocket("hand_l")->node == 6);
+    CHECK(m.findSocket("hand_l")->position.x == doctest::Approx(-0.02f));
+    // The mirrored arm's world transform is the reflection of the original's.
+    std::vector<glm::mat4> mats;
+    evaluate(m, nullptr, mats);
+    const glm::vec3 r = glm::vec3(primitiveMatrix(m.nodes[static_cast<size_t>(arm)], mats[static_cast<size_t>(arm)]) * glm::vec4(0.5f, 0.5f, 0.5f, 1));
+    const glm::vec3 l = glm::vec3(primitiveMatrix(m.nodes[5], mats[5]) * glm::vec4(-0.5f, 0.5f, 0.5f, 1));
+    CHECK(l.x == doctest::Approx(-r.x));
+    CHECK(l.y == doctest::Approx(r.y));
+    CHECK(l.z == doctest::Approx(r.z));
+    CHECK(validate(m).empty());
+    CHECK(swapSideName("left_eye") == "right_eye");
+    CHECK(swapSideName("torso") == "torso");
+}
+
+TEST_CASE("Model document: saving gives a file the runtime reader loads, with bounds")
+{
+    ModelDocument d;
+    d.newModel();
+    const i32 box = d.addNode(0, Primitive::Box, "body");
+    ModelNode n = d.state().nodes[static_cast<size_t>(box)];
+    n.size = {0.6f, 1.4f, 0.4f};
+    n.position = {0, 0.7f, 0};
+    d.setNode(box, n);
+    const i32 tex = d.addTexture("cloth/tunic");
+    CHECK(d.addTexture("cloth/tunic") == tex);
+    CHECK(d.setSlotColor(MaterialSlot::Primary, 0x336699FFu));
+    CHECK(!d.setSlotColor(MaterialSlot::Fixed, 0));
+    const auto bytes = d.save();
+    auto r = readModel(bytes);
+    REQUIRE_MESSAGE(r.model, r.error);
+    CHECK(r.model->boundsMax.y == doctest::Approx(1.4f));
+    CHECK(r.model->slotColors[static_cast<size_t>(MaterialSlot::Primary)] == 0x336699FFu);
+    ModelDocument reopened;
+    CHECK(reopened.open(bytes).empty());
+    CHECK(!reopened.dirty());
+    CHECK(reopened.state().nodes.size() == 2);
+    CHECK(!reopened.open(std::vector<u8>{1, 2, 3}).empty());
+}

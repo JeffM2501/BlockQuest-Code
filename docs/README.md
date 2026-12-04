@@ -26,6 +26,8 @@ Living documentation, updated as each stage lands. Stage 8 consolidates it into
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, dungeon data, layouts, the boss encounter |
 | [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
 | [GAME_UI.md](GAME_UI.md) | The game UI kit: screens and theme JSON, binding from C++, input, scale, offline screenshots |
+| [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md) | Primitive models and keyframe clips (Stage 7): formats, sockets, slots, easing, events, the Animator, the editing core |
+| [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor (Stage 7): layout, controls, files, undo, flags, the self-test |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [decisions/](decisions/) | Architecture Decision Records (ADRs) |
 | [stages/](stages/) | Per-stage scope, Definition of Done and evidence |

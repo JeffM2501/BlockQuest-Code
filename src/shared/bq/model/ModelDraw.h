@@ -1,0 +1,114 @@
+#pragma once
+// Drawing primitive models (Stage 7, docs/MODELS_AND_ANIMATION.md): the unit meshes of each
+// primitive, the face-texture atlas, and the per-part instance data the renderer's model pipeline
+// takes. GPU-free, so it is unit-tested; ClientCore uploads the results.
+#include "bq/model/Model.h"
+#include "bq/render/AtlasPacker.h"
+
+#include <glm/vec2.hpp>
+
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+namespace bq::vfs
+{
+class Vfs;
+}
+
+namespace bq::model
+{
+
+// ---- unit meshes --------------------------------------------------------------------------------
+
+// One vertex of a unit primitive (centred, extent 1). `face` (0..5, +X -X +Y -Y +Z -Z) picks the
+// colour and texture; `uv` is the position projected onto that face (0..1, v down).
+struct PrimVertex
+{
+    glm::vec3 pos{0.0f};
+    glm::vec3 normal{0.0f};
+    glm::vec2 uv{0.0f};
+    u32 face = 0;
+};
+static_assert(sizeof(PrimVertex) == 36);
+
+struct PrimitiveMesh
+{
+    std::vector<PrimVertex> vertices;
+    std::vector<u16> indices; // triangles, counter-clockwise seen from outside
+};
+
+// Box: six quads. Wedge: a ramp, full height at -Z, nothing at +Z (the slope counts as +Y).
+// Cylinder: along y, `segments` sides. Sphere: `segments` around, segments / 2 rings. Plane: a
+// 1 x 1 quad in xz, both sides (+Y on top, -Y below). Curved surfaces use the face their normal
+// points at most.
+PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments);
+u32 dominantFace(const glm::vec3& n);
+// The texture axes of a face seen from outside: u to the right, v down. Top: north is up.
+void faceAxes(u32 face, glm::vec3& right, glm::vec3& down);
+// Which meshes differ: cylinders and spheres by segment count.
+inline u16 meshKey(Primitive p, u8 segments)
+{
+    const bool round = p == Primitive::Cylinder || p == Primitive::Sphere;
+    return static_cast<u16>((static_cast<u16>(p) << 8) | (round ? segments : 0));
+}
+
+// ---- face textures ------------------------------------------------------------------------------
+
+inline constexpr i32 kModelTexMax = 32;    // texture size (16 x 16 textures are doubled)
+inline constexpr i32 kModelTexGutter = 2;  // extruded edge around each slot
+inline constexpr i32 kModelTexSlot = kModelTexMax + 2 * kModelTexGutter;
+
+// Every PNG under assets:/textures/models packed into one RGBA atlas (sRGB, no mips: pixel art).
+struct ModelAtlas
+{
+    i32 size = 0;
+    std::vector<u8> rgba;                              // size x size x 4
+    std::unordered_map<std::string, glm::vec4> rects;  // id -> {u0, v0, du, dv} in atlas UV
+    std::vector<std::string> warnings;
+};
+
+// Images must be 16 x 16 or 32 x 32; others are skipped with a warning. Sorted by id.
+std::optional<ModelAtlas> packModelTextures(std::vector<TileImage> images, i32 maxSize, std::string* error = nullptr);
+std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std::string* error = nullptr);
+
+// PNG (RGBA8, uncompressed deflate blocks) for the Editor's pixel painter.
+std::vector<u8> encodePng(i32 width, i32 height, std::span<const u8> rgba);
+
+// ---- instances ----------------------------------------------------------------------------------
+
+// One primitive drawn by the model pipeline (shaders/model.*.hlsl): 80 bytes.
+struct ModelInstance
+{
+    float rows[3][4];   // world matrix rows (unit primitive -> world)
+    u32 faceColor[6];   // 0xRRGGBBAA per face
+    u32 texBase;        // first of 6 face rects in the draw list's faceRects
+    u32 texFlags;       // bits 0..5: face textured; bits 8 + 2 * face: quarter turns
+};
+static_assert(sizeof(ModelInstance) == 80);
+
+struct ModelDraw
+{
+    u16 mesh = 0; // meshKey(primitive, segments)
+    ModelInstance inst{};
+};
+
+struct ModelDrawList
+{
+    std::vector<ModelDraw> draws;
+    std::vector<glm::vec4> faceRects; // {u0, v0, du, dv} per textured face, 6 per textured part
+    void clear()
+    {
+        draws.clear();
+        faceRects.clear();
+    }
+};
+
+// Appends every primitive of a model. `nodeMatrices` from evaluate(); `slotColors` replace the
+// model's own slot colours (index = MaterialSlot); `atlas` may be null (no textures).
+// `tint` multiplies every colour (0xRRGGBBAA, 0xFFFFFFFF = none).
+void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4>& nodeMatrices, const glm::mat4& world,
+    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint = 0xFFFFFFFFu);
+
+} // namespace bq::model

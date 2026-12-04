@@ -19,11 +19,12 @@ Executables never hard-code these paths. They go through the Asset Loader (see
 | `imgui` | static lib | SDL3 headers | Win | core + SDL3 / SDL_GPU backends |
 | `Shared` | static lib | enet, lua, glm, EnTT, sol2, json, sqlite | Win, Linux | **never** includes SDL |
 | `Server` | console app | Shared | Win, Linux | headless dedicated server |
-| `Client` | console (Debug/Dev) / windowed (Release) | Shared, SDL3, imgui | Win | game client |
+| `ClientCore` | static lib | Shared, SDL3 headers, imgui | Win | client-side code shared by Client and the Stage 7 Editor: the SDL_GPU renderer, embedded fallback shaders, ImGui glue |
+| `Client` | console (Debug/Dev) / windowed (Release) | ClientCore, Shared, SDL3, imgui | Win | game client |
 | `Bots` | console app | Shared | Win, Linux | load-test harness: N simulated players over real ENet |
 | `Cooker` | console app | Shared | Win, Linux | packs `assets/` into `cache/packs/game.bqpak` for Release (Stage 6A) |
 | `Tests` | console app | Shared, doctest | Win, Linux | unit + loopback integration tests |
-| `Tools` | — | — | — | added in Stage 7 (or earlier per tool) |
+| `Editor` | console (Debug/Dev) / windowed (Release) | ClientCore, Shared, SDL3, imgui | Win | Stage 7: the authoring tools (stamps, models, animations) in one window (TOOLS_EDITOR.md) |
 
 Configurations: **Debug** (`BQ_DEBUG`, `BQ_DEV`), **Dev** (optimized + `BQ_DEV`: loose files, asserts,
 hot-reload hooks), and **Release** (`BQ_SHIPPING`: packed assets). Our own code builds at `/W4 /WX`
@@ -52,6 +53,11 @@ shared/bq/
   items/    ItemData (materials, parts, gear, items, affixes, recipes, loot), Inventory, Crafting
             (crafting rules + stat pipeline)
   render/   AtlasPacker (PNG decode, atlas packing, block texture lookup; client uses it)
+  model/    Model (BQMD primitive models: nodes, sockets, node sets, evaluation, JSON), Animation
+            (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
+            instances, face texture atlas) (Stage 7)
+  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument: the
+            Editor's documents, headless and tested (Stage 7)
   script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash), AssetCooker
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
@@ -61,9 +67,13 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             CombatUI, DungeonUI, SocialUI (the ImGui screens, behind --imgui-ui since 6B),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
-            world/ClientWorld (local or server-driven streaming), gpu/Renderer (sky, chunks,
-            avatars, lights), EmbeddedAssets
+            world/ClientWorld (local or server-driven streaming)
+clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
+            RendererEntities, RendererModels: instanced primitive models, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera (Stage 7: shared with the Editor)
 tools/cooker/ the asset cooker (Stage 6A)
+tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),
+            EditorTool, StampTool (the Stamp Builder), ModelTool (the Model Builder), Tools
+            (Animation), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 

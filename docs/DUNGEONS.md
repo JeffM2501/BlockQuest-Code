@@ -88,8 +88,10 @@ Room stamps are ordinary stamps with `"type": "dungeon_room"` and a `room` objec
   - `interactive` (a `lever…` tag places a lever);
   - `custom`: `spawn` (entrance: where players arrive); in the boss room, `pillar_1..4` (where
     adds appear), `reward` and `exit` (the portal that opens on the kill).
-- **Authoring:** text-layer bodies (ADR-0008), with `anchor.y = 1` so layer 0 is the floor. The
-  crypt rooms are written by `scripts/make_crypt_rooms.py` until the Stage 7 Stamp Builder exists.
+- **Authoring:** in the Editor's Stamp Builder ([TOOLS_EDITOR.md](TOOLS_EDITOR.md)): set the
+  type to `dungeon_room`, pick the role, and place doorways in Door mode. Bodies are text layers
+  (ADR-0008), with `anchor.y = 1` so layer 0 is the floor. The Stage 5 generator script for the
+  crypt rooms was retired in Stage 7; edit them in the builder.
 
 ## Dungeon data (`assets/data/dungeons/<id>.json`)
 

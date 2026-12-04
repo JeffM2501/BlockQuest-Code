@@ -55,6 +55,39 @@ The full authoring reference is [STAMPS.md](STAMPS.md).
 `<id>.bqstamp` voxel body: `"BQST" u16 version u16 flags i32 sx i32 sy i32 sz u32 voxel[sx*sy*sz]`
 (index `x + z*sx + y*sx*sz`). `kStampKeepVoxel` cells leave the terrain untouched.
 
+## Model (`model/Model.h`): `.bqmodel`, magic `BQMD` v1 (Stage 7)
+
+Little-endian; written by the Editor, read by the client. Full description in
+[MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md).
+
+```
+"BQMD" u16 version u16 flags
+u16 textureCount { str id }                      textures/models/<id>.png
+u16 nodeCount { str name, i32 parent, vec3 position, quat rotation (x,y,z,w), vec3 scale,
+                u8 primitive, vec3 size, vec3 offset, u8 segments, u8 slot,
+                u32 faceColor[6], { i16 texture, u8 rotation, vec4 uv }[6] }
+u16 socketCount { str name, i32 node, vec3 position, quat rotation }
+u16 setCount { str name, u16 count { u16 node } }
+u32 slotColors[5], vec3 boundsMin, vec3 boundsMax
+```
+
+`str` is a u16 length plus bytes. Nodes are parent-first (`parent` < own index, or -1).
+Primitives: 0 none, 1 box, 2 wedge, 3 cylinder, 4 sphere, 5 plane. Slots: 0 fixed, 1 skin,
+2 primary, 3 accent, 4 material. Faces: +X, -X, +Y, -Y, +Z, -Z. Colours are `0xRRGGBBAA`.
+
+## Animation clip (`model/Animation.h`): `.bqanim`, magic `BQAN` v1 (Stage 7)
+
+```
+"BQAN" u16 version u16 flags (bit 0 = loop)
+str name, f32 length
+u16 nodeCount { str name }                       the node names tracks refer to
+u16 trackCount { u16 node, u8 channel, u32 keyCount { f32 time, u8 ease, f32 x, y, z [, w] } }
+u16 eventCount { f32 time, str name, str tag }
+```
+
+Channels: 0 position, 1 rotation (4 floats, a quaternion), 2 scale. Easing: 0 step, 1 linear,
+2 ease in/out, 3 cubic. Keys are strictly increasing in time and within the clip.
+
 ## ECS components (`schema/Entity.h`)
 
 `Transform { vec3 position; quat rotation }`, `NetReplicated { NetId }`, `PlayerTag { clientId }`.

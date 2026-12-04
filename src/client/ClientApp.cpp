@@ -1,6 +1,7 @@
 ﻿#include "ClientApp.h"
 
 #include "EmbeddedAssets.h"
+#include "ImGuiGlue.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
@@ -8,8 +9,6 @@
 
 #include <SDL3/SDL.h>
 #include <imgui.h>
-#include <imgui_impl_sdl3.h>
-#include <imgui_impl_sdlgpu3.h>
 
 #include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
@@ -120,6 +119,27 @@ bool ClientApp::init()
         return false;
     }
     m_content = std::move(*content);
+    // --only-stamp ID (the Editor's "Test in game", offline): every POI in the world is that stamp,
+    // in any biome, so one is always close; dungeon rooms stay for dungeon layouts.
+    if (auto only = m_cli.get("only-stamp"))
+    {
+        StampLibrary lib;
+        bool found = false;
+        for (const auto& st : m_content.stamps.stamps())
+        {
+            if (st.meta.isDungeonRoom()) lib.add(st);
+            else if (st.meta.id == *only)
+            {
+                CookedStamp copy = st;
+                copy.meta.placement.biomes.clear();
+                copy.meta.placement.weight = 1.0f;
+                lib.add(std::move(copy));
+                found = true;
+            }
+        }
+        if (found) m_content.stamps = std::move(lib);
+        else BQ_LOG_WARN("client", "--only-stamp: no stamp '{}'", *only);
+    }
 
     // --ui-screenshot DIR: the game UI's screens drawn offline (no window or GPU needed).
     if (m_cli.has("ui-screenshot"))
@@ -170,18 +190,11 @@ bool ClientApp::init()
     m_textureWatch->watchDirectory("assets:/data/blocks", ".json");
 #endif
 
-    IMGUI_CHECKVERSION();
-    ImGui::CreateContext();
-    ImGuiIO& io = ImGui::GetIO();
-    io.IniFilename = nullptr; // no imgui.ini dropped into the working dir
-    // No keyboard navigation: the cursor is always free, so WASD / Space keep driving the player
-    // while a window has focus (Space would otherwise press the focused button).
-    ImGui::StyleColorsDark();
-    ImGui_ImplSDL3_InitForSDLGPU(m_window);
-    ImGui_ImplSDLGPU3_InitInfo ii;
-    ii.Device = m_renderer.device();
-    ii.ColorTargetFormat = SDL_GetGPUSwapchainTextureFormat(m_renderer.device(), m_window);
-    ImGui_ImplSDLGPU3_Init(&ii);
+    if (!imguiInit(m_window, m_renderer)) // no imgui.ini dropped into the working dir
+    {
+        BQ_LOG_ERROR("client", "Dear ImGui failed to start");
+        return false;
+    }
     m_imguiReady = true;
     initGameUi();
 
@@ -376,7 +389,9 @@ void ClientApp::startWorld(u64 seed)
             BQ_LOG_WARN("client", "--dungeon: unknown dungeon '{}'", *dungeonId);
         }
     }
-    if (auto stampId = m_cli.get("spawn-stamp"))
+    auto stampId = m_cli.get("spawn-stamp");
+    if (!stampId) stampId = m_cli.get("only-stamp");
+    if (stampId)
     { // --spawn-stamp outpost: nearest POI of that stamp
         for (size_t i = 0; i < m_pois.size(); ++i)
             if (m_pois[i].stamp->meta.id == *stampId)
@@ -480,7 +495,7 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
 
 void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
 {
-    ImGui_ImplSDL3_ProcessEvent(&ev);
+    imguiProcessEvent(ev);
     // The game UI sees input first; what it uses doesn't reach the game.
     if (routeUiEvent(ev) && ev.type != SDL_EVENT_QUIT && ev.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
     struct
@@ -1198,9 +1213,7 @@ int ClientApp::run()
         FrameView view = buildFrameView(static_cast<float>(t));
         buildAvatars(view, t);
 
-        ImGui_ImplSDLGPU3_NewFrame();
-        ImGui_ImplSDL3_NewFrame();
-        ImGui::NewFrame();
+        imguiNewFrame();
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);
@@ -1229,14 +1242,8 @@ void ClientApp::shutdown()
         m_net.disconnect(net::DisconnectReason::ClientQuit);
     m_world.reset(); // waits for its jobs
     m_jobs.reset();
-    if (m_imguiReady)
-    {
-        SDL_WaitForGPUIdle(m_renderer.device());
-        ImGui_ImplSDL3_Shutdown();
-        ImGui_ImplSDLGPU3_Shutdown();
-        ImGui::DestroyContext();
-        m_imguiReady = false;
-    }
+    imguiShutdown(m_renderer);
+    m_imguiReady = false;
     m_renderer.shutdown();
     if (m_window)
     {

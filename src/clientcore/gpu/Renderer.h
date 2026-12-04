@@ -3,6 +3,7 @@
 // chunk, frustum-culled, front-to-back), material palette + point lights in storage buffers, and
 // the ImGui overlay pass. Reversed-Z depth (D32F, clear 0, GREATER).
 #include "bq/mesh/ChunkMesher.h"
+#include "bq/model/ModelDraw.h"
 #include "bq/render/AtlasPacker.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
@@ -23,6 +24,7 @@ struct SDL_GPUBuffer;
 struct SDL_GPUTexture;
 struct SDL_GPUTransferBuffer;
 struct SDL_GPUSampler;
+struct SDL_GPUCommandBuffer;
 struct ImDrawData;
 struct ImDrawList;
 struct ImDrawCmd;
@@ -37,6 +39,8 @@ namespace bq::client
 
 inline constexpr u32 kMaxPointLights = 64;
 inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
+inline constexpr u32 kMaxModelInstances = 16384; // primitives per frame (Stage 7 models)
+inline constexpr u32 kMaxModelFaceRects = 32768; // textured faces per frame
 
 // One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).
 struct AvatarInstance
@@ -71,6 +75,7 @@ struct FrameView
     bool wireframe = false;
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
     std::vector<AvatarInstance> avatars;
+    const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
 };
 
 struct RenderStats
@@ -83,6 +88,7 @@ struct RenderStats
     u64 gpuBytes = 0;
     u32 uploadsLastFrame = 0;
     u32 avatars = 0;
+    u32 modelParts = 0;
     double uploadMs = 0.0, acquireMs = 0.0, submitMs = 0.0; // CPU time of the last frame's phases
 };
 
@@ -104,6 +110,9 @@ public:
     bool setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupEntry>& lookup);
     i32 maxTextureSize() const { return 8192; }
     u32 atlasVersion() const { return m_atlasVersion; }
+    // Face textures of primitive models (Stage 7); replaces the previous atlas.
+    bool setModelAtlas(const model::ModelAtlas& atlas);
+    u32 modelAtlasVersion() const { return m_modelAtlasVersion; }
 
     void uploadMesh(ChunkCoord coord, const ChunkMesh& mesh); // queued, uploaded at the next frame
     void removeColumn(ColumnCoord column);
@@ -113,6 +122,9 @@ public:
     // `ui` (the game UI, Stage 6B) is drawn over the world and ImGui's background layer, and under
     // ImGui's windows (dev tools).
     bool renderFrame(const FrameView& view, ImDrawData* imgui, const ui::DrawList* ui = nullptr, const ui::Atlas* uiAtlas = nullptr);
+    // The next rendered frame is also written to `pngPath` (drawn offscreen, then shown as usual).
+    // For --screenshot in tools and tests; waits for the GPU, so not for every frame.
+    void captureNextFrame(std::string pngPath) { m_capturePath = std::move(pngPath); }
     // Call between ImGui::NewFrame() and ImGui::Render(), after the world markers: the game UI is
     // then drawn at the end of ImGui's background layer, so name tags and target rings stay under
     // the game's windows while ImGui's own windows (dev tools) stay on top.
@@ -159,6 +171,11 @@ private:
     bool createPipelines(const vfs::Vfs& vfs);
     bool createPalette(const BlockRegistry& blocks);
     bool createAvatarResources();
+    bool createModelResources(const vfs::Vfs& vfs);
+    bool ensurePrimMesh(u16 key, void* copyPass);
+    void uploadModels(void* cmd, const model::ModelDrawList& list);
+    void drawModels(void* pass, void* cmd, const FrameView& view);
+    void releaseModelResources();
     void ensureDepth(u32 w, u32 h);
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
@@ -186,6 +203,29 @@ private:
     SDL_GPUTransferBuffer* m_uiUpload = nullptr;
     u32 m_uiVertexCapacity = 0, m_uiAtlasVersion = 0;
     i32 m_uiAtlasSize = 0;
+    // Models (Stage 7).
+    struct GpuPrimMesh
+    {
+        SDL_GPUBuffer* vertices = nullptr;
+        SDL_GPUBuffer* indices = nullptr;
+        u32 indexCount = 0;
+    };
+    struct ModelGroup
+    {
+        u16 mesh;
+        u32 first, count;
+    };
+    SDL_GPUGraphicsPipeline* m_modelPipeline = nullptr;
+    SDL_GPUBuffer* m_modelInstances = nullptr;
+    SDL_GPUBuffer* m_modelRects = nullptr;
+    SDL_GPUTransferBuffer* m_modelUpload = nullptr;
+    SDL_GPUTexture* m_modelTex = nullptr;
+    SDL_GPUSampler* m_modelSampler = nullptr;
+    u32 m_modelAtlasVersion = 0;
+    std::unordered_map<u16, GpuPrimMesh> m_primMeshes;
+    std::vector<ModelGroup> m_modelGroups; // this frame's draws, by mesh
+    std::string m_capturePath;
+    bool writeCapture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* shot, SDL_GPUTexture* swapchain);
     SDL_GPUBuffer* m_cube = nullptr;
     SDL_GPUBuffer* m_instances = nullptr;
     SDL_GPUTransferBuffer* m_instanceUpload = nullptr;

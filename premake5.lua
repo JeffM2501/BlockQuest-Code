@@ -147,6 +147,28 @@ project "Tests"
 -------------------------------------------------------------------------------
 -- Client: SDL3 + SDL_GPU game client (Windows).
 -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+-- ClientCore: client-side code shared by Client and Editor (Stage 7): the SDL_GPU
+-- renderer, embedded fallback shaders, ImGui glue.
+-------------------------------------------------------------------------------
+if os.target() == "windows" then
+project "ClientCore"
+    kind "StaticLib"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "clientcore/**.h"),
+        path.join(BQ.SrcDir, "clientcore/**.cpp"),
+    }
+    includedirs {
+        path.join(BQ.SrcDir, "shared"),
+        path.join(BQ.SrcDir, "clientcore"),
+        path.join(BQ.CodeDir, "embedded"),
+    }
+    bq_use_shared_deps()
+    externalincludedirs { path.join(BQ.ExtDir, "SDL3/include") } -- headers only; the apps link SDL3
+    bq_use_imgui()
+end
+
 if os.target() == "windows" then
 project "Client"
     bq_strict_warnings()
@@ -157,9 +179,10 @@ project "Client"
     includedirs {
         path.join(BQ.SrcDir, "shared"),
         path.join(BQ.SrcDir, "client"),
+        path.join(BQ.SrcDir, "clientcore"),
         path.join(BQ.CodeDir, "embedded"),
     }
-    links { "Shared", "imgui" }
+    links { "ClientCore", "Shared", "imgui" }
     bq_use_shared_deps()
     bq_link_shared_deps()
     bq_use_sdl3()
@@ -168,6 +191,36 @@ project "Client"
 
     filter "configurations:Debug or configurations:Dev"
         kind "ConsoleApp"   -- keep a console for logs during development
+    filter "configurations:Release"
+        kind "WindowedApp"
+    filter {}
+end
+
+-------------------------------------------------------------------------------
+-- Editor: the Stage 7 authoring tools (stamps, models, animations) (Windows).
+-------------------------------------------------------------------------------
+if os.target() == "windows" then
+project "Editor"
+    bq_strict_warnings()
+    files {
+        path.join(BQ.SrcDir, "tools/editor/**.h"),
+        path.join(BQ.SrcDir, "tools/editor/**.cpp"),
+    }
+    includedirs {
+        path.join(BQ.SrcDir, "shared"),
+        path.join(BQ.SrcDir, "clientcore"),
+        path.join(BQ.SrcDir, "tools/editor"),
+        path.join(BQ.CodeDir, "embedded"),
+    }
+    links { "ClientCore", "Shared", "imgui" }
+    bq_use_shared_deps()
+    bq_link_shared_deps()
+    bq_use_sdl3()
+    bq_use_imgui()
+    debugdir (BQ.CodeDir)
+
+    filter "configurations:Debug or configurations:Dev"
+        kind "ConsoleApp"
     filter "configurations:Release"
         kind "WindowedApp"
     filter {}

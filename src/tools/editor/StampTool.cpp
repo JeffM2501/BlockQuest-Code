@@ -1,0 +1,1147 @@
+#include "StampTool.h"
+
+#include "EditorDraw.h"
+
+#include "bq/core/Log.h"
+#include "bq/vfs/LooseFileSource.h"
+#include "bq/world/BlockRegistry.h"
+#include "bq/worldgen/Dungeon.h"
+#include "gpu/Renderer.h"
+
+#include <SDL3/SDL.h>
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vector_relational.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <format>
+#include <unordered_set>
+
+namespace bq::editor
+{
+
+namespace
+{
+
+constexpr std::array<const char*, 7> kStampTypes = {"camp", "ruin", "shrine", "outpost", "village", "dungeon_entrance", "dungeon_room"};
+constexpr std::array<const char*, 5> kRoomRoles = {"entrance", "corridor", "combat", "treasure", "boss"};
+constexpr std::array<const char*, 4> kOrientNames = {"N", "E", "S", "W"};
+constexpr std::array<StampMarkerType, 7> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
+    StampMarkerType::CraftingStation, StampMarkerType::DungeonPortal, StampMarkerType::Interactive, StampMarkerType::Custom};
+
+// Merge keys for settings typed or dragged in panels (one undo step per field edit).
+constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
+              kKeyMarker = 0x53540100;
+
+bool isRampShape(VoxelShape s) { return s == VoxelShape::Ramp || s == VoxelShape::InnerCorner || s == VoxelShape::OuterCorner; }
+
+// Uphill direction of a ramp facing `o` (x, z): a north ramp is full height on its north side.
+glm::vec2 uphill(Orientation o)
+{
+    switch (o)
+    {
+        case Orientation::North: return {0.0f, -1.0f};
+        case Orientation::East: return {1.0f, 0.0f};
+        case Orientation::South: return {0.0f, 1.0f};
+        default: return {-1.0f, 0.0f};
+    }
+}
+
+ImU32 modeColor(StampMode m)
+{
+    switch (m)
+    {
+        case StampMode::Place: return IM_COL32(110, 240, 110, 255);
+        case StampMode::Erase: return IM_COL32(250, 90, 80, 255);
+        case StampMode::Paint: return IM_COL32(110, 170, 255, 255);
+        case StampMode::Pick: return IM_COL32(255, 255, 255, 255);
+        case StampMode::Select: return IM_COL32(250, 220, 90, 255);
+        default: return IM_COL32(120, 220, 255, 255);
+    }
+}
+
+// Ends a merged edit when the widget that drove it lets go.
+void breakWhenDone(edit::StampDocument& doc)
+{
+    if (ImGui::IsItemDeactivatedAfterEdit()) doc.breakMerge();
+}
+
+std::pair<glm::ivec3, glm::ivec3> ordered(glm::ivec3 a, glm::ivec3 b) { return {glm::min(a, b), glm::max(a, b)}; }
+
+} // namespace
+
+// ---- scene -------------------------------------------------------------------------------------
+
+void StampScene::forget()
+{
+    m_chunks.clear();
+    m_valid = false;
+}
+
+void StampScene::clear(client::Renderer& r)
+{
+    for (const auto& [c, lights] : m_chunks) r.uploadMesh(c, ChunkMesh{});
+    forget();
+}
+
+void StampScene::mesh(const VoxelSampler& sampler, ChunkCoord c, client::Renderer& r, const BlockRegistry& blocks)
+{
+    const i32 scanAbove = std::max(64, m_size.y + 8);
+    const ChunkMesh m = meshChunk(MeshInput::fromSampler(sampler, blocks, c, scanAbove), blocks);
+    r.uploadMesh(c, m);
+    if (m.empty()) m_chunks.erase(c);
+    else m_chunks[c] = m.lights;
+}
+
+void StampScene::update(const VoxelSampler& sampler, const edit::StampState& s, u64 revision, i32 lo, i32 hi, client::Renderer& r, const BlockRegistry& blocks)
+{
+    if (m_valid && revision == m_revision && lo == m_lo && hi == m_hi) return;
+    const glm::ivec3 size = s.body.size;
+    std::vector<ChunkCoord> dirty;
+    if (!m_valid || size != m_size || lo != m_lo || hi != m_hi)
+    {
+        clear(r);
+        m_size = size;
+        dirty = edit::stampChunks(size);
+    }
+    else if (s.body.voxels != m_voxels)
+    {
+        // Every chunk column next to a changed cell: neighbours change faces and ambient
+        // occlusion, and blocks above change sky light all the way down.
+        std::unordered_set<u64> columns;
+        for (size_t i = 0; i < s.body.voxels.size(); ++i)
+        {
+            if (s.body.voxels[i] == m_voxels[i]) continue;
+            const i32 x = static_cast<i32>(i % static_cast<size_t>(size.x));
+            const i32 z = static_cast<i32>((i / static_cast<size_t>(size.x)) % static_cast<size_t>(size.z));
+            for (i32 dz = -1; dz <= 1; ++dz)
+                for (i32 dx = -1; dx <= 1; ++dx)
+                {
+                    const i32 cx = floorDiv(x + dx, kChunkSize), cz = floorDiv(z + dz, kChunkSize);
+                    columns.insert((static_cast<u64>(static_cast<u32>(cx)) << 32) | static_cast<u32>(cz));
+                }
+        }
+        const i32 topChunk = (size.y - 1) / kChunkSize;
+        const i32 maxCx = (size.x - 1) / kChunkSize, maxCz = (size.z - 1) / kChunkSize;
+        for (u64 key : columns)
+        {
+            const i32 cx = static_cast<i32>(static_cast<u32>(key >> 32)), cz = static_cast<i32>(static_cast<u32>(key));
+            if (cx < 0 || cz < 0 || cx > maxCx || cz > maxCz) continue;
+            for (i32 cy = 0; cy <= topChunk; ++cy) dirty.push_back({cx, cy, cz});
+        }
+    }
+    for (const auto& c : dirty) mesh(sampler, c, r, blocks);
+    m_voxels = s.body.voxels;
+    m_lo = lo;
+    m_hi = hi;
+    m_revision = revision;
+    m_valid = true;
+}
+
+void StampScene::showChunks(const VoxelSampler& sampler, const std::vector<ChunkCoord>& chunks, client::Renderer& r, const BlockRegistry& blocks)
+{
+    clear(r);
+    m_size = glm::ivec3(64);
+    for (const auto& c : chunks) mesh(sampler, c, r, blocks);
+    m_valid = false; // editing remeshes everything when it comes back
+}
+
+void StampScene::appendLights(const BlockRegistry& blocks, glm::vec3 eye, float time, std::vector<client::GpuPointLight>& out) const
+{
+    std::vector<std::pair<float, MeshLight>> cands;
+    for (const auto& [c, lights] : m_chunks)
+        for (const auto& l : lights)
+        {
+            const glm::vec3 d = l.position - eye;
+            cands.emplace_back(glm::dot(d, d), l);
+        }
+    std::sort(cands.begin(), cands.end(), [](const auto& a, const auto& b)
+    { return a.first < b.first; });
+    for (const auto& [d2, l] : cands)
+    {
+        if (out.size() >= client::kMaxPointLights) break;
+        const auto& def = blocks.def(l.material);
+        if (!def.light) continue;
+        const auto& L = *def.light;
+        const float phase = l.position.x * 12.9898f + l.position.z * 78.233f;
+        const float wobble = 0.5f + 0.5f * std::sin(time * 11.0f + phase) * std::sin(time * 6.7f + phase * 0.37f);
+        client::GpuPointLight g{};
+        g.posRadius[0] = l.position.x;
+        g.posRadius[1] = l.position.y;
+        g.posRadius[2] = l.position.z;
+        g.posRadius[3] = L.radius;
+        g.colorIntensity[0] = L.color[0];
+        g.colorIntensity[1] = L.color[1];
+        g.colorIntensity[2] = L.color[2];
+        g.colorIntensity[3] = L.intensity * (1.0f - L.flicker * 0.45f * wobble);
+        out.push_back(g);
+    }
+}
+
+// ---- files -------------------------------------------------------------------------------------
+
+StampTool::StampTool(const GameContent& c) : DocumentTool(c.blockRegistry), content(&c)
+{
+    if (auto stone = c.blockRegistry.find("stone")) block = *stone;
+    newDocument();
+}
+
+std::filesystem::path StampTool::suggestedPath(const vfs::WorkspacePaths& p) const
+{
+    const std::string id = doc.state().meta.id.empty() ? "untitled" : doc.state().meta.id;
+    return folder(p) / id / (id + ".stamp.json");
+}
+
+void StampTool::resetView()
+{
+    const glm::ivec3 size = doc.size();
+    cutLayer = std::max(0, size.y - 1);
+    solo = false;
+    hasSelection = false;
+    pasting = false;
+    selectedMarker = -1;
+    highlight.reset();
+    m_dragging = false;
+    m_lastStrokeCell.reset();
+    m_resize = size;
+    m_shift = glm::ivec3(0);
+    m_issuesRevision = ~0ull;
+    m_previewOn = false;
+}
+
+void StampTool::newDocument()
+{
+    doc.newStamp("untitled", {9, 6, 9});
+    path.clear();
+    resetView();
+}
+
+std::string StampTool::openFile(const std::filesystem::path& file)
+{
+    std::vector<u8> bytes;
+    if (!readFileBytes(file, bytes)) return "can't read " + file.string();
+    // A body_file sits next to the JSON: give the loader a VFS over that folder.
+    vfs::Vfs local;
+    local.mount("assets", std::make_unique<vfs::LooseFileSource>(file.parent_path()));
+    const std::string text(bytes.begin(), bytes.end());
+    if (auto err = doc.open(text, &local, "assets:/" + file.filename().string()); !err.empty()) return err;
+    path = file;
+    resetView();
+    return {};
+}
+
+std::string StampTool::saveFile(const std::filesystem::path& file)
+{
+    const auto saved = doc.save();
+    if (!saved.error.empty()) return saved.error;
+    if (saved.binary())
+        if (auto err = writeFileAtomic(file.parent_path() / saved.bodyFile, saved.body); !err.empty()) return err;
+    if (auto err = writeFileAtomic(file, saved.json); !err.empty()) return err;
+    doc.markSaved();
+    path = file;
+    return {};
+}
+
+bool StampTool::focusBounds(glm::vec3& lo, glm::vec3& hi) const
+{
+    if (m_previewOn && m_preview.ready())
+    {
+        lo = m_preview.boundsMin() - glm::vec3(4.0f);
+        hi = m_preview.boundsMax() + glm::vec3(4.0f);
+        return true;
+    }
+    lo = glm::vec3(0.0f);
+    hi = glm::vec3(doc.size());
+    return true;
+}
+
+// ---- brushes -----------------------------------------------------------------------------------
+
+Voxel StampTool::ink() const
+{
+    if (inkKind == StampInk::Air) return Voxel::air();
+    if (inkKind == StampInk::Keep) return kStampKeepVoxel;
+    const auto& def = content->blockRegistry.def(block);
+    VoxelShape s = shape;
+    if ((s == VoxelShape::Partial && !def.allowPartial) || (isRampShape(s) && !def.allowRamp) || def.render != BlockRender::Cube) s = VoxelShape::Full;
+    return Voxel::make(block, s, s == VoxelShape::Partial ? height : HeightLevel::Full, orient);
+}
+
+std::optional<glm::ivec3> StampTool::cursorCell(const edit::StampPick& pick) const
+{
+    if (!pick.hit) return std::nullopt;
+    glm::ivec3 c;
+    switch (mode)
+    {
+        case StampMode::Erase:
+        case StampMode::Paint:
+        case StampMode::Pick:
+            if (pick.voxel) c = pick.cell;
+            else if (brush != StampBrush::Voxel && mode != StampMode::Pick) c = pick.place();
+            else return std::nullopt;
+            break;
+        case StampMode::Select: c = pick.voxel ? pick.cell : pick.place(); break;
+        default: c = pick.place(); break;
+    }
+    if (!doc.inside(c)) return std::nullopt;
+    return c;
+}
+
+void StampTool::applyClick(EditorContext& ctx, const edit::StampPick& pick)
+{
+    const auto cell = cursorCell(pick);
+    if (!cell) return;
+    const glm::ivec3 c = *cell;
+    switch (mode)
+    {
+        case StampMode::Place:
+            if (brush == StampBrush::Flood) doc.floodFillLayer(c, ink());
+            else doc.setVoxel(c, ink());
+            break;
+        case StampMode::Erase:
+            if (brush == StampBrush::Flood) doc.floodFillLayer(c, kStampKeepVoxel);
+            else doc.setVoxel(c, kStampKeepVoxel, m_strokeKey);
+            break;
+        case StampMode::Paint:
+        {
+            if (inkKind != StampInk::Block) break;
+            const Voxel v = doc.at(c);
+            if (brush == StampBrush::Flood)
+            {
+                if (v != kStampKeepVoxel && !v.isEmpty()) doc.floodFillLayer(c, Voxel::make(block, v.shape(), v.height(), v.orientation()));
+            }
+            else doc.paint(c, c, block, m_strokeKey);
+            break;
+        }
+        case StampMode::Pick:
+        {
+            const Voxel v = doc.at(c);
+            if (v == kStampKeepVoxel) inkKind = StampInk::Keep;
+            else if (v.isEmpty()) inkKind = StampInk::Air;
+            else
+            {
+                inkKind = StampInk::Block;
+                block = v.material();
+                shape = v.shape();
+                if (shape == VoxelShape::Partial) height = v.height();
+                orient = v.orientation();
+            }
+            mode = StampMode::Place;
+            ctx.status(std::format("Picked {}", inkKind == StampInk::Block ? content->blockRegistry.def(block).name : (inkKind == StampInk::Air ? "air" : "keep terrain")));
+            break;
+        }
+        case StampMode::Marker:
+            if (ImGui::GetIO().KeyShift && selectedMarker >= 0 && selectedMarker < static_cast<int>(doc.state().meta.markers.size()))
+            {
+                StampMarker m = doc.state().meta.markers[static_cast<size_t>(selectedMarker)];
+                m.pos = c;
+                doc.setMarker(static_cast<size_t>(selectedMarker), m);
+            }
+            else if (doc.addMarker({kMarkerTypes[static_cast<size_t>(markerType)], c, markerTag}))
+                selectedMarker = static_cast<int>(doc.state().meta.markers.size()) - 1;
+            break;
+        case StampMode::Door:
+        {
+            StampMeta m = doc.state().meta;
+            if (!m.room)
+            {
+                ctx.status("Doorways are for dungeon rooms: set the type to dungeon_room first");
+                break;
+            }
+            m.room->doors.push_back({c, orient});
+            doc.setMeta(m);
+            break;
+        }
+        case StampMode::Anchor:
+        {
+            StampMeta m = doc.state().meta;
+            m.anchor = c;
+            doc.setMeta(m);
+            break;
+        }
+        default: break;
+    }
+}
+
+void StampTool::applyDrag(glm::ivec3 a, glm::ivec3 b)
+{
+    if (mode == StampMode::Paint)
+    {
+        if (inkKind == StampInk::Block) doc.paint(a, b, block);
+        return;
+    }
+    if (mode != StampMode::Place && mode != StampMode::Erase) return;
+    const Voxel v = mode == StampMode::Erase ? kStampKeepVoxel : ink();
+    if (brush == StampBrush::Line) doc.line(a, b, v);
+    else doc.fillBox(a, b, v, brush == StampBrush::HollowBox);
+}
+
+void StampTool::shortcuts(EditorContext& ctx)
+{
+    const ImGuiIO& io = ImGui::GetIO();
+    if (io.WantTextInput) return;
+    if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
+    {
+        pasting = false;
+        m_dragging = false;
+        hasSelection = false;
+    }
+    if (m_previewOn) return;
+    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+    {
+        const int dir = io.KeyShift ? 3 : 1;
+        if (pasting) clipboard = edit::rotateClipboard(clipboard, dir);
+        else orient = static_cast<Orientation>((static_cast<int>(orient) + dir) % 4);
+    }
+    if (!io.KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+    {
+        constexpr std::array<std::pair<ImGuiKey, StampMode>, 8> keys = {{{ImGuiKey_1, StampMode::Place}, {ImGuiKey_2, StampMode::Erase},
+            {ImGuiKey_3, StampMode::Paint}, {ImGuiKey_4, StampMode::Pick}, {ImGuiKey_5, StampMode::Select}, {ImGuiKey_6, StampMode::Marker},
+            {ImGuiKey_7, StampMode::Door}, {ImGuiKey_8, StampMode::Anchor}}};
+        for (const auto& [k, m] : keys)
+            if (ImGui::IsKeyPressed(k, false)) mode = m;
+    }
+    if (ImGui::IsKeyPressed(ImGuiKey_PageUp)) cutLayer = std::min(cutLayer + 1, doc.size().y - 1);
+    if (ImGui::IsKeyPressed(ImGuiKey_PageDown)) cutLayer = std::max(cutLayer - 1, 0);
+    if (io.KeyCtrl && hasSelection && ImGui::IsKeyPressed(ImGuiKey_C, false))
+    {
+        clipboard = doc.copy(selA, selB);
+        ctx.status(std::format("Copied {} x {} x {}", clipboard.size.x, clipboard.size.y, clipboard.size.z));
+    }
+    if (io.KeyCtrl && hasSelection && ImGui::IsKeyPressed(ImGuiKey_X, false)) doc.cut(selA, selB, clipboard);
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false) && !clipboard.empty()) pasting = true;
+    if (hasSelection && ImGui::IsKeyPressed(ImGuiKey_Delete, false)) doc.fillBox(selA, selB, kStampKeepVoxel);
+}
+
+// ---- viewport ----------------------------------------------------------------------------------
+
+void StampTool::drawViewport(EditorContext& ctx)
+{
+    shortcuts(ctx);
+    const auto& s = doc.state();
+    const glm::ivec3 size = doc.size();
+
+    if (m_previewOn)
+    {
+        if (m_preview.ready())
+        {
+            wireAabb(ctx, m_preview.boundsMin(), m_preview.boundsMax(), IM_COL32(240, 220, 140, 160));
+            label(ctx, m_preview.boundsMax() + glm::vec3(0.0f, 0.5f, 0.0f), IM_COL32(240, 220, 140, 255),
+                std::format("{} (turned {} deg)", s.meta.id, m_preview.placement().rotation * 90).c_str());
+        }
+        return;
+    }
+
+    // Bounds and the layer being worked on.
+    wireAabb(ctx, glm::vec3(0.0f), glm::vec3(size), IM_COL32(240, 220, 140, 200));
+    const i32 L = cutLayer;
+    const float ly = static_cast<float>(L);
+    if (showLayerCells && size.x * size.z <= 128 * 128)
+    {
+        for (i32 x = 0; x <= size.x; ++x) wireLine(ctx, {x, ly, 0}, {x, ly, size.z}, IM_COL32(150, 190, 255, 40), 1.0f);
+        for (i32 z = 0; z <= size.z; ++z) wireLine(ctx, {0, ly, z}, {size.x, ly, z}, IM_COL32(150, 190, 255, 40), 1.0f);
+        for (i32 z = 0; z < size.z; ++z)
+            for (i32 x = 0; x < size.x; ++x)
+                if (doc.at({x, L, z}) == Voxel::air())
+                    fillQuadY(ctx, ly + 0.02f, {x + 0.1f, z + 0.1f}, {x + 0.9f, z + 0.9f}, IM_COL32(255, 150, 60, 60));
+    }
+    label(ctx, {static_cast<float>(size.x) + 0.3f, ly, 0.0f}, IM_COL32(150, 190, 255, 220), std::format("layer {}{}", L, solo ? " (solo)" : "").c_str());
+
+    // Anchor, markers, doors.
+    const glm::vec3 anchor = glm::vec3(s.meta.anchor);
+    wireAabb(ctx, anchor + glm::vec3(0.3f, 0.0f, 0.3f), anchor + glm::vec3(0.7f, 0.1f, 0.7f), IM_COL32(255, 255, 255, 230));
+    label(ctx, anchor + glm::vec3(0.5f, 0.0f, 0.5f), IM_COL32(255, 255, 255, 230), "anchor");
+    for (size_t i = 0; i < s.meta.markers.size(); ++i)
+    {
+        const auto& m = s.meta.markers[i];
+        const bool sel = static_cast<int>(i) == selectedMarker;
+        const ImU32 col = sel ? IM_COL32(255, 255, 120, 255) : IM_COL32(120, 220, 255, 230);
+        const glm::vec3 p = glm::vec3(m.pos);
+        wireAabb(ctx, p + glm::vec3(0.2f), p + glm::vec3(0.8f), col, sel ? 2.5f : 1.5f);
+        label(ctx, p + glm::vec3(0.5f, 1.0f, 0.5f), col, std::format("{} {}", edit::markerTypeName(m.type), m.tag).c_str());
+    }
+    if (s.meta.room)
+        for (const auto& d : s.meta.room->doors)
+        {
+            const bool alongX = d.dir == Orientation::North || d.dir == Orientation::South;
+            const glm::vec3 p = glm::vec3(d.pos);
+            const glm::vec3 lo = alongX ? p - glm::vec3(1, 0, 0) : p - glm::vec3(0, 0, 1);
+            const glm::vec3 hi = (alongX ? p + glm::vec3(2, 3, 1) : p + glm::vec3(1, 3, 2));
+            wireAabb(ctx, lo, hi, IM_COL32(120, 255, 160, 230), 2.0f);
+            const glm::vec2 u = uphill(d.dir);
+            const glm::vec3 c = p + glm::vec3(0.5f, 0.05f, 0.5f);
+            wireLine(ctx, c, c + glm::vec3(u.x, 0.0f, u.y) * 1.5f, IM_COL32(120, 255, 160, 255), 2.5f);
+            label(ctx, p + glm::vec3(0.5f, 3.2f, 0.5f), IM_COL32(120, 255, 160, 255), std::format("door {}", kOrientNames[static_cast<size_t>(d.dir)]).c_str());
+        }
+    if (highlight)
+    {
+        const float pulse = 0.5f + 0.5f * std::sin(static_cast<float>(ImGui::GetTime()) * 6.0f);
+        wireAabb(ctx, glm::vec3(*highlight) - 0.05f, glm::vec3(*highlight) + 1.05f, IM_COL32(255, 60, 60, static_cast<int>(120 + 135 * pulse)), 3.0f);
+    }
+    if (hasSelection)
+    {
+        auto [lo, hi] = ordered(selA, selB);
+        wireAabb(ctx, glm::vec3(lo) - 0.02f, glm::vec3(hi) + 1.02f, IM_COL32(250, 220, 90, 255), 2.5f);
+        const glm::ivec3 e = hi - lo + 1;
+        label(ctx, glm::vec3(hi) + glm::vec3(1.1f, 1.0f, 0.0f), IM_COL32(250, 220, 90, 255), std::format("{} x {} x {}", e.x, e.y, e.z).c_str());
+    }
+
+    // The cursor.
+    m_pick = {};
+    if (ctx.viewportMouse && ctx.camera)
+    {
+        const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+        m_pick = edit::pickStamp(s, ray.origin, ray.dir, minLayer(), maxLayer());
+    }
+    const bool alt = ImGui::GetIO().KeyAlt;
+    if (pasting)
+    {
+        const glm::ivec3 at = m_pick.hit ? m_pick.place() : glm::ivec3(0);
+        if (m_pick.hit)
+        {
+            wireAabb(ctx, glm::vec3(at), glm::vec3(at + clipboard.size), IM_COL32(240, 120, 255, 255), 2.0f);
+            label(ctx, glm::vec3(at) + glm::vec3(0.0f, static_cast<float>(clipboard.size.y) + 0.3f, 0.0f), IM_COL32(240, 120, 255, 255),
+                "paste: click to place, R turns, Esc cancels");
+            if (ctx.view.mouseClicked && !alt)
+            {
+                doc.paste(clipboard, at);
+                if (!ImGui::GetIO().KeyShift) pasting = false; // Shift: keep stamping
+            }
+        }
+        return;
+    }
+
+    const auto cell = cursorCell(m_pick);
+    const bool dragBrush = mode == StampMode::Select ||
+        ((mode == StampMode::Place || mode == StampMode::Erase || mode == StampMode::Paint) &&
+            (brush == StampBrush::Line || brush == StampBrush::Box || brush == StampBrush::HollowBox));
+    if (cell)
+    {
+        const glm::vec3 c = glm::vec3(*cell);
+        wireAabb(ctx, c - 0.01f, c + 1.01f, modeColor(mode), 2.0f);
+        if (mode == StampMode::Place && inkKind == StampInk::Block && isRampShape(ink().shape()))
+        {
+            const glm::vec2 u = uphill(orient);
+            const glm::vec3 m = c + glm::vec3(0.5f, 1.02f, 0.5f);
+            wireLine(ctx, m - glm::vec3(u.x, 0, u.y) * 0.4f, m + glm::vec3(u.x, 0, u.y) * 0.4f, IM_COL32(255, 255, 255, 255), 2.5f);
+            label(ctx, m + glm::vec3(u.x, 0, u.y) * 0.5f, IM_COL32(255, 255, 255, 255), "up");
+        }
+        if (mode == StampMode::Door) label(ctx, c + glm::vec3(0.5f, 1.2f, 0.5f), modeColor(mode), std::format("door facing {}", kOrientNames[static_cast<size_t>(orient)]).c_str());
+    }
+    glm::ivec3& dragEnd = m_dragEnd;
+    if (cell) dragEnd = *cell;
+
+    if (ctx.view.mouseClicked && !alt && cell)
+    {
+        if (dragBrush)
+        {
+            m_dragging = true;
+            m_dragStart = *cell;
+            dragEnd = *cell;
+        }
+        else
+        {
+            static u64 strokes = 0;
+            m_strokeKey = 0x5354524B00000000ull + ++strokes;
+            applyClick(ctx, m_pick);
+            m_lastStrokeCell = (brush == StampBrush::Voxel && (mode == StampMode::Erase || mode == StampMode::Paint)) ? cell : std::nullopt;
+        }
+    }
+    const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
+    if (m_lastStrokeCell && down && cell && *cell != *m_lastStrokeCell)
+    {
+        applyClick(ctx, m_pick); // drag-erase / drag-paint: one undo step per stroke
+        m_lastStrokeCell = cell;
+    }
+    if (m_dragging)
+    {
+        auto [lo, hi] = ordered(m_dragStart, dragEnd);
+        if (mode == StampMode::Select)
+        {
+            hasSelection = true;
+            selA = m_dragStart;
+            selB = dragEnd;
+        }
+        else if (brush == StampBrush::Line)
+            wireLine(ctx, glm::vec3(m_dragStart) + 0.5f, glm::vec3(dragEnd) + 0.5f, modeColor(mode), 3.0f);
+        else
+        {
+            wireAabb(ctx, glm::vec3(lo), glm::vec3(hi) + 1.0f, modeColor(mode), 2.5f);
+            const glm::ivec3 e = hi - lo + 1;
+            label(ctx, glm::vec3(hi) + glm::vec3(1.1f, 1.0f, 0.0f), modeColor(mode), std::format("{} x {} x {}", e.x, e.y, e.z).c_str());
+        }
+    }
+    if (!down)
+    {
+        if (m_dragging && mode != StampMode::Select) applyDrag(m_dragStart, dragEnd);
+        m_dragging = false;
+        if (m_lastStrokeCell) doc.breakMerge();
+        m_lastStrokeCell.reset();
+    }
+}
+
+void StampTool::sceneReset()
+{
+    m_scene.forget();
+    m_previewShown = 0;
+}
+
+void StampTool::buildScene(EditorContext& ctx, client::FrameView& view)
+{
+    if (!ctx.renderer) return;
+    client::Renderer& r = *ctx.renderer;
+    const BlockRegistry& blocks = content->blockRegistry;
+    if (m_previewOn && m_preview.ready())
+    {
+        if (m_previewShown != m_previewBuild)
+        {
+            m_scene.showChunks(m_preview.sampler(), m_preview.chunks(), r, blocks);
+            m_previewShown = m_previewBuild;
+        }
+    }
+    else
+    {
+        if (m_previewShown != 0)
+        {
+            m_scene.clear(r);
+            m_previewShown = 0;
+        }
+        const edit::StampVoxelSampler sampler(doc.state(), minLayer(), maxLayer());
+        m_scene.update(sampler, doc.state(), doc.revision(), minLayer(), maxLayer(), r, blocks);
+    }
+    m_scene.appendLights(blocks, view.cameraPos, view.time, view.lights);
+}
+
+// ---- panels ------------------------------------------------------------------------------------
+
+void StampTool::drawPanels(EditorContext& ctx)
+{
+    cutLayer = std::clamp(cutLayer, 0, std::max(0, doc.size().y - 1));
+    drawToolbar(ctx);
+    drawBlocks(ctx);
+    drawLayers(ctx);
+    drawRegion(ctx);
+    drawSettings(ctx);
+    drawMarkers(ctx);
+    drawProblems(ctx);
+    drawPreview(ctx);
+}
+
+void StampTool::drawToolbar(EditorContext&)
+{
+    if (ImGui::Begin("Stamp Tools"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        constexpr std::array<std::pair<const char*, StampMode>, 8> modes = {{{"Place", StampMode::Place}, {"Erase", StampMode::Erase},
+            {"Paint", StampMode::Paint}, {"Pick", StampMode::Pick}, {"Select", StampMode::Select}, {"Marker", StampMode::Marker},
+            {"Door", StampMode::Door}, {"Anchor", StampMode::Anchor}}};
+        for (size_t i = 0; i < modes.size(); ++i)
+        {
+            if (i % 4 != 0) ImGui::SameLine();
+            if (ImGui::RadioButton(std::format("{} ({})", modes[i].first, i + 1).c_str(), mode == modes[i].second)) mode = modes[i].second;
+        }
+        ImGui::SeparatorText("Brush");
+        constexpr std::array<std::pair<const char*, StampBrush>, 5> brushes = {
+            {{"Voxel", StampBrush::Voxel}, {"Line", StampBrush::Line}, {"Box", StampBrush::Box}, {"Hollow box", StampBrush::HollowBox}, {"Flood (layer)", StampBrush::Flood}}};
+        for (size_t i = 0; i < brushes.size(); ++i)
+        {
+            if (i % 3 != 0) ImGui::SameLine();
+            if (ImGui::RadioButton(brushes[i].first, brush == brushes[i].second)) brush = brushes[i].second;
+        }
+        ImGui::EndDisabled();
+        ImGui::Separator();
+        switch (mode)
+        {
+            case StampMode::Place: ImGui::TextWrapped("Click to place. Line and box brushes: drag from corner to corner. R turns ramps."); break;
+            case StampMode::Erase: ImGui::TextWrapped("Click or drag over blocks to set them back to \"keep terrain\"."); break;
+            case StampMode::Paint: ImGui::TextWrapped("Changes the block of existing cells and keeps their shapes."); break;
+            case StampMode::Pick: ImGui::TextWrapped("Click a block to take its block, shape and orientation."); break;
+            case StampMode::Select: ImGui::TextWrapped("Drag a box. Ctrl+C / Ctrl+X / Ctrl+V, Delete, or the Region panel."); break;
+            case StampMode::Marker: ImGui::TextWrapped("Click to add a marker (Markers panel). Shift+click moves the selected one."); break;
+            case StampMode::Door: ImGui::TextWrapped("Dungeon rooms: click the bottom centre of a 3 x 3 opening; R sets the side it faces."); break;
+            case StampMode::Anchor: ImGui::TextWrapped("Click the cell that sits on the terrain surface."); break;
+        }
+        if (m_pick.hit) ImGui::TextDisabled("cursor %d, %d, %d%s", m_pick.cell.x, m_pick.cell.y, m_pick.cell.z, m_pick.voxel ? "" : " (floor)");
+    }
+    ImGui::End();
+}
+
+void StampTool::drawBlocks(EditorContext&)
+{
+    if (ImGui::Begin("Blocks"))
+    {
+        if (ImGui::RadioButton("Block", inkKind == StampInk::Block)) inkKind = StampInk::Block;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Air (carve)", inkKind == StampInk::Air)) inkKind = StampInk::Air;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Keep terrain", inkKind == StampInk::Keep)) inkKind = StampInk::Keep;
+
+        const auto& def = content->blockRegistry.def(block);
+        ImGui::SeparatorText("Shape");
+        const bool cube = def.render == BlockRender::Cube;
+        auto shapeButton = [&](const char* name, VoxelShape s, bool allowed)
+        {
+            ImGui::BeginDisabled(!allowed);
+            if (ImGui::RadioButton(name, shape == s)) shape = s;
+            ImGui::EndDisabled();
+        };
+        shapeButton("Full", VoxelShape::Full, true);
+        ImGui::SameLine();
+        shapeButton("Partial", VoxelShape::Partial, cube && def.allowPartial);
+        ImGui::SameLine();
+        shapeButton("Ramp", VoxelShape::Ramp, cube && def.allowRamp);
+        shapeButton("Inner corner", VoxelShape::InnerCorner, cube && def.allowRamp);
+        ImGui::SameLine();
+        shapeButton("Outer corner", VoxelShape::OuterCorner, cube && def.allowRamp);
+        if (shape == VoxelShape::Partial)
+        {
+            constexpr std::array<std::pair<const char*, HeightLevel>, 3> hs = {{{"25%", HeightLevel::Quarter}, {"50%", HeightLevel::Half}, {"75%", HeightLevel::ThreeQuarter}}};
+            for (size_t i = 0; i < hs.size(); ++i)
+            {
+                if (i) ImGui::SameLine();
+                if (ImGui::RadioButton(hs[i].first, height == hs[i].second)) height = hs[i].second;
+            }
+        }
+        if (isRampShape(shape))
+        {
+            ImGui::TextUnformatted("Faces (R):");
+            for (size_t i = 0; i < 4; ++i)
+            {
+                ImGui::SameLine();
+                if (ImGui::RadioButton(kOrientNames[i], orient == static_cast<Orientation>(i))) orient = static_cast<Orientation>(i);
+            }
+        }
+        if (inkKind == StampInk::Block && ink().shape() != shape) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "%s only places full blocks", def.name.c_str());
+
+        ImGui::SeparatorText("Block");
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "filter", m_blockFilter, sizeof(m_blockFilter));
+        if (ImGui::BeginChild("##blocks", ImVec2(0, 0), ImGuiChildFlags_Borders))
+        {
+            for (const auto& b : content->blocks)
+            {
+                if (b.id == 0) continue;
+                if (m_blockFilter[0] && b.name.find(m_blockFilter) == std::string::npos) continue;
+                ImGui::PushID(b.id);
+                const u32 c = b.debugColor;
+                ImGui::ColorButton("##c", ImVec4(((c >> 24) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, 1.0f),
+                    ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14, 14));
+                ImGui::SameLine();
+                if (ImGui::Selectable(b.name.c_str(), inkKind == StampInk::Block && block == b.id))
+                {
+                    block = b.id;
+                    inkKind = StampInk::Block;
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+    }
+    ImGui::End();
+}
+
+void StampTool::drawLayers(EditorContext&)
+{
+    if (ImGui::Begin("Layers"))
+    {
+        const i32 top = std::max(0, doc.size().y - 1);
+        ImGui::SliderInt("Top layer", &cutLayer, 0, top);
+        ImGui::SameLine();
+        ImGui::TextDisabled("PgUp/PgDn");
+        ImGui::Checkbox("Solo (only this layer)", &solo);
+        ImGui::Checkbox("Show the layer's cells (orange = carved air)", &showLayerCells);
+        if (ImGui::Button("Show all")) cutLayer = top, solo = false;
+    }
+    ImGui::End();
+}
+
+void StampTool::drawRegion(EditorContext& ctx)
+{
+    if (ImGui::Begin("Region"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        if (ImGui::Button("Select all"))
+        {
+            hasSelection = true;
+            selA = glm::ivec3(0);
+            selB = doc.size() - 1;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Select none")) hasSelection = false;
+        if (hasSelection)
+        {
+            ImGui::InputInt3("From", &selA.x);
+            ImGui::InputInt3("To", &selB.x);
+            selA = glm::clamp(selA, glm::ivec3(0), doc.size() - 1);
+            selB = glm::clamp(selB, glm::ivec3(0), doc.size() - 1);
+            if (ImGui::Button("Copy")) clipboard = doc.copy(selA, selB);
+            ImGui::SameLine();
+            if (ImGui::Button("Cut")) doc.cut(selA, selB, clipboard);
+            ImGui::SameLine();
+            if (ImGui::Button("Clear (keep terrain)")) doc.fillBox(selA, selB, kStampKeepVoxel);
+            if (ImGui::Button("Fill")) doc.fillBox(selA, selB, ink());
+            ImGui::SameLine();
+            if (ImGui::Button("Fill hollow")) doc.fillBox(selA, selB, ink(), true);
+            ImGui::SameLine();
+            if (ImGui::Button("Paint")) doc.paint(selA, selB, block);
+            if (ImGui::Button("Turn right")) doc.transformRegion(selA, selB, 1);
+            ImGui::SameLine();
+            if (ImGui::Button("Turn left")) doc.transformRegion(selA, selB, 3);
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror E-W")) doc.transformRegion(selA, selB, 0, 1);
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror N-S")) doc.transformRegion(selA, selB, 0, 2);
+        }
+        else ImGui::TextDisabled("Drag in Select mode (5) to pick a region.");
+        ImGui::SeparatorText("Clipboard");
+        if (clipboard.empty()) ImGui::TextDisabled("empty");
+        else
+        {
+            ImGui::Text("%d x %d x %d, %zu markers", clipboard.size.x, clipboard.size.y, clipboard.size.z, clipboard.markers.size());
+            if (ImGui::Button("Paste (Ctrl+V)")) pasting = true;
+            ImGui::SameLine();
+            if (ImGui::Button("Turn")) clipboard = edit::rotateClipboard(clipboard, 1);
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror E-W##clip")) clipboard = edit::mirrorClipboard(clipboard, true);
+            ImGui::SameLine();
+            if (ImGui::Button("Mirror N-S##clip")) clipboard = edit::mirrorClipboard(clipboard, false);
+        }
+        ImGui::EndDisabled();
+        (void)ctx;
+    }
+    ImGui::End();
+}
+
+void StampTool::drawSettings(EditorContext& ctx)
+{
+    if (ImGui::Begin("Stamp"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        StampMeta m = doc.state().meta;
+        std::snprintf(m_idBuf, sizeof(m_idBuf), "%s", m.id.c_str());
+        if (ImGui::InputText("Id", m_idBuf, sizeof(m_idBuf)))
+        {
+            m.id = m_idBuf;
+            doc.setMeta(m, kKeyId);
+        }
+        breakWhenDone(doc);
+        if (ImGui::BeginCombo("Type", m.type.c_str()))
+        {
+            for (const char* t : kStampTypes)
+                if (ImGui::Selectable(t, m.type == t))
+                {
+                    m.type = t;
+                    if (m.isDungeonRoom() && !m.room) m.room = RoomInfo{"combat", {}};
+                    if (!m.isDungeonRoom()) m.room.reset();
+                    doc.setMeta(m);
+                }
+            ImGui::EndCombo();
+        }
+
+        ImGui::SeparatorText("Size");
+        const glm::ivec3 size = doc.size();
+        ImGui::Text("%d x %d x %d (x, y, z)", size.x, size.y, size.z);
+        ImGui::InputInt3("New size", &m_resize.x);
+        ImGui::InputInt3("Shift contents", &m_shift.x);
+        m_resize = glm::clamp(m_resize, glm::ivec3(1), glm::ivec3(edit::kMaxStampEdge));
+        if (ImGui::Button("Resize") && doc.resize(m_resize, m_shift))
+        {
+            m_shift = glm::ivec3(0);
+            cutLayer = doc.size().y - 1;
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Reset##size")) m_resize = size, m_shift = glm::ivec3(0);
+        const size_t cells = static_cast<size_t>(size.x) * static_cast<size_t>(size.y) * static_cast<size_t>(size.z);
+        ImGui::TextDisabled("%zu cells: saves as %s", cells, cells > edit::kStampTextLayerLimit ? "JSON + a .bqstamp body" : "JSON text layers");
+
+        ImGui::SeparatorText("Placement");
+        m = doc.state().meta;
+        if (ImGui::InputInt3("Anchor", &m.anchor.x)) doc.setMeta(m, kKeyAnchor);
+        breakWhenDone(doc);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Pick##anchor")) mode = StampMode::Anchor;
+        bool blendChanged = false;
+        blendChanged |= ImGui::SliderInt("Foundation depth", &m.blend.foundationDepth, 0, 16);
+        breakWhenDone(doc);
+        blendChanged |= ImGui::SliderInt("Leveling radius", &m.blend.levelingRadius, 0, 16);
+        breakWhenDone(doc);
+        blendChanged |= ImGui::Checkbox("Blend with ramps", &m.blend.useRamps);
+        if (ImGui::BeginCombo("Foundation block", m.blend.foundationBlock.empty() ? "(the stamp's bottom layer)" : m.blend.foundationBlock.c_str()))
+        {
+            if (ImGui::Selectable("(the stamp's bottom layer)", m.blend.foundationBlock.empty())) m.blend.foundationBlock.clear(), blendChanged = true;
+            for (const auto& b : content->blocks)
+                if (b.id != 0 && b.render == BlockRender::Cube && ImGui::Selectable(b.name.c_str(), m.blend.foundationBlock == b.name))
+                    m.blend.foundationBlock = b.name, blendChanged = true;
+            ImGui::EndCombo();
+        }
+        if (blendChanged) doc.setMeta(m, kKeyBlend);
+
+        if (!m.isDungeonRoom())
+        {
+            bool placeChanged = false;
+            placeChanged |= ImGui::DragFloat("Weight", &m.placement.weight, 0.05f, 0.0f, 100.0f, "%.2f");
+            breakWhenDone(doc);
+            placeChanged |= ImGui::SliderInt("Max slope (m)", &m.placement.maxSlope, 0, 32);
+            breakWhenDone(doc);
+            ImGui::TextUnformatted("Biomes (none ticked = any):");
+            for (const auto& biome : content->worldgen.biomes)
+            {
+                auto it = std::find(m.placement.biomes.begin(), m.placement.biomes.end(), biome.name);
+                bool on = it != m.placement.biomes.end();
+                if (ImGui::Checkbox(biome.name.c_str(), &on))
+                {
+                    if (on) m.placement.biomes.push_back(biome.name);
+                    else m.placement.biomes.erase(it);
+                    placeChanged = true;
+                }
+            }
+            if (placeChanged) doc.setMeta(m, kKeyPlacement);
+        }
+        else if (m.room)
+        {
+            ImGui::SeparatorText("Dungeon room");
+            if (ImGui::BeginCombo("Role", m.room->role.c_str()))
+            {
+                for (const char* r : kRoomRoles)
+                    if (ImGui::Selectable(r, m.room->role == r))
+                    {
+                        m.room->role = r;
+                        doc.setMeta(m);
+                    }
+                ImGui::EndCombo();
+            }
+            int remove = -1;
+            for (size_t i = 0; i < m.room->doors.size(); ++i)
+            {
+                ImGui::PushID(static_cast<int>(i));
+                auto& d = m.room->doors[i];
+                ImGui::SetNextItemWidth(150);
+                bool changed = ImGui::InputInt3("##pos", &d.pos.x);
+                ImGui::SameLine();
+                int dir = static_cast<int>(d.dir);
+                ImGui::SetNextItemWidth(60);
+                if (ImGui::Combo("##dir", &dir, "N\0E\0S\0W\0")) d.dir = static_cast<Orientation>(dir), changed = true;
+                if (changed) doc.setMeta(m, kKeyRoom + i * 7);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("x")) remove = static_cast<int>(i);
+                ImGui::PopID();
+            }
+            if (remove >= 0)
+            {
+                m.room->doors.erase(m.room->doors.begin() + remove);
+                doc.setMeta(m);
+            }
+            if (ImGui::Button("Add doorway")) mode = StampMode::Door;
+        }
+        ImGui::EndDisabled();
+
+        ImGui::Separator();
+        if (ImGui::Button("Test in game")) testInGame(ctx);
+        ImGui::SameLine();
+        ImGui::TextDisabled(m.isDungeonRoom() ? "(walks its dungeon offline)" : "(an offline world of only this stamp)");
+    }
+    ImGui::End();
+}
+
+void StampTool::drawMarkers(EditorContext&)
+{
+    if (ImGui::Begin("Markers"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        const auto typeName = [](int i)
+        { return std::string(edit::markerTypeName(kMarkerTypes[static_cast<size_t>(i)])); };
+        if (ImGui::BeginCombo("New type", typeName(markerType).c_str()))
+        {
+            for (int i = 0; i < static_cast<int>(kMarkerTypes.size()); ++i)
+                if (ImGui::Selectable(typeName(i).c_str(), markerType == i)) markerType = i;
+            ImGui::EndCombo();
+        }
+        ImGui::InputText("New tag", markerTag, sizeof(markerTag));
+        if (ImGui::Button("Place markers (6)")) mode = StampMode::Marker;
+        ImGui::Separator();
+        const auto& markers = doc.state().meta.markers;
+        if (selectedMarker >= static_cast<int>(markers.size())) selectedMarker = -1;
+        for (size_t i = 0; i < markers.size(); ++i)
+        {
+            const auto& mk = markers[i];
+            if (ImGui::Selectable(std::format("{}  [{}, {}, {}]  {}##{}", edit::markerTypeName(mk.type), mk.pos.x, mk.pos.y, mk.pos.z, mk.tag, i).c_str(),
+                    selectedMarker == static_cast<int>(i)))
+                selectedMarker = static_cast<int>(i);
+        }
+        if (selectedMarker >= 0)
+        {
+            ImGui::SeparatorText("Selected");
+            StampMarker mk = markers[static_cast<size_t>(selectedMarker)];
+            const u64 key = kKeyMarker + static_cast<u64>(selectedMarker);
+            int type = static_cast<int>(std::find(kMarkerTypes.begin(), kMarkerTypes.end(), mk.type) - kMarkerTypes.begin());
+            if (ImGui::BeginCombo("Type", typeName(type).c_str()))
+            {
+                for (int i = 0; i < static_cast<int>(kMarkerTypes.size()); ++i)
+                    if (ImGui::Selectable(typeName(i).c_str(), type == i))
+                    {
+                        mk.type = kMarkerTypes[static_cast<size_t>(i)];
+                        doc.setMarker(static_cast<size_t>(selectedMarker), mk);
+                    }
+                ImGui::EndCombo();
+            }
+            if (ImGui::InputInt3("Position", &mk.pos.x)) doc.setMarker(static_cast<size_t>(selectedMarker), mk, key);
+            breakWhenDone(doc);
+            char tag[64];
+            std::snprintf(tag, sizeof(tag), "%s", mk.tag.c_str());
+            if (ImGui::InputText("Tag", tag, sizeof(tag)))
+            {
+                mk.tag = tag;
+                doc.setMarker(static_cast<size_t>(selectedMarker), mk, key + 0x1000);
+            }
+            breakWhenDone(doc);
+            if (ImGui::Button("Delete marker"))
+            {
+                doc.removeMarker(static_cast<size_t>(selectedMarker));
+                selectedMarker = -1;
+            }
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
+void StampTool::drawProblems(EditorContext& ctx)
+{
+    if (doc.revision() != m_issuesRevision)
+    {
+        m_issues = doc.validate();
+        m_issuesRevision = doc.revision();
+    }
+    if (ImGui::Begin(m_issues.empty() ? "Problems###StampProblems" : std::format("Problems ({})###StampProblems", m_issues.size()).c_str()))
+    {
+        if (m_issues.empty()) ImGui::TextDisabled("None: the game will load this stamp.");
+        for (size_t i = 0; i < m_issues.size(); ++i)
+        {
+            const auto& is = m_issues[i];
+            ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1, 0.55f, 0.45f, 1));
+            if (ImGui::Selectable(std::format("{}##{}", is.message, i).c_str(), is.pos && highlight == is.pos) && is.pos)
+            {
+                highlight = is.pos;
+                if (ctx.camera) ctx.camera->target = glm::vec3(*is.pos) + 0.5f;
+                if (is.pos->y > cutLayer || (solo && is.pos->y != cutLayer)) cutLayer = is.pos->y;
+            }
+            ImGui::PopStyleColor();
+        }
+        if (highlight && ImGui::SmallButton("Clear highlight")) highlight.reset();
+    }
+    ImGui::End();
+}
+
+void StampTool::drawPreview(EditorContext& ctx)
+{
+    if (ImGui::Begin("Terrain preview"))
+    {
+        ImGui::InputScalar("Seed", ImGuiDataType_U64, &m_previewOpts.seed);
+        if (ImGui::BeginCombo("Biome", m_previewOpts.biome.empty() ? "(any)" : m_previewOpts.biome.c_str()))
+        {
+            if (ImGui::Selectable("(any)", m_previewOpts.biome.empty())) m_previewOpts.biome.clear();
+            for (const auto& b : content->worldgen.biomes)
+                if (ImGui::Selectable(b.name.c_str(), m_previewOpts.biome == b.name)) m_previewOpts.biome = b.name;
+            ImGui::EndCombo();
+        }
+        ImGui::TextUnformatted("Turned:");
+        for (int r = 0; r < 4; ++r)
+        {
+            ImGui::SameLine();
+            if (ImGui::RadioButton(std::format("{}##rot", r * 90).c_str(), m_previewOpts.rotation == r)) m_previewOpts.rotation = r;
+        }
+        auto build = [&]
+        {
+            m_previewError = m_preview.build(doc.state(), content->worldgen, content->blockRegistry, m_previewOpts);
+            if (!m_previewError.empty())
+            {
+                m_previewOn = false;
+                ctx.status("Terrain preview: " + m_previewError);
+                return;
+            }
+            m_previewOn = true;
+            m_previewRevision = doc.revision();
+            ++m_previewBuild;
+            if (ctx.camera) ctx.camera->frame(m_preview.boundsMin() - glm::vec3(6.0f), m_preview.boundsMax() + glm::vec3(6.0f));
+        };
+        if (!m_previewOn)
+        {
+            if (ImGui::Button("Show on terrain")) build();
+        }
+        else
+        {
+            if (ImGui::Button("Refresh")) build();
+            ImGui::SameLine();
+            if (ImGui::Button("Back to editing"))
+            {
+                m_previewOn = false;
+                if (ctx.camera) ctx.camera->frame(glm::vec3(0.0f), glm::vec3(doc.size()));
+            }
+            if (m_preview.ready())
+            {
+                const auto& p = m_preview.placement();
+                ImGui::Text("at %d, %d (ground %d), turned %d deg", p.minX, p.minZ, p.groundY, p.rotation * 90);
+                if (doc.revision() != m_previewRevision) ImGui::TextColored(ImVec4(1, 0.8f, 0.3f, 1), "The stamp changed: Refresh to see it.");
+            }
+            if (!m_preview.note().empty()) ImGui::TextWrapped("%s", m_preview.note().c_str());
+            ImGui::TextDisabled("Editing is off while the preview shows.");
+        }
+        if (!m_previewError.empty()) ImGui::TextColored(ImVec4(1, 0.5f, 0.4f, 1), "%s", m_previewError.c_str());
+        ImGui::TextDisabled("The game's own generator and blending (foundation, leveling, ramps).");
+    }
+    ImGui::End();
+}
+
+// ---- test in game ------------------------------------------------------------------------------
+
+void StampTool::testInGame(EditorContext& ctx)
+{
+    const auto& meta = doc.state().meta;
+    if (path.empty() || doc.dirty())
+    {
+        ctx.status("Save the stamp first (Ctrl+S): the game reads it from disk");
+        return;
+    }
+    std::vector<std::string> args;
+    const char* base = SDL_GetBasePath();
+    const std::filesystem::path exe = std::filesystem::path(base ? base : "") / ".." / "Client" / "Client.exe";
+    if (!std::filesystem::exists(exe))
+    {
+        ctx.status("Client not built for this configuration: " + exe.lexically_normal().string());
+        return;
+    }
+    args.push_back(exe.lexically_normal().string());
+    args.insert(args.end(), {"--no-connect", "--loose-assets", "--assets", ctx.assets->paths.assetsRoot.string()});
+    if (meta.isDungeonRoom())
+    {
+        std::string dungeon;
+        for (const auto& d : content->dungeons.dungeons())
+            for (const auto& [role, ids] : d.pool)
+                if (std::find(ids.begin(), ids.end(), meta.id) != ids.end()) dungeon = d.id;
+        if (dungeon.empty())
+        {
+            ctx.status("'" + meta.id + "' isn't in any dungeon's room pool (assets/data/dungeons)");
+            return;
+        }
+        args.insert(args.end(), {"--dungeon", dungeon});
+    }
+    else args.insert(args.end(), {"--only-stamp", meta.id});
+
+    std::vector<const char*> argv;
+    for (const auto& a : args) argv.push_back(a.c_str());
+    argv.push_back(nullptr);
+    SDL_Process* proc = SDL_CreateProcess(argv.data(), false);
+    if (!proc)
+    {
+        ctx.status(std::string("Couldn't start the client: ") + SDL_GetError());
+        return;
+    }
+    SDL_DestroyProcess(proc); // the client keeps running on its own
+    ctx.status(meta.isDungeonRoom() ? "Started the client in the room's dungeon" : "Started the client next to '" + meta.id + "'");
+    BQ_LOG_INFO("editor", "test in game: {}", args.back());
+}
+
+} // namespace bq::editor

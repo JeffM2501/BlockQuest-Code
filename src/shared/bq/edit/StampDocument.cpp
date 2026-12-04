@@ -1,0 +1,794 @@
+#include "bq/edit/StampDocument.h"
+
+#include "bq/world/BlockRegistry.h"
+#include "bq/worldgen/StampLibrary.h"
+
+#include <glm/common.hpp>
+#include <glm/geometric.hpp>
+#include <glm/vector_relational.hpp>
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cctype>
+#include <cmath>
+#include <format>
+#include <map>
+#include <set>
+
+namespace bq::edit
+{
+
+namespace
+{
+
+using ojson = nlohmann::ordered_json;
+
+constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "room", "palette", "layers", "body_file"};
+
+// Palette characters after a block's own initial. Space (keep) and '.' (air) are reserved.
+constexpr std::string_view kPaletteChars =
+    "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789#$%&*+-=?@^~<>/|:;,_!()[]{}";
+
+bool isRampShape(VoxelShape s) { return s == VoxelShape::Ramp || s == VoxelShape::InnerCorner || s == VoxelShape::OuterCorner; }
+
+Voxel withOrient(Voxel v, Orientation o) { return Voxel::make(v.material(), v.shape(), v.height(), o); }
+
+const char* orientName(Orientation o)
+{
+    switch (o)
+    {
+        case Orientation::North: return "N";
+        case Orientation::East: return "E";
+        case Orientation::South: return "S";
+        case Orientation::West: return "W";
+    }
+    return "N";
+}
+
+const char* shapeName(VoxelShape s)
+{
+    switch (s)
+    {
+        case VoxelShape::Partial: return "partial";
+        case VoxelShape::Ramp: return "ramp";
+        case VoxelShape::InnerCorner: return "inner";
+        case VoxelShape::OuterCorner: return "outer";
+        default: return "full";
+    }
+}
+
+ojson ivec(glm::ivec3 v) { return ojson::array({v.x, v.y, v.z}); }
+
+std::pair<glm::ivec3, glm::ivec3> ordered(glm::ivec3 a, glm::ivec3 b) { return {glm::min(a, b), glm::max(a, b)}; }
+
+} // namespace
+
+std::string_view markerTypeName(StampMarkerType t)
+{
+    switch (t)
+    {
+        case StampMarkerType::MobSpawn: return "mob_spawn";
+        case StampMarkerType::LootChest: return "loot_chest";
+        case StampMarkerType::NpcAnchor: return "npc_anchor";
+        case StampMarkerType::CraftingStation: return "crafting_station";
+        case StampMarkerType::DungeonPortal: return "dungeon_portal";
+        case StampMarkerType::Custom: return "custom";
+        case StampMarkerType::Interactive: return "interactive";
+    }
+    return "custom";
+}
+
+Voxel rotateVoxel(Voxel v, int turns)
+{
+    if (!isRampShape(v.shape()) || v == kStampKeepVoxel) return v;
+    const int t = ((turns % 4) + 4) % 4;
+    return withOrient(v, static_cast<Orientation>((static_cast<int>(v.orientation()) + t) % 4));
+}
+
+Voxel mirrorVoxel(Voxel v, bool acrossX)
+{
+    if (!isRampShape(v.shape()) || v == kStampKeepVoxel) return v;
+    const Orientation o = v.orientation();
+    using enum Orientation;
+    if (v.shape() == VoxelShape::Ramp)
+    {
+        if (acrossX) return withOrient(v, o == East ? West : o == West ? East :
+                                                                         o);
+        return withOrient(v, o == North ? South : o == South ? North :
+                                                               o);
+    }
+    // Corners name the high corner / sides clockwise from `o` (N = north-east).
+    if (acrossX) return withOrient(v, o == North ? West : o == West ? North :
+            o == East                                               ? South :
+                                                                      East);
+    return withOrient(v, o == North ? East : o == East ? North :
+            o == South                                 ? West :
+                                                         South);
+}
+
+StampClipboard rotateClipboard(const StampClipboard& c, int turns)
+{
+    StampClipboard cur = c;
+    for (int t = 0; t < ((turns % 4) + 4) % 4; ++t)
+    {
+        StampClipboard r;
+        const glm::ivec3 s = cur.size;
+        r.size = {s.z, s.y, s.x};
+        r.voxels.resize(cur.voxels.size());
+        // Clockwise from above: (x, z) -> (sz - 1 - z, x).
+        for (i32 y = 0; y < s.y; ++y)
+            for (i32 z = 0; z < s.z; ++z)
+                for (i32 x = 0; x < s.x; ++x)
+                {
+                    const i32 nx = s.z - 1 - z, nz = x;
+                    r.voxels[static_cast<size_t>(nx + nz * r.size.x + y * r.size.x * r.size.z)] =
+                        rotateVoxel(cur.voxels[static_cast<size_t>(x + z * s.x + y * s.x * s.z)], 1);
+                }
+        for (auto m : cur.markers)
+        {
+            m.pos = {s.z - 1 - m.pos.z, m.pos.y, m.pos.x};
+            r.markers.push_back(m);
+        }
+        cur = std::move(r);
+    }
+    return cur;
+}
+
+StampClipboard mirrorClipboard(const StampClipboard& c, bool acrossX)
+{
+    StampClipboard r = c;
+    const glm::ivec3 s = c.size;
+    for (i32 y = 0; y < s.y; ++y)
+        for (i32 z = 0; z < s.z; ++z)
+            for (i32 x = 0; x < s.x; ++x)
+            {
+                const i32 nx = acrossX ? s.x - 1 - x : x, nz = acrossX ? z : s.z - 1 - z;
+                r.voxels[static_cast<size_t>(nx + nz * s.x + y * s.x * s.z)] = mirrorVoxel(c.voxels[static_cast<size_t>(x + z * s.x + y * s.x * s.z)], acrossX);
+            }
+    for (auto& m : r.markers)
+        if (acrossX) m.pos.x = s.x - 1 - m.pos.x;
+        else m.pos.z = s.z - 1 - m.pos.z;
+    return r;
+}
+
+StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, bool forceBinary)
+{
+    StampSaveResult res;
+    const StampMeta& m = st.meta;
+    const StampBody& b = st.body;
+    if (m.id.empty())
+    {
+        res.error = "the stamp needs an id";
+        return res;
+    }
+    if (b.size.x <= 0 || b.size.y <= 0 || b.size.z <= 0 || b.voxels.size() != static_cast<size_t>(b.size.x * b.size.y * b.size.z))
+    {
+        res.error = "the stamp body doesn't match its size";
+        return res;
+    }
+
+    // Palette: one character per distinct voxel. More than the characters available (or a big
+    // stamp) saves a binary body instead.
+    std::map<u32, char> charOf;
+    std::set<char> used{' ', '.'};
+    bool binary = forceBinary || b.voxels.size() > kStampTextLayerLimit;
+    ojson palette = ojson::object();
+    if (!binary)
+    {
+        for (Voxel v : b.voxels)
+        {
+            if (v == kStampKeepVoxel || charOf.contains(v.bits)) continue;
+            if (v.isEmpty())
+            {
+                charOf[v.bits] = '.';
+                palette["."] = "air";
+                continue;
+            }
+            const MaterialId id = v.material();
+            if (id == 0 || id >= blocks.size())
+            {
+                res.error = std::format("unknown material id {} in the body", id);
+                return res;
+            }
+            const std::string& name = blocks.def(id).name;
+            char pick = 0;
+            const char initial = name.empty() ? 'X' : name[0];
+            for (char cand : {static_cast<char>(std::toupper(static_cast<unsigned char>(initial))), static_cast<char>(std::tolower(static_cast<unsigned char>(initial)))})
+                if (!pick && std::isalpha(static_cast<unsigned char>(cand)) && !used.contains(cand)) pick = cand;
+            for (char cand : kPaletteChars)
+                if (!pick && !used.contains(cand)) pick = cand;
+            if (!pick)
+            {
+                binary = true;
+                break;
+            }
+            used.insert(pick);
+            charOf[v.bits] = pick;
+            if (v == Voxel::make(id)) palette[std::string(1, pick)] = name;
+            else
+            {
+                ojson e = ojson::object();
+                e["block"] = name;
+                if (v.shape() != VoxelShape::Full) e["shape"] = shapeName(v.shape());
+                if (v.height() != HeightLevel::Full) e["height"] = static_cast<int>(v.height()) + 1;
+                if (v.orientation() != Orientation::North) e["orient"] = orientName(v.orientation());
+                palette[std::string(1, pick)] = e;
+            }
+        }
+        // Sorted palette keys read better: air first, then the rest by character.
+        if (!binary)
+        {
+            ojson sorted = ojson::object();
+            if (palette.contains(".")) sorted["."] = palette["."];
+            std::vector<std::string> keys;
+            for (const auto& [k, v] : palette.items())
+                if (k != ".") keys.push_back(k);
+            std::sort(keys.begin(), keys.end());
+            for (const auto& k : keys) sorted[k] = palette[k];
+            palette = std::move(sorted);
+        }
+    }
+
+    ojson j = ojson::object();
+    j["id"] = m.id;
+    j["type"] = m.type;
+    j["size"] = ivec(b.size);
+    j["anchor"] = ivec(m.anchor);
+    ojson blend = {{"foundation_depth", m.blend.foundationDepth}, {"leveling_radius", m.blend.levelingRadius}, {"use_ramps", m.blend.useRamps}};
+    if (!m.blend.foundationBlock.empty()) blend["foundation_block"] = m.blend.foundationBlock;
+    j["blend"] = blend;
+    j["placement"] = {{"biomes", m.placement.biomes}, {"weight", m.placement.weight}, {"max_slope", m.placement.maxSlope}};
+    ojson markers = ojson::array();
+    for (const auto& mk : m.markers)
+    {
+        ojson mj = {{"type", markerTypeName(mk.type)}, {"pos", ivec(mk.pos)}};
+        if (!mk.tag.empty()) mj["tag"] = mk.tag;
+        markers.push_back(mj);
+    }
+    j["markers"] = markers;
+    if (m.room)
+    {
+        ojson doors = ojson::array();
+        for (const auto& d : m.room->doors) doors.push_back({{"pos", ivec(d.pos)}, {"dir", orientName(d.dir)}});
+        j["room"] = {{"role", m.room->role}, {"doors", doors}};
+    }
+    auto extra = ojson::parse(st.extraJson, nullptr, false);
+    if (extra.is_object())
+        for (const auto& [k, v] : extra.items())
+            if (std::find(kKnownKeys.begin(), kKnownKeys.end(), k) == kKnownKeys.end()) j[k] = v;
+
+    // Hand-formatted so diffs stay readable: one line per palette entry, marker and layer row.
+    std::string out = "{\n";
+    bool first = true;
+    auto field = [&](const std::string& key, const std::string& value)
+    {
+        out += (first ? "" : ",\n") + std::string("  ") + ojson(key).dump() + ": " + value;
+        first = false;
+    };
+    for (const auto& [k, v] : j.items())
+    {
+        if (k == "markers" && !v.empty())
+        {
+            std::string s = "[\n";
+            for (size_t i = 0; i < v.size(); ++i) s += "    " + v[i].dump(-1, ' ', false) + (i + 1 < v.size() ? ",\n" : "\n");
+            field(k, s + "  ]");
+        }
+        else field(k, v.dump());
+    }
+    if (binary)
+    {
+        res.bodyFile = m.id + ".bqstamp";
+        res.body = b.serialize();
+        field("body_file", ojson(res.bodyFile).dump());
+    }
+    else
+    {
+        std::string p = "{\n";
+        size_t i = 0;
+        for (const auto& [k, v] : palette.items()) p += "    " + ojson(k).dump() + ": " + v.dump() + (++i < palette.size() ? ",\n" : "\n");
+        field("palette", p + "  }");
+        std::string layers = "[\n";
+        for (i32 y = 0; y < b.size.y; ++y)
+        {
+            layers += "    [\n";
+            for (i32 z = 0; z < b.size.z; ++z)
+            {
+                std::string row;
+                for (i32 x = 0; x < b.size.x; ++x)
+                {
+                    const Voxel v = b.voxels[static_cast<size_t>(x + z * b.size.x + y * b.size.x * b.size.z)];
+                    row += v == kStampKeepVoxel ? ' ' : charOf.at(v.bits);
+                }
+                layers += "      " + ojson(row).dump() + (z + 1 < b.size.z ? ",\n" : "\n");
+            }
+            layers += std::string("    ]") + (y + 1 < b.size.y ? ",\n" : "\n");
+        }
+        field("layers", layers + "  ]");
+    }
+    out += "\n}\n";
+    res.json = std::move(out);
+    return res;
+}
+
+// ---- StampDocument -----------------------------------------------------------------------------
+
+void StampDocument::newStamp(std::string id, glm::ivec3 size)
+{
+    StampState s;
+    size = glm::clamp(size, glm::ivec3(1), glm::ivec3(kMaxStampEdge));
+    s.meta.id = std::move(id);
+    s.meta.type = "ruin";
+    s.meta.size = size;
+    s.meta.anchor = {size.x / 2, 0, size.z / 2};
+    s.body.size = size;
+    s.body.voxels.assign(static_cast<size_t>(size.x * size.y * size.z), kStampKeepVoxel);
+    reset(std::move(s));
+}
+
+std::string StampDocument::open(std::string_view jsonText, const vfs::Vfs* vfs, std::string_view virtualPath)
+{
+    auto res = loadStamp(jsonText, *m_blocks, vfs, virtualPath);
+    if (!res.stamp) return res.error;
+    StampState s;
+    s.meta = std::move(res.stamp->meta);
+    s.body = std::move(res.stamp->body);
+    auto j = ojson::parse(jsonText, nullptr, false);
+    ojson extra = ojson::object();
+    if (j.is_object())
+        for (const auto& [k, v] : j.items())
+            if (std::find(kKnownKeys.begin(), kKnownKeys.end(), k) == kKnownKeys.end()) extra[k] = v;
+    s.extraJson = extra.dump();
+    reset(std::move(s));
+    return {};
+}
+
+bool StampDocument::inside(glm::ivec3 p) const
+{
+    const glm::ivec3 s = size();
+    return p.x >= 0 && p.y >= 0 && p.z >= 0 && p.x < s.x && p.y < s.y && p.z < s.z;
+}
+
+size_t StampDocument::index(glm::ivec3 p) const
+{
+    const glm::ivec3 s = size();
+    return static_cast<size_t>(p.x + p.z * s.x + p.y * s.x * s.z);
+}
+
+Voxel StampDocument::at(glm::ivec3 p) const { return inside(p) ? state().body.voxels[index(p)] : kStampKeepVoxel; }
+
+Voxel StampDocument::normalized(Voxel v)
+{
+    if (v == kStampKeepVoxel) return v;
+    return v.isEmpty() ? Voxel::air() : v;
+}
+
+bool StampDocument::setVoxel(glm::ivec3 p, Voxel v, u64 mergeKey)
+{
+    v = normalized(v);
+    if (!inside(p) || at(p) == v) return false;
+    edit("Place block", mergeKey).body.voxels[index(p)] = v;
+    return true;
+}
+
+bool StampDocument::paint(glm::ivec3 a, glm::ivec3 b, MaterialId material, u64 mergeKey)
+{
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    const auto& def = m_blocks->def(material);
+    std::vector<std::pair<size_t, Voxel>> cells;
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x)
+            {
+                const Voxel v = at({x, y, z});
+                if (v == kStampKeepVoxel || v.isEmpty() || v.material() == material) continue;
+                if (v.shape() == VoxelShape::Partial && !def.allowPartial) continue;
+                if (isRampShape(v.shape()) && !def.allowRamp) continue;
+                cells.emplace_back(index({x, y, z}), Voxel::make(material, v.shape(), v.height(), v.orientation()));
+            }
+    if (cells.empty()) return false;
+    auto& s = edit("Paint", mergeKey);
+    for (const auto& [i, v] : cells) s.body.voxels[i] = v;
+    return true;
+}
+
+bool StampDocument::fillBox(glm::ivec3 a, glm::ivec3 b, Voxel v, bool hollow)
+{
+    v = normalized(v);
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    std::vector<size_t> cells;
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x)
+            {
+                const bool edge = x == lo.x || x == hi.x || y == lo.y || y == hi.y || z == lo.z || z == hi.z;
+                if (hollow && !edge) continue;
+                if (at({x, y, z}) != v) cells.push_back(index({x, y, z}));
+            }
+    if (cells.empty()) return false;
+    auto& s = edit(hollow ? "Hollow box" : "Fill box");
+    for (size_t c : cells) s.body.voxels[c] = v;
+    return true;
+}
+
+bool StampDocument::line(glm::ivec3 a, glm::ivec3 b, Voxel v)
+{
+    v = normalized(v);
+    const glm::ivec3 d = b - a;
+    const i32 steps = std::max({std::abs(d.x), std::abs(d.y), std::abs(d.z)});
+    std::vector<size_t> cells;
+    for (i32 i = 0; i <= steps; ++i)
+    {
+        const float t = steps == 0 ? 0.0f : static_cast<float>(i) / static_cast<float>(steps);
+        const glm::ivec3 p{static_cast<i32>(std::lround(static_cast<float>(a.x) + static_cast<float>(d.x) * t)),
+            static_cast<i32>(std::lround(static_cast<float>(a.y) + static_cast<float>(d.y) * t)),
+            static_cast<i32>(std::lround(static_cast<float>(a.z) + static_cast<float>(d.z) * t))};
+        if (inside(p) && at(p) != v) cells.push_back(index(p));
+    }
+    if (cells.empty()) return false;
+    auto& s = edit("Line");
+    for (size_t c : cells) s.body.voxels[c] = v;
+    return true;
+}
+
+bool StampDocument::floodFillLayer(glm::ivec3 start, Voxel v)
+{
+    v = normalized(v);
+    if (!inside(start)) return false;
+    const Voxel from = at(start);
+    if (from == v) return false;
+    std::vector<u8> seen(state().body.voxels.size(), 0);
+    std::vector<glm::ivec3> stack{start}, cells;
+    seen[index(start)] = 1;
+    while (!stack.empty())
+    {
+        const glm::ivec3 p = stack.back();
+        stack.pop_back();
+        cells.push_back(p);
+        for (const glm::ivec3 o : {glm::ivec3(1, 0, 0), glm::ivec3(-1, 0, 0), glm::ivec3(0, 0, 1), glm::ivec3(0, 0, -1)})
+        {
+            const glm::ivec3 n = p + o;
+            if (!inside(n) || seen[index(n)] || at(n) != from) continue;
+            seen[index(n)] = 1;
+            stack.push_back(n);
+        }
+    }
+    auto& s = edit("Flood fill");
+    for (const auto& p : cells) s.body.voxels[index(p)] = v;
+    return true;
+}
+
+StampClipboard StampDocument::copy(glm::ivec3 a, glm::ivec3 b) const
+{
+    StampClipboard c;
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    if (glm::any(glm::greaterThan(lo, hi))) return c;
+    c.size = hi - lo + 1;
+    c.voxels.reserve(static_cast<size_t>(c.size.x * c.size.y * c.size.z));
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) c.voxels.push_back(at({x, y, z}));
+    for (const auto& m : state().meta.markers)
+        if (glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)))
+        {
+            StampMarker mk = m;
+            mk.pos -= lo;
+            c.markers.push_back(mk);
+        }
+    return c;
+}
+
+bool StampDocument::cut(glm::ivec3 a, glm::ivec3 b, StampClipboard& out)
+{
+    out = copy(a, b);
+    if (out.empty()) return false;
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    auto& s = edit("Cut");
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) s.body.voxels[index({x, y, z})] = kStampKeepVoxel;
+    std::erase_if(s.meta.markers, [&](const StampMarker& m)
+    { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
+    return true;
+}
+
+bool StampDocument::paste(const StampClipboard& c, glm::ivec3 at, bool skipKeep)
+{
+    if (c.empty()) return false;
+    std::vector<std::pair<size_t, Voxel>> cells;
+    for (i32 y = 0; y < c.size.y; ++y)
+        for (i32 z = 0; z < c.size.z; ++z)
+            for (i32 x = 0; x < c.size.x; ++x)
+            {
+                const Voxel v = c.voxels[static_cast<size_t>(x + z * c.size.x + y * c.size.x * c.size.z)];
+                const glm::ivec3 p = at + glm::ivec3(x, y, z);
+                if ((skipKeep && v == kStampKeepVoxel) || !inside(p) || this->at(p) == v) continue;
+                cells.emplace_back(index(p), v);
+            }
+    std::vector<StampMarker> markers;
+    for (auto m : c.markers)
+    {
+        m.pos += at;
+        if (inside(m.pos)) markers.push_back(m);
+    }
+    if (cells.empty() && markers.empty()) return false;
+    auto& s = edit("Paste");
+    for (const auto& [i, v] : cells) s.body.voxels[i] = v;
+    s.meta.markers.insert(s.meta.markers.end(), markers.begin(), markers.end());
+    return true;
+}
+
+bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int mirror)
+{
+    StampClipboard c = copy(a, b);
+    if (c.empty()) return false;
+    turns = ((turns % 4) + 4) % 4;
+    if (turns == 0 && mirror == 0) return false;
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    if (turns) c = rotateClipboard(c, turns);
+    if (mirror) c = mirrorClipboard(c, mirror == 1);
+
+    StampState next = state();
+    auto idx = [&](glm::ivec3 p)
+    { return index(p); };
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x) next.body.voxels[idx({x, y, z})] = kStampKeepVoxel;
+    std::erase_if(next.meta.markers, [&](const StampMarker& m)
+    { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
+    for (i32 y = 0; y < c.size.y; ++y)
+        for (i32 z = 0; z < c.size.z; ++z)
+            for (i32 x = 0; x < c.size.x; ++x)
+            {
+                const glm::ivec3 p = lo + glm::ivec3(x, y, z);
+                if (inside(p)) next.body.voxels[idx(p)] = c.voxels[static_cast<size_t>(x + z * c.size.x + y * c.size.x * c.size.z)];
+            }
+    for (auto m : c.markers)
+    {
+        m.pos += lo;
+        if (inside(m.pos)) next.meta.markers.push_back(m);
+    }
+    if (next.body.voxels == state().body.voxels && next.meta.markers.size() == state().meta.markers.size())
+    {
+        bool same = true;
+        for (size_t i = 0; i < next.meta.markers.size() && same; ++i)
+            same = next.meta.markers[i].pos == state().meta.markers[i].pos && next.meta.markers[i].type == state().meta.markers[i].type;
+        if (same) return false;
+    }
+    edit(mirror && !turns ? "Mirror region" : "Turn region") = std::move(next);
+    return true;
+}
+
+StampPick pickStamp(const StampState& s, glm::vec3 o, glm::vec3 d, i32 minLayer, i32 maxLayer)
+{
+    StampPick out;
+    const glm::ivec3 size = s.body.size;
+    if (size.x <= 0 || size.y <= 0 || size.z <= 0 || glm::dot(d, d) < 1e-12f) return out;
+    d = glm::normalize(d);
+    minLayer = std::clamp(minLayer, 0, size.y - 1);
+    maxLayer = std::clamp(maxLayer, minLayer, size.y - 1);
+    auto solid = [&](glm::ivec3 c)
+    {
+        if (c.y < minLayer || c.y > maxLayer) return false;
+        const Voxel v = s.body.voxels[static_cast<size_t>(c.x + c.z * size.x + c.y * size.x * size.z)];
+        return v != kStampKeepVoxel && !v.isEmpty();
+    };
+
+    // Clip the ray to the stamp's box.
+    float t0 = 0.0f, t1 = 1e30f;
+    int enterAxis = -1;
+    for (int i = 0; i < 3; ++i)
+    {
+        const float hiB = static_cast<float>(size[i]);
+        if (std::abs(d[i]) < 1e-9f)
+        {
+            if (o[i] < 0.0f || o[i] > hiB)
+            {
+                t1 = -1.0f;
+                break;
+            }
+            continue;
+        }
+        float ta = (0.0f - o[i]) / d[i], tb = (hiB - o[i]) / d[i];
+        if (ta > tb) std::swap(ta, tb);
+        if (ta > t0)
+        {
+            t0 = ta;
+            enterAxis = i;
+        }
+        t1 = std::min(t1, tb);
+    }
+    if (t0 <= t1)
+    {
+        const glm::vec3 p = o + d * (t0 + 1e-4f);
+        glm::ivec3 c = glm::clamp(glm::ivec3(glm::floor(p)), glm::ivec3(0), size - 1);
+        glm::ivec3 step(0);
+        glm::vec3 tMax(1e30f), tDelta(1e30f);
+        for (int i = 0; i < 3; ++i)
+        {
+            if (d[i] > 0.0f)
+            {
+                step[i] = 1;
+                tMax[i] = t0 + (static_cast<float>(c[i] + 1) - p[i]) / d[i];
+                tDelta[i] = 1.0f / d[i];
+            }
+            else if (d[i] < 0.0f)
+            {
+                step[i] = -1;
+                tMax[i] = t0 + (static_cast<float>(c[i]) - p[i]) / d[i];
+                tDelta[i] = -1.0f / d[i];
+            }
+        }
+        glm::ivec3 normal(0, 1, 0);
+        if (enterAxis >= 0)
+        {
+            normal = glm::ivec3(0);
+            normal[enterAxis] = d[enterAxis] > 0.0f ? -1 : 1;
+        }
+        for (int guard = 0; guard < size.x + size.y + size.z + 3; ++guard)
+        {
+            if (solid(c))
+            {
+                out.hit = out.voxel = true;
+                out.cell = c;
+                out.normal = normal;
+                return out;
+            }
+            int axis = 0;
+            if (tMax[1] < tMax[axis]) axis = 1;
+            if (tMax[2] < tMax[axis]) axis = 2;
+            if (tMax[axis] > t1) break;
+            c[axis] += step[axis];
+            if (c[axis] < 0 || c[axis] >= size[axis]) break;
+            tMax[axis] += tDelta[axis];
+            normal = glm::ivec3(0);
+            normal[axis] = -step[axis];
+        }
+    }
+
+    // The floor plane of the lowest visible layer.
+    if (std::abs(d.y) > 1e-6f)
+    {
+        const float t = (static_cast<float>(minLayer) - o.y) / d.y;
+        if (t > 0.0f)
+        {
+            const glm::vec3 p = o + d * t;
+            const glm::ivec3 c(static_cast<i32>(std::floor(p.x)), minLayer, static_cast<i32>(std::floor(p.z)));
+            if (c.x >= 0 && c.z >= 0 && c.x < size.x && c.z < size.z)
+            {
+                out.hit = true;
+                out.cell = c;
+                out.normal = {0, d.y < 0.0f ? 1 : -1, 0};
+            }
+        }
+    }
+    return out;
+}
+
+bool StampDocument::resize(glm::ivec3 newSize, glm::ivec3 shift)
+{
+    if (glm::any(glm::lessThan(newSize, glm::ivec3(1))) || glm::any(glm::greaterThan(newSize, glm::ivec3(kMaxStampEdge)))) return false;
+    if (newSize == size() && shift == glm::ivec3(0)) return false;
+    const StampState old = state();
+    auto& s = edit("Resize");
+    s.body.size = newSize;
+    s.meta.size = newSize;
+    s.body.voxels.assign(static_cast<size_t>(newSize.x * newSize.y * newSize.z), kStampKeepVoxel);
+    auto in = [&](glm::ivec3 p)
+    { return glm::all(glm::greaterThanEqual(p, glm::ivec3(0))) && glm::all(glm::lessThan(p, newSize)); };
+    for (i32 y = 0; y < old.body.size.y; ++y)
+        for (i32 z = 0; z < old.body.size.z; ++z)
+            for (i32 x = 0; x < old.body.size.x; ++x)
+            {
+                const glm::ivec3 p = glm::ivec3(x, y, z) + shift;
+                if (in(p))
+                    s.body.voxels[static_cast<size_t>(p.x + p.z * newSize.x + p.y * newSize.x * newSize.z)] =
+                        old.body.voxels[static_cast<size_t>(x + z * old.body.size.x + y * old.body.size.x * old.body.size.z)];
+            }
+    s.meta.markers.clear();
+    for (auto m : old.meta.markers)
+    {
+        m.pos += shift;
+        if (in(m.pos)) s.meta.markers.push_back(m);
+    }
+    s.meta.anchor = glm::clamp(old.meta.anchor + shift, glm::ivec3(0), newSize - 1);
+    if (s.meta.room)
+    {
+        s.meta.room->doors.clear();
+        for (auto d : old.meta.room->doors)
+        {
+            d.pos += shift;
+            if (in(d.pos)) s.meta.room->doors.push_back(d);
+        }
+    }
+    return true;
+}
+
+bool StampDocument::setMeta(const StampMeta& meta, u64 mergeKey)
+{
+    StampMeta m = meta;
+    m.size = size();
+    auto& s = edit("Edit stamp settings", mergeKey);
+    s.meta = std::move(m);
+    return true;
+}
+
+bool StampDocument::addMarker(const StampMarker& m)
+{
+    if (!inside(m.pos)) return false;
+    edit("Add marker").meta.markers.push_back(m);
+    return true;
+}
+
+bool StampDocument::removeMarker(size_t i)
+{
+    if (i >= state().meta.markers.size()) return false;
+    auto& s = edit("Remove marker");
+    s.meta.markers.erase(s.meta.markers.begin() + static_cast<std::ptrdiff_t>(i));
+    return true;
+}
+
+bool StampDocument::setMarker(size_t i, const StampMarker& m, u64 mergeKey)
+{
+    if (i >= state().meta.markers.size() || !inside(m.pos)) return false;
+    const auto& cur = state().meta.markers[i];
+    if (cur.type == m.type && cur.pos == m.pos && cur.tag == m.tag) return false;
+    edit("Edit marker", mergeKey).meta.markers[i] = m;
+    return true;
+}
+
+std::vector<StampIssue> StampDocument::validate() const
+{
+    std::vector<StampIssue> issues;
+    const auto& s = state();
+    const glm::ivec3 sz = size();
+    size_t voxelIssues = 0;
+    for (i32 y = 0; y < sz.y; ++y)
+        for (i32 z = 0; z < sz.z; ++z)
+            for (i32 x = 0; x < sz.x; ++x)
+            {
+                const Voxel v = at({x, y, z});
+                if (v == kStampKeepVoxel || v.isEmpty()) continue;
+                std::string problem;
+                const MaterialId id = v.material();
+                if (id == 0 || id >= m_blocks->size()) problem = std::format("unknown material {}", id);
+                else if (static_cast<u8>(v.shape()) > static_cast<u8>(VoxelShape::OuterCorner)) problem = "unknown shape";
+                else
+                {
+                    const auto& def = m_blocks->def(id);
+                    if (v.shape() == VoxelShape::Partial && !def.allowPartial) problem = def.name + " does not allow partial shapes";
+                    if (isRampShape(v.shape()) && !def.allowRamp) problem = def.name + " does not allow ramp shapes";
+                }
+                if (!problem.empty() && ++voxelIssues <= 50) issues.push_back({problem, glm::ivec3(x, y, z)});
+            }
+    if (voxelIssues > 50) issues.push_back({std::format("... and {} more voxel problems", voxelIssues - 50), std::nullopt});
+    if (!inside(s.meta.anchor)) issues.push_back({"the anchor is outside the stamp", s.meta.anchor});
+    for (const auto& m : s.meta.markers)
+        if (!inside(m.pos)) issues.push_back({std::format("{} marker is outside the stamp", markerTypeName(m.type)), m.pos});
+    if (issues.empty())
+    {
+        // Whatever else the game checks (blocks, rooms and doors, JSON) by loading the saved form.
+        const auto saved = save();
+        if (!saved.error.empty()) issues.push_back({saved.error, std::nullopt});
+        else if (!saved.binary())
+        {
+            auto loaded = loadStamp(saved.json, *m_blocks);
+            if (!loaded.stamp) issues.push_back({loaded.error, std::nullopt});
+        }
+        else if (auto meta = parseStampMeta(saved.json); !meta.meta) issues.push_back({meta.error, std::nullopt});
+    }
+    return issues;
+}
+
+} // namespace bq::edit

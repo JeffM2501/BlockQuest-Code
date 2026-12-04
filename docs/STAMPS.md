@@ -6,8 +6,10 @@ This is the early draft of the stamp chapter of the Stage 8 `ART_GUIDE.md`.
 
 ## Files
 
-`assets/stamps/<id>/<id>.stamp.json`: metadata plus, until the Stage 7 Stamp Builder exists, the
-voxel body written as **text layers** (ADR-0008).
+`assets/stamps/<id>/<id>.stamp.json`: metadata plus the voxel body written as **text layers**
+(ADR-0008). Build stamps in the Editor's **Stamp Builder** ([TOOLS_EDITOR.md](TOOLS_EDITOR.md)),
+which writes this format; hand edits still work. A stamp over **32,768 cells** saves its body as
+`body_file` and a binary `<id>.bqstamp` next to the JSON instead of layers.
 
 ```json
 {
