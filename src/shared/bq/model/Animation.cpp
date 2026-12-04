@@ -400,6 +400,72 @@ std::string dumpClipJson(const Clip& c)
     return j.dump(2);
 }
 
+std::optional<Channel> channelFromName(std::string_view s)
+{
+    for (u8 i = 0; i < kChannelCount; ++i)
+        if (channelName(static_cast<Channel>(i)) == s) return static_cast<Channel>(i);
+    return std::nullopt;
+}
+
+std::optional<Ease> easeFromName(std::string_view s)
+{
+    for (u8 i = 0; i < kEaseCount; ++i)
+        if (easeName(static_cast<Ease>(i)) == s) return static_cast<Ease>(i);
+    return std::nullopt;
+}
+
+ClipParseResult parseClipJson(std::string_view text)
+{
+    using nlohmann::json;
+    const json j = json::parse(text, nullptr, false);
+    if (j.is_discarded() || !j.is_object()) return {std::nullopt, "not a JSON object"};
+    Clip c;
+    c.name = j.value("name", std::string());
+    c.length = j.value("length", 1.0f);
+    c.loop = j.value("loop", false);
+    auto number = [](const json& v)
+    { return v.is_number(); };
+    if (j.contains("tracks"))
+        for (const auto& tj : j["tracks"])
+        {
+            Track t;
+            t.node = tj.value("node", std::string());
+            const auto ch = channelFromName(tj.value("channel", std::string()));
+            if (!ch) return {std::nullopt, "track '" + t.node + "': unknown channel"};
+            t.channel = *ch;
+            for (const auto& kj : tj.value("keys", json::array()))
+            {
+                Key k;
+                k.time = kj.value("t", 0.0f);
+                const auto ease = easeFromName(kj.value("ease", std::string("linear")));
+                if (!ease) return {std::nullopt, "track '" + t.node + "': unknown easing"};
+                k.ease = *ease;
+                if (kj.contains("e") && t.channel == Channel::Rotation)
+                {
+                    const json& e = kj["e"];
+                    if (!e.is_array() || e.size() != 3 || !std::all_of(e.begin(), e.end(), number))
+                        return {std::nullopt, "track '" + t.node + "': \"e\" must be [x, y, z] degrees"};
+                    const glm::quat q(glm::radians(glm::vec3(e[0].get<float>(), e[1].get<float>(), e[2].get<float>())));
+                    k.value = {q.x, q.y, q.z, q.w};
+                }
+                else
+                {
+                    const json& v = kj.value("v", json());
+                    const size_t comps = t.channel == Channel::Rotation ? 4 : 3;
+                    if (!v.is_array() || v.size() != comps || !std::all_of(v.begin(), v.end(), number))
+                        return {std::nullopt, std::format("track '{}': \"v\" needs {} numbers", t.node, comps)};
+                    for (size_t a = 0; a < comps; ++a) k.value[static_cast<int>(a)] = v[a].get<float>();
+                }
+                t.keys.push_back(k);
+            }
+            c.tracks.push_back(std::move(t));
+        }
+    if (j.contains("events"))
+        for (const auto& ej : j["events"]) c.events.push_back({ej.value("t", 0.0f), ej.value("name", std::string()), ej.value("tag", std::string())});
+    if (auto err = validate(c); !err.empty()) return {std::nullopt, err};
+    return {std::move(c), {}};
+}
+
 std::string dumpAssetJson(std::span<const u8> data, bool* ok)
 {
     if (ok) *ok = false;

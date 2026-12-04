@@ -169,3 +169,31 @@ TEST_CASE("Model texture atlas doubles 16 px images and PNGs round-trip")
     CHECK(back->width == 16);
     CHECK(back->rgba == small.rgba);
 }
+
+TEST_CASE("Picking finds the nearest primitive under a ray; decompose inverts toMatrix")
+{
+    Model m;
+    m.nodes.push_back({});
+    m.nodes[0].name = "root";
+    for (float z : {0.0f, -2.0f})
+    {
+        ModelNode n;
+        n.name = z == 0.0f ? "near" : "far";
+        n.parent = 0;
+        n.primitive = Primitive::Box;
+        n.position = {0.0f, 1.0f, z};
+        m.nodes.push_back(n);
+    }
+    std::vector<glm::mat4> mats;
+    evaluate(m, nullptr, mats);
+    CHECK(pickPrimitive(m, mats, {0.0f, 1.0f, 5.0f}, {0, 0, -1}) == 1);  // from the front: "near" first
+    CHECK(pickPrimitive(m, mats, {0.0f, 1.0f, -9.0f}, {0, 0, 1}) == 2);  // from behind: "far" first
+    CHECK(pickPrimitive(m, mats, {3.0f, 1.0f, 5.0f}, {0, 0, -1}) == -1); // misses
+    CHECK(rayUnitBox(glm::mat4(1.0f), {0, 0, 5}, {0, 0, -1}) == doctest::Approx(4.5f));
+
+    const NodeTransform t{{1.0f, 2.0f, 3.0f}, glm::angleAxis(0.7f, glm::normalize(glm::vec3(1, 2, 0.5f))), {0.5f, 2.0f, 1.5f}};
+    const NodeTransform d = decompose(toMatrix(t));
+    CHECK(glm::length(d.position - t.position) < 1e-5f);
+    CHECK(glm::length(d.scale - t.scale) < 1e-5f);
+    CHECK(std::abs(glm::dot(d.rotation, t.rotation)) == doctest::Approx(1.0f).epsilon(1e-5));
+}

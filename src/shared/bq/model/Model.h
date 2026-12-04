@@ -110,6 +110,8 @@ using Pose = std::vector<NodeTransform>;
 
 Pose restPose(const Model& m);
 glm::mat4 toMatrix(const NodeTransform& t);
+// The inverse of toMatrix for matrices without shear (a negative determinant flips scale.x).
+NodeTransform decompose(const glm::mat4& m);
 // Model-space matrix of every node for `pose` (rest pose when null). One pass: parents first.
 void evaluate(const Model& m, const Pose* pose, std::vector<glm::mat4>& out);
 // The unit primitive (centred, extent 1) to model space for node `i`.

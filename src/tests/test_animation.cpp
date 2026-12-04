@@ -1,10 +1,14 @@
 #include <doctest.h>
 
+#include "bq/core/CommandLine.h"
 #include "bq/model/Animation.h"
+#include "bq/vfs/AssetSystem.h"
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
+#include <optional>
 
 using namespace bq;
 using namespace bq::model;
@@ -248,4 +252,92 @@ TEST_CASE("Clip files round-trip and the reader refuses bad ones")
     const auto text = dumpAssetJson(bytes, &ok);
     CHECK(ok);
     CHECK(text.find("\"footstep\"") != std::string::npos);
+}
+
+TEST_CASE("Clip JSON imports back to the same clip; euler keys and errors")
+{
+    Clip c = swing();
+    c.events.insert(c.events.begin() + 1, {0.25f, "footstep", "l"}); // events stay in time order
+    auto back = parseClipJson(dumpClipJson(c));
+    REQUIRE_MESSAGE(back.clip, back.error);
+    CHECK(*back.clip == c);
+    CHECK(writeClip(*back.clip) == writeClip(c));
+
+    auto e = parseClipJson(R"({"name": "nod", "length": 1, "tracks": [{"node": "head", "channel": "rotation",
+        "keys": [{"t": 0, "e": [0, 0, 0]}, {"t": 1, "e": [90, 0, 0], "ease": "step"}]}]})");
+    REQUIRE_MESSAGE(e.clip, e.error);
+    const Key& k = e.clip->tracks[0].keys[1];
+    CHECK(k.ease == Ease::Step);
+    const glm::quat q(k.value.w, k.value.x, k.value.y, k.value.z);
+    CHECK(glm::length(q * glm::vec3(0, 1, 0) - glm::vec3(0, 0, 1)) < 1e-4f); // +X turns +Y toward +Z
+    CHECK(e.clip->tracks[0].keys[0].ease == Ease::Linear);
+
+    CHECK(parseClipJson("3").error == "not a JSON object");
+    CHECK(parseClipJson(R"({"tracks": [{"node": "a", "channel": "wobble", "keys": []}]})").error.find("unknown channel") != std::string::npos);
+    CHECK(parseClipJson(R"({"tracks": [{"node": "a", "channel": "position", "keys": [{"t": 0, "v": [1, 2]}]}]})").error.find("needs 3") != std::string::npos);
+    CHECK(!parseClipJson(R"({"length": 1, "tracks": [{"node": "a", "channel": "position", "keys": [{"t": 0.5, "v": [0, 0, 0]}, {"t": 0.2, "v": [0, 0, 0]}]}]})").clip);
+}
+
+TEST_CASE("Real assets: starter clips retarget onto every humanoid and carry their events")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    auto clipAt = [&](const std::string& id) -> std::optional<Clip>
+    {
+        auto bytes = assets.vfs.read("assets:/animations/" + id + ".bqanim");
+        if (!bytes) return std::nullopt;
+        return readClip(*bytes).clip;
+    };
+    const char* kClips[] = {"idle", "walk", "run", "jump", "attack", "shoot", "cast", "block", "dodge", "hit", "death"};
+    std::vector<Clip> clips;
+    for (const char* name : kClips)
+    {
+        auto c = clipAt(std::string("humanoid/") + name);
+        REQUIRE_MESSAGE(c, name);
+        CHECK(c->name == name);
+        clips.push_back(*c);
+    }
+    for (const char* id : {"humanoid", "bandit", "bandit_archer", "brute", "skeleton", "skeleton_archer", "bone_mage", "grave_acolyte", "bone_warden",
+             "trader_npc", "keeper_npc"})
+    {
+        auto bytes = assets.vfs.read(std::string("assets:/models/") + id + ".bqmodel");
+        REQUIRE(bytes);
+        auto m = readModel(*bytes);
+        REQUIRE(m.model);
+        for (const auto& c : clips)
+        {
+            INFO(id << " " << c.name);
+            CHECK(bindClip(c, *m.model).missing.empty());
+        }
+    }
+    auto byName = [&](const char* n) -> const Clip&
+    { return *std::find_if(clips.begin(), clips.end(), [&](const Clip& c)
+      { return c.name == n; }); };
+    for (const char* n : {"idle", "walk", "run", "block"}) CHECK_MESSAGE(byName(n).loop, n);
+    for (const char* n : {"jump", "attack", "shoot", "cast", "dodge", "hit", "death"}) CHECK_MESSAGE(!byName(n).loop, n);
+    auto hasEvent = [](const Clip& c, const char* name)
+    { return std::any_of(c.events.begin(), c.events.end(), [&](const ClipEvent& e)
+      { return e.name == name; }); };
+    CHECK(hasEvent(byName("walk"), "footstep"));
+    CHECK(hasEvent(byName("run"), "footstep"));
+    CHECK(hasEvent(byName("attack"), "hit"));
+    CHECK(hasEvent(byName("shoot"), "hit"));
+    CHECK(hasEvent(byName("cast"), "cast_release"));
+
+    // A looping clip ends where it starts, so it loops without a pop.
+    for (const char* n : {"idle", "walk", "run", "block"})
+        for (const auto& t : byName(n).tracks) CHECK_MESSAGE(glm::length(t.keys.front().value - t.keys.back().value) < 1e-4f, n << " " << t.node);
+
+    // Death ends lying on the back: the root turned a quarter about X.
+    const Track* root = nullptr;
+    for (const auto& t : byName("death").tracks)
+        if (t.node == "root" && t.channel == Channel::Rotation) root = &t;
+    REQUIRE(root);
+    const glm::vec4 v = root->keys.back().value;
+    CHECK(std::abs(glm::degrees(glm::angle(glm::quat(v.w, v.x, v.y, v.z))) - 90.0f) < 5.0f);
+
+    auto slam = clipAt("bone_warden/slam");
+    REQUIRE(slam);
+    CHECK(hasEvent(*slam, "hit"));
+    CHECK(clipAt("training_dummy/hit"));
 }

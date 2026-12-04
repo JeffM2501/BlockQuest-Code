@@ -50,7 +50,11 @@ int EditorApp::run()
         shutdown();
         return 1;
     }
-    if (auto file = m_cli.get("open")) openFile(*file);
+    if (auto file = m_cli.get("open"))
+    {
+        openFile(*file);
+        tool().applyOptions(m_cli);
+    }
 
     u64 last = SDL_GetTicksNS();
     const u64 start = last;
@@ -279,14 +283,16 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     ImGuiID centre = dockspace;
     const ImGuiID left = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Left, 0.22f, nullptr, &centre);
     const ImGuiID right = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Right, 0.28f, nullptr, &centre);
+    const ImGuiID bottom = ImGui::DockBuilderSplitNode(centre, ImGuiDir_Down, 0.3f, nullptr, &centre);
     ImGuiID leftBottom = 0, rightBottom = 0;
     const ImGuiID leftTop = ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.3f, nullptr, &leftBottom);
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
     for (const char* w : {"Stamp Tools", "Blocks", "Outliner"}) ImGui::DockBuilderDockWindow(w, leftBottom);
-    for (const char* w : {"Stamp", "Node", "Properties"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    ImGui::DockBuilderDockWindow("Timeline", bottom);
+    for (const char* w : {"Stamp", "Node", "Clip"}) ImGui::DockBuilderDockWindow(w, rightTop);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
-             "Pixel painter"})
+             "Pixel painter", "Key", "Events"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
@@ -299,6 +305,14 @@ void EditorApp::frame(float dt)
     if (!m_layoutChecked || m_resetLayout) defaultLayout(dockspace, m_resetLayout);
     m_layoutChecked = true;
     m_resetLayout = false;
+    // Centre the 3D view in the space the docked panels leave free.
+    if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace); central && central->Size.x > 1.0f && central->Size.y > 1.0f)
+    {
+        const ImGuiViewport* vp = ImGui::GetMainViewport();
+        const float w = std::max(1.0f, vp->Size.x), h = std::max(1.0f, vp->Size.y);
+        const float cx = (central->Pos.x - vp->Pos.x + central->Size.x * 0.5f) / w, cy = (central->Pos.y - vp->Pos.y + central->Size.y * 0.5f) / h;
+        m_camera.lens = {cx * 2.0f - 1.0f, 1.0f - cy * 2.0f, central->Size.x / w, central->Size.y / h};
+    }
     const ImGuiIO& io = ImGui::GetIO();
     const glm::vec2 size{io.DisplaySize.x, io.DisplaySize.y};
     client::FrameView view = buildFrameView(size);

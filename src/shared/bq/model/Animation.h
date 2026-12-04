@@ -99,6 +99,16 @@ ClipReadResult readClip(std::span<const u8> data);
 std::string_view channelName(Channel c);
 std::string_view easeName(Ease e);
 std::string dumpClipJson(const Clip& c);
+std::optional<Channel> channelFromName(std::string_view s);
+std::optional<Ease> easeFromName(std::string_view s);
+// The inverse of dumpClipJson, for `Editor --import`: keys are {"t", "v" | "e", "ease"}; "e" gives a
+// rotation as XYZ euler degrees; ease defaults to linear. Error text on failure.
+struct ClipParseResult
+{
+    std::optional<Clip> clip;
+    std::string error;
+};
+ClipParseResult parseClipJson(std::string_view text);
 
 // Any .bqmodel / .bqanim as readable JSON (Editor --dump); an error message otherwise.
 std::string dumpAssetJson(std::span<const u8> data, bool* ok = nullptr);

@@ -25,22 +25,7 @@ constexpr std::array<const char*, 6> kFaceNames = {"+X (east)", "-X (west)", "+Y
 constexpr std::array<const char*, 9> kSocketNames = {"hand_r", "hand_l", "head", "neck", "chest", "back", "legs", "feet", "finger"};
 constexpr u64 kKeyNode = 0x4E4F0000, kKeyPivot = 0x50560000, kKeySocket = 0x534B0000, kKeySlot = 0x534C0000;
 
-// Local transform (position, rotation, scale) from a matrix without shear.
-model::NodeTransform decompose(const glm::mat4& m)
-{
-    model::NodeTransform t;
-    t.position = glm::vec3(m[3]);
-    for (int i = 0; i < 3; ++i) t.scale[i] = glm::length(glm::vec3(m[i]));
-    glm::mat3 r;
-    for (int i = 0; i < 3; ++i) r[i] = t.scale[i] > 1e-6f ? glm::vec3(m[i]) / t.scale[i] : glm::vec3(i == 0, i == 1, i == 2);
-    if (glm::determinant(r) < 0.0f)
-    {
-        t.scale.x = -t.scale.x;
-        r[0] = -r[0];
-    }
-    t.rotation = glm::normalize(glm::quat_cast(r));
-    return t;
-}
+using model::decompose;
 
 ImVec4 toImVec(u32 c) { return {((c >> 24) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, (c & 0xFF) / 255.0f}; }
 u32 fromFloat4(const float* f)
@@ -65,28 +50,6 @@ bool colorEdit(const char* label, u32& c, bool alpha = false)
 void breakWhenDone(edit::ModelDocument& doc)
 {
     if (ImGui::IsItemDeactivatedAfterEdit()) doc.breakMerge();
-}
-
-// Ray against the unit box under `m`; the ray parameter of the entry point, or a negative number.
-float rayBox(const glm::mat4& m, glm::vec3 o, glm::vec3 d)
-{
-    const glm::mat4 inv = glm::inverse(m);
-    const glm::vec3 lo = glm::vec3(inv * glm::vec4(o, 1.0f)), ld = glm::vec3(inv * glm::vec4(d, 0.0f));
-    float t0 = 0.0f, t1 = 1e30f;
-    for (int i = 0; i < 3; ++i)
-    {
-        if (std::abs(ld[i]) < 1e-9f)
-        {
-            if (lo[i] < -0.5f || lo[i] > 0.5f) return -1.0f;
-            continue;
-        }
-        float a = (-0.5f - lo[i]) / ld[i], b = (0.5f - lo[i]) / ld[i];
-        if (a > b) std::swap(a, b);
-        t0 = std::max(t0, a);
-        t1 = std::min(t1, b);
-        if (t0 > t1) return -1.0f;
-    }
-    return t0;
 }
 
 } // namespace
@@ -200,22 +163,9 @@ std::vector<std::string> ModelTool::modelFiles(const EditorContext& ctx) const
 
 i32 ModelTool::pickNode(glm::vec3 origin, glm::vec3 dir) const
 {
-    const auto& m = doc.state();
     std::vector<glm::mat4> mats;
-    model::evaluate(m, nullptr, mats);
-    i32 best = -1;
-    float bestT = 1e30f;
-    for (size_t i = 0; i < m.nodes.size(); ++i)
-    {
-        if (m.nodes[i].primitive == model::Primitive::None) continue;
-        const float t = rayBox(model::primitiveMatrix(m.nodes[i], mats[i]), origin, dir);
-        if (t >= 0.0f && t < bestT)
-        {
-            bestT = t;
-            best = static_cast<i32>(i);
-        }
-    }
-    return best;
+    model::evaluate(doc.state(), nullptr, mats);
+    return model::pickPrimitive(doc.state(), mats, origin, dir);
 }
 
 void ModelTool::movePivot(const glm::vec3& d)

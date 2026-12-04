@@ -25,6 +25,10 @@ public:
     float distance = 8.0f;
     float fovDegrees = 60.0f;
     float nearPlane = 0.02f, farPlane = 2000.0f;
+    // Where the view sits in the window: centre (NDC) and size (fraction of the window). The
+    // Editor shows the 3D view between docked panels, so it centres the projection there; rays
+    // and projected overlays follow because they go through viewProj().
+    glm::vec4 lens{0.0f, 0.0f, 1.0f, 1.0f};
 
     glm::vec3 forward() const;
     glm::vec3 right() const;

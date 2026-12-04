@@ -67,8 +67,9 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--dungeon` (every other bot walks into the dev portal and fights in its instance) `--summary-out FILE` (see LOAD_TESTING.md)
 
 **Editor (Stage 7, TOOLS_EDITOR.md):** `--open FILE` (a `.stamp.json`, `.bqmodel` or `.bqanim`)
-`--dump FILE` (print a model or clip as JSON and exit) `--import IN.json --out OUT.bqmodel` (write a
-model from that JSON) `--screenshot FILE.png` (write the 20th frame) `--selftest` (save and reload one asset of each
+`--dump FILE` (print a model or clip as JSON and exit) `--import IN.json --out OUT.bqmodel|OUT.bqanim` (write a
+model or clip from that JSON) `--screenshot FILE.png` (write the 20th frame; with a clip, `--time T`
+`--select NODE` `--curves` `--onion`) `--selftest` (save and reload one asset of each
 kind, exit code 0 = pass) `--hidden --quit-after N` (smoke test without showing the window)
 `--gpu-driver` `--gpu-debug` / `--no-gpu-debug` `--width/--height` `--assets DIR` `--cache DIR` `--log debug`.
 The Editor always edits the loose `assets/` folder, in every build.

@@ -37,7 +37,7 @@ int importModel(const std::string& in, const std::string& out)
     std::vector<u8> bytes;
     if (out.empty())
     {
-        std::fprintf(stderr, "usage: Editor --import IN.json --out OUT.bqmodel\n");
+        std::fprintf(stderr, "usage: Editor --import IN.json --out OUT.bqmodel|OUT.bqanim\n");
         return 1;
     }
     if (!readFileBytes(in, bytes))
@@ -45,18 +45,37 @@ int importModel(const std::string& in, const std::string& out)
         std::fprintf(stderr, "can't read %s\n", in.c_str());
         return 1;
     }
-    auto parsed = model::parseModelJson(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()));
-    if (!parsed.model)
+    const std::string_view text(reinterpret_cast<const char*>(bytes.data()), bytes.size());
+    std::vector<u8> binary;
+    std::string summary;
+    if (out.ends_with(".bqanim"))
     {
-        std::fprintf(stderr, "%s: %s\n", in.c_str(), parsed.error.c_str());
-        return 1;
+        auto parsed = model::parseClipJson(text);
+        if (!parsed.clip)
+        {
+            std::fprintf(stderr, "%s: %s\n", in.c_str(), parsed.error.c_str());
+            return 1;
+        }
+        binary = model::writeClip(*parsed.clip);
+        summary = std::format("{} tracks, {} events", parsed.clip->tracks.size(), parsed.clip->events.size());
     }
-    if (auto err = writeFileAtomic(out, model::writeModel(*parsed.model)); !err.empty())
+    else
+    {
+        auto parsed = model::parseModelJson(text);
+        if (!parsed.model)
+        {
+            std::fprintf(stderr, "%s: %s\n", in.c_str(), parsed.error.c_str());
+            return 1;
+        }
+        binary = model::writeModel(*parsed.model);
+        summary = std::format("{} nodes, {} sockets", parsed.model->nodes.size(), parsed.model->sockets.size());
+    }
+    if (auto err = writeFileAtomic(out, binary); !err.empty())
     {
         std::fprintf(stderr, "%s\n", err.c_str());
         return 1;
     }
-    std::printf("%s: %zu nodes, %zu sockets\n", out.c_str(), parsed.model->nodes.size(), parsed.model->sockets.size());
+    std::printf("%s: %s\n", out.c_str(), summary.c_str());
     return 0;
 }
 
@@ -231,6 +250,34 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             c.check(dot > 0.999f, "the Animator plays the saved clip");
             c.check(fired.size() == 1, "the clip's event fires");
         }
+    }
+
+    // Animation tab: pose a node at the playhead, key it, preview a layer over a base clip.
+    if (!savedModel.nodes.empty())
+    {
+        AnimTool tool;
+        tool.setModel(savedModel, "selftest_figure");
+        tool.doc.newClip("raise", 1.0f, false);
+        const i32 arm = savedModel.findNode("arm_r");
+        tool.selected = arm;
+        tool.time = 0.5f;
+        c.check(tool.keySelected(), "K keys the selected node at the playhead");
+        const i32 rotTrack = tool.doc.findTrack("arm_r", model::Channel::Rotation);
+        c.check(rotTrack >= 0 && tool.doc.state().tracks[static_cast<size_t>(rotTrack)].keys.size() == 1 &&
+                std::abs(tool.doc.state().tracks[static_cast<size_t>(rotTrack)].keys[0].time - 0.5f) < 1e-4f,
+            "the key lands at the playhead");
+        // Turn the arm 90 degrees at 1 s; the pose halfway between is part of the way there.
+        const glm::quat turn = glm::angleAxis(glm::radians(90.0f), glm::vec3(1, 0, 0));
+        tool.doc.setKey("arm_r", model::Channel::Rotation, 1.0f, {turn.x, turn.y, turn.z, turn.w});
+        model::Pose pose;
+        tool.poseAt(0.75f, pose);
+        const glm::quat rest = savedModel.nodes[static_cast<size_t>(arm)].rotation;
+        const float angle = glm::degrees(glm::angle(glm::inverse(rest) * pose[static_cast<size_t>(arm)].rotation));
+        c.check(angle > 30.0f && angle < 60.0f, std::format("the pose between keys is interpolated ({:.1f} degrees)", angle));
+        tool.keySel = {{static_cast<size_t>(rotTrack), 1.0f}};
+        c.check(tool.selectedRefs().size() == 1, "selected keys resolve by track and time");
+        c.check(tool.doc.moveKeys(tool.selectedRefs(), -0.25f), "selected keys move");
+        c.check(std::abs(tool.doc.state().tracks[static_cast<size_t>(rotTrack)].keys.back().time - 0.75f) < 1e-4f, "the moved key is at its new time");
     }
 
     std::filesystem::remove_all(dir, ec);

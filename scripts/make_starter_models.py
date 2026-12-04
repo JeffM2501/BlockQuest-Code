@@ -173,6 +173,8 @@ def brute():
     b = humanoid(skin="#7A9A50", primary="#5E7A3A", accent="#4A3A28", width=1.35, limb=1.35)
     b.find("root")["scale"] = [1.1, 1.1, 1.1]
     b.find("head")["size"] = [0.4, 0.34, 0.38]
+    for side in ("l", "r"):
+        b.find(f"eye_{side}")["position"][2] = -0.191  # on the deeper head's face
     for side, x in (("l", -0.1), ("r", 0.1)):
         b.node(f"tusk_{side}", "head", (x, 0.04, -0.19), "box", (0.04, 0.09, 0.04), (0, 0.04, 0), color="#F0E8D0")
         b.sets["upper_body"].append(f"tusk_{side}")

@@ -69,11 +69,12 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
             world/ClientWorld (local or server-driven streaming)
 clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
-            RendererEntities, RendererModels: instanced primitive models, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera (Stage 7: shared with the Editor)
+            RendererEntities, RendererModels: instanced primitive models, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
+            (Stage 7: shared with the Editor; a lens offset centres the view between docked panels)
 tools/cooker/ the asset cooker (Stage 6A)
 tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),
-            EditorTool, StampTool (the Stamp Builder), ModelTool (the Model Builder), Tools
-            (Animation), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
+            EditorTool, StampTool (the Stamp Builder), ModelTool (the Model Builder), AnimTool
+            (the Animation Editor), Tools (file helpers), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 

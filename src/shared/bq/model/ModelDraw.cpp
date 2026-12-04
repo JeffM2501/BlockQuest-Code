@@ -3,6 +3,7 @@
 #include "bq/core/Log.h"
 #include "bq/vfs/Vfs.h"
 
+#include <glm/matrix.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/constants.hpp>
 
@@ -377,6 +378,46 @@ void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4
         }
         out.draws.push_back(d);
     }
+}
+
+// ---- picking ------------------------------------------------------------------------------------
+
+float rayUnitBox(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir)
+{
+    const glm::mat4 inv = glm::inverse(m);
+    const glm::vec3 lo = glm::vec3(inv * glm::vec4(origin, 1.0f)), ld = glm::vec3(inv * glm::vec4(dir, 0.0f));
+    float t0 = 0.0f, t1 = 1e30f;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (std::abs(ld[i]) < 1e-9f)
+        {
+            if (lo[i] < -0.5f || lo[i] > 0.5f) return -1.0f;
+            continue;
+        }
+        float a = (-0.5f - lo[i]) / ld[i], b = (0.5f - lo[i]) / ld[i];
+        if (a > b) std::swap(a, b);
+        t0 = std::max(t0, a);
+        t1 = std::min(t1, b);
+        if (t0 > t1) return -1.0f;
+    }
+    return t0;
+}
+
+i32 pickPrimitive(const Model& m, const std::vector<glm::mat4>& nodeMats, glm::vec3 origin, glm::vec3 dir)
+{
+    i32 best = -1;
+    float bestT = 1e30f;
+    for (size_t i = 0; i < m.nodes.size() && i < nodeMats.size(); ++i)
+    {
+        if (m.nodes[i].primitive == Primitive::None) continue;
+        const float t = rayUnitBox(primitiveMatrix(m.nodes[i], nodeMats[i]), origin, dir);
+        if (t >= 0.0f && t < bestT)
+        {
+            bestT = t;
+            best = static_cast<i32>(i);
+        }
+    }
+    return best;
 }
 
 } // namespace bq::model

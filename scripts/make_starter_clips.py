@@ -1,0 +1,242 @@
+"""One-time bootstrap: writes the Stage 7 starter animation clips (docs/MODELS_AND_ANIMATION.md).
+
+From here on the clips are edited in the Editor's Animation tab; running this again overwrites
+those edits. It writes the --dump JSON form of each clip to cache/starter_clips and converts it
+with `Editor --import IN.json --out OUT.bqanim`.
+
+  python scripts/make_starter_clips.py [--editor PATH] [--only humanoid/walk,...]
+
+Clips are written as whole poses: every node a clip moves gets a key at every pose time, and a
+node a pose leaves out is at rest there. Rotations are XYZ euler degrees relative to the rest
+pose. With the model facing -Z: +X swings a hanging limb forward (and bends an elbow), -X bends a
+knee, +Z moves a hanging limb toward +X (the right), +Y turns the body to its left.
+"""
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+WORKSPACE = os.path.dirname(os.path.dirname(HERE))
+ASSETS = os.path.join(WORKSPACE, "assets")
+OUT_JSON = os.path.join(WORKSPACE, "cache", "starter_clips")
+
+
+def clip(name, length, loop, poses, events=(), ease="ease_in_out"):
+    """poses: [(time, {node: {"r": (x, y, z), "p": (x, y, z)}}), ...]; an optional third item
+    overrides the easing out of that pose."""
+    channels = {}
+    for pose in poses:
+        for node, chans in pose[1].items():
+            for ch in chans:
+                channels.setdefault((node, ch), None)
+    tracks = []
+    for (node, ch) in channels:
+        keys = []
+        for pose in poses:
+            t, nodes = pose[0], pose[1]
+            e = pose[2] if len(pose) > 2 else ease
+            v = nodes.get(node, {}).get(ch, (0, 0, 0))
+            if ch == "r":
+                keys.append({"t": t, "e": list(v), "ease": e})
+            else:
+                keys.append({"t": t, "v": list(v), "ease": e})
+        tracks.append({"node": node, "channel": "rotation" if ch == "r" else "position", "keys": keys})
+    return {"name": name, "length": length, "loop": loop, "tracks": tracks,
+            "events": [{"t": t, "name": n, "tag": tag} for (t, n, tag) in events]}
+
+
+def r(x=0, y=0, z=0):
+    return {"r": (x, y, z)}
+
+
+def rp(rot=(0, 0, 0), pos=(0, 0, 0)):
+    return {"r": rot, "p": pos}
+
+
+# Holding something upright: the hand turns back by the forearm and upper arm's swing.
+def arm(side, upper=0, lower=0, out=0, keep_hand_up=True):
+    sgn = 1 if side == "r" else -1
+    d = {f"upper_arm_{side}": r(upper, 0, sgn * out), f"lower_arm_{side}": r(lower)}
+    if keep_hand_up:
+        d[f"hand_{side}"] = r(-(upper + lower))
+    return d
+
+
+def merge(*ds):
+    out = {}
+    for d in ds:
+        for k, v in d.items():
+            out.setdefault(k, {}).update(v)
+    return out
+
+
+IDLE_ARMS = merge(arm("r", 0, 25, 4), arm("l", 0, 20, 4))
+
+
+def humanoid_clips():
+    c = {}
+    c["idle"] = clip("idle", 2.0, True, [
+        (0.0, merge(IDLE_ARMS, {"torso": r(0), "hips": rp((0, 0, 0), (0, 0, 0)), "head": r(0)})),
+        (1.0, merge(arm("r", 2, 28, 6), arm("l", 2, 23, 6), {"torso": r(-2), "hips": rp((0, 0, 0), (0, -0.01, 0)), "head": r(2)})),
+        (2.0, merge(IDLE_ARMS, {"torso": r(0), "hips": rp((0, 0, 0), (0, 0, 0)), "head": r(0)})),
+    ])
+
+    def walk_pose(phase):  # phase 0: left leg forward
+        s = 1 if phase == 0 else -1
+        return merge(arm("r", 20 * s, 20, 3), arm("l", -20 * s, 20, 3), {
+            "upper_leg_l": r(25 * s), "upper_leg_r": r(-25 * s),
+            "lower_leg_l": r(-5), "lower_leg_r": r(-5),
+            "hips": rp((0, 4 * s, 0), (0, 0, 0)), "torso": r(-2, -6 * s, 0)})
+
+    def walk_pass(phase):  # legs passing, the back leg's knee bent
+        s = 1 if phase == 0 else -1
+        return merge(arm("r", 0, 20, 3), arm("l", 0, 20, 3), {
+            "upper_leg_l": r(-5 if s > 0 else 15), "upper_leg_r": r(15 if s > 0 else -5),
+            "lower_leg_l": r(-5 if s > 0 else -45), "lower_leg_r": r(-45 if s > 0 else -5),
+            "hips": rp((0, 0, 0), (0, 0.03, 0)), "torso": r(-2)})
+    c["walk"] = clip("walk", 1.0, True, [
+        (0.0, walk_pose(0)), (0.25, walk_pass(0)), (0.5, walk_pose(1)), (0.75, walk_pass(1)), (1.0, walk_pose(0))],
+        events=[(0.0, "footstep", "l"), (0.5, "footstep", "r")], ease="linear")
+
+    def run_pose(phase):
+        s = 1 if phase == 0 else -1
+        return merge(arm("r", 40 * s, 75, 6, False), arm("l", -40 * s, 75, 6, False), {
+            "upper_leg_l": r(45 * s), "upper_leg_r": r(-35 * s),
+            "lower_leg_l": r(-15 if s > 0 else -80), "lower_leg_r": r(-80 if s > 0 else -15),
+            "hips": rp((0, 6 * s, 0), (0, -0.02, 0)), "torso": r(-12, -8 * s, 0)})
+
+    def run_air(phase):
+        s = 1 if phase == 0 else -1
+        return merge(arm("r", 0, 75, 6, False), arm("l", 0, 75, 6, False), {
+            "upper_leg_l": r(10 if s > 0 else 30), "upper_leg_r": r(30 if s > 0 else 10),
+            "lower_leg_l": r(-60 if s > 0 else -30), "lower_leg_r": r(-30 if s > 0 else -60),
+            "hips": rp((0, 0, 0), (0, 0.06, 0)), "torso": r(-12)})
+    c["run"] = clip("run", 0.6, True, [
+        (0.0, run_pose(0)), (0.15, run_air(0)), (0.3, run_pose(1)), (0.45, run_air(1)), (0.6, run_pose(0))],
+        events=[(0.0, "footstep", "l"), (0.3, "footstep", "r")], ease="linear")
+
+    crouch = {"hips": rp((0, 0, 0), (0, -0.14, 0)), "upper_leg_l": r(35), "upper_leg_r": r(35),
+              "lower_leg_l": r(-60), "lower_leg_r": r(-60), "foot_l": r(25), "foot_r": r(25), "torso": r(-15)}
+    c["jump"] = clip("jump", 0.8, False, [
+        (0.0, IDLE_ARMS),
+        (0.12, merge(crouch, arm("r", -25, 20, 8), arm("l", -25, 20, 8))),
+        (0.3, merge(arm("r", 110, 20, 12), arm("l", 110, 20, 12), {"upper_leg_l": r(-5), "upper_leg_r": r(-5), "foot_l": r(-20), "foot_r": r(-20)})),
+        (0.5, merge(arm("r", 70, 30, 20), arm("l", 70, 30, 20), {"upper_leg_l": r(40), "upper_leg_r": r(30), "lower_leg_l": r(-60), "lower_leg_r": r(-50)})),
+        (0.68, merge(crouch, arm("r", 10, 30, 10), arm("l", 10, 30, 10))),
+        (0.8, IDLE_ARMS),
+    ], events=[(0.68, "footstep", "land")])
+
+    c["attack"] = clip("attack", 0.6, False, [
+        (0.0, merge(IDLE_ARMS, {"torso": r(0)})),
+        (0.22, merge(arm("r", 160, 30, 25), arm("l", 20, 40, 10), {"torso": r(5, -25, 0), "hips": rp((0, -10, 0), (0, 0, 0)), "upper_leg_r": r(-10), "upper_leg_l": r(15)}), "cubic"),
+        (0.32, merge(arm("r", 75, 5, -10), arm("l", -10, 30, 10), {"torso": r(-15, 25, 0), "hips": rp((0, 10, 0), (0, -0.04, 0)), "upper_leg_r": r(-10), "upper_leg_l": r(25), "lower_leg_l": r(-20)})),
+        (0.6, merge(IDLE_ARMS, {"torso": r(0)})),
+    ], events=[(0.32, "hit", "")])
+
+    draw = merge({"upper_arm_l": r(90, 0, 0), "lower_arm_l": r(0), "hand_l": r(-90)},
+                 {"upper_arm_r": r(85, 0, 25), "lower_arm_r": r(120), "hand_r": r(-150)},
+                 {"torso": r(0, 35, 0), "head": r(0, -30, 0)})
+    c["shoot"] = clip("shoot", 0.8, False, [
+        (0.0, IDLE_ARMS),
+        (0.2, merge({"upper_arm_l": r(85), "hand_l": r(-85)}, arm("r", 80, 60, 10), {"torso": r(0, 30, 0), "head": r(0, -25, 0)})),
+        (0.5, draw),
+        (0.56, merge(draw, {"upper_arm_r": r(70, 0, 35), "lower_arm_r": r(60)})),
+        (0.8, IDLE_ARMS),
+    ], events=[(0.5, "hit", "release")])
+
+    c["cast"] = clip("cast", 0.9, False, [
+        (0.0, merge(IDLE_ARMS, {"torso": r(0)})),
+        (0.35, merge(arm("r", 60, 100, 25, False), arm("l", 60, 100, 25, False), {"torso": r(8), "head": r(5)})),
+        (0.5, merge(arm("r", 95, 5, 8, False), arm("l", 95, 5, 8, False), {"torso": r(-10), "head": r(-4)})),
+        (0.9, merge(IDLE_ARMS, {"torso": r(0)})),
+    ], events=[(0.5, "cast_release", "")])
+
+    guard = merge({"upper_arm_l": r(70, 0, 10), "lower_arm_l": r(60), "hand_l": r(-40)}, arm("r", 30, 50, 15),
+                  {"torso": r(-6, 10, 0), "upper_leg_l": r(15), "upper_leg_r": r(5), "lower_leg_l": r(-20), "lower_leg_r": r(-20),
+                   "hips": rp((0, 0, 0), (0, -0.05, 0))})
+    c["block"] = clip("block", 0.5, True, [(0.0, guard), (0.25, merge(guard, {"torso": r(-8, 10, 0)})), (0.5, guard)])
+
+    tuck = merge(arm("r", 40, 70, 25, False), arm("l", 40, 70, 25, False),
+                 {"hips": rp((0, 0, 0), (0, -0.3, 0)), "torso": r(-40), "head": r(-10), "upper_leg_l": r(70), "upper_leg_r": r(60),
+                  "lower_leg_l": r(-90), "lower_leg_r": r(-80)})
+    c["dodge"] = clip("dodge", 0.5, False, [
+        (0.0, IDLE_ARMS), (0.12, tuck, "linear"), (0.32, tuck), (0.5, IDLE_ARMS)])
+
+    c["hit"] = clip("hit", 0.35, False, [
+        (0.0, merge(IDLE_ARMS, {"torso": r(0), "head": r(0)})),
+        (0.07, merge(arm("r", -15, 35, 18), arm("l", -15, 35, 18), {"torso": r(14, -5, 0), "head": r(12)}), "linear"),
+        (0.35, merge(IDLE_ARMS, {"torso": r(0), "head": r(0)})),
+    ])
+
+    fallen = {"root": rp((90, 0, 0), (0, 0.16, 0)), "upper_arm_l": r(0, 0, -70), "upper_arm_r": r(0, 0, 75), "lower_arm_l": r(20),
+              "lower_arm_r": r(15), "upper_leg_l": r(8), "upper_leg_r": r(-4), "lower_leg_l": r(-10), "head": r(-15, 20, 0)}
+    c["death"] = clip("death", 1.2, False, [
+        (0.0, IDLE_ARMS),
+        (0.3, merge(arm("r", -10, 30, 15), arm("l", -10, 30, 15), {"hips": rp((0, 0, 0), (0, -0.2, 0)), "upper_leg_l": r(40), "upper_leg_r": r(35),
+                                                                  "lower_leg_l": r(-60), "lower_leg_r": r(-55), "torso": r(-15), "head": r(-10)})),
+        (0.85, merge(fallen, {"root": rp((80, 0, 0), (0, 0.16, 0))}), "cubic"),
+        (1.0, merge(fallen, {"root": rp((93, 0, 0), (0, 0.16, 0))})),
+        (1.2, fallen),
+    ], events=[(0.85, "sfx", "body_fall")])
+    return c
+
+
+def warden_clips():
+    raised = merge(arm("r", 170, 20, 10), arm("l", 170, 20, 10), {"torso": r(12), "head": r(10), "hips": rp((0, 0, 0), (0, 0.03, 0))})
+    slammed = merge(arm("r", 25, 10, 5), arm("l", 25, 10, 5), {"torso": r(-35), "head": r(-15), "hips": rp((0, 0, 0), (0, -0.14, 0)),
+                                                                "upper_leg_l": r(30), "upper_leg_r": r(30), "lower_leg_l": r(-45), "lower_leg_r": r(-45)})
+    return {"slam": clip("slam", 1.4, False, [
+        (0.0, IDLE_ARMS), (0.6, raised, "cubic"), (0.85, slammed), (1.05, slammed), (1.4, IDLE_ARMS)],
+        events=[(0.85, "hit", ""), (0.85, "vfx", "ground_slam")])}
+
+
+def dummy_clips():
+    return {"hit": clip("hit", 0.5, False, [
+        (0.0, {"torso": r(0), "head": r(0)}),
+        (0.06, {"torso": r(12), "head": r(6)}, "linear"),
+        (0.2, {"torso": r(-6), "head": r(-8)}),
+        (0.32, {"torso": r(3), "head": r(4)}),
+        (0.5, {"torso": r(0), "head": r(0)}),
+    ])}
+
+
+def all_clips():
+    out = {}
+    for name, c in humanoid_clips().items():
+        out["humanoid/" + name] = c
+    for name, c in warden_clips().items():
+        out["bone_warden/" + name] = c
+    for name, c in dummy_clips().items():
+        out["training_dummy/" + name] = c
+    return out
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--editor", default=os.path.join(WORKSPACE, "cache", "build", "bin", "Dev-x64", "Editor", "Editor.exe"))
+    ap.add_argument("--only", default="")
+    args = ap.parse_args()
+    only = set(filter(None, args.only.split(",")))
+    failures = 0
+    for cid, c in all_clips().items():
+        if only and cid not in only:
+            continue
+        js = os.path.join(OUT_JSON, cid + ".json")
+        out = os.path.join(ASSETS, "animations", cid + ".bqanim")
+        os.makedirs(os.path.dirname(js), exist_ok=True)
+        os.makedirs(os.path.dirname(out), exist_ok=True)
+        with open(js, "w", encoding="utf-8", newline="\n") as f:
+            json.dump(c, f, indent=2)
+        r = subprocess.run([args.editor, "--import", js, "--out", out], capture_output=True, text=True)
+        sys.stdout.write(r.stdout)
+        if r.returncode != 0:
+            sys.stderr.write(r.stderr)
+            failures += 1
+    return 1 if failures else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

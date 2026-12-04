@@ -2,6 +2,7 @@
 
 #include "bq/core/BinaryIO.h"
 
+#include <glm/matrix.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <nlohmann/json.hpp>
@@ -112,6 +113,22 @@ glm::mat4 socketMatrix(const Socket& s, const std::vector<glm::mat4>& nodeMatric
 {
     const glm::mat4 base = s.node >= 0 && static_cast<size_t>(s.node) < nodeMatrices.size() ? nodeMatrices[static_cast<size_t>(s.node)] : glm::mat4(1.0f);
     return base * toMatrix({s.position, s.rotation, glm::vec3(1.0f)});
+}
+
+NodeTransform decompose(const glm::mat4& m)
+{
+    NodeTransform t;
+    t.position = glm::vec3(m[3]);
+    for (int i = 0; i < 3; ++i) t.scale[i] = glm::length(glm::vec3(m[i]));
+    glm::mat3 r;
+    for (int i = 0; i < 3; ++i) r[i] = t.scale[i] > 1e-6f ? glm::vec3(m[i]) / t.scale[i] : glm::vec3(i == 0, i == 1, i == 2);
+    if (glm::determinant(r) < 0.0f)
+    {
+        t.scale.x = -t.scale.x;
+        r[0] = -r[0];
+    }
+    t.rotation = glm::normalize(glm::quat_cast(r));
+    return t;
 }
 
 void computeBounds(Model& m)

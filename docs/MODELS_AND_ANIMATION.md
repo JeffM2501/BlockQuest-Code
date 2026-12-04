@@ -7,8 +7,8 @@ Editor writes both formats; the client reads them as they are, with no conversio
 Code: `bq/model/Model` (format, evaluation), `bq/model/Animation` (clips, sampling, blending,
 `Animator`), and the Editor's documents in `bq/edit`. Byte layouts are in [SCHEMAS.md](SCHEMAS.md).
 
-> Written with milestones 2 (formats and editing core) and 5 (the Model Builder and starter
-> models). The game's use of models arrives in milestone 7. The Editor is described in
+> Written with milestones 2 (formats and editing core), 5 (the Model Builder and starter
+> models) and 6 (the Animation Editor and starter clips). The game's use of models arrives in milestone 7. The Editor is described in
 > [TOOLS_EDITOR.md](TOOLS_EDITOR.md).
 
 ## Files
@@ -20,8 +20,8 @@ Code: `bq/model/Model` (format, evaluation), `bq/model/Animation` (clips, sampli
 | Face texture | `assets/textures/models/<id>.png` | PNG, packed at runtime |
 
 Both binary formats print as readable JSON with `dumpAssetJson` (the Editor's `--dump FILE`), for
-reviewing a change in a pull request. Models also read back from that JSON (`parseModelJson`,
-the Editor's `--import`). Models and clips are client presentation, like block
+reviewing a change in a pull request. Models and clips also read back from that JSON
+(`parseModelJson`, `parseClipJson`: the Editor's `--import`). Models and clips are client presentation, like block
 textures, so they stay out of the server's content hash. The data that names them (a creature's
 or part's `model`) is hashed as usual.
 
@@ -177,6 +177,30 @@ fires its events at time 0.
 
 The game's choice of clip (from movement speed and the replicated state flags) arrives with the
 game integration milestone.
+
+### Starter clips
+
+| Clips | In `assets/animations/` |
+|---|---|
+| Humanoid | `humanoid/`: `idle`, `walk`, `run`, `block` (loop); `jump`, `attack`, `shoot`, `cast`, `dodge`, `hit`, `death` (play once) |
+| Boss | `bone_warden/slam` |
+| Dummies | `training_dummy/hit` (a wobble; every dummy has the same nodes) |
+
+The humanoid clips use only the standard node names, so they play on every humanoid model: the
+player, bandits, the brute, the skeleton family, the boss and the NPCs (a test checks each).
+Events: `footstep` in walk and run (tag `l` / `r`) and when landing a jump; `hit` at the swing's
+contact in attack and at the release in shoot (tag `release`); `cast_release` in cast; `sfx`
+`body_fall` in death; `hit` and `vfx` `ground_slam` in the boss's slam. Looping clips end on the
+pose they start with. Death ends lying on the back (the root turned 90° about X, raised so the
+body rests on the ground) and holds.
+
+Posing conventions (the model faces -Z): +X swings a hanging limb forward and bends an elbow, -X
+bends a knee, +Z moves a hanging limb toward +X, +Y turns the body to its left. Clips that hold a
+weapon turn the hand back by the arm's swing so gear stays upright.
+
+`scripts/make_starter_clips.py` wrote the first set through `Editor --import`, as whole poses
+(every node a clip moves is keyed at every pose time). It is a one-time bootstrap like the model
+script: running it again overwrites edits made in the Editor.
 
 ## Editing core (`bq/edit`)
 

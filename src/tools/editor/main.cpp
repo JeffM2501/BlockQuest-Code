@@ -4,7 +4,7 @@
 //   Editor --import IN.json --out OUT.bqmodel   write a model from JSON (the --dump form)
 //   Editor --selftest         create, save and reload one asset of each kind, then exit
 //   Editor --hidden --quit-after N   smoke test: start without showing the window, quit after N s
-//   Editor ... --screenshot FILE.png  also write the 20th frame to a PNG
+//   Editor ... --screenshot FILE.png  also write the 20th frame to a PNG (--time T: a clip's playhead)
 #include "EditorApp.h"
 
 #include "bq/core/Log.h"

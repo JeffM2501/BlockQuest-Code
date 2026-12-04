@@ -28,11 +28,12 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 |---|---|
 | `--open FILE` | open a `.stamp.json`, `.bqmodel` or `.bqanim` in its tab |
 | `--dump FILE` | print a `.bqmodel` or `.bqanim` as JSON and exit (no window); for reviewing binary changes |
-| `--import IN.json --out OUT.bqmodel` | write a model from the `--dump` JSON form and exit (Model Builder, below) |
+| `--import IN.json --out OUT.bqmodel` (or `.bqanim`) | write a model or clip from the `--dump` JSON form and exit (below) |
 | `--selftest` | headless save and reload of one asset of each kind (below); exit code 0 = pass |
 | `--hidden` | create the window hidden (smoke tests) |
 | `--quit-after N` | quit after N seconds (smoke tests) |
 | `--screenshot FILE.png` | also write the 20th frame to a PNG (works with `--hidden`) |
+| `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
 | `--width W --height H` | window size (default 1600×900) |
 | `--gpu-driver NAME`, `--gpu-debug` / `--no-gpu-debug` | as for the Client |
 | `--assets DIR`, `--cache DIR`, `--log LEVEL` | the shared workspace flags ([BUILD.md](BUILD.md)) |
@@ -42,8 +43,9 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 - The **3D view** fills the window behind everything: the game's renderer, a 1 m ground grid and
   the tool's wireframes and markers.
 - ImGui windows **dock** over it (drag a title bar onto a dock target). The layout is saved in
-  `cache/editor/imgui.ini`. The first run docks Files and the tool palettes on the left and the
-  properties on the right. **View > Reset layout** restores that.
+  `cache/editor/imgui.ini`. The first run docks Files and the tool palettes on the left, the
+  properties on the right and the Animation tab's timeline at the bottom. **View > Reset layout**
+  restores that. The 3D view is centred in the space the panels leave free.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
   click to open.
@@ -59,7 +61,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | Wheel | zoom |
 | Hold right + W A S D, Q E | fly (Shift: faster) |
 | F | frame the document |
-| W / E / R | Model tab gizmo: move / rotate / scale |
+| W / E / R | Model and Animation tab gizmo: move / rotate / scale |
 | Left drag on a gizmo handle | Model tab: move, turn or scale the node; one undo step per drag |
 | Ctrl+N | new document |
 | Ctrl+S, Ctrl+Shift+S | save, save as |
@@ -184,16 +186,71 @@ marker and the 1 m grid. Models face -Z, so the tab opens on a three-quarter fro
 
 ### Importing JSON
 
-`Editor --import IN.json --out OUT.bqmodel` writes a model from the JSON that `--dump` prints.
+`Editor --import IN.json --out OUT.bqmodel` writes a model from the JSON that `--dump` prints
+(`--out OUT.bqanim` does the same for a clip; its keys may give rotations as `"e": [x, y, z]` degrees).
 Parents are named and must come before their children. Missing fields take their defaults,
 `"euler": [x, y, z]` (degrees) may replace `"rotation"`, and colours are `"#RRGGBB"` or
 `"#RRGGBBAA"`. It is for bootstrapping and scripted fixes. Edit models in the tab otherwise.
 
-## Animation tab
+## Animation Editor
 
-| Shows | Edits so far |
+The Animation tab edits `.bqanim` clips ([MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md)) on a
+model. A clip in `animations/<model>/` opens on `models/<model>.bqmodel`; **Plays on** in the Clip
+panel picks any other model. Clips bind by node name, so the panel lists the nodes the model
+lacks (those tracks are skipped), which is how a clip made on the player is checked on a creature.
+
+### Panels
+
+| Panel | Has |
 |---|---|
-| clip summary and a time slider | the clip settings; the timeline arrives in milestone 6 |
+| Timeline | play / pause, start, end, the playhead time and frame; a ruler to scrub; the **dope sheet** or the **curve view** |
+| Clip | name, length (optionally stretching the keys), loop, snap (fps), the model it plays on and the nodes it lacks, onion skins, playback speed, the layered preview |
+| Key | the selected key's time, value (degrees for rotations) and easing; easing for several keys; copy, paste, delete |
+| Events | add an event at the playhead (`hit`, `footstep`, `cast_release`, `vfx`, `sfx`), edit its time, name and tag, delete |
+
+### Posing and keys
+
+- **Select** a node by clicking it in the 3D view or its row in the dope sheet.
+- **Gizmo** (W / E / R): moving, turning or scaling the selected node sets a key at the playhead
+  on that channel (position, rotation or scale). One drag is one undo step.
+- **K** keys the selected node's position, rotation and scale at the playhead.
+- Keys snap to the frame rate set in the Clip panel (30 fps by default; 0 = free).
+- Values are relative to the rest pose, so a clip only stores how far each node moves.
+
+### Dope sheet
+
+- One row per node with tracks (and the selected node), with a row per channel under it; click a
+  node's arrow to fold it. A node row's diamonds stand for every key of that node at that time.
+- The **Events** row shows the events. Drag one to move it; double-click empty space to add one.
+- **Click** a key to select it (Ctrl or Shift adds), **drag** to move the selected keys, drag on
+  empty space to box-select. Clicking empty space also moves the playhead.
+- **Right click** a key: easing (Step, Linear, Ease in/out, Cubic), Copy, Delete. Diamond colours
+  show the easing.
+- Tracks for nodes the model lacks are listed last, in orange.
+
+### Curve view
+
+Shows the selected key's track (or the selected node's rotation): x, y and z over time, with
+rotations in degrees. Drag a key's point up or down to change that component.
+
+### Previews
+
+- **Onion skins:** the pose a step before (blue) and after (orange) the playhead, as wireframes.
+- **Layer over a base clip:** pick a base clip and a mask (a node set such as `upper_body`). The
+  base loops and this clip plays on the mask's nodes over it, with the game's blend
+  (`blendPoses`), as an attack layers over a run.
+
+### Shortcuts
+
+| Key | Does |
+|---|---|
+| Space | play / pause |
+| K | key the selected node |
+| Delete | delete the selected keys |
+| Ctrl+C, Ctrl+V | copy keys, paste them at the playhead |
+| Left / Right | step one frame |
+| Home / End | start / end of the clip |
+| Esc | clear the selection |
 
 ## Self-test
 
@@ -203,6 +260,8 @@ Parents are named and must come before their children. Missing fields take their
 - a model: mirror, a socket, save, reopen, `readModel`, JSON import round trip, its draw list,
   and picking a node with a ray;
 - a clip: save, reopen, bind to the model, play in an `Animator` and fire its event;
+- the Animation tab: K keys a node at the playhead, the pose between keys is interpolated,
+  selected keys resolve and move;
 - Stamp Builder edits: paint keeps shapes, a region turn turns ramps in one undo step;
 - the terrain preview finds a spot and its chunks mesh.
 

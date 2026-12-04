@@ -50,7 +50,14 @@ glm::mat4 ViewCamera::view() const { return glm::lookAtRH(eye(), target, glm::ve
 
 glm::mat4 ViewCamera::projection(float aspect) const
 {
-    return glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspect, farPlane, nearPlane); // reversed Z
+    const float sx = std::max(lens.z, 0.05f), sy = std::max(lens.w, 0.05f);
+    const glm::mat4 p = glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspect * sx / sy, farPlane, nearPlane); // reversed Z
+    glm::mat4 shift(1.0f); // scale and move clip space x / y into the lens rectangle
+    shift[0][0] = sx;
+    shift[1][1] = sy;
+    shift[3][0] = lens.x;
+    shift[3][1] = lens.y;
+    return shift * p;
 }
 
 Ray ViewCamera::ray(glm::vec2 pixel, glm::vec2 size) const

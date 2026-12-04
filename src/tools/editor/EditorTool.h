@@ -87,6 +87,8 @@ public:
     virtual void buildScene(EditorContext&, client::FrameView&) {}
     // The renderer's chunk meshes were cleared (another tab took the view): upload again.
     virtual void sceneReset() {}
+    // Command-line options for the open document (the Animation tab's --time).
+    virtual void applyOptions(const CommandLine&) {}
     // Models face -Z: their tabs open looking at the front rather than the camera's default.
     virtual bool frontView() const { return false; }
     // A box to frame with F, or false when there is nothing to look at.

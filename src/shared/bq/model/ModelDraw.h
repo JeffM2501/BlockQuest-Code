@@ -76,6 +76,11 @@ std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std:
 // PNG (RGBA8, uncompressed deflate blocks) for the Editor's pixel painter.
 std::vector<u8> encodePng(i32 width, i32 height, std::span<const u8> rgba);
 
+// Ray against the unit box under `m`: the ray parameter where it enters, or a negative number.
+float rayUnitBox(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir);
+// The node whose primitive box (posed by `nodeMats`) the ray hits first, or -1. Editor picking.
+i32 pickPrimitive(const Model& m, const std::vector<glm::mat4>& nodeMats, glm::vec3 origin, glm::vec3 dir);
+
 // ---- instances ----------------------------------------------------------------------------------
 
 // One primitive drawn by the model pipeline (shaders/model.*.hlsl): 80 bytes.
