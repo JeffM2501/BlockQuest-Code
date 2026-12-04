@@ -84,6 +84,7 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
     c.maxPlayers = j.value("max_players", c.maxPlayers);
     c.tickRate = j.value("tick_rate", c.tickRate);
     c.worldSeed = j.value("world_seed", c.worldSeed);
+    c.playerModel = j.value("player_model", c.playerModel);
     try
     {
         if (j.contains("network"))

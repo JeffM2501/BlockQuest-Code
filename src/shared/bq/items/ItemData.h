@@ -63,8 +63,11 @@ struct PartDef
     std::vector<MaterialCategory> categories;
     i32 cost = 1; // material units
     StatMap stats;
-    std::vector<VisualBox> visuals;
+    std::vector<VisualBox> visuals; // drawn when there is no model
     std::string icon; // RPG Awesome icon name for slots (assets/ui/icons.json); empty = initials
+    // Stage 7: assets:/models/<model>.bqmodel, built at its socket's origin (docs/MODELS_AND_ANIMATION.md).
+    std::string model;
+    std::string socket; // the wearer's socket (default: the first visual's attach point, else hand_r)
     bool accepts(MaterialCategory c) const;
 };
 

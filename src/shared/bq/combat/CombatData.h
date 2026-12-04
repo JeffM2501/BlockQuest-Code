@@ -125,6 +125,7 @@ struct AbilityDef
     std::string weapon;          // required equipped weapon kind ("melee", "bow", "staff", "shield"; "" = any)
     std::string script;          // Lua hooks: canCast, onCast, onHit, modifyDamage
     u32 color = 0xCCCCCCFF;
+    std::string anim;            // Stage 7: the clip casters play ("" = attack, shoot or cast by kind)
 };
 
 struct CreatureDef
@@ -166,6 +167,11 @@ struct CreatureDef
     double patrolRadius = 0.0;    // wander around home when idle
     bool elite = false, boss = false;
     bool npc = false;             // Stage 6A: townsfolk (vendors): no AI, nobody's enemy, can't be hurt
+    // Stage 7 (docs/MODELS_AND_ANIMATION.md): how clients draw it. `size` stays the hitbox and
+    // the box drawn when there is no model.
+    std::string model;               // assets:/models/<model>.bqmodel ("" = boxes)
+    double scale = 1.0;              // multiplies the model
+    std::vector<std::string> clips;  // animation folders, searched in order (default: the model's, then humanoid)
 };
 
 // What a `mob_spawn` marker (POI stamps, dungeon rooms) puts there: `count` creatures picked by

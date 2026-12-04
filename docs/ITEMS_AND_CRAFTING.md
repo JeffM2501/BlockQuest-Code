@@ -13,7 +13,7 @@ sit in inventory slots by id.
 | Section | Defines | Key fields |
 |---|---|---|
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
-| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon` |
+| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon`, `model` and `socket` (Stage 7) |
 | `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script`, `icon` |
 | `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props), `value` (gold; Stage 6A, defaults by category), `icon` |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
@@ -114,7 +114,10 @@ recipe. Every metal part can now be made of bronze, in bronze colours, with no c
 
 **A new part:** add it to `parts` with its categories, cost, stats and `visuals` boxes (attach
 points: `head`, `neck`, `chest`, `legs`, `feet`, `hand_r`, `hand_l`, `finger`, `back`), then list
-it in a gear template's part slot `accepts`.
+it in a gear template's part slot `accepts`. Stage 7: make its model in the Editor's Model Builder
+(`models/parts/<id>`, built at its socket's origin with the grip along +Y) and name it in `model`;
+`socket` defaults to the first box's attach point. The client then draws the model on that socket
+in the material's colour and uses it for the slot picture; the boxes stay as the fallback.
 
 **A new gear piece:** add a `gear` entry with a slot and part slots. Optional `script` gives it
 Lua hooks (`modifyStats`, `onGather`, `gatherTime`, `tooltip`).

@@ -111,6 +111,9 @@ Channels: 0 position, 1 rotation (4 floats, a quaternion), 2 scale. Easing: 0 st
 `load_test`: `tick_avg_ms` (10), `tick_p99_ms` (25), `down_kbps` (32), `up_kbps` (4),
 `client_frame_p99_ms` (16.7), the pass/fail targets of `scripts/run_load_test.ps1`.
 
+`player_model` (Stage 7): the model every player is drawn with (`assets/models/<id>.bqmodel`,
+default `humanoid`); loading refuses one that is missing.
+
 `player_stats` (Stage 3): base stats before gear. Defaults: `move_speed` 1, `jump_power` 1,
 `gather_speed` 1, `light_radius` 0, `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1.
 

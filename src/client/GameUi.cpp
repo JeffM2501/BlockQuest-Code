@@ -254,6 +254,7 @@ void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
     const ItemDatabase& db = m_content.items;
     slot.color = 0;
     slot.icon.clear();
+    slot.image.clear();
     slot.text.clear();
     slot.corner.clear();
     slot.badge.clear();
@@ -265,7 +266,12 @@ void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
         label = db.displayName(s->item, s->variant);
         if (s->count > 1) slot.corner = std::to_string(s->count);
         if (const StackItemDef* d = db.item(s->item)) slot.icon = d->icon;
-        else if (const PartDef* p = db.part(s->item)) slot.icon = p->icon; // a part (its variant is the material)
+        else if (const PartDef* p = db.part(s->item)) // a part (its variant is the material)
+        {
+            slot.icon = p->icon;
+            const std::pair<const PartDef*, const MaterialDef*> one[] = {{p, db.material(s->variant)}};
+            slot.image = modelIcon("part:" + s->item + ":" + s->variant, one);
+        }
     }
     else if (const auto* g = std::get_if<GearInstance>(&c))
     {
@@ -274,6 +280,14 @@ void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
         const GearDef* gd = db.gear(g->gear);
         label = gd ? gd->name : g->gear;
         if (gd) slot.icon = gd->icon;
+        std::vector<std::pair<const PartDef*, const MaterialDef*>> parts;
+        std::string key = "gear:" + g->gear;
+        for (const auto& p : g->parts)
+        {
+            parts.emplace_back(db.part(p.part), db.material(p.material));
+            key += ":" + p.part + "=" + p.material;
+        }
+        slot.image = modelIcon(key, parts);
         if (g->upgrade > 0) slot.badge = "+" + std::to_string(g->upgrade);
     }
     for (size_t i = 0; i < label.size() && slot.text.size() < 2; ++i)
@@ -331,6 +345,26 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     cs.gold = 1234;
     m_game.character = cs;
     for (const auto& s : sim::demoStarterKit()) m_game.inv.add(s, m_content.items);
+    // Gear worn and carried, so the slots show their model pictures (Stage 7).
+    auto gear = [](const char* id, std::vector<GearPartInstance> parts)
+    {
+        GearInstance g;
+        g.gear = id;
+        g.parts = std::move(parts);
+        return g;
+    };
+    m_game.inv.set(kEquipBase + 0, gear("sword", {{"blade", "blade", "steel"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "steel"}}));
+    m_game.inv.set(kEquipBase + 1, gear("shield", {{"face", "shield_face", "oak"}, {"rim", "rim", "iron"}}));
+    m_game.inv.set(kEquipBase + 2, gear("helm", {{"shell", "helm_shell", "iron"}}));
+    m_game.inv.set(kEquipBase + 3, gear("chestplate", {{"plate", "chest_plate", "copper"}}));
+    m_game.inv.set(kEquipBase + 4, gear("greaves", {{"guards", "leg_guards", "leather"}}));
+    m_game.inv.set(kEquipBase + 5, gear("boots", {{"soles", "boot_soles", "leather"}}));
+    m_game.inv.set(kEquipBase + 6, gear("ring", {{"band", "band", "copper"}, {"gem", "gem_setting", "ruby"}}));
+    m_game.inv.set(kEquipBase + 8, gear("amulet", {{"chain", "chain", "iron"}, {"pendant", "pendant", "sapphire"}}));
+    m_game.inv.addGear(gear("bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}}));
+    m_game.inv.addGear(gear("staff", {{"shaft", "staff_shaft", "oak"}, {"focus", "focus_gem", "amethyst"}}));
+    m_game.inv.addGear(gear("axe", {{"head", "axe_head", "iron"}, {"haft", "haft", "oak"}}));
+    m_game.inv.addGear(gear("pickaxe", {{"head", "pick_head", "steel"}, {"haft", "haft", "oak"}}));
     m_game.bar = defaultActionBar(m_game.inv, m_content.items, {});
     m_game.chat.push_back({net::ChatChannel::System, "", "", "Welcome to BlockQuest."});
     m_game.chat.push_back({net::ChatChannel::Say, "Watcher", "", "Hello there!"});

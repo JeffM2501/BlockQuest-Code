@@ -8,7 +8,7 @@ Code: `bq/model/Model` (format, evaluation), `bq/model/Animation` (clips, sampli
 `Animator`), and the Editor's documents in `bq/edit`. Byte layouts are in [SCHEMAS.md](SCHEMAS.md).
 
 > Written with milestones 2 (formats and editing core), 5 (the Model Builder and starter
-> models) and 6 (the Animation Editor and starter clips). The game's use of models arrives in milestone 7. The Editor is described in
+> models), 6 (the Animation Editor and starter clips) and 7 (game integration). The game's use of models arrives in milestone 7. The Editor is described in
 > [TOOLS_EDITOR.md](TOOLS_EDITOR.md).
 
 ## Files
@@ -175,8 +175,7 @@ fires its events at time 0.
 - `update(dt)` advances both, reports events, and leaves the blended local pose in `pose()`.
   `evaluate()` turns that into model-space matrices.
 
-The game's choice of clip (from movement speed and the replicated state flags) arrives with the
-game integration milestone.
+How the game picks clips is under [In the game](#in-the-game).
 
 ### Starter clips
 
@@ -201,6 +200,89 @@ weapon turn the hand back by the arm's swing so gear stays upright.
 `scripts/make_starter_clips.py` wrote the first set through `Editor --import`, as whole poses
 (every node a clip moves is keyed at every pose time). It is a one-time bootstrap like the model
 script: running it again overwrites edits made in the Editor.
+
+## In the game
+
+Players, creatures and gear are drawn as these models (milestone 7). Boxes remain only as the
+fallback for data with no model, and with the client's `--box-avatars`.
+
+### Which model
+
+| Who | From |
+|---|---|
+| Players | `game.json` `player_model` (default `humanoid`), the primary slot in the player's colour |
+| Creatures | `creatures.json` `model`, times `scale`; the model's own slot colours. `size` stays the hitbox and the box drawn without a model |
+| Gear | `parts.json` `model` (`parts/<part id>`) on the wearer's socket `socket` (default: the first `visuals` box's attach point, else `hand_r`), its `material` slot in the crafted material's colour (brighter per upgrade). Parts without a model keep their `visuals` boxes |
+
+Content loading refuses a `model` that is missing or doesn't read, so the cooker and the server
+catch a bad name. The data that names models is in the content hash; the model and clip files are
+client presentation and are not.
+
+### Clips
+
+`bq/model/AvatarAnim` (Shared, tested in `test_animator.cpp`):
+
+- **`ModelLibrary`** loads models and clips from the VFS once. A model's clips come from the
+  folders in the creature's `clips` (default: `animations/<model>/`, then `animations/humanoid/`);
+  the first folder that has a name wins, so the boss's own `slam` sits beside the humanoid set and
+  dummies (`"clips": ["training_dummy"]`) get only their wobble. Clips are known by file name.
+- **`chooseBase`** picks the full-body clip every frame, with no protocol change:
+
+| In order | Plays |
+|---|---|
+| dead (state bit) | `death`, once, holding the last frame (an entity first seen dead is already lying down) |
+| dodging | `dodge` |
+| blocking | `block` |
+| stunned | `idle`, slowed |
+| off the ground (players: the replicated flag; creatures: climbing or falling faster than 2.5 m/s) | `jump` |
+| faster than 4 m/s | `run`, scaled with the speed (1 at 5 m/s) |
+| faster than 0.3 m/s | `walk`, scaled with the speed (1 at 2.2 m/s) |
+| otherwise | `idle` |
+
+  The speed is the interpolated position's, smoothed. A clip a model lacks has a stand-in: `run`
+  falls back to `walk`, `walk`, `jump`, `block` and `dodge` to `idle`, `shoot` and `cast` to
+  `attack`.
+- **The layer** plays hits and actions over the base: on `upper_body` while moving (the legs keep
+  walking), on the whole body when standing. A hit (the client's hit flash) plays `hit` unless an
+  action is playing.
+- **Actions** come from what the client already receives:
+  - the windup state bit's rising edge plays `attack`, sped up or slowed so its `hit` event lands
+    when the swing does (`CreatureDef::windup`);
+  - a cast with a cast time or channel (`CastEvent` Start) plays `cast`, fitted so `cast_release`
+    lands at the end;
+  - an instant ability (`CastEvent` Complete) plays `attack` for `melee_arc` and `dash`, `shoot`
+    for a `projectile` needing a bow, `cast` otherwise. An ability's `anim` names its own clip
+    (the Bone Warden's `cleaving_slam` plays `slam`, fitted to the ground AoE's `delay`).
+
+  The server's timing stays authoritative: clips only line the visuals up with it. Speeds are
+  clamped to 0.25 .. 4.
+- **Distance detail:** the clip choice runs every frame, but the pose is re-sampled every frame
+  within 24 m, at 20 Hz to 56 m, 10 Hz to 110 m and 5 Hz beyond (time is not lost between
+  samples). Node matrices are only evaluated when the pose changed. Avatars beyond 220 m are not
+  drawn, as before.
+
+### Drawing
+
+`ClientModels.cpp` keeps an `AvatarAnimator` per entity (our own body too), appends each body and
+its gear parts to the frame's `ModelDrawList` (`translate(position) * rotateY(-yaw) * scale`,
+gear at `world * socketMatrix`), and stops adding avatars when the next one could pass the
+16,384-instance budget. Hit flashes tint the model red; a creature winding up a swing is tinted
+red too, as the boxes were.
+
+**First person:** only the `first_person` node set (arms and hands) of our own model, with the
+gear on those sockets. The body turns with the view and is tipped about 50° forward about the
+shoulders, which sit just above and behind the eye, so the forearms and what they hold show in
+the lower corners and swing with the same clips.
+
+**Item icons:** slots for parts and gear show a picture of the parts' models in their materials
+(`bq/model/ModelIcon`: a CPU rasterizer, 64 px, three-quarter view; held weapons lean so the grip
+runs to the upper right; shields and bows stand upright). Pictures are made the first time a
+slot needs one and kept in the UI atlas; items without a model keep their RPG Awesome glyph
+([GAME_UI.md](GAME_UI.md)).
+
+**Hot reload (Dev):** the client watches `assets/models`, `assets/animations` and
+`assets/textures/models`. A save in the Editor drops every animator, the library and the icons,
+re-packs the face textures, and the next frame loads the new files.
 
 ## Editing core (`bq/edit`)
 

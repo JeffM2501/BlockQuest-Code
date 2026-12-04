@@ -8,6 +8,7 @@
 #include <glm/vec2.hpp>
 
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -114,6 +115,7 @@ struct ModelDrawList
 // model's own slot colours (index = MaterialSlot); `atlas` may be null (no textures).
 // `tint` multiplies every colour (0xRRGGBBAA, 0xFFFFFFFF = none).
 void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4>& nodeMatrices, const glm::mat4& world,
-    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint = 0xFFFFFFFFu);
+    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint = 0xFFFFFFFFu,
+    std::span<const u8> only = {}); // non-empty: only nodes whose entry is set (first-person arms)
 
 } // namespace bq::model

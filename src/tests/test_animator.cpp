@@ -1,0 +1,363 @@
+#include <doctest.h>
+
+#include "bq/core/CommandLine.h"
+#include "bq/game/GameContent.h"
+#include "bq/model/AvatarAnim.h"
+#include "bq/model/ModelIcon.h"
+#include "bq/net/GameMessages.h"
+#include "bq/vfs/AssetSystem.h"
+#include "bq/vfs/MemoryFileSource.h"
+
+#include <glm/gtc/quaternion.hpp>
+
+#include <cmath>
+
+using namespace bq;
+using namespace bq::model;
+
+namespace
+{
+
+Model makeFigure()
+{
+    Model m;
+    auto add = [&](const char* name, i32 parent, glm::vec3 pos)
+    {
+        ModelNode n;
+        n.name = name;
+        n.parent = parent;
+        n.position = pos;
+        n.primitive = Primitive::Box;
+        n.size = glm::vec3(0.2f);
+        m.nodes.push_back(n);
+    };
+    add("root", -1, {0, 0, 0});
+    add("torso", 0, {0, 1, 0});
+    add("arm_r", 1, {0.3f, 0.4f, 0});
+    add("leg_r", 0, {0.1f, 0.8f, 0});
+    m.sets.push_back({"upper_body", {1, 2}});
+    return m;
+}
+
+glm::vec4 rotX(float degrees)
+{
+    const glm::quat q = glm::angleAxis(glm::radians(degrees), glm::vec3(1, 0, 0));
+    return {q.x, q.y, q.z, q.w};
+}
+
+// A clip that turns one node about X from 0 to `degrees` over `length`, with an optional event.
+Clip turn(const char* name, const char* node, float degrees, float length, bool loop, const char* event = nullptr, float at = 0.0f)
+{
+    Clip c;
+    c.name = name;
+    c.length = length;
+    c.loop = loop;
+    c.tracks.push_back({node, Channel::Rotation, {{0.0f, rotX(0), Ease::Linear}, {length, rotX(degrees), Ease::Linear}}});
+    if (event) c.events.push_back({at, event, ""});
+    return c;
+}
+
+struct Rig
+{
+    Model model = makeFigure();
+    Clip idle = turn("idle", "torso", 2, 2.0f, true);
+    Clip walk = turn("walk", "leg_r", 30, 1.0f, true);
+    Clip run = turn("run", "leg_r", 60, 0.6f, true);
+    Clip attack = turn("attack", "arm_r", 90, 1.0f, false, "hit", 0.5f);
+    Clip hit = turn("hit", "torso", -20, 0.3f, false);
+    Clip death = turn("death", "root", 90, 1.0f, false);
+    ClipSet set;
+    Rig()
+    {
+        for (Clip* c : {&idle, &walk, &run, &attack, &hit, &death}) set.named[c->name] = c;
+        set.resolveRoles();
+    }
+};
+
+float angleX(const NodeTransform& t) { return glm::degrees(2.0f * std::atan2(t.rotation.x, t.rotation.w)); }
+
+} // namespace
+
+TEST_CASE("Clip choice: speed, leaving the ground and the state bits, in priority order")
+{
+    AvatarInput in;
+    CHECK(chooseBase(in).role == ClipRole::Idle);
+    in.speed = 2.0f;
+    CHECK(chooseBase(in).role == ClipRole::Walk);
+    in.speed = 4.5f; // a player's walk speed reads as running
+    const BaseChoice run = chooseBase(in);
+    CHECK(run.role == ClipRole::Run);
+    CHECK(run.speed == doctest::Approx(4.5f / 5.0f));
+    in.speed = 50.0f;
+    CHECK(chooseBase(in).speed == doctest::Approx(1.6f)); // clamped
+    in.airborne = true;
+    CHECK(chooseBase(in).role == ClipRole::Jump);
+    in.state = net::kStateStunned;
+    CHECK(chooseBase(in).role == ClipRole::Idle);
+    CHECK(chooseBase(in).speed < 1.0f);
+    in.state |= net::kStateBlocking;
+    CHECK(chooseBase(in).role == ClipRole::Block);
+    in.state |= net::kStateDodging;
+    CHECK(chooseBase(in).role == ClipRole::Dodge);
+    in.state |= net::kStateDead;
+    CHECK(chooseBase(in).role == ClipRole::Death);
+    // Casting and wind-up don't change the base: they play on the layer.
+    CHECK(chooseBase({0.0f, false, net::kStateCasting | net::kStateWindup}).role == ClipRole::Idle);
+}
+
+TEST_CASE("Wind-up scaling: the hit event lands when the server's swing does")
+{
+    Rig r;
+    CHECK(fitSpeed(r.attack, 0.25f) == doctest::Approx(2.0f)); // hit at 0.5 s, wind-up 0.25 s
+    CHECK(fitSpeed(r.attack, 1.0f) == doctest::Approx(0.5f));
+    CHECK(fitSpeed(r.idle, 1.0f) == doctest::Approx(2.0f));  // no hit event: the clip's end
+    CHECK(fitSpeed(r.attack, 0.0f) == doctest::Approx(1.0f)); // nothing to fit
+    CHECK(fitSpeed(r.attack, 0.01f) == doctest::Approx(4.0f)); // clamped
+    CHECK(fitSpeed(r.attack, 100.0f) == doctest::Approx(0.25f));
+
+    // The windup bit's rising edge starts the attack on the layer, fitted to CreatureDef::windup.
+    AvatarAnimator a;
+    a.setModel(&r.model, &r.set);
+    AvatarInput in;
+    in.windup = 0.25f;
+    a.update(0.0f, in);
+    in.state = net::kStateWindup;
+    a.update(1.0f / 60.0f, in);
+    REQUIRE(a.animator().layerClip() == &r.attack);
+    // 0.25 s after the edge the swing is at its hit: the arm at about 45 degrees (half way).
+    for (int i = 0; i < 14; ++i) a.update(1.0f / 60.0f, in);
+    const float arm = angleX(a.pose()[2]);
+    CHECK(arm == doctest::Approx(45.0f).epsilon(0.12));
+    // Holding the bit doesn't restart it; the clip ends and the layer fades.
+    for (int i = 0; i < 120; ++i) a.update(1.0f / 60.0f, in);
+    CHECK(a.animator().layerClip() == nullptr);
+}
+
+TEST_CASE("Avatar animator: walk to run, hits and actions on the layer, death holds")
+{
+    Rig r;
+    AvatarAnimator a;
+    a.setModel(&r.model, &r.set);
+    AvatarInput in;
+    a.update(0.0f, in);
+    CHECK(a.baseRole() == ClipRole::Idle);
+    CHECK(a.animator().baseClip() == &r.idle);
+    in.speed = 2.0f;
+    a.update(0.1f, in);
+    CHECK(a.animator().baseClip() == &r.walk);
+    in.speed = 6.0f;
+    a.update(0.1f, in);
+    CHECK(a.animator().baseClip() == &r.run);
+
+    // Moving, an action plays on the upper body: the leg keeps running.
+    a.action(ClipRole::Attack);
+    for (int i = 0; i < 20; ++i) a.update(1.0f / 60.0f, in);
+    CHECK(a.animator().layerClip() == &r.attack);
+    CHECK(std::abs(angleX(a.pose()[2])) > 5.0f); // the arm swings
+    CHECK(std::abs(angleX(a.pose()[3])) > 1.0f); // the leg runs (not under the mask)
+    // A hit doesn't cut an action short.
+    a.hit();
+    CHECK(a.animator().layerClip() == &r.attack);
+    for (int i = 0; i < 90; ++i) a.update(1.0f / 60.0f, in);
+    a.hit();
+    CHECK(a.animator().layerClip() == &r.hit);
+    // Shoot and cast use the attack when a model has neither.
+    for (int i = 0; i < 60; ++i) a.update(1.0f / 60.0f, in);
+    a.action(ClipRole::Cast, 2.0f);
+    CHECK(a.animator().layerClip() == &r.attack);
+
+    // Death: the clip plays once and holds its last frame; actions are ignored after it.
+    in.state = net::kStateDead;
+    for (int i = 0; i < 120; ++i) a.update(1.0f / 60.0f, in);
+    CHECK(a.baseRole() == ClipRole::Death);
+    CHECK(a.animator().baseTime() == doctest::Approx(r.death.length));
+    CHECK(angleX(a.pose()[0]) == doctest::Approx(90.0f).epsilon(0.02));
+    a.action(ClipRole::Attack);
+    a.update(0.1f, in);
+    CHECK(a.animator().layerWeight() == doctest::Approx(0.0f));
+
+    // Seen for the first time already dead: lying down at once.
+    AvatarAnimator b;
+    b.setModel(&r.model, &r.set);
+    b.update(0.0f, in);
+    CHECK(angleX(b.pose()[0]) == doctest::Approx(90.0f).epsilon(0.02));
+}
+
+TEST_CASE("Distance detail: far avatars sample their pose less often")
+{
+    CHECK(sampleInterval(5.0f) == 0.0f);
+    CHECK(sampleInterval(40.0f) > 0.0f);
+    CHECK(sampleInterval(80.0f) > sampleInterval(40.0f));
+    CHECK(sampleInterval(200.0f) >= sampleInterval(80.0f));
+
+    Rig r;
+    auto updatesOverASecond = [&](float distance)
+    {
+        AvatarAnimator a;
+        a.setModel(&r.model, &r.set);
+        AvatarInput in;
+        in.speed = 2.0f;
+        for (int i = 0; i < 60; ++i) a.update(1.0f / 60.0f, in, distance);
+        return a.poseUpdates();
+    };
+    CHECK(updatesOverASecond(5.0f) == 60);
+    const u32 mid = updatesOverASecond(40.0f), far = updatesOverASecond(200.0f);
+    CHECK(mid <= 21);
+    CHECK(far <= 6);
+    CHECK(far >= 4);
+    // The time between samples isn't lost: a far avatar's walk trails a near one's by at most
+    // one interval.
+    AvatarAnimator nearA, farA;
+    nearA.setModel(&r.model, &r.set);
+    farA.setModel(&r.model, &r.set);
+    AvatarInput in;
+    in.speed = 2.0f;
+    for (int i = 0; i < 60; ++i)
+    {
+        nearA.update(1.0f / 60.0f, in, 5.0f);
+        farA.update(1.0f / 60.0f, in, 200.0f);
+    }
+    const float lag = nearA.animator().baseTime() - farA.animator().baseTime();
+    CHECK(lag >= -1e-4f);
+    CHECK(lag <= sampleInterval(200.0f) * (2.0f / 2.2f) + 1e-3f); // walk plays at 2 / 2.2 speed
+    CHECK(nearA.matrices().size() == r.model.nodes.size());
+}
+
+TEST_CASE("Real assets: the library finds every model's clips, own folder first")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    ModelLibrary lib(assets.vfs);
+    const Model* player = lib.model("humanoid");
+    REQUIRE(player);
+    CHECK(lib.model("humanoid") == player); // cached
+    CHECK(lib.model("no_such_model") == nullptr);
+    const ClipSet* set = lib.clips("humanoid");
+    REQUIRE(set);
+    for (size_t i = 0; i < kClipRoleCount; ++i) CHECK_MESSAGE(set->roles[i], clipRoleName(static_cast<ClipRole>(i)));
+
+    // The boss: its own slam, the humanoid set for the rest.
+    const ClipSet* boss = lib.clips("bone_warden");
+    REQUIRE(boss);
+    CHECK(boss->find("slam"));
+    CHECK(boss->get(ClipRole::Idle) == set->get(ClipRole::Idle));
+    // Dummies: only their wobble.
+    const ClipSet* dummy = lib.clips("armored_dummy", {"training_dummy"});
+    REQUIRE(dummy);
+    CHECK(dummy->get(ClipRole::Hit));
+    CHECK_FALSE(dummy->get(ClipRole::Walk));
+
+    // A player animates on the real clips, and clear() hands out fresh ones (hot reload).
+    AvatarAnimator a;
+    a.setModel(player, set);
+    AvatarInput in;
+    in.speed = 4.5f;
+    for (int i = 0; i < 30; ++i) a.update(1.0f / 60.0f, in);
+    CHECK(a.animator().baseClip() == set->get(ClipRole::Run));
+    const u32 gen = lib.generation();
+    lib.clear();
+    CHECK(lib.generation() != gen);
+    CHECK(lib.model("humanoid"));
+
+    // Every creature's model and clip folders resolve to something it can play.
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    for (const auto& c : content->combat.creatures())
+    {
+        INFO(c.id);
+        REQUIRE_FALSE(c.model.empty());
+        const Model* m = lib.model(c.model);
+        REQUIRE(m);
+        const ClipSet* cs = lib.clips(c.model, c.clips);
+        REQUIRE(cs);
+        CHECK(cs->get(ClipRole::Hit));
+        for (const auto& [name, clip] : cs->named)
+        {
+            const ClipBinding b = bindClip(*clip, *m);
+            CHECK_MESSAGE(b.missing.size() < b.trackNode.size(), name); // the clip moves something on this model
+        }
+    }
+}
+
+TEST_CASE("Content: model references resolve; a missing one is refused")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    CHECK(content->config.playerModel == "humanoid");
+    for (const auto& p : content->items.parts())
+    {
+        INFO(p.id);
+        CHECK(p.model.empty() == p.visuals.empty()); // every part that shows has a model
+        if (!p.model.empty()) CHECK(assets.vfs.exists("assets:/models/" + p.model + ".bqmodel"));
+    }
+    CHECK(content->items.part("blade")->socket == "hand_r");
+    CHECK(content->items.part("helm_shell")->socket == "head");
+    CHECK(content->combat.ability("cleaving_slam")->anim == "slam");
+
+    // The same assets with game.json naming a model that isn't there.
+    auto gameJson = assets.vfs.readText("assets:/data/game.json");
+    REQUIRE(gameJson);
+    std::string bad = *gameJson;
+    const auto at = bad.find("\"humanoid\"");
+    REQUIRE(at != std::string::npos);
+    bad.replace(at, std::string_view("\"humanoid\"").size(), "\"nobody\"");
+    auto overlay = std::make_unique<vfs::MemoryFileSource>("bad game.json");
+    overlay->addText("data/game.json", bad);
+    assets.vfs.mount("assets", std::move(overlay), 1000);
+    CHECK_FALSE(loadGameContent(assets.vfs, &err));
+    CHECK(err.find("nobody") != std::string::npos);
+}
+
+TEST_CASE("Model icons: framed, outlined, transparent around the shape")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    ModelLibrary lib(assets.vfs);
+    const Model* blade = lib.model("parts/blade");
+    const Model* hilt = lib.model("parts/hilt");
+    REQUIRE(blade);
+    REQUIRE(hilt);
+    IconPart parts[2];
+    parts[0].model = blade;
+    parts[0].slotColors = blade->slotColors;
+    parts[0].slotColors[static_cast<size_t>(MaterialSlot::Material)] = 0xD02020FFu; // a red metal
+    parts[1].model = hilt;
+    parts[1].slotColors = hilt->slotColors;
+    constexpr i32 kSize = 48;
+    const auto px = renderModelIcon(parts, kSize, IconView::Weapon);
+    REQUIRE(px.size() == static_cast<size_t>(kSize * kSize * 4));
+    auto at = [&](i32 x, i32 y)
+    { return &px[static_cast<size_t>(y * kSize + x) * 4]; };
+    CHECK(at(0, 0)[3] == 0); // corners are empty
+    CHECK(at(kSize - 1, 0)[3] == 0);
+    size_t opaque = 0, red = 0;
+    i32 minX = kSize, maxX = -1, minY = kSize, maxY = -1;
+    for (i32 y = 0; y < kSize; ++y)
+        for (i32 x = 0; x < kSize; ++x)
+        {
+            const u8* p = at(x, y);
+            if (p[3] < 200) continue;
+            ++opaque;
+            if (p[0] > 120 && p[1] < 80) ++red;
+            minX = std::min(minX, x);
+            maxX = std::max(maxX, x);
+            minY = std::min(minY, y);
+            maxY = std::max(maxY, y);
+        }
+    CHECK(opaque > 60);
+    CHECK(red > 20); // the material colour reaches the blade
+    CHECK(std::max(maxX - minX, maxY - minY) >= kSize * 3 / 4); // framed to fill the icon
+    // The sword leans: its top end is to the right of its bottom end.
+    i32 topX = 0, bottomX = 0;
+    for (i32 x = 0; x < kSize; ++x)
+    {
+        if (at(x, minY)[3] >= 200) topX = x;
+        if (at(x, maxY)[3] >= 200) bottomX = x;
+    }
+    CHECK(topX > bottomX);
+    CHECK(renderModelIcon({}, kSize).empty()); // nothing to draw
+}

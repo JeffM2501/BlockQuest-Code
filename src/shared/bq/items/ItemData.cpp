@@ -164,6 +164,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 b.shade = v.value("shade", 1.0);
                 d.visuals.push_back(b);
             }
+            d.model = p.value("model", std::string());
+            d.socket = p.value("socket", d.visuals.empty() ? std::string("hand_r") : d.visuals.front().attach);
             m_parts.push_back(std::move(d));
         }
         for (const auto& g : j.value("gear", json::array()))

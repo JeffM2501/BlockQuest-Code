@@ -126,6 +126,12 @@ built-in actions have one in code. A slot with an icon draws it centred in the `
 so they read (`ui::iconTint`). An unusable bar button fades rather than darkens. A slot without an
 icon falls back to the colour swatch and initials. Status icons still use initials.
 
+**Model pictures (Stage 7).** A part or piece of gear whose parts have models shows a picture of
+them in their materials instead of the glyph: the client draws it on the CPU (`bq/model/ModelIcon`)
+the first time a slot needs it and stores it as a UI image (`Node::image` on a slot,
+`Ui::setImagePixels`). A slot whose picture is missing (no model, or a theme reload forgot it)
+draws its glyph as before.
+
 **Picking icons.** Browse `icons.json`, or `Cooker --icon-sheet FILE [--icon-range e900-e97f]
 [--icon-scale 2]` to render the font's glyphs with their code points.
 

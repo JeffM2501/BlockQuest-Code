@@ -55,15 +55,17 @@ shared/bq/
   render/   AtlasPacker (PNG decode, atlas packing, block texture lookup; client uses it)
   model/    Model (BQMD primitive models: nodes, sockets, node sets, evaluation, JSON), Animation
             (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
-            instances, face texture atlas) (Stage 7)
+            instances, face texture atlas), AvatarAnim (model / clip library, clip choice,
+            per-avatar animator), ModelIcon (CPU item pictures) (Stage 7)
   edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument: the
             Editor's documents, headless and tested (Stage 7)
   script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash), AssetCooker
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
 bots/       main (load-test harness)
-client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars
-            with gear boxes, player glow lights), GameplayUI (inventory, crafting, HUD, interaction),
+client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars,
+            player glow lights), ClientModels (Stage 7: animated models, gear on sockets,
+            first-person arms, slot pictures, hot reload), GameplayUI (inventory, crafting, HUD, interaction),
             CombatUI, DungeonUI, SocialUI (the ImGui screens, behind --imgui-ui since 6B),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),

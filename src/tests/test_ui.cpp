@@ -427,3 +427,37 @@ TEST_CASE("SoftRaster: triangles between quads don't disturb the quads")
     CHECK(px(15, 5) == 0x00FF00FFu); // the quad after it
     CHECK(px(19, 9) == 0x000000FFu);
 }
+
+TEST_CASE("UI slots: a model picture when there is one, the glyph otherwise")
+{
+    Ui ui;
+    loadTest(ui, R"({ "name": "test", "root": { "type": "panel", "children": [
+        { "id": "slot", "type": "slot", "offset": [10, 10], "size": [48, 48] } ] } })");
+    Node* slot = ui.screen("test")->find("slot");
+    REQUIRE(slot);
+    slot->icon = "sword";
+    slot->color = 0x2060E0FF;
+    DrawList glyph;
+    ui.draw(glyph, 0.0);
+    // A picture named but not made (a theme reload forgot it, or the part has no model): the glyph.
+    slot->image = "model_icon:missing";
+    DrawList fallback;
+    ui.draw(fallback, 0.0);
+    CHECK(fallback.vertices.size() == glyph.vertices.size());
+    // Made: the picture instead of the glyph, in the middle of the slot.
+    std::vector<u8> red(16 * 16 * 4);
+    for (size_t i = 0; i < red.size(); i += 4)
+    {
+        red[i] = 255;
+        red[i + 3] = 255;
+    }
+    REQUIRE(ui.setImagePixels("model_icon:sword", 16, 16, red.data()));
+    slot->image = "model_icon:sword";
+    DrawList picture;
+    ui.draw(picture, 0.0);
+    const SoftImage img = rasterize(picture, ui.atlas(), 100, 100, 0x000000FF);
+    const u8* centre = &img.rgba[(static_cast<size_t>(34) * 100 + 34) * 4];
+    CHECK(centre[0] > 200);
+    CHECK(centre[1] < 60);
+    CHECK(centre[2] < 60);
+}

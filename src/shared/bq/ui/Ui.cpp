@@ -1080,12 +1080,20 @@ void Ui::drawNode(DrawList& out, Node& n, const Rect& clip, double time)
     else if (st.fill && n.type != NodeType::Bar) drawRect(out, n.rect, st.fill);
     if (n.type == NodeType::Slot)
     {
-        // The item's icon in its colour (or a colour swatch with its initials when it has no icon),
-        // the stack count, an upgrade badge, a cooldown shade.
+        // The item's picture (Stage 7: drawn from its model) or icon in its colour (or a colour
+        // swatch with its initials when it has neither), the stack count, an upgrade badge, a
+        // cooldown shade.
         const Rect in = n.rect.inset({n.rect.w * 0.16f, n.rect.h * 0.16f, n.rect.w * 0.16f, n.rect.h * 0.16f});
-        const u32 cp = n.icon.empty() ? 0 : iconCodepoint(n.icon);
+        const Image* picture = n.image.empty() ? nullptr : image(n.image);
+        const u32 cp = picture || n.icon.empty() ? 0 : iconCodepoint(n.icon);
         FontFace* iconFace = cp ? (font("slot_icon") ? font("slot_icon") : font("icons")) : nullptr;
-        if (cp && iconFace)
+        if (picture)
+        {
+            if (n.color) drawRect(out, n.rect.inset({3, 3, 3, 3}), (n.color & 0xFFFFFF00u) | 0x2Cu);
+            if (n.checked) drawRect(out, n.rect.inset({2, 2, 2, 2}), color("slot_selected", 0xD4AF3740));
+            drawImage(out, n.image, n.rect.inset({n.rect.w * 0.08f, n.rect.h * 0.08f, n.rect.w * 0.08f, n.rect.h * 0.08f}));
+        }
+        else if (cp && iconFace)
         {
             const Color tint = n.color ? iconTint(n.color) : st.text;
             const u32 alpha = tint & 0xFFu;

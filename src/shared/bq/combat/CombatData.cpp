@@ -279,6 +279,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.weapon = a.value("weapon", std::string());
             d.script = a.value("script", std::string());
             d.color = color(a, "color", d.color);
+            d.anim = a.value("anim", std::string());
             if (d.cost < 0 || d.cooldown < 0 || d.castTime < 0 || d.channel < 0 || d.range <= 0 || d.range > 60)
             {
                 err("ability " + d.id + ": cost, cooldown and cast times must be >= 0 and range 0..60 m");
@@ -354,6 +355,14 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.patrolRadius = c.value("patrol_radius", 0.0);
             d.elite = c.value("elite", false);
             d.boss = c.value("boss", false);
+            d.model = c.value("model", std::string());
+            d.scale = c.value("scale", 1.0);
+            for (const auto& f : c.value("clips", json::array())) d.clips.push_back(f.get<std::string>());
+            if (d.scale <= 0.0)
+            {
+                err("creature " + d.id + ": scale must be > 0");
+                continue;
+            }
             if (d.ai != "melee" && d.ai != "ranged" && d.ai != "caster" && d.ai != "support")
             {
                 err("creature " + d.id + ": ai must be melee, ranged, caster or support");

@@ -2,6 +2,7 @@
 
 #include "bq/core/Hash.h"
 #include "bq/core/Log.h"
+#include "bq/model/Model.h"
 #include "bq/vfs/Vfs.h"
 
 namespace bq
@@ -54,6 +55,33 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     {
         const CreatureDef* c = content.combat.creature(v.creature);
         if (!c || !c->npc) return fail("vendor '" + v.id + "': creature '" + v.creature + "' must exist and be an npc");
+    }
+
+    // Models the data names must load (Stage 7). Clients draw boxes for "" only.
+    {
+        auto checkModel = [&](const std::string& what, const std::string& id) -> bool
+        {
+            if (id.empty()) return true;
+            const std::string path = "assets:/models/" + id + ".bqmodel";
+            auto bytes = vfs.read(path);
+            if (!bytes)
+            {
+                fail(what + ": model '" + id + "' not found (" + path + ")");
+                return false;
+            }
+            auto m = model::readModel(*bytes);
+            if (!m.model)
+            {
+                fail(what + ": model '" + id + "': " + m.error);
+                return false;
+            }
+            return true;
+        };
+        if (!checkModel("game.json player_model", content.config.playerModel)) return std::nullopt;
+        for (const auto& c : content.combat.creatures())
+            if (!checkModel("creature " + c.id, c.model)) return std::nullopt;
+        for (const auto& p : content.items.parts())
+            if (!checkModel("part " + p.id, p.model)) return std::nullopt;
     }
 
     u64 h = fnv1a64(std::string_view("bq-content-v2"));

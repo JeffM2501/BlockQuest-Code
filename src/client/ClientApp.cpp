@@ -161,7 +161,7 @@ bool ClientApp::init()
     }
     m_sdlReady = true;
     const int w = m_cli.getIntOr("width", 1280), h = m_cli.getIntOr("height", 720);
-    m_window = SDL_CreateWindow("BlockQuest", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY);
+    m_window = SDL_CreateWindow("BlockQuest", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_cli.has("hidden") ? SDL_WINDOW_HIDDEN : 0));
     if (!m_window)
     {
         BQ_LOG_ERROR("client", "SDL_CreateWindow failed: {}", SDL_GetError());
@@ -184,6 +184,7 @@ bool ClientApp::init()
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
     rebuildAtlas(true);
     initGameplayClient();
+    initModels();
 #if !defined(BQ_SHIPPING)
     m_textureWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_textureWatch->watchDirectory("assets:/textures/blocks", ".png");
@@ -215,6 +216,7 @@ bool ClientApp::init()
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
+    m_hideUi = m_cli.has("hide-ui"); // screenshots of the world alone
     if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     return true;
 }
@@ -1139,6 +1141,9 @@ int ClientApp::run()
         return rc;
     }
     const double quitAfter = m_cli.getIntOr("quit-after", 0); // used by run/smoke scripts
+    // --screenshot FILE.png: one frame to a PNG, a second before --quit-after (or at 5 s).
+    std::optional<std::string> screenshot = m_cli.get("screenshot");
+    const double screenshotAt = quitAfter > 1 ? quitAfter - 1 : 5;
     const auto start = Clock::now();
     auto last = start;
     double fpsTimer = 0.0;
@@ -1165,6 +1170,11 @@ int ClientApp::run()
         last = now;
         const double t = secondsSince(start);
         if (quitAfter > 0 && t >= quitAfter) running = false;
+        if (screenshot && t >= screenshotAt)
+        {
+            m_renderer.captureNextFrame(*screenshot);
+            screenshot.reset();
+        }
         if (dt > 0.025f && t > 2.0)
             BQ_LOG_DEBUG("perf", "slow frame {:.1f} ms: {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f}", dt * 1000.0f,
                 sectionNames[0], prevSections[0], sectionNames[1], prevSections[1], sectionNames[2], prevSections[2],
@@ -1186,6 +1196,7 @@ int ClientApp::run()
             m_nextTexturePoll = t + 0.5;
             if (!m_textureWatch->poll().empty()) rebuildAtlas(false);
         }
+        pollModels(t);
 
         if (m_online) updateOnlinePlayer(dt, t);
         if (m_bench.active) updateBench(dt);
@@ -1222,7 +1233,8 @@ int ClientApp::run()
         updateGameUi(view, t);
         lap(4);
 
-        if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), m_uiReady ? &m_uiDraw : nullptr, m_uiReady ? &m_ui.atlas() : nullptr) &&
+        const bool drawUi = m_uiReady && !m_hideUi;
+        if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), drawUi ? &m_uiDraw : nullptr, drawUi ? &m_ui.atlas() : nullptr) &&
             (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
             SDL_Delay(16);
         lap(5);

@@ -83,6 +83,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
             if (auto e = net::decodeCastEvent(p))
             {
                 const AbilityDef* a = cdb.abilityByHash(e->ability);
+                animateCast(*e, a);
                 if (e->caster == me)
                 {
                     switch (e->phase)

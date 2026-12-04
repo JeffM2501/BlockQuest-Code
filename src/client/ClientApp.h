@@ -3,6 +3,8 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/items/Inventory.h"
+#include "bq/model/AvatarAnim.h"
+#include "bq/model/ModelDraw.h"
 #include "bq/net/ClientConnection.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
@@ -100,7 +102,34 @@ private:
     void buildAvatars(FrameView& view, double now);
     void drawNameTags(const FrameView& view);
     // Gear boxes from replicated appearance data (Stage 3) and glowing players as point lights.
-    void appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const;
+    // `modeledToo` = false skips parts drawn as models (Stage 7).
+    void appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look,
+        bool modeledToo = true) const;
+    // Stage 7 models (ClientModels.cpp): avatars, creatures and gear drawn as animated models.
+    struct EntityAnim
+    {
+        model::AvatarAnimator anim;
+        u32 generation = 0;   // the model library's generation the animator was set up for
+        std::string modelId;
+        glm::vec3 lastPos{0.0f};
+        double lastTime = -1.0, lastHit = 0.0, seen = 0.0;
+        float speed = 0.0f, climb = 0.0f;
+    };
+    void initModels();
+    void pollModels(double now);
+    // The animation state of an entity (0 = our own body), set up for `modelId`; null without a model.
+    EntityAnim* entityAnim(net::NetId id, const std::string& modelId, const std::vector<std::string>& clips);
+    // Speed, climb and the hit flash, then the animator. `onGround` < 0 = unknown (use the climb).
+    void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance);
+    // A model with gear on its sockets; false when the instance budget is full.
+    bool appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
+        const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {});
+    void appendFirstPerson(FrameView& view);
+    // A cast / attack seen on the wire starts the matching clip on the caster.
+    void animateCast(const net::CastEvent& e, const AbilityDef* a);
+    // A slot picture drawn from the parts' models, in their materials: the UI image's name, or
+    // "" when no part has a model (the slot shows its glyph).
+    std::string modelIcon(const std::string& key, std::span<const std::pair<const PartDef*, const MaterialDef*>> parts);
     void addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const;
     void drawNetworkPanel();
     // Block textures: pack assets:/textures/blocks into the atlas; on reload re-read the block
@@ -220,6 +249,7 @@ private:
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
     bool m_showOverlay = true;
+    bool m_hideUi = false;
     std::vector<PlacedStamp> m_pois;
     int m_poiIndex = -1;
     bool m_thirdPerson = true;
@@ -285,6 +315,19 @@ private:
     double m_nextTexturePoll = 0.0;
     u32 m_atlasReloads = 0;
     u32 m_atlasTiles = 0;
+
+    // Stage 7 models (ClientModels.cpp).
+    std::unique_ptr<model::ModelLibrary> m_models;
+    std::unique_ptr<vfs::FileWatcher> m_modelWatch;
+    double m_nextModelPoll = 0.0;
+    bool m_useModels = true; // --box-avatars draws the Stage 3 boxes
+    model::ModelDrawList m_modelDraw;
+    std::unordered_map<net::NetId, EntityAnim> m_entityAnims; // key 0 = our own body
+    std::vector<u8> m_firstPersonMask;
+    std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_partMats; // gear parts' node matrices
+    std::unordered_map<std::string, std::string> m_modelIcons; // slot icon key -> UI image name
+    double m_lastAnimTime = 0.0;
+    u32 m_modelReloads = 0;
 
     // Stage 3 gameplay state (mirrors the server; the server stays authoritative).
     CharacterParams m_baseParams;

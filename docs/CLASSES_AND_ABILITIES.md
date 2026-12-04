@@ -47,6 +47,7 @@ specialization, setting the level and resetting; `--start-level N` sets new char
 | `statuses`, `self_statuses` | applied to what it hits / to the caster on cast |
 | `weapon` | `melee`, `bow`, `staff`, `shield` or empty |
 | `script` | Lua hooks below |
+| `anim` | Stage 7: the clip casters play (a name in their clip folders); default `attack`, `shoot` or `cast` by kind (MODELS_AND_ANIMATION.md) |
 
 ## `statuses`
 
@@ -58,7 +59,9 @@ specialization, setting the level and resetting; `--start-level N` sets new char
 
 `dummy`, `hits_back`, `health`, `armor`, `ward`, `level`, `damage`, `attack_range`, `attack_arc`,
 `windup`, `attack_interval`, `move_speed`, `aggro_radius`, `leash_radius`, `reset_after`, `xp`,
-`respawn_seconds`, `loot`, `size`, `color`.
+`respawn_seconds`, `loot`, `size`, `color`. Stage 7: `model` (how clients draw it: `assets/models/<id>.bqmodel`;
+empty draws boxes of `size`), `scale` (> 0, default 1) and `clips` (animation folders searched in
+order; default the model's own folder, then `humanoid`). See MODELS_AND_ANIMATION.md.
 
 ## Lua (server)
 

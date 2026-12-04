@@ -46,6 +46,7 @@ struct GameConfig
     u64 worldSeed = 0;
     NetworkConfig network;
     LoadTestTargets loadTest;
+    std::string playerModel = "humanoid"; // Stage 7: assets:/models/<id>.bqmodel for every player
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},

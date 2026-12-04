@@ -336,12 +336,13 @@ std::vector<u8> encodePng(i32 w, i32 h, std::span<const u8> rgba)
 // ---- instances ----------------------------------------------------------------------------------
 
 void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4>& mats, const glm::mat4& world,
-    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint)
+    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint, std::span<const u8> only)
 {
     for (size_t i = 0; i < m.nodes.size() && i < mats.size(); ++i)
     {
         const ModelNode& n = m.nodes[i];
         if (n.primitive == Primitive::None) continue;
+        if (!only.empty() && (i >= only.size() || !only[i])) continue;
         ModelDraw d;
         d.mesh = meshKey(n.primitive, n.segments);
         const glm::mat4 w = world * primitiveMatrix(n, mats[i]);

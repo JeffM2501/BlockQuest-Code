@@ -111,5 +111,6 @@ what's under the cursor: health, cast, statuses, your DPS on dummies), target ri
 framed nameplate for the current target (Tab cycles, click selects, Esc clears), a thin yellow ring
 on what's under the cursor, cast/channel bar, cooldown curtains on bar buttons,
 status icons, floating numbers (yours and heals; crits bigger, damage to you red), red hit
-flash, telegraph rings, projectiles as glowing boxes, death overlay. Animation arrives with the
-Stage 7 editor.
+flash, telegraph rings, projectiles as glowing boxes, death overlay. Stage 7: players and
+creatures are animated models; swings, casts, hits, blocks, dodges and deaths play their clips
+from the state bits and cast events (MODELS_AND_ANIMATION.md, "In the game").

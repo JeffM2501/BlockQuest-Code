@@ -9,6 +9,7 @@
 #include <imgui.h>
 
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/vec4.hpp>
 
 #include <algorithm>
@@ -229,6 +230,21 @@ void ClientApp::updateOnlinePlayer(float dt, double now)
 
 void ClientApp::buildAvatars(FrameView& view, double now)
 {
+    m_modelDraw.clear();
+    view.models = &m_modelDraw;
+    static const std::vector<std::string> kDefaultClips;
+    const std::string& playerModel = m_content.config.playerModel;
+    auto world = [](const glm::vec3& pos, float yaw, float scale)
+    {
+        glm::mat4 m = glm::translate(glm::mat4(1.0f), pos) * glm::rotate(glm::mat4(1.0f), -yaw, glm::vec3(0.0f, 1.0f, 0.0f));
+        return scale != 1.0f ? glm::scale(m, glm::vec3(scale)) : m;
+    };
+    auto playerSlots = [](const model::Model& m, u32 color)
+    {
+        auto slots = m.slotColors;
+        slots[static_cast<size_t>(model::MaterialSlot::Primary)] = color | 0xFFu;
+        return slots;
+    };
     // One avatar: body, head, facing nub, then gear boxes. False when the instance budget is full.
     auto avatar = [&](const glm::vec3& pos, float yaw, u32 color, const net::EntityAppearance* look)
     {
@@ -261,13 +277,29 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         return true;
     };
 
-    // Our own body in third person, at the smoothed position the camera follows.
-    if (m_thirdPerson && !m_cameraOverride && m_spawned)
+    // Our own body: in third person at the smoothed position the camera follows; in first person
+    // only the arms (Stage 7). It animates either way, so the arms swing.
+    if (!m_cameraOverride && m_spawned)
     {
+        const net::NetId me = m_online && m_net.welcome() ? m_net.welcome()->entityId : 0;
         const net::EntityAppearance* look = nullptr;
-        if (m_online && m_net.welcome())
-            if (auto it = m_game.appearances.find(m_net.welcome()->entityId); it != m_game.appearances.end()) look = &it->second;
-        avatar(eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f), m_yaw, sim::playerColorFor(m_playerName), look);
+        if (me)
+            if (auto it = m_game.appearances.find(me); it != m_game.appearances.end()) look = &it->second;
+        const glm::vec3 feet = eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
+        const u32 color = sim::playerColorFor(m_playerName);
+        if (EntityAnim* ea = entityAnim(0, playerModel, kDefaultClips))
+        {
+            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f);
+            if (m_thirdPerson)
+            {
+                appendModelAvatar(*ea, world(feet, m_yaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
+                if (look) appendGearBoxes(view.avatars, feet, m_yaw, *look, false);
+            }
+            else
+                appendFirstPerson(view);
+        }
+        else if (m_thirdPerson)
+            avatar(feet, m_yaw, color, look);
     }
 
     if (m_online) addCombatAvatars(view, now);
@@ -276,20 +308,31 @@ void ClientApp::buildAvatars(FrameView& view, double now)
     for (const auto& [id, e] : m_remotes.entities())
     {
         const auto& s = e.current;
-        if (glm::length(s.position - view.cameraPos) > kAvatarDrawDistance) continue;
+        const float distance = glm::length(s.position - view.cameraPos);
+        if (distance > kAvatarDrawDistance) continue;
+        const auto flash = m_game.hitFlash.find(id);
+        const bool hitNow = flash != m_game.hitFlash.end() && m_frameTime - flash->second < 0.15;
         if (e.kind == net::EntityKind::Creature)
         {
+            // Creatures with a model: animated, red while winding up a swing (Stage 7).
+            const CreatureDef* cdef = m_content.combat.creatureByHash(e.archetype);
+            if (EntityAnim* ea = cdef ? entityAnim(id, cdef->model, cdef->clips) : nullptr)
+            {
+                animate(*ea, id, s.position, e.state, -1, static_cast<float>(cdef->windup), now, distance);
+                const u32 tint = hitNow ? 0xFF6050FFu : (e.state & net::kStateWindup) ? 0xFF9080FFu :
+                                                                                        0xFFFFFFFFu;
+                if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint))
+                    break;
+                continue;
+            }
             // Creatures: one box their size, a head and a facing nub. Red while winding up a swing,
             // dark and flattened when dead.
-            const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
-            const glm::vec3 sz = def ? def->size : glm::vec3(0.8f, 1.9f, 0.8f);
+            const glm::vec3 sz = cdef ? cdef->size : glm::vec3(0.8f, 1.9f, 0.8f);
             if (view.avatars.size() + 3 > kMaxAvatarInstances) break;
             const bool dead = e.state & net::kStateDead;
             const bool windup = e.state & net::kStateWindup;
-            const auto flash = m_game.hitFlash.find(id);
-            const bool hit = flash != m_game.hitFlash.end() && now - flash->second < 0.15 && m_frameTime - flash->second < 0.15;
-            const u32 color = hit ? 0xFF6050FF : windup ? 0xD8402CFF :
-                                                          e.color;
+            const u32 color = hitNow ? 0xFF6050FF : windup ? 0xD8402CFF :
+                                                             e.color;
             auto box = [&](glm::vec3 offset, glm::vec3 size, float shade)
             {
                 AvatarInstance a{};
@@ -320,9 +363,25 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             continue;
         }
         const auto look = m_game.appearances.find(id);
-        const auto flash = m_game.hitFlash.find(id);
-        const bool hit = flash != m_game.hitFlash.end() && m_frameTime - flash->second < 0.15;
-        if (!avatar(s.position, s.yaw, hit ? 0xFF6050FF : e.color, look != m_game.appearances.end() ? &look->second : nullptr)) break;
+        const net::EntityAppearance* lookPtr = look != m_game.appearances.end() ? &look->second : nullptr;
+        if (EntityAnim* ea = entityAnim(id, playerModel, kDefaultClips))
+        {
+            const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) ? 1 : 0;
+            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance);
+            if (!appendModelAvatar(*ea, world(s.position, s.yaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
+                break;
+            if (lookPtr) appendGearBoxes(view.avatars, s.position, s.yaw, *lookPtr, false);
+            continue;
+        }
+        if (!avatar(s.position, s.yaw, hitNow ? 0xFF6050FF : e.color, lookPtr)) break;
+    }
+
+    // Forget the animation of entities that left (our own body, key 0, stays).
+    if (now - m_lastAnimTime > 2.0)
+    {
+        m_lastAnimTime = now;
+        std::erase_if(m_entityAnims, [&](const auto& kv)
+        { return kv.first != 0 && now - kv.second.seen > 3.0; });
     }
 }
 
@@ -343,7 +402,7 @@ static glm::vec3 attachPoint(const std::string& name)
     return {0.0f, 1.0f, 0.0f};
 }
 
-void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look) const
+void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec3& pos, float yaw, const net::EntityAppearance& look, bool modeledToo) const
 {
     const ItemDatabase& db = m_content.items;
     for (const auto& slot : look.slots)
@@ -354,6 +413,7 @@ void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec
             const PartDef* pd = db.partByHash(part.part);
             const MaterialDef* m = db.materialByHash(part.material);
             if (!pd || !m) continue;
+            if (!modeledToo && !pd->model.empty()) continue; // drawn on its socket instead
             for (const auto& box : pd->visuals)
             {
                 if (out.size() >= kMaxAvatarInstances) return;
