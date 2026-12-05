@@ -1097,7 +1097,7 @@ void ClientApp::updateBench(float dt)
         else
         {
             m_bench.samples.push_back(dt * 1000.0f);
-            m_bench.avatarSum += static_cast<double>(m_renderer.stats().avatars) / 3.0;
+            m_bench.avatarSum += static_cast<double>(m_playersDrawn);
         }
         m_bench.orbit += dt * 0.2f;
         const glm::vec3 centre{0.5f, m_world->generator().surfaceHeight(0, 0) + 1.0f, 0.5f};

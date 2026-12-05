@@ -252,6 +252,7 @@ private:
     bool m_showOverlay = true;    // F1 stats strip
     bool m_showDebug = false;     // F3 Debug window
     bool m_autoWalk = false;      // --auto-walk: walk forward on its own (hitch hunting)
+    u32 m_playersDrawn = 0;       // other players drawn last frame (models or boxes)
     bool m_debugLabels = true;    // labels over stations and lights
     bool m_debugNavPaths = true;  // creature nav paths (servers with --debug-paths)
     bool m_hideUi = false;

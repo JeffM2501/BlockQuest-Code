@@ -27,6 +27,9 @@ param(
     # an observer client running the game UI. Also writes cache/logs/loadtest_stage6.txt.
     [switch]$Final,
     [switch]$NoClient, # -Final without the observer client window (headless machines)
+    # Stage 7: the observer renders and measures as usual but its window is never shown (someone is
+    # using the desktop, or a remote session).
+    [switch]$HiddenClient,
     [int]$Port = 27015,
     [int]$Warmup = 20
 )
@@ -75,8 +78,10 @@ if ($WithClient) {
     Start-Sleep -Seconds 5
     # With a restart the observer watches the first half (it doesn't reconnect).
     $observe = if ($Restart) { [Math]::Max(20, $firstRun - 30) } else { [Math]::Max(20, $Seconds - 50) }
-    $cli = Start-Process $client -ArgumentList @('--connect', "127.0.0.1:$Port", '--name', 'observer', '--bench-observe', $observe,
-        '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay') -PassThru `
+    $cliArgs = @('--connect', "127.0.0.1:$Port", '--name', 'observer', '--bench-observe', $observe,
+        '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay')
+    if ($HiddenClient) { $cliArgs += '--hidden' }
+    $cli = Start-Process $client -ArgumentList $cliArgs -PassThru `
         -RedirectStandardOutput "$prefix-client.log" -RedirectStandardError "$prefix-client.err.log"
 }
 Write-Host "Load test running: $Bots bots for $Seconds s ($Config$(if ($StreamFull) { ', stream-full' })$(if ($WithClient) { ', with observer client' })$(if ($Restart) { ', restart halfway' })). Logs: $prefix-*"

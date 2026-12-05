@@ -68,6 +68,12 @@ scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon -Social -Restar
 - **Extra bot check:** no bot loses the server more than once (only the planned restart).
 - **`-NoClient`** skips the observer window: for headless machines, or when someone is using the
   desktop.
+- **`-HiddenClient`** (Stage 7) runs the observer without showing its window: it still renders
+  and measures every frame. Use it when someone is using the desktop or over a remote session.
+- **Port:** `-Port` (default 27015) picks the server port; use another one (for example 27120)
+  while a play-test server is running.
+- **Players drawn** (Stage 7) counts the other players the observer drew that frame, as animated
+  models or boxes (before Stage 7 it was the box count divided by three).
 
 ```powershell
 scripts\run_load_test.ps1 -Final
@@ -128,4 +134,31 @@ scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat
 
 ## Results
 
-See [stages/STAGE_2.md](stages/STAGE_2.md) for the numbers on the dev machine.
+See [stages/STAGE_2.md](stages/STAGE_2.md) for the numbers on the dev machine. Later gates: [stages/STAGE_6B.md](stages/STAGE_6B.md)
+(the Stage 6 gate) and below.
+
+### Stage 7 milestone 8: the gate with animated models
+
+`scriptsun_load_test.ps1 -Final -HiddenClient -Port 27120`, Release, run on 2026-12-04. The same
+gate as Stage 6 (128 bots, 600 s, combat, dungeons, social, a restart at 300 s), with players and
+creatures now drawn as animated models with gear on their sockets.
+
+| Metric | First half | Second half (after the restart) | Target |
+|---|---|---|---|
+| tick avg / p99 / max | 8.09 / 11.59 / 26.2 ms | 6.07 / 9.24 / 32.4 ms | 10 / 25 ms |
+| down / up per player | 5.97 / 2.80 KB/s | 4.89 / 2.78 KB/s | 32 / 4 KB/s |
+| I/O thread slowest job | 4.0 ms | 3.3 ms | 250 ms |
+| memory (2 min → end) | 172 → 164 MB | 174 → 169 MB | +20% |
+
+**Observer client** (D3D12, 1280×720, window hidden, 47 players drawn on average with name tags
+and the game UI, up to 96 in view): average frame 1.64 ms, p50 1.58, p95 2.16, **p99 2.83 ms**,
+max 13.6 ms, 0 of 164,362 frames over 16.7 ms. Stage 6 had p99 2.50 ms with about 100 box
+avatars. A 90 s run with 128 bots in the arena (71 players drawn on average) measured p99 2.92 ms.
+
+**Bots:** all 128 came back after the restart with their level, gold and items; none lost the
+server other than at the restart; 31,140 casts, 476 deaths, 67 bots in 32 dungeon instances, 32
+parties, 2,537 chat lines, 49 trades.
+
+PASS. Found while preparing it: the observer counted "players drawn" as box instances ÷ 3, which
+reads near zero once players are models, so the crowd check would have failed; it now counts the
+players `buildAvatars` actually draws.

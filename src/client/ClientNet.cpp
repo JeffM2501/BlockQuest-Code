@@ -232,6 +232,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
 {
     m_modelDraw.clear();
     view.models = &m_modelDraw;
+    m_playersDrawn = 0; // other players drawn this frame, as models or boxes (the observer bench reads it)
     static const std::vector<std::string> kDefaultClips;
     const std::string& playerModel = m_content.config.playerModel;
     auto world = [](const glm::vec3& pos, float yaw, float scale)
@@ -371,9 +372,11 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             if (!appendModelAvatar(*ea, world(s.position, s.yaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
                 break;
             if (lookPtr) appendGearBoxes(view.avatars, s.position, s.yaw, *lookPtr, false);
+            ++m_playersDrawn;
             continue;
         }
         if (!avatar(s.position, s.yaw, hitNow ? 0xFF6050FF : e.color, lookPtr)) break;
+        ++m_playersDrawn;
     }
 
     // Forget the animation of entities that left (our own body, key 0, stays).
@@ -544,8 +547,8 @@ void ClientApp::drawNetworkPanel()
     const auto& vs = m_world->verifyStats();
     ImGui::Text("RTT %u ms | snapshots %.0f/s | down %.1f KB/s, up %.1f KB/s", m_net.roundTripMs(), m_netRates.snapshotRate,
         m_netRates.inKBps, m_netRates.outKBps);
-    ImGui::Text("Players in view: %zu (last snapshot updated %u) | avatars drawn %u", m_remotes.entities().size(),
-        m_lastSnapshotEntities, m_renderer.stats().avatars);
+    ImGui::Text("Entities in view: %zu (last snapshot updated %u) | players drawn %u", m_remotes.entities().size(),
+        m_lastSnapshotEntities, m_playersDrawn);
     ImGui::Text("Prediction: %zu unacked inputs, %llu corrections, %llu snaps, last error %.3f m (max %.2f)", m_predictor.pending(),
         static_cast<unsigned long long>(ps.corrections), static_cast<unsigned long long>(ps.snaps), ps.lastError, ps.maxError);
     ImGui::Text("Chunk stream: %llu columns announced, %llu verified by hash, %llu mismatched, %llu chunks downloaded",
