@@ -58,7 +58,6 @@ ui::Key mapKey(SDL_Keycode k)
 
 void ClientApp::initGameUi()
 {
-    m_legacyUi = m_cli.has("imgui-ui");
     if (auto s = m_cli.get("ui-scale")) m_uiScaleOverride = std::clamp(std::stof(*s), 0.5f, 3.0f);
     m_ui.getClipboard = []
     {
@@ -73,8 +72,7 @@ void ClientApp::initGameUi()
     m_uiReady = m_ui.load(m_assets.vfs, &err);
     if (!m_uiReady)
     {
-        BQ_LOG_ERROR("ui", "game UI failed to load: {} (falling back to the ImGui screens)", err);
-        m_legacyUi = true;
+        BQ_LOG_ERROR("ui", "game UI failed to load: {} (no screens; the F3 Debug window still works)", err);
         return;
     }
     // Where the player left the windows last time.
@@ -102,7 +100,7 @@ void ClientApp::initGameUi()
     m_uiWatch->watchDirectory("assets:/ui/images", ".png");
     m_uiWatch->startBackground();
 #endif
-    BQ_LOG_INFO("ui", "game UI loaded{}", m_legacyUi ? " (ImGui screens in use: --imgui-ui)" : "");
+    BQ_LOG_INFO("ui", "game UI loaded");
 }
 
 void ClientApp::saveUiLayout()
@@ -121,17 +119,17 @@ void ClientApp::saveUiLayout()
 
 bool ClientApp::uiWantsMouse() const
 {
-    return (m_imguiReady && ImGui::GetIO().WantCaptureMouse) || (m_uiReady && !m_legacyUi && m_ui.wantsMouse());
+    return (m_imguiReady && ImGui::GetIO().WantCaptureMouse) || (m_uiReady && m_ui.wantsMouse());
 }
 
 bool ClientApp::uiWantsText() const
 {
-    return (m_imguiReady && ImGui::GetIO().WantTextInput) || (m_uiReady && !m_legacyUi && m_ui.wantsKeyboard());
+    return (m_imguiReady && ImGui::GetIO().WantTextInput) || (m_uiReady && m_ui.wantsKeyboard());
 }
 
 bool ClientApp::routeUiEvent(const SDL_Event& ev)
 {
-    if (!m_uiReady || m_legacyUi || m_bench.active) return false;
+    if (!m_uiReady || m_bench.active) return false;
     if (m_imguiReady && ImGui::GetIO().WantCaptureMouse && (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_WHEEL))
         return false; // a Dev window is on top
     const float d = SDL_GetWindowPixelDensity(m_window);
@@ -206,7 +204,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     const float autoScale = std::clamp(std::round(static_cast<float>(h) / 1080.0f * 4.0f) / 4.0f, 1.0f, 2.0f);
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, m_uiScaleOverride > 0.0f ? m_uiScaleOverride : autoScale);
 
-    const bool live = m_online && !m_legacyUi;
+    const bool live = m_online;
     for (const char* s : {"hud", "chat", "party"}) m_ui.show(s, live);
     if (live)
     {

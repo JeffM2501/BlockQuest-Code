@@ -1,0 +1,275 @@
+// Stage 6A social and economy on the client (docs/SOCIAL.md): social messages, chat and its slash
+// commands, trade offers, merchants and the duel ring. The screens are the game UI
+// (ui/SocialScreens.cpp). Presentation only: the server checks and runs everything.
+#include "ClientApp.h"
+
+#include "bq/core/Log.h"
+
+#include <imgui.h>
+
+#include <glm/geometric.hpp>
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <format>
+#include <sstream>
+
+namespace bq::client
+{
+
+namespace
+{
+
+constexpr size_t kChatHistory = 200;
+constexpr float kNpcReach = 5.0f;
+
+ImU32 channelColor(net::ChatChannel c)
+{
+    switch (c)
+    {
+        case net::ChatChannel::Say: return IM_COL32(235, 235, 235, 255);
+        case net::ChatChannel::Party: return IM_COL32(120, 190, 255, 255);
+        case net::ChatChannel::Whisper: return IM_COL32(240, 140, 230, 255);
+        case net::ChatChannel::World: return IM_COL32(255, 200, 120, 255);
+        case net::ChatChannel::System: return IM_COL32(255, 235, 110, 255);
+    }
+    return IM_COL32_WHITE;
+}
+
+std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds)
+{
+    const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+    if (clip.w <= 0.1f) return std::nullopt;
+    return ImVec2{(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
+}
+
+// "word rest of line" splitting for slash commands.
+std::pair<std::string, std::string> splitFirst(const std::string& s)
+{
+    const size_t a = s.find_first_not_of(' ');
+    if (a == std::string::npos) return {};
+    const size_t b = s.find(' ', a);
+    if (b == std::string::npos) return {s.substr(a), {}};
+    const size_t c = s.find_first_not_of(' ', b);
+    return {s.substr(a, b - a), c == std::string::npos ? std::string() : s.substr(c)};
+}
+
+std::string goldText(u64 g) { return std::to_string(g) + " g"; }
+
+} // namespace
+
+// ---- messages ---------------------------------------------------------------------------------
+
+void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text)
+{
+    m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text)});
+    while (m_game.chat.size() > kChatHistory) m_game.chat.pop_front();
+    m_game.chatScroll = true;
+}
+
+bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
+{
+    auto& g = m_game;
+    switch (type)
+    {
+        case net::MessageType::ChatMessage:
+            if (auto m = net::decodeChatMessage(p))
+            {
+                const std::string me = m_playerName;
+                if (m->channel == net::ChatChannel::Whisper && m->from != me) g.replyTo = m->from;
+                // Say: a speech bubble over the speaker too (if we can see them).
+                if (m->channel == net::ChatChannel::Say && m->fromEntity && m_remotes.entities().contains(m->fromEntity))
+                {
+                    g.yells.push_back({m->fromEntity, m->text, m_frameTime + 6.0});
+                    while (g.yells.size() > 6) g.yells.pop_front();
+                }
+                addChatLine(m->channel, m->from, m->to, m->text);
+            }
+            return true;
+        case net::MessageType::PartyState:
+            if (auto m = net::decodePartyState(p))
+            {
+                if (m->members.empty()) g.party.reset();
+                else g.party = std::move(*m);
+            }
+            return true;
+        case net::MessageType::PartyInvite:
+            if (auto m = net::decodePartyInvite(p))
+            {
+                g.partyInvite = m->from;
+                g.partyInviteAt = m_frameTime;
+                addChatLine(net::ChatChannel::System, {}, {}, m->from + " invites you to a party.");
+            }
+            return true;
+        case net::MessageType::TradeState:
+            if (auto m = net::decodeTradeState(p))
+            {
+                if (m->phase == net::TradePhase::Closed)
+                {
+                    if (g.trade && !m->message.empty()) toast(m->message, m->message != "Trade complete");
+                    g.trade.reset();
+                    g.tradeSlots.clear();
+                    g.tradeCounts.clear();
+                    g.tradeGold = 0;
+                }
+                else
+                {
+                    g.tradeSlots = m->mine.slots;
+                    g.tradeCounts = m->mine.counts;
+                    g.tradeGold = static_cast<int>(std::min<u64>(m->mine.gold, 0x7FFFFFFF));
+                    g.trade = std::move(*m);
+                    setMouseLook(false);
+                }
+            }
+            return true;
+        case net::MessageType::VendorStock:
+            if (auto m = net::decodeVendorStock(p))
+            {
+                if (m->vendor == 0) g.vendor.reset();
+                else
+                {
+                    g.vendor = std::move(*m);
+                    setMouseLook(false);
+                }
+            }
+            return true;
+        case net::MessageType::DuelState:
+            if (auto m = net::decodeDuelState(p))
+            {
+                g.duel = *m;
+                g.duelAt = m_frameTime;
+            }
+            return true;
+        default: return false;
+    }
+}
+
+// ---- chat -------------------------------------------------------------------------------------
+
+void ClientApp::openChat(const std::string& prefill)
+{
+    if (!m_uiReady) return;
+    if (ui::Node* chat = m_ui.screen("chat"))
+        if (ui::Node* in = chat->find("chat.input"))
+        {
+            in->edit.setText(prefill);
+            m_ui.setFocus(in);
+            setMouseLook(false);
+        }
+}
+
+void ClientApp::runChatLine(const std::string& raw)
+{
+    const std::string line = raw.substr(0, raw.find_last_not_of(' ') + 1);
+    if (line.empty()) return;
+    auto say = [&](net::ChatChannel ch, const std::string& text, const std::string& target = {})
+    {
+        if (!text.empty()) m_net.send(net::Channel::Control, net::encode(net::ChatSend{ch, target, text}), true);
+    };
+    if (line[0] != '/')
+    {
+        static constexpr net::ChatChannel kDefault[] = {net::ChatChannel::Say, net::ChatChannel::Party, net::ChatChannel::World};
+        say(kDefault[std::clamp(m_game.chatChannel, 0, 2)], line);
+        return;
+    }
+    auto [cmd, rest] = splitFirst(line.substr(1));
+    std::transform(cmd.begin(), cmd.end(), cmd.begin(), [](unsigned char c)
+    {
+        return static_cast<char>(std::tolower(c));
+    });
+    const auto [arg, tail] = splitFirst(rest);
+    if (cmd == "s" || cmd == "say") say(net::ChatChannel::Say, rest);
+    else if (cmd == "p" || cmd == "party") say(net::ChatChannel::Party, rest);
+    else if (cmd == "y" || cmd == "world") say(net::ChatChannel::World, rest);
+    else if (cmd == "w" || cmd == "whisper" || cmd == "tell") say(net::ChatChannel::Whisper, tail, arg);
+    else if (cmd == "r" || cmd == "reply")
+    {
+        if (m_game.replyTo.empty()) addChatLine(net::ChatChannel::System, {}, {}, "Nobody has whispered to you yet.");
+        else say(net::ChatChannel::Whisper, rest, m_game.replyTo);
+    }
+    else if (cmd == "invite") sendAction(net::ActionKind::PartyInvite, {}, {arg});
+    else if (cmd == "leave") sendAction(net::ActionKind::PartyLeave);
+    else if (cmd == "kick") sendAction(net::ActionKind::PartyKick, {}, {arg});
+    else if (cmd == "promote") sendAction(net::ActionKind::PartyPromote, {}, {arg});
+    else if (cmd == "accept" && !m_game.partyInvite.empty())
+    {
+        sendAction(net::ActionKind::PartyRespond, {1});
+        m_game.partyInvite.clear();
+    }
+    else if (cmd == "trade") sendAction(net::ActionKind::TradeRequest, {}, {arg});
+    else if (cmd == "duel") sendAction(net::ActionKind::DuelRequest, {}, {arg});
+    else if (cmd == "forfeit" || cmd == "yield") sendAction(net::ActionKind::DuelForfeit);
+    else if (cmd == "join") sendAction(net::ActionKind::JoinInstance, {}, {arg});
+    else if (cmd == "help" || cmd == "?")
+    {
+        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
+                 "/s say (30 m)   /p party   /y world   /w name text   /r reply",
+                 "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
+                 "/trade name (within 5 m)   /duel name   /forfeit"})
+            addChatLine(net::ChatChannel::System, {}, {}, h);
+    }
+    else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");
+}
+
+// ---- party ------------------------------------------------------------------------------------
+
+// ---- trade ------------------------------------------------------------------------------------
+
+void ClientApp::sendTradeOffer()
+{
+    // Gold, then (bag slot, count) pairs; count 0 offers the whole stack (protocol v9).
+    std::vector<i32> ints{std::max(0, m_game.tradeGold)};
+    for (size_t i = 0; i < m_game.tradeSlots.size(); ++i)
+    {
+        ints.push_back(m_game.tradeSlots[i]);
+        ints.push_back(static_cast<i32>(i < m_game.tradeCounts.size() ? m_game.tradeCounts[i] : 0));
+    }
+    sendAction(net::ActionKind::TradeOffer, std::move(ints));
+}
+
+// ---- merchants --------------------------------------------------------------------------------
+
+bool ClientApp::interactWithNpc()
+{
+    if (!m_online) return false;
+    for (net::NetId id : {m_game.softTarget, m_game.currentTarget})
+    {
+        const auto it = m_remotes.entities().find(id);
+        if (it == m_remotes.entities().end() || it->second.kind != net::EntityKind::Creature) continue;
+        const CreatureDef* d = m_content.combat.creatureByHash(it->second.archetype);
+        if (!d || !d->npc || glm::length(it->second.current.position - m_player.position) > kNpcReach) continue;
+        sendAction(net::ActionKind::VendorOpen, {static_cast<i32>(id)});
+        return true;
+    }
+    return false;
+}
+
+// ---- HUD --------------------------------------------------------------------------------------
+
+void ClientApp::drawSocialHud(const FrameView& view)
+{
+    if (!m_online) return;
+    auto& g = m_game;
+
+    // Duels: the ring on the ground (the game UI shows the challenge and the timer).
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const auto& d = g.duel;
+    if (d.phase == net::DuelPhase::Countdown || d.phase == net::DuelPhase::Active)
+    {
+        // The ring: leaving it loses the duel.
+        constexpr int kSegs = 64;
+        std::optional<ImVec2> prev;
+        for (int i = 0; i <= kSegs; ++i)
+        {
+            const float a = static_cast<float>(i) / kSegs * 6.2831853f;
+            const glm::vec3 p = d.centre + glm::vec3(std::cos(a) * d.radius, 0.3f, std::sin(a) * d.radius);
+            const auto cur = project(view, p, ds);
+            if (prev && cur) dl->AddLine(*prev, *cur, IM_COL32(255, 120, 60, 200), 2.0f);
+            prev = cur;
+        }
+    }
+}
+
+} // namespace bq::client

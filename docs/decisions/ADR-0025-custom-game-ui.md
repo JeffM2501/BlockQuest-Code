@@ -25,7 +25,8 @@
   the UI drops pointers to removed nodes every layout.
 - **Offline rendering.** A software rasterizer of the same draw list renders screens with no GPU
   (`--ui-screenshot`, tests, the icon contact sheet).
-- **Fallback.** The ImGui screens stay behind `--imgui-ui` for one stage as a fallback.
+- **Fallback.** The ImGui screens stay behind `--imgui-ui` for one stage as a fallback. (Removed in
+  Stage 7 milestone 9, after the 6B play test.)
 
 **Consequences.**
 - One look for every screen, scalable and restylable without a rebuild, and tested without a GPU.

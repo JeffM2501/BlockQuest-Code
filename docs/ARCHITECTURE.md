@@ -65,8 +65,9 @@ server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/s
 bots/       main (load-test harness)
 client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (online session, avatars,
             player glow lights), ClientModels (Stage 7: animated models, gear on sockets,
-            first-person arms, slot pictures, hot reload), GameplayUI (inventory, crafting, HUD, interaction),
-            CombatUI, DungeonUI, SocialUI (the ImGui screens, behind --imgui-ui since 6B),
+            first-person arms, slot pictures, hot reload), ClientGameplay (inventory mirror, actions,
+            interaction), ClientCombat, ClientDungeon, ClientSocial (their messages and the
+            world-space markers; the ImGui screens were removed in Stage 7),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
             world/ClientWorld (local or server-driven streaming)

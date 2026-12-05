@@ -1,6 +1,7 @@
 // Stage 5 dungeons on the client (docs/DUNGEONS.md): realm changes (rebuild the world locally from
-// the seed), the portal countdown, the boss frame, creature yells, the dungeon banner with its
-// Leave button, and the Dev nav-path overlay. Presentation only: the server runs the dungeon.
+// the seed), dungeon messages, creature yells and the Dev nav-path overlay. The portal countdown,
+// boss frame and banner are the game UI (ui/DungeonScreens.cpp). Presentation only: the server runs
+// the dungeon.
 #include "ClientApp.h"
 
 #include "bq/core/Log.h"
@@ -118,70 +119,6 @@ void ClientApp::drawDungeonHud(const FrameView& view)
     const double now = m_frameTime;
     ImDrawList* dl = ImGui::GetBackgroundDrawList();
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
-
-    // Portal countdown (the game UI draws these screens unless --imgui-ui).
-    if (g.portal && m_legacyUi)
-    {
-        const float left = std::max(0.0f, g.portal->countdown - static_cast<float>(now - g.portalAt));
-        char text[192];
-        std::snprintf(text, sizeof(text), "Entering %s in %d...   %d / %d in the group (others can still step in)", g.portal->name.c_str(),
-            static_cast<int>(std::ceil(left)), g.portal->members, g.portal->maxMembers);
-        const ImVec2 ts = ImGui::CalcTextSize(text);
-        const ImVec2 a{(ds.x - ts.x) * 0.5f - 12.0f, ds.y * 0.28f};
-        dl->AddRectFilled(a, {a.x + ts.x + 24.0f, a.y + ts.y + 14.0f}, IM_COL32(40, 20, 70, 210), 6.0f);
-        dl->AddRect(a, {a.x + ts.x + 24.0f, a.y + ts.y + 14.0f}, IM_COL32(154, 108, 255, 255), 6.0f, 0, 2.0f);
-        dl->AddText({a.x + 12.0f, a.y + 7.0f}, IM_COL32(240, 230, 255, 255), text);
-    }
-
-    if (g.inDungeon && m_legacyUi)
-    {
-        // Banner on entering, then a small name tag with the Leave button.
-        if (now < g.realmBanner)
-        {
-            const float alpha = static_cast<float>(std::clamp(g.realmBanner - now, 0.0, 1.0));
-            ImGui::PushFont(nullptr);
-            const std::string& name = g.realmName;
-            const float scale = 2.2f;
-            const ImVec2 ts = ImGui::CalcTextSize(name.c_str());
-            dl->AddText(ImGui::GetFont(), ImGui::GetFontSize() * scale, {(ds.x - ts.x * scale) * 0.5f, ds.y * 0.2f},
-                IM_COL32(230, 220, 255, static_cast<int>(255 * alpha)), name.c_str());
-            ImGui::PopFont();
-        }
-        ImGui::SetNextWindowPos({ds.x - 230.0f, 10.0f}, ImGuiCond_Always);
-        ImGui::SetNextWindowBgAlpha(0.55f);
-        if (ImGui::Begin("##dungeon", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav))
-        {
-            ImGui::TextColored({0.8f, 0.7f, 1.0f, 1.0f}, "%s", g.realmName.c_str());
-            if (g.encounter && g.encounter->cleared) ImGui::TextDisabled("Cleared");
-            if (ImGui::Button("Leave dungeon")) sendAction(net::ActionKind::LeaveInstance);
-        }
-        ImGui::End();
-    }
-
-    // Boss frame: once the encounter starts (or the boss is in view).
-    if (g.encounter && g.encounter->boss && !g.encounter->cleared && m_legacyUi)
-    {
-        const auto it = m_remotes.entities().find(g.encounter->boss);
-        const bool visible = it != m_remotes.entities().end();
-        if (g.encounter->phase > 0 || visible)
-        {
-            const float w = std::min(560.0f, ds.x * 0.5f), h = 22.0f;
-            const ImVec2 a{(ds.x - w) * 0.5f, 64.0f};
-            const float frac = visible ? static_cast<float>(it->second.health) / 255.0f : 1.0f;
-            dl->AddRectFilled({a.x - 4, a.y - 22}, {a.x + w + 4, a.y + h + 6}, IM_COL32(10, 8, 16, 200), 6.0f);
-            dl->AddRectFilled(a, {a.x + w * std::clamp(frac, 0.0f, 1.0f), a.y + h}, IM_COL32(170, 40, 50, 240), 3.0f);
-            dl->AddRect(a, {a.x + w, a.y + h}, IM_COL32(220, 200, 255, 220), 3.0f, 0, 1.5f);
-            char title[160];
-            std::snprintf(title, sizeof(title), "[Boss] %s   %s", g.encounter->name.c_str(),
-                g.encounter->phase > 0 ? ("Phase " + std::to_string(g.encounter->phase)).c_str() : "");
-            dl->AddText({a.x, a.y - 19}, IM_COL32(240, 230, 255, 255), title);
-            char pct[16];
-            std::snprintf(pct, sizeof(pct), "%d%%", static_cast<int>(std::round(frac * 100.0f)));
-            const ImVec2 ts = ImGui::CalcTextSize(pct);
-            dl->AddText({a.x + (w - ts.x) * 0.5f, a.y + (h - ts.y) * 0.5f}, IM_COL32(255, 255, 255, 240), pct);
-            if (g.encounter->sealed) dl->AddText({a.x + w - 150.0f, a.y - 19}, IM_COL32(190, 120, 255, 255), "The way out is sealed");
-        }
-    }
 
     // Yells: over the creature's head when visible, else under the boss frame.
     std::erase_if(g.yells, [&](const auto& y)

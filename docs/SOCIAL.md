@@ -5,7 +5,7 @@ Chat, parties, gold, trades, merchants and opt-in duels.
 **Code:**
 - server: `GameServerSocial.cpp` (chat, parties, duels, the hostility rule) and
   `GameServerEconomy.cpp` (gold, trades, vendors);
-- client: `src/client/ui/SocialScreens.cpp` (the game UI; the ImGui versions in `SocialUI.cpp` stay behind `--imgui-ui`);
+- client: `src/client/ui/SocialScreens.cpp` (the game UI) and `src/client/ClientSocial.cpp` (messages, chat commands, the duel ring);
 - messages: `bq/net/SocialMessages.h`.
 
 ## Chat

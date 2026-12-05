@@ -54,7 +54,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
-`--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit) `--imgui-ui` (the Stage 3-6A ImGui screens instead of the game UI)
+`--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave`

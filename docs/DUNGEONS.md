@@ -5,7 +5,7 @@ copy of a dungeon, assembled from room stamps with a fresh seed. Players fight t
 creatures to a Lua-scripted boss whose death pays out rare materials. Code:
 - `bq/worldgen/Dungeon` (data, layout, generator);
 - `bq/sim/GameServerDungeons.cpp` (portals, realms, encounter, Lua);
-- `src/client/DungeonUI.cpp`.
+- `src/client/ClientDungeon.cpp` (messages, yells, nav paths) and `src/client/ui/DungeonScreens.cpp` (the screens).
 
 ## Realms (ADR-0019)
 

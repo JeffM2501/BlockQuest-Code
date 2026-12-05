@@ -136,7 +136,7 @@ private:
     // Block textures: pack assets:/textures/blocks into the atlas; on reload re-read the block
     // definitions' `textures` maps too (Dev hot reload, no remeshing).
     void rebuildAtlas(bool initial);
-    // Stage 3 gameplay (GameplayUI.cpp): inventory / stats mirror, actions, UI windows.
+    // Stage 3 gameplay (ClientGameplay.cpp): inventory / stats mirror, actions, interaction.
     void initGameplayClient();
     bool handleGameplayMessage(net::MessageType type, const net::Packet& p);
     u32 sendAction(net::ActionKind kind, std::vector<i32> ints = {}, std::vector<std::string> strs = {});
@@ -145,22 +145,17 @@ private:
     void updateInteraction(double now);
     void onGameplayKeyUp(int key);
     void onGameplayMouse(int button);
-    void drawInventoryWindow();
-    void drawCraftingWindow();
-    void drawItemSlot(int ref, float size);
     std::vector<std::string> describeSlot(const SlotContent& c);
     bool stationNearby(const std::string& block) const;
     void onGameplayKey(int key);
     // Action bar (ADR-0015): the server owns the layout; these run its buttons and send edits.
-    void drawActionBar();
-    void drawActionsWindow();
     void useBarSlot(int slot, int key); // key: the bar key pressed, 0 for a mouse click
     void interact(bool hold);           // gather / open the targeted block (E, or the Interact action)
     void pickupTarget();
     void toggleFly();
     void toggleCamera();
     void setBarSlot(int slot, BarKind kind, const std::string& id);
-    // Stage 4 combat (CombatUI.cpp).
+    // Stage 4 combat (ClientCombat.cpp).
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
     void castAbility(const AbilityDef& a);
     void updateSoftTarget();
@@ -169,17 +164,15 @@ private:
     glm::vec3 entityCentre(const sim::RemoteEntity& e) const;
     u32 viewTick() const;
     void drawCombatHud(const FrameView& view);
-    void drawCharacterWindow();
-    void drawClassPicker();
     void addCombatAvatars(FrameView& view, double now);
     double abilityCooldownLeft(const AbilityDef& a) const; // max(own cooldown, global cooldown)
-    // Stage 5 dungeons (DungeonUI.cpp).
+    // Stage 5 dungeons (ClientDungeon.cpp).
     void enterRealm(const net::RealmChange& rc);
     bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
     void drawDungeonHud(const FrameView& view);
-    // Stage 6A social and economy (SocialUI.cpp; docs/SOCIAL.md).
-    // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions of these
-    // screens stay behind --imgui-ui for one stage.
+    // Stage 6A social and economy (ClientSocial.cpp; docs/SOCIAL.md).
+    // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions were removed
+    // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window and world-space markers.
     void initGameUi();
     void bindGameUi();                          // after every (re)load: hook buttons and lists
     void updateGameUi(const FrameView& view, double t);
@@ -212,11 +205,6 @@ private:
     void openMenu(const std::string& title, MenuItems items);
     bool handleSocialMessage(net::MessageType type, const net::Packet& p);
     void drawSocialHud(const FrameView& view);
-    void drawChatWindow();
-    void drawPartyFrame();
-    void drawTradeWindow();
-    void drawVendorWindow();
-    void drawTargetActions();
     void openChat(const std::string& prefill);
     void sendTradeOffer();
     void runChatLine(const std::string& line);
@@ -409,8 +397,7 @@ private:
         // Stage 6A social and economy.
         struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text; };
         std::deque<ChatLine> chat;
-        std::array<char, 256> chatInput{};
-        bool chatOpen = false, chatFocusNext = false, chatScroll = false;
+        bool chatScroll = false;          // a new line arrived: the chat list scrolls to the end
         int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world
         std::string replyTo;              // last whisper from (/r)
         std::optional<net::PartyState> party;
@@ -429,7 +416,7 @@ private:
     // Stage 6B game UI.
     ui::Ui m_ui;
     ui::DrawList m_uiDraw;
-    bool m_uiReady = false, m_legacyUi = false, m_uiTextInput = false;
+    bool m_uiReady = false, m_uiTextInput = false;
     std::unique_ptr<vfs::FileWatcher> m_uiWatch;
     double m_nextUiPoll = 0.0;
     float m_uiScaleOverride = 0.0f;

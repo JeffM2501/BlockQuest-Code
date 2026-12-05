@@ -1,0 +1,537 @@
+// ClientApp, Stage 3 gameplay: the client's mirror of its inventory and stats, player actions,
+// interaction, and the world-space HUD (block outline, station labels, crosshair). The screens are
+// the game UI (ui/*.cpp). The server is authoritative: every change is a PlayerAction, and the
+// client only shows what the server sent.
+// See docs/ITEMS_AND_CRAFTING.md.
+#include "ClientApp.h"
+#include "GameText.h"
+
+#include "bq/core/Log.h"
+#include "bq/items/Crafting.h"
+#include "bq/script/ScriptHost.h"
+#include "bq/sim/PlayerSim.h"
+
+#include <SDL3/SDL.h>
+#include <imgui.h>
+
+#include <glm/vec4.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <cmath>
+#include <cstring>
+#include <set>
+
+namespace bq::client
+{
+
+namespace
+{
+
+constexpr double kToastSeconds = 4.0;
+
+int barSlotForKey(int key)
+{
+    if (key >= SDLK_1 && key <= SDLK_9) return key - SDLK_1;
+    if (key == SDLK_0) return 9;
+    if (key == SDLK_MINUS) return 10;
+    if (key == SDLK_EQUALS) return 11;
+    return -1;
+}
+constexpr i32 kStationReach = 4;       // matches the server
+constexpr i32 kStationLabelRange = 16; // debug labels (F1 overlay) for stations this close
+const char* const kStations[] = {"workbench", "forge", "runeforge"};
+// Debug labels: the crafting stations first (kStations order), then other placeable props.
+const char* const kLabelled[] = {"workbench", "forge", "runeforge", "campfire", "lantern"};
+constexpr int kCraftStations = static_cast<int>(std::size(kStations));
+
+ImU32 toImColor(u32 rgba, float shade = 1.0f, u8 alpha = 255)
+{
+    auto c = [&](int shift)
+    { return static_cast<u8>(std::clamp(static_cast<float>((rgba >> shift) & 0xFF) * shade, 0.0f, 255.0f)); };
+    return IM_COL32(c(24), c(16), c(8), alpha);
+}
+
+void statLines(std::vector<std::string>& out, const StatMap& s, const char* prefix = "  ")
+{
+    for (const auto& [k, v] : s)
+        if (std::abs(v) > 1e-6) out.push_back(prefix + statLabel(k) + ": " + (v > 0 ? "+" : "") + formatStat(v));
+}
+
+} // namespace
+
+// ---- setup / messages ---------------------------------------------------------------------------
+
+void ClientApp::initGameplayClient()
+{
+    m_baseParams = m_params;
+    // UI-only Lua: tooltip hooks of gear / affix modules and scripts/client. Gameplay effects
+    // (events, gather hooks) only ever run on the server.
+    m_uiScripts = std::make_unique<script::ScriptHost>(m_assets.vfs);
+    std::set<std::string> paths;
+    for (const auto& g : m_content.items.gearTemplates())
+        if (!g.script.empty()) paths.insert(g.script);
+    for (const auto& a : m_content.items.affixes())
+        if (!a.script.empty()) paths.insert(a.script);
+    for (const auto& f : m_assets.vfs.list("assets:/scripts/client"))
+        if (f.ends_with(".lua")) paths.insert(f);
+    size_t ok = 0;
+    for (const auto& p : paths) ok += m_uiScripts->loadScript(p) ? 1 : 0;
+#if !defined(BQ_SHIPPING)
+    m_uiScripts->enableHotReload("assets:/scripts", true);
+#endif
+    BQ_LOG_INFO("client", "UI scripts: {} of {} loaded", ok, paths.size());
+#if !defined(BQ_SHIPPING)
+    if (m_cli.has("open-ui")) m_game.showInventory = m_game.showCrafting = true; // visual QA
+#endif
+}
+
+bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& p)
+{
+    switch (type)
+    {
+        case net::MessageType::InventoryState:
+        case net::MessageType::InventoryDelta:
+            if (auto u = net::decodeInventoryUpdate(p))
+            {
+                if (u->full) m_game.inv = Inventory{};
+                for (auto& s : u->slots) m_game.inv.set(s.ref, std::move(s.content));
+                m_game.inv.takeDirty();
+                m_game.haveInventory = true;
+            }
+            return true;
+        case net::MessageType::PlayerStats:
+            if (auto s = net::decodePlayerStats(p))
+            {
+                m_game.stats.clear();
+                for (const auto& [k, v] : s->stats) m_game.stats[k] = v;
+                const auto stat = [&](const char* k, double d)
+                { auto it = m_game.stats.find(k); return it == m_game.stats.end() ? d : it->second; };
+                // Prediction must move exactly like the server: same stat-scaled params.
+                m_params = sim::scaledParams(m_baseParams, static_cast<float>(stat("move_speed", 1.0)), static_cast<float>(stat("jump_power", 1.0)));
+            }
+            return true;
+        case net::MessageType::ActionResult:
+            if (auto r = net::decodeActionResult(p))
+            {
+                if (!r->ok) toast(r->message.empty() ? "Can't do that" : r->message, true);
+                else if (!r->message.empty()) toast(r->message);
+            }
+            return true;
+        case net::MessageType::ServerMessage:
+            if (auto m = net::decodeServerMessage(p)) toast(m->text);
+            return true;
+        case net::MessageType::BlockUpdate:
+            if (auto b = net::decodeBlockUpdate(p)) m_world->applyBlockUpdate(b->x, b->y, b->z, Voxel{b->voxel});
+            return true;
+        case net::MessageType::EntityAppearance:
+            if (auto a = net::decodeEntityAppearance(p)) m_game.appearances[a->id] = std::move(*a);
+            return true;
+        case net::MessageType::ActionBarState:
+            if (auto b = net::decodeActionBarState(p)) m_game.bar = b->bar;
+            return true;
+        case net::MessageType::GatherProgress:
+            if (auto g = net::decodeGatherProgress(p))
+            {
+                if (g->state == net::GatherState::Active)
+                {
+                    m_game.gather = *g;
+                    m_game.gatherStart = m_frameTime;
+                }
+                else
+                {
+                    m_game.gather.reset();
+                    if (!g->message.empty()) toast(g->message, g->state == net::GatherState::Cancelled);
+                }
+            }
+            return true;
+        default: return handleCombatMessage(type, p);
+    }
+}
+
+u32 ClientApp::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs)
+{
+    if (!m_online)
+    {
+        toast("Connect to a server to use items", true);
+        return 0;
+    }
+    net::PlayerAction a;
+    a.requestId = m_game.nextRequest++;
+    a.kind = kind;
+    a.ints = std::move(ints);
+    a.strs = std::move(strs);
+    m_net.send(net::Channel::Control, net::encode(a), true);
+    return a.requestId;
+}
+
+void ClientApp::toast(std::string text, bool error)
+{
+    m_game.toasts.push_back({std::move(text), m_frameTime + kToastSeconds, error});
+    while (m_game.toasts.size() > 6) m_game.toasts.pop_front();
+}
+
+void ClientApp::onGameplayKey(int key)
+{
+    if (const int slot = barSlotForKey(key); slot >= 0)
+    {
+        useBarSlot(slot, key);
+        return;
+    }
+    if (key == SDLK_E)
+    {
+        if (!interactWithNpc()) interact(true);
+        return;
+    }
+    if (key == SDLK_X)
+    {
+        pickupTarget();
+        return;
+    }
+    if (key == SDLK_I)
+    {
+        m_game.showInventory = !m_game.showInventory;
+        if (m_game.showInventory) setMouseLook(false);
+    }
+    else if (key == SDLK_C)
+    {
+        m_game.showCrafting = !m_game.showCrafting;
+        if (m_game.showCrafting) setMouseLook(false);
+    }
+    else if (key == SDLK_K)
+    {
+        m_game.showActions = !m_game.showActions;
+        if (m_game.showActions) setMouseLook(false);
+    }
+}
+
+void ClientApp::onGameplayKeyUp(int key)
+{
+    if (m_game.holdingUse && (key == SDLK_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
+    {
+        m_game.holdingUse = false;
+        m_game.heldBarKey = 0;
+        if (m_game.gather) sendAction(net::ActionKind::GatherStop);
+        m_game.gather.reset();
+    }
+}
+
+// E / the Interact action. Held (a key): releasing it stops gathering, as does looking away.
+// Clicked on the bar: the gather runs to the end unless you move away (the server cancels).
+void ClientApp::interact(bool hold)
+{
+    const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
+    if (!t) return;
+    const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
+    if (def.loot) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
+    else if (def.gather)
+    {
+        sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});
+        m_game.holdingUse = hold;
+    }
+}
+
+void ClientApp::pickupTarget()
+{
+    const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
+    if (t) sendAction(net::ActionKind::PickupProp, {t->cell.x, t->cell.y, t->cell.z});
+}
+
+void ClientApp::onGameplayMouse(int button)
+{
+    // A left click in the world places the placeable armed from the action bar against the
+    // targeted face. Shift keeps it armed for another one.
+    if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
+    if (m_game.armedItem.empty())
+    {
+        if (m_game.softTarget) m_game.currentTarget = m_game.softTarget; // clicking a mob selects it
+        if (const AbilityDef* basic = m_content.combat.ability(basicAttackFor(m_game.inv, m_content.items))) castAbility(*basic);
+        return;
+    }
+    if (!m_game.target)
+    {
+        toast("Point at the ground to place it", true);
+        return;
+    }
+    int slot = -1;
+    for (int i = 0; i < kInventorySlots && slot < 0; ++i)
+        if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == m_game.armedItem) slot = i;
+    if (slot < 0)
+    {
+        m_game.armedItem.clear();
+        return;
+    }
+    const glm::ivec3 at = m_game.target->cell + m_game.target->normal;
+    sendAction(net::ActionKind::PlaceProp, {slot, at.x, at.y, at.z});
+    if (!ImGui::GetIO().KeyShift) m_game.armedItem.clear();
+}
+
+void ClientApp::setBarSlot(int slot, BarKind kind, const std::string& id)
+{
+    sendAction(net::ActionKind::SetBarSlot, {slot}, {nameOf(kind), kind == BarKind::Empty ? std::string() : id});
+}
+
+void ClientApp::useBarSlot(int slot, int key)
+{
+    if (!m_game.bar || slot < 0 || slot >= kActionBarSlots) return;
+    const BarSlot& s = (*m_game.bar)[static_cast<size_t>(slot)];
+    if (s.kind == BarKind::Item)
+    {
+        const StackItemDef* d = m_content.items.item(s.id);
+        if (!d) return;
+        if (m_game.armedItem == s.id) m_game.armedItem.clear(); // pressing it again cancels
+        else if (m_game.inv.count(s.id) == 0) toast("No " + d->name + " left", true);
+        else m_game.armedItem = s.id;
+        return;
+    }
+    if (s.kind == BarKind::Ability)
+    {
+        if (const AbilityDef* a = m_content.combat.ability(s.id)) castAbility(*a);
+        return;
+    }
+    if (s.kind != BarKind::Action) return;
+    if (s.id == "interact")
+    {
+        interact(key != 0);
+        if (key != 0 && m_game.holdingUse) m_game.heldBarKey = key;
+    }
+    else if (s.id == "pickup") pickupTarget();
+    else if (s.id == "inventory") onGameplayKey(SDLK_I);
+    else if (s.id == "crafting") onGameplayKey(SDLK_C);
+    else if (s.id == "fly") toggleFly();
+    else if (s.id == "camera") toggleCamera();
+}
+
+void ClientApp::updateInteraction(double)
+{
+    m_game.target.reset();
+    if (!m_online)
+    {
+        m_game.lastTarget.reset();
+        return;
+    }
+    // In third person the cursor aims; over a window it aims at nothing (the last world target is
+    // kept, so clicking Interact on the bar still has something to act on).
+    if (m_thirdPerson && !m_mouseLook && uiWantsMouse() && !m_game.holdingUse) return;
+    m_game.target = targetRay(5.5f);
+    m_game.lastTarget = m_game.target;
+    // Looking away from the node while holding E cancels the gather.
+    if (m_game.holdingUse && m_game.gather &&
+        (!m_game.target || m_game.target->cell != glm::ivec3(m_game.gather->x, m_game.gather->y, m_game.gather->z)))
+    {
+        sendAction(net::ActionKind::GatherStop);
+        m_game.gather.reset();
+        m_game.holdingUse = false;
+    }
+}
+
+bool ClientApp::stationNearby(const std::string& block) const
+{
+    if (block.empty()) return true;
+    return std::find(m_game.nearbyStations.begin(), m_game.nearbyStations.end(), block) != m_game.nearbyStations.end();
+}
+
+// ---- item descriptions ----------------------------------------------------------------------------
+
+std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
+{
+    const ItemDatabase& db = m_content.items;
+    std::vector<std::string> out;
+    if (const auto* s = std::get_if<ItemStack>(&c))
+    {
+        out.push_back(db.displayName(s->item, s->variant) + (s->count > 1 ? "  x" + std::to_string(s->count) : ""));
+        if (const PartDef* part = db.part(s->item))
+        {
+            const MaterialDef* m = db.material(s->variant);
+            out.push_back("Part" + (m ? " - " + m->name + " (tier " + std::to_string(m->tier) + ")" : std::string()));
+            StatMap st;
+            for (const auto& [k, v] : part->stats) st[k] += v * (m ? m->multiplier : 1.0);
+            if (m)
+                for (const auto& [k, v] : m->bonus) st[k] += v;
+            statLines(out, st);
+        }
+        else if (const StackItemDef* d = db.item(s->item))
+        {
+            static const char* kCats[] = {"Material", "Refined material", "Rune", "Placeable", "Item"};
+            out.push_back(kCats[static_cast<int>(d->category)]);
+            if (const MaterialDef* m = db.materialForItem(d->id)) out.push_back("  Crafting material: " + m->name + " (tier " + std::to_string(m->tier) + ")");
+            if (const AffixDef* a = db.affix(d->affix))
+            {
+                out.push_back("  Applies \"" + a->name + "\" at a runeforge");
+                statLines(out, a->flat, "    ");
+                for (const auto& [k, v] : a->percent) out.push_back("    " + statLabel(k) + ": +" + formatStat(v * 100.0) + "%");
+                if (m_uiScripts && !a->script.empty())
+                    for (auto& line : m_uiScripts->callHookStrings(a->script, "tooltip", {})) out.push_back("    " + line);
+            }
+            if (d->category == ItemCategory::Prop) out.push_back("  Put it on the action bar to place it");
+        }
+    }
+    else if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        const GearDef* gd = db.gear(g->gear);
+        std::string name = gd ? gd->name : g->gear;
+        if (!g->parts.empty())
+            if (const MaterialDef* m = db.material(g->parts.front().material)) name = m->name + " " + name;
+        for (const auto& a : g->affixes)
+            if (const AffixDef* ad = db.affix(a)) name = ad->name + " " + name;
+        if (g->upgrade > 0) name += " +" + std::to_string(g->upgrade);
+        out.push_back(name);
+        if (gd) out.push_back(std::string(equipSlotName(equipIndexFor(gd->slot))) + (gd->tool.empty() ? "" : " - gathering tool (" + gd->tool + ")"));
+        for (const auto& p : g->parts) out.push_back("  " + statLabel(p.slot) + ": " + db.displayName(p.part, p.material));
+        out.push_back("Stats:");
+        statLines(out, gearStats(*g, db));
+        for (const auto& a : g->affixes)
+        {
+            const AffixDef* ad = db.affix(a);
+            if (!ad) continue;
+            out.push_back("Affix: " + ad->name);
+            for (const auto& [k, v] : ad->percent) out.push_back("  " + statLabel(k) + ": +" + formatStat(v * 100.0) + "%");
+            if (m_uiScripts && !ad->script.empty())
+                for (auto& line : m_uiScripts->callHookStrings(ad->script, "tooltip", {})) out.push_back("  " + line);
+        }
+        if (m_uiScripts && gd && !gd->script.empty())
+            for (auto& line : m_uiScripts->callHookStrings(gd->script, "tooltip", {{"upgrade", static_cast<double>(g->upgrade)}})) out.push_back(line);
+    }
+    return out;
+}
+
+// ---- slots ----------------------------------------------------------------------------------------
+
+// ---- windows --------------------------------------------------------------------------------------
+
+void ClientApp::drawGameplayHud(const FrameView& view)
+{
+    const double now = m_frameTime;
+    updateInteraction(now);
+    // Stations (client-side scan of streamed voxels; the server re-checks): the ones within reach
+    // enable recipes, and every one within kStationLabelRange gets a debug label.
+    if (m_online && now >= m_game.nextStationScan)
+    {
+        m_game.nextStationScan = now + 0.5;
+        m_game.nearbyStations.clear();
+        m_game.stationCells.clear();
+        constexpr int kKinds = static_cast<int>(std::size(kLabelled));
+        std::array<std::optional<MaterialId>, kKinds> ids{};
+        for (int k = 0; k < kKinds; ++k)
+            if (auto id = m_content.blockRegistry.find(kLabelled[k])) ids[static_cast<size_t>(k)] = *id;
+        std::array<bool, kKinds> near{};
+        const glm::vec3 c = m_player.position + glm::vec3(0.0f, 1.0f, 0.0f);
+        const i32 cx = floorToInt(c.x), cy = floorToInt(c.y), cz = floorToInt(c.z);
+        constexpr i32 r = kStationLabelRange;
+        for (i32 y = cy - r; y <= cy + r; ++y)
+            for (i32 z = cz - r; z <= cz + r; ++z)
+                for (i32 x = cx - r; x <= cx + r; ++x)
+                {
+                    const auto m = m_world->voxelAt(x, y, z).material();
+                    for (int k = 0; k < kKinds; ++k)
+                    {
+                        if (!ids[static_cast<size_t>(k)] || m != *ids[static_cast<size_t>(k)]) continue;
+                        const bool inReach = k < kCraftStations && std::abs(x - cx) <= kStationReach && std::abs(y - cy) <= kStationReach &&
+                            std::abs(z - cz) <= kStationReach;
+                        near[static_cast<size_t>(k)] = near[static_cast<size_t>(k)] || inReach;
+                        m_game.stationCells.push_back({{x, y, z}, k, inReach});
+                    }
+                }
+        for (int k = 0; k < kCraftStations; ++k)
+            if (near[static_cast<size_t>(k)]) m_game.nearbyStations.push_back(kStations[k]);
+    }
+    if (!m_online) m_game.stationCells.clear();
+    if (m_uiScripts) m_uiScripts->pollHotReload();
+
+    const ImVec2 ds = ImGui::GetIO().DisplaySize;
+    // Debug labels over stations (Debug window, View): green when close enough to craft with.
+    if (m_debugLabels)
+    {
+        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        for (const auto& s : m_game.stationCells)
+        {
+            const glm::vec3 p = glm::vec3(s.cell) + glm::vec3(0.5f, 1.35f, 0.5f);
+            const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+            if (clip.w <= 0.1f) continue;
+            const float sx = (clip.x / clip.w * 0.5f + 0.5f) * ds.x, sy = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y;
+            if (sx < 0.0f || sy < 0.0f || sx > ds.x || sy > ds.y) continue;
+            const BlockDef& def = m_content.blockRegistry.def(m_world->voxelAt(s.cell.x, s.cell.y, s.cell.z).material());
+            std::string text = def.name + "  " + std::to_string(static_cast<int>(glm::length(p - view.cameraPos) + 0.5f)) + " m";
+            if (!text.empty()) text[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(text[0])));
+            const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
+            const ImVec2 a{sx - ts.x * 0.5f - 4.0f, sy - ts.y - 2.0f};
+            bg->AddRectFilled(a, {a.x + ts.x + 8.0f, a.y + ts.y + 4.0f}, IM_COL32(0, 0, 0, 150), 3.0f);
+            bg->AddText({a.x + 4.0f, a.y + 2.0f}, s.inReach ? IM_COL32(140, 255, 150, 255) : s.kind < kCraftStations ? IM_COL32(255, 225, 140, 255) :
+                                                                                                                       IM_COL32(225, 230, 240, 255),
+                text.c_str());
+        }
+    }
+    ImDrawList* dl = ImGui::GetForegroundDrawList();
+    // Toasts expire here; the game UI draws them.
+    while (!m_game.toasts.empty() && m_game.toasts.front().until < now) m_game.toasts.pop_front();
+    // Target outline (and the ghost cell when a prop is selected) + interaction hint.
+    if (m_game.target)
+    {
+        auto outline = [&](glm::ivec3 c, ImU32 col)
+        {
+            ImVec2 pts[8];
+            for (int i = 0; i < 8; ++i)
+            {
+                const glm::vec3 p = glm::vec3(c) + glm::vec3(i & 1 ? 1.0f : 0.0f, i & 2 ? 1.0f : 0.0f, i & 4 ? 1.0f : 0.0f);
+                const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+                if (clip.w <= 0.05f) return;
+                pts[i] = {(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
+            }
+            const int e[12][2] = {{0, 1}, {2, 3}, {4, 5}, {6, 7}, {0, 2}, {1, 3}, {4, 6}, {5, 7}, {0, 4}, {1, 5}, {2, 6}, {3, 7}};
+            for (const auto& ed : e) dl->AddLine(pts[ed[0]], pts[ed[1]], col, 1.5f);
+        };
+        const BlockDef& def = m_content.blockRegistry.def(m_game.target->voxel.material());
+        outline(m_game.target->cell, IM_COL32(255, 255, 255, 160));
+        const StackItemDef* sel = m_game.armedItem.empty() ? nullptr : m_content.items.item(m_game.armedItem);
+        const bool placing = sel && sel->category == ItemCategory::Prop;
+        if (placing)
+        {
+            // Mirrors the server: on partial-height / ramp terrain the prop takes the partial's
+            // place, standing on the full block beneath it.
+            glm::ivec3 at = m_game.target->cell + m_game.target->normal;
+            const BlockRegistry& blocks = m_content.blockRegistry;
+            const Voxel under = m_world->voxelAt(at.x, at.y - 1, at.z), base = m_world->voxelAt(at.x, at.y - 2, at.z);
+            if (!under.isEmpty() && under.shape() != VoxelShape::Full && !blocks.def(under.material()).replaceable &&
+                !blocks.def(under.material()).gather && !blocks.def(under.material()).loot && !base.isEmpty() &&
+                base.shape() == VoxelShape::Full && blocks.opaqueCube(base.material()))
+                at.y -= 1;
+            outline(at, IM_COL32(120, 255, 140, 200));
+        }
+        std::string hint;
+        if (def.loot) hint = "E: open " + def.name;
+        else if (def.gather)
+            hint = "Hold E: gather " + def.name +
+                (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
+        if (placing) hint = "Left click: place " + sel->name + "   Right click / Esc: cancel";
+        if (!hint.empty())
+        {
+            const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
+            const glm::vec2 at = targetScreenPoint();
+            dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 255, 255, 220), hint.c_str());
+        }
+    }
+    // Armed but pointing at nothing placeable: say what's armed next to the cursor.
+    if (!m_game.armedItem.empty() && !m_game.target)
+    {
+        if (const StackItemDef* sel = m_content.items.item(m_game.armedItem))
+        {
+            const std::string hint = "Placing " + sel->name + ": point at the ground   (right click / Esc: cancel)";
+            const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
+            const glm::vec2 at = targetScreenPoint();
+            dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 230, 160, 230), hint.c_str());
+        }
+    }
+    if (!m_game.armedItem.empty() && m_game.haveInventory && m_game.inv.count(m_game.armedItem) == 0) m_game.armedItem.clear();
+    if (m_online && !m_thirdPerson)
+    {
+        dl->AddLine({ds.x * 0.5f - 6, ds.y * 0.5f}, {ds.x * 0.5f + 6, ds.y * 0.5f}, IM_COL32(255, 255, 255, 200), 1.5f);
+        dl->AddLine({ds.x * 0.5f, ds.y * 0.5f - 6}, {ds.x * 0.5f, ds.y * 0.5f + 6}, IM_COL32(255, 255, 255, 200), 1.5f);
+    }
+    drawCombatHud(view);
+    drawDungeonHud(view);
+    drawSocialHud(view);
+}
+
+// ---- action bar (ADR-0015) ---------------------------------------------------------------------
+
+} // namespace bq::client

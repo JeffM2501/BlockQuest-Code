@@ -19,8 +19,9 @@ world-space rings and markers.
   draws.
 - `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.
 
-`--imgui-ui` brings back the Stage 3-6A ImGui screens for one more stage (fallback while the new
-UI settles).
+The Stage 3-6A ImGui screens (and `--imgui-ui`) were removed in Stage 7 after the 6B play test. If
+the game UI fails to load, the client logs why and runs without screens; the F3 Debug window still
+works.
 
 ## How it fits together
 
