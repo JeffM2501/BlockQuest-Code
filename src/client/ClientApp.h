@@ -247,6 +247,7 @@ private:
     std::vector<PlacedStamp> m_pois;
     int m_poiIndex = -1;
     bool m_thirdPerson = true;
+    bool m_firstPersonArms = false; // --first-person-arms: draw the arms and held weapon in first person
     float m_camDistance = 6.0f; // wanted third-person distance (mouse wheel)
     float m_camZoom = 0.3f;     // eased toward m_camDistance (smooth zoom)
     float m_camCurrent = 0.3f;  // after pulling in for terrain, eased back out

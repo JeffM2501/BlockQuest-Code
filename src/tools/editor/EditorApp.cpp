@@ -243,7 +243,7 @@ client::FrameView EditorApp::buildFrameView(glm::vec2 size)
     v.skyInvViewProj = glm::inverse(m_camera.projection(aspect) * glm::lookAtRH(glm::vec3(0.0f), fwd, glm::vec3(0, 1, 0)));
     v.cameraPos = m_camera.eye();
     v.sunDir = glm::normalize(glm::vec3(0.45f, 0.8f, 0.35f));
-    v.sunIntensity = 2.2f;
+    v.sunIntensity = 1.76f; // the game's noon sun is 1.6; a little brighter to read shapes
     v.fogStart = 600.0f;
     v.fogEnd = 1500.0f;
     v.time = static_cast<float>(SDL_GetTicks()) * 0.001f;
@@ -290,7 +290,7 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     ImGui::DockBuilderDockWindow("Files", leftTop);
     for (const char* w : {"Stamp Tools", "Blocks", "Outliner"}) ImGui::DockBuilderDockWindow(w, leftBottom);
     ImGui::DockBuilderDockWindow("Timeline", bottom);
-    for (const char* w : {"Stamp", "Node", "Clip"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip"}) ImGui::DockBuilderDockWindow(w, rightTop);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
              "Pixel painter", "Key", "Events"})
         ImGui::DockBuilderDockWindow(w, rightBottom);

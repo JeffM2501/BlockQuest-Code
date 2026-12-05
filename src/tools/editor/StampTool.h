@@ -68,6 +68,7 @@ private:
     void drawToolbar(EditorContext& ctx);
     void drawLayers(EditorContext& ctx);
     void drawRegion(EditorContext& ctx);
+    void drawSelectedBlock(EditorContext& ctx);
     void drawSettings(EditorContext& ctx);
     void drawMarkers(EditorContext& ctx);
     void drawProblems(EditorContext& ctx);
@@ -107,6 +108,7 @@ public:
 private:
     StampScene m_scene;
     bool m_dragging = false;
+    bool m_focusSelected = false; // bring the Selected block panel forward after a Select click
     glm::ivec3 m_dragStart{0}, m_dragEnd{0};
     std::optional<glm::ivec3> m_lastStrokeCell;
     u64 m_strokeKey = 0;

@@ -395,6 +395,83 @@ bool StampDocument::paint(glm::ivec3 a, glm::ivec3 b, MaterialId material, u64 m
     return true;
 }
 
+std::optional<Voxel> changeBlock(Voxel v, const BlockChange& c, const BlockRegistry& blocks)
+{
+    if (v == kStampKeepVoxel || v.isEmpty()) return v;
+    const MaterialId material = c.material.value_or(v.material());
+    VoxelShape shape = c.shape.value_or(v.shape());
+    HeightLevel height = shape == VoxelShape::Partial ? v.height() : HeightLevel::Full;
+    if (c.shape == VoxelShape::Partial && v.shape() != VoxelShape::Partial) height = HeightLevel::Half;
+    if (c.height && (shape == VoxelShape::Partial || shape == VoxelShape::Full))
+    {
+        height = *c.height;
+        shape = height == HeightLevel::Full ? VoxelShape::Full : VoxelShape::Partial;
+    }
+    if (shape == VoxelShape::Empty) return std::nullopt;
+    const auto& def = blocks.def(material);
+    const bool cube = def.render == BlockRender::Cube;
+    if (shape == VoxelShape::Partial && !(cube && def.allowPartial)) return std::nullopt;
+    if (isRampShape(shape) && !(cube && def.allowRamp)) return std::nullopt;
+    return Voxel::make(material, shape, shape == VoxelShape::Partial ? height : HeightLevel::Full, c.orient.value_or(v.orientation()));
+}
+
+bool StampDocument::changeBlocks(glm::ivec3 a, glm::ivec3 b, const BlockChange& c, size_t* skipped)
+{
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    size_t refused = 0;
+    std::vector<std::pair<size_t, Voxel>> cells;
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x)
+            {
+                const Voxel v = at({x, y, z});
+                const auto n = changeBlock(v, c, *m_blocks);
+                if (!n) ++refused;
+                else if (*n != v) cells.emplace_back(index({x, y, z}), *n);
+            }
+    if (skipped) *skipped = refused;
+    if (cells.empty()) return false;
+    auto& s = edit("Change blocks");
+    for (const auto& [i, v] : cells) s.body.voxels[i] = v;
+    return true;
+}
+
+BlockSummary StampDocument::summarize(glm::ivec3 a, glm::ivec3 b) const
+{
+    auto [lo, hi] = ordered(a, b);
+    lo = glm::max(lo, glm::ivec3(0));
+    hi = glm::min(hi, size() - 1);
+    BlockSummary out;
+    bool sameMaterial = true, sameShape = true, sameHeight = true, sameOrient = true;
+    for (i32 y = lo.y; y <= hi.y; ++y)
+        for (i32 z = lo.z; z <= hi.z; ++z)
+            for (i32 x = lo.x; x <= hi.x; ++x)
+            {
+                const Voxel v = at({x, y, z});
+                if (v == kStampKeepVoxel || v.isEmpty()) continue;
+                const HeightLevel h = v.shape() == VoxelShape::Partial ? v.height() : HeightLevel::Full;
+                if (out.blocks++ == 0)
+                {
+                    out.material = v.material();
+                    out.shape = v.shape();
+                    out.height = h;
+                    out.orient = v.orientation();
+                    continue;
+                }
+                sameMaterial = sameMaterial && out.material == v.material();
+                sameShape = sameShape && out.shape == v.shape();
+                sameHeight = sameHeight && out.height == h;
+                sameOrient = sameOrient && out.orient == v.orientation();
+            }
+    if (!sameMaterial) out.material.reset();
+    if (!sameShape) out.shape.reset();
+    if (!sameHeight) out.height.reset();
+    if (!sameOrient) out.orient.reset();
+    return out;
+}
+
 bool StampDocument::fillBox(glm::ivec3 a, glm::ivec3 b, Voxel v, bool hollow)
 {
     v = normalized(v);

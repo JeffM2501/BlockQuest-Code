@@ -411,3 +411,50 @@ TEST_CASE("Real assets: terrain preview places a stamp the way the game does, in
         CHECK(checked > 0);
     }
 }
+
+TEST_CASE("Stamp blocks: changing height, shape, facing and block of a selection")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("props", {3, 2, 3});
+    d.setVoxel({0, 0, 0}, Voxel::make(f.stone));
+    d.setVoxel({1, 0, 0}, Voxel::make(f.stone));
+    d.setVoxel({2, 0, 0}, Voxel::make(f.log)); // logs only come in full blocks
+    d.setVoxel({0, 1, 0}, Voxel::air());
+
+    // One block: lower it to 50%, then back to 100% (a full block again).
+    CHECK(d.changeBlocks({0, 0, 0}, {0, 0, 0}, {.height = HeightLevel::Half}));
+    CHECK(d.at({0, 0, 0}) == Voxel::make(f.stone, VoxelShape::Partial, HeightLevel::Half));
+    BlockSummary one = d.summarize({0, 0, 0}, {0, 0, 0});
+    CHECK(one.blocks == 1);
+    CHECK(one.height == HeightLevel::Half);
+    CHECK(d.changeBlocks({0, 0, 0}, {0, 0, 0}, {.height = HeightLevel::Full}));
+    CHECK(d.at({0, 0, 0}) == Voxel::make(f.stone));
+    CHECK(!d.changeBlocks({0, 0, 0}, {0, 0, 0}, {.height = HeightLevel::Full})); // no change, no undo point
+
+    // A region: blocks that refuse the shape are skipped; air and "keep terrain" are left alone.
+    size_t skipped = 0;
+    CHECK(d.changeBlocks({0, 0, 0}, {2, 1, 2}, {.height = HeightLevel::Quarter}, &skipped));
+    CHECK(skipped == 1);
+    CHECK(d.at({1, 0, 0}) == Voxel::make(f.stone, VoxelShape::Partial, HeightLevel::Quarter));
+    CHECK(d.at({2, 0, 0}) == Voxel::make(f.log));
+    CHECK(d.at({0, 1, 0}) == Voxel::air());
+    CHECK(d.at({1, 1, 1}) == kStampKeepVoxel);
+    const BlockSummary mixed = d.summarize({0, 0, 0}, {2, 1, 2});
+    CHECK(mixed.blocks == 3);
+    CHECK(!mixed.material);
+    CHECK(!mixed.height);
+
+    // Shape and facing, then the block itself; each change is one undo step.
+    CHECK(d.changeBlocks({1, 0, 0}, {1, 0, 0}, {.shape = VoxelShape::Ramp, .orient = Orientation::East}));
+    CHECK(d.at({1, 0, 0}) == ramp(f.stone, Orientation::East));
+    CHECK(d.changeBlocks({1, 0, 0}, {1, 0, 0}, {.material = f.planks}));
+    CHECK(d.at({1, 0, 0}) == ramp(f.planks, Orientation::East));
+    CHECK(!d.changeBlocks({1, 0, 0}, {1, 0, 0}, {.material = f.log})); // logs can't be ramps
+    d.undo();
+    CHECK(d.at({1, 0, 0}) == ramp(f.stone, Orientation::East));
+    // A full block made partial without a height starts at half.
+    d.setVoxel({0, 0, 0}, Voxel::make(f.stone));
+    CHECK(d.changeBlocks({0, 0, 0}, {0, 0, 0}, {.shape = VoxelShape::Partial}));
+    CHECK(d.at({0, 0, 0}).height() == HeightLevel::Half);
+}

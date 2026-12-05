@@ -172,6 +172,7 @@ bool ClientApp::init()
 #else
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
+    m_firstPersonArms = m_cli.has("first-person-arms");
     m_thirdPerson = !m_cli.has("first-person"); // third person is the default (--third-person still accepted)
     m_bench.observe = m_cli.has("bench-observe");
     m_bench.active = m_cli.has("bench") || m_bench.observe;
@@ -846,7 +847,7 @@ FrameView ClientApp::buildFrameView(float time)
     // Warmer, dimmer light near the horizon; moonlight-ish at night.
     const float day = std::clamp(std::sin(el) * 3.0f + 0.15f, 0.0f, 1.0f);
     const float low = std::clamp(1.0f - std::sin(el) * 2.5f, 0.0f, 1.0f);
-    v.sunIntensity = 2.0f * day;
+    v.sunIntensity = 1.6f * day; // full daylight (was 2.0; lowered 20% after play testing)
     v.sunColor = glm::mix(glm::vec3(1.0f, 0.95f, 0.85f), glm::vec3(1.0f, 0.62f, 0.35f), low);
     v.skyAmbient = glm::mix(glm::vec3(0.05f, 0.06f, 0.10f), glm::vec3(0.36f, 0.44f, 0.58f), day);
     v.groundAmbient = glm::mix(glm::vec3(0.02f, 0.02f, 0.03f), glm::vec3(0.20f, 0.17f, 0.14f), day);

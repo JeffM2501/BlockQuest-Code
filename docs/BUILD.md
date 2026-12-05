@@ -59,7 +59,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave`
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
-`--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` (no F1 stats strip) `--debug-window` (open the F3 Debug window) `--auto-walk` (walk forward on its own, turning slowly; with `--log debug`, frames over 25 ms are logged with a per-section breakdown) `--hide-ui` (the world alone)
+`--first-person` (third person is the default) `--first-person-arms` (draw the arms and held weapon in first person; off by default, so first person shows nothing of the player) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` (no F1 stats strip) `--debug-window` (open the F3 Debug window) `--auto-walk` (walk forward on its own, turning slowly; with `--log debug`, frames over 25 ms are logged with a per-section breakdown) `--hide-ui` (the world alone)
 `--hidden` (no window shown) `--screenshot FILE.png` (one frame, a second before `--quit-after`, else at 5 s) `--box-avatars` (the Stage 3 boxes instead of models) `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 

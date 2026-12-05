@@ -278,9 +278,13 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         return true;
     };
 
-    // Our own body: in third person at the smoothed position the camera follows; in first person
-    // only the arms (Stage 7). It animates either way, so the arms swing.
-    if (!m_cameraOverride && m_spawned)
+    // Our own body, in third person only, at the smoothed position the camera follows. Hidden while
+    // the camera is at the head (pressed in by a wall, or just leaving first person), where it
+    // would fill the view from inside. First person draws nothing of the player unless
+    // --first-person-arms brings back the Stage 7 arms.
+    constexpr float kHideSelfWithin = 0.6f; // metres from the eye
+    const bool drawSelf = m_thirdPerson && m_camCurrent >= kHideSelfWithin;
+    if (!m_cameraOverride && m_spawned && (drawSelf || (!m_thirdPerson && m_firstPersonArms)))
     {
         const net::NetId me = m_online && m_net.welcome() ? m_net.welcome()->entityId : 0;
         const net::EntityAppearance* look = nullptr;
@@ -291,7 +295,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         if (EntityAnim* ea = entityAnim(0, playerModel, kDefaultClips))
         {
             animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f);
-            if (m_thirdPerson)
+            if (drawSelf)
             {
                 appendModelAvatar(*ea, world(feet, m_yaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
                 if (look) appendGearBoxes(view.avatars, feet, m_yaw, *look, false);
@@ -299,7 +303,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             else
                 appendFirstPerson(view);
         }
-        else if (m_thirdPerson)
+        else if (drawSelf)
             avatar(feet, m_yaw, color, look);
     }
 

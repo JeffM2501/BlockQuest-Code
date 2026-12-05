@@ -551,7 +551,13 @@ void StampTool::drawViewport(EditorContext& ctx)
         }
     }
     const bool down = ImGui::IsMouseDown(ImGuiMouseButton_Left);
-    if (m_lastStrokeCell && down && cell && *cell != *m_lastStrokeCell)
+    // Erasing uncovers the block behind, so a held button would drill straight through the stamp:
+    // a plain click erases one block, and only Ctrl + moving the mouse keeps erasing. Painting
+    // leaves the surface in place, so it strokes with the button alone.
+    const ImGuiIO& io = ImGui::GetIO();
+    const bool mouseMoved = io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f;
+    const bool strokeOn = mode != StampMode::Erase || (io.KeyCtrl && mouseMoved);
+    if (m_lastStrokeCell && down && strokeOn && cell && *cell != *m_lastStrokeCell)
     {
         applyClick(ctx, m_pick); // drag-erase / drag-paint: one undo step per stroke
         m_lastStrokeCell = cell;
@@ -577,6 +583,7 @@ void StampTool::drawViewport(EditorContext& ctx)
     if (!down)
     {
         if (m_dragging && mode != StampMode::Select) applyDrag(m_dragStart, dragEnd);
+        if (m_dragging && mode == StampMode::Select) m_focusSelected = true;
         m_dragging = false;
         if (m_lastStrokeCell) doc.breakMerge();
         m_lastStrokeCell.reset();
@@ -625,6 +632,7 @@ void StampTool::drawPanels(EditorContext& ctx)
     drawLayers(ctx);
     drawRegion(ctx);
     drawSettings(ctx);
+    drawSelectedBlock(ctx);
     drawMarkers(ctx);
     drawProblems(ctx);
     drawPreview(ctx);
@@ -656,7 +664,7 @@ void StampTool::drawToolbar(EditorContext&)
         switch (mode)
         {
             case StampMode::Place: ImGui::TextWrapped("Click to place. Line and box brushes: drag from corner to corner. R turns ramps."); break;
-            case StampMode::Erase: ImGui::TextWrapped("Click or drag over blocks to set them back to \"keep terrain\"."); break;
+            case StampMode::Erase: ImGui::TextWrapped("Click a block to set it back to \"keep terrain\". Hold Ctrl and drag to erase a stroke."); break;
             case StampMode::Paint: ImGui::TextWrapped("Changes the block of existing cells and keeps their shapes."); break;
             case StampMode::Pick: ImGui::TextWrapped("Click a block to take its block, shape and orientation."); break;
             case StampMode::Select: ImGui::TextWrapped("Drag a box. Ctrl+C / Ctrl+X / Ctrl+V, Delete, or the Region panel."); break;
@@ -811,6 +819,114 @@ void StampTool::drawRegion(EditorContext& ctx)
         }
         ImGui::EndDisabled();
         (void)ctx;
+    }
+    ImGui::End();
+}
+
+void StampTool::drawSelectedBlock(EditorContext& ctx)
+{
+    if (m_focusSelected)
+    {
+        ImGui::SetNextWindowFocus();
+        m_focusSelected = false;
+    }
+    if (ImGui::Begin("Selected block"))
+    {
+        if (!hasSelection)
+        {
+            ImGui::TextDisabled("Click a block in Select mode (5) to edit it, or drag to select several.");
+            ImGui::End();
+            return;
+        }
+        ImGui::BeginDisabled(m_previewOn);
+        const auto [lo, hi] = std::pair{glm::min(selA, selB), glm::max(selA, selB)};
+        const edit::BlockSummary sum = doc.summarize(lo, hi);
+        if (lo == hi) ImGui::Text("Cell %d, %d, %d", lo.x, lo.y, lo.z);
+        else ImGui::Text("%zu blocks in %d x %d x %d", sum.blocks, hi.x - lo.x + 1, hi.y - lo.y + 1, hi.z - lo.z + 1);
+        if (sum.blocks == 0)
+        {
+            const Voxel v = doc.at(lo);
+            ImGui::TextDisabled(lo == hi ? (v == kStampKeepVoxel ? "keep terrain" : "air") : "no blocks: only air and \"keep terrain\"");
+            ImGui::EndDisabled();
+            ImGui::End();
+            return;
+        }
+
+        edit::BlockChange change;
+        bool changed = false;
+        const auto& blocks = content->blockRegistry;
+        const auto* def = sum.material ? &blocks.def(*sum.material) : nullptr;
+
+        // Block.
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##block", def ? def->name.c_str() : "(mixed)"))
+        {
+            for (const auto& b : content->blocks)
+            {
+                if (b.id == 0) continue;
+                if (ImGui::Selectable(b.name.c_str(), sum.material == b.id))
+                {
+                    change.material = b.id;
+                    changed = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Use the Blocks panel's block")) change.material = block, changed = true;
+
+        // Shape. Shapes a uniform block can't take are greyed; with mixed blocks each cell checks itself.
+        ImGui::SeparatorText("Shape");
+        const bool cube = !def || def->render == BlockRender::Cube;
+        auto shapeButton = [&](const char* name, VoxelShape s, bool allowed)
+        {
+            ImGui::BeginDisabled(!allowed);
+            if (ImGui::RadioButton(name, sum.shape == s)) change.shape = s, changed = true;
+            ImGui::EndDisabled();
+        };
+        shapeButton("Full", VoxelShape::Full, true);
+        ImGui::SameLine();
+        shapeButton("Partial", VoxelShape::Partial, cube && (!def || def->allowPartial));
+        ImGui::SameLine();
+        shapeButton("Ramp", VoxelShape::Ramp, cube && (!def || def->allowRamp));
+        shapeButton("Inner corner", VoxelShape::InnerCorner, cube && (!def || def->allowRamp));
+        ImGui::SameLine();
+        shapeButton("Outer corner", VoxelShape::OuterCorner, cube && (!def || def->allowRamp));
+
+        // Height: full and partial blocks.
+        if (!sum.shape || *sum.shape == VoxelShape::Full || *sum.shape == VoxelShape::Partial)
+        {
+            ImGui::SeparatorText("Height");
+            const bool canPartial = cube && (!def || def->allowPartial);
+            constexpr std::array<std::pair<const char*, HeightLevel>, 4> hs = {
+                {{"25%", HeightLevel::Quarter}, {"50%", HeightLevel::Half}, {"75%", HeightLevel::ThreeQuarter}, {"100%", HeightLevel::Full}}};
+            for (size_t i = 0; i < hs.size(); ++i)
+            {
+                if (i) ImGui::SameLine();
+                ImGui::BeginDisabled(hs[i].second != HeightLevel::Full && !canPartial);
+                if (ImGui::RadioButton(hs[i].first, sum.height == hs[i].second)) change.height = hs[i].second, changed = true;
+                ImGui::EndDisabled();
+            }
+            if (!canPartial) ImGui::TextDisabled("%s only comes in full blocks", def->name.c_str());
+        }
+
+        // Facing: ramps and corners.
+        if (!sum.shape || isRampShape(*sum.shape))
+        {
+            ImGui::SeparatorText("Faces");
+            for (size_t i = 0; i < 4; ++i)
+            {
+                if (i) ImGui::SameLine();
+                if (ImGui::RadioButton(kOrientNames[i], sum.orient == static_cast<Orientation>(i))) change.orient = static_cast<Orientation>(i), changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            size_t skipped = 0;
+            doc.changeBlocks(lo, hi, change, &skipped);
+            if (skipped) ctx.status(std::format("{} block(s) don't allow that shape and were left as they were", skipped));
+        }
+        ImGui::EndDisabled();
     }
     ImGui::End();
 }

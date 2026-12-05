@@ -45,6 +45,30 @@ struct StampClipboard
     bool empty() const { return voxels.empty(); }
 };
 
+// Property changes for the block cells of a region (the Selected block panel). Unset fields stay
+// as they are. Height applies to partial blocks; a partial block given a height of Full becomes a
+// full block, and a full block given a lower height becomes partial.
+struct BlockChange
+{
+    std::optional<MaterialId> material;
+    std::optional<VoxelShape> shape; // Full, Partial, Ramp, InnerCorner or OuterCorner
+    std::optional<HeightLevel> height;
+    std::optional<Orientation> orient;
+};
+
+// What the block cells of a region have in common (unset where they differ).
+struct BlockSummary
+{
+    size_t blocks = 0; // block cells (not air or "keep terrain")
+    std::optional<MaterialId> material;
+    std::optional<VoxelShape> shape;
+    std::optional<HeightLevel> height; // HeightLevel::Full for full blocks
+    std::optional<Orientation> orient;
+};
+
+// The voxel `v` becomes under `c`, or nullopt when its block doesn't allow the resulting shape.
+std::optional<Voxel> changeBlock(Voxel v, const BlockChange& c, const BlockRegistry& blocks);
+
 struct StampIssue
 {
     std::string message;
@@ -111,6 +135,10 @@ public:
     // Changes the block of every block cell in the box, keeping shapes and orientations (blocks
     // that don't allow a cell's shape keep their old material there).
     bool paint(glm::ivec3 a, glm::ivec3 b, MaterialId material, u64 mergeKey = 0);
+    // Changes the properties of every block cell in the box (air and "keep terrain" are left
+    // alone). Cells whose block doesn't allow the new shape stay as they were; `skipped` counts them.
+    bool changeBlocks(glm::ivec3 a, glm::ivec3 b, const BlockChange& c, size_t* skipped = nullptr);
+    BlockSummary summarize(glm::ivec3 a, glm::ivec3 b) const;
 
     // Regions.
     StampClipboard copy(glm::ivec3 a, glm::ivec3 b) const;

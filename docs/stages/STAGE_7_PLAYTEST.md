@@ -65,7 +65,7 @@ Record each step as Pass / Fail / Notes.
 | E2 | Attack a dummy with a sword; shoot a bow; cast a spell with a cast time | Attack swings so the hit lands with the damage; shoot; cast plays through to the release | |
 | E3 | Hold Q to block; Left Alt to dodge; get hit | Block pose; dodge; a hit flinch on the upper body | |
 | E4 | Die (spawn a brute, F3 Dev commands) | Death plays and stays down until respawn | |
-| E5 | First person (V) | Arms and the held weapon in the lower corners, moving with the clips | |
+| E5 | First person (V); then scroll out and back against a wall | Nothing of the player is drawn in first person (`--first-person-arms` brings back the arms and held weapon); the body doesn't fill the view when the camera is pressed into the head | |
 | E6 | Look at a brute, skeleton, bone mage and the Bone Warden up close | Each is its model, animates, flashes red when hit; the Warden slams | |
 | E7 | Second client: watch the first one fight from 10 m and from 80 m | Smooth near; still animating (less often) far away | |
 | E8 | Inventory: parts and gear | Pictures of the models in their materials; items without a model keep their glyph | |
