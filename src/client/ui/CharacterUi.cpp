@@ -152,41 +152,6 @@ void ClientApp::updateCharacterUi()
                         if (!spec && ch.level < cdb.progression().specLevel)
                             body.add(uih::label(std::format("Level {}: choose a specialization", cdb.progression().specLevel), "small"));
                     }
-                    if (ch.flags & net::kCharDevCommands)
-                    {
-                        body.add(uih::label("Dev", "heading"));
-                        auto row = uih::row(6);
-                        row->add(uih::button("+1 level", [this, l = ch.level]
-                        { sendAction(net::ActionKind::SetLevel, {l + 1}); }));
-                        row->add(uih::button("Level 10", [this]
-                        { sendAction(net::ActionKind::SetLevel, {10}); }));
-                        row->add(uih::button("Level 20", [this]
-                        { sendAction(net::ActionKind::SetLevel, {20}); }));
-                        row->add(uih::button("Return to spawn", [this]
-                        { sendAction(net::ActionKind::ReturnToSpawn); }));
-                        row->add(uih::button("Reset class", [this]
-                        {
-                                sendAction(net::ActionKind::ResetClass);
-                                m_game.classPickerDismissed = false; }));
-                        body.add(std::move(row));
-                        body.add(uih::label("Spawn in front of you:", "small"));
-                        auto spawns = uih::column(4);
-                        std::unique_ptr<ui::Node> line;
-                        int n = 0;
-                        for (const auto& c : cdb.creatures())
-                        {
-                            if (n++ % 5 == 0)
-                            {
-                                if (line) spawns->add(std::move(line));
-                                line = uih::row(4);
-                            }
-                            auto b = uih::button(c.name, [this, id = c.id]
-                            { sendAction(net::ActionKind::SpawnCreature, {}, {id}); }, "tab");
-                            line->add(std::move(b));
-                        }
-                        if (line) spawns->add(std::move(line));
-                        body.add(std::move(spawns));
-                    }
                 }
             }
         }

@@ -10,7 +10,7 @@ code/shaders/<name>.<vert|frag>.hlsl
 ```
 
 At runtime the client picks the format its SDL_GPU device supports (DXIL first, then SPIR-V), then
-loads `cache:/shaders/...` and falls back to `embedded:/shaders/...`. The overlay shows which source
+loads `cache:/shaders/...` and falls back to `embedded:/shaders/...`. The F3 Debug window shows which source
 it used. Entry point is always `main`.
 
 ## Compiler

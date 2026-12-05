@@ -72,7 +72,11 @@ alone (re-run it after editing assets if you use Release binaries).
    (loose) and Release (packed) builds of the same assets always agree.
 
 `FileWatcher` polls watched virtual paths and reports changes. Stage 3 hooks it to Lua and data
-hot reload.
+hot reload. A scan lists every watched directory and reads every file's timestamp, which on Windows
+takes tens of milliseconds for the client's folders, so game loops call `startBackground()`: a
+worker thread scans every half second and `poll()` only collects what it found. The client's
+texture, model, UI and UI-script watchers and the server's script watcher run that way (before,
+the scans caused a ~60 ms hitch twice a second in Dev). Tests and tools poll synchronously.
 
 ## `.bqpak` format (v1)
 

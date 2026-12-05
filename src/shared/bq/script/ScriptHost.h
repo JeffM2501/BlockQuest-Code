@@ -76,7 +76,8 @@ public:
     bool isLoaded(const std::string& virtualPath) const;
 
     // Dev hot reload: watch the given directory; poll() reloads changed files, returns count.
-    void enableHotReload(const std::string& virtualDir);
+    // background: scan for changes on a worker thread (game loops), so polling costs nothing.
+    void enableHotReload(const std::string& virtualDir, bool background = false);
     size_t pollHotReload();
 
     // Call every handler of `event` in registration order. Handlers get the payload as a table and

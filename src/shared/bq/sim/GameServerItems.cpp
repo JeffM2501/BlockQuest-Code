@@ -64,7 +64,7 @@ void GameServer::initGameplay()
         if (!f.ends_with(".lua") || f.find("/scripts/client/") != std::string::npos || f.find("/scripts/lib/") != std::string::npos) continue;
         if (m_scripts->loadScript(f)) ++loaded;
     }
-    if (m_cfg.scriptHotReload) m_scripts->enableHotReload("assets:/scripts");
+    if (m_cfg.scriptHotReload) m_scripts->enableHotReload("assets:/scripts", true); // off the tick thread
     size_t handlers = 0;
     for (const auto& e : gameEventNames()) handlers += m_scripts->handlerCount(e);
     BQ_LOG_INFO("server", "scripts: {} loaded, {} event handlers{}", loaded, handlers, m_cfg.scriptHotReload ? ", hot reload on" : "");

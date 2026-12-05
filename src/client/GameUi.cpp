@@ -100,6 +100,7 @@ void ClientApp::initGameUi()
     m_uiWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_uiWatch->watchDirectory("assets:/ui", ".json");
     m_uiWatch->watchDirectory("assets:/ui/images", ".png");
+    m_uiWatch->startBackground();
 #endif
     BQ_LOG_INFO("ui", "game UI loaded{}", m_legacyUi ? " (ImGui screens in use: --imgui-ui)" : "");
 }

@@ -51,7 +51,7 @@ cbuffer ShadingUniforms : register(b0, space3)
     float4 u_groundAmbient; // rgb from below
     float4 u_fogColor;    // rgb, w = fog start distance
     float4 u_camPos;      // xyz, w = fog end distance
-    float4 u_misc;        // x = light count, y = time, z = ambient floor in caves
+    float4 u_misc;        // x = light count, y = time, z = ambient floor in caves, w = plant fade distance
 };
 
 struct PSIn
@@ -100,6 +100,16 @@ float4 main(PSIn i) : SV_Target0
 
     // ---- block texture from the runtime atlas ------------------------------------------------
     const bool cross = (i.topCross >> 3) != 0u;
+    // Plants (cross sprites) don't stop the third-person camera, so it can sit inside a tuft of
+    // grass: fade them out close to the lens (a dither, as they are cutouts) instead of letting
+    // giant blades fill the view.
+    if (cross && u_misc.w > 0.0)
+    {
+        const float camDist = length(i.world - u_camPos.xyz);
+        const uint2 px = uint2(i.position.xy) & 3u;
+        const float bayer[16] = {0.0, 8.0, 2.0, 10.0, 12.0, 4.0, 14.0, 6.0, 3.0, 11.0, 1.0, 9.0, 15.0, 7.0, 13.0, 5.0};
+        if (saturate((camDist - u_misc.w) / u_misc.w) <= (bayer[px.y * 4u + px.x] + 0.5) / 16.0) discard;
+    }
     const uint face = textureFace(i.normalIdx, cross);
     const float4 tile = asfloat(g_lookup.Load4((i.material * 8u + face) * 16u));
     // Face-local UVs from world position. v counts down from the top of the block, so

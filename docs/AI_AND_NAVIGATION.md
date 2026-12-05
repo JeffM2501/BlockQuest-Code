@@ -139,7 +139,7 @@ Stage 4 fields (health, armor, damage, attack_*, aggro / leash radius, loot, xp.
 
 - Servers started with `--debug-paths` (Dev) send each creature's path to nearby clients when it
   is computed.
-- With the F1 overlay on, the client draws the paths as cyan lines.
+- With "Creature nav paths" on in the F3 Debug window (the default), the client draws the paths as cyan lines.
 - `play_test.bat` turns this on.
 
 ## Tests

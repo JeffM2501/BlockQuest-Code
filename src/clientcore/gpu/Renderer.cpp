@@ -445,6 +445,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         su.misc[0] = static_cast<float>(lightCount);
         su.misc[1] = view.time;
         su.misc[2] = view.caveAmbient;
+        su.misc[3] = view.plantFade;
 
         SDL_BindGPUGraphicsPipeline(pass, view.wireframe && m_wirePipeline ? m_wirePipeline : m_voxelPipeline);
         SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));

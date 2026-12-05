@@ -44,6 +44,7 @@ void ClientApp::initModels()
     m_modelWatch->watchDirectory("assets:/models", ".bqmodel");
     m_modelWatch->watchDirectory("assets:/animations", ".bqanim");
     m_modelWatch->watchDirectory("assets:/textures/models", ".png");
+    m_modelWatch->startBackground();
 #endif
 }
 

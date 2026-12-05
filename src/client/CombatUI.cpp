@@ -651,29 +651,6 @@ void ClientApp::drawCharacterWindow()
                         }
         if (!spec && ch.level < cdb.progression().specLevel) ImGui::TextDisabled("Level %d: choose a specialization", cdb.progression().specLevel);
     }
-    if (ch.flags & net::kCharDevCommands)
-    {
-        ImGui::SeparatorText("Dev");
-        if (ImGui::Button("+1 level")) sendAction(net::ActionKind::SetLevel, {ch.level + 1});
-        ImGui::SameLine();
-        if (ImGui::Button("Level 10")) sendAction(net::ActionKind::SetLevel, {10});
-        ImGui::SameLine();
-        if (ImGui::Button("Level 20")) sendAction(net::ActionKind::SetLevel, {20});
-        ImGui::SameLine();
-        if (ImGui::Button("Return to spawn")) sendAction(net::ActionKind::ReturnToSpawn);
-        ImGui::SameLine();
-        if (ImGui::Button("Reset class"))
-        {
-            sendAction(net::ActionKind::ResetClass);
-            m_game.classPickerDismissed = false;
-        }
-        ImGui::TextUnformatted("Spawn in front of you:");
-        for (const auto& c : cdb.creatures())
-        {
-            ImGui::SameLine();
-            if (ImGui::SmallButton(c.name.c_str())) sendAction(net::ActionKind::SpawnCreature, {}, {c.id});
-        }
-    }
     ImGui::End();
 }
 

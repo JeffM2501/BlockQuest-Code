@@ -70,6 +70,7 @@ struct FrameView
     glm::vec3 zenith{0.18f, 0.36f, 0.75f};
     glm::vec3 horizon{0.62f, 0.74f, 0.88f};
     float caveAmbient = 0.08f; // ambient floor where the sky is not visible
+    float plantFade = 0.0f;    // > 0: plants (cross sprites) closer than this fade out (third-person camera)
     float fogStart = 200.0f, fogEnd = 380.0f;
     float time = 0.0f;
     bool wireframe = false;

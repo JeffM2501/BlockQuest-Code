@@ -7,8 +7,11 @@
 #include "bq/vfs/PathConfig.h"
 #include "bq/vfs/Vfs.h"
 
+#include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <thread>
 
 using namespace bq;
 using namespace bq::vfs;
@@ -161,5 +164,29 @@ TEST_CASE("FileWatcher reports changed loose files")
     fs::last_write_time(dir.path / "scripts/a.lua",
         fs::last_write_time(dir.path / "scripts/a.lua") + std::chrono::seconds(5));
     CHECK(watcher.poll() == std::vector<std::string>{"assets:/scripts/a.lua"});
+    CHECK(watcher.poll().empty());
+}
+
+TEST_CASE("FileWatcher in the background finds changes off the caller's thread")
+{
+    TempDir dir;
+    dir.write("ui/a.json", "{}");
+    Vfs vfs;
+    vfs.mount("assets", std::make_unique<LooseFileSource>(dir.path));
+    FileWatcher watcher(vfs);
+    watcher.watchDirectory("assets:/ui", ".json");
+    watcher.startBackground(0.05);
+    CHECK(watcher.background());
+    CHECK(watcher.poll().empty());
+    fs::last_write_time(dir.path / "ui/a.json", fs::last_write_time(dir.path / "ui/a.json") + std::chrono::seconds(5));
+    dir.write("ui/b.json", "{}");
+    std::vector<std::string> got;
+    for (int i = 0; i < 100 && got.size() < 2; ++i)
+    {
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        for (auto& p : watcher.poll()) got.push_back(p);
+    }
+    std::sort(got.begin(), got.end());
+    CHECK(got == std::vector<std::string>{"assets:/ui/a.json", "assets:/ui/b.json"});
     CHECK(watcher.poll().empty());
 }

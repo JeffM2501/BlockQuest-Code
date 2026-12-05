@@ -285,10 +285,11 @@ size_t ScriptHost::loadDirectory(std::string_view dir)
     return ok;
 }
 
-void ScriptHost::enableHotReload(const std::string& dir)
+void ScriptHost::enableHotReload(const std::string& dir, bool background)
 {
     if (!m_watcher) m_watcher = std::make_unique<vfs::FileWatcher>(m_vfs);
     m_watcher->watchDirectory(dir, ".lua");
+    if (background) m_watcher->startBackground();
 }
 
 size_t ScriptHost::pollHotReload()

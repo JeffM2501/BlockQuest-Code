@@ -71,7 +71,8 @@ private:
     void updateBench(float dt);
     FrameView buildFrameView(float time);
     std::vector<GpuPointLight> gatherLights(const glm::vec3& eye, float time) const;
-    void drawOverlay(float frameMs);
+    void drawOverlay(float frameMs);     // F1 stats strip (and calls drawDebugWindow)
+    void drawDebugWindow(float frameMs); // F3: every debug readout, option and Dev command
     void finishBench();
 
     // Camera (rendering only: the simulated character is never changed here).
@@ -248,7 +249,11 @@ private:
     float m_lookTravel = 0.0f;                        // mouse travel since the left press: small = a click
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
-    bool m_showOverlay = true;
+    bool m_showOverlay = true;    // F1 stats strip
+    bool m_showDebug = false;     // F3 Debug window
+    bool m_autoWalk = false;      // --auto-walk: walk forward on its own (hitch hunting)
+    bool m_debugLabels = true;    // labels over stations and lights
+    bool m_debugNavPaths = true;  // creature nav paths (servers with --debug-paths)
     bool m_hideUi = false;
     std::vector<PlacedStamp> m_pois;
     int m_poiIndex = -1;

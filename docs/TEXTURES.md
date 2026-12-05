@@ -58,7 +58,7 @@ use their texture on two crossed quads with alpha cutout.
 
 The client watches `assets/textures/blocks/` (`.png`) and `assets/data/blocks/` (`.json`) and
 checks twice a second. Adding, changing or deleting a PNG, or changing a block's `textures`,
-re-packs the atlas and the lookup buffer in place: no restart, no remesh. The overlay shows
+re-packs the atlas and the lookup buffer in place: no restart, no remesh. The F3 Debug window shows
 "Textures: N tiles in the atlas, M hot reloads".
 
 Try it: with the client running, copy a 16×16 PNG to `textures/blocks/test.png` and set

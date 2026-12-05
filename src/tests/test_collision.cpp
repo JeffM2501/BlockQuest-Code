@@ -2,6 +2,8 @@
 
 #include "bq/physics/CharacterController.h"
 #include "bq/physics/VoxelCollision.h"
+#include "bq/schema/Definitions.h"
+#include "bq/world/BlockRegistry.h"
 
 #include <unordered_map>
 
@@ -203,6 +205,26 @@ TEST_CASE("Raycast hits full and partial blocks")
     REQUIRE(down);
     CHECK(down->cell == glm::ivec3{2, 0, 3});
     CHECK(down->distance == doctest::Approx(2.75f).epsilon(0.05));
+}
+
+TEST_CASE("Solid-only raycasts (the third-person camera) pass through flowers")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"wildflower","solid":false,"render":"cross"}]})")
+            .items);
+    GridSampler g;
+    g.set(2, 0, 0, Voxel::make(2));
+    g.set(5, 0, 0, Voxel::make(1));
+    VoxelCollision c(g, &blocks);
+
+    auto aim = c.raycast({0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, 20.0f); // aiming still finds the flower
+    REQUIRE(aim);
+    CHECK(aim->cell == glm::ivec3{2, 0, 0});
+    auto camera = c.raycast({0.5f, 0.5f, 0.5f}, {1.0f, 0.0f, 0.0f}, 20.0f, true);
+    REQUIRE(camera);
+    CHECK(camera->cell == glm::ivec3{5, 0, 0});
 }
 
 TEST_CASE("Character climbs onto a ramp from its side but not up its back")

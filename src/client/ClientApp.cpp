@@ -189,6 +189,7 @@ bool ClientApp::init()
     m_textureWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_textureWatch->watchDirectory("assets:/textures/blocks", ".png");
     m_textureWatch->watchDirectory("assets:/data/blocks", ".json");
+    m_textureWatch->startBackground(); // scans off the main thread (no hitch every half second)
 #endif
 
     if (!imguiInit(m_window, m_renderer)) // no imgui.ini dropped into the working dir
@@ -216,6 +217,8 @@ bool ClientApp::init()
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
+    if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
+    m_autoWalk = m_cli.has("auto-walk");
     m_hideUi = m_cli.has("hide-ui"); // screenshots of the world alone
     if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     return true;
@@ -474,6 +477,12 @@ bool ClientApp::gameKeysEnabled() const
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
 {
     MoveKeys k;
+    if (m_autoWalk) // --auto-walk (hitch hunting): walk forward, turning slowly, as if W were held
+    {
+        k.fwd = 1.0f;
+        m_yaw += 0.12f * dt;
+        return k;
+    }
     if (!gameKeysEnabled()) return k;
     const bool* keys = SDL_GetKeyboardState(nullptr);
     k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
@@ -598,6 +607,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
             else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
             else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
+            else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
             else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K)) onGameplayKey(static_cast<int>(ev.key.key));
@@ -721,14 +731,15 @@ void ClientApp::updateCamera(float dt)
         return;
     }
     // Straight back from the head along the view (left-drag orbits it), zoom eased, pulled in when
-    // terrain is in the way and eased back out.
+    // terrain is in the way and eased back out. Only blocks with collision pull it in: flowers,
+    // grass and other walk-through blocks ("solid": false) don't.
     constexpr float kMargin = 0.3f;
     m_camZoom += (m_camDistance - m_camZoom) * (1.0f - std::exp(-dt / 0.12f));
     const float wanted = m_camZoom;
     const glm::vec3 dir = -viewForward();
     float allowed = wanted;
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
-    if (auto hit = collision.raycast(head, dir, wanted + kMargin)) allowed = std::max(0.2f, hit->distance - kMargin);
+    if (auto hit = collision.raycast(head, dir, wanted + kMargin, true)) allowed = std::max(0.2f, hit->distance - kMargin);
     if (allowed < m_camCurrent) m_camCurrent = allowed;
     else m_camCurrent += (allowed - m_camCurrent) * (1.0f - std::exp(-dt / 0.2f));
     m_cameraPos = head + dir * m_camCurrent;
@@ -842,6 +853,7 @@ FrameView ClientApp::buildFrameView(float time)
     v.zenith = glm::mix(glm::vec3(0.01f, 0.015f, 0.04f), glm::vec3(0.18f, 0.36f, 0.75f), day);
     v.horizon = glm::mix(glm::vec3(0.03f, 0.04f, 0.08f), glm::mix(glm::vec3(0.62f, 0.74f, 0.88f), glm::vec3(0.95f, 0.65f, 0.45f), low * 0.6f), day);
     v.fogEnd = farPlane - 112.0f;
+    v.plantFade = m_thirdPerson ? 1.0f : 0.0f; // the camera passes through plants: fade the ones at the lens
     v.fogStart = v.fogEnd * 0.55f;
     v.time = time;
     v.wireframe = m_wireframe;
@@ -860,18 +872,44 @@ void ClientApp::drawOverlay(float frameMs)
         dl->AddLine({c.x - 7, c.y}, {c.x + 7, c.y}, IM_COL32(255, 255, 255, 200), 2.0f);
         dl->AddLine({c.x, c.y - 7}, {c.x, c.y + 7}, IM_COL32(255, 255, 255, 200), 2.0f);
     }
+    drawDebugWindow(frameMs);
     if (!m_showOverlay) return;
 
-    ImGui::SetNextWindowPos({12, 12}, ImGuiCond_FirstUseEver);
-    ImGui::SetNextWindowBgAlpha(0.82f);
-    ImGui::Begin("BlockQuest - Stage 3", nullptr, ImGuiWindowFlags_AlwaysAutoResize);
+    // F1: a small stats strip in the corner. Everything else is in the F3 Debug window.
+    ImGui::SetNextWindowPos({8, 8}, ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.55f);
+    constexpr ImGuiWindowFlags kStrip = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoInputs |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav;
+    if (ImGui::Begin("##stats", nullptr, kStrip))
+    {
+        const glm::vec3 p = m_player.position;
+        const int biome = m_world->generator().biomeAt(floorToInt(p.x), floorToInt(p.z));
+        ImGui::Text("%s | %.0f FPS (%.1f ms)", buildFlavor(), m_fps, frameMs);
+        ImGui::Text("%.1f, %.1f, %.1f  %s", p.x, p.y, p.z, m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str());
+        if (m_online) ImGui::Text("RTT %u ms | %zu entities", m_net.roundTripMs(), m_remotes.entities().size());
+        ImGui::TextDisabled("F3 debug  F1 hide");
+    }
+    ImGui::End();
+}
+
+void ClientApp::drawDebugWindow(float frameMs)
+{
+    if (!m_showDebug) return;
+    ImGui::SetNextWindowPos({12, 96}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowSize({460, 560}, ImGuiCond_FirstUseEver);
+    ImGui::SetNextWindowBgAlpha(0.88f);
+    if (!ImGui::Begin("Debug (F3)", &m_showDebug))
+    {
+        ImGui::End();
+        return;
+    }
 
     // Performance.
     ImGui::Text("%s | %s | %.0f FPS (%.2f ms)", buildFlavor(), m_renderer.driverName().c_str(), m_fps, frameMs);
     float maxMs = 0.0f;
     for (float f : m_frameMs) maxMs = std::max(maxMs, f);
     ImGui::PlotLines("##frametimes", m_frameMs.data(), static_cast<int>(m_frameMs.size()), static_cast<int>(m_frameIndex), nullptr,
-        0.0f, std::max(20.0f, maxMs), ImVec2(300, 46));
+        0.0f, std::max(20.0f, maxMs), ImVec2(260, 40));
     ImGui::SameLine();
     ImGui::Text("max %.1f ms\n16.7 = 60 FPS", maxMs);
     bool uncapped = !m_renderer.vsync();
@@ -879,96 +917,130 @@ void ClientApp::drawOverlay(float frameMs)
     ImGui::SameLine();
     ImGui::TextDisabled("present: %s", m_renderer.presentMode());
 
-    // Player.
-    ImGui::SeparatorText("Player");
     const glm::vec3 p = m_player.position;
-    const ChunkCoord cc = chunkOf(floorToInt(p.x), floorToInt(p.y), floorToInt(p.z));
-    const auto& gen = m_world->generator();
-    const int biome = gen.biomeAt(floorToInt(p.x), floorToInt(p.z));
-    ImGui::Text("Pos %.1f, %.1f, %.1f  chunk (%d, %d, %d)", p.x, p.y, p.z, cc.x, cc.y, cc.z);
-    ImGui::Text("Biome: %s   %s%s", m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str(),
-        m_player.flying ? "FLYING" : (m_player.onGround ? "on ground" : "airborne"), m_spawned ? "" : " (waiting for terrain)");
-    if (auto hit = targetRay(12.0f))
+    if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        const auto& def = m_content.blockRegistry.def(hit->voxel.material());
-        ImGui::Text("Looking at: %s (%s", def.name.c_str(), shapeName(hit->voxel.shape()));
-        ImGui::SameLine(0, 0);
-        if (hit->voxel.shape() == VoxelShape::Partial)
-            ImGui::Text(" %d%%)", 25 * (static_cast<int>(hit->voxel.height()) + 1));
-        else if (hit->voxel.shape() >= VoxelShape::Ramp)
-            ImGui::Text(" %s)", orientName(hit->voxel.orientation()));
+        const ChunkCoord cc = chunkOf(floorToInt(p.x), floorToInt(p.y), floorToInt(p.z));
+        const int biome = m_world->generator().biomeAt(floorToInt(p.x), floorToInt(p.z));
+        ImGui::Text("Pos %.1f, %.1f, %.1f  chunk (%d, %d, %d)", p.x, p.y, p.z, cc.x, cc.y, cc.z);
+        ImGui::Text("Biome: %s   %s%s", m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str(),
+            m_player.flying ? "FLYING" : (m_player.onGround ? "on ground" : "airborne"), m_spawned ? "" : " (waiting for terrain)");
+        if (auto hit = targetRay(12.0f))
+        {
+            const auto& def = m_content.blockRegistry.def(hit->voxel.material());
+            std::string shape = shapeName(hit->voxel.shape());
+            if (hit->voxel.shape() == VoxelShape::Partial)
+                shape += std::format(" {}%", 25 * (static_cast<int>(hit->voxel.height()) + 1));
+            else if (hit->voxel.shape() >= VoxelShape::Ramp)
+                shape += std::format(" {}", orientName(hit->voxel.orientation()));
+            ImGui::TextWrapped("Looking at: %s (%s) at %d,%d,%d  %.1f m", def.name.c_str(), shape.c_str(), hit->cell.x, hit->cell.y,
+                hit->cell.z, hit->distance);
+        }
         else
-            ImGui::Text(")");
+        {
+            ImGui::TextDisabled("Looking at: nothing within 12 m");
+        }
+        ImGui::Checkbox("Fly (F)", &m_player.flying);
+    }
+
+    // Dev commands (servers started with --dev-commands).
+    if (m_online && m_game.character && (m_game.character->flags & net::kCharDevCommands) &&
+        ImGui::CollapsingHeader("Dev commands", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        const auto& ch = *m_game.character;
+        if (ImGui::Button("+1 level")) sendAction(net::ActionKind::SetLevel, {ch.level + 1});
         ImGui::SameLine();
-        ImGui::TextDisabled("at %d,%d,%d  %.1f m", hit->cell.x, hit->cell.y, hit->cell.z, hit->distance);
-    }
-    else
-    {
-        ImGui::TextDisabled("Looking at: nothing within 12 m");
-    }
-    ImGui::TextDisabled("WASD move, Space jump, Shift sprint, F fly, P/O next/prev POI, A/D turn, mouse: left-drag orbit, right-drag steer, both run, F1 overlay, F2 uncapped FPS");
-
-    // World.
-    ImGui::SeparatorText("World");
-    const auto ws = m_world->stats();
-    const auto& rs = m_renderer.stats();
-    ImGui::Text("Seed %llu | %u columns loaded, %u generating, %u meshing, %u to upload",
-        static_cast<unsigned long long>(m_world->seed()), ws.columnsLoaded, ws.columnsPending, ws.meshesPending, ws.meshesQueued);
-    ImGui::Text("Chunks: %u meshes, %u drawn, %u culled | %.2f M tris", rs.meshes, rs.drawn, rs.culled,
-        static_cast<double>(rs.triangles) / 1e6);
-    ImGui::Text("Memory: voxels %.1f MB, GPU meshes %.1f MB | gen %.1f ms, mesh %.1f ms (last job)",
-        static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0), static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0),
-        ws.lastGenMs, ws.lastMeshMs);
-    ImGui::Text("Textures: %u tiles in the atlas, %u hot reloads", m_atlasTiles > 0 ? m_atlasTiles - 1 : 0, m_atlasReloads);
-    ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(cameraPosition(), 0.0f).size()), ws.lights);
-
-    drawNetworkPanel();
-
-    // POIs.
-    ImGui::SeparatorText("Points of interest");
-    ImGui::Text("%zu POIs within 1 km of spawn", m_pois.size());
-    const PlacedStamp* nearest = nullptr;
-    float nearestD = 1e9f;
-    for (const auto& poi : m_pois)
-    {
-        const float dx = static_cast<float>(poi.minX + poi.sizeX / 2) - p.x, dz = static_cast<float>(poi.minZ + poi.sizeZ / 2) - p.z;
-        const float d = std::sqrt(dx * dx + dz * dz);
-        if (d < nearestD)
+        if (ImGui::Button("Level 10")) sendAction(net::ActionKind::SetLevel, {10});
+        ImGui::SameLine();
+        if (ImGui::Button("Level 20")) sendAction(net::ActionKind::SetLevel, {20});
+        if (ImGui::Button("Return to spawn")) sendAction(net::ActionKind::ReturnToSpawn);
+        ImGui::SameLine();
+        if (ImGui::Button("Reset class"))
         {
-            nearestD = d;
-            nearest = &poi;
+            sendAction(net::ActionKind::ResetClass);
+            m_game.classPickerDismissed = false;
+        }
+        ImGui::TextUnformatted("Spawn in front of you:");
+        float x = 0.0f;
+        const float right = ImGui::GetContentRegionAvail().x;
+        for (const auto& c : m_content.combat.creatures())
+        {
+            const float w = ImGui::CalcTextSize(c.name.c_str()).x + ImGui::GetStyle().FramePadding.x * 2.0f;
+            if (x > 0.0f && x + w <= right)
+                ImGui::SameLine();
+            else
+                x = 0.0f;
+            if (ImGui::SmallButton(c.name.c_str())) sendAction(net::ActionKind::SpawnCreature, {}, {c.id});
+            x += w + ImGui::GetStyle().ItemSpacing.x;
         }
     }
-    if (nearest)
+
+    if (ImGui::CollapsingHeader("World"))
     {
-        ImGui::Text("Nearest: %s (%s) %.0f m away, rotated %d deg", nearest->stamp->meta.id.c_str(), nearest->stamp->meta.type.c_str(),
-            nearestD, nearest->rotation * 90);
-        if (ImGui::TreeNode("Markers"))
-        {
-            for (const auto& m : nearest->markers())
-                ImGui::BulletText("%s '%s' at %d, %d, %d", markerName(m.type), m.tag.c_str(), m.pos.x, m.pos.y, m.pos.z);
-            ImGui::TreePop();
-        }
+        const auto ws = m_world->stats();
+        const auto& rs = m_renderer.stats();
+        ImGui::Text("Seed %llu | %u columns loaded", static_cast<unsigned long long>(m_world->seed()), ws.columnsLoaded);
+        ImGui::Text("%u generating, %u meshing, %u to upload", ws.columnsPending, ws.meshesPending, ws.meshesQueued);
+        ImGui::Text("Chunks: %u meshes, %u drawn, %u culled | %.2f M tris", rs.meshes, rs.drawn, rs.culled,
+            static_cast<double>(rs.triangles) / 1e6);
+        ImGui::Text("Memory: voxels %.1f MB, GPU meshes %.1f MB", static_cast<double>(ws.voxelBytes) / (1024.0 * 1024.0),
+            static_cast<double>(rs.gpuBytes) / (1024.0 * 1024.0));
+        ImGui::Text("Last job: gen %.1f ms, mesh %.1f ms", ws.lastGenMs, ws.lastMeshMs);
+        ImGui::Text("Textures: %u tiles, %u hot reloads | models: %u reloads", m_atlasTiles > 0 ? m_atlasTiles - 1 : 0, m_atlasReloads,
+            m_modelReloads);
+        ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(cameraPosition(), 0.0f).size()), ws.lights);
     }
-    if (ImGui::Button("< Prev POI")) teleportToPoi(-1);
-    ImGui::SameLine();
-    if (ImGui::Button("Next POI >")) teleportToPoi(1);
-    ImGui::SameLine();
-    if (ImGui::Button("Spawn")) spawnAt(0.5f, 0.5f);
 
-    // Settings.
-    ImGui::SeparatorText("Settings");
-    int radius = m_world->viewRadius();
-    if (ImGui::SliderInt("View radius (chunks)", &radius, 4, 20)) m_world->setViewRadius(radius);
-    ImGui::SliderFloat("Sun elevation", &m_sunElevation, -0.3f, 1.55f);
-    ImGui::SliderFloat("Sun azimuth", &m_sunAzimuth, -kPi, kPi);
-    ImGui::SliderFloat("FOV", &m_fov, 50.0f, 100.0f);
-    ImGui::Checkbox("Wireframe", &m_wireframe);
-    ImGui::SameLine();
-    ImGui::Checkbox("Fly (F)", &m_player.flying);
+    if (m_online && ImGui::CollapsingHeader("Network")) drawNetworkPanel();
 
-    // Network.
-    if (ImGui::CollapsingHeader("Network & assets"))
+    if (ImGui::CollapsingHeader("Points of interest"))
+    {
+        ImGui::Text("%zu POIs within 1 km of spawn", m_pois.size());
+        const PlacedStamp* nearest = nullptr;
+        float nearestD = 1e9f;
+        for (const auto& poi : m_pois)
+        {
+            const float dx = static_cast<float>(poi.minX + poi.sizeX / 2) - p.x, dz = static_cast<float>(poi.minZ + poi.sizeZ / 2) - p.z;
+            const float d = std::sqrt(dx * dx + dz * dz);
+            if (d < nearestD)
+            {
+                nearestD = d;
+                nearest = &poi;
+            }
+        }
+        if (nearest)
+        {
+            ImGui::TextWrapped("Nearest: %s (%s) %.0f m away, rotated %d deg", nearest->stamp->meta.id.c_str(),
+                nearest->stamp->meta.type.c_str(), nearestD, nearest->rotation * 90);
+            if (ImGui::TreeNode("Markers"))
+            {
+                for (const auto& m : nearest->markers())
+                    ImGui::BulletText("%s '%s' at %d, %d, %d", markerName(m.type), m.tag.c_str(), m.pos.x, m.pos.y, m.pos.z);
+                ImGui::TreePop();
+            }
+        }
+        if (ImGui::Button("< Prev POI")) teleportToPoi(-1);
+        ImGui::SameLine();
+        if (ImGui::Button("Next POI >")) teleportToPoi(1);
+        ImGui::SameLine();
+        if (ImGui::Button("Spawn")) spawnAt(0.5f, 0.5f);
+        ImGui::TextDisabled("P / O: next / previous POI (offline)");
+    }
+
+    if (ImGui::CollapsingHeader("View"))
+    {
+        int radius = m_world->viewRadius();
+        if (ImGui::SliderInt("View radius", &radius, 4, 20)) m_world->setViewRadius(radius);
+        ImGui::SliderFloat("Sun elevation", &m_sunElevation, -0.3f, 1.55f);
+        ImGui::SliderFloat("Sun azimuth", &m_sunAzimuth, -kPi, kPi);
+        ImGui::SliderFloat("FOV", &m_fov, 50.0f, 100.0f);
+        ImGui::Checkbox("Wireframe", &m_wireframe);
+        ImGui::Checkbox("Stats strip (F1)", &m_showOverlay);
+        ImGui::Checkbox("Station and light labels", &m_debugLabels);
+        ImGui::Checkbox("Creature nav paths (server --debug-paths)", &m_debugNavPaths);
+    }
+
+    if (ImGui::CollapsingHeader("Connection and assets"))
     {
         const auto state = m_net.state();
         ImGui::Text("Server: %s:%u   Player: %s", m_host.c_str(), m_port, m_playerName.c_str());
@@ -976,7 +1048,7 @@ void ClientApp::drawOverlay(float frameMs)
         if (state == net::ConnectionState::Connected && m_net.welcome())
         {
             const auto& w = *m_net.welcome();
-            ImGui::Text("clientId %u on '%s' | %u Hz | seed %llu | RTT %u ms", w.clientId, w.serverName.c_str(), w.tickRate,
+            ImGui::TextWrapped("clientId %u on '%s' | %u Hz | seed %llu | RTT %u ms", w.clientId, w.serverName.c_str(), w.tickRate,
                 static_cast<unsigned long long>(w.worldSeed), m_net.roundTripMs());
             if (ImGui::Button("Disconnect")) m_net.disconnect(net::DisconnectReason::ClientQuit);
         }
@@ -989,11 +1061,16 @@ void ClientApp::drawOverlay(float frameMs)
             if (ImGui::Button("Connect")) connect();
             ImGui::EndDisabled();
         }
-        ImGui::Text("assets: %s (%s)", m_assets.paths.assetsRoot.generic_string().c_str(), m_assets.paths.assetsSource.c_str());
-        ImGui::Text("cache:  %s (%s)", m_assets.paths.cacheRoot.generic_string().c_str(), m_assets.paths.cacheSource.c_str());
-        ImGui::Text("Content hash %016llx | shaders from %s", static_cast<unsigned long long>(m_content.contentHash),
-            m_renderer.shaderSource().c_str());
+        ImGui::TextWrapped("assets: %s (%s)", m_assets.paths.assetsRoot.generic_string().c_str(), m_assets.paths.assetsSource.c_str());
+        ImGui::TextWrapped("cache: %s (%s)", m_assets.paths.cacheRoot.generic_string().c_str(), m_assets.paths.cacheSource.c_str());
+        ImGui::Text("Content hash %016llx", static_cast<unsigned long long>(m_content.contentHash));
+        ImGui::Text("Shaders from %s", m_renderer.shaderSource().c_str());
     }
+
+    ImGui::Separator();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("Keys: F1 stats, F2 uncapped FPS, F3 this window, F5/V camera, F fly");
+    ImGui::PopStyleColor();
     ImGui::End();
 }
 

@@ -143,7 +143,7 @@ with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table 
   materials, affixes, upgrade level and Lua tooltip lines.
 - **C** opens crafting: Refine, Parts, Assemble (live stat preview from the shared calculator),
   Upgrade, Affix. It shows nearby stations; missing inputs are red.
-- Debug (F1 overlay on): labels over stations, campfires and lanterns within 16 m; stations are
+- Debug (station labels on in the F3 Debug window, the default): labels over stations, campfires and lanterns within 16 m; stations are
   green when in crafting reach.
 - **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions and placeable shortcuts, kept
   per character by the server. **K** opens the Actions window to drag actions from.

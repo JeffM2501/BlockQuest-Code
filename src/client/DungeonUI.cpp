@@ -202,8 +202,8 @@ void ClientApp::drawDungeonHud(const FrameView& view)
         dl->AddText(pos, IM_COL32(255, 210, 120, 255), y.text.c_str());
     }
 
-    // Dev overlay: creature nav paths (servers started with --debug-paths), with F1's overlay on.
-    if (m_showOverlay)
+    // Dev overlay: creature nav paths (servers started with --debug-paths), toggled in the Debug window.
+    if (m_debugNavPaths)
         for (auto it = g.debugPaths.begin(); it != g.debugPaths.end();)
         {
             if (now > it->second.until)

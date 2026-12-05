@@ -2,7 +2,7 @@
 rem Play test: builds Dev (incremental), starts a local server in its own window, then a client.
 rem A workbench, forge and runeforge appear a few metres ahead of you (north) when you join.
 rem Stage 4: a combat arena (training dummies, brutes) is a little east of spawn; Dev commands are
-rem on (Character window, P: levels, class reset, spawn creatures).
+rem on (F3 Debug window: levels, class reset, spawn creatures).
 rem Stage 5: a portal to the Sunken Crypt stands a few metres north-west of spawn (walk into it;
 rem a second client that steps in within 10 s joins you). Camps and ruins have creatures.
 rem Stage 6A: progress is saved in cache\server\world_<seed> (stop the server and start it again:
@@ -20,6 +20,16 @@ set "KIT=--starter-kit"
 if /i "%~1"=="gear"  set "KIT=--starter-kit --demo-gear"
 if /i "%~1"=="fresh" set "KIT="
 
+set "BIN=%~dp0..\cache\build\bin\Dev-x64"
+
+rem A server or client still running from an earlier play test locks its .exe, and the link fails.
+powershell -NoProfile -Command "$b=[IO.Path]::GetFullPath('%BIN%'); $p=Get-Process Server,Client -ErrorAction SilentlyContinue | Where-Object { $_.Path -and $_.Path.StartsWith($b,'OrdinalIgnoreCase') }; if ($p) { $p | ForEach-Object { Write-Host ('Still running: {0} (PID {1})' -f $_.Path,$_.Id) }; exit 1 }; exit 0"
+if errorlevel 1 (
+    echo Close the server window ^(or end those processes in Task Manager^), then run this again.
+    pause
+    exit /b 1
+)
+
 echo Building Dev (Server, Client)...
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts\build.ps1 -Config Dev -Target Server,Client
 if errorlevel 1 (
@@ -27,8 +37,6 @@ if errorlevel 1 (
     pause
     exit /b 1
 )
-
-set "BIN=%~dp0..\cache\build\bin\Dev-x64"
 
 echo Starting server...
 start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths --dev-vendors %KIT%

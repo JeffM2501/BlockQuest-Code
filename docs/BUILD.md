@@ -46,7 +46,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
 `--dev-commands` (Character window Dev buttons: levels, class reset, return to spawn, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
-`--debug-paths` (Dev: send creature nav paths to clients for the F1 overlay) `--dev-vendors` (Dev: the two merchants near spawn)
+`--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: the two merchants near spawn)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
@@ -56,10 +56,10 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit) `--imgui-ui` (the Stage 3-6A ImGui screens instead of the game UI)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
-`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the overlay checkbox toggles it at runtime)
+`--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave`
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
-`--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` `--hide-ui` (the world alone)
+`--first-person` (third person is the default) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` (no F1 stats strip) `--debug-window` (open the F3 Debug window) `--auto-walk` (walk forward on its own, turning slowly; with `--log debug`, frames over 25 ms are logged with a per-section breakdown) `--hide-ui` (the world alone)
 `--hidden` (no window shown) `--screenshot FILE.png` (one frame, a second before `--quit-after`, else at 5 s) `--box-avatars` (the Stage 3 boxes instead of models) `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 
@@ -81,7 +81,7 @@ asks the server for fly mode (allowed by default on Dev servers).
 **Client controls (MMO-style camera):** W/S move, A/D turn (strafe while the right button is
 held), Space jump (fly: up), Ctrl fly down, Shift sprint, F fly/noclip, **Q hold to block, Left Alt
 dodge** (in the direction you move, backwards with none), P / O next/previous POI (offline; online
-P opens the Character window), F1 toggle overlay. The cursor stays free for the UI. In the world:
+P opens the Character window), F1 stats strip, F3 Debug window. The cursor stays free for the UI. In the world:
 
 | Mouse | Does |
 |---|---|
@@ -106,7 +106,7 @@ press **Tab** (next enemy in front, nearest first) to pick one, Esc to clear; th
 hit becomes it if you have none. Abilities go to what's under the cursor, else to your target if
 it's in range. At level 10
 choose a specialization in the Character window. See COMBAT.md and CLASSES_AND_ABILITIES.md.
-`play_test.bat` starts the server with the combat arena and Dev commands on.
+`play_test.bat` starts the server with the combat arena and Dev commands on (F3 Debug window).
 
 **Dungeons (connected, Stage 5):** walk into a dungeon portal. `play_test.bat` builds one a few
 metres north-west of spawn, and crypt entrances also appear in the world. Anyone else who steps in
@@ -127,10 +127,15 @@ to swap them, right-click one to clear it. The server keeps each character's bar
 (`cache/server/characters/<name>.json`, with class and level), so it comes back next time you join with that name.
 In the inventory: drag to move, shift-drag to split, right-click for a menu (add to action bar or
 place, for placeables; equip/unequip; split stack).
-The overlay shows FPS + frame graph, position/biome, the targeted block, streaming and
-GPU stats, the nearest POI with its markers, and settings (view radius, sun, FOV, wireframe).
-While it's on, workbenches, forges, runeforges, campfires and lanterns within 16 m get a floating
-label with their distance from the camera. Stations are green when close enough to craft with
+**F1** shows a small stats strip in the top-left corner (FPS, position and biome, RTT); it is on
+by default. **F3** opens the **Debug** window, which holds every debug readout and option, in
+collapsible sections: the frame graph and uncapped FPS; the player (position, chunk, the targeted
+block, fly); **Dev commands** (servers with `--dev-commands`: levels, return to spawn, reset class,
+spawn a creature in front of you); world streaming and GPU stats; the network panel; the nearest POI
+with its markers and Prev / Next / Spawn jumps; view settings (view radius, sun, FOV, wireframe,
+the stats strip, station labels, nav paths); and the connection, asset paths, content hash and
+shader source. With station labels on (the default), workbenches, forges, runeforges, campfires
+and lanterns within 16 m get a floating label with their distance from the camera. Stations are green when close enough to craft with
 (4 blocks) and yellow otherwise; campfires and lanterns are white.
 
 ## Firewall note

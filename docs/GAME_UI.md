@@ -4,7 +4,8 @@ Everything the player sees on screen is drawn by BlockQuest's own UI kit through
 - the HUD, minimap, action bar, inventory, crafting, character, abilities, chat, party, trade,
   merchant, dungeon and duel screens.
 
-Dear ImGui stays for the developer tools: the F1 overlay, the network panel, debug labels, the
+Dear ImGui stays for the developer tools: the F1 stats strip, the F3 Debug window (with the Dev
+commands, which left the Character screen), debug labels, the
 world-space rings and markers.
 
 **Layout:**

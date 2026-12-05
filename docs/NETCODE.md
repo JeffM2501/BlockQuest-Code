@@ -131,7 +131,7 @@ proves they built the right thing:
 - **world:** columns loaded and generating.
 
 The server prints them every 10 s, writes `--stats-csv`, and prints a PASS/FAIL summary at exit
-(see [LOAD_TESTING.md](LOAD_TESTING.md)). The client overlay's "Network" section shows:
+(see [LOAD_TESTING.md](LOAD_TESTING.md)). The client's F3 Debug window "Network" section shows:
 - RTT, snapshot rate and bandwidth;
 - players in view and avatars drawn;
 - unacknowledged inputs, corrections and prediction error;

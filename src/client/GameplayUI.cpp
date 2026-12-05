@@ -77,7 +77,7 @@ void ClientApp::initGameplayClient()
     size_t ok = 0;
     for (const auto& p : paths) ok += m_uiScripts->loadScript(p) ? 1 : 0;
 #if !defined(BQ_SHIPPING)
-    m_uiScripts->enableHotReload("assets:/scripts");
+    m_uiScripts->enableHotReload("assets:/scripts", true);
 #endif
     BQ_LOG_INFO("client", "UI scripts: {} of {} loaded", ok, paths.size());
 #if !defined(BQ_SHIPPING)
@@ -895,8 +895,8 @@ void ClientApp::drawGameplayHud(const FrameView& view)
     if (m_uiScripts) m_uiScripts->pollHotReload();
 
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    // Debug labels over stations (with the F1 overlay): green when close enough to craft with.
-    if (m_showOverlay)
+    // Debug labels over stations (Debug window, View): green when close enough to craft with.
+    if (m_debugLabels)
     {
         ImDrawList* bg = ImGui::GetBackgroundDrawList();
         for (const auto& s : m_game.stationCells)
