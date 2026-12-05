@@ -274,6 +274,37 @@ def dummy(color, kind):
     return b
 
 
+# ---- wolf (Stage 8 worked example, docs/ART_GUIDE.md "Step by step: the wolf") -------------------
+
+def wolf():
+    coat, light, dark, nose = "#7B7F86", "#B4B6B8", "#4A4B50", "#26262A"
+    b = Builder()
+    b.node("root")
+    # The body's pivot is at the hips (the back end, 0.6 m up); the box runs forward along -Z.
+    b.node("body", "root", (0, 0.6, 0.4), "box", (0.45, 0.42, 1.0), (0, 0, -0.45), color=coat)
+    b.node("belly", "body", (0, -0.17, -0.45), "box", (0.36, 0.1, 0.8), color=light)
+    b.node("neck", "body", (0, 0.14, -0.86), "box", (0.24, 0.3, 0.24), (0, 0.1, -0.06), color=coat)
+    b.node("head", "neck", (0, 0.3, -0.14), "box", (0.3, 0.28, 0.3), (0, 0, -0.1), color=coat)
+    # A wedge is tall at -Z; turned 180 degrees it is tall against the head and thin at the nose.
+    b.node("snout", "head", (0, -0.04, -0.35), "wedge", (0.16, 0.12, 0.2), color=light, euler=(0, 180, 0))
+    b.node("nose", "head", (0, -0.075, -0.445), "box", (0.06, 0.05, 0.03), color=nose)
+    b.node("jaw", "head", (0, -0.12, -0.2), "box", (0.13, 0.05, 0.22), (0, -0.02, -0.11), color=light)
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"ear_{side}", "head", (0.09 * sx, 0.14, 0.02), "wedge", (0.07, 0.12, 0.06), (0, 0.06, 0), color=coat)
+        b.node(f"leg_front_{side}", "body", (0.14 * sx, -0.08, -0.82), "box", (0.12, 0.3, 0.13), (0, -0.13, 0), color=coat)
+        b.node(f"paw_front_{side}", f"leg_front_{side}", (0, -0.27, 0), "box", (0.1, 0.25, 0.12), (0, -0.125, -0.01), color=dark)
+        b.node(f"leg_back_{side}", "body", (0.14 * sx, -0.08, -0.04), "box", (0.13, 0.3, 0.15), (0, -0.13, 0), color=coat)
+        b.node(f"paw_back_{side}", f"leg_back_{side}", (0, -0.27, 0.02), "box", (0.1, 0.25, 0.12), (0, -0.125, -0.01), color=dark)
+    # The tail leaves the top of the hips and hangs back and down (+X tilts a +Z limb down).
+    b.node("tail", "body", (0, 0.14, 0.04), "box", (0.1, 0.1, 0.46), (0, 0, 0.22), color=coat, euler=(35, 0, 0))
+    b.node("tail_tip", "tail", (0, 0, 0.45), "box", (0.08, 0.08, 0.1), color=light)
+    b.socket("head", "head", (0, 0.14, -0.1))
+    b.socket("neck", "neck", (0, 0.1, -0.06))
+    b.sets["upper_body"] = ["neck", "head", "snout", "nose", "jaw", "ear_l", "ear_r"]
+    b.sets["lower_body"] = [f"{p}_{s}" for p in ("leg_front", "paw_front", "leg_back", "paw_back") for s in ("l", "r")]
+    return b
+
+
 # ---- gear parts ---------------------------------------------------------------------------------
 
 def part(nodes, material="#A0A4AA", accent="#C8A050"):
@@ -347,6 +378,13 @@ def gear_parts():
                             m("boot_r", (0.13, 0, -0.04), "box", (0.21, 0.16, 0.32)),
                             m("cuff_l", (-0.13, 0.1, 0), "box", (0.22, 0.05, 0.22), slot="accent"),
                             m("cuff_r", (0.13, 0.1, 0), "box", (0.22, 0.05, 0.22), slot="accent")])
+    # Hide wrap (Stage 8 worked example): a leather-wound grip; `material` takes the hide's colour.
+    p["hide_wrap"] = part([m("grip", (0, 0, 0), "cylinder", (0.06, 0.24, 0.06), segments=8),
+                           m("wrap_low", (0, -0.07, 0), "cylinder", (0.075, 0.035, 0.075), segments=8),
+                           m("wrap_mid", (0, 0.0, 0), "cylinder", (0.075, 0.035, 0.075), segments=8),
+                           m("wrap_high", (0, 0.07, 0), "cylinder", (0.075, 0.035, 0.075), segments=8),
+                           m("thong", (0, -0.14, 0.02), "box", (0.02, 0.08, 0.02), euler=(-20, 0, 0), slot="accent")],
+                          material="#8A6A48", accent="#5A4030")
     p["band"] = part([m("band", (0, 0, 0), "cylinder", (0.07, 0.04, 0.07), segments=10)])
     p["gem_setting"] = part([m("gem", (0, 0.045, 0), "sphere", (0.05, 0.05, 0.05), slot="accent", segments=8)])
     p["chain"] = part([m("side_l", (-0.16, 0.1, 0.18), "box", (0.02, 0.02, 0.36)),
@@ -376,6 +414,7 @@ def all_models():
         "armored_dummy": dummy("#7C7F86", "armored"),
         "warded_dummy": dummy("#6B5BB0", "warded"),
         "sparring_dummy": dummy("#A8553A", "sparring"),
+        "wolf": wolf(),
     }
     for pid, b in gear_parts().items():
         models["parts/" + pid] = b

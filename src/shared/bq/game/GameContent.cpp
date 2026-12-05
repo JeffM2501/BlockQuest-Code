@@ -51,6 +51,11 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
     if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
     if (!content.dungeons.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
+    // Stage 8: a mob_spawn marker whose tag names no spawn table used to spawn nothing, silently.
+    for (const auto& s : content.stamps.stamps())
+        for (const auto& m : s.meta.markers)
+            if (m.type == StampMarkerType::MobSpawn && !content.combat.spawnTable(m.tag))
+                return fail("stamp " + s.meta.id + ": mob_spawn tag '" + m.tag + "' names no spawn table (assets:/data/spawns)");
     for (const auto& v : content.items.vendors())
     {
         const CreatureDef* c = content.combat.creature(v.creature);

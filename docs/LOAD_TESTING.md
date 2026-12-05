@@ -88,7 +88,7 @@ reported as informational in `loadtest_stage2_streamfull.txt`.
 |---|---|---|
 | server tick average | ≤ 10 ms | every tick after a 20 s warm-up (50 ms budget at 20 Hz) |
 | server tick p99 | ≤ 25 ms | same |
-| downstream per player | ≤ 32 KB/s | average of per-second server wire bytes ÷ players |
+| downstream per player | ≤ 32 KB/s | average of per-second server wire bytes ÷ players, over the seconds after the warm-up with at least half the peak player count (so the seconds while the bots leave at the end don't count) |
 | upstream per player | ≤ 4 KB/s | same, received |
 | client p99 frame time | ≤ 16.7 ms | observer client with the crowd drawn (it must see ≥ 32 players, or the check fails) |
 
@@ -139,7 +139,7 @@ See [stages/STAGE_2.md](stages/STAGE_2.md) for the numbers on the dev machine. L
 
 ### Stage 7 milestone 8: the gate with animated models
 
-`scriptsun_load_test.ps1 -Final -HiddenClient -Port 27120`, Release, run on 2026-12-04. The same
+`scripts\run_load_test.ps1 -Final -HiddenClient -Port 27120`, Release, run on 2026-12-04. The same
 gate as Stage 6 (128 bots, 600 s, combat, dungeons, social, a restart at 300 s), with players and
 creatures now drawn as animated models with gear on their sockets.
 

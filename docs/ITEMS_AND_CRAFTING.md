@@ -1,14 +1,23 @@
-# Items, Inventory & Crafting (Stage 3)
+# Items, inventory and crafting
 
 Everything here is **server-authoritative**. Clients send `PlayerAction`s; the server validates,
 changes the inventory, and replicates the result. The rules live in Shared (`bq/items/`), so the
 server, the client's preview UI and the tests use the same code.
+
+**Adding** an item, material, part, gear piece, affix, recipe, loot table or vendor, with every
+field and the load error a mistake gives, is in the Engineering Guide:
+[5.3 Loot tables](ENGINEERING_GUIDE.md#53-loot-tables),
+[5.4 Crafting recipes and stations](ENGINEERING_GUIDE.md#54-crafting-recipes-and-stations) and
+[5.5 Items and gear](ENGINEERING_GUIDE.md#55-items-and-gear). Its worked example is the wolf
+pelt → wolf leather → hide wrap chain. This page covers how the systems work.
 
 ## Data (`assets/data/items/`, `assets/data/loot/`, `assets/data/vendors/`)
 
 All `*.json` files in both folders are merged into one `ItemDatabase`. Each file may contain any of
 the sections below. Ids are global: stackable items and parts share one namespace because both
 sit in inventory slots by id.
+
+An overview of the sections (full field tables in the guide):
 
 | Section | Defines | Key fields |
 |---|---|---|
@@ -106,21 +115,7 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
   plant it replaced).
 - Every world change goes out as a small `BlockUpdate` (ADR-0013).
 
-## Adding content (examples)
-
-**A new material** (e.g. bronze): add a `materials` entry with `category: "metal"`, a tier,
-multiplier and colour, and `item: "bronze_ingot"`; add the `bronze_ingot` item and a smelting
-recipe. Every metal part can now be made of bronze, in bronze colours, with no code change.
-
-**A new part:** add it to `parts` with its categories, cost, stats and `visuals` boxes (attach
-points: `head`, `neck`, `chest`, `legs`, `feet`, `hand_r`, `hand_l`, `finger`, `back`), then list
-it in a gear template's part slot `accepts`. Stage 7: make its model in the Editor's Model Builder
-(`models/parts/<id>`, built at its socket's origin with the grip along +Y) and name it in `model`;
-`socket` defaults to the first box's attach point. The client then draws the model on that socket
-in the material's colour and uses it for the slot picture; the boxes stay as the fallback.
-
-**A new gear piece:** add a `gear` entry with a slot and part slots. Optional `script` gives it
-Lua hooks (`modifyStats`, `onGather`, `gatherTime`, `tooltip`).
+## Shipped content notes
 
 **Rare dungeon materials (Stage 5):**
 - **Bone Dust**: from crypt creatures. It refines with steel into **Gravesteel** ingots, the tier 4
@@ -133,23 +128,21 @@ Lua hooks (`modifyStats`, `onGather`, `gatherTime`, `tooltip`).
 - **Loot tables:** `crypt_trash`, `crypt_chest` (the vault's chests), `warden_core_drop` and
   `warden_spoils` (rolled by every player when the boss dies), and `bandit_drops`.
 
-**A new affix:** add an `affixes` entry (stats, optional `glow`, `script`, `slots`) and a rune item
-with `category: "rune", affix: "<id>"`, then a runeforge recipe or a loot table entry for the rune.
+**The guides' worked example (Stage 8):** wolves drop **Wolf Pelts** (`wolf_drops`); two refine
+into **Wolf Leather** at a workbench, a tier 2 **hide** material (multiplier 1.2, +0.05 attack
+speed). The **Hide Wrap** grip part takes any hide, and the sword's hilt slot accepts it.
 
-## UI (Dear ImGui prototype)
+## UI
 
-- **I** opens the inventory: bag grid, paper doll, stats (base vs final). Drag to move, shift-drag
-  to split, right-click for a slot menu (add to action bar / place, equip/unequip, split), drop on the bin to discard. Tooltips show stats, parts,
-  materials, affixes, upgrade level and Lua tooltip lines.
-- **C** opens crafting: Refine, Parts, Assemble (live stat preview from the shared calculator),
-  Upgrade, Affix. It shows nearby stations; missing inputs are red.
-- Debug (station labels on in the F3 Debug window, the default): labels over stations, campfires and lanterns within 16 m; stations are
-  green when in crafting reach.
+The inventory (**I**), crafting (**C**) and Actions (**K**) windows, the action bar and the HUD
+are game UI screens since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is only for Dev debug
+windows. Crafting previews use the same shared calculator as the server, and the server checks
+every request again.
+
 - **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions and placeable shortcuts, kept
-  per character by the server. **K** opens the Actions window to drag actions from.
-- HUD: crosshair (first person), targeted-block outline and hint, ghost cell for props, gather progress
-  bar, toasts for results and loot.
-- Fly-down moved from **C** to **Ctrl** only.
+  per character by the server.
+- Debug (station labels in the F3 Debug window, on by default): labels over stations, campfires
+  and lanterns within 16 m; stations are green when in crafting reach.
 
 ## Testing aids (Dev servers)
 

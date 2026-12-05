@@ -19,4 +19,12 @@ if ($code -eq 0 -and $Rest.Count -eq 0 -and (Test-Path $editor)) {
     else { & $editor --selftest; $code = $LASTEXITCODE }
     if ($code -eq 0) { Write-Host 'Editor self-test passed' } else { Write-Host 'Editor self-test FAILED' }
 }
+# The docs' links and anchors (Stage 8): every relative link in code/README.md and code/docs resolves.
+if ($code -eq 0 -and $Rest.Count -eq 0) {
+    $python = Get-Command python -ErrorAction SilentlyContinue
+    if ($python) {
+        & $python.Source (Join-Path $PSScriptRoot 'check_docs.py')
+        $code = $LASTEXITCODE
+    } else { Write-Host 'check_docs skipped: python not found' }
+}
 exit $code

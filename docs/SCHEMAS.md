@@ -95,47 +95,12 @@ Channels: 0 position, 1 rotation (4 floats, a quaternion), 2 scale. Easing: 0 st
 
 ## JSON definitions (`schema/Definitions.h`)
 
-**`data/game.json`**: `name`, `protocol_version`, `default_port` (27015), `max_players` (128),
-`tick_rate` (20), `world_seed`, plus:
-
-| `network` field | Default | Meaning |
-|---|---|---|
-| `aoi_radius` | 128 | metres; players see entities within this (16–512) |
-| `snapshot_budget_bytes` | 1100 | entity-update bytes per client per tick |
-| `stream_radius_max` | 12 | cap on the chunk columns streamed around a player (2–24) |
-| `sim_radius` | 2 | columns the server keeps loaded and hashes around each player (1–6) |
-| `stream_budget_bytes` | 4096 | chunk-stream bytes per client per tick |
-| `audit_interval_seconds` | 1.0 | per client, re-hash one random streamed column |
-| `spawn_radius` | 6 | metres; players spawn spread around world spawn |
-
-`load_test`: `tick_avg_ms` (10), `tick_p99_ms` (25), `down_kbps` (32), `up_kbps` (4),
-`client_frame_p99_ms` (16.7), the pass/fail targets of `scripts/run_load_test.ps1`.
-
-`player_model` (Stage 7): the model every player is drawn with (`assets/models/<id>.bqmodel`,
-default `humanoid`); loading refuses one that is missing.
-
-`player_stats` (Stage 3): base stats before gear. Defaults: `move_speed` 1, `jump_power` 1,
-`gather_speed` 1, `light_radius` 0, `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1.
-
-**`data/blocks/*.json`**: `{ "blocks": [ ... ] }`
-
-| Field | Default | Meaning |
-|---|---|---|
-| `id` | required | 0–4094 (0 = air, 4095 reserved) |
-| `name` | required | unique; referenced by biomes and stamps |
-| `solid` | true | collides with characters |
-| `render` | `cube` (`none` for id 0) | `cube` (uses shape bits, hides neighbour faces), `post` (small centred prop), `cross` (two crossed textured quads, for plants), `none` |
-| `post_size` | `[0.2, 0.7]` | width, height in metres for `post` blocks |
-| `allow_partial`, `allow_ramp` | true | which shapes generation and stamps may use |
-| `debug_color` | magenta | `"#RRGGBB"` (or a 0xRRGGBBAA number) until textures exist |
-| `tint_noise` | 0.08 | per-voxel brightness variation, 0–0.5 |
-| `light` | none | `{ "color": [r,g,b], "radius": m (≤ 32), "intensity", "flicker": 0–1 }` makes it a point light |
-| `textures` | none | face key → texture id (`all`, `sides`, `top`, `bottom`, `east`/`west`/`south`/`north`, `slope`); see [TEXTURES.md](TEXTURES.md) |
-| `replaceable` | false | decoration (must be non-solid): raycasts pass through it and props may be placed over it |
-| `gather` | none | node: `{ "drops": [{ "item", "min", "max", "chance" }], "seconds", "tool", "tool_required", "depleted", "regrow_seconds" }` |
-| `loot` | none | container: `{ "table", "opened", "refill_seconds" }` |
-
-Duplicate ids or names and out-of-range values are errors.
+**`data/game.json`** (name, protocol, port, players, tick rate, seed, `network`, `load_test`,
+`player_model`, `player_stats`) is listed field by field in
+[ENGINEERING_GUIDE.md, 8.1](ENGINEERING_GUIDE.md#81-gamejson), and **`data/blocks/*.json`** in
+[5.1](ENGINEERING_GUIDE.md#51-block-types). Block ids are 0–4094 (0 = air, 4095 is the stamp
+"keep" sentinel); a block's `textures` keys resolve to `BlockDef::faceTextures` (most specific
+wins, [TEXTURES.md](TEXTURES.md)).
 
 **`data/worldgen/world.json`, `data/worldgen/biomes.json`**: see [WORLDGEN.md](WORLDGEN.md#data-files-assetsdataworldgen).
 
@@ -144,8 +109,9 @@ markers) and `features`: `{ "name", "block", "placement": ground | replace_surfa
 cave_floor, "on": [blocks], "biomes": [names, empty = all], "density": 0–1, "depth" }`. Stamp
 `crafting_station` markers whose tag names a block place that block. See [WORLDGEN.md](WORLDGEN.md#resource-features-stage-3).
 
-**`data/items/*.json`, `data/loot/*.json`** (Stage 3): materials, parts, gear templates, stackable
-items, affixes, recipes and loot tables. Field reference and examples:
+**`data/items/*.json`, `data/loot/*.json`, `data/vendors/*.json`**: materials, parts, gear
+templates, stackable items, affixes, recipes, loot tables and vendors. Fields:
+[ENGINEERING_GUIDE.md, 5.3–5.5](ENGINEERING_GUIDE.md#55-items-and-gear); how the systems use them:
 [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md). Equipment slots: weapon, offhand, helm, chest,
 legs, boots, ring (×2), amulet.
 

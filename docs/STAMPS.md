@@ -2,7 +2,9 @@
 
 Hand-built structures (camps, ruins, shrines, outposts, later villages and dungeon entrances)
 placed into the procedural world. Code: `bq/worldgen/StampLibrary`, `StampPlacer`, `WorldGenerator`.
-This is the early draft of the stamp chapter of the Stage 8 `ART_GUIDE.md`.
+**Building a stamp** in the Stamp Builder, every setting and marker, and testing it in game are
+in [ART_GUIDE.md, section 3](ART_GUIDE.md#3-poi-stamps), with the wolf den as the worked example.
+This page covers the file format, placement and blending.
 
 ## Files
 
@@ -57,7 +59,7 @@ which writes this format; hand edits still work. A stamp over **32,768 cells** s
 ### Binary body
 
 A stamp can instead name `"body_file": "<id>.bqstamp"`: a BQST binary body (see
-[SCHEMAS.md](SCHEMAS.md)). That's the format the Stage 7 builder will write. In a body, "keep" is
+[SCHEMAS.md](SCHEMAS.md)). The Stamp Builder writes it for stamps over 32,768 cells. In a body, "keep" is
 the sentinel voxel `kStampKeepVoxel` (material 4095, shape Empty).
 
 ### Markers
@@ -123,7 +125,7 @@ Tests (`test_stamps.cpp`) check the following:
   floating edge.
 - **Clear space:** caves and trees stay out of the footprint plus 3 m.
 
-## Shipped stamps (Stage 1)
+## Shipped stamps
 
 | Stamp | Type | Shows off |
 |---|---|---|
@@ -132,10 +134,12 @@ Tests (`test_stamps.cpp`) check the following:
 | `shrine` | shrine | stepped platform of 50% slabs, ramp ring with outer corners, torch circle, glowing crystal |
 | `outpost` | outpost | plank house with a thatch hip roof (ramps + outer corners), lantern, sunken fire pit lined with ramps + inner corners |
 | `crypt_entrance` (Stage 5) | dungeon_entrance | ruined mausoleum with a broken slab roof, a portal frame and the crypt portal, skeletons guarding it |
+| `wolf_den` (Stage 8) | camp | the guides' worked example: a slate and stone mound in forests, ramps rounding its top, a 3 × 2 entrance, wolves and a chest inside |
 
 ## Viewing them
 
-- `Client --spawn-stamp <id>` spawns next to the nearest POI of that stamp.
-- `--spawn-poi N` spawns at the N-th nearest POI.
-- In game, **P / O** jump to the next/previous POI.
+- `Client --spawn-stamp <id>` spawns next to the nearest POI of that stamp (offline; it logs the
+  POI's position, which `--spawn x,z` can use on a server run with `--allow-debug-spawn`).
+- `--spawn-poi N` spawns at the N-th nearest POI (offline).
+- Offline, **P / O** jump to the next/previous POI.
 - `scripts/world_preview.ps1` shows where they all landed.

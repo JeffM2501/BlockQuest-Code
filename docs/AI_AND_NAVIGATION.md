@@ -104,18 +104,12 @@ Mob-only abilities are in `assets/data/abilities/creatures.json`.
 See SCRIPTING.md for the API boss scripts use (`bq.setPhase`, `bq.spawnCreature`, `bq.telegraph`,
 ...).
 
-## Creature data (`assets/data/creatures/*.json`)
+## Creature data
 
-Stage 4 fields (health, armor, damage, attack_*, aggro / leash radius, loot, xp...) plus:
-
-| Field | Default | |
-|---|---|---|
-| `ai` | `melee` | melee, ranged, caster, support |
-| `abilities` | [] | ids, or `{ id, weight, min_range, below_health }` |
-| `preferred_range` / `flee_range` | 12 / 4 | ranged roles |
-| `spell_power`, `healing_power` | 0 | scale its magic and heals |
-| `patrol_radius` | 0 | wander around home while idle |
-| `elite`, `boss` | false | `boss`: the dungeon's encounter (boss frame, seal, rewards) |
+Every creature field (stats, attack timing, `ai` role, `abilities` with weights, ranges and
+health gates, `patrol_radius`, `elite` / `boss`, `model`, `clips`), with defaults and load errors,
+is in [ENGINEERING_GUIDE.md, 5.2](ENGINEERING_GUIDE.md#52-creatures-and-ai). The roles above read
+`ai`, `preferred_range` / `flee_range`, `spell_power` and `healing_power`.
 
 ## World encounters
 

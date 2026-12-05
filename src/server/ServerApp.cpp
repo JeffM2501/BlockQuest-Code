@@ -190,8 +190,13 @@ void ServerApp::writeSummary()
     double down = 0, up = 0, downMax = 0, upMax = 0, players = 0, known = 0, oldest = 0;
     u64 ticks = 0;
     double duration = 0.0;
+    double n = 0.0;
     for (const auto& s : m_steady)
     {
+        // A second while the crowd is leaving (the end of a run) divides its last packets by a few
+        // players; it isn't steady state, so the per-player averages leave it out.
+        if (s.players * 2 < m_peakPlayers) continue;
+        n += 1.0;
         duration += s.duration;
         const double d = (static_cast<double>(s.wireSent) + kUdpIpHeader * static_cast<double>(s.datagramsSent)) / 1024.0 / s.players;
         const double u = (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players;
@@ -204,7 +209,7 @@ void ServerApp::writeSummary()
         oldest = std::max(oldest, s.maxOldestUpdate);
         ticks += s.ticks;
     }
-    const double n = static_cast<double>(m_steady.size());
+    if (n == 0.0) n = 1.0;
     down /= n;
     up /= n;
     const auto& t = m_content.config.loadTest;

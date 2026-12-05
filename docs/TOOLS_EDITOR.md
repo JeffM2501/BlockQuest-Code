@@ -9,8 +9,8 @@ Stage 7. One app, `Editor`, holds the three authoring tools as tabs: **Stamp**, 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
 one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-app-and-clientcore.md).
 
-> Draft. The shell (milestone 3) and the Stamp Builder (milestone 4) are done. The Model and
-> Animation tabs show and save documents with basic tools until milestones 5 and 6.
+This page is the reference for every control and flag. **Step-by-step workflows** for each tab
+(build a stamp, a model, a clip) are in [ART_GUIDE.md](ART_GUIDE.md).
 
 Code: `src/tools/editor/` (`EditorApp`, `EditorTool` + `Tools`, `Gizmo`, `SelfTest`), on top of
 `ClientCore` (renderer, ImGui glue, `ViewCamera`) and the headless documents in `bq/edit`.
@@ -98,6 +98,7 @@ layer 0 on the grid.
 | Region | the selection (editable corners), copy, cut, clear, fill, hollow fill, paint, turn left / right, mirror; the clipboard, which can be turned and mirrored before pasting |
 | Stamp | id, type, size (resize with a shift of the contents), anchor, blending (foundation depth and block, leveling radius, ramps), placement (weight, max slope, biomes), dungeon room role and doorways; **Test in game** |
 | Markers | add (type and tag), select, move, retag and delete markers |
+| Selected block | the block, shape, height (25 / 50 / 75 / 100 %) and facing of the selected blocks; "(mixed)" or no choice shows where a selection differs. A change applies to every block cell in the selection as one undo step; air, "keep terrain", and blocks that don't allow the shape are left alone |
 | Problems | everything the game would refuse, live; click one to look at its voxel |
 | Terrain preview | the stamp placed on generated terrain (below) |
 
@@ -106,10 +107,10 @@ layer 0 on the grid.
 | Key | Mode | Click | 
 |---|---|---|
 | 1 | Place | puts down the Blocks panel's choice next to the face under the cursor, or on the floor |
-| 2 | Erase | sets cells back to "keep terrain" (drag to erase a stroke) |
+| 2 | Erase | sets cells back to "keep terrain": a click erases one block; hold Ctrl and drag to erase a stroke |
 | 3 | Paint | changes the block of existing cells, keeping their shapes (drag to paint a stroke) |
 | 4 | Pick | takes a cell's block, shape and orientation, then returns to Place |
-| 5 | Select | drag a box |
+| 5 | Select | click a block, or drag a box; the Selected block panel edits what is selected |
 | 6 | Marker | adds a marker; Shift+click moves the selected marker |
 | 7 | Door | adds a doorway (dungeon rooms) at the bottom centre of a 3 × 3 opening, facing the R side |
 | 8 | Anchor | sets the cell that sits on the terrain surface |

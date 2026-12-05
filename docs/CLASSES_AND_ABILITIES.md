@@ -1,9 +1,16 @@
-# Classes and abilities (Stage 4)
+# Classes and abilities
 
 Data in `assets/data/{classes,abilities,statuses,creatures}/*.json` (any file may hold any
 section), loaded into `CombatDatabase` (`bq/combat/CombatData`) and cross-validated at load: bad
 data stops the server and client from starting, with the file and reason. Optional Lua scripts
 in `assets/scripts/abilities/` add behaviour (ADR-0017).
+
+**Adding or changing** an ability, class, specialization, status or creature, with every field,
+its default and the load error a mistake gives, is in the Engineering Guide:
+[5.6 Abilities and classes](ENGINEERING_GUIDE.md#56-abilities-and-classes),
+[5.7 Other systems](ENGINEERING_GUIDE.md#57-other-systems) (statuses),
+[5.2 Creatures and AI](ENGINEERING_GUIDE.md#52-creatures-and-ai) and the ability hooks in
+[4.4](ENGINEERING_GUIDE.md#44-hook-modules). The damage formula is in [COMBAT.md](COMBAT.md).
 
 ## Tree
 
@@ -18,76 +25,29 @@ set levels; every character also knows the weapon basics **Strike** (melee; fist
 **Shoot** (bow) and **Bolt** (staff). Left click in the world uses the basic attack for what you
 hold.
 
-Characters are saved by name in `cache/server/characters/<name>.json` (class, specialization,
-level, XP, action bar; ADR-0018). Dev servers (`--dev-commands`) allow changing class and
-specialization, setting the level and resetting; `--start-level N` sets new characters' level.
+A specialization's stats and abilities add to its parent's. The data model allows a third tier (a
+class with `tier: 3` and a tier 2 parent), but the client's Character window only offers tier 2
+choices so far.
 
-## `progression`
+Class, specialization, level, XP and the action bar are saved with the character in the game
+database ([PERSISTENCE.md](PERSISTENCE.md); ADR-0018 for what a character holds, ADR-0022
+for the database). Dev servers (`--dev-commands`) allow
+changing class and specialization, setting the level and resetting; `--start-level N` sets new
+characters' level.
 
-`level_cap`, `spec_level`, `global_cooldown` (s), `xp_to_next` (one entry per level below the cap).
+## How an ability goes off
 
-## `classes`
+The server validates every cast (ADR-0017, `GameServer::castBlocker`): the caster is alive, not
+stunned, not silenced (for magic, heals and mana costs) and not already casting; the ability and
+global cooldowns are over; the caster holds the weapon it needs and has the resource; then the
+script's `canCast` may refuse with a reason. Targets are picked on the server, where range and
+line of sight apply. A cast with
+a `cast_time` or `channel` is interrupted by moving more than 0.4 m, stuns and (for magic)
+silences; `self_aoe` channels allow moving. The cost is paid when it goes off (channels: up
+front). Hits are resolved per `kind` (`melee_arc`, `projectile`, `ground_aoe`, `self`,
+`targeted`, `dash`, `self_aoe`), rewound for lag as described in [COMBAT.md](COMBAT.md). The
+`anim` clip casters play is chosen and fitted as in
+[MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md#clips).
 
-`id`, `name`, `description`, `tier`, `parent` (tier 2+), `unlock_level`, `resource`
-(`stamina`/`mana`), `color`, `stats` (at level 1) and `per_level` (added per level above 1),
-`abilities: [{level, ability}]`. A specialization's stats and abilities add to its parent's.
-
-## `abilities`
-
-| Field | |
-|---|---|
-| `kind` | `melee_arc`, `projectile`, `ground_aoe`, `self`, `targeted`, `dash`, `self_aoe` |
-| `icon` | RPG Awesome name for the action bar and the Actions window (Stage 6B; see ITEMS_AND_CRAFTING.md); drawn in the ability's `color` |
-| `targets` | `enemy` (default), `ally` (any player; falls back to yourself), `self` |
-| `resource`, `cost` | paid when it goes off (channels: up front) |
-| `cooldown`, `global_cooldown` | the 1 s global cooldown applies unless `false` |
-| `cast_time` / `channel` + `tick_interval` | moving > 0.4 m, stuns and (for magic) silences interrupt; `self_aoe` channels allow moving |
-| `range`, `arc`, `radius`, `delay`, `speed`, `gravity`, `dash_distance` | geometry per kind |
-| `power`, `coeff`, `damage_type`, `heals`, `threat` | see COMBAT.md |
-| `statuses`, `self_statuses` | applied to what it hits / to the caster on cast |
-| `weapon` | `melee`, `bow`, `staff`, `shield` or empty |
-| `script` | Lua hooks below |
-| `anim` | Stage 7: the clip casters play (a name in their clip folders); default `attack`, `shoot` or `cast` by kind (MODELS_AND_ANIMATION.md) |
-
-## `statuses`
-
-`duration`, `harmful`, `flat` / `percent` stat modifiers, `tick_interval` + `tick_power` +
-`tick_coeff` + `tick_type` / `tick_heals`, `stacking` + `max_stacks`, `stun`, `root`, `silence`,
-`taunt`, `invulnerable`, `absorb` + `absorb_coeff`, `reflect`, `color`, `description`.
-
-## `creatures`
-
-`dummy`, `hits_back`, `health`, `armor`, `ward`, `level`, `damage`, `attack_range`, `attack_arc`,
-`windup`, `attack_interval`, `move_speed`, `aggro_radius`, `leash_radius`, `reset_after`, `xp`,
-`respawn_seconds`, `loot`, `size`, `color`. Stage 7: `model` (how clients draw it: `assets/models/<id>.bqmodel`;
-empty draws boxes of `size`), `scale` (> 0, default 1) and `clips` (animation folders searched in
-order; default the model's own folder, then `humanoid`). See MODELS_AND_ANIMATION.md.
-
-## Lua (server)
-
-Ability hooks, on the module the `script` returns:
-
-| Hook | Called | Can |
-|---|---|---|
-| `canCast(ctx)` | before anything is spent | return `{ "reason" }` to refuse |
-| `onCast(ctx, values)` | when it goes off (`values.x/y/z` = aim point) | anything via the API |
-| `modifyDamage(ctx, values)` | per target, before the hit | change `values.power`, `values.coeff` |
-| `onHit(ctx, values)` | per target, after (`values.amount`) | anything via the API |
-
-`ctx = { player, ability, target }`. Combat API: `bq.entity(id)`, `bq.damage(src, dst, amount
-[, "magic"])`, `bq.heal(src, dst, amount)`, `bq.applyStatus(dst, id [, caster])`,
-`bq.removeStatus(dst, id)`, `bq.hasStatus(id, status)`, `bq.purge(id [, harmful])`,
-`bq.entitiesInRadius(id, r, "enemy"|"ally"|"any")`, `bq.knockback(creature, from, strength)`.
-Events: `OnCreatureKilled`, `OnClassLevelUp`, `OnPlayerDied`, `OnAbilityCast`. Scripts hot-reload
-on Dev servers like the rest.
-
-Shipped scripts: Charge and Retribution (`canCast`), Riposte and Spirit Ward (`onCast`), Ice Lance
-(`modifyDamage`), Taunt and Purify (`onHit`).
-
-## Adding things
-
-- **An ability:** add it to an `abilities` file, grant it from a class at a level. Most need no
-  code; add a `script` for special rules.
-- **A specialization:** a `classes` entry with `tier: 2`, `parent`, `unlock_level` >= `spec_level`.
-- **A third tier:** a class with `tier: 3` and a tier 2 parent; the data model allows it (the
-  client's Character window only offers tier 2 choices so far).
+Shipped ability scripts: Charge and Retribution (`canCast`), Riposte and Spirit Ward (`onCast`),
+Ice Lance (`modifyDamage`), Taunt and Purify (`onHit`).

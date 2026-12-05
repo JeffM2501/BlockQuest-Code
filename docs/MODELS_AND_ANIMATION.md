@@ -107,14 +107,16 @@ pose the player's sockets sit where the Stage 3 attach points were (`head` at 1.
 | Creatures | `bandit`, `bandit_archer`, `brute`, `skeleton`, `skeleton_archer`, `bone_mage`, `grave_acolyte`, `bone_warden` |
 | NPCs | `trader_npc`, `keeper_npc` |
 | Dummies | `training_dummy`, `armored_dummy`, `warded_dummy`, `sparring_dummy` (own nodes: `base`, `post`, `torso`, `head`, `arm_l/r`) |
+| Four-legged (Stage 8) | `wolf` (own nodes: `body`, `neck`, `head`, `jaw`, legs and paws, `tail`; [ART_GUIDE.md](ART_GUIDE.md#4-models) has the table) |
 | Gear parts | `parts/<part id>` for every part with `visuals` in `parts.json` |
 
 Each creature model is named after its creature id. The skeleton family uses the humanoid names
 with thin bones; the boss is the skeleton build scaled 1.72 on `root`. Gear part shapes use the
 `material` slot (the crafted material's colour) and `accent` for gems and trim.
 
-`scripts/make_starter_models.py` wrote the first set through `Editor --import`. It is a one-time
-bootstrap: running it again overwrites edits made in the Editor.
+`scripts/make_starter_models.py` wrote the first set through `Editor --import` (Stage 8 added the
+wolf and `parts/hide_wrap`). It is a bootstrap: running it again overwrites edits made in the
+Editor, so pass `--only ID[,ID...]` to write just the models you mean to.
 
 ## Drawing models
 
@@ -184,6 +186,7 @@ How the game picks clips is under [In the game](#in-the-game).
 | Humanoid | `humanoid/`: `idle`, `walk`, `run`, `block` (loop); `jump`, `attack`, `shoot`, `cast`, `dodge`, `hit`, `death` (play once) |
 | Boss | `bone_warden/slam` |
 | Dummies | `training_dummy/hit` (a wobble; every dummy has the same nodes) |
+| Wolf (Stage 8) | `wolf/`: `idle`, `walk`, `run` (loop); `attack` (`hit` at 0.35 s), `hit`, `death` (play once); the wolf lists only this folder in `clips` |
 
 The humanoid clips use only the standard node names, so they play on every humanoid model: the
 player, bandits, the brute, the skeleton family, the boss and the NPCs (a test checks each).
@@ -198,8 +201,12 @@ bends a knee, +Z moves a hanging limb toward +X, +Y turns the body to its left. 
 weapon turn the hand back by the arm's swing so gear stays upright.
 
 `scripts/make_starter_clips.py` wrote the first set through `Editor --import`, as whole poses
-(every node a clip moves is keyed at every pose time). It is a one-time bootstrap like the model
-script: running it again overwrites edits made in the Editor.
+(every node a clip moves is keyed at every pose time; position, rotation and scale channels). It
+is a bootstrap like the model script: running it again overwrites edits made in the Editor, so
+use `--only folder/clip[,...]`.
+
+**Making models and clips** in the Editor, with the wolf as the worked example, is in
+[ART_GUIDE.md, sections 4 and 5](ART_GUIDE.md#4-models).
 
 ## In the game
 
@@ -269,8 +276,12 @@ gear at `world * socketMatrix`), and stops adding avatars when the next one coul
 16,384-instance budget. Hit flashes tint the model red; a creature winding up a swing is tinted
 red too, as the boxes were.
 
-**First person:** only the `first_person` node set (arms and hands) of our own model, with the
-gear on those sockets. The body turns with the view and is tipped about 50° forward about the
+**Our own avatar:** drawn in third person only. It is hidden while the camera is within 0.6 m of
+the eye (a wall pressed it in, or it is just easing out of first person), where it would fill the
+view from inside. First person draws nothing of the player.
+
+**First-person arms** (off; `--first-person-arms` turns them on): only the `first_person` node
+set (arms and hands) of our own model, with the gear on those sockets. The body turns with the view and is tipped about 50° forward about the
 shoulders, which sit just above and behind the eye, so the forearms and what they hold show in
 the lower corners and swing with the same clips.
 

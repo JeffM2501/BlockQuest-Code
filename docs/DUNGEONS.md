@@ -88,24 +88,16 @@ Room stamps are ordinary stamps with `"type": "dungeon_room"` and a `room` objec
   - `interactive` (a `lever…` tag places a lever);
   - `custom`: `spawn` (entrance: where players arrive); in the boss room, `pillar_1..4` (where
     adds appear), `reward` and `exit` (the portal that opens on the kill).
-- **Authoring:** in the Editor's Stamp Builder ([TOOLS_EDITOR.md](TOOLS_EDITOR.md)): set the
+- **Authoring:** in the Editor's Stamp Builder ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps),
+  [TOOLS_EDITOR.md](TOOLS_EDITOR.md)): set the
   type to `dungeon_room`, pick the role, and place doorways in Door mode. Bodies are text layers
   (ADR-0008), with `anchor.y = 1` so layer 0 is the floor. The Stage 5 generator script for the
   crypt rooms was retired in Stage 7; edit them in the builder.
 
 ## Dungeon data (`assets/data/dungeons/<id>.json`)
 
-| Field | |
-|---|---|
-| `id`, `name`, `level`, `max_players` | |
-| `rooms: { min, max }`, `treasure_rooms` | rooms in a layout, entrance, boss and treasure included |
-| `pool` | room stamp ids per role (corridor and combat can stand in for each other) |
-| `wall_block`, `chest_block`, `portal_block`, `barrier_block` | the rock rooms are carved into, chests, portals, the boss seal |
-| `boss` | creature id: its death clears the dungeon |
-| `rewards` | loot tables every player in the instance rolls when the boss dies (personal loot) |
-| `script` | dungeon Lua hooks: `onBossPulled`, `onEncounterReset`, `onRoomCleared`, `onCleared` |
-
-Validation checks that:
+The fields (`rooms`, `treasure_rooms`, `pool`, the four blocks, `boss`, `rewards`, `script`) are
+in [ENGINEERING_GUIDE.md, 5.7](ENGINEERING_GUIDE.md#57-other-systems). Validation checks that:
 - an entrance and a boss room exist;
 - treasure rooms exist if `treasure_rooms` is above 0;
 - every pooled stamp is a `dungeon_room` of that role;

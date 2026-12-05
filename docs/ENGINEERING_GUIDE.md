@@ -1,0 +1,921 @@
+# BlockQuest Engineering & Gameplay Guide
+
+This guide is for engineers and designers who add gameplay content: blocks, creatures, items,
+recipes, abilities, classes, statuses, dungeons and scripts. It is meant to be enough on its own.
+Every recipe lists the files to touch, every field, a working example and how to test it. Engine
+internals are in the reference docs ([README.md](README.md)), and you don't need them to add
+content. The art side (textures, stamps, models, animations) is in [ART_GUIDE.md](ART_GUIDE.md).
+
+**One example runs through the guide.** A **wolf den** in the forest is guarded by **wolves**.
+Wolves drop **wolf pelts**, which refine into **wolf leather**, which makes a **hide wrap** grip
+for swords. The den is built partly from a new **slate** block. Every file in the example ships in
+the game. Blocks marked `<!-- example: ... -->` are copies of shipped files, and `test_guides`
+fails if they drift apart.
+
+## Contents
+
+1. [Orientation](#1-orientation)
+2. [Build, run and test](#2-build-run-and-test)
+3. [The content pipeline](#3-the-content-pipeline)
+4. [Lua scripting reference](#4-lua-scripting-reference)
+5. [Recipes](#5-recipes)
+6. [Engine extension points](#6-engine-extension-points)
+7. [Troubleshooting](#7-troubleshooting)
+8. [Appendix: game.json and worldgen](#8-appendix-gamejson-and-worldgen)
+
+## 1. Orientation
+
+### The three folders
+
+| Folder | In | Holds |
+|---|---|---|
+| `code/` | Git | source, `premake5.lua`, scripts, docs, vendored libraries |
+| `assets/` | Git + LFS | everything the game loads: `data/` (JSON), `scripts/` (Lua), `stamps/`, `textures/`, `models/`, `animations/`, `ui/` |
+| `cache/` | nothing | build output, compiled shaders, cooked packs, logs; safe to delete |
+
+Content work happens almost entirely in `assets/`. A new block, creature, item or ability is a
+JSON edit and sometimes a Lua script, with no C++ and no rebuild.
+
+### The programs
+
+| Target | What it is |
+|---|---|
+| `Shared` | the game rules, used by everything: world, physics, items, combat, AI, scripting, the content loader |
+| `Server` | the dedicated server. It owns all gameplay |
+| `Client` | the game. It draws, predicts your own movement and sends intents |
+| `ClientCore` | the renderer the Client and the Editor share |
+| `Editor` | the authoring tools: stamps, models, animations ([ART_GUIDE.md](ART_GUIDE.md)) |
+| `Cooker` | packs `assets/` into `cache/packs/game.bqpak` for Release |
+| `Bots` | simulated players for load tests |
+| `Tests` | the doctest suite, including tests that load all the shipped data |
+
+### Who decides what
+
+- **The server decides everything that matters.** That covers damage, loot, crafting, gathering,
+  AI and scripts. A client sends what the player wants to do, such as "cast fireball here" or
+  "craft this", and the server checks it and applies it.
+- **The rules live in `Shared`**, so the client's previews (stat tooltips, greyed-out recipes) use
+  the same code as the server.
+- **Gameplay Lua runs on the server only.** The client runs a separate Lua host for tooltip lines.
+
+### Dev and Release
+
+- **Dev and Debug builds** read `assets/` as loose files and hot-reload scripts, UI, textures,
+  models and clips while the game runs.
+- **Release** reads the cooked `game.bqpak`.
+- Every path in the data is a VFS path, such as `assets:/scripts/gear/sword.lua` or a bare id
+  like `stone_bricks`, never a disk path.
+
+### The content hash
+
+At startup the client and the server both hash every file in `assets/data` and `assets/stamps`.
+A client whose hash differs from the server's is refused with a content mismatch. After changing
+data, restart both the server and the client. Scripts, textures, models, clips and UI files are
+not in the hash.
+
+## 2. Build, run and test
+
+Full detail is in [BUILD.md](BUILD.md). The short version, from `code/`:
+
+| Do | Command |
+|---|---|
+| First time | `scripts\setup.ps1` |
+| Build and play locally | `play_test.bat` builds Dev, then starts a local server and a client. `play_test.bat gear` also equips a full set of gear |
+| Run the tests | `scripts\run_tests.ps1` (also runs the Editor self-test and `scripts/check_docs.py`, which checks every link in the docs) |
+| Build one config | `scripts\build.ps1 -Config Dev` (Debug, Dev, Release) |
+| Check the Release pack | `scripts\cook.ps1`. It fails on bad data, models or clips |
+| Load test | `scripts\run_load_test.ps1 -Bots 128 -Seconds 120` ([LOAD_TESTING.md](LOAD_TESTING.md)) |
+
+`play_test.bat`'s server runs with Dev commands on. In the client, **F3** opens the Debug window,
+whose **Dev commands** section sets your level, returns you to spawn and spawns any creature in
+front of you. The server is also started with these flags:
+- `--starter-kit`: materials, stations and runes;
+- `--spawn-stations`: stations at spawn;
+- `--combat-arena`: dummies and creatures near spawn;
+- `--dungeon-portal crypt`: the crypt portal;
+- `--dev-vendors`: merchants.
+
+## 3. The content pipeline
+
+### What loads, in order
+
+`bq/game/GameContent.cpp` loads everything at startup, the same way on the server, the client,
+the Cooker and the tests:
+
+1. `data/game.json` ([8.1](#81-gamejson))
+2. `data/blocks/*.json`, the block registry
+3. `data/items`, `data/loot`, `data/vendors`: one item database. **Any file in these folders may
+   hold any of the sections** (`items`, `materials`, `parts`, `gear`, `affixes`, `recipes`,
+   `loot_tables`, `vendors`). The folders only keep things tidy.
+4. `data/classes`, `data/abilities`, `data/statuses`, `data/creatures`, `data/spawns`: one combat
+   database, with the same rule (`progression`, `classes`, `abilities`, `statuses`, `creatures`,
+   `spawn_tables`).
+5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
+6. `stamps/**`, then `data/dungeons`
+7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
+   creature, and every `model` the data names must load
+8. The content hash
+
+### When data is wrong
+
+**The first error stops the server, the client, the Cooker and `Tests`.** The message names the
+file or the definition and the reason:
+
+```
+assets:/data/creatures/creatures.json: creature wolf: health > 0, level >= 1, windup >= 0.1 s and attack_interval >= windup required
+creature wolf: unknown loot table 'wolf_drop'
+recipe 'wolf_leather': unknown input 'wolf_pelts'
+creature wolf: model 'wolf' not found (assets:/models/wolf.bqmodel)
+```
+
+Each recipe below lists the errors you're most likely to see. The fastest check after any data
+change is `scripts\run_tests.ps1`. Its "shipped data" tests load everything exactly as the game
+does.
+
+### What reloads while the game runs (Dev)
+
+| Change | Live? |
+|---|---|
+| Lua scripts (`assets/scripts`) | yes. The server reloads a changed file within a second; that file's old state is dropped |
+| UI screens and theme (`assets/ui`) | yes |
+| Block textures, and a block's `textures` mapping | yes |
+| Models and clips | yes |
+| Everything else in `assets/data`, and stamps | **no**: restart the server and the client (it's part of the content hash) |
+
+## 4. Lua scripting reference
+
+### 4.1 Where scripts live and how they run
+
+| Path | Runs on | For |
+|---|---|---|
+| `assets/scripts/*.lua` | server, at start, in name order | event handlers (`bq.events.on`) |
+| `assets/scripts/abilities`, `affixes`, `bosses`, `dungeons`, `gear` | server, when data names them | hook modules (a `script` field) |
+| `assets/scripts/client/` | client | UI-only hooks |
+| `assets/scripts/lib/` | wherever `bq.require` loads them | shared modules |
+
+**The sandbox:**
+- **Each file has its own globals.** Only the `bq` table is shared.
+- **Libraries:** `string`, `table`, `math`, `utf8`, `coroutine` and the base library (without
+  `dofile` and `loadfile`). There's no `io`, `os`, `package`, `debug` or `require`; use
+  `bq.require("scripts/lib/x")`.
+- **Limits:** 1,000,000 instructions per call and 64 MB for the whole state. A runaway handler is
+  stopped with an error in the log, and the server keeps running.
+- **Errors** are caught per call and logged with the file and line.
+- **State:** a reload throws away a file's globals, so keep anything durable in the game (items,
+  statuses, the world), not in script variables. Boss scripts keep per-fight state in a table keyed
+  by creature id, which is fine because a reload only resets fights in progress.
+
+### 4.2 Server functions (`bq.*`)
+
+Ids are entity ids, the same numbers events and hooks pass you.
+
+| Function | Returns | Notes |
+|---|---|---|
+| `bq.log(text)` | — | server log, `[script]` channel |
+| `bq.version` | string | |
+| `bq.random()` / `bq.random(n)` | `[0, 1)` / integer `1..n` | seeded from the world seed |
+| `bq.events.on(name, fn)` | — | unknown event names are an error |
+| `bq.require(path)` | the module's value | VFS paths under `scripts/` only; cached |
+| `bq.player(id)` | `{id, name, x, y, z, stats}` or `nil` | |
+| `bq.give(id, item, n [, variant])` | count that didn't fit | errors for unknown items |
+| `bq.take(id, item, n)` | `true` if exactly `n` were removed | |
+| `bq.count(id, item)` | number | |
+| `bq.hasAffix(id, affix)` | equipped pieces with it | |
+| `bq.message(id, text)` | — | a toast for that player |
+| `bq.item(id)` | `{id, name, category, max_stack}` or `nil` | |
+| `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z}` or `nil` | players and creatures |
+| `bq.damage(src, dst, amount [, "physical"\|"magic"])` | amount dealt | 0..100000; can't be blocked |
+| `bq.heal(src, dst, amount)` | amount healed | 0..100000 |
+| `bq.applyStatus(dst, status [, caster])` | `true` if applied | unknown status is an error |
+| `bq.removeStatus(dst, status)` | `true` if removed | |
+| `bq.purge(id [, harmful = true])` | statuses removed | |
+| `bq.hasStatus(id, status)` | boolean | |
+| `bq.entitiesInRadius(id, radius [, "enemy"\|"ally"\|"any"])` | `{ids}` | relative to `id`; radius ≤ 30; same realm |
+| `bq.knockback(id, from, strength)` | — | creatures only; strength ≤ 12 |
+| `bq.now()` | server seconds | |
+| `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | phase 1..16 | the boss frame shows it |
+| `bq.say(creature, text)` | — | a yell to its realm, ≤ 160 characters |
+| `bq.spawnCreature(id, x, y, z [, summoner])` | entity id | an add in the summoner's realm and room; ≤ 400 creatures per realm |
+| `bq.summons(creature)` | `{ids}` | its living adds |
+| `bq.markers(entity, prefix)` | `{ {x, y, z, tag} }` | dungeon markers of its instance whose tag starts with `prefix` |
+| `bq.playersNear(entity, radius)` | `{ids}` | living players in its realm, radius ≤ 80 |
+| `bq.telegraph(caster, ability, x, y, z)` | `true` | a `ground_aoe` lands there after its delay; ≤ 60 m, 64 pending per realm |
+
+### 4.3 Events (`bq.events.on`)
+
+Events are notifications, dispatched after each simulation step in the order they happened.
+To change an outcome, use a hook (4.4). `OnChat` is the one exception.
+
+| Event | Payload | When |
+|---|---|---|
+| `OnItemGathered` | `player, item, count, node, x, y, z` | per drop, after a gather |
+| `OnItemCrafted` | `player, item, recipe, station, kind` (`refine`, `part`, `assemble`, `upgrade`, `affix`) | after each craft |
+| `OnClassLevelUp` | `player, class, level` | per level gained |
+| `OnCreatureKilled` | `player` (0 = nobody), `creature, x, y, z` | a creature dies |
+| `OnPlayerDied` | `player, killer` | a player dies |
+| `OnAbilityCast` | `player` or `creature`, `ability, target` | an ability goes off |
+| `OnDungeonEntered` | `player, dungeon, instance` | a player arrives in an instance |
+| `OnRoomCleared` | `dungeon, instance, room` | a room's last creature dies |
+| `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts |
+| `OnBossDefeated` | `dungeon, instance, boss` | the boss dies |
+| `OnDungeonCleared` | `dungeon, instance` | after the boss |
+| `OnNpcInteracted` | `player, npc` | a merchant's window opens |
+| `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |
+| `OnDuelEnd` | `winner` ("" = none), `reason, a, b` | a duel ends |
+| `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
+| `OnPOIDiscovered` | — | reserved, never fired |
+
+```lua
+-- assets/scripts/first_kill.lua: an event handler
+bq.events.on("OnCreatureKilled", function(e)
+  if e.player ~= 0 and e.creature == "wolf" then
+    bq.message(e.player, "A wolf falls. Its pelt might be worth something.")
+  end
+end)
+```
+
+### 4.4 Hook modules
+
+A hook module is a script that **returns a table of functions**. The data names it with
+`"script": "assets:/scripts/..."`. The server calls a hook when it exists and ignores the
+missing ones. `ctx` describes the situation. `values` holds the numbers a hook may change.
+
+| Module (named by) | Hook | When | `ctx` | `values` / return |
+|---|---|---|---|---|
+| gear (`gear.script`), affix (`affixes.script`) | `modifyStats(ctx, stats)` | the wearer's stats are recomputed | `gear, upgrade` | change `stats.<name>` |
+| | `gatherTime(ctx, values)` | a gather starts | `player, item, node, tool` | `values.seconds` |
+| | `onGather(ctx, values)` | per drop, before it's given | same | `values.count` |
+| | `onDamageDealt(ctx, values)` | the wearer deals direct damage | `player, target, ability` | `values.amount` (read) |
+| | `tooltip(ctx)` | the client shows a tooltip | | return a string or a list |
+| ability (`abilities.script`) | `canCast(ctx)` | before anything is spent | `player, ability` | return `{ "reason" }` to refuse |
+| | `onCast(ctx, values)` | it goes off | `player, ability, target` | `values.x/y/z` aim point |
+| | `modifyDamage(ctx, values)` | per target, before the hit | same | `values.power`, `values.coeff` |
+| | `onHit(ctx, values)` | per target, after the hit | same | `values.amount` |
+| creature (`creatures.script`) | `onAggro(ctx)` | it starts fighting | `creature, id, phase, health` (0..1), `target` | |
+| | `onTick(ctx)` | every 0.5 s while alive | same | |
+| | `onDamaged(ctx)` | it takes damage | `+ source, amount` | |
+| | `onDeath(ctx)` | it dies | `+ killer` | |
+| | `chooseAbility(ctx)` | it could cast | `+ target` | `{ "ability_id" }`, `{ "none" }`, or nothing for the weighted pick |
+| dungeon (`dungeons.script`) | `onBossPulled`, `onEncounterReset`, `onRoomCleared`, `onCleared` | encounter moments | `dungeon, instance` | |
+
+Players are passed as `player` and creatures as `creature`; both are entity ids. **Status
+scripts:** a status's `script` is loaded, but no status hooks are called yet. Use
+ability hooks and the status fields (ticks, absorbs, reflect) instead.
+
+### 4.5 Three complete examples
+
+**A gear hook** that changes stats and adds a tooltip line:
+
+<!-- example: assets:/scripts/gear/sword.lua -->
+```lua
+-- Sword: well-balanced blades swing faster once upgraded.
+-- Hooks are called by the server (and the client's stat preview) for equipped gear.
+return {
+  modifyStats = function(ctx, stats)
+    if ctx.upgrade >= 3 then
+      stats.attack_speed = (stats.attack_speed or 0) + 0.1
+    end
+  end,
+  tooltip = function(ctx)
+    return { "Balanced: +0.1 attack speed at +3 or higher" }
+  end,
+}
+```
+
+**An ability hook** that reacts when the ability goes off:
+
+<!-- example: assets:/scripts/abilities/riposte.lua -->
+```lua
+-- Riposte: parrying also steadies you. When you start a riposte below half health, it heals you
+-- for 10% of your maximum health. onCast(ctx, values): ctx = { player, ability, target }.
+return {
+  onCast = function(ctx, values)
+    local me = bq.entity(ctx.player)
+    if me and me.health < me.max_health * 0.5 then
+      bq.heal(ctx.player, ctx.player, me.max_health * 0.1)
+    end
+  end,
+}
+```
+
+**An affix that heals from damage dealt**, using a rune (5.5) to put it on gear:
+
+<!-- example: assets:/scripts/affixes/lifedrinker.lua -->
+```lua
+-- Lifedrinker (dropped by the Bone Warden): heals the wearer for 8% of the damage they deal.
+-- onDamageDealt(ctx, values): ctx = { player, target, ability }, values = { amount }.
+return {
+  onDamageDealt = function(ctx, values)
+    if values.amount > 0 then
+      bq.heal(ctx.player, ctx.player, values.amount * 0.08)
+    end
+  end,
+  tooltip = function(ctx)
+    return { "Heals you for 8% of the damage you deal" }
+  end,
+}
+```
+
+For a boss with phases, adds and telegraphed attacks, read
+`assets/scripts/bosses/bone_warden.lua` (67 lines, commented) beside [DUNGEONS.md](DUNGEONS.md).
+
+## 5. Recipes
+
+**Rules for every data file:**
+- **Ids** are lowercase `snake_case` and unique within their kind.
+  - Items, parts and gear share one id space.
+  - Ids of creatures, abilities, statuses, classes, gear, parts and materials must also not collide
+    on their 32-bit hash. The loader says "rename one" when they do.
+- **Colours** are `"#RRGGBB"` or `"#RRGGBBAA"`.
+- **Stat maps** (`stats`, `flat`, `percent`, `bonus`, `per_level`) are `{ "stat_name": number }`,
+  using the stat names in [8.1](#81-gamejson).
+- **A field you leave out takes its default.** The tables give each default. Unknown keys are
+  ignored, so check spelling against the tables: a misspelt key quietly keeps its default.
+
+### 5.1 Block types
+
+**Goal:** a new block you can use in stamps, worldgen and recipes. **Example:** `slate`.
+
+**Steps:**
+1. Add the block to `assets/data/blocks/core.json`, or to a new file in `data/blocks/`. Give it the
+   next free `id` (the highest id in use, plus one).
+2. Add its textures in `assets/textures/blocks/` ([ART_GUIDE.md](ART_GUIDE.md#2-block-textures)).
+3. Use it: in a stamp (the Stamp Builder lists every block), as a biome's `surface` or a feature
+   ([8.2](#82-worldgen)), as a recipe `station`, or as a gather node.
+4. Restart the server and the client, and run `scripts\run_tests.ps1`.
+
+<!-- example: assets:/data/blocks/core.json#slate -->
+```json
+{ "id": 63, "name": "slate", "debug_color": "#4E555E", "tint_noise": 0.05,
+  "textures": { "top": "slate_top", "sides": "slate", "bottom": "slate" } }
+```
+
+**Fields** (`{ "blocks": [ ... ] }`):
+
+| Field | Type | Default | Notes / errors |
+|---|---|---|---|
+| `id` | integer, required | | the material id stored in every voxel: **never renumber a shipped block**, because saved worlds and stamps use it. Must be below 4095 ("id must be below 4095") and unique |
+| `name` | string, required | | unique; what stamps, recipes, drops and other data refer to |
+| `solid` | bool | `true` | collides with players and creatures |
+| `allow_partial` | bool | `true` | may be a 25 / 50 / 75 % block (terrain, stamps) |
+| `allow_ramp` | bool | `true` | may be a ramp or corner |
+| `render` | `cube`, `post`, `cross`, `none` | `cube` (`none` for id 0) | `post`: a thin post (`post_size`); `cross`: two crossed quads (plants) |
+| `post_size` | `[width, height]` m | `[0.2, 0.7]` | `post` blocks |
+| `debug_color` | colour | magenta | drawn where there's no texture; also the map colour |
+| `tint_noise` | 0..0.5 | 0.08 | per-voxel brightness variation |
+| `textures` | object | none | face → texture id ([ART_GUIDE.md](ART_GUIDE.md#2-block-textures)) |
+| `light` | `{color [r,g,b], radius 0..32, intensity, flicker 0..1}` | `[1, 0.8, 0.5]`, 8, 1, 0 | makes the block a point light |
+| `replaceable` | bool | `false` | decoration: raycasts pass through, props replace it; must not be `solid` |
+| `gather` | object | none | a gatherable node (below) |
+| `loot` | `{table, opened, refill_seconds = 600}` | none | a chest: E rolls `table` (a loot table id) and the block becomes `opened` |
+
+**A gatherable node** adds `gather`. Iron ore needs a pick, gives 1–2 ore, and turns to stone for
+five minutes:
+
+<!-- example: assets:/data/blocks/core.json#iron_ore -->
+```json
+{ "id": 25, "name": "iron_ore", "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
+  "textures": { "all": "stone_generic_ore_crystalline" },
+  "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true,
+              "depleted": "stone", "regrow_seconds": 300 } }
+```
+
+| `gather` field | Type | Default | Notes |
+|---|---|---|---|
+| `drops` | `[{item, min = 1, max = min, chance = 1}]`, required | | `min ≤ max ≤ 64`, `0 < chance ≤ 1`; items must exist |
+| `seconds` | 0..60 | 1.5 | base time at `gather_speed` 1 |
+| `depleted` | block name | `"air"` | what the node becomes |
+| `regrow_seconds` | ≥ 0 | 120 | 0 = never grows back |
+| `tool` | `"pick"`, `"axe"` | `""` | halves the time |
+| `tool_required` | bool | `false` | without the tool it can't be gathered |
+
+**Stations and props:** a crafting station is a plain block (`workbench`, `forge`, `runeforge`).
+A recipe names it in `station`. To let players carry and place one, add an item with
+`"category": "prop", "place_block": "<block>"` (5.5).
+
+**How to test it:**
+- `play_test.bat`, then `--only-stamp <a stamp that uses it>` ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps)).
+- **F3 → Connection and assets** counts the atlas tiles.
+- Textures hot-reload; the block itself needs a restart.
+
+**Common mistakes:**
+
+| Mistake | Error or symptom |
+|---|---|
+| reusing an id | `slate: duplicate id` |
+| a name another block has | `slate: duplicate name` |
+| `"solid": true` with `"replaceable": true` | `replaceable blocks must not be solid` |
+| a texture key that doesn't exist (`"side"`) | `unknown textures key 'side' (all, sides, top, bottom, north, south, east, west, slope)` |
+| a texture file that doesn't exist | no error: the face shows the magenta/black checker, and the client log warns |
+| a stamp shape the block doesn't allow | the stamp fails to load, naming the voxel |
+
+### 5.2 Creatures and AI
+
+**Goal:** a creature that spawns in the world, fights, animates and drops loot. **Example:**
+`wolf`.
+
+**Steps:**
+1. **Model and clips:** make `models/wolf.bqmodel` and `animations/wolf/*.bqanim` in the Editor
+   ([ART_GUIDE.md](ART_GUIDE.md#4-models)).
+2. **The creature:** add it to `assets/data/creatures/creatures.json`.
+3. **Its loot table:** add one to `assets/data/loot/` (5.3).
+4. **Where it spawns:** a spawn table in `assets/data/spawns/`, named by a stamp's `mob_spawn`
+   marker. Dungeons spawn from their room stamps.
+5. **Optionally**, abilities (5.6) and a creature `script` (4.4).
+6. Restart, run the tests, then spawn it with **F3 → Dev commands**.
+
+<!-- example: assets:/data/creatures/creatures.json#wolf -->
+```json
+{ "id": "wolf", "model": "wolf", "clips": ["wolf"], "name": "Wolf", "level": 2,
+  "health": 90, "armor": 5, "damage": 9,
+  "attack_range": 1.8, "attack_arc": 90, "windup": 0.45, "attack_interval": 1.6,
+  "move_speed": 5.0, "aggro_radius": 14, "leash_radius": 32,
+  "xp": 40, "respawn_seconds": 30, "loot": "wolf_drops",
+  "size": [0.6, 0.9, 1.2], "color": "#7B7F86" }
+```
+
+**Why `"clips": ["wolf"]`:** without it, the wolf would look in `animations/wolf/` and then in
+`animations/humanoid/`. Humanoid clips such as `jump` don't fit a wolf's nodes. Listing only its
+own folder makes a missing clip use the wolf's own stand-in instead ([ART_GUIDE.md](ART_GUIDE.md#5-animations)).
+
+**Fields** (`{ "creatures": [ ... ] }`):
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id` | string, required | | |
+| `name` | string | id | shown on the nameplate |
+| `level` | ≥ 1 | 1 | |
+| `health` | > 0 | 100 | |
+| `armor`, `ward` | number | 0 | physical / magic mitigation |
+| `damage` | number | 5 | per basic attack, physical |
+| `attack_range` | m | 2.2 | |
+| `attack_arc` | degrees | 100 | |
+| `windup` | ≥ 0.1 s | 0.6 | the telegraph before the hit lands; the `attack` clip is fitted to it |
+| `attack_interval` | ≥ `windup` s | 2.0 | |
+| `move_speed` | m/s | 3.5 (0 for dummies and npcs) | 0 = never moves |
+| `aggro_radius`, `leash_radius` | m | 12, 30 | notices players within aggro **that it can see** (blocks in between hide them, so creatures in a closed den notice you through its entrance); gives up past leash from home |
+| `xp` | integer | 0 | XP for the killer's class |
+| `respawn_seconds` | s | 20 | |
+| `loot` | loot table id | `""` | rolled on death |
+| `ai` | `melee`, `ranged`, `caster`, `support` | `melee` | below |
+| `abilities` | `[{id, weight = 1, min_range = 0, below_health = 1}]` | `[]` | cast through the player ability pipeline |
+| `preferred_range`, `flee_range` | m | 12, 4 | `ranged` / `caster` |
+| `spell_power`, `healing_power` | number | 0 | |
+| `patrol_radius` | m | 0 | wander around home when idle |
+| `elite`, `boss` | bool | `false` | nameplate and boss frame |
+| `script` | path | `""` | creature hooks ([4.4](#44-hook-modules)) |
+| `size` | `[x, y, z]` m | `[0.8, 1.9, 0.8]` | the hitbox, and the box drawn when there's no model |
+| `color` | colour | `#8A6A4A` | the fallback box colour |
+| `model` | model id | `""` | `assets:/models/<id>.bqmodel`; must load |
+| `scale` | > 0 | 1 | multiplies the model |
+| `clips` | `[folder, ...]` | the model's folder, then `humanoid` | folders in `assets:/animations/`; the first folder with a clip name wins |
+| `dummy`, `reset_after`, `hits_back` | bool, s, bool | `false`, 8, `false` | training dummies |
+| `npc` | bool | `false` | townsfolk: no AI, can't be hurt (vendors) |
+
+**AI kinds:**
+
+| `ai` | Behaviour |
+|---|---|
+| `melee` | runs in and swings |
+| `ranged` | keeps about `preferred_range` away and backs off inside `flee_range` |
+| `caster` | like ranged, casting its abilities |
+| `support` | heals or buffs hurt allies (`below_health` checks the ally) |
+
+Creatures that spawn from the same POI form one aggro group: pull one and its packmates come too.
+Paths, leashing and threat are covered in [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md).
+
+**Spawn tables** (`{ "spawn_tables": [ ... ] }`). A stamp's `mob_spawn` marker names one by its
+tag. The outpost and the wolf den use this one:
+
+<!-- example: assets:/data/spawns/spawns.json#wolf -->
+```json
+{ "id": "wolf", "count": [2, 3], "spread": 3.0,
+  "entries": [ { "creature": "wolf" } ] }
+```
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id` | string, required | | the marker tag |
+| `entries` | `[{creature, weight = 1}]`, required | | creatures must exist |
+| `count` | n or `[min, max]`, 1..12 | 1 | creatures per marker |
+| `spread` | m | 2 | around the marker |
+| `respawn_seconds` | s | the creature's own | |
+
+**How to test it:**
+- **F3 → Dev commands → Spawn in front of you** lists every creature.
+- **F3 → View → Creature nav paths** draws where creatures walk (the server needs `--debug-paths`,
+  which `play_test.bat` sets).
+- To fight a creature where it really spawns: `Client --no-connect --spawn-stamp wolf_den` logs
+  the nearest den's position; then join a server run with `--allow-debug-spawn` using
+  `--spawn x,z` about 20 m from it. (`--only-stamp` and `--spawn-stamp` are offline only, so they
+  show the den without its wolves.)
+
+**Common mistakes:**
+
+| Mistake | Error or symptom |
+|---|---|
+| `windup` longer than `attack_interval` | `creature wolf: health > 0, level >= 1, windup >= 0.1 s and attack_interval >= windup required` |
+| a loot table id that doesn't exist | `creature wolf: unknown loot table 'wolf_drop'` |
+| a model file that isn't there | `creature wolf: model 'wolf' not found (assets:/models/wolf.bqmodel)` |
+| a spawn entry naming a creature that doesn't exist | `spawn table wolf: unknown creature 'wolves'` |
+| a stamp's `mob_spawn` tag with no spawn table | `stamp wolf_den: mob_spawn tag 'wolves' names no spawn table (assets:/data/spawns)` |
+| a non-humanoid with the default `clips` | it slides around in its rest pose, because the humanoid clips don't bind |
+| `size` much bigger than the model | players hit it where nothing is drawn |
+
+### 5.3 Loot tables
+
+`{ "loot_tables": [ ... ] }` in `assets/data/loot/`. Creatures use them through `loot`, chests
+through the chest block's `loot.table`, and dungeons through `rewards`.
+
+<!-- example: assets:/data/loot/creatures.json#wolf_drops -->
+```json
+{ "id": "wolf_drops", "rolls_min": 1, "rolls_max": 2, "gold": [1, 4],
+  "entries": [
+    { "item": "wolf_pelt", "min": 1, "max": 2, "weight": 6 },
+    { "item": "hide",      "min": 1, "max": 1, "weight": 3 },
+    { "item": "bone_dust", "min": 1, "max": 1, "weight": 1 }
+  ] }
+```
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id` | string, required | | |
+| `rolls_min`, `rolls_max` | 0..16 | 1, `rolls_min` | how many entries are picked |
+| `entries` | `[{item, variant, min = 1, max = min, weight = 1}]`, required | | picked by weight; `variant` (a material id) makes `item` a part of that material |
+| `gold` | `[min, max]` | none | |
+
+**Error:** `loot table wolf_drops: unknown item 'wolf_pelts'`.
+
+### 5.4 Crafting recipes and stations
+
+**There are five crafting actions.** Only refining is data: a recipe turns inputs into outputs.
+The other four are fixed rules that work for every part, gear template and material in the data:
+
+| Action | Station | Rule |
+|---|---|---|
+| Refine | the recipe's `station` (or none) | inputs → outputs |
+| Craft part | `workbench` | part + material → `part:material`, costs `part.cost` × the material's item |
+| Assemble | `workbench` | gear template + one part per required slot → a new gear piece |
+| Upgrade | `forge` | +1 level (max 5), costs `2 + level` × the first part's material item |
+| Affix | `runeforge` | consumes a rune; ≤ 2 affixes, no duplicates, respects the affix's `slots` |
+
+A station must be within 4 blocks of the player. Recipes are always known: there are no recipe
+unlocks. The crafting screen (**C**) greys out what you can't make.
+
+**Example:** two wolf pelts make one wolf leather at a workbench.
+
+<!-- example: assets:/data/items/recipes.json#wolf_leather -->
+```json
+{ "id": "wolf_leather", "name": "Wolf Leather", "station": "workbench",
+  "inputs": [ { "item": "wolf_pelt", "count": 2 } ], "outputs": [ { "item": "wolf_leather", "count": 1 } ] }
+```
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id` | string, required | | |
+| `name` | string | id | |
+| `station` | block name | `""` (by hand) | |
+| `inputs`, `outputs` | `[{item, count = 1}]`, required | | items must exist (not parts or gear) |
+
+**Errors:** `recipe 'wolf_leather': unknown input 'wolf_pelts'`, `unknown station block
+'work_bench'`, `needs inputs and outputs`.
+
+**Testing:** `play_test.bat` gives you the starter kit and puts stations at spawn. Open **C**, and
+watch for `OnItemCrafted` in the server log if a script listens.
+
+### 5.5 Items and gear
+
+**How the sections fit together:**
+
+```
+item (a stack)  ──supplies──▶  material  ──makes──▶  part:material  ──fills a slot of──▶  gear
+rune (an item)  ──applies──▶   affix (on gear)
+prop (an item)  ──places──▶    block (a station, campfire, lantern)
+```
+
+**Example, the craftable chain:**
+1. Wolves drop `wolf_pelt`.
+2. The `wolf_leather` recipe (5.4) refines pelts into the `wolf_leather` item.
+3. The `wolf_leather` material, category `hide`, makes any part that accepts hide.
+4. The new `hide_wrap` part is a leather grip with its own model. The sword's `hilt` slot accepts
+   it as well as the wooden `hilt`.
+
+<!-- example: assets:/data/items/items.json#wolf_pelt -->
+```json
+{ "id": "wolf_pelt", "icon": "pawprint", "name": "Wolf Pelt", "category": "material", "color": "#7B7F86" }
+```
+
+<!-- example: assets:/data/items/items.json#wolf_leather -->
+```json
+{ "id": "wolf_leather", "icon": "hood", "name": "Wolf Leather", "category": "refined", "color": "#5E5A55" }
+```
+
+<!-- example: assets:/data/items/materials.json#wolf_leather -->
+```json
+{ "id": "wolf_leather", "name": "Wolf Leather", "category": "hide", "tier": 2, "multiplier": 1.2, "color": "#5E5A55", "item": "wolf_leather",
+  "bonus": { "attack_speed": 0.05 } }
+```
+
+<!-- example: assets:/data/items/parts.json#hide_wrap -->
+```json
+{ "id": "hide_wrap", "model": "parts/hide_wrap", "icon": "plain-dagger", "name": "Hide Wrap", "categories": ["hide"], "cost": 2,
+  "stats": { "attack_speed": 0.15 },
+  "visuals": [ { "attach": "hand_r", "offset": [0, 0, 0], "size": [0.08, 0.24, 0.08] } ] }
+```
+
+Then add `"hide_wrap"` to the sword's `hilt` slot: `{ "name": "hilt", "accepts": ["hilt",
+"hide_wrap"] }`. **Never remove a slot or rename one in a shipped gear template.** Saved gear
+refers to its slots by name. Adding parts to `accepts` is safe.
+
+**`items`** (stackable):
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id`, `name` | string | name = id | |
+| `category` | `material`, `refined`, `rune`, `prop`, `misc` | `misc` | |
+| `max_stack` | 1..999 | 64 | |
+| `color` | colour | | the slot colour |
+| `icon` | RPG Awesome name | `""` | without `ra-`; the list is `assets/ui/icons.json`; `test_ui` fails on a name the font lacks |
+| `value` | gold | by category | vendors' price base |
+| `affix` | affix id | | runes |
+| `place_block` | block name | | props |
+
+**`materials`**:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id`, `name` | string | name = id | |
+| `category` | `metal`, `wood`, `hide`, `cloth`, `gem`, `relic` | required | parts list the categories they accept |
+| `tier` | 1..5 | 1 | |
+| `multiplier` | > 0 | 1 | × part stats |
+| `color` | colour | | parts made of it are drawn in it |
+| `bonus` | stat map | | added per part |
+| `item` | item id | `""` | the stack that supplies one unit |
+
+**`parts`**:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id`, `name` | string | name = id | |
+| `categories` | material categories, ≥ 1 | required | |
+| `cost` | ≥ 1 | 1 | material units |
+| `stats` | stat map | | × material multiplier |
+| `icon` | RPG Awesome name | | |
+| `model` | model id | `""` | drawn on `socket` in the material's colour ([ART_GUIDE.md](ART_GUIDE.md#4-models)) |
+| `socket` | socket name | the first `visuals` attach point, else `hand_r` | |
+| `visuals` | `[{attach, size, offset, shade}]` | | fallback boxes when there's no model |
+
+**`gear`**:
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id`, `name` | string | name = id | |
+| `slot` | `weapon`, `offhand`, `helm`, `chest`, `legs`, `boots`, `ring`, `amulet` | required | |
+| `parts` | `[{name, accepts: [part ids], optional = false}]`, ≥ 1 | required | |
+| `stats` | stat map | | |
+| `tool` | `pick`, `axe` | `""` | gathering tool kind |
+| `weapon` | `melee`, `bow`, `staff`, `shield` | | abilities can require a kind |
+| `script` | path | | gear hooks ([4.4](#44-hook-modules)) |
+| `icon` | RPG Awesome name | | |
+
+**`affixes`**: `id`, `name`, `flat` and `percent` stat maps, `glow` colour (the wearer lights up
+with `light_radius`), `script`, and `slots` (the gear slots it may go on). Pair each affix with a
+rune item: `{"category": "rune", "affix": "<id>"}`.
+
+**The stat formula:**
+
+```
+gear   = (gear.stats + Σ parts (part.stats × material.multiplier + material.bonus)) × (1 + 0.08 × upgrade)
+         + Σ affix.flat
+player = (game.json player_stats + class stats + Σ gear) × (1 + Σ affix.percent)
+         then the modifyStats hooks of equipped gear and affixes
+```
+
+**How to test it:**
+- `play_test.bat gear` equips a full set.
+- The inventory (**I**) shows base and final stats.
+- The crafting screen's Assemble tab previews stats live.
+- A part's model hot-reloads on everyone's gear.
+
+**Common mistakes:**
+
+| Mistake | Error or symptom |
+|---|---|
+| an item, part or gear id used twice | `part 'hide_wrap': duplicate id` |
+| a gear slot accepting an unknown part | `gear 'sword' slot 'hilt': unknown part 'hidewrap'` |
+| a material whose `item` doesn't exist | `material 'wolf_leather': unknown item 'wolf_leathr'` |
+| a part with no categories | `part hide_wrap: needs at least one material category` |
+| a part model that isn't there | `part hide_wrap: model 'parts/hide_wrap' not found (...)` |
+
+### 5.6 Abilities and classes
+
+**An ability** is data in `assets/data/abilities/*.json` with an optional script. The server
+checks range, line of sight, resource, cooldown, the global cooldown, `weapon` and the script's
+`canCast` before anything is spent. Creatures cast through the same pipeline.
+
+```
+raw       = power + coeff × (damage | spell_power | healing_power)
+crit      = roll < crit_chance  ->  raw × 1.5
+mitigated = raw × damage_done × (1 - resist / (resist + 50 + 10 × attacker level)) × damage_taken
+            resist = armor (physical) or ward (magic); heals skip mitigation
+blocked   = mitigated × (1 - block_power)   physical, defender blocking and facing the attacker
+shields   = absorb statuses soak what's left before health
+```
+
+Example, the fighter's Charge: a dash that dazes what it hits, with a `canCast` script that
+refuses when no enemy is near:
+
+<!-- example: assets:/data/abilities/fighter.json#charge -->
+```json
+{ "id": "charge", "icon": "player-dodge", "name": "Charge", "kind": "dash", "resource": "stamina", "cost": 20, "cooldown": 14,
+  "dash_distance": 8, "range": 10, "power": 6, "coeff": 0.5, "statuses": ["dazed"], "script": "assets:/scripts/abilities/charge.lua",
+  "color": "#D07030", "description": "Rush forward and slam into the enemies you reach, dazing them." }
+```
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `id`, `name`, `description`, `icon` | string | | `icon` for the action bar |
+| `kind` | `melee_arc`, `projectile`, `ground_aoe`, `self`, `targeted`, `dash`, `self_aoe` | required | |
+| `targets` | `enemy`, `ally`, `self` | `self` for `self`, else `enemy` | |
+| `resource` | `stamina`, `mana`, `none` | `none` | |
+| `cost`, `cooldown` | ≥ 0 | 0 | |
+| `global_cooldown` | bool | `true` | |
+| `cast_time` | s | 0 | 0 = instant; the `cast` clip is fitted to it |
+| `channel`, `tick_interval` | s | 0, 0.5 (≥ 0.2) | channelled hits |
+| `range` | 0..60 m | 3 | |
+| `arc` | degrees | 90 | `melee_arc` |
+| `radius` | m | 0 | required for area kinds |
+| `delay` | s | 0 | `ground_aoe` telegraph |
+| `speed`, `gravity` | 5..120 m/s, m/s² | 30, 0 | `projectile` |
+| `dash_distance` | 0..15 m | 0 | `dash` |
+| `power`, `coeff` | number | 0 | the formula above |
+| `damage_type` | `physical`, `magic` | `physical` | |
+| `heals` | bool | `false` | |
+| `threat` | number | 1 | aggro weight |
+| `statuses`, `self_statuses` | status ids | | applied to targets / the caster |
+| `weapon` | `melee`, `bow`, `staff`, `shield` | any | the equipped weapon kind it needs |
+| `script` | path | | ability hooks ([4.4](#44-hook-modules)) |
+| `color` | colour | | |
+| `anim` | clip name | `attack`, `shoot` or `cast` by kind | ([ART_GUIDE.md](ART_GUIDE.md#5-animations)) |
+
+**Errors:** `unknown kind`, `an area ability needs a radius`, `projectile speed must be 5..120
+m/s`, `cost, cooldown and cast times must be >= 0 and range 0..60 m`, `unknown status`.
+
+**Classes** (`assets/data/classes/classes.json`) form a tree. Tier 1 classes (Fighter, Mage,
+Healer) branch into tier 2 specializations at `spec_level`. A class grants abilities at levels.
+
+| Field | Type | Default | Notes |
+|---|---|---|---|
+| `progression.level_cap` | 2..100 | 20 | |
+| `progression.spec_level` | 2..cap | 10 | tier 2 unlocks here |
+| `progression.global_cooldown` | s | 1 | |
+| `progression.xp_to_next` | `cap - 1` positive numbers | required with classes | XP to leave each level |
+| `id`, `name`, `description` | string | | |
+| `tier` | 1, 2, ... | 1 | |
+| `parent` | class id | | tier 2+: one tier lower |
+| `unlock_level` | ≥ `spec_level` for tier 2+ | 1 | |
+| `resource` | `stamina`, `mana`, `none` | `stamina` | |
+| `color` | colour | | |
+| `stats`, `per_level` | stat maps | | stats at level 1, and added per level above 1 |
+| `abilities` | `[{level = 1, ability}]` | | granted at that level |
+
+**Testing:**
+- Use the F3 Dev commands **+1 level**, **Level 10** and **Level 20**.
+- `play_test.bat`'s combat arena puts dummies near spawn. The sparring dummy hits back.
+
+### 5.7 Other systems
+
+**Statuses** (`assets/data/statuses`, `{ "statuses": [ ... ] }`), applied by abilities, scripts or
+other statuses:
+
+| Field | Default | Notes |
+|---|---|---|
+| `id`, `name`, `description` | | |
+| `harmful` | `true` | purges and the UI use it |
+| `duration` | 5 | 0..600 s |
+| `flat`, `percent` | | stat maps while active (per stack); `damage_done` and `damage_taken` scale damage |
+| `tick_interval`, `tick_power`, `tick_coeff`, `tick_type`, `tick_heals` | 0, 0, 0, `magic`, `false` | damage or healing over time; interval 0 or ≥ 0.25 s |
+| `stacking`, `max_stacks` | `refresh`, 1 | `refresh`, `stack` or `per_caster`; 1..20 stacks |
+| `stun`, `root`, `silence`, `taunt`, `invulnerable` | `false` | |
+| `absorb`, `absorb_coeff` | 0 | a shield, plus × the caster's spell or healing power |
+| `reflect` | 0 | 0..2 of the direct damage taken, sent back |
+| `color` | | |
+| `script` | | loaded, but no status hooks are called yet ([4.4](#44-hook-modules)) |
+
+<!-- example: assets:/data/statuses/statuses.json#bleeding -->
+```json
+{ "id": "bleeding", "name": "Bleeding", "duration": 6, "tick_interval": 1, "tick_power": 3, "tick_coeff": 0.25, "tick_type": "physical",
+  "stacking": "stack", "max_stacks": 3, "color": "#A01818", "description": "Losing health every second (stacks 3 times)." }
+```
+
+**Vendors** (`assets/data/vendors`, `{ "vendors": [ ... ] }`):
+- `id`, `name`.
+- `creature`: an `npc` creature, required.
+- `sells`: `[{item, variant, count = 1, price = 0, stock = -1}]`, at most 48.
+- `buys`: item categories, from `material`, `refined`, `rune`, `prop`, `misc`, `part`, `gear`.
+- `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
+
+To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id as its tag.
+`--dev-vendors` puts every merchant at spawn. Prices and trading are covered in
+[SOCIAL.md](SOCIAL.md).
+
+**Dungeons** (`assets/data/dungeons/<id>.json`):
+
+| Field | Notes |
+|---|---|
+| `id`, `name`, `level`, `max_players` | |
+| `rooms` `{min, max}`, `treasure_rooms` | rooms in a layout, the entrance, boss and treasure included |
+| `pool` | room stamp ids per role |
+| `wall_block`, `chest_block`, `portal_block`, `barrier_block` | the blocks used for walls, chests, portals and the boss seal |
+| `boss` | the creature whose death clears it |
+| `rewards` | loot tables every player rolls when the boss dies |
+| `script` | dungeon hooks ([4.4](#44-hook-modules)) |
+
+- **Rooms** are stamps of type `dungeon_room` ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps)).
+- **The entrance** is an overworld stamp with a `dungeon_portal` marker tagged with the dungeon id.
+- **Testing:** `--dungeon-portal crypt` puts a portal at spawn. The client's `--dungeon <room>`
+  walks a layout offline.
+- **Layouts and encounters:** [DUNGEONS.md](DUNGEONS.md).
+
+**UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
+binds to game state. They hot-reload in Dev. See [GAME_UI.md](GAME_UI.md).
+
+**Not built yet: world events.** Nothing fires timed world events today. A design would emit a new
+event from the server tick through the event bus (`OnPOIDiscovered` is reserved for that kind of
+hook), and use `bq.spawnCreature` and `bq.say` from a handler. See [6](#6-engine-extension-points).
+
+## 6. Engine extension points
+
+When data and Lua aren't enough, these are the places to change C++. Every change needs a test in
+`src/tests` (doctest). The loopback tests run a real server and bots in one process.
+
+| To add | Change | Also |
+|---|---|---|
+| a data field | the loader (`items/ItemData.cpp`, `combat/CombatData.cpp`, `schema/Definitions.cpp`), its validation, and the `*Def` struct | the field table in this guide; a shipped-data test |
+| a Lua function | `bq.set_function` in `sim/GameServer{Items,Abilities,Dungeons}.cpp` | the table in [4.2](#42-server-functions-bq); `test_guides` checks it's listed |
+| an event | `sim/EventBus.h` (`GameEvent`) and its name in `EventBus.cpp`; emit it where it happens | the table in [4.3](#43-events-bqeventson); `test_guides` checks it's listed |
+| a hook | `callHook` / `creatureHook` at the call site | the table in [4.4](#44-hook-modules) |
+| a network message | `net/GameMessages.h`, then bump `kProtocolVersion` in `net/Protocol.h` | [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) |
+| a saved field | `persist/CharacterStore.cpp`, plus a migration in `migrate()` (it raises the database `user_version`) | [PERSISTENCE.md](PERSISTENCE.md) |
+| a clip role | `model/AvatarAnim.cpp` (`ClipRole`, `chooseBase`) | the clip table in [ART_GUIDE.md](ART_GUIDE.md#5-animations); `test_guides` checks it's listed |
+| a stamp marker type | `schema/Stamp.cpp` (`StampMarkerType`) and the server code that acts on it | the marker table in [ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps); `test_guides` checks it's listed |
+
+Build with `scripts\build.ps1`. Warnings are errors. `python scripts/format.py` formats C++.
+
+**The guides are tested.** `src/tests/test_guides.cpp` fails when the guides and the game drift
+apart: every block marked `<!-- example: assets:/PATH#ID -->` must equal the shipped entry (JSON
+by id, Lua by its whole text), the `bq.*` and event tables must list exactly what the server has,
+and the marker, clip and socket lists must match the code. When it fails, fix whichever side is
+wrong. Mark a new example the same way when it is copied from a shipped file.
+
+## 7. Troubleshooting
+
+| Symptom | Cause and fix |
+|---|---|
+| The server or client exits at start with `<file>: ...` | bad data: the message names the definition and the rule. Run `scripts\run_tests.ps1` to see it quickly |
+| "Content mismatch" when connecting | the client's `assets/data` or `assets/stamps` differ from the server's. Restart both after data changes; pull the same assets commit |
+| A script error in the server log (`[script] file:line: ...`) | the call was skipped and the game carried on. Fix the file; it reloads |
+| "instruction limit" in the log | a loop that doesn't end. The call was stopped |
+| A creature or gear part draws as a box | it has no `model`, or the client was started with `--box-avatars` |
+| A creature stands in its rest pose while moving | its `clips` folders don't have clips for its nodes (5.2) |
+| A face shows a magenta/black checker | its texture id doesn't exist (the client log warns) |
+| `scripts\cook.ps1` fails | it checks the same data plus every model and clip: the message names the file |
+| Changes don't appear | data and stamps need a restart; scripts, textures, models, clips and UI reload in Dev builds only |
+
+## 8. Appendix: game.json and worldgen
+
+### 8.1 game.json
+
+| Field | Default | Notes |
+|---|---|---|
+| `name` | `BlockQuest` | |
+| `protocol_version` | 1 | |
+| `default_port` | 27015 | |
+| `max_players` | 128 | |
+| `tick_rate` | 20 | Hz |
+| `world_seed` | 0 | |
+| `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
+| `player_stats` | below | base stats before gear and class |
+| `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
+| `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
+
+**Stat names** (base values): `move_speed` 1, `jump_power` 1, `gather_speed` 1, `light_radius` 0,
+`max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1, `max_stamina` 100, `max_mana` 100,
+`stamina_regen` 12, `mana_regen` 3, `spell_power` 0, `healing_power` 0, `crit_chance` 0.05,
+`block_power` 0.4, `ward` 0. Statuses also use `damage_done` and `damage_taken` (fractions:
+0.2 = 20 % more). Final values are clamped: `move_speed` 0.2–3, `jump_power` 0.5–2,
+`gather_speed` 0.1–10.
+
+### 8.2 Worldgen
+
+- **`data/worldgen/world.json`:** `sea_level`, `climate_scale`, `biome_blend`, `roll_scale`,
+  `detail_scale`, `ridge_scale`, `partial_max_slope`, `ramp_max_slope`, `stone`,
+  `poi_region_size`, `poi_density`, and `caves {enabled, scale, threshold, min_depth, floor_y}`.
+- **`data/worldgen/biomes.json`**, per biome: `name`, `climate`, `base_height`, `roll_amp`,
+  `detail_amp`, `ridge_amp`, `surface`, `subsurface`, `subsurface_depth`, `tree_density`,
+  `tree_log`, `tree_leaves`. The biome names are what stamps' `placement.biomes` use.
+- **`data/worldgen/features.json`:** `loot_chest_block`, and per feature `name`, `block`,
+  `placement` (`ground`, ...), `on`, `biomes`, `density`, `depth`.
+
+More detail is in [WORLDGEN.md](WORLDGEN.md). `scripts\world_preview.ps1` draws a map of where
+biomes and POIs land.

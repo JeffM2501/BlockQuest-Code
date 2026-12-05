@@ -104,7 +104,11 @@ Targets: a taunt wins, then highest threat (damage × ability threat), then the 
 `--arena-creatures N` adds a ring of N more for load tests; `--dev-commands` enables the
 SpawnCreature / SetLevel / ResetClass / ReturnToSpawn actions (Character window, P).
 
-## Client feedback (ImGui prototype)
+## Client feedback
+
+Drawn by the game UI since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is only for Dev debug
+windows.
+
 
 Player frame (health, stamina, mana, level, XP), target frame (the current target, framed; else
 what's under the cursor: health, cast, statuses, your DPS on dummies), target ring, head marker and

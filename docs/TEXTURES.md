@@ -1,7 +1,11 @@
-# Block Textures (Stage 3)
+# Block textures: the atlas
 
 Block textures are PNG files packed into one atlas at runtime. Meshes never store atlas
 coordinates (ADR-0012), so textures can change while the game runs without remeshing.
+
+**Painting a texture and giving it to a block** (the rules, the face keys, the slate example) is
+in [ART_GUIDE.md, section 2](ART_GUIDE.md#2-block-textures). This page covers how the game loads
+and draws them.
 
 ## Files and ids
 
@@ -67,11 +71,3 @@ Try it: with the client running, copy a 16×16 PNG to `textures/blocks/test.png`
 Changing which *blocks* exist, or their shapes, still needs a restart (that's world data, part
 of the content hash).
 
-## Art guide (draft)
-
-- 16×16, sRGB, straight alpha. Keep important detail away from the outer pixel row: edges are
-  extruded into the gutter.
-- Tile seamlessly in both directions: greedy meshing repeats one tile across large faces.
-- Side textures are read top-down: put the "top edge" (grass overhang, snow cap) in the top
-  rows; partial blocks show only the top part.
-- Plants: transparent background, alpha either 0 or 255 (cutout, no blending).

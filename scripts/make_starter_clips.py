@@ -38,12 +38,13 @@ def clip(name, length, loop, poses, events=(), ease="ease_in_out"):
         for pose in poses:
             t, nodes = pose[0], pose[1]
             e = pose[2] if len(pose) > 2 else ease
-            v = nodes.get(node, {}).get(ch, (0, 0, 0))
+            v = nodes.get(node, {}).get(ch, (1, 1, 1) if ch == "s" else (0, 0, 0))
             if ch == "r":
                 keys.append({"t": t, "e": list(v), "ease": e})
             else:
                 keys.append({"t": t, "v": list(v), "ease": e})
-        tracks.append({"node": node, "channel": "rotation" if ch == "r" else "position", "keys": keys})
+        channel = {"r": "rotation", "p": "position", "s": "scale"}[ch]
+        tracks.append({"node": node, "channel": channel, "keys": keys})
     return {"name": name, "length": length, "loop": loop, "tracks": tracks,
             "events": [{"t": t, "name": n, "tag": tag} for (t, n, tag) in events]}
 
@@ -203,6 +204,92 @@ def dummy_clips():
     ])}
 
 
+# ---- wolf (Stage 8 worked example, docs/ART_GUIDE.md "Step by step: the wolf's clips") ----------
+# On models/wolf.bqmodel: the legs hang, so +X swings a leg forward; the body points along -Z, so +X
+# lifts the nose; the jaw points along -Z, so -X opens it; the tail's rest pose already hangs it
+# 35 degrees down, and -X lifts it.
+
+LEGS = [f"{p}_{s}" for p in ("leg_front", "leg_back") for s in ("l", "r")]
+
+
+def wolf_clips():
+    c = {}
+    breathe = {"body": {"s": (1.025, 1.02, 1.0)}}
+    c["idle"] = clip("idle", 2.0, True, [
+        (0.0, {"body": {"s": (1, 1, 1)}, "tail": r(0, -10), "ear_r": r(0)}),
+        (1.0, merge(breathe, {"tail": r(0, 10), "ear_r": r(0)})),
+        (1.3, merge({"body": {"s": (1.015, 1.012, 1.0)}}, {"tail": r(0, 6), "ear_r": r(0)})),
+        (1.4, merge({"body": {"s": (1.01, 1.008, 1.0)}}, {"tail": r(0, 3), "ear_r": r(0, 0, 25)}), "linear"),
+        (1.55, merge({"body": {"s": (1.005, 1.004, 1.0)}}, {"tail": r(0, -2), "ear_r": r(0)})),
+        (2.0, {"body": {"s": (1, 1, 1)}, "tail": r(0, -10), "ear_r": r(0)}),
+    ])
+
+    def walk_pose(phase, mid=False):
+        # Diagonal pairs: front left with back right, front right with back left.
+        s = 1 if phase == 0 else -1
+        if mid:  # legs passing under the body; the pair that swings forward lifts its paws
+            a, b = ("r", "l") if phase == 0 else ("l", "r")
+            return {"leg_front_l": r(0), "leg_front_r": r(0), "leg_back_l": r(0), "leg_back_r": r(0),
+                    f"paw_front_{a}": r(-35), f"paw_back_{b}": r(30),
+                    "body": rp((0, 0, 0), (0, -0.02, 0)), "neck": r(-4), "tail": r(0, 6 * s)}
+        return {"leg_front_l": r(22 * s), "leg_back_r": r(22 * s), "leg_front_r": r(-22 * s), "leg_back_l": r(-22 * s),
+                "body": rp((0, 0, 0), (0, 0, 0)), "neck": r(2), "tail": r(0, -6 * s)}
+    paws = {f"paw_{p}_{s}": r(0) for p in ("front", "back") for s in ("l", "r")}
+    c["walk"] = clip("walk", 0.8, True, [
+        (0.0, merge(paws, walk_pose(0))), (0.2, merge(paws, walk_pose(0, True))),
+        (0.4, merge(paws, walk_pose(1))), (0.6, merge(paws, walk_pose(1, True))),
+        (0.8, merge(paws, walk_pose(0)))],
+        events=[(0.0, "footstep", "l"), (0.4, "footstep", "r")], ease="linear")
+
+    reach = merge(paws, {"leg_front_l": r(42), "leg_front_r": r(36), "leg_back_l": r(-34), "leg_back_r": r(-28),
+                         "body": rp((6, 0, 0), (0, 0, 0)), "neck": r(-6), "tail": r(-28)})
+    flight = merge(paws, {"leg_front_l": r(10), "leg_front_r": r(5), "leg_back_l": r(-5), "leg_back_r": r(0),
+                          "paw_front_l": r(-50), "paw_front_r": r(-45),
+                          "body": rp((0, 0, 0), (0, 0.05, 0)), "neck": r(0), "tail": r(-30)})
+    gather = merge(paws, {"leg_front_l": r(-30), "leg_front_r": r(-36), "leg_back_l": r(40), "leg_back_r": r(34),
+                          "paw_back_l": r(35), "paw_back_r": r(30),
+                          "body": rp((-6, 0, 0), (0, -0.02, 0)), "neck": r(8), "tail": r(-22)})
+    c["run"] = clip("run", 0.5, True, [(0.0, reach), (0.15, flight), (0.3, gather), (0.42, flight), (0.5, reach)],
+                    events=[(0.0, "footstep", "front"), (0.3, "footstep", "back")])
+
+    rest = merge(paws, {n: r(0) for n in LEGS}, {"body": rp(), "neck": r(0), "head": r(0), "jaw": r(0)})
+    crouch = merge(rest, {"body": rp((-4, 0, 0), (0, -0.07, 0.08)), "leg_front_l": r(12), "leg_front_r": r(12),
+                          "leg_back_l": r(-12), "leg_back_r": r(-12), "paw_front_l": r(-20), "paw_front_r": r(-20),
+                          "paw_back_l": r(20), "paw_back_r": r(20), "neck": r(-12), "head": r(6)})
+    lunge = merge(rest, {"body": rp((6, 0, 0), (0, 0.03, -0.32)), "leg_front_l": r(48), "leg_front_r": r(42),
+                         "leg_back_l": r(-34), "leg_back_r": r(-30), "neck": r(10), "head": r(-4)})
+    c["attack"] = clip("attack", 0.6, False, [
+        (0.0, rest), (0.2, crouch, "cubic"),
+        (0.3, merge(lunge, {"jaw": r(-30)}), "linear"),
+        (0.35, merge(lunge, {"jaw": r(2)})),
+        (0.6, rest)],
+        events=[(0.35, "hit", "")])
+
+    c["hit"] = clip("hit", 0.3, False, [
+        (0.0, {"body": rp(), "neck": r(0), "head": r(0)}),
+        (0.06, {"body": rp((5, 0, 0), (0, 0, 0.07)), "neck": r(16), "head": r(10)}, "linear"),
+        (0.18, {"body": rp((-2, 0, 0), (0, 0, 0.02)), "neck": r(-4), "head": r(-3)}),
+        (0.3, {"body": rp(), "neck": r(0), "head": r(0)}),
+    ])
+
+    buckled = merge(paws, {"root": rp(), "body": rp((-6, 0, 0), (0, -0.18, 0)), "neck": r(-14), "head": r(-6),
+                           "leg_front_l": r(-25), "leg_front_r": r(-30), "leg_back_l": r(30), "leg_back_r": r(25),
+                           "paw_front_l": r(60), "paw_front_r": r(65), "paw_back_l": r(-55), "paw_back_r": r(-50),
+                           "tail": r(10), "jaw": r(-10)})
+    fallen = merge(buckled, {"root": rp((0, 0, 88), (0.05, 0.2, 0)), "body": rp((0, 0, 0), (0, -0.18, 0)),
+                             "neck": r(-20, 0, -10), "head": r(-10),
+                             "leg_front_l": r(20), "leg_front_r": r(30), "leg_back_l": r(-15), "leg_back_r": r(-25),
+                             "paw_front_l": r(-20), "paw_front_r": r(-15), "paw_back_l": r(25), "paw_back_r": r(20)})
+    start = merge(paws, {"root": rp(), "body": rp(), "neck": r(0), "head": r(0), "tail": r(0), "jaw": r(0)},
+                  {n: r(0) for n in LEGS})
+    c["death"] = clip("death", 1.0, False, [
+        (0.0, start), (0.35, buckled, "cubic"),
+        (0.8, merge(fallen, {"root": rp((0, 0, 94), (0.05, 0.2, 0))})),
+        (1.0, fallen)],
+        events=[(0.8, "sfx", "body_fall")])
+    return c
+
+
 def all_clips():
     out = {}
     for name, c in humanoid_clips().items():
@@ -211,6 +298,8 @@ def all_clips():
         out["bone_warden/" + name] = c
     for name, c in dummy_clips().items():
         out["training_dummy/" + name] = c
+    for name, c in wolf_clips().items():
+        out["wolf/" + name] = c
     return out
 
 

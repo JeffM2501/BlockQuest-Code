@@ -1,33 +1,73 @@
 # BlockQuest documentation
 
-Living documentation, updated as each stage lands. Stage 8 consolidates it into
-`ENGINEERING_GUIDE.md` and `ART_GUIDE.md`.
+## Start here
+
+| Guide | For | Covers |
+|---|---|---|
+| [ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md) | engineers and designers | the folders and programs, build and test, how content loads, the Lua reference (every `bq.*` function, event and hook), and step-by-step recipes for blocks, creatures and spawns, loot, crafting, items and gear, abilities and classes, statuses, vendors, dungeons and UI; engine extension points; troubleshooting |
+| [ART_GUIDE.md](ART_GUIDE.md) | artists and designers | the assets repository, block textures, POI stamps, models and animations in the Editor, and push checklists |
+
+Both guides follow one worked example that ships in the game: a **wolf den** built from a new
+**slate** block, guarded by **wolves** that drop pelts for a **hide wrap** grip. `test_guides`
+checks the guides against the shipped files and the engine, and `scripts/check_docs.py` checks
+every link in these docs; `scripts/run_tests.ps1` runs both.
+
+## Reference
+
+How the engine works inside. Each page links to the guide for the how-to steps.
+
+**Foundations**
 
 | Doc | What it covers |
 |---|---|
 | [ARCHITECTURE.md](ARCHITECTURE.md) | Folder layout, Premake targets, module map, server-authority boundary |
-| [BUILD.md](BUILD.md) | Prerequisites, setup, generate/build/run/test, multi-client, Linux |
-| [DEPENDENCIES.md](DEPENDENCIES.md) | Pinned third-party versions, licenses, how to upgrade |
-| [VFS_AND_ASSETS.md](VFS_AND_ASSETS.md) | Asset Loader / VFS: mounts, path resolution, Dev vs Release, `.bqpak` |
-| [SCHEMAS.md](SCHEMAS.md) | Voxel bitfield, chunk/stamp binary formats, JSON definitions |
-| [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision & movement |
-| [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial/ramp shaping, caves, trees, world preview |
-| [STAMPS.md](STAMPS.md) | POI stamps: text-layer authoring, palette, markers, placement, terrain blending |
-| [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, handshake, every message's byte layout, disconnect reasons |
-| [NETCODE.md](NETCODE.md) | Server authority, prediction/reconciliation, interpolation, AOI + snapshot budget, hybrid chunk streaming |
-| [LOAD_TESTING.md](LOAD_TESTING.md) | The 128-bot harness, `run_load_test.ps1`, targets, reading the results |
-| [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V pipeline, SDL_GPU binding rules, embedded fallbacks |
-| [TEXTURES.md](TEXTURES.md) | Block textures: files and ids, face keys, the runtime atlas, hot reload, art guide draft |
-| [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md) | Item data, inventory, crafting, stats, gathering, chests, props, adding content |
-| [SCRIPTING.md](SCRIPTING.md) | Lua sandbox and limits, events, hooks, server API, hot reload |
-| [COMBAT.md](COMBAT.md) | Combatants, damage formula, block / dodge, lag-compensated hits, statuses, death, creatures, HUD |
-| [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | Class tree, progression, ability / status / creature data, Lua ability hooks and combat API |
-| [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | Nav grid and A*, the creature brain, roles, creature abilities and hooks, spawn tables |
-| [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, dungeon data, layouts, the boss encounter |
+| [BUILD.md](BUILD.md) | Prerequisites, setup, build, run and test; every command-line flag; multi-client; Linux |
+| [DEPENDENCIES.md](DEPENDENCIES.md) | Pinned third-party versions, licences, how to upgrade |
+| [VFS_AND_ASSETS.md](VFS_AND_ASSETS.md) | The VFS: mounts, path resolution, Dev vs Release, `.bqpak` |
+| [SCHEMAS.md](SCHEMAS.md) | The voxel bitfield and the chunk, stamp, model and clip binary formats |
+| [SHADERS.md](SHADERS.md) | HLSL → DXIL/SPIR-V, SDL_GPU binding rules, embedded fallbacks, adding a shader |
+
+**World**
+
+| Doc | What it covers |
+|---|---|
+| [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision and movement |
+| [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial and ramp shaping, caves, trees, features, the world preview |
+| [STAMPS.md](STAMPS.md) | POI stamp files (text layers, palette, binary bodies, markers), placement, terrain blending |
+| [TEXTURES.md](TEXTURES.md) | The runtime block atlas, face resolution, hot reload |
 | [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
-| [GAME_UI.md](GAME_UI.md) | The game UI kit: screens and theme JSON, binding from C++, input, scale, offline screenshots |
-| [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md) | Primitive models and keyframe clips (Stage 7): formats, sockets, slots, easing, events, the Animator, the editing core |
-| [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor (Stage 7): layout, controls, files, undo, flags, the self-test |
+
+**Network**
+
+| Doc | What it covers |
+|---|---|
+| [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) | ENet channels, the handshake, every message's byte layout, disconnect reasons |
+| [NETCODE.md](NETCODE.md) | Server authority, prediction and reconciliation, interpolation, AOI and the snapshot budget, hybrid chunk streaming |
+| [LOAD_TESTING.md](LOAD_TESTING.md) | The 128-bot harness, `run_load_test.ps1`, targets, reading the results |
+
+**Gameplay systems**
+
+| Doc | What it covers |
+|---|---|
+| [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md) | Item instances, inventory, crafting rules, the stat formula, gathering, chests, props |
+| [COMBAT.md](COMBAT.md) | Combatants, the damage formula, block and dodge, lag-compensated hits, statuses, death, client feedback |
+| [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | The class tree, progression, how a cast is validated and resolved |
+| [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | The nav grid and A*, the creature brain, roles, creature hooks, spawn tables, world encounters |
+| [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, layouts, the boss encounter |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
-| [decisions/](decisions/) | Architecture Decision Records (ADRs) |
-| [stages/](stages/) | Per-stage scope, Definition of Done and evidence |
+| [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
+
+**Content formats, tools and UI**
+
+| Doc | What it covers |
+|---|---|
+| [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md) | Primitive models and keyframe clips: nodes, slots, sockets, sets, easing, events, the Animator, how the game picks and plays clips, the starter set, the editing core |
+| [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor: layout, every control and flag, files, undo, the self-test |
+| [GAME_UI.md](GAME_UI.md) | The game UI kit: screens and theme JSON, binding from C++, input, scale, offline screenshots |
+
+## History
+
+- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0027), the why behind
+  the big choices.
+- [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
+  (Stages 0–8).

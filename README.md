@@ -2,8 +2,8 @@
 
 Voxel multiplayer RPG (C++20, SDL3 + SDL_GPU, ENet, Lua 5.4). Authoritative dedicated server,
 predictive client, up to 128 players per world, and an Editor for stamps, models and animations.
-**Stages 0-7 are done** (Stage 7: the authoring tools); each stage's log is in
-[docs/stages](docs/stages).
+**Stages 0-8 are done** (Stage 8: the engineering and art guides, with a worked example in the game);
+each stage's log is in [docs/stages](docs/stages).
 
 ## Workspace
 
@@ -34,4 +34,11 @@ Linux (Server + Tests only): `scripts/build.sh debug --run-tests`.
 
 ## Documentation
 
-Start at [docs/README.md](docs/README.md).
+To add content or extend the game, start with the two guides:
+- [docs/ENGINEERING_GUIDE.md](docs/ENGINEERING_GUIDE.md): data, Lua and engine changes (blocks,
+  creatures, items, recipes, abilities, dungeons, scripts).
+- [docs/ART_GUIDE.md](docs/ART_GUIDE.md): textures, POI stamps, models and animations in the
+  Editor.
+
+Everything else (engine internals, decisions, stage logs) is indexed in
+[docs/README.md](docs/README.md).

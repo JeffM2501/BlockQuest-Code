@@ -73,7 +73,7 @@ GearInstance makeGear(const std::string& gear, std::vector<GearPartInstance> par
 TEST_CASE("items: shipped data loads and validates")
 {
     const auto& d = db();
-    CHECK(d.materials().size() == 12);     // + gravesteel and warden (Stage 5)
+    CHECK(d.materials().size() == 13);     // + gravesteel and warden (Stage 5), wolf leather (Stage 8)
     CHECK(d.gearTemplates().size() == 13); // + bow and staff (Stage 4), Warden's Edge (Stage 5)
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
