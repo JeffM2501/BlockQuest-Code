@@ -24,6 +24,11 @@ TEST_CASE("Cooker: the pack loads the same content, with the same hash, and pre-
     CHECK(r.contentHash == loose->contentHash);
     CHECK(r.files > 100);
     CHECK(r.cookedStamps == loose->stamps.stamps().size());
+    CHECK(r.models >= 30); // the starter models and every gear part (Stage 7)
+    CHECK(r.clips >= 10);
+    CHECK(checkArtFile("models/x.bqmodel", {'B', 'Q', 'M', 'D', 9, 9}).has_value()); // a broken model is refused
+    CHECK(checkArtFile("animations/x/y.bqanim", {1, 2, 3}).has_value());
+    CHECK_FALSE(checkArtFile("textures/x.png", {1, 2, 3}).has_value()); // not a model or clip
     for (const auto& s : r.skipped) CHECK_MESSAGE(!s.ends_with(".json"), s); // no data left behind
 
     auto source = vfs::PackFileSource::fromBytes(pack);

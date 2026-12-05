@@ -103,8 +103,16 @@ The loader validates magic, version, normalized paths, and that every entry fits
 | `data/` | `game.json`, `blocks/*.json`, `items/*.json` (+ recipes, classes, loot later) | Git (text) |
 | `scripts/` | Lua gameplay scripts | Git (text) |
 | `stamps/<id>/` | `<id>.stamp.json` + `<id>.bqstamp` | json: Git, body: LFS |
-| `textures/ models/ animations/ audio/` | art | LFS |
+| `textures/ audio/` | art (`textures/models/*.png`: model face textures, Stage 7) | LFS |
+| `models/` | `<id>.bqmodel` primitive models; `models/parts/<part>.bqmodel` gear parts (Stage 7) | LFS |
+| `animations/<model>/` | `<clip>.bqanim` keyframe clips (Stage 7) | LFS |
 | `shaders/` | game shaders (engine debug shaders live in `code/shaders`) | Git |
+
+Models and clips are runtime binaries made in the Editor ([MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md),
+ADR-0027): the Cooker packs them unchanged after reading every one with the runtime readers (a
+file that doesn't read fails the cook). They are client presentation, outside the content hash;
+the data that names them (`model` in creatures, parts and `game.json`) is hashed and checked when
+content loads.
 
 `.gitattributes` forces LF line endings on JSON/Lua. This matters because the **content hash**
 covers the raw bytes of `assets:/data/**`, and a CRLF checkout would otherwise make a Windows client

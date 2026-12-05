@@ -1,7 +1,9 @@
 # BlockQuest — code
 
 Voxel multiplayer RPG (C++20, SDL3 + SDL_GPU, ENet, Lua 5.4). Authoritative dedicated server,
-predictive client, up to 128 players per world. **Current stage: 0 (architecture & tech stack).**
+predictive client, up to 128 players per world, and an Editor for stamps, models and animations.
+**Stages 0-7 are done** (Stage 7: the authoring tools); each stage's log is in
+[docs/stages](docs/stages).
 
 ## Workspace
 

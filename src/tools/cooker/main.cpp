@@ -79,8 +79,9 @@ int main(int argc, char** argv)
         BQ_LOG_ERROR("cooker", "could not write {}", out.generic_string());
         return 1;
     }
-    BQ_LOG_INFO("cooker", "{}: {} files + {} cooked stamps, {:.1f} MB, content hash {:016x} ({:.0f} ms)", out.generic_string(), r.files,
-        r.cookedStamps, static_cast<double>(r.packBytes) / (1024.0 * 1024.0), r.contentHash, secondsSince(t0) * 1000.0);
+    BQ_LOG_INFO("cooker", "{}: {} files ({} models and {} clips checked) + {} cooked stamps, {:.1f} MB, content hash {:016x} ({:.0f} ms)",
+        out.generic_string(), r.files, r.models, r.clips, r.cookedStamps, static_cast<double>(r.packBytes) / (1024.0 * 1024.0), r.contentHash,
+        secondsSince(t0) * 1000.0);
     for (const auto& s : r.skipped) BQ_LOG_DEBUG("cooker", "  skipped {}", s);
     return 0;
 }

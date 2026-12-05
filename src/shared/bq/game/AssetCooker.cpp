@@ -1,6 +1,8 @@
 #include "bq/game/AssetCooker.h"
 
 #include "bq/game/GameContent.h"
+#include "bq/model/Animation.h"
+#include "bq/model/Model.h"
 #include "bq/vfs/LooseFileSource.h"
 #include "bq/vfs/PackFileSource.h"
 #include "bq/vfs/Vfs.h"
@@ -25,6 +27,21 @@ bool shipped(const std::filesystem::path& rel)
 }
 
 } // namespace
+
+std::optional<std::string> checkArtFile(const std::string& path, const std::vector<u8>& bytes)
+{
+    if (path.ends_with(".bqmodel"))
+    {
+        auto r = model::readModel(bytes);
+        if (!r.model) return r.error.empty() ? std::string("does not read") : r.error;
+    }
+    else if (path.ends_with(".bqanim"))
+    {
+        auto r = model::readClip(bytes);
+        if (!r.clip) return r.error.empty() ? std::string("does not read") : r.error;
+    }
+    return std::nullopt;
+}
 
 CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& pack)
 {
@@ -63,6 +80,18 @@ CookReport cookAssets(const std::filesystem::path& assetsRoot, std::vector<u8>& 
         files[rel.generic_string()] = vfs::Bytes((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
     }
     r.files = files.size();
+
+    // 2b. Models and clips are packed as they are, so they must read now (Stage 7).
+    for (const auto& [path, bytes] : files)
+    {
+        if (auto bad = checkArtFile(path, bytes))
+        {
+            r.error = path + ": " + *bad;
+            return r;
+        }
+        if (path.ends_with(".bqmodel")) ++r.models;
+        if (path.ends_with(".bqanim")) ++r.clips;
+    }
 
     // 3. Stamp bodies cooked from their text layers once, here, instead of at every load.
     for (const auto& path : loose.list("assets:/stamps"))
