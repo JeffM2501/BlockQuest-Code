@@ -181,7 +181,8 @@ struct Builder
         }
         const u32 base = static_cast<u32>(out.vertices.size());
         for (int i = 0; i < 3; ++i) out.vertices.push_back(encode(p[i], normal, ao[i], skyv, mat));
-        for (u32 i = 0; i < 3; ++i) out.indices.push_back(base + i);
+        auto& ix = indexOut();
+        for (u32 i = 0; i < 3; ++i) ix.push_back(base + i);
     }
 
     // ---- full cubes: greedy --------------------------------------------------------------------
@@ -442,44 +443,90 @@ struct Builder
         const Voxel v = in.at(p.x, p.y, p.z);
         return !v.isEmpty() && reg.opaqueCube(v.material()) && shapeGeom(v).isFullCube();
     }
-    int waterTop(glm::ivec3 p) const { return water::topEighths(in.at(p.x, p.y, p.z), liquidAt(p + glm::ivec3(0, 1, 0))); }
+    // The surface's corner heights in 1/8 m (index x + 2 * z); a sloped source's low corners dip
+    // to -1/8, level with the water a block down.
+    std::array<int, 4> waterCorners(glm::ivec3 p) const
+    {
+        const glm::ivec3 up = p + glm::ivec3(0, 1, 0);
+        return water::cornerEighths(in.at(p.x, p.y, p.z), liquidAt(up), in.at(up.x, up.y, up.z));
+    }
 
     void liquid(glm::ivec3 c, MaterialId mat)
     {
         m_water = true;
         const glm::ivec3 base = c * 8;
-        const int top = waterTop(c);
+        const std::array<int, 4> top = waterCorners(c);
+        // A vertex at a corner's height (the bottom chunk's dips stop at its floor).
+        auto at = [&](int x, int z, int h)
+        { return base + glm::ivec3(x, base.y + h < 0 ? -base.y : h, z); };
         const int skyv = sky(c);
         int ao[4] = {3, 3, 3, 3};
         const glm::ivec3 up = c + glm::ivec3(0, 1, 0);
         if (!liquidAt(up) && !hidesWater(up))
         {
-            glm::ivec3 p[4] = {base + glm::ivec3(0, top, 0), base + glm::ivec3(8, top, 0), base + glm::ivec3(8, top, 8), base + glm::ivec3(0, top, 8)};
-            quad(p, ao, static_cast<int>(Face::PosY), skyv, mat);
+            if (top[0] == top[1] && top[1] == top[2] && top[2] == top[3])
+            {
+                glm::ivec3 p[4] = {at(0, 0, top[0]), at(8, 0, top[1]), at(8, 8, top[3]), at(0, 8, top[2])};
+                quad(p, ao, static_cast<int>(Face::PosY), skyv, mat);
+            }
+            else
+            {
+                // A slope: two triangles along the shape's diagonal.
+                const ShapeGeom g = shapeGeom(in.at(c.x, c.y, c.z));
+                static constexpr int mainTris[2][3] = {{0, 1, 3}, {0, 3, 2}};
+                static constexpr int antiTris[2][3] = {{0, 1, 2}, {1, 3, 2}};
+                for (const auto& t : g.mainDiagonal ? mainTris : antiTris)
+                {
+                    glm::ivec3 p[3];
+                    for (int i = 0; i < 3; ++i) p[i] = at((t[i] & 1) * 8, (t[i] >> 1) * 8, top[static_cast<size_t>(t[i])]);
+                    glm::vec3 n = glm::cross(glm::vec3(p[1] - p[0]), glm::vec3(p[2] - p[0]));
+                    if (n.y < 0.0f) n = -n;
+                    tri(p, ao, closestNormal(glm::normalize(n)), skyv, mat);
+                }
+            }
         }
-        struct Side { Face face; glm::ivec3 dir, a, b; };
+        // Sides: from the neighbour's surface (or this cell's floor) up to this one's, along the
+        // shared edge. ia / ib are this cell's corners on the edge, ja / jb the neighbour's.
+        struct Side { Face face; glm::ivec3 dir, a, b; int ia, ib, ja, jb; };
         static const Side sides[4] = {
-            {Face::PosX, {1, 0, 0}, {8, 0, 0}, {8, 0, 8}},
-            {Face::NegX, {-1, 0, 0}, {0, 0, 0}, {0, 0, 8}},
-            {Face::PosZ, {0, 0, 1}, {0, 0, 8}, {8, 0, 8}},
-            {Face::NegZ, {0, 0, -1}, {0, 0, 0}, {8, 0, 0}},
+            {Face::PosX, {1, 0, 0}, {8, 0, 0}, {8, 0, 8}, 1, 3, 0, 2},
+            {Face::NegX, {-1, 0, 0}, {0, 0, 0}, {0, 0, 8}, 0, 2, 1, 3},
+            {Face::PosZ, {0, 0, 1}, {0, 0, 8}, {8, 0, 8}, 2, 3, 0, 1},
+            {Face::NegZ, {0, 0, -1}, {0, 0, 0}, {8, 0, 0}, 0, 1, 2, 3},
         };
         for (const auto& s : sides)
         {
             const glm::ivec3 nb = c + s.dir;
-            int from = 0;
+            int loA = 0, loB = 0;
             if (liquidAt(nb))
             {
-                from = waterTop(nb); // a step down to lower water shows its face; level or higher shows nothing
-                if (from >= top) continue;
+                // A step down to lower water shows its face; level or higher shows nothing.
+                const std::array<int, 4> n = waterCorners(nb);
+                loA = std::max(0, n[static_cast<size_t>(s.ja)]);
+                loB = std::max(0, n[static_cast<size_t>(s.jb)]);
             }
             else if (hidesWater(nb))
             {
                 continue;
             }
-            glm::ivec3 p[4] = {base + s.a + glm::ivec3(0, from, 0), base + s.b + glm::ivec3(0, from, 0), base + s.b + glm::ivec3(0, top, 0),
-                base + s.a + glm::ivec3(0, top, 0)};
-            quad(p, ao, static_cast<int>(s.face), sky(nb), mat);
+            const int hiA = std::max(loA, top[static_cast<size_t>(s.ia)]), hiB = std::max(loB, top[static_cast<size_t>(s.ib)]);
+            if (hiA == loA && hiB == loB) continue;
+            const glm::ivec3 pa = base + s.a, pb = base + s.b;
+            if (hiA == loA)
+            {
+                glm::ivec3 p[3] = {pa + glm::ivec3(0, loA, 0), pb + glm::ivec3(0, loB, 0), pb + glm::ivec3(0, hiB, 0)};
+                tri(p, ao, static_cast<int>(s.face), sky(nb), mat);
+            }
+            else if (hiB == loB)
+            {
+                glm::ivec3 p[3] = {pa + glm::ivec3(0, loA, 0), pb + glm::ivec3(0, loB, 0), pa + glm::ivec3(0, hiA, 0)};
+                tri(p, ao, static_cast<int>(s.face), sky(nb), mat);
+            }
+            else
+            {
+                glm::ivec3 p[4] = {pa + glm::ivec3(0, loA, 0), pb + glm::ivec3(0, loB, 0), pb + glm::ivec3(0, hiB, 0), pa + glm::ivec3(0, hiA, 0)};
+                quad(p, ao, static_cast<int>(s.face), sky(nb), mat);
+            }
         }
         const glm::ivec3 down = c + glm::ivec3(0, -1, 0);
         if (!liquidAt(down) && !hidesWater(down))

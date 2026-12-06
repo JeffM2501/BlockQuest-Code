@@ -13,6 +13,8 @@
 - **Water is a block** (`render: "liquid"`), so every existing path carries it unchanged.
 - **The level reuses the shape bits:** `Full` is a source, and `Partial` 75 / 50 / 25 % are flowing
   levels 1 to 3. Water with water above it fills its cell. No new voxel bits, no side table.
+  The ramp and corner shapes are sloped sources, used at one-block steps in streams (added
+  2026-12-05).
 - **Generated water is all sources,** planned per region by `WaterPlanner`. Lakes get a raised rim
   and streams raised banks, so generated water is closed in and never needs to flow on its own.
 - **Flow runs on the server only,** triggered by edits, at 4 Hz with a cell budget per realm.

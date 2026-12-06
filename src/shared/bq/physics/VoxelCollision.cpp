@@ -97,7 +97,8 @@ std::optional<float> VoxelCollision::waterSurface(float x, float z, float yLo, f
     {
         const Voxel v = m_sampler.voxelAt(cx, y, cz);
         if (!m_blocks->liquid(v)) continue;
-        return static_cast<float>(y) + water::topMetres(v, m_blocks->liquid(m_sampler.voxelAt(cx, y + 1, cz)));
+        return static_cast<float>(y) +
+            water::surfaceMetres(v, m_blocks->liquid(m_sampler.voxelAt(cx, y + 1, cz)), x - static_cast<float>(cx), z - static_cast<float>(cz));
     }
     return std::nullopt;
 }

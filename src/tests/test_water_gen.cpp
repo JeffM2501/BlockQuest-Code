@@ -81,7 +81,7 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
     CHECK(!area.lakes.empty());
     CHECK(!area.streams.empty());
 
-    size_t waterCells = 0, leaks = 0;
+    size_t waterCells = 0, leaks = 0, ramps = 0;
     const i32 lo = -6 * kChunkSize, hi = 6 * kChunkSize;
     for (i32 z = lo + 1; z < hi - 1; ++z)
         for (i32 x = lo + 1; x < hi - 1; ++x)
@@ -91,6 +91,13 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
                 if (v.material() != waterId) continue;
                 ++waterCells;
                 CHECK(water::isSource(v)); // generated water is still: sources only
+                if (water::sloped(v))
+                {
+                    // A ramp down a one-block step: the top cell, over more water.
+                    ++ramps;
+                    CHECK(grid.at(x, y - 1, z).material() == waterId);
+                    CHECK(grid.at(x, y + 1, z).material() != waterId);
+                }
                 // Below: a solid bed or more water.
                 const Voxel below = grid.at(x, y - 1, z);
                 const bool bedOk = below.material() == waterId || ww.w.blocks.solid(below.material());
@@ -120,6 +127,7 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
     MESSAGE(waterCells, " water cells, ", area.lakes.size(), " lakes, ", area.streams.size(), " streams");
     CHECK(waterCells > 500);
     CHECK(leaks == 0);
+    CHECK(ramps > 0); // streams step down
 
     // Streams never run uphill: each segment's level is at most the one before.
     for (const Stream* s : area.streams)

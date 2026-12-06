@@ -217,6 +217,30 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     buf.clear();
     std::vector<i32> topSolid(kChunkSize * kChunkSize);
 
+    // A one-block step down to neighbouring water: the top cell slopes to meet it. A corner dips
+    // when any column sharing it is one block lower; a bigger drop beside it stays a fall.
+    auto stepRamp = [&](size_t g)
+    {
+        const i32 lvl = waterLevel[g];
+        auto lower = [&](i32 dx, i32 dz)
+        {
+            const size_t n = static_cast<size_t>(static_cast<i64>(g) + dz * kGrid + dx);
+            return wet(n) && waterLevel[n] == lvl - 1;
+        };
+        for (const auto& d : {std::array<i32, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+        {
+            const size_t n = static_cast<size_t>(static_cast<i64>(g) + d[1] * kGrid + d[0]);
+            if (wet(n) && waterLevel[n] < lvl - 1) return water::make(wp.waterId, 0);
+        }
+        unsigned low = 0;
+        for (unsigned k = 0; k < 4; ++k)
+        {
+            const i32 sx = (k & 1) ? 1 : -1, sz = (k & 2) ? 1 : -1;
+            if (lower(sx, 0) || lower(0, sz) || lower(sx, sz)) low |= 1u << k;
+        }
+        return water::slopedSource(wp.waterId, low);
+    };
+
     // ---- 3. Terrain columns ----------------------------------------------------------------
     const MaterialId stone = params.stoneId;
     for (i32 lz = 0; lz < kChunkSize; ++lz)
@@ -240,6 +264,18 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                 // Lake or stream bed, then still water up to the level.
                 buf.set(lx, top, lz, Voxel::make(waterKind[g] == WaterKind::Lake ? wp.lakeBedId : wp.streamBedId));
                 for (i32 wy = top + 1; wy <= waterLevel[g]; ++wy) buf.set(lx, wy, lz, water::make(wp.waterId, 0));
+                if (top < waterLevel[g])
+                    if (const Voxel ramp = stepRamp(g); ramp.shape() != VoxelShape::Full)
+                    {
+                        buf.set(lx, waterLevel[g], lz, ramp);
+                        if (top == waterLevel[g] - 1)
+                        {
+                            // The slope dips below its cell: dig the bed a block deeper under it.
+                            buf.set(lx, top, lz, water::make(wp.waterId, 0));
+                            buf.set(lx, top - 1, lz, Voxel::make(waterKind[g] == WaterKind::Lake ? wp.lakeBedId : wp.streamBedId));
+                            topSolid[static_cast<size_t>(lz * kChunkSize + lx)] = top - 1;
+                        }
+                    }
             }
             else if (f > 0)
             {

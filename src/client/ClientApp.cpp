@@ -378,12 +378,13 @@ void ClientApp::startWorld(u64 seed)
         BQ_LOG_WARN("client", "no cave found near spawn");
     }
     if (m_cli.has("spawn-water"))
-    { // --spawn-water [lake|stream|dive]: stand on the shore of the nearest lake (or beside a stream),
-      // facing it; `dive` starts over the lake's middle with Ctrl held, to look around under water (offline)
+    { // --spawn-water [lake|stream|step|dive]: stand on the shore of the nearest lake (or beside a stream,
+      // or below a one-block step in one), facing it; `dive` starts over the lake's middle with Ctrl
+      // held, to look around under water (offline)
         const auto& gen = m_world->generator();
         const auto area = gen.water().gather(-1024, -1024, 1024, 1024);
         const std::string mode = m_cli.getOr("spawn-water", "lake");
-        const bool stream = mode == "stream", dive = mode == "dive";
+        const bool step = mode == "step", stream = mode == "stream" || step, dive = mode == "dive";
         float bestD = 1e30f;
         glm::vec2 at{0.0f}, look{0.0f};
         if (!stream)
@@ -399,20 +400,29 @@ void ClientApp::startWorld(u64 seed)
             }
         else
             for (const Stream* s : area.streams)
-            {
-                const auto& seg = s->segments[s->segments.size() / 2];
-                const float d = seg.ax * seg.ax + seg.az * seg.az;
-                if (d >= bestD) continue;
-                bestD = d;
-                const glm::vec2 dir = glm::normalize(glm::vec2(seg.bx - seg.ax, seg.bz - seg.az));
-                // Step out sideways until the ground is dry (a winding stream may pass close by again).
-                for (float off = 3.0f; off < 16.0f; off += 1.0f)
+                for (size_t i = step ? 1 : s->segments.size() / 2; i < s->segments.size(); ++i)
                 {
-                    at = glm::vec2(seg.ax, seg.az) + glm::vec2(-dir.y, dir.x) * off;
-                    if (gen.waterLevelAt(floorToInt(at.x), floorToInt(at.y)) == kNoWater) break;
+                    if (step && s->segments[i].level != s->segments[i - 1].level - 1) continue;
+                    const auto& seg = s->segments[i];
+                    const float d = seg.ax * seg.ax + seg.az * seg.az;
+                    if (d >= bestD)
+                    {
+                        if (step) continue;
+                        break; // (a stream's middle only)
+                    }
+                    bestD = d;
+                    const glm::vec2 dir = glm::normalize(glm::vec2(seg.bx - seg.ax, seg.bz - seg.az));
+                // Step out sideways until the ground is dry (a winding stream may pass close by again);
+                // below a step, from a few blocks downstream.
+                    const glm::vec2 from = glm::vec2(seg.ax, seg.az) + dir * (step ? 5.0f : 0.0f);
+                    for (float off = 3.0f; off < 16.0f; off += 1.0f)
+                    {
+                        at = from + glm::vec2(-dir.y, dir.x) * off;
+                        if (gen.waterLevelAt(floorToInt(at.x), floorToInt(at.y)) == kNoWater) break;
+                    }
+                    look = {seg.ax, seg.az};
+                    break; // one candidate per stream
                 }
-                look = {seg.ax, seg.az};
-            }
         if (bestD < 1e30f)
         {
             const i32 wx = floorToInt(at.x), wz = floorToInt(at.y);
@@ -422,7 +432,10 @@ void ClientApp::startWorld(u64 seed)
             m_spawned = false;
             m_yaw = std::atan2(look.x - at.x, -(look.y - at.y));
             m_holdDive = dive;
-            BQ_LOG_INFO("client", "spawned {} a {} at {}, {} (facing {:.0f}, {:.0f})", dive ? "in" : "beside", stream ? "stream" : "lake", wx, wz, look.x, look.y);
+            BQ_LOG_INFO("client", "spawned {} a {} at {}, {} (facing {:.0f}, {:.0f})", dive ? "in" : "beside", step ? "stream step" : stream ? "stream" :
+                                                                                                                                               "lake",
+                wx, wz,
+                look.x, look.y);
             return;
         }
         BQ_LOG_WARN("client", "no {} found within 1 km of spawn", stream ? "stream" : "lake");
@@ -916,7 +929,7 @@ FrameView ClientApp::buildFrameView(float time)
         if (m_content.blockRegistry.liquid(w))
         {
             const bool waterAbove = m_content.blockRegistry.liquid(m_world->voxelAt(c.x, c.y + 1, c.z));
-            if (eye.y - static_cast<float>(c.y) < water::topMetres(w, waterAbove))
+            if (eye.y - static_cast<float>(c.y) < water::surfaceMetres(w, waterAbove, eye.x - static_cast<float>(c.x), eye.z - static_cast<float>(c.z)))
             {
                 v.underwater = true;
                 const glm::vec3 deep = glm::vec3(0.05f, 0.18f, 0.28f) * (0.25f + 0.75f * day);

@@ -33,10 +33,16 @@ special path.
   | `Partial` 75 % | 1 | flowing, 1 cell from its feed, or falling | 5/8 m |
   | `Partial` 50 % | 2 | flowing, 2 cells away | 3/8 m |
   | `Partial` 25 % | 3 | flowing, 3 cells away | 1/8 m |
+  | `Ramp`, `InnerCorner`, `OuterCorner` | 0 | a **sloped source**: the top cell at a one-block step in a stream | 7/8 m on the high side, -1/8 m on the low side |
 
   Any water cell with water directly above it fills its whole cell (a fall, or the inside of a lake).
-- **Helpers:** `water::level`, `isSource`, `make(material, level)`, `topEighths`, `topMetres`.
-  `VoxelCollision::waterSurface(x, z, yLo, yHi)` gives the height of the water surface in a column.
+  A sloped source's low corners sit at -1/8 m, level with the water one block down, so the surface
+  runs on without a step (see [Steps](#steps-one-block-ramps)).
+- **Helpers:** `water::level`, `isSource`, `make(material, level)`, `topEighths`, `topMetres`;
+  for slopes `sloped`, `cornerEighths`, `surfaceMetres(v, waterAbove, fx, fz)` and
+  `slopedSource(material, lowCorners)`.
+  `VoxelCollision::waterSurface(x, z, yLo, yHi)` gives the height of the water surface at a point,
+  following slopes, so swimming, breath and the underwater tint see them.
 
 ## World generation
 
@@ -78,7 +84,8 @@ Biomes (`biomes.json`) add `lake_weight` and `stream_weight` (default 1; deserts
   inside a forward cone. It may cut through up to 4 uphill steps (3 m of rise in all).
 - **It ends** in a lake (its level clamped to the lake's), before a POI, or in a small pond
   (radius 3.5 m) when the ground stops falling or the length runs out.
-- **The surface never rises.** Where it drops a block, a fall forms halfway along the segment.
+- **The surface never rises.** Where it drops a block, a step forms halfway along the segment;
+  where it drops exactly one block, the step is a ramp (below).
 - **The channel** is one block deep; its banks are held at `level + 1` near every segment, then
   blend back over `bank_width`.
 
@@ -95,6 +102,20 @@ Biomes (`biomes.json`) add `lake_weight` and `stream_weight` (default 1; deserts
 
 **Saved worlds:** columns already saved keep their old ground, so a lake can end in a straight cut
 at the edge of a saved area. Start dev worlds afresh to see water everywhere.
+
+### Steps: one-block ramps
+
+Where generated water steps down exactly one block, the upper side's top cell is a sloped source
+(`WorldGenerator`, the fill), so the stream runs down a slope instead of over a wall of water:
+- **Which corners dip:** a corner of an upper cell is low when any of the three other columns
+  sharing it holds water exactly one block lower. One low side is a `Ramp`, one low corner an
+  `InnerCorner`, three an `OuterCorner` (`water::slopedSource`).
+- **What stays a fall:** two opposite low corners, all four, or a neighbour two or more blocks
+  lower keep the plain source and its vertical face.
+- **Depth:** a slope dips below its own cell, so where the bed is right under it the bed is dug
+  one block deeper (more water under the slope).
+- Flowing water from the server (spills) still falls straight down: only generated (and stamp)
+  water uses ramp shapes.
 
 ## Flow on the server
 
@@ -131,8 +152,10 @@ cells, and the nav grid sees the column change.
 - A gathered node regrows over flowing water that ran into its hole, and the spill then drains.
 - Props and stations can't be placed in water ("Can't place that in water").
 
-**Known look:** a generated stream fall is a source next to the air over the lower stretch. If
+**Known look:** a generated stream step is a source next to the air over the lower stretch. If
 something near it is edited, a little flowing water forms over the lower stream (a cascade).
+Sloped sources are sources too: they never drain or move, and they feed flowing water like any
+other source.
 
 ## Swimming
 
@@ -190,7 +213,12 @@ seconds) in protocol 10 ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)).
   opaque ones in the same buffers.
   - **Top:** drawn where the cell above is neither water nor an opaque full cube.
   - **Sides:** drawn against non-water, non-opaque cells, and as a strip down to lower water next
-    door (the falls).
+    door (the falls). Each side runs between the two cells' surfaces along their shared edge, so a
+    flat cell beside a slope closes the gap with a triangle and a slope meeting lower water
+    leaves no wall.
+  - **Slopes:** a sloped source's top is two triangles along its shape's diagonal, its corners
+    from `water::cornerEighths`. The cell under a slope stops 1/8 m short where the slope dips,
+    so nothing pokes through it.
   - **Bottom:** drawn too.
 - **Renderer:** `m_waterPipeline` uses the voxel vertex shader with `water.frag.hlsl`, alpha
   blending, no culling (the surface shows from below) and no depth writes.
@@ -199,7 +227,9 @@ seconds) in protocol 10 ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)).
 - **`water.frag.hlsl`:**
   - ripple normals, the scrolling `water` texture darkened to 45 %;
   - a sun glint, and a fresnel mix toward the sky colour;
-  - alpha from 0.72 to 0.95 (sides at least 0.78, 0.55 seen from below), then fog.
+  - alpha from 0.72 to 0.95 (sides at least 0.78, 0.55 seen from below), then fog;
+  - slopes (the diagonal normals 6 to 9) use the top texture scrolling downhill, with the glint
+    and fresnel held down: a flat facet facing the sun or seen edge-on would otherwise flash white.
 - **Caustics:** see [below](#caustics).
 - **Art:** `assets/textures/blocks/water.png`, a 16 × 16 tileable ([ART_GUIDE.md](ART_GUIDE.md)).
 
@@ -239,12 +269,13 @@ The Problems panel warns about water that can spill once something near it chang
 
 - **Worldgen** (`test_water_gen.cpp`):
   - lakes and streams appear and hold their water;
-  - streams never rise;
+  - streams never rise, and their one-block steps are ramps over more water;
   - no water inside POIs;
   - the point queries agree with the voxels;
   - generation order doesn't change the result.
 - **Mesher** (`test_mesher.cpp`): water goes in its own range, with faces only where they show;
-  faces under water carry the surface height (caustics), dry faces don't.
+  faces under water carry the surface height (caustics), dry faces don't; a ramp's shape for
+  each set of low corners, and a one-block step drawn as a slope with no wall of water.
 - **Movement** (`test_water_sim.cpp`): floating, diving and rising, swim speed and climbing out,
   slower wading.
 - **Flow** (`test_water_flow.cpp`):
@@ -260,6 +291,7 @@ The Problems panel warns about water that can spill once something near it chang
 - **Stamps** (`test_edit_stamp.cpp`): the spill warnings.
 - **By hand:**
   - `Client --no-connect --spawn-water lake` (or `stream`) puts you at the shore of the nearest
-    lake or stream; `--spawn-water dive` starts over the middle of the lake with Ctrl held, to see
-    the bed and its caustics from under water.
+    lake or stream; `--spawn-water step` beside the nearest one-block step in a stream, facing
+    it; `--spawn-water dive` starts over the middle of the lake with Ctrl held, to see the bed and
+    its caustics from under water.
   - `scripts\world_preview.ps1` shows where water lands.

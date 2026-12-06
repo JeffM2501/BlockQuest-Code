@@ -85,7 +85,8 @@ and the **column-top height** of every column in that 34 × 34 area.
   diagonal to avoid AO anisotropy.
 - **Water:** liquid faces go in `ChunkMesh::waterIndices`, appended after the opaque indices in
   the same buffers. Tops sit at the level's height, sides step down to lower water (falls), and
-  faces between two water cells are skipped ([WATER.md](WATER.md#drawing-water)).
+  faces between two water cells are skipped. Ramp-shaped water (one-block steps in streams)
+  slopes down to the water below ([WATER.md](WATER.md#drawing-water)).
 - **Sky visibility (0–15):** per face, from how far below its column top the open cell is
   (`15 − 2·depth`). Caves, overhangs and interiors darken without any flood fill.
 

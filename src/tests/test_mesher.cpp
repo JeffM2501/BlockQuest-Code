@@ -307,3 +307,74 @@ TEST_CASE("Water goes in its own range: surfaces against air, steps down to lowe
     }
     CHECK(wetFloor > 0);
 }
+
+TEST_CASE("Water ramps: a one-block step in water slopes down to the lower surface")
+{
+    // The shapes for each set of low corners (index x + 2 * z); none fits two opposite ones.
+    CHECK(water::slopedSource(2, 0b1010).shape() == VoxelShape::Ramp); // +X side low
+    CHECK(water::slopedSource(2, 0b0011).shape() == VoxelShape::Ramp); // -Z side low
+    CHECK(water::slopedSource(2, 0b1000).shape() == VoxelShape::InnerCorner);
+    CHECK(water::slopedSource(2, 0b1110).shape() == VoxelShape::OuterCorner);
+    CHECK(water::slopedSource(2, 0b1001).shape() == VoxelShape::Full);
+    CHECK(water::slopedSource(2, 0).shape() == VoxelShape::Full);
+    const Voxel ramp = water::slopedSource(2, 0b1010);
+    CHECK(water::isSource(ramp));
+    CHECK(water::sloped(ramp));
+    CHECK(water::cornerEighths(ramp, false, Voxel::air()) == std::array<int, 4>{7, -1, 7, -1});
+    CHECK(water::cornerEighths(water::make(2, 0), true, ramp) == std::array<int, 4>{8, 7, 8, 7}); // under it
+    CHECK(water::surfaceMetres(ramp, false, 0.0f, 0.5f) == doctest::Approx(0.875f));
+    CHECK(water::surfaceMetres(ramp, false, 1.0f, 0.5f) == doctest::Approx(-0.125f));
+    CHECK(water::surfaceMetres(ramp, false, 0.5f, 0.5f) == doctest::Approx(0.375f));
+
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"water","render":"liquid"}]})")
+            .items);
+    test::GridSampler grid;
+    // A channel along +X between stone walls (z = 4 and 6, x = 3 and 8). Water at x = 4..5
+    // stands a block higher than at x = 6..7; x = 5's top cell is the ramp down to it.
+    for (int x = 3; x <= 8; ++x)
+        for (int y = 3; y <= 5; ++y)
+        {
+            grid.set(x, y, 4, Voxel::make(1));
+            grid.set(x, y, 6, Voxel::make(1));
+        }
+    for (int y = 3; y <= 5; ++y)
+    {
+        grid.set(3, y, 5, Voxel::make(1));
+        grid.set(8, y, 5, Voxel::make(1));
+    }
+    for (int x = 4; x <= 7; ++x) grid.set(x, 3, 5, Voxel::make(1));
+    grid.set(4, 4, 5, Voxel::make(1)); // the upper bed
+    grid.set(4, 5, 5, water::make(2, 0));
+    grid.set(5, 4, 5, water::make(2, 0));
+    grid.set(5, 5, 5, ramp);
+    grid.set(6, 4, 5, water::make(2, 0));
+    grid.set(7, 4, 5, water::make(2, 0));
+    const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    REQUIRE_FALSE(m.waterIndices.empty());
+    for (u32 idx : m.indices) CHECK(decodeVertex(m.vertices[idx]).material != 2); // the slope is in the water range too
+    bool slope = false;
+    for (size_t i = 0; i + 2 < m.waterIndices.size(); i += 3)
+    {
+        const auto d = decodeVertex(m.vertices[m.waterIndices[i]]);
+        const glm::vec3 n = kMeshNormals[static_cast<size_t>(d.normal)];
+        // Nothing faces +X: no wall of water at the step.
+        CHECK(d.normal != static_cast<int>(Face::PosX));
+        if (n.y > 0.0f && n.x > 0.0f) slope = true;
+    }
+    CHECK(slope);
+    // The slope runs from the upper surface (5 7/8) down to the lower one (4 7/8), and no water
+    // stands above the lower surface beyond the step.
+    bool high = false, low = false;
+    for (u32 idx : m.waterIndices)
+    {
+        const auto d = decodeVertex(m.vertices[idx]);
+        if (d.position.x == doctest::Approx(5.0f) && d.position.y == doctest::Approx(5.875f)) high = true;
+        if (d.position.x == doctest::Approx(6.0f) && d.position.y == doctest::Approx(4.875f)) low = true;
+        if (d.position.x >= 6.0f) CHECK(d.position.y <= 4.876f);
+    }
+    CHECK(high);
+    CHECK(low);
+}

@@ -86,7 +86,8 @@ jumping. On gentle terrain it covers more than 95% of the distance (99.6% measur
 `WaterPlanner` plans lakes (a bowl and a raised rim) and streams (steepest descent from a spring,
 one block deep, with falls where the surface drops a block) per region. It changes the height grid
 after POI leveling, and the fill puts a bed block under water sources. Caves stay 2 cells away from
-water, and trees skip it. Everything is in [WATER.md](WATER.md#world-generation).
+water, and trees skip it. A one-block step in a stream gets a ramp-shaped water cell on its upper
+side. Everything is in [WATER.md](WATER.md#world-generation).
 
 ## Caves
 
