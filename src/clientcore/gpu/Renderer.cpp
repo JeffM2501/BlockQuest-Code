@@ -467,6 +467,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         su.misc[1] = view.time;
         su.misc[2] = view.caveAmbient;
         su.misc[3] = view.plantFade;
+        put(su.highlightCell, glm::vec3(view.highlightCell), view.highlightBlock ? 1.0f : 0.0f);
+        put(su.highlightColor, view.highlightColor);
 
         SDL_BindGPUGraphicsPipeline(pass, view.wireframe && m_wirePipeline ? m_wirePipeline : m_voxelPipeline);
         SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
@@ -498,6 +500,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         put(es.groundAmbient, view.groundAmbient);
         put(es.fogColor, view.horizon, view.fogStart);
         put(es.camPos, view.cameraPos, view.fogEnd);
+        put(es.highlight, view.highlightColor);
         SDL_BindGPUGraphicsPipeline(pass, m_entityPipeline);
         SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
         SDL_PushGPUFragmentUniformData(cmd, 0, &es, sizeof(es));

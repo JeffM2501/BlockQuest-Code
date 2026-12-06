@@ -31,6 +31,8 @@ struct ShadingUniforms
     float fogColor[4];
     float camPos[4];
     float misc[4];
+    float highlightCell[4];  // xyz cell, w = 1 when a block glows
+    float highlightColor[4]; // rgb linear glow
 };
 
 struct EntityShading
@@ -41,6 +43,7 @@ struct EntityShading
     float groundAmbient[4];
     float fogColor[4];
     float camPos[4];
+    float highlight[4]; // rgb linear hover glow for flagged instances
 };
 
 struct CubeVertex

@@ -194,6 +194,36 @@ An item without a function is shown disabled. Any click elsewhere closes the men
   `cache/client/ui_layout.json` at exit.
 - **On screen.** Windows are kept on screen.
 
+## Hover highlight
+
+What's under the cursor (third person) or the crosshair (first person) is marked, and only when there's
+something to do with it. At most one thing is marked:
+
+| Under the cursor | Marker |
+|---|---|
+| A live creature | The creature glows gold, gently pulsing. It wins over blocks unless a solid block is in the way, so flowers and grass in front of it don't steal it. |
+| A loot block (`loot` in `blocks/*.json`, e.g. a chest) | The block itself glows gold, with "E: open …" under the cursor. |
+| A harvestable block (`gather`) | The white wire cube round its cell, with "Hold E: gather …". |
+| Any other block | Nothing. |
+
+The yellow hover ring under a creature and the current target's ring and marker are unchanged
+(BUILD.md, Combat). Arming a placeable still shows its green ghost cube.
+
+**How it works:**
+- `ClientApp::updateHover()` (ClientGameplay.cpp) picks the marker each frame from the block target
+  (`targetRay`, 5.5 m reach) and the soft target (`updateSoftTarget`). It walks the aim ray through
+  non-solid cells to check that no solid block hides the creature. The results are
+  `m_game.hoverMob`, `hoverLoot` and `hoverHarvest`.
+- The glow is drawn by the shaders, with one colour per frame, `FrameView::highlightColor` (linear
+  RGB, pulse included):
+  - an even glow plus a brighter rim, added before fog;
+  - the voxel shader lights every face of the cell at `FrameView::highlightCell` (a face belongs to
+    the cell just behind it);
+  - model parts flagged with `model::kTexFlagHighlight` light up (`buildAvatars` flags the hovered
+    creature's parts);
+  - so do avatar boxes with a colour alpha over 1.5.
+- The wire cube is ImGui lines in `drawGameplayHud`.
+
 ## The minimap
 
 A north-up map of the ground around the player, top right (`screens/minimap.json`,

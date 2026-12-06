@@ -52,6 +52,8 @@ cbuffer ShadingUniforms : register(b0, space3)
     float4 u_fogColor;    // rgb, w = fog start distance
     float4 u_camPos;      // xyz, w = fog end distance
     float4 u_misc;        // x = light count, y = time, z = ambient floor in caves, w = plant fade distance
+    float4 u_highlightCell;  // xyz block cell, w = 1 when it glows (hover highlight, docs/GAME_UI.md)
+    float4 u_highlightColor; // rgb linear glow
 };
 
 struct PSIn
@@ -211,6 +213,13 @@ float4 main(PSIn i) : SV_Target0
     }
 
     float3 color = albedo * light + mat.color.rgb * mat.params.y;
+    // Hover highlight: every face of the block under the cursor (a face belongs to the cell just
+    // behind it), with a brighter rim so its outline reads.
+    if (u_highlightCell.w > 0.5 && all(floor(i.world - n * 0.02) == u_highlightCell.xyz))
+    {
+        const float rim = 1.0 - saturate(dot(n, normalize(u_camPos.xyz - i.world)));
+        color += u_highlightColor.rgb * (0.35 + 1.4 * rim * rim);
+    }
 
     // Distance fog into the sky colour.
     const float camDist = length(i.world - u_camPos.xyz);

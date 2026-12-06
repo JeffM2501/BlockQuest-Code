@@ -159,6 +159,7 @@ private:
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
     void castAbility(const AbilityDef& a);
     void updateSoftTarget();
+    void updateHover();
     void cycleTarget();               // Tab: next enemy in front of you, nearest first
     bool hasCombatTarget() const { return m_game.currentTarget != 0; }
     glm::vec3 entityCentre(const sim::RemoteEntity& e) const;
@@ -375,6 +376,11 @@ private:
         struct Telegraph { glm::vec3 centre{0.0f}; float radius = 1.0f; double from = 0.0, until = 0.0; u32 color = 0; };
         std::vector<Telegraph> telegraphs;
         net::NetId softTarget = 0;     // entity under the cursor (hover; the first aim assist hint)
+        float softTargetDistance = 0.0f; // along the aim ray from the camera
+        // What the cursor highlights (docs/GAME_UI.md, "Hover highlight"): a creature under the
+        // cursor glows, a loot block glows, a harvestable block gets the wire cube. At most one.
+        net::NetId hoverMob = 0;
+        std::optional<glm::ivec3> hoverLoot, hoverHarvest;
         net::NetId currentTarget = 0;  // selected: click, Tab, or the first thing you hit (Esc clears)
         struct Dps { double start = 0.0, last = 0.0, total = 0.0; };
         std::unordered_map<net::NetId, Dps> dps; // your damage per target (training dummies)

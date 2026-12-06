@@ -8,6 +8,7 @@
 
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
+#include "bq/physics/VoxelCollision.h"
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/PlayerSim.h"
 
@@ -399,10 +400,63 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
 
 // ---- windows --------------------------------------------------------------------------------------
 
+// What the cursor highlights: the nearer of the creature under it (seen, not behind a wall) and
+// the targeted block, and the block only when there's something to do with it.
+void ClientApp::updateHover()
+{
+    m_game.hoverMob = 0;
+    m_game.hoverLoot.reset();
+    m_game.hoverHarvest.reset();
+    if (!m_online) return;
+    const auto& t = m_game.target;
+    if (m_game.softTarget)
+        if (const auto it = m_remotes.entities().find(m_game.softTarget);
+            it != m_remotes.entities().end() && it->second.kind == net::EntityKind::Creature && !(it->second.state & net::kStateDead))
+        {
+            // A creature wins unless a solid block is in the way: flowers and grass the ray
+            // clips near the eye don't hide it.
+            const BlockRegistry& blocks = m_content.blockRegistry;
+            VoxelCollision collision(*m_world, &blocks);
+            const glm::vec3 dir = aimDirection();
+            glm::vec3 from = cameraPosition();
+            float left = m_game.softTargetDistance;
+            bool hidden = false;
+            for (int i = 0; i < 16 && left > 0.0f; ++i)
+            {
+                const auto hit = collision.raycast(from, dir, left);
+                if (!hit) break;
+                if (blocks.def(hit->voxel.material()).solid)
+                {
+                    hidden = true;
+                    break;
+                }
+                // Past the non-solid cell: leave it along the ray.
+                const glm::vec3 lo = glm::vec3(hit->cell), rel = from + dir * hit->distance;
+                float exit = 1e9f;
+                for (int a = 0; a < 3; ++a)
+                    if (std::abs(dir[a]) > 1e-6f) exit = std::min(exit, ((dir[a] > 0.0f ? lo[a] + 1.0f : lo[a]) - rel[a]) / dir[a]);
+                const float step = hit->distance + std::max(exit, 0.0f) + 1e-3f;
+                from += dir * step;
+                left -= step;
+            }
+            if (!hidden)
+            {
+                m_game.hoverMob = m_game.softTarget;
+                return;
+            }
+        }
+    if (!t) return;
+    const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
+    if (def.loot) m_game.hoverLoot = t->cell;
+    else if (def.gather) m_game.hoverHarvest = t->cell;
+}
+
 void ClientApp::drawGameplayHud(const FrameView& view)
 {
     const double now = m_frameTime;
     updateInteraction(now);
+    updateSoftTarget();
+    updateHover();
     // Stations (client-side scan of streamed voxels; the server re-checks): the ones within reach
     // enable recipes, and every one within kStationLabelRange gets a debug label.
     if (m_online && now >= m_game.nextStationScan)
@@ -464,7 +518,8 @@ void ClientApp::drawGameplayHud(const FrameView& view)
     ImDrawList* dl = ImGui::GetForegroundDrawList();
     // Toasts expire here; the game UI draws them.
     while (!m_game.toasts.empty() && m_game.toasts.front().until < now) m_game.toasts.pop_front();
-    // Target outline (and the ghost cell when a prop is selected) + interaction hint.
+    // Hover marker (the wire cube on harvestable blocks only; loot blocks and creatures glow in the
+    // renderer instead), the ghost cell when a prop is armed, and the interaction hint.
     if (m_game.target)
     {
         auto outline = [&](glm::ivec3 c, ImU32 col)
@@ -481,7 +536,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             for (const auto& ed : e) dl->AddLine(pts[ed[0]], pts[ed[1]], col, 1.5f);
         };
         const BlockDef& def = m_content.blockRegistry.def(m_game.target->voxel.material());
-        outline(m_game.target->cell, IM_COL32(255, 255, 255, 160));
+        if (m_game.hoverHarvest) outline(*m_game.hoverHarvest, IM_COL32(255, 255, 255, 160));
         const StackItemDef* sel = m_game.armedItem.empty() ? nullptr : m_content.items.item(m_game.armedItem);
         const bool placing = sel && sel->category == ItemCategory::Prop;
         if (placing)
@@ -498,8 +553,8 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             outline(at, IM_COL32(120, 255, 140, 200));
         }
         std::string hint;
-        if (def.loot) hint = "E: open " + def.name;
-        else if (def.gather)
+        if (m_game.hoverLoot) hint = "E: open " + def.name;
+        else if (m_game.hoverHarvest)
             hint = "Hold E: gather " + def.name +
                 (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
         if (placing) hint = "Left click: place " + sel->name + "   Right click / Esc: cancel";

@@ -263,6 +263,7 @@ void ClientApp::cycleTarget()
 void ClientApp::updateSoftTarget()
 {
     m_game.softTarget = 0;
+    m_game.softTargetDistance = 0.0f;
     // The current target goes when it despawns or you walk away from it.
     if (m_game.currentTarget)
     {
@@ -285,6 +286,7 @@ void ClientApp::updateSoftTarget()
         {
             best = *t;
             m_game.softTarget = id;
+            m_game.softTargetDistance = *t;
         }
     }
 }
@@ -332,7 +334,6 @@ void ClientApp::drawCombatHud(const FrameView& view)
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     const CombatDatabase& cdb = m_content.combat;
-    updateSoftTarget();
 
     // Telegraph rings: creature wind-ups and ground AoEs about to land.
     auto ring = [&](const glm::vec3& c, float r, ImU32 col, float thick)

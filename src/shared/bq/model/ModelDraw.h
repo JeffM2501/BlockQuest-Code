@@ -90,8 +90,9 @@ struct ModelInstance
     float rows[3][4];   // world matrix rows (unit primitive -> world)
     u32 faceColor[6];   // 0xRRGGBBAA per face
     u32 texBase;        // first of 6 face rects in the draw list's faceRects
-    u32 texFlags;       // bits 0..5: face textured; bits 8 + 2 * face: quarter turns
+    u32 texFlags;       // bits 0..5: face textured; bits 8 + 2 * face: quarter turns; kTexFlagHighlight
 };
+inline constexpr u32 kTexFlagHighlight = 1u << 24; // hover glow (FrameView::highlightColor)
 static_assert(sizeof(ModelInstance) == 80);
 
 struct ModelDraw

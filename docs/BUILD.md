@@ -94,8 +94,10 @@ P opens the Character window), F1 stats strip, F3 Debug window. The cursor stays
 
 The cursor hides while a button is held and comes back where it was pressed. V or F5 also toggles
 first/third person. Third person starts by default (`--first-person` to change); in third person
-the block under the cursor is targeted, in first person the one under the crosshair. Keys drive
-the player unless a text field has focus.
+the block under the cursor is targeted, in first person the one under the crosshair. Only blocks you
+can use are marked: a white cube round a node you can gather, and a gold glow on a chest. A creature
+under the cursor glows too (GAME_UI.md, Hover highlight). Keys drive the player unless a text field
+has focus.
 
 **Combat (connected, Stage 4):** pick a class when you first join (or later from the Character
 window, P). Your class abilities are on the action bar; press a key or click to cast where the cursor

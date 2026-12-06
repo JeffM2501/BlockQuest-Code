@@ -1387,6 +1387,14 @@ int ClientApp::run()
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);
+        // Hover highlight: a loot block or the creature under the cursor glows, gently pulsing
+        // (creatures were flagged in buildAvatars, from the last frame's hover).
+        if (m_game.hoverLoot)
+        {
+            view.highlightBlock = true;
+            view.highlightCell = *m_game.hoverLoot;
+        }
+        view.highlightColor = glm::vec3(0.6f, 0.46f, 0.15f) * (0.75f + 0.25f * static_cast<float>(std::sin(t * 4.0)));
         if (m_uiReady) m_renderer.drawUiAfterImguiBackground(); // world markers stay under the game UI
         ImGui::Render();
         updateGameUi(view, t);

@@ -32,7 +32,7 @@ struct VSOut
     float3 normal   : TEXCOORD1;
     float4 color    : TEXCOORD2;
     float2 uv       : TEXCOORD3;
-    nointerpolation uint textured : TEXCOORD4;
+    nointerpolation uint textured : TEXCOORD4; // bit 0 textured, bit 1 hover highlight
 };
 
 float4 unpackColor(uint c)
@@ -61,9 +61,10 @@ VSOut main(VSIn i)
     o.color = unpackColor(col);
 
     const uint flags = i.colB.w;
-    o.textured = (flags >> i.face) & 1u;
+    const bool textured = ((flags >> i.face) & 1u) != 0u;
+    o.textured = (textured ? 1u : 0u) | ((flags >> 24u) & 1u) << 1u; // bit 24 = model::kTexFlagHighlight
     o.uv = float2(0.0, 0.0);
-    if (o.textured != 0u)
+    if (textured)
     {
         const uint rot = (flags >> (8u + 2u * i.face)) & 3u;
         float2 uv = i.uv;

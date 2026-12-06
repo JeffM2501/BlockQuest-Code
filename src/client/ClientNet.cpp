@@ -326,8 +326,11 @@ void ClientApp::buildAvatars(FrameView& view, double now)
                 animate(*ea, id, s.position, e.state, -1, static_cast<float>(cdef->windup), now, distance);
                 const u32 tint = hitNow ? 0xFF6050FFu : (e.state & net::kStateWindup) ? 0xFF9080FFu :
                                                                                         0xFFFFFFFFu;
+                const size_t first = m_modelDraw.draws.size();
                 if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint))
                     break;
+                if (id == m_game.hoverMob) // under the cursor: glows (docs/GAME_UI.md)
+                    for (size_t k = first; k < m_modelDraw.draws.size(); ++k) m_modelDraw.draws[k].inst.texFlags |= model::kTexFlagHighlight;
                 continue;
             }
             // Creatures: one box their size, a head and a facing nub. Red while winding up a swing,
@@ -352,6 +355,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
                 a.size[1] = size.y;
                 a.size[2] = size.z;
                 putColor(a.color, color, dead ? shade * 0.35f : shade);
+                if (id == m_game.hoverMob) a.color[3] = 2.0f; // under the cursor: glows
                 view.avatars.push_back(a);
             };
             if (dead)

@@ -214,7 +214,7 @@ void Renderer::uploadModels(void* cmdPtr, const model::ModelDrawList& list)
     {
         const auto& d = list.draws[order[i]];
         inst[i] = d.inst;
-        if (d.inst.texFlags && d.inst.texBase + model::kFaceCount > rects) inst[i].texFlags = 0; // rects were cut off
+        if (d.inst.texFlags && d.inst.texBase + model::kFaceCount > rects) inst[i].texFlags &= model::kTexFlagHighlight; // rects were cut off
         if (m_modelGroups.empty() || m_modelGroups.back().mesh != d.mesh) m_modelGroups.push_back({d.mesh, static_cast<u32>(i), 0});
         ++m_modelGroups.back().count;
     }
@@ -247,6 +247,7 @@ void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
     put(es.groundAmbient, view.groundAmbient);
     put(es.fogColor, view.horizon, view.fogStart);
     put(es.camPos, view.cameraPos, view.fogEnd);
+    put(es.highlight, view.highlightColor);
     SDL_BindGPUGraphicsPipeline(pass, m_modelPipeline);
     SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
     SDL_PushGPUFragmentUniformData(cmd, 0, &es, sizeof(es));

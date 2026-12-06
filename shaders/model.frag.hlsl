@@ -12,6 +12,7 @@ cbuffer EntityShading : register(b0, space3)
     float4 u_groundAmbient;
     float4 u_fogColor;   // rgb, w = fog start
     float4 u_camPos;     // xyz, w = fog end
+    float4 u_highlight;  // rgb hover glow for parts flagged with it
 };
 
 struct PSIn
@@ -21,8 +22,17 @@ struct PSIn
     float3 normal   : TEXCOORD1;
     float4 color    : TEXCOORD2;
     float2 uv       : TEXCOORD3;
-    nointerpolation uint textured : TEXCOORD4;
+    nointerpolation uint textured : TEXCOORD4; // bit 0 textured, bit 1 hover highlight
 };
+
+// Hover highlight (docs/GAME_UI.md): an even glow plus a brighter rim, so the outline reads.
+float3 hoverGlow(float3 n, float3 world, float3 glowColor)
+{
+    const float facing = saturate(dot(n, normalize(u_camPos.xyz - world)));
+    const float rim = 1.0 - facing;
+    return glowColor * (0.35 + 1.4 * rim * rim);
+}
+
 
 float3 tonemap(float3 c)
 {
@@ -33,7 +43,7 @@ float3 tonemap(float3 c)
 float4 main(PSIn i) : SV_Target0
 {
     float3 albedo = pow(i.color.rgb, 2.2);
-    if (i.textured != 0u)
+    if ((i.textured & 1u) != 0u)
     {
         const float4 t = g_tex.Sample(g_sampler, i.uv); // sRGB texture: already linear
         if (t.a < 0.5) discard;
@@ -43,6 +53,7 @@ float4 main(PSIn i) : SV_Target0
     float3 light = u_sunColor.rgb * (u_sunDir.w * saturate(dot(n, u_sunDir.xyz)));
     light += lerp(u_groundAmbient.rgb, u_skyAmbient.rgb, n.y * 0.5 + 0.5);
     float3 color = albedo * light;
+    if ((i.textured & 2u) != 0u) color += hoverGlow(n, i.world, u_highlight.rgb);
     const float d = length(i.world - u_camPos.xyz);
     const float fog = saturate((d - u_fogColor.w) / max(u_camPos.w - u_fogColor.w, 1.0));
     color = lerp(color, u_fogColor.rgb, fog * fog);

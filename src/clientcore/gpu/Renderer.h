@@ -48,7 +48,7 @@ struct AvatarInstance
     float posYaw[4];  // entity feet position, yaw (radians)
     float offset[4];  // part centre in entity space
     float size[4];    // part size
-    float color[4];   // sRGB colour
+    float color[4];   // sRGB colour; alpha > 1.5 = hover highlight (FrameView::highlightColor)
 };
 
 struct GpuPointLight
@@ -75,6 +75,12 @@ struct FrameView
     float time = 0.0f;
     bool wireframe = false;
     bool underwater = false; // camera eye in water: the water surface is drawn as seen from below
+    // Hover highlight (docs/GAME_UI.md): a glow added to the block at highlightCell (when
+    // highlightBlock), to avatar boxes with alpha > 1.5 and to model parts with
+    // model::kTexFlagHighlight. Linear RGB, pulse included; black = no glow.
+    bool highlightBlock = false;
+    glm::ivec3 highlightCell{0};
+    glm::vec3 highlightColor{0.0f};
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
     std::vector<AvatarInstance> avatars;
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
