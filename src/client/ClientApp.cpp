@@ -378,10 +378,12 @@ void ClientApp::startWorld(u64 seed)
         BQ_LOG_WARN("client", "no cave found near spawn");
     }
     if (m_cli.has("spawn-water"))
-    { // --spawn-water [lake|stream]: stand on the shore of the nearest lake (or beside a stream), facing it (offline)
+    { // --spawn-water [lake|stream|dive]: stand on the shore of the nearest lake (or beside a stream),
+      // facing it; `dive` starts over the lake's middle with Ctrl held, to look around under water (offline)
         const auto& gen = m_world->generator();
         const auto area = gen.water().gather(-1024, -1024, 1024, 1024);
-        const bool stream = m_cli.getOr("spawn-water", "lake") == "stream";
+        const std::string mode = m_cli.getOr("spawn-water", "lake");
+        const bool stream = mode == "stream", dive = mode == "dive";
         float bestD = 1e30f;
         glm::vec2 at{0.0f}, look{0.0f};
         if (!stream)
@@ -391,9 +393,9 @@ void ClientApp::startWorld(u64 seed)
                 if (d >= bestD) continue;
                 bestD = d;
                 // On the rim beyond the short axis.
-                const float off = l.minor * 1.35f + 3.0f;
+                const float off = dive ? l.minor * 0.35f : l.minor * 1.35f + 3.0f;
                 at = {l.cx - l.axisZ * off, l.cz + l.axisX * off};
-                look = {l.cx, l.cz};
+                look = dive ? glm::vec2(l.cx + l.axisZ * l.minor, l.cz - l.axisX * l.minor) : glm::vec2(l.cx, l.cz);
             }
         else
             for (const Stream* s : area.streams)
@@ -419,7 +421,8 @@ void ClientApp::startWorld(u64 seed)
             m_playerPrev = m_player;
             m_spawned = false;
             m_yaw = std::atan2(look.x - at.x, -(look.y - at.y));
-            BQ_LOG_INFO("client", "spawned beside a {} at {}, {} (facing {:.0f}, {:.0f})", stream ? "stream" : "lake", wx, wz, look.x, look.y);
+            m_holdDive = dive;
+            BQ_LOG_INFO("client", "spawned {} a {} at {}, {} (facing {:.0f}, {:.0f})", dive ? "in" : "beside", stream ? "stream" : "lake", wx, wz, look.x, look.y);
             return;
         }
         BQ_LOG_WARN("client", "no {} found within 1 km of spawn", stream ? "stream" : "lake");
@@ -541,7 +544,7 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
     if (m_rmbLook) k.side = lr;                               // steering with the mouse: A/D strafe
     else m_yaw += lr * kTurnRate * dt;                        // otherwise A/D turn
     k.jump = keys[SDL_SCANCODE_SPACE];
-    k.flyDown = keys[SDL_SCANCODE_LCTRL];
+    k.flyDown = keys[SDL_SCANCODE_LCTRL] || m_holdDive;
     k.sprint = keys[SDL_SCANCODE_LSHIFT];
     k.block = keys[SDL_SCANCODE_Q];
     // The camera swings back behind the character once it moves, unless the left button holds it.

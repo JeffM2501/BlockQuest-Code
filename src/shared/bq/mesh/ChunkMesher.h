@@ -13,7 +13,8 @@
 //   a: x(9) y(9) z(9) chunk-local position in 1/8 m units, normal index(4)
 //   b: material(12) sky(4, 0..15) ao(2, 0 = darkest .. 3 = open) topHeight(3, quarters 1..4,
 //      0 = 4: lets side faces of partial blocks crop their texture from the top) cross(1, plant
-//      sprite) uv(2, explicit corner UV for sprites)
+//      sprite) uv(2, explicit corner UV for sprites) waterTop(8, 0 = dry; else the surface of the
+//      water the face looks into, 1 + quarter metres above the chunk's floor: underwater caustics)
 #include "bq/schema/Chunk.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
@@ -90,6 +91,7 @@ struct DecodedVertex
     int topHeight; // quarters, 1..4
     bool cross;
     int u, v;
+    int waterTop; // 0 = dry, else 1 + water surface above the chunk floor in quarter metres
 };
 DecodedVertex decodeVertex(MeshVertex v);
 

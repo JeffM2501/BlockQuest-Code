@@ -290,4 +290,20 @@ TEST_CASE("Water goes in its own range: surfaces against air, steps down to lowe
         if (d.material == 1 && d.normal == static_cast<int>(Face::PosY) && d.position.y == doctest::Approx(4.0f)) floorUnderWater = true;
     }
     CHECK(floorUnderWater);
+
+    // Faces under water carry the surface height for the caustics; dry faces carry 0.
+    int wetFloor = 0;
+    for (const auto& v : m.vertices)
+    {
+        const auto d = decodeVertex(v);
+        if (d.material != 1 || d.normal != static_cast<int>(Face::PosY)) continue;
+        if (d.position.y == doctest::Approx(5.0f)) CHECK(d.waterTop == 0); // wall tops: dry
+        if (d.waterTop == 0) continue;
+        ++wetFloor;
+        CHECK(d.position.y == doctest::Approx(4.0f));
+        const float surface = static_cast<float>(d.waterTop - 1) * 0.25f;
+        CHECK(surface > 4.5f);
+        CHECK(surface <= 5.0f);
+    }
+    CHECK(wetFloor > 0);
 }

@@ -1,6 +1,6 @@
 // Voxel chunk vertex shader. Decodes the 8-byte packed vertex from bq/mesh/ChunkMesher.h:
 //   a: x(9) y(9) z(9) in 1/8 m (chunk-local), normal index(4)
-//   b: material(12) sky(4) ao(2) topHeight(3) cross(1) uv(2)
+//   b: material(12) sky(4) ao(2) topHeight(3) cross(1) uv(2) waterTop(8)
 // SDL_GPU conventions: vertex uniforms in space1 (see docs/SHADERS.md).
 
 cbuffer FrameUniforms : register(b0, space1)
@@ -29,6 +29,7 @@ struct VSOut
     nointerpolation uint normalIdx : TEXCOORD5;
     nointerpolation uint topCross  : TEXCOORD6; // topHeight quarters | cross << 3
     float2 spriteUV : TEXCOORD7;
+    nointerpolation float waterTop : TEXCOORD8; // world Y of the water over this face (very low = dry)
 };
 
 static const float S = 0.70710678;
@@ -53,5 +54,7 @@ VSOut main(VSIn i)
     o.normalIdx = min((a >> 27) & 15u, 9u);
     o.topCross = (b >> 18) & 15u;
     o.spriteUV = float2((b >> 22) & 1u, (b >> 23) & 1u);
+    const uint wet = (b >> 24) & 255u;
+    o.waterTop = wet == 0u ? -1.0e6 : u_chunkOrigin.y + float(wet - 1u) * 0.25;
     return o;
 }

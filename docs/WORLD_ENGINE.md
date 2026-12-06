@@ -94,12 +94,14 @@ Vertex format, 8 bytes:
 ```
 a: x(9) y(9) z(9)   chunk-local position in 1/8 m (every shape and post corner lands on this grid)
    normal(4)        index into kMeshNormals: ±X ±Y ±Z, then 4 45° slope normals
-b: material(12) sky(4) ao(2) topHeight(3) cross(1) spriteUV(2)
+b: material(12) sky(4) ao(2) topHeight(3) cross(1) spriteUV(2) waterTop(8)
 ```
 
 `topHeight` (Stage 3) is the cell's top in quarters (0 means a full 4), set on the sides of
 partial and sloped cells, so the shader crops side textures from the top. `cross` and `spriteUV`
-mark plant quads. Textures don't change the vertex size: UVs come from world position plus a
+mark plant quads. `waterTop` is 0 on dry faces; on a face that looks into water it is 1 + the
+water surface's height above the chunk's floor in quarter metres, for the underwater caustics
+([WATER.md](WATER.md#caustics)). Textures don't change the vertex size: UVs come from world position plus a
 lookup buffer (see [TEXTURES.md](TEXTURES.md), ADR-0012).
 
 ## Streaming (`client/world/ClientWorld`)

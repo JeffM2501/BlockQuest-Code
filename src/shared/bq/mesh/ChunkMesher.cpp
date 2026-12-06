@@ -66,6 +66,7 @@ DecodedVertex decodeVertex(MeshVertex v)
     d.cross = (v.b >> 21) & 1u;
     d.u = static_cast<int>((v.b >> 22) & 1u);
     d.v = static_cast<int>((v.b >> 23) & 1u);
+    d.waterTop = static_cast<int>((v.b >> 24) & 255u);
     return d;
 }
 
@@ -102,6 +103,7 @@ struct Builder
     }
 
     int m_topHeight = 4; // quarters, applied to vertices emitted while set (side faces of partials)
+    u32 m_wet = 0;       // water surface code (see wetCode), applied to vertices emitted while set
     bool m_water = false; // while set, quads go to the translucent water range
     std::vector<u32>& indexOut() { return m_water ? out.waterIndices : out.indices; }
 
@@ -110,8 +112,22 @@ struct Builder
         MeshVertex v;
         v.a = static_cast<u32>(p.x) | (static_cast<u32>(p.y) << 9) | (static_cast<u32>(p.z) << 18) | (static_cast<u32>(normal) << 27);
         v.b = static_cast<u32>(mat & 0xFFFu) | (static_cast<u32>(sky) << 12) | (static_cast<u32>(ao) << 16) |
-            (static_cast<u32>(m_topHeight & 7) << 18);
+            (static_cast<u32>(m_topHeight & 7) << 18) | ((m_wet & 255u) << 24);
         return v;
+    }
+
+    // The water surface over a face that looks into cell `nb`: 0 when `nb` holds no water, else
+    // 1 + the surface's height above the chunk's floor in quarter metres (the shader's caustics
+    // fade with depth). Water reaching the top of the padded volume is assumed to go on up.
+    u32 wetCode(glm::ivec3 nb) const
+    {
+        if (!liquidAt(nb)) return 0;
+        i32 y = nb.y;
+        while (y < kChunkSize && liquidAt({nb.x, y + 1, nb.z})) ++y;
+        const bool beyond = y == kChunkSize;
+        const float surface = static_cast<float>(y) + (beyond ? 1.0f : water::topMetres(in.at(nb.x, y, nb.z), false));
+        if (surface <= 0.0f) return 0;
+        return static_cast<u32>(std::clamp(std::lround(surface * 4.0f) + 1, 1l, 255l));
     }
 
     static int closestNormal(glm::vec3 n)
@@ -171,7 +187,7 @@ struct Builder
     // ---- full cubes: greedy --------------------------------------------------------------------
     void greedy()
     {
-        std::vector<u32> mask(static_cast<size_t>(kChunkSize * kChunkSize));
+        std::vector<u64> mask(static_cast<size_t>(kChunkSize * kChunkSize));
         for (int f = 0; f < kFaceCount; ++f)
         {
             const Face face = static_cast<Face>(f);
@@ -184,7 +200,7 @@ struct Builder
             const bool positive = (f % 2) == 0;
             for (i32 s = 0; s < kChunkSize; ++s)
             {
-                std::fill(mask.begin(), mask.end(), 0u);
+                std::fill(mask.begin(), mask.end(), u64{0});
                 bool any = false;
                 for (i32 iv = 0; iv < kChunkSize; ++iv)
                     for (i32 iu = 0; iu < kChunkSize; ++iu)
@@ -199,10 +215,11 @@ struct Builder
                         if (!g.isFullCube()) continue;
                         const glm::ivec3 nb = c + dir;
                         if (faceOccluded(g, face, geom(nb))) continue;
-                        u32 key = 1u | (static_cast<u32>(vx.material()) << 1);
+                        u64 key = 1u | (static_cast<u64>(vx.material()) << 1);
                         static constexpr int su[4] = {-1, 1, 1, -1}, sv[4] = {-1, -1, 1, 1};
-                        for (int k = 0; k < 4; ++k) key |= static_cast<u32>(faceAo(nb, U, V, su[k], sv[k])) << (13 + 2 * k);
-                        key |= static_cast<u32>(sky(nb)) << 21;
+                        for (int k = 0; k < 4; ++k) key |= static_cast<u64>(faceAo(nb, U, V, su[k], sv[k])) << (13 + 2 * k);
+                        key |= static_cast<u64>(sky(nb)) << 21;
+                        key |= static_cast<u64>(wetCode(nb)) << 25;
                         mask[static_cast<size_t>(iv * kChunkSize + iu)] = key;
                         any = true;
                     }
@@ -211,7 +228,7 @@ struct Builder
                 for (i32 iv = 0; iv < kChunkSize; ++iv)
                     for (i32 iu = 0; iu < kChunkSize;)
                     {
-                        const u32 key = mask[static_cast<size_t>(iv * kChunkSize + iu)];
+                        const u64 key = mask[static_cast<size_t>(iv * kChunkSize + iu)];
                         if (!key)
                         {
                             ++iu;
@@ -245,7 +262,9 @@ struct Builder
                             p[k][va] = vs[k] * 8;
                             ao[k] = static_cast<int>((key >> (13 + 2 * k)) & 3u);
                         }
+                        m_wet = static_cast<u32>((key >> 25) & 255u);
                         quad(p, ao, f, static_cast<int>((key >> 21) & 15u), static_cast<MaterialId>((key >> 1) & 0xFFFu));
+                        m_wet = 0;
                         iu += w;
                     }
             }
@@ -279,6 +298,7 @@ struct Builder
         static constexpr int mainTris[2][3] = {{0, 1, 3}, {0, 3, 2}};
         static constexpr int antiTris[2][3] = {{0, 1, 2}, {1, 3, 2}};
         const auto& tris = g.mainDiagonal ? mainTris : antiTris;
+        m_wet = wetCode(c + glm::ivec3(0, 1, 0));
         for (const auto& t : tris)
         {
             if (g.h[static_cast<size_t>(t[0])] == 0 && g.h[static_cast<size_t>(t[1])] == 0 && g.h[static_cast<size_t>(t[2])] == 0) continue;
@@ -312,6 +332,7 @@ struct Builder
             const glm::ivec3 highBase = base + glm::ivec3((s.highCorner & 1) * 8, 0, (s.highCorner >> 1) * 8);
             const glm::ivec3 up{0, 1, 0};
             const int skyv = sky(nb);
+            m_wet = wetCode(nb);
             const int aoLowBottom = faceAo(nb, s.alongEdge, up, -1, -1), aoHighBottom = faceAo(nb, s.alongEdge, up, 1, -1);
             const int aoHighTop = faceAo(nb, s.alongEdge, up, 1, 1), aoLowTop = faceAo(nb, s.alongEdge, up, -1, 1);
             if (a > 0 && b > 0)
@@ -337,6 +358,7 @@ struct Builder
         m_topHeight = 4;
         // Bottom.
         const glm::ivec3 below = c + glm::ivec3(0, -1, 0);
+        m_wet = wetCode(below);
         if (!faceOccluded(g, Face::NegY, geom(below)))
         {
             const glm::ivec3 X{1, 0, 0}, Z{0, 0, 1};
@@ -344,6 +366,7 @@ struct Builder
             int ao[4] = {faceAo(below, X, Z, -1, -1), faceAo(below, X, Z, 1, -1), faceAo(below, X, Z, 1, 1), faceAo(below, X, Z, -1, 1)};
             quad(p, ao, static_cast<int>(Face::NegY), sky(below), mat);
         }
+        m_wet = 0;
     }
 
     // ---- posts (torches, campfires) ---------------------------------------------------------

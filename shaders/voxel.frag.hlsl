@@ -65,6 +65,7 @@ struct PSIn
     nointerpolation uint normalIdx : TEXCOORD5;
     nointerpolation uint topCross  : TEXCOORD6;
     float2 spriteUV : TEXCOORD7;
+    nointerpolation float waterTop : TEXCOORD8; // world Y of the water over this face (very low = dry)
 };
 
 // Mesh normal index -> texture face: E W Top Bottom S N, then the 4 slope normals -> Slope.
@@ -79,6 +80,26 @@ float hash13(float3 p)
     p = frac(p * 0.1031);
     p += dot(p, p.zyx + 31.32);
     return frac((p.x + p.y) * p.z);
+}
+
+// Tileable animated caustics (a well-known iterated-trig pattern): bright, thin, wandering
+// lines. `p` is in tiles; the pattern repeats every 1 in x and y.
+float caustics(float2 p, float t)
+{
+    const float TAU = 6.28318530718;
+    const float2 q = fmod(frac(p) * TAU, TAU) - 250.0;
+    float2 it = q;
+    float c = 1.0;
+    const float inten = 0.005;
+    [unroll] for (int n = 0; n < 4; ++n)
+    {
+        const float tt = t * (1.0 - 3.5 / float(n + 1));
+        it = q + float2(cos(tt - it.x) + sin(tt + it.y), sin(tt - it.y) + cos(tt + it.x));
+        c += 1.0 / length(float2(q.x / (sin(it.x + tt) / inten), q.y / (cos(it.y + tt) / inten)));
+    }
+    c /= 4.0;
+    c = 1.17 - pow(abs(c), 1.4);
+    return pow(abs(c), 8.0);
 }
 
 float3 tonemap(float3 c)
@@ -148,6 +169,29 @@ float4 main(PSIn i) : SV_Target0
     const float up = n.y * 0.5 + 0.5;
     light += lerp(u_groundAmbient.rgb, u_skyAmbient.rgb, up) * (u_misc.z + (1.0 - u_misc.z) * sky);
     light *= ao;
+
+    // Underwater caustics: sunlight focused by the ripples above, on faces under water. Floors
+    // take the pattern cast along the sun (refracted, roughly) from the surface; walls take it on
+    // their own plane. It fades in over the first few centimetres under the waterline and out with
+    // depth. Sky visibility (which counts water as cover, so it drops with depth) only gates it
+    // lightly, so caves and overhangs stay dark.
+    const float depth = i.waterTop - i.world.y;
+    if (depth > 0.0 && u_sunDir.w > 0.0 && u_sunDir.y > 0.05)
+    {
+        const float2 slant = u_sunDir.xz / max(u_sunDir.y, 0.25) * 0.75;
+        const float3 an = abs(n);
+        const float2 plane = an.y >= 0.5 ? i.world.xz - slant * depth : an.x > an.z ? float2(i.world.z, i.world.y) : float2(i.world.x, i.world.y);
+        const float2 at = plane / 5.0;
+        const float t = u_misc.y * 0.45;
+        // Two layers at different scales and speeds so the repeat doesn't show.
+        const float raw = caustics(at, t) + caustics(at * 1.7 + 0.37, t * 1.3 + 2.0) * 0.6;
+        const float c = smoothstep(0.12, 0.55, raw); // crisp bright lines, dark gaps
+        const float facing = n.y > -0.5 ? 0.45 + 0.55 * saturate(dot(n, u_sunDir.xyz)) : 0.0;
+        const float fade = saturate(depth * 6.0) * exp(-depth * 0.12);
+        const float k = u_sunDir.w * saturate(i.sky * 3.0) * facing * fade;
+        light *= 1.0 - 0.3 * saturate(k); // the gaps: light spread thinner under the ripples
+        light += u_sunColor.rgb * (c * 2.4 * k) * ao;
+    }
 
     // Point lights (torches, campfires): windowed inverse-square falloff, lit through AO only.
     const uint count = (uint)u_misc.x;

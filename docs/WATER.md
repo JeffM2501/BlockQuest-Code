@@ -200,7 +200,30 @@ seconds) in protocol 10 ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)).
   - ripple normals, the scrolling `water` texture darkened to 45 %;
   - a sun glint, and a fresnel mix toward the sky colour;
   - alpha from 0.72 to 0.95 (sides at least 0.78, 0.55 seen from below), then fog.
+- **Caustics:** see [below](#caustics).
 - **Art:** `assets/textures/blocks/water.png`, a 16 × 16 tileable ([ART_GUIDE.md](ART_GUIDE.md)).
+
+### Caustics
+
+Faces under water (lake and stream beds, banks, anything sunk in a pond) get moving bands of
+focused sunlight.
+- **The mesher** stores the water surface over each face in the vertex's top 8 bits (`waterTop`:
+  0 = dry, else 1 + the surface's height above the chunk's floor in quarter metres). It's found by
+  scanning up the water column in the padded mesh input. Water that reaches the top of the padding
+  is taken to end one block above it, so a face just under a chunk boundary can read a little
+  shallower than it is. Greedy merging keeps faces with different surfaces apart.
+- **`voxel.frag.hlsl`** works out the depth per pixel (`waterTop − world.y`), so a wall that
+  crosses the waterline gets caustics only below it.
+  - The pattern is a tileable iterated-trig caustic in two layers (5 m tiles, different scales and
+    speeds), thresholded into crisp lines.
+  - Floors take it cast along the sun from the surface; walls take it on their own plane.
+  - It dims the base light by up to 30 % and adds up to 2.4 × the sun's light in the bright lines.
+  - It fades in over the first few centimetres under the surface and out with depth
+    (`exp(−0.12 × depth)`), follows the sun's strength and facing, and needs some sky visibility.
+    Sky visibility counts water as cover, so it only gates the effect lightly; caves and overhangs
+    stay dark.
+- From above, the water surface is mostly opaque, so caustics show faintly from the shore and
+  clearly from under water.
 
 ## Stamps
 
@@ -220,7 +243,8 @@ The Problems panel warns about water that can spill once something near it chang
   - no water inside POIs;
   - the point queries agree with the voxels;
   - generation order doesn't change the result.
-- **Mesher** (`test_mesher.cpp`): water goes in its own range, with faces only where they show.
+- **Mesher** (`test_mesher.cpp`): water goes in its own range, with faces only where they show;
+  faces under water carry the surface height (caustics), dry faces don't.
 - **Movement** (`test_water_sim.cpp`): floating, diving and rising, swim speed and climbing out,
   slower wading.
 - **Flow** (`test_water_flow.cpp`):
@@ -236,5 +260,6 @@ The Problems panel warns about water that can spill once something near it chang
 - **Stamps** (`test_edit_stamp.cpp`): the spill warnings.
 - **By hand:**
   - `Client --no-connect --spawn-water lake` (or `stream`) puts you at the shore of the nearest
-    lake or stream.
+    lake or stream; `--spawn-water dive` starts over the middle of the lake with Ctrl held, to see
+    the bed and its caustics from under water.
   - `scripts\world_preview.ps1` shows where water lands.
