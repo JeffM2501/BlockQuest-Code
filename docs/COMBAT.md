@@ -86,6 +86,10 @@ the Respawn button. Creatures drop loot (their `loot` table) for whoever dealt t
 (else the most damage), give XP to everyone who fought them within 60 m, linger 3 s and despawn;
 their spawner brings them back after `respawn_seconds`.
 
+**Drowning** ([WATER.md](WATER.md#breath-and-drowning)): with no breath left, a player takes 10 % of
+max health a second as exact damage (no armour, crits or blocks) from the environment. A death this
+way says "You drowned", and `OnPlayerDied` carries `cause = "drowned"` (`""` otherwise).
+
 ## Creatures
 
 Stage 5 replaced the straight-line chase with nav-grid paths, group aggro, leashing on no progress,

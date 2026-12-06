@@ -1,5 +1,6 @@
 #include "bq/worldgen/WorldGenerator.h"
 
+#include "bq/world/Water.h"
 #include "bq/worldgen/Noise.h"
 
 #include <algorithm>
@@ -38,9 +39,9 @@ struct ColumnBuffer
 } // namespace
 
 WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
-    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)), m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
+    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_water(seed, data, m_shaper, m_placer), m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)), m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
 
-float WorldGenerator::surfaceHeight(i32 x, i32 z) const
+float WorldGenerator::landHeight(i32 x, i32 z) const
 {
     float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
     if (auto p = m_placer.placementInRegion(m_placer.regionOf(x), m_placer.regionOf(z)))
@@ -50,6 +51,22 @@ float WorldGenerator::surfaceHeight(i32 x, i32 z) const
     }
     return h;
 }
+
+float WorldGenerator::surfaceHeight(i32 x, i32 z) const
+{
+    float h = landHeight(x, z);
+    if (m_water.enabled()) m_water.apply(m_water.gather(x, z, x, z), x, z, h);
+    return h;
+}
+
+i32 WorldGenerator::waterLevelAt(i32 x, i32 z) const
+{
+    if (!m_water.enabled()) return kNoWater;
+    float h = landHeight(x, z);
+    return m_water.apply(m_water.gather(x, z, x, z), x, z, h);
+}
+
+bool WorldGenerator::wetAt(i32 x, i32 z) const { return waterLevelAt(x, z) != kNoWater; }
 
 Chunk WorldGenerator::generateChunk(ChunkCoord coord) const
 {
@@ -65,11 +82,15 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     const i32 bx = col.x * kChunkSize, bz = col.z * kChunkSize;
 
     const auto placements = m_placer.placementsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    const auto waterArea = m_water.gather(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    const WaterParams& wp = params.water;
 
     // ---- 1. Height grid with POI leveling ---------------------------------------------------
     std::vector<float> height(kGrid * kGrid);
     std::vector<int> biome(kGrid * kGrid);
     std::vector<u8> nearPoi(kGrid * kGrid, 0), noRamps(kGrid * kGrid, 0);
+    std::vector<i32> waterLevel(kGrid * kGrid, kNoWater);
+    std::vector<WaterKind> waterKind(kGrid * kGrid, WaterKind::None);
     for (i32 gz = 0; gz < kGrid; ++gz)
         for (i32 gx = 0; gx < kGrid; ++gx)
         {
@@ -88,9 +109,23 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                 const float d = p.distanceToFootprint(static_cast<float>(wx) + 0.5f, static_cast<float>(wz) + 0.5f);
                 if (d < static_cast<float>(p.levelingRadius()) + 3.0f) nearPoi[g] = 1;
             }
+            waterLevel[g] = m_water.apply(waterArea, wx, wz, h, &waterKind[g]);
             height[g] = h;
             biome[g] = s.biome;
         }
+    auto wet = [&](size_t g)
+    { return waterLevel[g] != kNoWater; };
+    // Columns with water within 2 m: caves stay away (a lake must not drain into a tunnel).
+    std::vector<u8> nearWater(kGrid * kGrid, 0);
+    for (i32 gz = 2; gz < kGrid - 2; ++gz)
+        for (i32 gx = 2; gx < kGrid - 2; ++gx)
+            for (i32 dz = -2; dz <= 2 && !nearWater[static_cast<size_t>(gz * kGrid + gx)]; ++dz)
+                for (i32 dx = -2; dx <= 2; ++dx)
+                    if (wet(static_cast<size_t>((gz + dz) * kGrid + gx + dx)))
+                    {
+                        nearWater[static_cast<size_t>(gz * kGrid + gx)] = 1;
+                        break;
+                    }
 
     // ---- 2. Quantise the surface: quarter partials on gentle slopes, ramps on moderate ones ----
     std::vector<i32> quarters(kGrid * kGrid, 0);
@@ -101,6 +136,12 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const float slope = std::max(std::abs(height[g + 1] - height[g - 1]), std::abs(height[g + kGrid] - height[g - kGrid])) * 0.5f;
             const auto& def = m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId);
+            if (wet(g))
+            {
+                // Under water: whole blocks only (the bed height is already a whole number).
+                quarters[g] = roundToInt(height[g]) * 4;
+                continue;
+            }
             if (slope < params.partialMaxSlope && def.allowPartial)
             {
                 quarters[g] = roundToInt(height[g] * 4.0f);
@@ -166,7 +207,7 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const i32 s = quarters[g];
             surface[g] = s;
-            if (!shape[g].isEmpty()) continue;
+            if (!shape[g].isEmpty() || wet(g)) continue;
             if (!m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId).allowPartial) continue;
             const i32 maxUp = std::max({quarters[g - kGrid] - s, quarters[g + kGrid] - s, quarters[g + 1] - s, quarters[g - 1] - s});
             if (maxUp > 2 && maxUp <= 6) surface[g] = s + std::min(2, maxUp - 2);
@@ -194,7 +235,13 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                 else if (wy >= top - b.subsurfaceDepth) m = b.subsurfaceId;
                 buf.set(lx, wy, lz, Voxel::make(m));
             }
-            if (f > 0)
+            if (wet(g))
+            {
+                // Lake or stream bed, then still water up to the level.
+                buf.set(lx, top, lz, Voxel::make(waterKind[g] == WaterKind::Lake ? wp.lakeBedId : wp.streamBedId));
+                for (i32 wy = top + 1; wy <= waterLevel[g]; ++wy) buf.set(lx, wy, lz, water::make(wp.waterId, 0));
+            }
+            else if (f > 0)
             {
                 buf.set(lx, k, lz, Voxel::make(b.surfaceId, VoxelShape::Partial, static_cast<HeightLevel>(f - 1)));
                 buf.set(lx, k - 1, lz, Voxel::make(b.subsurfaceId));
@@ -246,7 +293,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             for (i32 lz = 0; lz < kChunkSize; ++lz)
                 for (i32 lx = 0; lx < kChunkSize; ++lx)
                 {
-                    if (nearPoi[static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin))]) continue;
+                    const size_t gc = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
+                    if (nearPoi[gc] || nearWater[gc]) continue;
                     const i32 limit = topSolid[static_cast<size_t>(lz * kChunkSize + lx)] - cp.minDepth;
                     for (i32 wy = caveFloor; wy <= limit; ++wy)
                     {
@@ -269,6 +317,7 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const auto& b = biomes[static_cast<size_t>(biome[g])];
             if (b.treeDensity <= 0.0f || nearPoi[g] || !gentle[g] || surface[g] != quarters[g] || (quarters[g] & 3) != 0) continue;
+            if (wet(g) || wet(g - 1) || wet(g + 1) || wet(g - kGrid) || wet(g + kGrid)) continue;
             const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
             const u64 h = gen::hashCoords(m_seedTrees, wx, wz);
             if (gen::hashToUnit(h) >= b.treeDensity) continue;

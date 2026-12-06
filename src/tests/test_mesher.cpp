@@ -3,6 +3,7 @@
 #include "TestWorld.h"
 
 #include "bq/mesh/ChunkMesher.h"
+#include "bq/world/Water.h"
 
 #include <glm/geometric.hpp>
 
@@ -234,4 +235,59 @@ TEST_CASE("Cross plants sink onto partial blocks below them")
     }
     CHECK(lowOnPartial == doctest::Approx(4.25f));
     CHECK(lowOnFull == doctest::Approx(5.0f));
+}
+
+TEST_CASE("Water goes in its own range: surfaces against air, steps down to lower water")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"water","render":"liquid"}]})")
+            .items);
+    CHECK(blocks.liquid(MaterialId{2}));
+    CHECK_FALSE(blocks.solid(MaterialId{2}));
+    test::GridSampler grid;
+    // A 2 x 1 pool of sources on a stone floor, walled on every side but +X, where flowing water
+    // (level 1) continues one cell lower down the wall.
+    for (int x = 4; x <= 7; ++x)
+        for (int z = 4; z <= 6; ++z) grid.set(x, 3, z, Voxel::make(1));
+    for (int z = 4; z <= 6; ++z) grid.set(3, 4, z, Voxel::make(1));
+    for (int x = 3; x <= 6; ++x)
+    {
+        grid.set(x, 4, 4, Voxel::make(1));
+        grid.set(x, 4, 6, Voxel::make(1));
+    }
+    grid.set(4, 4, 5, water::make(2, 0));
+    grid.set(5, 4, 5, water::make(2, 0));
+    grid.set(6, 4, 5, water::make(2, 1));
+    const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    REQUIRE_FALSE(m.waterIndices.empty());
+    int tops = 0, sides = 0;
+    float sourceTop = 0.0f, flowTop = 0.0f;
+    for (size_t i = 0; i < m.waterIndices.size(); i += 6)
+    {
+        const auto d = decodeVertex(m.vertices[m.waterIndices[i]]);
+        CHECK(d.material == 2);
+        if (d.normal == static_cast<int>(Face::PosY))
+        {
+            ++tops;
+            (d.position.x < 6.0f ? sourceTop : flowTop) = d.position.y;
+        }
+        else if (d.normal != static_cast<int>(Face::NegY)) ++sides;
+    }
+    CHECK(tops == 3);                                   // one per water cell
+    CHECK(sourceTop == doctest::Approx(4.875f));        // 1/8 m under the block top
+    CHECK(flowTop == doctest::Approx(4.625f));          // level 1: 5/8
+    // Sides: the step from the sources down to the flowing cell, and the flowing cell's open +X face.
+    // Nothing between the two sources, nothing against the stone walls.
+    CHECK(sides == 2);
+    for (u32 idx : m.indices) CHECK(decodeVertex(m.vertices[idx]).material != 2); // no water in the opaque range
+    // The stone faces behind the water still draw (water hides nothing).
+    bool floorUnderWater = false;
+    for (size_t i = 0; i < m.indices.size(); i += 3)
+    {
+        const auto d = decodeVertex(m.vertices[m.indices[i]]);
+        if (d.material == 1 && d.normal == static_cast<int>(Face::PosY) && d.position.y == doctest::Approx(4.0f)) floorUnderWater = true;
+    }
+    CHECK(floorUnderWater);
 }

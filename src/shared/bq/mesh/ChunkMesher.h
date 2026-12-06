@@ -68,9 +68,10 @@ struct MeshLight
 struct ChunkMesh
 {
     std::vector<MeshVertex> vertices;
-    std::vector<u32> indices;
+    std::vector<u32> indices;      // opaque and cutout geometry
+    std::vector<u32> waterIndices; // liquid surfaces (same vertex array), drawn translucent after everything else
     std::vector<MeshLight> lights;
-    bool empty() const { return indices.empty() && lights.empty(); }
+    bool empty() const { return indices.empty() && waterIndices.empty() && lights.empty(); }
 };
 
 ChunkMesh meshChunk(const MeshInput& input, const BlockRegistry& blocks);

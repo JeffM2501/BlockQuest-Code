@@ -11,6 +11,10 @@ is the top of a solid block with at least 1.8 m of free space above it.
 - Partial-height blocks and ramps count as floors. A ramp's floor height is its height at the
   cell centre.
 - Plants and other non-solid blocks are walked through.
+- **Water** ([WATER.md](WATER.md#creatures-and-the-nav-grid)): a floor under more than 0.5 m of water
+  (`maxWade`) isn't a floor, so creatures never path into lakes and stop at the shore. Shallower
+  water is walkable at +2 per step (`wadeCost`); `wetAt()` reports it. Creature spawners over water
+  move to the nearest dry ground.
 
 **Moving to one of the 8 neighbouring cells:**
 

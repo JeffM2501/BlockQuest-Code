@@ -8,6 +8,7 @@
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
+#include "bq/world/Water.h"
 
 #include <glm/geometric.hpp>
 
@@ -56,7 +57,34 @@ bool GameServer::editVoxel(Realm& r, const glm::ivec3& cell, Voxel v)
     {
         m_host.send(id, net::Channel::Stream, pk, true);
     });
+    if (r.water) r.water->touch(cell); // water next to it may flow in or drain (docs/WATER.md)
     return true;
+}
+
+void GameServer::tickWater(u64 tickIndex)
+{
+    const u64 every = std::max<u64>(1, m_cfg.host.tickRate / kWaterFlowHz);
+    if (tickIndex % every != 0) return;
+    for (auto& [_, r] : m_realms)
+    {
+        if (!r->water || r->water->pending() == 0) continue;
+        Realm& realm = *r;
+        const WaterFlow::Get get = [&realm](const glm::ivec3& c) -> std::optional<Voxel>
+        {
+            if (c.y < kWorldMinY || c.y >= kWorldMaxY) return Voxel::air();
+            if (!realm.world->loaded({floorDiv(c.x, kChunkSize), floorDiv(c.z, kChunkSize)})) return std::nullopt;
+            return realm.world->voxelAt(c.x, c.y, c.z);
+        };
+        const WaterFlow::Set set = [this, &realm](const glm::ivec3& c, Voxel v)
+        { return editVoxel(realm, c, v); };
+        realm.water->tick(get, set, kWaterFlowBudget);
+    }
+}
+
+bool GameServer::debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v)
+{
+    const auto it = m_realms.find(realmId);
+    return it != m_realms.end() && editVoxel(*it->second, cell, v);
 }
 
 std::string GameServer::rollLootInto(Player& p, const LootTable& table)
@@ -225,7 +253,11 @@ void GameServer::tickWorldGameplay(double now)
                 continue;
             }
             const ColumnCoord col{floorDiv(t.cell.x, kChunkSize), floorDiv(t.cell.z, kChunkSize)};
-            if (r->world->loaded(col) && r->world->voxelAt(t.cell.x, t.cell.y, t.cell.z) == t.from) editVoxel(*r, t.cell, t.to);
+            // A node regrows over its depleted block, or over water that flowed into its hole
+            // (which then drains); never over a source or anything a player put there.
+            const Voxel here = r->world->loaded(col) ? r->world->voxelAt(t.cell.x, t.cell.y, t.cell.z) : Voxel::air();
+            const bool spill = m_content.blockRegistry.liquid(here) && !water::isSource(here);
+            if (r->world->loaded(col) && (here == t.from || spill)) editVoxel(*r, t.cell, t.to);
             timers[i] = timers.back();
             timers.pop_back();
         }
@@ -309,6 +341,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (sinkableTerrain(realm, {at.x, at.y - 1, at.z})) at.y -= 1;
             if (!inReach(p, at)) return fail(a, "Too far away");
             const Voxel there = sinkableTerrain(realm, at) ? Voxel::air() : world.voxelAt(at.x, at.y, at.z);
+            if (blocks.liquid(there)) return fail(a, "Can't place that in water");
             if (!there.isEmpty() && !blocks.def(there.material()).replaceable) return fail(a, "Something is in the way");
             const Voxel replaced = world.voxelAt(at.x, at.y, at.z);
             const Voxel below = world.voxelAt(at.x, at.y - 1, at.z);

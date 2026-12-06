@@ -23,7 +23,7 @@ enum class GameEvent : u8
     OnPOIDiscovered,  // {player, poi, x, z}                            (Stage 5)
     OnDungeonCleared, // {dungeon, instance}                            (Stage 5)
     OnNpcInteracted,
-    OnPlayerDied,     // {player, killer}                              (Stage 4)
+    OnPlayerDied,     // {player, killer, cause ("" or "drowned")}     (Stage 4; cause: water)
     OnAbilityCast,    // {player | creature, ability, target}          (Stage 4)
     OnDungeonEntered, // {player, dungeon, instance}                    (Stage 5)
     OnRoomCleared,    // {dungeon, instance, room}                      (Stage 5)

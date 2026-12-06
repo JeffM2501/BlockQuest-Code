@@ -212,7 +212,7 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnItemCrafted` | `player, item, recipe, station, kind` (`refine`, `part`, `assemble`, `upgrade`, `affix`) | after each craft |
 | `OnClassLevelUp` | `player, class, level` | per level gained |
 | `OnCreatureKilled` | `player` (0 = nobody), `creature, x, y, z` | a creature dies |
-| `OnPlayerDied` | `player, killer` | a player dies |
+| `OnPlayerDied` | `player, killer, cause` (`""`, or `"drowned"`) | a player dies |
 | `OnAbilityCast` | `player` or `creature`, `ability, target` | an ability goes off |
 | `OnDungeonEntered` | `player, dungeon, instance` | a player arrives in an instance |
 | `OnRoomCleared` | `dungeon, instance, room` | a room's last creature dies |
@@ -359,7 +359,7 @@ For a boss with phases, adds and telegraphed attacks, read
 | `solid` | bool | `true` | collides with players and creatures |
 | `allow_partial` | bool | `true` | may be a 25 / 50 / 75 % block (terrain, stamps) |
 | `allow_ramp` | bool | `true` | may be a ramp or corner |
-| `render` | `cube`, `post`, `cross`, `none` | `cube` (`none` for id 0) | `post`: a thin post (`post_size`); `cross`: two crossed quads (plants) |
+| `render` | `cube`, `post`, `cross`, `liquid`, `none` | `cube` (`none` for id 0) | `post`: a thin post (`post_size`); `cross`: two crossed quads (plants); `liquid`: water ([WATER.md](WATER.md)): never `solid`, no ramps, drawn translucent |
 | `post_size` | `[width, height]` m | `[0.2, 0.7]` | `post` blocks |
 | `debug_color` | colour | magenta | drawn where there's no texture; also the map colour |
 | `tint_noise` | 0..0.5 | 0.08 | per-voxel brightness variation |
@@ -837,6 +837,11 @@ To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id 
   walks a layout offline.
 - **Layouts and encounters:** [DUNGEONS.md](DUNGEONS.md).
 
+**Water** is a block with `"render": "liquid"` (5.1). Lakes and streams come from the
+`water` settings in `world.json` and the biomes' `lake_weight` and `stream_weight` (8.2). In
+stamps, water is placed like any block; keep it walled in, or the Problems panel warns that it
+will spill. Flow, swimming and breath are in [WATER.md](WATER.md).
+
 **UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
 binds to game state. They hot-reload in Dev. See [GAME_UI.md](GAME_UI.md).
 
@@ -895,6 +900,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `tick_rate` | 20 | Hz |
 | `world_seed` | 0 | |
 | `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
+| `breath_seconds` | 10 | 1–255: air under water before drowning starts ([WATER.md](WATER.md#breath-and-drowning)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
 | `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
@@ -910,10 +916,14 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 
 - **`data/worldgen/world.json`:** `sea_level`, `climate_scale`, `biome_blend`, `roll_scale`,
   `detail_scale`, `ridge_scale`, `partial_max_slope`, `ramp_max_slope`, `stone`,
-  `poi_region_size`, `poi_density`, and `caves {enabled, scale, threshold, min_depth, floor_y}`.
+  `poi_region_size`, `poi_density`, `caves {enabled, scale, threshold, min_depth, floor_y}`, and
+  `water {enabled, block, lake_bed, stream_bed, lake_region, lake_chance, lake_radius, lake_depth,
+  lake_max_relief, rim_width, stream_region, stream_chance, spring_min_height, stream_max_length,
+  stream_width, bank_width}` ([WATER.md](WATER.md#world-generation)).
 - **`data/worldgen/biomes.json`**, per biome: `name`, `climate`, `base_height`, `roll_amp`,
   `detail_amp`, `ridge_amp`, `surface`, `subsurface`, `subsurface_depth`, `tree_density`,
-  `tree_log`, `tree_leaves`. The biome names are what stamps' `placement.biomes` use.
+  `tree_log`, `tree_leaves`, `lake_weight`, `stream_weight`. The biome names are what stamps'
+  `placement.biomes` use.
 - **`data/worldgen/features.json`:** `loot_chest_block`, and per feature `name`, `block`,
   `placement` (`ground`, ...), `on`, `biomes`, `density`, `depth`.
 

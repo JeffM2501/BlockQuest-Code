@@ -125,7 +125,7 @@ std::optional<InputBatch> decodeInputBatch(std::span<const u8> p)
 }
 
 // ---- snapshot -----------------------------------------------------------------------------
-size_t snapshotEntityCountOffset() { return 1 + 4 + 4 + 12 + 12 + 1 + 17; }
+size_t snapshotEntityCountOffset() { return 1 + 4 + 4 + 12 + 12 + 1 + 19; }
 
 void appendEntityUpdate(Packet& p, const EntityUpdate& e)
 {
@@ -161,6 +161,8 @@ Packet encode(const Snapshot& m)
     w.u8v(m.self.dodgeCooldown);
     w.u8v(static_cast<u8>(m.self.dodgeDirX));
     w.u8v(static_cast<u8>(m.self.dodgeDirZ));
+    w.u8v(m.self.breath);
+    w.u8v(m.self.maxBreath);
     w.u16v(0);
     for (const auto& e : m.entities) appendEntityUpdate(p, e);
     return p;
@@ -182,6 +184,8 @@ std::optional<Snapshot> decodeSnapshot(std::span<const u8> p)
     m.self.dodgeCooldown = r->u8v();
     m.self.dodgeDirX = static_cast<i8>(r->u8v());
     m.self.dodgeDirZ = static_cast<i8>(r->u8v());
+    m.self.breath = r->u8v();
+    m.self.maxBreath = r->u8v();
     const u16 n = r->u16v();
     if (!r->ok() || r->remaining() != static_cast<size_t>(n) * kEntityUpdateBytes) return std::nullopt;
     if (!finiteVec(m.selfPosition) || !finiteVec(m.selfVelocity)) return std::nullopt;

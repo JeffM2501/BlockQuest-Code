@@ -2,6 +2,7 @@
 
 #include "bq/schema/Chunk.h"
 #include "bq/world/VoxelShapes.h"
+#include "bq/world/Water.h"
 
 #include <glm/geometric.hpp>
 #include <glm/vec2.hpp>
@@ -63,6 +64,7 @@ void NavGrid::build(ColumnCoord c, Column& out) const
 {
     const std::vector<Chunk>* chunks = m_source.columnChunks(c);
     const i32 clearanceQ = toQ(m_cfg.clearance);
+    const i32 maxWadeQ = toQ(m_cfg.maxWade);
     for (i32 lz = 0; lz < kChunkSize; ++lz)
         for (i32 lx = 0; lx < kChunkSize; ++lx)
         {
@@ -71,8 +73,10 @@ void NavGrid::build(ColumnCoord c, Column& out) const
             cell = {};
             std::array<i16, kMaxFloors> f{}, ceil{};
             std::array<std::array<i16, 4>, kMaxFloors> edges{};
-            u8 n = 0;
+            u8 n = 0, wet = 0;
             i32 ceilQ = kSkyQ;
+            i32 waterQ = -32768; // surface of the water directly above the scan (none: very low)
+            bool prevWater = false;
             for (i32 y = kWorldMaxY - 1; y >= kWorldMinY && n < kMaxFloors; --y)
             {
                 Voxel v;
@@ -91,11 +95,31 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 {
                     v = m_source.voxelAt(wx, y, wz);
                 }
+                if (m_blocks.liquid(v))
+                {
+                    if (!prevWater) waterQ = y * 4 + toQ(water::topMetres(v, false));
+                    prevWater = true;
+                    continue;
+                }
+                const bool underWater = prevWater;
+                prevWater = false;
                 const ShapeGeom g = m_blocks.collisionGeom(v);
-                if (g.empty) continue;
+                if (g.empty)
+                {
+                    waterQ = -32768;
+                    continue;
+                }
                 const i32 topQ = y * 4 + toQ(surfaceHeight(g, 0.5f, 0.5f));
+                const i32 depthQ = underWater ? waterQ - topQ : 0;
+                waterQ = -32768;
+                if (depthQ > maxWadeQ)
+                {
+                    ceilQ = y * 4; // too deep: not a floor
+                    continue;
+                }
                 if (ceilQ - topQ >= clearanceQ)
                 {
+                    if (depthQ > 0) wet |= static_cast<u8>(1u << n);
                     f[n] = static_cast<i16>(topQ);
                     ceil[n] = static_cast<i16>(std::min(ceilQ, 32000));
                     auto edgeQ = [&](float x0, float z0, float x1, float z1)
@@ -113,6 +137,7 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 cell.floor[i] = f[n - 1 - i];
                 cell.ceiling[i] = ceil[n - 1 - i];
                 cell.edge[i] = edges[n - 1 - i];
+                if (wet & (1u << (n - 1 - i))) cell.wet |= static_cast<u8>(1u << i);
             }
             cell.count = n;
         }
@@ -164,6 +189,16 @@ std::optional<float> NavGrid::floorNear(const glm::vec3& feet, float maxDelta)
         if (std::abs(h - feet.y) <= maxDelta && (!best || std::abs(h - feet.y) < std::abs(*best - feet.y))) best = h;
     }
     return best;
+}
+
+bool NavGrid::wetAt(const glm::vec3& feet)
+{
+    const Cell* c = cell(floorToInt(feet.x), floorToInt(feet.z));
+    if (!c) return false;
+    int best = -1;
+    for (u8 i = 0; i < c->count; ++i)
+        if (best < 0 || std::abs(fromQ(c->floor[i]) - feet.y) < std::abs(fromQ(c->floor[static_cast<size_t>(best)]) - feet.y)) best = i;
+    return best >= 0 && (c->wet & (1u << best)) != 0;
 }
 
 bool NavGrid::walkableLine(const glm::vec3& a, const glm::vec3& b)
@@ -296,6 +331,7 @@ NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const Path
                         cost += m_cfg.dropCost * fromQ(-dh);
                     }
                     if (diagonal && (!hasFloorNear(cell(x + dx, z), h, h2, stepQ) || !hasFloorNear(cell(x, z + dz), h, h2, stepQ))) continue;
+                    if (there->wet & (1u << i)) cost += m_cfg.wadeCost;
                     const u64 nk = packNode(nx, nz, h2);
                     const float g = rec.g + cost;
                     auto it = recs.find(nk);

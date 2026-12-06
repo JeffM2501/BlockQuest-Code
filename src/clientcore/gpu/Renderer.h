@@ -74,6 +74,7 @@ struct FrameView
     float fogStart = 200.0f, fogEnd = 380.0f;
     float time = 0.0f;
     bool wireframe = false;
+    bool underwater = false; // camera eye in water: the water surface is drawn as seen from below
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
     std::vector<AvatarInstance> avatars;
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
@@ -157,14 +158,16 @@ private:
     struct GpuMesh
     {
         ArenaAlloc vertices, indices;
-        u32 indexCount = 0;
+        u32 indexCount = 0; // opaque; the water indices follow them in the same allocation
+        u32 waterCount = 0;
         u64 bytes = 0;
     };
     struct PendingUpload
     {
         ChunkCoord coord;
         std::vector<MeshVertex> vertices;
-        std::vector<u32> indices;
+        std::vector<u32> indices; // opaque, then water
+        u32 opaqueCount = 0;
     };
 
     SDL_GPUShader* loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
@@ -188,6 +191,7 @@ private:
     SDL_GPUGraphicsPipeline* m_skyPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_voxelPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_wirePipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_waterPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_entityPipeline = nullptr;
     // Game UI (Stage 6B).
     bool uploadUi(void* cmd, const ui::DrawList& list, const ui::Atlas& atlas);

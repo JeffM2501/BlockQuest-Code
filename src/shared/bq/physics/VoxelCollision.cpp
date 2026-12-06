@@ -1,5 +1,7 @@
 #include "bq/physics/VoxelCollision.h"
 
+#include "bq/world/Water.h"
+
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -87,6 +89,19 @@ bool VoxelCollision::slopeEntryWalkable(const Aabb& box, float feetY, float step
     return anySlope;
 }
 
+std::optional<float> VoxelCollision::waterSurface(float x, float z, float yLo, float yHi) const
+{
+    if (!m_blocks) return std::nullopt;
+    const i32 cx = floorToInt(x), cz = floorToInt(z);
+    for (i32 y = floorToInt(yHi); y >= floorToInt(yLo); --y)
+    {
+        const Voxel v = m_sampler.voxelAt(cx, y, cz);
+        if (!m_blocks->liquid(v)) continue;
+        return static_cast<float>(y) + water::topMetres(v, m_blocks->liquid(m_sampler.voxelAt(cx, y + 1, cz)));
+    }
+    return std::nullopt;
+}
+
 std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop, float maxDrop) const
 {
     const i32 cx = floorToInt(x), cz = floorToInt(z);
@@ -131,9 +146,9 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
     while (tEnter <= maxDistance)
     {
         const Voxel v = m_sampler.voxelAt(cell.x, cell.y, cell.z);
-        // Decoration (replaceable foliage) doesn't stop the ray: you aim through grass.
+        // Decoration (replaceable foliage) and water don't stop the ray: you aim through grass.
         const ShapeGeom solid = solidOnly && !v.isEmpty() ? (m_blocks ? m_blocks->collisionGeom(v) : shapeGeom(v)) : ShapeGeom{};
-        const bool rendered = solidOnly ? !solid.empty : !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None && !m_blocks->def(v.material()).replaceable));
+        const bool rendered = solidOnly ? !solid.empty : !v.isEmpty() && (!m_blocks || (m_blocks->render(v.material()) != BlockRender::None && !m_blocks->def(v.material()).replaceable && !m_blocks->liquid(v.material())));
         if (rendered)
         {
             const ShapeGeom g = solidOnly ? solid : (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube) ? shapeGeom(Voxel::make(v.material())) :

@@ -336,6 +336,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     m_game.self.maxStamina = 100;
     m_game.self.mana = 40;
     m_game.self.maxMana = 120;
+    m_game.self.breath = 150; // the breath bar shows in the HUD shot
     net::CharacterState cs;
     cs.cls = ItemDatabase::hashId("fighter");
     cs.level = 7;

@@ -7,6 +7,9 @@
 //   climbed without jumping when the character is on the ground. 0.75 m needs a jump.
 // - Ground snap: walking down ramps/partials keeps the character glued to the ground.
 // - Fly mode is a debug noclip.
+// - Water (docs/WATER.md): more than half the body under water swims (no gravity, buoyant,
+//   Space rises, the fly-down key dives, a bank up to 1 m can be climbed out of); less wades
+//   (slower).
 #include "bq/physics/VoxelCollision.h"
 
 #include <glm/vec2.hpp>
@@ -28,6 +31,11 @@ struct CharacterParams
     float stepHeight = 0.51f; // just over 0.5 m so a half-height partial is a single step
     float slopeStepHeight = 1.01f; // onto a ramp/corner from its side (low edge toward us)
     float airControl = 0.15f; // fraction of ground acceleration in the air
+    float swimSpeed = 2.5f;
+    float swimSprintSpeed = 3.5f;
+    float swimVertical = 2.6f;    // rising (jump held) and diving (fly-down held), m/s
+    float swimStepHeight = 1.35f; // climbing out: a bank this far above the feet (a rim just above the surface)
+    float wadeSlow = 0.6f;        // walking speed factor when half the body is in water
 };
 
 struct CharacterState
@@ -40,7 +48,14 @@ struct CharacterState
     u8 dodgeSteps = 0;        // steps of dash left
     u8 dodgeCooldown = 0;     // steps until the next dodge may start
     glm::vec2 dodgeDir{0.0f}; // world x / z, unit length
+    // Fraction of the body under water at the end of the last step (0..1). Derived from the world
+    // each step, so prediction never needs it from the server; animation and sound may read it.
+    float submerged = 0.0f;
+    bool swimming() const { return submerged >= 0.5f; }
 };
+
+// Fraction (0..1) of a character standing at `feet` that is under water.
+float submersion(const glm::vec3& feet, const VoxelCollision& world, const CharacterParams& params = {});
 
 struct CharacterInput
 {

@@ -63,6 +63,7 @@ struct Vitals
     double health = 100.0, maxHealth = 100.0;
     double stamina = 100.0, maxStamina = 100.0;
     double mana = 100.0, maxMana = 100.0;
+    double breath = 10.0, maxBreath = 10.0; // seconds of air (players; game.json breath_seconds)
     bool alive() const { return health > 0.0; }
     double resource(ResourceKind k) const;
     bool spend(ResourceKind k, double amount); // false (and nothing spent) if not enough

@@ -42,6 +42,7 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `poi_region_size` | 128 | metres per placement region (≤ 1 POI each) |
 | `poi_density` | 0.6 | chance a region tries to place a POI |
 | `caves.{enabled, scale, threshold, min_depth, floor_y}` | on, 36, 0.075, 5, −56 | tunnel shape and limits |
+| `water.{...}` | see [WATER.md](WATER.md#world-generation) | lakes and streams: regions, chances, sizes, beds |
 
 **`biomes.json`**: `{ "biomes": [ ... ] }`
 
@@ -53,6 +54,7 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `base_height`, `roll_amp`, `detail_amp`, `ridge_amp` | height = sea_level + base + roll·rollAmp + detail·detailAmp + ridge·ridgeAmp |
 | `surface`, `subsurface`, `subsurface_depth` | block names for the top layers |
 | `tree_density`, `tree_log`, `tree_leaves` | trees per column (0..0.1) |
+| `lake_weight`, `stream_weight` | × the lake and spring chances (default 1; 0 = none) |
 
 Shape parameters are **blended** across neighbouring biomes, and the noise fields are shared, so
 borders never form cliffs. Surface materials come from the nearest biome. Adding a biome is a pure
@@ -78,6 +80,13 @@ Per column, from a 40 × 40 height grid (the chunk plus a 4 m margin):
 Shapes and helpers are decided from the *original* quantised heights only, so neighbouring chunks
 agree. `tests/test_worldgen.cpp` walks a character in 8 directions across generated terrain without
 jumping. On gentle terrain it covers more than 95% of the distance (99.6% measured).
+
+## Lakes and streams
+
+`WaterPlanner` plans lakes (a bowl and a raised rim) and streams (steepest descent from a spring,
+one block deep, with falls where the surface drops a block) per region. It changes the height grid
+after POI leveling, and the fill puts a bed block under water sources. Caves stay 2 cells away from
+water, and trees skip it. Everything is in [WATER.md](WATER.md#world-generation).
 
 ## Caves
 

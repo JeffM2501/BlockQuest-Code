@@ -82,6 +82,8 @@ TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state")
     s.selfPosition = {1234.567f, 40.125f, -98765.4321f};
     s.selfVelocity = {1.0f, -2.5f, 0.0f};
     s.selfFlags = kEntityOnGround;
+    s.self.breath = 77;
+    s.self.maxBreath = 12;
     for (int i = 0; i < 50; ++i)
     {
         EntityUpdate e;
@@ -98,6 +100,8 @@ TEST_CASE("Snapshots round-trip with 1/32 m precision and exact self state")
     CHECK(back->serverTick == 12345);
     CHECK(back->lastInputSeq == 999);
     CHECK(back->selfPosition == s.selfPosition); // exact
+    CHECK(back->self == s.self);                 // breath included (v10)
+    CHECK(kProtocolVersion >= 10);
     REQUIRE(back->entities.size() == 50);
     for (size_t i = 0; i < 50; ++i)
     {

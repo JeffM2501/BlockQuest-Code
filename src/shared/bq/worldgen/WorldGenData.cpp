@@ -43,6 +43,35 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
             p.caves.minDepth = c.value("min_depth", p.caves.minDepth);
             p.caves.floorY = c.value("floor_y", p.caves.floorY);
         }
+        if (j.contains("water"))
+        {
+            const auto& w = j["water"];
+            auto& o = p.water;
+            o.enabled = w.value("enabled", o.enabled);
+            o.block = w.value("block", o.block);
+            o.lakeBed = w.value("lake_bed", o.lakeBed);
+            o.streamBed = w.value("stream_bed", o.streamBed);
+            o.lakeRegion = w.value("lake_region", o.lakeRegion);
+            o.lakeChance = w.value("lake_chance", o.lakeChance);
+            if (w.contains("lake_radius"))
+            {
+                o.lakeRadiusMin = w["lake_radius"].at(0).get<float>();
+                o.lakeRadiusMax = w["lake_radius"].at(1).get<float>();
+            }
+            if (w.contains("lake_depth"))
+            {
+                o.lakeDepthMin = w["lake_depth"].at(0).get<i32>();
+                o.lakeDepthMax = w["lake_depth"].at(1).get<i32>();
+            }
+            o.lakeMaxRelief = w.value("lake_max_relief", o.lakeMaxRelief);
+            o.rimWidth = w.value("rim_width", o.rimWidth);
+            o.streamRegion = w.value("stream_region", o.streamRegion);
+            o.streamChance = w.value("stream_chance", o.streamChance);
+            o.springMinHeight = w.value("spring_min_height", o.springMinHeight);
+            o.streamMaxLength = w.value("stream_max_length", o.streamMaxLength);
+            o.streamWidth = w.value("stream_width", o.streamWidth);
+            o.bankWidth = w.value("bank_width", o.bankWidth);
+        }
         std::string bad;
         if (p.climateScale <= 0 || p.rollScale <= 0 || p.detailScale <= 0 || p.ridgeScale <= 0) bad = "scales must be > 0";
         else if (p.biomeBlend <= 0) bad = "biome_blend must be > 0";
@@ -50,6 +79,18 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         else if (p.poiRegionSize < 64 || p.poiRegionSize > 1024) bad = "poi_region_size must be 64..1024";
         else if (p.poiDensity < 0 || p.poiDensity > 1) bad = "poi_density must be 0..1";
         else if (p.caves.scale <= 0 || p.caves.minDepth < 1) bad = "caves.scale > 0 and caves.min_depth >= 1 required";
+        else if (p.water.lakeRegion < 64 || p.water.lakeRegion > 1024 || p.water.streamRegion < 64 || p.water.streamRegion > 1024)
+            bad = "water.lake_region and water.stream_region must be 64..1024";
+        else if (p.water.lakeChance < 0 || p.water.lakeChance > 1 || p.water.streamChance < 0 || p.water.streamChance > 1)
+            bad = "water.lake_chance and water.stream_chance must be 0..1";
+        else if (p.water.lakeRadiusMin < 3 || p.water.lakeRadiusMax < p.water.lakeRadiusMin ||
+            p.water.lakeRadiusMax * 1.3f + p.water.rimWidth + 6.0f > static_cast<float>(p.water.lakeRegion) * 0.5f)
+            bad = "water.lake_radius must be [min, max] with 3 <= min <= max, and fit its region (max * 1.3 + rim_width + 6 <= lake_region / 2)";
+        else if (p.water.lakeDepthMin < 1 || p.water.lakeDepthMax < p.water.lakeDepthMin || p.water.lakeDepthMax > 12)
+            bad = "water.lake_depth must be [min, max] with 1 <= min <= max <= 12";
+        else if (p.water.rimWidth < 2 || p.water.bankWidth < 1 || p.water.streamWidth < 0.5f || p.water.streamWidth > 4)
+            bad = "water: rim_width >= 2, bank_width >= 1, stream_width 0.5..4";
+        else if (p.water.streamMaxLength < 16 || p.water.streamMaxLength > 1024) bad = "water.stream_max_length must be 16..1024";
         if (!bad.empty())
         {
             if (error) *error = "world.json: " + bad;
@@ -109,6 +150,8 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
             d.treeDensity = b.value("tree_density", d.treeDensity);
             d.treeLog = b.value("tree_log", d.treeLog);
             d.treeLeaves = b.value("tree_leaves", d.treeLeaves);
+            d.lakeWeight = b.value("lake_weight", d.lakeWeight);
+            d.streamWeight = b.value("stream_weight", d.streamWeight);
             if (d.treeDensity < 0 || d.treeDensity > 0.1f)
             {
                 if (error) *error = "biomes.json: " + d.name + ": tree_density must be 0..0.1";
@@ -181,6 +224,17 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         return true;
     };
     if (!need(params.stone, params.stoneId, "world.json stone")) return false;
+    if (params.water.enabled)
+    {
+        if (!need(params.water.block, params.water.waterId, "world.json water.block")) return false;
+        if (!blocks.liquid(params.water.waterId))
+        {
+            if (error) *error = "world.json water.block: '" + params.water.block + "' is not a liquid block (render \"liquid\")";
+            return false;
+        }
+        if (!need(params.water.lakeBed, params.water.lakeBedId, "world.json water.lake_bed")) return false;
+        if (!need(params.water.streamBed, params.water.streamBedId, "world.json water.stream_bed")) return false;
+    }
     for (auto& b : biomes)
     {
         if (!need(b.surface, b.surfaceId, "biome " + b.name)) return false;

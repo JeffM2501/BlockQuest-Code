@@ -64,10 +64,11 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | `u8 health` | v6: fraction of max health, 0..255 (0 = dead) |
 | `u8 state` | v6: casting, blocking, dodging, stunned, dead, wind-up (telegraph), in combat |
 
-**SelfVitals (v6, 17 bytes):** `u16 health, maxHealth, stamina, maxStamina, mana, maxMana, u8 state,
-u8 dodgeSteps, u8 dodgeCooldown, i8 dodgeDirX, i8 dodgeDirZ` - bars, plus the dodge state at
-`lastInputSeq` so prediction replays exactly what the server did. Rooted players also get the
-stunned bit here (the client stops predicting movement).
+**SelfVitals (v10, 19 bytes):** `u16 health, maxHealth, stamina, maxStamina, mana, maxMana, u8 state,
+u8 dodgeSteps, u8 dodgeCooldown, i8 dodgeDirX, i8 dodgeDirZ, u8 breath, u8 maxBreath` - bars, plus
+the dodge state at `lastInputSeq` so prediction replays exactly what the server did. Rooted players
+also get the stunned bit here (the client stops predicting movement). `breath` (v10) is the air
+left as a fraction of 255 and `maxBreath` the whole seconds of a full breath ([WATER.md](WATER.md)).
 
 - **Absolute values:** positions are absolute rather than deltas, so a lost snapshot never corrupts later ones.
 - **Exact own state:** the receiving player's own state uses exact `f32`s, because reconciliation replays from it.
@@ -258,3 +259,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 7 | 5 | dungeons: realms (`RealmChange` on two channels), portal groups, encounter state, yells, debug paths (messages 50-54), actions 46-47 |
 | 8 | 6A | account keys in the hello and `NameTaken` / `AlreadyOnline`; chat, parties, trade, vendors, duels (messages 60-66, actions 50-82); gold in `CharacterState` |
 | 9 | 6B | trades offer part of a stack: (slot, count) pairs in `TradeOffer`, a count per slot in `TradeState`; actions may carry 24 ints |
+| 10 | water | `breath` and `maxBreath` at the end of `SelfVitals` (the snapshot header grows by 2 bytes) |

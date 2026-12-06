@@ -234,3 +234,35 @@ TEST_CASE_FIXTURE(NavFixture, "nav: columns rebuild when their version changes")
     CHECK(nav.floors(2, 2) == std::vector<float>{2.0f});
     CHECK(nav.stats().columnsBuilt == 2);
 }
+
+TEST_CASE_FIXTURE(NavFixture, "nav: deep water isn't a floor; shallow water is, at a cost")
+{
+    const Voxel water = Voxel::make(9);                    // a source: surface 0.875 m up its cell
+    const Voxel shallow = Voxel::make(9, VoxelShape::Partial, HeightLevel::Quarter); // level 3: 0.125 m
+    plane(0, 0, 20, 20);
+    // A trench across the whole map at x = 8..10, its bed a block down, full of water.
+    for (i32 z = 0; z <= 20; ++z)
+        for (i32 x = 8; x <= 10; ++x)
+        {
+            src.grid.set(x, 0, z, water);
+            src.grid.set(x, -1, z, stone());
+        }
+    CHECK(nav.floors(9, 5).empty());
+    const auto blocked = nav.findPath(at(2, 1, 10), at(16, 1, 10));
+    CHECK_FALSE(blocked.found);
+
+    // Fill the trench back up, then lay a thin film of flowing water over the middle strip.
+    for (i32 z = 0; z <= 20; ++z)
+        for (i32 x = 8; x <= 10; ++x)
+        {
+            src.grid.set(x, 0, z, stone());
+            src.grid.set(x, 1, z, shallow);
+        }
+    ++src.version;
+    nav.clear();
+    CHECK(nav.floors(9, 5) == std::vector<float>{1.0f});
+    CHECK(nav.wetAt(at(9, 1, 5)));
+    CHECK_FALSE(nav.wetAt(at(2, 1, 5)));
+    const auto wade = nav.findPath(at(2, 1, 10), at(16, 1, 10));
+    CHECK(wade.found);
+}

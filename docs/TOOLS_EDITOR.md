@@ -99,7 +99,7 @@ layer 0 on the grid.
 | Stamp | id, type, size (resize with a shift of the contents), anchor, blending (foundation depth and block, leveling radius, ramps), placement (weight, max slope, biomes), dungeon room role and doorways; **Test in game** |
 | Markers | add (type and tag), select, move, retag and delete markers |
 | Selected block | the block, shape, height (25 / 50 / 75 / 100 %) and facing of the selected blocks; "(mixed)" or no choice shows where a selection differs. A change applies to every block cell in the selection as one undo step; air, "keep terrain", and blocks that don't allow the shape are left alone |
-| Problems | everything the game would refuse, live; click one to look at its voxel |
+| Problems | everything the game would refuse, live, and water that would spill out; click one to look at its voxel |
 | Terrain preview | the stamp placed on generated terrain (below) |
 
 ### Modes and brushes

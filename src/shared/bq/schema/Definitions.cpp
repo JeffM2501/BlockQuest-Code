@@ -85,6 +85,12 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
     c.tickRate = j.value("tick_rate", c.tickRate);
     c.worldSeed = j.value("world_seed", c.worldSeed);
     c.playerModel = j.value("player_model", c.playerModel);
+    c.breathSeconds = j.value("breath_seconds", c.breathSeconds);
+    if (!(c.breathSeconds >= 1.0 && c.breathSeconds <= 255.0))
+    {
+        if (error) *error = "game.json: breath_seconds must be between 1 and 255";
+        return std::nullopt;
+    }
     try
     {
         if (j.contains("network"))
@@ -186,10 +192,22 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
             else if (render == "post") d.render = BlockRender::Post;
             else if (render == "cross") d.render = BlockRender::Cross;
             else if (render == "none") d.render = BlockRender::None;
+            else if (render == "liquid") d.render = BlockRender::Liquid;
             else
             {
-                res.errors.push_back(d.name + ": render must be cube, post, cross or none");
+                res.errors.push_back(d.name + ": render must be cube, post, cross, liquid or none");
                 continue;
+            }
+            if (d.render == BlockRender::Liquid)
+            {
+                if (b.value("solid", false))
+                {
+                    res.errors.push_back(d.name + ": liquid blocks must not be solid");
+                    continue;
+                }
+                d.solid = false; // a liquid is never solid; "solid" may be left out
+                d.allowPartial = true; // flowing levels are stored as partial heights
+                d.allowRamp = false;
             }
             if (b.contains("post_size") && b["post_size"].is_array() && b["post_size"].size() == 2)
             {

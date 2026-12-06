@@ -195,7 +195,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         in.blocked = true;
         in.blockPower = std::clamp(stat(dst->stats, "block_power", 0.4), 0.0, 0.9);
     }
-    HitResult r = computeHit(in);
+    HitResult r = spec.exact ? HitResult{in.invulnerable ? 0.0 : spec.power, in.invulnerable ? HitKind::Immune : HitKind::Hit} : computeHit(in);
 
     if (spec.heal)
     {
@@ -274,7 +274,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         if (Player* loser = playerByEntity(dstId)) endDuel(*loser, winner ? winner->name : std::string(), loser->name + " yields");
         return r;
     }
-    if (!dst->alive()) killCombatant(dstId, srcId);
+    if (!dst->alive()) killCombatant(dstId, srcId, spec.cause);
     return r;
 }
 
@@ -295,8 +295,9 @@ bool GameServer::applyStatus(net::NetId dstId, const StatusDef& def, net::NetId 
     return dst->statuses.apply(def, casterId, power, level);
 }
 
-void GameServer::killCombatant(net::NetId victimId, net::NetId killerId)
+void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const char* cause)
 {
+    if (!cause) cause = "";
     Combatant* v = combatantOf(victimId);
     if (!v) return;
     v->vitals.health = 0.0;
@@ -312,9 +313,10 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId)
             if (auto p = m_players.find(it->second); p != m_players.end())
             {
                 cancelGather(p->second, "You died");
-                message(p->second, "You died. Respawning in " + std::to_string(static_cast<int>(kPlayerRespawnSeconds)) + " s (or press Respawn).");
+                const std::string how = std::string_view(cause) == "drowned" ? "You drowned" : "You died";
+                message(p->second, how + ". Respawning in " + std::to_string(static_cast<int>(kPlayerRespawnSeconds)) + " s (or press Respawn).");
             }
-        m_events.emit(GameEvent::OnPlayerDied, {{"player", static_cast<double>(victimId)}, {"killer", static_cast<double>(killerId)}});
+        m_events.emit(GameEvent::OnPlayerDied, {{"player", static_cast<double>(victimId)}, {"killer", static_cast<double>(killerId)}, {"cause", std::string(cause)}});
         return;
     }
     Creature* cr = m_reg.try_get<Creature>(entityOf(victimId));
@@ -419,6 +421,7 @@ void GameServer::tickCombat(double now, u32 tick)
         if (p.sim.sprinting() && glm::length(glm::vec2(p.sim.state.velocity.x, p.sim.state.velocity.z)) > 0.5f)
             c->vitals.stamina = std::max(0.0, c->vitals.stamina - (kSprintStaminaPerSecond + stat(c->stats, "stamina_regen", 12.0)) * dt);
         if (c->statsVersion != c->statuses.version()) refreshCombatStats(*c, &p);
+        tickBreath(p, *c, dt);
         if (!c->alive() && c->diedAt >= 0.0 && now - c->diedAt >= kPlayerRespawnSeconds) respawnPlayer(p);
     }
 
@@ -476,6 +479,13 @@ void GameServer::tickCombat(double now, u32 tick)
             auto& sp = r->spawners[i];
             if (sp.current != 0 || sp.spent || now < sp.respawnAt) continue;
             if (!r->world->columnReadyAt(sp.position.x, sp.position.z)) continue;
+            // Creatures never spawn in water: a spawner over a lake moves to its shore for good.
+            if (!sp.fixedY)
+            {
+                const glm::vec2 dry = r->source->dryNear(sp.position.x, sp.position.z, 24.0f);
+                sp.position.x = dry.x;
+                sp.position.z = dry.y;
+            }
             const float y = sp.fixedY ? sp.position.y : r->source->surfaceHeight(floorToInt(sp.position.x), floorToInt(sp.position.z)) + 1.0f;
             sp.current = spawnCreatureAt(*r, *sp.def, {sp.position.x, y, sp.position.z}, sp.yaw, static_cast<int>(i));
             if (Creature* cr = m_reg.try_get<Creature>(entityOf(sp.current)))
@@ -484,6 +494,45 @@ void GameServer::tickCombat(double now, u32 tick)
                 cr->room = sp.room;
             }
         }
+}
+
+// ---- breath -----------------------------------------------------------------------------------
+
+// Breath drains while the eye is under water and refills four times as fast in air. With none
+// left the player takes 10 % of max health each second, as exact damage with the cause "drowned".
+void GameServer::tickBreath(Player& p, Combatant& c, double dt)
+{
+    Vitals& v = c.vitals;
+    v.maxBreath = m_content.config.breathSeconds;
+    if (!c.alive())
+    {
+        v.breath = v.maxBreath;
+        p.drownTimer = 0.0;
+        return;
+    }
+    const glm::vec3 feet = p.sim.state.position;
+    const float eye = feet.y + p.params.eyeHeight;
+    const VoxelCollision collision(*realmOf(c).world, &m_content.blockRegistry);
+    const auto surface = collision.waterSurface(feet.x, feet.z, eye, eye + 0.01f);
+    const bool underwater = surface && *surface > eye;
+    if (!underwater)
+    {
+        v.breath = std::min(v.maxBreath, v.breath + dt * kBreathRefillRate);
+        p.drownTimer = 0.0;
+        return;
+    }
+    v.breath = std::max(0.0, v.breath - dt);
+    if (v.breath > 0.0) return;
+    p.drownTimer += dt;
+    if (p.drownTimer < 1.0) return;
+    p.drownTimer -= 1.0;
+    HitSpec h;
+    h.power = v.maxHealth * kDrownDamageFraction;
+    h.exact = true;
+    h.canBlock = false;
+    h.what = ItemDatabase::hashId("drowned");
+    h.cause = "drowned";
+    applyHit(0, c.id, h);
 }
 
 // ---- arena ------------------------------------------------------------------------------------

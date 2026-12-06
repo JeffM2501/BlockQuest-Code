@@ -9,6 +9,8 @@
 //     0.25 / 0.5 m partials and walks ramps along their slope without jumping), or
 //   - it rises at most `jumpHeight` (a jump: costs extra and needs head room before the jump), or
 //   - it drops at most `maxDrop`;
+// A floor under more than `maxWade` metres of water isn't a floor at all (creatures don't swim);
+// shallower water makes stepping onto it cost `wadeCost` more.
 // diagonal moves also need both side cells passable, so paths never cut corners.
 //
 // Floors are computed per 32 x 32 column the first time a search touches it and cached until the
@@ -44,6 +46,8 @@ struct NavConfig
     float maxDrop = 3.01f;
     float jumpCost = 2.0f;    // extra cost of a jump edge
     float dropCost = 0.5f;    // extra cost per metre dropped
+    float maxWade = 0.5f;     // water deeper than this over a floor isn't walkable (WATER.md)
+    float wadeCost = 2.0f;    // extra cost of stepping into shallower water
 };
 
 // Where the voxels come from. ServerWorld adapts to this (fast path through its chunks); tests
@@ -95,6 +99,8 @@ public:
     NavPath findPath(const glm::vec3& from, const glm::vec3& to, const PathQuery& q = {});
     // True if a creature can walk straight from a to b without jumping or dropping more than a step.
     bool walkableLine(const glm::vec3& a, const glm::vec3& b);
+    // True if the floor in the cell under `feet` (closest to feet.y) is under water.
+    bool wetAt(const glm::vec3& feet);
 
     void invalidate(ColumnCoord c);
     void clear();
@@ -111,6 +117,7 @@ private:
         // row (centres 1 m apart in height) still meet edge to edge.
         std::array<std::array<i16, 4>, kMaxFloors> edge{};
         u8 count = 0;
+        u8 wet = 0; // bit i: floor i is under (shallow) water
     };
     struct Column
     {

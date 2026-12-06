@@ -141,6 +141,7 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
     SDL_GPUShader* skyFs = loadShader(vfs, "sky", false, 1, 0);
     SDL_GPUShader* voxVs = loadShader(vfs, "voxel", true, 2, 0);
     SDL_GPUShader* voxFs = loadShader(vfs, "voxel", false, 1, 3, 1);
+    SDL_GPUShader* waterFs = loadShader(vfs, "water", false, 1, 3, 1);
     SDL_GPUShader* entVs = loadShader(vfs, "entity", true, 1, 0);
     SDL_GPUShader* entFs = loadShader(vfs, "entity", false, 1, 0);
     bool ok = skyVs && skyFs && voxVs && voxFs && entVs && entFs;
@@ -191,6 +192,26 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
         vi.target_info.has_depth_stencil_target = true;
         vi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         m_voxelPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &vi);
+        // Water: the voxel vertex shader, blended over the opaque world, depth-tested but not written,
+        // both sides (the surface seen from below).
+        if (waterFs)
+        {
+            SDL_GPUColorTargetDescription waterTarget = target;
+            waterTarget.blend_state.enable_blend = true;
+            waterTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+            waterTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            waterTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+            waterTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+            waterTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+            waterTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+            SDL_GPUGraphicsPipelineCreateInfo wi = vi;
+            wi.fragment_shader = waterFs;
+            wi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+            wi.depth_stencil_state.enable_depth_write = false;
+            wi.target_info.color_target_descriptions = &waterTarget;
+            m_waterPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &wi);
+        }
+        if (!m_waterPipeline) BQ_LOG_WARN("gpu", "water pipeline unavailable (water won't draw): {}", SDL_GetError());
         vi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_LINE;
         vi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
         m_wirePipeline = SDL_CreateGPUGraphicsPipeline(m_device, &vi);
@@ -224,7 +245,7 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
         if (!ok) BQ_LOG_ERROR("gpu", "pipeline creation failed: {}", SDL_GetError());
         if (!m_wirePipeline) BQ_LOG_WARN("gpu", "wireframe pipeline unavailable: {}", SDL_GetError());
     }
-    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, entVs, entFs})
+    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, waterFs, entVs, entFs})
         if (s) SDL_ReleaseGPUShader(m_device, s);
 
     // Game UI: 2D triangles, straight alpha blending, no depth (Stage 6B).
@@ -411,11 +432,12 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     m_stats.meshes = static_cast<u32>(m_meshes.size());
     m_stats.drawn = m_stats.culled = 0;
     m_stats.triangles = 0;
+    struct Draw { float dist; const GpuMesh* mesh; glm::vec3 origin; };
+    std::vector<Draw> draws;
+    ShadingUniforms su{};
     if (!m_meshes.empty())
     {
         const Frustum frustum(view.viewProj);
-        struct Draw { float dist; const GpuMesh* mesh; glm::vec3 origin; };
-        std::vector<Draw> draws;
         draws.reserve(m_meshes.size());
         for (const auto& [c, m] : m_meshes)
         {
@@ -435,7 +457,6 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
             return a.dist < b.dist;
         });
 
-        ShadingUniforms su{};
         put(su.sunDir, view.sunDir, view.sunIntensity);
         put(su.sunColor, view.sunColor);
         put(su.skyAmbient, view.skyAmbient);
@@ -456,6 +477,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
         for (const auto& d : draws)
         {
+            if (d.mesh->indexCount == 0) continue;
             const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
             SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
             SDL_GPUBufferBinding vb{m_pages[d.mesh->vertices.page].buffer, d.mesh->vertices.offset};
@@ -485,6 +507,37 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     }
     m_stats.avatars = avatarCount;
     drawModels(pass, cmd, view);
+
+    // Water last: blended over everything opaque, far chunks first.
+    if (m_waterPipeline && !view.wireframe)
+    {
+        bool bound = false;
+        for (auto it = draws.rbegin(); it != draws.rend(); ++it)
+        {
+            const auto& d = *it;
+            if (d.mesh->waterCount == 0) continue;
+            if (!bound)
+            {
+                su.misc[3] = view.underwater ? 1.0f : 0.0f;
+                SDL_BindGPUGraphicsPipeline(pass, m_waterPipeline);
+                SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
+                SDL_PushGPUFragmentUniformData(cmd, 0, &su, sizeof(su));
+                SDL_GPUTextureSamplerBinding atlasBinding{m_atlas, m_atlasSampler};
+                SDL_BindGPUFragmentSamplers(pass, 0, &atlasBinding, 1);
+                SDL_GPUBuffer* storage[3] = {m_palette, m_lights, m_lookup};
+                SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
+                bound = true;
+            }
+            const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
+            SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
+            SDL_GPUBufferBinding vb{m_pages[d.mesh->vertices.page].buffer, d.mesh->vertices.offset};
+            SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+            SDL_GPUBufferBinding ib{m_pages[d.mesh->indices.page].buffer, d.mesh->indices.offset};
+            SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
+            SDL_DrawGPUIndexedPrimitives(pass, d.mesh->waterCount, 1, d.mesh->indexCount, 0, 0);
+            m_stats.triangles += d.mesh->waterCount / 3;
+        }
+    }
     SDL_EndGPURenderPass(pass);
 
     // ---- Overlay pass (no depth): ImGui background (world markers), the game UI, ImGui windows
@@ -597,9 +650,9 @@ void Renderer::shutdown()
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);
     m_meshUpload = nullptr;
-    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_entityPipeline, m_uiPipeline})
+    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_waterPipeline, m_entityPipeline, m_uiPipeline})
         if (p) SDL_ReleaseGPUGraphicsPipeline(m_device, p);
-    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_entityPipeline = m_uiPipeline = nullptr;
+    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_waterPipeline = m_entityPipeline = m_uiPipeline = nullptr;
     if (m_uiTexture) SDL_ReleaseGPUTexture(m_device, m_uiTexture);
     if (m_uiSampler) SDL_ReleaseGPUSampler(m_device, m_uiSampler);
     if (m_uiVertices) SDL_ReleaseGPUBuffer(m_device, m_uiVertices);

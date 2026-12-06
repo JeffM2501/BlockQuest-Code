@@ -34,7 +34,10 @@ inline const char* kTestBlocksJson = R"({"blocks":[
   {"id":5,"name":"planks"},
   {"id":6,"name":"log","allow_partial":false,"allow_ramp":false},
   {"id":7,"name":"leaves","allow_partial":false,"allow_ramp":false},
-  {"id":8,"name":"torch","solid":false,"render":"post","light":{"radius":8}}
+  {"id":8,"name":"torch","solid":false,"render":"post","light":{"radius":8}},
+  {"id":9,"name":"water","render":"liquid"},
+  {"id":10,"name":"sand"},
+  {"id":11,"name":"gravel"}
 ]})";
 
 // 7 x 4 x 5 hut: floor, walls with a doorway, a ramp roof and a torch. Anchor sits on the floor.
@@ -62,7 +65,8 @@ struct TestWorld
     bq::WorldGenData data;
     bq::StampLibrary stamps;
 
-    explicit TestWorld(bool withStamps = true)
+    // Water (lakes and streams) is off unless asked for, so older tests see the terrain they expect.
+    explicit TestWorld(bool withStamps = true, bool withWater = false)
     {
         auto defs = bq::parseBlockDefs(kTestBlocksJson);
         REQUIRE(defs.ok());
@@ -84,6 +88,7 @@ struct TestWorld
         hills.detailAmp = 4.0f;
         hills.ridgeAmp = 20.0f;
         data.biomes = {plains, hills};
+        data.params.water.enabled = withWater;
         std::string err;
         REQUIRE(data.resolve(blocks, &err));
 

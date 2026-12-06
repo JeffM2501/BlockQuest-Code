@@ -850,6 +850,28 @@ std::vector<StampIssue> StampDocument::validate() const
                 if (!problem.empty() && ++voxelIssues <= 50) issues.push_back({problem, glm::ivec3(x, y, z)});
             }
     if (voxelIssues > 50) issues.push_back({std::format("... and {} more voxel problems", voxelIssues - 50), std::nullopt});
+    // Water must be held in: a side or the cell below that is open (air, keep, or past the
+    // stamp's edge) lets it spill once anything near it changes in game (docs/WATER.md).
+    size_t waterIssues = 0;
+    for (i32 y = 0; y < sz.y; ++y)
+        for (i32 z = 0; z < sz.z; ++z)
+            for (i32 x = 0; x < sz.x; ++x)
+            {
+                const Voxel v = at({x, y, z});
+                if (v == kStampKeepVoxel || v.isEmpty() || v.material() >= m_blocks->size() || !m_blocks->liquid(v)) continue;
+                static constexpr glm::ivec3 kAround[5] = {{1, 0, 0}, {-1, 0, 0}, {0, 0, 1}, {0, 0, -1}, {0, -1, 0}};
+                for (const auto& d : kAround)
+                {
+                    const glm::ivec3 n{x + d.x, y + d.y, z + d.z};
+                    const Voxel nv = inside(n) ? at(n) : kStampKeepVoxel;
+                    const bool open = nv == kStampKeepVoxel || nv.isEmpty() || (nv.material() < m_blocks->size() && m_blocks->def(nv.material()).replaceable && !m_blocks->solid(nv.material()) && !m_blocks->liquid(nv));
+                    if (!open) continue;
+                    if (++waterIssues <= 20)
+                        issues.push_back({inside(n) ? "water is open to the side or below: it will spill in game" : "water touches the stamp's edge: it will spill into the terrain", glm::ivec3(x, y, z)});
+                    break;
+                }
+            }
+    if (waterIssues > 20) issues.push_back({std::format("... and {} more cells of water that can spill", waterIssues - 20), std::nullopt});
     if (!inside(s.meta.anchor)) issues.push_back({"the anchor is outside the stamp", s.meta.anchor});
     for (const auto& m : s.meta.markers)
         if (!inside(m.pos)) issues.push_back({std::format("{} marker is outside the stamp", markerTypeName(m.type)), m.pos});

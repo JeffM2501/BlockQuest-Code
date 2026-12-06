@@ -17,6 +17,7 @@
 #include "bq/sim/PlayerSim.h"
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
+#include "bq/sim/WaterFlow.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <entt/entt.hpp>
@@ -155,6 +156,7 @@ public:
     const DungeonLayout* layoutOf(u32 realmId) const;
     void debugTeleport(net::NetId player, const glm::vec3& pos); // within the player's realm
     void debugKill(net::NetId victim, net::NetId killer);
+    bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
     u64 goldOf(net::NetId player) const;
@@ -200,6 +202,7 @@ private:
         // Stage 4.
         entt::entity combat = entt::null;
         u32 dodgesCharged = 0;        // PlayerSim::dodgesStarted() already paid for
+        double drownTimer = 0.0;       // time at 0 breath since the last drowning hit
         std::string cls, spec;        // class ids ("" = not chosen yet)
         int level = 1;
         u32 xp = 0;
@@ -360,6 +363,7 @@ private:
     void placeStarterStations(Player& p);
     bool inReach(const Player& p, const glm::ivec3& cell) const;
     void tickWorldGameplay(double now);
+    void tickWater(u64 tickIndex); // WaterFlow, 4 times a second (docs/WATER.md)
     void finishGather(Player& p);
     void cancelGather(Player& p, const std::string& why);
     u32 rollCount(u32 min, u32 max);
@@ -376,6 +380,8 @@ private:
         bool canBlock = true;
         double threat = 1.0;
         bool fromStatus = false;
+        bool exact = false;        // `power` is the damage as is: no armour, crits or blocks (drowning)
+        const char* cause = "";    // why a player died, for the message and OnPlayerDied ("drowned")
     };
     entt::entity addCombatant(net::NetId id, bool isPlayer, u32 realmId);
     entt::entity entityOf(net::NetId id) const;
@@ -384,7 +390,8 @@ private:
     // Damage or heal `dst` from `src` (0 = environment). Returns what happened, or nullopt if not allowed.
     std::optional<HitResult> applyHit(net::NetId src, net::NetId dst, const HitSpec& spec);
     bool applyStatus(net::NetId dst, const StatusDef& def, net::NetId caster);
-    void killCombatant(net::NetId victim, net::NetId killer);
+    void killCombatant(net::NetId victim, net::NetId killer, const char* cause = "");
+    void tickBreath(Player& p, Combatant& c, double dt);
     void respawnPlayer(Player& p);
     void refreshCombatStats(Combatant& c, Player* p);
     void tickCombat(double now, u32 tick);
@@ -502,6 +509,7 @@ private:
         std::unique_ptr<ChunkStreamer> streamer;
         std::unique_ptr<ServerNavSource> navSource;
         std::unique_ptr<nav::NavGrid> nav;
+        std::unique_ptr<WaterFlow> water;
         std::vector<Timer> timers;
         std::unordered_map<u64, Prop> props;       // by packed cell
         std::vector<Projectile> projectiles;
@@ -525,7 +533,8 @@ private:
     };
     glm::vec3 realmSpawn(const Realm& r) const
     {
-        return {r.spawn.x, r.source->surfaceHeight(floorToInt(r.spawn.x), floorToInt(r.spawn.z)) + 1.0f, r.spawn.z};
+        const glm::vec2 at = r.source->dryNear(r.spawn.x, r.spawn.z);
+        return {at.x, r.source->surfaceHeight(floorToInt(at.x), floorToInt(at.y)) + 1.0f, at.y};
     }
     std::unordered_map<u32, std::unique_ptr<Realm>> m_realms;
     u32 m_nextRealm = 1;

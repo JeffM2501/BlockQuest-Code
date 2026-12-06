@@ -86,6 +86,9 @@ Every control is listed in [TOOLS_EDITOR.md](TOOLS_EDITOR.md).
 - **Side textures read from the top down.** Partial blocks (25 / 50 / 75 %) show only the top part
   of a side, so put caps such as grass overhang or snow in the top rows.
 - **Plants** (`render: "cross"`): transparent background, with alpha either 0 or 255.
+- **Water** (`render: "liquid"`, the `water` texture): an opaque, low-contrast tile. The shader
+  darkens it, scrolls it, adds ripples and a sky reflection, and makes it see-through, so keep it
+  plain: a few lighter streaks on mid blue ([WATER.md](WATER.md#drawing-water)).
 - A face whose texture id doesn't exist shows a **magenta/black checker**, and the client log
   warns. Nothing else breaks.
 - You never edit an atlas: the game packs every PNG in the folder when it starts and again when one
@@ -160,7 +163,9 @@ ruin, a shrine, a dungeon entrance. Dungeon rooms are stamps too.
 7. **Settings** in the **Stamp** panel: type, foundation, leveling, biomes, weight, max slope
    (below).
 8. **Problems** lists everything the game would refuse, live. Click a problem to look at its voxel.
-   Save when it's empty.
+   Save when it's empty. **Water** (fountains, wells, moats) is placed like any block; Problems
+   warns when it is open to the side or below, or touches the stamp's edge, because in game it
+   would spill out ([WATER.md](WATER.md#stamps)).
 9. **Terrain preview:** pick a seed, a biome and a turn, then **Show on terrain**. This runs the
    game's own generator, with the foundation skirt, leveling and ramps. Try all four turns, then
    **Back to editing**.

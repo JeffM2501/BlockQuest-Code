@@ -1,6 +1,7 @@
 #include "bq/mesh/ChunkMesher.h"
 
 #include "bq/world/VoxelShapes.h"
+#include "bq/world/Water.h"
 
 #include <glm/geometric.hpp>
 
@@ -101,6 +102,8 @@ struct Builder
     }
 
     int m_topHeight = 4; // quarters, applied to vertices emitted while set (side faces of partials)
+    bool m_water = false; // while set, quads go to the translucent water range
+    std::vector<u32>& indexOut() { return m_water ? out.waterIndices : out.indices; }
 
     MeshVertex encode(glm::ivec3 p, int normal, int ao, int sky, MaterialId mat) const
     {
@@ -139,15 +142,16 @@ struct Builder
         const u32 base = static_cast<u32>(out.vertices.size());
         for (int i = 0; i < 4; ++i) out.vertices.push_back(encode(p[i], normal, ao[i], skyv, mat));
         // Flip the split diagonal so AO interpolates without the classic anisotropy artefact.
+        auto& ix = indexOut();
         if (ao[0] + ao[2] < ao[1] + ao[3])
         {
             const u32 idx[6] = {1, 2, 3, 1, 3, 0};
-            for (u32 i : idx) out.indices.push_back(base + i);
+            for (u32 i : idx) ix.push_back(base + i);
         }
         else
         {
             const u32 idx[6] = {0, 1, 2, 0, 2, 3};
-            for (u32 i : idx) out.indices.push_back(base + i);
+            for (u32 i : idx) ix.push_back(base + i);
         }
     }
 
@@ -408,6 +412,61 @@ struct Builder
         }
     }
 
+    // ---- liquids: surfaces against air and see-through blocks, steps down to lower water -------
+    bool liquidAt(glm::ivec3 p) const { return reg.liquid(in.at(p.x, p.y, p.z)); }
+    bool hidesWater(glm::ivec3 p) const
+    {
+        const Voxel v = in.at(p.x, p.y, p.z);
+        return !v.isEmpty() && reg.opaqueCube(v.material()) && shapeGeom(v).isFullCube();
+    }
+    int waterTop(glm::ivec3 p) const { return water::topEighths(in.at(p.x, p.y, p.z), liquidAt(p + glm::ivec3(0, 1, 0))); }
+
+    void liquid(glm::ivec3 c, MaterialId mat)
+    {
+        m_water = true;
+        const glm::ivec3 base = c * 8;
+        const int top = waterTop(c);
+        const int skyv = sky(c);
+        int ao[4] = {3, 3, 3, 3};
+        const glm::ivec3 up = c + glm::ivec3(0, 1, 0);
+        if (!liquidAt(up) && !hidesWater(up))
+        {
+            glm::ivec3 p[4] = {base + glm::ivec3(0, top, 0), base + glm::ivec3(8, top, 0), base + glm::ivec3(8, top, 8), base + glm::ivec3(0, top, 8)};
+            quad(p, ao, static_cast<int>(Face::PosY), skyv, mat);
+        }
+        struct Side { Face face; glm::ivec3 dir, a, b; };
+        static const Side sides[4] = {
+            {Face::PosX, {1, 0, 0}, {8, 0, 0}, {8, 0, 8}},
+            {Face::NegX, {-1, 0, 0}, {0, 0, 0}, {0, 0, 8}},
+            {Face::PosZ, {0, 0, 1}, {0, 0, 8}, {8, 0, 8}},
+            {Face::NegZ, {0, 0, -1}, {0, 0, 0}, {8, 0, 0}},
+        };
+        for (const auto& s : sides)
+        {
+            const glm::ivec3 nb = c + s.dir;
+            int from = 0;
+            if (liquidAt(nb))
+            {
+                from = waterTop(nb); // a step down to lower water shows its face; level or higher shows nothing
+                if (from >= top) continue;
+            }
+            else if (hidesWater(nb))
+            {
+                continue;
+            }
+            glm::ivec3 p[4] = {base + s.a + glm::ivec3(0, from, 0), base + s.b + glm::ivec3(0, from, 0), base + s.b + glm::ivec3(0, top, 0),
+                base + s.a + glm::ivec3(0, top, 0)};
+            quad(p, ao, static_cast<int>(s.face), sky(nb), mat);
+        }
+        const glm::ivec3 down = c + glm::ivec3(0, -1, 0);
+        if (!liquidAt(down) && !hidesWater(down))
+        {
+            glm::ivec3 p[4] = {base, base + glm::ivec3(8, 0, 0), base + glm::ivec3(8, 0, 8), base + glm::ivec3(0, 0, 8)};
+            quad(p, ao, static_cast<int>(Face::NegY), skyv, mat);
+        }
+        m_water = false;
+    }
+
     void cells()
     {
         for (i32 y = 0; y < kChunkSize; ++y)
@@ -424,6 +483,10 @@ struct Builder
                     else if (r == BlockRender::Cross)
                     {
                         cross({x, y, z}, v.material());
+                    }
+                    else if (r == BlockRender::Liquid)
+                    {
+                        liquid({x, y, z}, v.material());
                     }
                     else if (r == BlockRender::Cube)
                     {

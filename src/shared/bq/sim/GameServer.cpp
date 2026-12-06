@@ -111,6 +111,7 @@ GameServer::Realm& GameServer::addRealm(u32 id, const ColumnSource& source, std:
     r->streamer = std::make_unique<ChunkStreamer>(*r->world, sc);
     r->navSource = std::make_unique<ServerNavSource>(*r->world);
     r->nav = std::make_unique<nav::NavGrid>(*r->navSource, m_content.blockRegistry);
+    r->water = std::make_unique<WaterFlow>(m_content.blockRegistry);
     Realm& out = *r;
     m_realms[id] = std::move(r);
     return out;
@@ -146,6 +147,9 @@ glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c)
         const float r = std::min(static_cast<float>(m_content.config.network.spawnRadius), 1.3f * std::sqrt(k));
         x = 0.5f + r * std::cos(k * 2.39996f);
         z = 0.5f + r * std::sin(k * 2.39996f);
+        const glm::vec2 dry = m_generator->dryNear(x, z); // never in a lake or stream
+        x = dry.x;
+        z = dry.y;
     }
     ++m_joinCount;
     return {x, m_generator->surfaceHeight(floorToInt(x), floorToInt(z)) + 1.0f, z};
@@ -339,6 +343,7 @@ void GameServer::tick(u64 tickIndex, double now)
     }
     // ---- gameplay: gathering / timers, events -> Lua, then inventory / stats / appearance sync ---
     tickWorldGameplay(now);
+    tickWater(tickIndex);
     tickCombat(now, static_cast<u32>(tickIndex));
     tickAbilities(now);
     tickDungeons(now);
@@ -404,6 +409,9 @@ void GameServer::tick(u64 tickIndex, double now)
             head.self.maxStamina = u16of(c->vitals.maxStamina);
             head.self.mana = u16of(c->vitals.mana);
             head.self.maxMana = u16of(c->vitals.maxMana);
+            const double air = c->vitals.maxBreath > 0.0 ? c->vitals.breath / c->vitals.maxBreath : 1.0;
+            head.self.breath = static_cast<u8>(std::lround(std::clamp(air, 0.0, 1.0) * 255.0));
+            head.self.maxBreath = static_cast<u8>(std::clamp(std::lround(c->vitals.maxBreath), 1L, 255L));
             head.self.state = entities.at(p.id).state;
             if (c->statuses.rooted()) head.self.state |= net::kStateStunned; // the client stops predicting movement
         }

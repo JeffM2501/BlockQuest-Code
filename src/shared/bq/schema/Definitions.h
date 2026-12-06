@@ -47,6 +47,7 @@ struct GameConfig
     NetworkConfig network;
     LoadTestTargets loadTest;
     std::string playerModel = "humanoid"; // Stage 7: assets:/models/<id>.bqmodel for every player
+    double breathSeconds = 10.0;          // air under water before drowning starts (WATER.md)
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
@@ -60,7 +61,9 @@ struct GameConfig
 // ---- blocks/*.json ----------------------------------------------------------------
 // How a block is drawn. Cube blocks use the voxel shape bits (full/partial/ramp/corner) and hide
 // their neighbours' faces; Post blocks are small centred props (torch, campfire) that hide nothing.
-enum class BlockRender : u8 { None, Cube, Post, Cross };
+// Liquid blocks (water) are drawn translucent in their own pass; the voxel's shape says the level:
+// Full = a source, Partial 75 / 50 / 25 % = flowing water 1, 2 or 3 cells from its feed (WATER.md).
+enum class BlockRender : u8 { None, Cube, Post, Cross, Liquid };
 
 // Texture faces (world space). Slope = the angled face of ramps/corners; Cross = plant sprites.
 enum class TextureFace : u8 { East = 0, West = 1, Top = 2, Bottom = 3, South = 4, North = 5, Slope = 6, Cross = 7 };

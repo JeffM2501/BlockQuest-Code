@@ -255,6 +255,30 @@ TEST_CASE("Stamp validation points at voxels a block doesn't allow")
     CHECK(roomIssues[0].message.find("role") != std::string::npos);
 }
 
+TEST_CASE("Stamp validation warns about water that can spill")
+{
+    Fixture f;
+    const MaterialId water = *f.w.blocks.find("water");
+    StampDocument d(f.w.blocks);
+    // A stone basin (5 x 5, one deep) with a pool of water in the middle: held in on every side.
+    d.newStamp("pond", {5, 2, 5});
+    d.fillBox({0, 0, 0}, {4, 1, 4}, Voxel::make(f.stone));
+    d.fillBox({1, 1, 1}, {3, 1, 3}, Voxel::make(water));
+    CHECK(d.validate().empty());
+    // Knock a hole in the rim: the water next to it is open to the side.
+    d.setVoxel({4, 1, 2}, Voxel::air());
+    auto issues = d.validate();
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message.find("spill") != std::string::npos);
+    CHECK(*issues[0].pos == glm::ivec3(3, 1, 2));
+    // Water right at the stamp's edge spills into whatever terrain is there.
+    d.setVoxel({4, 1, 2}, Voxel::make(f.stone));
+    d.setVoxel({0, 1, 2}, Voxel::make(water));
+    issues = d.validate();
+    REQUIRE(issues.size() == 1);
+    CHECK(issues[0].message.find("edge") != std::string::npos);
+}
+
 TEST_CASE("Real assets: every shipped stamp opens and saves back the same voxels and settings")
 {
     vfs::AssetSystem assets;

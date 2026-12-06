@@ -60,6 +60,8 @@ Flat lookup tables over `data/blocks/*.json`, indexed by material id:
 - `render`:
   - `cube`: uses the shape bits and occludes neighbours.
   - `post`: a small centred box such as a torch or campfire. It never occludes, and is a full cell for collision if solid.
+  - `liquid`: water. Not solid, drawn translucent in its own pass; the shape bits hold its level
+    ([WATER.md](WATER.md)).
   - `none`.
 - `light`: the block is a point light.
 
@@ -81,6 +83,9 @@ and the **column-top height** of every column in that 34 × 34 area.
 - **Ambient occlusion:** the classic per-vertex 3-neighbour rule (`side1 && side2 ? 0 : 3 − count`).
   Sloped tops count a neighbour as occluding if it rises above the vertex. Quads flip their split
   diagonal to avoid AO anisotropy.
+- **Water:** liquid faces go in `ChunkMesh::waterIndices`, appended after the opaque indices in
+  the same buffers. Tops sit at the level's height, sides step down to lower water (falls), and
+  faces between two water cells are skipped ([WATER.md](WATER.md#drawing-water)).
 - **Sky visibility (0–15):** per face, from how far below its column top the open cell is
   (`15 − 2·depth`). Caves, overhangs and interiors darken without any flood fill.
 
@@ -132,6 +137,8 @@ lookup buffer (see [TEXTURES.md](TEXTURES.md), ADR-0012).
 - **Materials:** a storage buffer of linear colour + `tint_noise` + emissive strength. The shader adds
   per-voxel brightness variation so flat colours read as blocks; there are no textures until the art
   pipeline exists.
+- **Water pass:** after models, far chunks first, with alpha blending, no culling and no depth
+  writes (`water.frag.hlsl`). With the camera under water, fog closes in and tints blue.
 - **Overlay:** ImGui draws in a second pass without depth.
 
 ### Lighting (`shaders/voxel.frag.hlsl`), no shadow map (ADR-0007)
@@ -164,6 +171,8 @@ AABB:
 - **Ramps:** continuous, so they are walked up and down with ground snapping.
 - **Ramp / corner from the side:** if the face toward the walker has a low edge, the character
   climbs on. A ramp's full-height back is still a wall.
+- **Swimming and wading:** more than half under water, the character swims (drag instead of
+  gravity, Space up, Ctrl down); less, it wades more slowly ([WATER.md](WATER.md#swimming)).
 - **Fly:** a debug noclip mode.
 
 The client runs it at 60 Hz with render interpolation.

@@ -129,6 +129,13 @@ void ClientApp::updateHud(const FrameView& view, double t)
     {
         n.value = frac(s.mana, s.maxMana);
     });
+    set("player.breath", [&](ui::Node& n)
+    {
+        // Only while some air is used up (under water, or refilling after).
+        n.visible = m_game.haveSelf && s.breath < 255;
+        n.value = static_cast<float>(s.breath) / 255.0f;
+        n.tooltip = std::format("Breath ({:.0f} s)", static_cast<float>(s.breath) / 255.0f * static_cast<float>(s.maxBreath));
+    });
     if (m_game.character)
     {
         const auto& c = *m_game.character;

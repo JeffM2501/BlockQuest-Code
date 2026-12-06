@@ -160,7 +160,9 @@ void Renderer::uploadMesh(ChunkCoord coord, const ChunkMesh& mesh)
     {
         return p.coord == coord;
     });
-    m_pending.push_back({coord, mesh.vertices, mesh.indices});
+    PendingUpload p{coord, mesh.vertices, mesh.indices, static_cast<u32>(mesh.indices.size())};
+    p.indices.insert(p.indices.end(), mesh.waterIndices.begin(), mesh.waterIndices.end());
+    m_pending.push_back(std::move(p));
 }
 
 bool Renderer::arenaAlloc(u32 size, ArenaAlloc& out)
@@ -325,7 +327,8 @@ void Renderer::flushUploads(void* cmdPtr)
         dst = {m_pages[g.indices.page].buffer, g.indices.offset, iBytes};
         SDL_UploadToGPUBuffer(copy, &src, &dst, false);
         offset += iBytes;
-        g.indexCount = static_cast<u32>(p.indices.size());
+        g.indexCount = p.opaqueCount;
+        g.waterCount = static_cast<u32>(p.indices.size()) - p.opaqueCount;
         g.bytes = vBytes + iBytes;
         m_stats.gpuBytes += g.bytes;
         m_meshes[p.coord] = g;

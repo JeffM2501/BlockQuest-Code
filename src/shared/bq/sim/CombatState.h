@@ -17,6 +17,10 @@ namespace bq::sim
 
 inline constexpr double kCombatLingerSeconds = 5.0; // "in combat" for this long after dealing or taking damage
 inline constexpr double kPlayerRespawnSeconds = 15.0;
+inline constexpr double kBreathRefillRate = 4.0;     // breath seconds regained per second in air
+inline constexpr double kDrownDamageFraction = 0.1;  // of max health, each second at 0 breath
+inline constexpr u32 kWaterFlowHz = 4;              // WaterFlow ticks per second (docs/WATER.md)
+inline constexpr size_t kWaterFlowBudget = 512;     // cells each realm looks at per flow tick
 inline constexpr double kDodgeStaminaCost = 25.0;
 inline constexpr double kBlockStaminaPerHit = 8.0;
 inline constexpr double kSprintStaminaPerSecond = 6.0;

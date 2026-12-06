@@ -54,6 +54,13 @@ bool moveAxis(CharacterState& s, int axis, float delta, bool canStep, const Voxe
 
 } // namespace
 
+float submersion(const glm::vec3& feet, const VoxelCollision& world, const CharacterParams& p)
+{
+    const auto surface = world.waterSurface(feet.x, feet.z, feet.y - 1.0f, feet.y + p.height);
+    if (!surface) return 0.0f;
+    return std::clamp((*surface - feet.y) / p.height, 0.0f, 1.0f);
+}
+
 void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const VoxelCollision& world,
     const CharacterParams& p)
 {
@@ -69,11 +76,59 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         s.velocity.y = (in.flyUp ? speed : 0.0f) - (in.flyDown ? speed : 0.0f);
         s.position += s.velocity * dt;
         s.onGround = false;
+        s.submerged = 0.0f;
         return;
     }
 
-    // Horizontal velocity: instant on the ground, partial control in the air.
-    const float speed = in.sprint ? p.sprintSpeed : p.walkSpeed;
+    const float sub = submersion(s.position, world, p);
+    if (sub >= 0.5f)
+    {
+        // Swimming: water drag pulls velocity toward what's asked for; buoyancy keeps the head
+        // just above the surface unless rising or diving.
+        const float speed = in.sprint ? p.swimSprintSpeed : p.swimSpeed;
+        const float k = std::min(1.0f, 6.0f * dt);
+        s.velocity.x += (wish.x * speed - s.velocity.x) * k;
+        s.velocity.z += (wish.z * speed - s.velocity.z) * k;
+        const float vy = in.jump ? p.swimVertical : in.flyDown ? -p.swimVertical :
+                                                                 (sub > 0.62f ? 1.2f : -0.4f);
+        s.velocity.y += (vy - s.velocity.y) * std::min(1.0f, 8.0f * dt);
+
+        // Climb out over a low bank (jump held, or near the surface).
+        CharacterParams wp = p;
+        wp.stepHeight = (in.jump || sub < 0.8f) ? p.swimStepHeight : p.stepHeight;
+        const float dx = s.velocity.x * dt, dz = s.velocity.z * dt;
+        const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(dx), std::abs(dz)) / 0.1f)));
+        bool blockedX = false, blockedZ = false;
+        for (int i = 0; i < steps; ++i)
+        {
+            if (!blockedX && dx != 0.0f) blockedX = !moveAxis(s, 0, dx / static_cast<float>(steps), true, world, wp);
+            if (!blockedZ && dz != 0.0f) blockedZ = !moveAxis(s, 2, dz / static_cast<float>(steps), true, world, wp);
+        }
+        glm::vec3 next = s.position;
+        next.y += s.velocity.y * dt;
+        s.onGround = false;
+        if (!world.overlapsSolid(characterBox(next, p)))
+        {
+            s.position = next;
+        }
+        else
+        {
+            if (s.velocity.y < 0.0f)
+            {
+                const Aabb box = characterBox(next, p);
+                if (const auto top = world.highestSurface(box.min.x, box.max.x, box.min.z, box.max.z, next.y, s.position.y + 0.01f))
+                    s.position.y = std::max(*top, next.y);
+                s.onGround = true;
+            }
+            s.velocity.y = 0.0f;
+        }
+        s.submerged = submersion(s.position, world, p);
+        return;
+    }
+
+    // Horizontal velocity: instant on the ground, partial control in the air; wading is slower.
+    const float wade = 1.0f - (1.0f - p.wadeSlow) * std::clamp(sub * 2.0f, 0.0f, 1.0f);
+    const float speed = (in.sprint ? p.sprintSpeed : p.walkSpeed) * wade;
     const glm::vec2 target{wish.x * speed, wish.z * speed};
     if (s.onGround)
     {
@@ -141,6 +196,7 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
             s.onGround = true;
         }
     }
+    s.submerged = submersion(s.position, world, p);
 }
 
 } // namespace bq

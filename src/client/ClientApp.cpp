@@ -5,6 +5,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
+#include "bq/world/Water.h"
 #include "bq/worldgen/WorldPreview.h"
 
 #include <SDL3/SDL.h>
@@ -375,6 +376,53 @@ void ClientApp::startWorld(u64 seed)
                         }
                 }
         BQ_LOG_WARN("client", "no cave found near spawn");
+    }
+    if (m_cli.has("spawn-water"))
+    { // --spawn-water [lake|stream]: stand on the shore of the nearest lake (or beside a stream), facing it (offline)
+        const auto& gen = m_world->generator();
+        const auto area = gen.water().gather(-1024, -1024, 1024, 1024);
+        const bool stream = m_cli.getOr("spawn-water", "lake") == "stream";
+        float bestD = 1e30f;
+        glm::vec2 at{0.0f}, look{0.0f};
+        if (!stream)
+            for (const auto& l : area.lakes)
+            {
+                const float d = l.cx * l.cx + l.cz * l.cz;
+                if (d >= bestD) continue;
+                bestD = d;
+                // On the rim beyond the short axis.
+                const float off = l.minor * 1.35f + 3.0f;
+                at = {l.cx - l.axisZ * off, l.cz + l.axisX * off};
+                look = {l.cx, l.cz};
+            }
+        else
+            for (const Stream* s : area.streams)
+            {
+                const auto& seg = s->segments[s->segments.size() / 2];
+                const float d = seg.ax * seg.ax + seg.az * seg.az;
+                if (d >= bestD) continue;
+                bestD = d;
+                const glm::vec2 dir = glm::normalize(glm::vec2(seg.bx - seg.ax, seg.bz - seg.az));
+                // Step out sideways until the ground is dry (a winding stream may pass close by again).
+                for (float off = 3.0f; off < 16.0f; off += 1.0f)
+                {
+                    at = glm::vec2(seg.ax, seg.az) + glm::vec2(-dir.y, dir.x) * off;
+                    if (gen.waterLevelAt(floorToInt(at.x), floorToInt(at.y)) == kNoWater) break;
+                }
+                look = {seg.ax, seg.az};
+            }
+        if (bestD < 1e30f)
+        {
+            const i32 wx = floorToInt(at.x), wz = floorToInt(at.y);
+            m_player = {};
+            m_player.position = {at.x, gen.surfaceHeight(wx, wz) + 0.5f, at.y};
+            m_playerPrev = m_player;
+            m_spawned = false;
+            m_yaw = std::atan2(look.x - at.x, -(look.y - at.y));
+            BQ_LOG_INFO("client", "spawned beside a {} at {}, {} (facing {:.0f}, {:.0f})", stream ? "stream" : "lake", wx, wz, look.x, look.y);
+            return;
+        }
+        BQ_LOG_WARN("client", "no {} found within 1 km of spawn", stream ? "stream" : "lake");
     }
     // --dungeon crypt [--dungeon-seed N]: walk a dungeon layout offline (designers previewing rooms).
     if (auto dungeonId = m_cli.get("dungeon"); dungeonId && !m_net.welcome())
@@ -858,6 +906,23 @@ FrameView ClientApp::buildFrameView(float time)
     v.fogStart = v.fogEnd * 0.55f;
     v.time = time;
     v.wireframe = m_wireframe;
+    // Under water: short blue fog, and the sky is the same blue (the surface is drawn from below).
+    {
+        const glm::ivec3 c{static_cast<i32>(std::floor(eye.x)), static_cast<i32>(std::floor(eye.y)), static_cast<i32>(std::floor(eye.z))};
+        const Voxel w = m_world->voxelAt(c.x, c.y, c.z);
+        if (m_content.blockRegistry.liquid(w))
+        {
+            const bool waterAbove = m_content.blockRegistry.liquid(m_world->voxelAt(c.x, c.y + 1, c.z));
+            if (eye.y - static_cast<float>(c.y) < water::topMetres(w, waterAbove))
+            {
+                v.underwater = true;
+                const glm::vec3 deep = glm::vec3(0.05f, 0.18f, 0.28f) * (0.25f + 0.75f * day);
+                v.horizon = v.zenith = deep;
+                v.fogStart = -18.0f; // the fog is quadratic: starting behind the eye tints even the nearest things
+                v.fogEnd = 12.0f;
+            }
+        }
+    }
     v.lights = gatherLights(eye, time);
     addPlayerLights(v.lights, eye);
     return v;

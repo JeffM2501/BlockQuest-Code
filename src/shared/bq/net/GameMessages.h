@@ -96,6 +96,7 @@ struct SelfVitals
     // Dodge state at lastInputSeq, so prediction replays from exactly the server's state.
     u8 dodgeSteps = 0, dodgeCooldown = 0;
     i8 dodgeDirX = 0, dodgeDirZ = 0; // × 1/127
+    u8 breath = 255, maxBreath = 10; // breath as a fraction of 255; maxBreath in whole seconds (v10)
     friend bool operator==(const SelfVitals&, const SelfVitals&) = default;
 };
 
@@ -109,7 +110,7 @@ struct Snapshot
     SelfVitals self;           // v6
     std::vector<EntityUpdate> entities;
 };
-inline constexpr size_t kSnapshotHeaderBytes = 1 + 4 + 4 + 12 + 12 + 1 + 17 + 2;
+inline constexpr size_t kSnapshotHeaderBytes = 1 + 4 + 4 + 12 + 12 + 1 + 19 + 2;
 
 // ---- entity lifecycle (reliable) ----------------------------------------------------------
 enum class EntityKind : u8 { Player = 1, Creature = 2 };

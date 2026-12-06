@@ -34,6 +34,8 @@ struct BiomeDef
     i32 subsurfaceDepth = 3;
     float treeDensity = 0.0f; // trees per column (0..0.1)
     std::string treeLog = "log", treeLeaves = "leaves";
+    float lakeWeight = 1.0f;   // multiplies water.lake_chance for lakes centred in this biome (0 = none)
+    float streamWeight = 1.0f; // multiplies water.stream_chance for springs in this biome
 
     MaterialId surfaceId = 0, subsurfaceId = 0, treeLogId = 0, treeLeavesId = 0;
 };
@@ -45,6 +47,28 @@ struct CaveParams
     float threshold = 0.075f; // tunnel radius in noise units (both fields must be within it)
     i32 minDepth = 5;         // never carve closer than this to the surface
     i32 floorY = -56;         // never carve below this
+};
+
+// Lakes and streams (assets:/data/worldgen/world.json "water"; docs/WATER.md). Generated water is
+// still: sources at a whole-block level, held in by raised rims and banks.
+struct WaterParams
+{
+    bool enabled = true;
+    std::string block = "water", lakeBed = "sand", streamBed = "gravel";
+    i32 lakeRegion = 96;           // metres; at most one lake per region
+    float lakeChance = 0.45f;      // chance a region holds a lake (times the centre biome's lake_weight)
+    float lakeRadiusMin = 7.0f, lakeRadiusMax = 16.0f;
+    i32 lakeDepthMin = 2, lakeDepthMax = 4; // blocks of water at the deepest point
+    float lakeMaxRelief = 6.0f;    // a site whose ground varies more than this around the shore is skipped
+    float rimWidth = 3.0f;         // metres of bank blended back into the land outside the shore
+    i32 streamRegion = 128;        // metres; at most one spring per region
+    float streamChance = 0.6f;     // chance a region has a spring (times the biome's stream_weight)
+    float springMinHeight = 6.0f;  // metres above sea_level a spring must sit
+    i32 streamMaxLength = 320;     // metres a stream may run before it ends in a pond
+    float streamWidth = 1.2f;      // half width of the water, metres (1.2 = 2-3 blocks wide)
+    float bankWidth = 2.5f;        // metres of bank blended back into the land beside the water
+
+    MaterialId waterId = 0, lakeBedId = 0, streamBedId = 0;
 };
 
 struct GenParams
@@ -59,6 +83,7 @@ struct GenParams
     i32 poiRegionSize = 128;    // metres; at most one POI per region
     float poiDensity = 0.75f;   // chance a region tries to place a POI
     CaveParams caves;
+    WaterParams water;
 
     MaterialId stoneId = 0;
 };

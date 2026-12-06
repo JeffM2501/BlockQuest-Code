@@ -31,10 +31,18 @@ PreviewImage renderWorldPreview(const WorldGenerator& gen, i32 centerX, i32 cent
     img.rgb.assign(static_cast<size_t>(img.width * img.height * 3), 0);
     const auto& biomes = gen.data().biomes;
 
+    // Lakes and streams are gathered once for the whole map (a per-pixel query would repeat it).
+    const auto waterArea = gen.water().gather(centerX - radius, centerZ - radius, centerX + radius, centerZ + radius);
     std::vector<float> heights(static_cast<size_t>(img.width * img.height));
+    std::vector<i32> levels(heights.size(), kNoWater);
     for (i32 py = 0; py < img.height; ++py)
         for (i32 px = 0; px < img.width; ++px)
-            heights[static_cast<size_t>(py * img.width + px)] = gen.surfaceHeight(centerX - radius + px * mpp, centerZ - radius + py * mpp);
+        {
+            const i32 wx = centerX - radius + px * mpp, wz = centerZ - radius + py * mpp;
+            const size_t i = static_cast<size_t>(py * img.width + px);
+            heights[i] = gen.landHeight(wx, wz);
+            levels[i] = gen.water().apply(waterArea, wx, wz, heights[i]);
+        }
 
     for (i32 py = 0; py < img.height; ++py)
         for (i32 px = 0; px < img.width; ++px)
@@ -47,7 +55,14 @@ PreviewImage renderWorldPreview(const WorldGenerator& gen, i32 centerX, i32 cent
             float shade = 0.85f + ((h - hw) + (h - hn)) * 0.35f / static_cast<float>(mpp);
             shade += (h - gen.data().params.seaLevel) * 0.004f;
             shade = std::clamp(shade, 0.35f, 1.35f);
-            const u32 c = biomes[static_cast<size_t>(gen.biomeAt(wx, wz))].mapColor;
+            u32 c = biomes[static_cast<size_t>(gen.biomeAt(wx, wz))].mapColor;
+            if (const i32 lvl = levels[static_cast<size_t>(py * img.width + px)]; lvl != kNoWater)
+            {
+                // Water: blue, darker where deeper.
+                const float depth = static_cast<float>(lvl) + 1.0f - h;
+                c = 0x3C78C8FFu;
+                shade = std::clamp(1.15f - depth * 0.08f, 0.6f, 1.15f);
+            }
             u8* out = &img.rgb[static_cast<size_t>((py * img.width + px) * 3)];
             for (int ch = 0; ch < 3; ++ch)
             {

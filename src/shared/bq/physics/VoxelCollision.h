@@ -46,6 +46,10 @@ public:
     // wall. `entryFace` is the face of those cells the mover enters through.
     bool slopeEntryWalkable(const Aabb& box, float feetY, float stepHeight, Face entryFace) const;
 
+    // The water surface (world y) in the column at (x, z): the top of the highest water cell from
+    // yHi down to yLo. nullopt if there's no water in that span (or no block registry).
+    std::optional<float> waterSurface(float x, float z, float yLo, float yHi) const;
+
     // Surface height under a single point, searching down from yTop by at most `maxDrop` metres.
     std::optional<float> groundHeightAt(float x, float z, float yTop, float maxDrop) const;
 

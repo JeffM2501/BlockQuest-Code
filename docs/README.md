@@ -33,6 +33,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 |---|---|
 | [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision and movement |
 | [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial and ramp shaping, caves, trees, features, the world preview |
+| [WATER.md](WATER.md) | Lakes and streams, the water levels, server flow, swimming, breath and drowning, drawing water |
 | [STAMPS.md](STAMPS.md) | POI stamp files (text layers, palette, binary bodies, markers), placement, terrain blending |
 | [TEXTURES.md](TEXTURES.md) | The runtime block atlas, face resolution, hot reload |
 | [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
@@ -67,7 +68,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 
 ## History
 
-- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0027), the why behind
+- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0028), the why behind
   the big choices.
 - [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
   (Stages 0–8).

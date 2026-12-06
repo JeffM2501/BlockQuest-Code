@@ -29,6 +29,9 @@ public:
     // Cube-rendered: participates in face culling and AO.
     bool opaqueCube(MaterialId id) const { return render(id) == BlockRender::Cube; }
     bool emissive(MaterialId id) const { return id < m_defs.size() && m_defs[id].light.has_value(); }
+    // Liquid (water): not solid, drawn translucent; the voxel shape holds the level.
+    bool liquid(MaterialId id) const { return render(id) == BlockRender::Liquid; }
+    bool liquid(Voxel v) const { return !v.isEmpty() && liquid(v.material()); }
 
     // Geometry used for culling/AO: only cube blocks occlude anything.
     ShapeGeom occluderGeom(Voxel v) const { return opaqueCube(v.material()) ? shapeGeom(v) : ShapeGeom{}; }
