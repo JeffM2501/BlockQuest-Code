@@ -55,6 +55,17 @@ u32 shadeColor(u32 rgba, float k)
     return ch(24) | ch(16) | ch(8) | (rgba & 0xFFu);
 }
 
+u32 mixColor(u32 a, u32 b, float t)
+{
+    t = std::clamp(t, 0.0f, 1.0f);
+    auto ch = [&](int shift)
+    {
+        const float va = static_cast<float>((a >> shift) & 0xFFu), vb = static_cast<float>((b >> shift) & 0xFFu);
+        return static_cast<u32>(std::lround(va + (vb - va) * t)) << shift;
+    };
+    return ch(24) | ch(16) | ch(8) | (a & 0xFFu);
+}
+
 u32 averageColor(const u8* rgba, i32 stride, i32 x, i32 y, i32 w, i32 h)
 {
     double r = 0, g = 0, b = 0, n = 0;

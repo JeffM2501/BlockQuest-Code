@@ -377,14 +377,25 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     m_game.party = party;
     m_playerName = "Tester";
     FrameView view{};
-    // Load the ground around the origin so the minimap has something to show.
+    // Load the ground around the origin (or --map-at X,Z) so the minimap has something to show.
     if (m_world)
     {
+        glm::vec3 centre{0.5f, 70.0f, 0.5f};
+        if (auto at = m_cli.get("map-at"); at && at->find(',') != std::string::npos)
+        {
+            centre.x = std::stof(at->substr(0, at->find(','))) + 0.5f;
+            centre.z = std::stof(at->substr(at->find(',') + 1)) + 0.5f;
+            centre.y = m_world->generator().surfaceHeight(floorToInt(centre.x), floorToInt(centre.z)) + 0.5f;
+        }
+        m_player.position = m_playerPrev.position = centre;
+        CharacterState at;
+        at.position = centre;
+        m_predictor.reset(at); // (online: the minimap follows the predicted position)
         m_world->setViewRadius(5);
         const auto until = Clock::now() + std::chrono::seconds(20);
         while (!m_world->settled() && Clock::now() < until)
         {
-            m_world->update({0.5f, 70.0f, 0.5f}, {0.0f, 0.0f, -1.0f});
+            m_world->update(centre, {0.0f, 0.0f, -1.0f});
             (void)m_world->takeMeshes(100000);
             std::this_thread::sleep_for(std::chrono::milliseconds(5));
         }

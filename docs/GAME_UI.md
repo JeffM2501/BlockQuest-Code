@@ -207,6 +207,9 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
     slope towards the north-west. Blocks on a tile's west and north edges compare with the
     neighbouring column, so there are no seams, and a tile is repainted when one of those two
     neighbours arrives or changes.
+  - **Water** (lakes, streams, spills) over a block tints it blue, the same blue as the world
+    preview: the bed shows through in the shallows, and deeper water is darker blue
+    (`ui::mixColor`). Water surfaces aren't slope-shaded.
   - A block's colour is the average of its top texture (its debug colour if it has none),
     recomputed when the textures hot-reload.
   - A column is repainted only when it (or its west / north neighbour) changes. Columns are
@@ -228,7 +231,7 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 
 `Client.exe --ui-screenshot [DIR]` (default `cache/debug/ui`):
 - draws every screen with sample data, with no window or GPU (the minimap shows the generated
-  ground around the origin);
+  ground around the origin, or around block X, Z with `--map-at X,Z`);
 - uses the same layout and draw list, rasterized in software (`ui::rasterize`);
 - writes `hud.png`, `inventory.png`, `crafting.png`, `character.png`, `actions.png` and
   `social.png`.

@@ -3,7 +3,7 @@
 // interest marked on it. M shows / hides it; the - / + buttons zoom.
 //
 // Each column is painted once into a 32 x 32 tile (one pixel per block: the top block's colour,
-// shaded by the slope towards the north-west) and painted again only when the column changes:
+// shaded by the slope towards the north-west, tinted blue under water) and painted again only when the column changes:
 // ClientWorld's columns are immutable, so a new pointer means new contents. The tiles are composed
 // into one image around the player a few times a second, and the UI uploads only that image's
 // rows of its atlas. In a dungeon the roof is cut away just above the player's head.
@@ -26,6 +26,7 @@ constexpr i32 kMapPx = 160;                      // the image is kMapPx x kMapPx
 constexpr float kZooms[] = {1.0f, 2.0f, 4.0f};   // blocks per pixel
 constexpr int kZoomCount = static_cast<int>(std::size(kZooms));
 constexpr u32 kMapBackground = 0x1A1712FFu;      // unexplored ground
+constexpr u32 kMapWater = 0x3C78C8FFu;           // as in the world preview
 constexpr int kTilesPerFrame = 12;               // painting budget
 constexpr double kComposeInterval = 1.0 / 15.0;
 
@@ -111,7 +112,17 @@ ui::MapTile ClientApp::paintMapTile(const ColumnData& col, const ColumnData* wes
             if (hw == kNoColumnTop) hw = y;
             if (hn == kNoColumnTop) hn = y;
             const float k = 1.0f + std::clamp(static_cast<float>((y - hw) + (y - hn)) * 0.09f, -0.35f, 0.35f);
-            t.px[static_cast<size_t>(lz * ui::kMapTile + lx)] = ui::shadeColor(c, k);
+            u32 px = ui::shadeColor(c, k);
+            // Water over the block (lakes, streams, spills): blue like the world preview, the bed
+            // showing through in the shallows and the blue darker where deeper.
+            i32 wy = y + 1;
+            while (wy < ceiling && blocks.liquid(voxel(lx, wy, lz))) ++wy;
+            if (const i32 depth = wy - (y + 1); depth > 0)
+            {
+                const u32 water = ui::shadeColor(kMapWater, std::clamp(1.15f - static_cast<float>(depth) * 0.08f, 0.6f, 1.15f));
+                px = ui::mixColor(px, water, std::clamp(0.55f + static_cast<float>(depth) * 0.15f, 0.0f, 0.92f));
+            }
+            t.px[static_cast<size_t>(lz * ui::kMapTile + lx)] = px;
         }
     return t;
 }

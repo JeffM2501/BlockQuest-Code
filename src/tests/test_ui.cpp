@@ -391,6 +391,9 @@ TEST_CASE("Minimap: tiles compose north-up around a point; colours average and s
 
     CHECK(shadeColor(0x80808080u, 1.5f) == 0xC0C0C080u);
     CHECK(shadeColor(0xF0F0F0FFu, 2.0f) == 0xFFFFFFFFu);
+    CHECK(mixColor(0x000000FFu, 0xFF8040FFu, 0.5f) == 0x804020FFu);
+    CHECK(mixColor(0x10203080u, 0xFFFFFFFFu, -1.0f) == 0x10203080u); // clamped; a's alpha kept
+    CHECK(mixColor(0x10203080u, 0xFFFFFFFFu, 2.0f) == 0xFFFFFF80u);
     const u8 quad[4 * 4] = {255, 0, 0, 255, 0, 0, 255, 255, 0, 255, 0, 0, 255, 255, 255, 0};
     CHECK(averageColor(quad, 2, 0, 0, 2, 2) == 0x800080FFu); // the transparent pixels don't count
     const u8 clear[4] = {9, 9, 9, 0};

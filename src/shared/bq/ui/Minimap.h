@@ -38,6 +38,8 @@ private:
 
 // Scales a colour's RGB by k (clamped), keeping its alpha.
 u32 shadeColor(u32 rgba, float k);
+// Blends two colours' RGB: a at t = 0, b at t = 1 (clamped). Alpha is a's.
+u32 mixColor(u32 a, u32 b, float t);
 // The average colour of a w x h block of RGBA8 pixels (rows `stride` pixels apart), ignoring
 // transparent pixels; 0 when every pixel is transparent. Alpha is always 0xFF otherwise.
 u32 averageColor(const u8* rgba, i32 stride, i32 x, i32 y, i32 w, i32 h);
