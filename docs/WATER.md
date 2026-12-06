@@ -84,8 +84,8 @@ Biomes (`biomes.json`) add `lake_weight` and `stream_weight` (default 1; deserts
   inside a forward cone. It may cut through up to 4 uphill steps (3 m of rise in all).
 - **It ends** in a lake (its level clamped to the lake's), before a POI, or in a small pond
   (radius 3.5 m) when the ground stops falling or the length runs out.
-- **The surface never rises.** Where it drops a block, a step forms halfway along the segment;
-  where it drops exactly one block, the step is a ramp (below).
+- **The surface never rises.** Where it drops, a step forms halfway along the segment. A drop of
+  exactly one block is a ramp; a bigger drop is a fall (both below).
 - **The channel** is one block deep; its banks are held at `level + 1` near every segment, then
   blend back over `bank_width`.
 
@@ -116,6 +116,19 @@ Where generated water steps down exactly one block, the upper side's top cell is
   one block deeper (more water under the slope).
 - Flowing water from the server (spills) still falls straight down: only generated (and stamp)
   water uses ramp shapes.
+
+### Falls: drops of two blocks or more
+
+Where generated water drops two blocks or more, the column at the foot of the drop holds water up
+to the upper surface (`fallTop` in `WorldGenerator`, the fill). So the stream pours down the face
+into the lower channel, instead of stopping at the edge with its bed and the rock under it bare:
+- **Which columns:** a wet column with a side neighbour (not a diagonal) whose water is two or
+  more blocks higher. It fills to the highest such neighbour's level.
+- **What it is:** still sources, stacked. Each cell with water above it is drawn full height, and
+  the top one meets the upper surface flush, so the fall's face runs from the top down to the
+  lower water.
+- **What stays:** the column's own level (`waterLevelAt()`) is unchanged, and a column with a fall
+  gets no ramp.
 
 ## Flow on the server
 
@@ -270,6 +283,8 @@ The Problems panel warns about water that can spill once something near it chang
 - **Worldgen** (`test_water_gen.cpp`):
   - lakes and streams appear and hold their water;
   - streams never rise, and their one-block steps are ramps over more water;
+  - bigger drops are falls: a neighbour two or more blocks lower holds water up to the upper
+    surface;
   - no water inside POIs;
   - the point queries agree with the voxels;
   - generation order doesn't change the result.
@@ -292,6 +307,6 @@ The Problems panel warns about water that can spill once something near it chang
 - **By hand:**
   - `Client --no-connect --spawn-water lake` (or `stream`) puts you at the shore of the nearest
     lake or stream; `--spawn-water step` beside the nearest one-block step in a stream, facing
-    it; `--spawn-water dive` starts over the middle of the lake with Ctrl held, to see the bed and
+    it, and `--spawn-water fall` beside the nearest drop of two blocks or more; `--spawn-water dive` starts over the middle of the lake with Ctrl held, to see the bed and
     its caustics from under water.
   - `scripts\world_preview.ps1` shows where water lands.

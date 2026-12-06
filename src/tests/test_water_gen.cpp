@@ -81,7 +81,7 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
     CHECK(!area.lakes.empty());
     CHECK(!area.streams.empty());
 
-    size_t waterCells = 0, leaks = 0, ramps = 0;
+    size_t waterCells = 0, leaks = 0, ramps = 0, falls = 0, bareDrops = 0;
     const i32 lo = -6 * kChunkSize, hi = 6 * kChunkSize;
     for (i32 z = lo + 1; z < hi - 1; ++z)
         for (i32 x = lo + 1; x < hi - 1; ++x)
@@ -98,6 +98,17 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
                     CHECK(grid.at(x, y - 1, z).material() == waterId);
                     CHECK(grid.at(x, y + 1, z).material() != waterId);
                 }
+                // Over the column's own level: a fall at the foot of a bigger drop.
+                const i32 level = g.waterLevelAt(x, z);
+                if (y > level) ++falls;
+                // At the column's surface, a neighbour two or more blocks lower holds water up to
+                // here (the fall), so the stream doesn't stop at the edge.
+                if (y == level)
+                    for (const auto& o : {std::array<i32, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+                    {
+                        const i32 nl = g.waterLevelAt(x + o[0], z + o[1]);
+                        if (nl != kNoWater && nl <= y - 2 && grid.at(x + o[0], y, z + o[1]).material() != waterId) ++bareDrops;
+                    }
                 // Below: a solid bed or more water.
                 const Voxel below = grid.at(x, y - 1, z);
                 const bool bedOk = below.material() == waterId || ww.w.blocks.solid(below.material());
@@ -128,6 +139,9 @@ TEST_CASE("Lakes and streams are generated, and hold their water")
     CHECK(waterCells > 500);
     CHECK(leaks == 0);
     CHECK(ramps > 0); // streams step down
+    MESSAGE(falls, " fall cells");
+    CHECK(falls > 0);
+    CHECK(bareDrops == 0);
 
     // Streams never run uphill: each segment's level is at most the one before.
     for (const Stream* s : area.streams)

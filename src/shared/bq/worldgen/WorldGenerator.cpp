@@ -241,6 +241,20 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
         return water::slopedSource(wp.waterId, low);
     };
 
+    // A drop of two or more blocks from neighbouring water: the column at the foot of it holds
+    // water up to the upper surface, so the stream pours down the face as a fall instead of
+    // stopping at the edge with the bed bare below it.
+    auto fallTop = [&](size_t g)
+    {
+        i32 t = waterLevel[g];
+        for (const auto& d : {std::array<i32, 2>{1, 0}, {-1, 0}, {0, 1}, {0, -1}})
+        {
+            const size_t n = static_cast<size_t>(static_cast<i64>(g) + d[1] * kGrid + d[0]);
+            if (wet(n) && waterLevel[n] > waterLevel[g] + 1) t = std::max(t, waterLevel[n]);
+        }
+        return t;
+    };
+
     // ---- 3. Terrain columns ----------------------------------------------------------------
     const MaterialId stone = params.stoneId;
     for (i32 lz = 0; lz < kChunkSize; ++lz)
@@ -263,8 +277,9 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             {
                 // Lake or stream bed, then still water up to the level.
                 buf.set(lx, top, lz, Voxel::make(waterKind[g] == WaterKind::Lake ? wp.lakeBedId : wp.streamBedId));
-                for (i32 wy = top + 1; wy <= waterLevel[g]; ++wy) buf.set(lx, wy, lz, water::make(wp.waterId, 0));
-                if (top < waterLevel[g])
+                const i32 fall = fallTop(g);
+                for (i32 wy = top + 1; wy <= fall; ++wy) buf.set(lx, wy, lz, water::make(wp.waterId, 0));
+                if (top < waterLevel[g] && fall == waterLevel[g])
                     if (const Voxel ramp = stepRamp(g); ramp.shape() != VoxelShape::Full)
                     {
                         buf.set(lx, waterLevel[g], lz, ramp);

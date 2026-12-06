@@ -378,13 +378,13 @@ void ClientApp::startWorld(u64 seed)
         BQ_LOG_WARN("client", "no cave found near spawn");
     }
     if (m_cli.has("spawn-water"))
-    { // --spawn-water [lake|stream|step|dive]: stand on the shore of the nearest lake (or beside a stream,
-      // or below a one-block step in one), facing it; `dive` starts over the lake's middle with Ctrl
+    { // --spawn-water [lake|stream|step|fall|dive]: stand on the shore of the nearest lake (or beside a
+      // stream, or below a one-block step or a bigger fall in one), facing it; `dive` starts over the lake's middle with Ctrl
       // held, to look around under water (offline)
         const auto& gen = m_world->generator();
         const auto area = gen.water().gather(-1024, -1024, 1024, 1024);
         const std::string mode = m_cli.getOr("spawn-water", "lake");
-        const bool step = mode == "step", stream = mode == "stream" || step, dive = mode == "dive";
+        const bool fall = mode == "fall", step = mode == "step" || fall, stream = mode == "stream" || step, dive = mode == "dive";
         float bestD = 1e30f;
         glm::vec2 at{0.0f}, look{0.0f};
         if (!stream)
@@ -402,7 +402,8 @@ void ClientApp::startWorld(u64 seed)
             for (const Stream* s : area.streams)
                 for (size_t i = step ? 1 : s->segments.size() / 2; i < s->segments.size(); ++i)
                 {
-                    if (step && s->segments[i].level != s->segments[i - 1].level - 1) continue;
+                    const i32 drop = step ? s->segments[i - 1].level - s->segments[i].level : 0;
+                    if (step && (fall ? drop < 2 : drop != 1)) continue;
                     const auto& seg = s->segments[i];
                     const float d = seg.ax * seg.ax + seg.az * seg.az;
                     if (d >= bestD)
@@ -432,8 +433,9 @@ void ClientApp::startWorld(u64 seed)
             m_spawned = false;
             m_yaw = std::atan2(look.x - at.x, -(look.y - at.y));
             m_holdDive = dive;
-            BQ_LOG_INFO("client", "spawned {} a {} at {}, {} (facing {:.0f}, {:.0f})", dive ? "in" : "beside", step ? "stream step" : stream ? "stream" :
-                                                                                                                                               "lake",
+            BQ_LOG_INFO("client", "spawned {} a {} at {}, {} (facing {:.0f}, {:.0f})", dive ? "in" : "beside", fall ? "stream fall" : step ? "stream step" :
+                    stream                                                                                                                 ? "stream" :
+                                                                                                                                             "lake",
                 wx, wz,
                 look.x, look.y);
             return;
