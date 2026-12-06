@@ -129,10 +129,20 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
     if (stamps.empty()) return std::nullopt;
     const auto& params = m_shaper.data().params;
     const u64 h = gen::hashCoords(m_seed, rx, rz);
-    if (gen::hashToUnit(h) >= params.poiDensity) return std::nullopt;
-
     const i32 ox = rx * m_regionSize, oz = rz * m_regionSize;
     const auto& biomes = m_shaper.data().biomes;
+    // The biome at the region centre scales the chance of a POI (stamp_density) and each stamp's
+    // weight (stamp_weights).
+    const int centreBiome = m_shaper.biomeAt(static_cast<float>(ox + m_regionSize / 2), static_cast<float>(oz + m_regionSize / 2));
+    const BiomeDef& cb = biomes[static_cast<size_t>(centreBiome)];
+    if (gen::hashToUnit(h) >= params.poiDensity * cb.stampDensity) return std::nullopt;
+    auto weightOf = [&](const CookedStamp& s)
+    {
+        float w = s.meta.placement.weight;
+        for (const auto& [name, mul] : cb.stampWeights)
+            if (name == s.meta.id || name == s.meta.type) w *= mul; // a stamp id or a stamp type
+        return w;
+    };
     auto allowedIn = [&](const CookedStamp& s, int biome)
     {
         if (s.meta.isDungeonRoom()) return false; // dungeon rooms only appear in dungeon layouts
@@ -142,18 +152,18 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
     };
 
     // Pick a stamp eligible for the biome at the region centre.
-    const int centreBiome = m_shaper.biomeAt(static_cast<float>(ox + m_regionSize / 2), static_cast<float>(oz + m_regionSize / 2));
     float total = 0.0f;
     for (const auto& s : stamps)
-        if (allowedIn(s, centreBiome)) total += s.meta.placement.weight;
+        if (allowedIn(s, centreBiome)) total += weightOf(s);
     if (total <= 0.0f) return std::nullopt;
     float pick = gen::hashToUnit(gen::mix64(h ^ 1u)) * total;
     const CookedStamp* chosen = nullptr;
     for (const auto& s : stamps)
     {
-        if (!allowedIn(s, centreBiome) || s.meta.placement.weight <= 0.0f) continue;
+        const float w = weightOf(s);
+        if (!allowedIn(s, centreBiome) || w <= 0.0f) continue;
         chosen = &s;
-        pick -= s.meta.placement.weight;
+        pick -= w;
         if (pick < 0.0f) break;
     }
     if (!chosen) return std::nullopt;

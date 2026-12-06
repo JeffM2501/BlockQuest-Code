@@ -404,8 +404,9 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     if (!m_data.features.empty())
         for (i32 lz = 0; lz < kChunkSize; ++lz)
             for (i32 lx = 0; lx < kChunkSize; ++lx) columnHash[static_cast<size_t>(lz * kChunkSize + lx)] = gen::hashCoords(m_seedFeatures, bx + lx, bz + lz);
-    for (const auto& f : m_data.features)
+    for (size_t fi = 0; fi < m_data.features.size(); ++fi)
     {
+        const auto& f = m_data.features[fi];
         auto isOn = [&](Voxel v)
         {
             return !v.isEmpty() && v.shape() == VoxelShape::Full && std::find(f.onIds.begin(), f.onIds.end(), v.material()) != f.onIds.end();
@@ -425,8 +426,11 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             for (i32 lx = 0; lx < kChunkSize; ++lx)
             {
                 const u64 h = gen::mix64(columnHash[static_cast<size_t>(lz * kChunkSize + lx)] ^ f.salt);
-                if (gen::hashToUnit(h) >= f.density) continue;
                 const size_t g = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
+                // The biome scales the density (foliage_density, resource_density, feature_density).
+                const auto& mul = biomes[static_cast<size_t>(biome[g])].featureMul;
+                const float density = fi < mul.size() ? f.density * mul[fi] : f.density;
+                if (gen::hashToUnit(h) >= density) continue;
                 if (nearPoi[g]) continue;
                 if (!f.biomeIndices.empty() &&
                     std::find(f.biomeIndices.begin(), f.biomeIndices.end(), static_cast<u8>(biome[g])) == f.biomeIndices.end())

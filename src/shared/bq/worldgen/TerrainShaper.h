@@ -26,6 +26,9 @@ public:
 
 private:
     void climate(float x, float z, float& t, float& m) const;
+    // Squared climate-space distance to each biome (n = min(biomes, 32)), with buffer biomes pulled
+    // closer between biomes that may not touch. Returns the nearest biome.
+    int distances(float x, float z, float* dist, size_t& n) const;
 
     u64 m_seed;
     const WorldGenData& m_data;

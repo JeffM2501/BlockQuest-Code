@@ -35,6 +35,7 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `sea_level` | 28 | world Y of terrain height 0 |
 | `climate_scale` | 700 | metres per climate (biome) feature |
 | `biome_blend` | 0.35 | width of the biome transition band in climate space (squared units) |
+| `biome_buffer` | 0.3 | climate-space width of the buffer biome between biomes that may not touch ([Biome rules](#biome-rules)) |
 | `roll_scale` / `detail_scale` / `ridge_scale` | 220 / 40 / 260 | noise feature sizes in metres |
 | `partial_max_slope` | 0.45 | below this slope (m/m) the surface uses 0.25 m partial blocks |
 | `ramp_max_slope` | 1.35 | between the two, surfaces use whole blocks + ramps; above, cliffs |
@@ -55,10 +56,56 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `surface`, `subsurface`, `subsurface_depth` | block names for the top layers |
 | `tree_density`, `tree_log`, `tree_leaves` | trees per column (0..0.1) |
 | `lake_weight`, `stream_weight` | × the lake and spring chances (default 1; 0 = none) |
+| `neighbors` | biomes this one may touch (empty or missing = any) |
+| `stream_width`, `stream_depth`, `stream_max_length` | streams springing here: half width (m), blocks deep in the middle (1..4), length (m); 0 = the `world.json` water value |
+| `foliage_density`, `resource_density` | × the density of `ground` features / of `replace_surface`, `embedded` and `cave_floor` features (default 1) |
+| `feature_density` | `{ "feature": multiplier }`, replaces the multiplier above for that feature |
+| `stamp_density` | × `poi_density` for regions centred in this biome (default 1) |
+| `stamp_weights` | `{ "stamp id or type": multiplier }` × that stamp's `placement.weight` here |
 
-Shape parameters are **blended** across neighbouring biomes, and the noise fields are shared, so
+See [Biome rules](#biome-rules). Shape parameters are **blended** across neighbouring biomes, and the noise fields are shared, so
 borders never form cliffs. Surface materials come from the nearest biome. Adding a biome is a pure
 data change.
+
+## Biome rules
+
+Every rule lives on the biome in `biomes.json`; the defaults leave generation exactly as without
+them (the golden chunk test in `test_worldgen.cpp` holds).
+
+**Neighbours.** `neighbors` lists the biomes a biome may touch. Two biomes may touch only if each
+allows the other (an empty list allows everything). For each pair that may not touch, loading picks
+a **buffer biome**: one that may touch both, nearest the pair's midpoint in climate space (none →
+a load error naming the pair). `TerrainShaper` then pulls the buffer's climate distance in near
+the pair's border: where the squared distances to the two differ by less than
+`|ab| · biome_buffer`, the buffer biome is the nearest. Its distance is
+`min(own, max(d_a, d_b) − |ab| · biome_buffer + 4 · max(0, min(d_a, d_b) − d_other))`, where `d_other`
+is the nearest third biome: where some other biome is nearer than both, a and b would not meet, and
+the pull fades. Every term is continuous, so heights still blend into and out of the buffer with no
+cliff. `biome_buffer` is the strip's width in climate units (0.3 ≈
+100 m at the shipped `climate_scale`). `biomeAt` and `sample` use the same distances, so streams,
+lakes, stamps and features all see the buffer. Shipped: desert touches only plains, hills and
+mountains; snow touches only forest, hills and mountains.
+
+**Trees and foliage.** `tree_density` places trees (below). `foliage_density` scales every
+`ground` feature (grass, flowers, ferns, flax...) in the biome; `resource_density` scales
+`replace_surface`, `embedded` and `cave_floor` features (clay, ore, crystals); `feature_density`
+sets one feature's multiplier by name, replacing the other two. A feature's effective chance per
+column is `density × multiplier` (capped at 1 by the hash test), and its own `biomes` list still
+applies.
+
+**Rivers.** `stream_weight` scales the chance of a spring; the spring's biome also sets the
+stream's `stream_width`, `stream_depth` (deepest in the middle, tapering to one block at the edges;
+ponds are a block deeper at their centre) and `stream_max_length`. Shipped: plains rivers are
+wider (1.6), 2 deep and up to 400 m; forest streams are 2 deep; mountain streams are narrow (0.8)
+and at most 200 m. `lake_weight` still scales lakes ([WATER.md](WATER.md#world-generation)).
+
+**Stamps.** `stamp_density` scales `poi_density` for a region whose centre is in the biome, and
+`stamp_weights` multiplies the `placement.weight` of a stamp (by id, e.g. `camp_small`, or by type,
+e.g. `camp`) when choosing which stamp goes there. A stamp's `placement.biomes` still decides
+where it is allowed.
+
+`tests/test_biome_rules.cpp` covers parsing, the buffers (no forbidden pair touches across a 768 m
+area, and the terrain stays continuous), the densities, the stream sizes and the stamp rules.
 
 ## Surface shaping (partials, ramps, step helpers)
 
@@ -84,7 +131,7 @@ jumping. On gentle terrain it covers more than 95% of the distance (99.6% measur
 ## Lakes and streams
 
 `WaterPlanner` plans lakes (a bowl and a raised rim) and streams (steepest descent from a spring,
-one block deep, with falls where the surface drops a block) per region. It changes the height grid
+one block deep by default, with falls where the surface drops a block) per region. It changes the height grid
 after POI leveling, and the fill puts a bed block under water sources. Caves stay 2 cells away from
 water, and trees skip it. A one-block step in a stream gets a ramp-shaped water cell on its upper
 side. Everything is in [WATER.md](WATER.md#world-generation).

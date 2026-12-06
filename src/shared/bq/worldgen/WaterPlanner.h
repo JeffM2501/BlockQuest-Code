@@ -50,6 +50,8 @@ struct StreamSegment
 struct Stream
 {
     std::vector<StreamSegment> segments;
+    float width = 1.2f; // half width of the water, metres (the spring biome's stream_width)
+    i32 depth = 1;      // blocks of water in the middle of the channel (stream_depth)
     // Ends in a pond (it stopped before reaching a lake): a small round pool there.
     bool pond = false;
     float pondX = 0.0f, pondZ = 0.0f, pondRadius = 0.0f;
@@ -93,6 +95,8 @@ private:
     const WorldGenData& m_data;
     const TerrainShaper& m_shaper;
     const StampPlacer& m_placer;
+    float m_maxStreamWidth = 0.0f; // widest / longest any biome's streams may be, for gather()
+    i32 m_maxStreamLength = 0;
     mutable std::mutex m_mutex;
     mutable std::unordered_map<u64, std::optional<Lake>> m_lakes;
     mutable std::unordered_map<u64, std::optional<Stream>> m_streams;

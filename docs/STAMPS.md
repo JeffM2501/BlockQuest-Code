@@ -91,8 +91,8 @@ placer's margin. See DUNGEONS.md.
 - **Regions:** the world is split into `poi_region_size` (128 m) square regions, each with at most
   one POI.
 - **Choice:** for each region, `hash(seed, rx, rz)` decides:
-  1. whether it tries a POI at all (`poi_density`);
-  2. which stamp, weighted by `placement.weight` among the stamps allowed in the biome at the
+  1. whether it tries a POI at all (`poi_density` × the centre biome's `stamp_density`);
+  2. which stamp, weighted by `placement.weight` (× the centre biome's `stamp_weights`) among the stamps allowed in the biome at the
      region centre (`placement.biomes`, empty = any);
   3. its rotation: 0/90/180/270°, which rotates ramp/corner orientations and markers with it;
   4. up to 8 candidate positions inside the region's **inner area**.

@@ -17,48 +17,59 @@ void TerrainShaper::climate(float x, float z, float& t, float& m) const
     m = std::clamp(gen::fbm2(m_seedM, x * s + 31.7f, z * s - 12.3f, 3) * 1.6f, -1.0f, 1.0f);
 }
 
-int TerrainShaper::biomeAt(float x, float z) const
+int TerrainShaper::distances(float x, float z, float* dist, size_t& n) const
 {
+    const auto& biomes = m_data.biomes;
     float t, m;
     climate(x, z, t, m);
-    int best = 0;
-    float bestD = 1e30f;
-    for (size_t i = 0; i < m_data.biomes.size(); ++i)
+    // Squared distances in climate space. The blend band is also expressed in squared units, which
+    // avoids sqrt and keeps the result bit-identical across compilers.
+    n = std::min<size_t>(biomes.size(), 32);
+    for (size_t i = 0; i < n; ++i)
     {
-        const float dt = t - m_data.biomes[i].temperature, dm = m - m_data.biomes[i].moisture;
-        const float d = dt * dt + dm * dm;
-        if (d < bestD)
+        const float dt = t - biomes[i].temperature, dm = m - biomes[i].moisture;
+        dist[i] = dt * dt + dm * dm;
+    }
+    // Biomes that may not touch (docs/WORLDGEN.md "Neighbour rules"): near the border between a and
+    // b, where |dist[a] - dist[b]| < gap, the buffer biome is pulled closer than both. The distance
+    // stays continuous, so heights still blend smoothly into and out of the buffer.
+    if (!m_data.biomeBuffers.empty())
+    {
+        float raw[32];
+        std::copy(dist, dist + n, raw);
+        for (const auto& b : m_data.biomeBuffers)
         {
-            bestD = d;
-            best = static_cast<int>(i);
+            if (b.a >= n || b.b >= n || b.buffer >= n) continue;
+            // A third biome nearer than both a and b owns this ground: they would not meet here, so
+            // the pull fades fast (x4) by how much nearer it is (still continuous).
+            float other = 1e30f;
+            for (size_t i = 0; i < n; ++i)
+                if (i != b.a && i != b.b && i != b.buffer) other = std::min(other, raw[i]);
+            const float lo = std::min(raw[b.a], raw[b.b]), hi = std::max(raw[b.a], raw[b.b]);
+            dist[b.buffer] = std::min(dist[b.buffer], hi - b.gap + 4.0f * std::max(0.0f, lo - other));
         }
     }
-    return best;
+    int nearest = 0;
+    for (size_t i = 1; i < n; ++i)
+        if (dist[i] < dist[static_cast<size_t>(nearest)]) nearest = static_cast<int>(i);
+    return nearest;
+}
+
+int TerrainShaper::biomeAt(float x, float z) const
+{
+    float dist[32];
+    size_t n = 0;
+    return distances(x, z, dist, n);
 }
 
 TerrainSample TerrainShaper::sample(float x, float z) const
 {
     const auto& biomes = m_data.biomes;
     const auto& p = m_data.params;
-    float t, m;
-    climate(x, z, t, m);
-
-    // Squared distances in climate space. The blend band is also expressed in squared units, which
-    // avoids sqrt and keeps the result bit-identical across compilers.
     float dist[32];
-    const size_t n = std::min<size_t>(biomes.size(), 32);
-    float dMin = 1e30f;
-    int nearest = 0;
-    for (size_t i = 0; i < n; ++i)
-    {
-        const float dt = t - biomes[i].temperature, dm = m - biomes[i].moisture;
-        dist[i] = dt * dt + dm * dm;
-        if (dist[i] < dMin)
-        {
-            dMin = dist[i];
-            nearest = static_cast<int>(i);
-        }
-    }
+    size_t n = 0;
+    const int nearest = distances(x, z, dist, n);
+    const float dMin = dist[static_cast<size_t>(nearest)];
 
     float wSum = 0.0f, base = 0.0f, roll = 0.0f, detail = 0.0f, ridge = 0.0f;
     const float band = p.biomeBlend * p.biomeBlend;

@@ -914,7 +914,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 
 ### 8.2 Worldgen
 
-- **`data/worldgen/world.json`:** `sea_level`, `climate_scale`, `biome_blend`, `roll_scale`,
+- **`data/worldgen/world.json`:** `sea_level`, `climate_scale`, `biome_blend`, `biome_buffer`, `roll_scale`,
   `detail_scale`, `ridge_scale`, `partial_max_slope`, `ramp_max_slope`, `stone`,
   `poi_region_size`, `poi_density`, `caves {enabled, scale, threshold, min_depth, floor_y}`, and
   `water {enabled, block, lake_bed, stream_bed, lake_region, lake_chance, lake_radius, lake_depth,
@@ -922,8 +922,10 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
   stream_width, bank_width}` ([WATER.md](WATER.md#world-generation)).
 - **`data/worldgen/biomes.json`**, per biome: `name`, `climate`, `base_height`, `roll_amp`,
   `detail_amp`, `ridge_amp`, `surface`, `subsurface`, `subsurface_depth`, `tree_density`,
-  `tree_log`, `tree_leaves`, `lake_weight`, `stream_weight`. The biome names are what stamps'
-  `placement.biomes` use.
+  `tree_log`, `tree_leaves`, `lake_weight`, `stream_weight`, `neighbors`, `stream_width`,
+  `stream_depth`, `stream_max_length`, `foliage_density`, `resource_density`, `feature_density`,
+  `stamp_density`, `stamp_weights` ([WORLDGEN.md](WORLDGEN.md#biome-rules)). The biome names are
+  what stamps' `placement.biomes` use.
 - **`data/worldgen/features.json`:** `loot_chest_block`, and per feature `name`, `block`,
   `placement` (`ground`, ...), `on`, `biomes`, `density`, `depth`.
 

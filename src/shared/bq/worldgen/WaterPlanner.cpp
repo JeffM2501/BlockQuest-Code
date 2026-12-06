@@ -40,7 +40,16 @@ constexpr float kPondRadius = 3.5f;
 float Lake::reach() const { return radius * (1.0f + kShoreNoise) + kFullRim + 8.0f; }
 
 WaterPlanner::WaterPlanner(u64 seed, const WorldGenData& data, const TerrainShaper& shaper, const StampPlacer& placer)
-    : m_seedLake(gen::subSeed(seed, 0x1A4E)), m_seedShore(gen::subSeed(seed, 0x5402E)), m_seedStream(gen::subSeed(seed, 0x572EA)), m_params(data.params.water), m_data(data), m_shaper(shaper), m_placer(placer) {}
+    : m_seedLake(gen::subSeed(seed, 0x1A4E)), m_seedShore(gen::subSeed(seed, 0x5402E)), m_seedStream(gen::subSeed(seed, 0x572EA)), m_params(data.params.water), m_data(data), m_shaper(shaper), m_placer(placer)
+{
+    m_maxStreamWidth = m_params.streamWidth;
+    m_maxStreamLength = m_params.streamMaxLength;
+    for (const auto& b : data.biomes)
+    {
+        if (b.streamWidth > 0.0f) m_maxStreamWidth = std::max(m_maxStreamWidth, b.streamWidth);
+        if (b.streamMaxLength > 0) m_maxStreamLength = std::max(m_maxStreamLength, b.streamMaxLength);
+    }
+}
 
 float WaterPlanner::landHeight(float x, float z) const { return m_shaper.naturalHeight(x, z); }
 
@@ -132,7 +141,11 @@ std::optional<Stream> WaterPlanner::computeStream(i32 rx, i32 rz) const
     float x = static_cast<float>(rx) * size + size * (0.1f + 0.8f * gen::hashToUnit(gen::mix64(h ^ 1)));
     float z = static_cast<float>(rz) * size + size * (0.1f + 0.8f * gen::hashToUnit(gen::mix64(h ^ 2)));
     const int biome = m_shaper.biomeAt(x, z);
-    if (gen::hashToUnit(h) >= p.streamChance * m_data.biomes[static_cast<size_t>(biome)].streamWeight) return std::nullopt;
+    const BiomeDef& bd = m_data.biomes[static_cast<size_t>(biome)];
+    if (gen::hashToUnit(h) >= p.streamChance * bd.streamWeight) return std::nullopt;
+    // The spring's biome sets the stream's size (biomes.json stream_width / depth / max_length).
+    const float width = bd.streamWidth > 0.0f ? bd.streamWidth : p.streamWidth;
+    const i32 maxLength = bd.streamMaxLength > 0 ? bd.streamMaxLength : p.streamMaxLength;
     const float seaLevel = m_data.params.seaLevel;
     float height = landHeight(x, z);
     if (height < seaLevel + p.springMinHeight) return std::nullopt;
@@ -140,7 +153,7 @@ std::optional<Stream> WaterPlanner::computeStream(i32 rx, i32 rz) const
     auto nearPoi = [&](float px, float pz)
     {
         const i32 ix = static_cast<i32>(std::floor(px)), iz = static_cast<i32>(std::floor(pz));
-        const i32 r = static_cast<i32>(std::ceil(p.streamWidth + p.bankWidth)) + 3;
+        const i32 r = static_cast<i32>(std::ceil(width + p.bankWidth)) + 3;
         return !m_placer.placementsTouching(ix - r, iz - r, ix + r, iz + r).empty();
     };
     // The lake (if any) whose water a point is in.
@@ -163,8 +176,10 @@ std::optional<Stream> WaterPlanner::computeStream(i32 rx, i32 rz) const
     std::vector<Node> nodes;
     nodes.push_back({x, z, static_cast<i32>(std::floor(height)) - 1});
     Stream s;
+    s.width = width;
+    s.depth = bd.streamDepth;
     bool ended = false; // reached a lake: no pond
-    const int maxSteps = std::max(2, static_cast<int>(static_cast<float>(p.streamMaxLength) / kStreamStep));
+    const int maxSteps = std::max(2, static_cast<int>(static_cast<float>(maxLength) / kStreamStep));
     float dirX = 0.0f, dirZ = 0.0f;
     int climbing = 0;
     for (int step = 0; step < maxSteps; ++step)
@@ -228,7 +243,7 @@ std::optional<Stream> WaterPlanner::computeStream(i32 rx, i32 rz) const
         s.pondRadius = kPondRadius;
         s.pondLevel = nodes.back().level;
     }
-    const float pad = p.streamWidth + p.bankWidth + kPondRadius + kFullRim + 2.0f;
+    const float pad = width + p.bankWidth + kPondRadius + kFullRim + 2.0f;
     s.minX = s.maxX = nodes.front().x;
     s.minZ = s.maxZ = nodes.front().z;
     for (const auto& n : nodes)
@@ -262,7 +277,7 @@ WaterPlanner::Area WaterPlanner::gather(i32 minX, i32 minZ, i32 maxX, i32 maxZ) 
                     l->cz - r <= static_cast<float>(maxZ + 1))
                     area.lakes.push_back(*l);
             }
-    const i32 streamPad = p.streamMaxLength + static_cast<i32>(std::ceil(p.streamWidth + p.bankWidth + kPondRadius + kFullRim)) + 8;
+    const i32 streamPad = m_maxStreamLength + static_cast<i32>(std::ceil(m_maxStreamWidth + p.bankWidth + kPondRadius + kFullRim)) + 8;
     for (i32 rz = floorDiv(minZ - streamPad, p.streamRegion); rz <= floorDiv(maxZ + streamPad, p.streamRegion); ++rz)
         for (i32 rx = floorDiv(minX - streamPad, p.streamRegion); rx <= floorDiv(maxX + streamPad, p.streamRegion); ++rx)
             if (const Stream* s = streamInRegion(rx, rz))
@@ -306,10 +321,10 @@ i32 WaterPlanner::apply(const Area& area, i32 x, i32 z, float& height, WaterKind
         break; // lakes never overlap; a stream may still cut through this rim into the lake (below)
     }
 
-    // Streams: the nearest segment of any stream decides; ponds work like small lakes.
+    // Streams: the segment whose water edge is nearest decides; ponds work like small lakes.
     const StreamSegment* best = nullptr;
-    float bestD = 1e9f;
-    const float w = m_params.streamWidth;
+    const Stream* bestStream = nullptr;
+    float bestD = 1e9f; // metres from the nearest water edge (negative inside the water)
     i32 bankFloor = INT_MIN; // the highest water beside this cell: its bank must hold that water too
     for (const Stream* s : area.streams)
     {
@@ -320,7 +335,7 @@ i32 WaterPlanner::apply(const Area& area, i32 x, i32 z, float& height, WaterKind
             const float d = std::sqrt(dx * dx + dz * dz);
             if (d < s->pondRadius)
             {
-                height = std::min(std::floor(height), static_cast<float>(s->pondLevel + (d < s->pondRadius * 0.5f ? -1 : 0)));
+                height = std::min(std::floor(height), static_cast<float>(s->pondLevel + 1 - s->depth - (d < s->pondRadius * 0.5f ? 1 : 0)));
                 if (kind) *kind = WaterKind::Stream;
                 return s->pondLevel;
             }
@@ -329,12 +344,13 @@ i32 WaterPlanner::apply(const Area& area, i32 x, i32 z, float& height, WaterKind
         for (const auto& seg : s->segments)
         {
             const float d = segmentDistance(seg, px, pz);
-            if (d < bestD)
+            if (d - s->width < bestD)
             {
-                bestD = d;
+                bestD = d - s->width;
                 best = &seg;
+                bestStream = s;
             }
-            if (d < w + 1.5f) bankFloor = std::max(bankFloor, seg.level + 1);
+            if (d < s->width + 1.5f) bankFloor = std::max(bankFloor, seg.level + 1);
         }
     }
     if (!best)
@@ -343,16 +359,19 @@ i32 WaterPlanner::apply(const Area& area, i32 x, i32 z, float& height, WaterKind
         return kNoWater;
     }
     const float bank = static_cast<float>(best->level + 1);
-    if (bestD < w)
+    if (bestD < 0.0f)
     {
-        height = std::min(std::floor(height), static_cast<float>(best->level)); // a block deep: wade across
+        // stream_depth blocks deep in the middle, tapering to one at the edges (1 = wade across).
+        const float w = bestStream->width, c = 1.0f + bestD / w; // 0 at the edge, 1 in the middle
+        const i32 depth = std::max(1, static_cast<i32>(std::lround(static_cast<float>(bestStream->depth) * (1.0f - (1.0f - c) * (1.0f - c)))));
+        height = std::min(std::floor(height), static_cast<float>(best->level + 1 - depth));
         if (kind) *kind = WaterKind::Stream;
         return best->level;
     }
-    if (bestD < w + m_params.bankWidth)
+    if (bestD < m_params.bankWidth)
     {
         // Banks: held at level + 1 by the water, blended back to the land across bank_width.
-        const float t = smoothstep01((bestD - w) / m_params.bankWidth);
+        const float t = smoothstep01(bestD / m_params.bankWidth);
         height = bank + (height - bank) * t;
     }
     if (bankFloor != INT_MIN) height = std::max(height, static_cast<float>(bankFloor));

@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <set>
 
 namespace bq
@@ -26,6 +27,7 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         p.seaLevel = j.value("sea_level", p.seaLevel);
         p.climateScale = j.value("climate_scale", p.climateScale);
         p.biomeBlend = j.value("biome_blend", p.biomeBlend);
+        p.biomeBuffer = j.value("biome_buffer", p.biomeBuffer);
         p.rollScale = j.value("roll_scale", p.rollScale);
         p.detailScale = j.value("detail_scale", p.detailScale);
         p.ridgeScale = j.value("ridge_scale", p.ridgeScale);
@@ -75,6 +77,7 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         std::string bad;
         if (p.climateScale <= 0 || p.rollScale <= 0 || p.detailScale <= 0 || p.ridgeScale <= 0) bad = "scales must be > 0";
         else if (p.biomeBlend <= 0) bad = "biome_blend must be > 0";
+        else if (p.biomeBuffer <= 0 || p.biomeBuffer > 1) bad = "biome_buffer must be > 0 and <= 1";
         else if (p.partialMaxSlope <= 0 || p.rampMaxSlope < p.partialMaxSlope) bad = "need 0 < partial_max_slope <= ramp_max_slope";
         else if (p.poiRegionSize < 64 || p.poiRegionSize > 1024) bad = "poi_region_size must be 64..1024";
         else if (p.poiDensity < 0 || p.poiDensity > 1) bad = "poi_density must be 0..1";
@@ -152,9 +155,39 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
             d.treeLeaves = b.value("tree_leaves", d.treeLeaves);
             d.lakeWeight = b.value("lake_weight", d.lakeWeight);
             d.streamWeight = b.value("stream_weight", d.streamWeight);
-            if (d.treeDensity < 0 || d.treeDensity > 0.1f)
+            d.streamWidth = b.value("stream_width", d.streamWidth);
+            d.streamDepth = b.value("stream_depth", d.streamDepth);
+            d.streamMaxLength = b.value("stream_max_length", d.streamMaxLength);
+            d.foliageDensity = b.value("foliage_density", d.foliageDensity);
+            d.resourceDensity = b.value("resource_density", d.resourceDensity);
+            d.stampDensity = b.value("stamp_density", d.stampDensity);
+            d.neighbors = b.value("neighbors", d.neighbors);
+            auto readMap = [&](const char* key, std::vector<std::pair<std::string, float>>& out)
             {
-                if (error) *error = "biomes.json: " + d.name + ": tree_density must be 0..0.1";
+                if (!b.contains(key)) return true;
+                if (!b[key].is_object()) return false;
+                for (const auto& [k, v] : b[key].items())
+                {
+                    const float f = v.get<float>();
+                    if (f < 0.0f) return false;
+                    out.emplace_back(k, f);
+                }
+                return true;
+            };
+            std::string bad;
+            if (d.treeDensity < 0 || d.treeDensity > 0.1f) bad = "tree_density must be 0..0.1";
+            else if (d.lakeWeight < 0 || d.streamWeight < 0) bad = "lake_weight and stream_weight must be >= 0";
+            else if (d.streamWidth > 0 && (d.streamWidth < 0.5f || d.streamWidth > 4)) bad = "stream_width must be 0.5..4 (or 0 for the world default)";
+            else if (d.streamDepth < 1 || d.streamDepth > 4) bad = "stream_depth must be 1..4";
+            else if (d.streamMaxLength > 0 && (d.streamMaxLength < 16 || d.streamMaxLength > 1024))
+                bad = "stream_max_length must be 16..1024 (or 0 for the world default)";
+            else if (d.foliageDensity < 0 || d.resourceDensity < 0 || d.stampDensity < 0)
+                bad = "foliage_density, resource_density and stamp_density must be >= 0";
+            else if (!readMap("feature_density", d.featureDensity)) bad = "feature_density must be { \"feature\": multiplier >= 0, ... }";
+            else if (!readMap("stamp_weights", d.stampWeights)) bad = "stamp_weights must be { \"stamp\": multiplier >= 0, ... }";
+            if (!bad.empty())
+            {
+                if (error) *error = "biomes.json: " + d.name + ": " + bad;
                 return std::nullopt;
             }
             out.push_back(std::move(d));
@@ -246,6 +279,71 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         }
     }
     if (!lootChestBlock.empty() && !need(lootChestBlock, lootChestId, "features.json loot_chest_block")) return false;
+    if (biomes.size() > 32)
+    {
+        if (error) *error = "biomes.json: at most 32 biomes";
+        return false;
+    }
+    auto biomeIndex = [&](const std::string& name) -> int
+    {
+        for (size_t i = 0; i < biomes.size(); ++i)
+            if (biomes[i].name == name) return static_cast<int>(i);
+        return -1;
+    };
+    // Per-biome feature multipliers.
+    for (auto& b : biomes)
+    {
+        b.featureMul.assign(features.size(), 1.0f);
+        for (size_t i = 0; i < features.size(); ++i)
+            b.featureMul[i] = features[i].placement == FeaturePlacement::Ground ? b.foliageDensity : b.resourceDensity;
+        for (const auto& [name, mul] : b.featureDensity)
+        {
+            auto it = std::find_if(features.begin(), features.end(), [&](const FeatureDef& f)
+            {
+                return f.name == name;
+            });
+            if (it == features.end())
+            {
+                if (error) *error = "biome " + b.name + ": feature_density names unknown feature '" + name + "'";
+                return false;
+            }
+            b.featureMul[static_cast<size_t>(it - features.begin())] = mul;
+        }
+        for (const auto& n : b.neighbors)
+            if (biomeIndex(n) < 0)
+            {
+                if (error) *error = "biome " + b.name + ": neighbors names unknown biome '" + n + "'";
+                return false;
+            }
+    }
+    // Buffers between biomes that may not touch: the biome that may touch both whose climate point
+    // is nearest the pair's midpoint.
+    biomeBuffers.clear();
+    for (size_t a = 0; a < biomes.size(); ++a)
+        for (size_t b = a + 1; b < biomes.size(); ++b)
+        {
+            if (biomesMayTouch(a, b)) continue;
+            const float mt = (biomes[a].temperature + biomes[b].temperature) * 0.5f, mm = (biomes[a].moisture + biomes[b].moisture) * 0.5f;
+            int best = -1;
+            float bestD = 1e30f;
+            for (size_t c = 0; c < biomes.size(); ++c)
+            {
+                if (c == a || c == b || !biomesMayTouch(c, a) || !biomesMayTouch(c, b)) continue;
+                const float dt = biomes[c].temperature - mt, dm = biomes[c].moisture - mm;
+                if (dt * dt + dm * dm < bestD)
+                {
+                    bestD = dt * dt + dm * dm;
+                    best = static_cast<int>(c);
+                }
+            }
+            if (best < 0)
+            {
+                if (error) *error = "biomes.json: " + biomes[a].name + " and " + biomes[b].name + " may not touch, and no biome may touch both to sit between them";
+                return false;
+            }
+            const float dt = biomes[a].temperature - biomes[b].temperature, dm = biomes[a].moisture - biomes[b].moisture;
+            biomeBuffers.push_back({static_cast<u8>(a), static_cast<u8>(b), static_cast<u8>(best), std::sqrt(dt * dt + dm * dm) * params.biomeBuffer});
+        }
     for (auto& f : features)
     {
         if (!need(f.block, f.blockId, "feature " + f.name)) return false;
@@ -272,6 +370,16 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         }
     }
     return true;
+}
+
+bool WorldGenData::biomesMayTouch(size_t a, size_t b) const
+{
+    if (a == b) return true;
+    auto allows = [&](const BiomeDef& from, const BiomeDef& to)
+    {
+        return from.neighbors.empty() || std::find(from.neighbors.begin(), from.neighbors.end(), to.name) != from.neighbors.end();
+    };
+    return allows(biomes[a], biomes[b]) && allows(biomes[b], biomes[a]);
 }
 
 } // namespace bq

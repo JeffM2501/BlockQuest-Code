@@ -69,7 +69,9 @@ and caches them behind a mutex, because columns are generated on worker threads.
 | `stream_width` | 1.2 | 1.2 | half width of the water, metres |
 | `bank_width` | 2.5 | 2.5 | metres of bank blended back into the land |
 
-Biomes (`biomes.json`) add `lake_weight` and `stream_weight` (default 1; deserts ship 0).
+Biomes (`biomes.json`) add `lake_weight` and `stream_weight` (default 1; deserts ship 0), and
+`stream_width`, `stream_depth` and `stream_max_length` for streams springing in them (0 or missing =
+the values above; depth defaults to 1). See [WORLDGEN.md](WORLDGEN.md#biome-rules).
 
 **Lakes:**
 - A lake is an ellipse with a noisy shoreline, at a random site in its region.

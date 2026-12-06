@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 namespace bq
@@ -36,8 +37,29 @@ struct BiomeDef
     std::string treeLog = "log", treeLeaves = "leaves";
     float lakeWeight = 1.0f;   // multiplies water.lake_chance for lakes centred in this biome (0 = none)
     float streamWeight = 1.0f; // multiplies water.stream_chance for springs in this biome
+    // Streams springing in this biome (0 / negative = use world.json water settings).
+    float streamWidth = 0.0f;  // half width of the water, metres
+    i32 streamDepth = 1;       // blocks of water in the middle of the channel (1..4)
+    i32 streamMaxLength = 0;   // metres before it ends in a pond
+    // Densities (multipliers, default 1).
+    float foliageDensity = 1.0f;  // ground features (plants)
+    float resourceDensity = 1.0f; // replace_surface, embedded and cave_floor features (clay, ore, crystals)
+    float stampDensity = 1.0f;    // world.json poi_density for regions centred in this biome
+    std::vector<std::pair<std::string, float>> featureDensity; // per feature name, replaces the multiplier above
+    std::vector<std::pair<std::string, float>> stampWeights;   // per stamp name, multiplies its weight
+    // Neighbour rules: biomes this one may touch (empty = any). Two biomes may touch only if each
+    // allows the other; where they would, the generator puts a buffer biome between them.
+    std::vector<std::string> neighbors;
 
     MaterialId surfaceId = 0, subsurfaceId = 0, treeLogId = 0, treeLeavesId = 0;
+    std::vector<float> featureMul; // resolved per FeatureDef index
+};
+
+// Two biomes that may not touch, and the biome generated between them (resolved by WorldGenData).
+struct BiomeBuffer
+{
+    u8 a = 0, b = 0, buffer = 0;
+    float gap = 0.0f; // squared-distance gap below which the buffer wins: |ab| * biome_buffer
 };
 
 struct CaveParams
@@ -76,6 +98,7 @@ struct GenParams
     float seaLevel = 24.0f;     // world Y of "zero" terrain height
     float climateScale = 700.0f;
     float biomeBlend = 0.25f;   // climate-space width of the biome transition band
+    float biomeBuffer = 0.3f;   // climate-space width of the buffer biome between biomes that may not touch
     float rollScale = 220.0f, detailScale = 40.0f, ridgeScale = 260.0f;
     float partialMaxSlope = 0.45f; // below: smooth with 0.25 m partial blocks
     float rampMaxSlope = 1.35f;    // below (and above partialMax): integer steps with ramps; above: cliffs
@@ -116,11 +139,15 @@ struct WorldGenData
     GenParams params;
     std::vector<BiomeDef> biomes;
     std::vector<FeatureDef> features;
+    std::vector<BiomeBuffer> biomeBuffers; // resolved from the biomes' neighbor rules
     std::string lootChestBlock;     // placed at stamp loot_chest markers ("" = none)
     MaterialId lootChestId = 0;
 
-    // Resolves block names to ids. Returns false (with error) for unknown names.
+    // Resolves block names to ids, feature and neighbour rules. Returns false (with error) for
+    // unknown names, or two biomes that may not touch with no biome that may sit between them.
     bool resolve(const BlockRegistry& blocks, std::string* error);
+    // May biomes a and b touch?
+    bool biomesMayTouch(size_t a, size_t b) const;
 };
 
 std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* error = nullptr);
