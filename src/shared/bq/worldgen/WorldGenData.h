@@ -69,6 +69,13 @@ struct CaveParams
     float threshold = 0.075f; // tunnel radius in noise units (both fields must be within it)
     i32 minDepth = 5;         // never carve closer than this to the surface
     i32 floorY = -56;         // never carve below this
+    // Every cave connects to the surface (players can't dig; docs/WORLDGEN.md "Caves").
+    i32 region = 128;         // metres; caves are planned per region and never cross its edge
+    float edgeTaper = 8.0f;   // metres inside the region edge over which tunnels pinch shut
+    i32 minVolume = 120;      // cave systems with fewer cells are not carved
+    i32 entranceMaxDepth = 24; // a system whose top is deeper than this under the surface is not carved
+    i32 maxEntrances = 4;     // entrances per cave system: more are added for parts with no walk out
+    float spawnClearance = 48.0f; // metres around world spawn (0, 0) with no caves (no mouth where players arrive)
 };
 
 // Lakes and streams (assets:/data/worldgen/world.json "water"; docs/WATER.md). Generated water is

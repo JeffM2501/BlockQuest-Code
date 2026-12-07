@@ -44,6 +44,12 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
             p.caves.threshold = c.value("threshold", p.caves.threshold);
             p.caves.minDepth = c.value("min_depth", p.caves.minDepth);
             p.caves.floorY = c.value("floor_y", p.caves.floorY);
+            p.caves.region = c.value("region", p.caves.region);
+            p.caves.edgeTaper = c.value("edge_taper", p.caves.edgeTaper);
+            p.caves.minVolume = c.value("min_volume", p.caves.minVolume);
+            p.caves.entranceMaxDepth = c.value("entrance_max_depth", p.caves.entranceMaxDepth);
+            p.caves.spawnClearance = c.value("spawn_clearance", p.caves.spawnClearance);
+            p.caves.maxEntrances = c.value("max_entrances", p.caves.maxEntrances);
         }
         if (j.contains("water"))
         {
@@ -82,6 +88,14 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         else if (p.poiRegionSize < 64 || p.poiRegionSize > 1024) bad = "poi_region_size must be 64..1024";
         else if (p.poiDensity < 0 || p.poiDensity > 1) bad = "poi_density must be 0..1";
         else if (p.caves.scale <= 0 || p.caves.minDepth < 1) bad = "caves.scale > 0 and caves.min_depth >= 1 required";
+        else if (p.caves.region < 64 || p.caves.region > 512 || p.caves.region % kChunkSize != 0)
+            bad = "caves.region must be 64..512 and a multiple of 32";
+        else if (p.caves.edgeTaper < 1 || p.caves.edgeTaper * 4 > static_cast<float>(p.caves.region)) bad = "caves.edge_taper must be 1..region / 4";
+        else if (p.caves.minVolume < 1) bad = "caves.min_volume must be >= 1";
+        else if (p.caves.spawnClearance < 0) bad = "caves.spawn_clearance must be >= 0";
+        else if (p.caves.maxEntrances < 1 || p.caves.maxEntrances > 16) bad = "caves.max_entrances must be 1..16";
+        else if (p.caves.entranceMaxDepth < p.caves.minDepth || p.caves.entranceMaxDepth > 64)
+            bad = "caves.entrance_max_depth must be min_depth..64";
         else if (p.water.lakeRegion < 64 || p.water.lakeRegion > 1024 || p.water.streamRegion < 64 || p.water.streamRegion > 1024)
             bad = "water.lake_region and water.stream_region must be 64..1024";
         else if (p.water.lakeChance < 0 || p.water.lakeChance > 1 || p.water.streamChance < 0 || p.water.streamChance > 1)

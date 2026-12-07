@@ -24,7 +24,7 @@ constexpr u32 kGoldenGradient2 = 1052752363u; // float bit patterns
 constexpr u32 kGoldenGradient3 = 1029892864u;
 constexpr u32 kGoldenFbm2 = 3180553069u;
 constexpr u32 kGoldenRidged2 = 1045063075u;
-constexpr u64 kGoldenChunk = 13663160006781947108ull;    // hash of a generated chunk with the test content
+constexpr u64 kGoldenChunk = 1721034694892096964ull;     // hash of a generated chunk with the test content
 
 u32 bits(float f) { return std::bit_cast<u32>(f); }
 

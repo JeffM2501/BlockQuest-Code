@@ -39,7 +39,10 @@ struct ColumnBuffer
 } // namespace
 
 WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
-    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_water(seed, data, m_shaper, m_placer), m_seedCaveA(gen::subSeed(seed, 0xCA7EA)), m_seedCaveB(gen::subSeed(seed, 0xCA7EB)), m_seedTrees(gen::subSeed(seed, 0x7EE5)), m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
+    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_water(seed, data, m_shaper, m_placer), m_caves(seed, data.params.caves, [this](i32 x0, i32 z0, i32 size, CavePlanner::Surface& out)
+{ caveSurface(x0, z0, size, out); }),
+      m_seedTrees(gen::subSeed(seed, 0x7EE5)),
+      m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
 
 float WorldGenerator::landHeight(i32 x, i32 z) const
 {
@@ -50,6 +53,64 @@ float WorldGenerator::landHeight(i32 x, i32 z) const
         if (w > 0.0f) h += (static_cast<float>(p->groundY) - h) * w;
     }
     return h;
+}
+
+void WorldGenerator::caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface& out) const
+{
+    // The same height grid as generateColumn (POI leveling, water shaping), shaped by the same
+    // shapeSurface, so the planner knows the exact top cell of every column. The 4 m border covers
+    // the shaping's 2-cell reach and the caves' 2 m distance from water.
+    constexpr i32 kPad = 4;
+    const i32 n = size + 2 * kPad;
+    const size_t nn = static_cast<size_t>(n * n);
+    const auto placements = m_placer.placementsTouching(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
+    const auto waterArea = m_water.gather(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
+    std::vector<float> height(nn);
+    std::vector<int> biome(nn);
+    std::vector<u8> wet(nn, 0), noRamps(nn, 0), poi(nn, 0);
+    for (i32 gz = 0; gz < n; ++gz)
+        for (i32 gx = 0; gx < n; ++gx)
+        {
+            const i32 wx = x0 - kPad + gx, wz = z0 - kPad + gz;
+            const size_t g = static_cast<size_t>(gz * n + gx);
+            const auto smp = m_shaper.sample(static_cast<float>(wx), static_cast<float>(wz));
+            float h = smp.height;
+            for (const auto& p : placements)
+            {
+                const float w = p.blendWeight(wx, wz);
+                if (w > 0.0f)
+                {
+                    h += (static_cast<float>(p.groundY) - h) * w;
+                    if (!p.stamp->meta.blend.useRamps) noRamps[g] = 1;
+                }
+                if (p.distanceToFootprint(static_cast<float>(wx) + 0.5f, static_cast<float>(wz) + 0.5f) < static_cast<float>(p.levelingRadius()) + 3.0f) poi[g] = 1;
+            }
+            wet[g] = m_water.apply(waterArea, wx, wz, h) != kNoWater ? 1 : 0;
+            height[g] = h;
+            biome[g] = smp.biome;
+        }
+    std::vector<i32> quarters, surface;
+    std::vector<u8> gentle;
+    std::vector<Voxel> shape;
+    shapeSurface(n, height, biome, wet, noRamps, quarters, gentle, shape, surface);
+
+    out.top.assign(static_cast<size_t>(size * size), 0);
+    out.blocked.assign(static_cast<size_t>(size * size), 0);
+    const float clear = m_data.params.caves.spawnClearance;
+    for (i32 lz = 0; lz < size; ++lz)
+        for (i32 lx = 0; lx < size; ++lx)
+        {
+            const size_t g = static_cast<size_t>((lz + kPad) * n + lx + kPad);
+            const size_t c = static_cast<size_t>(lz * size + lx);
+            out.top[c] = topSolidOf(surface[g], shape[g], wet[g] != 0);
+            // No caves near POIs, near water (2 m), or around world spawn (caves.spawn_clearance).
+            bool blocked = poi[g] != 0;
+            for (i32 dz = -2; dz <= 2 && !blocked; ++dz)
+                for (i32 dx = -2; dx <= 2 && !blocked; ++dx) blocked = wet[static_cast<size_t>(static_cast<i64>(g) + dz * n + dx)] != 0;
+            const float sx = static_cast<float>(x0 + lx) + 0.5f, sz = static_cast<float>(z0 + lz) + 0.5f;
+            if (sx * sx + sz * sz < clear * clear) blocked = true;
+            out.blocked[c] = blocked ? 1 : 0;
+        }
 }
 
 float WorldGenerator::surfaceHeight(i32 x, i32 z) const
@@ -73,6 +134,109 @@ Chunk WorldGenerator::generateChunk(ChunkCoord coord) const
     if (coord.y < kMinChunkY || coord.y > kMaxChunkY) return Chunk(coord);
     auto column = generateColumn({coord.x, coord.z});
     return std::move(column[static_cast<size_t>(coord.y - kMinChunkY)]);
+}
+
+// Stages 2-2c of generateColumn on any square height grid (n x n, x fastest): quantised heights,
+// surface shapes (ramps, corners) and step helpers. Cells within 2 of the grid edge are left
+// unshaped. Shared with caveSurface, so caves are planned against the exact ground.
+void WorldGenerator::shapeSurface(i32 gn, const std::vector<float>& height, const std::vector<int>& biome, const std::vector<u8>& wet,
+    const std::vector<u8>& noRamps, std::vector<i32>& quarters, std::vector<u8>& gentle, std::vector<Voxel>& shape, std::vector<i32>& surface) const
+{
+    const auto& biomes = m_data.biomes;
+    // ---- 2. Quantise the surface: quarter partials on gentle slopes, ramps on moderate ones ----
+    quarters.assign(static_cast<size_t>(gn * gn), 0);
+    gentle.assign(static_cast<size_t>(gn * gn), 0);
+    std::vector<u8> rampOk(static_cast<size_t>(gn * gn), 0);
+    for (i32 gz = 1; gz < gn - 1; ++gz)
+        for (i32 gx = 1; gx < gn - 1; ++gx)
+        {
+            const size_t g = static_cast<size_t>(gz * gn + gx);
+            const float slope = std::max(std::abs(height[g + 1] - height[g - 1]), std::abs(height[g + gn] - height[g - gn])) * 0.5f;
+            const auto& def = m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId);
+            if (wet[g])
+            {
+                // Under water: whole blocks only (the bed height is already a whole number).
+                quarters[g] = roundToInt(height[g]) * 4;
+                continue;
+            }
+            if (slope < m_data.params.partialMaxSlope && def.allowPartial)
+            {
+                quarters[g] = roundToInt(height[g] * 4.0f);
+                gentle[g] = 1;
+            }
+            else
+            {
+                quarters[g] = roundToInt(height[g]) * 4;
+            }
+            rampOk[g] = (slope >= m_data.params.partialMaxSlope && slope < m_data.params.rampMaxSlope && def.allowRamp && !noRamps[g]) ? 1 : 0;
+        }
+
+    // ---- 2b. Surface shapes: ramps / corner ramps where one side rises by exactly a block ---------
+    // Decided from the original quantised heights so every chunk agrees on its neighbours' shapes.
+    shape.assign(static_cast<size_t>(gn * gn), Voxel::air());
+    for (i32 gz = 2; gz < gn - 2; ++gz)
+        for (i32 gx = 2; gx < gn - 2; ++gx)
+        {
+            const size_t g = static_cast<size_t>(gz * gn + gx);
+            const i32 s = quarters[g];
+            if (!rampOk[g] || (s & 3) != 0) continue;
+            const MaterialId surfaceMat = biomes[static_cast<size_t>(biome[g])].surfaceId;
+            const i32 hiLevel = s + 4;
+            const bool n = quarters[g - gn] >= hiLevel, so = quarters[g + gn] >= hiLevel;
+            const bool e = quarters[g + 1] >= hiLevel, w = quarters[g - 1] >= hiLevel;
+            const int cardinals = int(n) + int(so) + int(e) + int(w);
+            if (cardinals == 1)
+            {
+                const Orientation o = n ? Orientation::North : e ? Orientation::East :
+                    so                                           ? Orientation::South :
+                                                                   Orientation::West;
+                shape[g] = Voxel::make(surfaceMat, VoxelShape::Ramp, HeightLevel::Full, o);
+            }
+            else if (cardinals == 2 && !(n && so) && !(e && w))
+            {
+                const Orientation o = (n && e) ? Orientation::North : (e && so) ? Orientation::East :
+                    (so && w)                                                   ? Orientation::South :
+                                                                                  Orientation::West;
+                shape[g] = Voxel::make(surfaceMat, VoxelShape::InnerCorner, HeightLevel::Full, o);
+            }
+            else if (cardinals == 0)
+            {
+                const bool ne = quarters[g - gn + 1] >= hiLevel, se = quarters[g + gn + 1] >= hiLevel;
+                const bool sw = quarters[g + gn - 1] >= hiLevel, nw = quarters[g - gn - 1] >= hiLevel;
+                if (int(ne) + int(se) + int(sw) + int(nw) == 1)
+                {
+                    const Orientation o = ne ? Orientation::North : se ? Orientation::East :
+                        sw                                             ? Orientation::South :
+                                                                         Orientation::West;
+                    shape[g] = Voxel::make(surfaceMat, VoxelShape::OuterCorner, HeightLevel::Full, o);
+                }
+            }
+        }
+
+    // ---- 2c. Step helpers: split rises the ramps didn't cover into walkable steps ------------
+    // A cell at the foot of a 0.75 - 1.5 m rise is raised by up to 0.5 m with a partial block, so a
+    // 1 m step becomes 0.5 + 0.5 and characters auto-step it instead of having to jump. Only
+    // looks at the original heights (pure, chunk-independent). Cliffs (> 1.5 m) stay cliffs.
+    surface.assign(static_cast<size_t>(gn * gn), 0);
+    for (i32 gz = 2; gz < gn - 2; ++gz)
+        for (i32 gx = 2; gx < gn - 2; ++gx)
+        {
+            const size_t g = static_cast<size_t>(gz * gn + gx);
+            const i32 s = quarters[g];
+            surface[g] = s;
+            if (!shape[g].isEmpty() || wet[g]) continue;
+            if (!m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId).allowPartial) continue;
+            const i32 maxUp = std::max({quarters[g - gn] - s, quarters[g + gn] - s, quarters[g + 1] - s, quarters[g - 1] - s});
+            if (maxUp > 2 && maxUp <= 6) surface[g] = s + std::min(2, maxUp - 2);
+        }
+}
+
+i32 WorldGenerator::topSolidOf(i32 s, const Voxel& shape, bool wet)
+{
+    const i32 k = floorDiv(s, 4), f = s - 4 * k;
+    if (f > 0) return k;                       // a partial block on top
+    if (!wet && !shape.isEmpty()) return k;    // a ramp or corner on top
+    return k - 1;
 }
 
 std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
@@ -127,91 +291,13 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                         break;
                     }
 
-    // ---- 2. Quantise the surface: quarter partials on gentle slopes, ramps on moderate ones ----
-    std::vector<i32> quarters(kGrid * kGrid, 0);
-    std::vector<u8> rampOk(kGrid * kGrid, 0), gentle(kGrid * kGrid, 0);
-    for (i32 gz = 1; gz < kGrid - 1; ++gz)
-        for (i32 gx = 1; gx < kGrid - 1; ++gx)
-        {
-            const size_t g = static_cast<size_t>(gz * kGrid + gx);
-            const float slope = std::max(std::abs(height[g + 1] - height[g - 1]), std::abs(height[g + kGrid] - height[g - kGrid])) * 0.5f;
-            const auto& def = m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId);
-            if (wet(g))
-            {
-                // Under water: whole blocks only (the bed height is already a whole number).
-                quarters[g] = roundToInt(height[g]) * 4;
-                continue;
-            }
-            if (slope < params.partialMaxSlope && def.allowPartial)
-            {
-                quarters[g] = roundToInt(height[g] * 4.0f);
-                gentle[g] = 1;
-            }
-            else
-            {
-                quarters[g] = roundToInt(height[g]) * 4;
-            }
-            rampOk[g] = (slope >= params.partialMaxSlope && slope < params.rampMaxSlope && def.allowRamp && !noRamps[g]) ? 1 : 0;
-        }
-
-    // ---- 2b. Surface shapes: ramps / corner ramps where one side rises by exactly a block ---------
-    // Decided from the original quantised heights so every chunk agrees on its neighbours' shapes.
-    std::vector<Voxel> shape(kGrid * kGrid, Voxel::air());
-    for (i32 gz = 2; gz < kGrid - 2; ++gz)
-        for (i32 gx = 2; gx < kGrid - 2; ++gx)
-        {
-            const size_t g = static_cast<size_t>(gz * kGrid + gx);
-            const i32 s = quarters[g];
-            if (!rampOk[g] || (s & 3) != 0) continue;
-            const MaterialId surface = biomes[static_cast<size_t>(biome[g])].surfaceId;
-            const i32 hiLevel = s + 4;
-            const bool n = quarters[g - kGrid] >= hiLevel, so = quarters[g + kGrid] >= hiLevel;
-            const bool e = quarters[g + 1] >= hiLevel, w = quarters[g - 1] >= hiLevel;
-            const int cardinals = int(n) + int(so) + int(e) + int(w);
-            if (cardinals == 1)
-            {
-                const Orientation o = n ? Orientation::North : e ? Orientation::East :
-                    so                                           ? Orientation::South :
-                                                                   Orientation::West;
-                shape[g] = Voxel::make(surface, VoxelShape::Ramp, HeightLevel::Full, o);
-            }
-            else if (cardinals == 2 && !(n && so) && !(e && w))
-            {
-                const Orientation o = (n && e) ? Orientation::North : (e && so) ? Orientation::East :
-                    (so && w)                                                   ? Orientation::South :
-                                                                                  Orientation::West;
-                shape[g] = Voxel::make(surface, VoxelShape::InnerCorner, HeightLevel::Full, o);
-            }
-            else if (cardinals == 0)
-            {
-                const bool ne = quarters[g - kGrid + 1] >= hiLevel, se = quarters[g + kGrid + 1] >= hiLevel;
-                const bool sw = quarters[g + kGrid - 1] >= hiLevel, nw = quarters[g - kGrid - 1] >= hiLevel;
-                if (int(ne) + int(se) + int(sw) + int(nw) == 1)
-                {
-                    const Orientation o = ne ? Orientation::North : se ? Orientation::East :
-                        sw                                             ? Orientation::South :
-                                                                         Orientation::West;
-                    shape[g] = Voxel::make(surface, VoxelShape::OuterCorner, HeightLevel::Full, o);
-                }
-            }
-        }
-
-    // ---- 2c. Step helpers: split rises the ramps didn't cover into walkable steps ------------
-    // A cell at the foot of a 0.75 - 1.5 m rise is raised by up to 0.5 m with a partial block, so a
-    // 1 m step becomes 0.5 + 0.5 and characters auto-step it instead of having to jump. Only
-    // looks at the original heights (pure, chunk-independent). Cliffs (> 1.5 m) stay cliffs.
-    std::vector<i32> surface(kGrid * kGrid, 0);
-    for (i32 gz = 2; gz < kGrid - 2; ++gz)
-        for (i32 gx = 2; gx < kGrid - 2; ++gx)
-        {
-            const size_t g = static_cast<size_t>(gz * kGrid + gx);
-            const i32 s = quarters[g];
-            surface[g] = s;
-            if (!shape[g].isEmpty() || wet(g)) continue;
-            if (!m_blocks.def(biomes[static_cast<size_t>(biome[g])].surfaceId).allowPartial) continue;
-            const i32 maxUp = std::max({quarters[g - kGrid] - s, quarters[g + kGrid] - s, quarters[g + 1] - s, quarters[g - 1] - s});
-            if (maxUp > 2 && maxUp <= 6) surface[g] = s + std::min(2, maxUp - 2);
-        }
+    // ---- 2. Quantise the surface, shapes and step helpers (shapeSurface) -------------------------
+    std::vector<u8> wetGrid(kGrid * kGrid, 0);
+    for (size_t g = 0; g < wetGrid.size(); ++g) wetGrid[g] = wet(g) ? 1 : 0;
+    std::vector<i32> quarters, surface;
+    std::vector<u8> gentle;
+    std::vector<Voxel> shape;
+    shapeSurface(kGrid, height, biome, wetGrid, noRamps, quarters, gentle, shape, surface);
 
     thread_local ColumnBuffer buf;
     buf.clear();
@@ -305,59 +391,43 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             }
         }
 
-    // ---- 4. Caves (two-field "spaghetti" tunnels, sampled every 4 m and interpolated) -------
-    if (params.caves.enabled)
+    // ---- 4. Caves: only systems that reach the surface, planned per region (CavePlanner) -------
+    std::shared_ptr<const CaveRegion> caves;
+    if (m_caves.enabled())
     {
-        const auto& cp = params.caves;
-        const i32 caveFloor = std::max(cp.floorY, kWorldMinY + 2);
-        i32 caveTop = caveFloor;
-        for (i32 t : topSolid) caveTop = std::max(caveTop, t - cp.minDepth);
-        if (caveTop > caveFloor)
-        {
-            const i32 y0 = floorDiv(caveFloor, 4) * 4;
-            const i32 ny = (caveTop - y0) / 4 + 2;
-            constexpr i32 nxz = kChunkSize / 4 + 1;
-            std::vector<float> fa(static_cast<size_t>(nxz * nxz * ny)), fb(fa.size());
-            const float inv = 1.0f / cp.scale, invY = 1.0f / (cp.scale * 0.75f);
-            for (i32 iy = 0; iy < ny; ++iy)
-                for (i32 iz = 0; iz < nxz; ++iz)
-                    for (i32 ix = 0; ix < nxz; ++ix)
-                    {
-                        const float wx = static_cast<float>(bx + ix * 4), wy = static_cast<float>(y0 + iy * 4), wz = static_cast<float>(bz + iz * 4);
-                        const size_t i = static_cast<size_t>((iy * nxz + iz) * nxz + ix);
-                        fa[i] = gen::gradient3(m_seedCaveA, wx * inv, wy * invY, wz * inv);
-                        fb[i] = gen::gradient3(m_seedCaveB, wx * inv, wy * invY, wz * inv);
-                    }
-            auto lerp = [](float a, float b, float t)
-            { return a + (b - a) * t; };
-            auto sampleField = [&](const std::vector<float>& f, i32 lx, i32 wy, i32 lz)
+        caves = m_caves.regionAt(bx, bz); // caves.region is a multiple of the chunk size
+        for (i32 lz = 0; lz < kChunkSize; ++lz)
+            for (i32 lx = 0; lx < kChunkSize; ++lx)
             {
-                const i32 ix = lx / 4, iz = lz / 4, iy = (wy - y0) / 4;
-                const float tx = static_cast<float>(lx % 4) * 0.25f, tz = static_cast<float>(lz % 4) * 0.25f,
-                            ty = static_cast<float>((wy - y0) % 4) * 0.25f;
-                auto at = [&](i32 x, i32 y, i32 z)
-                { return f[static_cast<size_t>(((iy + y) * nxz + (iz + z)) * nxz + (ix + x))]; };
-                const float c00 = lerp(at(0, 0, 0), at(1, 0, 0), tx), c10 = lerp(at(0, 1, 0), at(1, 1, 0), tx);
-                const float c01 = lerp(at(0, 0, 1), at(1, 0, 1), tx), c11 = lerp(at(0, 1, 1), at(1, 1, 1), tx);
-                return lerp(lerp(c00, c10, ty), lerp(c01, c11, ty), tz);
-            };
-            for (i32 lz = 0; lz < kChunkSize; ++lz)
-                for (i32 lx = 0; lx < kChunkSize; ++lx)
+                const CaveColumn* cc = caves->column(bx + lx, bz + lz);
+                if (!cc) continue;
+                for (const auto& [a, b] : cc->air)
+                    for (i32 wy = a; wy <= b; ++wy) buf.set(lx, wy, lz, Voxel::air());
+                for (const auto& [wy, o] : cc->ramps)
                 {
-                    const size_t gc = static_cast<size_t>((lz + kMargin) * kGrid + (lx + kMargin));
-                    if (nearPoi[gc] || nearWater[gc]) continue;
-                    const i32 limit = topSolid[static_cast<size_t>(lz * kChunkSize + lx)] - cp.minDepth;
-                    for (i32 wy = caveFloor; wy <= limit; ++wy)
-                    {
-                        const float a = sampleField(fa, lx, wy, lz);
-                        if (a > cp.threshold || a < -cp.threshold) continue;
-                        const float b = sampleField(fb, lx, wy, lz);
-                        if (b > cp.threshold || b < -cp.threshold) continue;
-                        buf.set(lx, wy, lz, Voxel::air());
-                    }
+                    // Entrance ramps keep the ground's material where they cut through it.
+                    const Voxel was = buf.get(lx, wy, lz);
+                    MaterialId m = was.isEmpty() ? params.stoneId : was.material();
+                    if (!m_blocks.def(m).solid || !m_blocks.def(m).allowRamp) m = params.stoneId;
+                    buf.set(lx, wy, lz, Voxel::make(m, VoxelShape::Ramp, HeightLevel::Full, static_cast<Orientation>(o)));
                 }
-        }
+                if (cc->entrance)
+                {
+                    i32& top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
+                    while (top > kWorldMinY && buf.get(lx, top, lz).isEmpty()) --top;
+                }
+            }
     }
+    // No trees on or right beside a cave mouth (decided on the grid, so chunks agree; entrances
+    // stay inside their region, so a margin column in another region is never one).
+    auto nearEntrance = [&](i32 wx, i32 wz)
+    {
+        if (!caves) return false;
+        for (i32 dz = -1; dz <= 1; ++dz)
+            for (i32 dx = -1; dx <= 1; ++dx)
+                if (const CaveColumn* cc = caves->column(wx + dx, wz + dz); cc && cc->entrance) return true;
+        return false;
+    };
 
     // ---- 5. Trees (roots may sit in the margin so canopies cross chunk borders) -------------
     struct Tree { i32 lx, lz, base, trunk; u64 hash; const BiomeDef* biome; };
@@ -370,6 +440,7 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             if (b.treeDensity <= 0.0f || nearPoi[g] || !gentle[g] || surface[g] != quarters[g] || (quarters[g] & 3) != 0) continue;
             if (wet(g) || wet(g - 1) || wet(g + 1) || wet(g - kGrid) || wet(g + kGrid)) continue;
             const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
+            if (nearEntrance(wx, wz)) continue;
             const u64 h = gen::hashCoords(m_seedTrees, wx, wz);
             if (gen::hashToUnit(h) >= b.treeDensity) continue;
             trees.push_back({gx - kMargin, gz - kMargin, quarters[g] / 4, 4 + static_cast<i32>((h >> 8) % 3u), h, &b});

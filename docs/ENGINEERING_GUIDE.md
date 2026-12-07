@@ -916,7 +916,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 
 - **`data/worldgen/world.json`:** `sea_level`, `climate_scale`, `biome_blend`, `biome_buffer`, `roll_scale`,
   `detail_scale`, `ridge_scale`, `partial_max_slope`, `ramp_max_slope`, `stone`,
-  `poi_region_size`, `poi_density`, `caves {enabled, scale, threshold, min_depth, floor_y}`, and
+  `poi_region_size`, `poi_density`, `caves {enabled, scale, threshold, min_depth, floor_y, region, edge_taper, min_volume,
+  entrance_max_depth, max_entrances, spawn_clearance}`, and
   `water {enabled, block, lake_bed, stream_bed, lake_region, lake_chance, lake_radius, lake_depth,
   lake_max_relief, rim_width, stream_region, stream_chance, spring_min_height, stream_max_length,
   stream_width, bank_width}` ([WATER.md](WATER.md#world-generation)).
