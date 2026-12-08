@@ -75,7 +75,8 @@ struct CaveParams
     i32 minVolume = 120;      // cave systems with fewer cells are not carved
     i32 entranceMaxDepth = 24; // a system whose top is deeper than this under the surface is not carved
     i32 maxEntrances = 4;     // entrances per cave system: more are added for parts with no walk out
-    float spawnClearance = 48.0f; // metres around world spawn (0, 0) with no caves (no mouth where players arrive)
+    i32 minHeight = 3;        // every cave space and entrance tunnel is at least this many blocks tall
+    float spawnClearance = 64.0f; // metres around world spawn (0, 0) with no caves (no mouth where players arrive)
 };
 
 // Lakes and streams (assets:/data/worldgen/world.json "water"; docs/WATER.md). Generated water is

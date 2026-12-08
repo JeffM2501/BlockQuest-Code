@@ -36,6 +36,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [WATER.md](WATER.md) | Lakes and streams, the water levels, server flow, swimming, breath and drowning, drawing water |
 | [STAMPS.md](STAMPS.md) | POI stamp files (text layers, palette, binary bodies, markers), placement, terrain blending |
 | [TEXTURES.md](TEXTURES.md) | The runtime block atlas, face resolution, hot reload |
+| [RENDERING_GRADE.md](RENDERING_GRADE.md) | The HDR scene target and the colour grade pass: exposure, contrast, saturation, tone curve, gamma; `grading.json` |
 | [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
 
 **Network**
@@ -68,7 +69,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 
 ## History
 
-- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0028), the why behind
+- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0029), the why behind
   the big choices.
 - [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
   (Stages 0–8).

@@ -122,6 +122,7 @@ bool EditorApp::initWindow()
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
     if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content->blockRegistry, true)) return false;
+    m_renderer.loadColorGrade(m_assets.vfs); // the same grade as the game
     std::string err;
     if (auto atlas = buildBlockAtlas(m_assets.vfs, m_renderer.maxTextureSize(), &err))
     {
@@ -243,7 +244,7 @@ client::FrameView EditorApp::buildFrameView(glm::vec2 size)
     v.skyInvViewProj = glm::inverse(m_camera.projection(aspect) * glm::lookAtRH(glm::vec3(0.0f), fwd, glm::vec3(0, 1, 0)));
     v.cameraPos = m_camera.eye();
     v.sunDir = glm::normalize(glm::vec3(0.45f, 0.8f, 0.35f));
-    v.sunIntensity = 1.76f; // the game's noon sun is 1.6; a little brighter to read shapes
+    v.sunIntensity = 1.23f; // the game's noon sun is 1.12; a little brighter to read shapes
     v.fogStart = 600.0f;
     v.fogEnd = 1500.0f;
     v.time = static_cast<float>(SDL_GetTicks()) * 0.001f;

@@ -417,6 +417,29 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                     while (top > kWorldMinY && buf.get(lx, top, lz).isEmpty()) --top;
                 }
             }
+        // A surface ramp whose high side a cave mouth opened would lean on air: it goes (the ground
+        // there drops a block, like the mouth beside it). Neighbours in other chunks are read from
+        // the plan, so both sides agree.
+        static constexpr i32 kHighX[4] = {0, 1, 0, -1}, kHighZ[4] = {-1, 0, 1, 0}; // Orientation order
+        auto carved = [&](i32 wx, i32 wy, i32 wz)
+        {
+            const CaveColumn* cc = caves->column(wx, wz);
+            if (!cc) return false;
+            for (const auto& [a, b] : cc->air)
+                if (wy >= a && wy <= b) return true;
+            return false;
+        };
+        for (i32 lz = 0; lz < kChunkSize; ++lz)
+            for (i32 lx = 0; lx < kChunkSize; ++lx)
+            {
+                i32& top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
+                const Voxel v = buf.get(lx, top, lz);
+                if (v.shape() != VoxelShape::Ramp) continue;
+                const int o = static_cast<int>(v.orientation());
+                if (!carved(bx + lx + kHighX[o], top, bz + lz + kHighZ[o])) continue;
+                buf.set(lx, top, lz, Voxel::air());
+                while (top > kWorldMinY && buf.get(lx, top, lz).isEmpty()) --top;
+            }
     }
     // No trees on or right beside a cave mouth (decided on the grid, so chunks agree; entrances
     // stay inside their region, so a margin column in another region is never one).

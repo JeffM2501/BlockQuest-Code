@@ -32,12 +32,6 @@ struct PSIn
     float2 spriteUV : TEXCOORD7;
 };
 
-float3 tonemap(float3 c)
-{
-    c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
-    return pow(c, 1.0 / 2.2);
-}
-
 float4 main(PSIn i) : SV_Target0
 {
     const float4 matColor = asfloat(g_materials.Load4(i.material * 32u));
@@ -94,5 +88,5 @@ float4 main(PSIn i) : SV_Target0
     const float fog = saturate((camDist - u_fogColor.w) / max(u_camPos.w - u_fogColor.w, 1.0));
     color = lerp(color, u_fogColor.rgb, fog * fog);
     alpha = lerp(alpha, 1.0, fog * fog);
-    return float4(tonemap(color), alpha);
+    return float4(color, alpha);
 }

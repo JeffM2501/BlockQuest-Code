@@ -59,6 +59,8 @@ struct CaveRegion
     // no room for an entrance.
     u64 keptCells = 0, smallCells = 0, deepCells = 0, blockedCells = 0;
     u64 filledCells = 0;  // filled in kept systems to build stairs out of pits
+    u64 raisedCells = 0;  // opened to make spaces min_height tall (ceilings raised, also over stairs)
+    u64 lowCells = 0;     // carved cells in runs that couldn't reach min_height (filled)
     u64 cutOffCells = 0;  // filled in kept systems because the stairs cut them off from the entrance
     u64 trappedCells = 0; // systems given up on: still traps after the floor-raising passes
     const CaveColumn* column(i32 x, i32 z) const; // world x/z; null outside the region

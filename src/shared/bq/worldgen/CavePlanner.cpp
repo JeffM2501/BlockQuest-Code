@@ -15,7 +15,6 @@ namespace
 {
 
 constexpr i32 kEntranceInset = 3; // entrance tunnels stay this far inside their region
-constexpr i32 kEntranceHeadroom = 3;
 constexpr int kMaxFillPasses = 160; // stair-building passes before a system is given up on
 
 } // namespace
@@ -104,7 +103,7 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
     // 4 filled, 5 entrance tunnel air, 6 entrance ramp (solid), 7 a kept system's entrance tunnel. Index (y * R + z) * R + x, y from
     // caveFloor. The grid reaches above the highest ground so entrance tunnels fit in it.
     i32 gridTop = caveTop;
-    for (const i32 t : surf.top) gridTop = std::max(gridTop, t + kEntranceHeadroom + 2);
+    for (const i32 t : surf.top) gridTop = std::max(gridTop, t + cp.minHeight + 2);
     const i32 H = gridTop - caveFloor + 1;
     const size_t layer = static_cast<size_t>(R) * static_cast<size_t>(R);
     std::vector<u8> cell(layer * static_cast<size_t>(H), 0);
@@ -132,6 +131,41 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
     { return static_cast<size_t>(wy - caveFloor) * layer + col; };
     auto inGrid = [&](i32 wy)
     { return wy >= caveFloor && wy < caveFloor + H; };
+
+    // ---- 1b. Minimum height: every carved run of open cells is at least min_height tall ---------
+    // A run that's too short grows up (the ceiling rises) as far as min_depth allows, then down; one
+    // that still doesn't fit is filled. Growing only ever opens cells in a column that's already
+    // carved, so the edge taper still keeps every region's caves to itself.
+    for (u32 c = 0; c < static_cast<u32>(layer); ++c)
+    {
+        if (surf.blocked[c]) continue;
+        const i32 limit = surf.top[c] - cp.minDepth;
+        for (i32 wy = caveFloor; wy <= limit;)
+        {
+            if (cell[cellIndex(c, wy)] != 1)
+            {
+                ++wy;
+                continue;
+            }
+            i32 lo = wy, hi = wy;
+            while (hi + 1 <= limit && cell[cellIndex(c, hi + 1)] == 1) ++hi;
+            std::vector<i32> opened;
+            auto grow = [&](i32 y)
+            {
+                if (cell[cellIndex(c, y)] == 0) opened.push_back(y);
+                cell[cellIndex(c, y)] = 1;
+            };
+            while (hi + 1 <= limit && (hi - lo + 1 < cp.minHeight || cell[cellIndex(c, hi + 1)] == 1)) grow(++hi);
+            while (hi - lo + 1 < cp.minHeight && lo - 1 >= caveFloor) grow(--lo);
+            if (hi - lo + 1 < cp.minHeight)
+            {
+                for (i32 y = lo; y <= hi; ++y) cell[cellIndex(c, y)] = 0;
+                region->lowCells += static_cast<u64>(hi - lo + 1) - opened.size();
+            }
+            else region->raisedCells += opened.size();
+            wy = hi + 1;
+        }
+    }
 
     // ---- 2. Flood fill into cave systems; 3. entrances; 4. walk back; 5. keep or drop -----------
     std::vector<std::pair<u32, i16>> airCells; // (column, world y)
@@ -164,7 +198,7 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
             // Headroom where the tunnel leaves the cave.
             for (i32 o = -1; o <= 1; ++o)
                 if (ok(sx + px * o, sz + pz * o))
-                    for (i32 y = sy; y < sy + kEntranceHeadroom; ++y) plan.air.emplace_back(static_cast<u32>((sz + pz * o) * R + sx + px * o), static_cast<i16>(y));
+                    for (i32 y = sy; y < sy + cp.minHeight; ++y) plan.air.emplace_back(static_cast<u32>((sz + pz * o) * R + sx + px * o), static_cast<i16>(y));
             bool done = false;
             i32 steps = 0;
             for (i32 k = 1; k <= maxSteps && !done; ++k)
@@ -187,8 +221,11 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
                     // A side column whose ground is lower gets no ramp: it would stand up out of the
                     // grass like a wall. It is just open there.
                     if (ry <= surf.top[col]) plan.ramps.push_back({static_cast<i32>(col), ry, d});
-                    for (i32 y = ry + 1; y <= ry + kEntranceHeadroom; ++y) plan.air.emplace_back(col, static_cast<i16>(y));
-                    if (ry + kEntranceHeadroom >= surf.top[col]) plan.cut.push_back(col);
+                    // Headroom; where that would leave a roof a single block thick (a ramp or partial
+                    // up there would float), the tunnel opens to the sky instead.
+                    const i32 roof = ry + cp.minHeight + 1 >= surf.top[col] ? std::max(ry + cp.minHeight, surf.top[col]) : ry + cp.minHeight;
+                    for (i32 y = ry + 1; y <= roof; ++y) plan.air.emplace_back(col, static_cast<i16>(y));
+                    if (roof >= surf.top[col]) plan.cut.push_back(col);
                 }
                 ++steps;
                 // Done once the ground ahead is no higher than this ramp's top edge (a partial top
@@ -220,7 +257,14 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
             bool clash = false;
             for (const auto& [col, wy] : plan.air)
                 if ((clash = touches(col, wy))) break;
-            for (size_t r = 0; r < plan.ramps.size() && !clash; ++r) clash = touches(static_cast<u32>(plan.ramps[r][0]), plan.ramps[r][1]);
+            for (size_t r = 0; r < plan.ramps.size() && !clash; ++r)
+            {
+                const u32 col = static_cast<u32>(plan.ramps[r][0]);
+                const i32 wy = plan.ramps[r][1];
+                clash = touches(col, wy);
+                // A ramp needs rock under it: over open cave it would float.
+                if (!clash && inGrid(wy - 1) && cell[cellIndex(col, wy - 1)] != 0) clash = true;
+            }
             if (clash) continue;
             plan.entrance = {region->x0 + sx, sy, region->z0 + sz, static_cast<u8>(d), steps};
             return plan;
@@ -265,6 +309,16 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
         for (const auto& p : plans) addTunnel(p);
         auto open = [&](size_t i)
         { return cell[i] == 3 || cell[i] == 5; };
+        // Another system or a kept system's tunnel next to (or at) cell i.
+        auto touchesForeign = [&](size_t i)
+        {
+            auto foreign = [&](size_t j)
+            { return cell[j] == 1 || cell[j] == 2 || cell[j] == 7; };
+            const i32 x = static_cast<i32>(i % static_cast<size_t>(R)), z = static_cast<i32>((i / static_cast<size_t>(R)) % static_cast<size_t>(R));
+            const size_t y = i / layer;
+            return foreign(i) || (x > 0 && foreign(i - 1)) || (x < R - 1 && foreign(i + 1)) || (z > 0 && foreign(i - static_cast<size_t>(R))) ||
+                (z < R - 1 && foreign(i + static_cast<size_t>(R))) || (y > 0 && foreign(i - layer)) || (y + 1 < static_cast<size_t>(H) && foreign(i + layer));
+        };
         auto standable = [&](size_t i)
         {
             if (!open(i)) return false;
@@ -291,7 +345,6 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
         std::vector<u32> queue;
         for (int pass = 0; pass < kMaxFillPasses && !fixed && !stuck; ++pass)
         {
-            nodes.clear();
             if (reboxed != candidates.size())
             {
                 // The box changes only when a tunnel adds cells.
@@ -311,6 +364,7 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
             }
             else
                 for (const u32 i : nodes) nodeOf[static_cast<size_t>(boxIndex(i))] = -1; // last pass's ids
+            nodes.clear();
             for (const u32 i : candidates)
                 if (standable(i))
                 {
@@ -431,21 +485,41 @@ std::shared_ptr<const CaveRegion> CavePlanner::compute(i32 rx, i32 rz) const
                 noMoreEntrances = true;
             }
             // Otherwise: at the foot of each drop from a safe spot into a trap, fill up to a block below
-            // the ledge (one stair step per pass; the walker then jumps up to the ledge).
+            // the ledge (one stair step per pass; the walker then jumps up to the ledge). The room
+            // over the new floor stays min_height tall: the ceiling rises where there's rock to cut
+            // (within min_depth, touching nothing foreign), else the step is lower.
             bool progress = false;
             for (const auto& [to, from] : inEdges)
                 if (back[from] && !back[to])
                 {
                     const i32 ledge = static_cast<i32>(nodes[from] / layer);
-                    size_t t = nodes[to];
-                    do
+                    const size_t t0 = nodes[to];
+                    const u32 col = static_cast<u32>(t0 % layer);
+                    const i32 floorY = static_cast<i32>(t0 / layer);
+                    const i32 ceilingLimit = surf.top[col] - cp.minDepth - caveFloor;
+                    i32 top = floorY;
+                    while (top + 1 < H && open(static_cast<size_t>(top + 1) * layer + col)) ++top;
+                    const i32 want = std::max(ledge - 1, floorY + 1); // the new floor's standing cell
+                    while (top < want + cp.minHeight - 1 && top + 1 <= ceilingLimit && !surf.blocked[col])
                     {
+                        const size_t up = static_cast<size_t>(top + 1) * layer + col;
+                        // Never the rock a ramp stands on: that would leave the ramp floating.
+                        if (cell[up] != 0 || touchesForeign(up) || (top + 2 < H && cell[up + layer] == 6)) break;
+                        cell[up] = 3;
+                        sys.push_back(static_cast<u32>(up));
+                        candidates.push_back(static_cast<u32>(up));
+                        ++region->raisedCells;
+                        ++top;
+                    }
+                    const i32 stand = std::min(want, top - cp.minHeight + 1);
+                    for (i32 y = floorY; y < stand; ++y)
+                    {
+                        const size_t t = static_cast<size_t>(y) * layer + col;
                         if (cell[t] != 3) break;
                         cell[t] = 4;
                         ++region->filledCells;
                         progress = true;
-                        t += layer;
-                    } while (static_cast<i32>(t / layer) < ledge - 1);
+                    }
                 }
             if (!progress) stuck = true; // the trap is in a tunnel itself
         }

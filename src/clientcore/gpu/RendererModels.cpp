@@ -24,7 +24,7 @@ bool Renderer::createModelResources(const vfs::Vfs& vfs)
     if (vs && fs)
     {
         SDL_GPUColorTargetDescription target{};
-        target.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
+        target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the HDR scene target
         SDL_GPUVertexBufferDescription vb[2]{};
         vb[0].slot = 0;
         vb[0].pitch = sizeof(model::PrimVertex);

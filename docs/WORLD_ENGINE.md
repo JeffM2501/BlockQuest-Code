@@ -149,7 +149,8 @@ lookup buffer (see [TEXTURES.md](TEXTURES.md), ADR-0012).
 ```
 sun     = sunColor · intensity · max(N·L, 0) · sky²
 ambient = lerp(groundAmbient, skyAmbient, N.y) · (caveFloor + (1 − caveFloor) · sky²)
-lit     = albedo · (sun + ambient) · ao  +  Σ point lights  +  emissive
+cave    = caveLight · (1 − sky²)
+lit     = albedo · (sun + ambient + cave) · ao  +  Σ point lights  +  emissive
 ```
 
 - **Point lights:** up to 64 per frame, the nearest emissive blocks within 96 m (torch, lantern,
@@ -157,8 +158,10 @@ lit     = albedo · (sun + ambient) · ao  +  Σ point lights  +  emissive
   - Falloff: `window(d/r)² / (0.35 d² + 1)`.
   - Lit through AO only, not sky, so torches light caves.
   - `flicker` in the block definition animates the intensity.
-- **Fog** fades into the horizon colour at the edge of the view. Output is ACES-tonemapped and
-  gamma-encoded for the UNORM swapchain.
+- **Cave light:** `FrameView::caveLight` (linear RGB 0.05, 0.055, 0.07) fades in as sky visibility
+  drops, the same day and night, so a cave's walls read faintly without a torch.
+- **Fog** fades into the horizon colour at the edge of the view. Output is linear light into the HDR
+  scene target; the colour grade pass tonemaps it into the window ([RENDERING_GRADE.md](RENDERING_GRADE.md)).
 
 ## Collision & movement (`bq/physics/`)
 

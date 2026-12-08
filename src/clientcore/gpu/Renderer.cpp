@@ -75,6 +75,27 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     return true;
 }
 
+bool Renderer::loadColorGrade(const vfs::Vfs& vfs)
+{
+    const auto text = vfs.readText("assets:/render/grading.json");
+    if (!text)
+    {
+        BQ_LOG_INFO("gpu", "no assets:/render/grading.json: neutral colour grade");
+        return true;
+    }
+    std::string err;
+    ColorGrade grade;
+    if (!parseColorGrade(*text, grade, err))
+    {
+        BQ_LOG_ERROR("gpu", "{} (keeping the current colour grade)", err);
+        return false;
+    }
+    m_grade = grade;
+    BQ_LOG_INFO("gpu", "colour grade: {} curve, exposure {:+.2f}, contrast {:.2f}, saturation {:.2f}, gamma {:.2f}",
+        grade.curve == ToneCurve::Neutral ? "neutral" : "ACES", grade.exposure, grade.contrast, grade.saturation, grade.gamma);
+    return true;
+}
+
 SDL_GPUShader* Renderer::loadShader(const vfs::Vfs& vfs, const char* name, bool vertex, u32 uniformBuffers, u32 storageBuffers,
     u32 samplers)
 {
@@ -144,10 +165,12 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
     SDL_GPUShader* waterFs = loadShader(vfs, "water", false, 1, 3, 1);
     SDL_GPUShader* entVs = loadShader(vfs, "entity", true, 1, 0);
     SDL_GPUShader* entFs = loadShader(vfs, "entity", false, 1, 0);
-    bool ok = skyVs && skyFs && voxVs && voxFs && entVs && entFs;
+    SDL_GPUShader* gradeVs = loadShader(vfs, "grade", true, 0, 0);
+    SDL_GPUShader* gradeFs = loadShader(vfs, "grade", false, 1, 0, 1);
+    bool ok = skyVs && skyFs && voxVs && voxFs && entVs && entFs && gradeVs && gradeFs;
 
     SDL_GPUColorTargetDescription target{};
-    target.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
+    target.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT; // the world draws into the HDR scene target
 
     if (ok)
     {
@@ -241,11 +264,29 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
         ei.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
         ei.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_BACK;
         m_entityPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &ei);
-        ok = m_skyPipeline && m_voxelPipeline && m_entityPipeline;
+
+        // Colour grade: a full-screen triangle sampling the scene into the window.
+        SDL_GPUColorTargetDescription window{};
+        window.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
+        SDL_GPUGraphicsPipelineCreateInfo gi{};
+        gi.vertex_shader = gradeVs;
+        gi.fragment_shader = gradeFs;
+        gi.primitive_type = SDL_GPU_PRIMITIVETYPE_TRIANGLELIST;
+        gi.rasterizer_state.fill_mode = SDL_GPU_FILLMODE_FILL;
+        gi.rasterizer_state.cull_mode = SDL_GPU_CULLMODE_NONE;
+        gi.target_info.num_color_targets = 1;
+        gi.target_info.color_target_descriptions = &window;
+        m_gradePipeline = SDL_CreateGPUGraphicsPipeline(m_device, &gi);
+        SDL_GPUSamplerCreateInfo gs{};
+        gs.min_filter = gs.mag_filter = SDL_GPU_FILTER_NEAREST; // same size as the window: one texel per pixel
+        gs.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
+        gs.address_mode_u = gs.address_mode_v = gs.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        m_gradeSampler = SDL_CreateGPUSampler(m_device, &gs);
+        ok = m_skyPipeline && m_voxelPipeline && m_entityPipeline && m_gradePipeline && m_gradeSampler;
         if (!ok) BQ_LOG_ERROR("gpu", "pipeline creation failed: {}", SDL_GetError());
         if (!m_wirePipeline) BQ_LOG_WARN("gpu", "wireframe pipeline unavailable: {}", SDL_GetError());
     }
-    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, waterFs, entVs, entFs})
+    for (SDL_GPUShader* s : {skyVs, skyFs, voxVs, voxFs, waterFs, entVs, entFs, gradeVs, gradeFs})
         if (s) SDL_ReleaseGPUShader(m_device, s);
 
     // Game UI: 2D triangles, straight alpha blending, no depth (Stage 6B).
@@ -300,10 +341,20 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
     return ok;
 }
 
-void Renderer::ensureDepth(u32 w, u32 h)
+void Renderer::ensureTargets(u32 w, u32 h)
 {
-    if (m_depth && w == m_depthW && h == m_depthH) return;
+    if (m_depth && m_scene && w == m_depthW && h == m_depthH) return;
     if (m_depth) SDL_ReleaseGPUTexture(m_device, m_depth);
+    if (m_scene) SDL_ReleaseGPUTexture(m_device, m_scene);
+    SDL_GPUTextureCreateInfo si{};
+    si.type = SDL_GPU_TEXTURETYPE_2D;
+    si.format = SDL_GPU_TEXTUREFORMAT_R16G16B16A16_FLOAT;
+    si.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+    si.width = w;
+    si.height = h;
+    si.layer_count_or_depth = 1;
+    si.num_levels = 1;
+    m_scene = SDL_CreateGPUTexture(m_device, &si);
     SDL_GPUTextureCreateInfo ti{};
     ti.type = SDL_GPU_TEXTURETYPE_2D;
     ti.format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
@@ -378,7 +429,13 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         SDL_SubmitGPUCommandBuffer(cmd);
         return false;
     }
-    ensureDepth(m_width, m_height);
+    ensureTargets(m_width, m_height);
+    if (!m_scene || !m_depth)
+    {
+        BQ_LOG_ERROR("gpu", "render targets ({}x{}) failed: {}", m_width, m_height, SDL_GetError());
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return false;
+    }
 
     // A capture draws the frame into its own texture, then blits it to the window.
     SDL_GPUTexture* shot = nullptr;
@@ -404,9 +461,9 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     const bool drawImgui = imgui && imgui->DisplaySize.x > 0 && imgui->DisplaySize.y > 0;
     if (drawImgui) ImGui_ImplSDLGPU3_PrepareDrawData(imgui, cmd); // must happen outside a pass
 
-    // ---- World pass: sky, then chunks front to back -----------------------------------------
+    // ---- World pass (linear light, HDR target): sky, then chunks front to back ----------------
     SDL_GPUColorTargetInfo color{};
-    color.texture = target;
+    color.texture = m_scene;
     color.clear_color = SDL_FColor{0, 0, 0, 1};
     color.load_op = SDL_GPU_LOADOP_CLEAR;
     color.store_op = SDL_GPU_STOREOP_STORE;
@@ -469,6 +526,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         su.misc[3] = view.plantFade;
         put(su.highlightCell, glm::vec3(view.highlightCell), view.highlightBlock ? 1.0f : 0.0f);
         put(su.highlightColor, view.highlightColor);
+        put(su.caveLight, view.caveLight);
 
         SDL_BindGPUGraphicsPipeline(pass, view.wireframe && m_wirePipeline ? m_wirePipeline : m_voxelPipeline);
         SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
@@ -542,6 +600,30 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         }
     }
     SDL_EndGPURenderPass(pass);
+
+    // ---- Colour grade: exposure, contrast, saturation, tone curve, lift/gamma/gain -> window --
+    {
+        GradeUniforms gu{};
+        const ColorGrade& g = m_grade;
+        gu.tone[0] = std::exp2(g.exposure);
+        gu.tone[1] = g.contrast;
+        gu.tone[2] = g.saturation;
+        gu.tone[3] = 1.0f / g.gamma;
+        put(gu.balance, g.whiteBalance, g.curve == ToneCurve::Neutral ? 1.0f : 0.0f);
+        put(gu.lift, g.lift, g.vignette);
+        put(gu.gain, g.gain, m_height ? static_cast<float>(m_width) / static_cast<float>(m_height) : 1.0f);
+        SDL_GPUColorTargetInfo out{};
+        out.texture = target;
+        out.load_op = SDL_GPU_LOADOP_DONT_CARE; // every pixel is written
+        out.store_op = SDL_GPU_STOREOP_STORE;
+        SDL_GPURenderPass* gradePass = SDL_BeginGPURenderPass(cmd, &out, 1, nullptr);
+        SDL_BindGPUGraphicsPipeline(gradePass, m_gradePipeline);
+        SDL_PushGPUFragmentUniformData(cmd, 0, &gu, sizeof(gu));
+        SDL_GPUTextureSamplerBinding scene{m_scene, m_gradeSampler};
+        SDL_BindGPUFragmentSamplers(gradePass, 0, &scene, 1);
+        SDL_DrawGPUPrimitives(gradePass, 3, 1, 0, 0);
+        SDL_EndGPURenderPass(gradePass);
+    }
 
     // ---- Overlay pass (no depth): ImGui background (world markers), the game UI, ImGui windows
     if (drawImgui || haveUi)
@@ -653,9 +735,13 @@ void Renderer::shutdown()
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);
     m_meshUpload = nullptr;
-    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_waterPipeline, m_entityPipeline, m_uiPipeline})
+    for (SDL_GPUGraphicsPipeline* p : {m_skyPipeline, m_voxelPipeline, m_wirePipeline, m_waterPipeline, m_entityPipeline, m_uiPipeline, m_gradePipeline})
         if (p) SDL_ReleaseGPUGraphicsPipeline(m_device, p);
-    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_waterPipeline = m_entityPipeline = m_uiPipeline = nullptr;
+    m_skyPipeline = m_voxelPipeline = m_wirePipeline = m_waterPipeline = m_entityPipeline = m_uiPipeline = m_gradePipeline = nullptr;
+    if (m_gradeSampler) SDL_ReleaseGPUSampler(m_device, m_gradeSampler);
+    if (m_scene) SDL_ReleaseGPUTexture(m_device, m_scene);
+    m_gradeSampler = nullptr;
+    m_scene = nullptr;
     if (m_uiTexture) SDL_ReleaseGPUTexture(m_device, m_uiTexture);
     if (m_uiSampler) SDL_ReleaseGPUSampler(m_device, m_uiSampler);
     if (m_uiVertices) SDL_ReleaseGPUBuffer(m_device, m_uiVertices);

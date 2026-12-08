@@ -48,7 +48,7 @@ TEST_CASE("Every cave cell can be walked into from the surface")
     REQUIRE(g.caves().enabled());
 
     u32 caves = 0, dropped = 0, entrances = 0, ramps = 0;
-    u64 kept = 0, small = 0, deep = 0, blocked = 0, filled = 0, cutOff = 0, trapped = 0;
+    u64 kept = 0, small = 0, deep = 0, blocked = 0, filled = 0, cutOff = 0, trapped = 0, raised = 0, low = 0;
     for (i32 r = 0; r < 3; ++r)
     {
         // One whole cave region (caves never cross a region's edge, so it can be checked alone).
@@ -63,6 +63,8 @@ TEST_CASE("Every cave cell can be walked into from the surface")
         filled += region->filledCells;
         cutOff += region->cutOffCells;
         trapped += region->trappedCells;
+        raised += region->raisedCells;
+        low += region->lowCells;
         for (const auto& c : region->columns)
         {
             entrances += c.entrance ? 1u : 0u;
@@ -137,9 +139,44 @@ TEST_CASE("Every cave cell can be walked into from the surface")
     MESSAGE(std::format("{} caves kept, {} not carved, {} entrance columns, {} ramps", caves, dropped, entrances, ramps));
     MESSAGE(std::format("cells: {} carved; not carved: {} in small systems, {} too deep, {} no room for an entrance, {} filled as stairs out of pits, {} cut off by the stairs, {} in systems that couldn't be fixed",
         kept, small, deep, blocked, filled, cutOff, trapped));
+    MESSAGE(std::format("min height {}: {} cells opened to raise ceilings, {} in runs too low to fit (filled)", w.data.params.caves.minHeight, raised, low));
     CHECK(caves > 0);
     CHECK(entrances > 0);
     CHECK(ramps > 0);
+}
+
+TEST_CASE("Every cave space is at least min_height blocks tall")
+{
+    test::TestWorld w;
+    const WorldGenerator g(1337, w.data, w.blocks, w.stamps);
+    const i32 minHeight = w.data.params.caves.minHeight;
+    REQUIRE(minHeight == 3); // the default
+    u64 runs = 0, short_ = 0;
+    for (i32 r = 0; r < 4; ++r)
+    {
+        const auto region = g.caves().regionAt((r % 2 - 1) * 128, (r / 2) * 128);
+        for (size_t c = 0; c < region->columns.size(); ++c)
+        {
+            const auto& col = region->columns[c];
+            // Join touching runs; a run standing on an entrance ramp counts the ramp's open half too.
+            for (size_t k = 0; k < col.air.size();)
+            {
+                i32 lo = col.air[k].first, hi = col.air[k].second;
+                for (++k; k < col.air.size() && col.air[k].first == hi + 1; ++k) hi = col.air[k].second;
+                ++runs;
+                if (hi - lo + 1 < minHeight)
+                {
+                    if (short_ < 5)
+                        MESSAGE(std::format("{} m run at ({}, {}..{}, {})", hi - lo + 1, region->x0 + static_cast<i32>(c) % region->size, lo, hi,
+                            region->z0 + static_cast<i32>(c) / region->size));
+                    ++short_;
+                }
+            }
+        }
+    }
+    MESSAGE(runs, " air runs checked, ", short_, " under ", minHeight, " m");
+    CHECK(runs > 0);
+    CHECK(short_ == 0);
 }
 
 TEST_CASE("A character walks out of every cave entrance without jumping")
@@ -315,12 +352,14 @@ TEST_CASE("No spot in a cave is a trap: every place a player can get to has a wa
 TEST_CASE("Cave settings are validated")
 {
     for (const char* bad : {R"({"caves":{"region":100}})", R"({"caves":{"region":32}})", R"({"caves":{"min_volume":0}})",
-             R"({"caves":{"entrance_max_depth":2}})", R"({"caves":{"edge_taper":0}})"})
+             R"({"caves":{"entrance_max_depth":2}})", R"({"caves":{"edge_taper":0}})", R"({"caves":{"min_height":1}})", R"({"caves":{"min_height":9}})"})
         CHECK_FALSE(parseGenParams(bad));
-    auto p = parseGenParams(R"({"caves":{"region":256,"min_volume":50,"entrance_max_depth":30,"edge_taper":6}})");
+    CHECK(parseGenParams("{}")->caves.minHeight == 3);
+    auto p = parseGenParams(R"({"caves":{"region":256,"min_volume":50,"entrance_max_depth":30,"edge_taper":6,"min_height":4}})");
     REQUIRE(p);
     CHECK(p->caves.region == 256);
     CHECK(p->caves.minVolume == 50);
     CHECK(p->caves.entranceMaxDepth == 30);
     CHECK(p->caves.edgeTaper == 6.0f);
+    CHECK(p->caves.minHeight == 4);
 }

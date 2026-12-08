@@ -1,10 +1,13 @@
 #pragma once
 // SDL_GPU renderer (Stage 1): sky pass, voxel chunk meshes (one vertex/index buffer pair per
 // chunk, frustum-culled, front-to-back), material palette + point lights in storage buffers, and
-// the ImGui overlay pass. Reversed-Z depth (D32F, clear 0, GREATER).
+// the ImGui overlay pass. Reversed-Z depth (D32F, clear 0, GREATER). The world is drawn in linear
+// light into an HDR target; a colour grade pass tonemaps it into the window
+// (docs/RENDERING_GRADE.md), and the overlay draws on top of that.
 #include "bq/mesh/ChunkMesher.h"
 #include "bq/model/ModelDraw.h"
 #include "bq/render/AtlasPacker.h"
+#include "bq/render/ColorGrade.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
 #include "bq/ui/Ui.h"
@@ -70,6 +73,9 @@ struct FrameView
     glm::vec3 zenith{0.18f, 0.36f, 0.75f};
     glm::vec3 horizon{0.62f, 0.74f, 0.88f};
     float caveAmbient = 0.08f; // ambient floor where the sky is not visible
+    // Faint light in caves, the same day and night, so their shape reads without a torch
+    // (docs/WORLD_ENGINE.md, Lighting). Linear RGB, cool grey.
+    glm::vec3 caveLight{0.05f, 0.055f, 0.07f};
     float plantFade = 0.0f;    // > 0: plants (cross sprites) closer than this fade out (third-person camera)
     float fogStart = 200.0f, fogEnd = 380.0f;
     float time = 0.0f;
@@ -133,6 +139,12 @@ public:
     // The next rendered frame is also written to `pngPath` (drawn offscreen, then shown as usual).
     // For --screenshot in tools and tests; waits for the GPU, so not for every frame.
     void captureNextFrame(std::string pngPath) { m_capturePath = std::move(pngPath); }
+    // Final colour grade (assets:/render/grading.json); takes effect from the next frame.
+    void setColorGrade(const ColorGrade& grade) { m_grade = grade; }
+    // Reads and applies assets:/render/grading.json. A missing file keeps the defaults; a bad one
+    // is logged and keeps the current grade. Returns false only for a bad file.
+    bool loadColorGrade(const vfs::Vfs& vfs);
+    const ColorGrade& colorGrade() const { return m_grade; }
     // Call between ImGui::NewFrame() and ImGui::Render(), after the world markers: the game UI is
     // then drawn at the end of ImGui's background layer, so name tags and target rings stay under
     // the game's windows while ImGui's own windows (dev tools) stay on top.
@@ -186,7 +198,7 @@ private:
     void uploadModels(void* cmd, const model::ModelDrawList& list);
     void drawModels(void* pass, void* cmd, const FrameView& view);
     void releaseModelResources();
-    void ensureDepth(u32 w, u32 h);
+    void ensureTargets(u32 w, u32 h); // depth + the HDR scene colour, at the window's size
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
     bool arenaAlloc(u32 size, ArenaAlloc& out);
@@ -199,6 +211,11 @@ private:
     SDL_GPUGraphicsPipeline* m_wirePipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_waterPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_entityPipeline = nullptr;
+    // Colour grade: the world's HDR target, sampled by a full-screen pass into the window.
+    SDL_GPUGraphicsPipeline* m_gradePipeline = nullptr;
+    SDL_GPUSampler* m_gradeSampler = nullptr;
+    SDL_GPUTexture* m_scene = nullptr;
+    ColorGrade m_grade;
     // Game UI (Stage 6B).
     bool uploadUi(void* cmd, const ui::DrawList& list, const ui::Atlas& atlas);
     void drawUi(void* pass);

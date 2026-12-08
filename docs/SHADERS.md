@@ -44,11 +44,16 @@ silently wrong on D3D12, which is how Stage 1 first rendered every block magenta
 | Shader | Resources | Purpose |
 |---|---|---|
 | `sky.vert` / `sky.frag` | frag `b0`: inverse rotation-only view-proj, sun dir, zenith/horizon/ground colours | full-screen gradient sky + sun disc |
+| `grade.vert` / `grade.frag` | frag `t0` / `s0`: the HDR scene (nearest); `b0`: grade uniforms | the colour grade (RENDERING_GRADE.md): exposure, white balance, contrast, saturation, ACES or Neutral tone curve, lift / gamma / gain, vignette, 2.2 gamma into the window |
 | `voxel.vert` | vertex input `uint2` (`TEXCOORD0`); `b0`: view-proj; `b1`: chunk origin | decodes the 8-byte packed vertex (see WORLD_ENGINE.md) |
-| `voxel.frag` | `t0`: materials (32 B each), `t1`: point lights (32 B each); `b0`: shading uniforms | sun + ambient + AO + sky visibility + point lights + fog + ACES; the hover glow on one block cell (GAME_UI.md, Hover highlight) |
+| `voxel.frag` | `t0`: materials (32 B each), `t1`: point lights (32 B each); `b0`: shading uniforms | sun + ambient + AO + sky visibility + point lights + fog (linear light; the grade pass tonemaps); the hover glow on one block cell (GAME_UI.md, Hover highlight) |
 | `model.vert` | vertex inputs: position, normal, UV, face (slot 0, per vertex); world rows (three `float4`), then six packed RGBA face colours, the texture base and flags (two `uint4`) (slot 1, per instance); `b0`: view-proj; `t0`: face texture rectangles (`float4` each) | Stage 7 primitive models (MODELS_AND_ANIMATION.md): normals from the matrix's cofactors, so scaled nodes light correctly; picks the face's colour and texture rectangle; texture flag bit 24 (`model::kTexFlagHighlight`) passes the hover glow on |
 | `model.frag` | `t0` / `s0`: the model texture atlas (nearest); `b0`: entity shading uniforms | face colour × texture, alpha cut-out below 0.5, the entity lighting and fog; the hover glow (colour in the entity shading uniforms) on flagged parts |
 | `ui.vert` / `ui.frag` | vertex input `float2` pixel position, `float2` UV, `ubyte4` colour; vert `b0`: 2 / framebuffer size; frag `t0` / `s0`: the UI atlas | the game UI (Stage 6B, GAME_UI.md): textured quads, straight alpha, scissored |
+
+The world shaders (sky, voxel, water, model, entity) write **linear light** into the HDR scene
+target; only `grade.frag` applies a tone curve and gamma. The UI shaders draw into the window after
+the grade.
 
 All of these are engine shaders. They live in `code/shaders` and are embedded as fallbacks (`-Embed`),
 so the client renders with an empty cache. The Stage 0 `debug_triangle` was retired.

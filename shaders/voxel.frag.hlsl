@@ -54,6 +54,7 @@ cbuffer ShadingUniforms : register(b0, space3)
     float4 u_misc;        // x = light count, y = time, z = ambient floor in caves, w = plant fade distance
     float4 u_highlightCell;  // xyz block cell, w = 1 when it glows (hover highlight, docs/GAME_UI.md)
     float4 u_highlightColor; // rgb linear glow
+    float4 u_caveLight;      // rgb faint light where the sky is not visible (day and night)
 };
 
 struct PSIn
@@ -102,13 +103,6 @@ float caustics(float2 p, float t)
     c /= 4.0;
     c = 1.17 - pow(abs(c), 1.4);
     return pow(abs(c), 8.0);
-}
-
-float3 tonemap(float3 c)
-{
-    // ACES fitted (Narkowicz), then gamma for the UNORM swapchain.
-    c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
-    return pow(c, 1.0 / 2.2);
 }
 
 float4 main(PSIn i) : SV_Target0
@@ -170,6 +164,7 @@ float4 main(PSIn i) : SV_Target0
     float3 light = u_sunColor.rgb * (u_sunDir.w * ndl * sky);
     const float up = n.y * 0.5 + 0.5;
     light += lerp(u_groundAmbient.rgb, u_skyAmbient.rgb, up) * (u_misc.z + (1.0 - u_misc.z) * sky);
+    light += u_caveLight.rgb * (1.0 - sky); // caves: faint, so their shape reads without a torch
     light *= ao;
 
     // Underwater caustics: sunlight focused by the ripples above, on faces under water. Floors
@@ -226,5 +221,5 @@ float4 main(PSIn i) : SV_Target0
     const float fog = saturate((camDist - u_fogColor.w) / max(u_camPos.w - u_fogColor.w, 1.0));
     color = lerp(color, u_fogColor.rgb, fog * fog);
 
-    return float4(tonemap(color), 1.0);
+    return float4(color, 1.0);
 }

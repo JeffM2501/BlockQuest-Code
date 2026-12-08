@@ -14,12 +14,6 @@ struct PSIn
     float2 ndc      : TEXCOORD0;
 };
 
-float3 tonemap(float3 c)
-{
-    c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
-    return pow(c, 1.0 / 2.2);
-}
-
 float4 main(PSIn i) : SV_Target0
 {
     const float4 p = mul(u_invViewProj, float4(i.ndc, 0.5, 1.0));
@@ -31,5 +25,5 @@ float4 main(PSIn i) : SV_Target0
 
     const float sunDot = saturate(dot(dir, normalize(u_sunDir.xyz)));
     color += float3(1.0, 0.9, 0.7) * (pow(sunDot, 900.0) * 18.0 + pow(sunDot, 12.0) * 0.25);
-    return float4(tonemap(color), 1.0);
+    return float4(color, 1.0);
 }

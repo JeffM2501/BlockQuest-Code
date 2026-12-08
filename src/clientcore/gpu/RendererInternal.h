@@ -16,6 +16,16 @@ inline constexpr u32 kArenaPageBytes = 32u << 20;    // 32 MB per mesh page
 inline constexpr u32 kMeshStagingBytes = 16u << 20;  // per-frame upload budget in bytes
 inline constexpr u32 kArenaAlign = 256;
 
+// The colour grade pass's uniforms (grade.frag.hlsl, docs/RENDERING_GRADE.md). The world is drawn
+// in linear light into an R16G16B16A16_FLOAT target that this pass tonemaps into the window.
+struct GradeUniforms
+{
+    float tone[4];    // x exposure multiplier, y contrast, z saturation, w 1 / gamma
+    float balance[4]; // rgb white balance, w curve (0 ACES, 1 Neutral)
+    float lift[4];    // rgb lift, w vignette
+    float gain[4];    // rgb gain, w aspect
+};
+
 struct GpuMaterial
 {
     float color[4];
@@ -33,6 +43,7 @@ struct ShadingUniforms
     float misc[4];
     float highlightCell[4];  // xyz cell, w = 1 when a block glows
     float highlightColor[4]; // rgb linear glow
+    float caveLight[4];      // rgb faint light where the sky is not visible (any time of day)
 };
 
 struct EntityShading

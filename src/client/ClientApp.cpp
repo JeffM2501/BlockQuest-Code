@@ -183,6 +183,7 @@ bool ClientApp::init()
     const bool vsync = !m_bench.active && !m_cli.has("no-vsync") && !m_cli.has("uncapped");
     if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
         return false;
+    m_renderer.loadColorGrade(m_assets.vfs);
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
     rebuildAtlas(true);
     initGameplayClient();
@@ -191,6 +192,7 @@ bool ClientApp::init()
     m_textureWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_textureWatch->watchDirectory("assets:/textures/blocks", ".png");
     m_textureWatch->watchDirectory("assets:/data/blocks", ".json");
+    m_textureWatch->watchDirectory("assets:/render", ".json"); // grading.json: re-graded live
     m_textureWatch->startBackground(); // scans off the main thread (no hitch every half second)
 #endif
 
@@ -341,6 +343,15 @@ void ClientApp::startWorld(u64 seed)
             sx = std::stof(spawn->substr(0, comma)) + 0.5f;
             sz = std::stof(spawn->substr(comma + 1)) + 0.5f;
         }
+    }
+    if (auto cell = m_cli.get("spawn-cave"); cell && std::count(cell->begin(), cell->end(), ',') == 2)
+    { // --spawn-cave x,y,z: stand in that cell (debug; for looking around a known cave)
+        const auto c1 = cell->find(','), c2 = cell->find(',', c1 + 1);
+        m_player = {};
+        m_player.position = {std::stof(cell->substr(0, c1)) + 0.5f, std::stof(cell->substr(c1 + 1, c2 - c1 - 1)), std::stof(cell->substr(c2 + 1)) + 0.5f};
+        m_playerPrev = m_player;
+        m_spawned = false;
+        return;
     }
     if (m_cli.has("spawn-cave"))
     { // --spawn-cave: stand inside the nearest cave tunnel (debug)
@@ -913,7 +924,7 @@ FrameView ClientApp::buildFrameView(float time)
     // Warmer, dimmer light near the horizon; moonlight-ish at night.
     const float day = std::clamp(std::sin(el) * 3.0f + 0.15f, 0.0f, 1.0f);
     const float low = std::clamp(1.0f - std::sin(el) * 2.5f, 0.0f, 1.0f);
-    v.sunIntensity = 1.6f * day; // full daylight (was 2.0; lowered 20% after play testing)
+    v.sunIntensity = 1.12f * day; // full daylight (was 2.0, 1.6, 1.28; lowered after play testing: it washed out textures)
     v.sunColor = glm::mix(glm::vec3(1.0f, 0.95f, 0.85f), glm::vec3(1.0f, 0.62f, 0.35f), low);
     v.skyAmbient = glm::mix(glm::vec3(0.05f, 0.06f, 0.10f), glm::vec3(0.36f, 0.44f, 0.58f), day);
     v.groundAmbient = glm::mix(glm::vec3(0.02f, 0.02f, 0.03f), glm::vec3(0.20f, 0.17f, 0.14f), day);
@@ -1355,7 +1366,11 @@ int ClientApp::run()
         if (m_textureWatch && t >= m_nextTexturePoll)
         {
             m_nextTexturePoll = t + 0.5;
-            if (!m_textureWatch->poll().empty()) rebuildAtlas(false);
+            bool atlas = false, grade = false;
+            for (const auto& path : m_textureWatch->poll())
+                (path.starts_with("assets:/render/") ? grade : atlas) = true;
+            if (grade) m_renderer.loadColorGrade(m_assets.vfs);
+            if (atlas) rebuildAtlas(false);
         }
         pollModels(t);
 

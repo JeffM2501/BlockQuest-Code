@@ -34,11 +34,6 @@ float3 hoverGlow(float3 n, float3 world, float3 glowColor)
 }
 
 
-float3 tonemap(float3 c)
-{
-    c = saturate((c * (2.51 * c + 0.03)) / (c * (2.43 * c + 0.59) + 0.14));
-    return pow(c, 1.0 / 2.2);
-}
 
 float4 main(PSIn i) : SV_Target0
 {
@@ -57,5 +52,5 @@ float4 main(PSIn i) : SV_Target0
     const float d = length(i.world - u_camPos.xyz);
     const float fog = saturate((d - u_fogColor.w) / max(u_camPos.w - u_fogColor.w, 1.0));
     color = lerp(color, u_fogColor.rgb, fog * fog);
-    return float4(tonemap(color), 1.0);
+    return float4(color, 1.0);
 }
