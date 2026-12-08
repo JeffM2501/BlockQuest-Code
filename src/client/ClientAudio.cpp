@@ -89,11 +89,12 @@ void ClientApp::sfx(std::string_view event, const glm::vec3* at, float volume)
 
 void ClientApp::playAnimEvents(const std::vector<model::Animator::Fired>& events, const glm::vec3& at)
 {
-    if (!m_audio) return;
     for (const auto& f : events)
     {
         if (!f.event) continue;
         const model::ClipEvent& e = *f.event;
+        vfxAnimEvent(e, at); // vfx:<id> also draws the effect "vfx.<id>" (docs/VFX.md)
+        if (!m_audio) continue;
         if (e.name == "sfx") m_audio->post(e.tag, at);
         else if (e.name == "vfx") m_audio->post("vfx." + e.tag, at);
         else m_audio->post("anim." + e.name, at);

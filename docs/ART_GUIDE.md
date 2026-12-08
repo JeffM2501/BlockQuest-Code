@@ -20,7 +20,8 @@ hand in the Model and Animation tabs.)
 3. [POI stamps](#3-poi-stamps)
 4. [Models](#4-models)
 5. [Animations](#5-animations)
-6. [Checklists](#6-checklists)
+6. [Particle effects](#6-particle-effects)
+7. [Checklists](#7-checklists)
 
 ## 1. Setup
 
@@ -429,7 +430,7 @@ The game picks clips **by file name**:
 | `hit` | in `attack`: the moment the blow connects. **Every attack clip needs one**; the game stretches the clip to line it up with the server's timing |
 | `cast_release` | in `cast`: the moment the spell leaves |
 | `footstep` | feet landing |
-| `vfx:<id>`, `sfx:<id>` | effects and sounds: `sfx:<id>` plays the sound event `<id>` at the model, `vfx:<id>` the event `vfx.<id>` (particles aren't drawn yet); define the event in `assets/audio/events` ([AUDIO.md](AUDIO.md)) |
+| `vfx:<id>`, `sfx:<id>` | effects and sounds: `sfx:<id>` plays the sound event `<id>` at the model, `vfx:<id>` the particle effect `vfx.<id>` and the sound event of the same name; define the effect in `assets/vfx` ([VFX.md](VFX.md)) and the sound in `assets/audio/events` ([AUDIO.md](AUDIO.md)) |
 
 **Where clips are found:** a creature searches the folders in its `clips` list, in order. By
 default that's its model's own folder, then `humanoid`. A humanoid creature only needs its own
@@ -454,7 +455,33 @@ Wolves never jump, block, dodge, shoot or cast, so those clips are left out. If 
 needed, the stand-ins (`idle`, `attack`) cover it. Check each clip with **Plays on: wolf**: the
 missing-nodes list should be empty.
 
-## 6. Checklists
+## 6. Particle effects
+
+Spells, fire, statuses, hits and block debris are particle effects in `assets/vfx/*.json`. Each is
+named after the moment it plays: `ability.meteor.area`, `status.burning`, `block.campfire`,
+`vfx.ground_slam`. The format and the names are in [VFX.md](VFX.md).
+
+**Sprites** are PNGs in `assets/textures/particles/`:
+- up to 256 px;
+- white shapes with soft alpha edges, so the emitter's colour tints them;
+- a flipbook is its frames side by side in one file (`flame.png` is four 32×48 frames).
+
+`scripts/make_particle_textures.py` drew the starter set: soft, glow, spark, smoke, star, ring, rune, shard, leaf, plus, snowflake, chunk, bubble and flame. Replace any of them with hand-drawn art of the same name and every effect picks it up.
+
+**The workflow:**
+1. Open the effect file in the Editor's **VFX** tab ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#vfx-tab)).
+2. Pick an effect close to what you want, **Duplicate** it and rename it to the moment it plays.
+3. Edit emitters in the Emitter panel while the preview plays:
+   - set **Tint** and **Radius** to the ability's colour and radius;
+   - turn on **Move** for projectile trails.
+4. Save. A running client reloads it on the spot.
+
+**Blend tips:**
+- Flames that must read in daylight use `emit`.
+- Glows and magic use `add` with `intensity` above 1.
+- Smoke and debris use `alpha`, so they are lit like the world.
+
+## 7. Checklists
 
 **Before pushing a block texture:**
 - 16 × 16 px PNG in `assets/textures/blocks/`, tiling cleanly.

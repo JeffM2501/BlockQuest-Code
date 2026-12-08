@@ -1,6 +1,7 @@
 #pragma once
 #include "audio/AudioDevice.h"
 #include "bq/audio/AudioEngine.h"
+#include "bq/vfx/ParticleSystem.h"
 #include "bq/core/CommandLine.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
@@ -31,6 +32,7 @@
 #include <memory>
 #include <optional>
 #include <unordered_map>
+#include <unordered_set>
 
 struct SDL_Window;
 union SDL_Event;
@@ -225,6 +227,38 @@ private:
     // vfx:<id> -> "vfx.<id>", others -> "anim.<name>".
     void playAnimEvents(const std::vector<model::Animator::Fired>& events, const glm::vec3& at);
     void drawAudioDebug();
+    // Particle effects (ClientVfx.cpp; docs/VFX.md).
+    void initVfx();
+    void shutdownVfx();
+    void reloadVfx(bool initial);
+    void setVfxQuality(int level); // 0 off, 1 low, 2 medium, 3 high
+    // After buildAvatars (the anchors are fresh): moves the effects and fills view.particles.
+    void updateVfx(FrameView& view, double now, float dt);
+    vfx::EffectHandle playVfx(std::string_view name, const glm::vec3& at, const glm::vec3& tint = glm::vec3(1.0f), float radius = 1.0f,
+        const glm::vec3& dir = glm::vec3(0.0f, 1.0f, 0.0f));
+    vfx::EffectHandle playVfx(const vfx::EffectDef* def, const glm::vec3& at, const glm::vec3& tint = glm::vec3(1.0f), float radius = 1.0f,
+        const glm::vec3& dir = glm::vec3(0.0f, 1.0f, 0.0f));
+    // Where an entity was drawn this frame (feet, height, hands), for effects that follow it.
+    struct VfxAnchor
+    {
+        glm::vec3 feet{0.0f}, handR{0.0f}, handL{0.0f};
+        float height = 1.8f;
+        double seen = 0.0;
+    };
+    void noteVfxAnchor(net::NetId id, const glm::vec3& feet, float yaw, float height, const glm::vec3* handR = nullptr,
+        const glm::vec3* handL = nullptr);
+    const VfxAnchor* vfxAnchor(net::NetId id) const;
+    glm::vec3 vfxCentre(net::NetId id, const glm::vec3& fallback) const;
+    void vfxCast(const net::CastEvent& e, const AbilityDef* a);
+    void vfxProjectileEnd(u32 id, const glm::vec3& at, net::NetId hit);
+    void vfxCombatEvent(const net::CombatEvent& ev, bool crit, bool heal);
+    void vfxStatuses(net::NetId entity, const net::StatusUpdate& u);
+    void vfxBlockBroken(const glm::ivec3& cell, Voxel before);
+    void vfxAnimEvent(const model::ClipEvent& e, const glm::vec3& at);
+    void drawVfxDebug();
+    // Dev: --class ID picks the starter class once welcomed; --auto-cast a,b,c casts those
+    // abilities in turn every --auto-cast-every seconds (checking effects online, docs/VFX.md).
+    void updateAutoCast(double now);
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -446,6 +480,37 @@ private:
     std::vector<audio::StampArea> m_audioStamps;
     glm::vec2 m_audioStampsAt{1e9f};
     std::vector<model::Animator::Fired> m_animEvents; // scratch for animate()
+
+    // Particle effects (ClientVfx.cpp). Null when off.
+    std::unique_ptr<vfx::ParticleSystem> m_vfx;
+    std::shared_ptr<const vfx::VfxDefs> m_vfxDefs;
+    vfx::ParticleDrawList m_particleDraw;
+    std::vector<vfx::EffectLight> m_vfxLights;
+    std::unique_ptr<vfs::FileWatcher> m_vfxWatch;
+    double m_nextVfxPoll = 0.0, m_nextBlockFxScan = 0.0;
+    int m_vfxQuality = 3;
+    std::unordered_map<net::NetId, VfxAnchor> m_vfxAnchors;
+    struct CastFx { vfx::EffectHandle handles[2] = {0, 0}; }; // one per hand
+    std::unordered_map<net::NetId, CastFx> m_castFx;
+    struct ProjectileFx { vfx::EffectHandle handle = 0; u32 ability = 0; };
+    std::unordered_map<u32, ProjectileFx> m_projectileFx;
+    std::unordered_map<net::NetId, std::unordered_map<u32, vfx::EffectHandle>> m_statusFx; // entity -> status -> loop
+    std::unordered_map<u64, vfx::EffectHandle> m_blockFx; // fire blocks by cell
+    struct VfxArea { double at = 0.0; glm::vec3 point{0.0f}; std::string ability; glm::vec3 tint{1.0f}; float radius = 1.0f; };
+    std::vector<VfxArea> m_vfxAreas; // ground AoEs waiting to land
+    std::unordered_set<net::NetId> m_vfxDead;
+    std::string m_vfxDemoName; // --vfx NAME
+    u32 m_vfxDemoTint = 0xFF8040FFu;
+    float m_vfxDemoRadius = 3.0f;
+    float m_vfxDemoAhead = 4.0f, m_vfxDemoEvery = 2.0f; // --vfx-ahead M, --vfx-every S
+    double m_vfxDemoNext = 0.0;
+    vfx::EffectHandle m_vfxDemo = 0;
+    std::vector<std::string> m_autoCast;
+    size_t m_autoCastNext = 0;
+    double m_autoCastAt = 3.0, m_autoCastEvery = 2.0;
+    bool m_autoClassSent = false;
+    bool m_autoSpecSent = false;
+    bool m_aimCentre = false; // --auto-cast aims through the screen centre
 
     // Stage 6B game UI.
     ui::Ui m_ui;

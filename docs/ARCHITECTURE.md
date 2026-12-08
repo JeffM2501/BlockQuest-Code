@@ -57,10 +57,12 @@ shared/bq/
             (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
             instances, face texture atlas), AvatarAnim (model / clip library, clip choice,
             per-avatar animator), ModelIcon (CPU item pictures) (Stage 7)
-  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument: the
+  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument: the
             Editor's documents, headless and tested (Stage 7)
   audio/    AudioDecoder (WAV), Mixer (voices, buses, fades, 3D), AudioEngine (the sound manager:
             events, sound cache, streamed music), AudioDefs, MusicZones (AUDIO.md)
+  vfx/      VfxDefs (effect files: parse, check, bindings and fallbacks), ParticleSystem (pooled
+            simulation, budget, draw lists, lights), ParticleAtlas (sprite packing) (VFX.md)
   script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash), AssetCooker
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
@@ -73,14 +75,15 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
             world/ClientWorld (local or server-driven streaming), audio/AudioDevice + ClientAudio
-            (the SDL audio output, the listener, music zones, sound hooks)
+            (the SDL audio output, the listener, music zones, sound hooks), ClientVfx (particle
+            effects: game hooks, attached effects, block fires, quality, F3 panel)
 clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
-            RendererEntities, RendererModels: instanced primitive models, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
+            RendererEntities, RendererModels: instanced primitive models, RendererParticles, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
             (Stage 7: shared with the Editor; a lens offset centres the view between docked panels)
 tools/cooker/ the asset cooker (Stage 6A)
 tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),
             EditorTool, StampTool (the Stamp Builder), ModelTool (the Model Builder), AnimTool
-            (the Animation Editor), Tools (file helpers), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
+            (the Animation Editor), VfxTool (the VFX tab), Tools (file helpers), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 

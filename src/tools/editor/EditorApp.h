@@ -1,6 +1,6 @@
 #pragma once
-// The BlockQuest Editor (Stage 7, docs/TOOLS_EDITOR.md): one window with Stamp, Model and
-// Animation tabs over the client's renderer, ImGui docking for the panels.
+// The BlockQuest Editor (Stage 7, docs/TOOLS_EDITOR.md): one window with Stamp, Model,
+// Animation and VFX tabs over the client's renderer, ImGui docking for the panels.
 #include "Gizmo.h"
 #include "Tools.h"
 
@@ -73,6 +73,8 @@ private:
     size_t m_tabShown = ~size_t(0); // the tab the tab bar shows; differs from m_active after openFile
     bool m_layoutChecked = false, m_resetLayout = false;
     void defaultLayout(unsigned dockspace, bool force);
+    void dockNewWindows();
+    bool m_newWindowsDocked = false;
     char m_saveAsName[260] = {};
     std::string m_status = "Ready";
     std::vector<std::string> m_recent;

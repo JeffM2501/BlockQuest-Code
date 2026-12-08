@@ -163,7 +163,8 @@ first value; after the last, the last value.
 
 Events mark moments the game reacts to: `hit`, `footstep`, `cast_release`, `vfx` and `sfx` (the
 tag names the effect). The client plays a sound event for each one it sees fire
-([AUDIO.md](AUDIO.md#events-the-game-posts)). They are sorted by time. Each fires **once per pass**: a frame that steps
+([AUDIO.md](AUDIO.md#events-the-game-posts)), and a `vfx:<tag>` event also plays the particle effect
+`vfx.<tag>` at the model ([VFX.md](VFX.md)). They are sorted by time. Each fires **once per pass**: a frame that steps
 past an event still fires it, a looping clip fires it again each loop, and a clip that just started
 fires its events at time 0.
 

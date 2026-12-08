@@ -97,6 +97,7 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<StampTool>(*m_content));
     m_tools.push_back(std::make_unique<ModelTool>());
     m_tools.push_back(std::make_unique<AnimTool>());
+    m_tools.push_back(std::make_unique<VfxTool>());
     m_tools[0]->newDocument();
     return true;
 }
@@ -135,7 +136,9 @@ bool EditorApp::initWindow()
     std::error_code ec;
     std::filesystem::create_directories(dir, ec);
     m_iniPath = (dir / "imgui.ini").string();
-    if (!client::imguiInit(m_window, m_renderer, m_iniPath.c_str(), true)) return false;
+    // --no-save-layout (screenshots, smoke tests): the default layout, and neither imgui.ini nor
+    // the recent-files list is read or written.
+    if (!client::imguiInit(m_window, m_renderer, m_cli.has("no-save-layout") ? nullptr : m_iniPath.c_str(), true)) return false;
     m_imguiReady = true;
     loadRecent();
     SDL_SetWindowTitle(m_window, std::format("BlockQuest Editor [{}]", m_renderer.driverName()).c_str());
@@ -272,6 +275,19 @@ void EditorApp::drawGrid(const glm::mat4& viewProj, glm::vec2 size)
     }
 }
 
+// A panel with no saved settings (new since the layout was saved) is docked beside an older one,
+// instead of floating over the view.
+void EditorApp::dockNewWindows()
+{
+    static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"}};
+    for (const auto& [window, beside] : kBeside)
+    {
+        if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
+        const ImGuiWindowSettings* s = ImGui::FindWindowSettingsByID(ImHashStr(beside));
+        if (s && s->DockId) ImGui::DockBuilderDockWindow(window, s->DockId);
+    }
+}
+
 // Files and the tool palettes on the left, properties on the right, the viewport in between.
 // Built on first run (no saved docking) and by View > Reset layout.
 void EditorApp::defaultLayout(unsigned dockspace, bool force)
@@ -289,11 +305,11 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID leftTop = ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.3f, nullptr, &leftBottom);
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
-    for (const char* w : {"Stamp Tools", "Blocks", "Outliner"}) ImGui::DockBuilderDockWindow(w, leftBottom);
-    ImGui::DockBuilderDockWindow("Timeline", bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect"}) ImGui::DockBuilderDockWindow(w, rightTop);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
-             "Pixel painter", "Key", "Events"})
+             "Pixel painter", "Key", "Events", "Emitter"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
@@ -306,6 +322,11 @@ void EditorApp::frame(float dt)
     if (!m_layoutChecked || m_resetLayout) defaultLayout(dockspace, m_resetLayout);
     m_layoutChecked = true;
     m_resetLayout = false;
+    if (!m_newWindowsDocked)
+    { // panels added since imgui.ini was saved join the dock node of a panel the layout already has
+        m_newWindowsDocked = true;
+        dockNewWindows();
+    }
     // Centre the 3D view in the space the docked panels leave free.
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace); central && central->Size.x > 1.0f && central->Size.y > 1.0f)
     {
@@ -572,8 +593,14 @@ void EditorApp::openFile(const std::filesystem::path& file)
 {
     // Pick the tab from the extension.
     const std::string name = file.filename().string();
+    // The longest matching extension wins: "x.stamp.json" is a stamp, "fire.json" an effect file.
+    size_t best = 0;
     for (size_t i = 0; i < m_tools.size(); ++i)
-        if (name.ends_with(m_tools[i]->extension())) m_active = i;
+        if (const std::string ext = m_tools[i]->extension(); name.ends_with(ext) && ext.size() > best)
+        {
+            m_active = i;
+            best = ext.size();
+        }
     if (auto err = tool().openFile(file); !err.empty())
     {
         setStatus("Open failed: " + err);
@@ -643,7 +670,7 @@ void EditorApp::addRecent(const std::filesystem::path& file)
     std::erase(m_recent, s);
     m_recent.insert(m_recent.begin(), s);
     if (m_recent.size() > kMaxRecent) m_recent.resize(kMaxRecent);
-    saveRecent();
+    if (!m_cli.has("no-save-layout")) saveRecent();
 }
 
 void EditorApp::loadRecent()

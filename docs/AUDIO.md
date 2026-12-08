@@ -98,6 +98,10 @@ is cut for the new one; music is never cut.
 | `<tag>` | a clip's `sfx:<tag>` event (the death clip's `body_fall`) | at the entity |
 | `vfx.<tag>` | a clip's `vfx:<tag>` event (the boss slam's `vfx.ground_slam`) | at the entity |
 
+Particle effects use the same names where they overlap: `combat.hit`, `player.levelup` and
+`vfx.<tag>`. One moment can have a sound and an effect, each defined in its own folder
+([VFX.md](VFX.md#effect-names-bindings)).
+
 Clip events come from every animated model in view (players, creatures, NPCs), so an animator adds
 a sound to a clip by adding an `sfx:<id>` event in the Animation Editor and defining `<id>` here.
 An avatar seen for the first time doesn't fire the events it is in the middle of.

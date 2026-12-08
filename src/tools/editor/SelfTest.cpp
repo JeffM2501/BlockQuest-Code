@@ -7,6 +7,7 @@
 #include "bq/model/Animation.h"
 #include "bq/model/ModelDraw.h"
 #include "bq/vfs/LooseFileSource.h"
+#include "bq/vfx/VfxDefs.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/StampLibrary.h"
 
@@ -278,6 +279,56 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         c.check(tool.selectedRefs().size() == 1, "selected keys resolve by track and time");
         c.check(tool.doc.moveKeys(tool.selectedRefs(), -0.25f), "selected keys move");
         c.check(std::abs(tool.doc.state().tracks[static_cast<size_t>(rotTrack)].keys.back().time - 0.75f) < 1e-4f, "the moved key is at its new time");
+    }
+
+    // VFX tab: every shipped effect file opens, loads with the game's reader, plays each effect,
+    // and saves back to the same effects; edits undo.
+    {
+        std::vector<std::filesystem::path> files;
+        for (auto it = std::filesystem::directory_iterator(paths.assetsRoot / "vfx", ec); !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+            if (it->path().extension() == ".json") files.push_back(it->path());
+        c.check(!files.empty(), "assets/vfx has effect files");
+        size_t effects = 0;
+        std::vector<std::string> silent;
+        for (const auto& file : files)
+        {
+            VfxTool tool;
+            const auto err = tool.openFile(file);
+            c.check(err.empty() && tool.problems().empty(),
+                file.filename().string() + " opens and loads" + (err.empty() ? "" : ": " + err) + (tool.problems().empty() ? "" : ": " + tool.problems().front()));
+            for (const auto& id : tool.doc.effectIds())
+            {
+                tool.peakParticles = 0;
+                tool.selectEffect(id);
+                tool.simulate(2.5f);
+                ++effects;
+                if (tool.peakParticles == 0) silent.push_back(id);
+            }
+            const auto out = dir / "vfx" / file.filename();
+            const auto saveErr = tool.saveFile(out);
+            c.check(saveErr.empty(), file.filename().string() + " saves" + (saveErr.empty() ? "" : ": " + saveErr));
+            VfxTool again;
+            c.check(again.openFile(out).empty() && again.doc.state() == tool.doc.state() && again.doc.save() == tool.doc.save(),
+                file.filename().string() + " survives save and reopen unchanged");
+        }
+        c.check(silent.empty(), std::format("all {} effects make particles{}", effects, silent.empty() ? "" : " (silent: " + silent.front() + ")"));
+
+        VfxTool tool;
+        tool.newDocument();
+        c.check(tool.doc.addEffect("ability.selftest.impact") && !tool.doc.addEffect("ability.selftest.impact"), "an effect is added once");
+        const int em = tool.doc.addEmitter("ability.selftest.impact");
+        c.check(em == 1 && tool.doc.setEmitterValue("ability.selftest.impact", 1, "blend", "emit"), "an emitter is added and edited");
+        vfx::VfxDefs defs;
+        std::vector<std::string> errors;
+        c.check(tool.doc.validate(defs, errors) && defs.effect("ability.selftest.impact") &&
+                defs.effect("ability.selftest.impact")->emitters[1].blend == vfx::Blend::Emit,
+            "the edited effect loads with the game's reader");
+        tool.doc.undo();
+        c.check(!tool.doc.emitter("ability.selftest.impact", 1)->contains("blend"), "undo takes the edit back");
+        c.check(tool.doc.renameEffect("ability.selftest.impact", "ability.selftest.area") && tool.doc.effect("ability.selftest.area") &&
+                tool.doc.effectIds().size() == 2,
+            "an effect renames in place");
+        c.check(tool.doc.setEmitterValue("ability.selftest.area", 0, "bogus_key", 1) && !tool.doc.validate(defs, errors), "an unknown key fails validation");
     }
 
     std::filesystem::remove_all(dir, ec);

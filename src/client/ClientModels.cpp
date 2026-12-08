@@ -115,7 +115,7 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
     in.climbing = climbing;
     in.climbSpeed = std::sqrt(ea.speed * ea.speed + ea.climb * ea.climb);
     m_animEvents.clear();
-    ea.anim.update(dt, in, distance, m_audio ? &m_animEvents : nullptr);
+    ea.anim.update(dt, in, distance, m_audio || m_vfx ? &m_animEvents : nullptr);
     if (!m_animEvents.empty()) playAnimEvents(m_animEvents, pos);
 }
 

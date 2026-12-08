@@ -1,10 +1,11 @@
 # The Editor
 
-Stage 7. One app, `Editor`, holds the three authoring tools as tabs: **Stamp**, **Model** and
-**Animation**. It saves the exact files the Client and Server load, with no conversion step:
+Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
+**Animation** and **VFX**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
-- clips: `assets/animations/<model>/<clip>.bqanim`.
+- clips: `assets/animations/<model>/<clip>.bqanim`;
+- particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md)).
 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
 one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-app-and-clientcore.md).
@@ -12,7 +13,7 @@ one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-
 This page is the reference for every control and flag. **Step-by-step workflows** for each tab
 (build a stamp, a model, a clip) are in [ART_GUIDE.md](ART_GUIDE.md).
 
-Code: `src/tools/editor/` (`EditorApp`, `EditorTool` + `Tools`, `Gizmo`, `SelfTest`), on top of
+Code: `src/tools/editor/` (`EditorApp`, `EditorTool` + `Tools`, `Gizmo`, `SelfTest`, the tabs' `*Tool`), on top of
 `ClientCore` (renderer, ImGui glue, `ViewCamera`) and the headless documents in `bq/edit`.
 
 ## Running it
@@ -26,7 +27,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 
 | Flag | |
 |---|---|
-| `--open FILE` | open a `.stamp.json`, `.bqmodel` or `.bqanim` in its tab |
+| `--open FILE` | open a `.stamp.json`, `.bqmodel`, `.bqanim` or effect `.json` in its tab (the longest matching extension picks the tab) |
 | `--dump FILE` | print a `.bqmodel` or `.bqanim` as JSON and exit (no window); for reviewing binary changes |
 | `--import IN.json --out OUT.bqmodel` (or `.bqanim`) | write a model or clip from the `--dump` JSON form and exit (below) |
 | `--selftest` | headless save and reload of one asset of each kind (below); exit code 0 = pass |
@@ -34,6 +35,8 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--quit-after N` | quit after N seconds (smoke tests) |
 | `--screenshot FILE.png` | also write the 20th frame to a PNG (works with `--hidden`) |
 | `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
+| `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
+| `--no-save-layout` | start from the default layout and leave `cache/editor/imgui.ini` and the recent list untouched (screenshots, smoke tests) |
 | `--width W --height H` | window size (default 1600×900) |
 | `--gpu-driver NAME`, `--gpu-debug` / `--no-gpu-debug` | as for the Client |
 | `--assets DIR`, `--cache DIR`, `--log LEVEL` | the shared workspace flags ([BUILD.md](BUILD.md)) |
@@ -45,7 +48,9 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 - ImGui windows **dock** over it (drag a title bar onto a dock target). The layout is saved in
   `cache/editor/imgui.ini`. The first run docks Files and the tool palettes on the left, the
   properties on the right and the Animation tab's timeline at the bottom. **View > Reset layout**
-  restores that. The 3D view is centred in the space the panels leave free.
+  restores that. A panel added in a newer Editor that a saved layout doesn't know joins an older
+  panel's dock (the VFX tab's Effects beside the Outliner, Effect beside Node, Emitter beside Key,
+  Preview beside the Timeline). The 3D view is centred in the space the panels leave free.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
   click to open.
@@ -253,6 +258,45 @@ rotations in degrees. Drag a key's point up or down to change that component.
 | Home / End | start / end of the clip |
 | Esc | clear the selection |
 
+## VFX tab
+
+Edits one `assets/vfx/*.json` file of particle effects; the format, the names the game plays and
+the fallbacks are in [VFX.md](VFX.md). The Files window lists the effect files.
+
+### Panels
+
+| Panel | Has |
+|---|---|
+| Effects | every effect in the file, with a filter; **+ New**, **Duplicate**, **Delete** |
+| Effect | the id (rename with Enter; the tooltip lists the names the game plays), cull distance, comment, the light (on/off and its keys), the emitter list with add, duplicate, delete and move up / down |
+| Emitter | every property the emitter sets, one row each with an editor for its kind; **x** removes a key (back to its default), **+ property** adds one. Hover a key for what it does |
+| Preview | play / pause, restart, stop emitting, loop, speed, reload sprites; the moving emitter (path radius, speed, aim along motion), the tint and radius an ability would play it with, the height; live counts and timings; the Problems list |
+
+**Editors by kind:**
+- numbers drag;
+- ranges switch between one value and `[min, max]` (**range** / **single**);
+- shapes, blends and aligns are lists;
+- sprites list the particle atlas (and "soft dot");
+- curves: a key list (t, value) with **+ key**, **x** and **constant**, plus a plot;
+- gradients: a key list with a colour or **tint** per key, plus a preview bar.
+
+A drag is one undo step.
+
+### Preview
+
+The selected effect plays at the origin in the 3D view, with:
+- a cross and its name;
+- a blue arrow showing the direction it plays with;
+- an orange circle showing the radius (`scale_with_radius` emitters scale to it).
+
+Every edit re-checks the file with the game's reader. An edit that doesn't load shows its error under Problems, and the preview keeps playing the last good version. Problems also lists emitters whose sprite isn't in `textures/particles`.
+
+**Tips:**
+- Turn on **Move** to see trails; with **Aim along motion**, a projectile's effect points along its flight.
+- One-shots replay while **Loop** is on.
+
+**Save** (Ctrl+S) refuses a file that doesn't load. Saved files keep the hand-written layout: one line per effect key, and each emitter on one wrapped line. A running client hot-reloads the file at once.
+
 ## Self-test
 
 `Editor --selftest` needs no window. It works in `cache/editor/selftest/`:
@@ -264,7 +308,9 @@ rotations in degrees. Drag a key's point up or down to change that component.
 - the Animation tab: K keys a node at the playhead, the pose between keys is interpolated,
   selected keys resolve and move;
 - Stamp Builder edits: paint keeps shapes, a region turn turns ramps in one undo step;
-- the terrain preview finds a spot and its chunks mesh.
+- the terrain preview finds a spot and its chunks mesh;
+- the VFX tab: every `assets/vfx` file opens and loads, every effect makes particles, each file
+  saves and reopens unchanged; adding, editing, undoing and renaming work, and an unknown key fails.
 
 It prints one `PASS` / `FAIL` line per check. `scripts\run_tests.ps1` runs it after the unit tests
 when no doctest arguments are given.

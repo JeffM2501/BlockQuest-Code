@@ -123,7 +123,13 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
             if (auto m = net::decodeServerMessage(p)) toast(m->text);
             return true;
         case net::MessageType::BlockUpdate:
-            if (auto b = net::decodeBlockUpdate(p)) m_world->applyBlockUpdate(b->x, b->y, b->z, Voxel{b->voxel});
+            if (auto b = net::decodeBlockUpdate(p))
+            {
+                const Voxel before = m_world->voxelAt(b->x, b->y, b->z);
+                const Voxel after{b->voxel};
+                if (after.isEmpty() || after.material() == 0) vfxBlockBroken({b->x, b->y, b->z}, before);
+                m_world->applyBlockUpdate(b->x, b->y, b->z, after);
+            }
             return true;
         case net::MessageType::EntityAppearance:
             if (auto a = net::decodeEntityAppearance(p)) m_game.appearances[a->id] = std::move(*a);

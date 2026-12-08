@@ -60,6 +60,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
 | [AUDIO.md](AUDIO.md) | Sound events, the mixer, streamed music, music zones (priority, crossfades), the events the game posts |
+| [VFX.md](VFX.md) | Particle effects for spells, fire, statuses and hits: the effect format, event names and fallbacks, blend modes, budget and quality, dev flags |
 
 **Content formats, tools and UI**
 

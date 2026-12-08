@@ -108,6 +108,6 @@ close-ups of every creature and every clip in a live fight have not been checked
 ## Not in this stage
 
 - Skinned meshes or imported art: models are primitives only.
-- Sound and particle events (`sfx:` / `vfx:` tags are stored; nothing plays them yet).
+- Sound and particle events (`sfx:` / `vfx:` tags are stored; nothing plays them yet). Both play now: sounds in [AUDIO.md](../AUDIO.md), particles in [VFX.md](../VFX.md).
 - An in-game model viewer or a character creator.
 - A full-screen world map, controller navigation of the UI, a real login (from 6B).

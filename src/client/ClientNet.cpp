@@ -165,6 +165,7 @@ void ClientApp::handleNetMessages(double now)
 
 void ClientApp::updateOnlinePlayer(float dt, double now)
 {
+    updateAutoCast(now);
     VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const bool allowFly = m_net.welcome() && m_net.welcome()->allowFly;
 
@@ -247,6 +248,21 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         slots[static_cast<size_t>(model::MaterialSlot::Primary)] = color | 0xFFu;
         return slots;
     };
+    // Where effects attach to an entity this frame (docs/VFX.md): feet, height and the hand sockets.
+    auto anchorModel = [&](net::NetId id, EntityAnim& ea, const glm::mat4& m, const glm::vec3& feet, float yaw, float height)
+    {
+        const model::Model& body = *ea.anim.model();
+        glm::vec3 hands[2];
+        const glm::vec3* found[2] = {nullptr, nullptr};
+        const char* names[2] = {"hand_r", "hand_l"};
+        for (int i = 0; i < 2; ++i)
+            if (const model::Socket* s = body.findSocket(names[i]))
+            {
+                hands[i] = glm::vec3((m * model::socketMatrix(*s, ea.anim.matrices()))[3]);
+                found[i] = &hands[i];
+            }
+        noteVfxAnchor(id, feet, yaw, height, found[0], found[1]);
+    };
     // One avatar: body, head, facing nub, then gear boxes. False when the instance budget is full.
     auto avatar = [&](const glm::vec3& pos, float yaw, u32 color, const net::EntityAppearance* look)
     {
@@ -300,6 +316,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             if (drawSelf)
             {
                 appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
+                anchorModel(me, *ea, world(feet, bodyYaw, 1.0f), feet, bodyYaw, 1.8f);
                 if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
             }
             else
@@ -331,6 +348,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
                 const size_t first = m_modelDraw.draws.size();
                 if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint))
                     break;
+                anchorModel(id, *ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), s.position, s.yaw,
+                    cdef->size.y * static_cast<float>(cdef->scale));
                 if (id == m_game.hoverMob) // under the cursor: glows (docs/GAME_UI.md)
                     for (size_t k = first; k < m_modelDraw.draws.size(); ++k) m_modelDraw.draws[k].inst.texFlags |= model::kTexFlagHighlight;
                 continue;
@@ -339,6 +358,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             // dark and flattened when dead.
             const glm::vec3 sz = cdef ? cdef->size : glm::vec3(0.8f, 1.9f, 0.8f);
             if (view.avatars.size() + 3 > kMaxAvatarInstances) break;
+            noteVfxAnchor(id, s.position, s.yaw, sz.y);
             const bool dead = e.state & net::kStateDead;
             const bool windup = e.state & net::kStateWindup;
             const u32 color = hitNow ? 0xFF6050FF : windup ? 0xD8402CFF :
@@ -384,11 +404,13 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             const float bodyYaw = climbing ? climbDirYaw(static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift)) : s.yaw;
             if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
                 break;
+            anchorModel(id, *ea, world(s.position, bodyYaw, 1.0f), s.position, bodyYaw, 1.8f);
             if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);
             ++m_playersDrawn;
             continue;
         }
         if (!avatar(s.position, s.yaw, hitNow ? 0xFF6050FF : e.color, lookPtr)) break;
+        noteVfxAnchor(id, s.position, s.yaw, 1.8f);
         ++m_playersDrawn;
     }
 

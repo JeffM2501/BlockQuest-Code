@@ -58,6 +58,7 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     if (!createPalette(blocks)) return false;
     if (!createAvatarResources()) return false;
     if (!createModelResources(vfs)) return false;
+    if (!createParticleResources(vfs)) return false;
 
     SDL_GPUBufferCreateInfo lb{};
     lb.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -413,6 +414,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
 
     if (view.models) uploadModels(cmd, *view.models);
     else m_modelGroups.clear();
+    if (view.particles) uploadParticles(cmd, *view.particles);
+    else m_particleAdd = m_particleAlpha = 0;
 
     SDL_GPUTexture* swapchain = nullptr;
     t0 = Clock::now();
@@ -599,6 +602,8 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
             m_stats.triangles += d.mesh->waterCount / 3;
         }
     }
+    // Particles after water, so effects show above and below the surface.
+    if (!view.wireframe) drawParticles(pass, cmd, view, lightCount);
     SDL_EndGPURenderPass(pass);
 
     // ---- Colour grade: exposure, contrast, saturation, tone curve, lift/gamma/gain -> window --
@@ -731,6 +736,7 @@ void Renderer::shutdown()
     SDL_WaitForGPUIdle(m_device);
     clearMeshes();
     releaseModelResources();
+    releaseParticleResources();
     for (auto& page : m_pages) SDL_ReleaseGPUBuffer(m_device, page.buffer);
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);

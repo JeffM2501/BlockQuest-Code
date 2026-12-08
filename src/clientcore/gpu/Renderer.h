@@ -11,6 +11,8 @@
 #include "bq/world/BlockRegistry.h"
 #include "bq/world/WorldCoords.h"
 #include "bq/ui/Ui.h"
+#include "bq/vfx/ParticleAtlas.h"
+#include "bq/vfx/ParticleSystem.h"
 
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
@@ -44,6 +46,7 @@ inline constexpr u32 kMaxPointLights = 64;
 inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
 inline constexpr u32 kMaxModelInstances = 16384; // primitives per frame (Stage 7 models)
 inline constexpr u32 kMaxModelFaceRects = 32768; // textured faces per frame
+inline constexpr u32 kMaxParticleInstances = vfx::kMaxParticles; // docs/VFX.md
 
 // One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).
 struct AvatarInstance
@@ -90,6 +93,7 @@ struct FrameView
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
     std::vector<AvatarInstance> avatars;
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
+    const vfx::ParticleDrawList* particles = nullptr; // drawn last, after water (docs/VFX.md)
 };
 
 struct RenderStats
@@ -103,6 +107,7 @@ struct RenderStats
     u32 uploadsLastFrame = 0;
     u32 avatars = 0;
     u32 modelParts = 0;
+    u32 particles = 0;
     double uploadMs = 0.0, acquireMs = 0.0, submitMs = 0.0; // CPU time of the last frame's phases
 };
 
@@ -127,6 +132,9 @@ public:
     // Face textures of primitive models (Stage 7); replaces the previous atlas.
     bool setModelAtlas(const model::ModelAtlas& atlas);
     u32 modelAtlasVersion() const { return m_modelAtlasVersion; }
+    // Particle sprites (docs/VFX.md); replaces the previous atlas. Before the first call a white
+    // texture is bound and every particle draws the procedural soft dot.
+    bool setParticleAtlas(const vfx::ParticleAtlas& atlas);
 
     void uploadMesh(ChunkCoord coord, const ChunkMesh& mesh); // queued, uploaded at the next frame
     void removeColumn(ColumnCoord column);
@@ -198,6 +206,10 @@ private:
     void uploadModels(void* cmd, const model::ModelDrawList& list);
     void drawModels(void* pass, void* cmd, const FrameView& view);
     void releaseModelResources();
+    bool createParticleResources(const vfs::Vfs& vfs);
+    void uploadParticles(void* cmd, const vfx::ParticleDrawList& list);
+    void drawParticles(void* pass, void* cmd, const FrameView& view, u32 lightCount);
+    void releaseParticleResources();
     void ensureTargets(u32 w, u32 h); // depth + the HDR scene colour, at the window's size
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
@@ -252,6 +264,14 @@ private:
     u32 m_modelAtlasVersion = 0;
     std::unordered_map<u16, GpuPrimMesh> m_primMeshes;
     std::vector<ModelGroup> m_modelGroups; // this frame's draws, by mesh
+    // Particles (docs/VFX.md): additive instances, then alpha ones, in one buffer.
+    SDL_GPUGraphicsPipeline* m_particleAddPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_particleAlphaPipeline = nullptr;
+    SDL_GPUBuffer* m_particleInstances = nullptr;
+    SDL_GPUTransferBuffer* m_particleUpload = nullptr;
+    SDL_GPUTexture* m_particleTex = nullptr;
+    SDL_GPUSampler* m_particleSampler = nullptr;
+    u32 m_particleAdd = 0, m_particleAlpha = 0; // this frame's counts
     std::string m_capturePath;
     bool writeCapture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* shot, SDL_GPUTexture* swapchain);
     SDL_GPUBuffer* m_cube = nullptr;

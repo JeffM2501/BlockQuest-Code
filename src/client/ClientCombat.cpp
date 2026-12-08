@@ -4,6 +4,7 @@
 // the server decides every hit.
 #include "ClientApp.h"
 
+#include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/sim/GameServer.h"
 
@@ -74,7 +75,11 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
         case net::MessageType::CharacterState:
             if (auto c = net::decodeCharacterState(p))
             {
-                if (m_game.character && c->level > m_game.character->level) sfx("player.levelup");
+                if (m_game.character && c->level > m_game.character->level)
+                {
+                    sfx("player.levelup");
+                    if (const VfxAnchor* a = vfxAnchor(me)) playVfx("player.levelup", a->feet);
+                }
                 m_game.character = *c;
                 for (const auto& cd : c->cooldowns) m_game.cooldowns[cd.ability] = {now + cd.remaining, cd.total};
                 if (c->globalCooldown > 0.0f) m_game.gcdUntil = now + c->globalCooldown;
@@ -85,6 +90,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
             {
                 const AbilityDef* a = cdb.abilityByHash(e->ability);
                 animateCast(*e, a);
+                vfxCast(*e, a);
                 if (e->caster == me)
                 {
                     switch (e->phase)
@@ -151,6 +157,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                     else if (k == HitKind::Blocked) sfx("combat.block");
                     else if (toMe) sfx("combat.hurt");
                     else sfx(crit ? "combat.crit" : "combat.hit");
+                    vfxCombatEvent(ev, crit, heal);
                     if (!heal && ev.amount > 0.0f) m_game.hitFlash[ev.target] = now;
                     if (byMe && !heal && ev.target != me)
                     {
@@ -168,16 +175,52 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
             if (auto s = net::decodeProjectileSpawn(p)) m_game.projectiles[s->id] = {s->origin, s->velocity, s->gravity, s->maxDistance, now, s->ability};
             return true;
         case net::MessageType::ProjectileEnd:
-            if (auto e = net::decodeProjectileEnd(p)) m_game.projectiles.erase(e->id);
+            if (auto e = net::decodeProjectileEnd(p))
+            {
+                vfxProjectileEnd(e->id, e->position, e->hit);
+                m_game.projectiles.erase(e->id);
+            }
             return true;
         case net::MessageType::StatusUpdate:
-            if (auto u = net::decodeStatusUpdate(p)) m_game.statuses[u->entity] = {*u, now};
+            if (auto u = net::decodeStatusUpdate(p))
+            {
+                m_game.statuses[u->entity] = {*u, now};
+                vfxStatuses(u->entity, *u);
+            }
             return true;
         default: return handleDungeonMessage(type, p);
     }
 }
 
 // ---- casting ----------------------------------------------------------------------------------
+
+void ClientApp::updateAutoCast(double now)
+{
+#if !defined(BQ_SHIPPING)
+    if (!m_online || !m_net.welcome() || !m_game.character) return;
+    if (auto cls = m_cli.get("class"); cls && !m_autoClassSent && m_game.character->cls == 0)
+    {
+        m_autoClassSent = true;
+        sendAction(net::ActionKind::ChooseClass, {}, {*cls});
+        m_ui.show("class_picker", false);
+    }
+    if (auto spec = m_cli.get("spec"); spec && !m_autoSpecSent && m_game.character->cls != 0 && m_game.character->spec == 0)
+    {
+        m_autoSpecSent = true;
+        sendAction(net::ActionKind::ChooseSpec, {}, {*spec});
+    }
+    if (m_autoCast.empty() || now < m_autoCastAt) return;
+    m_autoCastAt = now + m_autoCastEvery;
+    const std::string& id = m_autoCast[m_autoCastNext++ % m_autoCast.size()];
+    // Aim through the middle of the screen: a hidden test window's cursor sits in its corner.
+    m_aimCentre = true;
+    if (const AbilityDef* a = m_content.combat.abilityByHash(ItemDatabase::hashId(id))) castAbility(*a);
+    else BQ_LOG_WARN("client", "--auto-cast: no ability '{}'", id);
+    m_aimCentre = false;
+#else
+    (void)now;
+#endif
+}
 
 u32 ClientApp::viewTick() const
 {
@@ -322,8 +365,8 @@ void ClientApp::addCombatAvatars(FrameView& view, double now)
         inst.posYaw[2] = pos.z;
         inst.posYaw[3] = std::atan2(pr.velocity.x, -pr.velocity.z);
         inst.offset[1] = 0.12f;
-        inst.size[0] = inst.size[1] = 0.22f;
-        inst.size[2] = 0.5f;
+        inst.size[0] = inst.size[1] = 0.14f; // the core; the trail effect is the rest (docs/VFX.md)
+        inst.size[2] = 0.32f;
         inst.color[0] = static_cast<float>((c >> 24) & 0xFF) / 255.0f * 1.4f;
         inst.color[1] = static_cast<float>((c >> 16) & 0xFF) / 255.0f * 1.4f;
         inst.color[2] = static_cast<float>((c >> 8) & 0xFF) / 255.0f * 1.4f;

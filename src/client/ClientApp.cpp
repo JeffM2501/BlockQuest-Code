@@ -23,6 +23,7 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <sstream>
 
 namespace bq::client
 {
@@ -204,6 +205,7 @@ bool ClientApp::init()
     m_imguiReady = true;
     initGameUi();
     initAudio();
+    initVfx();
 
     m_jobs = std::make_unique<JobSystem>();
     m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
@@ -225,6 +227,18 @@ bool ClientApp::init()
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
     m_autoWalk = m_cli.has("auto-walk");
     m_autoClimb = m_cli.has("auto-climb");
+    // --vfx NAME [--vfx-tint #RRGGBB] [--vfx-radius R]: an effect looping in front of the camera.
+    m_vfxDemoName = m_cli.getOr("vfx", "");
+    if (auto c = parseColor(m_cli.getOr("vfx-tint", ""))) m_vfxDemoTint = *c;
+    if (m_cli.has("vfx-radius")) m_vfxDemoRadius = std::stof(m_cli.getOr("vfx-radius", "3"));
+    if (m_cli.has("vfx-ahead")) m_vfxDemoAhead = std::stof(m_cli.getOr("vfx-ahead", "4"));
+    if (m_cli.has("vfx-every")) m_vfxDemoEvery = std::max(0.2f, std::stof(m_cli.getOr("vfx-every", "2")));
+    {
+        std::stringstream list(m_cli.getOr("auto-cast", ""));
+        for (std::string id; std::getline(list, id, ',');)
+            if (!id.empty()) m_autoCast.push_back(id);
+    }
+    if (m_cli.has("auto-cast-every")) m_autoCastEvery = std::max(0.3, std::stod(m_cli.getOr("auto-cast-every", "2")));
     m_hideUi = m_cli.has("hide-ui"); // screenshots of the world alone
     if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     return true;
@@ -743,7 +757,7 @@ glm::vec2 ClientApp::targetScreenPoint() const
 {
     int w = 1, h = 1;
     SDL_GetWindowSize(m_window, &w, &h);
-    if (!m_thirdPerson || m_cameraOverride) return {static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f};
+    if (!m_thirdPerson || m_cameraOverride || m_aimCentre) return {static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f};
     if (m_mouseLook) return {m_lookCursorX, m_lookCursorY};
     float x = 0.0f, y = 0.0f;
     SDL_GetMouseState(&x, &y);
@@ -1022,6 +1036,7 @@ void ClientApp::drawDebugWindow(float frameMs)
     ImGui::TextDisabled("present: %s", m_renderer.presentMode());
 
     drawAudioDebug();
+    drawVfxDebug();
     const glm::vec3 p = m_player.position;
     if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen))
     {
@@ -1323,9 +1338,11 @@ int ClientApp::run()
         return rc;
     }
     const double quitAfter = m_cli.getIntOr("quit-after", 0); // used by run/smoke scripts
-    // --screenshot FILE.png: one frame to a PNG, a second before --quit-after (or at 5 s).
+    // --screenshot FILE.png: one frame to a PNG, a second before --quit-after (or at 5 s), or at
+    // --screenshot-at SECONDS (fractions allowed: catching a moment of an effect).
     std::optional<std::string> screenshot = m_cli.get("screenshot");
-    const double screenshotAt = quitAfter > 1 ? quitAfter - 1 : 5;
+    const double screenshotAt = m_cli.has("screenshot-at") ? std::stod(m_cli.getOr("screenshot-at", "5")) : quitAfter > 1 ? quitAfter - 1 :
+                                                                                                                            5;
     const auto start = Clock::now();
     auto last = start;
     double fpsTimer = 0.0;
@@ -1410,6 +1427,7 @@ int ClientApp::run()
 
         FrameView view = buildFrameView(static_cast<float>(t));
         buildAvatars(view, t);
+        updateVfx(view, t, dt);
 
         imguiNewFrame();
         drawNameTags(view);
@@ -1443,6 +1461,7 @@ int ClientApp::run()
 
 void ClientApp::shutdown()
 {
+    shutdownVfx();
     shutdownAudio();
     saveUiLayout();
     const auto s = m_net.state();
