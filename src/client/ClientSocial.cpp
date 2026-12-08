@@ -139,6 +139,14 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::WorldTime:
+            if (auto m = net::decodeWorldTime(p))
+            { // the server's clock (docs/TOWNS.md)
+                m_dayHour = m->hour;
+                m_dayClock.minutes = m->dayMinutes;
+                m_dayAt = m_frameTime;
+            }
+            return true;
         case net::MessageType::DuelState:
             if (auto m = net::decodeDuelState(p))
             {

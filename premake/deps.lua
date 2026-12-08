@@ -25,6 +25,10 @@ project "lua"
     local dir = path.join(BQ.ExtDir, "lua/src")
     files { path.join(dir, "*.c"), path.join(dir, "*.h") }
     removefiles { path.join(dir, "lua.c"), path.join(dir, "luac.c") }
+    -- A fixed string-hash seed (Lua 5.4 randomises it per state): table iteration order is then the
+    -- same on every machine, which the town layout scripts rely on (docs/TOWNS.md). The odd form
+    -- turns the call luai_makeseed(L) into the constant 0x5EED.
+    defines { "luai_makeseed=0x5EEDu+0*sizeof" }
     filter "system:linux"
         defines { "LUA_USE_LINUX" }
     filter {}

@@ -12,7 +12,9 @@ Texture2D<float4> g_atlas   : register(t0, space2);
 SamplerState      g_sampler : register(s0, space2);
 ByteAddressBuffer g_materials : register(t1, space2);
 ByteAddressBuffer g_lights    : register(t2, space2);
-// Per (material, face): float4 {u0, v0, tile size in UV, flags (1 = textured, 2 = cutout)}.
+// Per (material, face): float4 {u0, v0, tile size in UV, flags}. flags is an integer: bit 0
+// textured, bit 1 cutout, bits 2..5 variant count - 1, bits 6.. first extra variant entry
+// (AtlasPacker.h, docs/TEXTURES.md).
 ByteAddressBuffer g_lookup    : register(t3, space2);
 
 struct Material
@@ -128,7 +130,17 @@ float4 main(PSIn i) : SV_Target0
         if (saturate((camDist - u_misc.w) / u_misc.w) <= (bayer[px.y * 4u + px.x] + 0.5) / 16.0) discard;
     }
     const uint face = textureFace(i.normalIdx, cross);
-    const float4 tile = asfloat(g_lookup.Load4((i.material * 8u + face) * 16u));
+    float4 tile = asfloat(g_lookup.Load4((i.material * 8u + face) * 16u));
+    // Texture variants: each block cell picks one of the face's variants (a hash separate from
+    // the brightness one), so big areas of one block don't repeat a single tile.
+    const uint flags = (uint)tile.w;
+    const uint variants = ((flags >> 2) & 15u) + 1u;
+    if (variants > 1u)
+    {
+        const float hv = hash13(voxel * 1.618 + float(i.material) * 0.371 + 41.7);
+        const uint k = min((uint)(hv * float(variants)), variants - 1u);
+        if (k > 0u) tile = asfloat(g_lookup.Load4(((flags >> 6) + k - 1u) * 16u));
+    }
     // Face-local UVs from world position. v counts down from the top of the block, so
     // partial-height blocks crop their side texture instead of squashing it.
     const uint hq = (i.topCross & 7u) == 0u ? 4u : (i.topCross & 7u);

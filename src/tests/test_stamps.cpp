@@ -226,11 +226,12 @@ TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generat
     for (const char* id : {"camp_small", "ruined_tower", "shrine", "outpost"}) CHECK(content->stamps.find(id) != nullptr);
     CHECK(content->worldgen.biomes.size() >= 4);
     // Every overworld stamp uses at least one non-full shape (the DoD asks for partial and ramp
-    // blocks). Dungeon rooms (Stage 5) are checked in test_dungeon_layout.cpp.
+    // blocks). Dungeon rooms (Stage 5) are checked in test_dungeon_layout.cpp, town parts in
+    // test_towns.cpp.
     size_t overworld = 0;
     for (const auto& s : content->stamps.stamps())
     {
-        if (s.meta.isDungeonRoom()) continue;
+        if (!s.meta.isStandalonePoi()) continue;
         ++overworld;
         bool shaped = false;
         for (Voxel v : s.body.voxels)
@@ -240,7 +241,8 @@ TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generat
     const WorldGenerator g(content->config.worldSeed, content->worldgen, content->blockRegistry, content->stamps);
     const auto pois = placementsAround(g, 0, 0, 1024);
     std::set<std::string> kinds;
-    for (const auto& p : pois) kinds.insert(p.stamp->meta.id);
+    for (const auto& p : pois)
+        if (p.stamp->meta.isStandalonePoi()) kinds.insert(p.stamp->meta.id);
     CHECK(kinds.size() == overworld); // every overworld stamp appears near spawn
     const auto column = g.generateColumn({0, 0});
     CHECK(column.size() == static_cast<size_t>(kChunkRows));

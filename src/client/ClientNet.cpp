@@ -528,6 +528,10 @@ void ClientApp::drawNameTags(const FrameView& view)
         const glm::vec3 p = e.current.position + glm::vec3(0.0f, top, 0.0f);
         const float d = glm::length(p - view.cameraPos);
         if (d > 48.0f) continue;
+        // Creatures and townsfolk at full health show no nameplate unless under the crosshair or targeted.
+        if (e.kind == net::EntityKind::Creature && e.health >= 255 && !(e.state & net::kStateDead) && id != m_game.softTarget &&
+            id != m_game.currentTarget)
+            continue;
         const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
         if (clip.w <= 0.1f) continue;
         const float x = (clip.x / clip.w * 0.5f + 0.5f) * size.x;

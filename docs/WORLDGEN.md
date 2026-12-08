@@ -6,8 +6,11 @@ can be generated in any order, on any thread, on client or server, with bit-iden
 ```
 TerrainShaper  climate noise → biome weights → blended natural height
 StampPlacer    one POI per placement region, chosen and positioned from hash(seed, region)
-WorldGenerator height (POI-levelled) → quantise → ramps/corners → step helpers → columns
-               → caves (only systems with an entrance) → trees → stamp voxels + foundation skirts → compact chunks
+TownPlanner    one town per town region: a site from hash(seed, region), parts laid out by Lua
+RoadPlanner    roads between neighbouring towns and out to some POIs, routed over the terrain, with bridges
+WorldGenerator height (POI- and town-levelled, town hills, town streets graded, road-graded) → water → quantise → ramps/corners → step helpers
+               → columns → caves (only systems with an entrance) → town roads and overworld roads → trees
+               → bridges → stamp voxels + foundation skirts → compact chunks
 ```
 
 ## Determinism (ADR-0006)
@@ -51,6 +54,8 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `caves.min_height` | 3 | every cave space and entrance tunnel is at least this many blocks tall (2..8) |
 | `caves.spawn_clearance` | 64 | metres around world spawn (0, 0) with no caves |
 | `water.{...}` | see [WATER.md](WATER.md#world-generation) | lakes and streams: regions, chances, sizes, beds |
+| `towns.{enabled, region, density, spawn_clearance}` | on, 1024, 0.5, 0 | towns and cities: see [TOWNS.md](TOWNS.md#files) |
+| `roads.{...}` | see [Roads](#roads) | roads between towns and to POIs, and their bridges |
 
 **`biomes.json`**: `{ "biomes": [ ... ] }`
 
@@ -69,6 +74,8 @@ WorldGenerator height (POI-levelled) → quantise → ramps/corners → step hel
 | `feature_density` | `{ "feature": multiplier }`, replaces the multiplier above for that feature |
 | `stamp_density` | × `poi_density` for regions centred in this biome (default 1) |
 | `stamp_weights` | `{ "stamp id or type": multiplier }` × that stamp's `placement.weight` here |
+| `town_density` | × the towns' `density` for town regions centred in this biome (default 1) |
+| `town_weights` | `{ "town type id": multiplier }` × that type's `weight` where this biome is under a candidate centre |
 
 See [Biome rules](#biome-rules). Shape parameters are **blended** across neighbouring biomes, and the noise fields are shared, so
 borders never form cliffs. Surface materials come from the nearest biome. Adding a biome is a pure
@@ -142,6 +149,82 @@ one block deep by default, with falls where the surface drops a block) per regio
 after POI leveling, and the fill puts a bed block under water sources. Caves stay 2 cells away from
 water, and trees skip it. A one-block step in a stream gets a ramp-shaped water cell on its upper
 side. Everything is in [WATER.md](WATER.md#world-generation).
+
+## Roads
+
+`RoadPlanner` (`bq/worldgen`) lays roads between towns, and from some POIs to the nearest road.
+Like everything else it is a pure function of the seed, the content and the terrain, so any column
+can ask which roads cross it, in any order, on the client and the server alike.
+
+**Which places are linked:**
+- **Towns:** each town is linked to its `town_links` nearest towns within `town_reach`, and a link
+  goes both ways. The road runs between the two towns' **gates**: the ends of their own roads (from
+  the layout script) that point most towards the other town. So a walled town's road leaves through
+  the gate facing its neighbour.
+- **POIs:** each POI whose stamp `type` is in `poi_types` gets a **spur** from the middle of its side
+  facing the target, to the nearest point of a town-to-town road (not on a bridge) or a town's gate,
+  within `poi_reach`. A POI with nothing in reach gets no road.
+
+**The route:**
+- An A* search over a grid of the natural terrain (8 m cells between towns, 4 m for spurs), inside a
+  window around its two ends: their bounding box plus 35 % of their distance (at least 160 m between
+  towns, 48 m for a spur).
+- Slopes cost more, steeply so above 0.8 m/m. POIs and town parts (with 2 m around them) and lakes are
+  blocked. A stream costs a crossing, so roads cross few and cross them square. Town roads are cheap,
+  so a road through another town follows its streets.
+- The cell path is smoothed (corner cutting, three rounds) and resampled to a point every 2 m.
+- **Height:** each point takes the POI-levelled land there, averaged over about 16 m, then held to
+  `max_grade` in a pass each way. The ends are pinned to the ground (or, for a spur, to the road it
+  joins), and the bridge ends to the deck's top.
+
+**Bridges:**
+- Where the route crosses water at least `bridge_min_width` wide (2 × the stream's half width; a lake,
+  should it cross one, always counts), the crossing is bridged. Narrower streams are **forded**: the
+  road stops at the water and carries on beyond it.
+- The deck runs straight along x or z, whichever crosses less water, over the water and its banks
+  (`bank_width` + 1.5 m past the water each side), up to `max_bridge`. The route around it is
+  straightened to meet it.
+- The deck sits `clearance` blocks above the highest water under it, on the road's width. Rails of
+  `rail` stand one block outside it each side: a post every 3 blocks and at the ends, half-height
+  rails between. Piers of `pier` go under both ends, and timber posts under the rails every 4 blocks,
+  down to solid ground or the stream bed. The four blocks above the deck are cleared.
+
+**In the column:**
+- After POI leveling (and town hills and streets, [TOWNS.md](TOWNS.md)), the height grid is pulled
+  to the nearest road's surface: fully on the road, blending back to the land across `band`. It is
+  scaled by 1 − the POI blend weight there (or a graded town street's), so POI and town ground keeps
+  its level. Lakes and streams then shape it as before (a stream still cuts its
+  channel under a bridge).
+- The road's cells (within `half_width` of the centre line) take the road block on the biome's own
+  surface block, keeping its shape (partial heights and ramps). Wet cells and bridge cells are left alone.
+- No trees, plants or ore within 1.5 m of a road or on a bridge.
+- `landHeight()` and `surfaceHeight()` include the grading, so spawns and creatures see the road.
+
+**Settings** (`world.json` → `roads`, all optional):
+
+| Field | Default | Shipped | Notes |
+|---|---|---|---|
+| `enabled` | `true` | `true` | `false`: no roads |
+| `block` | `gravel` | `gravel` | the road's surface |
+| `biome_blocks` | none | `{ "desert": "sandstone_tiles" }` | a biome's own road block |
+| `half_width` | 1.5 | 1.5 | metres from the centre line to the edge (0.5..4); 1.5 = 3 blocks wide |
+| `band` | 4 | 4 | metres beside the road over which its grading blends back (1..16) |
+| `max_grade` | 0.25 | 0.25 | steepest rise per metre along the road (0.05..1) |
+| `town_links` | 2 | 2 | nearest towns each town is linked to (0..4; 0 = no town roads) |
+| `town_reach` | 2000 | 2000 | metres: towns further apart are never linked (0..4096) |
+| `poi_types` | none | `outpost`, `shrine`, `ruin`, `dungeon_entrance` | stamp types that get a spur |
+| `poi_reach` | 360 | 360 | metres from a POI a road or gate must be for a spur (0..1024) |
+| `bridge_min_width` | 2 | 2 | metres of water from which a crossing is bridged |
+| `max_bridge` | 40 | 40 | metres: wider water is forded instead (4..64) |
+| `clearance` | 1 | 1 | blocks of air between the water and the deck (0..4) |
+| `deck`, `rail`, `pier` | `wood_planks`, `planks_dark`, `stone_bricks` | same | bridge blocks |
+
+**Cost:** a road is planned the first time a column near it asks: 1 to 50 ms for a town road, a few ms
+for a spur, cached after. Once planned, columns generate as fast as without roads. `--log debug` logs
+each road (its ends, length, bridges and fords) and each bridge's position, length and deck height.
+
+**Saved worlds** keep their old columns, so a road can stop at the edge of ground generated before
+roads existed. Start dev worlds afresh to see them everywhere.
 
 ## Caves
 
@@ -239,10 +322,22 @@ the resource features, so a resource node keeps its cell. The 16×32 tall plants
 Node blocks are ordinary blocks with a `gather` definition; see
 [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#gathering-chests-and-props).
 
+## Towns
+
+Towns and cities are laid out by Lua scripts from many `town_part` stamps, one town per town
+region. Each part is placed and levelled like a POI, and roads paint the surface between them.
+Ordinary POIs keep out of the POI regions a town covers. Levelling with many parts blends their
+bands, and gives exactly the old result for a single POI. Everything is in [TOWNS.md](TOWNS.md);
+[ADR-0030](decisions/ADR-0030-town-layouts-in-lua-on-both-sides.md) covers why both sides run
+the scripts.
+
 ## Tools
 
-- `scripts/world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` writes a top-down map to
-  `cache/debug/world_preview.png`. It shows biome colours with hill shading and POI footprints
-  coloured by type (camp orange, ruin purple, shrine cyan, outpost red) and outlined in black.
+- `scripts/world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px] [-Center x,z]` writes a top-down
+  map to `cache/debug/world_preview.png`. It shows biome colours with hill shading and POI
+  footprints coloured by type (camp orange, ruin purple, shrine cyan, outpost red) and outlined in
+  black. Town parts are coloured by district (underground ones darker), with town roads in grey,
+  overworld roads in dark grey (spurs lighter) and bridges in brown. The log
+  lists every town in view, and a close-up of one or two towns also prints their scripts' logs.
 - The server logs the POI count and a **placement digest** for 1 km around spawn at startup. The
   client logs the same digest for its seed, so equal digests mean both sides placed identical POIs.

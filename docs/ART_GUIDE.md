@@ -132,10 +132,16 @@ The other block fields (`solid`, shapes, light, gathering) are in
 5. Now iterate: repaint and save the PNG while the game runs, and the block updates in about a
    second. **F3 → Connection and assets** counts the atlas tiles and the reloads.
 
+**Variants.** To break up the repeat of a block seen in large areas, save extra versions next to
+it as `slate~2.png`, `slate~3.png`, ... (up to 16 in all). The block keeps naming `slate`, and
+each cell picks one. See [TEXTURES.md](TEXTURES.md#variants), which also covers the script that
+derives variants for natural textures.
+
 ## 3. POI stamps
 
 A **stamp** is a hand-built structure the world generator places into the terrain: a camp, a
-ruin, a shrine, a dungeon entrance. Dungeon rooms are stamps too.
+ruin, a shrine, a dungeon entrance. Dungeon rooms and the parts towns are built from are stamps
+too.
 
 ### The workflow
 
@@ -194,7 +200,7 @@ stamp, then join a local server there:
 | Setting | JSON key | Notes |
 |---|---|---|
 | Id | `id` | the folder and file name: `assets/stamps/<id>/<id>.stamp.json` |
-| Type | `type` | free text for overworld POIs (`camp`, `ruin`, `shrine`, `outpost`, `dungeon_entrance`; default `custom`). `dungeon_room` makes it a dungeon room, which needs a `room` |
+| Type | `type` | free text for overworld POIs (`camp`, `ruin`, `shrine`, `outpost`, `dungeon_entrance`; default `custom`). `dungeon_room` makes it a dungeon room, which needs a `room`; `town_part` makes it a town part, which needs a `town` |
 | Size | `size` `[x, y, z]` | y is the number of layers. Over 32,768 cells, the body saves as `<id>.bqstamp` beside the JSON |
 | Anchor | `anchor` | `anchor.y` is the layer that sits at ground level |
 | Foundation | `blend.foundation_depth`, `blend.foundation_block` | fills down under the bottom layer's cube blocks, so a stamp on a slope stands on a base instead of floating |
@@ -203,6 +209,7 @@ stamp, then join a local server there:
 | Weight | `placement.weight` | its chance among the stamps allowed in that biome |
 | Max slope | `placement.max_slope` | how many metres the natural terrain may rise across the footprint |
 | Room | `room {role, doors}` | dungeon rooms only: the role, plus doorways placed with mode 7 |
+| Town part | `town {district, tags, biomes, underground}` | town parts only: what layout scripts look it up by ([TOWNS.md](TOWNS.md#districts-and-parts)) |
 
 ### Markers
 
@@ -210,7 +217,7 @@ stamp, then join a local server there:
 |---|---|---|
 | `mob_spawn` | a spawn table id ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#52-creatures-and-ai)) | spawns its creatures; a POI's creatures fight as one group |
 | `loot_chest` | — | becomes a chest |
-| `npc_anchor` | a vendor id | that merchant stands there |
+| `npc_anchor` | a vendor id, or an NPC creature id | that merchant stands there; an NPC creature (a town guard, a priest) just stands there |
 | `crafting_station` | a station block name | places the station |
 | `dungeon_portal` | a dungeon id | the portal into that dungeon |
 | `interactive` | e.g. `lever…` | levers and props that scripts find by tag |
@@ -233,6 +240,16 @@ landed. Details are in [STAMPS.md](STAMPS.md).
 `pool` lists its rooms ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#57-other-systems)). **Test in
 game** walks a dungeon that uses the room. Layouts are random, so the room may take a second try
 to appear.
+
+**Town parts** are stamps of type `town_part` in `assets/stamps/towns/`: houses, stalls, temples,
+wall pieces, underground halls. Set the **District** (house, temple, market, crafting, farm,
+guild, guard, wall, civic, connector), free **Tags** the layout scripts filter by, the town
+**Biomes** the part suits, and **Underground** for rooms carved into rock. Build the front door
+on the south side (the last rows) with the standing layer at y = 1; scripts turn parts to face
+their road. Give underground rooms a solid shell and 3 × 5 doorways in the middle of the sides
+that join other rooms. **Test in game** opens a world of the first town type founded in the
+part's biomes. The Editor's **Town** tab shows where a layout put each part
+([TOWNS.md](TOWNS.md)).
 
 ### Step by step: the wolf den
 

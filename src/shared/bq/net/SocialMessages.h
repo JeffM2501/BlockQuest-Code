@@ -1,5 +1,6 @@
 #pragma once
-// Stage 6A social and economy messages (protocol v8): chat, parties, trade, vendors and duels.
+// Stage 6A social and economy messages (protocol v8): chat, parties, trade, vendors and duels;
+// and the world clock (v12).
 // See docs/NETWORK_PROTOCOL.md and docs/SOCIAL.md. Encoders return complete packets; decoders
 // return nullopt on any malformed or out-of-range input.
 #include "bq/net/GameMessages.h"
@@ -119,6 +120,13 @@ struct DuelState
     f32 timeLeft = 0.0f; // countdown or the time limit
 };
 
+// S->C (reliable, v12): the time of day, on joining and whenever it jumps (docs/TOWNS.md).
+struct WorldTime
+{
+    f32 hour = 8.0f;        // 0..24
+    f32 dayMinutes = 24.0f; // real minutes per game day (0 = the clock stands still)
+};
+
 Packet encode(const ChatSend& m);
 Packet encode(const ChatMessage& m);
 Packet encode(const PartyState& m);
@@ -126,6 +134,7 @@ Packet encode(const PartyInvite& m);
 Packet encode(const TradeState& m);
 Packet encode(const VendorStock& m);
 Packet encode(const DuelState& m);
+Packet encode(const WorldTime& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -134,6 +143,7 @@ std::optional<PartyInvite> decodePartyInvite(std::span<const u8> p);
 std::optional<TradeState> decodeTradeState(std::span<const u8> p);
 std::optional<VendorStock> decodeVendorStock(std::span<const u8> p);
 std::optional<DuelState> decodeDuelState(std::span<const u8> p);
+std::optional<WorldTime> decodeWorldTime(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

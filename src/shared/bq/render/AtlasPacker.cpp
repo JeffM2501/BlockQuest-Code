@@ -170,6 +170,7 @@ std::vector<AtlasLookupEntry> buildAtlasLookup(const std::vector<BlockDef>& defs
     MaterialId maxId = 0;
     for (const auto& d : defs) maxId = std::max(maxId, d.id);
     std::vector<AtlasLookupEntry> out(static_cast<size_t>(maxId + 1) * kTextureFaces);
+    std::vector<AtlasLookupEntry> extra; // variant entries, appended at the end
     const float uvScale = static_cast<float>(kTileSize) / static_cast<float>(atlas.size);
     std::set<std::string> reported;
     for (const auto& d : defs)
@@ -181,14 +182,37 @@ std::vector<AtlasLookupEntry> buildAtlasLookup(const std::vector<BlockDef>& defs
             i32 tile = atlas.tileOf(id);
             if (tile == 0 && warnings && reported.insert(id).second)
                 warnings->push_back("block '" + d.name + "' uses unknown texture '" + id + "' (shows the missing tile)");
-            i32 x, y;
-            atlas.tileOrigin(tile, x, y);
+            const float base = kLookupTextured + (d.render == BlockRender::Cross ? kLookupCutout : 0.0f);
+            auto entryFor = [&](i32 t)
+            {
+                i32 x, y;
+                atlas.tileOrigin(t, x, y);
+                return AtlasLookupEntry{static_cast<float>(x) / static_cast<float>(atlas.size),
+                    static_cast<float>(y) / static_cast<float>(atlas.size), uvScale, base};
+            };
             AtlasLookupEntry& e = out[static_cast<size_t>(d.id) * kTextureFaces + static_cast<size_t>(f)];
-            e.u0 = static_cast<float>(x) / static_cast<float>(atlas.size);
-            e.v0 = static_cast<float>(y) / static_cast<float>(atlas.size);
-            e.scale = uvScale;
-            e.flags = kLookupTextured + (d.render == BlockRender::Cross ? kLookupCutout : 0.0f);
+            e = entryFor(tile);
+            if (tile == 0) continue;
+            const std::vector<i32> variants = textureVariants(atlas, id);
+            if (variants.empty()) continue;
+            // Start index relative to the whole table, which `out` precedes.
+            const i32 start = static_cast<i32>(out.size() + extra.size());
+            for (i32 v : variants) extra.push_back(entryFor(v));
+            e.flags += static_cast<float>((static_cast<i32>(variants.size()) << kLookupVariantShift) + (start << kLookupStartShift));
         }
+    }
+    out.insert(out.end(), extra.begin(), extra.end());
+    return out;
+}
+
+std::vector<i32> textureVariants(const AtlasLayout& atlas, const std::string& id)
+{
+    std::vector<i32> out;
+    for (i32 n = 2; n <= kMaxTextureVariants; ++n)
+    {
+        const i32 t = atlas.tileOf(id + kVariantSeparator + std::to_string(n));
+        if (t == 0) break;
+        out.push_back(t);
     }
     return out;
 }

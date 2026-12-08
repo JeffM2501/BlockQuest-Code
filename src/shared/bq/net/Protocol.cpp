@@ -96,7 +96,7 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
     const bool items = t >= static_cast<u8>(MessageType::PlayerAction) && t <= static_cast<u8>(MessageType::ActionBarState);
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
     const bool dungeon = t >= static_cast<u8>(MessageType::RealmChange) && t <= static_cast<u8>(MessageType::DebugPath);
-    const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::DuelState);
+    const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::WorldTime);
     if (!handshake && !game && !items && !combat && !dungeon && !social) return std::nullopt;
     return static_cast<MessageType>(t);
 }

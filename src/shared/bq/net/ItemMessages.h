@@ -53,6 +53,7 @@ enum class ActionKind : u8
     LeaveInstance = 46, // in a dungeon: back to the portal you came through     (v7)
     JoinInstance = 47,  // party members (Dev: anyone): strs: player name: join their dungeon (v7)
     ReturnToSpawn = 48, // Dev: back to the world spawn point (leaves a dungeon)    (v9)
+    SetTimeOfDay = 49,  // Dev: ints: hour (0..23), minute (0..59)                 (v12)
     // Stage 6A social and economy (v8; docs/SOCIAL.md).
     PartyInvite = 50,   // strs: player name
     PartyRespond = 51,  // ints: 1 accept / 0 decline (the newest invite)

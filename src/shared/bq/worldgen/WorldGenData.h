@@ -4,6 +4,7 @@
 #include "bq/core/Types.h"
 #include "bq/schema/Voxel.h"
 #include "bq/world/WorldCoords.h"
+#include "bq/worldgen/TownData.h"
 
 #include <optional>
 #include <string>
@@ -47,6 +48,8 @@ struct BiomeDef
     float stampDensity = 1.0f;    // world.json poi_density for regions centred in this biome
     std::vector<std::pair<std::string, float>> featureDensity; // per feature name, replaces the multiplier above
     std::vector<std::pair<std::string, float>> stampWeights;   // per stamp name, multiplies its weight
+    float townDensity = 1.0f;     // world.json towns.density for town sites in this biome
+    std::vector<std::pair<std::string, float>> townWeights;    // per town type id, multiplies its weight
     // Neighbour rules: biomes this one may touch (empty = any). Two biomes may touch only if each
     // allows the other; where they would, the generator puts a buffer biome between them.
     std::vector<std::string> neighbors;
@@ -101,6 +104,37 @@ struct WaterParams
     MaterialId waterId = 0, lakeBedId = 0, streamBedId = 0;
 };
 
+// Towns and cities (world.json "towns"; docs/TOWNS.md): at most one town per town region.
+struct TownParams
+{
+    bool enabled = true;
+    i32 region = 1024;        // metres per town region (256..4096, a multiple of poi_region_size)
+    float density = 0.5f;     // chance a region tries to hold a town (times the biome's town_density)
+    float spawnClearance = 0; // metres around world spawn (0, 0) a town's area may not cover
+};
+
+// Roads between towns, and from some POIs to the nearest road (world.json "roads"; docs/WORLDGEN.md#roads).
+struct RoadParams
+{
+    bool enabled = true;
+    std::string block = "gravel";        // the road's surface
+    std::vector<std::pair<std::string, std::string>> biomeBlocks; // biome name -> its own road block
+    float halfWidth = 1.5f;              // metres from the centre line to the edge (1.5 = 3 blocks wide)
+    float band = 4.0f;                   // metres beside the road over which its grading blends back
+    float maxGrade = 0.25f;              // steepest rise per metre along the road (cuts and fills keep to it)
+    i32 townLinks = 2;                   // each town is linked to this many of its nearest towns
+    float townReach = 2000.0f;           // metres: towns further apart are never linked
+    std::vector<std::string> poiTypes;   // stamp types that get a road to the nearest road or town
+    float poiReach = 360.0f;             // metres: a POI further than this from any road gets none
+    float bridgeMinWidth = 2.0f;         // metres of water (2 x a stream's half width) from which a crossing is bridged
+    float maxBridge = 40.0f;             // metres: wider water is not bridged (the road fords it)
+    i32 clearance = 1;                   // blocks of air between the water and a bridge's deck
+    std::string deck = "wood_planks", rail = "planks_dark", pier = "stone_bricks";
+
+    MaterialId blockId = 0, deckId = 0, railId = 0, pierId = 0;
+    std::vector<MaterialId> blockByBiome; // resolved: the road block for each biome index
+};
+
 struct GenParams
 {
     float seaLevel = 24.0f;     // world Y of "zero" terrain height
@@ -115,6 +149,8 @@ struct GenParams
     float poiDensity = 0.75f;   // chance a region tries to place a POI
     CaveParams caves;
     WaterParams water;
+    TownParams towns;
+    RoadParams roads;
 
     MaterialId stoneId = 0;
 };
@@ -148,6 +184,7 @@ struct WorldGenData
     std::vector<BiomeDef> biomes;
     std::vector<FeatureDef> features;
     std::vector<BiomeBuffer> biomeBuffers; // resolved from the biomes' neighbor rules
+    TownDatabase towns;             // assets:/data/towns (docs/TOWNS.md); loaded after the stamps
     std::string lootChestBlock;     // placed at stamp loot_chest markers ("" = none)
     MaterialId lootChestId = 0;
 

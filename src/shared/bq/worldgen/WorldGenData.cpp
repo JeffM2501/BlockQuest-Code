@@ -52,6 +52,36 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
             p.caves.maxEntrances = c.value("max_entrances", p.caves.maxEntrances);
             p.caves.minHeight = c.value("min_height", p.caves.minHeight);
         }
+        if (j.contains("towns"))
+        {
+            const auto& t = j["towns"];
+            p.towns.enabled = t.value("enabled", p.towns.enabled);
+            p.towns.region = t.value("region", p.towns.region);
+            p.towns.density = t.value("density", p.towns.density);
+            p.towns.spawnClearance = t.value("spawn_clearance", p.towns.spawnClearance);
+        }
+        if (j.contains("roads"))
+        {
+            const auto& r = j["roads"];
+            auto& o = p.roads;
+            o.enabled = r.value("enabled", o.enabled);
+            o.block = r.value("block", o.block);
+            if (r.contains("biome_blocks"))
+                for (const auto& it : r["biome_blocks"].items()) o.biomeBlocks.emplace_back(it.key(), it.value().get<std::string>());
+            o.halfWidth = r.value("half_width", o.halfWidth);
+            o.band = r.value("band", o.band);
+            o.maxGrade = r.value("max_grade", o.maxGrade);
+            o.townLinks = r.value("town_links", o.townLinks);
+            o.townReach = r.value("town_reach", o.townReach);
+            if (r.contains("poi_types")) o.poiTypes = r["poi_types"].get<std::vector<std::string>>();
+            o.poiReach = r.value("poi_reach", o.poiReach);
+            o.bridgeMinWidth = r.value("bridge_min_width", o.bridgeMinWidth);
+            o.maxBridge = r.value("max_bridge", o.maxBridge);
+            o.clearance = r.value("clearance", o.clearance);
+            o.deck = r.value("deck", o.deck);
+            o.rail = r.value("rail", o.rail);
+            o.pier = r.value("pier", o.pier);
+        }
         if (j.contains("water"))
         {
             const auto& w = j["water"];
@@ -93,6 +123,9 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
             bad = "caves.region must be 64..512 and a multiple of 32";
         else if (p.caves.edgeTaper < 1 || p.caves.edgeTaper * 4 > static_cast<float>(p.caves.region)) bad = "caves.edge_taper must be 1..region / 4";
         else if (p.caves.minVolume < 1) bad = "caves.min_volume must be >= 1";
+        else if (p.towns.region < 256 || p.towns.region > 4096 || p.towns.region % p.poiRegionSize != 0)
+            bad = "towns.region must be 256..4096 and a multiple of poi_region_size";
+        else if (p.towns.density < 0 || p.towns.density > 1 || p.towns.spawnClearance < 0) bad = "towns.density must be 0..1 and towns.spawn_clearance >= 0";
         else if (p.caves.spawnClearance < 0) bad = "caves.spawn_clearance must be >= 0";
         else if (p.caves.maxEntrances < 1 || p.caves.maxEntrances > 16) bad = "caves.max_entrances must be 1..16";
         else if (p.caves.minHeight < 2 || p.caves.minHeight > 8) bad = "caves.min_height must be 2..8";
@@ -110,6 +143,14 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         else if (p.water.rimWidth < 2 || p.water.bankWidth < 1 || p.water.streamWidth < 0.5f || p.water.streamWidth > 4)
             bad = "water: rim_width >= 2, bank_width >= 1, stream_width 0.5..4";
         else if (p.water.streamMaxLength < 16 || p.water.streamMaxLength > 1024) bad = "water.stream_max_length must be 16..1024";
+        else if (p.roads.halfWidth < 0.5f || p.roads.halfWidth > 4.0f || p.roads.band < 1.0f || p.roads.band > 16.0f)
+            bad = "roads.half_width must be 0.5..4 and roads.band 1..16";
+        else if (p.roads.maxGrade < 0.05f || p.roads.maxGrade > 1.0f) bad = "roads.max_grade must be 0.05..1";
+        else if (p.roads.townLinks < 0 || p.roads.townLinks > 4 || p.roads.townReach < 0 || p.roads.townReach > 4096)
+            bad = "roads.town_links must be 0..4 and roads.town_reach 0..4096";
+        else if (p.roads.poiReach < 0 || p.roads.poiReach > 1024) bad = "roads.poi_reach must be 0..1024";
+        else if (p.roads.bridgeMinWidth < 0 || p.roads.maxBridge < 4 || p.roads.maxBridge > 64 || p.roads.clearance < 0 || p.roads.clearance > 4)
+            bad = "roads: bridge_min_width >= 0, max_bridge 4..64, clearance 0..4";
         if (!bad.empty())
         {
             if (error) *error = "world.json: " + bad;
@@ -177,6 +218,7 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
             d.foliageDensity = b.value("foliage_density", d.foliageDensity);
             d.resourceDensity = b.value("resource_density", d.resourceDensity);
             d.stampDensity = b.value("stamp_density", d.stampDensity);
+            d.townDensity = b.value("town_density", d.townDensity);
             d.neighbors = b.value("neighbors", d.neighbors);
             auto readMap = [&](const char* key, std::vector<std::pair<std::string, float>>& out)
             {
@@ -201,6 +243,8 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
                 bad = "foliage_density, resource_density and stamp_density must be >= 0";
             else if (!readMap("feature_density", d.featureDensity)) bad = "feature_density must be { \"feature\": multiplier >= 0, ... }";
             else if (!readMap("stamp_weights", d.stampWeights)) bad = "stamp_weights must be { \"stamp\": multiplier >= 0, ... }";
+            else if (d.townDensity < 0) bad = "town_density must be >= 0";
+            else if (!readMap("town_weights", d.townWeights)) bad = "town_weights must be { \"town\": multiplier >= 0, ... }";
             if (!bad.empty())
             {
                 if (error) *error = "biomes.json: " + d.name + ": " + bad;
@@ -295,6 +339,24 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         }
     }
     if (!lootChestBlock.empty() && !need(lootChestBlock, lootChestId, "features.json loot_chest_block")) return false;
+    if (auto& r = params.roads; r.enabled)
+    {
+        if (!need(r.block, r.blockId, "world.json roads.block") || !need(r.deck, r.deckId, "world.json roads.deck") ||
+            !need(r.rail, r.railId, "world.json roads.rail") || !need(r.pier, r.pierId, "world.json roads.pier"))
+            return false;
+        r.blockByBiome.assign(biomes.size(), r.blockId);
+        for (const auto& [biome, block] : r.biomeBlocks)
+        {
+            size_t i = 0;
+            while (i < biomes.size() && biomes[i].name != biome) ++i;
+            if (i == biomes.size())
+            {
+                if (error) *error = "world.json roads.biome_blocks: unknown biome '" + biome + "'";
+                return false;
+            }
+            if (!need(block, r.blockByBiome[i], "world.json roads.biome_blocks." + biome)) return false;
+        }
+    }
     if (biomes.size() > 32)
     {
         if (error) *error = "biomes.json: at most 32 biomes";

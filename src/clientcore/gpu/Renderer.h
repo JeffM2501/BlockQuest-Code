@@ -99,7 +99,7 @@ struct FrameView
 struct RenderStats
 {
     u32 meshes = 0;
-    u32 arenaPages = 0;
+    u32 arenaPages = 0; // mesh arena pages of kArenaPageBytes (32 MB) each, reserved whether full or not
     u32 drawn = 0;
     u32 culled = 0;
     u64 triangles = 0;
@@ -161,6 +161,7 @@ public:
     SDL_GPUDevice* device() const { return m_device; }
     SDL_Window* window() const { return m_window; }
     const std::string& driverName() const { return m_driver; }
+    const std::string& deviceName() const { return m_deviceName; } // the GPU, e.g. "NVIDIA GeForce RTX 4070"; may be empty
     const std::string& shaderSource() const { return m_shaderSource; }
     const RenderStats& stats() const { return m_stats; }
     u32 width() const { return m_width; }
@@ -287,6 +288,7 @@ private:
     SDL_GPUTexture* m_depth = nullptr;
     u32 m_depthW = 0, m_depthH = 0;
     std::string m_driver;
+    std::string m_deviceName;
     std::string m_shaderSource = "none";
     u32 m_width = 0, m_height = 0;
     bool m_vsync = true;

@@ -1,11 +1,12 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation** and **VFX**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX** and **Town**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
-- particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md)).
+- particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md));
+- town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md)).
 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
 one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-app-and-clientcore.md).
@@ -27,7 +28,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 
 | Flag | |
 |---|---|
-| `--open FILE` | open a `.stamp.json`, `.bqmodel`, `.bqanim` or effect `.json` in its tab (the longest matching extension picks the tab) |
+| `--open FILE` | open a `.stamp.json`, `.bqmodel`, `.bqanim`, `.town.json` or effect `.json` in its tab (the longest matching extension picks the tab) |
 | `--dump FILE` | print a `.bqmodel` or `.bqanim` as JSON and exit (no window); for reviewing binary changes |
 | `--import IN.json --out OUT.bqmodel` (or `.bqanim`) | write a model or clip from the `--dump` JSON form and exit (below) |
 | `--selftest` | headless save and reload of one asset of each kind (below); exit code 0 = pass |
@@ -36,6 +37,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--screenshot FILE.png` | also write the 20th frame to a PNG (works with `--hidden`) |
 | `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
 | `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
+| `--seed N`, `--layout` | with `--open` on a town type: the world seed, and **Find a site** at once (for screenshots) |
 | `--no-save-layout` | start from the default layout and leave `cache/editor/imgui.ini` and the recent list untouched (screenshots, smoke tests) |
 | `--width W --height H` | window size (default 1600×900) |
 | `--gpu-driver NAME`, `--gpu-debug` / `--no-gpu-debug` | as for the Client |
@@ -50,7 +52,8 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
   properties on the right and the Animation tab's timeline at the bottom. **View > Reset layout**
   restores that. A panel added in a newer Editor that a saved layout doesn't know joins an older
   panel's dock (the VFX tab's Effects beside the Outliner, Effect beside Node, Emitter beside Key,
-  Preview beside the Timeline). The 3D view is centred in the space the panels leave free.
+  Preview beside the Timeline; the Town tab's Town layout beside the Outliner, Town type beside
+  Node, and its Town map in the middle). The 3D view is centred in the space the panels leave free.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
   click to open.
@@ -89,7 +92,7 @@ doesn't clear the history; undoing back to the saved state clears the `*`.
 
 ## Stamp Builder
 
-Builds POI stamps and dungeon rooms ([STAMPS.md](STAMPS.md), [DUNGEONS.md](DUNGEONS.md)). The
+Builds POI stamps, dungeon rooms and town parts ([STAMPS.md](STAMPS.md), [DUNGEONS.md](DUNGEONS.md), [TOWNS.md](TOWNS.md)). The
 stamp is drawn with the game's renderer, textures and torch light, at the origin: x east, z south,
 layer 0 on the grid.
 
@@ -101,7 +104,7 @@ layer 0 on the grid.
 | Blocks | what Place puts down: a block, air (carves the terrain) or "keep terrain"; the shape (full, partial 25/50/75 %, ramp, inner and outer corner) and the side a ramp faces. Shapes a block doesn't allow are greyed out |
 | Layers | the top layer shown (everything above is cut away), solo, and the layer's cell grid with carved air in orange |
 | Region | the selection (editable corners), copy, cut, clear, fill, hollow fill, paint, turn left / right, mirror; the clipboard, which can be turned and mirrored before pasting |
-| Stamp | id, type, size (resize with a shift of the contents), anchor, blending (foundation depth and block, leveling radius, ramps), placement (weight, max slope, biomes), dungeon room role and doorways; **Test in game** |
+| Stamp | id, type, size (resize with a shift of the contents), anchor, blending (foundation depth and block, leveling radius, ramps), placement (weight, max slope, biomes), dungeon room role and doorways, town part district, tags, underground and biomes (with the town types that require its district); **Test in game** |
 | Markers | add (type and tag), select, move, retag and delete markers |
 | Selected block | the block, shape, height (25 / 50 / 75 / 100 %) and facing of the selected blocks; "(mixed)" or no choice shows where a selection differs. A change applies to every block cell in the selection as one undo step; air, "keep terrain", and blocks that don't allow the shape are left alone |
 | Problems | everything the game would refuse, live, and water that would spill out; click one to look at its voxel |
@@ -158,7 +161,11 @@ Save first, then **Test in game** starts the client of the same build offline
 - a POI stamp: `--only-stamp <id>` makes every POI in that world this stamp and spawns you next to
   the nearest one;
 - a dungeon room: `--dungeon <id>` walks the dungeon whose room pool lists it. Layouts are random,
-  so the room may not appear in every layout (`--dungeon-seed N` in a terminal picks another).
+  so the room may not appear in every layout (`--dungeon-seed N` in a terminal picks another);
+- a town part: `--only-town <type>` with the first town type founded in one of the part's biomes.
+  The script decides whether it uses the part; the Town tab shows where it went.
+
+The terrain preview shows a town part on its own, as if it were an ordinary POI.
 
 ## Model Builder
 
@@ -297,6 +304,23 @@ Every edit re-checks the file with the game's reader. An edit that doesn't load 
 
 **Save** (Ctrl+S) refuses a file that doesn't load. Saved files keep the hand-written layout: one line per effect key, and each emitter on one wrapped line. A running client hot-reloads the file at once.
 
+## Town tab
+
+Edits one town type, `assets/data/towns/types/<id>.town.json` ([TOWNS.md](TOWNS.md)), and lays
+it out with the game's own planner and Lua script on real terrain. The Files window lists the
+town types.
+
+| Panel | Has |
+|---|---|
+| Town type | id, name, tier, the layout script, weight, the **name style** (with six sample names), **Townsfolk** (pedestrians, which npc creatures, farm workers per farm and their work hours), radius, relief, min parts, biomes, required districts, a theme per biome, and the script parameters as JSON (applied when you leave the box, if it parses) |
+| Town layout | the world seed and a centre; **Find a site**: the nearest place within 4 km the game itself would found this town; **Lay out at centre**: the script run on the centre whatever the terrain; **Any biome**; **Re-layout after edits**; **Test in game**. Below: problems, the site and its name, part and road counts, the layout's time and Lua instructions, parts per district, the required districts it missed, and the script's `ctx.log` lines |
+| Town map | the layout from above on shaded terrain: parts coloured by district (underground darker), roads and plazas, the square it must stay inside, and the spawn point (blue). **Townsfolk paths** draws the walk graph: links, nodes, farms (green) and the night spot (a star). The wheel zooms, a drag pans, and hovering a part shows its id, district, position, height and turn |
+
+The map replaces the 3D view while this tab is open. The layout reruns after each finished edit,
+so a change to a parameter shows at once. **Save** refuses a type the game would reject (no
+script, an unknown theme, bad numbers). **Test in game** (after saving) starts the client
+offline with `--only-town <id> --seed N`, so every town in that world is this type.
+
 ## Self-test
 
 `Editor --selftest` needs no window. It works in `cache/editor/selftest/`:
@@ -310,7 +334,11 @@ Every edit re-checks the file with the game's reader. An edit that doesn't load 
 - Stamp Builder edits: paint keeps shapes, a region turn turns ramps in one undo step;
 - the terrain preview finds a spot and its chunks mesh;
 - the VFX tab: every `assets/vfx` file opens and loads, every effect makes particles, each file
-  saves and reopens unchanged; adding, editing, undoing and renaming work, and an unknown key fails.
+  saves and reopens unchanged; adding, editing, undoing and renaming work, and an unknown key fails;
+- town parts: a shipped part keeps its district, tags, biomes and underground flag through save
+  and the game's loader, and shows on the terrain preview;
+- the Town tab: every town type opens, validates and saves back unchanged; a walled town lays out
+  near the origin with every required district; an edit undoes; a missing script is refused.
 
 It prints one `PASS` / `FAIL` line per check. `scripts\run_tests.ps1` runs it after the unit tests
 when no doctest arguments are given.

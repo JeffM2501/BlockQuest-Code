@@ -3,6 +3,7 @@
 #include "bq/audio/AudioEngine.h"
 #include "bq/vfx/ParticleSystem.h"
 #include "bq/core/CommandLine.h"
+#include "bq/core/DayClock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/items/Inventory.h"
@@ -24,6 +25,7 @@
 #include "bq/ui/Minimap.h"
 #include "bq/ui/Ui.h"
 #include "gpu/Renderer.h"
+#include "gpu/VideoMemory.h"
 #include "world/ClientWorld.h"
 
 #include <array>
@@ -136,6 +138,9 @@ private:
     // A slot picture drawn from the parts' models, in their materials: the UI image's name, or
     // "" when no part has a model (the slot shows its glyph).
     std::string modelIcon(const std::string& key, std::span<const std::pair<const PartDef*, const MaterialDef*>> parts);
+    // A slot picture loaded from assets:/textures/items/<id>.png (optionally multiplied by `tint`),
+    // cached in the UI atlas, or "" when no PNG exists (the slot falls back to its glyph).
+    std::string itemIcon(const std::string& id, u32 tint = 0xFFFFFFFFu);
     void addPlayerLights(std::vector<GpuPointLight>& lights, const glm::vec3& eye) const;
     void drawNetworkPanel();
     // Block textures: pack assets:/textures/blocks into the atlas; on reload re-read the block
@@ -200,6 +205,7 @@ private:
     // The minimap (client/ui/MinimapUi.cpp).
     void bindMinimap();
     void updateMinimap(double t);
+    void updateTownUi(double t); // the town name on the map and the banner walking in (MinimapUi.cpp)
     void setMapBlockColors(const AtlasLayout& atlas, const std::vector<BlockDef>& defs);
     ui::MapTile paintMapTile(const ColumnData& col, const ColumnData* west, const ColumnData* north, i32 ceiling) const;
     void drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r);
@@ -306,8 +312,15 @@ private:
     float m_stepOffset = 0.0f;  // render-only height offset that eases out step-up / step-down snaps
 
     // Settings.
-    float m_sunElevation = 0.85f; // radians above the horizon
+    float m_sunElevation = 0.85f; // radians above the horizon (when the sun is held still)
     float m_sunAzimuth = 0.6f;
+    // Day and night (docs/TOWNS.md): the hour was m_dayHour at frame time m_dayAt. The server's
+    // WorldTime sets it; offline it starts at game.json's day.start_hour (or --time). --sun and the
+    // Debug window's sliders hold the sun still instead.
+    DayClock m_dayClock;
+    double m_dayHour = 8.0, m_dayAt = 0.0;
+    bool m_sunFixed = false;
+    double hourOfDay() const { return m_dayClock.advance(m_dayHour, m_frameTime - m_dayAt); }
     bool m_wireframe = false;
     float m_fov = 70.0f;
 
@@ -315,6 +328,8 @@ private:
     std::array<float, 240> m_frameMs{};
     size_t m_frameIndex = 0;
     float m_fps = 0.0f;
+    VideoMemory m_vram;    // Debug window, GPU memory: refreshed twice a second while it shows
+    u64 m_vramAtMs = 0;
 
     // Benchmark (--bench seconds): fly a fixed route over POIs and record frame times.
     struct Bench
@@ -364,6 +379,7 @@ private:
 
     // Stage 7 models (ClientModels.cpp).
     std::unique_ptr<model::ModelLibrary> m_models;
+    std::optional<model::ModelAtlas> m_modelAtlas;
     std::unique_ptr<vfs::FileWatcher> m_modelWatch;
     double m_nextModelPoll = 0.0;
     bool m_useModels = true; // --box-avatars draws the Stage 3 boxes
@@ -372,6 +388,7 @@ private:
     std::vector<u8> m_firstPersonMask;
     std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_partMats; // gear parts' node matrices
     std::unordered_map<std::string, std::string> m_modelIcons; // slot icon key -> UI image name
+    std::unordered_map<std::string, std::string> m_itemIcons;  // item texture key -> UI image name
     double m_lastAnimTime = 0.0;
     u32 m_modelReloads = 0;
 
@@ -479,6 +496,7 @@ private:
     std::vector<PlacedStamp> m_audioPlacements; // POIs around the player, for stamp music zones
     std::vector<audio::StampArea> m_audioStamps;
     glm::vec2 m_audioStampsAt{1e9f};
+    u64 m_audioWorldResets = ~0ull; // m_audioStamps name stamps the generator owns: list again after a world reset
     std::vector<model::Animator::Fired> m_animEvents; // scratch for animate()
 
     // Particle effects (ClientVfx.cpp). Null when off.
@@ -543,9 +561,14 @@ private:
         bool dirty = true, inDungeon = false;
         i32 ceiling = INT32_MAX;      // dungeons: blocks at or above this are cut away
         const ClientWorld* world = nullptr;
-        u64 seed = 0;
+        u64 seed = 0, worldResets = 0; // a reset world drops `pois` (town parts point into the old generator)
         ColumnCoord poiCentre{INT32_MIN, INT32_MIN};
         std::vector<PlacedStamp> pois;
+        // The town the player stands in (docs/TOWNS.md): its name titles the map, and walking in
+        // shows it as a banner.
+        std::string town, townKind;
+        u64 townRegion = ~0ull;        // town region of the square the player was last in
+        double townBanner = 0.0;       // the banner shows until then
     } m_map;
 };
 

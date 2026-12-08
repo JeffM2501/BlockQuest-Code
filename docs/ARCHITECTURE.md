@@ -41,7 +41,8 @@ shared/bq/
   schema/   Voxel, Chunk (compact storage), Stamp, Entity (EnTT components), Definitions
   world/    WorldCoords (+ VoxelSampler), VoxelShapes (shape geometry), BlockRegistry
   worldgen/ Noise, WorldGenData, TerrainShaper, StampLibrary (+ layer cooker), StampPlacer,
-            WorldGenerator, WorldPreview
+            WorldGenerator, WorldPreview, TownData (town types, themes), TownPlanner (sites and
+            sandboxed Lua layouts; TOWNS.md)
   mesh/     ChunkMesher (greedy + shape templates + AO + sky visibility)
   physics/  VoxelCollision, CharacterController
   sim/      GameServer (authoritative session; GameServerItems: actions, inventory/stats/appearance
@@ -57,7 +58,7 @@ shared/bq/
             (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
             instances, face texture atlas), AvatarAnim (model / clip library, clip choice,
             per-avatar animator), ModelIcon (CPU item pictures) (Stage 7)
-  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument: the
+  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument, TownDocument: the
             Editor's documents, headless and tested (Stage 7)
   audio/    AudioDecoder (WAV), Mixer (voices, buses, fades, 3D), AudioEngine (the sound manager:
             events, sound cache, streamed music), AudioDefs, MusicZones (AUDIO.md)
@@ -83,7 +84,7 @@ clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks
 tools/cooker/ the asset cooker (Stage 6A)
 tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),
             EditorTool, StampTool (the Stamp Builder), ModelTool (the Model Builder), AnimTool
-            (the Animation Editor), VfxTool (the VFX tab), Tools (file helpers), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
+            (the Animation Editor), VfxTool (the VFX tab), TownTool (the Town tab), Tools (file helpers), EditorDraw, Gizmo, SelfTest (--selftest, --dump, --import)
 tests/      doctest suites (+ TestWorld.h fixed content for golden tests)
 ```
 
@@ -102,7 +103,8 @@ loopback tests and the Stage 2 headless bot harness reuse the real networking co
   interest. The server decides which chunk columns each client has (see [NETCODE.md](NETCODE.md)).
 - **Client** renders, predicts its own movement (replayed against server snapshots), and
   interpolates everyone else. It generates terrain locally only for columns the server announces,
-  verified by hash. It runs Lua only for UI/VFX hooks (Stage 3+).
+  verified by hash. It runs Lua only for UI/VFX hooks (Stage 3+), and for town layouts, which are
+  worldgen: both sides run them identically ([ADR-0030](decisions/ADR-0030-town-layouts-in-lua-on-both-sides.md)).
 - **Content agreement:** both sides load `assets:/data` and `assets:/stamps` through the VFS. The
   client sends the content hash in `ClientHello`, and the server rejects any mismatch
   (`ContentMismatch`). With the same seed and content, both generate the same world (ADR-0006).
@@ -113,7 +115,9 @@ Voxel meshing, chunk streaming, collision, and replication stay in C++. Lua (san
 `io`/`os`/`package`/`debug`, text chunks only) covers high-level gameplay: item effects, abilities,
 AI behaviours, and dungeon triggers. Since Stage 3 the server runs gameplay scripts through
 `ScriptHost` (events and item/affix hooks, see [SCRIPTING.md](SCRIPTING.md)), with instruction
-and memory limits so a bad script can't stall a tick.
+and memory limits so a bad script can't stall a tick. Town layout scripts are the one place
+worldgen calls Lua: a fresh, closed state per town, run on a chunk worker the first time the
+town is needed ([TOWNS.md](TOWNS.md#the-sandbox-and-its-limits)).
 
 Background work (chunk generation, meshing) runs on `JobSystem` workers. Jobs only read immutable,
 shared data (`shared_ptr<const ColumnData>`, the const generator) and hand results back through a

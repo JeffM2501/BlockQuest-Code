@@ -111,7 +111,7 @@ the Cooker and the tests:
    database, with the same rule (`progression`, `classes`, `abilities`, `statuses`, `creatures`,
    `spawn_tables`).
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
-6. `stamps/**`, then `data/dungeons`
+6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts)
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash
@@ -376,7 +376,7 @@ five minutes:
 <!-- example: assets:/data/blocks/core.json#iron_ore -->
 ```json
 { "id": 25, "name": "iron_ore", "climbable": true, "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
-  "textures": { "all": "stone_generic_ore_crystalline" },
+  "textures": { "all": "iron_ore" },
   "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true,
               "depleted": "stone", "regrow_seconds": 300 } }
 ```
@@ -839,6 +839,13 @@ To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id 
   walks a layout offline.
 - **Layouts and encounters:** [DUNGEONS.md](DUNGEONS.md).
 
+**Towns** (`assets/data/towns/types/<id>.town.json`, `assets/data/towns/scripts/*.lua`): a town
+type names its biomes, radius, walls and required districts, and a Lua layout script that places
+`town_part` stamps around roads and plazas. The script runs sandboxed and seeded, so client and
+server build the same town. Parts are stamps of type `town_part` with a `district`. Use the
+Editor's Town tab to edit types and see layouts; `--spawn-town <type>` starts beside one. See
+[TOWNS.md](TOWNS.md).
+
 **Water** is a block with `"render": "liquid"` (5.1). Lakes and streams come from the
 `water` settings in `world.json` and the biomes' `lake_weight` and `stream_weight` (8.2). In
 stamps, water is placed like any block; keep it walled in, or the Problems panel warns that it
@@ -904,6 +911,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
 | `breath_seconds` | 10 | 1–255: air under water before drowning starts ([WATER.md](WATER.md#breath-and-drowning)) |
 | `stamina` | | `sprint_per_second` 6, `climb_per_second` 12, `hang_per_second` 6 (0–1000), `recover_fraction` 0.2 (0–1) ([CLIMBING.md](CLIMBING.md#stamina-costs)) |
+| `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
 | `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
@@ -923,7 +931,9 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
   entrance_max_depth, max_entrances, min_height, spawn_clearance}`, and
   `water {enabled, block, lake_bed, stream_bed, lake_region, lake_chance, lake_radius, lake_depth,
   lake_max_relief, rim_width, stream_region, stream_chance, spring_min_height, stream_max_length,
-  stream_width, bank_width}` ([WATER.md](WATER.md#world-generation)).
+  stream_width, bank_width}` ([WATER.md](WATER.md#world-generation)), and
+  `roads {enabled, block, biome_blocks, half_width, band, max_grade, town_links, town_reach, poi_types,
+  poi_reach, bridge_min_width, max_bridge, clearance, deck, rail, pier}` ([WORLDGEN.md](WORLDGEN.md#roads)).
 - **`data/worldgen/biomes.json`**, per biome: `name`, `climate`, `base_height`, `roll_amp`,
   `detail_amp`, `ridge_amp`, `surface`, `subsurface`, `subsurface_depth`, `tree_density`,
   `tree_log`, `tree_leaves`, `lake_weight`, `stream_weight`, `neighbors`, `stream_width`,

@@ -19,9 +19,22 @@ namespace
 
 struct Tri
 {
-    glm::vec3 p[3]; // view space (x right, y up, z toward the viewer)
-    glm::vec3 rgb;  // 0..1, shaded
+    glm::vec3 p[3];  // view space (x right, y up, z toward the viewer)
+    glm::vec2 uv[3]; // atlas UV when textured
+    glm::vec3 rgb;   // 0..1, shaded
+    bool textured = false;
 };
+
+glm::vec2 rotateUv(glm::vec2 uv, u8 rot)
+{
+    switch (rot & 3u)
+    {
+        case 1: return {1.0f - uv.y, uv.x};
+        case 2: return {1.0f - uv.x, 1.0f - uv.y};
+        case 3: return {uv.y, 1.0f - uv.x};
+        default: return uv;
+    }
+}
 
 glm::vec3 unpackRgb(u32 c)
 {
@@ -31,7 +44,7 @@ glm::vec3 unpackRgb(u32 c)
 
 } // namespace
 
-std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconView view)
+std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconView view, const ModelAtlas* atlas)
 {
     if (size <= 0) return {};
     glm::vec3 eyeDir = glm::normalize(glm::vec3(0.75f, 0.55f, -1.0f));
@@ -70,10 +83,30 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
             {
                 Tri tri;
                 const PrimVertex& v0 = mesh.vertices[mesh.indices[t]];
-                for (int k = 0; k < 3; ++k) tri.p[k] = glm::vec3(viewMat * world * glm::vec4(mesh.vertices[mesh.indices[t + static_cast<size_t>(k)]].pos, 1.0f));
                 const u32 face = std::min<u32>(v0.face, static_cast<u32>(kFaceCount - 1));
                 const u32 base = n.slot == MaterialSlot::Fixed ? n.faceColor[face] : part.slotColors[static_cast<size_t>(n.slot)];
                 if ((base & 0xFFu) == 0) continue; // fully transparent face
+                glm::vec4 rect(0.0f);
+                const FaceTexture& ft = n.faceTexture[face];
+                if (atlas && atlas->size > 0 && ft.texture >= 0 && static_cast<size_t>(ft.texture) < m.textures.size())
+                {
+                    if (auto rit = atlas->rects.find(m.textures[static_cast<size_t>(ft.texture)]); rit != atlas->rects.end())
+                    {
+                        const glm::vec4 r = rit->second;
+                        rect = {r.x + ft.uv.x * r.z, r.y + ft.uv.y * r.w, ft.uv.z * r.z, ft.uv.w * r.w};
+                        tri.textured = true;
+                    }
+                }
+                for (int k = 0; k < 3; ++k)
+                {
+                    const PrimVertex& vk = mesh.vertices[mesh.indices[t + static_cast<size_t>(k)]];
+                    tri.p[k] = glm::vec3(viewMat * world * glm::vec4(vk.pos, 1.0f));
+                    if (tri.textured)
+                    {
+                        const glm::vec2 uv = rotateUv(vk.uv, ft.rotation);
+                        tri.uv[k] = {rect.x + uv.x * rect.z, rect.y + uv.y * rect.w};
+                    }
+                }
                 const glm::vec3 nw = glm::normalize(normalMat * v0.normal);
                 const float shade = 0.5f + 0.5f * std::max(0.0f, glm::dot(nw, light)) + 0.08f * std::max(0.0f, nw.y);
                 tri.rgb = glm::min(unpackRgb(base) * shade, glm::vec3(1.0f));
@@ -127,8 +160,18 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                 const float z = (w0 * a.z + w1 * b.z + w2 * c.z) * inv;
                 const size_t idx = static_cast<size_t>(y * big + x);
                 if (z <= depth[idx]) continue;
+                glm::vec3 rgb = t.rgb;
+                if (t.textured && atlas)
+                {
+                    const glm::vec2 uv = (w0 * t.uv[0] + w1 * t.uv[1] + w2 * t.uv[2]) * inv;
+                    const i32 tx = std::clamp(static_cast<i32>(uv.x * static_cast<float>(atlas->size)), 0, atlas->size - 1);
+                    const i32 ty = std::clamp(static_cast<i32>(uv.y * static_cast<float>(atlas->size)), 0, atlas->size - 1);
+                    const size_t o = static_cast<size_t>(ty * atlas->size + tx) * 4u;
+                    if (atlas->rgba[o + 3] < 128) continue;
+                    rgb *= glm::vec3(atlas->rgba[o], atlas->rgba[o + 1], atlas->rgba[o + 2]) / 255.0f;
+                }
                 depth[idx] = z;
-                color[idx] = glm::vec4(t.rgb, 1.0f);
+                color[idx] = glm::vec4(rgb, 1.0f);
             }
     }
 

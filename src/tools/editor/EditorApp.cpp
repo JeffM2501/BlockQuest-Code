@@ -98,6 +98,7 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<ModelTool>());
     m_tools.push_back(std::make_unique<AnimTool>());
     m_tools.push_back(std::make_unique<VfxTool>());
+    m_tools.push_back(std::make_unique<TownTool>(*m_content));
     m_tools[0]->newDocument();
     return true;
 }
@@ -277,15 +278,19 @@ void EditorApp::drawGrid(const glm::mat4& viewProj, glm::vec2 size)
 
 // A panel with no saved settings (new since the layout was saved) is docked beside an older one,
 // instead of floating over the view.
-void EditorApp::dockNewWindows()
+void EditorApp::dockNewWindows(unsigned dockspace)
 {
-    static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"}};
+    static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
+        {"Town layout", "Outliner"}, {"Town type", "Node"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
         const ImGuiWindowSettings* s = ImGui::FindWindowSettingsByID(ImHashStr(beside));
         if (s && s->DockId) ImGui::DockBuilderDockWindow(window, s->DockId);
     }
+    // The Town tab's map is 2D: it takes the middle (the 3D view, which that tab doesn't use).
+    if (!ImGui::FindWindowSettingsByID(ImHashStr("Town map")))
+        if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Town map", central->ID);
 }
 
 // Files and the tool palettes on the left, properties on the right, the viewport in between.
@@ -305,9 +310,10 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID leftTop = ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.3f, nullptr, &leftBottom);
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
-    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout"}) ImGui::DockBuilderDockWindow(w, leftBottom);
     for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    ImGui::DockBuilderDockWindow("Town map", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
              "Pixel painter", "Key", "Events", "Emitter"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
@@ -325,7 +331,7 @@ void EditorApp::frame(float dt)
     if (!m_newWindowsDocked)
     { // panels added since imgui.ini was saved join the dock node of a panel the layout already has
         m_newWindowsDocked = true;
-        dockNewWindows();
+        dockNewWindows(dockspace);
     }
     // Centre the 3D view in the space the docked panels leave free.
     if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace); central && central->Size.x > 1.0f && central->Size.y > 1.0f)

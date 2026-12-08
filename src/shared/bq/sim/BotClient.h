@@ -121,6 +121,7 @@ public:
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
     const net::DuelState& duel() const { return m_duel; }
+    const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
     u64 gold() const { return m_character ? m_character->gold : 0; }
     std::vector<net::NetId> knownCreatures() const;
     std::optional<glm::vec3> positionOf(net::NetId id) const;
@@ -194,6 +195,7 @@ private:
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;
     net::DuelState m_duel;
+    std::optional<net::WorldTime> m_worldTime;
     std::optional<glm::vec3> m_goal;
     u8 m_heldButtons = 0, m_pulseButtons = 0;
     u32 m_lastServerTick = 0;

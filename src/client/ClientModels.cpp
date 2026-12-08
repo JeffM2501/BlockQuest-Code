@@ -3,12 +3,14 @@
 #include "ClientApp.h"
 #include "bq/core/Log.h"
 #include "bq/model/ModelIcon.h"
+#include "bq/render/AtlasPacker.h"
 #include "bq/sim/GameServer.h"
 
 #include <glm/gtc/matrix_transform.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace bq::client
 {
@@ -37,13 +39,17 @@ void ClientApp::initModels()
     m_useModels = !m_cli.has("box-avatars");
     m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs);
     std::string err;
-    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err)) m_renderer.setModelAtlas(*atlas);
+    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err))
+    {
+        if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
+    }
     else if (!err.empty()) BQ_LOG_WARN("model", "model textures: {}", err);
 #if !defined(BQ_SHIPPING)
     m_modelWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_modelWatch->watchDirectory("assets:/models", ".bqmodel");
     m_modelWatch->watchDirectory("assets:/animations", ".bqanim");
     m_modelWatch->watchDirectory("assets:/textures/models", ".png");
+    m_modelWatch->watchDirectory("assets:/textures/items", ".png");
     m_modelWatch->startBackground();
 #endif
 }
@@ -60,8 +66,12 @@ void ClientApp::pollModels(double now)
     m_partMats.clear();
     m_models->clear();
     m_modelIcons.clear();
+    m_itemIcons.clear();
     std::string err;
-    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err)) m_renderer.setModelAtlas(*atlas);
+    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err))
+    {
+        if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
+    }
     ++m_modelReloads;
     BQ_LOG_INFO("model", "hot reload: {} file(s) changed ({})", changed.size(), changed.front());
 }
@@ -125,7 +135,8 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
     const model::Model& body = *ea.anim.model();
     if (m_modelDraw.draws.size() + body.nodes.size() + 48 > kMaxModelInstances) return false;
     const auto& mats = ea.anim.matrices();
-    model::appendModel(m_modelDraw, body, mats, world, slots, nullptr, tint, only);
+    const model::ModelAtlas* atlas = m_modelAtlas ? &*m_modelAtlas : nullptr;
+    model::appendModel(m_modelDraw, body, mats, world, slots, atlas, tint, only);
     if (!look) return true;
     // Gear parts on the body's sockets, in the crafted material's colour.
     const ItemDatabase& db = m_content.items;
@@ -146,7 +157,7 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
             const std::vector<glm::mat4>& partMats = pit->second;
             auto colors = pm->slotColors;
             colors[static_cast<size_t>(model::MaterialSlot::Material)] = scaleColor(mat->color, glow);
-            model::appendModel(m_modelDraw, *pm, partMats, world * model::socketMatrix(*socket, mats), colors, nullptr, tint);
+            model::appendModel(m_modelDraw, *pm, partMats, world * model::socketMatrix(*socket, mats), colors, atlas, tint);
         }
     }
     return true;
@@ -206,6 +217,7 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
 {
     if (!m_useModels) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 1024);
     if (auto it = m_modelIcons.find(key); it != m_modelIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
     // Every part of one piece of gear is built at the same socket's origin, so they assemble
     // where they stand.
@@ -228,10 +240,41 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
     if (!icon.empty())
     {
         constexpr i32 kIconSize = 64;
-        const auto pixels = model::renderModelIcon(icon, kIconSize, view);
+        const model::ModelAtlas* atlas = m_modelAtlas ? &*m_modelAtlas : nullptr;
+        const auto pixels = model::renderModelIcon(icon, kIconSize, view, atlas);
         if (!pixels.empty() && m_ui.setImagePixels("model_icon:" + key, kIconSize, kIconSize, pixels.data())) name = "model_icon:" + key;
     }
     m_modelIcons[key] = name;
+    return name;
+}
+
+std::string ClientApp::itemIcon(const std::string& id, u32 tint)
+{
+    if (id.empty()) return {};
+    const std::string key = tint == 0xFFFFFFFFu ? id : std::format("{}:{:08x}", id, tint);
+    if (auto it = m_itemIcons.find(key); it != m_itemIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
+    std::string name;
+    if (auto bytes = m_assets.vfs.read("assets:/textures/items/" + id + ".png"))
+    {
+        if (auto img = decodePng(*bytes, id))
+        {
+            std::vector<u8> pixels = std::move(img->rgba);
+            if (tint != 0xFFFFFFFFu)
+            {
+                const u32 tr = (tint >> 24) & 0xFFu, tg = (tint >> 16) & 0xFFu, tb = (tint >> 8) & 0xFFu;
+                for (size_t i = 0; i + 3 < pixels.size(); i += 4)
+                {
+                    if (pixels[i + 3] == 0) continue;
+                    if (pixels[i] <= 40 && pixels[i + 1] <= 40 && pixels[i + 2] <= 40) continue; // keep dark ink outline
+                    pixels[i] = static_cast<u8>((pixels[i] * tr + 127u) / 255u);
+                    pixels[i + 1] = static_cast<u8>((pixels[i + 1] * tg + 127u) / 255u);
+                    pixels[i + 2] = static_cast<u8>((pixels[i + 2] * tb + 127u) / 255u);
+                }
+            }
+            if (m_ui.setImagePixels("item_icon:" + key, img->width, img->height, pixels.data())) name = "item_icon:" + key;
+        }
+    }
+    m_itemIcons[key] = name;
     return name;
 }
 

@@ -105,6 +105,23 @@ struct Creature
     u32 instance = 0;                // realm it belongs to (dungeon encounters)
     std::string room;                // dungeon room tag ("" = overworld)
     net::NetId summoner = 0;         // spawned by a script (bq.spawnCreature): removed when the encounter resets
+    bool folk = false;               // a townsfolk walker: has a FolkWalker component (docs/TOWNS.md)
+};
+
+// A pedestrian or farm worker (docs/TOWNS.md, "Townsfolk"): walks its town's TownLife graph.
+struct FolkWalker
+{
+    u64 town = 0;                 // key of its TownLife on the server
+    int farm = -1;                // farm workers: index into TownLife::farms (-1 = pedestrian)
+    float workStart = 7.0f, workEnd = 19.0f;
+    std::vector<u32> route;       // graph points still to walk, the next first
+    glm::vec3 goal{0.0f};         // where it is walking now (a graph point, or a spot in its field)
+    bool walking = false;
+    bool working = false;         // farm workers: the shift they are on (fields by day, town by night)
+    double waitUntil = 0.0;       // standing still until then
+    double lastProgress = 0.0;    // last time it got closer to its goal
+    float bestDistance = 1e9f;
+    int failures = 0;             // goals given up in a row
 };
 
 // A creature that comes back after it dies (arena, later POI spawners in Stage 5).

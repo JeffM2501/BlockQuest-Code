@@ -295,7 +295,7 @@ i32 StampLibrary::maxReach() const
     i32 reach = 0;
     for (const auto& s : m_stamps)
     {
-        if (s.meta.isDungeonRoom()) continue; // never placed in the overworld
+        if (!s.meta.isStandalonePoi()) continue; // dungeon rooms and town parts: never placed alone
         // Rotations swap x/z, so use the larger of the two; half-diagonal is conservative.
         const i32 half = (std::max(s.meta.size.x, s.meta.size.z) + 1) / 2 + 1;
         reach = std::max(reach, half + s.meta.blend.levelingRadius);

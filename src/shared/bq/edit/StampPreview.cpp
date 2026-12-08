@@ -80,17 +80,20 @@ std::string TerrainPreview::build(const StampState& stamp, const WorldGenData& w
         if (biomeIndex < 0) return "unknown biome '" + opts.biome + "'";
     }
     const int wantRotation = ((opts.rotation % 4) + 4) % 4;
+    m_worldgen = std::make_unique<WorldGenData>(worldgen);
+    m_worldgen->params.towns.enabled = false;
 
     for (int pass = 0; pass < 2 && !m_placement; ++pass)
     {
-        // A library holding only this stamp, eligible everywhere (or in the asked biome). Dungeon
-        // rooms are previewed as ordinary POIs.
+        // A library holding only this stamp, eligible everywhere (or in the asked biome).
         CookedStamp cooked;
         cooked.meta = stamp.meta;
         cooked.meta.size = stamp.body.size;
         cooked.body = stamp.body;
-        if (cooked.meta.isDungeonRoom()) cooked.meta.type = "ruin";
+        // Dungeon rooms and town parts are previewed as ordinary POIs.
+        if (!cooked.meta.isStandalonePoi()) cooked.meta.type = "ruin";
         cooked.meta.room.reset();
+        cooked.meta.town.reset();
         cooked.meta.placement.weight = 1.0f;
         cooked.meta.placement.biomes.clear();
         if (!opts.biome.empty()) cooked.meta.placement.biomes.push_back(opts.biome);
@@ -99,7 +102,7 @@ std::string TerrainPreview::build(const StampState& stamp, const WorldGenData& w
             if (auto id = blocks.find(cooked.meta.blend.foundationBlock)) cooked.foundationId = *id;
         m_library = StampLibrary{};
         m_library.add(std::move(cooked));
-        m_generator = std::make_unique<WorldGenerator>(opts.seed, worldgen, blocks, m_library);
+        m_generator = std::make_unique<WorldGenerator>(opts.seed, *m_worldgen, blocks, m_library);
 
         // Spiral outwards from region (0, 0) for the first placement with the asked rotation.
         const auto& placer = m_generator->placer();

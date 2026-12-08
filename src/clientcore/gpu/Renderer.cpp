@@ -46,12 +46,14 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
         return false;
     }
     m_driver = SDL_GetGPUDeviceDriver(m_device);
+    if (const char* name = SDL_GetStringProperty(SDL_GetGPUDeviceProperties(m_device), SDL_PROP_GPU_DEVICE_NAME_STRING, nullptr))
+        m_deviceName = name;
     if (!SDL_ClaimWindowForGPUDevice(m_device, window))
     {
         BQ_LOG_ERROR("gpu", "SDL_ClaimWindowForGPUDevice failed: {}", SDL_GetError());
         return false;
     }
-    BQ_LOG_INFO("gpu", "SDL_GPU device ready: driver '{}'", m_driver);
+    BQ_LOG_INFO("gpu", "SDL_GPU device ready: driver '{}' on '{}'", m_driver, m_deviceName);
     setVsync(vsync);
 
     if (!createPipelines(vfs)) return false;

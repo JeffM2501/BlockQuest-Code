@@ -25,7 +25,7 @@ namespace
 
 using ojson = nlohmann::ordered_json;
 
-constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "room", "palette", "layers", "body_file"};
+constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "room", "town", "palette", "layers", "body_file"};
 
 // Palette characters after a block's own initial. Space (keep) and '.' (air) are reserved.
 constexpr std::string_view kPaletteChars =
@@ -253,6 +253,14 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
         ojson doors = ojson::array();
         for (const auto& d : m.room->doors) doors.push_back({{"pos", ivec(d.pos)}, {"dir", orientName(d.dir)}});
         j["room"] = {{"role", m.room->role}, {"doors", doors}};
+    }
+    if (m.town)
+    {
+        ojson t = {{"district", m.town->district}};
+        if (!m.town->tags.empty()) t["tags"] = m.town->tags;
+        if (!m.town->biomes.empty()) t["biomes"] = m.town->biomes;
+        if (m.town->underground) t["underground"] = true;
+        j["town"] = t;
     }
     auto extra = ojson::parse(st.extraJson, nullptr, false);
     if (extra.is_object())

@@ -25,3 +25,11 @@ rebuild (hundreds of chunks), and the vertex format is a compact two-word layout
 - One atlas limits us to about (8192 / 32)² = 65k tiles; plenty for now. Larger tiles would need
   a texture array instead (a later change, contained in the packer and shader).
 - Server and content hash are unaffected by textures: they're presentation only.
+
+## Addendum: texture variants (2026-12)
+
+Variants (`<id>~N.png`, [TEXTURES.md](../TEXTURES.md#variants)) keep the decision: meshes still
+carry only the material, and the shader picks a variant per block cell. The lookup buffer grows
+by one entry per extra variant per face, appended after the `material × 8` table, and the base
+entry's `flags` gains the variant count and the index of those entries. No mesh or vertex format
+change, and hot reload still only rewrites the buffer.

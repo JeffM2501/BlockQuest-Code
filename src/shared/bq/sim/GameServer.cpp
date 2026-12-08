@@ -85,6 +85,7 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     m_host.onValidateHello = [this](const net::ConnectedClient& c)
     { return validateHello(c); };
     m_rngState = seed ^ 0xC0FFEE5EEDull;
+    m_clockHour = DayClock::wrap(m_cfg.startHour >= 0.0 ? m_cfg.startHour : content.config.day.startHour);
     openDatabase();
     loadWorld();
     initGameplay();
@@ -192,6 +193,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
     {
         realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
         onSocialJoin(it->second);
+        sendWorldTime(c.clientId);
     }
 }
 

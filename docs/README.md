@@ -36,6 +36,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [WATER.md](WATER.md) | Lakes and streams, the water levels, server flow, swimming, breath and drowning, drawing water |
 | [CLIMBING.md](CLIMBING.md) | Climbable blocks, climbing controls and movement, stamina costs for sprinting and climbing, exhaustion, the stats that change them |
 | [STAMPS.md](STAMPS.md) | POI stamp files (text layers, palette, binary bodies, markers), placement, terrain blending |
+| [TOWNS.md](TOWNS.md) | Towns and cities: town types, districts and parts, themes, Lua layout scripts and the `ctx` API, the sandbox, founding sites, levelling with many parts, underground towns |
 | [TEXTURES.md](TEXTURES.md) | The runtime block atlas, face resolution, hot reload |
 | [RENDERING_GRADE.md](RENDERING_GRADE.md) | The HDR scene target and the colour grade pass: exposure, contrast, saturation, tone curve, gamma; `grading.json` |
 | [PERSISTENCE.md](PERSISTENCE.md) | The game database, accounts and keys, region files, saving, backups |
@@ -67,12 +68,12 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | Doc | What it covers |
 |---|---|
 | [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md) | Primitive models and keyframe clips: nodes, slots, sockets, sets, easing, events, the Animator, how the game picks and plays clips, the starter set, the editing core |
-| [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor: layout, every control and flag, files, undo, the self-test |
+| [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor: layout, every control and flag, files, undo, the Town tab, the self-test |
 | [GAME_UI.md](GAME_UI.md) | The game UI kit: screens and theme JSON, binding from C++, input, scale, offline screenshots |
 
 ## History
 
-- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0029), the why behind
+- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0030), the why behind
   the big choices.
 - [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
   (Stages 0–8).

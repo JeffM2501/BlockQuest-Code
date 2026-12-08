@@ -77,6 +77,7 @@ public:
 private:
     struct Sampler;
     StampLibrary m_library;
+    std::unique_ptr<WorldGenData> m_worldgen; // the content's, with towns off (their parts aren't in m_library)
     std::unique_ptr<WorldGenerator> m_generator;
     std::optional<PlacedStamp> m_placement;
     std::unordered_map<ChunkCoord, Chunk, ChunkCoordHash> m_generated;

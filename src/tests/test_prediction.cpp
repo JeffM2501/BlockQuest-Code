@@ -279,6 +279,25 @@ TEST_CASE("Dodge moves 4.5 m, respects its cooldown and stamina; block halves sp
     }
     CHECK((b.position.x - s.position.x) == doctest::Approx((a.position.x - s.position.x) * kBlockSpeedFactor).epsilon(0.05));
 
+    // Exhausted (no sprinting) still flies fast: flying costs no stamina. On foot it walks.
+    MoveLimits exhausted;
+    exhausted.canSprint = false;
+    net::InputCommand sprintWalk = walk, sprintFly = walk;
+    sprintWalk.buttons = net::kButtonSprint;
+    sprintFly.buttons = net::kButtonSprint | net::kButtonFly;
+    CharacterState fly = s, flyTired = s, foot = s, footTired = s;
+    for (int i = 0; i < 30; ++i)
+    {
+        applyCommand(fly, sprintFly, world, params, true);
+        applyCommand(flyTired, sprintFly, world, params, true, exhausted);
+        applyCommand(foot, walk, world, params, false);
+        applyCommand(footTired, sprintWalk, world, params, false, exhausted);
+    }
+    CHECK(flyTired.flying);
+    CHECK(flyTired.position.x == doctest::Approx(fly.position.x));
+    CHECK(flyTired.position.x - s.position.x > 2.0f * (foot.position.x - s.position.x));
+    CHECK(footTired.position.x == doctest::Approx(foot.position.x));
+
     // Immobile (dead / stunned / rooted): no walking, jumping or dodging.
     MoveLimits stuck;
     stuck.immobile = true;

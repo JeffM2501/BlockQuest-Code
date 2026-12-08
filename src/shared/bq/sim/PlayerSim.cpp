@@ -48,7 +48,7 @@ void applyCommand(CharacterState& state, const net::InputCommand& cmd, const Vox
         state.dodgeSteps = 0;
     }
     in.canClimb = limits.canClimb && !limits.immobile;
-    if (!limits.canSprint) in.sprint = false;
+    if (!limits.canSprint && !state.flying) in.sprint = false; // flying fast costs no stamina
     if (cmd.buttons & net::kButtonBlock)
     {
         in.sprint = false;

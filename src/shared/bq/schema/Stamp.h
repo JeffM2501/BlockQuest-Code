@@ -64,6 +64,16 @@ struct RoomInfo
     std::vector<RoomDoor> doors;
 };
 
+// Town parts (type "town_part", docs/TOWNS.md): which district a part belongs to, free tags the
+// layout scripts filter on, and the biomes whose towns may use it (empty = any).
+struct TownPartInfo
+{
+    std::string district; // temple, market, crafting, farm, guild, guard, wall, house, ...
+    std::vector<std::string> tags;
+    std::vector<std::string> biomes;
+    bool underground = false; // carved into rock: no leveling, no foundation skirt
+};
+
 struct StampMeta
 {
     std::string id;
@@ -74,7 +84,11 @@ struct StampMeta
     StampPlacementRules placement;
     std::vector<StampMarker> markers;
     std::optional<RoomInfo> room; // dungeon rooms only
+    std::optional<TownPartInfo> town; // town parts only
     bool isDungeonRoom() const { return type == "dungeon_room"; }
+    bool isTownPart() const { return type == "town_part"; }
+    // Placed on its own as an overworld POI (not a dungeon room or a town part).
+    bool isStandalonePoi() const { return !isDungeonRoom() && !isTownPart(); }
 };
 
 struct StampBody

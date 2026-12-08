@@ -65,16 +65,32 @@ std::optional<AtlasLayout> packAtlas(std::vector<TileImage> tiles, i32 maxSize, 
 // Scan assets:/textures/blocks/**.png through the VFS and pack.
 std::optional<AtlasLayout> buildBlockAtlas(const vfs::Vfs& vfs, i32 maxSize, std::string* error = nullptr);
 
-// One lookup entry per (material, face): float4 {u0, v0, tileUV, flags}.
-inline constexpr float kLookupTextured = 1.0f;  // flags bit 0: has a texture (else debug colour)
-inline constexpr float kLookupCutout = 2.0f;    // flags bit 1: alpha-tested sprite (cross plants)
+// One lookup entry per (material, face): float4 {u0, v0, tileUV, flags}. `flags` is a small
+// integer stored as a float (exact up to 2^24):
+//   bit 0      textured (else the debug colour)
+//   bit 1      cutout: alpha-tested sprite (cross plants)
+//   bits 2..5  variant count - 1 (texture variants, docs/TEXTURES.md)
+//   bits 6..   index of the first extra variant entry (only when there are variants)
+// Variants: tiles named "<id>~2", "<id>~3", ... next to "<id>" are alternatives the shader picks
+// per block cell. Their entries are appended after the (material, face) table, one per extra
+// variant, in order (~2 first); a variant entry carries only the textured/cutout bits.
+inline constexpr float kLookupTextured = 1.0f;
+inline constexpr float kLookupCutout = 2.0f;
+inline constexpr i32 kMaxTextureVariants = 16;
+inline constexpr i32 kLookupVariantShift = 2;
+inline constexpr i32 kLookupStartShift = 6;
+inline constexpr char kVariantSeparator = '~';
 struct AtlasLookupEntry
 {
     float u0 = 0, v0 = 0, scale = 0, flags = 0;
 };
-// Index = material * kTextureFaces + face. Unknown texture ids map to the missing tile and add a
-// warning to `warnings`.
+// Index = material * kTextureFaces + face, then the variant entries. Unknown texture ids map to the
+// missing tile and add a warning to `warnings`.
 std::vector<AtlasLookupEntry> buildAtlasLookup(const std::vector<BlockDef>& defs, const AtlasLayout& atlas,
     std::vector<std::string>* warnings = nullptr);
+
+// Variant tiles of `id` in the atlas: "<id>~2", "<id>~3", ... up to the first gap (at most
+// kMaxTextureVariants - 1). Their tile indices, in order.
+std::vector<i32> textureVariants(const AtlasLayout& atlas, const std::string& id);
 
 } // namespace bq

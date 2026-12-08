@@ -47,6 +47,8 @@ bool ServerApp::init()
         BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x} ({:.0f} ms)", m_worldSeed, pois.size(),
             placementDigest(pois), secondsSince(t0) * 1000.0);
         for (const auto& p : pois) BQ_LOG_DEBUG("world", "  {}", describePlacement(p));
+        for (const auto& t : townsAround(*m_previewGen, 0, 0, 1024))
+            BQ_LOG_INFO("world", "  town {} ({}) at {}, {}: {} parts", t->site.name, t->site.def->id, t->site.centerX, t->site.centerZ, t->parts.size());
     }
     if (m_cli.has("gen-preview")) return true; // no networking needed for the preview
 
@@ -89,6 +91,8 @@ bool ServerApp::init()
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.debugPaths = m_cli.has("debug-paths");
     gc.devVendors = m_cli.has("dev-vendors");
+    if (m_cli.has("time")) gc.startHour = std::clamp(std::stod(m_cli.getOr("time", "8")), 0.0, 23.99); // the hour the clock starts at
+    gc.townFolk = !m_cli.has("no-townsfolk");
 #endif
 #if !defined(BQ_SHIPPING)
     gc.scriptHotReload = !m_cli.has("no-hot-reload");
@@ -123,7 +127,14 @@ int ServerApp::writeGenPreview()
     const i32 radius = m_cli.getIntOr("radius", 1024);
     const i32 mpp = m_cli.getIntOr("preview-scale", 2);
     const auto t0 = Clock::now();
-    const auto img = renderWorldPreview(*m_previewGen, 0, 0, radius, mpp);
+    // --preview-center x,z (default the origin), e.g. a town's centre from the startup log.
+    i32 cx = 0, cz = 0;
+    if (auto c = m_cli.get("preview-center"); c && c->find(',') != std::string::npos)
+    {
+        cx = std::stoi(c->substr(0, c->find(',')));
+        cz = std::stoi(c->substr(c->find(',') + 1));
+    }
+    const auto img = renderWorldPreview(*m_previewGen, cx, cz, radius, mpp);
     std::string name = m_cli.getOr("gen-preview", "");
     if (name.empty()) name = "world_preview.png";
     const auto out = m_assets.paths.cacheRoot / "debug" / name;
@@ -133,7 +144,15 @@ int ServerApp::writeGenPreview()
         BQ_LOG_ERROR("server", "could not write {}", out.string());
         return 1;
     }
-    const auto pois = placementsAround(*m_previewGen, 0, 0, radius);
+    const auto pois = placementsAround(*m_previewGen, cx, cz, radius);
+    const auto towns = townsAround(*m_previewGen, cx, cz, radius);
+    for (const auto& t : towns)
+        BQ_LOG_INFO("world", "  town {} ({}) at {}, {}: {} parts, {}", t->site.name, t->site.def->id, t->site.centerX, t->site.centerZ, t->parts.size(),
+            t->log.empty() ? std::string() : t->log.back());
+    // A close-up preview (a town or two) prints each layout script's log: the tuning loop for town scripts.
+    if (towns.size() <= 2)
+        for (const auto& t : towns)
+            for (const auto& line : t->log) BQ_LOG_INFO("world", "    {}: {}", t->site.def->id, line);
     std::map<std::string, int> byType;
     for (const auto& p : pois) ++byType[p.stamp->meta.id];
     for (const auto& [id, n] : byType) BQ_LOG_INFO("world", "  {} x {}", n, id);

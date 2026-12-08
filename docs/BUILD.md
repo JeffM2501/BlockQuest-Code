@@ -46,10 +46,12 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
 `--dev-commands` (Character window Dev buttons: levels, class reset, return to spawn, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
+`--time H` (Dev: start the day clock at hour H, 0–24) `--no-townsfolk` (Dev: towns get no pedestrians or farm workers)
 `--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: the two merchants near spawn)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
-[--preview-scale m/px]` (write a map to `cache/debug/` and exit) `--assets DIR` `--cache DIR` `--log debug`
+[--preview-scale m/px] [--preview-center x,z]` (write a map to `cache/debug/` and exit; the log lists
+the towns in view, and their scripts' logs when there are one or two) `--assets DIR` `--cache DIR` `--log debug`
 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
@@ -57,9 +59,9 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit; `--map-at X,Z` centres its minimap)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
-`--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave [x,y,z]` (in the nearest cave, or standing in that cell)
+`--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave [x,y,z]` (in the nearest cave, or standing in that cell) `--spawn-town ID|any` (offline: at the nearest town of that type within 4 km, where its script puts visitors) `--only-town ID` (offline: every town is that type, in any biome; the Editor's Town tab Test in game) `--spawn-lift M` (start M metres up, flying: overhead screenshots)
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)
-`--first-person` (third person is the default) `--first-person-arms` (draw the arms and held weapon in first person; off by default, so first person shows nothing of the player) `--sun RADIANS` `--yaw/--pitch DEG` `--hide-overlay` (no F1 stats strip) `--debug-window` (open the F3 Debug window) `--auto-walk` (walk forward on its own, turning slowly; with `--log debug`, frames over 25 ms are logged with a per-section breakdown) `--auto-climb` (hold Space and W: climb the wall ahead, [CLIMBING.md](CLIMBING.md)) `--hide-ui` (the world alone) `--no-audio` `--no-music` `--volume` / `--music-volume` / `--sfx-volume` / `--ui-volume` / `--ambient-volume 0..1` ([AUDIO.md](AUDIO.md))
+`--first-person` (third person is the default) `--first-person-arms` (draw the arms and held weapon in first person; off by default, so first person shows nothing of the player) `--sun RADIANS` (hold the sun still at that elevation) `--time H` (offline: start the day clock at hour H; connected, the server's clock wins) `--yaw/--pitch DEG` `--hide-overlay` (no F1 stats strip) `--debug-window` (open the F3 Debug window) `--auto-walk` (walk forward on its own, turning slowly; with `--log debug`, frames over 25 ms are logged with a per-section breakdown) `--auto-climb` (hold Space and W: climb the wall ahead, [CLIMBING.md](CLIMBING.md)) `--hide-ui` (the world alone) `--no-audio` `--no-music` `--volume` / `--music-volume` / `--sfx-volume` / `--ui-volume` / `--ambient-volume 0..1` ([AUDIO.md](AUDIO.md))
 `--hidden` (no window shown) `--screenshot FILE.png` (one frame, a second before `--quit-after`, else at 5 s) `--screenshot-at S` (take it after S seconds) `--box-avatars` (the Stage 3 boxes instead of models) `--open-ui` (Dev: open inventory and crafting) `--bench SECONDS [--bench-out FILE]`
 `--bench-observe SECONDS [--bench-min-players N] [--bench-summary FILE]` (connected: orbit the bot crowd at spawn)
 `--particles off|low|medium|high` (particle budget, [VFX.md](VFX.md#budget-and-quality)) `--vfx NAME [--vfx-every S] [--vfx-tint #RRGGBB] [--vfx-radius R] [--vfx-ahead M]` (play an effect in front of the player)
@@ -133,7 +135,9 @@ In the inventory: drag to move, shift-drag to split, right-click for a menu (add
 place, for placeables; equip/unequip; split stack).
 **F1** shows a small stats strip in the top-left corner (FPS, position and biome, RTT); it is on
 by default. **F3** opens the **Debug** window, which holds every debug readout and option, in
-collapsible sections: the frame graph and uncapped FPS; the player (position, chunk, the targeted
+collapsible sections: the frame graph and uncapped FPS; **GPU memory** (the GPU, the VRAM this process
+uses against the budget the OS gives it, shared system memory, and the chunk mesh pages; the VRAM
+figures come from DXGI, so they count Vulkan's allocations too, and refresh twice a second); the player (position, chunk, the targeted
 block, fly); **Dev commands** (servers with `--dev-commands`: levels, return to spawn, reset class,
 spawn a creature in front of you); world streaming and GPU stats; the network panel; the nearest POI
 with its markers and Prev / Next / Spawn jumps; view settings (view radius, sun, FOV, wireframe,

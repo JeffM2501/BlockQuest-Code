@@ -129,6 +129,7 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | ChooseSpec | 43 | strs: specialization at its unlock level (v6) |
 | SetLevel / ResetClass | 44 / 45 | ints: level / —; Dev servers (v6) |
 | ReturnToSpawn | 48 | back to the world spawn point, leaving a dungeon; Dev servers (v9, no version bump: older servers answer "unknown action") |
+| SetTimeOfDay | 49 | ints: hour, minute: set the world clock (everyone gets `WorldTime`); Dev servers (v12) |
 
 Every action gets exactly one `ActionResult`. Inventory, stats and appearance changes follow in
 the same tick. Ids in `EntityAppearance` are 32-bit FNV-1a hashes of the item data ids
@@ -197,6 +198,7 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 | `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × {u8 bag slot, u16 count (0 = all)} (yours only; the count since v9), u8 accepted` |
 | `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1)` |
 | `DuelState` | 66 | Control, duellists | `u8 phase (none, incoming, outgoing, countdown, active), str opponent, u16 opponentEntity, f32 centre[3], f32 radius, f32 timeLeft` |
+| `WorldTime` | 67 | Control, everyone (v12) | `f32 hour (0..24), f32 dayMinutes (real minutes per day, 0 = stopped)`: on joining and when the clock jumps; clients run the clock between ([TOWNS.md](TOWNS.md#day-and-night)) |
 
 Slot contents use the `InventoryUpdate` encoding (`writeSlotContent`).
 
@@ -260,3 +262,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 8 | 6A | account keys in the hello and `NameTaken` / `AlreadyOnline`; chat, parties, trade, vendors, duels (messages 60-66, actions 50-82); gold in `CharacterState` |
 | 9 | 6B | trades offer part of a stack: (slot, count) pairs in `TradeOffer`, a count per slot in `TradeState`; actions may carry 24 ints |
 | 10 | water | `breath` and `maxBreath` at the end of `SelfVitals` (the snapshot header grows by 2 bytes) |
+| 12 | towns | `WorldTime` (67): the day and night clock |

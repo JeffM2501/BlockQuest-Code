@@ -15,6 +15,24 @@ and draws them.
 - Other sizes are skipped with a warning (the 16×32 tall plants are skipped today). Faces that
   use a missing or skipped texture show the **magenta/black checker** (tile 0).
 
+## Variants
+
+Any texture can have **variants**: `<id>~2.png`, `<id>~3.png`, ... in the same folder, up to 16
+in all (`<id>` itself is the first). Blocks keep naming `<id>`; the game picks one variant per
+block cell from a hash of its position, so a field of grass or a cliff of stone doesn't repeat one
+tile. Variants run to the first gap: with `~2` and `~4` but no `~3`, only `~2` is used.
+
+- Paint them by hand like any texture, or derive them:
+  `python code/tools/texvariants/make_variants.py` makes the shipped set (stone, dirt, grass, sand,
+  gravel, snow, cobblestone, mud, limestone, granite, basalt, farmland) from the base tiles with
+  a symmetry the texture allows, a wrap-around shift and a light pixel reshuffle. Pass
+  `id:symmetry:count` (symmetry `any`, `flip` for textures with a horizontal grain, `sides` for
+  ones with a top edge, `fixed`) for others.
+- Derived files carry a `bq-variant` PNG text chunk. The script overwrites only those, and
+  `--clean` deletes only those, so a hand-painted `~N` is never touched. Re-run it after changing
+  a base texture.
+- Each variant is one more tile in the atlas.
+
 ## Mapping textures to blocks
 
 A block definition's `textures` object maps face keys to ids. The most specific key wins:
@@ -45,8 +63,12 @@ use their texture on two crossed quads with alpha cutout.
   tiles is an error, not a silent drop.
 - 4 mip levels (16 → 2 px per tile), box-filtered.
 - Sampling: nearest for magnification (crisp pixels), linear between mips.
-- A lookup buffer maps `material × 8 + face` to `{u0, v0, scale, flags}` (textured, cutout).
+- A lookup buffer maps `material × 8 + face` to `{u0, v0, scale, flags}`.
   Faces: east 0, west 1, top 2, bottom 3, south 4, north 5, slope 6, cross 7.
+- `flags` is an integer held in a float: bit 0 textured, bit 1 cutout, bits 2–5 the variant
+  count − 1, bits 6 and up the index of the face's first extra variant entry. Those entries follow
+  the `material × 8` table, one per extra variant (`~2` first), and carry only bits 0–1. Water's
+  shader reads only bits 0–1, so water never varies.
 
 ## In the shader (`voxel.frag.hlsl`)
 
@@ -57,6 +79,8 @@ use their texture on two crossed quads with alpha cutout.
   in quarters).
 - Opaque blocks blend the texture over the debug colour by the texture's alpha; cross plants
   discard transparent texels.
+- A face with variants picks one with a per-cell hash of its own (not the brightness one), so all
+  faces of one block cell use the same variant number.
 
 ## Hot reload (Dev client)
 

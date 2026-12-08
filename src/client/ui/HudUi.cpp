@@ -299,7 +299,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
             ui::Node& sn = *bar->children[static_cast<size_t>(i)];
             const BarSlot& slot = (*m_game.bar)[static_cast<size_t>(i)];
             u32 color = 0;
-            std::string name, desc, icon;
+            std::string name, desc, icon, image;
             bool usable = true;
             std::string corner;
             float cd = 0.0f;
@@ -328,6 +328,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
                     color = d->color;
                     name = d->name;
                     icon = d->icon;
+                    image = itemIcon(d->id);
                     desc = "Click to arm it, then left click the ground to place it (shift: keep placing).";
                 }
                 const u32 count = m_game.haveInventory ? m_game.inv.count(slot.id) : 0;
@@ -359,6 +360,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
                 }
             }
             sn.icon = icon;
+            sn.image = image;
             // Icons fade when unusable; swatches (no icon) darken as before.
             sn.color = !color ? 0 : !icon.empty() ? ((opaque(color) & 0xFFFFFF00u) | (usable ? 0xFFu : 0x55u)) :
                                                     opaque(color, usable ? 1.0f : 0.4f);

@@ -8,6 +8,7 @@
 
 #include <glm/vec3.hpp>
 
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -15,6 +16,9 @@
 
 namespace bq
 {
+
+class TownPlanner;
+struct TownMound;
 
 struct WorldMarker
 {
@@ -31,6 +35,10 @@ struct PlacedStamp
     i32 minX = 0, minZ = 0;     // world x/z of the rotated footprint's min corner
     i32 sizeX = 0, sizeZ = 0;   // rotated footprint size
     i32 groundY = 0;            // terrain surface height under the stamp (top solid cell = groundY - 1)
+    bool level = true;          // false: an underground town part (no leveling, no foundation skirt)
+    u64 key = 0;                // unique POI id; 0 = derived from the region (ordinary POIs)
+
+    u64 poiKey() const { return key != 0 ? key : (static_cast<u64>(static_cast<u32>(regionX)) << 32) | static_cast<u32>(regionZ); }
 
     i32 baseY() const { return groundY - stamp->meta.anchor.y; } // world y of stamp layer 0
     i32 levelingRadius() const { return stamp->meta.blend.levelingRadius; }
@@ -51,14 +59,22 @@ class StampPlacer
 {
 public:
     StampPlacer(u64 seed, const TerrainShaper& shaper, const StampLibrary& library);
+    ~StampPlacer();
 
     i32 regionSize() const { return m_regionSize; }
     i32 regionOf(i32 w) const { return floorDiv(w, m_regionSize); }
 
-    // The POI in a region, if any. Cached and thread-safe.
+    // The POI in a region, if any (ordinary POIs only; towns cover whole regions). Cached and
+    // thread-safe.
     std::optional<PlacedStamp> placementInRegion(i32 rx, i32 rz) const;
-    // All POIs whose footprint + leveling band may touch the given world rectangle (inclusive).
+    // All POIs whose footprint + leveling band may touch the given world rectangle (inclusive):
+    // ordinary POIs by region (z, then x), then the parts of every town touching it.
     std::vector<PlacedStamp> placementsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const;
+    // Town roads and plazas touching the rectangle (docs/TOWNS.md).
+    std::vector<struct TownRoad> roadsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const;
+    // Town hills (ctx.mound) whose reach touches the rectangle.
+    std::vector<TownMound> moundsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const;
+    const TownPlanner& towns() const { return *m_towns; }
 
 private:
     std::optional<PlacedStamp> compute(i32 rx, i32 rz) const;
@@ -70,6 +86,38 @@ private:
     i32 m_margin;
     mutable std::mutex m_mutex;
     mutable std::unordered_map<u64, std::optional<PlacedStamp>> m_cache;
+    std::unique_ptr<TownPlanner> m_towns;
 };
+
+// Terrain height at a column after POI leveling: each placement whose band reaches it pulls the
+// natural height `h` toward its ground. Inside a footprint the ground is exact; where several bands
+// overlap (town parts) they blend by weight. Sets *noRamps when a stamp without ramps reaches it.
+float levelHeight(float h, const std::vector<PlacedStamp>& placements, i32 x, i32 z, bool* noRamps = nullptr);
+
+// A hill a town script asks for (ctx.mound, docs/TOWNS.md): the ground over the rectangle rises to
+// at least `top`, and falls away beyond it at about `slope` metres per metre (steepening, with a
+// little noise). It only ever adds ground. With an open side, the hill is cut away in front of that
+// side (flaring out), so a gate built into it keeps its face clear; with a `floor`, the cut holds an
+// approach: 2 m level with the floor, then a ramp down to the land (1 in 3, narrowing).
+struct TownMound
+{
+    i32 x1 = 0, z1 = 0, x2 = 0, z2 = 0; // inclusive
+    float top = 0.0f;
+    float slope = 0.8f;
+    int open = -1;                      // 0 N (-z), 1 E (+x), 2 S (+z), 3 W (-x); -1 none
+    std::optional<float> floor;         // the approach's height in front of the open side
+    u64 seed = 0;
+    // How far beyond the rectangle the hill can reach (its slope has fallen 48 m by then).
+    i32 reach() const;
+    // The hill's height at a column centre (no noise inside the rectangle).
+    float heightAt(float x, float z) const;
+    // Is the column in front of the open side (inside the cut)? Sets *approach to the approach's
+    // height there (-inf without a floor).
+    bool cuts(float x, float z, float* approach = nullptr) const;
+};
+
+// The land with the hills over it: the natural height `h` (after levelling) raised to the highest
+// mound, blended softly, except inside any mound's cut.
+float applyMounds(float h, const std::vector<TownMound>& mounds, i32 x, i32 z);
 
 } // namespace bq

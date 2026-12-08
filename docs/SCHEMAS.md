@@ -96,7 +96,7 @@ Channels: 0 position, 1 rotation (4 floats, a quaternion), 2 scale. Easing: 0 st
 ## JSON definitions (`schema/Definitions.h`)
 
 **`data/game.json`** (name, protocol, port, players, tick rate, seed, `network`, `load_test`,
-`player_model`, `player_stats`) is listed field by field in
+`player_model`, `player_stats`, `day`) is listed field by field in
 [ENGINEERING_GUIDE.md, 8.1](ENGINEERING_GUIDE.md#81-gamejson), and **`data/blocks/*.json`** in
 [5.1](ENGINEERING_GUIDE.md#51-block-types). Block ids are 0–4094 (0 = air, 4095 is the stamp
 "keep" sentinel); a block's `textures` keys resolve to `BlockDef::faceTextures` (most specific

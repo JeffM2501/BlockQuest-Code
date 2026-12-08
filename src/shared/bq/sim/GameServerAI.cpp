@@ -390,6 +390,10 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
             }
         }
     }
+    else if (cr.folk)
+    {
+        if (canMove) moving = tickFolk(c, cr, in, now); // townsfolk walk their town (GameServerTowns.cpp)
+    }
     else if (!def.dummy && (cr.evading || flatDistance(c.position, cr.home) > 1.0f) && (def.patrolRadius <= 0.0 || cr.evading))
     {
         if (canMove || cr.evading) moving = steerCreature(c, cr, cr.home, 0.8f, in, now);

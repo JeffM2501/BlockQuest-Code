@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <format>
 #include <fstream>
 #include <sstream>
 
@@ -363,6 +364,14 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             const glm::vec3 at = p.sim.state.position + yawForward(p.sim.yaw) * 4.0f + glm::vec3(0.0f, 0.5f, 0.0f);
             spawnCreatureAt(realmOf(p), *def, at, p.sim.yaw + 3.14159265f, -1);
             return done(a, "Spawned " + def->name);
+        }
+        case net::ActionKind::SetTimeOfDay:
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const int h = a.intAt(0), mi = a.intAt(1);
+            if (h < 0 || h > 23 || mi < 0 || mi > 59) return fail(a, "Time must be 0:00 to 23:59");
+            setHourOfDay(static_cast<double>(h) + static_cast<double>(mi) / 60.0);
+            return done(a, std::format("It is now {:02}:{:02}", h, mi));
         }
         case net::ActionKind::ReturnToSpawn:
         {

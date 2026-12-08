@@ -126,9 +126,10 @@ void ClientApp::updateAudio(double now)
     if (!dungeon && m_world)
     {
         const glm::vec2 here(m_player.position.x, m_player.position.z);
-        if (glm::distance(here, m_audioStampsAt) > kStampRequery)
+        if (glm::distance(here, m_audioStampsAt) > kStampRequery || m_audioWorldResets != m_world->resets())
         {
             m_audioStampsAt = here;
+            m_audioWorldResets = m_world->resets();
             m_audioPlacements = placementsAround(m_world->generator(), static_cast<i32>(here.x), static_cast<i32>(here.y), static_cast<i32>(kStampQueryRadius));
             m_audioStamps.clear();
             for (const auto& p : m_audioPlacements)

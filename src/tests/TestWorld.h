@@ -89,6 +89,7 @@ struct TestWorld
         hills.ridgeAmp = 20.0f;
         data.biomes = {plains, hills};
         data.params.water.enabled = withWater;
+        data.params.roads.enabled = false; // no towns here anyway; the test blocks have no road blocks
         std::string err;
         REQUIRE(data.resolve(blocks, &err));
 

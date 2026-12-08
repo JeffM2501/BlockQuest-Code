@@ -147,6 +147,9 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::DuelState:
             if (auto m = net::decodeDuelState(p)) m_duel = *m;
             break;
+        case net::MessageType::WorldTime:
+            if (auto m = net::decodeWorldTime(p)) m_worldTime = *m;
+            break;
         case net::MessageType::Snapshot:
             if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick))
             {

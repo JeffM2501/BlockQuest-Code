@@ -77,6 +77,9 @@ public:
     u64 seed() const { return m_seed; }
     // The overworld generator (biomes, POIs), also while in a dungeon.
     const WorldGenerator& generator() const { return *m_generator; }
+    // Counts reset(): placements taken from generator() (town parts point into its caches) are
+    // stale once it changes.
+    u64 resets() const { return m_resets; }
     const DungeonGenerator* dungeon() const { return m_dungeon.get(); }
 
     // Per frame: request/unload columns around `focus`, collect job results, schedule meshing.
@@ -139,6 +142,7 @@ private:
     void clearColumns();
     u64 m_seed = 0;
     u64 m_epoch = 0;
+    u64 m_resets = 0;
     i32 m_viewRadius = 12;
 
     std::unordered_map<ColumnCoord, std::shared_ptr<const ColumnData>, ColumnCoordHash> m_columns;

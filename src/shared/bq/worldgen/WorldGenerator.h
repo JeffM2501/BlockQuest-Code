@@ -1,7 +1,7 @@
 #pragma once
 // Seed-based, deterministic chunk generation:
-//   natural terrain (TerrainShaper) -> POI leveling (StampPlacer) -> lakes and streams
-//   (WaterPlanner) -> surface shaping with partial blocks and ramps -> water fill -> caves
+//   natural terrain (TerrainShaper) -> POI leveling (StampPlacer) -> road grading (RoadPlanner) ->
+//   lakes and streams (WaterPlanner) -> surface shaping with partial blocks and ramps -> water fill -> caves
 //   (CavePlanner: only systems that reach the surface) ->
 //   trees -> stamp voxels + foundation skirts.
 // generateColumn() is pure and thread-safe: the result depends only on the seed, the content and
@@ -9,6 +9,7 @@
 #include "bq/schema/Chunk.h"
 #include "bq/worldgen/CavePlanner.h"
 #include "bq/worldgen/ColumnSource.h"
+#include "bq/worldgen/RoadPlanner.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/StampPlacer.h"
 #include "bq/worldgen/TerrainShaper.h"
@@ -41,7 +42,7 @@ public:
     // The y of the top water cell at a column (its surface is 7/8 of the way up it), or kNoWater.
     i32 waterLevelAt(i32 x, i32 z) const;
     bool wetAt(i32 x, i32 z) const override;
-    // POI-levelled height before lakes and streams (what the water planner shapes).
+    // POI-levelled, road-graded height before lakes and streams (what the water planner shapes).
     float landHeight(i32 x, i32 z) const;
     int biomeAt(i32 x, i32 z) const { return m_shaper.biomeAt(static_cast<float>(x), static_cast<float>(z)); }
 
@@ -49,11 +50,16 @@ public:
     const TerrainShaper& shaper() const { return m_shaper; }
     const StampPlacer& placer() const { return m_placer; }
     const WaterPlanner& water() const { return m_water; }
+    const RoadPlanner& roads() const { return m_roads; }
     const CavePlanner& caves() const { return m_caves; }
     const WorldGenData& data() const { return m_data; }
     const BlockRegistry& blocks() const { return m_blocks; }
 
 private:
+    // POI leveling, town hills (ctx.mound), town streets, then overworld road grading (POI ground
+    // keeps its level), at a column.
+    float shapeLand(float natural, const std::vector<PlacedStamp>& placements, const std::vector<TownMound>& mounds,
+        const std::vector<TownRoad>& streets, const RoadPlanner::Area& roads, i32 x, i32 z, bool* noRamps, float* roadEdge) const;
     // The terrain a cave region is planned against (CavePlanner::SurfaceFn).
     void caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface& out) const;
     void shapeSurface(i32 gn, const std::vector<float>& height, const std::vector<int>& biome, const std::vector<u8>& wet,
@@ -67,6 +73,7 @@ private:
     TerrainShaper m_shaper;
     StampPlacer m_placer;
     WaterPlanner m_water;
+    RoadPlanner m_roads;
     CavePlanner m_caves;
     u64 m_seedTrees, m_seedFeatures;
 };

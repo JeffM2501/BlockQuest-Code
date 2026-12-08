@@ -1,6 +1,7 @@
 #pragma once
 // Data-driven definitions loaded from assets/data/*.json. Stage 0 covers loading + validation;
 // gameplay use arrives in later stages. See docs/SCHEMAS.md.
+#include "bq/core/DayClock.h"
 #include "bq/core/Types.h"
 #include "bq/schema/Voxel.h"
 
@@ -48,6 +49,7 @@ struct GameConfig
     LoadTestTargets loadTest;
     std::string playerModel = "humanoid"; // Stage 7: assets:/models/<id>.bqmodel for every player
     double breathSeconds = 10.0;          // air under water before drowning starts (WATER.md)
+    DayClock day;                         // game.json "day": { "minutes", "start_hour" } (docs/TOWNS.md)
     // Stamina spent moving (game.json "stamina"; docs/CLIMBING.md). Per second, before the
     // sprint_cost / climb_cost stats; regeneration pauses while paying.
     struct StaminaConfig

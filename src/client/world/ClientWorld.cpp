@@ -58,6 +58,7 @@ void ClientWorld::reset(u64 seed)
     m_jobs.waitIdle();
     m_seed = seed;
     m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
+    ++m_resets;
     m_dungeon.reset();
     m_source = m_generator.get();
     clearColumns();

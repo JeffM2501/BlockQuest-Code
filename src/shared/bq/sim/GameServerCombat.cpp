@@ -5,6 +5,7 @@
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
+#include "bq/worldgen/Noise.h"
 
 #include <glm/geometric.hpp>
 
@@ -405,6 +406,13 @@ void GameServer::tickCombat(double now, u32 tick)
     m_pathBudget = kPathsPerTick;
     if (m_cfg.combatArena && !m_arenaPlaced) placeCombatArena();
     if (tick % 10 == 0) activatePoiSpawners();
+    // The day and night clock starts with the first tick; clients hear it now and then.
+    if (m_clockAt < 0.0) m_clockAt = now;
+    if (now >= m_nextTimeSync)
+    {
+        m_nextTimeSync = now + 60.0;
+        for (const auto& [clientId, _] : m_players) sendWorldTime(clientId);
+    }
 
     // Players: position, stance and stamina from their simulation.
     for (auto& [_, p] : m_players)
@@ -500,7 +508,7 @@ void GameServer::tickCombat(double now, u32 tick)
 
 // ---- breath -----------------------------------------------------------------------------------
 
-// Sprinting and climbing cost stamina (docs/CLIMBING.md). Paying pauses regeneration: the drain
+// Sprinting and climbing cost stamina (docs/CLIMBING.md); flying fast is free. Paying pauses regeneration: the drain
 // adds the regen rate back, so the net loss is the cost alone. Reaching 0 exhausts the player
 // (no sprinting or grabbing walls, and a climb lets go) until recover_fraction of max is back.
 void GameServer::tickMoveStamina(Player& p, Combatant& c, double dt)
@@ -508,7 +516,7 @@ void GameServer::tickMoveStamina(Player& p, Combatant& c, double dt)
     const auto& cfg = m_content.config.stamina;
     MoveEffort effort = MoveEffort::None;
     if (p.sim.climbing()) effort = p.sim.climbMoving() ? MoveEffort::Climb : MoveEffort::Hang;
-    else if (p.sim.sprinting() && !c.exhausted && glm::length(glm::vec2(p.sim.state.velocity.x, p.sim.state.velocity.z)) > 0.5f)
+    else if (p.sim.sprinting() && !p.sim.state.flying && !c.exhausted && glm::length(glm::vec2(p.sim.state.velocity.x, p.sim.state.velocity.z)) > 0.5f)
         effort = MoveEffort::Sprint;
     c.exhausted = payMoveStamina(c.vitals, c.exhausted, effort, c.stats,
         {cfg.sprintPerSecond, cfg.climbPerSecond, cfg.hangPerSecond, cfg.recoverFraction}, dt);
@@ -632,11 +640,11 @@ void GameServer::activatePoiSpawners()
     for (const auto& [_, p] : m_players)
     {
         if (p.realm != kOverworld) continue;
+        activateTowns(p.sim.state.position);
         const i32 x = floorToInt(p.sim.state.position.x), z = floorToInt(p.sim.state.position.z);
         for (const auto& ps : m_generator->placer().placementsTouching(x - 96, z - 96, x + 96, z + 96))
         {
-            const u64 key = (static_cast<u64>(static_cast<u32>(ps.regionX)) << 32) | static_cast<u32>(ps.regionZ);
-            if (!m_activePois.insert(key).second) continue;
+            if (!m_activePois.insert(ps.poiKey()).second) continue; // town parts have their own keys
             const int group = m_nextGroup++;
             size_t before = world.spawners.size();
             for (const auto& m : ps.markers())
@@ -650,6 +658,16 @@ void GameServer::activatePoiSpawners()
                 if (m.type == StampMarkerType::NpcAnchor && m_content.items.vendor(m.tag))
                 { // Stage 6A merchants
                     spawnVendor(world, m.tag, glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), 0.0f);
+                    continue;
+                }
+                if (m.type == StampMarkerType::NpcAnchor)
+                { // Towns: a guard, priest or other NPC creature that only stands there (docs/TOWNS.md)
+                    const CreatureDef* def = m_content.combat.creature(m.tag);
+                    if (!def || !def->npc) continue;
+                    const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
+                    const float yaw = static_cast<float>(gen::mix64(ps.poiKey() ^ static_cast<u64>(m.pos.x * 31 + m.pos.z)) % 6283u) / 1000.0f;
+                    if (const net::NetId id = spawnCreatureAt(world, *def, at, yaw, -1))
+                        if (Combatant* c = combatantOf(id)) c->npc = true;
                     continue;
                 }
                 if (m.type != StampMarkerType::MobSpawn || !m_cfg.poiCreatures) continue;

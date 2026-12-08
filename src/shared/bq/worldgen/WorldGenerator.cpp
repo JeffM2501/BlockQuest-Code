@@ -2,6 +2,7 @@
 
 #include "bq/world/Water.h"
 #include "bq/worldgen/Noise.h"
+#include "bq/worldgen/TownPlanner.h"
 
 #include <algorithm>
 #include <array>
@@ -39,20 +40,31 @@ struct ColumnBuffer
 } // namespace
 
 WorldGenerator::WorldGenerator(u64 seed, const WorldGenData& data, const BlockRegistry& blocks, const StampLibrary& stamps)
-    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_water(seed, data, m_shaper, m_placer), m_caves(seed, data.params.caves, [this](i32 x0, i32 z0, i32 size, CavePlanner::Surface& out)
+    : m_seed(seed), m_data(data), m_blocks(blocks), m_shaper(seed, data), m_placer(seed, m_shaper, stamps), m_water(seed, data, m_shaper, m_placer), m_roads(data, m_shaper, m_placer, m_water), m_caves(seed, data.params.caves, [this](i32 x0, i32 z0, i32 size, CavePlanner::Surface& out)
 { caveSurface(x0, z0, size, out); }),
       m_seedTrees(gen::subSeed(seed, 0x7EE5)),
       m_seedFeatures(gen::subSeed(seed, 0xFEA7)) {}
 
+float WorldGenerator::shapeLand(float natural, const std::vector<PlacedStamp>& placements, const std::vector<TownMound>& mounds,
+    const std::vector<TownRoad>& streets, const RoadPlanner::Area& roads, i32 x, i32 z, bool* noRamps, float* roadEdge) const
+{
+    float h = applyMounds(levelHeight(natural, placements, x, z, noRamps), mounds, x, z);
+    float street = 0.0f;
+    h = gradeTownRoads(h, streets, placements, x, z, &street);
+    if (roadEdge) *roadEdge = 1e9f;
+    if (roads.segments.empty()) return h;
+    float poi = street; // town streets and POI ground keep their own height
+    for (const auto& p : placements) poi = std::max(poi, p.blendWeight(x, z));
+    const float edge = m_roads.apply(roads, x, z, h, poi);
+    if (roadEdge) *roadEdge = edge;
+    return h;
+}
+
 float WorldGenerator::landHeight(i32 x, i32 z) const
 {
-    float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
-    if (auto p = m_placer.placementInRegion(m_placer.regionOf(x), m_placer.regionOf(z)))
-    {
-        const float w = p->blendWeight(x, z);
-        if (w > 0.0f) h += (static_cast<float>(p->groundY) - h) * w;
-    }
-    return h;
+    const float h = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
+    return shapeLand(h, m_placer.placementsTouching(x, z, x, z), m_placer.moundsTouching(x, z, x, z), m_placer.roadsTouching(x, z, x, z),
+        m_roads.gather(x, z, x, z), x, z, nullptr, nullptr);
 }
 
 void WorldGenerator::caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface& out) const
@@ -65,6 +77,9 @@ void WorldGenerator::caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface&
     const size_t nn = static_cast<size_t>(n * n);
     const auto placements = m_placer.placementsTouching(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
     const auto waterArea = m_water.gather(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
+    const auto roadArea = m_roads.gather(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
+    const auto mounds = m_placer.moundsTouching(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
+    const auto streets = m_placer.roadsTouching(x0 - kPad, z0 - kPad, x0 + size + kPad - 1, z0 + size + kPad - 1);
     std::vector<float> height(nn);
     std::vector<int> biome(nn);
     std::vector<u8> wet(nn, 0), noRamps(nn, 0), poi(nn, 0);
@@ -74,15 +89,11 @@ void WorldGenerator::caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface&
             const i32 wx = x0 - kPad + gx, wz = z0 - kPad + gz;
             const size_t g = static_cast<size_t>(gz * n + gx);
             const auto smp = m_shaper.sample(static_cast<float>(wx), static_cast<float>(wz));
-            float h = smp.height;
+            bool flat = false;
+            float h = shapeLand(smp.height, placements, mounds, streets, roadArea, wx, wz, &flat, nullptr);
+            if (flat) noRamps[g] = 1;
             for (const auto& p : placements)
             {
-                const float w = p.blendWeight(wx, wz);
-                if (w > 0.0f)
-                {
-                    h += (static_cast<float>(p.groundY) - h) * w;
-                    if (!p.stamp->meta.blend.useRamps) noRamps[g] = 1;
-                }
                 if (p.distanceToFootprint(static_cast<float>(wx) + 0.5f, static_cast<float>(wz) + 0.5f) < static_cast<float>(p.levelingRadius()) + 3.0f) poi[g] = 1;
             }
             wet[g] = m_water.apply(waterArea, wx, wz, h) != kNoWater ? 1 : 0;
@@ -247,6 +258,9 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
 
     const auto placements = m_placer.placementsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
     const auto waterArea = m_water.gather(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    const auto roadArea = m_roads.gather(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    const auto mounds = m_placer.moundsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    const auto streets = m_placer.roadsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
     const WaterParams& wp = params.water;
 
     // ---- 1. Height grid with POI leveling ---------------------------------------------------
@@ -255,21 +269,18 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     std::vector<u8> nearPoi(kGrid * kGrid, 0), noRamps(kGrid * kGrid, 0);
     std::vector<i32> waterLevel(kGrid * kGrid, kNoWater);
     std::vector<WaterKind> waterKind(kGrid * kGrid, WaterKind::None);
+    std::vector<float> roadEdge(kGrid * kGrid, 1e9f); // metres from the nearest overworld road's edge (negative on it)
     for (i32 gz = 0; gz < kGrid; ++gz)
         for (i32 gx = 0; gx < kGrid; ++gx)
         {
             const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
             const auto s = m_shaper.sample(static_cast<float>(wx), static_cast<float>(wz));
-            float h = s.height;
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
+            bool flat = false;
+            float h = shapeLand(s.height, placements, mounds, streets, roadArea, wx, wz, &flat, &roadEdge[g]);
+            if (flat) noRamps[g] = 1;
             for (const auto& p : placements)
             {
-                const float w = p.blendWeight(wx, wz);
-                if (w > 0.0f)
-                {
-                    h += (static_cast<float>(p.groundY) - h) * w;
-                    if (!p.stamp->meta.blend.useRamps) noRamps[g] = 1;
-                }
                 const float d = p.distanceToFootprint(static_cast<float>(wx) + 0.5f, static_cast<float>(wz) + 0.5f);
                 if (d < static_cast<float>(p.levelingRadius()) + 3.0f) nearPoi[g] = 1;
             }
@@ -299,6 +310,8 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     std::vector<Voxel> shape;
     shapeSurface(kGrid, height, biome, wetGrid, noRamps, quarters, gentle, shape, surface);
 
+    auto inChunkCell = [](i32 lx, i32 lz)
+    { return lx >= 0 && lz >= 0 && lx < kChunkSize && lz < kChunkSize; };
     thread_local ColumnBuffer buf;
     buf.clear();
     std::vector<i32> topSolid(kChunkSize * kChunkSize);
@@ -441,6 +454,56 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                 while (top > kWorldMinY && buf.get(lx, top, lz).isEmpty()) --top;
             }
     }
+    // ---- 4b. Town roads and plazas: the top block takes the road's material (docs/TOWNS.md) -------
+    // Decided on the whole grid (margin too), so no tree root in the margin stands on a road.
+    const auto roads = m_placer.roadsTouching(bx - kMargin, bz - kMargin, bx + kChunkSize + kMargin, bz + kChunkSize + kMargin);
+    if (!roads.empty())
+        for (i32 gz = 0; gz < kGrid; ++gz)
+            for (i32 gx = 0; gx < kGrid; ++gx)
+            {
+                const size_t g = static_cast<size_t>(gz * kGrid + gx);
+                const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
+                const TownRoad* road = nullptr;
+                for (const auto& r : roads)
+                    if (r.covers(wx, wz))
+                    {
+                        road = &r;
+                        break;
+                    }
+                if (!road || wet(g)) continue;
+                nearPoi[g] = 1; // no trees, plants or ore on the road
+                const i32 lx = gx - kMargin, lz = gz - kMargin;
+                if (!inChunkCell(lx, lz)) continue;
+                const i32 top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
+                const Voxel v = buf.get(lx, top, lz);
+                if (v.isEmpty() || v.material() != biomes[static_cast<size_t>(biome[g])].surfaceId) continue; // only the ground itself
+                const auto& def = m_blocks.def(road->block);
+                const bool shapeOk = v.shape() == VoxelShape::Full || (v.shape() == VoxelShape::Partial ? def.allowPartial : def.allowRamp);
+                if (shapeOk) buf.set(lx, top, lz, Voxel::make(road->block, v.shape(), v.height(), v.orientation()));
+            }
+
+    // ---- 4c. Overworld roads (docs/WORLDGEN.md#roads): the ground on the road takes the road's block,
+    // except under water (fords) and under a bridge's deck. Nothing grows on or right beside them.
+    if (!roadArea.empty())
+        for (i32 gz = 0; gz < kGrid; ++gz)
+            for (i32 gx = 0; gx < kGrid; ++gx)
+            {
+                const size_t g = static_cast<size_t>(gz * kGrid + gx);
+                const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
+                const bool bridged = RoadPlanner::bridgeAt(roadArea, wx, wz) != nullptr;
+                if (roadEdge[g] < 1.5f || bridged) nearPoi[g] = 1;
+                if (bridged || roadEdge[g] > 0.0f || wet(g)) continue;
+                const i32 lx = gx - kMargin, lz = gz - kMargin;
+                if (!inChunkCell(lx, lz)) continue;
+                const i32 top = topSolid[static_cast<size_t>(lz * kChunkSize + lx)];
+                const Voxel v = buf.get(lx, top, lz);
+                if (v.isEmpty() || v.material() != biomes[static_cast<size_t>(biome[g])].surfaceId) continue; // only the ground itself
+                const MaterialId block = m_roads.blockFor(biome[g]);
+                const auto& def = m_blocks.def(block);
+                const bool shapeOk = v.shape() == VoxelShape::Full || (v.shape() == VoxelShape::Partial ? def.allowPartial : def.allowRamp);
+                if (shapeOk) buf.set(lx, top, lz, Voxel::make(block, v.shape(), v.height(), v.orientation()));
+            }
+
     // No trees on or right beside a cave mouth (decided on the grid, so chunks agree; entrances
     // stay inside their region, so a margin column in another region is never one).
     auto nearEntrance = [&](i32 wx, i32 wz)
@@ -562,6 +625,38 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
             }
     }
 
+    // ---- 5c. Bridges: a deck over the water and its banks, rails, and piers down to the ground -------
+    for (const auto& b : roadArea.bridges)
+    {
+        const auto& rp = params.roads;
+        const Bridge::Cells c = b.cells();
+        for (i32 along = c.along0; along <= c.along1; ++along)
+            for (i32 across = c.across0 - 1; across <= c.across1 + 1; ++across)
+            {
+                const i32 lx = (b.alongX() ? along : across) - bx, lz = (b.alongX() ? across : along) - bz;
+                if (!inChunk(lx, lz)) continue;
+                const bool rail = across < c.across0 || across > c.across1;
+                const bool end = along == c.along0 || along == c.along1;
+                // Clear the way over the deck: the banks (and what grows on them) may rise into it.
+                for (i32 y = b.deckY + 1; y <= b.deckY + 4; ++y) buf.set(lx, y, lz, Voxel::air());
+                buf.set(lx, b.deckY, lz, Voxel::make(rail ? rp.railId : rp.deckId));
+                if (rail)
+                {
+                    const bool post = end || (along - c.along0) % 3 == 0;
+                    buf.set(lx, b.deckY + 1, lz, post ? Voxel::make(rp.railId) : Voxel::make(rp.railId, VoxelShape::Partial, HeightLevel::Half));
+                }
+                // Stone piers under both ends, timber posts under the rails every 4 m: down to solid ground.
+                if (!end && !(rail && (along - c.along0) % 4 == 2)) continue;
+                const MaterialId m = end ? rp.pierId : rp.railId;
+                for (i32 y = b.deckY - 1; y > b.deckY - 24; --y)
+                {
+                    const Voxel v = buf.get(lx, y, lz);
+                    if (!v.isEmpty() && m_blocks.solid(v.material()) && v.shape() == VoxelShape::Full) break;
+                    buf.set(lx, y, lz, Voxel::make(m));
+                }
+            }
+    }
+
     // ---- 6. POI stamps + foundation skirts -------------------------------------------------
     for (const auto& p : placements)
     {
@@ -578,7 +673,7 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
                     if (v != kStampKeepVoxel) buf.set(lx, baseY + ly, lz, v);
                 }
                 const Voxel bottom = p.voxelAt(wx, baseY, wz);
-                if (bottom == kStampKeepVoxel || bottom.isEmpty() || !m_blocks.opaqueCube(bottom.material())) continue;
+                if (!p.level || bottom == kStampKeepVoxel || bottom.isEmpty() || !m_blocks.opaqueCube(bottom.material())) continue;
                 const MaterialId fm = p.stamp->foundationId != 0 ? p.stamp->foundationId : bottom.material();
                 for (i32 d = 1; d <= p.stamp->meta.blend.foundationDepth; ++d) buf.set(lx, baseY - d, lz, Voxel::make(fm));
             }

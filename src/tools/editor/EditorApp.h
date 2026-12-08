@@ -73,7 +73,7 @@ private:
     size_t m_tabShown = ~size_t(0); // the tab the tab bar shows; differs from m_active after openFile
     bool m_layoutChecked = false, m_resetLayout = false;
     void defaultLayout(unsigned dockspace, bool force);
-    void dockNewWindows();
+    void dockNewWindows(unsigned dockspace);
     bool m_newWindowsDocked = false;
     char m_saveAsName[260] = {};
     std::string m_status = "Ready";

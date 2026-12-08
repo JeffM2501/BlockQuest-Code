@@ -18,6 +18,7 @@
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
 #include "bq/sim/WaterFlow.h"
+#include "bq/worldgen/TownLife.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <entt/entt.hpp>
@@ -86,6 +87,9 @@ struct GameServerConfig
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
     bool devVendors = false;    // Dev / play tests: a general trader and a smith a few metres from world spawn
+    // Towns (docs/TOWNS.md).
+    bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
+    double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -163,6 +167,21 @@ public:
     std::vector<net::NetId> vendors() const;
     std::vector<net::NetId> creatures() const;
     EventBus& events() { return m_events; }
+    // Day and night (docs/TOWNS.md): the hour, 0..24. Setting it tells every client.
+    double hourOfDay() const;
+    void setHourOfDay(double hour);
+    // Townsfolk (tests, Dev): who walks where.
+    struct FolkInfo
+    {
+        net::NetId id = 0;
+        std::string town;
+        bool farmWorker = false;
+        bool working = false;  // farm workers: in their fields (day) rather than in town (night)
+        glm::vec3 position{0.0f};
+        glm::vec3 heading{0.0f}; // the point it is walking to (its own position when standing)
+    };
+    std::vector<FolkInfo> townFolk() const;
+    const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
 private:
@@ -409,6 +428,10 @@ private:
     // mob_spawn markers of overworld POIs near players become spawners, and their dungeon_portal
     // markers portals (once per POI).
     void activatePoiSpawners();
+    // Townsfolk (GameServerTowns.cpp).
+    void activateTowns(const glm::vec3& near);
+    bool tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double now);
+    void sendWorldTime(u32 clientId);
     // Dungeons (GameServerDungeons.cpp; docs/DUNGEONS.md).
     struct Portal { glm::vec3 centre{0.0f}; std::string dungeonId; };
     struct PortalGroup
@@ -442,6 +465,9 @@ private:
     // Spawners for one marker: `count` creatures from the spawn table around `pos`.
     void addMarkerSpawners(Realm& r, const SpawnTableDef& table, const glm::vec3& pos, int group, const std::string& room);
     std::unordered_set<u64> m_activePois; // placement regions whose spawners exist
+    std::unordered_map<u64, std::unique_ptr<TownLife>> m_townLife; // towns whose folk exist, by town region
+    double m_clockHour = 8.0, m_clockAt = -1.0; // the hour at server time m_clockAt (< 0: not started)
+    double m_nextTimeSync = 0.0;
     int m_nextGroup = 1;
     void sendCombatTraffic();
     // Who may hurt whom (docs/SOCIAL.md): creatures and players, and players in a duel with each

@@ -101,6 +101,8 @@ the values above; depth defaults to 1). See [WORLDGEN.md](WORLDGEN.md#biome-rule
   `wetAt()` say where the water is. Spawning uses `ColumnSource::dryNear()` to move players,
   creature spawners and merchants to the nearest dry ground.
 - The world preview (`scripts\world_preview.ps1`) draws water blue, darker where it's deep.
+- **Roads** cross streams on a bridge when the stream is wide enough, and ford narrower ones. They
+  keep off lakes. See [WORLDGEN.md](WORLDGEN.md#roads).
 
 **Saved worlds:** columns already saved keep their old ground, so a lake can end in a straight cut
 at the edge of a saved area. Start dev worlds afresh to see water everywhere.

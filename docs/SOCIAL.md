@@ -112,7 +112,13 @@ same XP, whether or not they hit it. Loot stays personal.
 **Where they are.** Merchants are NPC creatures standing at `npc_anchor` markers whose `tag` is a
 vendor id:
 - the outpost's trader;
-- the shrine's keeper.
+- the shrine's keeper;
+- in towns ([TOWNS.md](TOWNS.md#districts-and-parts)): the market stalls' general store, metal
+  merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers.
+
+An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guard`, `priest_npc`,
+`guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
+position; it has no window.
 
 `--dev-vendors` (Dev servers, on in `play_test.bat`) also puts both a few metres south-west of
 world spawn.

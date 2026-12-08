@@ -180,6 +180,35 @@ StampParseResult parseStampMeta(std::string_view jsonText)
         }
         m.room = std::move(room);
     }
+    if (m.type == "town_part")
+    {
+        TownPartInfo t;
+        if (j.contains("town") && !j["town"].is_object())
+        {
+            res.error = m.id + ": 'town' must be an object";
+            return res;
+        }
+        const auto tj = j.value("town", nlohmann::json::object());
+        t.district = tj.value("district", std::string());
+        if (t.district.empty())
+        {
+            res.error = m.id + ": a town_part needs town.district (temple, market, crafting, farm, guild, guard, wall, house, ...)";
+            return res;
+        }
+        for (const char* key : {"tags", "biomes"})
+            if (tj.contains(key))
+            {
+                if (!tj[key].is_array())
+                {
+                    res.error = m.id + ": town." + key + " must be an array of strings";
+                    return res;
+                }
+                for (const auto& s : tj[key])
+                    if (s.is_string()) (std::string_view(key) == "tags" ? t.tags : t.biomes).push_back(s.get<std::string>());
+            }
+        t.underground = tj.value("underground", false);
+        m.town = std::move(t);
+    }
     res.meta = std::move(m);
     return res;
 }

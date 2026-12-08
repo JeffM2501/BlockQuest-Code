@@ -128,6 +128,39 @@ TEST_CASE("Lookup maps (material, face) to tiles; unknown ids use the missing ti
     CHECK(entry(6, TextureFace::Cross).flags == kLookupTextured + kLookupCutout);
 }
 
+TEST_CASE("Texture variants (<id>~2, ~3, ...) are appended to the lookup and flagged on the base entry")
+{
+    // ~4 is missing, so ~5 is not a variant (variants run to the first gap).
+    auto atlas = packAtlas({solid("stone", 1, 1, 1), solid("stone~2", 2, 2, 2), solid("stone~3", 3, 3, 3), solid("stone~5", 5, 5, 5),
+                               solid("fern", 6, 6, 6), solid("fern~2", 7, 7, 7)},
+        4096);
+    REQUIRE(atlas);
+    CHECK(textureVariants(*atlas, "stone").size() == 2);
+    CHECK(textureVariants(*atlas, "dirt").empty());
+    auto defs = parseBlockDefs(R"({"blocks":[{"id":1,"name":"stone","textures":{"all":"stone"}},
+        {"id":2,"name":"fern","render":"cross","solid":false,"textures":{"all":"fern"}}]})");
+    REQUIRE(defs.ok());
+    const auto lookup = buildAtlasLookup(defs.items, *atlas);
+    const size_t table = 3u * kTextureFaces;
+    // stone: 2 extra entries for each of its 8 faces, fern: 1 for each face.
+    REQUIRE(lookup.size() == table + 8u * 2u + 8u * 1u);
+    const auto top = lookup[static_cast<size_t>(1 * kTextureFaces + static_cast<int>(TextureFace::Top))];
+    const u32 flags = static_cast<u32>(top.flags);
+    CHECK((flags & 1u) == 1u);
+    CHECK((flags & 2u) == 0u);
+    CHECK(((flags >> kLookupVariantShift) & 15u) + 1u == 3u); // base + ~2 + ~3
+    const u32 start = flags >> kLookupStartShift;
+    REQUIRE(start + 1 < lookup.size());
+    i32 x, y;
+    atlas->tileOrigin(atlas->tileOf("stone~3"), x, y);
+    CHECK(lookup[start + 1].u0 == doctest::Approx(static_cast<float>(x) / static_cast<float>(atlas->size)));
+    CHECK(lookup[start].flags == kLookupTextured);
+    // Cutout survives alongside the variant bits (the water shader's fmod(flags, 4) test relies on it).
+    const auto cross = lookup[static_cast<size_t>(2 * kTextureFaces + static_cast<int>(TextureFace::Cross))];
+    CHECK(std::fmod(cross.flags, 4.0f) == kLookupTextured + kLookupCutout);
+    CHECK(lookup[static_cast<u32>(cross.flags) >> kLookupStartShift].flags == kLookupTextured + kLookupCutout);
+}
+
 TEST_CASE("Real block textures decode and pack; every shipped mapping resolves")
 {
     vfs::AssetSystem assets;

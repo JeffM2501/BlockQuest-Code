@@ -13,6 +13,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cstdio>
 #include <format>
 
@@ -329,6 +330,71 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
                 tool.doc.effectIds().size() == 2,
             "an effect renames in place");
         c.check(tool.doc.setEmitterValue("ability.selftest.area", 0, "bogus_key", 1) && !tool.doc.validate(defs, errors), "an unknown key fails validation");
+    }
+
+    // Town tab: every shipped town type opens, validates with the game's reader and saves back
+    // unchanged; a walled town lays out on real terrain with every required district; edits
+    // undo, and a broken definition is refused.
+    {
+        std::vector<std::filesystem::path> files;
+        for (auto it = std::filesystem::directory_iterator(paths.assetsRoot / "data" / "towns" / "types", ec);
+            !ec && it != std::filesystem::directory_iterator(); it.increment(ec))
+            if (it->path().filename().string().ends_with(".town.json")) files.push_back(it->path());
+        std::sort(files.begin(), files.end());
+        c.check(!files.empty(), "assets/data/towns/types has town types");
+        for (const auto& file : files)
+        {
+            TownTool tool(content);
+            const auto err = tool.openFile(file);
+            TownDef def;
+            std::vector<std::string> errors;
+            const bool valid = err.empty() && tool.doc.validate(content.worldgen.towns, def, errors);
+            c.check(valid, file.filename().string() + " opens and validates" + (err.empty() ? "" : ": " + err) + (errors.empty() ? "" : ": " + errors.front()));
+            const auto out = dir / "towns" / file.filename();
+            const auto saveErr = tool.saveFile(out);
+            TownTool again(content);
+            c.check(saveErr.empty() && again.openFile(out).empty() && again.doc.state() == tool.doc.state() && again.doc.save() == tool.doc.save(),
+                file.filename().string() + " survives save and reopen unchanged" + (saveErr.empty() ? "" : ": " + saveErr));
+        }
+
+        // A town part's town fields survive the Stamp Builder, and its terrain preview places it.
+        {
+            StampTool part(content);
+            const auto partErr = part.openFile(paths.assetsRoot / "stamps" / "towns" / "smithy" / "smithy.stamp.json");
+            const auto& town = part.doc.state().meta.town;
+            c.check(partErr.empty() && town && town->district == "crafting", "a town part opens with its district" + (partErr.empty() ? "" : ": " + partErr));
+            const auto out = dir / "parts" / "stamps" / "smithy" / "smithy.stamp.json";
+            c.check(part.saveFile(out).empty(), "the town part saves");
+            vfs::Vfs v;
+            v.mount("assets", std::make_unique<vfs::LooseFileSource>(dir / "parts"));
+            StampLibrary lib;
+            std::string libErr;
+            const CookedStamp* saved = lib.load(v, blocks, &libErr) ? lib.find("smithy") : nullptr;
+            c.check(saved && saved->meta.town && town && saved->meta.town->district == town->district && saved->meta.town->tags == town->tags &&
+                    saved->meta.town->biomes == town->biomes && saved->meta.town->underground == town->underground,
+                "the game loads the saved town part with its town fields" + (libErr.empty() ? "" : ": " + libErr));
+            edit::TerrainPreview preview;
+            const auto previewErr = preview.build(part.doc.state(), content.worldgen, blocks, {});
+            c.check(previewErr.empty() && preview.ready(), "a town part previews on terrain" + (previewErr.empty() ? "" : ": " + previewErr));
+        }
+
+        TownTool tool(content);
+        c.check(tool.openFile(paths.assetsRoot / "data" / "towns" / "types" / "walled_town.town.json").empty(), "walled_town opens in the Town tab");
+        tool.seed = 1337;
+        const bool found = tool.findSite();
+        c.check(found && tool.plan() && tool.plan()->ok(),
+            "a walled town lays out near the origin" +
+                (found ? std::format(" ({} parts)", tool.plan()->parts.size()) : ": " + (tool.problems().empty() ? std::string("?") : tool.problems().front())));
+        c.check(found && tool.missingDistricts().empty(), "the layout has every required district");
+        const int radius = tool.doc.value("radius")->get<int>();
+        c.check(tool.doc.set("radius", radius + 8) && tool.doc.value("radius")->get<int>() == radius + 8, "a field edits");
+        tool.doc.undo();
+        c.check(tool.doc.value("radius")->get<int>() == radius, "undo takes the edit back");
+        tool.doc.set("script", "no_such_script");
+        TownDef def;
+        std::vector<std::string> errors;
+        c.check(!tool.doc.validate(content.worldgen.towns, def, errors) && !tool.saveFile(dir / "towns" / "broken.town.json").empty(),
+            "a town type with a missing script is refused");
     }
 
     std::filesystem::remove_all(dir, ec);

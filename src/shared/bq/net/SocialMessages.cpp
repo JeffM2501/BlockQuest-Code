@@ -388,4 +388,27 @@ std::optional<DuelState> decodeDuelState(std::span<const u8> p)
     return m;
 }
 
+// ---- world time -------------------------------------------------------------------------------
+
+Packet encode(const WorldTime& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::WorldTime);
+    w.f32v(m.hour);
+    w.f32v(m.dayMinutes);
+    return p;
+}
+
+std::optional<WorldTime> decodeWorldTime(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::WorldTime);
+    if (!r) return std::nullopt;
+    WorldTime m;
+    m.hour = r->f32v();
+    m.dayMinutes = r->f32v();
+    if (!finished(*r) || !finite(m.hour) || !finite(m.dayMinutes) || m.hour < 0.0f || m.hour >= 24.0f || m.dayMinutes < 0.0f || m.dayMinutes > 1440.0f)
+        return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

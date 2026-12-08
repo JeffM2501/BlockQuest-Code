@@ -389,7 +389,7 @@ TEST_CASE("Climbing data: block flags, game.json stamina, and the gear, spells a
 
 TEST_CASE("Protocol v11: the climbing and exhausted bits ride in the snapshot; the climb clip is chosen")
 {
-    CHECK(net::kProtocolVersion == 11);
+    CHECK(net::kProtocolVersion >= 11);
     net::Snapshot s;
     s.selfFlags = net::kEntityOnGround | net::kEntityClimbing | static_cast<u8>(2 << net::kEntityClimbDirShift);
     s.self.state = net::kStateExhausted;

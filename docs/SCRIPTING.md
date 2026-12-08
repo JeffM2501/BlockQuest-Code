@@ -4,6 +4,11 @@ Gameplay scripts run **on the server only**, in a sandboxed Lua 5.4 (`bq/script/
 client runs a separate, UI-only host for tooltip hooks. Nothing a client script does can change
 the game.
 
+**Town layout scripts** (`assets/data/towns`) are not run by this host. They are worldgen: the
+town planner runs each layout in its own fresh, closed state on both sides, with no `bq` table, a
+seeded `ctx.rng` and no `math.random` ([TOWNS.md](TOWNS.md#layout-scripts),
+[ADR-0030](decisions/ADR-0030-town-layouts-in-lua-on-both-sides.md)).
+
 **Writing scripts** (where files go, every `bq.*` function, every event and its payload, every
 hook with its `ctx` and `values`, and three complete examples) is in
 [ENGINEERING_GUIDE.md, section 4](ENGINEERING_GUIDE.md#4-lua-scripting-reference). `test_guides`

@@ -1,0 +1,520 @@
+// Towns and cities (docs/TOWNS.md, ADR-0030): town types and parts load and are checked, the Lua
+// layout sandbox is closed and deterministic, layouts are the same however the world is queried,
+// parts never overlap and keep ordinary POIs out, every required district is built, the parts'
+// voxels reach generated chunks on levelled ground, a mountain hold can be walked through, and its
+// gate sits in a hill (ctx.mound) with a clear way in.
+#include <doctest.h>
+
+#include "TestWorld.h"
+
+#include "bq/game/GameContent.h"
+#include "bq/nav/NavGrid.h"
+#include "bq/vfs/AssetSystem.h"
+#include "bq/worldgen/TownPlanner.h"
+#include "bq/worldgen/WorldGenerator.h"
+#include "bq/worldgen/WorldPreview.h"
+
+#include <algorithm>
+#include <cmath>
+#include <map>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+
+using namespace bq;
+
+namespace
+{
+
+const GameContent& content()
+{
+    static std::optional<GameContent> c;
+    static vfs::AssetSystem assets;
+    if (!c)
+    {
+        REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+        std::string err;
+        c = loadGameContent(assets.vfs, &err);
+        REQUIRE_MESSAGE(c, err);
+    }
+    return *c;
+}
+
+// The real content with one town type, founded in every biome and every region its relief allows
+// (as the client's --only-town does). `script` replaces the type's script when given.
+struct OneTownWorld
+{
+    WorldGenData data;
+    std::unique_ptr<WorldGenerator> gen;
+
+    OneTownWorld(const std::string& id, u64 seed, const std::string& script = {}) : data(content().worldgen)
+    {
+        if (!script.empty())
+        {
+            data.towns.addScript("test_script", script);
+            TownDef d;
+            d.id = id;
+            d.script = "test_script";
+            d.radius = 48;
+            d.minParts = 1;
+            d.maxRelief = 1000.0f;
+            std::string err;
+            REQUIRE_MESSAGE(data.towns.upsert(d, &err), err);
+        }
+        REQUIRE(data.towns.find(id));
+        data.towns.keepOnly(id, true);
+        data.params.towns.enabled = true;
+        data.params.towns.density = 1.0f;
+        for (auto& b : data.biomes) b.townDensity = 1.0f;
+        gen = std::make_unique<WorldGenerator>(seed, data, content().blockRegistry, content().stamps);
+    }
+    const TownPlanner& towns() const { return gen->placer().towns(); }
+    const TownDef& def() const { return data.towns.towns().front(); }
+    std::shared_ptr<const TownPlan> at(i32 x, i32 z, u64 seed = 1) const { return towns().planAt(def(), x, z, seed); }
+    // Up to `n` laid-out towns from the regions nearest the origin (failed layouts included).
+    std::vector<std::shared_ptr<const TownPlan>> nearest(size_t n, i32 rings = 3) const
+    {
+        std::vector<std::shared_ptr<const TownPlan>> out;
+        for (i32 r = 0; r <= rings && out.size() < n; ++r)
+            for (i32 rz = -r; rz <= r && out.size() < n; ++rz)
+                for (i32 rx = -r; rx <= r && out.size() < n; ++rx)
+                    if (std::max(std::abs(rx), std::abs(rz)) == r)
+                        if (auto p = towns().planInRegion(rx, rz)) out.push_back(p);
+        return out;
+    }
+};
+
+// Chunks straight from a generator, cached by column (voxel lookups and navigation).
+struct GenSource : nav::NavSource
+{
+    const ColumnSource& gen;
+    mutable std::map<std::pair<i32, i32>, std::vector<Chunk>> cache;
+    explicit GenSource(const ColumnSource& g) : gen(g) {}
+    const std::vector<Chunk>& col(ColumnCoord c) const
+    {
+        auto key = std::make_pair(c.x, c.z);
+        auto it = cache.find(key);
+        if (it == cache.end()) it = cache.emplace(key, gen.generateColumn(c)).first;
+        return it->second;
+    }
+    bool columnReady(ColumnCoord) const override { return true; }
+    u32 columnVersion(ColumnCoord) const override { return 0; }
+    const std::vector<Chunk>* columnChunks(ColumnCoord c) const override { return &col(c); }
+    Voxel voxelAt(i32 x, i32 y, i32 z) const override
+    {
+        if (y < kWorldMinY || y >= kWorldMaxY) return Voxel::air();
+        const auto& chunks = col({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)});
+        const i32 ry = y - kWorldMinY;
+        return chunks[static_cast<size_t>(ry / kChunkSize)].get(floorMod(x, kChunkSize), ry % kChunkSize, floorMod(z, kChunkSize));
+    }
+};
+
+bool isPlaza(const PlacedStamp& p) { return p.stamp->meta.town && p.stamp->meta.town->district == "plaza"; }
+
+bool hasLine(const TownPlan& plan, const std::string& text)
+{
+    return std::any_of(plan.log.begin(), plan.log.end(), [&](const std::string& l)
+    { return l.find(text) != std::string::npos; });
+}
+
+} // namespace
+
+TEST_CASE("towns: the shipped town types, themes, scripts and parts load")
+{
+    const auto& c = content();
+    const auto& towns = c.worldgen.towns;
+    REQUIRE(towns.towns().size() >= 5);
+    for (const char* id : {"walled_town", "city", "desert_town", "snow_village", "mountain_hold"}) CHECK_MESSAGE(towns.find(id), id);
+    // Several biomes have towns of their own, and one town is dug into the rock.
+    std::set<std::string> biomes;
+    for (const auto& t : towns.towns()) biomes.insert(t.biomes.begin(), t.biomes.end());
+    CHECK(biomes.size() >= 5);
+    bool underground = false;
+    std::map<std::string, int> parts;
+    for (const auto& s : c.stamps.stamps())
+    {
+        if (!s.meta.isTownPart()) continue;
+        REQUIRE_MESSAGE(s.meta.town, s.meta.id);
+        CHECK_MESSAGE(!s.meta.town->district.empty(), s.meta.id);
+        ++parts[s.meta.town->district];
+        underground = underground || s.meta.town->underground;
+    }
+    CHECK(underground);
+    // Every district a town type requires has parts.
+    for (const auto& t : towns.towns())
+        for (const auto& d : t.districts) CHECK_MESSAGE(parts[d] > 0, t.id << " requires " << d);
+    for (const auto& t : towns.towns())
+        for (const auto& [biome, theme] : t.themes) CHECK_MESSAGE(towns.theme(theme), t.id << ": " << theme);
+}
+
+TEST_CASE("towns: market stalls sell, craft halls have trainers and stations, NPC anchors resolve")
+{
+    const auto& c = content();
+    for (const auto& s : c.stamps.stamps())
+    {
+        if (!s.meta.isTownPart()) continue;
+        CAPTURE(s.meta.id);
+        int vendors = 0, stations = 0, npcs = 0;
+        for (const auto& m : s.meta.markers)
+        {
+            if (m.type == StampMarkerType::CraftingStation) ++stations;
+            if (m.type != StampMarkerType::NpcAnchor) continue;
+            ++npcs;
+            const VendorDef* v = c.items.vendor(m.tag);
+            const CreatureDef* cr = c.combat.creature(m.tag);
+            CHECK_MESSAGE((v || (cr && cr->npc)), m.tag);
+            if (v)
+            {
+                ++vendors;
+                const CreatureDef* who = c.combat.creature(v->creature);
+                CHECK((who && who->npc));
+            }
+        }
+        const std::string& d = s.meta.town->district;
+        if (s.meta.id.starts_with("stall_")) CHECK(vendors >= 1);
+        if (d == "crafting") CHECK((stations >= 1 && vendors >= 1));
+        if (d == "temple" || d == "guild" || d == "guard") CHECK(npcs >= 1);
+    }
+}
+
+TEST_CASE("towns: bad town types, themes and scripts are rejected")
+{
+    std::vector<std::string> errors;
+    TownDatabase db;
+    for (const char* bad : {R"({})", R"({"id":"a"})", R"({"id":"a","script":"s","radius":5})", R"({"id":"a","script":"s","relief":[10,2]})",
+             R"({"id":"a","script":"s","themes":[]})", R"({"id":"a","script":"s","params":3})", R"({"id":"a","script":"s","min_parts":0})", R"([1])"})
+    {
+        errors.clear();
+        db.parseTown(bad, "bad.json", errors);
+        CHECK_MESSAGE(!errors.empty(), bad);
+    }
+    errors.clear();
+    db.parseTown(R"({"id":"a","script":"s"})", "a.json", errors);
+    CHECK(errors.empty());
+    db.parseTown(R"({"id":"a","script":"s"})", "a2.json", errors);
+    CHECK(errors.size() == 1); // duplicate id
+
+    const auto& c = content();
+    std::string err;
+    {
+        TownDatabase t; // the script is missing
+        t.parseTown(R"({"id":"a","script":"nope"})", "a.json", errors);
+        CHECK_FALSE(t.resolve(c.stamps, c.blockRegistry, &err));
+        CHECK(err.find("nope") != std::string::npos);
+    }
+    {
+        TownDatabase t; // the script doesn't compile
+        errors.clear();
+        t.parseTown(R"({"id":"a","script":"s"})", "a.json", errors);
+        t.addScript("s", "return { layout = function(ctx) if then end }");
+        CHECK_FALSE(t.resolve(c.stamps, c.blockRegistry, &err));
+    }
+    {
+        TownDatabase t; // a theme swaps to a block that doesn't exist
+        errors.clear();
+        t.parseThemes(R"({"themes":[{"id":"x","swap":{"cobblestone":"no_such_block"}}]})", "themes.json", errors);
+        CHECK(errors.empty());
+        CHECK_FALSE(t.resolve(c.stamps, c.blockRegistry, &err));
+    }
+    {
+        TownDatabase t; // a town names a theme that doesn't exist
+        errors.clear();
+        t.parseTown(R"({"id":"a","script":"s","themes":{"*":"missing"}})", "a.json", errors);
+        t.addScript("s", "return { layout = function(ctx) end }");
+        CHECK_FALSE(t.resolve(c.stamps, c.blockRegistry, &err));
+    }
+    // A town_part stamp needs its town block with a district.
+    CHECK_FALSE(parseStampMeta(R"({"id":"p","type":"town_part","size":[3,3,3],"anchor":[1,1,1]})").meta.has_value());
+    CHECK_FALSE(parseStampMeta(R"({"id":"p","type":"town_part","size":[3,3,3],"anchor":[1,1,1],"town":{}})").meta.has_value());
+    CHECK(parseStampMeta(R"({"id":"p","type":"town_part","size":[3,3,3],"anchor":[1,1,1],"town":{"district":"house"}})").meta.has_value());
+}
+
+TEST_CASE("towns: the layout sandbox has no escape hatches, stable table order and hard limits")
+{
+    const std::string probe = R"(return { layout = function(ctx)
+  local open = {}
+  for _, n in ipairs({ "io", "os", "load", "dofile", "loadfile", "collectgarbage" }) do
+    if _ENV[n] ~= nil then open[#open + 1] = n end
+  end
+  if math.random ~= nil or math.randomseed ~= nil then open[#open + 1] = "math.random" end
+  ctx.log("open: " .. table.concat(open, ","))
+  local t = {}
+  for i = 1, 40 do t["key" .. i] = i end
+  local order = {}
+  for k in pairs(t) do order[#order + 1] = k end
+  ctx.log("order: " .. table.concat(order, ","))
+  ctx.log(string.format("rng: %.6f %d", ctx.rng.float(), ctx.rng.int(1, 1000)))
+  ctx.place({ part = "house_small", x = ctx.x, z = ctx.z })
+end })";
+    OneTownWorld a("probe", 5, probe), b("probe", 99, probe);
+    const auto pa = a.at(300, 300, 42), pb = b.at(300, 300, 42);
+    REQUIRE(pa);
+    REQUIRE(pb);
+    REQUIRE_MESSAGE(pa->ok(), pa->error);
+    CHECK(hasLine(*pa, "open: "));
+    for (const auto& l : pa->log)
+        if (l.starts_with("open: ")) CHECK_MESSAGE(l == "open: ", l);
+    // Fresh Lua states (other world seeds) iterate the same table in the same order, and the
+    // town's seeded random numbers repeat.
+    CHECK(pa->log == pb->log);
+
+    auto fails = [&](const std::string& body, const char* why)
+    {
+        OneTownWorld w("bad", 5, "return { layout = function(ctx) " + body + " end }");
+        const auto p = w.at(300, 300);
+        REQUIRE(p);
+        CHECK_MESSAGE(!p->ok(), why);
+        CHECK_MESSAGE(!p->error.empty(), why);
+        CHECK(p->parts.empty());
+    };
+    fails("while true do end", "endless loop");
+    fails("local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 4096) .. i end", "memory bomb");
+    fails("error('boom')", "script error");
+    fails("", "fewer parts than min_parts");
+    fails("ctx.place({ part = 'no_such_part', x = ctx.x, z = ctx.z })", "unknown part");
+}
+
+TEST_CASE("towns: layouts are deterministic and independent of query order")
+{
+    const auto& c = content();
+    const WorldGenerator a(4242, c.worldgen, c.blockRegistry, c.stamps), b(4242, c.worldgen, c.blockRegistry, c.stamps);
+    // b sees the world in small tiles, far corner first, before the whole area.
+    for (i32 z = 1; z >= -2; --z)
+        for (i32 x = 1; x >= -2; --x) (void)b.placer().placementsTouching(x * 1024, z * 1024, x * 1024 + 1023, z * 1024 + 1023);
+    const auto pa = placementsAround(a, 0, 0, 2048), pb = placementsAround(b, 0, 0, 2048);
+    size_t townParts = 0;
+    for (const auto& p : pa) townParts += p.stamp->meta.isTownPart() ? 1 : 0;
+    CHECK(townParts > 100);
+    CHECK(placementDigest(pa) == placementDigest(pb));
+    // Town part POI keys are unique (vendors and spawners key on them).
+    std::set<u64> keys;
+    for (const auto& p : pa)
+        if (p.stamp->meta.isTownPart()) CHECK(keys.insert(p.poiKey()).second);
+}
+
+TEST_CASE("towns: parts never overlap, stay inside their square, and keep ordinary POIs out")
+{
+    const auto& c = content();
+    const WorldGenerator g(777, c.worldgen, c.blockRegistry, c.stamps);
+    const auto plans = townsAround(g, 0, 0, 2048);
+    REQUIRE(plans.size() >= 4);
+    for (const auto& plan : plans)
+    {
+        CAPTURE(plan->site.def->id);
+        CAPTURE(plan->site.centerX);
+        CAPTURE(plan->site.centerZ);
+        CHECK_MESSAGE(plan->ok(), plan->error);
+        const auto& s = plan->site;
+        for (size_t i = 0; i < plan->parts.size(); ++i)
+        {
+            const auto& p = plan->parts[i];
+            CHECK(p.minX >= s.minX());
+            CHECK(p.minZ >= s.minZ());
+            CHECK(p.minX + p.sizeX - 1 <= s.maxX());
+            CHECK(p.minZ + p.sizeZ - 1 <= s.maxZ());
+            if (isPlaza(p)) continue;
+            for (size_t j = i + 1; j < plan->parts.size(); ++j)
+            {
+                const auto& q = plan->parts[j];
+                if (isPlaza(q)) continue;
+                const bool apartXZ = p.minX + p.sizeX <= q.minX || q.minX + q.sizeX <= p.minX || p.minZ + p.sizeZ <= q.minZ || q.minZ + q.sizeZ <= p.minZ;
+                const bool apartY = p.baseY() + p.stamp->meta.size.y <= q.baseY() || q.baseY() + q.stamp->meta.size.y <= p.baseY();
+                CHECK_MESSAGE((apartXZ || apartY), p.stamp->meta.id << " overlaps " << q.stamp->meta.id);
+            }
+        }
+    }
+    for (const auto& p : placementsAround(g, 0, 0, 2048))
+    {
+        if (!p.stamp->meta.isStandalonePoi()) continue;
+        for (const auto& plan : plans)
+        {
+            const auto& s = plan->site;
+            const bool outside = p.minX + p.sizeX <= s.minX() || p.minX > s.maxX() || p.minZ + p.sizeZ <= s.minZ() || p.minZ > s.maxZ();
+            CHECK_MESSAGE(outside, p.stamp->meta.id << " inside " << s.def->id);
+        }
+    }
+}
+
+TEST_CASE("towns: every town type builds all its required districts")
+{
+    for (const auto& def : content().worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        int ok = 0;
+        for (u64 seed : {11ull, 12ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue; // a site the script turned down (the hold's rock too thin)
+                ++ok;
+                CHECK(plan->parts.size() >= static_cast<size_t>(def.minParts));
+                for (const auto& d : def.districts) CHECK_MESSAGE(plan->count(d) > 0, d << " missing at " << plan->site.centerX << ", " << plan->site.centerZ);
+            }
+        }
+        CHECK(ok >= 2);
+    }
+}
+
+TEST_CASE("towns: part voxels reach generated chunks on levelled ground")
+{
+    OneTownWorld w("walled_town", 31);
+    std::shared_ptr<const TownPlan> plan;
+    for (const auto& p : w.nearest(4))
+        if (!plan && p->ok()) plan = p;
+    REQUIRE(plan);
+    GenSource src(*w.gen);
+    int checked = 0;
+    for (const auto& p : plan->parts)
+    {
+        if (isPlaza(p) || !p.level || checked >= 8) continue;
+        ++checked;
+        CAPTURE(p.stamp->meta.id);
+        // Inside the footprint the ground is exactly the part's ground height.
+        for (i32 z = p.minZ; z < p.minZ + p.sizeZ; z += 2)
+            for (i32 x = p.minX; x < p.minX + p.sizeX; x += 2) CHECK(w.gen->surfaceHeight(x, z) == doctest::Approx(static_cast<float>(p.groundY)));
+        for (i32 z = p.minZ; z < p.minZ + p.sizeZ; z += 3)
+            for (i32 x = p.minX; x < p.minX + p.sizeX; x += 3)
+                for (i32 ly = 0; ly < p.stamp->meta.size.y; ++ly)
+                {
+                    const Voxel expected = p.voxelAt(x, p.baseY() + ly, z);
+                    if (expected != kStampKeepVoxel) CHECK(src.voxelAt(x, p.baseY() + ly, z) == expected);
+                }
+    }
+    CHECK(checked == 8);
+}
+
+TEST_CASE("towns: a mountain hold's halls are reachable on foot from outside its gate")
+{
+    int holds = 0;
+    for (u64 seed : {21ull, 22ull, 23ull})
+    {
+        OneTownWorld w("mountain_hold", seed);
+        for (const auto& plan : w.nearest(1))
+        {
+            if (!plan->ok()) continue;
+            ++holds;
+            CAPTURE(seed);
+            CAPTURE(plan->site.centerX);
+            CAPTURE(plan->site.centerZ);
+            GenSource src(*w.gen);
+            nav::NavGrid grid(src, content().blockRegistry);
+            nav::PathQuery q;
+            q.maxNodes = 80000;
+            q.maxRadius = 300.0f;
+            const glm::vec3 from(static_cast<float>(plan->spawnX) + 0.5f, w.gen->surfaceHeight(plan->spawnX, plan->spawnZ) + 1.0f,
+                static_cast<float>(plan->spawnZ) + 0.5f);
+            int rooms = 0;
+            for (const auto& p : plan->parts)
+            {
+                if (p.level || p.stamp->meta.town->district == "connector") continue;
+                CAPTURE(p.stamp->meta.id);
+                ++rooms;
+                // A standable floor at the hold's walking level near the room's centre.
+                std::optional<glm::vec3> goal;
+                for (int ring = 0; ring < 5 && !goal; ++ring)
+                    for (int dz = -ring; dz <= ring && !goal; ++dz)
+                        for (int dx = -ring; dx <= ring && !goal; ++dx)
+                        {
+                            const i32 x = p.minX + p.sizeX / 2 + dx, z = p.minZ + p.sizeZ / 2 + dz;
+                            for (float f : grid.floors(x, z))
+                                if (f >= static_cast<float>(p.groundY) - 0.5f && f <= static_cast<float>(p.groundY) + 2.0f)
+                                {
+                                    goal = glm::vec3(static_cast<float>(x) + 0.5f, f, static_cast<float>(z) + 0.5f);
+                                    break;
+                                }
+                        }
+                REQUIRE(goal);
+                CHECK(grid.findPath(from, *goal, q).found);
+            }
+            CHECK(rooms >= 5);
+            // The gate is buried in a hill: the ground over it is above its roof, while the
+            // ground just in front of its door is still at its floor.
+            REQUIRE_FALSE(plan->mounds.empty());
+            for (const auto& p : plan->parts)
+            {
+                if (p.stamp->meta.id != "hold_gate") continue;
+                const i32 top = p.baseY() + p.stamp->meta.size.y;
+                const i32 cx = p.minX + p.sizeX / 2, cz = p.minZ + p.sizeZ / 2;
+                CHECK(w.gen->landHeight(cx, cz) >= static_cast<float>(top));
+                CHECK(w.gen->landHeight(p.minX, p.minZ) >= static_cast<float>(top));
+            }
+        }
+    }
+    CHECK(holds >= 1);
+}
+
+TEST_CASE("towns: a mound raises the land over it, slopes away, and leaves its open side cut")
+{
+    TownMound m;
+    m.x1 = 0;
+    m.z1 = 0;
+    m.x2 = 9;
+    m.z2 = 5;
+    m.top = 50.0f;
+    m.open = 0; // north (-z)
+    const std::vector<TownMound> ms{m};
+    CHECK(applyMounds(30.0f, ms, 4, 2) == doctest::Approx(50.0f));   // over it: the top
+    CHECK(applyMounds(60.0f, ms, 4, 2) == doctest::Approx(60.0f));   // never lowers the land
+    const float beside = applyMounds(30.0f, ms, 16, 2), farther = applyMounds(30.0f, ms, 24, 2);
+    CHECK(beside < 50.0f);
+    CHECK(beside > farther); // slopes away
+    CHECK(applyMounds(30.0f, ms, 4, 12) > 30.0f);                    // behind it: hill
+    CHECK(applyMounds(30.0f, ms, 4, -1) == doctest::Approx(30.0f));  // in front of the open side: cut
+    CHECK(applyMounds(30.0f, ms, -1, -1) == doctest::Approx(30.0f)); // the cut is a metre wider
+    CHECK(applyMounds(30.0f, ms, -8, -10) == doctest::Approx(30.0f)); // and flares out
+    CHECK(applyMounds(30.0f, ms, 4, 2 + m.reach() + 6) == doctest::Approx(30.0f)); // past its reach: nothing
+    // With a floor, the cut holds an approach: level at the door, then a ramp down to the land.
+    m.floor = 40.0f;
+    const std::vector<TownMound> withFloor{m};
+    CHECK(applyMounds(30.0f, withFloor, 4, -1) == doctest::Approx(40.0f));
+    const float ramp = applyMounds(30.0f, withFloor, 4, -10);
+    CHECK(ramp < 40.0f);
+    CHECK(ramp > 35.0f);
+    CHECK(applyMounds(30.0f, withFloor, 4, -40) == doctest::Approx(30.0f));
+    m.floor.reset();
+    m.open = -1;
+    CHECK(applyMounds(30.0f, std::vector<TownMound>{m}, 4, -1) > 40.0f); // closed: the hill comes round
+}
+
+TEST_CASE("towns: the test world has none, so worldgen golden values stay put")
+{
+    test::TestWorld w;
+    const WorldGenerator g(1, w.data, w.blocks, w.stamps);
+    CHECK_FALSE(g.placer().towns().enabled());
+    CHECK(townsAround(g, 0, 0, 4096).empty());
+}
+
+TEST_CASE("towns: streets are graded smooth: no step over half a block per metre along any of them")
+{
+    for (const char* id : {"walled_town", "city", "desert_town", "snow_village", "mountain_hold"})
+        for (u64 seed : {21ull, 22ull})
+        {
+            OneTownWorld w(id, seed);
+            for (const auto& plan : w.nearest(1))
+            {
+                if (!plan->ok()) continue;
+                CAPTURE(id);
+                CAPTURE(seed);
+                float worst = 0.0f;
+                for (const auto& r : plan->roads)
+                {
+                    if (r.rect) continue;
+                    REQUIRE(r.profile);
+                    const float dx = static_cast<float>(r.x2 - r.x1), dz = static_cast<float>(r.z2 - r.z1);
+                    const int n = std::max(1, static_cast<int>(std::ceil(std::sqrt(dx * dx + dz * dz))));
+                    float prev = 0.0f;
+                    for (int k = 0; k <= n; ++k)
+                    {
+                        const i32 x = r.x1 + static_cast<i32>(std::lround(dx * static_cast<float>(k) / static_cast<float>(n)));
+                        const i32 z = r.z1 + static_cast<i32>(std::lround(dz * static_cast<float>(k) / static_cast<float>(n)));
+                        const float h = w.gen->landHeight(x, z);
+                        if (k > 0) worst = std::max(worst, std::abs(h - prev));
+                        prev = h;
+                    }
+                }
+                CHECK(worst <= 0.5f);
+            }
+        }
+}

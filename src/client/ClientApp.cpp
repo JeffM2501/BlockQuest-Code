@@ -139,8 +139,26 @@ bool ClientApp::init()
                 found = true;
             }
         }
-        if (found) m_content.stamps = std::move(lib);
+        if (found)
+        {
+            m_content.stamps = std::move(lib);
+            m_content.worldgen.params.towns.enabled = false; // their parts are gone from the library
+        }
         else BQ_LOG_WARN("client", "--only-stamp: no stamp '{}'", *only);
+    }
+
+    // --only-town ID (the Editor's Town tab "Test in game", offline): every town is that type, in
+    // any biome, and towns are as common as they can be (its relief limits still apply).
+    if (auto only = m_cli.get("only-town"))
+    {
+        auto& towns = m_content.worldgen.towns;
+        if (towns.find(*only))
+        {
+            towns.keepOnly(*only, true);
+            m_content.worldgen.params.towns.density = 1.0f;
+            for (auto& b : m_content.worldgen.biomes) b.townDensity = 1.0f;
+        }
+        else BQ_LOG_WARN("client", "--only-town: no town type '{}'", *only);
     }
 
     // --ui-screenshot DIR: the game UI's screens drawn offline (no window or GPU needed).
@@ -221,6 +239,10 @@ bool ClientApp::init()
     m_protocolVersion = static_cast<u32>(m_cli.getIntOr("protocol-override", static_cast<int>(net::kProtocolVersion)));
     // Debug/screenshot helpers: --sun <elevation radians> --yaw/--pitch <degrees> --hide-overlay
     if (m_cli.has("sun")) m_sunElevation = std::stof(m_cli.getOr("sun", "0.85"));
+    m_sunFixed = m_cli.has("sun");
+    m_dayClock = m_content.config.day;
+    m_dayHour = m_cli.has("time") ? DayClock::wrap(std::stod(m_cli.getOr("time", "8"))) : m_dayClock.startHour; // --time H (offline)
+    m_dayAt = m_frameTime;
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
@@ -488,6 +510,28 @@ void ClientApp::startWorld(u64 seed)
             BQ_LOG_WARN("client", "--dungeon: unknown dungeon '{}'", *dungeonId);
         }
     }
+    auto townId = m_cli.get("spawn-town");
+    if (!townId) townId = m_cli.get("only-town");
+    if (townId)
+    { // --spawn-town walled_town (or "any"): the nearest town of that type, within 4 km
+        std::shared_ptr<const TownPlan> best;
+        float bestD = 1e30f;
+        for (const auto& plan : townsAround(m_world->generator(), 0, 0, 4096))
+        {
+            if (*townId != "any" && plan->site.def->id != *townId) continue;
+            const float d = static_cast<float>(plan->site.centerX) * static_cast<float>(plan->site.centerX) +
+                static_cast<float>(plan->site.centerZ) * static_cast<float>(plan->site.centerZ);
+            if (d < bestD) bestD = d, best = plan;
+        }
+        if (best)
+        {
+            BQ_LOG_INFO("client", "town {} ({}, {}) at {}, {}: {} parts", best->site.name, best->site.def->id, best->site.def->name, best->site.centerX, best->site.centerZ,
+                best->parts.size());
+            spawnAt(static_cast<float>(best->spawnX) + 0.5f, static_cast<float>(best->spawnZ) + 0.5f);
+            return;
+        }
+        BQ_LOG_WARN("client", "no '{}' town within 4 km", *townId);
+    }
     auto stampId = m_cli.get("spawn-stamp");
     if (!stampId) stampId = m_cli.get("only-stamp");
     if (stampId)
@@ -525,6 +569,11 @@ void ClientApp::spawnAt(float x, float z)
     m_player = {};
     m_player.position = {x, h + 1.0f, z};
     m_player.flying = m_bench.active;
+    if (m_cli.has("spawn-lift"))
+    { // --spawn-lift M: start M metres up, flying (overhead screenshots of towns and POIs)
+        m_player.position.y += std::stof(m_cli.getOr("spawn-lift", "40"));
+        m_player.flying = true;
+    }
     m_playerPrev = m_player;
     m_spawned = false; // physics waits until the column is loaded
 }
@@ -942,7 +991,13 @@ FrameView ClientApp::buildFrameView(float time)
     v.skyInvViewProj = glm::inverse(proj * glm::lookAtRH(glm::vec3(0.0f), fwd, up));
     v.cameraPos = eye;
 
-    const float el = m_sunElevation, az = m_sunAzimuth;
+    float el = m_sunElevation, az = m_sunAzimuth;
+    if (!m_sunFixed)
+    { // the clock moves the sun (below -0.3 rad the sky is as dark as it gets)
+        const double hour = hourOfDay();
+        el = std::max(sunElevationAt(hour), -0.3f);
+        az = sunAzimuthAt(hour);
+    }
     v.sunDir = glm::normalize(glm::vec3(std::cos(el) * std::sin(az), std::sin(el), -std::cos(el) * std::cos(az)));
     // Warmer, dimmer light near the horizon; moonlight-ish at night.
     const float day = std::clamp(std::sin(el) * 3.0f + 0.15f, 0.0f, 1.0f);
@@ -1034,6 +1089,49 @@ void ClientApp::drawDebugWindow(float frameMs)
     if (ImGui::Checkbox("Uncapped FPS (F2)", &uncapped)) m_renderer.setVsync(!uncapped);
     ImGui::SameLine();
     ImGui::TextDisabled("present: %s", m_renderer.presentMode());
+
+    if (ImGui::CollapsingHeader("GPU memory", ImGuiTreeNodeFlags_DefaultOpen))
+    {
+        const u64 nowMs = SDL_GetTicks();
+        if (m_vramAtMs == 0 || nowMs - m_vramAtMs >= 500)
+        {
+            m_vram = queryVideoMemory(m_renderer.deviceName());
+            m_vramAtMs = nowMs;
+        }
+        constexpr double kMb = 1024.0 * 1024.0;
+        const auto mb = [](u64 bytes)
+        { return static_cast<double>(bytes) / (1024.0 * 1024.0); };
+        if (m_vram.ok)
+        {
+            ImGui::TextUnformatted(m_vram.adapter.c_str());
+            if (m_vram.dedicated > 0)
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("(%.1f GB VRAM)", static_cast<double>(m_vram.dedicated) / (kMb * 1024.0));
+            }
+            const float used = m_vram.localBudget > 0 ? static_cast<float>(static_cast<double>(m_vram.localUsed) / static_cast<double>(m_vram.localBudget)) : 0.0f;
+            const std::string label = std::format("{:.0f} / {:.0f} MB", mb(m_vram.localUsed), mb(m_vram.localBudget));
+            if (used > 0.9f) ImGui::PushStyleColor(ImGuiCol_PlotHistogram, ImVec4(0.9f, 0.3f, 0.2f, 1.0f));
+            ImGui::ProgressBar(std::min(used, 1.0f), ImVec2(260, 0), label.c_str());
+            if (used > 0.9f) ImGui::PopStyleColor();
+            ImGui::SameLine();
+            ImGui::TextUnformatted("VRAM used / budget");
+            if (ImGui::IsItemHovered())
+                ImGui::SetTooltip("What this process holds in the GPU's own memory, against how much the OS lets it keep\n"
+                                  "before it starts moving memory out to system RAM. The budget shrinks when other apps use the GPU.");
+            ImGui::Text("Shared (system RAM the GPU reads): %.0f MB", mb(m_vram.sharedUsed));
+        }
+        else
+        {
+            ImGui::TextDisabled("VRAM use: not reported on this system");
+        }
+        const auto& rs = m_renderer.stats();
+        ImGui::Text("Chunk meshes: %.1f MB in %u pages (%.0f MB reserved)", mb(rs.gpuBytes), rs.arenaPages,
+            static_cast<double>(rs.arenaPages) * 32.0);
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+        ImGui::TextWrapped("The rest: textures, render targets, the swapchain and the driver's own.");
+        ImGui::PopStyleColor();
+    }
 
     drawAudioDebug();
     drawVfxDebug();
@@ -1151,8 +1249,27 @@ void ClientApp::drawDebugWindow(float frameMs)
     {
         int radius = m_world->viewRadius();
         if (ImGui::SliderInt("View radius", &radius, 4, 20)) m_world->setViewRadius(radius);
+        float hour = static_cast<float>(hourOfDay());
+        if (ImGui::SliderFloat("Time of day", &hour, 0.0f, 23.99f, "%.2f h"))
+        {
+            m_dayHour = hour;
+            m_dayAt = m_frameTime;
+            m_sunFixed = false;
+        }
+        if (m_online)
+        {
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Set on server"))
+            {
+                const int minutes = static_cast<int>(hour * 60.0f);
+                sendAction(net::ActionKind::SetTimeOfDay, {minutes / 60, minutes % 60}); // Dev servers (--dev-commands)
+            }
+        }
+        ImGui::Checkbox("Hold the sun still", &m_sunFixed);
+        ImGui::BeginDisabled(!m_sunFixed);
         ImGui::SliderFloat("Sun elevation", &m_sunElevation, -0.3f, 1.55f);
         ImGui::SliderFloat("Sun azimuth", &m_sunAzimuth, -kPi, kPi);
+        ImGui::EndDisabled();
         ImGui::SliderFloat("FOV", &m_fov, 50.0f, 100.0f);
         ImGui::Checkbox("Wireframe", &m_wireframe);
         ImGui::Checkbox("Stats strip (F1)", &m_showOverlay);

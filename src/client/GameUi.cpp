@@ -215,6 +215,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateDungeonUi(view, t);
         updateSocialUi(view, t);
         updateMinimap(t);
+        updateTownUi(t);
     }
     else
     {
@@ -264,12 +265,18 @@ void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
         else if (const StackItemDef* d = db.item(s->item)) slot.color = d->color;
         label = db.displayName(s->item, s->variant);
         if (s->count > 1) slot.corner = std::to_string(s->count);
-        if (const StackItemDef* d = db.item(s->item)) slot.icon = d->icon;
+        if (const StackItemDef* d = db.item(s->item))
+        {
+            slot.icon = d->icon;
+            slot.image = itemIcon(d->id);
+        }
         else if (const PartDef* p = db.part(s->item)) // a part (its variant is the material)
         {
             slot.icon = p->icon;
-            const std::pair<const PartDef*, const MaterialDef*> one[] = {{p, db.material(s->variant)}};
+            const MaterialDef* m = db.material(s->variant);
+            const std::pair<const PartDef*, const MaterialDef*> one[] = {{p, m}};
             slot.image = modelIcon("part:" + s->item + ":" + s->variant, one);
+            if (slot.image.empty()) slot.image = itemIcon("part_" + s->item, m ? (m->color | 0xFFu) : 0xFFFFFFFFu);
         }
     }
     else if (const auto* g = std::get_if<GearInstance>(&c))

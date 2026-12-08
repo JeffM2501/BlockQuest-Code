@@ -6,6 +6,7 @@
 #include "bq/vfs/LooseFileSource.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/Dungeon.h"
+#include "bq/worldgen/TownData.h"
 #include "gpu/Renderer.h"
 
 #include <SDL3/SDL.h>
@@ -26,7 +27,7 @@ namespace bq::editor
 namespace
 {
 
-constexpr std::array<const char*, 7> kStampTypes = {"camp", "ruin", "shrine", "outpost", "village", "dungeon_entrance", "dungeon_room"};
+constexpr std::array<const char*, 8> kStampTypes = {"camp", "ruin", "shrine", "outpost", "village", "dungeon_entrance", "dungeon_room", "town_part"};
 constexpr std::array<const char*, 5> kRoomRoles = {"entrance", "corridor", "combat", "treasure", "boss"};
 constexpr std::array<const char*, 4> kOrientNames = {"N", "E", "S", "W"};
 constexpr std::array<StampMarkerType, 7> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
@@ -34,7 +35,7 @@ constexpr std::array<StampMarkerType, 7> kMarkerTypes = {StampMarkerType::MobSpa
 
 // Merge keys for settings typed or dragged in panels (one undo step per field edit).
 constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
-              kKeyMarker = 0x53540100;
+              kKeyTown = 0x53540006, kKeyMarker = 0x53540100;
 
 bool isRampShape(VoxelShape s) { return s == VoxelShape::Ramp || s == VoxelShape::InnerCorner || s == VoxelShape::OuterCorner; }
 
@@ -70,6 +71,85 @@ void breakWhenDone(edit::StampDocument& doc)
 }
 
 std::pair<glm::ivec3, glm::ivec3> ordered(glm::ivec3 a, glm::ivec3 b) { return {glm::min(a, b), glm::max(a, b)}; }
+
+std::string joined(const std::vector<std::string>& v)
+{
+    std::string s;
+    for (const auto& t : v) s += (s.empty() ? "" : ", ") + t;
+    return s;
+}
+
+std::vector<std::string> splitTags(const char* text)
+{
+    std::vector<std::string> out;
+    std::string cur;
+    for (const char* c = text;; ++c)
+    {
+        if (*c == ',' || *c == ' ' || *c == '\0')
+        {
+            if (!cur.empty() && std::find(out.begin(), out.end(), cur) == out.end()) out.push_back(cur);
+            cur.clear();
+            if (*c == '\0') break;
+        }
+        else cur += *c;
+    }
+    return out;
+}
+
+// The first town type founded in one of a town part's biomes (any type if the part lists none).
+const TownDef* townForPart(const GameContent& content, const StampMeta& m)
+{
+    for (const auto& t : content.worldgen.towns.towns())
+    {
+        if (!m.town || m.town->biomes.empty() || t.biomes.empty()) return &t;
+        for (const auto& b : m.town->biomes)
+            if (std::find(t.biomes.begin(), t.biomes.end(), b) != t.biomes.end()) return &t;
+    }
+    return nullptr;
+}
+
+// The "Town part" settings: what layout scripts query a part by (docs/TOWNS.md).
+void drawTownPart(const GameContent& content, edit::StampDocument& doc, StampMeta& m)
+{
+    auto& town = *m.town;
+    ImGui::SeparatorText("Town part");
+    bool changed = false;
+    if (ImGui::BeginCombo("District", town.district.c_str()))
+    {
+        for (const char* d : kTownDistricts)
+            if (ImGui::Selectable(d, town.district == d)) town.district = d, changed = true;
+        ImGui::EndCombo();
+    }
+    char tags[256];
+    std::snprintf(tags, sizeof(tags), "%s", joined(town.tags).c_str());
+    if (ImGui::InputText("Tags", tags, sizeof(tags))) town.tags = splitTags(tags), changed = true;
+    breakWhenDone(doc);
+    ImGui::SetItemTooltip("Comma-separated; scripts pick parts by tag, e.g. ctx.parts{district = \"house\", tag = \"row\"}");
+    changed |= ImGui::Checkbox("Underground", &town.underground);
+    ImGui::SetItemTooltip("Carved into rock: placed at the script's level, with no leveling or foundation");
+    if (!town.underground)
+    {
+        changed |= ImGui::SliderInt("Max slope (m)", &m.placement.maxSlope, 0, 32);
+        breakWhenDone(doc);
+    }
+    ImGui::TextUnformatted("Biomes (none ticked = any):");
+    for (const auto& biome : content.worldgen.biomes)
+    {
+        auto it = std::find(town.biomes.begin(), town.biomes.end(), biome.name);
+        bool on = it != town.biomes.end();
+        if (ImGui::Checkbox(biome.name.c_str(), &on))
+        {
+            if (on) town.biomes.push_back(biome.name);
+            else town.biomes.erase(it);
+            changed = true;
+        }
+    }
+    if (changed) doc.setMeta(m, kKeyTown);
+    std::string users;
+    for (const auto& t : content.worldgen.towns.towns())
+        if (std::find(t.districts.begin(), t.districts.end(), town.district) != t.districts.end()) users += (users.empty() ? "" : ", ") + t.id;
+    ImGui::TextDisabled("Towns with this district: %s", users.empty() ? "(none)" : users.c_str());
+}
 
 } // namespace
 
@@ -952,6 +1032,8 @@ void StampTool::drawSettings(EditorContext& ctx)
                     m.type = t;
                     if (m.isDungeonRoom() && !m.room) m.room = RoomInfo{"combat", {}};
                     if (!m.isDungeonRoom()) m.room.reset();
+                    if (m.isTownPart() && !m.town) m.town = TownPartInfo{"house", {}, {}, false};
+                    if (!m.isTownPart()) m.town.reset();
                     doc.setMeta(m);
                 }
             ImGui::EndCombo();
@@ -995,7 +1077,8 @@ void StampTool::drawSettings(EditorContext& ctx)
         }
         if (blendChanged) doc.setMeta(m, kKeyBlend);
 
-        if (!m.isDungeonRoom())
+        if (m.isTownPart() && m.town) drawTownPart(*content, doc, m);
+        else if (!m.isDungeonRoom())
         {
             bool placeChanged = false;
             placeChanged |= ImGui::DragFloat("Weight", &m.placement.weight, 0.05f, 0.0f, 100.0f, "%.2f");
@@ -1057,7 +1140,8 @@ void StampTool::drawSettings(EditorContext& ctx)
         ImGui::Separator();
         if (ImGui::Button("Test in game")) testInGame(ctx);
         ImGui::SameLine();
-        ImGui::TextDisabled(m.isDungeonRoom() ? "(walks its dungeon offline)" : "(an offline world of only this stamp)");
+        ImGui::TextDisabled(m.isDungeonRoom() ? "(walks its dungeon offline)" : m.isTownPart() ? "(an offline world of only a town that can use it)" :
+                                                                                                 "(an offline world of only this stamp)");
     }
     ImGui::End();
 }
@@ -1244,6 +1328,18 @@ void StampTool::testInGame(EditorContext& ctx)
         }
         args.insert(args.end(), {"--dungeon", dungeon});
     }
+    else if (meta.isTownPart())
+    {
+        // The first town type founded in one of the part's biomes (scripts choose parts by
+        // district, tag and biome, so that is the town most likely to use it).
+        const auto* town = townForPart(*content, meta);
+        if (!town)
+        {
+            ctx.status("No town type is founded in this part's biomes (assets/data/towns/types)");
+            return;
+        }
+        args.insert(args.end(), {"--only-town", town->id});
+    }
     else args.insert(args.end(), {"--only-stamp", meta.id});
 
     std::vector<const char*> argv;
@@ -1256,7 +1352,8 @@ void StampTool::testInGame(EditorContext& ctx)
         return;
     }
     SDL_DestroyProcess(proc); // the client keeps running on its own
-    ctx.status(meta.isDungeonRoom() ? "Started the client in the room's dungeon" : "Started the client next to '" + meta.id + "'");
+    ctx.status(meta.isDungeonRoom() ? "Started the client in the room's dungeon" : meta.isTownPart() ? "Started the client in a " + args.back() + " town" :
+                                                                                                       "Started the client next to '" + meta.id + "'");
     BQ_LOG_INFO("editor", "test in game: {}", args.back());
 }
 

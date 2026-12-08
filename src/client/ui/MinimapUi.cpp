@@ -10,6 +10,7 @@
 #include "ClientApp.h"
 
 #include "bq/ui/Font.h"
+#include "bq/worldgen/TownPlanner.h"
 #include "bq/worldgen/WorldPreview.h"
 
 #include <algorithm>
@@ -162,10 +163,12 @@ void ClientApp::updateMinimap(double t)
     const bool dungeon = m_game.inDungeon;
     const i32 ceiling = dungeon ? floorDiv(floorToInt(feet.y), 4) * 4 + 7 : INT32_MAX;
     const u64 seed = m_world ? m_world->seed() : 0;
-    if (m_map.world != m_world.get() || m_map.seed != seed || m_map.inDungeon != dungeon)
+    const u64 resets = m_world ? m_world->resets() : 0;
+    if (m_map.world != m_world.get() || m_map.seed != seed || m_map.inDungeon != dungeon || m_map.worldResets != resets)
     {
         m_map.world = m_world.get();
         m_map.seed = seed;
+        m_map.worldResets = resets;
         m_map.inDungeon = dungeon;
         m_map.tiles.clear();
         m_map.sources.clear();
@@ -230,6 +233,7 @@ void ClientApp::updateMinimap(double t)
     if (ui::Node* n = root->find("map.title"))
     {
         if (dungeon) n->text = m_game.realmName;
+        else if (!m_map.town.empty()) n->text = m_map.town;
         else if (m_world)
         {
             const auto& biomes = m_world->generator().data().biomes;
@@ -241,6 +245,59 @@ void ClientApp::updateMinimap(double t)
     if (ui::Node* n = root->find("map.coords")) n->text = std::format("{}, {}", floorToInt(feet.x), floorToInt(feet.z));
     if (ui::Node* n = root->find("map.zoom_in")) n->enabled = m_map.zoom > 0;
     if (ui::Node* n = root->find("map.zoom_out")) n->enabled = m_map.zoom < kZoomCount - 1;
+}
+
+void ClientApp::updateTownUi(double t)
+{
+    // Which town's square the player stands in (the client generates the same towns as the server).
+    std::string town, kind;
+    u64 region = ~0ull;
+    if (m_world && !m_game.inDungeon)
+    {
+        const TownPlanner& towns = m_world->generator().placer().towns();
+        const glm::vec3 feet = rawFeet();
+        const i32 x = floorToInt(feet.x), z = floorToInt(feet.z);
+        if (towns.enabled())
+            if (auto s = towns.siteInRegion(towns.regionOf(x), towns.regionOf(z)); s && x >= s->minX() && x <= s->maxX() && z >= s->minZ() && z <= s->maxZ())
+            {
+                region = (static_cast<u64>(static_cast<u32>(s->regionX)) << 32) | static_cast<u32>(s->regionZ);
+                if (region == m_map.townRegion)
+                {
+                    town = m_map.town;
+                    kind = m_map.townKind;
+                }
+                else if (auto plan = towns.planInRegion(s->regionX, s->regionZ); plan && plan->ok()) // (laid out already: its chunks are here)
+                {
+                    town = s->name;
+                    kind = s->def ? s->def->name : std::string();
+                }
+            }
+    }
+    if (region != m_map.townRegion)
+    {
+        if (!town.empty()) m_map.townBanner = t + 5.0; // walking in
+        m_map.townRegion = region;
+    }
+    m_map.town = town;
+    m_map.townKind = kind;
+
+    ui::Node* root = m_ui.screen("hud");
+    if (!root) return;
+    ui::Node* banner = root->find("town.banner");
+    if (!banner) return;
+    banner->visible = t < m_map.townBanner && !m_map.town.empty();
+    if (!banner->visible) return;
+    const u32 a = static_cast<u32>(255.0 * std::clamp(m_map.townBanner - t, 0.0, 1.0));
+    if (ui::Node* n = root->find("town.banner.name"))
+    {
+        n->text = m_map.town;
+        n->color = 0xF2E6C800u | a;
+    }
+    if (ui::Node* n = root->find("town.banner.kind"))
+    {
+        n->text = m_map.townKind;
+        n->color = 0xD8C8A000u | a;
+    }
 }
 
 void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)

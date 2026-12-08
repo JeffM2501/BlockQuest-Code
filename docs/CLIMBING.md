@@ -78,7 +78,7 @@ Creatures never climb, because their input never sets `canClimb`.
 
 | Key | Default | Meaning |
 |---|---|---|
-| `sprint_per_second` | 6 | sprinting while moving faster than 0.5 m/s |
+| `sprint_per_second` | 6 | sprinting while moving faster than 0.5 m/s (never while flying) |
 | `climb_per_second` | 12 | moving on a wall |
 | `hang_per_second` | 6 | holding still on a wall |
 | `recover_fraction` | 0.2 | exhausted until stamina is back to this share of the max |
@@ -89,10 +89,11 @@ Each cost is multiplied by a stat:
 
 Both default to 1 and are clamped to 0.1..3. While paying, stamina regeneration (`stamina_regen`)
 is held back, so the net loss is the cost alone. A full 100-point pool lasts about 8 s of
-climbing, 17 s of hanging and 17 s of sprinting.
+climbing, 17 s of hanging and 17 s of sprinting. Flying fast is free: it costs no stamina, and
+being exhausted doesn't slow it.
 
 **Exhaustion.** When stamina reaches 0 from sprinting or climbing, the player is **exhausted**:
-- they can't sprint or grab a wall;
+- they can't sprint (on foot or swimming) or grab a wall;
 - a climb lets go at once.
 
 It lasts until stamina is back to `recover_fraction` of the max (20 %), or until death. The

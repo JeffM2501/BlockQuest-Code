@@ -91,6 +91,16 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
         if (error) *error = "game.json: breath_seconds must be between 1 and 255";
         return std::nullopt;
     }
+    if (j.contains("day") && j["day"].is_object())
+    {
+        c.day.minutes = j["day"].value("minutes", c.day.minutes);
+        c.day.startHour = j["day"].value("start_hour", c.day.startHour);
+    }
+    if (!(c.day.minutes >= 0.0 && c.day.minutes <= 1440.0) || !(c.day.startHour >= 0.0 && c.day.startHour < 24.0))
+    {
+        if (error) *error = "game.json: day.minutes must be 0..1440 and day.start_hour 0..24";
+        return std::nullopt;
+    }
     try
     {
         if (j.contains("network"))

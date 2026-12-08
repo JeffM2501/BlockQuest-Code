@@ -51,11 +51,24 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.worldgen.resolve(content.blockRegistry, &err)) return fail(err);
     if (!content.stamps.load(vfs, content.blockRegistry, &err)) return fail(err);
     if (!content.dungeons.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
+    if (!content.worldgen.towns.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
     // Stage 8: a mob_spawn marker whose tag names no spawn table used to spawn nothing, silently.
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
             if (m.type == StampMarkerType::MobSpawn && !content.combat.spawnTable(m.tag))
                 return fail("stamp " + s.meta.id + ": mob_spawn tag '" + m.tag + "' names no spawn table (assets:/data/spawns)");
+    // Towns: an npc_anchor names a vendor, or an NPC creature that just stands there (guards).
+    for (const auto& s : content.stamps.stamps())
+        for (const auto& m : s.meta.markers)
+            if (m.type == StampMarkerType::NpcAnchor && !m.tag.empty() && !content.items.vendor(m.tag))
+                if (const CreatureDef* c = content.combat.creature(m.tag); !c || !c->npc)
+                    return fail("stamp " + s.meta.id + ": npc_anchor tag '" + m.tag + "' names no vendor and no npc creature");
+    // Townsfolk (docs/TOWNS.md): every creature a town type sends walking must be an npc.
+    for (const auto& t : content.worldgen.towns.towns())
+        for (const auto* list : {&t.folk.pedestrianCreatures, &t.folk.farmWorkerCreatures})
+            for (const auto& id : *list)
+                if (const CreatureDef* c = content.combat.creature(id); !c || !c->npc)
+                    return fail("town " + t.id + ": folk creature '" + id + "' must exist and be an npc");
     for (const auto& v : content.items.vendors())
     {
         const CreatureDef* c = content.combat.creature(v.creature);

@@ -2,6 +2,7 @@
 
 #include "bq/world/VoxelShapes.h"
 #include "bq/worldgen/Noise.h"
+#include "bq/worldgen/TownPlanner.h"
 
 #include <algorithm>
 #include <cmath>
@@ -64,6 +65,7 @@ float PlacedStamp::distanceToFootprint(float x, float z) const
 
 float PlacedStamp::blendWeight(i32 x, i32 z) const
 {
+    if (!level) return 0.0f;
     const float d = distanceToFootprint(static_cast<float>(x) + 0.5f, static_cast<float>(z) + 0.5f);
     if (d <= 0.0f) return 1.0f;
     const float r = static_cast<float>(levelingRadius()) + 0.5f;
@@ -92,7 +94,9 @@ std::vector<WorldMarker> PlacedStamp::markers() const
 }
 
 StampPlacer::StampPlacer(u64 seed, const TerrainShaper& shaper, const StampLibrary& library)
-    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library), m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2) {}
+    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library), m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2), m_towns(std::make_unique<TownPlanner>(seed, shaper, library, shaper.data().towns, shaper.data().params.towns, m_regionSize)) {}
+
+StampPlacer::~StampPlacer() = default;
 
 std::optional<PlacedStamp> StampPlacer::placementInRegion(i32 rx, i32 rz) const
 {
@@ -120,13 +124,146 @@ std::vector<PlacedStamp> StampPlacer::placementsTouching(i32 minX, i32 minZ, i32
                     p->minZ + p->sizeZ + r >= minZ)
                     out.push_back(*p);
             }
+    if (m_towns->enabled())
+        for (const auto& plan : m_towns->plansTouching(minX, minZ, maxX, maxZ))
+            for (const auto& p : plan->parts)
+            {
+                const i32 r = p.levelingRadius() + 1;
+                if (p.minX - r <= maxX && p.minX + p.sizeX + r >= minX && p.minZ - r <= maxZ && p.minZ + p.sizeZ + r >= minZ) out.push_back(p);
+            }
     return out;
+}
+
+std::vector<TownRoad> StampPlacer::roadsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const
+{
+    std::vector<TownRoad> out;
+    if (!m_towns->enabled()) return out;
+    for (const auto& plan : m_towns->plansTouching(minX, minZ, maxX, maxZ))
+        for (const auto& r : plan->roads)
+        {
+            const i32 w = static_cast<i32>(std::ceil(r.halfWidth + 2.5f)) + 1; // with the grading band (gradeTownRoads)
+            if (std::min(r.x1, r.x2) - w <= maxX && std::max(r.x1, r.x2) + w >= minX && std::min(r.z1, r.z2) - w <= maxZ && std::max(r.z1, r.z2) + w >= minZ)
+                out.push_back(r);
+        }
+    return out;
+}
+
+std::vector<TownMound> StampPlacer::moundsTouching(i32 minX, i32 minZ, i32 maxX, i32 maxZ) const
+{
+    std::vector<TownMound> out;
+    if (!m_towns->enabled()) return out;
+    for (const auto& plan : m_towns->plansTouching(minX, minZ, maxX, maxZ))
+        for (const auto& m : plan->mounds)
+        {
+            const i32 r = m.reach();
+            if (m.x1 - r <= maxX && m.x2 + r >= minX && m.z1 - r <= maxZ && m.z2 + r >= minZ) out.push_back(m);
+        }
+    return out;
+}
+
+namespace
+{
+constexpr float kMoundCurve = 0.02f; // the slope steepens by this much per metre out
+constexpr float kMoundDrop = 48.0f;  // reach(): how far the hill can fall before it no longer matters
+} // namespace
+
+i32 TownMound::reach() const
+{
+    // slope * d + curve * d^2 = drop
+    const float d = (-slope + std::sqrt(slope * slope + 4.0f * kMoundCurve * kMoundDrop)) / (2.0f * kMoundCurve);
+    return static_cast<i32>(std::ceil(d)) + 1;
+}
+
+float TownMound::heightAt(float x, float z) const
+{
+    const float dx = std::max({static_cast<float>(x1) - x, 0.0f, x - static_cast<float>(x2 + 1)});
+    const float dz = std::max({static_cast<float>(z1) - z, 0.0f, z - static_cast<float>(z2 + 1)});
+    const float d = std::sqrt(dx * dx + dz * dz);
+    if (d <= 0.0f) return top;
+    // A little noise on the slopes (none at the rim), so the hill isn't a perfect cone.
+    const float wobble = gen::gradient2(seed, x * 0.11f, z * 0.11f) * 2.0f * std::min(d / 4.0f, 1.0f);
+    return top - slope * d - kMoundCurve * d * d + wobble;
+}
+
+bool TownMound::cuts(float x, float z, float* approach) const
+{
+    if (approach) *approach = -1e9f;
+    if (open < 0) return false;
+    float s = 0.0f, side = 0.0f; // metres out in front of the open face; metres beyond its ends
+    if (open == 0 || open == 2)
+    {
+        s = open == 0 ? static_cast<float>(z1) - z : z - static_cast<float>(z2 + 1);
+        side = std::max({static_cast<float>(x1) - x, 0.0f, x - static_cast<float>(x2 + 1)});
+    }
+    else
+    {
+        s = open == 3 ? static_cast<float>(x1) - x : x - static_cast<float>(x2 + 1);
+        side = std::max({static_cast<float>(z1) - z, 0.0f, z - static_cast<float>(z2 + 1)});
+    }
+    // A cut as wide as the face (plus a metre each side), flaring out as it leaves the hill.
+    if (!(s > 0.0f && s < static_cast<float>(reach()) && side <= 1.0f + 0.8f * s)) return false;
+    if (approach && floor) *approach = *floor - std::max(s - 2.0f, 0.0f) / 3.0f - 0.8f * side;
+    return true;
+}
+
+float applyMounds(float h, const std::vector<TownMound>& mounds, i32 x, i32 z)
+{
+    if (mounds.empty()) return h;
+    const float px = static_cast<float>(x) + 0.5f, pz = static_cast<float>(z) + 0.5f;
+    float hill = -1e9f, approach = -1e9f;
+    bool cut = false;
+    for (const auto& m : mounds)
+    {
+        float a = -1e9f;
+        if (m.cuts(px, pz, &a))
+        {
+            cut = true;
+            approach = std::max(approach, a);
+        }
+    }
+    if (cut) hill = approach; // the cut: no hill, only its approach (if any)
+    else
+        for (const auto& m : mounds) hill = std::max(hill, m.heightAt(px, pz));
+    // A soft maximum: the hill's foot blends into the land around it instead of creasing.
+    constexpr float k = 2.0f;
+    const float gap = std::abs(hill - h);
+    if (gap >= k) return std::max(h, hill);
+    return std::max(h, hill) + (k - gap) * (k - gap) / (4.0f * k);
+}
+
+float levelHeight(float h, const std::vector<PlacedStamp>& placements, i32 x, i32 z, bool* noRamps)
+{
+    // The common case (one ordinary POI) keeps the exact arithmetic it always had.
+    const PlacedStamp* only = nullptr;
+    float onlyW = 0.0f;
+    int count = 0;
+    float maxW = 0.0f, sumW = 0.0f, sumG = 0.0f;
+    const PlacedStamp* inside = nullptr;
+    for (const auto& p : placements)
+    {
+        const float w = p.blendWeight(x, z);
+        if (w <= 0.0f) continue;
+        if (noRamps && !p.stamp->meta.blend.useRamps) *noRamps = true;
+        if (w >= 1.0f && !inside) inside = &p;
+        only = &p;
+        onlyW = w;
+        ++count;
+        const float w4 = w * w * w * w; // sharpen, so the nearest part dominates
+        maxW = std::max(maxW, w);
+        sumW += w4;
+        sumG += w4 * static_cast<float>(p.groundY);
+    }
+    if (count == 0) return h;
+    if (count == 1) return h + (static_cast<float>(only->groundY) - h) * onlyW;
+    if (inside) return static_cast<float>(inside->groundY); // inside a footprint: exact
+    return h + (sumG / sumW - h) * maxW;
 }
 
 std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
 {
     const auto& stamps = m_library.stamps();
     if (stamps.empty()) return std::nullopt;
+    if (m_towns->coversPoiRegion(rx, rz)) return std::nullopt; // a town stands here
     const auto& params = m_shaper.data().params;
     const u64 h = gen::hashCoords(m_seed, rx, rz);
     const i32 ox = rx * m_regionSize, oz = rz * m_regionSize;
@@ -145,7 +282,7 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
     };
     auto allowedIn = [&](const CookedStamp& s, int biome)
     {
-        if (s.meta.isDungeonRoom()) return false; // dungeon rooms only appear in dungeon layouts
+        if (!s.meta.isStandalonePoi()) return false; // dungeon rooms and town parts only appear in their layouts
         const auto& list = s.meta.placement.biomes;
         if (list.empty()) return true;
         return std::find(list.begin(), list.end(), biomes[static_cast<size_t>(biome)].name) != list.end();

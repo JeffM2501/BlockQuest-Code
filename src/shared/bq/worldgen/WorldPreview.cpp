@@ -3,6 +3,7 @@
 #include "bq/core/Hash.h"
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 #include <fstream>
 
@@ -22,6 +23,21 @@ u32 stampTypeColor(const std::string& type)
 }
 
 } // namespace
+
+u32 townDistrictColor(std::string_view d)
+{
+    if (d == "temple") return 0xF2F2F2FF;
+    if (d == "market") return 0xF2C230FF;
+    if (d == "crafting") return 0xB5651DFF;
+    if (d == "farm") return 0x9BC53DFF;
+    if (d == "guild") return 0x5B5BD6FF;
+    if (d == "guard") return 0xC0392BFF;
+    if (d == "wall") return 0x555555FF;
+    if (d == "plaza") return 0xC8B89AFF;
+    if (d == "civic") return 0x2E9C9CFF;
+    if (d == "water") return 0x3A7BD5FF; // wells, ponds, fountains
+    return 0xE08E6BFF; // houses and anything else
+}
 
 PreviewImage renderWorldPreview(const WorldGenerator& gen, i32 centerX, i32 centerZ, i32 radius, i32 mpp)
 {
@@ -71,10 +87,60 @@ PreviewImage renderWorldPreview(const WorldGenerator& gen, i32 centerX, i32 cent
             }
         }
 
-    // POI footprints: filled with the type colour, outlined in black.
+    // Town roads and plazas: their block's look, roughly (grey).
+    auto put = [&](i32 wx, i32 wz, u32 c)
+    {
+        const i32 px = (wx - (centerX - radius)) / mpp, py = (wz - (centerZ - radius)) / mpp;
+        if (px < 0 || py < 0 || px >= img.width || py >= img.height) return;
+        u8* out = &img.rgb[static_cast<size_t>((py * img.width + px) * 3)];
+        for (int ch = 0; ch < 3; ++ch) out[ch] = static_cast<u8>((c >> (24 - ch * 8)) & 0xFFu);
+    };
+    for (const auto& r : gen.placer().roadsTouching(centerX - radius, centerZ - radius, centerX + radius - 1, centerZ + radius - 1))
+    {
+        const i32 w = static_cast<i32>(std::ceil(r.halfWidth)) + 1;
+        for (i32 z = std::min(r.z1, r.z2) - w; z <= std::max(r.z1, r.z2) + w; z += 1)
+            for (i32 x = std::min(r.x1, r.x2) - w; x <= std::max(r.x1, r.x2) + w; x += 1)
+                if (r.covers(x, z)) put(x, z, 0x9A938AFFu);
+    }
+
+    // Overworld roads (docs/WORLDGEN.md#roads): the same grey, a pixel or more wide; bridges brown.
+    for (const auto& road : gen.roads().roadsTouching(centerX - radius, centerZ - radius, centerX + radius - 1, centerZ + radius - 1))
+    {
+        const i32 w = std::max(0, static_cast<i32>(road->halfWidth) / mpp); // 1 px at most map scales
+        for (size_t k = 0; k + 1 < road->points.size(); ++k)
+        {
+            const auto& a = road->points[k];
+            const auto& b = road->points[k + 1];
+            const float len = std::sqrt((b.x - a.x) * (b.x - a.x) + (b.z - a.z) * (b.z - a.z));
+            const i32 steps = std::max(1, static_cast<i32>(len / static_cast<float>(mpp) * 2.0f));
+            for (i32 s = 0; s <= steps; ++s)
+            {
+                const float t = static_cast<float>(s) / static_cast<float>(steps);
+                const i32 x = static_cast<i32>(std::floor(a.x + (b.x - a.x) * t)), z = static_cast<i32>(std::floor(a.z + (b.z - a.z) * t));
+                for (i32 dz = -w; dz <= w; ++dz)
+                    for (i32 dx = -w; dx <= w; ++dx) put(x + dx * mpp, z + dz * mpp, road->spur ? 0x8A7A5CFFu : 0x5E5348FFu);
+            }
+        }
+        for (const auto& br : road->bridges)
+        {
+            const Bridge::Cells c = br.cells();
+            for (i32 along = c.along0; along <= c.along1; ++along)
+                for (i32 across = c.across0 - 1; across <= c.across1 + 1; ++across)
+                    put(br.alongX() ? along : across, br.alongX() ? across : along, 0x8B5A2BFFu);
+        }
+    }
+
+    // POI footprints: filled with the type colour (town parts: their district's, darker when
+    // underground), outlined in black.
     for (const auto& p : placementsAround(gen, centerX, centerZ, radius))
     {
-        const u32 c = stampTypeColor(p.stamp->meta.type);
+        u32 c = stampTypeColor(p.stamp->meta.type);
+        if (p.stamp->meta.town)
+        {
+            c = townDistrictColor(p.stamp->meta.town->district);
+            if (!p.level) c = ((c >> 1) & 0x7F7F7F00u) | 0xFFu;
+            if (p.stamp->meta.town->district == "plaza") continue; // the paving shows it
+        }
         const i32 x0 = (p.minX - (centerX - radius)) / mpp, x1 = (p.minX + p.sizeX - 1 - (centerX - radius)) / mpp;
         const i32 z0 = (p.minZ - (centerZ - radius)) / mpp, z1 = (p.minZ + p.sizeZ - 1 - (centerZ - radius)) / mpp;
         for (i32 py = z0 - 1; py <= z1 + 1; ++py)
@@ -200,7 +266,14 @@ std::vector<PlacedStamp> placementsAround(const WorldGenerator& gen, i32 centerX
     for (i32 rz = placer.regionOf(centerZ - radius); rz <= placer.regionOf(centerZ + radius - 1); ++rz)
         for (i32 rx = placer.regionOf(centerX - radius); rx <= placer.regionOf(centerX + radius - 1); ++rx)
             if (auto p = placer.placementInRegion(rx, rz)) out.push_back(*p);
+    for (const auto& plan : townsAround(gen, centerX, centerZ, radius))
+        out.insert(out.end(), plan->parts.begin(), plan->parts.end());
     return out;
+}
+
+std::vector<std::shared_ptr<const TownPlan>> townsAround(const WorldGenerator& gen, i32 centerX, i32 centerZ, i32 radius)
+{
+    return gen.placer().towns().plansTouching(centerX - radius, centerZ - radius, centerX + radius - 1, centerZ + radius - 1);
 }
 
 u64 placementDigest(const std::vector<PlacedStamp>& placements)

@@ -122,7 +122,8 @@ windows.
 Player frame (health, stamina, mana, level, XP), target frame (the current target, framed; else
 what's under the cursor: health, cast, statuses, your DPS on dummies), target ring, head marker and
 framed nameplate for the current target (Tab cycles, click selects, Esc clears), a thin yellow ring
-on what's under the cursor, cast/channel bar, cooldown curtains on bar buttons,
+on what's under the cursor (creatures and townsfolk at full health show a nameplate only when
+under the cursor or targeted; players always do), cast/channel bar, cooldown curtains on bar buttons,
 status icons, floating numbers (yours and heals; crits bigger, damage to you red), red hit
 flash, telegraph rings, projectiles as glowing boxes, death overlay. Stage 7: players and
 creatures are animated models; swings, casts, hits, blocks, dodges and deaths play their clips
