@@ -48,6 +48,15 @@ struct GameConfig
     LoadTestTargets loadTest;
     std::string playerModel = "humanoid"; // Stage 7: assets:/models/<id>.bqmodel for every player
     double breathSeconds = 10.0;          // air under water before drowning starts (WATER.md)
+    // Stamina spent moving (game.json "stamina"; docs/CLIMBING.md). Per second, before the
+    // sprint_cost / climb_cost stats; regeneration pauses while paying.
+    struct StaminaConfig
+    {
+        double sprintPerSecond = 6.0;
+        double climbPerSecond = 12.0;  // moving on a wall
+        double hangPerSecond = 6.0;    // holding still on a wall
+        double recoverFraction = 0.2;  // exhausted (at 0) until stamina is back to this share of max
+    } stamina;
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
@@ -55,7 +64,9 @@ struct GameConfig
                                               // Stage 4 combat.
         {"max_stamina", 100.0}, {"max_mana", 100.0}, {"stamina_regen", 12.0},
         {"mana_regen", 3.0}, {"spell_power", 0.0}, {"healing_power", 0.0},
-        {"crit_chance", 0.05}, {"block_power", 0.4}, {"ward", 0.0}};
+        {"crit_chance", 0.05}, {"block_power", 0.4}, {"ward", 0.0},
+        // Multipliers on the stamina movement costs (docs/CLIMBING.md); clamped to 0.1 .. 3.
+        {"sprint_cost", 1.0}, {"climb_cost", 1.0}};
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------
@@ -119,6 +130,7 @@ struct BlockDef
     // the block renders with debug_color. Resolved from the `textures` keys (most specific wins).
     std::array<std::string, kTextureFaces> faceTextures;
     bool replaceable = false;    // decoration (grass, flowers): raycasts pass through, props replace it
+    bool climbable = false;      // players can climb its side faces for stamina (docs/CLIMBING.md); solid only
     std::optional<GatherDef> gather;
     std::optional<LootSourceDef> loot;
     bool hasTextures() const

@@ -182,6 +182,19 @@ def humanoid_clips():
         (1.0, merge(fallen, {"root": rp((93, 0, 0), (0, 0.16, 0))})),
         (1.2, fallen),
     ], events=[(0.85, "sfx", "body_fall")])
+    # Climbing (docs/CLIMBING.md): facing the wall, hands reach up in turn while the opposite knee
+    # lifts. Played at a speed set by how fast the player moves on the wall (0 = hanging still).
+    def climb_pose(phase):
+        s = 1 if phase == 0 else -1
+        hi, lo = (170, 15), (115, 55)
+        ar, al = (hi, lo) if s > 0 else (lo, hi)
+        return merge(arm("r", ar[0], ar[1], 10, False), arm("l", al[0], al[1], 10, False), {
+            "upper_leg_l": r(55 if s > 0 else 15), "upper_leg_r": r(15 if s > 0 else 55),
+            "lower_leg_l": r(-85 if s > 0 else -30), "lower_leg_r": r(-30 if s > 0 else -85),
+            "foot_l": r(20), "foot_r": r(20),
+            "hips": rp((0, 0, 0), (0, 0, 0.06)), "torso": r(6, -4 * s, 0), "head": r(-15)})
+    c["climb"] = clip("climb", 1.0, True, [
+        (0.0, climb_pose(0)), (0.5, climb_pose(1)), (1.0, climb_pose(0))])
     return c
 
 

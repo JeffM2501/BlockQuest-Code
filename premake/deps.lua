@@ -34,7 +34,9 @@ project "stb"
     language "C"
     bq_vendored_warnings()
     local dir = path.join(BQ.ExtDir, "stb")
-    files { path.join(dir, "stb_image_impl.c"), path.join(dir, "stb_image.h") }
+    files { path.join(dir, "stb_image_impl.c"), path.join(dir, "stb_image.h"), path.join(dir, "stb_vorbis.c") }
+    -- stb_vorbis: Ogg Vorbis for bq/audio (decodes from memory; no FILE* or push API).
+    defines { "STB_VORBIS_NO_STDIO", "STB_VORBIS_NO_PUSHDATA_API" }
 
 -- SQLite amalgamation (Stage 6 persistence, ADR-0022). Threadsafe build; the server uses one
 -- connection on its database thread.

@@ -122,7 +122,7 @@ The other block fields (`solid`, shapes, light, gathering) are in
 
    <!-- example: assets:/data/blocks/core.json#slate -->
    ```json
-   { "id": 63, "name": "slate", "debug_color": "#4E555E", "tint_noise": 0.05,
+   { "id": 63, "name": "slate", "climbable": true, "debug_color": "#4E555E", "tint_noise": 0.05,
      "textures": { "top": "slate_top", "sides": "slate", "bottom": "slate" } }
    ```
 
@@ -417,6 +417,7 @@ The game picks clips **by file name**:
 | `cast` | a spell with a cast time, stretched so `cast_release` lands at the end | `attack` |
 | `block` | holding block | `idle` |
 | `dodge` | dodging | `idle` |
+| `climb` | on a wall ([CLIMBING.md](CLIMBING.md)), facing it; speed 1 at 2 m/s, still while hanging | `jump` |
 | `hit` | taking a hit (on `upper_body` while moving, else the whole body) | — |
 | `death` | dying; it holds its last frame | — |
 | any name | an ability whose `anim` names it (the Bone Warden's `slam`) | — |
@@ -428,7 +429,7 @@ The game picks clips **by file name**:
 | `hit` | in `attack`: the moment the blow connects. **Every attack clip needs one**; the game stretches the clip to line it up with the server's timing |
 | `cast_release` | in `cast`: the moment the spell leaves |
 | `footstep` | feet landing |
-| `vfx:<id>`, `sfx:<id>` | effects and sounds (stored; nothing plays them yet) |
+| `vfx:<id>`, `sfx:<id>` | effects and sounds: `sfx:<id>` plays the sound event `<id>` at the model, `vfx:<id>` the event `vfx.<id>` (particles aren't drawn yet); define the event in `assets/audio/events` ([AUDIO.md](AUDIO.md)) |
 
 **Where clips are found:** a creature searches the folders in its `clips` list, in order. By
 default that's its model's own folder, then `humanoid`. A humanoid creature only needs its own
@@ -478,7 +479,7 @@ missing-nodes list should be empty.
 - The file name is the role the game should play (or an ability's `anim`).
 - `attack` has a `hit` event, and `cast` has a `cast_release` event.
 - **Plays on** shows no missing nodes on every model meant to use it.
-- Loops are set for `idle`, `walk` and `run`, and not for one-shots.
+- Loops are set for `idle`, `walk`, `run` and `climb`, and not for one-shots.
 - The cook passes.
 
 **Every push:** binary files go through LFS. `git lfs ls-files` in `assets/` lists them.

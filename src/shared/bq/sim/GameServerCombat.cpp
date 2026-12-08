@@ -52,6 +52,7 @@ u8 Combatant::stateBits(double now) const
     if (statuses.stunned()) s |= net::kStateStunned;
     if (!alive()) s |= net::kStateDead;
     if (inCombat(now)) s |= net::kStateInCombat;
+    if (exhausted) s |= net::kStateExhausted;
     return s;
 }
 
@@ -145,6 +146,8 @@ void GameServer::refreshCombatStats(Combatant& c, Player* p)
     c.stats = c.baseStats;
     c.statuses.modify(c.stats);
     c.stats["move_speed"] = std::clamp(stat(c.stats, "move_speed", 1.0), 0.0, 3.0);
+    c.stats["sprint_cost"] = std::clamp(stat(c.stats, "sprint_cost", 1.0), 0.1, 3.0);
+    c.stats["climb_cost"] = std::clamp(stat(c.stats, "climb_cost", 1.0), 0.1, 3.0);
     applyMaxima(c.vitals, c.stats);
     c.statsVersion = c.statuses.version();
     if (p)
@@ -418,8 +421,7 @@ void GameServer::tickCombat(double now, u32 tick)
             c->vitals.stamina = std::max(0.0, c->vitals.stamina - kDodgeStaminaCost);
             ++p.dodgesCharged;
         }
-        if (p.sim.sprinting() && glm::length(glm::vec2(p.sim.state.velocity.x, p.sim.state.velocity.z)) > 0.5f)
-            c->vitals.stamina = std::max(0.0, c->vitals.stamina - (kSprintStaminaPerSecond + stat(c->stats, "stamina_regen", 12.0)) * dt);
+        tickMoveStamina(p, *c, dt);
         if (c->statsVersion != c->statuses.version()) refreshCombatStats(*c, &p);
         tickBreath(p, *c, dt);
         if (!c->alive() && c->diedAt >= 0.0 && now - c->diedAt >= kPlayerRespawnSeconds) respawnPlayer(p);
@@ -497,6 +499,20 @@ void GameServer::tickCombat(double now, u32 tick)
 }
 
 // ---- breath -----------------------------------------------------------------------------------
+
+// Sprinting and climbing cost stamina (docs/CLIMBING.md). Paying pauses regeneration: the drain
+// adds the regen rate back, so the net loss is the cost alone. Reaching 0 exhausts the player
+// (no sprinting or grabbing walls, and a climb lets go) until recover_fraction of max is back.
+void GameServer::tickMoveStamina(Player& p, Combatant& c, double dt)
+{
+    const auto& cfg = m_content.config.stamina;
+    MoveEffort effort = MoveEffort::None;
+    if (p.sim.climbing()) effort = p.sim.climbMoving() ? MoveEffort::Climb : MoveEffort::Hang;
+    else if (p.sim.sprinting() && !c.exhausted && glm::length(glm::vec2(p.sim.state.velocity.x, p.sim.state.velocity.z)) > 0.5f)
+        effort = MoveEffort::Sprint;
+    c.exhausted = payMoveStamina(c.vitals, c.exhausted, effort, c.stats,
+        {cfg.sprintPerSecond, cfg.climbPerSecond, cfg.hangPerSecond, cfg.recoverFraction}, dt);
+}
 
 // Breath drains while the eye is under water and refills four times as fast in air. With none
 // left the player takes 10 % of max health each second, as exact damage with the cause "drowned".

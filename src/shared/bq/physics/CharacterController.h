@@ -7,6 +7,10 @@
 //   climbed without jumping when the character is on the ground. 0.75 m needs a jump.
 // - Ground snap: walking down ramps/partials keeps the character glued to the ground.
 // - Fly mode is a debug noclip.
+// - Climbing (docs/CLIMBING.md): holding jump against a climbable wall grabs it (instead of
+//   jumping); move up / down / sideways on it with no gravity, pull up over its top edge, and let
+//   go by releasing jump, pressing the fly-down key, or when `canClimb` goes false (exhausted).
+//   After a climb ends, jump must be released before it jumps or grabs again.
 // - Water (docs/WATER.md): more than half the body under water swims (no gravity, buoyant,
 //   Space rises, the fly-down key dives, a bank up to 1 m can be climbed out of); less wades
 //   (slower).
@@ -36,7 +40,14 @@ struct CharacterParams
     float swimVertical = 2.6f;    // rising (jump held) and diving (fly-down held), m/s
     float swimStepHeight = 1.35f; // climbing out: a bank this far above the feet (a rim just above the surface)
     float wadeSlow = 0.6f;        // walking speed factor when half the body is in water
+    float climbUpSpeed = 2.0f;    // m/s on a wall
+    float climbDownSpeed = 2.5f;
+    float climbSideSpeed = 1.5f;
+    float mantleHeight = 1.1f;    // pull up over a wall top this far above the feet
+    float mantleReach = 0.4f;     // and this far forward onto it
 };
+
+inline constexpr u8 kClimbRegrabSteps = 10; // steps after letting go before a wall can be grabbed again
 
 struct CharacterState
 {
@@ -52,6 +63,12 @@ struct CharacterState
     // each step, so prediction never needs it from the server; animation and sound may read it.
     float submerged = 0.0f;
     bool swimming() const { return submerged >= 0.5f; }
+    // Climbing (docs/CLIMBING.md): on a wall on the `climbDir` side (climbDirVector).
+    bool climbing = false;
+    u8 climbDir = 0;
+    u8 climbCooldown = 0;     // steps until a wall may be grabbed again
+    bool climbMoving = false; // moved on the wall last step (costs more stamina than hanging)
+    bool jumpLock = false;    // a climb ended with jump held: no jumping or grabbing until it's released
 };
 
 // Fraction (0..1) of a character standing at `feet` that is under water.
@@ -65,6 +82,7 @@ struct CharacterInput
     bool sprint = false;
     bool flyUp = false;
     bool flyDown = false;
+    bool canClimb = false; // players with stamina to climb (creatures never climb)
 };
 
 Aabb characterBox(const glm::vec3& feet, const CharacterParams& p);

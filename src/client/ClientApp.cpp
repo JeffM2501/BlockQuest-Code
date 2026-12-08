@@ -203,6 +203,7 @@ bool ClientApp::init()
     }
     m_imguiReady = true;
     initGameUi();
+    initAudio();
 
     m_jobs = std::make_unique<JobSystem>();
     m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
@@ -223,6 +224,7 @@ bool ClientApp::init()
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
     m_autoWalk = m_cli.has("auto-walk");
+    m_autoClimb = m_cli.has("auto-climb");
     m_hideUi = m_cli.has("hide-ui"); // screenshots of the world alone
     if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     return true;
@@ -555,6 +557,12 @@ bool ClientApp::gameKeysEnabled() const
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
 {
     MoveKeys k;
+    if (m_autoClimb) // --auto-climb (checking climbing): hold Space and W, as if climbing the wall ahead
+    {
+        k.fwd = 1.0f;
+        k.jump = true;
+        return k;
+    }
     if (m_autoWalk) // --auto-walk (hitch hunting): walk forward, turning slowly, as if W were held
     {
         k.fwd = 1.0f;
@@ -844,6 +852,7 @@ void ClientApp::updatePlayer(float dt)
     in.jump = in.flyUp = k.jump;
     in.flyDown = k.flyDown;
     in.sprint = k.sprint;
+    in.canClimb = true; // offline: no stamina
     m_physicsAccum += std::min(dt, 0.1f);
     int steps = 0;
     while (m_physicsAccum >= kPhysicsStep && steps < 6)
@@ -1012,6 +1021,7 @@ void ClientApp::drawDebugWindow(float frameMs)
     ImGui::SameLine();
     ImGui::TextDisabled("present: %s", m_renderer.presentMode());
 
+    drawAudioDebug();
     const glm::vec3 p = m_player.position;
     if (ImGui::CollapsingHeader("Player", ImGuiTreeNodeFlags_DefaultOpen))
     {
@@ -1378,6 +1388,7 @@ int ClientApp::run()
         if (m_bench.active) updateBench(dt);
         else if (!m_online) updatePlayer(dt);
         updateCamera(dt);
+        updateAudio(t);
         lap(1);
 
         m_world->update(m_player.position, viewForward());
@@ -1432,6 +1443,7 @@ int ClientApp::run()
 
 void ClientApp::shutdown()
 {
+    shutdownAudio();
     saveUiLayout();
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking)

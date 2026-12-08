@@ -26,6 +26,8 @@ struct MoveLimits
 {
     bool immobile = false; // dead, stunned or rooted: no movement or jumping (turning is fine)
     bool canDodge = true;  // enough stamina for a dodge
+    bool canSprint = true; // not exhausted (docs/CLIMBING.md)
+    bool canClimb = true;  // not exhausted: may grab or keep holding a wall
 };
 inline constexpr u8 kDodgeSteps = 15;          // 0.25 s
 inline constexpr u8 kDodgeCooldownSteps = 40;  // 0.67 s between dodges
@@ -81,6 +83,8 @@ public:
     bool sprinting() const { return m_lastButtons & net::kButtonSprint; }
     bool blocking() const { return m_lastButtons & net::kButtonBlock; }
     bool dodging() const { return state.dodgeSteps > 0; }
+    bool climbing() const { return state.climbing; }
+    bool climbMoving() const { return state.climbing && state.climbMoving; }
     // Dodges started so far (the server charges stamina for each new one).
     u32 dodgesStarted() const { return m_dodges; }
     // Discard queued input after a server-forced teleport.

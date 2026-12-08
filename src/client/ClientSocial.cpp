@@ -77,7 +77,11 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             if (auto m = net::decodeChatMessage(p))
             {
                 const std::string me = m_playerName;
-                if (m->channel == net::ChatChannel::Whisper && m->from != me) g.replyTo = m->from;
+                if (m->channel == net::ChatChannel::Whisper && m->from != me)
+                {
+                    g.replyTo = m->from;
+                    sfx("chat.whisper");
+                }
                 // Say: a speech bubble over the speaker too (if we can see them).
                 if (m->channel == net::ChatChannel::Say && m->fromEntity && m_remotes.entities().contains(m->fromEntity))
                 {
@@ -99,6 +103,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             {
                 g.partyInvite = m->from;
                 g.partyInviteAt = m_frameTime;
+                sfx("ui.notify");
                 addChatLine(net::ChatChannel::System, {}, {}, m->from + " invites you to a party.");
             }
             return true;

@@ -34,6 +34,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [WORLD_ENGINE.md](WORLD_ENGINE.md) | Chunks, voxel shapes, meshing, streaming, rendering, lighting, collision and movement |
 | [WORLDGEN.md](WORLDGEN.md) | Deterministic terrain: noise, biomes, partial and ramp shaping, caves, trees, features, the world preview |
 | [WATER.md](WATER.md) | Lakes and streams, the water levels, server flow, swimming, breath and drowning, drawing water |
+| [CLIMBING.md](CLIMBING.md) | Climbable blocks, climbing controls and movement, stamina costs for sprinting and climbing, exhaustion, the stats that change them |
 | [STAMPS.md](STAMPS.md) | POI stamp files (text layers, palette, binary bodies, markers), placement, terrain blending |
 | [TEXTURES.md](TEXTURES.md) | The runtime block atlas, face resolution, hot reload |
 | [RENDERING_GRADE.md](RENDERING_GRADE.md) | The HDR scene target and the colour grade pass: exposure, contrast, saturation, tone curve, gamma; `grading.json` |
@@ -58,6 +59,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, layouts, the boss encounter |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
+| [AUDIO.md](AUDIO.md) | Sound events, the mixer, streamed music, music zones (priority, crossfades), the events the game posts |
 
 **Content formats, tools and UI**
 

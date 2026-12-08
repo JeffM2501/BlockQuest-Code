@@ -24,6 +24,9 @@ public:
     // Union of all sources in the mount, deduplicated, sorted. Returns virtual paths.
     std::vector<std::string> list(std::string_view virtualDir, bool recursive = true) const;
     std::optional<FileTime> lastWriteTime(std::string_view virtualPath) const;
+    // A file to read a piece at a time (streamed audio); null when missing. The stream must not
+    // outlive this Vfs. Reading from another thread is fine while no mounts change.
+    std::unique_ptr<IReadStream> openRead(std::string_view virtualPath) const;
 
     // Which source would serve this path (for debug overlays / logs).
     std::optional<std::string> resolveSource(std::string_view virtualPath) const;

@@ -103,6 +103,60 @@ std::optional<float> VoxelCollision::waterSurface(float x, float z, float yLo, f
     return std::nullopt;
 }
 
+bool VoxelCollision::climbableWall(const Aabb& body, u8 dir) const
+{
+    if (!m_blocks || dir > 3) return false;
+    // The slab just outside the body's `dir` face.
+    Aabb slab = body;
+    const int axis = dir < 2 ? 0 : 2;
+    if (dir % 2 == 0)
+    {
+        slab.min[axis] = body.max[axis];
+        slab.max[axis] = body.max[axis] + kClimbReach;
+    }
+    else
+    {
+        slab.max[axis] = body.min[axis];
+        slab.min[axis] = body.min[axis] - kClimbReach;
+    }
+    slab.min.y = body.min.y + 0.3f;
+    slab.max.y = body.max.y - 0.1f;
+    const i32 x0 = floorToInt(slab.min.x + kEps), x1 = floorToInt(slab.max.x - kEps);
+    const i32 y0 = floorToInt(slab.min.y + kEps), y1 = floorToInt(slab.max.y - kEps);
+    const i32 z0 = floorToInt(slab.min.z + kEps), z1 = floorToInt(slab.max.z - kEps);
+    for (i32 y = y0; y <= y1; ++y)
+        for (i32 z = z0; z <= z1; ++z)
+            for (i32 x = x0; x <= x1; ++x)
+            {
+                const Voxel v = m_sampler.voxelAt(x, y, z);
+                if (v.isEmpty() || !m_blocks->climbable(v.material())) continue;
+                const ShapeGeom g = m_blocks->collisionGeom(v);
+                if (g.empty) continue;
+                const float top = static_cast<float>(y) +
+                    maxSurfaceHeightInRect(g, slab.min.x - static_cast<float>(x), slab.max.x - static_cast<float>(x),
+                        slab.min.z - static_cast<float>(z), slab.max.z - static_cast<float>(z));
+                if (top > slab.min.y + kEps && static_cast<float>(y) < slab.max.y - kEps) return true;
+            }
+    return false;
+}
+
+std::optional<u8> VoxelCollision::climbDirection(const Aabb& body, const glm::vec3& facing) const
+{
+    std::optional<u8> best;
+    float bestDot = 0.5f; // cos 60 degrees
+    for (u8 d = 0; d < 4; ++d)
+    {
+        const glm::vec3 n = climbDirVector(d);
+        const float dot = n.x * facing.x + n.z * facing.z;
+        if (dot >= bestDot - kEps && climbableWall(body, d))
+        {
+            best = d;
+            bestDot = dot;
+        }
+    }
+    return best;
+}
+
 std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop, float maxDrop) const
 {
     const i32 cx = floorToInt(x), cz = floorToInt(z);

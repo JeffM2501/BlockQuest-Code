@@ -1,0 +1,425 @@
+// Climbing and movement stamina (docs/CLIMBING.md): grabbing climbable walls, moving on them,
+// pulling up over the top, letting go; prediction of climbs; sprint / climb stamina costs and
+// exhaustion; the content that changes them; the v11 network bits; the climb animation role.
+#include <doctest.h>
+
+#include "TestWorld.h"
+
+#include "bq/combat/Combat.h"
+#include "bq/game/GameContent.h"
+#include "bq/model/AvatarAnim.h"
+#include "bq/net/GameMessages.h"
+#include "bq/net/Protocol.h"
+#include "bq/physics/CharacterController.h"
+#include "bq/physics/VoxelCollision.h"
+#include "bq/sim/PlayerSim.h"
+#include "bq/sim/Prediction.h"
+#include "bq/vfs/AssetSystem.h"
+
+#include <glm/geometric.hpp>
+
+#include <deque>
+
+using namespace bq;
+
+namespace
+{
+
+constexpr float kDt = 1.0f / 60.0f;
+
+const char* kClimbBlocks = R"({"blocks":[
+  {"id":0,"name":"air","solid":false,"render":"none"},
+  {"id":1,"name":"stone","climbable":true},
+  {"id":2,"name":"planks"}]})";
+
+// A floor (top at y = 0), a 3-block stone wall north of the origin (cells z = -3, x = -3..3,
+// y = 0..2: its face at z = -2, its top at y = 3) and a 4-block planks wall to the east (cells
+// x = 6, z = -3..3: its face at x = 6).
+struct Cliff
+{
+    BlockRegistry blocks{parseBlockDefs(kClimbBlocks).items};
+    test::GridSampler grid;
+    Cliff()
+    {
+        for (i32 x = -10; x <= 10; ++x)
+            for (i32 z = -10; z <= 10; ++z) grid.set(x, -1, z, Voxel::make(1));
+        for (i32 x = -3; x <= 3; ++x)
+            for (i32 y = 0; y <= 2; ++y) grid.set(x, y, -3, Voxel::make(1));
+        for (i32 z = -3; z <= 3; ++z)
+            for (i32 y = 0; y <= 3; ++y) grid.set(6, y, z, Voxel::make(2));
+    }
+    VoxelCollision world() const { return VoxelCollision(grid, &blocks); }
+};
+
+CharacterState atStoneWall()
+{
+    CharacterState s;
+    s.position = {0.5f, 0.0f, -1.7f}; // body front at z = -2.0: touching the stone face
+    s.onGround = true;
+    return s;
+}
+
+CharacterInput climbInput(float fwd = 0.0f, float side = 0.0f)
+{
+    CharacterInput in;
+    in.yaw = 0.0f; // facing north (-Z), at the stone wall
+    in.move = {side, fwd};
+    in.jump = true;
+    in.canClimb = true;
+    return in;
+}
+
+CharacterState run(const VoxelCollision& world, CharacterState s, const CharacterInput& in, float seconds)
+{
+    for (int i = 0; i < static_cast<int>(seconds / kDt + 0.5f); ++i) stepCharacter(s, in, kDt, world);
+    return s;
+}
+
+} // namespace
+
+TEST_CASE("Holding jump at a climbable wall grabs it; planks, no stamina or flying just jump")
+{
+    Cliff cliff;
+    const auto world = cliff.world();
+    CHECK(cliff.blocks.climbable(1));
+    CHECK_FALSE(cliff.blocks.climbable(2));
+    CHECK_FALSE(cliff.blocks.climbable(0));
+
+    CharacterState s = run(world, atStoneWall(), climbInput(), kDt);
+    CHECK(s.climbing);
+    CHECK(s.climbDir == 3); // -Z
+    CHECK(s.position.y == doctest::Approx(0.0f));
+
+    // Looking away from the wall (more than 60 degrees off) doesn't grab it.
+    CharacterInput away = climbInput();
+    away.yaw = 1.3f;
+    CHECK_FALSE(run(world, atStoneWall(), away, kDt).climbing);
+
+    CharacterState tired = atStoneWall();
+    CharacterInput noStamina = climbInput();
+    noStamina.canClimb = false;
+    tired = run(world, tired, noStamina, kDt);
+    CHECK_FALSE(tired.climbing);
+    CHECK(tired.velocity.y > 0.0f); // an ordinary jump
+
+    CharacterState planks;
+    planks.position = {5.7f, 0.0f, 0.5f};
+    planks.onGround = true;
+    CharacterInput east = climbInput();
+    east.yaw = 1.5707963f;
+    planks = run(world, planks, east, kDt);
+    CHECK_FALSE(planks.climbing);
+    CHECK(planks.velocity.y > 0.0f);
+
+    CharacterState flying = atStoneWall();
+    flying.flying = true;
+    CHECK_FALSE(run(world, flying, climbInput(), kDt).climbing);
+}
+
+TEST_CASE("On the wall: W climbs at climbUpSpeed, still hangs, A/D slide along it, S climbs down to the ground")
+{
+    Cliff cliff;
+    const auto world = cliff.world();
+    const CharacterParams p;
+
+    CharacterState s = run(world, atStoneWall(), climbInput(), kDt);
+    REQUIRE(s.climbing);
+    s = run(world, s, climbInput(0.5f), 1.0f); // half speed up for 1 s
+    CHECK(s.climbing);
+    CHECK(s.climbMoving);
+    CHECK(s.position.y == doctest::Approx(p.climbUpSpeed * 0.5f).epsilon(0.05));
+    CHECK(s.position.z == doctest::Approx(-1.7f).epsilon(0.01)); // still against the face
+
+    const float hangY = s.position.y;
+    s = run(world, s, climbInput(), 2.0f);
+    CHECK(s.climbing);
+    CHECK_FALSE(s.climbMoving);
+    CHECK(s.position.y == doctest::Approx(hangY));
+
+    const float x0 = s.position.x;
+    s = run(world, s, climbInput(0.0f, 1.0f), 1.0f); // right, toward +X when facing north
+    CHECK(s.climbing);
+    CHECK(s.position.x - x0 == doctest::Approx(p.climbSideSpeed).epsilon(0.05));
+    CHECK(s.position.y == doctest::Approx(hangY));
+
+    s = run(world, s, climbInput(-1.0f), 1.0f);
+    CHECK_FALSE(s.climbing); // and doesn't grab again while jump stays held
+    CHECK(s.onGround);
+    CHECK(s.position.y == doctest::Approx(0.0f));
+}
+
+TEST_CASE("Climbing past the top pulls the player up onto the ledge")
+{
+    Cliff cliff;
+    const auto world = cliff.world();
+    CharacterState s = run(world, atStoneWall(), climbInput(), kDt);
+    REQUIRE(s.climbing);
+    int steps = 0;
+    for (; s.climbing && steps < 180; ++steps) stepCharacter(s, climbInput(1.0f), kDt, world);
+    CHECK(steps / 60.0f == doctest::Approx(1.95f / CharacterParams{}.climbUpSpeed).epsilon(0.1)); // pulled up at 1.9 m
+    CHECK_FALSE(s.climbing);
+    CHECK(s.onGround);
+    CHECK(s.position.y == doctest::Approx(3.0f)); // standing on the wall top
+    CHECK(s.position.z < -2.0f);                   // over the wall, not beside it
+    CHECK(s.jumpLock);
+    // Still holding jump: no hop off the top until it's released.
+    s = run(world, s, climbInput(), 0.5f);
+    CHECK(s.onGround);
+    CHECK(s.position.y == doctest::Approx(3.0f));
+    CharacterInput hop;
+    s = run(world, s, hop, kDt);
+    CHECK_FALSE(s.jumpLock);
+    hop.jump = true;
+    s = run(world, s, hop, kDt);
+    CHECK(s.velocity.y > 0.0f);
+}
+
+TEST_CASE("Letting go: releasing jump, the drop key, losing stamina or moving off the wall's edge all fall")
+{
+    Cliff cliff;
+    const auto world = cliff.world();
+    auto upHigh = [&]
+    {
+        CharacterState s = run(world, atStoneWall(), climbInput(), kDt);
+        return run(world, s, climbInput(1.0f), 0.6f); // about 1.2 m up
+    };
+
+    CharacterInput release = climbInput();
+    release.jump = false;
+    CharacterState a = run(world, upHigh(), release, kDt);
+    CHECK_FALSE(a.climbing);
+    a = run(world, a, release, 1.0f);
+    CHECK(a.onGround);
+    CHECK(a.position.y == doctest::Approx(0.0f));
+
+    CharacterInput drop = climbInput();
+    drop.flyDown = true;
+    CHECK_FALSE(run(world, upHigh(), drop, kDt).climbing);
+
+    CharacterInput spent = climbInput(1.0f);
+    spent.canClimb = false;
+    CharacterState c = upHigh();
+    const float y = c.position.y;
+    c = run(world, c, spent, 3 * kDt);
+    CHECK_FALSE(c.climbing);
+    CHECK(c.position.y < y); // falling, not climbing on
+    CHECK(c.climbCooldown > 0);
+
+    CharacterState d = run(world, upHigh(), climbInput(0.0f, 1.0f), 3.0f); // slides right off the wall at x = 4
+    CHECK_FALSE(d.climbing);
+}
+
+TEST_CASE("Prediction replays climbs exactly, including a drop when exhaustion arrives mid-climb")
+{
+    Cliff cliff;
+    const auto world = cliff.world();
+    const CharacterParams params;
+    sim::PlayerSimConfig cfg;
+
+    CharacterState start = atStoneWall();
+    sim::PlayerSim server;
+    server.state = start;
+    sim::Predictor client;
+    client.reset(start);
+
+    // Grab and climb for 0.8 s; the server exhausts the player at 0.6 s; keep holding up until 2 s.
+    auto input = [](double t)
+    {
+        net::InputCommand c;
+        c.yaw = net::quantizeYaw16(0.0f);
+        if (t < 2.0)
+        {
+            c.buttons = net::kButtonJump;
+            c.moveY = 127;
+        }
+        return c;
+    };
+    struct Snap
+    {
+        net::Snapshot s;
+        bool exhausted;
+    };
+    std::deque<std::pair<double, net::InputBatch>> up;
+    std::deque<std::pair<double, Snap>> down;
+    constexpr double kLatency = 0.06;
+    double now = 0.0, nextTick = 0.0, nextCmd = 0.0;
+    bool sawClimb = false;
+    while (now < 3.0)
+    {
+        if (now >= nextCmd)
+        {
+            nextCmd += sim::kInputStep;
+            client.addCommand(input(now), world, params, false);
+            up.push_back({now + kLatency, client.batch(6)});
+        }
+        while (!up.empty() && up.front().first <= now)
+        {
+            server.receive(up.front().second, now);
+            up.pop_front();
+        }
+        if (now >= nextTick)
+        {
+            nextTick += 0.05;
+            cfg.limits.canClimb = cfg.limits.canSprint = now < 0.6;
+            server.tick(world, true, now, cfg);
+            sawClimb |= server.state.climbing;
+            Snap snap;
+            snap.s.lastInputSeq = server.lastAppliedSeq();
+            snap.s.selfPosition = server.state.position;
+            snap.s.selfVelocity = server.state.velocity;
+            u8 f = server.state.onGround ? net::kEntityOnGround : 0;
+            if (server.state.climbing) f |= net::kEntityClimbing | static_cast<u8>(server.state.climbDir << net::kEntityClimbDirShift);
+            if (server.state.jumpLock) f |= net::kEntityJumpLock;
+            snap.s.selfFlags = f;
+            snap.exhausted = !cfg.limits.canClimb;
+            down.push_back({now + kLatency, snap});
+        }
+        while (!down.empty() && down.front().first <= now)
+        {
+            const Snap& snap = down.front().second;
+            client.limits.canClimb = client.limits.canSprint = !snap.exhausted;
+            client.reconcile(snap.s.selfPosition, snap.s.selfVelocity, snap.s.selfFlags, snap.s.lastInputSeq, world, params, false, &snap.s.self);
+            down.pop_front();
+        }
+        client.decay(0.004f);
+        now += 0.004;
+    }
+    CHECK(sawClimb);
+    CHECK_FALSE(server.state.climbing);
+    CHECK(server.state.onGround);
+    CHECK(server.state.position.y == doctest::Approx(0.0f)); // dropped back down, didn't reach the top
+    CHECK(glm::length(client.state().position - server.state.position) < 0.01f);
+    CHECK(client.stats().snaps == 0);
+}
+
+TEST_CASE("Movement stamina: sprint, climb and hang costs, the cost stats, exhaustion and recovery")
+{
+    const MoveStaminaRates rates; // 6 / 12 / 6 per second, recover at 20 %
+    StatMap stats{{"stamina_regen", 12.0}, {"max_stamina", 100.0}};
+    constexpr double dt = 0.05;
+    auto spend = [&](MoveEffort e, double seconds, const StatMap& st, Vitals v = {}, bool exhausted = false)
+    {
+        for (int i = 0; i < static_cast<int>(seconds / dt + 0.5); ++i)
+        {
+            exhausted = payMoveStamina(v, exhausted, e, st, rates, dt);
+            regenerate(v, st, dt, true);
+        }
+        return std::pair{v, exhausted};
+    };
+    CHECK(spend(MoveEffort::Sprint, 1.0, stats).first.stamina == doctest::Approx(94.0));
+    CHECK(spend(MoveEffort::Climb, 1.0, stats).first.stamina == doctest::Approx(88.0));
+    CHECK(spend(MoveEffort::Hang, 1.0, stats).first.stamina == doctest::Approx(94.0));
+    CHECK(spend(MoveEffort::None, 1.0, stats).first.stamina == doctest::Approx(100.0));
+
+    StatMap cheap = stats;
+    cheap["climb_cost"] = 0.5;
+    cheap["sprint_cost"] = 0.75;
+    CHECK(spend(MoveEffort::Climb, 1.0, cheap).first.stamina == doctest::Approx(94.0));
+    CHECK(spend(MoveEffort::Sprint, 2.0, cheap).first.stamina == doctest::Approx(91.0));
+
+    // 5 stamina left: a climb runs out in well under a second and exhausts.
+    Vitals low;
+    low.stamina = 5.0;
+    auto [after, exhausted] = spend(MoveEffort::Climb, 1.0, stats, low);
+    CHECK(exhausted);
+    // Resting regenerates 12 a second: still exhausted below 20, recovered from 20 on.
+    auto [rested, still] = spend(MoveEffort::None, 1.0, stats, after, exhausted);
+    CHECK(still);
+    auto [recovered, done] = spend(MoveEffort::None, 1.0, stats, rested, still);
+    CHECK(recovered.stamina >= 20.0);
+    CHECK_FALSE(done);
+
+    Vitals dead;
+    dead.health = 0.0;
+    CHECK_FALSE(payMoveStamina(dead, true, MoveEffort::Climb, stats, rates, dt));
+}
+
+TEST_CASE("Climbing data: block flags, game.json stamina, and the gear, spells and classes that change it")
+{
+    CHECK_FALSE(parseBlockDefs(R"({"blocks":[{"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"vine","solid":false,"render":"cross","climbable":true}]})")
+            .ok());
+    auto cfg = parseGameConfig(R"({"stamina":{"sprint_per_second":4,"climb_per_second":10,"hang_per_second":3,"recover_fraction":0.3}})");
+    REQUIRE(cfg);
+    CHECK(cfg->stamina.sprintPerSecond == doctest::Approx(4.0));
+    CHECK(cfg->stamina.climbPerSecond == doctest::Approx(10.0));
+    CHECK(cfg->stamina.hangPerSecond == doctest::Approx(3.0));
+    CHECK(cfg->stamina.recoverFraction == doctest::Approx(0.3));
+    CHECK_FALSE(parseGameConfig(R"({"stamina":{"climb_per_second":-1}})"));
+    CHECK_FALSE(parseGameConfig(R"({"stamina":{"recover_fraction":1.5}})"));
+    CHECK(GameConfig{}.playerStats.at("climb_cost") == 1.0);
+    CHECK(GameConfig{}.playerStats.at("sprint_cost") == 1.0);
+
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const auto& reg = content->blockRegistry;
+    for (const char* name : {"stone", "dirt", "cobblestone", "log", "slate", "sandstone"}) CHECK_MESSAGE(reg.climbable(*reg.find(name)), name);
+    for (const char* name : {"wood_planks", "stone_bricks", "sand", "leaves", "water"}) CHECK_FALSE_MESSAGE(reg.climbable(*reg.find(name)), name);
+    CHECK(content->config.stamina.climbPerSecond == doctest::Approx(12.0));
+
+    const auto& items = content->items;
+    for (const char* a : {"enduring", "tireless", "climbers", "fleet"}) CHECK_MESSAGE(items.affix(a), a);
+
+    const auto& db = content->combat;
+    auto has = [&](const char* starter, const char* spec, int level, const char* id)
+    {
+        for (const AbilityDef* a : db.knownAbilities(starter, spec, level))
+            if (a->id == id) return true;
+        return false;
+    };
+    CHECK(has("healer", "", 6, "second_wind"));
+    CHECK(has("healer", "druid", 14, "sure_grip"));
+    CHECK(has("fighter", "", 8, "endurance"));
+    CHECK(db.classStats("fighter", "duelist", 10).at("sprint_cost") == doctest::Approx(-0.2));
+    CHECK(db.classStats("healer", "warden", 10).at("climb_cost") == doctest::Approx(-0.25));
+
+    // Sure Grip halves climb_cost; Endurance raises max_stamina and cuts sprint_cost.
+    StatMap s{{"climb_cost", 1.0}, {"sprint_cost", 1.0}, {"max_stamina", 100.0}};
+    StatusSet st;
+    REQUIRE(st.apply(*db.status("sure_grip"), 0, 0.0, 1));
+    REQUIRE(st.apply(*db.status("endurance"), 0, 0.0, 1));
+    st.modify(s);
+    CHECK(s.at("climb_cost") == doctest::Approx(0.5));
+    CHECK(s.at("sprint_cost") == doctest::Approx(0.7));
+    CHECK(s.at("max_stamina") == doctest::Approx(130.0));
+}
+
+TEST_CASE("Protocol v11: the climbing and exhausted bits ride in the snapshot; the climb clip is chosen")
+{
+    CHECK(net::kProtocolVersion == 11);
+    net::Snapshot s;
+    s.selfFlags = net::kEntityOnGround | net::kEntityClimbing | static_cast<u8>(2 << net::kEntityClimbDirShift);
+    s.self.state = net::kStateExhausted;
+    net::EntityUpdate e;
+    e.id = 7;
+    e.flags = net::kEntityClimbing | static_cast<u8>(3 << net::kEntityClimbDirShift);
+    s.entities.push_back(e);
+    auto back = net::decodeSnapshot(net::encode(s));
+    REQUIRE(back);
+    CHECK(back->selfFlags == s.selfFlags);
+    CHECK(((back->selfFlags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift) == 2);
+    CHECK(back->self.state == net::kStateExhausted);
+    REQUIRE(back->entities.size() == 1);
+    CHECK(back->entities[0].flags == e.flags);
+
+    for (u8 d = 0; d < 4; ++d)
+    {
+        const glm::vec3 f = yawForward(climbDirYaw(d)), n = climbDirVector(d);
+        CHECK(glm::length(f - n) < 1e-4f);
+    }
+
+    model::AvatarInput in;
+    in.climbing = true;
+    in.speed = 3.0f;
+    in.airborne = true;
+    CHECK(model::chooseBase(in).role == model::ClipRole::Climb);
+    CHECK(model::chooseBase(in).speed == doctest::Approx(0.0f)); // hanging still holds the pose
+    in.climbSpeed = 2.0f;
+    CHECK(model::chooseBase(in).speed == doctest::Approx(1.0f));
+    in.state = net::kStateDead;
+    CHECK(model::chooseBase(in).role == model::ClipRole::Death);
+    CHECK(model::clipRoleName(model::ClipRole::Climb) == "climb");
+}

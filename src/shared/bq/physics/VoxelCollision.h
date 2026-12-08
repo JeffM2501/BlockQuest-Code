@@ -17,6 +17,23 @@ struct Aabb
     glm::vec3 max{0.0f};
 };
 
+// Climbing directions (docs/CLIMBING.md): the wall is on this side of the body.
+// 0 = +X, 1 = -X, 2 = +Z, 3 = -Z.
+inline glm::vec3 climbDirVector(u8 dir)
+{
+    return dir == 0 ? glm::vec3(1, 0, 0) : dir == 1 ? glm::vec3(-1, 0, 0) :
+        dir == 2                                    ? glm::vec3(0, 0, 1) :
+                                                      glm::vec3(0, 0, -1);
+}
+// The yaw that faces a wall on the `dir` side (yawForward(climbDirYaw(d)) == climbDirVector(d)).
+inline float climbDirYaw(u8 dir)
+{
+    return dir == 0 ? 1.5707963f : dir == 1 ? -1.5707963f :
+        dir == 2                            ? 3.1415927f :
+                                              0.0f;
+}
+inline constexpr float kClimbReach = 0.15f; // a wall this close to the body's side can be held
+
 struct RayHit
 {
     glm::ivec3 cell{0};
@@ -49,6 +66,13 @@ public:
     // The water surface (world y) in the column at (x, z): the top of the highest water cell from
     // yHi down to yLo. nullopt if there's no water in that span (or no block registry).
     std::optional<float> waterSurface(float x, float z, float yLo, float yHi) const;
+
+    // True if a climbable solid block lies within kClimbReach of the body's `dir` side, between
+    // knee height (0.3 m above the feet) and just under the head.
+    bool climbableWall(const Aabb& body, u8 dir) const;
+    // The side of the body with a climbable wall, among those within 60 degrees of `facing`
+    // (horizontal, unit length); the one most in front wins. nullopt if none.
+    std::optional<u8> climbDirection(const Aabb& body, const glm::vec3& facing) const;
 
     // Surface height under a single point, searching down from yTop by at most `maxDrop` metres.
     std::optional<float> groundHeightAt(float x, float z, float yTop, float maxDrop) const;

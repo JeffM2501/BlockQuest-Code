@@ -103,7 +103,8 @@ The loader validates magic, version, normalized paths, and that every entry fits
 | `data/` | `game.json`, `blocks/*.json`, `items/*.json` (+ recipes, classes, loot later) | Git (text) |
 | `scripts/` | Lua gameplay scripts | Git (text) |
 | `stamps/<id>/` | `<id>.stamp.json` + `<id>.bqstamp` | json: Git, body: LFS |
-| `textures/ audio/` | art (`textures/models/*.png`: model face textures, Stage 7) | LFS |
+| `textures/` | art (`textures/models/*.png`: model face textures, Stage 7) | LFS |
+| `audio/` | `events/*.json` and `zones/*.json` (Git), `sfx/*.wav` and `music/*.wav` (LFS); music is streamed with `Vfs::openRead` ([AUDIO.md](AUDIO.md)) | Git + LFS |
 | `models/` | `<id>.bqmodel` primitive models; `models/parts/<part>.bqmodel` gear parts (Stage 7) | LFS |
 | `animations/<model>/` | `<clip>.bqanim` keyframe clips (Stage 7) | LFS |
 | `shaders/` | game shaders (engine debug shaders live in `code/shaders`) | Git |

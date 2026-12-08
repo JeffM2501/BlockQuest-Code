@@ -81,7 +81,8 @@ ClientApp::EntityAnim* ClientApp::entityAnim(net::NetId id, const std::string& m
     return ea.anim.model() ? &ea : nullptr;
 }
 
-void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance)
+void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
+    bool climbing)
 {
     const float dt = ea.lastTime < 0.0 ? 0.0f : static_cast<float>(std::clamp(now - ea.lastTime, 0.0, 0.25));
     if (dt > 0.0f)
@@ -111,7 +112,11 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
     in.airborne = onGround >= 0 ? onGround == 0 : std::abs(ea.climb) > 2.5f;
     in.state = state;
     in.windup = windup;
-    ea.anim.update(dt, in, distance);
+    in.climbing = climbing;
+    in.climbSpeed = std::sqrt(ea.speed * ea.speed + ea.climb * ea.climb);
+    m_animEvents.clear();
+    ea.anim.update(dt, in, distance, m_audio ? &m_animEvents : nullptr);
+    if (!m_animEvents.empty()) playAnimEvents(m_animEvents, pos);
 }
 
 bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,

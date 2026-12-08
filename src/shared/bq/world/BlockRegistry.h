@@ -28,6 +28,8 @@ public:
     BlockRender render(MaterialId id) const { return id < m_render.size() ? m_render[id] : BlockRender::None; }
     // Cube-rendered: participates in face culling and AO.
     bool opaqueCube(MaterialId id) const { return render(id) == BlockRender::Cube; }
+    // Its side faces can be climbed (docs/CLIMBING.md).
+    bool climbable(MaterialId id) const { return solid(id) && m_defs[id].climbable; }
     bool emissive(MaterialId id) const { return id < m_defs.size() && m_defs[id].light.has_value(); }
     // Liquid (water): not solid, drawn translucent; the voxel shape holds the level.
     bool liquid(MaterialId id) const { return render(id) == BlockRender::Liquid; }

@@ -346,7 +346,7 @@ For a boss with phases, adds and telegraphed attacks, read
 
 <!-- example: assets:/data/blocks/core.json#slate -->
 ```json
-{ "id": 63, "name": "slate", "debug_color": "#4E555E", "tint_noise": 0.05,
+{ "id": 63, "name": "slate", "climbable": true, "debug_color": "#4E555E", "tint_noise": 0.05,
   "textures": { "top": "slate_top", "sides": "slate", "bottom": "slate" } }
 ```
 
@@ -366,6 +366,7 @@ For a boss with phases, adds and telegraphed attacks, read
 | `textures` | object | none | face → texture id ([ART_GUIDE.md](ART_GUIDE.md#2-block-textures)) |
 | `light` | `{color [r,g,b], radius 0..32, intensity, flicker 0..1}` | `[1, 0.8, 0.5]`, 8, 1, 0 | makes the block a point light |
 | `replaceable` | bool | `false` | decoration: raycasts pass through, props replace it; must not be `solid` |
+| `climbable` | bool | `false` | players can climb its sides for stamina ([CLIMBING.md](CLIMBING.md)); must be `solid` |
 | `gather` | object | none | a gatherable node (below) |
 | `loot` | `{table, opened, refill_seconds = 600}` | none | a chest: E rolls `table` (a loot table id) and the block becomes `opened` |
 
@@ -374,7 +375,7 @@ five minutes:
 
 <!-- example: assets:/data/blocks/core.json#iron_ore -->
 ```json
-{ "id": 25, "name": "iron_ore", "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
+{ "id": 25, "name": "iron_ore", "climbable": true, "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
   "textures": { "all": "stone_generic_ore_crystalline" },
   "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true,
               "depleted": "stone", "regrow_seconds": 300 } }
@@ -405,6 +406,7 @@ A recipe names it in `station`. To let players carry and place one, add an item 
 | reusing an id | `slate: duplicate id` |
 | a name another block has | `slate: duplicate name` |
 | `"solid": true` with `"replaceable": true` | `replaceable blocks must not be solid` |
+| `"climbable": true` on a non-solid block | `climbable blocks must be solid` |
 | a texture key that doesn't exist (`"side"`) | `unknown textures key 'side' (all, sides, top, bottom, north, south, east, west, slope)` |
 | a texture file that doesn't exist | no error: the face shows the magenta/black checker, and the client log warns |
 | a stamp shape the block doesn't allow | the stamp fails to load, naming the voxel |
@@ -901,6 +903,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `world_seed` | 0 | |
 | `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
 | `breath_seconds` | 10 | 1–255: air under water before drowning starts ([WATER.md](WATER.md#breath-and-drowning)) |
+| `stamina` | | `sprint_per_second` 6, `climb_per_second` 12, `hang_per_second` 6 (0–1000), `recover_fraction` 0.2 (0–1) ([CLIMBING.md](CLIMBING.md#stamina-costs)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
 | `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
@@ -908,9 +911,9 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 **Stat names** (base values): `move_speed` 1, `jump_power` 1, `gather_speed` 1, `light_radius` 0,
 `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1, `max_stamina` 100, `max_mana` 100,
 `stamina_regen` 12, `mana_regen` 3, `spell_power` 0, `healing_power` 0, `crit_chance` 0.05,
-`block_power` 0.4, `ward` 0. Statuses also use `damage_done` and `damage_taken` (fractions:
-0.2 = 20 % more). Final values are clamped: `move_speed` 0.2–3, `jump_power` 0.5–2,
-`gather_speed` 0.1–10.
+`block_power` 0.4, `ward` 0, `sprint_cost` 1, `climb_cost` 1. Statuses also use `damage_done` and
+`damage_taken` (fractions: 0.2 = 20 % more). Final values are clamped: `move_speed` 0.2–3,
+`jump_power` 0.5–2, `gather_speed` 0.1–10, `sprint_cost` and `climb_cost` 0.1–3.
 
 ### 8.2 Worldgen
 

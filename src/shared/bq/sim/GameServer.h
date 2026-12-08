@@ -392,6 +392,7 @@ private:
     bool applyStatus(net::NetId dst, const StatusDef& def, net::NetId caster);
     void killCombatant(net::NetId victim, net::NetId killer, const char* cause = "");
     void tickBreath(Player& p, Combatant& c, double dt);
+    void tickMoveStamina(Player& p, Combatant& c, double dt);
     void respawnPlayer(Player& p);
     void refreshCombatStats(Combatant& c, Player* p);
     void tickCombat(double now, u32 tick);

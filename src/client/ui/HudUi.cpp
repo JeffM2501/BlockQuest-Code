@@ -124,6 +124,11 @@ void ClientApp::updateHud(const FrameView& view, double t)
     set("player.stamina", [&](ui::Node& n)
     {
         n.value = frac(s.stamina, s.maxStamina);
+        // Exhausted (docs/CLIMBING.md): the bar pulses red until it has recovered.
+        const bool tired = s.state & net::kStateExhausted;
+        const bool pulse = std::fmod(now, 0.6) < 0.3;
+        n.color = tired ? (pulse ? 0xE05A4AFFu : 0x9A3A30FFu) : 0xC9A227FFu; // hud.json's stamina colour
+        n.tooltip = tired ? "Stamina (exhausted: no sprinting or climbing until it recovers)" : "Stamina";
     });
     set("player.mana", [&](ui::Node& n)
     {

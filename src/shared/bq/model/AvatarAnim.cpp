@@ -24,6 +24,7 @@ std::string_view clipRoleName(ClipRole r)
         case ClipRole::Dodge: return "dodge";
         case ClipRole::Hit: return "hit";
         case ClipRole::Death: return "death";
+        case ClipRole::Climb: return "climb";
         case ClipRole::Count: break;
     }
     return "";
@@ -109,6 +110,7 @@ BaseChoice chooseBase(const AvatarInput& in, const Locomotion& loco)
 {
     if (in.state & net::kStateDead) return {ClipRole::Death, 1.0f};
     if (in.state & net::kStateDodging) return {ClipRole::Dodge, 1.0f};
+    if (in.climbing) return {ClipRole::Climb, std::clamp(in.climbSpeed / 2.0f, 0.0f, 1.5f)};
     if (in.state & net::kStateBlocking) return {ClipRole::Block, 1.0f};
     if (in.state & net::kStateStunned) return {ClipRole::Idle, 0.3f};
     if (in.airborne) return {ClipRole::Jump, 1.0f};
@@ -162,6 +164,7 @@ const Clip* AvatarAnimator::clipFor(ClipRole r) const
     switch (r)
     {
         case ClipRole::Run: return clipFor(ClipRole::Walk);
+        case ClipRole::Climb: return clipFor(ClipRole::Jump);
         case ClipRole::Walk:
         case ClipRole::Jump:
         case ClipRole::Block:
@@ -196,7 +199,7 @@ void AvatarAnimator::hit()
     if (const Clip* c = clipFor(ClipRole::Hit)) m_anim.playLayer(c, layerMask(), 0.05f, 1.0f);
 }
 
-bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance)
+bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance, std::vector<Animator::Fired>* events)
 {
     if (!m_model) return false;
     // A swing winding up (the windup bit's rising edge): the attack, fitted to the wind-up.
@@ -224,7 +227,8 @@ bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance)
     m_pending = first ? 0.0f : m_pending + dt;
     if (!first && m_pending < sampleInterval(distance)) return false;
     // Seen for the first time already dead: lying down, not falling again.
-    m_anim.update(first && m_base == ClipRole::Death ? 30.0f : m_pending);
+    // (The first update fires nothing: an avatar seen mid-clip or already dead isn't a new sound.)
+    m_anim.update(first && m_base == ClipRole::Death ? 30.0f : m_pending, first ? nullptr : events);
     m_pending = 0.0f;
     m_dirty = true;
     ++m_updates;

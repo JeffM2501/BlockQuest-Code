@@ -35,6 +35,52 @@ std::optional<Bytes> LooseFileSource::read(std::string_view relPath) const
     return data;
 }
 
+namespace
+{
+
+class FileReadStream final : public IReadStream
+{
+public:
+    FileReadStream(std::ifstream in, u64 size) : m_in(std::move(in)), m_size(size) {}
+    u64 size() const override { return m_size; }
+    size_t read(void* dst, size_t bytes) override
+    {
+        const u64 n = std::min<u64>(bytes, m_size - m_pos);
+        if (n == 0) return 0;
+        m_in.read(static_cast<char*>(dst), static_cast<std::streamsize>(n));
+        const auto got = static_cast<u64>(std::max<std::streamsize>(0, m_in.gcount()));
+        m_pos += got;
+        if (got < n) m_in.clear();
+        return static_cast<size_t>(got);
+    }
+    bool seek(u64 offset) override
+    {
+        if (offset > m_size) return false;
+        m_in.clear();
+        m_in.seekg(static_cast<std::streamoff>(offset));
+        if (!m_in) return false;
+        m_pos = offset;
+        return true;
+    }
+    u64 tell() const override { return m_pos; }
+
+private:
+    std::ifstream m_in;
+    u64 m_size = 0, m_pos = 0;
+};
+
+} // namespace
+
+std::unique_ptr<IReadStream> LooseFileSource::openRead(std::string_view relPath) const
+{
+    std::ifstream in(full(relPath), std::ios::binary | std::ios::ate);
+    if (!in) return nullptr;
+    const std::streamsize size = in.tellg();
+    if (size < 0) return nullptr;
+    in.seekg(0);
+    return std::make_unique<FileReadStream>(std::move(in), static_cast<u64>(size));
+}
+
 std::vector<std::string> LooseFileSource::list(std::string_view dir, bool recursive) const
 {
     std::vector<std::string> out;

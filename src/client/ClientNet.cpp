@@ -113,6 +113,7 @@ void ClientApp::handleNetMessages(double now)
                     // Server-owned limits: dead / stunned / rooted can't move; dodging needs stamina.
                     m_predictor.limits.immobile = s->self.state & (net::kStateDead | net::kStateStunned);
                     m_predictor.limits.canDodge = s->self.stamina >= 25;
+                    m_predictor.limits.canSprint = m_predictor.limits.canClimb = !(s->self.state & net::kStateExhausted);
                     if (m_world->columnReadyAt(s->selfPosition))
                     {
                         m_predictor.reconcile(s->selfPosition, s->selfVelocity, s->selfFlags, s->lastInputSeq, collision, m_params, allowFly, &s->self);
@@ -294,11 +295,12 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const u32 color = sim::playerColorFor(m_playerName);
         if (EntityAnim* ea = entityAnim(0, playerModel, kDefaultClips))
         {
-            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f);
+            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing);
+            const float bodyYaw = m_player.climbing ? climbDirYaw(m_player.climbDir) : m_yaw; // climbers face the wall
             if (drawSelf)
             {
-                appendModelAvatar(*ea, world(feet, m_yaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
-                if (look) appendGearBoxes(view.avatars, feet, m_yaw, *look, false);
+                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
+                if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
             }
             else
                 appendFirstPerson(view);
@@ -375,11 +377,14 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const net::EntityAppearance* lookPtr = look != m_game.appearances.end() ? &look->second : nullptr;
         if (EntityAnim* ea = entityAnim(id, playerModel, kDefaultClips))
         {
-            const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) ? 1 : 0;
-            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance);
-            if (!appendModelAvatar(*ea, world(s.position, s.yaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
+            const bool climbing = s.flags & net::kEntityClimbing;
+            const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) || climbing ? 1 : 0;
+            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing);
+            // Climbers face their wall, whatever way they look.
+            const float bodyYaw = climbing ? climbDirYaw(static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift)) : s.yaw;
+            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
                 break;
-            if (lookPtr) appendGearBoxes(view.avatars, s.position, s.yaw, *lookPtr, false);
+            if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);
             ++m_playersDrawn;
             continue;
         }

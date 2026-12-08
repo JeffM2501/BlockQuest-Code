@@ -184,6 +184,9 @@ public:
     void setFocus(Node* n);
     std::function<std::string()> getClipboard;
     std::function<void(const std::string&)> setClipboard;
+    // Called when a click activates a node (a button, checkbox or anything with onClick): the
+    // client plays the click sound here.
+    std::function<void(const Node&)> onActivate;
     // Dragging (slots): what's being dragged, for drawing it under the cursor.
     Node* dragging() const { return m_dragActive ? m_dragFrom : nullptr; }
 

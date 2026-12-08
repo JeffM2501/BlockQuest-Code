@@ -871,6 +871,7 @@ bool Ui::mouseButton(int button, bool down)
         const bool dbl = m_lastClickNode == h && m_now - m_lastClick < kDoubleClick;
         m_lastClickNode = h;
         m_lastClick = m_now;
+        if (onActivate && (h->type == NodeType::Checkbox || h->onClick || (dbl && h->onDoubleClick))) onActivate(*h);
         if (dbl && h->onDoubleClick) h->onDoubleClick();
         else if (h->onClick) h->onClick();
     }

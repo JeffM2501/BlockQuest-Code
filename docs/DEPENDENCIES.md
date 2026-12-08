@@ -18,6 +18,7 @@ docs, examples, and test suites are stripped.
 | SQLite | 3.54.1 (`sqlite-amalgamation-3540100.zip`) | `external/sqlite` (`sqlite3.c`, `sqlite3.h`) | premake static lib (C), threadsafe, no extensions (Stage 6A, ADR-0022) | public domain |
 | stb_truetype | 1.27 (ImGui 1.93's bundled `imstb_truetype.h`) | `external/stb/stb_truetype.h` | compiled once in `bq/ui/Font.cpp` (`STBTT_STATIC`), Stage 6B | public domain / MIT |
 | stb_image | 2.34 | `external/stb` (`stb_image.h` + `stb_image_impl.c`) | premake static lib, PNG only, no stdio (Stage 3) | public domain / MIT |
+| stb_vorbis | 1.25 (nothings/stb `master`, 2026-12-07; SHA-256 `97a8febc…b764`) | `external/stb/stb_vorbis.c` | in the `stb` static lib with `STB_VORBIS_NO_STDIO` and `STB_VORBIS_NO_PUSHDATA_API`; `bq/audio/AudioDecoder.cpp` includes it with `STB_VORBIS_HEADER_ONLY` ([AUDIO.md](AUDIO.md)) | public domain / MIT |
 
 Tools:
 

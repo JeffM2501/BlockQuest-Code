@@ -104,6 +104,26 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             c.network.auditIntervalSeconds = n.value("audit_interval_seconds", c.network.auditIntervalSeconds);
             c.network.spawnRadius = n.value("spawn_radius", c.network.spawnRadius);
         }
+        if (j.contains("stamina"))
+        {
+            const auto& s = j["stamina"];
+            c.stamina.sprintPerSecond = s.value("sprint_per_second", c.stamina.sprintPerSecond);
+            c.stamina.climbPerSecond = s.value("climb_per_second", c.stamina.climbPerSecond);
+            c.stamina.hangPerSecond = s.value("hang_per_second", c.stamina.hangPerSecond);
+            c.stamina.recoverFraction = s.value("recover_fraction", c.stamina.recoverFraction);
+            const auto& st = c.stamina;
+            if (!(st.sprintPerSecond >= 0.0 && st.climbPerSecond >= 0.0 && st.hangPerSecond >= 0.0 && st.sprintPerSecond <= 1000.0 &&
+                    st.climbPerSecond <= 1000.0 && st.hangPerSecond <= 1000.0))
+            {
+                if (error) *error = "game.json: stamina costs must be between 0 and 1000 per second";
+                return std::nullopt;
+            }
+            if (!(st.recoverFraction >= 0.0 && st.recoverFraction <= 1.0))
+            {
+                if (error) *error = "game.json: stamina.recover_fraction must be between 0 and 1";
+                return std::nullopt;
+            }
+        }
         if (j.contains("player_stats") && j["player_stats"].is_object())
             for (const auto& [k, v] : j["player_stats"].items())
                 if (v.is_number()) c.playerStats[k] = v.get<double>();
@@ -282,6 +302,12 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
             if (d.replaceable && d.solid)
             {
                 res.errors.push_back(d.name + ": replaceable blocks must not be solid");
+                continue;
+            }
+            d.climbable = b.value("climbable", false);
+            if (d.climbable && !d.solid)
+            {
+                res.errors.push_back(d.name + ": climbable blocks must be solid");
                 continue;
             }
             if (b.contains("gather"))

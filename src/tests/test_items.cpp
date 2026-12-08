@@ -78,7 +78,7 @@ TEST_CASE("items: shipped data loads and validates")
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");
-    CHECK(d.affixes().size() == 6); // + lifedrinker (Stage 5)
+    CHECK(d.affixes().size() == 10); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing)
     CHECK(d.material("warden")->category == MaterialCategory::Relic);
     CHECK(d.material("steel")->tier == 3);
     CHECK(d.materialForItem("iron_ingot")->id == "iron");

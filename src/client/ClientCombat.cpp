@@ -74,6 +74,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
         case net::MessageType::CharacterState:
             if (auto c = net::decodeCharacterState(p))
             {
+                if (m_game.character && c->level > m_game.character->level) sfx("player.levelup");
                 m_game.character = *c;
                 for (const auto& cd : c->cooldowns) m_game.cooldowns[cd.ability] = {now + cd.remaining, cd.total};
                 if (c->globalCooldown > 0.0f) m_game.gcdUntil = now + c->globalCooldown;
@@ -144,6 +145,12 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                         crit                           ? 0xFFD040FF :
                                                          0xFFFFFFFF;
                     m_game.floats.push_back(f);
+                    // Your own fight's sounds (2D, like the numbers: they're about you).
+                    if (heal) sfx("combat.heal");
+                    else if (k == HitKind::Dodged || k == HitKind::Immune || k == HitKind::Absorbed) sfx("combat.miss");
+                    else if (k == HitKind::Blocked) sfx("combat.block");
+                    else if (toMe) sfx("combat.hurt");
+                    else sfx(crit ? "combat.crit" : "combat.hit");
                     if (!heal && ev.amount > 0.0f) m_game.hitFlash[ev.target] = now;
                     if (byMe && !heal && ev.target != me)
                     {

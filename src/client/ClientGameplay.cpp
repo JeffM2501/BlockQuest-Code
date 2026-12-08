@@ -142,6 +142,7 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
                 else
                 {
                     m_game.gather.reset();
+                    if (g->state == net::GatherState::Done) sfx("gather.done");
                     if (!g->message.empty()) toast(g->message, g->state == net::GatherState::Cancelled);
                 }
             }
@@ -169,6 +170,7 @@ u32 ClientApp::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vect
 void ClientApp::toast(std::string text, bool error)
 {
     m_game.toasts.push_back({std::move(text), m_frameTime + kToastSeconds, error});
+    if (error) sfx("ui.error");
     while (m_game.toasts.size() > 6) m_game.toasts.pop_front();
 }
 
@@ -360,7 +362,7 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
             {
                 out.push_back("  Applies \"" + a->name + "\" at a runeforge");
                 statLines(out, a->flat, "    ");
-                for (const auto& [k, v] : a->percent) out.push_back("    " + statLabel(k) + ": +" + formatStat(v * 100.0) + "%");
+                for (const auto& [k, v] : a->percent) out.push_back("    " + statLabel(k) + ": " + (v >= 0.0 ? "+" : "") + formatStat(v * 100.0) + "%");
                 if (m_uiScripts && !a->script.empty())
                     for (auto& line : m_uiScripts->callHookStrings(a->script, "tooltip", {})) out.push_back("    " + line);
             }
@@ -386,7 +388,7 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
             const AffixDef* ad = db.affix(a);
             if (!ad) continue;
             out.push_back("Affix: " + ad->name);
-            for (const auto& [k, v] : ad->percent) out.push_back("  " + statLabel(k) + ": +" + formatStat(v * 100.0) + "%");
+            for (const auto& [k, v] : ad->percent) out.push_back("  " + statLabel(k) + ": " + (v >= 0.0 ? "+" : "") + formatStat(v * 100.0) + "%");
             if (m_uiScripts && !ad->script.empty())
                 for (auto& line : m_uiScripts->callHookStrings(ad->script, "tooltip", {})) out.push_back("  " + line);
         }

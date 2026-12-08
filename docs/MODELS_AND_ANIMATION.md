@@ -162,7 +162,8 @@ first value; after the last, the last value.
 ### Events
 
 Events mark moments the game reacts to: `hit`, `footstep`, `cast_release`, `vfx` and `sfx` (the
-tag names the effect). They are sorted by time. Each fires **once per pass**: a frame that steps
+tag names the effect). The client plays a sound event for each one it sees fire
+([AUDIO.md](AUDIO.md#events-the-game-posts)). They are sorted by time. Each fires **once per pass**: a frame that steps
 past an event still fires it, a looping clip fires it again each loop, and a clip that just started
 fires its events at time 0.
 
@@ -183,7 +184,7 @@ How the game picks clips is under [In the game](#in-the-game).
 
 | Clips | In `assets/animations/` |
 |---|---|
-| Humanoid | `humanoid/`: `idle`, `walk`, `run`, `block` (loop); `jump`, `attack`, `shoot`, `cast`, `dodge`, `hit`, `death` (play once) |
+| Humanoid | `humanoid/`: `idle`, `walk`, `run`, `block`, `climb` (loop); `jump`, `attack`, `shoot`, `cast`, `dodge`, `hit`, `death` (play once) |
 | Boss | `bone_warden/slam` |
 | Dummies | `training_dummy/hit` (a wobble; every dummy has the same nodes) |
 | Wolf (Stage 8) | `wolf/`: `idle`, `walk`, `run` (loop); `attack` (`hit` at 0.35 s), `hit`, `death` (play once); the wolf lists only this folder in `clips` |

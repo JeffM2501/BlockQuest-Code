@@ -52,6 +52,73 @@ bool moveAxis(CharacterState& s, int axis, float delta, bool canStep, const Voxe
     return false;
 }
 
+// One step on a wall. Returns false when the character lets go (the caller then falls).
+bool stepClimb(CharacterState& s, const CharacterInput& in, float dt, const VoxelCollision& world, const CharacterParams& p)
+{
+    if (!in.jump || in.flyDown || !in.canClimb || !world.climbableWall(characterBox(s.position, p), s.climbDir)) return false;
+    glm::vec2 move = in.move;
+    if (glm::length(move) > 1.0f) move = glm::normalize(move);
+    const glm::vec3 n = climbDirVector(s.climbDir); // toward the wall
+    const glm::vec3 right{-n.z, 0.0f, n.x};         // to the right when facing the wall
+
+    // Pull up over the top: the wall ends within mantleHeight and there's room to stand on it.
+    if (move.y > 0.1f)
+    {
+        const glm::vec3 dest = s.position + n * p.mantleReach;
+        const Aabb db = characterBox(dest, p);
+        const auto top = world.highestSurface(db.min.x, db.max.x, db.min.z, db.max.z, s.position.y - 0.01f, s.position.y + p.mantleHeight);
+        if (top && *top <= s.position.y + p.mantleHeight + 1e-3f && !world.overlapsSolid(characterBox({s.position.x, *top, s.position.z}, p)) &&
+            !world.overlapsSolid(characterBox({dest.x, *top, dest.z}, p)))
+        {
+            s.position = {dest.x, *top, dest.z};
+            s.velocity = glm::vec3(0.0f);
+            s.onGround = true;
+            s.climbing = false;
+            s.climbMoving = false;
+            return true;
+        }
+    }
+
+    const float vy = move.y > 0.0f ? move.y * p.climbUpSpeed : move.y * p.climbDownSpeed;
+    const float side = move.x * p.climbSideSpeed;
+    s.velocity = right * side + glm::vec3(0.0f, vy, 0.0f);
+    s.climbMoving = std::abs(vy) > 0.05f || std::abs(side) > 0.05f;
+    s.onGround = false;
+
+    // Along the face (no stepping), then a small push into it keeps the body against the wall.
+    const glm::vec3 delta = right * side * dt + n * (0.5f * dt);
+    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(delta.x), std::abs(delta.z)) / 0.1f)));
+    for (int i = 0; i < steps; ++i)
+    {
+        if (delta.x != 0.0f) moveAxis(s, 0, delta.x / static_cast<float>(steps), false, world, p);
+        if (delta.z != 0.0f) moveAxis(s, 2, delta.z / static_cast<float>(steps), false, world, p);
+    }
+    s.velocity = right * side + glm::vec3(0.0f, vy, 0.0f); // moveAxis zeroes the pressed axis
+
+    glm::vec3 next = s.position;
+    next.y += vy * dt;
+    const Aabb box = characterBox(next, p);
+    if (!world.overlapsSolid(box))
+    {
+        s.position = next;
+    }
+    else if (vy < 0.0f)
+    { // climbed down to the ground: stand on it
+        if (const auto top = world.highestSurface(box.min.x, box.max.x, box.min.z, box.max.z, next.y, s.position.y + 0.01f))
+            s.position.y = std::max(*top, next.y);
+        s.velocity = glm::vec3(0.0f);
+        s.onGround = true;
+        s.climbing = false;
+        s.climbMoving = false;
+        s.climbCooldown = kClimbRegrabSteps;
+    }
+    else
+    {
+        s.velocity.y = 0.0f; // head bump
+    }
+    return true;
+}
+
 } // namespace
 
 float submersion(const glm::vec3& feet, const VoxelCollision& world, const CharacterParams& p)
@@ -77,10 +144,38 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         s.position += s.velocity * dt;
         s.onGround = false;
         s.submerged = 0.0f;
+        s.climbing = false;
         return;
     }
 
     const float sub = submersion(s.position, world, p);
+
+    // Climbing: grab a climbable wall in front while jump is held (instead of jumping).
+    if (s.climbCooldown > 0) --s.climbCooldown;
+    if (!in.jump) s.jumpLock = false;
+    if (!s.climbing && in.jump && !s.jumpLock && in.canClimb && s.climbCooldown == 0 && sub < 0.5f)
+    {
+        if (const auto dir = world.climbDirection(characterBox(s.position, p), yawForward(in.yaw)))
+        {
+            s.climbing = true;
+            s.climbDir = *dir;
+        }
+    }
+    if (s.climbing)
+    {
+        if (sub < 0.5f && stepClimb(s, in, dt, world, p))
+        {
+            if (!s.climbing) s.jumpLock = in.jump; // pulled up or climbed down this step
+            s.submerged = submersion(s.position, world, p);
+            return;
+        }
+        s.jumpLock = in.jump;
+        s.climbing = false;
+        s.climbMoving = false;
+        s.climbCooldown = kClimbRegrabSteps;
+        s.velocity = glm::vec3(0.0f, std::min(s.velocity.y, 0.0f), 0.0f);
+    }
+    s.climbMoving = false;
     if (sub >= 0.5f)
     {
         // Swimming: water drag pulls velocity toward what's asked for; buoyancy keeps the head
@@ -142,7 +237,7 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         s.velocity.z += (target.y - s.velocity.z) * k;
     }
 
-    if (in.jump && s.onGround)
+    if (in.jump && s.onGround && !s.jumpLock)
     {
         s.velocity.y = p.jumpSpeed;
         s.onGround = false;

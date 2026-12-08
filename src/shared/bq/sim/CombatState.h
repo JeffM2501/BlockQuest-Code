@@ -23,7 +23,6 @@ inline constexpr u32 kWaterFlowHz = 4;              // WaterFlow ticks per secon
 inline constexpr size_t kWaterFlowBudget = 512;     // cells each realm looks at per flow tick
 inline constexpr double kDodgeStaminaCost = 25.0;
 inline constexpr double kBlockStaminaPerHit = 8.0;
-inline constexpr double kSprintStaminaPerSecond = 6.0;
 
 struct Combatant
 {
@@ -44,6 +43,7 @@ struct Combatant
     double lastHostile = -1e9;        // last time it dealt or took damage
     bool blocking = false;
     bool dodging = false;
+    bool exhausted = false;           // players: ran stamina to 0 sprinting or climbing (docs/CLIMBING.md)
     double diedAt = -1.0;             // < 0 while alive
     u32 statusVersionSent = ~0u;      // StatusUpdate goes out when statuses.version() moves
     u32 statsVersion = ~0u;           // statuses.version() the stats were last computed for

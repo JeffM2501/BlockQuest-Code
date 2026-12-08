@@ -74,6 +74,20 @@ void applyMaxima(Vitals& v, const StatMap& stats);
 // Regen for `dt` seconds. Out of combat health regenerates too.
 void regenerate(Vitals& v, const StatMap& stats, double dt, bool inCombat);
 
+// ---- movement stamina (docs/CLIMBING.md) ------------------------------------------------------
+
+enum class MoveEffort : u8 { None, Sprint, Hang, Climb };
+struct MoveStaminaRates
+{
+    double sprint = 6.0, climb = 12.0, hang = 6.0; // per second, before sprint_cost / climb_cost
+    double recoverFraction = 0.2;
+};
+// One tick of stamina for moving: pays the effort's rate × its cost stat (sprint_cost or
+// climb_cost, default 1) and holds regeneration back for the tick (stamina_regen is added to the
+// drain, so with regenerate() the net loss is the cost). Returns the new exhausted flag: set on
+// reaching 0, cleared once stamina is back to recoverFraction of max (or on death).
+bool payMoveStamina(Vitals& v, bool exhausted, MoveEffort effort, const StatMap& stats, const MoveStaminaRates& rates, double dt);
+
 // ---- status effects ---------------------------------------------------------------------------
 
 struct ActiveStatus

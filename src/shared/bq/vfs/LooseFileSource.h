@@ -16,6 +16,7 @@ public:
     bool exists(std::string_view relPath) const override;
     std::optional<Bytes> read(std::string_view relPath) const override;
     std::vector<std::string> list(std::string_view dir, bool recursive) const override;
+    std::unique_ptr<IReadStream> openRead(std::string_view relPath) const override;
     std::optional<FileTime> lastWriteTime(std::string_view relPath) const override;
 
     const std::filesystem::path& root() const { return m_root; }

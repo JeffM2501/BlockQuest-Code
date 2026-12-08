@@ -59,6 +59,8 @@ shared/bq/
             per-avatar animator), ModelIcon (CPU item pictures) (Stage 7)
   edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument: the
             Editor's documents, headless and tested (Stage 7)
+  audio/    AudioDecoder (WAV), Mixer (voices, buses, fades, 3D), AudioEngine (the sound manager:
+            events, sound cache, streamed music), AudioDefs, MusicZones (AUDIO.md)
   script/   ScriptHost (sandboxed Lua: limits, environments, events, hooks, hot reload), LuaState
   game/     GameContent (loads data defs, worldgen data and stamps; computes content hash), AssetCooker
 server/     main, ServerApp (fixed-rate loop around sim::GameServer, stats CSV/summary, --gen-preview)
@@ -70,7 +72,8 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             world-space markers; the ImGui screens were removed in Stage 7),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
-            world/ClientWorld (local or server-driven streaming)
+            world/ClientWorld (local or server-driven streaming), audio/AudioDevice + ClientAudio
+            (the SDL audio output, the listener, music zones, sound hooks)
 clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
             RendererEntities, RendererModels: instanced primitive models, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
             (Stage 7: shared with the Editor; a lens offset centres the view between docked panels)

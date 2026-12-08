@@ -84,6 +84,14 @@ std::optional<Bytes> PackFileSource::read(std::string_view relPath) const
     return Bytes(begin, begin + static_cast<std::ptrdiff_t>(it->second.size));
 }
 
+std::unique_ptr<IReadStream> PackFileSource::openRead(std::string_view relPath) const
+{
+    auto it = m_entries.find(relPath);
+    if (it == m_entries.end()) return nullptr;
+    // The pack image stays in memory for the source's lifetime: read it in place.
+    return std::make_unique<MemoryReadStream>(m_image.data() + m_dataStart + it->second.offset, static_cast<size_t>(it->second.size));
+}
+
 std::vector<std::string> PackFileSource::list(std::string_view dir, bool recursive) const
 {
     std::vector<std::string> out;

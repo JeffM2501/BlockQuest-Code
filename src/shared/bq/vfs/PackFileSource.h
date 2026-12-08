@@ -33,6 +33,7 @@ public:
     bool exists(std::string_view relPath) const override;
     std::optional<Bytes> read(std::string_view relPath) const override;
     std::vector<std::string> list(std::string_view dir, bool recursive) const override;
+    std::unique_ptr<IReadStream> openRead(std::string_view relPath) const override;
 
 private:
     struct Entry { u64 offset; u64 size; };

@@ -129,6 +129,27 @@ void regenerate(Vitals& v, const StatMap& s, double dt, bool inCombat)
     if (!inCombat) v.health = std::min(v.maxHealth, v.health + v.maxHealth * 0.05 * dt);
 }
 
+// ---- movement stamina -------------------------------------------------------------------------
+
+bool payMoveStamina(Vitals& v, bool exhausted, MoveEffort effort, const StatMap& s, const MoveStaminaRates& rates, double dt)
+{
+    if (!v.alive()) return false;
+    double cost = 0.0;
+    switch (effort)
+    {
+        case MoveEffort::Sprint: cost = rates.sprint * stat(s, "sprint_cost", 1.0); break;
+        case MoveEffort::Hang: cost = rates.hang * stat(s, "climb_cost", 1.0); break;
+        case MoveEffort::Climb: cost = rates.climb * stat(s, "climb_cost", 1.0); break;
+        case MoveEffort::None: break;
+    }
+    if (cost > 0.0)
+    {
+        v.stamina = std::max(0.0, v.stamina - (cost + stat(s, "stamina_regen", 12.0)) * dt);
+        if (v.stamina <= 0.0) return true;
+    }
+    return exhausted && v.stamina < rates.recoverFraction * v.maxStamina;
+}
+
 // ---- status effects ---------------------------------------------------------------------------
 
 bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel)

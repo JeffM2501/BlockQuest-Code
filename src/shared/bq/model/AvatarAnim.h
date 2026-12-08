@@ -21,7 +21,7 @@ namespace bq::model
 {
 
 // Clip roles by their standard file names (animations/<folder>/<name>.bqanim).
-enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Count };
+enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Climb, Count };
 inline constexpr size_t kClipRoleCount = static_cast<size_t>(ClipRole::Count);
 std::string_view clipRoleName(ClipRole r);
 
@@ -65,6 +65,8 @@ struct AvatarInput
     bool airborne = false;
     u8 state = 0;             // net::EntityState bits
     float windup = 0.6f;      // seconds a swing winds up for (creatures: CreatureDef::windup)
+    bool climbing = false;    // on a wall (docs/CLIMBING.md)
+    float climbSpeed = 0.0f;  // m/s moved on the wall (0 = hanging still: the clip holds its pose)
 };
 
 // Movement speeds: above `walkAbove` walks, above `runAbove` runs. The clips play at speed 1 at
@@ -80,7 +82,7 @@ struct BaseChoice
     ClipRole role = ClipRole::Idle;
     float speed = 1.0f;
 };
-// The full-body clip for this frame. Dead > dodging > blocking > stunned > airborne > moving.
+// The full-body clip for this frame. Dead > dodging > climbing > blocking > stunned > airborne > moving.
 BaseChoice chooseBase(const AvatarInput& in, const Locomotion& loco = {});
 
 // The playback speed that makes the clip's first `event` (or, without one, its end) land after
@@ -105,8 +107,9 @@ public:
     void hit();
 
     // Advances by `dt`. The clip choice runs every call; the pose is only re-sampled every
-    // sampleInterval(distance). True when the pose changed.
-    bool update(float dt, const AvatarInput& in, float distance = 0.0f);
+    // sampleInterval(distance). True when the pose changed. `events` (optional) collects the clip
+    // events passed (footsteps, sfx: tags), appended; none on the very first update.
+    bool update(float dt, const AvatarInput& in, float distance = 0.0f, std::vector<Animator::Fired>* events = nullptr);
 
     // Node matrices of the current pose (model space), evaluated when the pose changed.
     const std::vector<glm::mat4>& matrices();

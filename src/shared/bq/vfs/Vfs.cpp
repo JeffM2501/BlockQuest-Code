@@ -3,10 +3,32 @@
 #include "bq/core/Log.h"
 
 #include <algorithm>
+#include <cstring>
 #include <set>
 
 namespace bq::vfs
 {
+
+size_t MemoryReadStream::read(void* dst, size_t bytes)
+{
+    const size_t n = std::min(bytes, m_size - m_pos);
+    if (n) std::memcpy(dst, m_data + m_pos, n);
+    m_pos += n;
+    return n;
+}
+
+bool MemoryReadStream::seek(u64 offset)
+{
+    if (offset > m_size) return false;
+    m_pos = static_cast<size_t>(offset);
+    return true;
+}
+
+std::unique_ptr<IReadStream> IFileSource::openRead(std::string_view relPath) const
+{
+    auto bytes = read(relPath);
+    return bytes ? std::make_unique<MemoryReadStream>(std::move(*bytes)) : nullptr;
+}
 
 void Vfs::mount(std::string mountName, std::unique_ptr<IFileSource> source, int priority)
 {
@@ -76,6 +98,18 @@ std::optional<FileTime> Vfs::lastWriteTime(std::string_view virtualPath) const
     if (!vp) return std::nullopt;
     const IFileSource* src = find(*vp);
     return src ? src->lastWriteTime(vp->path) : std::nullopt;
+}
+
+std::unique_ptr<IReadStream> Vfs::openRead(std::string_view virtualPath) const
+{
+    auto vp = parseVirtualPath(virtualPath);
+    if (!vp)
+    {
+        BQ_LOG_WARN("vfs", "rejected invalid path '{}'", virtualPath);
+        return nullptr;
+    }
+    const IFileSource* src = find(*vp);
+    return src ? src->openRead(vp->path) : nullptr;
 }
 
 std::optional<std::string> Vfs::resolveSource(std::string_view virtualPath) const

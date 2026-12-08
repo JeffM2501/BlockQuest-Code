@@ -330,6 +330,7 @@ void GameServer::tick(u64 tickIndex, double now)
         {
             pc.limits.immobile = !c->alive() || c->statuses.rooted();
             pc.limits.canDodge = c->vitals.stamina >= kDodgeStaminaCost;
+            pc.limits.canSprint = pc.limits.canClimb = !c->exhausted;
         }
         p.sim.tick(collision, ready, now, pc);
         if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f)
@@ -368,7 +369,9 @@ void GameServer::tick(u64 tickIndex, double now)
         u8 flags = 0;
         if (s.onGround) flags |= net::kEntityOnGround;
         if (s.flying) flags |= net::kEntityFlying;
-        if (p.sim.sprinting()) flags |= net::kEntitySprinting;
+        if (p.sim.sprinting() && !p.sim.climbing()) flags |= net::kEntitySprinting;
+        if (s.climbing) flags |= net::kEntityClimbing | static_cast<u8>((s.climbDir & 3) << net::kEntityClimbDirShift);
+        if (s.jumpLock) flags |= net::kEntityJumpLock;
         ReplicatedEntity r{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance};
         if (const Combatant* c = combatantOf(p.id))
         {

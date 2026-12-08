@@ -47,6 +47,8 @@ void applyCommand(CharacterState& state, const net::InputCommand& cmd, const Vox
         in.jump = in.sprint = in.flyUp = in.flyDown = false;
         state.dodgeSteps = 0;
     }
+    in.canClimb = limits.canClimb && !limits.immobile;
+    if (!limits.canSprint) in.sprint = false;
     if (cmd.buttons & net::kButtonBlock)
     {
         in.sprint = false;

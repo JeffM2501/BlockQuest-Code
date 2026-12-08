@@ -179,6 +179,9 @@ AABB:
   climbs on. A ramp's full-height back is still a wall.
 - **Swimming and wading:** more than half under water, the character swims (drag instead of
   gravity, Space up, Ctrl down); less, it wades more slowly ([WATER.md](WATER.md#swimming)).
+- **Climbing:** holding Space at a `climbable` wall grabs it; W/S/A/D move on it with no gravity,
+  and climbing past the top pulls the character up onto it. It costs stamina
+  ([CLIMBING.md](CLIMBING.md)).
 - **Fly:** a debug noclip mode.
 
 The client runs it at 60 Hz with render interpolation.

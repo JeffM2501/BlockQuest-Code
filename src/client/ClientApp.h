@@ -1,4 +1,6 @@
 #pragma once
+#include "audio/AudioDevice.h"
+#include "bq/audio/AudioEngine.h"
 #include "bq/core/CommandLine.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
@@ -121,7 +123,8 @@ private:
     // The animation state of an entity (0 = our own body), set up for `modelId`; null without a model.
     EntityAnim* entityAnim(net::NetId id, const std::string& modelId, const std::vector<std::string>& clips);
     // Speed, climb and the hit flash, then the animator. `onGround` < 0 = unknown (use the climb).
-    void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance);
+    void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
+        bool climbing = false);
     // A model with gear on its sockets; false when the instance budget is full.
     bool appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
         const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {});
@@ -211,6 +214,17 @@ private:
     void runChatLine(const std::string& line);
     bool interactWithNpc(); // E on a merchant: opens its window (true if one was in front of you)
     void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
+    // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
+    void initAudio();
+    void shutdownAudio();
+    void updateAudio(double now);
+    // Plays a sound event ("ui.click"); `at` places it in the world. Silent without audio.
+    void sfx(std::string_view event, const glm::vec3* at = nullptr, float volume = 1.0f);
+    void sfx(std::string_view event, const glm::vec3& at, float volume = 1.0f) { sfx(event, &at, volume); }
+    // Clip events an animator passed: footstep -> "anim.footstep", sfx:<id> -> "<id>",
+    // vfx:<id> -> "vfx.<id>", others -> "anim.<name>".
+    void playAnimEvents(const std::vector<model::Animator::Fired>& events, const glm::vec3& at);
+    void drawAudioDebug();
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
@@ -241,6 +255,7 @@ private:
     bool m_showOverlay = true;    // F1 stats strip
     bool m_showDebug = false;     // F3 Debug window
     bool m_autoWalk = false;      // --auto-walk: walk forward on its own (hitch hunting)
+    bool m_autoClimb = false;     // --auto-climb: hold Space and W (climbing screenshots)
     bool m_holdDive = false;      // --spawn-water dive: Ctrl held, to stay under water for screenshots
     u32 m_playersDrawn = 0;       // other players drawn last frame (models or boxes)
     bool m_debugLabels = true;    // labels over stations and lights
@@ -393,6 +408,7 @@ private:
         net::RealmGate gate;              // drops old-realm traffic still in flight after a realm change
         u32 realm = 0;
         bool inDungeon = false;
+        std::string dungeonId;            // the dungeon's id while inDungeon (music zones)
         std::string realmName;
         double realmBanner = 0.0;
         std::optional<net::PortalGroup> portal;
@@ -420,6 +436,16 @@ private:
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
     } m_game;
+
+    // Audio (ClientAudio.cpp). The engine is null when audio is off (--no-audio, no device).
+    std::unique_ptr<audio::AudioEngine> m_audio;
+    AudioDevice m_audioDevice;
+    std::unique_ptr<vfs::FileWatcher> m_audioWatch;
+    double m_nextAudioPoll = 0.0;
+    std::vector<PlacedStamp> m_audioPlacements; // POIs around the player, for stamp music zones
+    std::vector<audio::StampArea> m_audioStamps;
+    glm::vec2 m_audioStampsAt{1e9f};
+    std::vector<model::Animator::Fired> m_animEvents; // scratch for animate()
 
     // Stage 6B game UI.
     ui::Ui m_ui;

@@ -14,6 +14,7 @@ cast. Creatures also have a `Creature` brain.
 |---|---|
 | `max_health`, `max_stamina`, `max_mana` | pools (current health keeps its fraction when the max changes) |
 | `stamina_regen` (12/s), `mana_regen` (3/s, ×3 out of combat) | regen; out of combat health regenerates 5%/s |
+| `sprint_cost`, `climb_cost` (1) | multiply the stamina sprinting and climbing cost ([CLIMBING.md](CLIMBING.md)) |
 | `damage` | scales physical abilities (`coeff`) |
 | `spell_power`, `healing_power` | scale magic damage and heals |
 | `armor` / `ward` | physical / magic mitigation |
@@ -50,7 +51,11 @@ Players can't hurt players, except in an opt-in duel with each other (Stage 6A, 
 |---|---|
 | **Block** (hold Q) | 120° frontal arc, cuts physical damage by `block_power`, 8 stamina per blocked hit, walk at half speed, no sprint |
 | **Dodge** (Left Alt + direction; backwards with none) | 4.5 m dash over 0.25 s, invulnerable while dashing, 25 stamina, 0.67 s cooldown, ground only |
-| **Sprint** | drains stamina |
+| **Sprint** | 6 stamina a second (× `sprint_cost`), regeneration paused |
+| **Climb** (hold Space at a rough wall) | 12 a second moving, 6 hanging (× `climb_cost`); see [CLIMBING.md](CLIMBING.md) |
+
+Running stamina to 0 by sprinting or climbing **exhausts** the player: no sprinting or grabbing walls
+(a climb lets go) until stamina is back to 20 %.
 
 Block and dodge are input buttons simulated in the shared character controller
 (`applyCommand`), so client prediction matches the server exactly. The dodge's timers travel in

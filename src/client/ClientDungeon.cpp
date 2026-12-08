@@ -51,6 +51,8 @@ void ClientApp::enterRealm(const net::RealmChange& rc)
     g.realm = rc.realm;
     g.inDungeon = rc.kind == net::RealmKind::Dungeon;
     g.realmName = rc.name;
+    g.dungeonId = g.inDungeon ? rc.dungeonId : std::string{};
+    sfx("realm.enter");
     g.portal.reset();
     g.encounter.reset();
     g.yells.clear();

@@ -61,7 +61,11 @@ enum EntityFlag : u8
     kEntityOnGround = 1 << 0,
     kEntityFlying = 1 << 1,
     kEntitySprinting = 1 << 2,
+    kEntityClimbing = 1 << 3, // v11 (docs/CLIMBING.md); the wall side is in kEntityClimbDirMask
+    kEntityClimbDirMask = 3 << 4,
+    kEntityJumpLock = 1 << 6, // v11: CharacterState::jumpLock (for prediction replays)
 };
+inline constexpr int kEntityClimbDirShift = 4;
 
 // Combat state bits (v6), in EntityUpdate / EntitySpawn / the snapshot's own state.
 enum EntityState : u8
@@ -73,6 +77,7 @@ enum EntityState : u8
     kStateDead = 1 << 4,
     kStateWindup = 1 << 5, // telegraphed attack about to land
     kStateInCombat = 1 << 6,
+    kStateExhausted = 1 << 7, // v11: out of stamina from sprinting / climbing until it recovers
 };
 
 struct EntityUpdate
