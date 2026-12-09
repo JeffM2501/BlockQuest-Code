@@ -80,6 +80,7 @@ struct GameServerConfig
     int startLevel = 1;         // Dev: new characters start at this level
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
+    bool wanderingMobs = false; // biome mobs spawn near players and roam (on in the real server; docs/AI_AND_NAVIGATION.md)
     std::string dungeonPortal;  // Dev / play tests: a portal to this dungeon a few metres from world spawn
     double portalWindow = 10.0; // seconds others have to step into the same portal and share the instance
     int maxInstances = 32;
@@ -181,6 +182,16 @@ public:
         glm::vec3 heading{0.0f}; // the point it is walking to (its own position when standing)
     };
     std::vector<FolkInfo> townFolk() const;
+    // Wandering mobs (tests, docs/AI_AND_NAVIGATION.md).
+    struct WandererInfo
+    {
+        net::NetId id = 0;
+        std::string creature;
+        glm::vec3 position{0.0f};
+        int group = -1;
+        net::NetId leader = 0; // 0: it leads (or wanders alone)
+    };
+    std::vector<WandererInfo> wanderers() const;
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
@@ -222,6 +233,7 @@ private:
         entt::entity combat = entt::null;
         u32 dodgesCharged = 0;        // PlayerSim::dodgesStarted() already paid for
         double drownTimer = 0.0;       // time at 0 breath since the last drowning hit
+        double nextWander = 0.0;       // next wandering-mob spawn attempt near this player
         std::string cls, spec;        // class ids ("" = not chosen yet)
         int level = 1;
         u32 xp = 0;
@@ -431,6 +443,12 @@ private:
     // Townsfolk (GameServerTowns.cpp).
     void activateTowns(const glm::vec3& near);
     bool tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double now);
+    // Wandering mobs (GameServerWander.cpp): biome mobs spawn near players, roam, and leave when
+    // nobody is near.
+    void tickWanderers(double now);
+    bool spawnWanderersNear(const Player& p);
+    bool nearTown(float x, float z, float margin) const;
+    void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);
     // Dungeons (GameServerDungeons.cpp; docs/DUNGEONS.md).
     struct Portal { glm::vec3 centre{0.0f}; std::string dungeonId; };

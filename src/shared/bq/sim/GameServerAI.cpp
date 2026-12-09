@@ -394,7 +394,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     {
         if (canMove) moving = tickFolk(c, cr, in, now); // townsfolk walk their town (GameServerTowns.cpp)
     }
-    else if (!def.dummy && (cr.evading || flatDistance(c.position, cr.home) > 1.0f) && (def.patrolRadius <= 0.0 || cr.evading))
+    else if (!def.dummy && (cr.evading || (!cr.wanderer && def.patrolRadius <= 0.0 && flatDistance(c.position, cr.home) > 1.0f)))
     {
         if (canMove || cr.evading) moving = steerCreature(c, cr, cr.home, 0.8f, in, now);
         if (!moving && cr.evading && flatDistance(c.position, cr.home) > 1.5f && now - cr.lastCloser > 15.0)
@@ -403,6 +403,11 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
             cr.body.position = cr.home;
             moving = false;
         }
+    }
+    else if (cr.wanderer && canMove)
+    { // Wandering mobs roam with no fixed home (GameServerWander.cpp).
+        if (now >= cr.nextPatrol) pickWanderTarget(c, cr, now);
+        moving = flatDistance(c.position, cr.patrolTarget) > 1.0f && steerCreature(c, cr, cr.patrolTarget, 0.8f, in, now);
     }
     else if (!def.dummy && def.patrolRadius > 0.0 && canMove)
     {

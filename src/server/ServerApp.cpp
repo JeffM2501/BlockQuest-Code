@@ -85,6 +85,7 @@ bool ServerApp::init()
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
     gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
+    gc.wanderingMobs = !m_cli.has("no-wandering-mobs"); // biome mobs roam near players (docs/AI_AND_NAVIGATION.md)
     gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
 #if !defined(BQ_SHIPPING)
     gc.devCommands = m_cli.has("dev-commands");

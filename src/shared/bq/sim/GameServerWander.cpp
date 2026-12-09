@@ -1,0 +1,245 @@
+// GameServer: wandering mobs (docs/AI_AND_NAVIGATION.md, "Wandering mobs").
+//
+// Every few seconds each overworld player may get a group of creatures from the mob table of the
+// biome where they spawn: the surface list, or the cave list when the player is underground (they
+// then spawn in the caves around the player). They spawn out of sight (game.json
+// wandering_mobs.spawn_min .. spawn_max away), never in or near a town, and roam with no fixed
+// home, so they drift across biome borders. Nobody near (despawn) and not fighting: they leave.
+#include "bq/sim/GameServer.h"
+
+#include "bq/core/Log.h"
+#include "bq/worldgen/TownPlanner.h"
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cmath>
+
+namespace bq::sim
+{
+
+namespace
+{
+
+constexpr int kTries = 10;            // spots tried per spawn attempt
+constexpr float kCaveScan = 10.0f;    // metres above and below the player searched for a cave floor
+constexpr float kCaveRoof = 3.0f;     // a cave spot is at least this far under the surface
+constexpr float kFollow = 3.0f;       // followers keep within this of their leader
+
+float flatDistance(const glm::vec3& a, const glm::vec3& b)
+{
+    const float dx = a.x - b.x, dz = a.z - b.z;
+    return std::sqrt(dx * dx + dz * dz);
+}
+
+} // namespace
+
+bool GameServer::nearTown(float x, float z, float margin) const
+{
+    const TownPlanner& planner = m_generator->placer().towns();
+    if (!planner.enabled()) return false;
+    const i32 m = static_cast<i32>(std::ceil(margin));
+    const i32 ix = floorToInt(x), iz = floorToInt(z);
+    for (const auto& plan : planner.plansTouching(ix - m, iz - m, ix + m, iz + m))
+        if (plan && plan->site.def) return true;
+    return false;
+}
+
+void GameServer::tickWanderers(double now)
+{
+    if (!m_cfg.wanderingMobs) return;
+    const auto& cfg = m_content.config.wandering;
+
+    // Leave when nobody is near (and not fighting), and count who is near each player.
+    std::vector<net::NetId> gone;
+    std::unordered_map<u32, int> nearby; // clientId -> wanderers within despawn range
+    for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
+    {
+        if (!cr.wanderer || c.realm != kOverworld || !c.alive()) continue;
+        float closest = 1e9f;
+        for (const auto& [clientId, p] : m_players)
+        {
+            if (p.realm != kOverworld) continue;
+            const float d = glm::length(p.sim.state.position - c.position);
+            closest = std::min(closest, d);
+            if (d <= static_cast<float>(cfg.despawn)) ++nearby[clientId];
+        }
+        if (closest > static_cast<float>(cfg.despawn) && !c.inCombat(now) && cr.state != AiState::Combat) gone.push_back(c.id);
+    }
+    for (net::NetId id : gone)
+    {
+        removeCombatant(id);
+        m_removedEntities.push_back(id);
+        for (auto& [_, p] : m_players) p.view->forget(id);
+    }
+    if (!gone.empty()) BQ_LOG_DEBUG("server", "wandering mobs: {} left (nobody near)", gone.size());
+
+    for (auto& [clientId, p] : m_players)
+    {
+        if (p.realm != kOverworld || now < p.nextWander) continue;
+        // Randomised so players' attempts don't line up.
+        p.nextWander = now + cfg.interval * (0.5 + static_cast<double>(rollCount(0, 1000)) / 1000.0);
+        const Combatant* pc = combatantOf(p.id);
+        if (!pc || !pc->alive() || !p.settled) continue;
+        const glm::vec3 at = p.sim.state.position;
+        const auto& biomes = m_generator->data().biomes;
+        const int bi = m_generator->biomeAt(floorToInt(at.x), floorToInt(at.z));
+        const float density = bi >= 0 && static_cast<size_t>(bi) < biomes.size() ? biomes[static_cast<size_t>(bi)].mobDensity : 1.0f;
+        const int cap = static_cast<int>(std::lround(cfg.perPlayer * static_cast<double>(density)));
+        if (nearby[clientId] >= cap) continue;
+        if (spawnWanderersNear(p)) nearby[clientId] += 1;
+    }
+}
+
+bool GameServer::spawnWanderersNear(const Player& p)
+{
+    const auto& cfg = m_content.config.wandering;
+    Realm& world = realm(kOverworld);
+    const BlockRegistry& blocks = m_content.blockRegistry;
+    const glm::vec3 at = p.sim.state.position;
+    const bool inCave = at.y < world.source->surfaceHeight(floorToInt(at.x), floorToInt(at.z)) - static_cast<float>(cfg.caveDepth);
+
+    auto passable = [&](i32 x, i32 y, i32 z)
+    {
+        const Voxel v = world.world->voxelAt(x, y, z);
+        return v.isEmpty() || (!blocks.solid(v.material()) && !blocks.liquid(v.material()));
+    };
+    // Room to stand: solid ground under the cell, and two clear cells (no water) to stand in.
+    auto standable = [&](i32 x, i32 y, i32 z)
+    {
+        const Voxel floor = world.world->voxelAt(x, y - 1, z);
+        if (floor.isEmpty() || !blocks.solid(floor.material())) return false;
+        return passable(x, y, z) && passable(x, y + 1, z);
+    };
+    // A spot for a creature at column (x, z): the feet cell's y, or nullopt.
+    auto spotAt = [&](i32 x, i32 z, i32 nearY) -> std::optional<i32>
+    {
+        const float surface = world.source->surfaceHeight(x, z);
+        if (!inCave)
+        {
+            const i32 y = floorToInt(surface + 1.0f);
+            return standable(x, y, z) ? std::optional<i32>(y) : std::nullopt;
+        }
+        // Caves: the floor nearest the player's height, well under the surface.
+        const i32 scan = static_cast<i32>(kCaveScan);
+        for (i32 d = 0; d <= scan; ++d)
+            for (i32 y : {nearY - d, nearY + d})
+                if (static_cast<float>(y) < surface - kCaveRoof && standable(x, y, z)) return y;
+        return std::nullopt;
+    };
+
+    for (int attempt = 0; attempt < kTries; ++attempt)
+    {
+        const float a = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+        const float t = static_cast<float>(rollCount(0, 1000)) / 1000.0f;
+        const float r = static_cast<float>(cfg.spawnMin + (cfg.spawnMax - cfg.spawnMin) * static_cast<double>(t));
+        const float x = at.x + std::cos(a) * r, z = at.z + std::sin(a) * r;
+        if (!world.world->columnReadyAt(x, z)) continue;
+        if (nearTown(x, z, static_cast<float>(cfg.townMargin))) continue;
+        // Nobody else gets one on top of them either.
+        bool crowded = false;
+        for (const auto& [_, other] : m_players)
+            crowded |= other.realm == kOverworld && flatDistance(other.sim.state.position, {x, 0.0f, z}) < static_cast<float>(cfg.spawnMin) &&
+                (!inCave || std::abs(other.sim.state.position.y - at.y) < 16.0f);
+        if (crowded) continue;
+
+        const i32 ix = floorToInt(x), iz = floorToInt(z);
+        const auto y = spotAt(ix, iz, floorToInt(at.y));
+        if (!y) continue;
+
+        // The biome where they spawn decides what they are.
+        const int bi = m_generator->biomeAt(ix, iz);
+        const auto& biomes = m_generator->data().biomes;
+        if (bi < 0 || static_cast<size_t>(bi) >= biomes.size()) return false;
+        const BiomeDef& biome = biomes[static_cast<size_t>(bi)];
+        const auto& list = inCave ? biome.caveMobs : biome.surfaceMobs;
+        double total = 0.0;
+        for (const auto& m : list) total += static_cast<double>(m.weight);
+        if (total <= 0.0 || biome.mobDensity <= 0.0f) return false;
+        double roll = static_cast<double>(rollCount(0, 9999)) / 10000.0 * total;
+        const BiomeMob* pick = &list.back();
+        for (const auto& m : list)
+            if ((roll -= static_cast<double>(m.weight)) < 0.0)
+            {
+                pick = &m;
+                break;
+            }
+        const CreatureDef* def = m_content.combat.creature(pick->creature);
+        if (!def) return false;
+
+        const int count = static_cast<int>(rollCount(static_cast<u32>(pick->countMin), static_cast<u32>(pick->countMax)));
+        const int group = m_nextGroup++;
+        net::NetId leader = 0;
+        for (int i = 0; i < count; ++i)
+        {
+            glm::ivec3 cell{ix, *y, iz};
+            if (i > 0)
+            { // Followers stand around the leader where there is room, else on its spot.
+                for (int k = 0; k < 6; ++k)
+                {
+                    const float fa = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+                    const i32 fx = floorToInt(x + std::cos(fa) * 2.0f), fz = floorToInt(z + std::sin(fa) * 2.0f);
+                    if (const auto fy = spotAt(fx, fz, *y); fy && std::abs(*fy - *y) <= 2)
+                    {
+                        cell = {fx, *fy, fz};
+                        break;
+                    }
+                }
+            }
+            const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+            const net::NetId id = spawnCreatureAt(world, *def, glm::vec3(cell) + glm::vec3(0.5f, 0.0f, 0.5f), yaw, -1);
+            if (!id) continue;
+            Creature& cr = m_reg.get<Creature>(entityOf(id));
+            cr.wanderer = true;
+            cr.group = group;
+            cr.leader = leader;
+            if (!leader) leader = id;
+        }
+        BQ_LOG_DEBUG("server", "wandering mobs: {} x{} at {}, {}, {} ({}{})", def->id, count, ix, *y, iz, biome.name, inCave ? ", cave" : "");
+        return leader != 0;
+    }
+    return false;
+}
+
+std::vector<GameServer::WandererInfo> GameServer::wanderers() const
+{
+    std::vector<WandererInfo> out;
+    for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
+        if (cr.wanderer && c.alive()) out.push_back({c.id, cr.def->id, c.position, cr.group, cr.leader});
+    return out;
+}
+
+void GameServer::pickWanderTarget(const Combatant& c, Creature& cr, double now)
+{
+    const auto& cfg = m_content.config.wandering;
+    // Followers keep near the first of their group while it lives.
+    if (cr.leader)
+    {
+        const Combatant* lead = combatantOf(cr.leader);
+        if (lead && lead->alive() && lead->realm == c.realm)
+        {
+            const float a = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+            const float r = kFollow * static_cast<float>(rollCount(30, 100)) / 100.0f;
+            cr.patrolTarget = lead->position + glm::vec3(std::cos(a) * r, 0.0f, std::sin(a) * r);
+            cr.home = lead->position;
+            cr.nextPatrol = now + 1.5 + static_cast<double>(rollCount(0, 2000)) / 1000.0;
+            return;
+        }
+        cr.leader = 0; // the leader is gone: wander alone
+    }
+    // A leg in a random direction, then a pause. Home moves along, so a wanderer has no fixed
+    // place: it drifts, across biome borders too (the leash still pulls it back to where a fight began).
+    float a = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+    const float r = static_cast<float>(cfg.roam) * static_cast<float>(rollCount(40, 100)) / 100.0f;
+    glm::vec3 target = c.position + glm::vec3(std::cos(a) * r, 0.0f, std::sin(a) * r);
+    if (nearTown(target.x, target.z, 8.0f))
+    { // Never into a town: turn round.
+        a += 3.14159265f;
+        target = c.position + glm::vec3(std::cos(a) * r, 0.0f, std::sin(a) * r);
+    }
+    cr.patrolTarget = target;
+    cr.home = c.position;
+    cr.nextPatrol = now + 6.0 + static_cast<double>(rollCount(0, 8000)) / 1000.0;
+}
+
+} // namespace bq::sim

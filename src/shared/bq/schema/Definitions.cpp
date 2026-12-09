@@ -134,6 +134,30 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
         }
+        if (j.contains("wandering_mobs"))
+        {
+            const auto& w = j["wandering_mobs"];
+            auto& m = c.wandering;
+            m.perPlayer = w.value("per_player", m.perPlayer);
+            m.spawnMin = w.value("spawn_min", m.spawnMin);
+            m.spawnMax = w.value("spawn_max", m.spawnMax);
+            m.despawn = w.value("despawn", m.despawn);
+            m.interval = w.value("interval", m.interval);
+            m.townMargin = w.value("town_margin", m.townMargin);
+            m.roam = w.value("roam", m.roam);
+            m.caveDepth = w.value("cave_depth", m.caveDepth);
+            std::string bad;
+            if (!(m.perPlayer >= 0.0 && m.perPlayer <= 64.0)) bad = "per_player must be 0..64";
+            else if (!(m.spawnMin >= 8.0 && m.spawnMax >= m.spawnMin && m.spawnMax <= 256.0)) bad = "spawn_min must be >= 8 and spawn_max between spawn_min and 256";
+            else if (!(m.despawn > m.spawnMax)) bad = "despawn must be more than spawn_max";
+            else if (!(m.interval >= 0.5)) bad = "interval must be >= 0.5 seconds";
+            else if (!(m.townMargin >= 0.0 && m.roam >= 1.0 && m.caveDepth >= 2.0)) bad = "town_margin must be >= 0, roam >= 1, cave_depth >= 2";
+            if (!bad.empty())
+            {
+                if (error) *error = "game.json: wandering_mobs." + bad;
+                return std::nullopt;
+            }
+        }
         if (j.contains("player_stats") && j["player_stats"].is_object())
             for (const auto& [k, v] : j["player_stats"].items())
                 if (v.is_number()) c.playerStats[k] = v.get<double>();

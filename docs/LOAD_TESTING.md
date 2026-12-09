@@ -36,7 +36,9 @@ Stage 4 added `-Combat` (arena creatures, bots fight). Stage 5 adds `-Dungeon`:
 - those bots fight their way in while the rest fight in the overworld (with `-Combat`, around the
   arena ring).
 
-Overworld POIs have creatures now in every load test (`--no-poi-creatures` turns that off). The bot
+Overworld POIs have creatures now in every load test (`--no-poi-creatures` turns that off), and
+[wandering mobs](AI_AND_NAVIGATION.md#wandering-mobs) roam near every bot, up to 6 each
+(`--no-wandering-mobs` turns them off). The bot
 summary reports how many bots ended in how many instances.
 
 ```powershell

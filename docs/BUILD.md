@@ -46,6 +46,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
 `--dev-commands` (Character window Dev buttons: levels, class reset, return to spawn, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
+`--no-wandering-mobs` (no biome mobs roam near players)
 `--time H` (Dev: start the day clock at hour H, 0–24) `--no-townsfolk` (Dev: towns get no pedestrians or farm workers)
 `--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: the two merchants near spawn)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)

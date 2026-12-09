@@ -245,6 +245,43 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
             else if (!readMap("stamp_weights", d.stampWeights)) bad = "stamp_weights must be { \"stamp\": multiplier >= 0, ... }";
             else if (d.townDensity < 0) bad = "town_density must be >= 0";
             else if (!readMap("town_weights", d.townWeights)) bad = "town_weights must be { \"town\": multiplier >= 0, ... }";
+            if (bad.empty() && b.contains("mobs"))
+            {
+                const auto& mobs = b["mobs"];
+                if (!mobs.is_object()) bad = "mobs must be { \"density\", \"surface\": [...], \"cave\": [...] }";
+                else
+                {
+                    d.mobDensity = mobs.value("density", d.mobDensity);
+                    if (d.mobDensity < 0.0f) bad = "mobs.density must be >= 0";
+                    for (const auto& [key, list] : {std::pair<const char*, std::vector<BiomeMob>*>{"surface", &d.surfaceMobs}, {"cave", &d.caveMobs}})
+                    {
+                        if (!bad.empty() || !mobs.contains(key)) continue;
+                        if (!mobs[key].is_array())
+                        {
+                            bad = std::string("mobs.") + key + " must be a list";
+                            continue;
+                        }
+                        for (const auto& e : mobs[key])
+                        {
+                            BiomeMob m;
+                            m.creature = e.value("creature", std::string());
+                            m.weight = e.value("weight", m.weight);
+                            if (e.contains("count"))
+                            {
+                                const auto& c = e["count"];
+                                if (c.is_array() && c.size() == 2) m.countMin = c[0].get<i32>(), m.countMax = c[1].get<i32>();
+                                else m.countMin = m.countMax = c.get<i32>();
+                            }
+                            if (m.creature.empty()) bad = std::string("mobs.") + key + ": an entry has no creature";
+                            else if (m.weight < 0.0f) bad = std::string("mobs.") + key + ": " + m.creature + ": weight must be >= 0";
+                            else if (m.countMin < 1 || m.countMax < m.countMin || m.countMax > 8)
+                                bad = std::string("mobs.") + key + ": " + m.creature + ": count must be 1..8 (or [min, max])";
+                            if (!bad.empty()) break;
+                            list->push_back(std::move(m));
+                        }
+                    }
+                }
+            }
             if (!bad.empty())
             {
                 if (error) *error = "biomes.json: " + d.name + ": " + bad;

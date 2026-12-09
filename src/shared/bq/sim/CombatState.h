@@ -106,6 +106,8 @@ struct Creature
     std::string room;                // dungeon room tag ("" = overworld)
     net::NetId summoner = 0;         // spawned by a script (bq.spawnCreature): removed when the encounter resets
     bool folk = false;               // a townsfolk walker: has a FolkWalker component (docs/TOWNS.md)
+    bool wanderer = false;           // a wandering biome mob: roams with no fixed home, despawns away from players
+    net::NetId leader = 0;           // wanderers that spawned together follow the first of them
 };
 
 // A pedestrian or farm worker (docs/TOWNS.md, "Townsfolk"): walks its town's TownLife graph.

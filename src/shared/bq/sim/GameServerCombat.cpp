@@ -406,6 +406,7 @@ void GameServer::tickCombat(double now, u32 tick)
     m_pathBudget = kPathsPerTick;
     if (m_cfg.combatArena && !m_arenaPlaced) placeCombatArena();
     if (tick % 10 == 0) activatePoiSpawners();
+    if (tick % 10 == 5) tickWanderers(now);
     // The day and night clock starts with the first tick; clients hear it now and then.
     if (m_clockAt < 0.0) m_clockAt = now;
     if (now >= m_nextTimeSync)

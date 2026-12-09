@@ -21,6 +21,15 @@ class BlockRegistry;
 inline constexpr i32 kMinTerrainY = kWorldMinY + 8;
 inline constexpr i32 kMaxTerrainY = kWorldMaxY - 24;
 
+// A creature that wanders this biome (biomes.json "mobs"; docs/AI_AND_NAVIGATION.md). Its odds
+// are its weight over the sum of the list's weights; `count` creatures spawn together.
+struct BiomeMob
+{
+    std::string creature;
+    float weight = 1.0f;
+    i32 countMin = 1, countMax = 1;
+};
+
 struct BiomeDef
 {
     std::string name;
@@ -53,6 +62,9 @@ struct BiomeDef
     // Neighbour rules: biomes this one may touch (empty = any). Two biomes may touch only if each
     // allows the other; where they would, the generator puts a buffer biome between them.
     std::vector<std::string> neighbors;
+    // Wandering mobs: picked by where they spawn (the surface, or caves under this biome).
+    float mobDensity = 1.0f;          // multiplies game.json wandering_mobs.per_player (0 = none)
+    std::vector<BiomeMob> surfaceMobs, caveMobs;
 
     MaterialId surfaceId = 0, subsurfaceId = 0, treeLogId = 0, treeLeavesId = 0;
     std::vector<float> featureMul; // resolved per FeatureDef index

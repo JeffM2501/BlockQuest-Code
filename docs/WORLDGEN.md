@@ -76,6 +76,7 @@ WorldGenerator height (POI- and town-levelled, town hills, town streets graded, 
 | `stamp_weights` | `{ "stamp id or type": multiplier }` × that stamp's `placement.weight` here |
 | `town_density` | × the towns' `density` for town regions centred in this biome (default 1) |
 | `town_weights` | `{ "town type id": multiplier }` × that type's `weight` where this biome is under a candidate centre |
+| `mobs` | `{ "density", "surface": [...], "cave": [...] }`: the [wandering mobs](AI_AND_NAVIGATION.md#wandering-mobs) that roam here and in the caves under it |
 
 See [Biome rules](#biome-rules). Shape parameters are **blended** across neighbouring biomes, and the noise fields are shared, so
 borders never form cliffs. Surface materials come from the nearest biome. Adding a biome is a pure

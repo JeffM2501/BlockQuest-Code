@@ -101,6 +101,20 @@ struct Builder
     {
         return aoValue(aoSolid(nb + su * u), aoSolid(nb + sv * v), aoSolid(nb + su * u + sv * v));
     }
+    // Top faces (u = z, v = x): a shaped neighbour (ramp, corner, slab) shades the corner only if
+    // it stands at least half a block high at the corner they share. Otherwise the foot of every
+    // ramp, which starts at ground level and rises away, cast a dark band onto the flat ground.
+    int topFaceAo(glm::ivec3 nb, glm::ivec3 u, glm::ivec3 v, int su, int sv) const
+    {
+        const int inU = su > 0 ? 1 : 0, inV = sv > 0 ? 1 : 0; // the vertex's corner in its own cell
+        auto occ = [&](glm::ivec3 q, int ku, int kv)
+        {
+            const Voxel w = in.at(q.x, q.y, q.z);
+            if (w.isEmpty() || !reg.opaqueCube(w.material())) return false;
+            return shapeGeom(w).h[static_cast<size_t>(kv + 2 * ku)] >= 2;
+        };
+        return aoValue(occ(nb + su * u, 1 - inU, inV), occ(nb + sv * v, inU, 1 - inV), occ(nb + su * u + sv * v, 1 - inU, 1 - inV));
+    }
 
     int m_topHeight = 4; // quarters, applied to vertices emitted while set (side faces of partials)
     u32 m_wet = 0;       // water surface code (see wetCode), applied to vertices emitted while set
@@ -218,7 +232,11 @@ struct Builder
                         if (faceOccluded(g, face, geom(nb))) continue;
                         u64 key = 1u | (static_cast<u64>(vx.material()) << 1);
                         static constexpr int su[4] = {-1, 1, 1, -1}, sv[4] = {-1, -1, 1, 1};
-                        for (int k = 0; k < 4; ++k) key |= static_cast<u64>(faceAo(nb, U, V, su[k], sv[k])) << (13 + 2 * k);
+                        for (int k = 0; k < 4; ++k)
+                        {
+                            const int a = face == Face::PosY ? topFaceAo(nb, U, V, su[k], sv[k]) : faceAo(nb, U, V, su[k], sv[k]);
+                            key |= static_cast<u64>(a) << (13 + 2 * k);
+                        }
                         key |= static_cast<u64>(sky(nb)) << 21;
                         key |= static_cast<u64>(wetCode(nb)) << 25;
                         mask[static_cast<size_t>(iv * kChunkSize + iu)] = key;
@@ -276,14 +294,17 @@ struct Builder
     int topAo(glm::ivec3 c, int cx, int cz, int hq) const
     {
         const glm::ivec3 su{cx ? 1 : -1, 0, 0}, sz{0, 0, cz ? 1 : -1}, up{0, 1, 0};
-        auto occ = [&](glm::ivec3 q)
+        // A neighbour shades this corner only if it stands higher at the corner they share
+        // (kx, kz: that corner in the neighbour). Comparing its highest point instead made a
+        // row of identical ramps darken each other's low edges.
+        auto occ = [&](glm::ivec3 q, int kx, int kz)
         {
             if (aoSolid(q + up)) return true;
             const Voxel w = in.at(q.x, q.y, q.z);
             if (w.isEmpty() || !reg.opaqueCube(w.material())) return false;
-            return shapeGeom(w).maxHeight() > hq;
+            return shapeGeom(w).h[static_cast<size_t>(kx + 2 * kz)] > hq;
         };
-        return aoValue(occ(c + su), occ(c + sz), occ(c + su + sz));
+        return aoValue(occ(c + su, 1 - cx, cz), occ(c + sz, cx, 1 - cz), occ(c + su + sz, 1 - cx, 1 - cz));
     }
 
     void shaped(glm::ivec3 c, const ShapeGeom& g, MaterialId mat)

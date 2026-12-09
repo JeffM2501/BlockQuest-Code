@@ -166,6 +166,47 @@ TEST_CASE("Ramps and partials emit sloped/partial geometry and cull against full
     CHECK(pm.indices.size() == (2 * 3) + 4 * 6 + 6); // top tris + 4 side quads + bottom
 }
 
+TEST_CASE("A row of identical ramps doesn't shade its own slope")
+{
+    // Three ramps rising east side by side (a hillside): the slope is one plane, so the middle
+    // ramp's corners see nothing above them. A full block beside a low corner still shades it.
+    MesherFixture f;
+    for (int z = 3; z <= 5; ++z) f.grid.set(4, 0, z, Voxel::make(f.stone(), VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
+    auto slopeAo = [](const ChunkMesh& m, float z0, float z1)
+    {
+        int darkest = 3;
+        for (const auto& v : m.vertices)
+        {
+            const auto d = decodeVertex(v);
+            if (d.normal == 7 && d.position.z >= z0 && d.position.z <= z1) darkest = std::min(darkest, d.ao);
+        }
+        return darkest;
+    };
+    CHECK(slopeAo(f.mesh(), 4.0f, 5.0f) == 3);
+    f.grid.set(4, 0, 6, Voxel::make(f.stone())); // a block beside the north ramp
+    CHECK(slopeAo(f.mesh(), 6.0f, 6.0f) < 3);
+
+    // Flat ground at the foot of a ramp: the ramp starts at ground level and rises away, so the
+    // ground's top stays unshaded. A full block in its place shades it.
+    auto groundAo = [](const ChunkMesh& m)
+    {
+        int darkest = 3;
+        for (const auto& v : m.vertices)
+        {
+            const auto d = decodeVertex(v);
+            if (d.normal == 2 && d.position.y == doctest::Approx(1.0f) && d.position.x <= 5.0f) darkest = std::min(darkest, d.ao);
+        }
+        return darkest;
+    };
+    MesherFixture g;
+    g.grid.set(4, 0, 4, Voxel::make(g.stone()));
+    g.grid.set(5, 0, 4, Voxel::make(g.stone()));
+    g.grid.set(5, 1, 4, Voxel::make(g.stone(), VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
+    CHECK(groundAo(g.mesh()) == 3);
+    g.grid.set(5, 1, 4, Voxel::make(g.stone()));
+    CHECK(groundAo(g.mesh()) < 3);
+}
+
 TEST_CASE("Corner ramps produce both slope planes")
 {
     MesherFixture f;

@@ -59,6 +59,19 @@ struct GameConfig
         double hangPerSecond = 6.0;    // holding still on a wall
         double recoverFraction = 0.2;  // exhausted (at 0) until stamina is back to this share of max
     } stamina;
+    // Wandering mobs (game.json "wandering_mobs"; docs/AI_AND_NAVIGATION.md): creatures from the
+    // biome's mob table that spawn near players, roam, and are removed when nobody is near.
+    struct WanderingConfig
+    {
+        double perPlayer = 6.0;    // wanderers near one player at most (times the biome's mob density)
+        double spawnMin = 28.0;    // metres from the player: never closer (out of sight, roughly)
+        double spawnMax = 64.0;    // ... and never further
+        double despawn = 112.0;    // removed when no player is this close (and it isn't fighting)
+        double interval = 6.0;     // seconds between spawn attempts per player (randomised +-50 %)
+        double townMargin = 48.0;  // metres around a town's square where none spawn
+        double roam = 12.0;        // metres a wanderer walks per leg
+        double caveDepth = 8.0;    // a player this far under the surface counts as in a cave
+    } wandering;
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},

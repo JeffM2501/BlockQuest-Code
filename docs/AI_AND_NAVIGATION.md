@@ -133,6 +133,73 @@ is in [ENGINEERING_GUIDE.md, 5.2](ENGINEERING_GUIDE.md#52-creatures-and-ai). The
 - **Spawners.** They spawn only where the server has the ground loaded. Creatures in unloaded
   columns stand frozen until a player comes back.
 
+## Wandering mobs
+
+Creatures that roam the world, spawned near players from the biome's mob table
+(`GameServerWander.cpp`). The real server has them; `--no-wandering-mobs` turns them off (test
+servers start with them off).
+
+**The biome decides.** Each biome in `assets/data/worldgen/biomes.json` lists its mobs (this is
+the plains entry's `mobs`):
+
+```json
+"mobs": { "density": 1.0,
+  "surface": [
+    { "creature": "wolf", "weight": 3, "count": [1, 3] },
+    { "creature": "bandit", "weight": 1, "count": [1, 2] },
+    { "creature": "bandit_archer", "weight": 1 }
+  ],
+  "cave": [
+    { "creature": "skeleton", "weight": 3, "count": [1, 2] },
+    { "creature": "brute", "weight": 1 }
+  ] }
+```
+
+| Key | Meaning |
+|---|---|
+| `density` | × `per_player`: how many may be about in this biome (default 1; 0 = none) |
+| `surface` | mobs on the ground, in the open |
+| `cave` | mobs in the caves under this biome |
+| `creature` | a creature id; content loading refuses npcs, dummies and unknown ids |
+| `weight` | the odds: its weight over the sum of the list's weights (default 1) |
+| `count` | how many spawn together, `n` or `[min, max]` (1–8, default 1) |
+
+With the plains table above, a surface spawn is a wolf pack 3 times in 5, bandits 1 in 5 and an
+archer 1 in 5.
+
+**How they spawn.** Every few seconds (`interval`, randomised ±50 %) the server tries a spawn for
+each overworld player, if fewer than `per_player` × the biome's `density` wanderers are within
+`despawn` of them:
+- the spot is `spawn_min`–`spawn_max` metres away, on loaded ground with room to stand and no
+  water, and not that close to any other player;
+- **never in or near a town**: not within `town_margin` of a town's square (mountain holds
+  included). POIs (camps, ruins, crypts) are fine;
+- a player more than `cave_depth` under the surface is **in a cave**: the spawn then looks for a
+  cave floor within 10 m of the player's height, at least 3 m under the surface, and uses the
+  biome's `cave` list. Otherwise it uses the `surface` list;
+- the biome **at the spot** picks the list, so a player on a border meets both biomes' mobs;
+- a group (`count` > 1) shares an aggro group; followers stand within 2 m of the first.
+
+**How they roam.** A wanderer has no fixed home: it walks a leg of up to `roam` metres in a random
+direction, pauses, and walks on, so it drifts, across biome borders too. A leg that would end within
+8 m of a town turns round. Followers keep within 3 m of their leader while it lives. In a fight the
+leash works as usual, measured from where the fight began.
+
+**How they leave.** A wanderer with no player within `despawn` metres, and not fighting, is
+removed. Killed ones don't come back; new ones spawn instead.
+
+The settings are `game.json` `"wandering_mobs"`:
+
+| Key | Default | Meaning |
+|---|---|---|
+| `per_player` | 6 | wanderers near one player at most (× the biome's `density`; 0–64) |
+| `spawn_min`, `spawn_max` | 28, 64 | metres from the player (min ≥ 8, max ≤ 256) |
+| `despawn` | 112 | removed beyond this from every player (more than `spawn_max`) |
+| `interval` | 6 | seconds between attempts per player (≥ 0.5) |
+| `town_margin` | 48 | metres around a town's square kept clear |
+| `roam` | 12 | metres per leg (≥ 1) |
+| `cave_depth` | 8 | metres under the surface that count as a cave (≥ 2) |
+
 ## Debugging
 
 - Servers started with `--debug-paths` (Dev) send each creature's path to nearby clients when it

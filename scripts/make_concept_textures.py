@@ -172,15 +172,17 @@ class Canvas:
 # PART 1: 16x16 PAINTERLY BLOCK TEXTURES
 # =================================================================================================
 
-def make_stone_base(palette, seed=10, crack_density=0.22):
+def make_stone_base(palette, seed=10, crack_density=0.22, variant=0):
     """Layered fantasy rock with crisp beveled horizontal rock strata & cool-warm tonal contrast."""
     hi, mid, lo, deep = [hex_rgb(c) for c in palette]
+    vseed = seed + variant * 37
     c = Canvas(16, 16, mid)
     # Stratified rock bands with crisp painterly facets and warm-cool contrast
+    y_stretch = 1.5 if variant % 2 == 0 else (1.25 if variant == 1 else 1.75)
     for y in range(16):
         for x in range(16):
-            n1 = smooth_noise_wrap(x, y * 1.5, 16, 16, 4.0, seed)
-            n2 = smooth_noise_wrap(x, y, 16, 16, 2.0, seed + 7)
+            n1 = smooth_noise_wrap(x, y * y_stretch, 16, 16, 4.0, vseed)
+            n2 = smooth_noise_wrap(x, y, 16, 16, 2.0, vseed + 7)
             v = n1 * 0.6 + n2 * 0.4
             if v > 0.62:
                 col = mix(mid, hi, min(1.0, (v - 0.62) / 0.28))
@@ -188,98 +190,231 @@ def make_stone_base(palette, seed=10, crack_density=0.22):
                 col = mix(lo, mid, max(0.0, (v - 0.10) / 0.30))
             else:
                 col = mid
-            if h2_wrap(x, y, 16, 16, seed + 99) > 0.84:
+            if h2_wrap(x, y, 16, 16, vseed + 99) > 0.84:
                 col = mix(col, hi, 0.45)
-            elif h2_wrap(x, y, 16, 16, seed + 101) < 0.14:
+            elif h2_wrap(x, y, 16, 16, vseed + 101) < 0.14:
                 col = mix(col, lo, 0.55)
             c.set(x, y, col)
-    # Chunky beveled rock shelves & fissures (wrap seamlessly)
-    cracks = [
-        [(1, 3), (2, 3), (3, 3), (4, 4), (5, 4), (6, 4)],
-        [(10, 2), (11, 2), (12, 3), (13, 3), (14, 3)],
-        [(6, 9), (7, 9), (8, 9), (9, 10), (10, 10), (11, 10)],
-        [(14, 11), (15, 11), (0, 12), (1, 12), (2, 12)],
-        [(2, 14), (3, 14), (4, 15), (5, 15)],
-        [(11, 6), (12, 6), (13, 7), (14, 7)],
+    # Six hand-authored seamless rock shelf & fracture compositions so cliff/cave walls never repeat
+    crack_sets = [
+        # 0: classic balanced horizontal shelves
+        [
+            [(1, 3), (2, 3), (3, 3), (4, 4), (5, 4), (6, 4)],
+            [(10, 2), (11, 2), (12, 3), (13, 3), (14, 3)],
+            [(6, 9), (7, 9), (8, 9), (9, 10), (10, 10), (11, 10)],
+            [(14, 11), (15, 11), (0, 12), (1, 12), (2, 12)],
+            [(2, 14), (3, 14), (4, 15), (5, 15)],
+            [(11, 6), (12, 6), (13, 7), (14, 7)],
+        ],
+        # 1: chunky offset boulders + gentle diagonal fissure
+        [
+            [(2, 2), (3, 2), (4, 2), (5, 3), (6, 3)],
+            [(9, 4), (10, 5), (11, 5), (12, 6), (13, 6)],
+            [(0, 8), (1, 8), (2, 9), (3, 9), (4, 9)],
+            [(7, 11), (8, 11), (9, 11), (10, 12), (11, 12), (12, 12)],
+            [(13, 14), (14, 14), (15, 15), (0, 15)],
+        ],
+        # 2: stepped vertical-to-horizontal rock seam + broad facet
+        [
+            [(3, 2), (4, 2), (5, 2), (5, 3), (6, 4), (7, 4), (8, 4)],
+            [(12, 3), (13, 3), (14, 4), (15, 4)],
+            [(1, 10), (2, 10), (3, 10), (4, 11), (5, 11)],
+            [(10, 12), (11, 12), (12, 13), (13, 13), (14, 13)],
+            [(7, 7), (8, 7), (9, 8)],
+        ],
+        # 3: finer layered sedimentary shelves
+        [
+            [(0, 3), (1, 3), (2, 3), (3, 3)],
+            [(8, 2), (9, 2), (10, 3), (11, 3), (12, 3)],
+            [(4, 7), (5, 7), (6, 7), (7, 8), (8, 8)],
+            [(12, 8), (13, 8), (14, 9), (15, 9)],
+            [(2, 13), (3, 13), (4, 13), (5, 14), (6, 14)],
+            [(10, 14), (11, 14), (12, 14)],
+        ],
+        # 4: weathered fracture + embedded pebble nodule
+        [
+            [(1, 4), (2, 4), (3, 5), (4, 5), (5, 5)],
+            [(10, 3), (11, 4), (12, 4), (13, 4)],
+            [(5, 10), (6, 10), (7, 11), (8, 11), (9, 11), (10, 12)],
+            [(14, 12), (15, 12), (0, 13), (1, 13)],
+        ],
+        # 5: calmer broad rock face with two crisp ledges (breaks up visual cadence on huge walls)
+        [
+            [(3, 4), (4, 4), (5, 5), (6, 5), (7, 5), (8, 5)],
+            [(11, 10), (12, 10), (13, 11), (14, 11), (15, 11)],
+            [(1, 13), (2, 13), (3, 14)],
+        ],
     ]
+    cracks = crack_sets[variant % len(crack_sets)]
     ox, oy = (seed * 3) % 16, (seed * 5) % 16
     for idx, seg in enumerate(cracks):
         if idx >= 4 and crack_density < 0.18:
             continue
         for (px, py) in seg:
             x, y = (px + ox) % 16, (py + oy) % 16
-            c.set(x, y, mix(c.get(x, y, True), deep, 0.82), True)
-            c.blend(x, y - 1, hi, 0.62, True)
-            c.blend(x, y + 1, lo, 0.40, True)
+            c.set(x, y, mix(c.get(x, y, True), deep, 0.80), True)
+            c.blend(x, y - 1, hi, 0.60, True)
+            c.blend(x, y + 1, lo, 0.38, True)
+    # Subtle painterly rock nodule / warm-cool mineral facet on select variants
+    if variant == 4:
+        nx, ny = (ox + 11) % 16, (oy + 8) % 16
+        c.blend(nx, ny, hi, 0.55, True)
+        c.blend(nx + 1, ny, hi, 0.35, True)
+        c.blend(nx, ny + 1, lo, 0.50, True)
+        c.blend(nx + 1, ny + 1, deep, 0.55, True)
+    elif variant == 2:
+        nx, ny = (ox + 2) % 16, (oy + 6) % 16
+        c.blend(nx, ny, hi, 0.45, True)
+        c.blend(nx + 1, ny + 1, deep, 0.48, True)
     return c
 
 
-def make_bricks(palette, rows=4, cols=2, seed=20, mossy=False, cracked=False):
-    """Beveled medieval masonry bricks with mortar grooves, top-left sunlit rims, bottom-right shadows."""
+def make_bricks(palette, rows=4, cols=2, seed=20, mossy=False, cracked=False, variant=0, moss_tint=0.0):
+    """Beveled medieval masonry bricks with aligned mortar courses, top-left sunlit rims & variant weathering."""
     hi, mid, lo, mortar = [hex_rgb(c) for c in palette]
+    vseed = seed + variant * 53
     c = Canvas(16, 16, mortar)
     rh = 16 // rows
     cw = 16 // cols
+    # Optional split-brick (half-brick insert) on variants 2 and 4 for 2-column walls: breaks up strict grid
+    # rhythm while keeping outer tile edges and all horizontal mortar courses 100% aligned!
+    split_target = None
+    if variant == 2 and rows == 4 and cols == 2:
+        split_target = ((seed + 1) % rows, seed % cols)
+    elif variant == 4 and rows == 4 and cols == 2:
+        split_target = ((seed + 3) % rows, (seed + 1) % cols)
+    # Keep average luminance balanced across variants by zero-centering brick tint offsets
+    raw_tints = []
+    for r in range(rows):
+        for b in range(cols):
+            raw_tints.append((h2(b, r, vseed) - 0.5) * 0.28)
+    mean_tint = sum(raw_tints) / max(1, len(raw_tints))
     for r in range(rows):
         y0 = r * rh
         shift_x = (cw // 2) if (r % 2 == 1) else 0
         for b in range(cols):
             x0 = (b * cw + shift_x) % 16
-            # Per-brick slight tint shift for painterly variety
-            tint = (h2(b, r, seed) - 0.5) * 0.24
+            tint = raw_tints[r * cols + b] - mean_tint
             base = shade(mid, 1.0 + tint)
+            # Subtle warm-vs-cool stone hue drift per brick (keeps neutral masonry looking genuinely hand-dressed)
+            warmth = (h2(b + 11, r + 7, vseed + 19) - 0.5) * 8.0
+            base = shift(base, int(round(warmth)), int(round(warmth * 0.35)), int(round(-warmth * 0.85)))
             b_hi = mix(base, hi, 0.65)
             b_lo = mix(base, lo, 0.65)
+            do_split = (split_target == (r, b))
+            split_dx = cw // 2 - 1
             for dy in range(rh):
                 for dx in range(cw):
                     x = (x0 + dx) % 16
                     y = (y0 + dy) % 16
-                    if dy == rh - 1 or dx == cw - 1:
+                    if dy == rh - 1 or dx == cw - 1 or (do_split and dx == split_dx):
                         # Mortar groove with slight texture
-                        m_col = shade(mortar, 0.92 + 0.16 * h2_wrap(x, y, 16, 16, seed + 11))
+                        m_col = shade(mortar, 0.92 + 0.16 * h2_wrap(x, y, 16, 16, vseed + 11))
                         c.set(x, y, m_col)
                     elif dy == 0:
                         # Top lit bevel edge
-                        col = b_hi if dx < cw - 2 else mix(base, b_hi, 0.4)
-                        if dx == 0:
+                        is_left = (dx == 0) or (do_split and dx == split_dx + 1)
+                        is_right_near = (dx >= cw - 2) or (do_split and dx == split_dx - 1)
+                        col = b_hi if not is_right_near else mix(base, b_hi, 0.4)
+                        if is_left:
                             col = mix(b_hi, hi, 0.35)
                         c.set(x, y, col)
-                    elif dx == 0:
+                    elif dx == 0 or (do_split and dx == split_dx + 1):
                         # Left lit edge
                         c.set(x, y, mix(base, b_hi, 0.55))
-                    elif dy == rh - 2 or dx == cw - 2:
+                    elif dy == rh - 2 or dx == cw - 2 or (do_split and dx == split_dx - 1):
                         # Lower/right beveled shadow edge
                         c.set(x, y, b_lo)
                     else:
-                        # Brick interior subtle texture
-                        n = h2_wrap(x, y, 16, 16, seed + 33)
+                        # Brick interior subtle painterly brush texture
+                        n = h2_wrap(x, y, 16, 16, vseed + 33)
                         col = mix(base, b_hi, 0.25) if n > 0.72 else (mix(base, b_lo, 0.30) if n < 0.25 else base)
                         c.set(x, y, col)
-            if cracked and h2(b, r, seed + 77) < 0.45:
-                cx = (x0 + cw // 2) % 16
-                c.set(cx, (y0 + 1) % 16, mortar)
-                c.set((cx + 1) % 16, (y0 + 2) % 16, mortar)
+            # Hand-crafted hairline cracks (base cracked mode, or subtle masonry wear on variants 1, 3, 4)
+            has_crack = (cracked and h2(b, r, vseed + 77) < 0.45)
+            if not has_crack and variant in (1, 4) and rows == 4 and cols == 2:
+                has_crack = (r == (variant + seed) % rows and b == (variant // 2) % cols)
+            if has_crack and not do_split and cw >= 6:
+                cx = (x0 + 2 + int(h2(b, r, vseed + 79) * (cw - 4))) % 16
+                c.blend(cx, (y0 + 1) % 16, mortar, 0.82)
+                c.blend((cx + 1) % 16, (y0 + 2) % 16, mortar, 0.78)
+                if variant == 4 or cracked:
+                    c.blend((cx + 1) % 16, (y0 + 1) % 16, b_hi, 0.35)
+            # Subtle chipped brick corner on variants 1, 3, 4
+            if variant in (1, 3, 4) and rows == 4 and cw >= 6 and r == ((variant * 2 + seed) % rows) and b == ((r + variant) % cols):
+                # Chip the bottom-right or top-left corner of one brick cleanly
+                if variant == 3:
+                    c.blend((x0 + cw - 2) % 16, (y0 + rh - 2) % 16, mortar, 0.75)
+                else:
+                    c.blend(x0, y0, mix(lo, mortar, 0.55), 0.75)
+                    c.blend((x0 + 1) % 16, y0, hi, 0.35)
+    # Subtle tucked mortar moss/lichen wisps on mossy blocks or weathered masonry variants
     if mossy:
         m_hi, m_mid, m_lo = hex_rgb("#7EB442"), hex_rgb("#518530"), hex_rgb("#345C20")
         for y in range(16):
             for x in range(16):
-                mv = smooth_noise_wrap(x, y, 16, 16, 4.0, seed + 88)
+                mv = smooth_noise_wrap(x, y, 16, 16, 4.0, vseed + 88)
                 is_mortar = (y % rh == rh - 1)
                 if mv > (0.52 if is_mortar else 0.70):
                     c.set(x, y, m_hi if mv > 0.78 else (m_mid if mv > 0.62 else m_lo))
+    elif moss_tint > 0.0:
+        m_hi, m_lo = hex_rgb("#6A9642"), hex_rgb("#3E622B")
+        for y in range(16):
+            if y % rh not in (rh - 1, rh - 2, 0):
+                continue
+            for x in range(16):
+                mv = smooth_noise_wrap(x, y, 16, 16, 4.0, vseed + 141)
+                thresh = 0.72 - 0.10 * moss_tint
+                if y % rh == rh - 1 and mv > thresh:
+                    c.blend(x, y, m_lo, 0.65 * moss_tint)
+                elif mv > thresh + 0.08:
+                    c.blend(x, y, m_hi, 0.45 * moss_tint)
     return c
 
 
-def make_cobble(palette, seed=30, mossy=False):
+def make_cobble(palette, seed=30, mossy=False, variant=0):
     """Chunky rounded hand-laid fantasy cobblestones (seamless via Voronoi on torus)."""
     hi, mid, lo, mortar = [hex_rgb(c) for c in palette]
-    pts = [
-        (2.5, 2.2), (8.2, 1.8), (13.6, 2.6),
-        (5.0, 6.4), (11.1, 6.8), (15.4, 7.2),
-        (2.1, 10.8), (7.8, 11.2), (13.2, 11.6),
-        (4.8, 14.8), (10.5, 14.9),
+    vseed = seed + variant * 43
+    # Five distinct organic cobblestone layouts on the 16x16 torus (varied stone heights to avoid row banding)
+    point_sets = [
+        [
+            (2.5, 2.2), (8.2, 1.8), (13.6, 2.6),
+            (5.0, 6.4), (11.1, 6.8), (15.4, 7.2),
+            (2.1, 10.8), (7.8, 11.2), (13.2, 11.6),
+            (4.8, 14.8), (10.5, 14.9),
+        ],
+        [
+            (1.8, 1.5), (7.1, 3.2), (12.7, 1.6),
+            (4.1, 7.5), (9.6, 5.7), (14.8, 6.9),
+            (1.6, 12.1), (6.8, 10.2), (12.1, 11.9),
+            (4.5, 15.2), (9.9, 14.2), (15.1, 14.9),
+        ],
+        [
+            (3.4, 2.6), (9.0, 1.5), (14.2, 3.1),
+            (1.6, 6.8), (6.5, 5.8), (11.9, 7.3),
+            (4.3, 10.4), (9.7, 12.0), (14.7, 10.8),
+            (1.8, 14.7), (7.2, 15.1), (12.6, 14.4),
+        ],
+        [
+            (2.2, 3.1), (7.8, 1.4), (13.1, 2.5),
+            (4.8, 6.9), (10.5, 6.0), (15.2, 7.6),
+            (2.7, 11.9), (8.2, 10.3), (13.6, 11.2),
+            (5.4, 15.0), (11.1, 14.6),
+        ],
+        [
+            (4.0, 1.8), (9.9, 3.0), (15.0, 2.0),
+            (1.8, 6.2), (7.4, 7.2), (12.9, 6.1),
+            (3.6, 11.6), (9.0, 10.4), (14.3, 12.1),
+            (1.3, 14.6), (6.6, 15.2), (11.9, 14.3),
+        ],
     ]
+    pts = point_sets[variant % len(point_sets)]
+    # Zero-centered per-stone tint so all variants keep identical average brightness
+    raw_tints = [(h2(i, vseed, 3) - 0.5) * 0.26 for i in range(len(pts))]
+    mean_tint = sum(raw_tints) / len(raw_tints)
     c = Canvas(16, 16, mortar)
+    edge_map = [0.0] * 256
     for y in range(16):
         for x in range(16):
             d1, d2, best = 999.0, 999.0, 0
@@ -296,11 +431,11 @@ def make_cobble(palette, seed=30, mossy=False):
                 elif d < d2:
                     d2 = d
             edge = d2 - d1
+            edge_map[y * 16 + x] = edge
             if edge < 0.72:
-                col = shade(mortar, 0.92 + 0.16 * h2_wrap(x, y, 16, 16, seed))
+                col = shade(mortar, 0.92 + 0.16 * h2_wrap(x, y, 16, 16, vseed))
             else:
-                tint = (h2(best, seed, 3) - 0.5) * 0.26
-                base = shade(mid, 1.0 + tint)
+                base = shade(mid, 1.0 + raw_tints[best] - mean_tint)
                 # Top-left highlight, bottom-right shadow per cobble
                 lit = -(best_dx * 0.45 + best_dy * 0.75)
                 if edge < 1.35 and lit < -0.1:
@@ -311,25 +446,40 @@ def make_cobble(palette, seed=30, mossy=False):
                     col = mix(base, lo, 0.55)
                 else:
                     col = base
-                if h2_wrap(x, y, 16, 16, seed + 17) > 0.82:
+                if h2_wrap(x, y, 16, 16, vseed + 17) > 0.82:
                     col = mix(col, hi, 0.25)
             c.set(x, y, col)
     if mossy:
-        m_hi, m_mid, m_lo = hex_rgb("#82B845"), hex_rgb("#4F852E"), hex_rgb("#315B1E")
+        # Tuck lush moss into mortar crevices and organic interior pockets (softly tapering near tile borders
+        # so adjacent variants never show abrupt square-cut moss patches!)
+        m_hi, m_mid, m_lo = hex_rgb("#7DB242"), hex_rgb("#4E822D"), hex_rgb("#31591E")
         for y in range(16):
             for x in range(16):
-                mv = smooth_noise_wrap(x, y, 16, 16, 4.0, seed + 91)
-                if mv > 0.57:
-                    c.set(x, y, m_hi if mv > 0.77 else (m_mid if mv > 0.66 else m_lo))
+                edge = edge_map[y * 16 + x]
+                border_dist = min(x, 15 - x, y, 15 - y)
+                # Keep moss strongly anchored to mortar lines (edge < 1.25) and interior stone shoulders
+                mv = smooth_noise_wrap(x, y, 16, 16, 4.0, vseed + 91)
+                crevice_boost = 0.24 if edge < 0.85 else (0.10 if edge < 1.35 else -0.08)
+                border_pen = -0.22 if border_dist == 0 else (-0.08 if border_dist == 1 else 0.0)
+                score = mv + crevice_boost + border_pen
+                if score > 0.62:
+                    mcol = m_hi if score > 0.84 else (m_mid if score > 0.71 else m_lo)
+                    c.set(x, y, mcol)
+                elif score > 0.54 and edge < 1.0:
+                    c.blend(x, y, m_lo, 0.60)
     return c
 
 
-def make_grass_top():
+def make_grass_top(variant=0):
+    """Lush velvety meadow turf with 6 varied tuft/clover/sunlit-blade layouts (consistent average green)."""
     hi, mid, lo, deep = hex_rgb("#8CC048"), hex_rgb("#659C35"), hex_rgb("#467827"), hex_rgb("#315A1C")
+    warm_tip = hex_rgb("#A6CF52")
+    clover = hex_rgb("#78B442")
+    s1, s2 = 101 + variant * 31, 102 + variant * 37
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
-            v = smooth_noise_wrap(x, y, 16, 16, 4.0, 101) * 0.65 + h2_wrap(x, y, 16, 16, 102) * 0.35
+            v = smooth_noise_wrap(x, y, 16, 16, 4.0, s1) * 0.65 + h2_wrap(x, y, 16, 16, s2) * 0.35
             if v > 0.68:
                 col = mix(mid, hi, (v - 0.68) / 0.32)
             elif v < 0.34:
@@ -337,20 +487,56 @@ def make_grass_top():
             else:
                 col = mid
             c.set(x, y, col)
-    # Tiny crisp grass blade tufts
-    for tx, ty in [(2, 3), (7, 2), (12, 4), (4, 8), (10, 9), (14, 11), (1, 13), (8, 14)]:
-        c.set(tx, ty, hi, True)
-        c.set(tx, ty + 1, deep, True)
-        c.blend(tx + 1, ty, hi, 0.55, True)
+    tuft_sets = [
+        # 0: classic balanced sunlit grass tufts
+        [(2, 3), (7, 2), (12, 4), (4, 8), (10, 9), (14, 11), (1, 13), (8, 14)],
+        # 1: shifted lush tufts
+        [(4, 2), (10, 3), (14, 5), (2, 7), (8, 8), (13, 10), (5, 13), (11, 14)],
+        # 2: calmer velvety turf with fewer, softer tufts (breaks repetition across wide meadows)
+        [(3, 4), (11, 3), (7, 9), (14, 12), (2, 13)],
+        # 3: meadow tufts + subtle clover sprigs
+        [(1, 2), (9, 2), (13, 6), (5, 7), (11, 11), (3, 12), (8, 14)],
+        # 4: windswept warm-tipped tufts
+        [(2, 2), (8, 3), (14, 4), (4, 9), (10, 8), (1, 12), (7, 13), (13, 14)],
+        # 5: organic hillside turf with tiny tucked wild-clover / warm speck
+        [(5, 2), (12, 3), (2, 6), (9, 7), (14, 9), (4, 11), (10, 13)],
+    ]
+    tuft_shadow = mix(lo, deep, 0.32)
+    tufts = tuft_sets[variant % len(tuft_sets)]
+    for idx, (tx, ty) in enumerate(tufts):
+        tip_col = warm_tip if (variant == 4 and idx % 3 == 0) else hi
+        if variant == 2:
+            c.blend(tx, ty, hi, 0.68, True)
+            c.blend(tx, ty + 1, tuft_shadow, 0.50, True)
+            c.blend(tx + 1, ty, hi, 0.38, True)
+        else:
+            c.blend(tx, ty, tip_col, 0.85, True)
+            c.blend(tx, ty + 1, tuft_shadow, 0.68, True)
+            c.blend(tx + 1, ty, tip_col, 0.50, True)
+            if variant == 1 and idx % 3 == 0:
+                c.blend(tx - 1, ty, hi, 0.42, True)
+    if variant == 3:
+        # Two tiny clover clusters (still meadow green so never polka-dotted!)
+        for cx, cy in [(6, 4), (12, 12)]:
+            c.set(cx, cy, clover, True)
+            c.set(cx + 1, cy, hi, True)
+            c.set(cx, cy + 1, hi, True)
+            c.blend(cx + 1, cy + 1, tuft_shadow, 0.60, True)
+    elif variant == 5:
+        # Whisper-subtle sunlit wildflower bud / warm moss speck
+        for fx, fy in [(7, 5), (13, 13)]:
+            c.blend(fx, fy, hex_rgb("#D8DA72"), 0.52, True)
+            c.blend(fx, fy + 1, tuft_shadow, 0.45, True)
     return c
 
 
-def make_dirt():
+def make_dirt(variant=0):
     hi, mid, lo, deep, peb = hex_rgb("#9E6D46"), hex_rgb("#7F5334"), hex_rgb("#5F3B24"), hex_rgb("#442818"), hex_rgb("#B58B65")
+    s1, s2 = 201 + variant * 29, 202 + variant * 31
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
-            v = smooth_noise_wrap(x, y, 16, 16, 4.0, 201) * 0.6 + h2_wrap(x, y, 16, 16, 202) * 0.4
+            v = smooth_noise_wrap(x, y, 16, 16, 4.0, s1) * 0.6 + h2_wrap(x, y, 16, 16, s2) * 0.4
             if v > 0.66:
                 col = mix(mid, hi, (v - 0.66) / 0.34)
             elif v < 0.36:
@@ -358,36 +544,61 @@ def make_dirt():
             else:
                 col = mid
             c.set(x, y, col)
-    # Warm soil clumps & pebbles
-    for px, py in [(3, 2), (11, 4), (6, 9), (13, 12), (2, 14)]:
+    pebble_sets = [
+        [(3, 2), (11, 4), (6, 9), (13, 12), (2, 14)],
+        [(6, 2), (13, 5), (2, 8), (9, 11), (14, 14)],
+        [(1, 3), (9, 3), (4, 10), (12, 11)],
+        [(4, 1), (12, 3), (8, 7), (2, 12), (11, 14)],
+        [(7, 3), (14, 7), (3, 11), (10, 13)],
+    ]
+    clump_sets = [
+        [(8, 2), (1, 7), (10, 10), (14, 6), (5, 13)],
+        [(2, 3), (10, 2), (6, 7), (13, 10), (4, 14)],
+        [(5, 2), (13, 4), (8, 9), (1, 13), (11, 14)],
+        [(9, 4), (2, 6), (14, 9), (6, 12), (12, 1)],
+        [(3, 4), (11, 5), (6, 10), (14, 12), (1, 14)],
+    ]
+    for px, py in pebble_sets[variant % len(pebble_sets)]:
         c.set(px, py, peb, True)
         c.set(px + 1, py, hi, True)
         c.set(px, py + 1, deep, True)
-    for px, py in [(8, 2), (1, 7), (10, 10), (14, 6), (5, 13)]:
+    for px, py in clump_sets[variant % len(clump_sets)]:
         c.set(px, py, deep, True)
         c.set(px + 1, py + 1, lo, True)
+    if variant == 4:
+        # Subtle fine buried rootlet wisps
+        for rx, ry in [(5, 5), (6, 6), (7, 6), (11, 9), (12, 10)]:
+            c.blend(rx, ry, hex_rgb("#9B7A52"), 0.55, True)
     return c
 
 
-def make_grass_side(snow=False):
-    """Side texture reads from the top down so partial blocks (25/50/75%) show the lush grass/snow cap."""
-    c = make_dirt()
+def make_grass_side(snow=False, variant=0):
+    """Side texture reads from the top down; x=0 and x=15 overhang depths stay locked so adjacent blocks match seamlessly."""
+    c = make_dirt(variant=variant)
     if snow:
         hi, mid, lo, lip = hex_rgb("#F7FAFF"), hex_rgb("#E3ECF6"), hex_rgb("#B8CAE0"), hex_rgb("#8CA4C4")
     else:
         hi, mid, lo, lip = hex_rgb("#8FC44B"), hex_rgb("#659C35"), hex_rgb("#427225"), hex_rgb("#2C4F1A")
-    depths = [4, 5, 6, 4, 3, 5, 6, 5, 4, 3, 5, 6, 5, 4, 5, 4]
+    # Every profile starts and ends with depth 4 so horizontal neighbors connect with zero vertical jumps!
+    depth_profiles = [
+        [4, 5, 6, 4, 3, 5, 6, 5, 4, 3, 5, 6, 5, 4, 5, 4],
+        [4, 4, 5, 6, 5, 4, 3, 4, 6, 5, 4, 4, 5, 6, 4, 4],
+        [4, 5, 4, 3, 4, 6, 5, 4, 5, 6, 5, 3, 4, 5, 5, 4],
+        [4, 3, 4, 5, 6, 5, 4, 5, 4, 3, 4, 5, 6, 5, 4, 4],
+    ]
+    depths = depth_profiles[variant % len(depth_profiles)]
+    s1, s2 = 301 + variant * 19, 302 + variant * 23
     for x in range(16):
         d = depths[x]
         for y in range(d):
             if y == 0:
-                col = mix(hi, mid, 0.25 * h2(x, y, 301))
+                col = mix(hi, mid, 0.25 * h2(x, y, s1))
             elif y == d - 1:
                 col = lo
             elif y == d - 2:
                 col = mix(mid, lo, 0.45)
             else:
-                col = mix(hi, mid, 0.55 + 0.35 * h2(x, y, 302))
+                col = mix(hi, mid, 0.55 + 0.35 * h2(x, y, s2))
             c.set(x, y, col)
         # Drop shadow under overhang lip onto dirt
         c.blend(x, d, lip if not snow else hex_rgb("#3C271C"), 0.55)
@@ -396,34 +607,65 @@ def make_grass_side(snow=False):
     return c
 
 
-def make_snow():
+def make_snow(variant=0):
     hi, mid, lo = hex_rgb("#FAFCFF"), hex_rgb("#E6EFF8"), hex_rgb("#C4D5E8")
+    s1, s2 = 401 + variant * 29, 402 + variant * 31
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
-            v = smooth_noise_wrap(x, y, 16, 16, 4.0, 401)
+            v = smooth_noise_wrap(x, y, 16, 16, 4.0, s1)
+            if variant in (1, 3):
+                # Subtle gentle wind-drift wave that wraps seamlessly
+                drift = math.sin((y + math.sin(x * math.pi / 8.0) * 0.8 + variant * 2.0) * math.pi / 8.0) * 0.5 + 0.5
+                v = v * 0.65 + drift * 0.35
             c.set(x, y, mix(lo, hi, v))
-            if h2_wrap(x, y, 16, 16, 402) > 0.88:
+            if h2_wrap(x, y, 16, 16, s2) > 0.88:
                 c.set(x, y, hi)
     return c
 
 
-def make_sand():
+def make_sand(variant=0):
     hi, mid, lo = hex_rgb("#F0D99C"), hex_rgb("#DFC37E"), hex_rgb("#C2A15D")
+    s1 = 501 + variant * 29
+    # Keep wave frequency & edge phase compatible so desert ripples flow smoothly across blocks!
+    amp = [1.1, 0.85, 1.3, 0.95, 1.05][variant % 5]
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
-            wave = math.sin((y + math.sin(x * math.pi / 8.0) * 1.1) * math.pi / 4.0) * 0.5 + 0.5
-            n = h2_wrap(x, y, 16, 16, 501) * 0.28 + wave * 0.72
+            wave = math.sin((y + math.sin(x * math.pi / 8.0) * amp) * math.pi / 4.0) * 0.5 + 0.5
+            grain = h2_wrap(x, y, 16, 16, s1)
+            drift = smooth_noise_wrap(x, y, 16, 16, 4.0, s1 + 11)
+            n = grain * 0.22 + wave * 0.60 + drift * 0.18
             c.set(x, y, mix(lo, hi, n))
+            if grain > 0.95:
+                c.blend(x, y, hex_rgb("#FAF0CC"), 0.28)
+    # Tiny wind-smoothed sand pebble on variant 3 & tiny shell glint on variant 4
+    if variant == 3:
+        c.set(6, 9, hex_rgb("#B59254"))
+        c.set(7, 9, hex_rgb("#C8A666"))
+        c.blend(6, 10, hex_rgb("#96753E"), 0.65)
+    elif variant == 4:
+        c.blend(11, 5, hex_rgb("#F7EDD0"), 0.72)
+        c.blend(12, 6, hex_rgb("#A68449"), 0.45)
     return c
 
 
-def make_planks(palette, seed=60):
-    """4 horizontal fantasy timber planks with staggered joints, warm grain, bevels, and nail heads."""
+def make_planks(palette, seed=60, variant=0):
+    """4 horizontal fantasy timber planks with aligned row seams, varied board joints, grain, bevels & knots."""
     hi, mid, lo, seam = [hex_rgb(c) for c in palette]
+    vseed = seed + variant * 41
     c = Canvas(16, 16, mid)
-    joints = [4, 11, 2, 13]
+    # Distinct interior joint X positions (never 0 or 15 so horizontal planks bridge cleanly across blocks!)
+    joint_sets = [
+        [4, 11, 2, 13],
+        [9, 3, 12, 6],
+        [2, 8, 13, 5],
+        [11, 5, 3, 9],
+    ]
+    joints = joint_sets[variant % len(joint_sets)]
+    # Zero-centered per-board tint so plank walls never checkerboard
+    raw_tints = [(h2(i, vseed, 5) - 0.5) * 0.16 for i in range(8)]
+    mean_tint = sum(raw_tints) / len(raw_tints)
     for p in range(4):
         y0 = p * 4
         jx = joints[(p + seed) % 4]
@@ -433,11 +675,9 @@ def make_planks(palette, seed=60):
                 if dy == 3 or x == jx:
                     c.set(x, y, seam)
                 else:
-                    # Slight per-board tone + horizontal grain streaks
                     board_id = p * 2 + (1 if x > jx else 0)
-                    tint = (h2(board_id, seed, 5) - 0.5) * 0.16
-                    base = shade(mid, 1.0 + tint)
-                    grain = smooth_noise_wrap(x * 0.5, y * 2.0, 16, 16, 4.0, seed + p * 13)
+                    base = shade(mid, 1.0 + raw_tints[board_id] - mean_tint)
+                    grain = smooth_noise_wrap(x * 0.5, y * 2.0, 16, 16, 4.0, vseed + p * 13)
                     col = mix(lo, hi, grain * 0.75 + 0.15)
                     col = mix(base, col, 0.55)
                     if dy == 0:
@@ -448,16 +688,27 @@ def make_planks(palette, seed=60):
         # Single crisp nail head beside each plank joint
         c.set((jx + 1) % 16, y0 + 1, seam)
         c.blend((jx + 2) % 16, y0 + 1, hi, 0.35)
+    # Subtle wood knot on variants 1 and 3
+    if variant in (1, 3):
+        kp = (1 if variant == 1 else 2)
+        ky = kp * 4 + 1
+        kx = (joints[(kp + seed) % 4] + 7) % 16
+        if kx not in (0, 15, joints[(kp + seed) % 4]):
+            c.blend(kx, ky, seam, 0.65)
+            c.blend((kx + 1) % 16, ky, lo, 0.55)
+            c.blend(kx, ky + 1, lo, 0.55)
     return c
 
 
-def make_log_side(palette, seed=70):
+def make_log_side(palette, seed=70, variant=0):
     hi, mid, lo, groove = [hex_rgb(c) for c in palette]
+    vseed = seed + variant * 31
     c = Canvas(16, 16, mid)
     for x in range(16):
+        # Keep ridge X-phase identical across variants so vertical tree trunks align cleanly!
         ridge = math.sin(x * math.pi / 2.0) * 0.5 + 0.5
         for y in range(16):
-            wob = smooth_noise_wrap(x, y * 0.6, 16, 16, 4.0, seed)
+            wob = smooth_noise_wrap(x, y * 0.6, 16, 16, 4.0, vseed)
             v = ridge * 0.55 + wob * 0.45
             if v < 0.26:
                 col = groove
@@ -468,6 +719,17 @@ def make_log_side(palette, seed=70):
             else:
                 col = mid
             c.set(x, y, col)
+    # Subtle bark knot on variant 1, slight bark cleft on variant 2
+    if variant == 1:
+        kx, ky = 6, 7
+        c.set(kx, ky, groove)
+        c.set(kx + 1, ky, groove)
+        c.blend(kx, ky - 1, hi, 0.55)
+        c.blend(kx + 1, ky + 1, lo, 0.65)
+    elif variant == 2:
+        for dy in range(4):
+            c.blend(11, 4 + dy, groove, 0.70)
+            c.blend(10, 4 + dy, hi, 0.35)
     return c
 
 
@@ -492,15 +754,34 @@ def make_log_top(bark_col, ring_hi, ring_mid, ring_lo):
     return c
 
 
-def make_leaves(palette, seed=80):
+def make_leaves(palette, seed=80, variant=0):
     """Lush clustered fantasy voxel leaves with sunlit tips and deep inner gaps."""
     hi, mid, lo, deep = [hex_rgb(c) for c in palette]
+    vseed = seed + variant * 37
     c = Canvas(16, 16, deep)
-    clusters = [
-        (2, 2), (6, 1), (11, 2), (14, 4),
-        (4, 6), (9, 5), (13, 8), (1, 9),
-        (6, 10), (10, 11), (14, 13), (3, 14), (8, 14),
+    cluster_sets = [
+        [
+            (2, 2), (6, 1), (11, 2), (14, 4),
+            (4, 6), (9, 5), (13, 8), (1, 9),
+            (6, 10), (10, 11), (14, 13), (3, 14), (8, 14),
+        ],
+        [
+            (1, 3), (5, 2), (10, 1), (14, 3),
+            (3, 7), (8, 6), (12, 7), (0, 10),
+            (5, 11), (9, 10), (13, 12), (2, 15), (7, 14),
+        ],
+        [
+            (3, 1), (8, 2), (12, 3), (15, 5),
+            (2, 5), (6, 7), (11, 6), (14, 9),
+            (4, 10), (9, 12), (13, 14), (1, 13), (6, 15),
+        ],
+        [
+            (2, 3), (7, 2), (12, 1), (15, 4),
+            (5, 5), (10, 6), (13, 8), (1, 8),
+            (4, 11), (8, 10), (12, 12), (2, 14), (7, 14),
+        ],
     ]
+    clusters = cluster_sets[variant % len(cluster_sets)]
     for (cx, cy) in clusters:
         for dy in (-1, 0, 1, 2):
             for dx in (-1, 0, 1, 2):
@@ -517,7 +798,7 @@ def make_leaves(palette, seed=80):
     # Crisp leaf highlights & shadow speckles
     for y in range(16):
         for x in range(16):
-            r = h2_wrap(x, y, 16, 16, seed)
+            r = h2_wrap(x, y, 16, 16, vseed)
             if r > 0.88:
                 c.blend(x, y, hi, 0.55)
             elif r < 0.12:
@@ -525,51 +806,54 @@ def make_leaves(palette, seed=80):
     return c
 
 
-def make_thatch(side=True):
+def make_thatch(side=True, variant=0):
     hi, mid, lo, deep = hex_rgb("#E8CA6E"), hex_rgb("#CAA246"), hex_rgb("#9B752A"), hex_rgb("#6B4D18")
+    s1, s2, s3 = 91 + variant * 19, 92 + variant * 23, 93 + variant * 29
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
             if side:
-                # Overlapping golden straw sheaves running downward
+                # Overlapping golden straw sheaves running downward (aligned 4px tiers)
                 tier = y % 4
-                strand = h2_wrap(x, y // 4, 16, 16, 91)
-                if tier == 3 and h2_wrap(x, y, 16, 16, 92) < 0.72:
+                strand = h2_wrap(x, y // 4, 16, 16, s1)
+                if tier == 3 and h2_wrap(x, y, 16, 16, s2) < 0.72:
                     col = deep
                 elif tier == 0:
                     col = mix(mid, hi, 0.5 + 0.4 * strand)
                 else:
                     col = mix(lo, hi, 0.25 + 0.65 * strand)
-                if (x + y) % 5 == 0:
+                if (x + y + variant * 2) % 5 == 0:
                     col = mix(col, lo, 0.35)
             else:
                 # Woven golden thatch top: layered overlapping straw wisps
-                wisp = smooth_noise_wrap(x * 1.5, y * 0.7, 16, 16, 3.0, 93)
+                wisp = smooth_noise_wrap(x * 1.5, y * 0.7, 16, 16, 3.0, s3)
                 col = mix(lo, hi, 0.15 + 0.80 * wisp)
-                if (x // 4 + y // 2) % 2 == 0 and y % 4 == 3:
+                if ((x + variant * 2) // 4 + y // 2) % 2 == 0 and y % 4 == 3:
                     col = mix(col, deep, 0.55)
-                elif (x + y * 2) % 7 == 0:
+                elif (x + y * 2 + variant * 3) % 7 == 0:
                     col = mix(col, hi, 0.45)
             c.set(x, y, col)
     if side:
-        # Subtle rope binding band across row 6 and 14
+        # Aligned rope binding band across row 6 and 14
         for y in (6, 14):
             for x in range(16):
-                c.set(x, y, hex_rgb("#8C5D2E") if x % 2 == 0 else hex_rgb("#B58146"))
+                c.set(x, y, hex_rgb("#8C5D2E") if (x + variant) % 2 == 0 else hex_rgb("#B58146"))
     return c
 
 
-def make_slate_tiles():
-    """Overlapping scalloped cool-blue roof shingles matching Town & Smithy concept art."""
+def make_slate_tiles(variant=0):
+    """Overlapping scalloped cool-blue roof shingles with aligned rows and subtle medieval wear."""
     hi, mid, lo, deep = hex_rgb("#7C889B"), hex_rgb("#586375"), hex_rgb("#3F4858"), hex_rgb("#262D38")
+    vseed = 111 + variant * 41
     c = Canvas(16, 16, deep)
+    raw_tints = [(h2(col_i, row, vseed) - 0.5) * 0.24 for row in range(4) for col_i in range(4)]
+    mean_tint = sum(raw_tints) / len(raw_tints)
     for row in range(4):
         y0 = row * 4
         ox = 2 if (row % 2 == 1) else 0
         for col_i in range(4):
             x0 = (col_i * 4 + ox) % 16
-            tint = (h2(col_i, row, 111) - 0.5) * 0.16
-            base = shade(mid, 1.0 + tint)
+            base = shade(mid, 1.0 + raw_tints[row * 4 + col_i] - mean_tint)
             for dy in range(4):
                 for dx in range(4):
                     x, y = (x0 + dx) % 16, (y0 + dy) % 16
@@ -583,6 +867,13 @@ def make_slate_tiles():
                         c.set(x, y, mix(base, lo, 0.5))
                     else:
                         c.set(x, y, base)
+            # Subtle chipped slate corner on variants 1 and 3
+            if variant in (1, 3) and row == variant and col_i == (variant + 1) % 4:
+                c.set((x0 + 2) % 16, y0 + 2, deep)
+            # Faint weathered roof lichen fleck on variant 2
+            if variant == 2 and ((row == 1 and col_i == 2) or (row == 3 and col_i == 0)):
+                c.blend((x0 + 1) % 16, y0 + 1, hex_rgb("#6E8872"), 0.55)
+                c.blend((x0 + 2) % 16, y0 + 2, hex_rgb("#516A56"), 0.45)
     return c
 
 
@@ -918,13 +1209,14 @@ def make_bone_pile():
     return c
 
 
-def make_farmland():
+def make_farmland(variant=0):
     hi, mid, lo, furrow = hex_rgb("#7A5236"), hex_rgb("#5D3C25"), hex_rgb("#452B19"), hex_rgb("#2E1B0F")
+    s1 = 190 + variant * 29
     c = Canvas(16, 16, mid)
     for y in range(16):
         row_t = y % 4
         for x in range(16):
-            n = h2_wrap(x, y, 16, 16, 190)
+            n = h2_wrap(x, y, 16, 16, s1)
             if row_t == 3:
                 col = furrow
             elif row_t == 0:
@@ -934,114 +1226,153 @@ def make_farmland():
             else:
                 col = mix(lo, mid, 0.4 + 0.5 * n)
             c.set(x, y, col)
+    # Subtle tilled soil clods & tiny pebbles on variants
+    if variant == 1:
+        for px, py in [(4, 1), (12, 5), (7, 9), (2, 13)]:
+            c.set(px, py, hi)
+            c.set((px + 1) % 16, py + 1, furrow)
+    elif variant == 2:
+        for px, py in [(9, 1), (3, 5), (13, 9), (6, 13)]:
+            c.blend(px, py, hex_rgb("#966E4E"), 0.55)
+            c.set(px, py + 1, lo)
     return c
 
 
-def make_gravel():
-    return make_cobble(["#B5B0A6", "#918C83", "#706C64", "#4E4B46"], seed=35, mossy=False)
+def make_gravel(variant=0):
+    return make_cobble(["#B5B0A6", "#918C83", "#706C64", "#4E4B46"], seed=35, mossy=False, variant=variant)
 
 
-def make_mud():
-    hi, mid, lo = hex_rgb("#B8A490"), hex_rgb("#9B8672"), hex_rgb("#7D6957")
+def make_mud(variant=0):
+    hi, mid, lo, deep = hex_rgb("#B8A490"), hex_rgb("#9B8672"), hex_rgb("#7D6957"), hex_rgb("#635243")
+    s1 = 210 + variant * 31
     c = Canvas(16, 16, mid)
     for y in range(16):
         for x in range(16):
-            v = smooth_noise_wrap(x, y, 16, 16, 4.0, 210)
-            c.set(x, y, mix(lo, hi, v))
-    return c
-
-
-def make_marble(bricks=False):
-    if bricks:
-        return make_bricks(["#FAF8F4", "#E6E1D8", "#C8C2B8", "#9B958C"], rows=4, cols=2, seed=220)
-    hi, mid, lo, vein = hex_rgb("#FAF8F4"), hex_rgb("#EAE6DF"), hex_rgb("#D2CDC4"), hex_rgb("#B2ABA0")
-    c = Canvas(16, 16, mid)
-    for y in range(16):
-        for x in range(16):
-            v = smooth_noise_wrap(x, y, 16, 16, 4.0, 221)
+            v = smooth_noise_wrap(x, y, 16, 16, 4.0, s1)
             col = mix(lo, hi, v)
-            if abs(((x + y * 1.3) % 8.0) - 4.0 + smooth_noise_wrap(x, y, 16, 16, 4.0, 222) * 1.4 - 0.7) < 0.42:
+            if h2_wrap(x, y, 16, 16, s1 + 7) > 0.88:
+                col = mix(col, hi, 0.35)
+            c.set(x, y, col)
+    if variant in (1, 3):
+        # Soft clay pebble / trowel dimple
+        px, py = (5, 4) if variant == 1 else (10, 11)
+        c.blend(px, py, hi, 0.55, True)
+        c.blend(px + 1, py + 1, deep, 0.55, True)
+    if variant == 2:
+        # Fine drying clay hairline crack
+        for cx, cy in [(4, 6), (5, 7), (6, 7), (7, 8)]:
+            c.blend(cx, cy, deep, 0.65, True)
+            c.blend(cx, cy - 1, hi, 0.35, True)
+    return c
+
+
+def make_marble(bricks=False, variant=0):
+    if bricks:
+        return make_bricks(["#FAF8F4", "#E6E1D8", "#C8C2B8", "#9B958C"], rows=4, cols=2, seed=220, variant=variant)
+    hi, mid, lo, vein = hex_rgb("#FAF8F4"), hex_rgb("#EAE6DF"), hex_rgb("#D2CDC4"), hex_rgb("#B2ABA0")
+    s1, s2 = 221 + variant * 29, 222 + variant * 31
+    # Seamless periodic marble veining (integer slope multiples on 16px torus, gradient-normalized thickness!)
+    slopes = [(1.0, 1.0, 8.0), (1.0, 2.0, 8.0), (2.0, 1.0, 8.0), (1.0, -1.0, 8.0)]
+    sx, sy, per = slopes[variant % len(slopes)]
+    vein_half = 0.45 * math.hypot(sx, sy) / math.sqrt(2.0)
+    phase = variant * 1.9
+    c = Canvas(16, 16, mid)
+    for y in range(16):
+        for x in range(16):
+            v = smooth_noise_wrap(x, y, 16, 16, 4.0, s1)
+            col = mix(lo, hi, v)
+            w = smooth_noise_wrap(x, y, 16, 16, 4.0, s2) * 1.4 - 0.7
+            if abs(((x * sx + y * sy + phase) % per) - per * 0.5 + w) < vein_half:
                 col = mix(col, vein, 0.55)
             c.set(x, y, col)
     return c
 
 
-def make_sandstone_tiles():
-    return make_bricks(["#F0D89E", "#D6B778", "#B59355", "#866A39"], rows=4, cols=4, seed=230)
+def make_sandstone_tiles(variant=0):
+    return make_bricks(["#F0D89E", "#D6B778", "#B59355", "#866A39"], rows=4, cols=4, seed=230, variant=variant)
+
+
+def _add_variants(blocks, base_id, count, make_fn):
+    """Register base_id (variant=0) plus base_id~2 .. base_id~count."""
+    blocks[base_id] = make_fn(0)
+    for idx in range(1, count):
+        blocks[f"{base_id}~{idx + 1}"] = make_fn(idx)
 
 
 def generate_block_textures():
-    """Return dict of relative block texture id -> Canvas(16, 16)."""
-    blocks = {
-        # Terrain & Nature
-        "grass_top": make_grass_top(),
-        "grass_side": make_grass_side(snow=False),
-        "grass_snowy_side": make_grass_side(snow=True),
-        "dirt": make_dirt(),
-        "stone_generic": make_stone_base(["#B2B6BE", "#8B909A", "#686E7A", "#464C58"], seed=10),
-        "gravel": make_gravel(),
-        "sand": make_sand(),
-        "sandstone": make_stone_base(["#EED69B", "#D3B577", "#B39154", "#846736"], seed=14, crack_density=0.16),
-        "sandstone_bricks": make_bricks(["#F0D89E", "#D3B474", "#B08F52", "#7E6234"], rows=4, cols=2, seed=15),
-        "sandstone_tiles": make_sandstone_tiles(),
-        "snow": make_snow(),
-        "farmland": make_farmland(),
-        "mud": make_mud(),
-        "oak_log_side": make_log_side(["#8C6440", "#6B4A2D", "#4F351F", "#342213"], seed=70),
-        "oak_log_top": make_log_top("#593C24", "#D2A772", "#B58752", "#8E6538"),
-        "oak_leaves": make_leaves(["#7AB63F", "#4F8A2E", "#356620", "#214315"], seed=80),
-        "pine_log_side": make_log_side(["#70523C", "#543B2A", "#3D291C", "#291A12"], seed=73),
-        "pine_log_top": make_log_top("#463022", "#C9A576", "#A98456", "#82613B"),
-        "pine_leaves": make_leaves(["#4E8856", "#33643E", "#22482C", "#16301D"], seed=84),
-        "beech_log_side": make_log_side(["#C8AE86", "#AC9068", "#8A704D", "#665035"], seed=76),
-        "beech_log_top": make_log_top("#9A805A", "#DEC296", "#C4A476", "#9E7E54"),
+    """Return dict of relative block texture id -> Canvas(16, 16), including authored ~2..~N variants."""
+    blocks = {}
 
-        # Town, City & Camp Masonry / Timber / Roofs / Awnings
-        "cobblestone": make_cobble(["#B5B9C0", "#898E98", "#656B76", "#3E434D"], seed=30, mossy=False),
-        "cobblestone_mossy": make_cobble(["#B0B5BC", "#858A94", "#636973", "#3D424B"], seed=31, mossy=True),
-        "cobblestone_bricks": make_bricks(["#C4C5C2", "#9D9E9B", "#797B7C", "#4B4E54"], rows=4, cols=2, seed=20),
-        "limestone_bricks": make_bricks(["#DDD6C2", "#BEB69F", "#9A917B", "#6B6454"], rows=4, cols=2, seed=21),
-        "granite_bricks": make_bricks(["#B5948A", "#937269", "#72554E", "#4A3631"], rows=4, cols=2, seed=22),
-        "marble": make_marble(bricks=False),
-        "marble_bricks": make_marble(bricks=True),
-        "mud_bricks": make_bricks(["#B08B66", "#8F6B49", "#6E5035", "#4A3422"], rows=4, cols=2, seed=24),
-        "oak_planks": make_planks(["#CFA062", "#AE7B42", "#885B2D", "#56371A"], seed=60),
-        "pine_planks": make_planks(["#8C633E", "#6F4B2C", "#54361E", "#362212"], seed=61),
-        "beech_planks": make_planks(["#DFBD88", "#C29C65", "#9B7847", "#6B502C"], seed=62),
-        "hay_side": make_thatch(side=True),
-        "hay_top": make_thatch(side=False),
-        "slate": make_bricks(["#7B8696", "#596373", "#404957", "#29303B"], rows=4, cols=2, seed=25),
-        "slate_top": make_stone_base(["#7A8596", "#586272", "#404856", "#2A303B"], seed=26),
-        "slate_tiles": make_slate_tiles(),
-        "cloth_red": make_cloth("#BC3D35", "#E8DFC8"),
-        "cloth_blue": make_cloth("#3760A8", "#E8DFC8"),
-        "cloth_yellow": make_cloth("#DDA938", "#F0E6CC"),
-        "cloth_green": make_cloth("#428446", "#E8DFC8"),
+    # Terrain & Nature (high variant counts on wide-area ground/cliffs/foliage!)
+    _add_variants(blocks, "grass_top", 6, lambda v: make_grass_top(variant=v))
+    _add_variants(blocks, "grass_side", 4, lambda v: make_grass_side(snow=False, variant=v))
+    _add_variants(blocks, "grass_snowy_side", 4, lambda v: make_grass_side(snow=True, variant=v))
+    _add_variants(blocks, "dirt", 5, lambda v: make_dirt(variant=v))
+    _add_variants(blocks, "stone_generic", 6, lambda v: make_stone_base(["#B2B6BE", "#8B909A", "#686E7A", "#464C58"], seed=10, variant=v))
+    _add_variants(blocks, "gravel", 4, lambda v: make_gravel(variant=v))
+    _add_variants(blocks, "sand", 5, lambda v: make_sand(variant=v))
+    _add_variants(blocks, "sandstone", 4, lambda v: make_stone_base(["#EED69B", "#D3B577", "#B39154", "#846736"], seed=14, crack_density=0.16, variant=v))
+    _add_variants(blocks, "sandstone_bricks", 5, lambda v: make_bricks(["#F0D89E", "#D3B474", "#B08F52", "#7E6234"], rows=4, cols=2, seed=15, variant=v))
+    _add_variants(blocks, "sandstone_tiles", 4, lambda v: make_sandstone_tiles(variant=v))
+    _add_variants(blocks, "snow", 4, lambda v: make_snow(variant=v))
+    _add_variants(blocks, "farmland", 3, lambda v: make_farmland(variant=v))
+    _add_variants(blocks, "mud", 4, lambda v: make_mud(variant=v))
+    _add_variants(blocks, "oak_log_side", 3, lambda v: make_log_side(["#8C6440", "#6B4A2D", "#4F351F", "#342213"], seed=70, variant=v))
+    blocks["oak_log_top"] = make_log_top("#593C24", "#D2A772", "#B58752", "#8E6538")
+    _add_variants(blocks, "oak_leaves", 4, lambda v: make_leaves(["#7AB63F", "#4F8A2E", "#356620", "#214315"], seed=80, variant=v))
+    _add_variants(blocks, "pine_log_side", 3, lambda v: make_log_side(["#70523C", "#543B2A", "#3D291C", "#291A12"], seed=73, variant=v))
+    blocks["pine_log_top"] = make_log_top("#463022", "#C9A576", "#A98456", "#82613B")
+    _add_variants(blocks, "pine_leaves", 4, lambda v: make_leaves(["#4E8856", "#33643E", "#22482C", "#16301D"], seed=84, variant=v))
+    _add_variants(blocks, "beech_log_side", 3, lambda v: make_log_side(["#C8AE86", "#AC9068", "#8A704D", "#665035"], seed=76, variant=v))
+    blocks["beech_log_top"] = make_log_top("#9A805A", "#DEC296", "#C4A476", "#9E7E54")
 
-        # Caves & Ores
-        "copper_ore": make_ore(["#F5A45B", "#CF7736", "#964E1E", "#3B2820"], seed=130),
-        "iron_ore": make_ore(["#EDF1F5", "#C2C8D0", "#8E949E", "#3A3E48"], seed=131),
-        "coal_ore": make_ore(["#5A5C66", "#36373F", "#1F2026", "#141418"], seed=132),
-        "plants/amethyst_crystal": make_amethyst_crystal(),
-        "plants/glowcap": make_glowcap(),
+    # Town, City & Camp Masonry / Timber / Roofs / Awnings
+    _add_variants(blocks, "cobblestone", 5, lambda v: make_cobble(["#B5B9C0", "#898E98", "#686E79", "#4C515C"], seed=30, mossy=False, variant=v))
+    _add_variants(blocks, "cobblestone_mossy", 4, lambda v: make_cobble(["#B0B5BC", "#858A94", "#666C76", "#4A4F59"], seed=31, mossy=True, variant=v))
+    _add_variants(blocks, "cobblestone_bricks", 5, lambda v: make_bricks(["#C4C5C2", "#9D9E9B", "#797B7C", "#4B4E54"], rows=4, cols=2, seed=20, variant=v, moss_tint=0.45 if v == 3 else 0.0))
+    _add_variants(blocks, "limestone_bricks", 5, lambda v: make_bricks(["#DDD6C2", "#BEB69F", "#9A917B", "#6B6454"], rows=4, cols=2, seed=21, variant=v, moss_tint=0.35 if v == 3 else 0.0))
+    _add_variants(blocks, "granite_bricks", 4, lambda v: make_bricks(["#B5948A", "#937269", "#72554E", "#4A3631"], rows=4, cols=2, seed=22, variant=v))
+    _add_variants(blocks, "marble", 4, lambda v: make_marble(bricks=False, variant=v))
+    _add_variants(blocks, "marble_bricks", 4, lambda v: make_marble(bricks=True, variant=v))
+    _add_variants(blocks, "mud_bricks", 4, lambda v: make_bricks(["#B08B66", "#8F6B49", "#6E5035", "#4A3422"], rows=4, cols=2, seed=24, variant=v))
+    _add_variants(blocks, "oak_planks", 4, lambda v: make_planks(["#CFA062", "#AE7B42", "#885B2D", "#56371A"], seed=60, variant=v))
+    _add_variants(blocks, "pine_planks", 4, lambda v: make_planks(["#8C633E", "#6F4B2C", "#54361E", "#362212"], seed=61, variant=v))
+    _add_variants(blocks, "beech_planks", 4, lambda v: make_planks(["#DFBD88", "#C29C65", "#9B7847", "#6B502C"], seed=62, variant=v))
+    _add_variants(blocks, "hay_side", 3, lambda v: make_thatch(side=True, variant=v))
+    _add_variants(blocks, "hay_top", 3, lambda v: make_thatch(side=False, variant=v))
+    _add_variants(blocks, "slate", 4, lambda v: make_bricks(["#7B8696", "#596373", "#404957", "#29303B"], rows=4, cols=2, seed=25, variant=v))
+    _add_variants(blocks, "slate_top", 4, lambda v: make_stone_base(["#7A8596", "#586272", "#404856", "#2A303B"], seed=26, variant=v))
+    _add_variants(blocks, "slate_tiles", 4, lambda v: make_slate_tiles(variant=v))
+    # Dark volcanic basalt masonry (used by basalt_bricks id 82 in core.json)
+    _add_variants(blocks, "basalt", 4, lambda v: make_bricks(["#5E606B", "#42444E", "#2E3038", "#1A1C22"], rows=4, cols=2, seed=28, variant=v))
+    blocks["cloth_red"] = make_cloth("#BC3D35", "#E8DFC8")
+    blocks["cloth_blue"] = make_cloth("#3760A8", "#E8DFC8")
+    blocks["cloth_yellow"] = make_cloth("#DDA938", "#F0E6CC")
+    blocks["cloth_green"] = make_cloth("#428446", "#E8DFC8")
 
-        # Dungeons (The Sunken Crypt)
-        "crypt_stone": make_stone_base(["#747287", "#525063", "#3B394A", "#23222F"], seed=41, crack_density=0.28),
-        "crypt_bricks": make_bricks(["#7F7C92", "#5D5A6E", "#434054", "#262433"], rows=4, cols=2, seed=42, cracked=True),
-        "portal_frame": make_portal_frame(),
-        "barrier": make_barrier(),
-        "iron_door": make_iron_door(),
-        "plants/bone_pile": make_bone_pile(),
+    # Caves & Ores
+    blocks["copper_ore"] = make_ore(["#F5A45B", "#CF7736", "#964E1E", "#3B2820"], seed=130)
+    blocks["iron_ore"] = make_ore(["#EDF1F5", "#C2C8D0", "#8E949E", "#3A3E48"], seed=131)
+    blocks["coal_ore"] = make_ore(["#5A5C66", "#36373F", "#1F2026", "#141418"], seed=132)
+    blocks["plants/amethyst_crystal"] = make_amethyst_crystal()
+    blocks["plants/glowcap"] = make_glowcap()
 
-        # Crafting Stations
-        "workbench_top": make_workbench_top(),
-        "workbench_side": make_workbench_side(),
-        "forge_top": make_forge_top(),
-        "forge_front": make_forge_front(),
-        "forge_side": make_bricks(["#8A8E98", "#676B75", "#4B4F59", "#2C2F37"], rows=4, cols=2, seed=155),
-        "runeforge_top": make_runeforge_top(),
-        "runeforge_side": make_runeforge_side(),
-    }
+    # Dungeons (The Sunken Crypt)
+    _add_variants(blocks, "crypt_stone", 5, lambda v: make_stone_base(["#747287", "#525063", "#3B394A", "#23222F"], seed=41, crack_density=0.28, variant=v))
+    _add_variants(blocks, "crypt_bricks", 5, lambda v: make_bricks(["#7F7C92", "#5D5A6E", "#434054", "#262433"], rows=4, cols=2, seed=42, cracked=True, variant=v, moss_tint=0.55 if v == 3 else 0.0))
+    blocks["portal_frame"] = make_portal_frame()
+    blocks["barrier"] = make_barrier()
+    blocks["iron_door"] = make_iron_door()
+    blocks["plants/bone_pile"] = make_bone_pile()
+
+    # Crafting Stations
+    blocks["workbench_top"] = make_workbench_top()
+    blocks["workbench_side"] = make_workbench_side()
+    blocks["forge_top"] = make_forge_top()
+    blocks["forge_front"] = make_forge_front()
+    blocks["forge_side"] = make_bricks(["#8A8E98", "#676B75", "#4B4F59", "#2C2F37"], rows=4, cols=2, seed=155)
+    blocks["runeforge_top"] = make_runeforge_top()
+    blocks["runeforge_side"] = make_runeforge_side()
     return blocks
 
 
@@ -2872,30 +3203,149 @@ def save_contact_sheet(path, items, scale=6, cols=8, pad=8, bg="#1E2028", tint_f
     sheet.save(path)
 
 
+def save_variant_strip_sheet(path, blocks, scale=4, pad=6, bg="#1E2028"):
+    """Show each block family that has variants as a crisp row: Base, ~2, ~3, ..."""
+    families = []
+    seen = set()
+    for k in sorted(blocks.keys()):
+        if "~" in k:
+            continue
+        if f"{k}~2" in blocks and k not in seen:
+            seen.add(k)
+            row = [blocks[k]]
+            idx = 2
+            while f"{k}~{idx}" in blocks:
+                row.append(blocks[f"{k}~{idx}"])
+                idx += 1
+            families.append((k, row))
+    if not families:
+        return
+    max_cols = max(len(r) for _, r in families)
+    # Lay out families in 2 side-by-side super-columns so the sheet stays compact & easy to inspect!
+    half = (len(families) + 1) // 2
+    tile = 16 * scale
+    col_gap = pad * 3
+    group_w = max_cols * (tile + pad)
+    W = pad + group_w * 2 + col_gap
+    H = pad + half * (tile + pad)
+    sheet = Canvas(W, H, hex_rgb(bg))
+    for f_idx, (_, row) in enumerate(families):
+        super_c = 0 if f_idx < half else 1
+        r = f_idx if f_idx < half else (f_idx - half)
+        base_x = pad + super_c * (group_w + col_gap)
+        oy = pad + r * (tile + pad)
+        for c_idx, cv in enumerate(row):
+            ox = base_x + c_idx * (tile + pad)
+            for py in range(tile):
+                for px in range(tile):
+                    sheet.set(ox + px, oy + py, cv.get(px // scale, py // scale))
+    sheet.save(path)
+
+
+def save_tiled_patch_sheet(path, blocks, scale=3, grid=6, pad=14, bg="#181A22"):
+    """Render simulated 6x6 per-cell-hashed walls/fields + horizontal grass_side strips to verify seamless tiling."""
+    patch_ids = [
+        "grass_top", "stone_generic", "cobblestone_bricks", "crypt_bricks",
+        "cobblestone", "cobblestone_mossy", "limestone_bricks", "sandstone_bricks",
+        "oak_planks", "slate_tiles", "dirt", "sand",
+        "crypt_stone", "basalt", "marble_bricks", "oak_leaves",
+    ]
+    cols = 4
+    rows = (len(patch_ids) + cols - 1) // cols
+    patch_px = grid * 16 * scale
+    strip_h = 16 * scale
+    W = cols * (patch_px + pad) + pad
+    H = rows * (patch_px + pad) + pad + (strip_h + pad) * 2
+    sheet = Canvas(W, H, hex_rgb(bg))
+
+    def get_variants(bid):
+        out = [blocks[bid]]
+        i = 2
+        while f"{bid}~{i}" in blocks:
+            out.append(blocks[f"{bid}~{i}"])
+            i += 1
+        return out
+
+    for p_idx, bid in enumerate(patch_ids):
+        if bid not in blocks:
+            continue
+        variants = get_variants(bid)
+        pr, pc = divmod(p_idx, cols)
+        ox = pad + pc * (patch_px + pad)
+        oy = pad + pr * (patch_px + pad)
+        for gy in range(grid):
+            for gx in range(grid):
+                # Emulate voxel shader per-cell hash across the 6x6 wall/field
+                hv = int(h2(gx + p_idx * 17, gy + p_idx * 31, 907) * 100003) % len(variants)
+                cv = variants[hv]
+                cx = ox + gx * 16 * scale
+                cy = oy + gy * 16 * scale
+                for py in range(16 * scale):
+                    for px in range(16 * scale):
+                        sheet.set(cx + px, cy + py, cv.get(px // scale, py // scale))
+
+    # Horizontal seam-check strips for grass_side and grass_snowy_side across full width
+    strip_cells = (W - 2 * pad) // (16 * scale)
+    for s_idx, bid in enumerate(["grass_side", "grass_snowy_side"]):
+        if bid not in blocks:
+            continue
+        variants = get_variants(bid)
+        sy = pad + rows * (patch_px + pad) + s_idx * (strip_h + pad)
+        for gx in range(strip_cells):
+            hv = int(h2(gx, s_idx + 5, 919) * 100003) % len(variants)
+            cv = variants[hv]
+            cx = pad + gx * 16 * scale
+            for py in range(16 * scale):
+                for px in range(16 * scale):
+                    sheet.set(cx + px, sy + py, cv.get(px // scale, py // scale))
+    sheet.save(path)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--preview-dir", default="", help="Optional directory to save enlarged contact sheets.")
+    ap.add_argument("--blocks-only", action="store_true", help="Only regenerate block textures and block previews.")
     args = ap.parse_args()
 
     blocks = generate_block_textures()
     for bid, cv in sorted(blocks.items()):
         cv.save(os.path.join(BLOCKS_DIR, bid + ".png"))
-    print(f"Wrote {len(blocks)} block textures (16x16) to {BLOCKS_DIR}")
+    base_count = sum(1 for k in blocks if "~" not in k)
+    var_count = len(blocks) - base_count
+    print(f"Wrote {len(blocks)} block textures ({base_count} base + {var_count} variants, 16x16) to {BLOCKS_DIR}")
 
-    models = generate_model_textures()
-    for mid, cv in sorted(models.items()):
-        cv.save(os.path.join(MODELS_DIR, mid + ".png"))
-    print(f"Wrote {len(models)} model textures (32x32) to {MODELS_DIR}")
+    models = {}
+    if not args.blocks_only:
+        models = generate_model_textures()
+        for mid, cv in sorted(models.items()):
+            cv.save(os.path.join(MODELS_DIR, mid + ".png"))
+        print(f"Wrote {len(models)} model textures (32x32) to {MODELS_DIR}")
 
     if args.preview_dir:
         os.makedirs(args.preview_dir, exist_ok=True)
-        # 1. Blocks contact sheet (16x16 @ 6x = 96px tiles)
+        # 1. Base blocks contact sheet (16x16 @ 6x = 96px tiles)
+        base_blocks = [(k, v) for k, v in sorted(blocks.items()) if "~" not in k]
         save_contact_sheet(
             os.path.join(args.preview_dir, "sheet_blocks.png"),
-            sorted(blocks.items()),
+            base_blocks,
             scale=6,
             cols=8,
         )
+        # 1b. Block variant strips & simulated 6x6 tiled walls/fields
+        save_variant_strip_sheet(
+            os.path.join(args.preview_dir, "sheet_block_variants.png"),
+            blocks,
+            scale=4,
+        )
+        save_tiled_patch_sheet(
+            os.path.join(args.preview_dir, "sheet_tiled_patches.png"),
+            blocks,
+            scale=3,
+            grid=6,
+        )
+        if args.blocks_only:
+            print(f"Wrote block preview sheets to {args.preview_dir}")
+            return
         # 2. Player textures & character creator variations
         player_items = [(k, v) for k, v in sorted(models.items()) if k.startswith("player/")]
 

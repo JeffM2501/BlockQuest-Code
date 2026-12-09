@@ -911,6 +911,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
 | `breath_seconds` | 10 | 1–255: air under water before drowning starts ([WATER.md](WATER.md#breath-and-drowning)) |
 | `stamina` | | `sprint_per_second` 6, `climb_per_second` 12, `hang_per_second` 6 (0–1000), `recover_fraction` 0.2 (0–1) ([CLIMBING.md](CLIMBING.md#stamina-costs)) |
+| `wandering_mobs` | | `per_player` 6, `spawn_min` 28, `spawn_max` 64, `despawn` 112, `interval` 6, `town_margin` 48, `roam` 12, `cave_depth` 8 ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#wandering-mobs)) |
 | `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |

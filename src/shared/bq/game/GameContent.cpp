@@ -69,6 +69,12 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             for (const auto& id : *list)
                 if (const CreatureDef* c = content.combat.creature(id); !c || !c->npc)
                     return fail("town " + t.id + ": folk creature '" + id + "' must exist and be an npc");
+    // Wandering mobs (biomes.json "mobs"): real, hostile creatures.
+    for (const auto& b : content.worldgen.biomes)
+        for (const auto* list : {&b.surfaceMobs, &b.caveMobs})
+            for (const auto& m : *list)
+                if (const CreatureDef* c = content.combat.creature(m.creature); !c || c->npc || c->dummy)
+                    return fail("biome " + b.name + ": mob '" + m.creature + "' must be a creature that is not an npc or a dummy");
     for (const auto& v : content.items.vendors())
     {
         const CreatureDef* c = content.combat.creature(v.creature);
