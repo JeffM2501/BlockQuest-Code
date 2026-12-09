@@ -285,9 +285,11 @@ void ClientApp::updateHud(const FrameView& view, double t)
             if (uih::changed(n, key))
                 for (const auto& tt : m_game.toasts)
                 {
-                    auto p = uih::node(ui::NodeType::Panel, tt.error ? "toast_error" : "toast");
-                    p->add(uih::label(tt.text, tt.error ? "toast_error" : "toast"));
-                    p->children.back()->padding = ui::Insets{};
+                    // The panel has the frame and the padding; the label only the style's text
+                    // colour (with the style itself it would draw a second, tight frame).
+                    const char* style = tt.error ? "toast_error" : "toast";
+                    auto p = uih::node(ui::NodeType::Panel, style);
+                    p->add(uih::label(tt.text, {}, m_ui.style(style).text));
                     p->passThrough = true;
                     n.add(std::move(p));
                 } });

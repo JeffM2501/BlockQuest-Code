@@ -384,6 +384,9 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"Absent", 0, false, false, false, 3, 0, 255}};
     m_game.party = party;
     m_playerName = "Tester";
+    // Toasts, so the HUD shot (and the Editor's sample) shows both kinds.
+    m_game.toasts.push_back({"Gathered 2 Coal", 1e9, false});
+    m_game.toasts.push_back({"Your bag is full", 1e9, true});
     FrameView view{};
     // Load the ground around the origin (or --map-at X,Z) so the minimap has something to show.
     if (m_world)
