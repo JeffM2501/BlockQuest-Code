@@ -370,14 +370,14 @@ For a boss with phases, adds and telegraphed attacks, read
 | `gather` | object | none | a gatherable node (below) |
 | `loot` | `{table, opened, refill_seconds = 600}` | none | a chest: E rolls `table` (a loot table id) and the block becomes `opened` |
 
-**A gatherable node** adds `gather`. Iron ore needs a pick, gives 1–2 ore, and turns to stone for
-five minutes:
+**A gatherable node** adds `gather`. Iron ore needs a pick, gives 1–2 ore, turns to stone for
+five minutes, and shows pieces of ore sticking out of it until then:
 
 <!-- example: assets:/data/blocks/core.json#iron_ore -->
 ```json
 { "id": 25, "name": "iron_ore", "climbable": true, "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
   "textures": { "all": "iron_ore" },
-  "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true,
+  "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true, "model": "nodes/iron_ore",
               "depleted": "stone", "regrow_seconds": 300 } }
 ```
 
@@ -389,6 +389,25 @@ five minutes:
 | `regrow_seconds` | ≥ 0 | 120 | 0 = never grows back |
 | `tool` | `"pick"`, `"axe"` | `""` | halves the time |
 | `tool_required` | bool | `false` | without the tool it can't be gathered |
+| `model` | model id | `""` | drawn on the node's open faces until it is gathered ([Node models](#node-models)) |
+
+#### Node models
+
+`gather.model` names a model (`assets:/models/<id>.bqmodel`) that the client draws on every face
+of the block that is open to the air: coal, copper and iron ore show lumps of ore sticking out.
+When the node is gathered it becomes its `depleted` block, which has no model, so the pieces go
+with it, and they come back when it regrows.
+- **Authoring:** the model stands on a top face: origin at the centre of the face, +Y out of the
+  block, everything within ±0.5 m in X and Z. Sink pieces part way below y = 0. The client turns
+  it onto each open face and gives each face its own quarter turn, so a vein doesn't repeat.
+- **The ore models** come from `tools/nodemodels/make_node_models.py` (boxes in fixed colours,
+  imported with `Editor --import`); edit `ORES` there and run it again, or open one in the Editor.
+- **Only full cubes** get one; a shaped (partial or ramp) node draws none.
+- **Lighting:** the model shader has no sky occlusion, so the client darkens each face's pieces by
+  the sky light in front of that face and adds nearby point lights itself.
+- **Range:** within 48 m of the camera, nearest first, after the avatars, leaving 1,024 model
+  instances for later draws.
+- The id must name a model: a missing one fails the content load (`block coal_ore gather: ...`).
 
 **Stations and props:** a crafting station is a plain block (`workbench`, `forge`, `runeforge`).
 A recipe names it in `station`. To let players carry and place one, add an item with

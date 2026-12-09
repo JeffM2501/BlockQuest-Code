@@ -66,13 +66,24 @@ struct MeshLight
     MaterialId material = 0;
 };
 
+// A gather node with a model (ore pieces; GatherDef::model) and which of its faces are open to
+// the air: the client draws the model on those faces (ClientNodes.cpp).
+struct MeshNode
+{
+    glm::ivec3 cell{0};           // world cell
+    MaterialId material = 0;
+    u8 faces = 0;                 // bit per Face (PosX, NegX, PosY, NegY, PosZ, NegZ) that is exposed
+    std::array<u8, 6> sky{};      // sky visibility (0..15) in front of each face, as the mesh has it
+};
+
 struct ChunkMesh
 {
     std::vector<MeshVertex> vertices;
     std::vector<u32> indices;      // opaque and cutout geometry
     std::vector<u32> waterIndices; // liquid surfaces (same vertex array), drawn translucent after everything else
     std::vector<MeshLight> lights;
-    bool empty() const { return indices.empty() && waterIndices.empty() && lights.empty(); }
+    std::vector<MeshNode> nodes;
+    bool empty() const { return indices.empty() && waterIndices.empty() && lights.empty() && nodes.empty(); }
 };
 
 ChunkMesh meshChunk(const MeshInput& input, const BlockRegistry& blocks);

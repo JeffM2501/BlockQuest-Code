@@ -107,6 +107,8 @@ private:
     void handleNetMessages(double now);
     void updateOnlinePlayer(float dt, double now);
     void buildAvatars(FrameView& view, double now);
+    // Gather nodes' models (ore pieces) on their open faces, after the avatars (ClientNodes.cpp).
+    void addNodeModels(FrameView& view);
     void drawNameTags(const FrameView& view);
     // Gear boxes from replicated appearance data (Stage 3) and glowing players as point lights.
     // `modeledToo` = false skips parts drawn as models (Stage 7).

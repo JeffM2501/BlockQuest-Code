@@ -1544,6 +1544,7 @@ int ClientApp::run()
 
         FrameView view = buildFrameView(static_cast<float>(t));
         buildAvatars(view, t);
+        addNodeModels(view);
         updateVfx(view, t, dt);
 
         imguiNewFrame();

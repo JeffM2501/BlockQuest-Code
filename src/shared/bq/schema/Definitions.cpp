@@ -358,6 +358,7 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
                 gd.regrowSeconds = g.value("regrow_seconds", gd.regrowSeconds);
                 gd.tool = g.value("tool", gd.tool);
                 gd.toolRequired = g.value("tool_required", gd.toolRequired);
+                gd.model = g.value("model", gd.model);
                 bool bad = false;
                 for (const auto& dr : g.value("drops", nlohmann::json::array()))
                 {

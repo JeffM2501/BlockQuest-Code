@@ -119,6 +119,10 @@ struct GatherDef
     float regrowSeconds = 120.0f;  // 0 = never grows back
     std::string tool;              // tool kind that halves the time ("pick", "axe"); "" = none
     bool toolRequired = false;     // without the tool the node can't be gathered
+    // Optional model drawn on each exposed face while the block is unharvested (ore pieces
+    // sticking out; ENGINEERING_GUIDE.md 5.1, "Node models"): assets:/models/<model>.bqmodel, authored
+    // standing on a top face. Harvesting swaps the block for `depleted`, which takes it away.
+    std::string model;
 };
 // Loot container (Stage 3): use (E) to roll `table` (assets:/data/loot/<table>.json) into the
 // player's bag; the block becomes `opened` and refills after `refillSeconds`.

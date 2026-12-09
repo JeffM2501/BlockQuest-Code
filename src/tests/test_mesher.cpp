@@ -419,3 +419,45 @@ TEST_CASE("Water ramps: a one-block step in water slopes down to the lower surfa
     CHECK(high);
     CHECK(low);
 }
+
+TEST_CASE("Gather nodes with a model list the faces open to the air")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"ore","gather":{"drops":[{"item":"coal"}],"model":"nodes/coal_ore","depleted":"stone"}},
+        {"id":3,"name":"plain_ore","gather":{"drops":[{"item":"coal"}],"depleted":"stone"}},
+        {"id":4,"name":"fence","render":"post"}]})")
+            .items);
+    REQUIRE(blocks.nodeModel(2));
+    CHECK_FALSE(blocks.nodeModel(3));
+    test::GridSampler grid;
+    // Two layers of stone with the ore set into the top one: only its top is open.
+    for (int x = 2; x <= 6; ++x)
+        for (int y = 2; y <= 3; ++y)
+            for (int z = 2; z <= 6; ++z) grid.set(x, y, z, Voxel::make(1));
+    grid.set(4, 3, 4, Voxel::make(2));
+    // Ore buried all round: no node at all.
+    for (int x = 9; x <= 11; ++x)
+        for (int y = 2; y <= 4; ++y)
+            for (int z = 9; z <= 11; ++z) grid.set(x, y, z, Voxel::make(1));
+    grid.set(10, 3, 10, Voxel::make(2));
+    // Ore without a model, in the open: no node either.
+    grid.set(20, 3, 20, Voxel::make(3));
+    // Ore on its own, a fence post on its east side (doesn't cover the face), stone below.
+    grid.set(15, 8, 15, Voxel::make(2));
+    grid.set(16, 8, 15, Voxel::make(4));
+    grid.set(15, 7, 15, Voxel::make(1));
+    const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    REQUIRE(m.nodes.size() == 2);
+    const MeshNode* floor = nullptr;
+    const MeshNode* lone = nullptr;
+    for (const auto& n : m.nodes) (n.cell.y == 3 ? floor : lone) = &n;
+    REQUIRE(floor);
+    REQUIRE(lone);
+    CHECK(floor->cell == glm::ivec3(4, 3, 4));
+    CHECK(floor->material == 2);
+    CHECK(floor->faces == (1u << static_cast<int>(Face::PosY)));
+    CHECK(floor->sky[static_cast<size_t>(Face::PosY)] > 0);
+    CHECK(lone->faces == (0x3Fu & ~(1u << static_cast<int>(Face::NegY))));
+}

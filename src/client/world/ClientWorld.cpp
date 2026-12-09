@@ -90,6 +90,7 @@ void ClientWorld::clearColumns()
     m_genInFlight.clear();
     m_meshedRows.clear();
     m_lights.clear();
+    m_nodes.clear();
     m_ready.clear();
     m_meshInFlight = 0;
     m_lastCenter = {INT32_MIN, INT32_MIN};
@@ -146,6 +147,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
         if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
         if (m.mesh.lights.empty()) m_lights.erase(m.coord);
         else m_lights[m.coord] = m.mesh.lights;
+        if (m.mesh.nodes.empty()) m_nodes.erase(m.coord);
+        else m_nodes[m.coord] = m.mesh.nodes;
         m_lastMeshMs = m.ms;
         ++m_chunksMeshed;
         m_ready.push_back({m.coord, std::move(m.mesh)});
@@ -307,7 +310,11 @@ void ClientWorld::dropColumn(ColumnCoord c)
 {
     m_unloaded.push_back(c);
     m_meshedRows.erase(c);
-    for (i32 row = 0; row < kChunkRows; ++row) m_lights.erase({c.x, kMinChunkY + row, c.z});
+    for (i32 row = 0; row < kChunkRows; ++row)
+    {
+        m_lights.erase({c.x, kMinChunkY + row, c.z});
+        m_nodes.erase({c.x, kMinChunkY + row, c.z});
+    }
     m_columns.erase(c);
 }
 
@@ -322,7 +329,11 @@ void ClientWorld::unloadFar(ColumnCoord center)
         {
             m_unloaded.push_back(c);
             m_meshedRows.erase(c);
-            for (i32 row = 0; row < kChunkRows; ++row) m_lights.erase({c.x, kMinChunkY + row, c.z});
+            for (i32 row = 0; row < kChunkRows; ++row)
+            {
+                m_lights.erase({c.x, kMinChunkY + row, c.z});
+                m_nodes.erase({c.x, kMinChunkY + row, c.z});
+            }
             it = m_columns.erase(it);
         }
         else
@@ -441,6 +452,7 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
             if (hood[4]->chunks[static_cast<size_t>(row)].isEmpty())
             {
                 m_lights.erase(cc);
+                m_nodes.erase(cc);
                 m_ready.push_back({cc, {}}); // clears any mesh it had (e.g. after an edit emptied it)
                 continue;
             }

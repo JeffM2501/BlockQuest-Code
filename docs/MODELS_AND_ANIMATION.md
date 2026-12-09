@@ -221,6 +221,7 @@ fallback for data with no model, and with the client's `--box-avatars`.
 |---|---|
 | Players | `game.json` `player_model` (default `humanoid`), the primary slot in the player's colour |
 | Creatures | `creatures.json` `model`, times `scale`; the model's own slot colours. `size` stays the hitbox and the box drawn without a model |
+| Gather nodes | `blocks/*.json` `gather.model` (`nodes/<block>`), on each face of the block open to the air, until it is gathered ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#node-models)) |
 | Gear | `parts.json` `model` (`parts/<part id>`) on the wearer's socket `socket` (default: the first `visuals` box's attach point, else `hand_r`), its `material` slot in the crafted material's colour (brighter per upgrade). Parts without a model keep their `visuals` boxes |
 
 Content loading refuses a `model` that is missing or doesn't read, so the cooker and the server

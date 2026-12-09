@@ -558,6 +558,24 @@ struct Builder
         m_water = false;
     }
 
+    // ---- gather nodes with a model: note the faces open to the air ----------------------------
+    void node(glm::ivec3 c, const ShapeGeom& g, MaterialId mat)
+    {
+        MeshNode n;
+        for (int f = 0; f < kFaceCount; ++f)
+        {
+            const glm::ivec3 nb = c + glm::ivec3(kFaceDir[static_cast<size_t>(f)][0], kFaceDir[static_cast<size_t>(f)][1], kFaceDir[static_cast<size_t>(f)][2]);
+            // Covered by a full opaque block (or a shape that fills that side): nothing shows.
+            if (faceOccluded(g, static_cast<Face>(f), geom(nb))) continue;
+            n.faces |= static_cast<u8>(1u << f);
+            n.sky[static_cast<size_t>(f)] = static_cast<u8>(sky(nb));
+        }
+        if (!n.faces) return;
+        n.cell = glm::ivec3(in.coord.x * kChunkSize, in.coord.y * kChunkSize, in.coord.z * kChunkSize) + c;
+        n.material = mat;
+        out.nodes.push_back(n);
+    }
+
     void cells()
     {
         for (i32 y = 0; y < kChunkSize; ++y)
@@ -583,6 +601,7 @@ struct Builder
                     {
                         const ShapeGeom g = shapeGeom(v);
                         if (!g.isFullCube()) shaped({x, y, z}, g, v.material());
+                        else if (reg.nodeModel(v.material())) node({x, y, z}, g, v.material());
                     }
                 }
     }

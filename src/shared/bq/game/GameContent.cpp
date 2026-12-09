@@ -106,6 +106,8 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             if (!checkModel("creature " + c.id, c.model)) return std::nullopt;
         for (const auto& p : content.items.parts())
             if (!checkModel("part " + p.id, p.model)) return std::nullopt;
+        for (const auto& b : content.blocks)
+            if (b.gather && !checkModel("block " + b.name + " gather", b.gather->model)) return std::nullopt;
     }
 
     u64 h = fnv1a64(std::string_view("bq-content-v2"));
