@@ -19,6 +19,11 @@ namespace bq::client
 class Renderer;
 struct FrameView;
 } // namespace bq::client
+namespace bq::ui
+{
+struct DrawList;
+class Atlas;
+} // namespace bq::ui
 
 namespace bq::editor
 {
@@ -49,6 +54,7 @@ struct EditorContext
     EditorTextures* textures = nullptr;
     GizmoView view;            // this frame's viewport, mouse and camera
     bool viewportMouse = false; // the mouse is over the 3D view, not an ImGui window
+    glm::vec4 viewRect{0.0f};   // the free middle of the window (x, y, w, h), where the 3D view sits
     std::function<void(std::string)> status; // a message for the status bar
 };
 
@@ -89,6 +95,12 @@ public:
     virtual void sceneReset() {}
     // Command-line options for the open document (the Animation tab's --time).
     virtual void applyOptions(const CommandLine&) {}
+    // A 2D tab (the UI tab) draws its own page in the middle: no grid, no fly camera.
+    virtual bool usesScene() const { return true; }
+    // Game-UI drawing for this frame (the UI tab's preview), handed to the renderer, which draws
+    // it where drawViewport called Renderer::drawUiAfterImguiBackground.
+    virtual const ui::DrawList* uiDrawList() const { return nullptr; }
+    virtual const ui::Atlas* uiAtlas() const { return nullptr; }
     // Models face -Z: their tabs open looking at the front rather than the camera's default.
     virtual bool frontView() const { return false; }
     // A box to frame with F, or false when there is nothing to look at.

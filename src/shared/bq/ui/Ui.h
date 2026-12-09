@@ -162,6 +162,13 @@ public:
     bool visible(std::string_view name);
     void toggle(std::string_view name) { show(name, !visible(name)); }
     void bringToFront(std::string_view name);
+    // Adds a screen from its JSON text, or replaces the one with the same name (keeping its
+    // visibility and order). The Editor's UI tab rebuilds the screen it edits this way.
+    bool setScreen(const std::string& screenJson, std::string* error = nullptr);
+    std::vector<std::string> screenNames() const;
+    // A screen as it is now, bindings' changes included (text, generated children), as screen
+    // JSON. The client writes these with --ui-dump for the Editor's preview (sample data).
+    std::string dumpScreen(std::string_view name) const;
     // Builds a node subtree from a JSON object (list rows from templates).
     std::unique_ptr<Node> build(const std::string& json, std::string* error = nullptr) const;
     std::unique_ptr<Node> clone(const Node& n) const;

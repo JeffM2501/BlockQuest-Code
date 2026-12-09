@@ -18,6 +18,8 @@ world-space rings and markers.
 - `src/client/gpu/Renderer.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload, scissored
   draws.
 - `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.
+- The Editor's **UI tab** edits the theme and the screens with a live preview
+  ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#ui-tab)).
 
 The Stage 3-6A ImGui screens (and `--imgui-ui`) were removed in Stage 7 after the 6B play test. If
 the game UI fails to load, the client logs why and runs without screens; the F3 Debug window still
@@ -267,6 +269,9 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
   `social.png`.
 
 It's useful for checking a theme or screen change without running the game.
+
+`--ui-dump DIR` (with `--ui-screenshot`) also writes each screen as it was drawn, sample data
+included, as screen JSON (`Ui::dumpScreen`): the Editor's UI tab fills its preview from these.
 
 ## Tests
 

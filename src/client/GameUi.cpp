@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <set>
 #include <sstream>
 #include <thread>
 
@@ -418,6 +419,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     };
     const i32 w = 1600, h = 900;
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
+    std::set<std::string> dumped, dumpedShown;
     for (const auto& [name, screens] : shots)
     {
         m_game.showInventory = std::find(screens.begin(), screens.end(), "inventory") != screens.end();
@@ -460,6 +462,22 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_ui.show("party", true);
             m_ui.layout();
             m_ui.draw(m_uiDraw, 1.0);
+        }
+        // --ui-dump DIR: each screen's bound tree as JSON, the Editor's sample data. A screen is
+        // written from the first shot that shows it (or the first shot, if none does).
+        if (auto dump = m_cli.get("ui-dump"))
+        {
+            std::filesystem::create_directories(*dump);
+            for (const auto& s : m_ui.screenNames())
+            {
+                const auto file = std::filesystem::path(*dump) / (s + ".json");
+                const bool shown = m_ui.visible(s);
+                if (!shown && dumped.contains(s)) continue;
+                if (shown && dumpedShown.contains(s)) continue;
+                std::ofstream(file, std::ios::binary) << m_ui.dumpScreen(s);
+                dumped.insert(s);
+                if (shown) dumpedShown.insert(s);
+            }
         }
         const auto img = ui::rasterize(m_uiDraw, m_ui.atlas(), w, h, 0x3A5068FF);
         const auto out = std::filesystem::path(dir) / (name + ".png");

@@ -99,6 +99,7 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<AnimTool>());
     m_tools.push_back(std::make_unique<VfxTool>());
     m_tools.push_back(std::make_unique<TownTool>(*m_content));
+    m_tools.push_back(std::make_unique<UiTool>(m_assets));
     m_tools[0]->newDocument();
     return true;
 }
@@ -281,7 +282,8 @@ void EditorApp::drawGrid(const glm::mat4& viewProj, glm::vec2 size)
 void EditorApp::dockNewWindows(unsigned dockspace)
 {
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
-        {"Town layout", "Outliner"}, {"Town type", "Node"}};
+        {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
+        {"UI theme", "Layers"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -310,19 +312,20 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID leftTop = ImGui::DockBuilderSplitNode(left, ImGuiDir_Up, 0.3f, nullptr, &leftBottom);
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
-    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    ImGui::DockBuilderDockWindow("UI screens", leftTop);
+    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout", "UI tree"}) ImGui::DockBuilderDockWindow(w, leftBottom);
     for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node"}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("Town map", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
-             "Pixel painter", "Key", "Events", "Emitter"})
+             "Pixel painter", "Key", "Events", "Emitter", "UI theme"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
 
 void EditorApp::frame(float dt)
 {
-    cameraInput(dt);
+    if (tool().usesScene()) cameraInput(dt);
     client::imguiNewFrame();
     const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (!m_layoutChecked || m_resetLayout) defaultLayout(dockspace, m_resetLayout);
@@ -340,6 +343,7 @@ void EditorApp::frame(float dt)
         const float w = std::max(1.0f, vp->Size.x), h = std::max(1.0f, vp->Size.y);
         const float cx = (central->Pos.x - vp->Pos.x + central->Size.x * 0.5f) / w, cy = (central->Pos.y - vp->Pos.y + central->Size.y * 0.5f) / h;
         m_camera.lens = {cx * 2.0f - 1.0f, 1.0f - cy * 2.0f, central->Size.x / w, central->Size.y / h};
+        m_viewRect = {central->Pos.x, central->Pos.y, central->Size.x, central->Size.y};
     }
     const ImGuiIO& io = ImGui::GetIO();
     const glm::vec2 size{io.DisplaySize.x, io.DisplaySize.y};
@@ -353,6 +357,7 @@ void EditorApp::frame(float dt)
     ctx.gizmo = &m_gizmo;
     ctx.textures = &m_textures;
     ctx.viewportMouse = !io.WantCaptureMouse;
+    ctx.viewRect = m_viewRect;
     ctx.view.viewProj = view.viewProj;
     ctx.view.camera = m_camera;
     ctx.view.size = size;
@@ -372,7 +377,7 @@ void EditorApp::frame(float dt)
             m_camera.yaw = tool().frontView() ? glm::pi<float>() - 0.6f : 0.6f; // models face -Z
         m_sceneTool = m_active;
     }
-    drawGrid(view.viewProj, size);
+    if (tool().usesScene()) drawGrid(view.viewProj, size);
     tool().drawPanels(ctx);
     tool().drawViewport(ctx);
     if (m_textures.dirty)
@@ -387,7 +392,9 @@ void EditorApp::frame(float dt)
     drawModals();
 
     ImGui::Render();
-    if (!m_renderer.renderFrame(view, ImGui::GetDrawData()) && (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED)) SDL_Delay(16);
+    if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), tool().uiDrawList(), tool().uiAtlas()) &&
+        (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
+        SDL_Delay(16);
 }
 
 // ---- menus, files, status ----------------------------------------------------------------------

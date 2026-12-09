@@ -1,6 +1,6 @@
 #pragma once
 // The BlockQuest Editor (Stage 7, docs/TOOLS_EDITOR.md): one window with Stamp, Model,
-// Animation and VFX tabs over the client's renderer, ImGui docking for the panels.
+// Animation, VFX, Town and UI tabs over the client's renderer, ImGui docking for the panels.
 #include "Gizmo.h"
 #include "Tools.h"
 
@@ -79,6 +79,7 @@ private:
     std::string m_status = "Ready";
     std::vector<std::string> m_recent;
     bool m_mouseLeftClicked = false;
+    glm::vec4 m_viewRect{0.0f}; // the dock space's free middle (x, y, w, h)
 };
 
 // --dump FILE, --import and --selftest (no window).

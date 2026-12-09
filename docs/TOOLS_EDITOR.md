@@ -1,12 +1,13 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation**, **VFX** and **Town**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX**, **Town** and **UI**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
 - particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md));
-- town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md)).
+- town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md));
+- the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md)).
 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
 one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-app-and-clientcore.md).
@@ -38,6 +39,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
 | `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
 | `--seed N`, `--layout` | with `--open` on a town type: the world seed, and **Find a site** at once (for screenshots) |
+| `--ui-screen NAME`, `--ui-select ID` | with `--open assets/ui/theme.json`: the UI tab's screen, and the first node with that id selected (for screenshots) |
 | `--no-save-layout` | start from the default layout and leave `cache/editor/imgui.ini` and the recent list untouched (screenshots, smoke tests) |
 | `--width W --height H` | window size (default 1600×900) |
 | `--gpu-driver NAME`, `--gpu-debug` / `--no-gpu-debug` | as for the Client |
@@ -53,7 +55,9 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
   restores that. A panel added in a newer Editor that a saved layout doesn't know joins an older
   panel's dock (the VFX tab's Effects beside the Outliner, Effect beside Node, Emitter beside Key,
   Preview beside the Timeline; the Town tab's Town layout beside the Outliner, Town type beside
-  Node, and its Town map in the middle). The 3D view is centred in the space the panels leave free.
+  Node, and its Town map in the middle; the UI tab's UI screens beside Files, UI tree beside the
+Outliner, UI node beside Node and UI theme beside Layers). The 3D view is centred in the space the
+panels leave free; the UI tab draws its preview there instead.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
   click to open.
@@ -320,6 +324,52 @@ The map replaces the 3D view while this tab is open. The layout reruns after eac
 so a change to a parameter shows at once. **Save** refuses a type the game would reject (no
 script, an unknown theme, bad numbers). **Test in game** (after saving) starts the client
 offline with `--only-town <id> --seed N`, so every town in that world is this type.
+
+## UI tab
+
+Edits the whole game UI at once ([GAME_UI.md](GAME_UI.md)): the theme, `assets/ui/theme.json`,
+and every screen, `assets/ui/screens/*.json`. The middle of the window is a **live preview**,
+drawn by the game's own UI code and renderer at a game resolution you pick, so what you see is
+what the client draws. Open it from its tab, or with `--open assets/ui/theme.json`.
+
+| Panel | Has |
+|---|---|
+| UI screens | **Preview** settings: the game resolution (1280×720 to 3840×2160), the UI scale (the game's rule by height, or a fixed one), **Show hidden nodes** (draw nodes that start hidden, such as the target frame), **Outlines** (every node's box), **Interact** (hover, press and drag windows as in the game; no editing while on), the backdrop colour and **Sample data** (below). Then the screens (`*` = unsaved): click one to edit it, tick others to show them under it (the HUD under a window). **New screen** makes `screens/<name>.json` with a window. The unsaved files are listed at the bottom |
+| UI tree | the screen's nodes: type, `#id` and text, greyed when hidden. Click to select; drag a node onto another to move it inside (hold Shift to put it before it instead). Right click: **Add child** / **Add after** (any type, with sensible defaults), **Duplicate**, **Copy**, **Paste as child** / **after**, **Move up** / **down** / **out**, **Wrap in a panel** (the panel takes the node's place and its anchor, pivot, offset and fill), **Delete** |
+| UI node | the screen file's name, layer and whether it starts shown; then the selected node's fields, grouped and shown only where they apply to its type: id, type, style; anchor, pivot, offset, size, fill, min / max, padding; stack, spacing, align; text, wrap, text align, font, icon (with a searchable picker of the theme's aliases and RPG Awesome's names), image, value, colour, tooltip; visible, enabled, pass through, draggable. Each set field has an **x** that removes it (back to the default). **JSON** shows the node as text for anything else, applied when it parses |
+| UI theme | **Colours** (pick, rename, add, remove), **Fonts** (file and size), **Images** (file and 9-slice margins, one or per side), **Icons** (aliases) and **Styles**: base, the four frames (`(inherit)` leaves it to the base, `(none)` draws none), tint, font, text colours, fill and padding, with the screens that use the style |
+
+**In the preview:**
+
+| Input | Does |
+|---|---|
+| Click | select the node under the cursor (the deepest one); Alt+click: the one around it |
+| Drag | move the selected node: changes its `offset` (only for nodes placed by anchor, not by a stack); one undo step |
+| Arrows (Shift: 10 px) | nudge the selected node's offset |
+| Wheel, middle drag, double middle click | zoom, pan, fit the view again |
+| Del, Ctrl+D, Ctrl+C, Ctrl+V, Esc | delete, duplicate, copy (as JSON), paste after the selection, clear the selection |
+
+The selected node has a gold box, its id, type and size, and a diamond where it hangs from its
+parent (its anchor point). Colours can be a theme colour's name or `#RRGGBB(AA)`.
+
+**Sample data.** Many containers are filled by the game's code (the bag, the equipment, chat,
+the party, the action bar), so in the files they are empty, and a window would look too small.
+With **Sample data** on, the preview fills them from the client's `--ui-screenshot` sample state:
+the Editor runs `Client --ui-screenshot ... --ui-dump cache/editor/ui_sample` in the background
+(about two seconds; **Make sample** / **Refresh sample**) and grafts each bound container's
+children into the preview. A node with an id that is empty in the file takes the sample's
+children, and its icon, image, badge, count, bar value and text when the file has none. The
+grafted nodes are never saved; clicking one selects its container. Refresh the sample after
+changing ids or binding code.
+
+**Saving.** Ctrl+S writes every changed file and nothing else: a file whose contents are back to
+what was loaded isn't written. Files are written in a fixed layout: short nodes on one line,
+children one per line, theme entries lined up. The first save of a file may reflow its lines;
+its contents don't change. A running Dev client hot-reloads `assets/ui` within half a second, so
+you can keep the game open beside the Editor. **New** (Ctrl+N) reads the UI from disk again.
+
+Undo covers every edit, theme and screens together (96 steps); a drag or typing in a field is
+one step.
 
 ## Self-test
 

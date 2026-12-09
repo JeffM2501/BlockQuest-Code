@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 
 namespace bq::ui
 {
@@ -138,6 +139,10 @@ std::unique_ptr<Node> nodeFrom(const json& j, std::string& err)
     n->draggable = j.value("draggable", n->type == NodeType::Window);
     n->passThrough = j.value("pass_through", false);
     n->fontOverride = j.value("font", std::string());
+    // Set from C++ in the game; read here so a dumped tree (dumpScreen) keeps them.
+    n->badge = j.value("badge", std::string());
+    n->corner = j.value("corner", std::string());
+    n->cooldown = j.value("cooldown", 0.0f);
     if (n->type == NodeType::TextInput) n->edit.maxBytes = j.value("max_length", 200u);
     for (const auto& c : j.value("children", json::array()))
     {
@@ -150,6 +155,73 @@ std::unique_ptr<Node> nodeFrom(const json& j, std::string& err)
         n->add(std::move(child));
     }
     return n;
+}
+
+const char* typeName(NodeType t)
+{
+    static const char* const kNames[] = {"panel", "window", "label", "image", "icon", "button", "slot", "bar", "list", "input", "checkbox", "spacer"};
+    return kNames[static_cast<int>(t)];
+}
+
+const char* alignName(Align a)
+{
+    switch (a)
+    {
+        case Align::Center: return "center";
+        case Align::End: return "end";
+        case Align::Stretch: return "stretch";
+        default: return "start";
+    }
+}
+
+std::string hexColor(Color c)
+{
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "#%08X", c);
+    return buf;
+}
+
+// A node as nodeFrom reads it: what it is now, including what bindings set (text, children).
+json nodeJson(const Node& n)
+{
+    json j = json::object();
+    j["type"] = typeName(n.type);
+    if (!n.id.empty()) j["id"] = n.id;
+    if (!n.style.empty()) j["style"] = n.style;
+    auto pair = [](glm::vec2 v) { return json::array({v.x, v.y}); };
+    if (n.anchor != glm::vec2(0.0f)) j["anchor"] = pair(n.anchor);
+    if (n.pivot != n.anchor) j["pivot"] = pair(n.pivot);
+    if (n.offset != glm::vec2(0.0f)) j["offset"] = pair(n.offset);
+    if (n.size != glm::vec2(0.0f)) j["size"] = pair(n.size);
+    if (n.minSize != glm::vec2(0.0f)) j["min"] = pair(n.minSize);
+    if (n.maxSize != glm::vec2(0.0f)) j["max"] = pair(n.maxSize);
+    if (n.fillW || n.fillH) j["fill"] = n.fillW && n.fillH ? "both" : n.fillW ? "w" : "h";
+    if (n.stack != Stack::None) j["stack"] = n.stack == Stack::Row ? "row" : "column";
+    if (n.spacing != 0.0f) j["spacing"] = n.spacing;
+    if (n.padding) j["padding"] = json::array({n.padding->l, n.padding->t, n.padding->r, n.padding->b});
+    if (n.cross != Align::Start) j["align"] = alignName(n.cross);
+    j["text_align"] = alignName(n.textAlign);
+    j["scroll"] = n.scroll;
+    for (const auto& [k, v] : {std::pair{"text", &n.text}, {"image", &n.image}, {"icon", &n.icon}, {"tooltip", &n.tooltip}, {"badge", &n.badge},
+             {"corner", &n.corner}, {"font", &n.fontOverride}})
+        if (!v->empty()) j[k] = *v;
+    if (n.color) j["color"] = hexColor(n.color);
+    if (n.value != 0.0f) j["value"] = n.value;
+    if (n.cooldown != 0.0f) j["cooldown"] = n.cooldown;
+    if (n.wrap) j["wrap"] = true;
+    if (n.checked) j["checked"] = true;
+    if (!n.visible) j["visible"] = false;
+    if (!n.enabled) j["enabled"] = false;
+    if (n.passThrough) j["pass_through"] = true;
+    j["draggable"] = n.draggable;
+    if (n.type == NodeType::TextInput) j["max_length"] = n.edit.maxBytes;
+    if (!n.children.empty())
+    {
+        json kids = json::array();
+        for (const auto& c : n.children) kids.push_back(nodeJson(*c));
+        j["children"] = std::move(kids);
+    }
+    return j;
 }
 
 } // namespace
@@ -369,6 +441,58 @@ bool Ui::loadFrom(const std::string& themeJson, const std::map<std::string, std:
     return true;
 }
 
+bool Ui::setScreen(const std::string& text, std::string* error)
+{
+    const auto j = json::parse(text, nullptr, false);
+    if (!j.is_object() || !j.contains("root"))
+    {
+        if (error) *error = "a screen needs a \"root\" node";
+        return false;
+    }
+    std::string err;
+    Screen s;
+    s.name = j.value("name", std::string());
+    s.root = nodeFrom(j["root"], err);
+    if (!s.root)
+    {
+        if (error) *error = err;
+        return false;
+    }
+    s.visible = j.value("visible", false);
+    s.order = j.value("layer", 0) * 1000 + m_nextOrder++;
+    for (auto& old : m_screens)
+        if (old.name == s.name)
+        {
+            s.visible = old.visible;
+            s.order = j.value("layer", 0) * 1000 + old.order % 1000; // a new layer moves it
+            old = std::move(s);
+            layout(); // drops pointers into the old tree
+            return true;
+        }
+    m_screens.push_back(std::move(s));
+    return true;
+}
+
+std::string Ui::dumpScreen(std::string_view name) const
+{
+    for (const auto& s : m_screens)
+        if (s.name == name && s.root)
+        {
+            json j = json::object();
+            j["name"] = s.name;
+            j["root"] = nodeJson(*s.root);
+            return j.dump(1);
+        }
+    return {};
+}
+
+std::vector<std::string> Ui::screenNames() const
+{
+    std::vector<std::string> out;
+    for (const auto& s : m_screens) out.push_back(s.name);
+    return out;
+}
+
 bool Ui::load(const vfs::Vfs& vfs, std::string* error)
 {
     const auto theme = vfs.readText("assets:/ui/theme.json");
@@ -575,7 +699,7 @@ void Ui::setWindowPositions(const std::map<std::string, glm::vec2>& p)
 void Ui::setViewport(glm::vec2 physical, float scale)
 {
     m_physical = physical;
-    m_scale = std::clamp(scale, 0.5f, 4.0f);
+    m_scale = std::clamp(scale, 0.25f, 4.0f); // below 1 only in the Editor's preview
     m_logical = physical / m_scale;
     if (m_bakedScale != m_scale) rebakeFonts();
 }
