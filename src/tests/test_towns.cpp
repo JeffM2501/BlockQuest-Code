@@ -357,6 +357,46 @@ TEST_CASE("towns: every town type builds all its required districts")
     }
 }
 
+TEST_CASE("towns: signposts stand by the roads into every town")
+{
+    // Walled towns put one by each main road near the edge; a mountain hold one by its gate road.
+    // A steep edge can refuse one, so each type needs most of its signs over a few towns.
+    for (const auto& def : content().worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        int towns = 0, signs = 0;
+        for (u64 seed : {11ull, 12ull, 13ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue;
+                ++towns;
+                for (const auto& part : plan->parts)
+                {
+                    if (part.stamp->meta.id != "town_sign") continue;
+                    ++signs;
+                    // Beside a road: some road passes within a few metres of the board.
+                    const float cx = static_cast<float>(part.minX) + static_cast<float>(part.sizeX) * 0.5f;
+                    const float cz = static_cast<float>(part.minZ) + static_cast<float>(part.sizeZ) * 0.5f;
+                    bool byRoad = false;
+                    for (const auto& r : plan->roads)
+                        for (float t = 0.0f; t <= 1.0f && !byRoad; t += 0.02f)
+                        {
+                            const float rx = static_cast<float>(r.x1) + (static_cast<float>(r.x2 - r.x1)) * t;
+                            const float rz = static_cast<float>(r.z1) + (static_cast<float>(r.z2 - r.z1)) * t;
+                            byRoad = std::hypot(rx - cx, rz - cz) < r.halfWidth + 5.0f;
+                        }
+                    CHECK_MESSAGE(byRoad, "a sign at " << cx << ", " << cz << " is nowhere near a road");
+                }
+            }
+        }
+        REQUIRE(towns > 0);
+        const int perTown = def.script == "mountain_hold" ? 1 : 4;
+        CHECK(signs * 4 >= towns * perTown * 3); // three in four, at least
+    }
+}
+
 TEST_CASE("towns: part voxels reach generated chunks on levelled ground")
 {
     OneTownWorld w("walled_town", 31);

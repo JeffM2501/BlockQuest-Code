@@ -105,7 +105,7 @@ lists the districts it requires:
 | `guard` | `guard_tower`, `barracks`, `hold_gate`, `hold_barracks` | town guards |
 | `wall` | `wall_12`, `wall_6`, `wall_3`, `wall_1`, `wall_gate`, `wall_tower` | the protective wall, in pieces that step over hills |
 | `house` | `house_small`, `house_medium`, `house_long`, `house_tall`, `desert_house*`, `snow_longhouse`, `hold_dwellings` | homes |
-| `civic` | `inn` | buildings for everyone |
+| `civic` | `inn`, `town_sign` | buildings for everyone; the [signposts](#signposts) by the roads in |
 | `connector` | `hold_tunnel_6`, `hold_corridor_8` | passages that only join other parts |
 | `water` | `well`, `garden_pond`, `fountain` | water features among the houses; the fountain is a `centerpiece` |
 
@@ -190,6 +190,7 @@ lists them all. Farms and water features:
 | `water` | `[{id, w}]`: water parts mixed in among the houses, by weight |
 | `water_chance` | the chance a house plot takes a water part instead (default 0.07) |
 | `centerpiece` | a part for the middle of the market square instead of `market_well` (the city's `fountain`) |
+| `signs` | `false`: no [signposts](#signposts) (default: one by each main road) |
 
 Farms first go along a **farm track**, a ring road 6 m outside the wall (when the town square
 leaves room for fields), then along the main roads beyond it. If the square runs out of room the
@@ -333,6 +334,30 @@ from shrines, outposts, ruins and crypts join the network. See [WORLDGEN.md](WOR
 **Markers** work as on any POI: vendors and NPCs stand at `npc_anchor`, chests fill, spawners
 spawn. Each part has a unique POI key (`PlacedStamp::key`), so two stalls never share a vendor.
 
+## Signposts
+
+Every town has signposts with its name on the roads that lead in:
+- **walled towns** (every surface type) put a `town_sign` by each of the four main roads, near
+  the edge of the town square, on the right of a traveller walking in and facing them. A spot on
+  too steep a slope moves inwards up to 8 m;
+- a **mountain hold** puts one by the road down from its gate.
+
+`signs: false` in a type's `params` turns them off.
+
+The part (`town_sign`, from `town_parts.py`) is a 5 × 2 m board of light planks on two posts. The
+blocks carry no text: the **client writes the name** (`ClientSigns.cpp`). Client and server lay
+out the same towns, so the client reads the name from its own town plan, and nothing is sent.
+- The name is drawn on both faces of the board, on a painted panel, in perspective, and reads left
+  to right from either side.
+- It is hidden when something solid stands between the camera and the board, and fades out
+  between 40 and 56 m.
+- The client looks for signs in the town plans within 160 m of the camera, again every 32 m it
+  moves. It doesn't draw them in dungeons.
+
+The client expects the board where the generator puts it (layers 3 and 4, the whole width). If you
+change the part, keep the board there or update `kBoardY` / `kBoardW` / `kBoardH` in
+`ClientSigns.cpp`.
+
 ## Names
 
 A town's name is made from its type's **name style** and its site's seed, on the client and the
@@ -444,6 +469,7 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 - that layouts are the same whatever order the world is queried in, and POI keys are unique;
 - that parts never overlap and stay inside their square, and no ordinary POI lies inside a town;
 - that every type builds all its required districts;
+- that every type puts up its signposts (four for walled towns, one for a hold), each by a road;
 - that the part voxels reach generated chunks on levelled ground;
 - that a mountain hold's halls can be walked to from outside its gate;
 - that the test world has no towns, so the worldgen golden values hold.

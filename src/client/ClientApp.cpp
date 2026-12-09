@@ -1547,6 +1547,7 @@ int ClientApp::run()
         updateVfx(view, t, dt);
 
         imguiNewFrame();
+        drawTownSigns(view); // lettering on signposts: part of the world, so not hidden with the UI
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);

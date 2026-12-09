@@ -181,6 +181,18 @@ private:
     void enterRealm(const net::RealmChange& rc);
     bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
     void drawDungeonHud(const FrameView& view);
+    // Town signposts (ClientSigns.cpp; docs/TOWNS.md "Signposts"): the town's name on the boards
+    // of its town_sign parts, drawn in perspective onto the board when in view.
+    struct TownSignBoard
+    {
+        glm::vec3 centre{0.0f}; // middle of the board (between its two faces)
+        glm::vec3 along{1.0f, 0.0f, 0.0f};
+        float width = 5.0f, height = 2.0f;
+        std::string name;
+    };
+    std::vector<TownSignBoard> m_signs;
+    glm::vec2 m_signsAt{1e9f, 1e9f}; // where m_signs was gathered (gathered again 32 m away)
+    void drawTownSigns(const FrameView& view);
     // Stage 6A social and economy (ClientSocial.cpp; docs/SOCIAL.md).
     // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions were removed
     // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window and world-space markers.

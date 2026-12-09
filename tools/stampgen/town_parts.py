@@ -392,6 +392,20 @@ def small_well():
     return p
 
 
+def town_sign():
+    """A signpost by the road into town: a 5 x 2 m board of light planks on two posts, under a dark
+    cap. The client writes the town's name on both faces of the board (layers 3-4, the whole
+    width; docs/TOWNS.md "Signposts"), so keep the board where it is if you change the look."""
+    p = Part("town_sign", (5, 6, 1), "civic", ("sign",), leveling=1, foundation_depth=2)
+    p.clear_above(1)
+    for x in (0, 4):
+        p.set(x, 0, 0, "cobblestone")
+        p.fill(x, 1, 0, x, 2, 0, "stripped_log")
+    p.fill(0, 3, 0, 4, 4, 0, "beech_planks")
+    p.fill(0, 5, 0, 4, 5, 0, slab("planks_dark", 1))
+    return p
+
+
 def fountain():
     """A square's fountain: a sunken pool in a low stone rim, a pillar with a brimming bowl on
     top, and lanterns on the rim's corners."""
@@ -949,6 +963,7 @@ def all_parts():
         well(),
         small_well(),
         fountain(),
+        town_sign(),
         garden_pond(),
         smithy(),
         carpentry(),
