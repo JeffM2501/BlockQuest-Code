@@ -4,6 +4,7 @@
 // harvesting swaps the block for its `depleted` block, the chunk is meshed again and the pieces
 // are gone. Models are authored standing on a top face: origin at the face's centre, +Y out.
 #include "ClientApp.h"
+#include "bq/world/VoxelShapes.h"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -94,6 +95,7 @@ void ClientApp::addNodeModels(FrameView& view)
         auto [it, fresh] = m_partMats.try_emplace(m);
         if (fresh) model::evaluate(*m, nullptr, it->second); // nodes don't animate: their rest pose
         const glm::vec3 centre = glm::vec3(n.cell) + 0.5f;
+        const bool jiggle = view.jiggleBlock && n.cell == view.jiggleCell; // moves with its block
         for (int f = 0; f < kFaceCount; ++f)
         {
             if (!(n.faces & (1u << f))) continue;
@@ -104,7 +106,8 @@ void ClientApp::addNodeModels(FrameView& view)
             // would turn the primitives' faces inside out.)
             const u32 h = cellHash(n.cell, f);
             const glm::mat4 spin = glm::rotate(glm::mat4(1.0f), glm::half_pi<float>() * static_cast<float>(h & 3u), {0.0f, 1.0f, 0.0f});
-            const glm::mat4 world = glm::translate(glm::mat4(1.0f), centre + normal * 0.5f) * faceBasis(f) * spin;
+            glm::mat4 world = glm::translate(glm::mat4(1.0f), centre + normal * 0.5f) * faceBasis(f) * spin;
+            if (jiggle) world = glm::translate(glm::mat4(1.0f), centre) * glm::scale(glm::mat4(1.0f), view.jiggleScale) * glm::translate(glm::mat4(1.0f), -centre) * world;
 
             // The model shader knows only sun and sky: darken by the face's sky light, as the
             // terrain does, and add the nearby point lights (torches, glowing blocks) by hand.
@@ -125,6 +128,30 @@ void ClientApp::addNodeModels(FrameView& view)
             model::appendModel(m_modelDraw, *m, it->second, world, m->slotColors, atlas, tint);
         }
     }
+}
+
+// Harvesting: a hit lands every kHitPeriod seconds from the start, and each one makes the node
+// bulge and wobble (squash and stretch), dying away before the next. Every axis stays >= 1 so the
+// faces only ever move outward: the faces hidden against its neighbours aren't in the mesh, and
+// shrinking would open gaps onto them. The voxel shader moves the block's faces, and
+// addNodeModels moves its ore pieces the same way.
+void ClientApp::setNodeJiggle(FrameView& view, double t) const
+{
+    constexpr double kHitPeriod = 0.5;
+    const auto& g = m_game.gather;
+    if (!g || g->state != net::GatherState::Active || !m_world) return;
+    const glm::ivec3 cell{g->x, g->y, g->z};
+    const Voxel v = m_world->voxelAt(cell.x, cell.y, cell.z);
+    if (v.isEmpty() || !m_content.blockRegistry.def(v.material()).gather || !shapeGeom(v).isFullCube()) return;
+
+    const float h = static_cast<float>(std::fmod(std::max(0.0, t - m_game.gatherStart), kHitPeriod));
+    const float e = std::exp(-h * 8.0f);
+    const float w = std::sin(h * 38.0f);
+    const float side = 1.0f + e * (0.06f + 0.045f * w), up = 1.0f + e * (0.06f - 0.045f * w);
+    view.jiggleBlock = true;
+    view.jiggleCell = cell;
+    view.jiggleScale = {side, up, side};
+    view.jiggleMaterial = v.material();
 }
 
 } // namespace bq::client

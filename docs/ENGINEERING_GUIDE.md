@@ -408,6 +408,9 @@ with it, and they come back when it regrows.
 - **Range:** within 48 m of the camera, nearest first, after the avatars, leaving 1,024 model
   instances for later draws.
 - The id must name a model: a missing one fails the content load (`block coal_ore gather: ...`).
+- **Harvesting jiggle:** while you gather a full-cube node it bulges and wobbles with a hit every
+  0.5 s, and its pieces move with it (`ClientApp::setNodeJiggle`; this happens with or without a
+  model). See [WORLD_ENGINE.md](WORLD_ENGINE.md) on how the shader finds the block.
 
 **Stations and props:** a crafting station is a plain block (`workbench`, `forge`, `runeforge`).
 A recipe names it in `station`. To let players carry and place one, add an item with

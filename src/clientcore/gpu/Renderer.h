@@ -90,6 +90,12 @@ struct FrameView
     bool highlightBlock = false;
     glm::ivec3 highlightCell{0};
     glm::vec3 highlightColor{0.0f};
+    // The gather node being harvested (when jiggleBlock): its full-cube faces are drawn scaled by
+    // jiggleScale (every axis >= 1) about the cell's centre. Only faces of `jiggleMaterial` move.
+    bool jiggleBlock = false;
+    glm::ivec3 jiggleCell{0};
+    glm::vec3 jiggleScale{1.0f};
+    u32 jiggleMaterial = 0;
     std::vector<GpuPointLight> lights; // at most kMaxPointLights, nearest first
     std::vector<AvatarInstance> avatars;
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars

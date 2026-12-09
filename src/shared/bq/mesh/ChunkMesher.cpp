@@ -119,6 +119,7 @@ struct Builder
     int m_topHeight = 4; // quarters, applied to vertices emitted while set (side faces of partials)
     u32 m_wet = 0;       // water surface code (see wetCode), applied to vertices emitted while set
     bool m_water = false; // while set, quads go to the translucent water range
+    int m_cellAxes = -1;  // >= 0: the next quad is one cell's face on axis d; mark its corners (see quad)
     std::vector<u32>& indexOut() { return m_water ? out.waterIndices : out.indices; }
 
     MeshVertex encode(glm::ivec3 p, int normal, int ao, int sky, MaterialId mat) const
@@ -171,6 +172,17 @@ struct Builder
         }
         const u32 base = static_cast<u32>(out.vertices.size());
         for (int i = 0; i < 4; ++i) out.vertices.push_back(encode(p[i], normal, ao[i], skyv, mat));
+        if (m_cellAxes >= 0)
+        {
+            // A gather node's face (never merged): which corner of the cell each vertex is, along
+            // the face's two axes, in the sprite UV bits (unused when the cross bit is clear). The
+            // voxel shader finds the cell's centre from them to jiggle the node being harvested.
+            const int ua = (m_cellAxes + 1) % 3, va = (m_cellAxes + 2) % 3;
+            const i32 u0 = std::min({p[0][ua], p[1][ua], p[2][ua], p[3][ua]});
+            const i32 v0 = std::min({p[0][va], p[1][va], p[2][va], p[3][va]});
+            for (int i = 0; i < 4; ++i)
+                out.vertices[base + static_cast<u32>(i)].b |= (static_cast<u32>(p[i][ua] > u0) << 22) | (static_cast<u32>(p[i][va] > v0) << 23);
+        }
         // Flip the split diagonal so AO interpolates without the classic anisotropy artefact.
         auto& ix = indexOut();
         if (ao[0] + ao[2] < ao[1] + ao[3])
@@ -239,6 +251,7 @@ struct Builder
                         }
                         key |= static_cast<u64>(sky(nb)) << 21;
                         key |= static_cast<u64>(wetCode(nb)) << 25;
+                        if (reg.def(vx.material()).gather) key |= u64{1} << 33; // never merged (see quad)
                         mask[static_cast<size_t>(iv * kChunkSize + iu)] = key;
                         any = true;
                     }
@@ -253,10 +266,11 @@ struct Builder
                             ++iu;
                             continue;
                         }
+                        const bool single = (key >> 33) & 1u;
                         i32 w = 1;
-                        while (iu + w < kChunkSize && mask[static_cast<size_t>(iv * kChunkSize + iu + w)] == key) ++w;
+                        while (!single && iu + w < kChunkSize && mask[static_cast<size_t>(iv * kChunkSize + iu + w)] == key) ++w;
                         i32 h = 1;
-                        for (; iv + h < kChunkSize; ++h)
+                        for (; !single && iv + h < kChunkSize; ++h)
                         {
                             bool rowOk = true;
                             for (i32 k = 0; k < w; ++k)
@@ -282,7 +296,9 @@ struct Builder
                             ao[k] = static_cast<int>((key >> (13 + 2 * k)) & 3u);
                         }
                         m_wet = static_cast<u32>((key >> 25) & 255u);
+                        m_cellAxes = single ? d : -1;
                         quad(p, ao, f, static_cast<int>((key >> 21) & 15u), static_cast<MaterialId>((key >> 1) & 0xFFFu));
+                        m_cellAxes = -1;
                         m_wet = 0;
                         iu += w;
                     }

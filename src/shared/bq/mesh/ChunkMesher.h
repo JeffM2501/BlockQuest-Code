@@ -3,6 +3,8 @@
 //
 //  - Full cubes: greedy meshing per face direction/slice. Faces merge only when material, all four
 //    AO values and sky visibility match, so lighting stays exact.
+//    Gather nodes never merge: each face is one cell, and its vertices carry their corner in the
+//    uv bits (cross clear), so the voxel shader can jiggle the node being harvested.
 //  - Partial, ramp and corner blocks: per-cell templates generated from VoxelShapes (top surface
 //    as two triangles, trapezoid/triangle sides, bottom), culled with faceOccluded().
 //  - Post blocks (torch, campfire): a small centred box; emissive ones are reported as lights.
@@ -13,7 +15,7 @@
 //   a: x(9) y(9) z(9) chunk-local position in 1/8 m units, normal index(4)
 //   b: material(12) sky(4, 0..15) ao(2, 0 = darkest .. 3 = open) topHeight(3, quarters 1..4,
 //      0 = 4: lets side faces of partial blocks crop their texture from the top) cross(1, plant
-//      sprite) uv(2, explicit corner UV for sprites) waterTop(8, 0 = dry; else the surface of the
+//      sprite) uv(2, explicit corner UV for sprites; a gather node face's corner along its axes) waterTop(8, 0 = dry; else the surface of the
 //      water the face looks into, 1 + quarter metres above the chunk's floor: underwater caustics)
 #include "bq/schema/Chunk.h"
 #include "bq/world/BlockRegistry.h"

@@ -72,6 +72,7 @@ and the **column-top height** of every column in that 34 × 34 area.
 
 - **Full cubes:** greedy meshing per face direction and slice. Faces merge only when material, all
   four AO values and sky visibility are equal, so lighting stays exact.
+  Gather nodes never merge: each face is one cell, so the node being harvested can jiggle (below).
 - **Partial / ramp / corner cells:** per-cell templates generated from `ShapeGeom`. The top surface
   is two triangles; the sides are trapezoids or triangles; the bottom is a quad. Each is culled with
   `faceOccluded`.
@@ -100,7 +101,11 @@ b: material(12) sky(4) ao(2) topHeight(3) cross(1) spriteUV(2) waterTop(8)
 
 `topHeight` (Stage 3) is the cell's top in quarters (0 means a full 4), set on the sides of
 partial and sloped cells, so the shader crops side textures from the top. `cross` and `spriteUV`
-mark plant quads. `waterTop` is 0 on dry faces; on a face that looks into water it is 1 + the
+mark plant quads. On a gather node's cube face (`cross` clear) the `spriteUV` bits say which corner
+of its cell each vertex is, along the face's two axes. The voxel vertex shader uses them to find
+the cell's centre and jiggle the node you are harvesting: `FrameView::jiggle*` names the cell and a
+per-axis scale (always ≥ 1, so the hidden faces against its neighbours never show). Textures and
+lighting use the resting position. `waterTop` is 0 on dry faces; on a face that looks into water it is 1 + the
 water surface's height above the chunk's floor in quarter metres, for the underwater caustics
 ([WATER.md](WATER.md#caustics)). Textures don't change the vertex size: UVs come from world position plus a
 lookup buffer (see [TEXTURES.md](TEXTURES.md), ADR-0012).

@@ -461,3 +461,52 @@ TEST_CASE("Gather nodes with a model list the faces open to the air")
     CHECK(floor->sky[static_cast<size_t>(Face::PosY)] > 0);
     CHECK(lone->faces == (0x3Fu & ~(1u << static_cast<int>(Face::NegY))));
 }
+
+TEST_CASE("Gather node faces are never merged and carry their corners")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"ore","gather":{"drops":[{"item":"coal"}],"depleted":"stone"}}]})")
+            .items);
+    test::GridSampler grid;
+    // A 3 x 3 slab of ore and one of stone beside it: the stone's top merges, the ore's doesn't.
+    for (int x = 2; x <= 4; ++x)
+        for (int z = 2; z <= 4; ++z)
+        {
+            grid.set(x, 3, z, Voxel::make(2));
+            grid.set(x + 6, 3, z, Voxel::make(1));
+        }
+    const auto m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    auto topQuads = [&](MaterialId mat)
+    {
+        int quads = 0;
+        for (size_t i = 0; i + 3 < m.vertices.size(); i += 4)
+        {
+            const MeshVertex& v = m.vertices[i];
+            if ((v.b & 0xFFFu) == mat && ((v.a >> 27) & 15u) == static_cast<u32>(Face::PosY)) ++quads;
+        }
+        return quads;
+    };
+    CHECK(topQuads(1) == 1);
+    CHECK(topQuads(2) == 9);
+    // Every ore vertex's corner bits put it back at its cell's centre (as voxel.vert.hlsl does).
+    for (const auto& v : m.vertices)
+    {
+        if ((v.b & 0xFFFu) != 2u) continue;
+        const u32 ni = (v.a >> 27) & 15u;
+        REQUIRE(ni < 6u);
+        const glm::vec3 p = glm::vec3(static_cast<float>(v.a & 511u), static_cast<float>((v.a >> 9) & 511u), static_cast<float>((v.a >> 18) & 511u)) * 0.125f;
+        const int d = static_cast<int>(ni / 2u);
+        glm::vec3 n(0.0f), u(0.0f), w(0.0f);
+        n[d] = (ni % 2u) == 0u ? 1.0f : -1.0f;
+        u[(d + 1) % 3] = 1.0f;
+        w[(d + 2) % 3] = 1.0f;
+        const glm::vec3 c = p - n * 0.5f + u * (((v.b >> 22) & 1u) ? -0.5f : 0.5f) + w * (((v.b >> 23) & 1u) ? -0.5f : 0.5f);
+        CHECK(c.y == doctest::Approx(3.5f));
+        CHECK(c.x == doctest::Approx(std::floor(c.x) + 0.5f));
+        CHECK(c.z == doctest::Approx(std::floor(c.z) + 0.5f));
+        CHECK(c.x > 2.0f);
+        CHECK(c.x < 5.0f);
+    }
+}

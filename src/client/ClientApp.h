@@ -109,6 +109,8 @@ private:
     void buildAvatars(FrameView& view, double now);
     // Gather nodes' models (ore pieces) on their open faces, after the avatars (ClientNodes.cpp).
     void addNodeModels(FrameView& view);
+    // The gather node being harvested jiggles with each hit (ClientNodes.cpp): sets view.jiggle*.
+    void setNodeJiggle(FrameView& view, double t) const;
     void drawNameTags(const FrameView& view);
     // Gear boxes from replicated appearance data (Stage 3) and glowing players as point lights.
     // `modeledToo` = false skips parts drawn as models (Stage 7).

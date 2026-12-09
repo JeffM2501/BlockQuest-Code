@@ -495,6 +495,9 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     m_stats.drawn = m_stats.culled = 0;
     m_stats.triangles = 0;
     struct Draw { float dist; const GpuMesh* mesh; glm::vec3 origin; };
+    // The harvested node's jiggle (voxel.vert.hlsl, DrawUniforms), pushed with every chunk's origin.
+    const float jig[8] = {view.jiggleCell.x + 0.5f, view.jiggleCell.y + 0.5f, view.jiggleCell.z + 0.5f, view.jiggleBlock ? 1.0f : 0.0f,
+        view.jiggleScale.x, view.jiggleScale.y, view.jiggleScale.z, static_cast<float>(view.jiggleMaterial)};
     std::vector<Draw> draws;
     ShadingUniforms su{};
     if (!m_meshes.empty())
@@ -543,7 +546,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         for (const auto& d : draws)
         {
             if (d.mesh->indexCount == 0) continue;
-            const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
+            const float origin[12] = {d.origin.x, d.origin.y, d.origin.z, 0.0f, jig[0], jig[1], jig[2], jig[3], jig[4], jig[5], jig[6], jig[7]};
             SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
             SDL_GPUBufferBinding vb{m_pages[d.mesh->vertices.page].buffer, d.mesh->vertices.offset};
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
@@ -594,7 +597,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
                 SDL_BindGPUFragmentStorageBuffers(pass, 0, storage, 3);
                 bound = true;
             }
-            const float origin[4] = {d.origin.x, d.origin.y, d.origin.z, 0.0f};
+            const float origin[12] = {d.origin.x, d.origin.y, d.origin.z, 0.0f, jig[0], jig[1], jig[2], jig[3], jig[4], jig[5], jig[6], jig[7]};
             SDL_PushGPUVertexUniformData(cmd, 1, origin, sizeof(origin));
             SDL_GPUBufferBinding vb{m_pages[d.mesh->vertices.page].buffer, d.mesh->vertices.offset};
             SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
