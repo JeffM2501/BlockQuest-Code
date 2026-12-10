@@ -61,6 +61,7 @@ bool Renderer::init(SDL_Window* window, const vfs::Vfs& vfs, const std::string& 
     if (!createAvatarResources()) return false;
     if (!createModelResources(vfs)) return false;
     if (!createParticleResources(vfs)) return false;
+    if (!createSignResources(vfs)) return false;
 
     SDL_GPUBufferCreateInfo lb{};
     lb.usage = SDL_GPU_BUFFERUSAGE_GRAPHICS_STORAGE_READ;
@@ -576,6 +577,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     }
     m_stats.avatars = avatarCount;
     drawModels(pass, cmd, view);
+    if (!view.wireframe) drawSigns(pass, cmd, view, lightCount);
 
     // Water last: blended over everything opaque, far chunks first.
     if (m_waterPipeline && !view.wireframe)
@@ -742,6 +744,7 @@ void Renderer::shutdown()
     clearMeshes();
     releaseModelResources();
     releaseParticleResources();
+    releaseSignResources();
     for (auto& page : m_pages) SDL_ReleaseGPUBuffer(m_device, page.buffer);
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);

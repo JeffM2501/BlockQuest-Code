@@ -51,6 +51,37 @@ ground doesn't grab the wall again straight away. After letting go there's also 
 Grabbing replaces the jump: pressing Space at a climbable wall climbs instead of jumping. A step
 of 1 m or less is pulled up onto at once.
 
+## Auto-climb: low walls
+
+Walking into a wall one or two blocks high climbs it without pressing Space: the player goes up
+the face and pulls up on top, then walks on. Any solid block counts, climbable or not, so the
+brick steps along a town's ramparts and plank fences are climbed too. It starts when all of these
+hold:
+- the player is on the ground, not swimming, and not holding Space;
+- they walk into the wall (within 60° of its face) and it stops them;
+- its top is more than a step (0.51 m) and at most `autoClimbHeight` (2.05 m) above their feet;
+- there's room to rise in place and to stand on top (no ceiling in the way, no third block);
+- they have stamina to climb (`canClimb`: not exhausted; creatures never climb), and the 1/6 s
+  re-grab wait is over.
+
+| Field | Default |
+|---|---|
+| `autoClimbHeight` | 2.05 m |
+| `autoClimbSpeed` | 3.5 m/s up the face |
+| `autoClimbMantle` | 0.4 m: pull up once the top is this close above the feet |
+
+A one-block wall takes about 0.2 s and a two-block wall about 0.5 s. It's a climb
+(`climbing`, plus `climbAuto`), so it plays the `climb` clip and costs climbing stamina while it
+lasts. It ends:
+- on top, when it pulls up;
+- when the player stops walking into the wall: they let go and drop back down;
+- when they press Space: it becomes an ordinary climb, held with Space as above;
+- for the same reasons any climb lets go (exhausted, off the wall, a block placed overhead).
+
+Taller walls still need Space, and only climbable blocks can be grabbed with it: pressing Space
+partway up a brick or plank wall lets go. A wall meant to keep players out has to be at least
+three blocks high.
+
 ## Movement on the wall
 
 On a wall there's no gravity, and auto-step and ground snap are off. Speeds (`CharacterParams`):
@@ -68,7 +99,8 @@ alike. `CharacterState` holds:
 - `climbing` and `climbDir` (the wall's side: 0 = +X, 1 = −X, 2 = +Z, 3 = −Z);
 - `climbCooldown`;
 - `climbMoving`;
-- `jumpLock`.
+- `jumpLock`;
+- `climbAuto` (an auto-climb, above).
 
 Creatures never climb, because their input never sets `canClimb`.
 
@@ -126,7 +158,7 @@ The shipped content:
 | **Warden** class | `climb_cost` −0.25 |
 | **Druid** class | `climb_cost` −0.15 |
 
-## Network (protocol v11)
+## Network (protocol v11, v13)
 
 No message grew. New bits:
 
@@ -135,9 +167,11 @@ No message grew. New bits:
 | `kEntityClimbing` (flags 1 << 3) | entity updates, `selfFlags` | on a wall; other players' bodies turn to face it and play `climb` |
 | `kEntityClimbDirMask` (flags bits 4–5) | same | the wall's side (`climbDir`) |
 | `kEntityJumpLock` (flags 1 << 6) | same | `jumpLock`, so a replay starts from the server's state |
+| `kEntityAutoClimb` (flags 1 << 7, v13) | same | `climbAuto` (an auto-climb), for the same reason |
 | `kStateExhausted` (state 1 << 7) | entity updates, `SelfVitals::state` | exhausted |
 
-`Predictor::reconcile` restores `climbing`, `climbDir` and `jumpLock` from `selfFlags`.
+`Predictor::reconcile` restores `climbing`, `climbDir`, `jumpLock` and `climbAuto` from
+`selfFlags`.
 
 ## Animation
 

@@ -1,4 +1,5 @@
 #include "EditorApp.h"
+#include "GltfImport.h"
 
 #include "EmbeddedAssets.h"
 #include "ImGuiGlue.h"
@@ -45,6 +46,7 @@ int EditorApp::run()
     if (auto in = m_cli.get("import")) return importModel(*in, m_cli.getOr("out", ""));
     if (!initContent()) return 1;
     if (m_cli.has("selftest")) return runSelfTest(*m_content, m_assets.paths);
+    if (auto in = m_cli.get("import-gltf")) return importGltf(*in, m_cli, m_assets.paths);
     if (!initWindow())
     {
         shutdown();
@@ -55,6 +57,7 @@ int EditorApp::run()
         openFile(*file);
         tool().applyOptions(m_cli);
     }
+    if (m_cli.has("new")) openNewDialog(); // for screenshots of the dialog
 
     u64 last = SDL_GetTicksNS();
     const u64 start = last;
@@ -199,8 +202,7 @@ void EditorApp::handleEvent(const SDL_Event& ev)
             if (io.WantTextInput) break;
             const bool ctrl = (ev.key.mod & SDL_KMOD_CTRL) != 0, shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
             const SDL_Keycode k = ev.key.key;
-            if (ctrl && k == SDLK_N) guarded([this]
-            { newDocument(); });
+            if (ctrl && k == SDLK_N) openNewDialog();
             else if (ctrl && k == SDLK_S) save(shift);
             else if (ctrl && k == SDLK_Z && !shift) tool().undo();
             else if (ctrl && (k == SDLK_Y || (k == SDLK_Z && shift))) tool().redo();
@@ -404,8 +406,10 @@ void EditorApp::drawMenu()
     if (!ImGui::BeginMainMenuBar()) return;
     if (ImGui::BeginMenu("File"))
     {
-        if (ImGui::MenuItem("New", "Ctrl+N")) guarded([this]
+        if (ImGui::MenuItem(std::format("New {}...", tool().newKind()).c_str(), "Ctrl+N")) openNewDialog();
+        if (ImGui::MenuItem("New untitled")) guarded([this]
         { newDocument(); });
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A blank document with no file yet (Save asks where)");
         if (ImGui::MenuItem("Save", "Ctrl+S")) save(false);
         if (ImGui::MenuItem("Save As...", "Ctrl+Shift+S")) save(true);
         if (ImGui::BeginMenu("Recent", !m_recent.empty()))
@@ -473,17 +477,15 @@ void EditorApp::drawFiles()
         ImGui::End();
         return;
     }
+    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str())) openNewDialog();
+    ImGui::SameLine();
     static char filter[64] = {};
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##filter", "filter", filter, sizeof(filter));
     const auto root = tool().folder(m_assets.paths);
     const std::string ext = tool().extension();
     std::error_code ec;
-    std::vector<std::filesystem::path> files;
-    if (std::filesystem::exists(root, ec))
-        for (auto it = std::filesystem::recursive_directory_iterator(root, ec); !ec && it != std::filesystem::recursive_directory_iterator(); it.increment(ec))
-            if (it->is_regular_file(ec) && it->path().string().ends_with(ext)) files.push_back(it->path());
-    std::sort(files.begin(), files.end());
+    const auto files = listFiles(root, ext);
     const std::string f = lower(filter);
     for (const auto& p : files)
     {
@@ -580,6 +582,57 @@ void EditorApp::drawModals()
         }
         ImGui::EndPopup();
     }
+
+    if (m_askNew)
+    {
+        ImGui::OpenPopup("New file");
+        m_askNew = false;
+    }
+    if (ImGui::BeginPopupModal("New file", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    {
+        const auto& paths = m_assets.paths;
+        ImGui::Text("New %s", tool().newKind());
+        ImGui::SetNextItemWidth(420.0f);
+        if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+        const bool enter = ImGui::InputText("Name", m_newName, sizeof(m_newName), ImGuiInputTextFlags_EnterReturnsTrue);
+        if (!m_newTemplates.empty())
+        {
+            std::error_code ec;
+            const auto root = tool().folder(paths);
+            auto relName = [&](int i) { return std::filesystem::relative(m_newTemplates[static_cast<size_t>(i)], root, ec).generic_string(); };
+            ImGui::SetNextItemWidth(420.0f);
+            if (ImGui::BeginCombo("Start from", m_newFrom < 0 ? "(blank)" : relName(m_newFrom).c_str()))
+            {
+                if (ImGui::Selectable("(blank)", m_newFrom < 0)) m_newFrom = -1;
+                for (int i = 0; i < static_cast<int>(m_newTemplates.size()); ++i)
+                    if (ImGui::Selectable(relName(i).c_str(), i == m_newFrom)) m_newFrom = i;
+                ImGui::EndCombo();
+            }
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Blank, or a copy of an existing file renamed to the new name");
+        }
+        const std::string name = m_newName;
+        const bool valid = validNewName(name);
+        const auto file = valid ? tool().newFilePath(paths, name) : std::filesystem::path();
+        std::error_code ec;
+        const bool exists = valid && std::filesystem::exists(file, ec);
+        if (!valid) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "Use letters, digits, _ and - (and / for a subfolder)");
+        else if (exists) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s already exists", std::filesystem::relative(file, paths.assetsRoot, ec).generic_string().c_str());
+        else ImGui::TextDisabled("Creates assets/%s", std::filesystem::relative(file, paths.assetsRoot, ec).generic_string().c_str());
+        ImGui::BeginDisabled(!valid || exists);
+        const bool create = ImGui::Button("Create") || (enter && valid && !exists);
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
+        if (create)
+        {
+            ImGui::CloseCurrentPopup();
+            const std::filesystem::path from = m_newFrom < 0 ? std::filesystem::path() : m_newTemplates[static_cast<size_t>(m_newFrom)];
+            auto action = [this, file, from] { createFile(file, from); };
+            if (tool().newKeepsDocument()) action();
+            else guarded(std::move(action));
+        }
+        ImGui::EndPopup();
+    }
 }
 
 // ---- document actions --------------------------------------------------------------------------
@@ -602,6 +655,39 @@ void EditorApp::newDocument()
     setStatus(std::format("New {}", tool().name()));
 }
 
+void EditorApp::openNewDialog()
+{
+    // A free default name: new_<kind>, new_<kind>_2, ...
+    std::string base = std::string("new_") + tool().newKind();
+    std::replace(base.begin(), base.end(), ' ', '_');
+    std::string name = base;
+    std::error_code ec;
+    for (int i = 2; std::filesystem::exists(tool().newFilePath(m_assets.paths, name), ec); ++i) name = std::format("{}_{}", base, i);
+    std::snprintf(m_newName, sizeof(m_newName), "%s", name.c_str());
+    m_newTemplates = tool().newTemplates(m_assets.paths);
+    m_newFrom = -1;
+    m_askNew = true;
+}
+
+void EditorApp::createFile(const std::filesystem::path& file, const std::filesystem::path& from)
+{
+    if (auto err = tool().createFile(file, from); !err.empty())
+    {
+        setStatus("New failed: " + err);
+        return;
+    }
+    addRecent(file);
+    frameOpened();
+    setStatus("Created " + file.generic_string() + (from.empty() ? "" : " from " + from.filename().string()));
+}
+
+void EditorApp::frameOpened()
+{
+    if (tool().frontView()) m_camera.yaw = glm::pi<float>() - 0.6f; // three-quarter front
+    glm::vec3 lo, hi;
+    if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
+}
+
 void EditorApp::openFile(const std::filesystem::path& file)
 {
     // Pick the tab from the extension.
@@ -621,9 +707,7 @@ void EditorApp::openFile(const std::filesystem::path& file)
         return;
     }
     addRecent(file);
-    if (tool().frontView()) m_camera.yaw = glm::pi<float>() - 0.6f; // three-quarter front
-    glm::vec3 lo, hi;
-    if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
+    frameOpened();
     setStatus("Opened " + file.generic_string());
 }
 

@@ -1,8 +1,10 @@
 // Primitive models: face colour times the face texture (alpha-tested), lit like the avatars:
 // sun + hemisphere ambient + fog. SDL_GPU conventions: fragment samplers t#/s#/space2, uniforms
 // b#/space3 (docs/SHADERS.md).
-Texture2D<float4> g_tex     : register(t0, space2);
-SamplerState      g_sampler : register(s0, space2);
+Texture2D<float4> g_tex         : register(t0, space2);
+SamplerState      g_sampler     : register(s0, space2);
+Texture2D<float4> g_compTex     : register(t1, space2);
+SamplerState      g_compSampler : register(s1, space2);
 
 cbuffer EntityShading : register(b0, space3)
 {
@@ -22,7 +24,7 @@ struct PSIn
     float3 normal   : TEXCOORD1;
     float4 color    : TEXCOORD2;
     float2 uv       : TEXCOORD3;
-    nointerpolation uint textured : TEXCOORD4; // bit 0 textured, bit 1 hover highlight
+    nointerpolation uint textured : TEXCOORD4; // bit 0 textured, bit 1 hover highlight, bit 2 composite atlas
 };
 
 // Hover highlight (docs/GAME_UI.md): an even glow plus a brighter rim, so the outline reads.
@@ -33,14 +35,12 @@ float3 hoverGlow(float3 n, float3 world, float3 glowColor)
     return glowColor * (0.35 + 1.4 * rim * rim);
 }
 
-
-
 float4 main(PSIn i) : SV_Target0
 {
     float3 albedo = pow(i.color.rgb, 2.2);
     if ((i.textured & 1u) != 0u)
     {
-        const float4 t = g_tex.Sample(g_sampler, i.uv); // sRGB texture: already linear
+        const float4 t = ((i.textured & 4u) != 0u) ? g_compTex.Sample(g_compSampler, i.uv) : g_tex.Sample(g_sampler, i.uv);
         if (t.a < 0.5) discard;
         albedo *= t.rgb;
     }

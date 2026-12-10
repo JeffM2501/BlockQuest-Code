@@ -57,7 +57,7 @@ the towns in view, and their scripts' logs when there are one or two) `--assets 
 **Client:** `--connect host[:port]` `--name S` `--no-connect` `--gpu-driver direct3d12|vulkan`
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
-`--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit; `--map-at X,Z` centres its minimap)
+`--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit, at 1600 × 900 or `--width` × `--height`; `--map-at X,Z` centres its minimap)
 `--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave [x,y,z]` (in the nearest cave, or standing in that cell) `--spawn-town ID|any` (offline: at the nearest town of that type within 4 km, where its script puts visitors) `--only-town ID` (offline: every town is that type, in any biome; the Editor's Town tab Test in game) `--spawn-lift M` (start M metres up, flying: overhead screenshots)

@@ -9,6 +9,7 @@
 //   statuses     buffs / debuffs: stat modifiers, damage or healing over time, control effects
 //   creatures    training dummies and brutes (Stage 5 adds real AI)
 #include "bq/core/Types.h"
+#include "bq/model/AppearanceCatalog.h"
 #include "bq/items/ItemData.h"
 
 #include <glm/vec3.hpp>
@@ -172,6 +173,7 @@ struct CreatureDef
     std::string model;               // assets:/models/<model>.bqmodel ("" = boxes)
     double scale = 1.0;              // multiplies the model
     std::vector<std::string> clips;  // animation folders, searched in order (default: the model's, then humanoid)
+    model::CreatureAppearanceRule appearance; // optional layered face/hair/accessory variation pool
 };
 
 // What a `mob_spawn` marker (POI stamps, dungeon rooms) puts there: `count` creatures picked by

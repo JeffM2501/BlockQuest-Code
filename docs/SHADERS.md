@@ -51,9 +51,11 @@ silently wrong on D3D12, which is how Stage 1 first rendered every block magenta
 | `model.frag` | `t0` / `s0`: the model texture atlas (nearest); `b0`: entity shading uniforms | face colour × texture, alpha cut-out below 0.5, the entity lighting and fog; the hover glow (colour in the entity shading uniforms) on flagged parts |
 | `particle.vert` | per-instance vertex input, four `float4` (`TEXCOORD0..3`: position and size, colour and alpha, sprite rectangle, stretch axis and rotation), the quad's corners from `SV_VertexID` (6 vertices, no quad buffer); `b0`: view-proj, camera position | camera-facing or velocity-stretched particles ([VFX.md](VFX.md)); fades quads within a metre of the eye |
 | `particle.frag` | `t0` / `s0`: the particle atlas (linear), `t1`: point lights (32 B each); `b0`: shading uniforms (sun, sky and ground ambient, fog, camera, lit flag and light count) | sprite or procedural soft dot × colour; the alpha pipeline lights `alpha` particles (sun, ambient, point lights) and fogs them, `emit` particles (negative alpha) are unlit but fogged; the additive pipeline fades with fog |
+| `sign.vert` | no vertex input: the quad from `SV_VertexID` (6 vertices); `b0`: view-proj; `b1`: centre, right and up half extents (`float4` each) | one face of a town signpost ([TOWNS.md](TOWNS.md#signposts)): a quad facing `cross(right, up)`, back-face culled |
+| `sign.frag` | `t0` / `s0`: the sign's baked texture (trilinear, anisotropic), `t1`: point lights (32 B each); `b0`: shading uniforms (sun, sky and ground ambient, fog, camera, light count) | the texture, opaque, lit like the models (sun, hemisphere ambient) plus the point lights, then fog. Drawn after the models with depth test and write, so closer blocks hide it |
 | `ui.vert` / `ui.frag` | vertex input `float2` pixel position, `float2` UV, `ubyte4` colour; vert `b0`: 2 / framebuffer size; frag `t0` / `s0`: the UI atlas | the game UI (Stage 6B, GAME_UI.md): textured quads, straight alpha, scissored |
 
-The world shaders (sky, voxel, water, model, entity, particle) write **linear light** into the HDR scene
+The world shaders (sky, voxel, water, model, entity, sign, particle) write **linear light** into the HDR scene
 target; only `grade.frag` applies a tone curve and gamma. The UI shaders draw into the window after
 the grade.
 

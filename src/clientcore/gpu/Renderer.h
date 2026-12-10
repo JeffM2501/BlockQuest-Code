@@ -6,6 +6,7 @@
 // (docs/RENDERING_GRADE.md), and the overlay draws on top of that.
 #include "bq/mesh/ChunkMesher.h"
 #include "bq/model/ModelDraw.h"
+#include "bq/model/TextureCompositor.h"
 #include "bq/render/AtlasPacker.h"
 #include "bq/render/ColorGrade.h"
 #include "bq/world/BlockRegistry.h"
@@ -63,6 +64,17 @@ struct GpuPointLight
     float colorIntensity[4];
 };
 
+// One face of a town signpost (docs/TOWNS.md, "Signposts"): a quad centre +- right +- up showing
+// a texture from Renderer::createSignTexture. right and up are half extents; the quad faces
+// cross(right, up) and is culled from behind.
+struct SignDraw
+{
+    glm::vec3 centre{0.0f};
+    glm::vec3 right{1.0f, 0.0f, 0.0f};
+    glm::vec3 up{0.0f, 1.0f, 0.0f};
+    u32 texture = 0;
+};
+
 struct FrameView
 {
     glm::mat4 viewProj{1.0f};
@@ -100,6 +112,7 @@ struct FrameView
     std::vector<AvatarInstance> avatars;
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
     const vfx::ParticleDrawList* particles = nullptr; // drawn last, after water (docs/VFX.md)
+    const std::vector<SignDraw>* signs = nullptr;       // signpost faces, drawn with the opaque world
 };
 
 struct RenderStats
@@ -138,9 +151,16 @@ public:
     // Face textures of primitive models (Stage 7); replaces the previous atlas.
     bool setModelAtlas(const model::ModelAtlas& atlas);
     u32 modelAtlasVersion() const { return m_modelAtlasVersion; }
+    // Partial sub-rect uploads into the persistent runtime composite atlas (layered character/mob faces).
+    bool uploadCompositeSlots(std::span<const model::DirtyCompositeSlot> dirty);
     // Particle sprites (docs/VFX.md); replaces the previous atlas. Before the first call a white
     // texture is bound and every particle draws the procedural soft dot.
     bool setParticleAtlas(const vfx::ParticleAtlas& atlas);
+    // Signpost textures (docs/TOWNS.md, "Signposts"): uploads a w x h RGBA8 sRGB image, with mips
+    // made from it, and returns its id for SignDraw::texture (0 on failure). Each is uploaded once
+    // and drawn every frame until released; shutdown() releases any left.
+    u32 createSignTexture(const u8* rgba, i32 w, i32 h);
+    void releaseSignTexture(u32 id);
 
     void uploadMesh(ChunkCoord coord, const ChunkMesh& mesh); // queued, uploaded at the next frame
     void removeColumn(ColumnCoord column);
@@ -217,6 +237,9 @@ private:
     void uploadParticles(void* cmd, const vfx::ParticleDrawList& list);
     void drawParticles(void* pass, void* cmd, const FrameView& view, u32 lightCount);
     void releaseParticleResources();
+    bool createSignResources(const vfs::Vfs& vfs);
+    void drawSigns(void* pass, void* cmd, const FrameView& view, u32 lightCount);
+    void releaseSignResources();
     void ensureTargets(u32 w, u32 h); // depth + the HDR scene colour, at the window's size
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
@@ -268,6 +291,8 @@ private:
     SDL_GPUTransferBuffer* m_modelUpload = nullptr;
     SDL_GPUTexture* m_modelTex = nullptr;
     SDL_GPUSampler* m_modelSampler = nullptr;
+    SDL_GPUTexture* m_compositeTex = nullptr;
+    SDL_GPUTransferBuffer* m_compositeUpload = nullptr;
     u32 m_modelAtlasVersion = 0;
     std::unordered_map<u16, GpuPrimMesh> m_primMeshes;
     std::vector<ModelGroup> m_modelGroups; // this frame's draws, by mesh
@@ -279,6 +304,11 @@ private:
     SDL_GPUTexture* m_particleTex = nullptr;
     SDL_GPUSampler* m_particleSampler = nullptr;
     u32 m_particleAdd = 0, m_particleAlpha = 0; // this frame's counts
+    // Signposts (RendererSigns.cpp).
+    SDL_GPUGraphicsPipeline* m_signPipeline = nullptr;
+    SDL_GPUSampler* m_signSampler = nullptr;
+    std::unordered_map<u32, SDL_GPUTexture*> m_signTextures;
+    u32 m_nextSignTexture = 1;
     std::string m_capturePath;
     bool writeCapture(SDL_GPUCommandBuffer* cmd, SDL_GPUTexture* shot, SDL_GPUTexture* swapchain);
     SDL_GPUBuffer* m_cube = nullptr;

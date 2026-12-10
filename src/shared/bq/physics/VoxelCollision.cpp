@@ -103,7 +103,7 @@ std::optional<float> VoxelCollision::waterSurface(float x, float z, float yLo, f
     return std::nullopt;
 }
 
-bool VoxelCollision::climbableWall(const Aabb& body, u8 dir) const
+bool VoxelCollision::climbableWall(const Aabb& body, u8 dir, bool anySolid) const
 {
     if (!m_blocks || dir > 3) return false;
     // The slab just outside the body's `dir` face.
@@ -129,7 +129,7 @@ bool VoxelCollision::climbableWall(const Aabb& body, u8 dir) const
             for (i32 x = x0; x <= x1; ++x)
             {
                 const Voxel v = m_sampler.voxelAt(x, y, z);
-                if (v.isEmpty() || !m_blocks->climbable(v.material())) continue;
+                if (v.isEmpty() || (!anySolid && !m_blocks->climbable(v.material()))) continue;
                 const ShapeGeom g = m_blocks->collisionGeom(v);
                 if (g.empty) continue;
                 const float top = static_cast<float>(y) +
@@ -140,7 +140,7 @@ bool VoxelCollision::climbableWall(const Aabb& body, u8 dir) const
     return false;
 }
 
-std::optional<u8> VoxelCollision::climbDirection(const Aabb& body, const glm::vec3& facing) const
+std::optional<u8> VoxelCollision::climbDirection(const Aabb& body, const glm::vec3& facing, bool anySolid) const
 {
     std::optional<u8> best;
     float bestDot = 0.5f; // cos 60 degrees
@@ -148,7 +148,7 @@ std::optional<u8> VoxelCollision::climbDirection(const Aabb& body, const glm::ve
     {
         const glm::vec3 n = climbDirVector(d);
         const float dot = n.x * facing.x + n.z * facing.z;
-        if (dot >= bestDot - kEps && climbableWall(body, d))
+        if (dot >= bestDot - kEps && climbableWall(body, d, anySolid))
         {
             best = d;
             bestDot = dot;

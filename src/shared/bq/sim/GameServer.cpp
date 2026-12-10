@@ -374,6 +374,7 @@ void GameServer::tick(u64 tickIndex, double now)
         if (p.sim.sprinting() && !p.sim.climbing()) flags |= net::kEntitySprinting;
         if (s.climbing) flags |= net::kEntityClimbing | static_cast<u8>((s.climbDir & 3) << net::kEntityClimbDirShift);
         if (s.jumpLock) flags |= net::kEntityJumpLock;
+        if (s.climbAuto) flags |= net::kEntityAutoClimb;
         ReplicatedEntity r{p.id, s.position, p.sim.yaw, flags, p.name, p.color, &p.appearance};
         if (const Combatant* c = combatantOf(p.id))
         {
@@ -393,6 +394,10 @@ void GameServer::tick(u64 tickIndex, double now)
         r.health = c.healthByte();
         r.state = c.stateBits(now);
         if (cr.windupUntil >= 0.0) r.state |= net::kStateWindup;
+        // Deterministic per-creature seed so all clients composite the exact same mob/NPC look.
+        const u64 realmSeed = m_realms.contains(c.realm) ? m_realms.at(c.realm)->seed : 0ull;
+        r.appearanceSeed = static_cast<u32>((realmSeed * 0x9E3779B97F4A7C15ull) ^ (static_cast<u64>(c.id) * 0xBF58476D1CE4E5B9ull) ^ r.archetype);
+        if (r.appearanceSeed == 0u) r.appearanceSeed = 1u;
         entities.emplace(c.id, std::move(r));
         gridFor(c.realm).insert(c.id, c.position);
     }

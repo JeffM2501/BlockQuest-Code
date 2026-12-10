@@ -8,6 +8,7 @@
 // same item data because the content hash matched at the handshake.
 #include "bq/items/ActionBar.h"
 #include "bq/items/Inventory.h"
+#include "bq/model/AppearanceCatalog.h"
 #include "bq/net/GameMessages.h"
 
 #include <map>
@@ -72,6 +73,7 @@ enum class ActionKind : u8
     DuelRequest = 80,   // strs: player name
     DuelRespond = 81,   // ints: 1 accept / 0 decline
     DuelForfeit = 82,
+    SetLook = 90,       // v14: strs[0] = serialized CharacterLook JSON
 };
 const char* nameOf(ActionKind k);
 
@@ -157,6 +159,7 @@ struct EntityAppearance
     u32 light = 0; // RGBA glow colour, 0 = none
     f32 lightRadius = 0.0f;
     std::vector<AppearanceSlot> slots;
+    std::optional<model::CharacterLook> look; // v14: player layered face/hair/accessory look
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };
 

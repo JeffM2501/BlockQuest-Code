@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 12; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time
+inline constexpr u32 kProtocolVersion = 14; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;

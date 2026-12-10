@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstdio>
@@ -91,6 +92,26 @@ void TownTool::newDocument()
     clearLayout();
     doc.newFile();
     m_problems.clear();
+}
+
+void TownTool::nameNew(const std::string& id)
+{
+    // "snow_village" -> "Snow Village"
+    std::string title;
+    bool upper = true;
+    for (char ch : id)
+    {
+        if (ch == '_' || ch == '-')
+        {
+            title += ' ';
+            upper = true;
+            continue;
+        }
+        title += upper ? static_cast<char>(std::toupper(static_cast<unsigned char>(ch))) : ch;
+        upper = false;
+    }
+    doc.set("id", id);
+    doc.set("name", title);
 }
 
 std::string TownTool::openFile(const std::filesystem::path& file)

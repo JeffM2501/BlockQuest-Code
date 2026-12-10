@@ -63,6 +63,7 @@ void EntityInterpolator::spawn(const net::EntitySpawn& s, double localNow)
     e.level = s.level;
     e.health = s.health;
     e.state = s.state;
+    e.appearanceSeed = s.appearanceSeed;
     e.name = s.name;
     e.color = s.color;
     const double t = m_clockValid ? serverTimeEstimate(localNow) : 0.0;

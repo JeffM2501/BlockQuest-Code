@@ -135,13 +135,18 @@ private:
         bool climbing = false);
     // A model with gear on its sockets; false when the instance budget is full.
     bool appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
-        const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {});
+        const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {}, const model::CharacterLook* charLook = nullptr);
+    void resolveCompositeOverrides(const model::CharacterLook& look, std::vector<model::FaceOverride>& out);
+    void applyLocalLook(const model::CharacterLook& look);
     void appendFirstPerson(FrameView& view);
     // A cast / attack seen on the wire starts the matching clip on the caster.
     void animateCast(const net::CastEvent& e, const AbilityDef* a);
     // A slot picture drawn from the parts' models, in their materials: the UI image's name, or
     // "" when no part has a model (the slot shows its glyph).
     std::string modelIcon(const std::string& key, std::span<const std::pair<const PartDef*, const MaterialDef*>> parts);
+    // The player model's head wearing `look`, drawn on the CPU for the Character window's live
+    // preview: the UI image name, or "" when there is nothing to draw (ClientModels.cpp).
+    std::string lookPortrait(const model::CharacterLook& look);
     // A slot picture loaded from assets:/textures/items/<id>.png (optionally multiplied by `tint`),
     // cached in the UI atlas, or "" when no PNG exists (the slot falls back to its glyph).
     std::string itemIcon(const std::string& id, u32 tint = 0xFFFFFFFFu);
@@ -186,7 +191,8 @@ private:
     bool handleDungeonMessage(net::MessageType type, const net::Packet& p);
     void drawDungeonHud(const FrameView& view);
     // Town signposts (ClientSigns.cpp; docs/TOWNS.md "Signposts"): the town's name on the boards
-    // of its town_sign parts, drawn in perspective onto the board when in view.
+    // of its town_sign parts. Each name is baked into a texture once; the renderer draws it on a
+    // quad on both faces of the board, in the world pass (depth-tested, lit, fogged).
     struct TownSignBoard
     {
         glm::vec3 centre{0.0f}; // middle of the board (between its two faces)
@@ -196,7 +202,9 @@ private:
     };
     std::vector<TownSignBoard> m_signs;
     glm::vec2 m_signsAt{1e9f, 1e9f}; // where m_signs was gathered (gathered again 32 m away)
-    void drawTownSigns(const FrameView& view);
+    std::unordered_map<std::string, u32> m_signTextures; // town name -> Renderer::createSignTexture id
+    std::vector<SignDraw> m_signDraws;                    // this frame's faces (FrameView::signs)
+    void updateTownSigns(FrameView& view);
     // Stage 6A social and economy (ClientSocial.cpp; docs/SOCIAL.md).
     // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions were removed
     // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window and world-space markers.
@@ -396,6 +404,13 @@ private:
     // Stage 7 models (ClientModels.cpp).
     std::unique_ptr<model::ModelLibrary> m_models;
     std::optional<model::ModelAtlas> m_modelAtlas;
+    model::LayerLibrary m_layerLib;
+    model::CompositeAtlasCache m_compositeCache;
+    u64 m_compositeFrame = 0;
+    i32 m_compositeBudget = 16;
+    std::optional<model::CharacterLook> m_localLook;
+    std::vector<model::FaceOverride> m_faceOverridesScratch;
+    std::vector<std::string> m_faceOverrideNamesScratch;
     std::unique_ptr<vfs::FileWatcher> m_modelWatch;
     double m_nextModelPoll = 0.0;
     bool m_useModels = true; // --box-avatars draws the Stage 3 boxes

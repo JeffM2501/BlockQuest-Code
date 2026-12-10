@@ -440,6 +440,34 @@ std::string UiTool::openFile(const std::filesystem::path& file)
     return {};
 }
 
+std::string UiTool::createFile(const std::filesystem::path& file, const std::filesystem::path& from)
+{
+    const std::string name = file.stem().string();
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec) || doc.screen(name)) return "a screen called " + name + " already exists";
+    if (file.parent_path() != m_dir / "screens") return "screens go in " + (m_dir / "screens").generic_string();
+    const edit::UiJson* src = nullptr;
+    if (!from.empty() && !(src = doc.screen(from.stem().string()))) return "no screen " + from.stem().string() + " is open";
+    const edit::UiJson copy = src ? *src : edit::UiJson();
+    if (!doc.addScreen(name)) return "screen names are letters, digits, _ and -";
+    if (src)
+    { // the copy's keys over the blank screen's, then its own name and root id
+        std::vector<std::string> drop;
+        for (const auto& [k, v] : doc.screen(name)->items())
+            if (k != "root" && !copy.contains(k)) drop.push_back(k);
+        for (const auto& k : drop) doc.setScreenKey(name, k, nullptr);
+        for (const auto& [k, v] : copy.items())
+            if (k != "root") doc.setScreenKey(name, k, k == "name" ? edit::UiJson(name) : v);
+        if (copy.contains("root")) doc.replaceNode(name, {}, copy["root"], "Copy screen");
+        doc.setKey(name, {}, "id", name);
+    }
+    if (auto err = writeFileAtomic(file, doc.fileText(name)); !err.empty()) return err;
+    doc.markFileSaved(name);
+    screenFile = name;
+    m_hasSel = false;
+    return {};
+}
+
 std::string UiTool::saveFile(const std::filesystem::path& file)
 {
     const std::filesystem::path dir = file.parent_path().empty() ? m_dir : file.parent_path();

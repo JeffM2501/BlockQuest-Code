@@ -62,7 +62,8 @@ VSOut main(VSIn i)
 
     const uint flags = i.colB.w;
     const bool textured = ((flags >> i.face) & 1u) != 0u;
-    o.textured = (textured ? 1u : 0u) | ((flags >> 24u) & 1u) << 1u; // bit 24 = model::kTexFlagHighlight
+    const uint composite = ((flags >> (25u + i.face)) & 1u) << 2u; // bits 25..30 = model::kTexFlagCompositeBase
+    o.textured = (textured ? 1u : 0u) | (((flags >> 24u) & 1u) << 1u) | composite; // bit 24 = model::kTexFlagHighlight
     o.uv = float2(0.0, 0.0);
     if (textured)
     {

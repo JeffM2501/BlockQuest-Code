@@ -1,22 +1,22 @@
 // Town signposts (docs/TOWNS.md, "Signposts"). Towns place town_sign parts by the roads that lead
 // in; the client writes the town's generated name on both faces of each board. The name never
 // travels: client and server lay out the same towns from the seed, so the client reads it from its
-// own TownPlan. Each glyph is a quad of the ImGui font atlas mapped onto the board's projected
-// corners, so the lettering sits on the board in perspective; a ray from the camera hides it when
-// something stands in front, and it fades out with distance.
+// own TownPlan. Each name is baked once into a texture (a painted panel with the name on it,
+// rasterised from ImGui's font) and the renderer draws it on a quad just off each face of the
+// board, in the world pass: it is depth-tested like the blocks around it, and lit and fogged.
 #include "ClientApp.h"
 
-#include "bq/physics/VoxelCollision.h"
 #include "bq/worldgen/TownPlanner.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <imgui.h>
 
 #include <glm/geometric.hpp>
-#include <glm/vec4.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <unordered_set>
 
 namespace bq::client
 {
@@ -24,28 +24,131 @@ namespace bq::client
 namespace
 {
 
-constexpr float kSignRange = 56.0f;    // lettering drawn within this distance
-constexpr float kFadeFrom = 40.0f;     // ... fading out from here
-constexpr float kGather = 160.0f;      // town plans this close are searched for signs
-constexpr float kRegather = 32.0f;     // gathered again after the camera moves this far
-constexpr float kBakeSize = 48.0f;     // font size the glyphs are rasterised at
-constexpr float kMargin = 0.32f;       // metres of board kept clear around the name
-constexpr float kPanelInset = 0.14f;   // the painted panel behind the name, inside the board's edge
-constexpr float kStroke = 0.022f;      // metres: each glyph is drawn a little to each side (bolder)
+constexpr float kSignRange = 128.0f;      // faces drawn within this distance (fog hides them further out)
+constexpr float kGather = 160.0f;         // town plans this close are searched for signs
+constexpr float kRegather = 32.0f;        // gathered again after the camera moves this far
+constexpr float kBakeSize = 96.0f;        // font size the glyphs are rasterised at
+constexpr float kPixelsPerMetre = 128.0f; // sign texture resolution
+constexpr float kMargin = 0.32f;          // metres of board kept clear around the name
+constexpr float kPanelInset = 0.14f;      // the painted panel, inside the board's edge
+constexpr float kBorder = 0.035f;         // metres: the panel's dark outline
+constexpr float kStroke = 0.022f;         // metres: each glyph is drawn a little to each side (bolder)
+constexpr float kFaceGap = 0.51f;         // the quad's distance from the board's middle (it is 1 m deep)
 // The board in the town_sign stamp: layers 3-4, the whole 5-wide, 1-deep part.
 constexpr int kBoardY = 3, kBoardW = 5, kBoardH = 2;
 
-std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds)
+constexpr std::array<u8, 3> kPanel{226, 206, 160}, kOutline{70, 46, 26}, kInk{40, 26, 16};
+
+// Glyph coverage (0..1) at atlas pixel (x, y), bilinear, clamped to the glyph's own rectangle.
+float atlasCoverage(const ImTextureData& tex, float x, float y, float x0, float y0, float x1, float y1)
 {
-    const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
-    if (clip.w <= 0.1f) return std::nullopt;
-    return ImVec2{(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
+    x = std::clamp(x, x0, x1);
+    y = std::clamp(y, y0, y1);
+    const int ix = static_cast<int>(std::floor(x)), iy = static_cast<int>(std::floor(y));
+    const float fx = x - static_cast<float>(ix), fy = y - static_cast<float>(iy);
+    auto at = [&](int px, int py) -> float
+    {
+        px = std::clamp(px, static_cast<int>(x0), static_cast<int>(x1));
+        py = std::clamp(py, static_cast<int>(y0), static_cast<int>(y1));
+        px = std::clamp(px, 0, tex.Width - 1);
+        py = std::clamp(py, 0, tex.Height - 1);
+        const unsigned char* p = tex.Pixels + (static_cast<size_t>(py) * static_cast<size_t>(tex.Width) + static_cast<size_t>(px)) * static_cast<size_t>(tex.BytesPerPixel);
+        return static_cast<float>(tex.Format == ImTextureFormat_Alpha8 ? p[0] : p[3]) / 255.0f;
+    };
+    const float top = at(ix, iy) * (1.0f - fx) + at(ix + 1, iy) * fx;
+    const float bottom = at(ix, iy + 1) * (1.0f - fx) + at(ix + 1, iy + 1) * fx;
+    return top * (1.0f - fy) + bottom * fy;
+}
+
+// The sign's texture: the painted panel (the board less kPanelInset all round) with its outline and
+// the name centred on it, RGBA8 sRGB, opaque. Empty when ImGui's font has no pixels to read.
+std::vector<u8> bakeSign(const std::string& name, i32& w, i32& h)
+{
+    const float panelW = static_cast<float>(kBoardW) - 2.0f * kPanelInset, panelH = static_cast<float>(kBoardH) - 2.0f * kPanelInset;
+    w = static_cast<i32>(std::lround(panelW * kPixelsPerMetre));
+    h = static_cast<i32>(std::lround(panelH * kPixelsPerMetre));
+    ImFontBaked* baked = ImGui::GetFont()->GetFontBaked(kBakeSize);
+    if (!baked) return {};
+    // Find every glyph first: a glyph found for the first time is rasterised into the atlas.
+    float textW = 0.0f;
+    for (const char ch : name)
+        if (const ImFontGlyph* g = baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(ch)))) textW += g->AdvanceX;
+    const ImTextureData* tex = ImGui::GetIO().Fonts->TexData;
+    if (!tex || !tex->Pixels) return {};
+
+    // Coverage of the name, in texture pixels.
+    const size_t count = static_cast<size_t>(w) * static_cast<size_t>(h);
+    std::vector<float> ink(count, 0.0f);
+    const float lineH = baked->Size;
+    if (textW > 0.0f && lineH > 0.0f)
+    {
+        const float margin = (kMargin - kPanelInset) * kPixelsPerMetre;
+        const float scale = std::min((static_cast<float>(w) - 2.0f * margin) / textW, (static_cast<float>(h) - 2.0f * margin) / lineH); // texture px per font px
+        const float ox = (static_cast<float>(w) - textW * scale) * 0.5f, oy = (static_cast<float>(h) - lineH * scale) * 0.5f;
+        const float stroke = kStroke * kPixelsPerMetre;
+        const std::array<std::array<float, 2>, 5> offsets{{{0.0f, 0.0f}, {-stroke, 0.0f}, {stroke, 0.0f}, {0.0f, -stroke}, {0.0f, stroke}}};
+        const float texW = static_cast<float>(tex->Width), texH = static_cast<float>(tex->Height);
+        float pen = 0.0f;
+        for (const char ch : name)
+        {
+            const ImFontGlyph* g = baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(ch)));
+            if (!g) continue;
+            if (g->Visible && g->X1 > g->X0 && g->Y1 > g->Y0)
+            {
+                // The glyph's texels in the atlas (first and last), and atlas texels per font pixel.
+                const float ax0 = g->U0 * texW, ay0 = g->V0 * texH;
+                const float ax1 = g->U1 * texW - 1.0f, ay1 = g->V1 * texH - 1.0f;
+                const float sx = (g->U1 - g->U0) * texW / (g->X1 - g->X0), sy = (g->V1 - g->V0) * texH / (g->Y1 - g->Y0);
+                const int px0 = std::max(0, static_cast<int>(std::floor(ox + (pen + g->X0) * scale - stroke)) - 1);
+                const int px1 = std::min(w - 1, static_cast<int>(std::ceil(ox + (pen + g->X1) * scale + stroke)) + 1);
+                const int py0 = std::max(0, static_cast<int>(std::floor(oy + g->Y0 * scale - stroke)) - 1);
+                const int py1 = std::min(h - 1, static_cast<int>(std::ceil(oy + g->Y1 * scale + stroke)) + 1);
+                for (int py = py0; py <= py1; ++py)
+                    for (int px = px0; px <= px1; ++px)
+                    {
+                        float c = 0.0f;
+                        for (const auto& o : offsets)
+                        {
+                            const float fx = (static_cast<float>(px) + 0.5f - o[0] - ox) / scale - pen;
+                            const float fy = (static_cast<float>(py) + 0.5f - o[1] - oy) / scale;
+                            if (fx < g->X0 || fx > g->X1 || fy < g->Y0 || fy > g->Y1) continue;
+                            c = std::max(c, atlasCoverage(*tex, ax0 + (fx - g->X0) * sx - 0.5f, ay0 + (fy - g->Y0) * sy - 0.5f, ax0, ay0, ax1, ay1));
+                        }
+                        float& dst = ink[static_cast<size_t>(py) * static_cast<size_t>(w) + static_cast<size_t>(px)];
+                        dst = std::max(dst, c);
+                    }
+            }
+            pen += g->AdvanceX;
+        }
+    }
+
+    std::vector<u8> rgba(count * 4);
+    const float border = kBorder * kPixelsPerMetre;
+    for (int y = 0; y < h; ++y)
+        for (int x = 0; x < w; ++x)
+        {
+            const float edge = std::min(std::min(static_cast<float>(x) + 0.5f, static_cast<float>(w - x) - 0.5f),
+                std::min(static_cast<float>(y) + 0.5f, static_cast<float>(h - y) - 0.5f));
+            const float outline = std::clamp(border - edge + 0.5f, 0.0f, 1.0f);
+            const size_t i = static_cast<size_t>(y) * static_cast<size_t>(w) + static_cast<size_t>(x);
+            const float c = ink[i];
+            for (size_t ch = 0; ch < 3; ++ch)
+            {
+                float v = static_cast<float>(kPanel[ch]) + (static_cast<float>(kOutline[ch]) - static_cast<float>(kPanel[ch])) * outline;
+                v += (static_cast<float>(kInk[ch]) - v) * c;
+                rgba[i * 4 + ch] = static_cast<u8>(std::lround(v));
+            }
+            rgba[i * 4 + 3] = 255;
+        }
+    return rgba;
 }
 
 } // namespace
 
-void ClientApp::drawTownSigns(const FrameView& view)
+void ClientApp::updateTownSigns(FrameView& view)
 {
+    m_signDraws.clear();
+    view.signs = nullptr;
     if (!m_world || m_game.inDungeon) return;
     const glm::vec3 cam = view.cameraPos;
 
@@ -76,75 +179,47 @@ void ClientApp::drawTownSigns(const FrameView& view)
                 }
             }
         }
+        // Textures of towns no longer near are released; they are baked again on the way back.
+        std::unordered_set<std::string> near;
+        for (const auto& s : m_signs) near.insert(s.name);
+        for (auto it = m_signTextures.begin(); it != m_signTextures.end();)
+        {
+            if (near.contains(it->first)) ++it;
+            else
+            {
+                m_renderer.releaseSignTexture(it->second);
+                it = m_signTextures.erase(it);
+            }
+        }
     }
-    if (m_signs.empty()) return;
 
-    const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImDrawList* bg = ImGui::GetBackgroundDrawList();
-    ImFontBaked* baked = ImGui::GetFont()->GetFontBaked(kBakeSize);
-    if (!baked) return;
-    const ImTextureRef atlas = ImGui::GetIO().Fonts->TexRef;
-    const VoxelCollision collision(*m_world, &m_content.blockRegistry);
     const glm::vec3 up{0.0f, 1.0f, 0.0f};
-
+    const float hw = static_cast<float>(kBoardW) * 0.5f - kPanelInset, hh = static_cast<float>(kBoardH) * 0.5f - kPanelInset;
     for (const auto& s : m_signs)
     {
-        if (s.name.empty()) continue;
-        const glm::vec3 toCam = cam - s.centre;
-        const float dist = glm::length(toCam);
-        if (dist > kSignRange || dist < 0.5f) continue;
-        // The face the camera sees; skip it edge-on.
-        glm::vec3 n{s.along.z, 0.0f, -s.along.x};
-        if (glm::dot(n, toCam) < 0.0f) n = -n;
-        if (glm::dot(n, toCam) < 0.12f * dist) continue;
-        const glm::vec3 face = s.centre + n * 0.52f;
-        // Hidden when something solid stands between the camera and the board.
-        const glm::vec3 ray = face - cam;
-        const float rayLen = glm::length(ray);
-        if (auto hit = collision.raycast(cam, ray / rayLen, rayLen, true); hit && hit->distance < rayLen - 0.3f) continue;
-
-        // Read left to right from where the camera stands.
-        const glm::vec3 right = glm::cross(-n, up);
-        float textW = 0.0f;
-        for (const char ch : s.name)
-            if (const ImFontGlyph* g = baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(ch)))) textW += g->AdvanceX;
-        const float lineH = baked->Size;
-        if (textW <= 0.0f || lineH <= 0.0f) continue;
-        const float scale = std::min((s.width - 2.0f * kMargin) / textW, (s.height - 2.0f * kMargin) / lineH); // metres per font pixel
-        const glm::vec3 origin = face - right * (textW * scale * 0.5f) + up * (lineH * scale * 0.5f);
-        const float fade = std::clamp((kSignRange - dist) / (kSignRange - kFadeFrom), 0.0f, 1.0f);
-        const ImU32 ink = IM_COL32(40, 26, 16, static_cast<int>(240.0f * fade));
-
-        // A painted panel behind the name, so the plank seams don't run through the letters.
+        if (s.name.empty() || glm::length(cam - s.centre) > kSignRange) continue;
+        auto tex = m_signTextures.find(s.name);
+        if (tex == m_signTextures.end())
         {
-            const float hw = s.width * 0.5f - kPanelInset, hh = s.height * 0.5f - kPanelInset;
-            const auto c1 = project(view, face - right * hw + up * hh, ds), c2 = project(view, face + right * hw + up * hh, ds);
-            const auto c3 = project(view, face + right * hw - up * hh, ds), c4 = project(view, face - right * hw - up * hh, ds);
-            if (!(c1 && c2 && c3 && c4)) continue;
-            bg->AddQuadFilled(*c1, *c2, *c3, *c4, IM_COL32(226, 206, 160, static_cast<int>(225.0f * fade)));
-            bg->AddQuad(*c1, *c2, *c3, *c4, IM_COL32(70, 46, 26, static_cast<int>(200.0f * fade)), 1.5f);
+            // Baked once per name, the first frame it is in range (0: baking failed; not retried).
+            i32 w = 0, h = 0;
+            const std::vector<u8> rgba = bakeSign(s.name, w, h);
+            tex = m_signTextures.emplace(s.name, rgba.empty() ? 0u : m_renderer.createSignTexture(rgba.data(), w, h)).first;
         }
-
-        float pen = 0.0f;
-        for (const char ch : s.name)
+        if (tex->second == 0) continue;
+        // Both faces; each reads left to right from its own side (the far one is culled).
+        const glm::vec3 n{s.along.z, 0.0f, -s.along.x};
+        for (const glm::vec3 face : {n, -n})
         {
-            const ImFontGlyph* g = baked->FindGlyph(static_cast<ImWchar>(static_cast<unsigned char>(ch)));
-            if (!g) continue;
-            if (g->Visible)
-            {
-                for (const glm::vec2 o : {glm::vec2(-kStroke, 0.0f), glm::vec2(kStroke, 0.0f), glm::vec2(0.0f, kStroke), glm::vec2(0.0f, -kStroke)})
-                {
-                    auto at = [&](float gx, float gy)
-                    { return origin + right * ((pen + gx) * scale + o.x) - up * (gy * scale + o.y); };
-                    const auto p1 = project(view, at(g->X0, g->Y0), ds), p2 = project(view, at(g->X1, g->Y0), ds);
-                    const auto p3 = project(view, at(g->X1, g->Y1), ds), p4 = project(view, at(g->X0, g->Y1), ds);
-                    if (p1 && p2 && p3 && p4)
-                        bg->AddImageQuad(atlas, *p1, *p2, *p3, *p4, {g->U0, g->V0}, {g->U1, g->V0}, {g->U1, g->V1}, {g->U0, g->V1}, ink);
-                }
-            }
-            pen += g->AdvanceX;
+            SignDraw d;
+            d.centre = s.centre + face * kFaceGap;
+            d.right = glm::cross(up, face) * hw; // the reader's right: cross(right, up) is the face
+            d.up = up * hh;
+            d.texture = tex->second;
+            m_signDraws.push_back(d);
         }
     }
+    if (!m_signDraws.empty()) view.signs = &m_signDraws;
 }
 
 } // namespace bq::client

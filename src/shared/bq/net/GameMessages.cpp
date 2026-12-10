@@ -220,6 +220,7 @@ Packet encode(const EntitySpawn& m)
     w.u8v(m.level);
     w.u8v(m.health);
     w.u8v(m.state);
+    w.u32v(m.appearanceSeed);
     return p;
 }
 
@@ -238,6 +239,7 @@ std::optional<EntitySpawn> decodeEntitySpawn(std::span<const u8> p)
     m.level = r->u8v();
     m.health = r->u8v();
     m.state = r->u8v();
+    m.appearanceSeed = r->u32v();
     const bool kindOk = m.kind == EntityKind::Player || (m.kind == EntityKind::Creature && m.archetype != 0);
     if (!finished(*r) || m.id == 0 || !kindOk || m.name.size() > kMaxPlayerNameLength || !finiteVec(m.position))
         return std::nullopt;

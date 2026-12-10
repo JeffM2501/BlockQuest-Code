@@ -396,6 +396,14 @@ void VfxTool::newDocument()
     m_revSeen = ~0ull;
 }
 
+void VfxTool::nameNew(const std::string& id)
+{
+    const std::string effect = "vfx." + id;
+    if (m_selected.empty() || doc.effect(effect) || !doc.renameEffect(m_selected, effect)) return;
+    m_selected = effect;
+    m_revSeen = ~0ull;
+}
+
 std::string VfxTool::openFile(const std::filesystem::path& file)
 {
     std::vector<u8> bytes;

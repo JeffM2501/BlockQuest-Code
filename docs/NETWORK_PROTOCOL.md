@@ -60,7 +60,7 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 | `i24 x`, `i24 z` | 1/32 m, range ±262 km |
 | `i16 y` | 1/32 m, range ±1024 m |
 | `u8 yaw` | 1/256 turn |
-| `u8 flags` | onGround, flying, sprinting; v11: climbing, the wall side (2 bits), jump lock ([CLIMBING.md](CLIMBING.md#network-protocol-v11)) |
+| `u8 flags` | onGround, flying, sprinting; v11: climbing, the wall side (2 bits), jump lock ([CLIMBING.md](CLIMBING.md#network-protocol-v11-v13)); v13: auto-climb |
 | `u8 health` | v6: fraction of max health, 0..255 (0 = dead) |
 | `u8 state` | v6: casting, blocking, dodging, stunned, dead, wind-up (telegraph), in combat; v11: exhausted |
 
@@ -263,3 +263,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 9 | 6B | trades offer part of a stack: (slot, count) pairs in `TradeOffer`, a count per slot in `TradeState`; actions may carry 24 ints |
 | 10 | water | `breath` and `maxBreath` at the end of `SelfVitals` (the snapshot header grows by 2 bytes) |
 | 12 | towns | `WorldTime` (67): the day and night clock |
+| 13 | auto-climb | `kEntityAutoClimb` (entity flags 1 << 7): a climb started by walking into a low wall ([CLIMBING.md](CLIMBING.md#auto-climb-low-walls)) |

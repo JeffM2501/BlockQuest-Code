@@ -44,12 +44,18 @@ void ClientApp::initModels()
         if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
     }
     else if (!err.empty()) BQ_LOG_WARN("model", "model textures: {}", err);
+    std::vector<std::string> layerWarns;
+    m_layerLib.load(m_assets.vfs, &layerWarns);
+    for (const auto& w : layerWarns) BQ_LOG_WARN("model", "appearance layer: {}", w);
+    if (!m_content.appearance.empty() && !m_localLook)
+        m_localLook = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(m_playerName));
 #if !defined(BQ_SHIPPING)
     m_modelWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
     m_modelWatch->watchDirectory("assets:/models", ".bqmodel");
     m_modelWatch->watchDirectory("assets:/animations", ".bqanim");
     m_modelWatch->watchDirectory("assets:/textures/models", ".png");
     m_modelWatch->watchDirectory("assets:/textures/items", ".png");
+    m_modelWatch->watchDirectory("assets:/data/appearance", ".json");
     m_modelWatch->startBackground();
 #endif
 }
@@ -72,6 +78,9 @@ void ClientApp::pollModels(double now)
     {
         if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
     }
+    m_content.appearance.load(m_assets.vfs);
+    m_layerLib.load(m_assets.vfs);
+    m_compositeCache.clear();
     ++m_modelReloads;
     BQ_LOG_INFO("model", "hot reload: {} file(s) changed ({})", changed.size(), changed.front());
 }
@@ -129,14 +138,54 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
     if (!m_animEvents.empty()) playAnimEvents(m_animEvents, pos);
 }
 
+void ClientApp::resolveCompositeOverrides(const model::CharacterLook& look, std::vector<model::FaceOverride>& out)
+{
+    out.clear();
+    m_faceOverrideNamesScratch.clear();
+    if (m_content.appearance.empty() || m_layerLib.count() == 0) return;
+    const auto stacks = m_content.appearance.buildFaceStacks(look);
+    m_faceOverrideNamesScratch.reserve(stacks.size());
+    out.reserve(stacks.size());
+    for (const auto& st : stacks)
+    {
+        auto rect = m_compositeCache.resolve(st, m_layerLib, m_compositeFrame, &m_compositeBudget);
+        if (!rect) continue;
+        m_faceOverrideNamesScratch.push_back(st.nodeName);
+        out.push_back({m_faceOverrideNamesScratch.back(), st.face, *rect, true, true});
+    }
+}
+
+void ClientApp::applyLocalLook(const model::CharacterLook& look)
+{
+    const model::CharacterLook clean = m_content.appearance.empty() ? look : m_content.appearance.sanitize(look);
+    m_localLook = clean;
+    if (m_online && m_net.welcome())
+    {
+        const std::vector<i32> ints = {
+            static_cast<i32>(clean.species), static_cast<i32>(clean.skinColor), static_cast<i32>(clean.hairColor),
+            static_cast<i32>(clean.eyeColor), static_cast<i32>(clean.accentColor), static_cast<i32>(clean.baseSkin),
+            static_cast<i32>(clean.complexion), static_cast<i32>(clean.marking), static_cast<i32>(clean.eyes),
+            static_cast<i32>(clean.brows), static_cast<i32>(clean.mouth), static_cast<i32>(clean.facialHair),
+            static_cast<i32>(clean.hair), static_cast<i32>(clean.accessory), static_cast<i32>(clean.accessory2),
+        };
+        sendAction(net::ActionKind::SetLook, ints, {});
+    }
+}
+
 bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
-    const net::EntityAppearance* look, u32 tint, std::span<const u8> only)
+    const net::EntityAppearance* look, u32 tint, std::span<const u8> only, const model::CharacterLook* charLook)
 {
     const model::Model& body = *ea.anim.model();
     if (m_modelDraw.draws.size() + body.nodes.size() + 48 > kMaxModelInstances) return false;
     const auto& mats = ea.anim.matrices();
     const model::ModelAtlas* atlas = m_modelAtlas ? &*m_modelAtlas : nullptr;
-    model::appendModel(m_modelDraw, body, mats, world, slots, atlas, tint, only);
+    std::span<const model::FaceOverride> overrides;
+    if (charLook)
+    {
+        resolveCompositeOverrides(*charLook, m_faceOverridesScratch);
+        overrides = m_faceOverridesScratch;
+    }
+    model::appendModel(m_modelDraw, body, mats, world, slots, atlas, tint, only, overrides);
     if (!look) return true;
     // Gear parts on the body's sockets, in the crafted material's colour.
     const ItemDatabase& db = m_content.items;
@@ -246,6 +295,41 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
     }
     m_modelIcons[key] = name;
     return name;
+}
+
+std::string ClientApp::lookPortrait(const model::CharacterLook& look)
+{
+    if (!m_useModels || m_content.appearance.empty()) return {};
+    if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 1024);
+    if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
+    const model::Model* body = m_models->model(m_content.config.playerModel);
+    if (!body) return {};
+    // The head and whatever hangs from it.
+    std::vector<u8> only(body->nodes.size(), 0);
+    for (size_t i = 0; i < body->nodes.size(); ++i)
+    {
+        const i32 parent = body->nodes[i].parent;
+        only[i] = body->nodes[i].name == "head" || (parent >= 0 && static_cast<size_t>(parent) < i && only[static_cast<size_t>(parent)]);
+    }
+    // Each face the look paints, composited as the GPU atlas would hold it.
+    const auto stacks = m_content.appearance.buildFaceStacks(look);
+    std::vector<std::vector<u8>> pixels(stacks.size());
+    std::vector<model::IconFaceImage> faces;
+    faces.reserve(stacks.size());
+    for (size_t i = 0; i < stacks.size(); ++i)
+        if (model::compositeLayers(stacks[i].ops, m_layerLib, model::kCompositeTexSize, pixels[i]))
+            faces.push_back({stacks[i].nodeName, stacks[i].face, pixels[i].data(), model::kCompositeTexSize});
+    model::IconPart part;
+    part.model = body;
+    part.slotColors = body->slotColors;
+    part.faceImages = faces;
+    part.only = only;
+    constexpr i32 kPortraitSize = 128;
+    const auto image = model::renderModelIcon(std::span<const model::IconPart>(&part, 1), kPortraitSize, model::IconView::Portrait,
+        m_modelAtlas ? &*m_modelAtlas : nullptr);
+    if (image.empty() || !m_ui.setImagePixels("char_portrait", kPortraitSize, kPortraitSize, image.data())) return {};
+    return "char_portrait";
 }
 
 std::string ClientApp::itemIcon(const std::string& id, u32 tint)

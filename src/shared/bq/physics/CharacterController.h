@@ -11,6 +11,9 @@
 //   jumping); move up / down / sideways on it with no gravity, pull up over its top edge, and let
 //   go by releasing jump, pressing the fly-down key, or when `canClimb` goes false (exhausted).
 //   After a climb ends, jump must be released before it jumps or grabs again.
+// - Auto-climb: walking into a wall (any solid block) of one or two blocks (top up to `autoClimbHeight`
+//   above the feet, with room on top) climbs it and pulls up while the player keeps pushing into
+//   it, without pressing jump.
 // - Water (docs/WATER.md): more than half the body under water swims (no gravity, buoyant,
 //   Space rises, the fly-down key dives, a bank up to 1 m can be climbed out of); less wades
 //   (slower).
@@ -45,6 +48,9 @@ struct CharacterParams
     float climbSideSpeed = 1.5f;
     float mantleHeight = 1.1f;    // pull up over a wall top this far above the feet
     float mantleReach = 0.4f;     // and this far forward onto it
+    float autoClimbHeight = 2.05f; // walking into a wall this high (or lower) climbs it
+    float autoClimbSpeed = 3.5f;   // m/s up the wall
+    float autoClimbMantle = 0.4f;  // pull up once the top is this close above the feet
 };
 
 inline constexpr u8 kClimbRegrabSteps = 10; // steps after letting go before a wall can be grabbed again
@@ -69,6 +75,7 @@ struct CharacterState
     u8 climbCooldown = 0;     // steps until a wall may be grabbed again
     bool climbMoving = false; // moved on the wall last step (costs more stamina than hanging)
     bool jumpLock = false;    // a climb ended with jump held: no jumping or grabbing until it's released
+    bool climbAuto = false;   // the climb was started by walking into a low wall (not by jump)
 };
 
 // Fraction (0..1) of a character standing at `feet` that is under water.

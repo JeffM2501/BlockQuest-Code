@@ -79,7 +79,7 @@ Every control is listed in [TOOLS_EDITOR.md](TOOLS_EDITOR.md).
 
 ### Rules
 
-- **16 × 16 px PNG, RGBA, sRGB, straight alpha.** Other sizes are skipped with a warning.
+- **64 × 64 px PNG, RGBA, sRGB, straight alpha.** Other sizes are skipped with a warning.
 - **The id** is the path under `assets/textures/blocks/` without `.png`, for example `slate`,
   `grass_top` or `plants/dandelion`. Subfolders are fine.
 - **Tile seamlessly.** Big faces repeat one tile across many blocks. Keep important detail off the
@@ -114,7 +114,7 @@ The other block fields (`solid`, shapes, light, gathering) are in
 
 ### Step by step: the slate block
 
-1. Paint `slate_top.png`, the top with a cleft pattern, 16 × 16 px. The side, `slate.png` (laid
+1. Paint `slate_top.png`, the top with a cleft pattern, 64 × 64 px. The side, `slate.png` (laid
    courses), was already in the art pack and unused, so the top was painted in its palette. Check
    `assets/textures/blocks/` before painting: saving over a file of the same name replaces it.
 2. Save it in `assets/textures/blocks/`.
@@ -501,7 +501,7 @@ named after the moment it plays: `ability.meteor.area`, `status.burning`, `block
 ## 7. Checklists
 
 **Before pushing a block texture:**
-- 16 × 16 px PNG in `assets/textures/blocks/`, tiling cleanly.
+- 64 × 64 px PNG in `assets/textures/blocks/`, tiling cleanly.
 - The block's `textures` names it, and a running client shows it (no checker).
 - `scripts\run_tests.ps1` passes. "Real block textures decode and pack" covers every mapping.
 

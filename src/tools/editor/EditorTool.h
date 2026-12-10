@@ -13,6 +13,8 @@
 #include <map>
 #include <set>
 #include <string>
+#include <string_view>
+#include <vector>
 
 namespace bq::client
 {
@@ -111,8 +113,34 @@ public:
         return false;
     }
 
+    // ---- New file (the Files panel's New button, docs/TOOLS_EDITOR.md)
+    // What a new file is ("stamp", "screen") in the dialog's title and button.
+    virtual const char* newKind() const { return name(); }
+    // Where a new file called `name` (letters, digits, _ and -, '/' for a subfolder) goes.
+    virtual std::filesystem::path newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const
+    {
+        return folder(p) / (name + extension());
+    }
+    // Files a new one can start as a copy of (empty: blank only).
+    virtual std::vector<std::filesystem::path> newTemplates(const vfs::WorkspacePaths& p) const;
+    // Makes `file` on disk and opens it: blank, or a copy of `from` named after the new file.
+    // Error, empty on success (then nothing is open from `from`: path is cleared).
+    virtual std::string createFile(const std::filesystem::path& file, const std::filesystem::path& from);
+    // Gives a new or copied document the new file's name (its id, clip name...).
+    virtual void nameNew(const std::string& id) { (void)id; }
+    // True when New adds to the open document (the UI tab's screens) rather than replacing it,
+    // so unsaved changes need no question first.
+    virtual bool newKeepsDocument() const { return false; }
+
     std::filesystem::path path; // the open file; empty = untitled
 };
+
+// Files under `root` whose names end with `ext`, sorted.
+std::vector<std::filesystem::path> listFiles(const std::filesystem::path& root, std::string_view ext);
+// A file's name without the tool's extension ("ruin" for "ruin.stamp.json").
+std::string baseName(const std::filesystem::path& file, std::string_view ext);
+// A new-file name: letters, digits, _ and -, with '/' between folders; no empty parts.
+bool validNewName(const std::string& name);
 
 // Document-backed boilerplate: undo / redo / dirty forward to `doc`.
 template <class Doc>

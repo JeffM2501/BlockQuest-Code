@@ -64,6 +64,7 @@ enum EntityFlag : u8
     kEntityClimbing = 1 << 3, // v11 (docs/CLIMBING.md); the wall side is in kEntityClimbDirMask
     kEntityClimbDirMask = 3 << 4,
     kEntityJumpLock = 1 << 6, // v11: CharacterState::jumpLock (for prediction replays)
+    kEntityAutoClimb = 1 << 7, // v13: CharacterState::climbAuto (a climb started by walking into a low wall)
 };
 inline constexpr int kEntityClimbDirShift = 4;
 
@@ -132,6 +133,7 @@ struct EntitySpawn
     u8 level = 1;
     u8 health = 255;
     u8 state = 0;
+    u32 appearanceSeed = 0; // v14: deterministic layered face/hair/accessory seed for mobs & NPCs
 };
 
 struct EntityDespawn

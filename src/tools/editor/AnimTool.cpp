@@ -69,6 +69,22 @@ std::filesystem::path AnimTool::suggestedPath(const vfs::WorkspacePaths& p) cons
     return folder(p) / (m_modelId.empty() ? std::string("untitled") : m_modelId) / (doc.state().name + ".bqanim");
 }
 
+std::filesystem::path AnimTool::newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const
+{
+    if (name.find('/') != std::string::npos || m_modelId.empty()) return folder(p) / (name + extension());
+    return folder(p) / m_modelId / (name + extension());
+}
+
+std::string AnimTool::createFile(const std::filesystem::path& file, const std::filesystem::path& from)
+{
+    if (auto err = EditorTool::createFile(file, from); !err.empty()) return err;
+    // As openFile: a clip in animations/<model>/ plays on that model.
+    const std::string dir = file.parent_path().filename().string();
+    if (dir != "animations" && dir != m_modelId) m_pendingModel = dir;
+    time = 0.0f;
+    return {};
+}
+
 void AnimTool::newDocument()
 {
     doc.newClip("idle", 1.0f, true);
@@ -110,6 +126,8 @@ void AnimTool::applyOptions(const CommandLine& cli)
     if (auto n = cli.get("select")) m_pendingSelect = *n;
     if (cli.has("curves")) m_curves = true;
     if (cli.has("onion")) m_onion = true;
+    if (auto g = cli.get("gltf")) m_import.pendingFile = *g;
+    if (auto a = cli.get("gltf-anim")) m_import.pendingAnim = *a;
 }
 
 void AnimTool::setModel(model::Model m, std::string id)
@@ -294,6 +312,7 @@ void AnimTool::buildScene(EditorContext& ctx, client::FrameView& view)
     std::vector<glm::mat4> mats;
     model::evaluate(m_model, &pose, mats);
     model::appendModel(m_draw, m_model, mats, glm::mat4(1.0f), m_model.slotColors, ctx.textures ? &ctx.textures->atlas : nullptr);
+    m_import.appendSkeleton(m_draw, *this);
     view.models = &m_draw;
 }
 
@@ -373,6 +392,7 @@ void AnimTool::drawPanels(EditorContext& ctx)
     drawKeyPanel(ctx);
     drawEventsPanel(ctx);
     drawTimeline(ctx);
+    m_import.draw(ctx, *this);
 }
 
 void AnimTool::drawClipPanel(EditorContext& ctx)
@@ -410,6 +430,9 @@ void AnimTool::drawClipPanel(EditorContext& ctx)
             ImGui::EndCombo();
         }
         ImGui::TextDisabled("Clips bind by node name, so any model with these names plays them.");
+        if (ImGui::Button("Import from glTF...")) m_import.open = true;
+        ImGui::SameLine();
+        ImGui::TextDisabled("retarget a .glb's animations onto this model");
         const auto binding = model::bindClip(c, m_model);
         if (binding.missing.empty()) ImGui::TextColored(ImVec4(0.5f, 0.85f, 0.5f, 1.0f), "Every track finds its node on %s.", m_modelId.c_str());
         else
@@ -658,17 +681,17 @@ void AnimTool::drawTimeline(EditorContext& ctx)
             playing = false;
         }
 
+        // The playhead: on the ruler in this window's draw list, and over the rows in the rows
+        // child's own list (drawn last there, so it sits on the keys but under other windows).
+        const float px = left + time * pps;
+        const ImU32 playhead = IM_COL32(255, 80, 80, 255);
+        dl->AddLine(ImVec2(px, origin.y), ImVec2(px, origin.y + kRulerH), playhead, 2.0f);
         ImGui::BeginChild("##tlrows", ImVec2(0, 0), ImGuiChildFlags_None);
         if (m_curves) drawCurves(ctx, left, pps);
         else drawDopeSheet(ctx, left, pps);
+        const ImVec2 rowsPos = ImGui::GetWindowPos();
+        ImGui::GetWindowDrawList()->AddLine(ImVec2(px, rowsPos.y), ImVec2(px, rowsPos.y + ImGui::GetWindowHeight()), playhead, 2.0f);
         ImGui::EndChild();
-
-        // The playhead over everything.
-        const float px = left + time * pps;
-        ImDrawList* fg = ImGui::GetForegroundDrawList();
-        fg->PushClipRect(ImGui::GetWindowPos(), ImVec2(ImGui::GetWindowPos().x + ImGui::GetWindowWidth(), ImGui::GetWindowPos().y + ImGui::GetWindowHeight()), true);
-        fg->AddLine(ImVec2(px, origin.y), ImVec2(px, ImGui::GetWindowPos().y + ImGui::GetWindowHeight()), IM_COL32(255, 80, 80, 255), 2.0f);
-        fg->PopClipRect();
     }
     ImGui::End();
 }

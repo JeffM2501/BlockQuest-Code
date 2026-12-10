@@ -387,6 +387,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ChooseSpec:
         case net::ActionKind::SetLevel:
         case net::ActionKind::ResetClass:
+        case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
         case net::ActionKind::LeaveInstance:
             if (realmOf(p).overworld()) return {a.requestId, false, "You're not in a dungeon"};
@@ -490,6 +491,7 @@ void GameServer::syncPlayerItems(Player& p)
         }
 
         auto look = net::appearanceOf(p.id, p.inv, playerGlow(p.inv, db), static_cast<f32>(p.stats["light_radius"]));
+        look.look = p.look;
         if (look != p.appearanceData || p.appearance.empty())
         {
             p.appearanceData = std::move(look);

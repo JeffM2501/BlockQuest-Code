@@ -23,6 +23,7 @@ public:
     std::filesystem::path folder(const vfs::WorkspacePaths& p) const override { return p.assetsRoot / "models"; }
     std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override { return folder(p) / "untitled.bqmodel"; }
     void newDocument() override;
+    const char* newKind() const override { return "model"; }
     std::string openFile(const std::filesystem::path& file) override;
     std::string saveFile(const std::filesystem::path& file) override;
     void drawPanels(EditorContext& ctx) override;

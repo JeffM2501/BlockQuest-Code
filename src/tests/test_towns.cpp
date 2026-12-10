@@ -2,7 +2,8 @@
 // layout sandbox is closed and deterministic, layouts are the same however the world is queried,
 // parts never overlap and keep ordinary POIs out, every required district is built, the parts'
 // voxels reach generated chunks on levelled ground, a mountain hold can be walked through, and its
-// gate sits in a hill (ctx.mound) with a clear way in.
+// gate sits in a hill (ctx.mound) with a clear way in, and a walled town's rampart walk goes all the
+// way round with no step over 2 blocks.
 #include <doctest.h>
 
 #include "TestWorld.h"
@@ -16,11 +17,13 @@
 
 #include <algorithm>
 #include <cmath>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 
 using namespace bq;
 
@@ -557,4 +560,108 @@ TEST_CASE("towns: streets are graded smooth: no step over half a block per metre
                 CHECK(worst <= 0.5f);
             }
         }
+}
+
+TEST_CASE("towns: a walled town's rampart walk goes all the way round, with no step over 2 blocks")
+{
+    // Cells a player can stand in on top of the ring (wall pieces, gatehouses, corner towers):
+    // solid underfoot, room for head and body, at or above the walk's layer. Two such cells side
+    // by side are joined when one is at most 2 above the other, so a walker climbs it without a
+    // jump. Every place where two ring pieces touch must be crossed by such a join, and when the
+    // ring has no breach the whole walk is one piece.
+    const BlockRegistry& blocks = content().blockRegistry;
+    int towns = 0, joins = 0, steps = 0;
+    for (u64 seed : {31ull, 32ull, 33ull, 34ull})
+    {
+        OneTownWorld w("walled_town", seed);
+        for (const auto& plan : w.nearest(2))
+        {
+            if (!plan->ok()) continue;
+            CAPTURE(seed);
+            CAPTURE(plan->site.centerX);
+            CAPTURE(plan->site.centerZ);
+            std::vector<const PlacedStamp*> ring;
+            for (const auto& p : plan->parts)
+                if (p.stamp->meta.town && p.stamp->meta.town->district == "wall") ring.push_back(&p);
+            if (ring.size() < 8) continue;
+            ++towns;
+            GenSource src(*w.gen);
+            auto solid = [&](i32 x, i32 y, i32 z)
+            {
+                const Voxel v = src.voxelAt(x, y, z);
+                return !v.isEmpty() && blocks.solid(v.material());
+            };
+            std::map<std::tuple<i32, i32, i32>, size_t> cells; // standing cell -> its ring piece
+            for (size_t i = 0; i < ring.size(); ++i)
+            {
+                const PlacedStamp& p = *ring[i];
+                for (i32 z = p.minZ; z < p.minZ + p.sizeZ; ++z)
+                    for (i32 x = p.minX; x < p.minX + p.sizeX; ++x)
+                        for (i32 y = p.groundY + 6; y <= p.baseY() + p.stamp->meta.size.y + 1; ++y)
+                            if (solid(x, y - 1, z) && !solid(x, y, z) && !solid(x, y + 1, z)) cells[{x, y, z}] = i;
+            }
+            // Union-find over the cells; pieces joined by a crossing are recorded.
+            std::map<std::tuple<i32, i32, i32>, std::tuple<i32, i32, i32>> parent;
+            std::function<std::tuple<i32, i32, i32>(std::tuple<i32, i32, i32>)> find = [&](std::tuple<i32, i32, i32> c)
+            {
+                auto it = parent.find(c);
+                if (it == parent.end() || it->second == c) return c;
+                return it->second = find(it->second);
+            };
+            std::set<std::pair<size_t, size_t>> crossed;
+            for (const auto& [c, piece] : cells)
+            {
+                const auto [x, y, z] = c;
+                for (const auto [dx, dz] : {std::pair{1, 0}, std::pair{0, 1}})
+                    for (i32 dy = -2; dy <= 2; ++dy)
+                    {
+                        auto n = cells.find({x + dx, y + dy, z + dz});
+                        if (n == cells.end()) continue;
+                        parent[find(c)] = find(n->first);
+                        if (n->second != piece)
+                        {
+                            crossed.insert(std::minmax(piece, n->second));
+                            if (dy != 0) ++steps;
+                        }
+                    }
+            }
+            // Every two ring pieces that touch side by side are crossed on the walk.
+            auto touch = [](const PlacedStamp& a, const PlacedStamp& b)
+            {
+                const bool xTouch = a.minX + a.sizeX == b.minX || b.minX + b.sizeX == a.minX;
+                const bool zTouch = a.minZ + a.sizeZ == b.minZ || b.minZ + b.sizeZ == a.minZ;
+                const bool xOverlap = a.minX < b.minX + b.sizeX && b.minX < a.minX + a.sizeX;
+                const bool zOverlap = a.minZ < b.minZ + b.sizeZ && b.minZ < a.minZ + a.sizeZ;
+                return (xTouch && zOverlap) || (zTouch && xOverlap);
+            };
+            std::vector<size_t> group(ring.size());
+            for (size_t i = 0; i < ring.size(); ++i) group[i] = i;
+            std::function<size_t(size_t)> root = [&](size_t i) { return group[i] == i ? i : group[i] = root(group[i]); };
+            for (size_t i = 0; i < ring.size(); ++i)
+                for (size_t j = i + 1; j < ring.size(); ++j)
+                    if (touch(*ring[i], *ring[j]))
+                    {
+                        group[root(i)] = root(j);
+                        ++joins;
+                        CHECK_MESSAGE(crossed.contains({i, j}), ring[i]->stamp->meta.id << " at " << ring[i]->minX << "," << ring[i]->minZ << " (y " << ring[i]->groundY
+                                                                                        << ") to " << ring[j]->stamp->meta.id << " at " << ring[j]->minX << "," << ring[j]->minZ
+                                                                                        << " (y " << ring[j]->groundY << ")");
+                    }
+            // No breach: one walk from every piece to every other.
+            bool whole = true;
+            for (size_t i = 1; i < ring.size(); ++i) whole = whole && root(i) == root(0);
+            if (whole)
+            {
+                std::map<std::tuple<i32, i32, i32>, size_t> sizes;
+                for (const auto& [c, piece] : cells) ++sizes[find(c)];
+                const auto biggest = std::max_element(sizes.begin(), sizes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+                std::set<size_t> reached;
+                for (const auto& [c, piece] : cells)
+                    if (find(c) == biggest) reached.insert(piece);
+                CHECK(reached.size() == ring.size());
+            }
+        }
+    }
+    MESSAGE(towns << " walled towns, " << joins << " joins, " << steps << " step crossings");
+    CHECK(towns >= 3);
 }

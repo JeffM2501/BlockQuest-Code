@@ -49,6 +49,15 @@ std::string AnimDocument::open(std::span<const u8> bytes)
     return {};
 }
 
+bool AnimDocument::replace(Clip c, u64 mergeKey)
+{
+    if (!validate(c).empty()) return false;
+    for (auto& t : c.tracks) sortTrack(t);
+    sortEvents(c);
+    edit("Replace clip", mergeKey) = std::move(c);
+    return true;
+}
+
 i32 AnimDocument::findTrack(std::string_view node, Channel c) const
 {
     const auto& t = state().tracks;

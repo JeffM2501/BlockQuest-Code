@@ -111,7 +111,8 @@ the Cooker and the tests:
    database, with the same rule (`progression`, `classes`, `abilities`, `statuses`, `creatures`,
    `spawn_tables`).
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
-6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts)
+6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts),
+   then `data/appearance/layers.json` (character looks; optional)
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash
@@ -872,6 +873,24 @@ Editor's Town tab to edit types and see layouts; `--spawn-town <type>` starts be
 `water` settings in `world.json` and the biomes' `lake_weight` and `stream_weight` (8.2). In
 stamps, water is placed like any block; keep it walled in, or the Problems panel warns that it
 will spill. Flow, swimming and breath are in [WATER.md](WATER.md).
+
+**Character looks** (`assets/data/appearance/layers.json`): the parts a player picks in the
+Character window (P) to make a face, layered onto their model's faces. The file is optional; with
+none, models keep their own textures.
+- `target_faces` names the model faces that layers paint on: an id (`head_front`), the model
+  `node` and its `face` (0–5: +X −X +Y −Y +Z −Z).
+- `species.<id>` (today `humanoid`) has the colour palettes (`skin_palette`, `hair_palette`,
+  `eye_palette`, `accent_palette`, `#RRGGBB`) and the part lists: `base_skin`, `complexion`,
+  `marking`, `eyes`, `brows`, `mouth`, `facial_hair`, `hair`, `accessory`.
+- A part is `{id, name, tint, faces}`. `tint` is `skin`, `hair`, `eye`, `accent` or none.
+  `faces` maps a target face to a texture under `assets/textures/models/` without `.png`
+  (`layers/hair/bangs_front`), or to `{base, tintable, tint}` when part of it keeps its own
+  colour (an eye's white) and part takes the tint.
+- Layers are composited bottom to top in the list order above (the look has two accessory
+  slots); tinted textures take the chosen colour. A part or face may set `blend` (`multiply`,
+  `additive`; default drawn over). The server checks a look against this file before it keeps
+  it. In Dev the client
+  reloads the file when it changes.
 
 **UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
 binds to game state. They hot-reload in Dev. See [GAME_UI.md](GAME_UI.md).

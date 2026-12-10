@@ -18,7 +18,9 @@
 
 #include <glm/geometric.hpp>
 
+#include <algorithm>
 #include <deque>
+#include <utility>
 
 using namespace bq;
 
@@ -422,4 +424,242 @@ TEST_CASE("Protocol v11: the climbing and exhausted bits ride in the snapshot; t
     in.state = net::kStateDead;
     CHECK(model::chooseBase(in).role == model::ClipRole::Death);
     CHECK(model::clipRoleName(model::ClipRole::Climb) == "climb");
+}
+
+namespace
+{
+
+// A floor (top at y = 0) and, north of the origin, a deep block of `height` cells of `material`
+// (cells x = -3..3, z = -10..-3: its face at z = -2), optionally with a ceiling cell over the
+// start at y = `ceiling`.
+struct LowWall
+{
+    BlockRegistry blocks{parseBlockDefs(kClimbBlocks).items};
+    test::GridSampler grid;
+    LowWall(int height, u16 material = 1, int ceiling = -100)
+    {
+        for (i32 x = -10; x <= 10; ++x)
+            for (i32 z = -10; z <= 10; ++z) grid.set(x, -1, z, Voxel::make(1));
+        for (i32 x = -3; x <= 3; ++x)
+            for (i32 z = -10; z <= -3; ++z)
+                for (i32 y = 0; y < height; ++y) grid.set(x, y, z, Voxel::make(material));
+        if (ceiling > -100)
+            for (i32 x = -1; x <= 1; ++x)
+                for (i32 z = -2; z <= 0; ++z) grid.set(x, ceiling, z, Voxel::make(1));
+    }
+    VoxelCollision world() const { return VoxelCollision(grid, &blocks); }
+};
+
+CharacterState nearLowWall()
+{
+    CharacterState s;
+    s.position = {0.5f, 0.0f, -1.2f}; // half a metre short of the face
+    s.onGround = true;
+    return s;
+}
+
+CharacterInput walkNorth(bool canClimb = true)
+{
+    CharacterInput in;
+    in.yaw = 0.0f;
+    in.move = {0.0f, 1.0f};
+    in.canClimb = canClimb;
+    return in;
+}
+
+} // namespace
+
+TEST_CASE("Auto-climb: walking into a one or two block wall climbs it and pulls up on top, climbable or not")
+{
+    for (const auto& [height, material] : {std::pair{1, u16{1}}, std::pair{2, u16{1}}, std::pair{1, u16{2}}, std::pair{2, u16{2}}})
+    {
+        CAPTURE(height);
+        CAPTURE(material); // 2 = planks: can't be grabbed with jump, but a low wall still auto-climbs
+        LowWall wall(height, material);
+        const auto world = wall.world();
+        CharacterState s = nearLowWall();
+        bool sawAuto = false, sawMoving = false;
+        int steps = 0;
+        for (; steps < 120 && s.position.y < static_cast<float>(height) - 1e-3f; ++steps)
+        {
+            stepCharacter(s, walkNorth(), kDt, world);
+            sawAuto |= s.climbing && s.climbAuto;
+            sawMoving |= s.climbMoving; // pays climbing stamina
+        }
+        CHECK(sawAuto);
+        CHECK(sawMoving);
+        CHECK(s.position.y == doctest::Approx(static_cast<float>(height)));
+        CHECK_FALSE(s.climbing);
+        CHECK_FALSE(s.climbAuto);
+        // Quick: a two block wall takes about half a second from first touching it.
+        CHECK(steps * kDt < 0.15f + static_cast<float>(height) * 0.35f);
+        s = run(world, s, walkNorth(), 0.5f);
+        CHECK(s.onGround);
+        CHECK(s.position.y == doctest::Approx(static_cast<float>(height)));
+        CHECK(s.position.z < -3.0f); // walked on along the top
+    }
+}
+
+TEST_CASE("Auto-climb: not up three blocks, without stamina, under a low ceiling, or when jumping")
+{
+    auto blockedAt = [](const LowWall& wall, CharacterInput in)
+    {
+        const auto world = wall.world();
+        CharacterState s = nearLowWall();
+        bool climbed = false;
+        for (int i = 0; i < 90; ++i)
+        {
+            stepCharacter(s, in, kDt, world);
+            climbed |= s.climbAuto;
+        }
+        CHECK_FALSE(climbed);
+        return s;
+    };
+    {
+        const CharacterState s = blockedAt(LowWall(3), walkNorth());
+        CHECK(s.position.y == doctest::Approx(0.0f));
+        CHECK(s.position.z < -1.6f); // stopped at the face
+    }
+    CHECK(blockedAt(LowWall(3, 2), walkNorth()).position.y == doctest::Approx(0.0f));  // planks, three high
+    CHECK(blockedAt(LowWall(2), walkNorth(false)).position.y == doctest::Approx(0.0f)); // exhausted / creatures
+    CHECK(blockedAt(LowWall(1, 1, 2), walkNorth()).position.y == doctest::Approx(0.0f)); // no room to rise
+    // Walking past it, more than 60 degrees off its face, doesn't climb it.
+    CharacterInput along = walkNorth();
+    along.move = {1.0f, 0.3f};
+    blockedAt(LowWall(1), along);
+    // Holding jump at the wall is the ordinary grab, not an auto-climb.
+    CharacterInput jump = walkNorth();
+    jump.jump = true;
+    blockedAt(LowWall(2), jump);
+}
+
+TEST_CASE("Auto-climb: letting go of forward drops off; pressing jump turns it into an ordinary climb")
+{
+    LowWall wall(2);
+    const auto world = wall.world();
+    CharacterState s = nearLowWall();
+    for (int i = 0; i < 60 && !(s.climbAuto && s.position.y > 0.3f); ++i) stepCharacter(s, walkNorth(), kDt, world);
+    REQUIRE(s.climbAuto);
+    const CharacterState mid = s;
+
+    CharacterInput idle;
+    idle.canClimb = true;
+    s = run(world, s, idle, 0.5f);
+    CHECK_FALSE(s.climbing);
+    CHECK_FALSE(s.climbAuto);
+    CHECK(s.onGround);
+    CHECK(s.position.y == doctest::Approx(0.0f));
+
+    CharacterInput hang = idle;
+    hang.jump = true;
+    s = run(world, mid, hang, 0.25f);
+    CHECK(s.climbing);
+    CHECK_FALSE(s.climbAuto);
+    CHECK(s.position.y == doctest::Approx(mid.position.y)); // hanging: no auto rise any more
+}
+
+TEST_CASE("Protocol v13: prediction replays an auto-climb exactly from the kEntityAutoClimb bit")
+{
+    CHECK(net::kProtocolVersion >= 13);
+    LowWall wall(2);
+    const auto world = wall.world();
+    const CharacterParams params;
+    sim::PlayerSimConfig cfg;
+    const CharacterState start = nearLowWall();
+    sim::PlayerSim server;
+    server.state = start;
+    sim::Predictor client;
+    client.reset(start);
+
+    std::deque<std::pair<double, net::InputBatch>> up;
+    std::deque<std::pair<double, net::Snapshot>> down;
+    constexpr double kLatency = 0.06;
+    double now = 0.0, nextTick = 0.0, nextCmd = 0.0;
+    bool sawAuto = false;
+    while (now < 2.0)
+    {
+        if (now >= nextCmd)
+        {
+            nextCmd += sim::kInputStep;
+            net::InputCommand c;
+            c.yaw = net::quantizeYaw16(0.0f);
+            c.moveY = now < 1.2 ? 127 : 0;
+            client.addCommand(c, world, params, false);
+            up.push_back({now + kLatency, client.batch(6)});
+        }
+        while (!up.empty() && up.front().first <= now)
+        {
+            server.receive(up.front().second, now);
+            up.pop_front();
+        }
+        if (now >= nextTick)
+        {
+            nextTick += 0.05;
+            server.tick(world, true, now, cfg);
+            sawAuto |= server.state.climbAuto;
+            net::Snapshot snap;
+            snap.lastInputSeq = server.lastAppliedSeq();
+            snap.selfPosition = server.state.position;
+            snap.selfVelocity = server.state.velocity;
+            u8 f = server.state.onGround ? net::kEntityOnGround : 0;
+            if (server.state.climbing) f |= net::kEntityClimbing | static_cast<u8>(server.state.climbDir << net::kEntityClimbDirShift);
+            if (server.state.jumpLock) f |= net::kEntityJumpLock;
+            if (server.state.climbAuto) f |= net::kEntityAutoClimb;
+            snap.selfFlags = f;
+            auto back = net::decodeSnapshot(net::encode(snap));
+            REQUIRE(back);
+            down.push_back({now + kLatency, *back});
+        }
+        while (!down.empty() && down.front().first <= now)
+        {
+            const net::Snapshot& snap = down.front().second;
+            client.reconcile(snap.selfPosition, snap.selfVelocity, snap.selfFlags, snap.lastInputSeq, world, params, false, &snap.self);
+            down.pop_front();
+        }
+        client.decay(0.004f);
+        now += 0.004;
+    }
+    CHECK(sawAuto);
+    CHECK(server.state.position.y == doctest::Approx(2.0f));
+    CHECK(glm::length(client.state().position - server.state.position) < 0.01f);
+    CHECK(client.stats().snaps == 0);
+}
+
+TEST_CASE("Auto-climb: running along a town rampart of non-climbable bricks climbs its one and two block steps")
+{
+    // A rampart like the town wall parts (assets/stamps/towns/wall_*): 3 cells wide (x = -1..1),
+    // running north, solid bricks up to a walkway whose top rises 1 then 2 blocks, with merlons on
+    // the outer rows every other cell. Bricks (planks here) aren't climbable.
+    BlockRegistry blocks{parseBlockDefs(kClimbBlocks).items};
+    test::GridSampler grid;
+    auto walkwayTop = [](i32 z)
+    { return z > -6 ? 7 : z > -12 ? 8 :
+                                    10; };
+    for (i32 z = -20; z <= 2; ++z)
+    {
+        const i32 top = walkwayTop(z);
+        for (i32 x = -1; x <= 1; ++x)
+            for (i32 y = 0; y < top; ++y) grid.set(x, y, z, Voxel::make(2));
+        if (z % 2 == 0)
+        {
+            grid.set(-1, top, z, Voxel::make(2));
+            grid.set(1, top, z, Voxel::make(2));
+        }
+    }
+    const VoxelCollision world(grid, &blocks);
+    CharacterState s;
+    s.position = {0.5f, 7.0f, 0.5f};
+    s.onGround = true;
+    CharacterInput run = walkNorth();
+    run.sprint = true;
+    float highest = s.position.y;
+    for (int i = 0; i < 240 && s.position.z > -18.0f; ++i)
+    {
+        stepCharacter(s, run, kDt, world);
+        highest = std::max(highest, s.position.y);
+    }
+    CHECK(s.position.z <= -18.0f); // never stuck
+    CHECK(s.onGround);
+    CHECK(s.position.y == doctest::Approx(10.0f));
+    CHECK(highest == doctest::Approx(10.0f));
 }

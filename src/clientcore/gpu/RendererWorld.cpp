@@ -69,10 +69,12 @@ bool Renderer::setAtlas(const AtlasLayout& atlas, const std::vector<AtlasLookupE
     if (!m_atlasSampler)
     {
         SDL_GPUSamplerCreateInfo si{};
-        si.min_filter = SDL_GPU_FILTER_NEAREST; // crisp pixel art up close...
-        si.mag_filter = SDL_GPU_FILTER_NEAREST;
-        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR; // ...smooth far away
+        si.min_filter = SDL_GPU_FILTER_LINEAR; // smooth painterly 64x64 brushwork up close & far away
+        si.mag_filter = SDL_GPU_FILTER_LINEAR;
+        si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_LINEAR;
         si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
+        si.enable_anisotropy = true;
+        si.max_anisotropy = 8.0f;
         si.max_lod = static_cast<float>(kAtlasMips - 1);
         m_atlasSampler = SDL_CreateGPUSampler(m_device, &si);
     }

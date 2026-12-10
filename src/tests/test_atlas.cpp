@@ -42,7 +42,7 @@ TEST_CASE("Atlas packing is reproducible, sorted and padded")
     CHECK(a->ids[3] == "stone");
     CHECK(a->tileOf("stone") == 3);
     CHECK(a->tileOf("nope") == 0);
-    CHECK(a->size == 64); // 4 slots of 32 px fit in 64 x 64
+    CHECK(a->size == kTileSlot * 2); // 4 slots of kTileSlot fit in (2 * kTileSlot)^2
 
     // Same input in another order -> identical pixels.
     std::vector<TileImage> shuffled = {tiles[2], tiles[0], tiles[1]};
@@ -50,7 +50,7 @@ TEST_CASE("Atlas packing is reproducible, sorted and padded")
     REQUIRE(b);
     CHECK(a->mips[0] == b->mips[0]);
 
-    // Gutters repeat the edge pixels (clamp per tile), so filtering never bleeds into neighbours.
+    // Gutters fill cleanly around every tile, so filtering never bleeds into neighbours.
     i32 x, y;
     a->tileOrigin(3, x, y);
     CHECK(pixel(*a, x - 1, y)[0] == 100);
@@ -58,12 +58,68 @@ TEST_CASE("Atlas packing is reproducible, sorted and padded")
     CHECK(pixel(*a, x + kTileSize + kTileGutter - 1, y + 3)[0] == 100);
 
     // Mips are capped at log2(tile size) levels.
+    const i32 expectedSize = kTileSlot * 2;
     CHECK(a->mips.size() == static_cast<size_t>(kAtlasMips));
-    CHECK(a->mips.back().size() == static_cast<size_t>((64 >> (kAtlasMips - 1)) * (64 >> (kAtlasMips - 1)) * 4));
+    CHECK(a->mips.back().size() == static_cast<size_t>((expectedSize >> (kAtlasMips - 1)) * (expectedSize >> (kAtlasMips - 1)) * 4));
     // At the last mip the tile's centre is still the tile's own colour (no bleed).
-    const i32 lastSize = 64 >> (kAtlasMips - 1);
+    const i32 lastSize = expectedSize >> (kAtlasMips - 1);
     const i32 cx = (x + kTileSize / 2) >> (kAtlasMips - 1), cy = (y + kTileSize / 2) >> (kAtlasMips - 1);
     CHECK(a->mips.back()[static_cast<size_t>((cy * lastSize + cx) * 4)] == 100);
+}
+
+TEST_CASE("Seamless tiles wrap gutters, directional caps clamp vertically, and cutouts keep clean mips")
+{
+    // Seamless tile: left col red=100, col 1 red=120, right col red=110 (edges match closely -> wraps X).
+    TileImage seamless = solid("seamless", 100, 100, 100);
+    for (i32 y = 0; y < kTileSize; ++y)
+    {
+        seamless.rgba[static_cast<size_t>((y * kTileSize + 0) * 4)] = 100;
+        seamless.rgba[static_cast<size_t>((y * kTileSize + (kTileSize - 1)) * 4)] = 110;
+    }
+    // Directional cap tile (like grass_side): bright green top half, brown bottom half -> wraps X, clamps Y.
+    TileImage capped = solid("capped", 120, 75, 45);
+    for (i32 y = 0; y < kTileSize / 4; ++y)
+        for (i32 x = 0; x < kTileSize; ++x)
+        {
+            u8* p = &capped.rgba[static_cast<size_t>((y * kTileSize + x) * 4)];
+            p[0] = 80;
+            p[1] = 175;
+            p[2] = 55;
+            p[3] = 255;
+        }
+    // Cutout sprite: transparent top/left/right, bright green (0, 220, 0, 255) on bottom half.
+    TileImage cutout;
+    cutout.id = "cutout";
+    cutout.width = cutout.height = kTileSize;
+    cutout.rgba.assign(static_cast<size_t>(kTileSize * kTileSize * 4), 0);
+    for (i32 y = kTileSize / 2; y < kTileSize; ++y)
+        for (i32 x = 4; x < kTileSize - 4; ++x)
+        {
+            u8* p = &cutout.rgba[static_cast<size_t>((y * kTileSize + x) * 4)];
+            p[0] = 0;
+            p[1] = 220;
+            p[2] = 0;
+            p[3] = 255;
+        }
+    auto a = packAtlas({seamless, capped, cutout}, 4096);
+    REQUIRE(a);
+    i32 ox, oy, gx, gy, cx, cy;
+    a->tileOrigin(a->tileOf("seamless"), ox, oy);
+    // Seamless gutter wraps: x-1 pulls right edge (110), x+kTileSize pulls left edge (100).
+    CHECK(pixel(*a, ox - 1, oy + 2)[0] == 110);
+    CHECK(pixel(*a, ox + kTileSize, oy + 2)[0] == 100);
+    // Directional cap clamps Y: top gutter stays green (175), never wraps bottom brown (75).
+    a->tileOrigin(a->tileOf("capped"), gx, gy);
+    CHECK(pixel(*a, gx + 4, gy - 1)[1] == 175);
+    CHECK(pixel(*a, gx + 4, gy + kTileSize)[1] == 75);
+    // Cutout gutter clamps: top gutter above transparent top row stays alpha=0 (never wraps bottom green stem).
+    a->tileOrigin(a->tileOf("cutout"), cx, cy);
+    CHECK(pixel(*a, cx + kTileSize / 2, cy - 1)[3] == 0);
+    // Alpha-weighted mip 1 along the horizontal boundary keeps full green=220 without black bleed.
+    const i32 mip1Size = a->size / 2;
+    const i32 mx = (cx + kTileSize / 2) / 2;
+    const i32 my = (cy + kTileSize / 2) / 2;
+    CHECK(a->mips[1][static_cast<size_t>((my * mip1Size + mx) * 4 + 1)] == 220);
 }
 
 TEST_CASE("Wrong-size textures are skipped; the atlas fails loudly when too big")
@@ -77,7 +133,7 @@ TEST_CASE("Wrong-size textures are skipped; the atlas fails loudly when too big"
     std::vector<TileImage> many;
     for (int i = 0; i < 100; ++i) many.push_back(solid("t" + std::to_string(i), 0, 0, 0));
     std::string err;
-    CHECK_FALSE(packAtlas(many, 256, &err));
+    CHECK_FALSE(packAtlas(many, 1024, &err));
     CHECK(err.find("atlas") != std::string::npos);
 }
 

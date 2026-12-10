@@ -90,10 +90,21 @@ struct ModelInstance
     float rows[3][4];   // world matrix rows (unit primitive -> world)
     u32 faceColor[6];   // 0xRRGGBBAA per face
     u32 texBase;        // first of 6 face rects in the draw list's faceRects
-    u32 texFlags;       // bits 0..5: face textured; bits 8 + 2 * face: quarter turns; kTexFlagHighlight
+    u32 texFlags;       // bits 0..5: face textured; bits 8 + 2 * face: quarter turns; bit 24: highlight; bits 25..30: composite atlas
 };
 inline constexpr u32 kTexFlagHighlight = 1u << 24; // hover glow (FrameView::highlightColor)
+inline constexpr u32 kTexFlagCompositeBase = 25u;  // bits 25..30: per-face flag to sample the runtime composite atlas
 static_assert(sizeof(ModelInstance) == 80);
+
+// Optional per-face texture override (e.g. a runtime-composited head/hair/glasses tile).
+struct FaceOverride
+{
+    std::string_view nodeName;
+    u8 face = 5;            // 0..5 (+X -X +Y -Y +Z -Z)
+    glm::vec4 uvRect{0.0f}; // {u0, v0, du, dv} in target atlas
+    bool compositeAtlas = true;
+    bool bakeColorWhite = true; // bypass node slot colour when base skin is baked into the texture
+};
 
 struct ModelDraw
 {
@@ -117,6 +128,7 @@ struct ModelDrawList
 // `tint` multiplies every colour (0xRRGGBBAA, 0xFFFFFFFF = none).
 void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4>& nodeMatrices, const glm::mat4& world,
     const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint = 0xFFFFFFFFu,
-    std::span<const u8> only = {}); // non-empty: only nodes whose entry is set (first-person arms)
+    std::span<const u8> only = {}, // non-empty: only nodes whose entry is set (first-person arms)
+    std::span<const FaceOverride> overrides = {});
 
 } // namespace bq::model

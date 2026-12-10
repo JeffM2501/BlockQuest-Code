@@ -50,10 +50,11 @@ TileImage missingTile()
     TileImage t;
     t.width = t.height = kTileSize;
     t.rgba.resize(static_cast<size_t>(kTileSize * kTileSize * 4));
+    const i32 cell = std::max(1, kTileSize / 4);
     for (i32 y = 0; y < kTileSize; ++y)
         for (i32 x = 0; x < kTileSize; ++x)
         {
-            const bool magenta = ((x / 4) + (y / 4)) % 2 == 0;
+            const bool magenta = ((x / cell) + (y / cell)) % 2 == 0;
             u8* p = &t.rgba[static_cast<size_t>((y * kTileSize + x) * 4)];
             p[0] = magenta ? 255 : 0;
             p[1] = 0;
@@ -63,21 +64,79 @@ TileImage missingTile()
     return t;
 }
 
-// Box-filter one level down (sRGB treated as linear: fine for 16 px pixel art).
+// Alpha-weighted box filter one level down: keeps opaque tiles identical to a plain average while
+// preventing transparent background texels (e.g. cutout plants) from bleeding dark fringes into edges.
 std::vector<u8> downsample(const std::vector<u8>& src, i32 size)
 {
     const i32 half = size / 2;
     std::vector<u8> dst(static_cast<size_t>(half * half * 4));
     for (i32 y = 0; y < half; ++y)
         for (i32 x = 0; x < half; ++x)
-            for (int c = 0; c < 4; ++c)
+        {
+            int aSum = 0;
+            int rgbSum[3] = {0, 0, 0};
+            for (int dy = 0; dy < 2; ++dy)
+                for (int dx = 0; dx < 2; ++dx)
+                {
+                    const u8* s = &src[static_cast<size_t>(((y * 2 + dy) * size + (x * 2 + dx)) * 4)];
+                    const int a = s[3];
+                    aSum += a;
+                    rgbSum[0] += s[0] * a;
+                    rgbSum[1] += s[1] * a;
+                    rgbSum[2] += s[2] * a;
+                }
+            u8* d = &dst[static_cast<size_t>((y * half + x) * 4)];
+            if (aSum > 0)
             {
-                int sum = 0;
-                for (int dy = 0; dy < 2; ++dy)
-                    for (int dx = 0; dx < 2; ++dx) sum += src[static_cast<size_t>(((y * 2 + dy) * size + (x * 2 + dx)) * 4 + c)];
-                dst[static_cast<size_t>((y * half + x) * 4 + c)] = static_cast<u8>((sum + 2) / 4);
+                d[0] = static_cast<u8>((rgbSum[0] + aSum / 2) / aSum);
+                d[1] = static_cast<u8>((rgbSum[1] + aSum / 2) / aSum);
+                d[2] = static_cast<u8>((rgbSum[2] + aSum / 2) / aSum);
             }
+            else
+            {
+                d[0] = d[1] = d[2] = 0;
+            }
+            d[3] = static_cast<u8>((aSum + 2) / 4);
+        }
     return dst;
+}
+
+bool hasTransparentBorder(const TileImage& t)
+{
+    for (i32 i = 0; i < kTileSize; ++i)
+    {
+        if (t.rgba[static_cast<size_t>(i * 4 + 3)] < 255) return true;
+        if (t.rgba[static_cast<size_t>(((kTileSize - 1) * kTileSize + i) * 4 + 3)] < 255) return true;
+        if (t.rgba[static_cast<size_t>((i * kTileSize) * 4 + 3)] < 255) return true;
+        if (t.rgba[static_cast<size_t>((i * kTileSize + (kTileSize - 1)) * 4 + 3)] < 255) return true;
+    }
+    return false;
+}
+
+// Measure mean per-channel RGB difference across opposite borders to distinguish seamless tiling axes
+// (wrap gutter for smooth linear/anisotropic filtering) from directional caps like grass_side (clamp).
+bool edgesMatchHorizontally(const TileImage& t)
+{
+    int diff = 0;
+    for (i32 y = 0; y < kTileSize; ++y)
+    {
+        const u8* l = &t.rgba[static_cast<size_t>((y * kTileSize) * 4)];
+        const u8* r = &t.rgba[static_cast<size_t>((y * kTileSize + (kTileSize - 1)) * 4)];
+        diff += std::abs(l[0] - r[0]) + std::abs(l[1] - r[1]) + std::abs(l[2] - r[2]);
+    }
+    return diff < kTileSize * 3 * 48;
+}
+
+bool edgesMatchVertically(const TileImage& t)
+{
+    int diff = 0;
+    for (i32 x = 0; x < kTileSize; ++x)
+    {
+        const u8* top = &t.rgba[static_cast<size_t>(x * 4)];
+        const u8* bot = &t.rgba[static_cast<size_t>(((kTileSize - 1) * kTileSize + x) * 4)];
+        diff += std::abs(top[0] - bot[0]) + std::abs(top[1] - bot[1]) + std::abs(top[2] - bot[2]);
+    }
+    return diff < kTileSize * 3 * 48;
 }
 
 } // namespace
@@ -122,11 +181,17 @@ std::optional<AtlasLayout> packAtlas(std::vector<TileImage> tiles, i32 maxSize, 
         if (i > 0) atlas.index[t.id] = i;
         i32 ox, oy;
         atlas.tileOrigin(i, ox, oy);
-        // Copy the tile and extrude its edge pixels into the gutter (clamp addressing per tile).
+        // Copy the tile and fill its gutter: seamless opaque axes wrap so linear/anisotropic
+        // filtering blends smoothly across borders; mismatched caps (e.g. grass_side top/bottom)
+        // and alpha-cutout sprites clamp so unrelated colours or stems never bleed across edges.
+        const bool opaqueBorder = !hasTransparentBorder(t);
+        const bool wrapX = opaqueBorder && edgesMatchHorizontally(t);
+        const bool wrapY = opaqueBorder && edgesMatchVertically(t);
         for (i32 y = -kTileGutter; y < kTileSize + kTileGutter; ++y)
             for (i32 x = -kTileGutter; x < kTileSize + kTileGutter; ++x)
             {
-                const i32 sx = std::clamp(x, 0, kTileSize - 1), sy = std::clamp(y, 0, kTileSize - 1);
+                const i32 sx = wrapX ? ((x % kTileSize) + kTileSize) % kTileSize : std::clamp(x, 0, kTileSize - 1);
+                const i32 sy = wrapY ? ((y % kTileSize) + kTileSize) % kTileSize : std::clamp(y, 0, kTileSize - 1);
                 const u8* s = &t.rgba[static_cast<size_t>((sy * kTileSize + sx) * 4)];
                 u8* d = &base[static_cast<size_t>(((oy + y) * size + (ox + x)) * 4)];
                 d[0] = s[0];

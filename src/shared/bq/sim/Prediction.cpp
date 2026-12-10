@@ -41,6 +41,7 @@ void Predictor::reconcile(const glm::vec3& position, const glm::vec3& velocity, 
     s.climbing = flags & net::kEntityClimbing;
     s.climbDir = static_cast<u8>((flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift);
     s.jumpLock = flags & net::kEntityJumpLock;
+    s.climbAuto = s.climbing && (flags & net::kEntityAutoClimb);
     if (self)
     {
         s.dodgeSteps = self->dodgeSteps;

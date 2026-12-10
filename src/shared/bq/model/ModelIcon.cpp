@@ -23,6 +23,7 @@ struct Tri
     glm::vec2 uv[3]; // atlas UV when textured
     glm::vec3 rgb;   // 0..1, shaded
     bool textured = false;
+    const IconFaceImage* image = nullptr; // a face image instead of the atlas (uv is 0..1 in it)
 };
 
 glm::vec2 rotateUv(glm::vec2 uv, u8 rot)
@@ -58,6 +59,8 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
     }
     else if (view == IconView::Offhand)
         eyeDir = glm::normalize(glm::vec3(-1.0f, 0.25f, 0.45f));
+    else if (view == IconView::Portrait)
+        eyeDir = glm::normalize(glm::vec3(0.4f, 0.22f, -1.0f));
     const glm::mat4 viewMat = glm::lookAt(eyeDir * 10.0f, glm::vec3(0.0f), glm::vec3(0.0f, 1.0f, 0.0f));
     const glm::vec3 light = glm::normalize(glm::vec3(0.45f, 0.8f, -0.55f));
 
@@ -73,6 +76,7 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
         {
             const ModelNode& n = m.nodes[i];
             if (n.primitive == Primitive::None) continue;
+            if (!part.only.empty() && (i >= part.only.size() || !part.only[i])) continue;
             const u16 key = meshKey(n.primitive, n.segments);
             auto it = meshes.find(key);
             if (it == meshes.end()) it = meshes.emplace(key, buildPrimitiveMesh(n.primitive, n.segments)).first;
@@ -84,11 +88,18 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                 Tri tri;
                 const PrimVertex& v0 = mesh.vertices[mesh.indices[t]];
                 const u32 face = std::min<u32>(v0.face, static_cast<u32>(kFaceCount - 1));
-                const u32 base = n.slot == MaterialSlot::Fixed ? n.faceColor[face] : part.slotColors[static_cast<size_t>(n.slot)];
+                u32 base = n.slot == MaterialSlot::Fixed ? n.faceColor[face] : part.slotColors[static_cast<size_t>(n.slot)];
+                for (const IconFaceImage& img : part.faceImages)
+                    if (img.face == face && img.node == n.name && img.rgba && img.size > 0)
+                    {
+                        tri.image = &img;
+                        base = 0xFFFFFFFFu; // the image carries the colour
+                        break;
+                    }
                 if ((base & 0xFFu) == 0) continue; // fully transparent face
                 glm::vec4 rect(0.0f);
                 const FaceTexture& ft = n.faceTexture[face];
-                if (atlas && atlas->size > 0 && ft.texture >= 0 && static_cast<size_t>(ft.texture) < m.textures.size())
+                if (!tri.image && atlas && atlas->size > 0 && ft.texture >= 0 && static_cast<size_t>(ft.texture) < m.textures.size())
                 {
                     if (auto rit = atlas->rects.find(m.textures[static_cast<size_t>(ft.texture)]); rit != atlas->rects.end())
                     {
@@ -101,7 +112,8 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                 {
                     const PrimVertex& vk = mesh.vertices[mesh.indices[t + static_cast<size_t>(k)]];
                     tri.p[k] = glm::vec3(viewMat * world * glm::vec4(vk.pos, 1.0f));
-                    if (tri.textured)
+                    if (tri.image) tri.uv[k] = vk.uv;
+                    else if (tri.textured)
                     {
                         const glm::vec2 uv = rotateUv(vk.uv, ft.rotation);
                         tri.uv[k] = {rect.x + uv.x * rect.z, rect.y + uv.y * rect.w};
@@ -161,7 +173,17 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                 const size_t idx = static_cast<size_t>(y * big + x);
                 if (z <= depth[idx]) continue;
                 glm::vec3 rgb = t.rgb;
-                if (t.textured && atlas)
+                if (t.image)
+                {
+                    const glm::vec2 uv = (w0 * t.uv[0] + w1 * t.uv[1] + w2 * t.uv[2]) * inv;
+                    const i32 n = t.image->size;
+                    const i32 tx = std::clamp(static_cast<i32>(uv.x * static_cast<float>(n)), 0, n - 1);
+                    const i32 ty = std::clamp(static_cast<i32>(uv.y * static_cast<float>(n)), 0, n - 1);
+                    const u8* texel = t.image->rgba + static_cast<size_t>(ty * n + tx) * 4u;
+                    if (texel[3] < 128) continue;
+                    rgb *= glm::vec3(texel[0], texel[1], texel[2]) / 255.0f;
+                }
+                else if (t.textured && atlas)
                 {
                     const glm::vec2 uv = (w0 * t.uv[0] + w1 * t.uv[1] + w2 * t.uv[2]) * inv;
                     const i32 tx = std::clamp(static_cast<i32>(uv.x * static_cast<float>(atlas->size)), 0, atlas->size - 1);

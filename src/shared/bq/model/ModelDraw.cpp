@@ -236,6 +236,7 @@ std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std:
     for (const auto& path : vfs.list("assets:/textures/models"))
     {
         if (!path.ends_with(".png") || !path.starts_with(root)) continue;
+        if (path.starts_with("assets:/textures/models/layers/")) continue; // loaded by LayerLibrary, not static ModelAtlas
         const std::string id = path.substr(root.size(), path.size() - root.size() - 4);
         std::string err;
         auto bytes = vfs.read(path);
@@ -336,7 +337,8 @@ std::vector<u8> encodePng(i32 w, i32 h, std::span<const u8> rgba)
 // ---- instances ----------------------------------------------------------------------------------
 
 void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4>& mats, const glm::mat4& world,
-    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint, std::span<const u8> only)
+    const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint, std::span<const u8> only,
+    std::span<const FaceOverride> overrides)
 {
     for (size_t i = 0; i < m.nodes.size() && i < mats.size(); ++i)
     {
@@ -355,12 +357,28 @@ void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4
         }
         d.inst.texBase = 0;
         d.inst.texFlags = 0;
-        if (atlas)
+        if (atlas || !overrides.empty())
         {
             std::array<glm::vec4, kFaceCount> rects{};
             u32 flags = 0;
             for (size_t f = 0; f < kFaceCount; ++f)
             {
+                const FaceOverride* ov = nullptr;
+                for (const auto& candidate : overrides)
+                    if (candidate.face == f && candidate.nodeName == n.name)
+                    {
+                        ov = &candidate;
+                        break;
+                    }
+                if (ov)
+                {
+                    rects[f] = ov->uvRect;
+                    flags |= 1u << f;
+                    if (ov->compositeAtlas) flags |= 1u << (kTexFlagCompositeBase + f);
+                    if (ov->bakeColorWhite) d.inst.faceColor[f] = packColor(0xFFFFFFFFu, tint);
+                    continue;
+                }
+                if (!atlas) continue;
                 const FaceTexture& t = n.faceTexture[f];
                 if (t.texture < 0 || static_cast<size_t>(t.texture) >= m.textures.size()) continue;
                 auto it = atlas->rects.find(m.textures[static_cast<size_t>(t.texture)]);

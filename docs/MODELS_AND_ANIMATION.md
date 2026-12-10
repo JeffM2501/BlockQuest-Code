@@ -207,6 +207,38 @@ weapon turn the hand back by the arm's swing so gear stays upright.
 is a bootstrap like the model script: running it again overwrites edits made in the Editor, so
 use `--only folder/clip[,...]`.
 
+### Importing from glTF
+
+Clips can also come from skeletal animations in `.glb` / `.gltf` files, through the Animation
+tab's import window or `Editor --import-gltf` ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#importing-animations-from-gltf)).
+`bq/model/Gltf` reads the node tree, the skin's bind pose and the animation channels. It reads
+linear, step and cubic-spline keys, and ignores meshes and materials. `bq/model/Retarget` turns
+the result into a clip:
+
+- **Bone map:** each model node follows at most one bone, or none. The skeleton may have many
+  more bones than the model has nodes.
+- **Rotations:** a mapped node takes its bone's change of world-space rotation from the
+  reference pose. That makes the bones between two mapped ones fold in by themselves. A spine of
+  `Spine`, `Spine1`, `Spine2` and `Neck` mapped as `torso` ← `Spine2` and `head` ← `Head` bends
+  the torso by all three spine bones, and the neck's bend goes to the head. Unmapped nodes keep
+  their rest pose relative to their parent.
+- **Facing:** the source's world turns are converted from its facing (glTF models face +Z) to
+  ours (-Z).
+- **Limb alignment:** each arm and leg node with one mapped node below it is turned so that it
+  points the way its bone points in the reference pose. Hands, feet and heads take their
+  limb's turn. The hips and torso keep their own direction. So a source rigged in T-pose plays
+  on our arms-down models with the arms where the source has them.
+- **Root motion:** the first mapped node (the hips) takes its bone's movement. The movement is
+  scaled by the ratio of the two hip heights and turned into the parent's space. **In place**
+  keeps only the vertical part.
+- **Keys:** the clip is sampled at a fixed rate (30 per second by default). Keys a linear blend
+  of their neighbours predicts within a tolerance are dropped. A track that never leaves the
+  rest pose is dropped.
+
+The result is an ordinary clip: rotation tracks per mapped node and one position track, all
+relative to the rest pose. It plays on any model with the same node names, like a clip made in
+the Editor.
+
 **Making models and clips** in the Editor, with the wolf as the worked example, is in
 [ART_GUIDE.md, sections 4 and 5](ART_GUIDE.md#4-models).
 
@@ -293,6 +325,13 @@ the lower corners and swing with the same clips.
 runs to the upper right; shields and bows stand upright). Pictures are made the first time a
 slot needs one and kept in the UI atlas; items without a model keep their RPG Awesome glyph
 ([GAME_UI.md](GAME_UI.md)).
+
+**Face preview:** the Character window shows the player model's head wearing the look being
+edited (`ClientApp::lookPortrait`). It uses the same rasterizer in its `Portrait` view (from the
+front, a little to the right and above, 128 px), drawing only the `head` node and what hangs from
+it (`IconPart::only`). Each face the look paints is composited on the CPU with `compositeLayers`
+and handed over as an `IconFaceImage`, sampled the way the GPU samples a `FaceOverride`: the
+face's own UVs, unrotated, on a white base. It is redrawn whenever the look changes.
 
 **Hot reload (Dev):** the client watches `assets/models`, `assets/animations` and
 `assets/textures/models`. A save in the Editor drops every animator, the library and the icons,

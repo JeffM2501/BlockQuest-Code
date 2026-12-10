@@ -35,6 +35,7 @@ struct RemoteEntity
     u8 level = 1;
     u8 health = 255;   // latest (not interpolated): fraction of max health
     u8 state = 0;      // latest EntityState bits
+    u32 appearanceSeed = 0; // v14: deterministic mob/NPC layered appearance seed
     std::string name;
     u32 color = 0xFFFFFFFF;
     std::deque<RemoteSample> samples;

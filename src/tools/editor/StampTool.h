@@ -52,6 +52,10 @@ public:
     std::filesystem::path folder(const vfs::WorkspacePaths& p) const override { return p.assetsRoot / "stamps"; }
     std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override;
     void newDocument() override;
+    const char* newKind() const override { return "stamp"; }
+    // A plain name gets its own folder (stamps/<name>/<name>.stamp.json), as the shipped stamps do.
+    std::filesystem::path newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const override;
+    void nameNew(const std::string& id) override;
     std::string openFile(const std::filesystem::path& file) override;
     std::string saveFile(const std::filesystem::path& file) override;
     void drawPanels(EditorContext& ctx) override;

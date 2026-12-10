@@ -696,6 +696,20 @@ void Ui::setWindowPositions(const std::map<std::string, glm::vec2>& p)
 
 // ---- layout -----------------------------------------------------------------------------------
 
+namespace
+{
+
+// A window's top-left corner, moved so the whole window is inside the area; one bigger than the
+// area keeps its top-left corner in the area's.
+glm::vec2 keepOnScreen(glm::vec2 at, glm::vec2 size, glm::vec2 areaAt, glm::vec2 areaSize)
+{
+    at.x = std::max(areaAt.x, std::min(at.x, areaAt.x + areaSize.x - size.x));
+    at.y = std::max(areaAt.y, std::min(at.y, areaAt.y + areaSize.y - size.y));
+    return at;
+}
+
+} // namespace
+
 void Ui::setViewport(glm::vec2 physical, float scale)
 {
     m_physical = physical;
@@ -796,8 +810,7 @@ void Ui::arrange(Node& n, const Rect& r)
             glm::vec2 at = glm::vec2(inner.x, inner.y) + c->anchor * glm::vec2(inner.w, inner.h) + c->offset - c->pivot * size;
             if (c->type == NodeType::Window) // keep windows on screen
             {
-                at.x = std::clamp(at.x, inner.x - size.x + 60.0f, inner.x + inner.w - 60.0f);
-                at.y = std::clamp(at.y, inner.y, inner.y + inner.h - 30.0f);
+                at = keepOnScreen(at, size, {inner.x, inner.y}, {inner.w, inner.h});
             }
             if (n.scroll) at.y -= n.scrollY;
             arrange(*c, {at.x, at.y, size.x, size.y});
@@ -880,8 +893,7 @@ void Ui::layout()
         {
             const glm::vec2 size = root.measured;
             glm::vec2 at = root.anchor * m_logical + root.offset - root.pivot * size;
-            at.x = std::clamp(at.x, -size.x + 60.0f, m_logical.x - 60.0f);
-            at.y = std::clamp(at.y, 0.0f, m_logical.y - 30.0f);
+            at = keepOnScreen(at, size, {0.0f, 0.0f}, m_logical);
             arrange(root, {at.x, at.y, size.x, size.y});
         }
         else

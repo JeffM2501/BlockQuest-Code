@@ -55,6 +55,9 @@ public:
     bool setLength(float length, bool scaleKeys = false);
     bool setLoop(bool loop);
     bool rename(std::string_view name);
+    // The whole clip at once (an import), as one undo step; `mergeKey` folds repeated replaces
+    // into it. Refuses a clip that wouldn't save.
+    bool replace(model::Clip c, u64 mergeKey = 0);
 
     bool addEvent(const model::ClipEvent& e);
     bool removeEvent(size_t index);

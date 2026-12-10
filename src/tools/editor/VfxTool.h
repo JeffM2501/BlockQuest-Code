@@ -25,6 +25,10 @@ public:
     std::filesystem::path folder(const vfs::WorkspacePaths& p) const override { return p.assetsRoot / "vfx"; }
     std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override { return folder(p) / "new_effects.json"; }
     void newDocument() override;
+    const char* newKind() const override { return "effects file"; }
+    // No copies: effect ids are global, a copied file would repeat every one of them.
+    std::vector<std::filesystem::path> newTemplates(const vfs::WorkspacePaths&) const override { return {}; }
+    void nameNew(const std::string& id) override; // its first effect is vfx.<id>
     std::string openFile(const std::filesystem::path& file) override;
     std::string saveFile(const std::filesystem::path& file) override;
     void drawPanels(EditorContext& ctx) override;

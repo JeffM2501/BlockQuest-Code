@@ -275,6 +275,19 @@ std::filesystem::path StampTool::suggestedPath(const vfs::WorkspacePaths& p) con
     return folder(p) / id / (id + ".stamp.json");
 }
 
+std::filesystem::path StampTool::newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const
+{
+    if (name.find('/') != std::string::npos) return folder(p) / (name + extension());
+    return folder(p) / name / (name + extension());
+}
+
+void StampTool::nameNew(const std::string& id)
+{
+    StampMeta m = doc.state().meta;
+    m.id = id;
+    doc.setMeta(m);
+}
+
 void StampTool::resetView()
 {
     const glm::ivec3 size = doc.size();

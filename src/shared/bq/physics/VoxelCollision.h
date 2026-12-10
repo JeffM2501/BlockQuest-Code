@@ -68,11 +68,12 @@ public:
     std::optional<float> waterSurface(float x, float z, float yLo, float yHi) const;
 
     // True if a climbable solid block lies within kClimbReach of the body's `dir` side, between
-    // knee height (0.3 m above the feet) and just under the head.
-    bool climbableWall(const Aabb& body, u8 dir) const;
+    // knee height (0.3 m above the feet) and just under the head. `anySolid` counts every solid
+    // block (auto-climbing a low wall needs no climbable flag).
+    bool climbableWall(const Aabb& body, u8 dir, bool anySolid = false) const;
     // The side of the body with a climbable wall, among those within 60 degrees of `facing`
     // (horizontal, unit length); the one most in front wins. nullopt if none.
-    std::optional<u8> climbDirection(const Aabb& body, const glm::vec3& facing) const;
+    std::optional<u8> climbDirection(const Aabb& body, const glm::vec3& facing, bool anySolid = false) const;
 
     // Surface height under a single point, searching down from yTop by at most `maxDrop` metres.
     std::optional<float> groundHeightAt(float x, float z, float yTop, float maxDrop) const;

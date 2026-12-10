@@ -9,7 +9,7 @@ and draws them.
 
 ## Files and ids
 
-- Put **16×16 RGBA PNGs** under `assets/textures/blocks/`. Subfolders are fine.
+- Put **64×64 RGBA PNGs** under `assets/textures/blocks/`. Subfolders are fine.
 - A texture's **id** is its path under that folder without `.png`: `grass_top`,
   `plants/dandelion`.
 - Other sizes are skipped with a warning (the 16×32 tall plants are skipped today). Faces that
@@ -56,13 +56,14 @@ use their texture on two crossed quads with alpha cutout.
 
 ## The atlas
 
-- Each tile gets a 32 px slot: the 16 px tile plus an 8 px gutter on every side, filled by
-  extruding the tile's edges, so mip levels don't bleed between neighbours.
+- Each tile gets a 128 px slot: the 64 px tile plus a 32 px gutter on every side (wrapped for
+  opaque seamless tiles, clamped for transparent-border cutouts), so linear filtering and mip
+  levels don't bleed between neighbours.
 - Tiles are sorted by id, so the layout is reproducible.
-- The atlas is the smallest power-of-two square that fits, up to the device limit (8192). Too many
-  tiles is an error, not a silent drop.
-- 4 mip levels (16 → 2 px per tile), box-filtered.
-- Sampling: nearest for magnification (crisp pixels), linear between mips.
+- The atlas is the smallest power-of-two square that fits, up to the device limit (8192, holding up
+  to 4096 tiles). Too many tiles is an error, not a silent drop.
+- 6 mip levels (64 → 2 px per tile), alpha-weighted box-filtered.
+- Sampling: trilinear filtering with 8× anisotropy for smooth painterly detail up close and far away.
 - A lookup buffer maps `material × 8 + face` to `{u0, v0, scale, flags}`.
   Faces: east 0, west 1, top 2, bottom 3, south 4, north 5, slope 6, cross 7.
 - `flags` is an integer held in a float: bit 0 textured, bit 1 cutout, bits 2–5 the variant
@@ -89,7 +90,7 @@ checks twice a second. Adding, changing or deleting a PNG, or changing a block's
 re-packs the atlas and the lookup buffer in place: no restart, no remesh. The F3 Debug window shows
 "Textures: N tiles in the atlas, M hot reloads".
 
-Try it: with the client running, copy a 16×16 PNG to `textures/blocks/test.png` and set
+Try it: with the client running, copy a 64×64 PNG to `textures/blocks/test.png` and set
 `"textures": { "top": "test" }` on a block. It appears within about a second.
 
 Changing which *blocks* exist, or their shapes, still needs a restart (that's world data, part

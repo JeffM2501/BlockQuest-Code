@@ -300,6 +300,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
     // would fill the view from inside. First person draws nothing of the player unless
     // --first-person-arms brings back the Stage 7 arms.
     constexpr float kHideSelfWithin = 0.6f; // metres from the eye
+    ++m_compositeFrame;
+    m_compositeBudget = 16;
     const bool drawSelf = m_thirdPerson && m_camCurrent >= kHideSelfWithin;
     if (!m_cameraOverride && m_spawned && (drawSelf || (!m_thirdPerson && m_firstPersonArms)))
     {
@@ -307,6 +309,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const net::EntityAppearance* look = nullptr;
         if (me)
             if (auto it = m_game.appearances.find(me); it != m_game.appearances.end()) look = &it->second;
+        if (look && look->look && !m_localLook) m_localLook = look->look;
+        const model::CharacterLook* selfLook = (look && look->look) ? &*look->look : (m_localLook ? &*m_localLook : nullptr);
         const glm::vec3 feet = eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
         const u32 color = sim::playerColorFor(m_playerName);
         if (EntityAnim* ea = entityAnim(0, playerModel, kDefaultClips))
@@ -315,7 +319,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             const float bodyYaw = m_player.climbing ? climbDirYaw(m_player.climbDir) : m_yaw; // climbers face the wall
             if (drawSelf)
             {
-                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu);
+                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu, {}, selfLook);
                 anchorModel(me, *ea, world(feet, bodyYaw, 1.0f), feet, bodyYaw, 1.8f);
                 if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
             }
@@ -346,7 +350,11 @@ void ClientApp::buildAvatars(FrameView& view, double now)
                 const u32 tint = hitNow ? 0xFF6050FFu : (e.state & net::kStateWindup) ? 0xFF9080FFu :
                                                                                         0xFFFFFFFFu;
                 const size_t first = m_modelDraw.draws.size();
-                if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint))
+                std::optional<model::CharacterLook> mobLook;
+                if (!cdef->appearance.empty() && !m_content.appearance.empty())
+                    mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
+                if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint, {},
+                        mobLook ? &*mobLook : nullptr))
                     break;
                 anchorModel(id, *ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), s.position, s.yaw,
                     cdef->size.y * static_cast<float>(cdef->scale));
@@ -402,7 +410,11 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing);
             // Climbers face their wall, whatever way they look.
             const float bodyYaw = climbing ? climbDirYaw(static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift)) : s.yaw;
-            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu))
+            std::optional<model::CharacterLook> remoteLook;
+            if (lookPtr && lookPtr->look) remoteLook = lookPtr->look;
+            else if (!m_content.appearance.empty()) remoteLook = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(e.name));
+            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu,
+                    {}, remoteLook ? &*remoteLook : nullptr))
                 break;
             anchorModel(id, *ea, world(s.position, bodyYaw, 1.0f), s.position, bodyYaw, 1.8f);
             if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);

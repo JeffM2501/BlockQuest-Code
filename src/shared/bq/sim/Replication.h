@@ -45,6 +45,7 @@ struct ReplicatedEntity
     u8 level = 1;
     u8 health = 255;
     u8 state = 0;
+    u32 appearanceSeed = 0;
 };
 
 // Uniform grid over x/z, rebuilt every tick (cheap for hundreds of entities).

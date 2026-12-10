@@ -662,9 +662,11 @@ def inn():
     return house("inn", 13, 11, wall_h=4, district="civic", tags=("inn",), light="lantern", extras=extras)
 
 
-def guard_tower(pid="guard_tower", w=7, h=10, district="guard", tags=("tower", "guard"), mat="stone_bricks", guards=2):
+def guard_tower(pid="guard_tower", w=7, h=10, district="guard", tags=("tower", "guard"), mat="stone_bricks", guards=2,
+                door=True):
     """A square tower with a ramp stair spiralling up the inside walls to a deck at layer h, a
-    parapet and battlements above it."""
+    parapet and battlements above it. `door=False` leaves the ground floor shut (reached only by
+    the stair from the deck)."""
     p = Part(pid, (w, h + 3, w), district, tags, max_slope=5)
     p.clear_above(1)
     p.fill(0, 0, 0, w - 1, 0, w - 1, mat)
@@ -672,8 +674,9 @@ def guard_tower(pid="guard_tower", w=7, h=10, district="guard", tags=("tower", "
     p.fill(1, h, 1, w - 2, h, w - 2, mat)          # deck
     p.crenels(0, 0, w - 1, w - 1, h + 2, mat)
     c = w // 2
-    p.set(c, 1, w - 1, AIR)
-    p.set(c, 2, w - 1, AIR)
+    if door:
+        p.set(c, 1, w - 1, AIR)
+        p.set(c, 2, w - 1, AIR)
     # The inner ring, clockwise from beside the door (the cell inside the door stays free).
     lo, hi = 1, w - 2
     ring = [(x, hi) for x in range(c + 1, hi + 1)] + [(hi, z) for z in range(hi - 1, lo - 1, -1)] +            [(x, lo) for x in range(hi - 1, lo - 1, -1)] + [(lo, z) for z in range(lo + 1, hi)]
@@ -753,6 +756,16 @@ def wall_gate():
     p.fill(w - 5, WALL_H + 3, 0, w - 1, WALL_H + 3, d - 1, "stone_bricks")
     p.crenels(0, 0, 4, d - 1, WALL_H + 4, "stone_bricks")
     p.crenels(w - 5, 0, w - 1, d - 1, WALL_H + 4, "stone_bricks")
+    # Ramps up from the rampart walk (standing on layer WALL_H + 1, the wall segments' walk) to the
+    # tower tops, in the three middle rows where the 3-thick wall meets each end.
+    top = WALL_H + 4                                   # standing layer on the tower tops
+    for z in range(c_row := d // 2 - 1, c_row + 3):
+        for (x, orient) in ((0, "E"), (w - 1, "W")):
+            step = 1 if orient == "E" else -1
+            for i in range(top - (WALL_H + 1)):        # one ramp a cell, a layer higher each time
+                xx, yy = x + step * i, WALL_H + 1 + i
+                p.set(xx, yy, z, ramp("stone_bricks", orient))
+                p.fill(xx, yy + 1, z, xx, top, z, AIR)
     p.fill(5, WALL_H + 3, 0, w - 6, WALL_H + 3, d - 1, AIR)
     for x in range(5, w - 5):
         if x % 2 == 1:
@@ -768,7 +781,17 @@ def wall_gate():
 
 
 def wall_corner():
-    return guard_tower("wall_tower", w=7, h=WALL_H + 2, district="wall", tags=("corner", "tower"), guards=1)
+    """The corner tower. The walls meet its east and south sides (wall_ring turns it to suit each
+    corner): there the parapet is cut and a ramp climbs from the rampart walk (layer WALL_H + 1) to
+    the deck. The ground-floor door would open into a wall, so there is none."""
+    w, h = 7, WALL_H + 2
+    p = guard_tower("wall_tower", w=w, h=h, district="wall", tags=("corner", "tower"), guards=1, door=False)
+    c = w // 2
+    for k in (-1, 0, 1):
+        for (x, z, orient) in ((w - 1, c + k, "W"), (c + k, w - 1, "N")):
+            p.set(x, WALL_H + 1, z, ramp("stone_bricks", orient))
+            p.fill(x, WALL_H + 2, z, x, h + 2, z, AIR)
+    return p
 
 
 # ---- the mountain hold (underground) ----------------------------------------------------------

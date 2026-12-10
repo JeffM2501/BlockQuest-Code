@@ -20,7 +20,7 @@ using namespace rdetail;
 bool Renderer::createModelResources(const vfs::Vfs& vfs)
 {
     SDL_GPUShader* vs = loadShader(vfs, "model", true, 1, 1);
-    SDL_GPUShader* fs = loadShader(vfs, "model", false, 1, 0, 1);
+    SDL_GPUShader* fs = loadShader(vfs, "model", false, 1, 0, 2);
     if (vs && fs)
     {
         SDL_GPUColorTargetDescription target{};
@@ -93,11 +93,83 @@ bool Renderer::createModelResources(const vfs::Vfs& vfs)
         BQ_LOG_ERROR("gpu", "model buffers failed: {}", SDL_GetError());
         return false;
     }
+    // Persistent runtime composite atlas (1024 x 1024 RGBA8 sRGB = 784 x 32 px layered faces).
+    {
+        SDL_GPUTextureCreateInfo cti{};
+        cti.type = SDL_GPU_TEXTURETYPE_2D;
+        cti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM_SRGB;
+        cti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        cti.width = cti.height = static_cast<u32>(model::kCompositeAtlasSize);
+        cti.layer_count_or_depth = 1;
+        cti.num_levels = 1;
+        m_compositeTex = SDL_CreateGPUTexture(m_device, &cti);
+        SDL_GPUTransferBufferCreateInfo ctbi{};
+        ctbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        ctbi.size = 256u * 1024u; // holds ~48 dirty 36x36 slots per batch
+        m_compositeUpload = SDL_CreateGPUTransferBuffer(m_device, &ctbi);
+    }
     // A white 1 x 1 texture until setModelAtlas: the sampler slot is always bound.
     model::ModelAtlas white;
     white.size = 1;
     white.rgba = {255, 255, 255, 255};
     return setModelAtlas(white);
+}
+
+bool Renderer::uploadCompositeSlots(std::span<const model::DirtyCompositeSlot> dirty)
+{
+    if (!m_device || !m_compositeTex || !m_compositeUpload || dirty.empty()) return true;
+    constexpr u32 kBufSize = 256u * 1024u;
+    size_t idx = 0;
+    while (idx < dirty.size())
+    {
+        u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_compositeUpload, true));
+        if (!dst) return false;
+        u32 offset = 0;
+        const size_t start = idx;
+        while (idx < dirty.size())
+        {
+            const auto& s = dirty[idx];
+            const u32 bytes = static_cast<u32>(s.rgba.size());
+            if (bytes == 0 || bytes > kBufSize)
+            {
+                ++idx;
+                continue;
+            }
+            if (offset + bytes > kBufSize) break;
+            std::memcpy(dst + offset, s.rgba.data(), bytes);
+            offset += bytes;
+            ++idx;
+        }
+        SDL_UnmapGPUTransferBuffer(m_device, m_compositeUpload);
+        if (offset == 0) continue;
+
+        SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        u32 cur = 0;
+        for (size_t k = start; k < idx; ++k)
+        {
+            const auto& s = dirty[k];
+            const u32 bytes = static_cast<u32>(s.rgba.size());
+            if (bytes == 0 || bytes > kBufSize) continue;
+            SDL_GPUTextureTransferInfo src{};
+            src.transfer_buffer = m_compositeUpload;
+            src.offset = cur;
+            src.pixels_per_row = static_cast<u32>(s.w);
+            src.rows_per_layer = static_cast<u32>(s.h);
+            SDL_GPUTextureRegion region{};
+            region.texture = m_compositeTex;
+            region.x = static_cast<u32>(s.x);
+            region.y = static_cast<u32>(s.y);
+            region.w = static_cast<u32>(s.w);
+            region.h = static_cast<u32>(s.h);
+            region.d = 1;
+            SDL_UploadToGPUTexture(copy, &src, &region, false);
+            cur += bytes;
+        }
+        SDL_EndGPUCopyPass(copy);
+        SDL_SubmitGPUCommandBuffer(cmd);
+    }
+    return true;
 }
 
 bool Renderer::setModelAtlas(const model::ModelAtlas& atlas)
@@ -252,8 +324,11 @@ void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
     SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
     SDL_PushGPUFragmentUniformData(cmd, 0, &es, sizeof(es));
     SDL_BindGPUVertexStorageBuffers(pass, 0, &m_modelRects, 1);
-    SDL_GPUTextureSamplerBinding tex{m_modelTex, m_modelSampler};
-    SDL_BindGPUFragmentSamplers(pass, 0, &tex, 1);
+    SDL_GPUTextureSamplerBinding tex[2] = {
+        {m_modelTex, m_modelSampler},
+        {m_compositeTex ? m_compositeTex : m_modelTex, m_modelSampler},
+    };
+    SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
     for (const auto& g : m_modelGroups)
     {
         auto it = m_primMeshes.find(g.mesh);
@@ -279,11 +354,15 @@ void Renderer::releaseModelResources()
     if (m_modelRects) SDL_ReleaseGPUBuffer(m_device, m_modelRects);
     if (m_modelUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_modelUpload);
     if (m_modelTex) SDL_ReleaseGPUTexture(m_device, m_modelTex);
+    if (m_compositeTex) SDL_ReleaseGPUTexture(m_device, m_compositeTex);
+    if (m_compositeUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_compositeUpload);
     if (m_modelSampler) SDL_ReleaseGPUSampler(m_device, m_modelSampler);
     m_modelPipeline = nullptr;
     m_modelInstances = m_modelRects = nullptr;
     m_modelUpload = nullptr;
     m_modelTex = nullptr;
+    m_compositeTex = nullptr;
+    m_compositeUpload = nullptr;
     m_modelSampler = nullptr;
 }
 

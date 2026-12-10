@@ -52,35 +52,64 @@ bool moveAxis(CharacterState& s, int axis, float delta, bool canStep, const Voxe
     return false;
 }
 
+// Walking into a wall (any solid block: low walls need no climbable flag) whose top is more than a
+// step and at most autoClimbHeight above the feet, with room to rise in place and to stand on top,
+// starts an auto-climb.
+void startAutoClimb(CharacterState& s, const glm::vec3& wish, const VoxelCollision& world, const CharacterParams& p)
+{
+    const float len = std::sqrt(wish.x * wish.x + wish.z * wish.z);
+    if (len < 0.3f) return;
+    const auto dir = world.climbDirection(characterBox(s.position, p), glm::vec3(wish.x / len, 0.0f, wish.z / len), true);
+    if (!dir) return;
+    const glm::vec3 dest = s.position + climbDirVector(*dir) * p.mantleReach;
+    const Aabb db = characterBox(dest, p);
+    const auto top = world.highestSurface(db.min.x, db.max.x, db.min.z, db.max.z, s.position.y + 0.01f, s.position.y + p.autoClimbHeight);
+    if (!top || *top <= s.position.y + p.stepHeight || *top > s.position.y + p.autoClimbHeight + 1e-3f) return;
+    if (world.overlapsSolid(characterBox({s.position.x, *top, s.position.z}, p)) || world.overlapsSolid(characterBox({dest.x, *top, dest.z}, p)))
+        return;
+    s.climbing = true;
+    s.climbAuto = true;
+    s.climbDir = *dir;
+    s.climbMoving = false;
+}
+
 // One step on a wall. Returns false when the character lets go (the caller then falls).
 bool stepClimb(CharacterState& s, const CharacterInput& in, float dt, const VoxelCollision& world, const CharacterParams& p)
 {
-    if (!in.jump || in.flyDown || !in.canClimb || !world.climbableWall(characterBox(s.position, p), s.climbDir)) return false;
+    if (in.jump) s.climbAuto = false; // jump takes over an auto-climb: an ordinary climb from here
     glm::vec2 move = in.move;
     if (glm::length(move) > 1.0f) move = glm::normalize(move);
     const glm::vec3 n = climbDirVector(s.climbDir); // toward the wall
     const glm::vec3 right{-n.z, 0.0f, n.x};         // to the right when facing the wall
+    const glm::vec3 wish = yawRight(in.yaw) * move.x + yawForward(in.yaw) * move.y;
+    const bool pushing = wish.x * n.x + wish.z * n.z > 0.3f; // an auto-climb goes on while this holds
+    const bool holding = s.climbAuto ? pushing : in.jump;
+    if (!holding || in.flyDown || !in.canClimb || !world.climbableWall(characterBox(s.position, p), s.climbDir, s.climbAuto)) return false;
 
-    // Pull up over the top: the wall ends within mantleHeight and there's room to stand on it.
-    if (move.y > 0.1f)
+    // Pull up over the top: the wall ends within mantleHeight (autoClimbMantle on an auto-climb,
+    // so it rises first) and there's room to stand on it.
+    const float reach = s.climbAuto ? p.autoClimbMantle : p.mantleHeight;
+    if (s.climbAuto ? pushing : move.y > 0.1f)
     {
         const glm::vec3 dest = s.position + n * p.mantleReach;
         const Aabb db = characterBox(dest, p);
         const auto top = world.highestSurface(db.min.x, db.max.x, db.min.z, db.max.z, s.position.y - 0.01f, s.position.y + p.mantleHeight);
-        if (top && *top <= s.position.y + p.mantleHeight + 1e-3f && !world.overlapsSolid(characterBox({s.position.x, *top, s.position.z}, p)) &&
+        if (top && *top <= s.position.y + reach + 1e-3f && !world.overlapsSolid(characterBox({s.position.x, *top, s.position.z}, p)) &&
             !world.overlapsSolid(characterBox({dest.x, *top, dest.z}, p)))
         {
             s.position = {dest.x, *top, dest.z};
             s.velocity = glm::vec3(0.0f);
             s.onGround = true;
             s.climbing = false;
+            s.climbAuto = false;
             s.climbMoving = false;
             return true;
         }
     }
 
-    const float vy = move.y > 0.0f ? move.y * p.climbUpSpeed : move.y * p.climbDownSpeed;
-    const float side = move.x * p.climbSideSpeed;
+    const float vy = s.climbAuto ? p.autoClimbSpeed : move.y > 0.0f ? move.y * p.climbUpSpeed :
+                                                                      move.y * p.climbDownSpeed;
+    const float side = s.climbAuto ? 0.0f : move.x * p.climbSideSpeed;
     s.velocity = right * side + glm::vec3(0.0f, vy, 0.0f);
     s.climbMoving = std::abs(vy) > 0.05f || std::abs(side) > 0.05f;
     s.onGround = false;
@@ -114,7 +143,8 @@ bool stepClimb(CharacterState& s, const CharacterInput& in, float dt, const Voxe
     }
     else
     {
-        s.velocity.y = 0.0f; // head bump
+        if (s.climbAuto) return false; // something above: an auto-climb lets go
+        s.velocity.y = 0.0f;           // head bump
     }
     return true;
 }
@@ -145,6 +175,7 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         s.onGround = false;
         s.submerged = 0.0f;
         s.climbing = false;
+        s.climbAuto = false;
         return;
     }
 
@@ -171,6 +202,7 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         }
         s.jumpLock = in.jump;
         s.climbing = false;
+        s.climbAuto = false;
         s.climbMoving = false;
         s.climbCooldown = kClimbRegrabSteps;
         s.velocity = glm::vec3(0.0f, std::min(s.velocity.y, 0.0f), 0.0f);
@@ -256,6 +288,10 @@ void stepCharacter(CharacterState& s, const CharacterInput& in, float dt, const 
         if (!blockedX && dx != 0.0f) blockedX = !moveAxis(s, 0, dx / static_cast<float>(steps), wasOnGround, world, p);
         if (!blockedZ && dz != 0.0f) blockedZ = !moveAxis(s, 2, dz / static_cast<float>(steps), wasOnGround, world, p);
     }
+
+    // Auto-climb: still on the ground, pushing into a low climbable wall (jump climbs as before).
+    if (wasOnGround && (blockedX || blockedZ) && !in.jump && in.canClimb && s.climbCooldown == 0 && sub < 0.5f)
+        startAutoClimb(s, wish, world, p);
 
     // Vertical.
     const float dy = s.velocity.y * dt;

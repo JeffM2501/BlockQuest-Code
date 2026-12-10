@@ -142,6 +142,8 @@ void GameServer::loadCharacter(Player& p)
         p.xp = rec->xp;
         p.gold = rec->gold;
         if (!rec->actionBar.empty()) bar = actionBarFromJson(rec->actionBar, m_content.items, &cdb);
+        if (!rec->lookJson.empty() && !m_content.appearance.empty())
+            p.look = m_content.appearance.deserializeLookJson(rec->lookJson);
         if (rec->inventorySaved)
         {
             // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
@@ -192,6 +194,8 @@ void GameServer::loadCharacter(Player& p)
     recomputeKnown(p);
     p.bar = bar ? *bar : defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
     p.inv.markAllDirty();
+    if (!p.look && !m_content.appearance.empty())
+        p.look = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(p.account));
     p.props = 0;
     for (const auto& [_, prop] : m_realms.at(kOverworld)->props) p.props += prop.owner == p.name ? 1u : 0u;
     // Every character is written once at join, so the row and its inventory exist from now on.
@@ -215,6 +219,7 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     r.z = pos.z;
     r.yaw = p.sim.yaw;
     r.actionBar = actionBarToJson(p.bar);
+    if (p.look && !m_content.appearance.empty()) r.lookJson = m_content.appearance.serializeLookJson(*p.look);
     r.inventorySaved = p.inventorySaved;
     for (int ref = 0; ref < kInventorySlots; ++ref)
         if (!std::holds_alternative<std::monostate>(p.inv.at(ref))) r.inventory.emplace_back(ref, p.inv.at(ref));
@@ -386,6 +391,31 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             p.spec = s->id;
             setLevel(p, p.level);
             return done(a, "Specialized as " + s->name);
+        }
+        case net::ActionKind::SetLook:
+        {
+            if (m_content.appearance.empty()) return fail(a, "Appearance catalog unavailable");
+            if (a.ints.size() < 15) return fail(a, "Incomplete appearance data");
+            model::CharacterLook l;
+            l.species = static_cast<u32>(a.ints[0]);
+            l.skinColor = static_cast<u32>(a.ints[1]);
+            l.hairColor = static_cast<u32>(a.ints[2]);
+            l.eyeColor = static_cast<u32>(a.ints[3]);
+            l.accentColor = static_cast<u32>(a.ints[4]);
+            l.baseSkin = static_cast<u32>(a.ints[5]);
+            l.complexion = static_cast<u32>(a.ints[6]);
+            l.marking = static_cast<u32>(a.ints[7]);
+            l.eyes = static_cast<u32>(a.ints[8]);
+            l.brows = static_cast<u32>(a.ints[9]);
+            l.mouth = static_cast<u32>(a.ints[10]);
+            l.facialHair = static_cast<u32>(a.ints[11]);
+            l.hair = static_cast<u32>(a.ints[12]);
+            l.accessory = static_cast<u32>(a.ints[13]);
+            l.accessory2 = static_cast<u32>(a.ints[14]);
+            p.look = m_content.appearance.sanitize(l);
+            p.statsDirty = true; // broadcasts updated EntityAppearance to self & nearby clients
+            saveCharacter(p);
+            return done(a, "Appearance updated");
         }
         case net::ActionKind::SetLevel:
         {

@@ -57,7 +57,7 @@ shared/bq/
   model/    Model (BQMD primitive models: nodes, sockets, node sets, evaluation, JSON), Animation
             (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
             instances, face texture atlas), AvatarAnim (model / clip library, clip choice,
-            per-avatar animator), ModelIcon (CPU item pictures) (Stage 7)
+            per-avatar animator), ModelIcon (CPU item pictures and the face preview) (Stage 7)
   edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument, TownDocument: the
             Editor's documents, headless and tested (Stage 7)
   audio/    AudioDecoder (WAV), Mixer (voices, buses, fades, 3D), AudioEngine (the sound manager:
@@ -79,7 +79,7 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             (the SDL audio output, the listener, music zones, sound hooks), ClientVfx (particle
             effects: game hooks, attached effects, block fires, quality, F3 panel)
 clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
-            RendererEntities, RendererModels: instanced primitive models, RendererParticles, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
+            RendererEntities, RendererModels: instanced primitive models, RendererParticles, RendererSigns: town signpost faces, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
             (Stage 7: shared with the Editor; a lens offset centres the view between docked panels)
 tools/cooker/ the asset cooker (Stage 6A)
 tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),

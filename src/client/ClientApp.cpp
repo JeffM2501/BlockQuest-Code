@@ -1206,6 +1206,10 @@ void ClientApp::drawDebugWindow(float frameMs)
         ImGui::Text("Last job: gen %.1f ms, mesh %.1f ms", ws.lastGenMs, ws.lastMeshMs);
         ImGui::Text("Textures: %u tiles, %u hot reloads | models: %u reloads", m_atlasTiles > 0 ? m_atlasTiles - 1 : 0, m_atlasReloads,
             m_modelReloads);
+        const auto cs = m_compositeCache.stats();
+        ImGui::Text("Composite cache: %d/%d slots (hits %llu, misses %llu, evict %llu)", cs.usedSlots, cs.capacity,
+            static_cast<unsigned long long>(cs.hits), static_cast<unsigned long long>(cs.misses),
+            static_cast<unsigned long long>(cs.evictions));
         ImGui::Text("Point lights: %u nearby of %u loaded", static_cast<u32>(gatherLights(cameraPosition(), 0.0f).size()), ws.lights);
     }
 
@@ -1549,7 +1553,7 @@ int ClientApp::run()
         updateVfx(view, t, dt);
 
         imguiNewFrame();
-        drawTownSigns(view); // lettering on signposts: part of the world, so not hidden with the UI
+        updateTownSigns(view); // signpost faces, drawn with the world (needs ImGui's font: after NewFrame)
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);
@@ -1566,6 +1570,7 @@ int ClientApp::run()
         updateGameUi(view, t);
         lap(4);
 
+        if (m_compositeCache.hasDirtyUploads()) m_renderer.uploadCompositeSlots(m_compositeCache.takeDirtyUploads());
         const bool drawUi = m_uiReady && !m_hideUi;
         if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), drawUi ? &m_uiDraw : nullptr, drawUi ? &m_ui.atlas() : nullptr) &&
             (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))

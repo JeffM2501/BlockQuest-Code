@@ -171,6 +171,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::DuelRequest: return "duel_request";
         case ActionKind::DuelRespond: return "duel_respond";
         case ActionKind::DuelForfeit: return "duel_forfeit";
+        case ActionKind::SetLook: return "set_look";
     }
     return "unknown";
 }
@@ -406,6 +407,26 @@ Packet encode(const EntityAppearance& m)
             w.u32v(s.parts[j].material);
         }
     }
+    w.u8v(m.look ? 1u : 0u);
+    if (m.look)
+    {
+        const auto& l = *m.look;
+        w.u32v(l.species);
+        w.u32v(l.skinColor);
+        w.u32v(l.hairColor);
+        w.u32v(l.eyeColor);
+        w.u32v(l.accentColor);
+        w.u32v(l.baseSkin);
+        w.u32v(l.complexion);
+        w.u32v(l.marking);
+        w.u32v(l.eyes);
+        w.u32v(l.brows);
+        w.u32v(l.mouth);
+        w.u32v(l.facialHair);
+        w.u32v(l.hair);
+        w.u32v(l.accessory);
+        w.u32v(l.accessory2);
+    }
     return p;
 }
 
@@ -435,6 +456,28 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
             s.parts.push_back(part);
         }
         m.slots.push_back(std::move(s));
+    }
+    const u8 hasLook = r->u8v();
+    if (hasLook > 1u) return std::nullopt;
+    if (hasLook == 1u)
+    {
+        model::CharacterLook l;
+        l.species = r->u32v();
+        l.skinColor = r->u32v();
+        l.hairColor = r->u32v();
+        l.eyeColor = r->u32v();
+        l.accentColor = r->u32v();
+        l.baseSkin = r->u32v();
+        l.complexion = r->u32v();
+        l.marking = r->u32v();
+        l.eyes = r->u32v();
+        l.brows = r->u32v();
+        l.mouth = r->u32v();
+        l.facialHair = r->u32v();
+        l.hair = r->u32v();
+        l.accessory = r->u32v();
+        l.accessory2 = r->u32v();
+        m.look = l;
     }
     if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius)) return std::nullopt;
     return m;

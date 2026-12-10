@@ -216,6 +216,7 @@ private:
         bool inventorySent = false; // the full InventoryState goes out on the first sync
         net::Packet appearance;     // encoded EntityAppearance (cached for new observers)
         net::EntityAppearance appearanceData;
+        std::optional<model::CharacterLook> look; // layered face/hair/accessory look (persisted & replicated)
         std::vector<std::string> pendingMessages; // ServerMessage text queued by scripts / systems
         struct Gather
         {

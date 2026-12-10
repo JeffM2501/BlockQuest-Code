@@ -272,10 +272,30 @@ off its cells (`keep_clear = false` turns that off); parts may touch it.
 | `T.place_on(ctx, f, part, extra)` | the first lot along a frontage that takes the part; `nil, reason` |
 | `T.fill(ctx, f, pick, gap, extra)` | lines a frontage with parts from `pick()` |
 | `T.place_required(ctx, parts, frontages)` | each part on the first frontage that takes it; logs any that don't fit |
-| `T.wall_ring(ctx, x1, z1, x2, z2, gates)` | corner towers, gatehouses and wall pieces of 12, 6, 3 and 1 |
+| `T.wall_ring(ctx, x1, z1, x2, z2, gates)` | corner towers, gatehouses and wall pieces of 12, 6, 3 and 1, with a rampart walk you can follow all the way round ([The rampart walk](#the-rampart-walk)) |
 | `T.stalls_around(ctx, cx, cz, half, stalls)` | market stalls round a square, facing in |
 | `T.picker(ctx, list)` | a weighted picker over `{ {id=, w=}, ... }` |
 | `T.merged(t, extra)` | `t` with `extra`'s fields copied in, in a fixed order |
+
+### The rampart walk
+
+A player can walk the whole way round a walled town's ramparts without jumping: no step on the
+walk is over 2 blocks, the most auto-climb takes ([CLIMBING.md](CLIMBING.md)).
+- **Pieces meet the walk on one layer.** The wall pieces' walk is on their layer 7. The gatehouse
+  and the corner towers stand higher, so where the 3-thick wall meets them a 3-wide ramp starts on
+  that same layer and climbs one block per cell: three ramps up onto each of the gatehouse's
+  tower tops, and one ramp through a gap in a corner tower's parapet, then a step onto its deck.
+- **Corner towers are turned to suit their corner.** As authored, their ramps are on the east and
+  south sides; `wall_ring` turns each tower so those face its two walls. A tower has no
+  ground-floor door, because a wall would block it; its stair is reached from the deck.
+- **Wall pieces stay within a step of their neighbours.** Each piece still levels its own ground,
+  but `wall_ring` places it at most 2 above or below the piece, gatehouse or tower beside it,
+  as close to its own ground as that allows. Where the two ends of a run are further apart than
+  its pieces can climb, long pieces are split (12 into 6 and 6, 6 into 3 and 3, 3 into 1, 1 and 1),
+  each of which can step again. A breach (ground too steep for any piece) still breaks the walk.
+
+The parts come from `town_parts.py` (`wall_gate`, `wall_corner`); keep the ramps there if you
+change them. `WALL_STEP` in `townlib.lua` is the step.
 
 ### The sandbox and its limits
 
@@ -347,12 +367,17 @@ Every town has signposts with its name on the roads that lead in:
 The part (`town_sign`, from `town_parts.py`) is a 5 × 2 m board of light planks on two posts. The
 blocks carry no text: the **client writes the name** (`ClientSigns.cpp`). Client and server lay
 out the same towns, so the client reads the name from its own town plan, and nothing is sent.
-- The name is drawn on both faces of the board, on a painted panel, in perspective, and reads left
-  to right from either side.
-- It is hidden when something solid stands between the camera and the board, and fades out
-  between 40 and 56 m.
-- The client looks for signs in the town plans within 160 m of the camera, again every 32 m it
-  moves. It doesn't draw them in dungeons.
+- Each name is **baked once into a texture**, the first time one of its signs is in range: a
+  painted panel with a dark outline and the name centred on it, rasterised from ImGui's font at
+  128 pixels a metre, with mips. A town's texture is released when the client next looks for signs
+  and the town is no longer near.
+- The renderer draws that texture on a **quad just off each face** of the board
+  (`RendererSigns.cpp`, `shaders/sign.*.hlsl`), in the world pass with depth test and depth write.
+  Anything closer, such as a gate arch, hides it as it hides the board, and it is lit (sun,
+  ambient, point lights) and fogged like the models. Each face reads left to right from its own
+  side; the far face is culled.
+- Faces are drawn within 128 m of the camera. The client looks for signs in the town plans within
+  160 m of the camera, again every 32 m it moves. It doesn't draw them in dungeons.
 
 The client expects the board where the generator puts it (layers 3 and 4, the whole width). If you
 change the part, keep the board there or update `kBoardY` / `kBoardW` / `kBoardH` in
@@ -472,6 +497,8 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 - that every type puts up its signposts (four for walled towns, one for a hold), each by a road;
 - that the part voxels reach generated chunks on levelled ground;
 - that a mountain hold's halls can be walked to from outside its gate;
+- that a walled town's rampart walk crosses every join between wall pieces, gatehouses and towers
+  with no step over 2 blocks, and goes all the way round when there is no breach;
 - that the test world has no towns, so the worldgen golden values hold.
 
 `src/tests/test_townsfolk.cpp` checks:

@@ -32,14 +32,17 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--open FILE` | open a `.stamp.json`, `.bqmodel`, `.bqanim`, `.town.json` or effect `.json` in its tab (the longest matching extension picks the tab) |
 | `--dump FILE` | print a `.bqmodel` or `.bqanim` as JSON and exit (no window); for reviewing binary changes |
 | `--import IN.json --out OUT.bqmodel` (or `.bqanim`) | write a model or clip from the `--dump` JSON form and exit (below) |
+| `--import-gltf FILE --model ID` | retarget a `.glb` / `.gltf`'s animations onto a model and write the clips, then exit ([below](#importing-animations-from-gltf)) |
 | `--selftest` | headless save and reload of one asset of each kind (below); exit code 0 = pass |
 | `--hidden` | create the window hidden (smoke tests) |
 | `--quit-after N` | quit after N seconds (smoke tests) |
 | `--screenshot FILE.png` | also write the 20th frame to a PNG (works with `--hidden`) |
 | `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
+| `--gltf FILE`, `--gltf-anim NAME` | with `--open` on a clip: open the glTF import window on a file and preview one of its animations by clip name (for screenshots) |
 | `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
 | `--seed N`, `--layout` | with `--open` on a town type: the world seed, and **Find a site** at once (for screenshots) |
 | `--ui-screen NAME`, `--ui-select ID` | with `--open assets/ui/theme.json`: the UI tab's screen, and the first node with that id selected (for screenshots) |
+| `--new` | open the tab's **New** dialog at start (for screenshots) |
 | `--no-save-layout` | start from the default layout and leave `cache/editor/imgui.ini` and the recent list untouched (screenshots, smoke tests) |
 | `--width W --height H` | window size (default 1600×900) |
 | `--gpu-driver NAME`, `--gpu-debug` / `--no-gpu-debug` | as for the Client |
@@ -75,13 +78,29 @@ panels leave free; the UI tab draws its preview there instead.
 | F | frame the document |
 | W / E / R | Model and Animation tab gizmo: move / rotate / scale |
 | Left drag on a gizmo handle | Model tab: move, turn or scale the node; one undo step per drag |
-| Ctrl+N | new document |
+| Ctrl+N | new file (the **New** dialog) |
 | Ctrl+S, Ctrl+Shift+S | save, save as |
 | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) | undo, redo |
 
 ## Files and saving
 
-- **New** makes an untitled document. The first **Save** asks for a path inside the tab's folder.
+- **New** (the button at the top of **Files**, File > New..., Ctrl+N) makes a file on disk and
+  opens it. Type a name (letters, digits, `_` and `-`, with `/` for a subfolder), and optionally
+  pick an existing file under **Start from** to copy it instead of starting blank. The dialog shows
+  the path it will write and refuses a file that exists. The new document takes its name from the
+  file:
+
+  | Tab | New makes | Named after the file | Copies |
+  |---|---|---|---|
+  | Stamp | `stamps/<name>/<name>.stamp.json` (a name with `/` goes where it says) | the stamp's id | any stamp |
+  | Model | `models/<name>.bqmodel` | (the file is the model's id) | any model |
+  | Animation | `animations/<model>/<name>.bqanim`, for the model in **Plays on** | the clip's name | any clip |
+  | VFX | `vfx/<name>.json` with one effect | the effect, `vfx.<name>` | none: effect ids are global, a copy would repeat them all |
+  | Town | `data/towns/types/<name>.town.json` | its `id`, and a `name` from it (`river_town`: River Town) | any town type |
+  | UI | `ui/screens/<name>.json` in the open UI (other unsaved screens stay as they are) | the screen's `name` and root id | any screen |
+
+- **New untitled** (File menu) makes a document with no file yet; the first **Save** asks for a path
+  inside the tab's folder.
 - **Recent files** (File menu) are kept in `cache/editor/recent.txt`.
 - Saves go through a temporary file and a rename, so a crash never leaves half a file.
 - **Unsaved changes:** opening, New and quitting ask Save / Discard / Cancel for each tab with
@@ -269,6 +288,63 @@ rotations in degrees. Drag a key's point up or down to change that component.
 | Home / End | start / end of the clip |
 | Esc | clear the selection |
 
+### Importing animations from glTF
+
+**Import from glTF...** in the Clip panel opens a window that turns a skeleton's animations in a
+`.glb` or `.gltf` file (Blender, Mixamo and most tools export them) into clips for the model the
+tab plays on. How the retargeting works is in
+[MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md#importing-from-gltf).
+
+Reading the file, mapping it, previews and imports run on a background thread, so the Editor keeps
+drawing. While one runs, a progress bar under the path says what it is doing, with **Cancel**. The
+map and options stay editable during a preview: the preview is redone with the new settings. They
+are locked while a file is read or clips are written. A 21 MB file with 120 animations reads in
+about half a second.
+
+1. **Load** a file: type its path, or use **Browse...**.
+2. **Bones:** each of the model's nodes follows at most one bone. **Auto map** fills the table by
+   name: an exact name first, then common rig names (Mixamo's `LeftForeArm`, Blender's
+   `UpperArm.L`, `thigh_l`, `Spine2` ...) for the standard humanoid nodes. Pick another bone from
+   a node's list, or `-` to leave the node in its rest pose. The list is the file's node tree;
+   greyed entries are mesh holders, not bones. **Turn** adds a fixed local rotation to a node
+   (degrees), for a hand or foot that comes out twisted. With **Show skeleton** on, the source
+   skeleton stands beside the model: mapped bones are gold, the selected node's bone is white.
+3. **Retargeting:**
+   - **Reference pose:** the pose motion is measured from. Use the skin's bind pose, the nodes'
+     rest transforms, or the first frame of one of the file's animations (a T-pose clip).
+   - **Source faces:** the way the source model faces. glTF models face +Z; ours face -Z.
+   - **Point limbs like their bones:** arms and legs turn to point where their bones point, so a
+     T-posed source plays right on a model whose arms hang down. Turn it off for a source posed
+     like the model, or for a rig whose limb bones don't run along the limb.
+   - **Root motion:** the first mapped node (normally the hips) takes its bone's movement,
+     scaled by the two hip heights (or by **Motion scale**). **In place** keeps only the up and
+     down movement.
+   - **Keys per second** and **Drop keys within**: the clip is sampled at that rate, then keys
+     that a straight blend between their neighbours already gives (to that many degrees) are
+     dropped.
+4. **Animations:** tick the ones to import, then edit their clip names and the loop flag (both are
+   guessed from the animation's name). **Preview** puts that animation's clip in the editor as an
+   unsaved clip, so it plays on the model and **Save** writes it to `animations/<model>/<name>.bqanim`.
+   With **Live preview** on, the previewed clip updates as the map and settings change. One undo
+   step covers all of those updates.
+5. **Import N clip(s)** writes every ticked animation to `animations/<model>/`. A clip that
+   already exists there is marked and skipped unless **Overwrite existing** is ticked.
+
+The map and settings are kept for each pair of source file and model in
+`cache/editor/retarget/<file>__<model>.json`, and come back the next time that file is loaded
+on that model.
+
+From the command line:
+
+```
+Editor --import-gltf robot.glb --model humanoid [--anims walk,run] [--settings FILE.json] [--out DIR] [--list]
+```
+
+This prints the bone map and writes each animation, or only those in `--anims` (by clip name), to
+`--out` (default `assets/animations/<model>/`). It uses the window's saved settings for that file
+and model when there are any, or `--settings`. `--list` prints the map and the animations without
+writing anything.
+
 ## VFX tab
 
 Edits one `assets/vfx/*.json` file of particle effects; the format, the names the game plays and
@@ -366,7 +442,8 @@ changing ids or binding code.
 what was loaded isn't written. Files are written in a fixed layout: short nodes on one line,
 children one per line, theme entries lined up. The first save of a file may reflow its lines;
 its contents don't change. A running Dev client hot-reloads `assets/ui` within half a second, so
-you can keep the game open beside the Editor. **New** (Ctrl+N) reads the UI from disk again.
+you can keep the game open beside the Editor. **New untitled** reads the UI from disk again; **New**
+(Ctrl+N) adds a screen ([above](#files-and-saving)).
 
 Undo covers every edit, theme and screens together (96 steps); a drag or typing in a field is
 one step.
@@ -388,7 +465,10 @@ one step.
 - town parts: a shipped part keeps its district, tags, biomes and underground flag through save
   and the game's loader, and shows on the terrain preview;
 - the Town tab: every town type opens, validates and saves back unchanged; a walled town lays out
-  near the origin with every required district; an edit undoes; a missing script is refused.
+  near the origin with every required district; an edit undoes; a missing script is refused;
+- New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
+  copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
+  its file, with the original untouched and an existing name refused.
 
 It prints one `PASS` / `FAIL` line per check. `scripts\run_tests.ps1` runs it after the unit tests
 when no doctest arguments are given.

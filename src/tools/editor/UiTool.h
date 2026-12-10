@@ -30,6 +30,17 @@ public:
     std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override { return folder(p) / "theme.json"; }
     // New = read the UI from disk again (there is only one UI).
     void newDocument() override;
+    // New makes a screen (screens/<name>.json) in the open UI, blank or a copy of another screen,
+    // and writes only that file.
+    const char* newKind() const override { return "screen"; }
+    std::filesystem::path newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const override
+    {
+        return folder(p) / "screens" / (name + ".json");
+    }
+    std::vector<std::filesystem::path> newTemplates(const vfs::WorkspacePaths& p) const override { return listFiles(folder(p) / "screens", ".json"); }
+    std::string createFile(const std::filesystem::path& file, const std::filesystem::path& from) override;
+    bool newKeepsDocument() const override { return true; }
+    size_t changedFilesCount() const { return doc.changedFiles().size(); }
     std::string openFile(const std::filesystem::path& file) override;
     std::string saveFile(const std::filesystem::path& file) override; // every changed file
     void drawPanels(EditorContext& ctx) override;

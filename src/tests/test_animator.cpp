@@ -10,6 +10,7 @@
 
 #include <glm/gtc/quaternion.hpp>
 
+#include <algorithm>
 #include <cmath>
 
 using namespace bq;
@@ -360,4 +361,48 @@ TEST_CASE("Model icons: framed, outlined, transparent around the shape")
     }
     CHECK(topX > bottomX);
     CHECK(renderModelIcon({}, kSize).empty()); // nothing to draw
+}
+
+TEST_CASE("Model icons: a portrait draws only the chosen nodes, with face images on their faces")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    ModelLibrary lib(assets.vfs);
+    const Model* body = lib.model("humanoid");
+    REQUIRE(body);
+    std::vector<u8> only(body->nodes.size(), 0);
+    for (size_t i = 0; i < body->nodes.size(); ++i) only[i] = body->nodes[i].name == "head";
+    REQUIRE(std::find(only.begin(), only.end(), u8{1}) != only.end());
+    // A green image on the head's front (-Z), as the Character window's preview puts a look there.
+    constexpr i32 kTex = 8;
+    std::vector<u8> green(kTex * kTex * 4);
+    for (size_t i = 0; i < green.size(); i += 4)
+    {
+        green[i] = 20;
+        green[i + 1] = 220;
+        green[i + 2] = 40;
+        green[i + 3] = 255;
+    }
+    const IconFaceImage face{"head", 5, green.data(), kTex};
+    IconPart part;
+    part.model = body;
+    part.slotColors = body->slotColors;
+    part.only = only;
+    constexpr i32 kSize = 64;
+    auto greenCount = [&](const std::vector<u8>& px)
+    {
+        size_t n = 0;
+        for (size_t i = 0; i + 3 < px.size(); i += 4)
+            if (px[i + 3] >= 200 && px[i + 1] > 120 && px[i] < 80 && px[i + 2] < 90) ++n;
+        return n;
+    };
+    const auto plain = renderModelIcon(std::span<const IconPart>(&part, 1), kSize, IconView::Portrait);
+    REQUIRE(plain.size() == static_cast<size_t>(kSize * kSize * 4));
+    CHECK(greenCount(plain) == 0);
+    part.faceImages = std::span<const IconFaceImage>(&face, 1);
+    const auto painted = renderModelIcon(std::span<const IconPart>(&part, 1), kSize, IconView::Portrait);
+    CHECK(greenCount(painted) > static_cast<size_t>(kSize * kSize / 8)); // the front faces the viewer
+    // With no node chosen there is nothing to draw.
+    std::fill(only.begin(), only.end(), u8{0});
+    CHECK(renderModelIcon(std::span<const IconPart>(&part, 1), kSize, IconView::Portrait).empty());
 }

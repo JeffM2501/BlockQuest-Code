@@ -397,6 +397,71 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             "a town type with a missing script is refused");
     }
 
+    // New files (the Files panel's New button): each tab makes a blank file named after the new
+    // name, and a copy of an existing one, without touching the original.
+    {
+        const auto made = [&](EditorTool& tool, const std::filesystem::path& file, const std::filesystem::path& from, const char* what)
+        {
+            const auto err = tool.createFile(file, from);
+            c.check(err.empty() && std::filesystem::exists(file) && tool.path == file && !tool.dirty(),
+                std::format("New {} {}", what, err.empty() ? file.filename().string() : err));
+            return err.empty();
+        };
+        StampTool stamp(content);
+        const auto stampFile = dir / "new" / "stamps" / "ruin" / "ruin.stamp.json";
+        if (made(stamp, stampFile, {}, "stamp")) c.check(stamp.doc.state().meta.id == "ruin", "a new stamp takes the file's name as its id");
+        const auto stampCopy = dir / "new" / "stamps" / "ruin2" / "ruin2.stamp.json";
+        if (made(stamp, stampCopy, stampFile, "stamp copy"))
+        {
+            StampTool orig(content);
+            c.check(orig.openFile(stampFile).empty() && orig.doc.state().meta.id == "ruin" && stamp.doc.state().meta.id == "ruin2",
+                "copying a stamp renames the copy and leaves the original");
+        }
+        c.check(!stamp.createFile(stampFile, {}).empty(), "New refuses a file that exists");
+        c.check(stamp.newFilePath(paths, "camp") == paths.assetsRoot / "stamps" / "camp" / "camp.stamp.json", "a new stamp gets its own folder");
+        c.check(validNewName("towns/gate_2") && !validNewName("") && !validNewName("a b") && !validNewName("../x") && !validNewName("x/"),
+            "new-file names are checked");
+
+        ModelTool model;
+        made(model, dir / "new" / "models" / "crate.bqmodel", {}, "model");
+
+        AnimTool anim;
+        const auto animFile = dir / "new" / "animations" / "humanoid" / "wave.bqanim";
+        if (made(anim, animFile, {}, "animation")) c.check(anim.doc.state().name == "wave", "a new clip is named after its file");
+        if (made(anim, dir / "new" / "animations" / "humanoid" / "wave_big.bqanim", animFile, "animation copy"))
+            c.check(anim.doc.state().name == "wave_big", "a copied clip takes the new name");
+
+        VfxTool vfx;
+        if (made(vfx, dir / "new" / "vfx" / "sparkles.json", {}, "effects file"))
+            c.check(vfx.doc.effect("vfx.sparkles") && vfx.selected() == "vfx.sparkles", "a new effects file's effect is vfx.<name>");
+        c.check(vfx.newTemplates(paths).empty(), "effects files are never copied (effect ids are global)");
+
+        TownTool town(content);
+        if (made(town, dir / "new" / "towns" / "river_town.town.json", paths.assetsRoot / "data" / "towns" / "types" / "walled_town.town.json", "town type copy"))
+            c.check(town.doc.id() == "river_town" && town.doc.value("name") && *town.doc.value("name") == "River Town", "a copied town type takes the new id and name");
+
+        // The UI tab adds a screen to the open UI (a copy of assets/ui here) and writes only it.
+        vfs::AssetSystem uiAssets;
+        uiAssets.paths = paths;
+        uiAssets.paths.assetsRoot = dir / "new" / "uiroot";
+        std::filesystem::create_directories(uiAssets.paths.assetsRoot, ec);
+        std::filesystem::copy(paths.assetsRoot / "ui", uiAssets.paths.assetsRoot / "ui", std::filesystem::copy_options::recursive, ec);
+        UiTool ui(uiAssets);
+        const auto screens = uiAssets.paths.assetsRoot / "ui" / "screens";
+        const auto blank = ui.newFilePath(uiAssets.paths, "selftest_blank");
+        const auto blankErr = ui.createFile(blank, {});
+        c.check(blankErr.empty() && std::filesystem::exists(blank) && ui.doc.screen("selftest_blank") && ui.changedFilesCount() == 0,
+            "New screen writes screens/selftest_blank.json" + (blankErr.empty() ? "" : ": " + blankErr));
+        const auto copy = ui.newFilePath(uiAssets.paths, "selftest_vendor");
+        const auto copyErr = ui.createFile(copy, screens / "vendor.json");
+        const auto* copied = ui.doc.screen("selftest_vendor");
+        const auto* orig = ui.doc.screen("vendor");
+        c.check(copyErr.empty() && copied && orig && (*copied)["name"] == "selftest_vendor" && (*copied)["root"]["id"] == "selftest_vendor" &&
+                (*copied)["root"]["children"] == (*orig)["root"]["children"],
+            "a copied screen keeps the original's nodes under its own name" + (copyErr.empty() ? "" : ": " + copyErr));
+        c.check(!ui.createFile(copy, {}).empty(), "a screen name that exists is refused");
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("%s: %d failure(s)\n", c.failures ? "SELFTEST FAILED" : "SELFTEST PASSED", c.failures);
     return c.failures ? 1 : 0;

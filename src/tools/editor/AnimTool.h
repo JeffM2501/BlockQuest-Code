@@ -3,6 +3,7 @@
 // a dope sheet and curve view of its tracks, keys set from the gizmo or with K, easing per key,
 // events, onion skins, a layered preview over another clip and the nodes a model lacks.
 #include "EditorTool.h"
+#include "GltfImport.h"
 
 #include "bq/edit/AnimDocument.h"
 #include "bq/model/ModelDraw.h"
@@ -24,6 +25,11 @@ public:
     std::filesystem::path folder(const vfs::WorkspacePaths& p) const override { return p.assetsRoot / "animations"; }
     std::filesystem::path suggestedPath(const vfs::WorkspacePaths& p) const override;
     void newDocument() override;
+    const char* newKind() const override { return "animation"; }
+    // A plain name goes in the folder of the model it plays on (animations/<model>/<name>.bqanim).
+    std::filesystem::path newFilePath(const vfs::WorkspacePaths& p, const std::string& name) const override;
+    std::string createFile(const std::filesystem::path& file, const std::filesystem::path& from) override;
+    void nameNew(const std::string& id) override { doc.rename(id); }
     std::string openFile(const std::filesystem::path& file) override;
     std::string saveFile(const std::filesystem::path& file) override;
     void drawPanels(EditorContext& ctx) override;
@@ -35,6 +41,9 @@ public:
     // The model the clip plays on (headless callers and the self-test set it directly).
     void setModel(model::Model m, std::string id);
     const model::Model& previewModel() const { return m_model; }
+    const std::string& modelId() const { return m_modelId; }
+    const std::filesystem::path& assetsRoot() const { return m_assetsRoot; }
+    GltfImporter& importer() { return m_import; }
     // The pose shown at `time`: the clip over the rest pose, or over the base clip when the
     // layered preview is on.
     void poseAt(float t, model::Pose& out) const;
@@ -77,6 +86,7 @@ private:
     std::string m_modelId, m_pendingModel, m_pendingSelect;
     std::filesystem::path m_assetsRoot;
     model::ModelDrawList m_draw;
+    GltfImporter m_import;
 
     // Timeline view.
     bool m_curves = false;

@@ -194,7 +194,13 @@ An item without a function is shown disabled. Any click elsewhere closes the men
   `--ui-scale 1.5` overrides it.
 - **Saved layout.** The scale and where the player dragged each window are saved to
   `cache/client/ui_layout.json` at exit.
-- **On screen.** Windows are kept on screen.
+- **On screen.** A window is kept wholly on screen, wherever it was dragged or saved; one bigger
+  than the screen keeps its top-left corner on screen. Windows with a lot in them scroll instead
+  of growing past the screen: the Character window (P) shows the class and abilities in one
+  column and the appearance in another, and each scrolls past the screen height less 280 px (the
+  window's top margin and room for the action bar). Above the appearance list, outside its
+  scrolling, a live preview shows the player's head as each change is made
+  ([MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md)).
 
 ## Hover highlight
 

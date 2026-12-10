@@ -30,10 +30,10 @@ namespace bq
 
 class BlockRegistry;
 
-inline constexpr i32 kTileSize = 16;
-inline constexpr i32 kTileGutter = 8;
-inline constexpr i32 kTileSlot = kTileSize + 2 * kTileGutter; // 32
-inline constexpr i32 kAtlasMips = 4;                          // 16, 8, 4, 2 px tiles
+inline constexpr i32 kTileSize = 64;
+inline constexpr i32 kTileGutter = 32;
+inline constexpr i32 kTileSlot = kTileSize + 2 * kTileGutter; // 128
+inline constexpr i32 kAtlasMips = 6;                          // 64, 32, 16, 8, 4, 2 px tiles
 
 struct TileImage
 {
@@ -54,7 +54,7 @@ struct AtlasLayout
     std::vector<std::string> warnings;   // skipped files, unknown ids
 
     i32 tileOf(const std::string& id) const;
-    // Pixel origin of a tile's 16x16 image (inside its slot) at mip 0.
+    // Pixel origin of a tile's kTileSize x kTileSize image (inside its slot) at mip 0.
     void tileOrigin(i32 tile, i32& x, i32& y) const;
 };
 

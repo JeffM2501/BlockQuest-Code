@@ -358,6 +358,8 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.model = c.value("model", std::string());
             d.scale = c.value("scale", 1.0);
             for (const auto& f : c.value("clips", json::array())) d.clips.push_back(f.get<std::string>());
+            if (auto ap = c.find("appearance"); ap != c.end() && ap->is_object())
+                d.appearance = model::parseCreatureAppearanceRule(ap->dump());
             if (d.scale <= 0.0)
             {
                 err("creature " + d.id + ": scale must be > 0");

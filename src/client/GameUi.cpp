@@ -420,7 +420,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
     };
-    const i32 w = 1600, h = 900;
+    const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
     std::set<std::string> dumped, dumpedShown;
     for (const auto& [name, screens] : shots)
