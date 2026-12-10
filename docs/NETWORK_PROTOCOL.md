@@ -118,9 +118,11 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | Upgrade | 13 | gear ref |
 | Affix | 14 | gear ref, rune slot |
 | GatherStart / GatherStop | 20 / 21 | x, y, z / — |
-| UseBlock | 22 | x, y, z (loot chests) |
+| UseBlock | 22 | x, y, z (loot chests; blocks with quests, v15) |
 | PlaceProp | 23 | bag slot, x, y, z |
 | PickupProp | 24 | x, y, z |
+| Talk | 25 | npc entity: its quest dialog, else its shop (v15; the client's E on an NPC) |
+| UseItem | 26 | bag slot: read an item that gives a quest (v15) |
 | SetBarSlot | 30 | ints: bar slot 0–11; strs: kind (`""`, `"action"`, `"item"`), id (v5) |
 | SwapBarSlots | 31 | bar slot a, bar slot b (v5) |
 | Respawn | 40 | — (only when dead) (v6) |
@@ -202,6 +204,18 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 
 Slot contents use the `InventoryUpdate` encoding (`writeSlotContent`).
 
+### Quest messages (v15)
+
+See [QUESTS.md](QUESTS.md). Both sides load the same quest files, so messages carry quest ids
+and progress only. New actions: 25 `Talk`, 26 `UseItem` (above); 100 `QuestAccept`,
+101 `QuestComplete`, 102 `QuestAbandon` (strs: quest id). Accepting and handing in only work
+from the last `QuestOffer` the server sent, while its giver is still in reach.
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress}, u16 d (≤4096), d × str id`: the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
+| `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries = close the dialog |
+
 ## Handshake flow
 
 ```
@@ -247,6 +261,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_dungeon_loopback.cpp` | portal groups, realm isolation, leaving, the boss encounter, creature AI over ENet |
 | `test_persistence_loopback.cpp` | names claimed by key (`NameTaken`, `AlreadyOnline`); progress over a server restart |
 | `test_social_loopback.cpp` | v8 round trips and malformed packets, chat cleaning; chat, parties, trades, merchants and duels over ENet |
+| `test_quests.cpp`, `test_quest_loopback.cpp` | v15 round trips and malformed packets; talking, accepting, progress, handing in, reading an item and abandoning over ENet |
 
 ## Version history
 
@@ -264,3 +279,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 10 | water | `breath` and `maxBreath` at the end of `SelfVitals` (the snapshot header grows by 2 bytes) |
 | 12 | towns | `WorldTime` (67): the day and night clock |
 | 13 | auto-climb | `kEntityAutoClimb` (entity flags 1 << 7): a climb started by walking into a low wall ([CLIMBING.md](CLIMBING.md#auto-climb-low-walls)) |
+| 15 | quests | `QuestLogState` (70), `QuestOffer` (71); actions `Talk` (25), `UseItem` (26), `QuestAccept` / `QuestComplete` / `QuestAbandon` (100-102) ([QUESTS.md](QUESTS.md)) |

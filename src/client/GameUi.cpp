@@ -215,13 +215,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateCharacterUi();
         updateDungeonUi(view, t);
         updateSocialUi(view, t);
+        updateQuestUi();
         updateMinimap(t);
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor",
-                 "party_invite", "duel", "player", "menu"})
+                 "party_invite", "duel", "player", "menu", "quest", "quests", "quest_tracker"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -245,6 +246,7 @@ void ClientApp::bindGameUi()
     bindCharacterUi();
     bindDungeonUi();
     bindSocialUi();
+    bindQuestUi();
     bindMinimap();
 }
 
@@ -419,6 +421,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"character", {"character"}},
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
+        {"quest", {"quest"}},
+        {"quests", {"quests"}},
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -451,6 +455,24 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.trade.reset();
             m_game.vendor.reset();
         }
+        // Quests: two under way (the tracker shows them on every shot), a guard with one to hand
+        // in and one to offer, and the log.
+        m_game.quests = QuestLog{};
+        for (const auto& [id, progress] : std::vector<std::pair<std::string, std::vector<u32>>>{{"the_bandits_orders", {1}}, {"rest_for_the_restless", {3}}})
+            if (m_content.quests.find(id)) m_game.quests.active.push_back({id, progress});
+        m_game.questOffer.reset();
+        if (name == "quest" && m_content.quests.find("wolves_at_the_gate"))
+        {
+            net::QuestOffer o;
+            o.source = static_cast<u8>(QuestSourceKind::Npc);
+            o.entity = 9;
+            o.name = "Town Guard";
+            o.entries = {{"wolves_at_the_gate", net::QuestOfferState::Offer}, {"the_bandits_orders", net::QuestOfferState::TurnIn}};
+            m_game.questOffer = o;
+            m_game.questPick = "wolves_at_the_gate";
+        }
+        m_game.showQuests = name == "quests";
+        m_game.questSel = name == "quests" ? "rest_for_the_restless" : "";
         for (int pass = 0; pass < 2; ++pass) // the second pass sees the first one's layout
         {
             updateHud(view, 1.0);
@@ -459,6 +481,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateCharacterUi();
             updateDungeonUi(view, 1.0);
             updateSocialUi(view, 1.0);
+            updateQuestUi();
             updateMinimap(30.0 + pass);
             m_ui.show("hud", true);
             m_ui.show("chat", true);

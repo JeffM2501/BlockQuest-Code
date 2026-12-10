@@ -9,6 +9,7 @@
 #include "bq/net/ItemMessages.h"
 #include "bq/net/ServerHost.h"
 #include "bq/net/CombatMessages.h"
+#include "bq/net/QuestMessages.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/ChunkStreamer.h"
@@ -282,6 +283,24 @@ private:
         struct Buyback { SlotContent item; u32 price = 0; };
         std::vector<Buyback> buyback; // newest last, at most kMaxBuyback
         bool goldDirty = false;
+        // Quests (GameServerQuests.cpp; docs/QUESTS.md).
+        struct Quests
+        {
+            QuestLog log;
+            bool dirty = true;         // send QuestLogState at the end of the tick
+            double bagWarnAt = 0.0;    // next "make room" message for a quest that completes by itself
+            // The dialog the client was last sent: accepting and handing in only work from it.
+            struct Offer
+            {
+                QuestSourceKind source = QuestSourceKind::Npc;
+                net::NetId entity = 0;
+                glm::ivec3 cell{0};
+                int slot = -1;
+                std::string id;        // the npc's / block's / item's / creature's id
+                double at = 0.0;
+                bool open = false;
+            } offer;
+        } quests;
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -338,6 +357,18 @@ private:
     void sendVendorStock(Player& p, net::NetId vendor);
     void tickEconomy(double now);
     void spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
+    // Quests (GameServerQuests.cpp; docs/QUESTS.md).
+    net::ActionResult runQuestAction(Player& p, const net::PlayerAction& a);
+    // UseBlock on a block quests care about: the dialog / use objective. Nullopt: not a quest block.
+    std::optional<net::ActionResult> useQuestBlock(Player& p, const net::PlayerAction& a);
+    void questProgress(Player& p, ObjectiveKind kind, const std::string& target, u32 n);
+    void questKill(const std::vector<Player*>& earners, Player* killer, const CreatureDef& def);
+    // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
+    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop);
+    bool questOfferInRange(const Player& p) const;
+    // Hands the quest in: takes collect items, gives the rewards. "" or why it can't (bag full).
+    std::string completeQuest(Player& p, const QuestDef& q);
+    void tickQuests(double now);
     void flushWorld();
     void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
     void recomputeKnown(Player& p);

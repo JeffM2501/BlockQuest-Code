@@ -172,6 +172,11 @@ const char* nameOf(ActionKind k)
         case ActionKind::DuelRespond: return "duel_respond";
         case ActionKind::DuelForfeit: return "duel_forfeit";
         case ActionKind::SetLook: return "set_look";
+        case ActionKind::Talk: return "talk";
+        case ActionKind::UseItem: return "use_item";
+        case ActionKind::QuestAccept: return "quest_accept";
+        case ActionKind::QuestComplete: return "quest_complete";
+        case ActionKind::QuestAbandon: return "quest_abandon";
     }
     return "unknown";
 }

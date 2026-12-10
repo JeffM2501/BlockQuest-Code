@@ -43,6 +43,8 @@ enum class ActionKind : u8
     UseBlock = 22,    // ints: x, y, z (open a loot chest)
     PlaceProp = 23,   // ints: bag slot, x, y, z
     PickupProp = 24,  // ints: x, y, z
+    Talk = 25,        // ints: npc entity id: its quests, else its shop               (v15)
+    UseItem = 26,     // ints: bag slot (an item that gives a quest: read it)         (v15)
     SetBarSlot = 30,   // ints: bar slot; strs: kind ("", "action", "item"), id   (v5)
     SwapBarSlots = 31, // ints: bar slot a, bar slot b                           (v5)
     Respawn = 40,      // dead: come back at the spawn point now                 (v6)
@@ -74,6 +76,10 @@ enum class ActionKind : u8
     DuelRespond = 81,   // ints: 1 accept / 0 decline
     DuelForfeit = 82,
     SetLook = 90,       // v14: strs[0] = serialized CharacterLook JSON
+    // Quests (v15; docs/QUESTS.md): from the quest dialog the server last sent (QuestOffer).
+    QuestAccept = 100,  // strs: quest id
+    QuestComplete = 101, // strs: quest id
+    QuestAbandon = 102, // strs: quest id (from the quest log)
 };
 const char* nameOf(ActionKind k);
 

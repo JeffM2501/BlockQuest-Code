@@ -28,7 +28,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | Table | Holds |
 |---|---|
 | `accounts` | `name` (folded, the key), `display`, `key_hash`, `salt`, `created`, `last_login` |
-| `characters` | per account: class, spec, level, xp, gold, position + yaw, action bar (JSON), `inventory_saved` |
+| `characters` | per account: class, spec, level, xp, gold, position + yaw, action bar (JSON), `inventory_saved`, `look` (JSON, schema v3), `quests` (the quest log as JSON, schema v4; [QUESTS.md](QUESTS.md#saving)) |
 | `inventory` | per account and slot (0-35 bag, 100-108 equipment): a stack (`item`, `variant`, `count`) or gear (`gear_uid`, `gear`, `parts` JSON, `affixes` JSON, `upgrade`) |
 | `world_timers` | overworld regrowing nodes and refilling chests: cell, from / to voxel, seconds left |
 | `world_props` | placed props: cell, owner, item, the voxel they replaced |

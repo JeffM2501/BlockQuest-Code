@@ -397,6 +397,61 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             "a town type with a missing script is refused");
     }
 
+    // Quests tab: every shipped quest file opens with no problems and saves back to the same
+    // quests; edits undo; a bad reference and a duplicate id are refused, and a rename follows
+    // through "requires".
+    {
+        const auto files = listFiles(paths.assetsRoot / "data" / "quests", ".json");
+        c.check(!files.empty(), "assets/data/quests has quest files");
+        for (const auto& file : files)
+        {
+            QuestTool tool(content, paths);
+            const auto err = tool.openFile(file);
+            const auto& p = tool.problems();
+            c.check(err.empty() && p.empty() && !tool.doc.questIds().empty(),
+                file.filename().string() + " opens with no problems" + (err.empty() ? "" : ": " + err) + (p.empty() ? "" : ": " + p.front()));
+            const auto out = dir / "quests" / file.filename();
+            const auto saveErr = tool.saveFile(out);
+            c.check(saveErr.empty(), file.filename().string() + " saves" + (saveErr.empty() ? "" : ": " + saveErr));
+            QuestTool again(content, paths);
+            c.check(again.openFile(out).empty() && again.doc.state() == tool.doc.state(), file.filename().string() + " survives save and reopen");
+            QuestDatabase db;
+            std::vector<std::string> errors;
+            std::vector<u8> bytes;
+            readFileBytes(out, bytes);
+            db.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "saved", errors);
+            db.validate(&content.items, &content.combat, &content.blockRegistry, errors);
+            c.check(errors.empty() && db.quests().size() == tool.doc.questIds().size(),
+                file.filename().string() + " as saved loads with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+        }
+
+        QuestTool tool(content, paths);
+        c.check(tool.sourceIds(QuestSourceKind::Npc).size() > 0 && tool.sourceIds(QuestSourceKind::Creature).size() > 0 &&
+                tool.sourceIds(QuestSourceKind::Block).size() > 0 && tool.sourceIds(QuestSourceKind::Item).size() > 0,
+            "each kind of giver has things to pick");
+        c.check(tool.problems().empty(), "a new quest file loads as it is");
+        c.check(tool.doc.addQuest("selftest_scroll") && !tool.doc.addQuest("selftest_scroll"), "a quest is added once");
+        c.check(tool.doc.set("selftest_scroll", "giver", edit::QuestJson{{"item", "weathered_letter"}}) &&
+                tool.doc.set("selftest_scroll", "objectives", edit::QuestJson::array({edit::QuestJson{{"use", "bone_pile"}}})) &&
+                tool.doc.set("selftest_scroll", "requires", edit::QuestJson::array({"new_quest"})),
+            "a quest's giver, objectives and requires are edited");
+        QuestDatabase db;
+        std::vector<std::string> errors;
+        c.check(tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, errors, &db) && db.find("selftest_scroll") &&
+                db.find("selftest_scroll")->giver.is(QuestSourceKind::Item, "weathered_letter") &&
+                db.find("selftest_scroll")->objectives.front().kind == ObjectiveKind::Use,
+            "the edited quest loads with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+        c.check(tool.doc.renameQuest("new_quest", "selftest_first") && tool.doc.quest("selftest_scroll")->at("requires")[0] == "selftest_first",
+            "renaming a quest renames it where others require it");
+        tool.doc.undo();
+        c.check(tool.doc.quest("new_quest") && !tool.doc.quest("selftest_first"), "undo takes the rename back");
+        tool.doc.set("selftest_scroll", "giver", edit::QuestJson{{"npc", "wolf"}});
+        c.check(!tool.problems().empty() && !tool.saveFile(dir / "quests" / "broken.json").empty(), "an npc giver that is a mob is refused");
+        tool.doc.undo();
+        c.check(tool.problems().empty(), "undo makes it load again");
+        c.check(tool.doc.addQuest("wolves_at_the_gate") && !tool.problems().empty(), "an id another quest file has is refused");
+    }
+
     // New files (the Files panel's New button): each tab makes a blank file named after the new
     // name, and a copy of an existing one, without touching the original.
     {
@@ -435,6 +490,13 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         if (made(vfx, dir / "new" / "vfx" / "sparkles.json", {}, "effects file"))
             c.check(vfx.doc.effect("vfx.sparkles") && vfx.selected() == "vfx.sparkles", "a new effects file's effect is vfx.<name>");
         c.check(vfx.newTemplates(paths).empty(), "effects files are never copied (effect ids are global)");
+
+        QuestTool quest(content, paths);
+        if (made(quest, dir / "new" / "quests" / "cellar_rats.json", {}, "quest file"))
+            c.check(quest.doc.questIds() == std::vector<std::string>{"cellar_rats"} && quest.selected() == "cellar_rats" &&
+                    quest.doc.quest("cellar_rats")->at("name") == "Cellar Rats",
+                "a new quest file's quest takes the file's name");
+        c.check(quest.newTemplates(paths).empty(), "quest files are never copied (quest ids are global)");
 
         TownTool town(content);
         if (made(town, dir / "new" / "towns" / "river_town.town.json", paths.assetsRoot / "data" / "towns" / "types" / "walled_town.town.json", "town type copy"))

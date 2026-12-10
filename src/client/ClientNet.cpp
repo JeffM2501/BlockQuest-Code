@@ -309,7 +309,6 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const net::EntityAppearance* look = nullptr;
         if (me)
             if (auto it = m_game.appearances.find(me); it != m_game.appearances.end()) look = &it->second;
-        if (look && look->look && !m_localLook) m_localLook = look->look;
         const model::CharacterLook* selfLook = (look && look->look) ? &*look->look : (m_localLook ? &*m_localLook : nullptr);
         const glm::vec3 feet = eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
         const u32 color = sim::playerColorFor(m_playerName);
@@ -530,6 +529,31 @@ void ClientApp::drawNameTags(const FrameView& view)
 {
     if (m_remotes.entities().empty()) return;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
+    ImDrawList* marks = ImGui::GetBackgroundDrawList();
+    // Quest marks over NPCs (docs/QUESTS.md): '!' has a quest for you, '?' take one back there.
+    for (const auto& [id, e] : m_remotes.entities())
+    {
+        if (e.kind != net::EntityKind::Creature) continue;
+        const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
+        if (!def || !def->npc) continue;
+        const char mark = questMark(def->id);
+        if (!mark) continue;
+        const glm::vec3 p = e.current.position + glm::vec3(0.0f, def->size.y + 0.95f, 0.0f);
+        const float d = glm::length(p - view.cameraPos);
+        if (d > 64.0f) continue;
+        const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
+        if (clip.w <= 0.1f) continue;
+        const float x = (clip.x / clip.w * 0.5f + 0.5f) * size.x;
+        const float y = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * size.y;
+        const float px = std::clamp(34.0f - d * 0.3f, 18.0f, 34.0f);
+        const char text[2] = {mark, 0};
+        ImFont* font = ImGui::GetFont();
+        const ImVec2 ts = font->CalcTextSizeA(px, FLT_MAX, 0.0f, text);
+        const ImVec2 at{x - ts.x * 0.5f, y - ts.y};
+        for (const ImVec2 o : {ImVec2(-2, 0), ImVec2(2, 0), ImVec2(0, -2), ImVec2(0, 2)})
+            marks->AddText(font, px, {at.x + o.x, at.y + o.y}, IM_COL32(40, 25, 0, 220), text);
+        marks->AddText(font, px, at, IM_COL32(255, 214, 60, 255), text);
+    }
     struct Tag { float d; ImVec2 pos; const std::string* name; const sim::RemoteEntity* e; };
     std::vector<Tag> tags;
     for (const auto& [id, e] : m_remotes.entities())

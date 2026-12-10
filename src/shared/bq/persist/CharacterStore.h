@@ -18,7 +18,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 3; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look
+inline constexpr int kGameSchemaVersion = 4; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests
 
 struct AccountRecord
 {
@@ -39,6 +39,7 @@ struct CharacterRecord
     float x = 0.0f, y = 0.0f, z = 0.0f, yaw = 0.0f;
     std::string actionBar;              // ActionBar JSON (ActionBar.h); empty: build a default bar
     std::string lookJson;               // v3: AppearanceCatalog::serializeLookJson(); empty = default
+    std::string questsJson;             // v4: QuestLog::toJson(); empty = no quests yet
     bool inventorySaved = false;        // false: imported from a Stage 4 file, give the starter kit
     std::vector<std::pair<int, SlotContent>> inventory; // non-empty slots by ref
 };

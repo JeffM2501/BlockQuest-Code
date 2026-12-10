@@ -342,21 +342,22 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
                 best = t;
                 credit = id;
             }
-    // XP for the killer and everyone else who fought it nearby.
+    // XP and quest kills for the killer and everyone else who fought it nearby.
+    std::vector<net::NetId> earners;
+    if (credit) earners.push_back(credit);
+    for (const auto& [id, t] : cr->threat)
+        if (id != credit) earners.push_back(id);
+    // Party members near the kill share it (Stage 6A), whether or not they landed a hit.
+    for (size_t i = 0, n = earners.size(); i < n; ++i)
+        if (Player* p = playerByEntity(earners[i]))
+            for (Player* m : partyMembersNear(*p, 40.0f))
+                if (std::find(earners.begin(), earners.end(), m->id) == earners.end()) earners.push_back(m->id);
+    std::vector<Player*> sharers;
+    for (net::NetId id : earners)
+        if (Player* p = playerByEntity(id); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f) sharers.push_back(p);
     if (cr->def->xp > 0)
-    {
-        std::vector<net::NetId> earners;
-        if (credit) earners.push_back(credit);
-        for (const auto& [id, t] : cr->threat)
-            if (id != credit) earners.push_back(id);
-        // Party members near the kill share it (Stage 6A), whether or not they landed a hit.
-        for (size_t i = 0, n = earners.size(); i < n; ++i)
-            if (Player* p = playerByEntity(earners[i]))
-                for (Player* m : partyMembersNear(*p, 40.0f))
-                    if (std::find(earners.begin(), earners.end(), m->id) == earners.end()) earners.push_back(m->id);
-        for (net::NetId id : earners)
-            if (Player* p = playerByEntity(id); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f) grantXp(*p, cr->def->xp);
-    }
+        for (Player* p : sharers) grantXp(*p, cr->def->xp);
+    questKill(sharers, playerByEntity(credit), *cr->def);
     if (Player* p = playerByEntity(credit))
     {
         if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot))

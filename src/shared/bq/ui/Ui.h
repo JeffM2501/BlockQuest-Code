@@ -188,6 +188,7 @@ public:
     bool wantsMouse() const;     // the cursor is over UI (or dragging)
     bool wantsKeyboard() const { return m_focus != nullptr; }
     Node* focus() const { return m_focus; }
+    Node* hovered() const { return m_hover; } // the node under the cursor, if any
     void setFocus(Node* n);
     std::function<std::string()> getClipboard;
     std::function<void(const std::string&)> setClipboard;

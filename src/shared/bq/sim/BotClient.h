@@ -9,6 +9,7 @@
 // everyone's area of interest); "explorer" bots walk to far waypoints, streaming new terrain.
 // They sometimes sprint or pause, and jump when they stop making progress.
 #include "bq/net/ClientConnection.h"
+#include "bq/net/QuestMessages.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/net/GameMessages.h"
 #include "bq/net/CombatMessages.h"
@@ -122,6 +123,8 @@ public:
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
     const net::DuelState& duel() const { return m_duel; }
     const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
+    const std::optional<net::QuestLogState>& questLog() const { return m_questLog; }  // docs/QUESTS.md
+    const std::optional<net::QuestOffer>& questOffer() const { return m_questOffer; } // the open dialog
     u64 gold() const { return m_character ? m_character->gold : 0; }
     std::vector<net::NetId> knownCreatures() const;
     std::optional<glm::vec3> positionOf(net::NetId id) const;
@@ -196,6 +199,8 @@ private:
     std::optional<net::VendorStock> m_vendor;
     net::DuelState m_duel;
     std::optional<net::WorldTime> m_worldTime;
+    std::optional<net::QuestLogState> m_questLog;
+    std::optional<net::QuestOffer> m_questOffer;
     std::optional<glm::vec3> m_goal;
     u8 m_heldButtons = 0, m_pulseButtons = 0;
     u32 m_lastServerTick = 0;

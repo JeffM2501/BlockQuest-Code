@@ -66,6 +66,7 @@ void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string t
     m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text)});
     while (m_game.chat.size() > kChatHistory) m_game.chat.pop_front();
     m_game.chatScroll = true;
+    m_game.chatActiveAt = m_frameTime; // a new line opens the chat again
 }
 
 bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
@@ -152,6 +153,45 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             {
                 g.duel = *m;
                 g.duelAt = m_frameTime;
+            }
+            return true;
+        case net::MessageType::QuestLogState:
+            if (auto m = net::decodeQuestLogState(p))
+            {
+                QuestLog log;
+                for (const auto& a : m->active)
+                {
+                    ActiveQuest aq{a.id, {}};
+                    for (u16 v : a.progress) aq.progress.push_back(v);
+                    // An objective moved on: say so (the tracker shows it too).
+                    if (const ActiveQuest* old = g.quests.find(a.id))
+                        if (const QuestDef* q = m_content.quests.find(a.id))
+                            for (size_t i = 0; i < aq.progress.size() && i < q->objectives.size(); ++i)
+                                if (i < old->progress.size() && aq.progress[i] > old->progress[i])
+                                    toast(objectiveText(q->objectives[i], &m_content.items, &m_content.combat) + ": " +
+                                          std::to_string(aq.progress[i]) + " / " + std::to_string(q->objectives[i].count));
+                    log.active.push_back(std::move(aq));
+                }
+                log.done = std::move(m->done);
+                std::sort(log.done.begin(), log.done.end());
+                for (const auto& d : log.done)
+                    if (!g.quests.isDone(d) && g.quests.find(d)) sfx("quest.complete");
+                g.quests = std::move(log);
+                if (!g.questSel.empty() && !g.quests.find(g.questSel)) g.questSel.clear();
+            }
+            return true;
+        case net::MessageType::QuestOffer:
+            if (auto m = net::decodeQuestOffer(p))
+            {
+                if (m->entries.empty()) g.questOffer.reset();
+                else
+                {
+                    g.questPick = m->entries.front().quest;
+                    g.questOffer = std::move(*m);
+                    g.vendor.reset(); // one window at a time with the giver
+                    sfx("quest.offer");
+                    setMouseLook(false);
+                }
             }
             return true;
         default: return false;
@@ -252,7 +292,7 @@ bool ClientApp::interactWithNpc()
         if (it == m_remotes.entities().end() || it->second.kind != net::EntityKind::Creature) continue;
         const CreatureDef* d = m_content.combat.creatureByHash(it->second.archetype);
         if (!d || !d->npc || glm::length(it->second.current.position - m_player.position) > kNpcReach) continue;
-        sendAction(net::ActionKind::VendorOpen, {static_cast<i32>(id)});
+        sendAction(net::ActionKind::Talk, {static_cast<i32>(id)}); // its quests, else its shop
         return true;
     }
     return false;

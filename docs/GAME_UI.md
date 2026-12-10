@@ -182,6 +182,10 @@ An item without a function is shown disabled. Any click elsewhere closes the men
 - **Mouse look.** While the mouse is looking (a button held in the world), the UI is skipped.
 - **Text input.**
   - Enter opens chat with the box focused (`/` too, with a slash).
+  - J opens the quest log; Escape closes a quest dialog.
+  - Idle chat collapses to its input row: after 20 s with no new line, no typing and no cursor
+    over the window, the line list slides shut (a quarter second). Any of those opens it again
+    (`kChatIdleSeconds` in `ui/SocialScreens.cpp`).
   - Escape lets go of the keyboard.
   - Ctrl+A / C / X / V select, copy, cut and paste.
   - SDL text input is on only while a game-UI input has focus.
@@ -231,6 +235,12 @@ The yellow hover ring under a creature and the current target's ring and marker 
     creature's parts);
   - so do avatar boxes with a colour alpha over 1.5.
 - The wire cube is ImGui lines in `drawGameplayHud`.
+
+## Quests
+
+The quest dialog (`screens/quest.json`), the quest log (J, `screens/quests.json`) and the
+tracker (`screens/quest_tracker.json`) are bound in `client/ui/QuestUi.cpp`. The ! and ? marks
+over NPCs are drawn with the nameplates. What each shows is in [QUESTS.md](QUESTS.md#in-the-game).
 
 ## The minimap
 

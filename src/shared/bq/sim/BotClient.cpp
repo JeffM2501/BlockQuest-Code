@@ -150,6 +150,16 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::WorldTime:
             if (auto m = net::decodeWorldTime(p)) m_worldTime = *m;
             break;
+        case net::MessageType::QuestLogState:
+            if (auto m = net::decodeQuestLogState(p)) m_questLog = std::move(*m);
+            break;
+        case net::MessageType::QuestOffer:
+            if (auto m = net::decodeQuestOffer(p))
+            {
+                if (m->entries.empty()) m_questOffer.reset();
+                else m_questOffer = std::move(*m);
+            }
+            break;
         case net::MessageType::Snapshot:
             if (auto s = net::decodeSnapshot(p); s && !m_gate.staleSnapshot(s->serverTick))
             {

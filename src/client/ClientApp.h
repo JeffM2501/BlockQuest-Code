@@ -12,6 +12,7 @@
 #include "bq/net/ClientConnection.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
+#include "bq/net/QuestMessages.h"
 #include "bq/net/RealmGate.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/physics/CharacterController.h"
@@ -235,6 +236,11 @@ private:
     void drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r);
     void bindSocialUi();
     void updateSocialUi(const FrameView& view, double t);
+    // Quests (ui/QuestUi.cpp): the giver's dialog, the log (J) and the tracker.
+    void bindQuestUi();
+    void updateQuestUi();
+    // Over an NPC's head: '!' it has a quest for you, '?' one is ready to hand in there, 0 none.
+    char questMark(const std::string& creature) const;
     void fillSlot(ui::Node& slot, const SlotContent& c);
     // A small menu at the cursor (right clicks); any click elsewhere closes it.
     using MenuItems = std::vector<std::pair<std::string, std::function<void()>>>;
@@ -244,7 +250,7 @@ private:
     void openChat(const std::string& prefill);
     void sendTradeOffer();
     void runChatLine(const std::string& line);
-    bool interactWithNpc(); // E on a merchant: opens its window (true if one was in front of you)
+    bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
     void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
     // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
     void initAudio();
@@ -409,6 +415,7 @@ private:
     u64 m_compositeFrame = 0;
     i32 m_compositeBudget = 16;
     std::optional<model::CharacterLook> m_localLook;
+    std::optional<model::CharacterLook> m_serverSelfLook; // the last look the server sent for us
     std::vector<model::FaceOverride> m_faceOverridesScratch;
     std::vector<std::string> m_faceOverrideNamesScratch;
     std::unique_ptr<vfs::FileWatcher> m_modelWatch;
@@ -504,6 +511,7 @@ private:
         struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text; };
         std::deque<ChatLine> chat;
         bool chatScroll = false;          // a new line arrived: the chat list scrolls to the end
+        double chatActiveAt = 0.0;        // last new line, typing or hover: the chat collapses some time after
         int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world
         std::string replyTo;              // last whisper from (/r)
         std::optional<net::PartyState> party;
@@ -517,6 +525,12 @@ private:
         int vendorTab = 0;
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
+        // Quests (QuestUi.cpp; docs/QUESTS.md).
+        QuestLog quests;                  // as the server last sent it
+        std::optional<net::QuestOffer> questOffer; // the open quest dialog
+        std::string questPick;            // the quest the dialog shows
+        bool showQuests = false;          // the quest log (J)
+        std::string questSel;             // selected in the log
     } m_game;
 
     // Audio (ClientAudio.cpp). The engine is null when audio is off (--no-audio, no device).
@@ -571,9 +585,13 @@ private:
     struct UiCache
     {
         size_t chatLines = ~size_t(0);
+        float chatLinesH = 0.0f;  // the chat list's height in chat.json (it shrinks to 0 when idle)
+        float chatOpen = 1.0f;    // 0 collapsed .. 1 open
+        double chatTickAt = 0.0;  // when chatOpen last moved
         u32 partyVersion = 0;
         std::string craftTab = "refine";
         int craftSel = -1;
+        std::string questDialogKey, questLogKey, questTrackerKey;
     } m_uiCache;
     struct Minimap
     {

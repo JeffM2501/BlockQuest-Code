@@ -23,6 +23,8 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnChat: return "OnChat";
         case GameEvent::OnTrade: return "OnTrade";
         case GameEvent::OnDuelEnd: return "OnDuelEnd";
+        case GameEvent::OnQuestAccepted: return "OnQuestAccepted";
+        case GameEvent::OnQuestCompleted: return "OnQuestCompleted";
         case GameEvent::Count: break;
     }
     return "?";

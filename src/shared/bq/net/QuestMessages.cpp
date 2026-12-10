@@ -1,0 +1,132 @@
+#include "bq/net/QuestMessages.h"
+
+#include "bq/core/BinaryIO.h"
+
+#include <algorithm>
+#include <cstdlib>
+
+namespace bq::net
+{
+
+namespace
+{
+
+BinaryWriter begin(Packet& p, MessageType t)
+{
+    BinaryWriter w(p);
+    w.u8v(static_cast<u8>(t));
+    return w;
+}
+
+std::optional<BinaryReader> open(std::span<const u8> packet, MessageType expected)
+{
+    if (peekType(packet) != expected) return std::nullopt;
+    BinaryReader r(packet);
+    r.u8v();
+    return r;
+}
+
+bool finished(const BinaryReader& r) { return r.ok() && r.remaining() == 0; }
+bool idOk(const std::string& s) { return !s.empty() && s.size() <= kMaxQuestId; }
+
+} // namespace
+
+Packet encode(const QuestLogState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::QuestLogState);
+    const size_t na = std::min(m.active.size(), kMaxQuestsActive);
+    w.u8v(static_cast<u8>(na));
+    for (size_t i = 0; i < na; ++i)
+    {
+        const auto& a = m.active[i];
+        w.str(a.id);
+        const size_t no = std::min(a.progress.size(), kMaxQuestObjectives);
+        w.u8v(static_cast<u8>(no));
+        for (size_t k = 0; k < no; ++k) w.u16v(a.progress[k]);
+    }
+    const size_t nd = std::min(m.done.size(), kMaxQuestsDone);
+    w.u16v(static_cast<u16>(nd));
+    for (size_t i = 0; i < nd; ++i) w.str(m.done[i]);
+    return p;
+}
+
+std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::QuestLogState);
+    if (!r) return std::nullopt;
+    QuestLogState m;
+    const u8 na = r->u8v();
+    if (na > kMaxQuestsActive) return std::nullopt;
+    m.active.resize(na);
+    for (auto& a : m.active)
+    {
+        a.id = r->str();
+        const u8 no = r->u8v();
+        if (!r->ok() || !idOk(a.id) || no > kMaxQuestObjectives) return std::nullopt;
+        a.progress.resize(no);
+        for (auto& v : a.progress) v = r->u16v();
+    }
+    const u16 nd = r->u16v();
+    if (!r->ok() || nd > kMaxQuestsDone) return std::nullopt;
+    m.done.resize(nd);
+    for (auto& d : m.done)
+    {
+        d = r->str();
+        if (!r->ok() || !idOk(d)) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const QuestOffer& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::QuestOffer);
+    w.u8v(m.source);
+    w.u16v(m.entity);
+    w.i32v(m.cell.x);
+    w.i32v(m.cell.y);
+    w.i32v(m.cell.z);
+    w.i32v(m.slot);
+    w.str(m.name.substr(0, 64));
+    w.u8v(m.shop ? 1 : 0);
+    const size_t n = std::min(m.entries.size(), kMaxOfferEntries);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.str(m.entries[i].quest);
+        w.u8v(static_cast<u8>(m.entries[i].state));
+    }
+    return p;
+}
+
+std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::QuestOffer);
+    if (!r) return std::nullopt;
+    QuestOffer m;
+    m.source = r->u8v();
+    m.entity = r->u16v();
+    m.cell.x = r->i32v();
+    m.cell.y = r->i32v();
+    m.cell.z = r->i32v();
+    m.slot = r->i32v();
+    m.name = r->str();
+    const u8 shop = r->u8v();
+    const u8 n = r->u8v();
+    if (!r->ok() || m.source > 3 || shop > 1 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
+    m.shop = shop != 0;
+    m.entries.resize(n);
+    for (auto& e : m.entries)
+    {
+        e.quest = r->str();
+        const u8 st = r->u8v();
+        if (!r->ok() || !idOk(e.quest) || st > static_cast<u8>(QuestOfferState::InProgress)) return std::nullopt;
+        e.state = static_cast<QuestOfferState>(st);
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+} // namespace bq::net

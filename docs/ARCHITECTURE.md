@@ -49,8 +49,10 @@ shared/bq/
             sync, Lua API; GameServerWorld: gathering, chests, props), ServerWorld, PlayerSim,
             Replication (AOI), ChunkStreamer, Prediction, Interpolation, EventBus, BotClient,
             NodeIndex (bots: where nodes are); Stage 4-6A: GameServerCombat / Abilities / AI /
-            Dungeons / Character / Social (chat, parties, duels) / Economy (gold, trades, vendors)
-  net/      Protocol, GameMessages, ItemMessages (v4 gameplay), NetLibrary, ServerHost, ClientConnection
+            Dungeons / Character / Social (chat, parties, duels) / Economy (gold, trades, vendors);
+            GameServerQuests (the quest log, dialogs, progress and rewards; QUESTS.md)
+  net/      Protocol, GameMessages, ItemMessages (v4 gameplay), QuestMessages (v15), NetLibrary, ServerHost, ClientConnection
+  quest/    Quests (quest definitions from data/quests, and the quest log's rules; QUESTS.md)
   items/    ItemData (materials, parts, gear, items, affixes, recipes, loot), Inventory, Crafting
             (crafting rules + stat pipeline)
   render/   AtlasPacker (PNG decode, atlas packing, block texture lookup; client uses it)
@@ -58,7 +60,7 @@ shared/bq/
             (BQAN clips, sampling, blending, events, Animator), ModelDraw (primitive meshes,
             instances, face texture atlas), AvatarAnim (model / clip library, clip choice,
             per-avatar animator), ModelIcon (CPU item pictures and the face preview) (Stage 7)
-  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument, TownDocument: the
+  edit/     EditDocument (snapshot undo), StampDocument, StampPreview, ModelDocument, AnimDocument, VfxDocument, TownDocument, QuestDocument: the
             Editor's documents, headless and tested (Stage 7)
   audio/    AudioDecoder (WAV), Mixer (voices, buses, fades, 3D), AudioEngine (the sound manager:
             events, sound cache, streamed music), AudioDefs, MusicZones (AUDIO.md)
@@ -74,7 +76,7 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             interaction), ClientCombat, ClientDungeon, ClientSocial (their messages and the
             world-space markers; the ImGui screens were removed in Stage 7),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
-            CraftingUi, CharacterUi, DungeonScreens, SocialScreens, UiHelpers),
+            CraftingUi, CharacterUi, DungeonScreens, SocialScreens, QuestUi, UiHelpers),
             world/ClientWorld (local or server-driven streaming), audio/AudioDevice + ClientAudio
             (the SDL audio output, the listener, music zones, sound hooks), ClientVfx (particle
             effects: game hooks, attached effects, block fires, quality, F3 panel)

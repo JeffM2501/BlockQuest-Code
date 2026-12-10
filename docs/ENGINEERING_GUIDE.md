@@ -112,7 +112,8 @@ the Cooker and the tests:
    `spawn_tables`).
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
 6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts),
-   then `data/appearance/layers.json` (character looks; optional)
+   then `data/appearance/layers.json` (character looks; optional), then `data/quests`
+   (quests; none is fine)
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash
@@ -220,9 +221,11 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts |
 | `OnBossDefeated` | `dungeon, instance, boss` | the boss dies |
 | `OnDungeonCleared` | `dungeon, instance` | after the boss |
-| `OnNpcInteracted` | `player, npc` | a merchant's window opens |
+| `OnNpcInteracted` | `player, npc` | a player talks to an NPC (its quests or its shop) |
 | `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |
 | `OnDuelEnd` | `winner` ("" = none), `reason, a, b` | a duel ends |
+| `OnQuestAccepted` | `player, quest` | a player takes a quest |
+| `OnQuestCompleted` | `player, quest` | a quest is handed in, or completes by itself |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -891,6 +894,37 @@ none, models keep their own textures.
   `additive`; default drawn over). The server checks a look against this file before it keeps
   it. In Dev the client
   reloads the file when it changes.
+
+**Quests** (`assets/data/quests/*.json`, `{ "quests": [ ... ] }`): each quest is attached to an
+NPC, a mob, a block or an item, which offers it. The full reference is
+[QUESTS.md](QUESTS.md).
+
+| Field | Default | Notes |
+|---|---|---|
+| `id`, `name` | | |
+| `giver` | | exactly one of `{"npc": id}` (talk to it), `{"creature": id}` (offered when you kill it), `{"block": id}` (use it with E), `{"item": id}` (read it from the bag) |
+| `turn_in` | none | `{"npc": id}` or `{"block": id}`; none = completes as soon as the objectives are met |
+| `text`, `progress_text`, `complete_text` | | what the giver says on offering, before it's done, and on handing in |
+| `objectives` | | each one of `kill` (creature), `gather` (item), `craft` (item, part or gear), `collect` (item, taken at hand-in), `talk` (npc), `use` (block); `count` 1..999; optional `text` |
+| `rewards` | | `xp`, `gold`, `items` (`[{item, variant, count}]`) |
+| `level` | 1 | lowest level it's offered at |
+| `requires` | | quests that must be done first |
+| `repeatable` | `false` | |
+
+<!-- example: assets:/data/quests/starter.json#wolves_at_the_gate -->
+```json
+{ "id": "wolves_at_the_gate", "name": "Wolves at the Gate",
+  "giver": { "npc": "town_guard" },
+  "turn_in": { "npc": "town_guard" },
+  "text": "Wolves have been taking the farmers' sheep. Thin the pack out in the wilds, and bring me a couple of pelts so the council believes me.",
+  "progress_text": "Still hearing them howl at night. Back out there with you.",
+  "complete_text": "Good work. The farmers will sleep easier, and so will I.",
+  "objectives": [
+    { "kill": "wolf", "count": 4 },
+    { "collect": "wolf_pelt", "count": 2 }
+  ],
+  "rewards": { "xp": 150, "gold": 25, "items": [ { "item": "leather", "count": 2 } ] } }
+```
 
 **UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
 binds to game state. They hot-reload in Dev. See [GAME_UI.md](GAME_UI.md).

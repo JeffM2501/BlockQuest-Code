@@ -32,6 +32,8 @@ enum class GameEvent : u8
     OnChat,           // {player, channel, text, drop}: called at once; may edit text / set drop (Stage 6A)
     OnTrade,          // {a, b, gold_a, gold_b, items_a, items_b}       (Stage 6A)
     OnDuelEnd,        // {winner, reason, a, b} (winner "" = no winner)  (Stage 6A)
+    OnQuestAccepted,  // {player, quest}                                 (docs/QUESTS.md)
+    OnQuestCompleted, // {player, quest}
     Count,
 };
 

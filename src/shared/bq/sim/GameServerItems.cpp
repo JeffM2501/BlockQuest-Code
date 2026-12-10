@@ -237,6 +237,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
     auto crafted = [&](const std::string& item, const std::string& recipe, const std::string& station, const char* kind)
     {
         m_events.emit(GameEvent::OnItemCrafted, {{"player", static_cast<double>(p.id)}, {"item", item}, {"recipe", recipe}, {"station", station}, {"kind", std::string(kind)}});
+        questProgress(p, ObjectiveKind::Craft, item, 1);
     };
     auto needStation = [&](const std::string& block) -> std::string
     {
@@ -428,9 +429,17 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::VendorSell:
         case net::ActionKind::VendorBuyback:
             return runEconomyAction(p, a);
+        case net::ActionKind::Talk:
+        case net::ActionKind::UseItem:
+        case net::ActionKind::QuestAccept:
+        case net::ActionKind::QuestComplete:
+        case net::ActionKind::QuestAbandon:
+            return runQuestAction(p, a);
+        case net::ActionKind::UseBlock:
+            if (auto r = useQuestBlock(p, a)) return *r;
+            return runWorldAction(p, a);
         case net::ActionKind::GatherStart:
         case net::ActionKind::GatherStop:
-        case net::ActionKind::UseBlock:
         case net::ActionKind::PlaceProp:
         case net::ActionKind::PickupProp:
             return runWorldAction(p, a);

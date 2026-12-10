@@ -102,6 +102,7 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<AnimTool>());
     m_tools.push_back(std::make_unique<VfxTool>());
     m_tools.push_back(std::make_unique<TownTool>(*m_content));
+    m_tools.push_back(std::make_unique<QuestTool>(*m_content, m_assets.paths));
     m_tools.push_back(std::make_unique<UiTool>(m_assets));
     m_tools[0]->newDocument();
     return true;
@@ -285,7 +286,7 @@ void EditorApp::dockNewWindows(unsigned dockspace)
 {
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
         {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
-        {"UI theme", "Layers"}};
+        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -295,6 +296,8 @@ void EditorApp::dockNewWindows(unsigned dockspace)
     // The Town tab's map is 2D: it takes the middle (the 3D view, which that tab doesn't use).
     if (!ImGui::FindWindowSettingsByID(ImHashStr("Town map")))
         if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Town map", central->ID);
+    if (!ImGui::FindWindowSettingsByID(ImHashStr("Quest preview")))
+        if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Quest preview", central->ID);
 }
 
 // Files and the tool palettes on the left, properties on the right, the viewport in between.
@@ -315,12 +318,13 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
     ImGui::DockBuilderDockWindow("UI screens", leftTop);
-    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout", "UI tree"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout", "UI tree", "Quest list"}) ImGui::DockBuilderDockWindow(w, leftBottom);
     for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest"}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("Town map", centre);
+    ImGui::DockBuilderDockWindow("Quest preview", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
-             "Pixel painter", "Key", "Events", "Emitter", "UI theme"})
+             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
@@ -692,14 +696,24 @@ void EditorApp::openFile(const std::filesystem::path& file)
 {
     // Pick the tab from the extension.
     const std::string name = file.filename().string();
-    // The longest matching extension wins: "x.stamp.json" is a stamp, "fire.json" an effect file.
+    // The longest matching extension wins: "x.stamp.json" is a stamp, "fire.json" an effect file;
+    // between equal ones, the tab whose folder holds the file (data/quests/*.json is a quest file).
     size_t best = 0;
+    bool bestInFolder = false;
     for (size_t i = 0; i < m_tools.size(); ++i)
-        if (const std::string ext = m_tools[i]->extension(); name.ends_with(ext) && ext.size() > best)
+    {
+        const std::string ext = m_tools[i]->extension();
+        if (!name.ends_with(ext)) continue;
+        std::error_code ec;
+        const auto rel = std::filesystem::relative(std::filesystem::absolute(file, ec), m_tools[i]->folder(m_assets.paths), ec).generic_string();
+        const bool inFolder = !ec && !rel.empty() && !rel.starts_with("..");
+        if (ext.size() > best || (ext.size() == best && inFolder && !bestInFolder))
         {
             m_active = i;
             best = ext.size();
+            bestInFolder = inFolder;
         }
+    }
     if (auto err = tool().openFile(file); !err.empty())
     {
         setStatus("Open failed: " + err);

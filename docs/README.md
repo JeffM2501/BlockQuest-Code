@@ -59,6 +59,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | The nav grid and A*, the creature brain, roles, creature hooks, spawn tables, world encounters |
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, layouts, the boss encounter |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
+| [QUESTS.md](QUESTS.md) | Quests attached to NPCs, mobs, blocks and items: the file format, objectives, the dialog and log, saving, messages |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
 | [AUDIO.md](AUDIO.md) | Sound events, the mixer, streamed music, music zones (priority, crossfades), the events the game posts |
 | [VFX.md](VFX.md) | Particle effects for spells, fire, statuses and hits: the effect format, event names and fallbacks, blend modes, budget and quality, dev flags |

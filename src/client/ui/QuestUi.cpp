@@ -1,0 +1,306 @@
+// Quests in the game UI (docs/QUESTS.md): the dialog an NPC, block, item or kill opens (quest),
+// the quest log (J, quests) and the tracker down the right of the screen (quest_tracker). The
+// server sends ids and progress; names, text, objectives and rewards come from the same quest
+// definitions the server loaded.
+#include "ClientApp.h"
+
+#include "ui/UiHelpers.h"
+
+#include <algorithm>
+#include <cctype>
+#include <format>
+
+namespace bq::client
+{
+
+namespace
+{
+
+constexpr ui::Color kInk = 0x3A2A18FF;      // text on parchment
+constexpr ui::Color kInkDone = 0x2E6B2EFF;  // a finished objective on parchment
+constexpr ui::Color kInkFaint = 0x6B5A44FF;
+constexpr ui::Color kGold = 0xF2D27AFF;
+constexpr ui::Color kDone = 0x8FD18FFF;     // a finished objective on dark panels
+constexpr size_t kTrackerMax = 5;
+
+std::string titleOf(std::string_view id)
+{
+    std::string s(id);
+    for (char& c : s)
+        if (c == '_') c = ' ';
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+} // namespace
+
+char ClientApp::questMark(const std::string& creature) const
+{
+    const QuestDatabase& db = m_content.quests;
+    if (db.empty()) return 0;
+    const QuestLog& log = m_game.quests;
+    for (const QuestDef* q : db.turnedInAt(QuestSourceKind::Npc, creature))
+        if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &m_game.inv)) return '?';
+    const int level = m_game.character ? m_game.character->level : 1;
+    for (const QuestDef* q : db.givenBy(QuestSourceKind::Npc, creature))
+        if (log.offerBlocker(*q, level).empty()) return '!';
+    return 0;
+}
+
+void ClientApp::bindQuestUi()
+{
+    if (ui::Node* r = m_ui.screen("quest"))
+    {
+        auto close = [this] { m_game.questOffer.reset(); };
+        if (ui::Node* b = r->find("quest.close")) b->onClick = close;
+        if (ui::Node* b = r->find("quest.decline")) b->onClick = close;
+        // Accepting or handing in takes that quest off the dialog; the last one closes it.
+        auto answered = [this]
+        {
+            auto& o = m_game.questOffer;
+            if (!o) return;
+            std::erase_if(o->entries, [&](const net::QuestOffer::Entry& e) { return e.quest == m_game.questPick; });
+            if (o->entries.empty() && !o->shop) o.reset();
+            else if (!o->entries.empty()) m_game.questPick = o->entries.front().quest;
+        };
+        if (ui::Node* b = r->find("quest.accept")) b->onClick = [this, answered]
+        {
+            sendAction(net::ActionKind::QuestAccept, {}, {m_game.questPick});
+            answered();
+        };
+        if (ui::Node* b = r->find("quest.complete")) b->onClick = [this, answered]
+        {
+            sendAction(net::ActionKind::QuestComplete, {}, {m_game.questPick});
+            answered();
+        };
+        if (ui::Node* b = r->find("quest.trade")) b->onClick = [this]
+        {
+            if (!m_game.questOffer) return;
+            sendAction(net::ActionKind::VendorOpen, {static_cast<i32>(m_game.questOffer->entity)});
+            m_game.questOffer.reset();
+        };
+        for (const char* id : {"quest.body", "quest.choices"})
+            if (ui::Node* n = r->find(id)) n->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("quests"))
+    {
+        if (ui::Node* b = r->find("quests.close")) b->onClick = [this] { m_game.showQuests = false; };
+        if (ui::Node* b = r->find("quests.abandon")) b->onClick = [this]
+        {
+            if (m_game.questSel.empty()) return;
+            sendAction(net::ActionKind::QuestAbandon, {}, {m_game.questSel});
+            m_game.questSel.clear();
+        };
+        for (const char* id : {"quests.list", "quests.detail"})
+            if (ui::Node* n = r->find(id)) n->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("quest_tracker"))
+        if (ui::Node* l = r->find("qt.list")) l->userText.clear();
+    m_uiCache.questDialogKey.clear();
+}
+
+void ClientApp::updateQuestUi()
+{
+    auto& g = m_game;
+    const QuestDatabase& db = m_content.quests;
+    const QuestLog& log = g.quests;
+    auto sourceName = [&](const QuestSource& s) -> std::string
+    {
+        if (s.kind == QuestSourceKind::Npc || s.kind == QuestSourceKind::Creature)
+            if (const CreatureDef* c = m_content.combat.creature(s.id)) return c->name;
+        if (s.kind == QuestSourceKind::Item) return m_content.items.displayName(s.id);
+        return titleOf(s.id);
+    };
+    auto rewardText = [&](const QuestDef& q)
+    {
+        std::string s;
+        auto add = [&](const std::string& t) { s += (s.empty() ? "" : ",  ") + t; };
+        if (q.reward.xp) add(std::to_string(q.reward.xp) + " XP");
+        if (q.reward.gold) add(std::to_string(q.reward.gold) + " gold");
+        for (const auto& it : q.reward.items) add(std::to_string(it.count) + " x " + m_content.items.displayName(it.item, it.variant));
+        return s;
+    };
+    // What a log signature needs to notice: progress, and what the bag holds for collect objectives.
+    auto collectCounts = [&]
+    {
+        std::string s;
+        for (const auto& a : log.active)
+            if (const QuestDef* q = db.find(a.id))
+                for (const auto& o : q->objectives)
+                    if (o.kind == ObjectiveKind::Collect) s += std::to_string(g.inv.count(o.target)) + ",";
+        return s;
+    };
+    const std::string logSig = log.toJson() + collectCounts();
+    // One objective line: "Kill Wolf   2 / 4".
+    auto objectiveRows = [&](ui::Node& into, const QuestDef& q, const ActiveQuest* a, ui::Color ink, ui::Color inkDone, float width)
+    {
+        for (size_t i = 0; i < q.objectives.size(); ++i)
+        {
+            const QuestObjective& o = q.objectives[i];
+            const u32 have = a ? log.count(q, *a, i, &g.inv) : 0;
+            const bool met = a && have >= o.count;
+            auto row = uih::row(8);
+            auto text = uih::wrapped((met ? "+ " : "- ") + objectiveText(o, &m_content.items, &m_content.combat), width - 70.0f);
+            text->color = met ? inkDone : ink;
+            row->add(std::move(text));
+            if (o.count > 1 || a)
+            {
+                auto n = uih::label(a ? std::format("{} / {}", have, o.count) : std::format("x {}", o.count), "bold", met ? inkDone : ink);
+                row->add(std::move(n));
+            }
+            into.add(std::move(row));
+        }
+    };
+
+    // ---- the dialog ----
+    m_ui.show("quest", g.questOffer.has_value());
+    if (g.questOffer)
+        if (ui::Node* r = m_ui.screen("quest"))
+        {
+            const net::QuestOffer& o = *g.questOffer;
+            const net::QuestOffer::Entry* pick = nullptr;
+            for (const auto& e : o.entries)
+                if (e.quest == g.questPick) pick = &e;
+            if (!pick && !o.entries.empty()) pick = &o.entries.front();
+            if (pick) g.questPick = pick->quest;
+            const QuestDef* q = pick ? db.find(pick->quest) : nullptr;
+            if (ui::Node* n = r->find("quest.giver")) n->text = o.name;
+            if (ui::Node* b = r->find("quest.accept")) b->visible = q && pick->state == net::QuestOfferState::Offer;
+            if (ui::Node* b = r->find("quest.complete")) b->visible = q && pick->state == net::QuestOfferState::TurnIn;
+            if (ui::Node* b = r->find("quest.trade")) b->visible = o.shop;
+            std::string key = g.questPick + "|" + logSig;
+            for (const auto& e : o.entries) key += "|" + e.quest + std::to_string(static_cast<int>(e.state));
+            if (ui::Node* choices = r->find("quest.choices"))
+            {
+                choices->visible = o.entries.size() > 1;
+                if (uih::changed(*choices, key))
+                    for (const auto& e : o.entries)
+                    {
+                        const QuestDef* eq = db.find(e.quest);
+                        const char* mark = e.state == net::QuestOfferState::Offer ? "!  " : e.state == net::QuestOfferState::TurnIn ? "?  " : "...  ";
+                        auto b = uih::button(mark + (eq ? eq->name : e.quest), [this, id = e.quest] { m_game.questPick = id; },
+                            e.quest == g.questPick ? "tab_active" : "tab");
+                        b->textAlign = ui::Align::Start;
+                        b->size.x = 460.0f;
+                        choices->add(std::move(b));
+                    }
+            }
+            if (ui::Node* body = r->find("quest.body"); body && q && uih::changed(*body, key))
+            {
+                const ActiveQuest* a = log.find(q->id);
+                body->add(uih::label(q->name, "heading", kInk));
+                std::string said = q->text;
+                if (pick->state == net::QuestOfferState::TurnIn && !q->completeText.empty()) said = q->completeText;
+                if (pick->state == net::QuestOfferState::InProgress)
+                    said = q->progressText.empty() ? "How goes it? Come back when it's done." : q->progressText;
+                auto text = uih::wrapped(said, 460.0f);
+                text->color = kInk;
+                body->add(std::move(text));
+                if (!q->objectives.empty())
+                {
+                    body->add(uih::label("Objectives", "bold", kInk));
+                    objectiveRows(*body, *q, a, kInk, kInkDone, 460.0f);
+                }
+                if (q->turnIn && pick->state == net::QuestOfferState::Offer && !q->turnIn->is(q->giver.kind, q->giver.id))
+                {
+                    auto where = uih::wrapped("Hand it in to: " + sourceName(*q->turnIn), 460.0f, "small");
+                    where->color = kInkFaint;
+                    body->add(std::move(where));
+                }
+                if (const std::string rw = rewardText(*q); !rw.empty())
+                {
+                    body->add(uih::label("Rewards", "bold", kInk));
+                    auto t = uih::wrapped(rw, 460.0f);
+                    t->color = kInk;
+                    body->add(std::move(t));
+                }
+            }
+        }
+
+    // ---- the log (J) ----
+    m_ui.show("quests", g.showQuests);
+    if (g.showQuests)
+        if (ui::Node* r = m_ui.screen("quests"))
+        {
+            if (g.questSel.empty() && !log.active.empty()) g.questSel = log.active.front().id;
+            if (ui::Node* n = r->find("quests.count")) n->text = std::format("{} / {}", log.active.size(), QuestLog::kMaxActive);
+            if (ui::Node* b = r->find("quests.abandon")) b->enabled = !g.questSel.empty();
+            const std::string key = g.questSel + "|" + logSig;
+            if (ui::Node* list = r->find("quests.list"); list && uih::changed(*list, key))
+            {
+                if (log.active.empty())
+                {
+                    auto none = uih::wrapped("No quests yet. Look for a ! over the heads of townsfolk, and read any letters you find.", 220.0f, "muted");
+                    list->add(std::move(none));
+                }
+                for (const auto& a : log.active)
+                {
+                    const QuestDef* q = db.find(a.id);
+                    if (!q) continue;
+                    const bool met = log.objectivesMet(*q, a, &g.inv);
+                    auto b = uih::button((met ? "+ " : "") + q->name, [this, id = a.id] { m_game.questSel = id; },
+                        a.id == g.questSel ? "tab_active" : "tab");
+                    b->textAlign = ui::Align::Start;
+                    b->size.x = 226.0f;
+                    if (met) b->color = kDone;
+                    list->add(std::move(b));
+                }
+            }
+            if (ui::Node* detail = r->find("quests.detail"); detail && uih::changed(*detail, key))
+            {
+                const ActiveQuest* a = log.find(g.questSel);
+                const QuestDef* q = a ? db.find(a->id) : nullptr;
+                if (q)
+                {
+                    detail->add(uih::label(q->name, "heading", kGold));
+                    detail->add(uih::wrapped(q->text, 396.0f, "muted"));
+                    if (!q->objectives.empty())
+                    {
+                        detail->add(uih::label("Objectives", "bold"));
+                        objectiveRows(*detail, *q, a, 0, kDone, 396.0f);
+                    }
+                    const bool met = log.objectivesMet(*q, *a, &g.inv);
+                    std::string next = q->turnIn ? (met ? "Ready: hand it in to " : "Hand it in to ") + sourceName(*q->turnIn) : "Completes when the objectives are met";
+                    detail->add(uih::wrapped(next, 396.0f, "small"));
+                    if (const std::string rw = rewardText(*q); !rw.empty())
+                    {
+                        detail->add(uih::label("Rewards", "bold"));
+                        detail->add(uih::wrapped(rw, 396.0f));
+                    }
+                }
+            }
+        }
+
+    // ---- the tracker ----
+    if (ui::Node* r = m_ui.screen("quest_tracker"))
+    {
+        m_ui.show("quest_tracker", true);
+        if (ui::Node* panel = r->find("qt")) panel->visible = !log.active.empty() && !g.showQuests;
+        if (ui::Node* list = r->find("qt.list"); list && uih::changed(*list, logSig))
+        {
+            size_t shown = 0;
+            for (const auto& a : log.active)
+            {
+                const QuestDef* q = db.find(a.id);
+                if (!q || shown++ >= kTrackerMax) continue;
+                list->add(uih::label(q->name, "bold", kGold));
+                const bool met = log.objectivesMet(*q, a, &g.inv);
+                if (met && q->turnIn)
+                {
+                    list->add(uih::label("  Return to " + sourceName(*q->turnIn), "small", kDone));
+                    continue;
+                }
+                for (size_t i = 0; i < q->objectives.size(); ++i)
+                {
+                    const QuestObjective& o = q->objectives[i];
+                    const u32 have = log.count(*q, a, i, &g.inv);
+                    const std::string line = std::format("  {} / {}  {}", have, o.count, objectiveText(o, &m_content.items, &m_content.combat));
+                    list->add(uih::label(line, "small", have >= o.count ? kDone : 0));
+                }
+            }
+            if (log.active.size() > kTrackerMax) list->add(uih::label(std::format("  and {} more (J)", log.active.size() - kTrackerMax), "small"));
+        }
+    }
+}
+
+} // namespace bq::client

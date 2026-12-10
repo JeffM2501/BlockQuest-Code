@@ -128,7 +128,7 @@ world spawn.
 - they are nobody's enemy, so they can't be hurt;
 - they never aggro.
 
-**Using them.** Press E on one within 5 m to open its window (`VendorOpen`). The window has three
+**Using them.** Press E on one within 5 m to open its window (`Talk`, then `VendorOpen`; a merchant with quests for you shows its quest dialog first, with a Trade button: [QUESTS.md](QUESTS.md)). The window has three
 tabs:
 - **Buy:** price per purchase, stock (`-1` = unlimited; restocks every `restock_seconds`).
 - **Sell:** the categories it `buys` (material, refined, rune, prop, misc, part, gear), at

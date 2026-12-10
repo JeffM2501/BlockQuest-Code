@@ -144,6 +144,7 @@ void GameServer::loadCharacter(Player& p)
         if (!rec->actionBar.empty()) bar = actionBarFromJson(rec->actionBar, m_content.items, &cdb);
         if (!rec->lookJson.empty() && !m_content.appearance.empty())
             p.look = m_content.appearance.deserializeLookJson(rec->lookJson);
+        p.quests.log = QuestLog::fromJson(rec->questsJson, m_content.quests);
         if (rec->inventorySaved)
         {
             // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
@@ -220,6 +221,7 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     r.yaw = p.sim.yaw;
     r.actionBar = actionBarToJson(p.bar);
     if (p.look && !m_content.appearance.empty()) r.lookJson = m_content.appearance.serializeLookJson(*p.look);
+    r.questsJson = p.quests.log.toJson();
     r.inventorySaved = p.inventorySaved;
     for (int ref = 0; ref < kInventorySlots; ++ref)
         if (!std::holds_alternative<std::monostate>(p.inv.at(ref))) r.inventory.emplace_back(ref, p.inv.at(ref));

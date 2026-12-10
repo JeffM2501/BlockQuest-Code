@@ -170,6 +170,7 @@ void GameServer::finishGather(Player& p)
         full |= left > 0;
         if (count > left) got += (got.empty() ? "+" : ", +") + std::to_string(count - left) + " " + db.displayName(d.item);
         m_events.emit(GameEvent::OnItemGathered, {{"player", static_cast<double>(p.id)}, {"item", d.item}, {"count", static_cast<double>(count - left)}, {"node", def.name}, {"x", static_cast<double>(g.cell.x)}, {"y", static_cast<double>(g.cell.y)}, {"z", static_cast<double>(g.cell.z)}});
+        questProgress(p, ObjectiveKind::Gather, d.item, count - left);
     }
     const auto depletedId = m_content.blockRegistry.find(def.gather->depleted);
     const Voxel depleted = depletedId && *depletedId != 0 ? Voxel::make(*depletedId) : Voxel::air();

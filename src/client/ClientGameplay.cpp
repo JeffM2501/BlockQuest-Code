@@ -132,7 +132,18 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
             }
             return true;
         case net::MessageType::EntityAppearance:
-            if (auto a = net::decodeEntityAppearance(p)) m_game.appearances[a->id] = std::move(*a);
+            if (auto a = net::decodeEntityAppearance(p))
+            {
+                // Our own look from the server (the saved one, or the echo of an edit) is what the
+                // body draws with: the Character window shows and edits the same one, not the
+                // look the client made up before it heard from the server.
+                if (a->look && m_net.welcome() && a->id == m_net.welcome()->entityId && a->look != m_serverSelfLook)
+                {
+                    m_serverSelfLook = a->look;
+                    m_localLook = a->look;
+                }
+                m_game.appearances[a->id] = std::move(*a);
+            }
             return true;
         case net::MessageType::ActionBarState:
             if (auto b = net::decodeActionBarState(p)) m_game.bar = b->bar;
@@ -212,6 +223,11 @@ void ClientApp::onGameplayKey(int key)
         m_game.showActions = !m_game.showActions;
         if (m_game.showActions) setMouseLook(false);
     }
+    else if (key == SDLK_J)
+    {
+        m_game.showQuests = !m_game.showQuests;
+        if (m_game.showQuests) setMouseLook(false);
+    }
 }
 
 void ClientApp::onGameplayKeyUp(int key)
@@ -232,7 +248,7 @@ void ClientApp::interact(bool hold)
     const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
-    if (def.loot) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
+    if (def.loot || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
     else if (def.gather)
     {
         sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});

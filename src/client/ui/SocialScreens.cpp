@@ -31,6 +31,8 @@ ui::Color channelColor(net::ChatChannel c)
     }
     return 0xFFFFFFFF;
 }
+constexpr double kChatIdleSeconds = 20.0; // the chat collapses this long after it was last used
+constexpr float kChatSlideSeconds = 0.25f;
 } // namespace
 
 void ClientApp::bindSocialUi()
@@ -46,7 +48,13 @@ void ClientApp::bindSocialUi()
             };
         if (ui::Node* ch = r->find("chat.channel")) ch->onClick = [this]
         { m_game.chatChannel = (m_game.chatChannel + 1) % 3; };
-        if (ui::Node* lines = r->find("chat.lines")) lines->userText.clear();
+        if (ui::Node* lines = r->find("chat.lines"))
+        {
+            lines->userText.clear();
+            m_uiCache.chatLinesH = lines->size.y;
+        }
+        m_uiCache.chatOpen = 1.0f;
+        m_game.chatActiveAt = m_frameTime;
         m_uiCache.chatLines = ~size_t(0);
     }
     if (ui::Node* r = m_ui.screen("party"))
@@ -132,6 +140,23 @@ void ClientApp::updateSocialUi(const FrameView&, double)
     if (ui::Node* r = m_ui.screen("chat"))
     {
         if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 2)];
+        // Idle chat collapses to its input row: no new line, no typing and no cursor over it for
+        // kChatIdleSeconds. Any of those opens it again.
+        bool busy = m_ui.focus() && m_ui.focus()->id == "chat.input";
+        for (const ui::Node* n = m_ui.hovered(); n && !busy; n = n->parent) busy = n == r;
+        if (busy) g.chatActiveAt = m_frameTime;
+        const bool open = m_frameTime - g.chatActiveAt < kChatIdleSeconds;
+        const float dt = static_cast<float>(std::clamp(m_frameTime - m_uiCache.chatTickAt, 0.0, 0.1));
+        m_uiCache.chatTickAt = m_frameTime;
+        const float step = dt / kChatSlideSeconds;
+        m_uiCache.chatOpen = std::clamp(m_uiCache.chatOpen + (open ? step : -step), 0.0f, 1.0f);
+        if (ui::Node* lines = r->find("chat.lines"); lines && m_uiCache.chatLinesH > 0.0f)
+        {
+            const float t = m_uiCache.chatOpen;
+            lines->size.y = std::round(m_uiCache.chatLinesH * t * t * (3.0f - 2.0f * t));
+            lines->visible = lines->size.y >= 1.0f;
+            if (lines->visible && !open) lines->scrollY = 1e9f; // shrinking keeps the newest lines in view
+        }
         if (ui::Node* lines = r->find("chat.lines"); lines && m_uiCache.chatLines != g.chat.size() + (g.chat.empty() ? 0 : g.chat.back().text.size() * 1000003))
         {
             m_uiCache.chatLines = g.chat.size() + (g.chat.empty() ? 0 : g.chat.back().text.size() * 1000003);

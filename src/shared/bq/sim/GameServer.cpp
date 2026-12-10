@@ -352,6 +352,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickDungeons(now);
     tickSocial(now);
     tickEconomy(now);
+    tickQuests(now);
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
     for (auto& [_, p] : m_players) syncPlayerItems(p);

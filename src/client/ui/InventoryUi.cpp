@@ -62,6 +62,8 @@ void ClientApp::bindInventoryUi()
         {
             if (Inventory::isEquip(ref)) sendAction(net::ActionKind::Unequip, {ref});
             else if (std::holds_alternative<GearInstance>(m_game.inv.at(ref))) sendAction(net::ActionKind::Equip, {ref});
+            else if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(ref)); st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty())
+                sendAction(net::ActionKind::UseItem, {ref}); // a letter: read it
         };
         s->onRightClick = [this, ref]
         {
@@ -94,6 +96,10 @@ void ClientApp::bindInventoryUi()
                         m_game.armedItem = id;
                     });
                 }
+                if (st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty()) items.emplace_back("Read", [this, ref]
+                {
+                    sendAction(net::ActionKind::UseItem, {ref});
+                });
                 if (std::holds_alternative<GearInstance>(c)) items.emplace_back("Equip", [this, ref]
                 {
                     sendAction(net::ActionKind::Equip, {ref});

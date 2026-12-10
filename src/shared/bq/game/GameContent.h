@@ -3,6 +3,7 @@
 #include "bq/combat/CombatData.h"
 #include "bq/items/ItemData.h"
 #include "bq/model/AppearanceCatalog.h"
+#include "bq/quest/Quests.h"
 #include "bq/schema/Definitions.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/Dungeon.h"
@@ -32,6 +33,7 @@ struct GameContent
     StampLibrary stamps;     // assets:/stamps/**/*.stamp.json
     DungeonDatabase dungeons; // assets:/data/dungeons (Stage 5; room stamps live in assets:/stamps/dungeon)
     model::AppearanceCatalog appearance; // assets:/data/appearance/layers.json (layered player/mob faces)
+    QuestDatabase quests;    // assets:/data/quests (docs/QUESTS.md)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;

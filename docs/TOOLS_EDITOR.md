@@ -1,12 +1,13 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation**, **VFX**, **Town** and **UI**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX**, **Town**, **Quests** and **UI**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
 - particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md));
 - town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md));
+- quests: `assets/data/quests/*.json` ([QUESTS.md](QUESTS.md));
 - the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md)).
 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
@@ -58,9 +59,10 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
   restores that. A panel added in a newer Editor that a saved layout doesn't know joins an older
   panel's dock (the VFX tab's Effects beside the Outliner, Effect beside Node, Emitter beside Key,
   Preview beside the Timeline; the Town tab's Town layout beside the Outliner, Town type beside
-  Node, and its Town map in the middle; the UI tab's UI screens beside Files, UI tree beside the
+  Node, and its Town map in the middle; the Quests tab's Quest list beside the Outliner, Quest
+beside Node, Quest problems beside Layers and its Quest preview in the middle; the UI tab's UI screens beside Files, UI tree beside the
 Outliner, UI node beside Node and UI theme beside Layers). The 3D view is centred in the space the
-panels leave free; the UI tab draws its preview there instead.
+panels leave free; the UI and Quests tabs draw their previews there instead.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
   click to open.
@@ -97,6 +99,7 @@ panels leave free; the UI tab draws its preview there instead.
   | Animation | `animations/<model>/<name>.bqanim`, for the model in **Plays on** | the clip's name | any clip |
   | VFX | `vfx/<name>.json` with one effect | the effect, `vfx.<name>` | none: effect ids are global, a copy would repeat them all |
   | Town | `data/towns/types/<name>.town.json` | its `id`, and a `name` from it (`river_town`: River Town) | any town type |
+  | Quests | `data/quests/<name>.json` with one quest | the quest's `id`, and a `name` from it (`cellar_rats`: Cellar Rats) | none: quest ids are global, a copy would repeat them all |
   | UI | `ui/screens/<name>.json` in the open UI (other unsaved screens stay as they are) | the screen's `name` and root id | any screen |
 
 - **New untitled** (File menu) makes a document with no file yet; the first **Save** asks for a path
@@ -105,6 +108,8 @@ panels leave free; the UI tab draws its preview there instead.
 - Saves go through a temporary file and a rename, so a crash never leaves half a file.
 - **Unsaved changes:** opening, New and quitting ask Save / Discard / Cancel for each tab with
   changes.
+- A `.json` file opens in the tab whose folder holds it: `data/quests/*.json` in Quests,
+  `vfx/*.json` in VFX.
 - Stamps that reference a body file (`body_file`) open it from the stamp's own folder.
 
 ## Undo
@@ -401,6 +406,22 @@ so a change to a parameter shows at once. **Save** refuses a type the game would
 script, an unknown theme, bad numbers). **Test in game** (after saving) starts the client
 offline with `--only-town <id> --seed N`, so every town in that world is this type.
 
+## Quests tab
+
+Edits one quest file, `assets/data/quests/*.json` ([QUESTS.md](QUESTS.md)): every quest in it,
+and what each is attached to. The Files window lists the quest files.
+
+| Panel | Has |
+|---|---|
+| Quest list | the file's quests by name, with their giver; **+ New**, **Duplicate**, **Delete**, move up and down, a filter |
+| Quest | id (renamed when you leave the box, and in every quest of the file that requires it), name, level, repeatable; the **giver**: npc, creature (a mob: offered when killed), block or item, then which one from the game's own lists (with a filter); **Hand in to**: none (completes by itself), an npc or a block; the offer, progress and hand-in texts; **Objectives**: kind (kill, gather, craft, collect, talk, use; hover for what counts), target from the list that kind can name, count, order, remove, and the log text; **Rewards**: XP, gold and items with counts; **Requires**: the quests, in this file or others, that must be done first |
+| Quest preview | in the middle: how the giver's dialog reads (name, offer, objectives with `0 / N`, where to hand it in, rewards), and what the turn-in says before and when it's handed in |
+| Quest problems | what the game would refuse the file for, checked with the game's reader against its creatures, items, blocks and the quests in other files (duplicate ids, unknown requires) |
+
+**Save** refuses a file the game would reject. The game reads quest files when it starts: restart
+the server and client to play an edit. `--open assets/data/quests/FILE.json --quest ID` opens on a
+quest.
+
 ## UI tab
 
 Edits the whole game UI at once ([GAME_UI.md](GAME_UI.md)): the theme, `assets/ui/theme.json`,
@@ -466,8 +487,11 @@ one step.
   and the game's loader, and shows on the terrain preview;
 - the Town tab: every town type opens, validates and saves back unchanged; a walled town lays out
   near the origin with every required district; an edit undoes; a missing script is refused;
+- the Quests tab: every quest file opens with no problems, saves, reopens and loads with the
+  game's reader; a quest's giver, objectives and requires are edited and load; a rename follows
+  through `requires` and undoes; an npc giver that is a mob, and an id another file has, are refused;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
-  copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
+  quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.
 
 It prints one `PASS` / `FAIL` line per check. `scripts\run_tests.ps1` runs it after the unit tests

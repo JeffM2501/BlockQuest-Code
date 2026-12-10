@@ -54,6 +54,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.worldgen.towns.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
     if (vfs.readText("assets:/data/appearance/layers.json"))
         if (!content.appearance.load(vfs, &err)) return fail(err);
+    if (!content.quests.load(vfs, &content.items, &content.combat, &content.blockRegistry, &err)) return fail(err);
     // Stage 8: a mob_spawn marker whose tag names no spawn table used to spawn nothing, silently.
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
