@@ -539,6 +539,153 @@ def gear_parts():
     return p
 
 
+# ---- ranch animals (docs/TOWNS.md "Ranches") ---------------------------------------------------
+# Four-legged like the wolf and with its node names (body, neck, head, jaw, ear_*, leg_*/paw_*,
+# tail, tail_tip), so they play the wolf's walk, run and idle: clips are relative to the rest pose.
+
+def quadruped(b, *, hip_y, hip_z, body, coat, legs, leg_x, front_z, back_z, leg_w, upper, lower, hoof):
+    """Body, belly-less trunk and four two-part legs that reach the ground. `body` = (w, h, length)."""
+    w, h, length = body
+    b.node("root")
+    b.node("body", "root", (0, hip_y, hip_z), "box", (w, h, length), (0, 0, -length * 0.45), color=coat)
+    top = -h * 0.3  # legs leave the lower part of the trunk
+    leg_y = hip_y + top
+    for side, sx in (("l", -1), ("r", 1)):
+        for part, z in (("front", front_z), ("back", back_z)):
+            b.node(f"leg_{part}_{side}", "body", (leg_x * sx, top, z), "box", (leg_w, upper + 0.02, leg_w * 1.08), (0, -upper / 2, 0), color=legs)
+            # The lower leg reaches the ground: leg_y - upper - lower = 0.
+            low = leg_y - upper
+            b.node(f"paw_{part}_{side}", f"leg_{part}_{side}", (0, -upper, 0), "box", (leg_w * 0.9, low, leg_w), (0, -low / 2, 0), color=legs)
+            b.node(f"hoof_{part}_{side}", f"paw_{part}_{side}", (0, -low + 0.04, 0), "box", (leg_w * 0.95, 0.08, leg_w * 1.05), color=hoof)
+
+
+def cow():
+    white, black, pink, horn, hoof = "#F2EEE6", "#2B2B2E", "#E2A6A0", "#E6DCC0", "#3A3028"
+    b = Builder()
+    quadruped(b, hip_y=1.0, hip_z=0.7, body=(0.8, 0.72, 1.55), coat=white, legs=white, leg_x=0.26,
+              front_z=-1.28, back_z=-0.12, leg_w=0.2, upper=0.42, lower=0.4, hoof=hoof)
+    b.set_tex(b.find("body"), "creatures/cow_hide")
+    for p in ("leg_front", "paw_front", "leg_back", "paw_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/cow_hide")
+    for p in ("hoof_front", "hoof_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/cow_hoof")
+    b.node("udder", "body", (0, -0.4, -0.2), "box", (0.3, 0.12, 0.3), color=pink, tex="creatures/cow_hide")
+    b.node("neck", "body", (0, 0.12, -1.3), "box", (0.42, 0.46, 0.34), (0, 0.04, -0.1), color=white, tex="creatures/cow_hide")
+    b.node("head", "neck", (0, 0.12, -0.26), "box", (0.4, 0.42, 0.44), (0, 0, -0.18), color="#FFFFFF",
+           tex=("creatures/cow_hide", "creatures/cow_hide", "creatures/cow_hide", "creatures/cow_hide", "creatures/cow_hide", "creatures/cow_head_front"))
+    b.node("snout", "head", (0, -0.1, -0.44), "box", (0.34, 0.2, 0.14), color="#FFFFFF", tex="creatures/cow_snout")
+    b.node("jaw", "head", (0, -0.2, -0.28), "box", (0.3, 0.06, 0.24), (0, -0.02, -0.08), color=white, tex="creatures/cow_hide")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"ear_{side}", "head", (0.24 * sx, 0.1, -0.08), "box", (0.14, 0.07, 0.1), (0.05 * sx, 0, 0), color=white, tex="creatures/cow_hide")
+        b.node(f"horn_{side}", "head", (0.15 * sx, 0.23, -0.1), "box", (0.06, 0.12, 0.06), (0.02 * sx, 0.05, 0), color="#FFFFFF", euler=(0, 0, -25 * sx), tex="creatures/cow_horn")
+    b.node("tail", "body", (0, 0.3, 0.05), "box", (0.06, 0.06, 0.55), (0, 0, 0.26), color=white, euler=(70, 0, 0), tex="creatures/cow_hide")
+    b.node("tail_tip", "tail", (0, 0, 0.55), "box", (0.11, 0.11, 0.14), color=black, tex="creatures/horse_mane")
+    b.socket("head", "head", (0, 0.21, -0.18))
+    b.sets["upper_body"] = ["neck", "head", "snout", "jaw", "ear_l", "ear_r", "horn_l", "horn_r"]
+    b.sets["lower_body"] = [f"{p}_{s}" for p in ("leg_front", "paw_front", "hoof_front", "leg_back", "paw_back", "hoof_back") for s in ("l", "r")]
+    return b
+
+
+def sheep():
+    wool, wool_dark, face, hoof = "#ECE5D3", "#D8D0BC", "#3A332E", "#2A2420"
+    b = Builder()
+    quadruped(b, hip_y=0.66, hip_z=0.45, body=(0.62, 0.56, 0.95), coat=wool, legs=face, leg_x=0.18,
+              front_z=-0.76, back_z=-0.08, leg_w=0.1, upper=0.26, lower=0.24, hoof=hoof)
+    b.set_tex(b.find("body"), "creatures/sheep_wool")
+    for p in ("leg_front", "paw_front", "leg_back", "paw_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/cow_hide")
+    for p in ("hoof_front", "hoof_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/cow_hoof")
+    # Fleece tufts on the back.
+    b.node("fleece_a", "body", (0, 0.3, -0.2), "box", (0.5, 0.1, 0.36), color=wool_dark, tex="creatures/sheep_wool")
+    b.node("fleece_b", "body", (0, 0.3, -0.62), "box", (0.46, 0.1, 0.3), color=wool_dark, tex="creatures/sheep_wool")
+    b.node("neck", "body", (0, 0.1, -0.86), "box", (0.3, 0.3, 0.24), (0, 0.06, -0.04), color=wool, tex="creatures/sheep_wool")
+    b.node("head", "neck", (0, 0.2, -0.16), "box", (0.24, 0.28, 0.32), (0, 0, -0.12), color="#FFFFFF",
+           tex=("creatures/sheep_head_side", "creatures/sheep_head_side", "creatures/sheep_wool", "creatures/cow_hide", "creatures/sheep_wool", "creatures/sheep_head_front"))
+    b.node("poll", "head", (0, 0.16, -0.04), "box", (0.28, 0.1, 0.22), color=wool, tex="creatures/sheep_wool")
+    b.node("jaw", "head", (0, -0.12, -0.2), "box", (0.16, 0.05, 0.16), (0, -0.02, -0.04), color=face, tex="creatures/cow_hide")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"ear_{side}", "head", (0.15 * sx, 0.06, -0.04), "box", (0.14, 0.05, 0.08), (0.06 * sx, 0, 0), color=face, euler=(0, 0, 20 * sx), tex="creatures/cow_hide")
+    b.node("tail", "body", (0, 0.12, 0.04), "box", (0.12, 0.12, 0.16), (0, 0, 0.06), color=wool, euler=(50, 0, 0), tex="creatures/sheep_wool")
+    b.node("tail_tip", "tail", (0, 0, 0.14), "box", (0.1, 0.1, 0.06), color=wool_dark, tex="creatures/sheep_wool")
+    b.socket("head", "head", (0, 0.14, -0.12))
+    b.sets["upper_body"] = ["neck", "head", "poll", "jaw", "ear_l", "ear_r"]
+    b.sets["lower_body"] = [f"{p}_{s}" for p in ("leg_front", "paw_front", "hoof_front", "leg_back", "paw_back", "hoof_back") for s in ("l", "r")]
+    return b
+
+
+def horse():
+    coat, mane, muzzle, hoof = "#7A4E2C", "#2E1E14", "#4A3020", "#2A2420"
+    b = Builder()
+    quadruped(b, hip_y=1.32, hip_z=0.75, body=(0.62, 0.66, 1.65), coat=coat, legs=coat, leg_x=0.2,
+              front_z=-1.36, back_z=-0.1, leg_w=0.16, upper=0.55, lower=0.55, hoof=hoof)
+    b.set_tex(b.find("body"), "creatures/horse_coat")
+    for p in ("leg_front", "paw_front", "leg_back", "paw_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/horse_coat")
+    for p in ("hoof_front", "hoof_back"):
+        for s in ("l", "r"):
+            b.set_tex(b.find(f"{p}_{s}"), "creatures/horse_hoof")
+    # The neck rises forward (-X tips +Y towards -Z); the head is turned back level.
+    b.node("neck", "body", (0, 0.18, -1.42), "box", (0.3, 0.82, 0.38), (0, 0.36, -0.02), color=coat, euler=(-32, 0, 0), tex="creatures/horse_coat")
+    b.node("mane", "neck", (0, 0.42, 0.21), "box", (0.1, 0.78, 0.08), color=mane, tex="creatures/horse_mane")
+    b.node("head", "neck", (0, 0.76, -0.04), "box", (0.26, 0.3, 0.62), (0, 0, -0.22), color="#FFFFFF", euler=(-18, 0, 0),
+           tex=("creatures/horse_head_side", "creatures/horse_head_side", "creatures/horse_head_top", "creatures/horse_coat", "creatures/horse_coat", "creatures/horse_head_top"))
+    b.node("snout", "head", (0, -0.03, -0.53), "box", (0.24, 0.24, 0.1), color=muzzle, tex="creatures/horse_snout")
+    b.node("jaw", "head", (0, -0.15, -0.3), "box", (0.2, 0.06, 0.4), (0, -0.02, -0.1), color=coat, tex="creatures/horse_coat")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"ear_{side}", "head", (0.09 * sx, 0.18, 0.02), "box", (0.06, 0.14, 0.05), (0, 0.06, 0), color=coat, tex="creatures/horse_coat")
+    b.node("tail", "body", (0, 0.24, 0.05), "box", (0.14, 0.12, 0.8), (0, 0, 0.38), color=mane, euler=(62, 0, 0), tex="creatures/horse_mane")
+    b.node("tail_tip", "tail", (0, 0, 0.78), "box", (0.12, 0.1, 0.12), color=mane, tex="creatures/horse_mane")
+    b.socket("head", "head", (0, 0.15, -0.22))
+    b.socket("saddle", "body", (0, 0.33, -0.7))
+    b.sets["upper_body"] = ["neck", "mane", "head", "snout", "jaw", "ear_l", "ear_r"]
+    b.sets["lower_body"] = [f"{p}_{s}" for p in ("leg_front", "paw_front", "hoof_front", "leg_back", "paw_back", "hoof_back") for s in ("l", "r")]
+    return b
+
+
+# ---- model blocks (docs/ENGINEERING_GUIDE.md 5.1, "Model blocks") ------------------------------
+# Origin at the middle of the cell's floor, +Y up, facing -Z; a connect model reaches from the
+# middle toward -Z (the game turns it to each joined side).
+
+def fence_post():
+    b = Builder()
+    b.slots = {"primary": "#8A6A44"}
+    b.node("root")
+    b.node("post", "root", (0, 0, 0), "box", (0.24, 1.0, 0.24), (0, 0.5, 0), color="#8A6A44", tex="gear/wood_grain")
+    b.node("cap", "post", (0, 1.0, 0), "box", (0.3, 0.06, 0.3), (0, 0.03, 0), color="#6E5234", tex="gear/wood_grain")
+    return b
+
+
+def fence_rail():
+    b = Builder()
+    b.slots = {"primary": "#9A7A50"}
+    b.node("root")
+    for i, y in enumerate((0.38, 0.76)):
+        b.node(f"rail{i}", "root", (0, y, 0), "box", (0.09, 0.14, 0.5), (0, 0, -0.25), color="#9A7A50", tex="gear/wood_grain")
+    return b
+
+
+def gate(open_):
+    """A plank gate across the cell (west to east). Open, it has swung on its west hinge to lie
+    along the west side, pointing north (-Z)."""
+    b = Builder()
+    b.slots = {"primary": "#9A7A50"}
+    b.node("root")
+    b.node("hinge", "root", (-0.46, 0, 0), euler=(0, 90, 0) if open_ else None)
+    wood, dark = "#9A7A50", "#6E5234"
+    for i, y in enumerate((0.3, 0.82)):
+        b.node(f"bar{i}", "hinge", (0.46, y, 0), "box", (0.9, 0.12, 0.08), color=dark, tex="gear/wood_grain")
+    for i, x in enumerate((0.06, 0.32, 0.6, 0.86)):
+        b.node(f"slat{i}", "hinge", (x, 0.58, 0), "box", (0.1, 0.8, 0.06), color=wood, tex="gear/wood_grain")
+    b.node("brace", "hinge", (0.46, 0.56, 0.05), "box", (0.08, 0.72, 0.04), color=dark, euler=(0, 0, 56), tex="gear/wood_grain")
+    return b
+
+
 def all_models():
     models = {
         "humanoid": player(),
@@ -571,7 +718,15 @@ def all_models():
         "warded_dummy": dummy("#6B5BB0", "warded"),
         "sparring_dummy": dummy("#A8553A", "sparring"),
         "wolf": wolf(),
+        # Ranch animals (docs/TOWNS.md): the wolf's node names, so the wolf's clips play on them.
+        "cow": cow(),
+        "sheep": sheep(),
+        "horse": horse(),
     }
+    models["props/fence_post"] = fence_post()
+    models["props/fence_rail"] = fence_rail()
+    models["props/gate"] = gate(False)
+    models["props/gate_open"] = gate(True)
     for pid, b in gear_parts().items():
         models["parts/" + pid] = b
     return models

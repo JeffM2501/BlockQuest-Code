@@ -100,7 +100,7 @@ lists the districts it requires:
 | `temple` | `temple_small`, `temple_large`, `hold_temple` | a priest (`priest_npc`), an altar |
 | `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`) |
 | `crafting` | `smithy`, `carpentry`, `tailor_shop`, `enchanter_tower`, `hold_forge` | craft trainers (`smith_trainer`, `carpenter_trainer`, `enchanter_trainer`) and their stations (forge, workbench, runeforge) |
-| `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground) |
+| `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `ranch_cows`, `ranch_sheep`, `ranch_horses`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground); [ranches](#ranches) with a herd |
 | `guild` | `guild_adventurers`, `guild_mages`, `hold_guildhall` | a guildmaster |
 | `guard` | `guard_tower`, `barracks`, `hold_gate`, `hold_barracks` | town guards |
 | `wall` | `wall_12`, `wall_6`, `wall_3`, `wall_1`, `wall_gate`, `wall_tower` | the protective wall, in pieces that step over hills |
@@ -111,7 +111,7 @@ lists the districts it requires:
 
 **NPCs.** An `npc_anchor` marker names a vendor (the merchant stands there and trades, see
 [SOCIAL.md](SOCIAL.md#merchants)) or an NPC creature that just stands there: town guards, priests,
-guildmasters. Content loading rejects an anchor that names neither. Town NPCs use the starter
+guildmasters, and the animals in a [ranch](#ranches). Content loading rejects an anchor that names neither. Town NPCs use the starter
 models in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md#starter-models).
 
 **Part conventions** (the scripts rely on them):
@@ -443,6 +443,41 @@ creature, using the nav grid and A* when the way isn't straight.
 The Editor's Town map draws the graph (yellow; underground points purple), the farms (green) and
 the night spot (a star). `Server --no-townsfolk` (Dev) leaves towns empty.
 
+## Ranches
+
+A ranch is a farm-district part: a 15 × 13 paddock with a lean-to shelter, hay bales, a trough
+and a herd. `ranch_cows` keeps 3 cows, `ranch_sheep` 4 sheep and `ranch_horses` 2 horses. Town
+types mix them into their `farms` list beside the fields, so they go wherever farms go:
+
+| Town type | Ranches in `farms` |
+|---|---|
+| `walled_town`, `city` | cows, sheep and horses (weight 1 each, against fields 2–3) |
+| `snow_village` | sheep, cows |
+| `desert_town` | horses |
+| `mountain_hold` | none (its farm is underground) |
+
+- **The animals** (`cow`, `sheep`, `horse` in `creatures.json`) are `npc` creatures like the
+  townsfolk: nobody's enemy, and they can't be hurt. Each stands on an `npc_anchor` and wanders
+  within its `patrol_radius` (2.5 m) at a slow walk. An npc with a patrol radius never jumps; when
+  it is stuck it picks another spot (`GameServerAI.cpp`). Pressing E on one says it has nothing
+  for you, as with any NPC.
+- **The fence** is the `fence` model block (posts joined by rails, a whole 1 m cell to collide
+  with: higher than the 0.51 m a creature can step), between log posts at the corners and the
+  gateway, and a gate in the front for the way in: E opens it, and it closes by itself after 8
+  seconds (not on anyone standing in it). See [Model blocks](ENGINEERING_GUIDE.md#model-blocks)
+  and [Gates](ENGINEERING_GUIDE.md#gates). Farmhands work a ranch like a field: they wander inside it in
+  work hours.
+- **The paddock is sized to the herd**: each animal's patrol circle, plus half its body and half a
+  metre, stays inside the fence (`test_towns.cpp` checks it).
+- **Hay bales** are `hay_bale`, a block with the thatch textures that themes leave alone (themes
+  swap `thatch` for each town's roofing).
+
+The parts come from `ranch()` in `code/tools/stampgen/town_parts.py` (`--only ranch_cows,...`).
+The models come from `scripts/make_starter_models.py --only cow,sheep,horse`
+([MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md#starter-models)). To see one, run
+`Client --no-connect --spawn-stamp ranch_sheep`; that logs where the nearest is. For the animals,
+join a server run with `--allow-debug-spawn` using `--spawn x,z` there.
+
 ## Day and night
 
 The server owns a clock: `game.json` `"day": { "minutes": 24, "start_hour": 8 }` is 24 real minutes
@@ -494,6 +529,8 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 - that layouts are the same whatever order the world is queried in, and POI keys are unique;
 - that parts never overlap and stay inside their square, and no ordinary POI lies inside a town;
 - that every type builds all its required districts;
+- that the ranches' animals are moving npcs whose wandering stays inside the fence, that each
+  fence has one gap, and that walled towns and cities lay ranches out among their fields;
 - that every type puts up its signposts (four for walled towns, one for a hold), each by a road;
 - that the part voxels reach generated chunks on levelled ground;
 - that a mountain hold's halls can be walked to from outside its gate;

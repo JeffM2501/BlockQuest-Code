@@ -261,6 +261,37 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     REQUIRE(pumpUntil(5.0, [&]
     { return at(chest).material() == *reg.find("chest"); }));
 
+    // ---- gate: E opens it (walk-through), E closes it; left open, it closes by itself, but
+    // not on someone standing in it.
+    const glm::ivec3 gate{fx + 1, fy, fz + 2};
+    REQUIRE(server.debugSetVoxel(sim::GameServer::kOverworld, gate, Voxel::make(*reg.find("gate")))); // clients hear of it
+    pumpUntil(0.2, []
+    {
+        return false;
+    });
+    CHECK(reg.solid(at(gate).material()));
+    // (The test's timers run 200 times fast: the 8 s it stays open is 0.04 s.)
+    r = act(a, net::ActionKind::UseBlock, {gate.x, gate.y, gate.z});
+    CHECK_MESSAGE(r.ok, r.message);
+    REQUIRE(pumpUntil(2.0, [&]
+    { return sawUpdate(a, gate, "gate_open"); }));
+    CHECK_FALSE(reg.solid(*reg.find("gate_open")));
+    REQUIRE(pumpUntil(2.0, [&]
+    { return at(gate).material() == *reg.find("gate"); })); // closed by itself
+    set(gate, "gate_open");
+    CHECK(act(a, net::ActionKind::UseBlock, {gate.x, gate.y, gate.z}).ok);
+    CHECK(at(gate).material() == *reg.find("gate"));
+    {
+        const glm::vec3 feet = a.position();
+        const glm::ivec3 mine{static_cast<i32>(std::floor(feet.x)), static_cast<i32>(std::floor(feet.y + 0.1f)), static_cast<i32>(std::floor(feet.z))};
+        set(mine, "gate_open");
+        r = act(a, net::ActionKind::UseBlock, {mine.x, mine.y, mine.z});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Someone is in the way");
+        CHECK(at(mine).material() == *reg.find("gate_open"));
+        server.world().setVoxel(mine.x, mine.y, mine.z, Voxel::air());
+    }
+
     // ---- props: place the starter workbench on solid ground, pickup rules.
     const int wbSlot = [&]
     {

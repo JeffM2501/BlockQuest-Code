@@ -592,6 +592,33 @@ struct Builder
         out.nodes.push_back(n);
     }
 
+    // ---- model blocks: where they stand, which way they face and what they join -------------
+    void modelBlock(glm::ivec3 c, Voxel v)
+    {
+        const BlockDef& d = reg.def(v.material());
+        MeshNode n;
+        n.modelBlock = true;
+        n.cell = glm::ivec3(in.coord.x * kChunkSize, in.coord.y * kChunkSize, in.coord.z * kChunkSize) + c;
+        n.material = v.material();
+        n.orient = v.orientation();
+        n.sky[0] = static_cast<u8>(sky(c));
+        if (!d.connectModel.empty())
+        {
+            constexpr std::array<glm::ivec3, 4> kSide = {glm::ivec3(0, 0, -1), glm::ivec3(1, 0, 0), glm::ivec3(0, 0, 1), glm::ivec3(-1, 0, 0)};
+            for (u32 s = 0; s < 4; ++s)
+            {
+                const glm::ivec3 p = c + kSide[s];
+                const Voxel w = in.at(p.x, p.y, p.z);
+                if (w.isEmpty()) continue;
+                const BlockDef& o = reg.def(w.material());
+                const bool joins = (o.render == BlockRender::Model && !o.connectGroup.empty() && o.connectGroup == d.connectGroup) ||
+                    (d.connectSolid && o.solid && reg.opaqueCube(w.material()) && shapeGeom(w).isFullCube());
+                if (joins) n.connect |= static_cast<u8>(1u << s);
+            }
+        }
+        out.nodes.push_back(n);
+    }
+
     void cells()
     {
         for (i32 y = 0; y < kChunkSize; ++y)
@@ -612,6 +639,10 @@ struct Builder
                     else if (r == BlockRender::Liquid)
                     {
                         liquid({x, y, z}, v.material());
+                    }
+                    else if (r == BlockRender::Model)
+                    {
+                        modelBlock({x, y, z}, v);
                     }
                     else if (r == BlockRender::Cube)
                     {

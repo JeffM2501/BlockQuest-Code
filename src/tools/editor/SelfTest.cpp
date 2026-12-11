@@ -448,6 +448,45 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         tool.doc.set("selftest_scroll", "giver", edit::QuestJson{{"npc", "wolf"}});
         c.check(!tool.problems().empty() && !tool.saveFile(dir / "quests" / "broken.json").empty(), "an npc giver that is a mob is refused");
         tool.doc.undo();
+        {
+            const auto places = tool.objectiveIds(ObjectiveKind::Visit);
+            auto has = [&](const char* id) { return std::find(places.begin(), places.end(), id) != places.end(); };
+            c.check(has("crypt_entrance") && has("ranch_cows") && has("walled_town") && !has("crypt_hall"),
+                "visit offers POIs, town parts and towns, not dungeon rooms");
+            tool.doc.set("selftest_scroll", "objectives",
+                edit::QuestJson::array({edit::QuestJson{{"visit", "crypt_entrance"}}, edit::QuestJson{{"script", "ring_bells"}, {"count", 3}}}));
+            c.check(tool.problems().empty(), "visit and script objectives load" + (tool.problems().empty() ? "" : ": " + tool.problems().front()));
+            {
+                tool.doc.set("selftest_scroll", "objectives",
+                    edit::QuestJson::array({edit::QuestJson{{"kill", "wolf"}, {"party", false}}, edit::QuestJson{{"script", "ring_bells"}, {"party", true}}}));
+                QuestDatabase partyDb;
+                std::vector<std::string> partyErrors;
+                const QuestDef* pq = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, partyErrors, &partyDb)
+                                         ? partyDb.find("selftest_scroll")
+                                         : nullptr;
+                c.check(pq && !pq->objectives[0].party && pq->objectives[1].party, "an objective's party setting overrides its kind's default");
+                tool.doc.undo();
+            }
+            tool.doc.set("selftest_scroll", "objectives", edit::QuestJson::array({edit::QuestJson{{"visit", "atlantis"}}}));
+            c.check(!tool.problems().empty(), "a visit to an unknown place is refused");
+            tool.doc.undo();
+            tool.doc.undo();
+        }
+        {
+            tool.doc.set("selftest_scroll", "rewards",
+                edit::QuestJson{{"gear", edit::QuestJson::array({edit::QuestJson{{"gear", "sword"},
+                    {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:steel"}}}, {"affixes", {"glowing"}}, {"upgrade", 2}}})}});
+            QuestDatabase gearDb;
+            std::vector<std::string> gearErrors;
+            const bool ok = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, gearErrors, &gearDb) &&
+                            gearDb.find("selftest_scroll") && rewardText(gearDb.find("selftest_scroll")->reward, content.items) == "Glowing Steel Sword +2";
+            c.check(ok, "a gear reward loads and is named as the bag names it" + (gearErrors.empty() ? "" : ": " + gearErrors.front()));
+            tool.doc.set("selftest_scroll", "rewards",
+                edit::QuestJson{{"gear", edit::QuestJson::array({edit::QuestJson{{"gear", "sword"}, {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:oak"}}}}})}});
+            c.check(!tool.problems().empty(), "a gear reward with a wooden blade is refused");
+            tool.doc.undo();
+            tool.doc.undo();
+        }
         c.check(tool.problems().empty(), "undo makes it load again");
         c.check(tool.doc.addQuest("wolves_at_the_gate") && !tool.problems().empty(), "an id another quest file has is refused");
     }

@@ -162,7 +162,7 @@ TEST_CASE("Combat: statuses stack, tick, shield, control and expire")
     CHECK(set.active()[0].stacks == 3); // capped
 
     std::vector<StatusTick> ticks;
-    std::vector<const StatusDef*> expired;
+    std::vector<ActiveStatus> expired;
     set.update(0.5, ticks, expired);
     CHECK(ticks.empty());
     set.update(0.5, ticks, expired);

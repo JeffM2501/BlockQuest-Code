@@ -4,10 +4,13 @@
 #include "bq/items/ItemData.h"
 #include "bq/vfs/Vfs.h"
 #include "bq/world/BlockRegistry.h"
+#include "bq/worldgen/StampLibrary.h"
+#include "bq/worldgen/TownData.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 namespace bq
@@ -37,8 +40,15 @@ const char* nameOf(ObjectiveKind k)
         case ObjectiveKind::Collect: return "collect";
         case ObjectiveKind::Talk: return "talk";
         case ObjectiveKind::Use: return "use";
+        case ObjectiveKind::Visit: return "visit";
+        case ObjectiveKind::Script: return "script";
     }
     return "?";
+}
+
+bool partySharedByDefault(ObjectiveKind k)
+{
+    return k == ObjectiveKind::Kill || k == ObjectiveKind::Visit || k == ObjectiveKind::Talk || k == ObjectiveKind::Use;
 }
 
 namespace
@@ -46,7 +56,7 @@ namespace
 
 constexpr QuestSourceKind kSourceKinds[] = {QuestSourceKind::Npc, QuestSourceKind::Creature, QuestSourceKind::Block, QuestSourceKind::Item};
 constexpr ObjectiveKind kObjectiveKinds[] = {ObjectiveKind::Kill, ObjectiveKind::Gather, ObjectiveKind::Craft, ObjectiveKind::Collect, ObjectiveKind::Talk,
-    ObjectiveKind::Use};
+    ObjectiveKind::Use, ObjectiveKind::Visit, ObjectiveKind::Script};
 
 // {"npc": "town_guard"}: exactly one of the source keys.
 std::optional<QuestSource> sourceOf(const json& j, std::string& why)
@@ -127,11 +137,24 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                 obj.text = o.value("text", std::string());
                 if (kinds != 1 || obj.target.empty() || count < 1 || count > 999)
                 {
-                    err("quest " + q.id + ": each objective needs one of kill, gather, craft, collect, talk or use, and a count of 1..999");
+                    err("quest " + q.id + ": each objective needs one of kill, gather, craft, collect, talk, use, visit or script, and a count of 1..999");
+                    bad = true;
+                    break;
+                }
+                if (obj.kind == ObjectiveKind::Visit && count > static_cast<int>(kMaxVisitCount))
+                {
+                    err("quest " + q.id + ": a visit objective's count is 1.." + std::to_string(kMaxVisitCount) + " (different places)");
                     bad = true;
                     break;
                 }
                 obj.count = static_cast<u32>(count);
+                obj.party = o.value("party", partySharedByDefault(obj.kind));
+                if (obj.kind == ObjectiveKind::Collect && obj.party)
+                {
+                    err("quest " + q.id + ": a collect objective can't be shared with the party (each bag counts)");
+                    bad = true;
+                    break;
+                }
                 q.objectives.push_back(std::move(obj));
             }
             if (bad) continue;
@@ -141,6 +164,28 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                 q.reward.gold = r.value("gold", u64{0});
                 for (const auto& it : r.value("items", json::array()))
                     q.reward.items.push_back({it.at("item").get<std::string>(), it.value("variant", std::string()), it.value("count", 1u)});
+                for (const auto& g : r.value("gear", json::array()))
+                {
+                    GearInstance gi;
+                    gi.gear = g.at("gear").get<std::string>();
+                    gi.upgrade = g.value("upgrade", 0);
+                    const json parts = g.value("parts", json::object());
+                    for (const auto& [slot, v] : parts.items())
+                    {
+                        const std::string pm = v.get<std::string>();
+                        const size_t colon = pm.find(':');
+                        if (colon == std::string::npos || colon == 0 || colon + 1 == pm.size())
+                        {
+                            err("quest " + q.id + ": reward gear " + gi.gear + ": part " + slot + " must be \"part:material\", not \"" + pm + "\"");
+                            bad = true;
+                            break;
+                        }
+                        gi.parts.push_back({slot, pm.substr(0, colon), pm.substr(colon + 1)});
+                    }
+                    for (const auto& a : g.value("affixes", json::array())) gi.affixes.push_back(a.get<std::string>());
+                    q.reward.gear.push_back(std::move(gi));
+                }
+                if (bad) continue;
             }
             if (q.objectives.empty() && !q.turnIn)
             {
@@ -152,7 +197,7 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                 err("quest " + q.id + ": level 1..100");
                 continue;
             }
-            m_quests.push_back(std::move(q));
+            add(std::move(q));
         }
     }
     catch (const json::exception& e)
@@ -161,7 +206,14 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
     }
 }
 
-void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::vector<std::string>& errors) const
+void QuestDatabase::add(QuestDef q)
+{
+    for (const auto& o : q.objectives) m_anyVisits |= o.kind == ObjectiveKind::Visit;
+    m_quests.push_back(std::move(q));
+}
+
+void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::vector<std::string>& errors,
+    const StampLibrary* stamps, const TownDatabase* towns) const
 {
     std::set<std::string> ids;
     for (const auto& q : m_quests)
@@ -218,28 +270,91 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                 case ObjectiveKind::Use:
                     if (blocks && !blocks->find(o.target)) err("use: unknown block '" + o.target + "'");
                     break;
+                case ObjectiveKind::Visit:
+                    if ((stamps || towns) && !(stamps && stamps->find(o.target)) && !(towns && towns->find(o.target)))
+                        err("visit: unknown place '" + o.target + "' (a stamp or a town type)");
+                    else if (stamps && !(towns && towns->find(o.target)))
+                        if (const CookedStamp* st = stamps->find(o.target); st && st->meta.isDungeonRoom())
+                            err("visit: '" + o.target + "' is a dungeon room (visit its entrance)");
+                    break;
+                case ObjectiveKind::Script: break; // any key: scripts advance it
             }
         if (items)
             for (const auto& it : q.reward.items)
                 if (!items->item(it.item) && !items->part(it.item)) err("reward: unknown item '" + it.item + "'");
                 else if (it.count < 1) err("reward: count must be at least 1");
+        if (items)
+            for (const auto& g : q.reward.gear)
+            { // the same rules as assembling it at a workbench and adding runes and upgrades
+                const GearDef* gd = items->gear(g.gear);
+                if (!gd)
+                {
+                    err("reward: unknown gear '" + g.gear + "'");
+                    continue;
+                }
+                const std::string what = "reward " + g.gear + ": ";
+                for (const auto& p : g.parts)
+                {
+                    const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s) { return s.name == p.slot; });
+                    const PartDef* part = items->part(p.part);
+                    const MaterialDef* mat = items->material(p.material);
+                    if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
+                    else if (!part) err(what + "unknown part '" + p.part + "'");
+                    else if (std::find(slot->accepts.begin(), slot->accepts.end(), p.part) == slot->accepts.end())
+                        err(what + "the " + p.slot + " slot doesn't take '" + p.part + "'");
+                    else if (!mat) err(what + "unknown material '" + p.material + "'");
+                    else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
+                }
+                for (const auto& s : gd->parts)
+                    if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p) { return p.slot == s.name; }))
+                        err(what + "needs a " + s.name);
+                if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
+                for (size_t i = 0; i < g.affixes.size(); ++i)
+                {
+                    const AffixDef* a = items->affix(g.affixes[i]);
+                    if (!a) err(what + "unknown affix '" + g.affixes[i] + "'");
+                    else if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), gd->slot) == a->slots.end())
+                        err(what + "'" + a->id + "' doesn't go on that slot");
+                    else if (std::find(g.affixes.begin(), g.affixes.begin() + static_cast<std::ptrdiff_t>(i), g.affixes[i]) != g.affixes.begin() + static_cast<std::ptrdiff_t>(i))
+                        err(what + "'" + a->id + "' twice");
+                }
+                if (g.upgrade < 0 || g.upgrade > kMaxUpgrade) err(what + "upgrade 0.." + std::to_string(kMaxUpgrade));
+            }
     }
 }
 
-bool QuestDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::string* error)
+bool QuestDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::string* error,
+    const StampLibrary* stamps, const TownDatabase* towns)
 {
     std::vector<std::string> errors;
     auto files = vfs.list("assets:/data/quests");
     std::sort(files.begin(), files.end());
     for (const auto& path : files)
         if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
-    if (errors.empty()) validate(items, combat, blocks, errors);
+    if (errors.empty()) validate(items, combat, blocks, errors, stamps, towns);
+    if (errors.empty() && items) orderGearParts(*items);
     if (!errors.empty())
     {
         if (error) *error = errors.front();
         return false;
     }
     return true;
+}
+
+void QuestDatabase::orderGearParts(const ItemDatabase& items)
+{
+    for (auto& q : m_quests)
+        for (auto& g : q.reward.gear)
+            if (const GearDef* gd = items.gear(g.gear))
+            {
+                auto rank = [&](const GearPartInstance& p)
+                {
+                    for (size_t i = 0; i < gd->parts.size(); ++i)
+                        if (gd->parts[i].name == p.slot) return i;
+                    return gd->parts.size();
+                };
+                std::stable_sort(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& a, const GearPartInstance& b) { return rank(a) < rank(b); });
+            }
 }
 
 const QuestDef* QuestDatabase::find(std::string_view id) const
@@ -276,6 +391,27 @@ bool QuestDatabase::blockMatters(std::string_view block) const
     return false;
 }
 
+std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep)
+{
+    std::string out;
+    auto add = [&](const std::string& s)
+    { out += (out.empty() ? "" : sep) + s; };
+    if (r.xp) add(std::to_string(r.xp) + " XP");
+    if (r.gold) add(std::to_string(r.gold) + " gold");
+    for (const auto& it : r.items) add(std::to_string(it.count) + " x " + items.displayName(it.item, it.variant));
+    for (const auto& g : r.gear) add(gearName(g, items));
+    return out;
+}
+
+std::string prettyId(std::string_view id)
+{
+    std::string s(id);
+    for (char& c : s)
+        if (c == '_') c = ' ';
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
 std::string objectiveText(const QuestObjective& o, const ItemDatabase* items, const CombatDatabase* combat)
 {
     if (!o.text.empty()) return o.text;
@@ -284,7 +420,13 @@ std::string objectiveText(const QuestObjective& o, const ItemDatabase* items, co
     {
         if (const CreatureDef* c = combat ? combat->creature(o.target) : nullptr) what = c->name;
     }
-    else if (o.kind != ObjectiveKind::Use && items)
+    else if (o.kind == ObjectiveKind::Script) what = prettyId(o.target);
+    else if (o.kind == ObjectiveKind::Use || o.kind == ObjectiveKind::Visit)
+    { // "the bone pile"
+        what = prettyId(o.target);
+        what[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(what[0])));
+    }
+    else if (items)
     {
         if (const GearDef* g = items->gear(o.target)) what = g->name;
         else what = items->displayName(o.target);
@@ -297,6 +439,10 @@ std::string objectiveText(const QuestObjective& o, const ItemDatabase* items, co
         case ObjectiveKind::Collect: return "Bring " + what;
         case ObjectiveKind::Talk: return "Speak with the " + what;
         case ObjectiveKind::Use: return "Use the " + what;
+        case ObjectiveKind::Visit:
+            if (o.count == 1) return "Find the " + what;
+            return "Find " + std::to_string(o.count) + " different " + what + (what.ends_with('s') ? "es" : "s");
+        case ObjectiveKind::Script: return what;
     }
     return what;
 }
@@ -338,7 +484,7 @@ bool QuestLog::abandon(std::string_view id)
     return true;
 }
 
-bool QuestLog::progress(const QuestDatabase& db, ObjectiveKind kind, std::string_view target, u32 n)
+bool QuestLog::progress(const QuestDatabase& db, ObjectiveKind kind, std::string_view target, u32 n, bool viaParty)
 {
     bool changed = false;
     for (auto& a : active)
@@ -348,8 +494,32 @@ bool QuestLog::progress(const QuestDatabase& db, ObjectiveKind kind, std::string
         for (size_t i = 0; i < q->objectives.size() && i < a.progress.size(); ++i)
         {
             const QuestObjective& o = q->objectives[i];
-            if (o.kind != kind || o.target != target || kind == ObjectiveKind::Collect || a.progress[i] >= o.count) continue;
+            if (o.kind != kind || o.target != target || kind == ObjectiveKind::Collect || kind == ObjectiveKind::Visit || a.progress[i] >= o.count ||
+                (viaParty && !o.party))
+                continue;
             a.progress[i] = std::min(o.count, a.progress[i] + n);
+            changed = true;
+        }
+    }
+    return changed;
+}
+
+bool QuestLog::visit(const QuestDatabase& db, std::string_view target, u64 place, bool viaParty)
+{
+    bool changed = false;
+    for (auto& a : active)
+    {
+        const QuestDef* q = db.find(a.id);
+        if (!q) continue;
+        for (size_t i = 0; i < q->objectives.size() && i < a.progress.size(); ++i)
+        {
+            const QuestObjective& o = q->objectives[i];
+            if (o.kind != ObjectiveKind::Visit || o.target != target || a.progress[i] >= o.count || (viaParty && !o.party)) continue;
+            if (a.visited.size() <= i) a.visited.resize(i + 1);
+            auto& seen = a.visited[i];
+            if (std::find(seen.begin(), seen.end(), place) != seen.end()) continue; // counted already
+            seen.push_back(place);
+            ++a.progress[i];
             changed = true;
         }
     }
@@ -371,6 +541,17 @@ bool QuestLog::objectivesMet(const QuestDef& q, const ActiveQuest& a, const Inve
     return true;
 }
 
+bool QuestLog::setProgress(const QuestDef& q, size_t i, u32 value)
+{
+    auto it = std::find_if(active.begin(), active.end(), [&](const ActiveQuest& a) { return a.id == q.id; });
+    if (it == active.end() || i >= q.objectives.size() || i >= it->progress.size() || q.objectives[i].kind == ObjectiveKind::Collect) return false;
+    value = std::min(value, q.objectives[i].count);
+    if (it->progress[i] == value) return false;
+    it->progress[i] = value;
+    if (i < it->visited.size() && it->visited[i].size() > value) it->visited[i].resize(value); // lowered: forget the latest places
+    return true;
+}
+
 void QuestLog::complete(const QuestDef& q)
 {
     abandon(q.id);
@@ -381,7 +562,12 @@ std::string QuestLog::toJson() const
 {
     json j = json::object();
     json act = json::array();
-    for (const auto& a : active) act.push_back({{"id", a.id}, {"progress", a.progress}});
+    for (const auto& a : active)
+    {
+        json e = {{"id", a.id}, {"progress", a.progress}};
+        if (std::any_of(a.visited.begin(), a.visited.end(), [](const auto& v) { return !v.empty(); })) e["visited"] = a.visited;
+        act.push_back(std::move(e));
+    }
     j["active"] = std::move(act);
     j["done"] = done;
     return j.dump();
@@ -403,6 +589,17 @@ QuestLog QuestLog::fromJson(std::string_view text, const QuestDatabase& db)
             const json p = a.value("progress", json::array());
             for (size_t i = 0; i < aq.progress.size() && i < p.size(); ++i)
                 if (p[i].is_number_unsigned()) aq.progress[i] = std::min(q->objectives[i].count, p[i].get<u32>());
+            // The places each visit objective counted (only as many as its progress).
+            const json v = a.value("visited", json::array());
+            for (size_t i = 0; i < aq.progress.size() && i < v.size(); ++i)
+            {
+                if (q->objectives[i].kind != ObjectiveKind::Visit || !v[i].is_array()) continue;
+                if (aq.visited.size() <= i) aq.visited.resize(i + 1);
+                for (const auto& k : v[i])
+                    if (k.is_number_unsigned() && aq.visited[i].size() < aq.progress[i] &&
+                        std::find(aq.visited[i].begin(), aq.visited[i].end(), k.get<u64>()) == aq.visited[i].end())
+                        aq.visited[i].push_back(k.get<u64>());
+            }
             log.active.push_back(std::move(aq));
         }
         for (const auto& d : j.value("done", json::array()))

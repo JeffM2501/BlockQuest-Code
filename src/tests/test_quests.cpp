@@ -34,7 +34,7 @@ std::string check(const std::string& json)
     QuestDatabase db;
     std::vector<std::string> errors;
     db.parse(json, "test.json", errors);
-    if (errors.empty()) db.validate(&content().items, &content().combat, &content().blockRegistry, errors);
+    if (errors.empty()) db.validate(&content().items, &content().combat, &content().blockRegistry, errors, &content().stamps, &content().worldgen.towns);
     return errors.empty() ? std::string() : errors.front();
 }
 
@@ -84,6 +84,162 @@ TEST_CASE("quests: bad definitions are refused with a reason")
     CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}],"rewards":{"items":[{"item":"nope"}]})")).find("reward") != std::string::npos);
     CHECK(check(R"({"quests":[{"id":"a","giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}]},
                               {"id":"a","giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}]}]})").find("twice") != std::string::npos);
+}
+
+TEST_CASE("quests: visit and script objectives")
+{
+    // Visit: a POI, a town part or a town type; one place; never a dungeon room.
+    for (const char* place : {"crypt_entrance", "ranch_sheep", "walled_town"})
+        CHECK_MESSAGE(check(quest(std::string(R"("giver":{"npc":"town_guard"},"objectives":[{"visit":")") + place + R"("}])")).empty(), place);
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"visit":"atlantis"}])")).find("unknown place") != std::string::npos);
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"visit":"crypt_hall"}])")).find("dungeon room") != std::string::npos);
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"visit":"shrine","count":50}])")).empty());
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"visit":"shrine","count":51}])")).find("count is 1..50") != std::string::npos);
+    // Script: any key, any count.
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"script":"ring_the_bells","count":3}])")).empty());
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"script":""}])")).find("objective") != std::string::npos);
+
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"quests":[{"id":"q","giver":{"npc":"town_guard"},
+        "objectives":[{"visit":"crypt_entrance"},{"script":"ring_the_bells","count":3},{"collect":"coal","count":2},{"use":"bone_pile"}]}]})", "v.json", errors);
+    REQUIRE(errors.empty());
+    CHECK(db.anyVisits());
+    const QuestDef& q = *db.find("q");
+    CHECK(objectiveText(q.objectives[0], nullptr, nullptr) == "Find the crypt entrance");
+    CHECK(objectiveText(q.objectives[1], nullptr, nullptr) == "Ring the bells");
+    CHECK(objectiveText(q.objectives[3], nullptr, nullptr) == "Use the bone pile");
+    CHECK_FALSE(content().quests.find("wolves_at_the_gate") == nullptr);
+
+    QuestLog log;
+    REQUIRE(log.accept(q));
+    CHECK(log.progress(db, ObjectiveKind::Script, "ring_the_bells", 2));
+    CHECK_FALSE(log.progress(db, ObjectiveKind::Script, "crypt_entrance", 1)); // keys are per kind
+    CHECK_FALSE(log.progress(db, ObjectiveKind::Visit, "crypt_entrance", 1)); // visits go through visit()
+    CHECK(log.visit(db, "crypt_entrance", 77));
+    CHECK_FALSE(log.visit(db, "crypt_entrance", 78)); // once is enough
+    CHECK(log.setProgress(q, 1, 50));                                          // clamped to 3
+    CHECK(log.find("q")->progress == std::vector<u32>{1, 3, 0, 0});
+    CHECK_FALSE(log.setProgress(q, 1, 3));                                     // no change
+    CHECK_FALSE(log.setProgress(q, 2, 1));                                     // collect: the bag counts
+    CHECK_FALSE(log.setProgress(q, 9, 1));
+    CHECK(log.setProgress(q, 0, 0));
+
+    // The shipped example: a visit and a script step, and the script that reports it.
+    const QuestDef* crypt = content().quests.find("into_the_crypt");
+    REQUIRE(crypt);
+    REQUIRE(crypt->objectives.size() == 2);
+    CHECK(crypt->objectives[0].kind == ObjectiveKind::Visit);
+    CHECK(crypt->objectives[1].kind == ObjectiveKind::Script);
+    CHECK(crypt->objectives[1].target == "enter_crypt");
+    CHECK(content().quests.anyVisits());
+}
+
+TEST_CASE("quests: visiting several different places")
+{
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"quests":[{"id":"tour","giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},
+        "objectives":[{"visit":"shrine","count":3},{"visit":"walled_town"},{"visit":"wolf_den","count":2,"party":false}]}]})", "t.json", errors);
+    REQUIRE(errors.empty());
+    const QuestDef& q = *db.find("tour");
+    CHECK(objectiveText(q.objectives[0], nullptr, nullptr) == "Find 3 different shrines");
+    CHECK(objectiveText(q.objectives[1], nullptr, nullptr) == "Find the walled town");
+
+    QuestLog log;
+    REQUIRE(log.accept(q));
+    CHECK(log.visit(db, "shrine", 1));
+    CHECK_FALSE(log.visit(db, "shrine", 1));  // the same shrine again
+    CHECK(log.visit(db, "shrine", 2, true));  // a party member at another one
+    CHECK_FALSE(log.visit(db, "wolf_den", 9, true)); // not shared
+    CHECK(log.visit(db, "wolf_den", 9));
+    CHECK(log.visit(db, "walled_town", 1)); // keys are per objective: town 1 isn't shrine 1
+    CHECK(log.find("tour")->progress == std::vector<u32>{2, 1, 1});
+
+    // Saved and loaded, the places come back: the same shrine still doesn't count twice.
+    QuestLog back = QuestLog::fromJson(log.toJson(), db);
+    CHECK(back == log);
+    CHECK_FALSE(back.visit(db, "shrine", 2));
+    CHECK(back.visit(db, "shrine", 3));
+    CHECK_FALSE(back.visit(db, "shrine", 4)); // done: 3 of 3
+    CHECK(back.find("tour")->progress[0] == 3);
+
+    // A script lowering the count forgets the latest places, so they count again.
+    CHECK(back.setProgress(q, 0, 1));
+    CHECK(back.find("tour")->visited[0] == std::vector<u64>{1});
+    CHECK(back.visit(db, "shrine", 3));
+
+    // Junk in a save: more places than the count, repeats and wrong types are dropped.
+    const QuestLog junk = QuestLog::fromJson(R"({"active":[{"id":"tour","progress":[2,0,0],"visited":[[5,5,6,7,"x"],[1],[]]}],"done":[]})", db);
+    REQUIRE(junk.find("tour"));
+    CHECK(junk.find("tour")->visited[0] == std::vector<u64>{5, 6});
+    CHECK((junk.find("tour")->visited.size() < 2 || junk.find("tour")->visited[1].empty())); // progress 0: no places
+}
+
+TEST_CASE("quests: which objectives a party shares")
+{
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"quests":[{"id":"q","giver":{"npc":"town_guard"},"objectives":[
+        {"kill":"wolf"},{"visit":"shrine"},{"talk":"town_guard"},{"use":"bone_pile"},
+        {"gather":"coal"},{"craft":"coal"},{"script":"k"},{"collect":"coal"},
+        {"kill":"skeleton","party":false},{"gather":"wood","party":true}]}]})", "p.json", errors);
+    REQUIRE(errors.empty());
+    std::vector<bool> shared;
+    for (const auto& o : db.find("q")->objectives) shared.push_back(o.party);
+    CHECK(shared == std::vector<bool>{true, true, true, true, false, false, false, false, false, true});
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},"objectives":[{"collect":"coal","party":true}])")).find("party") != std::string::npos);
+
+    QuestLog log;
+    REQUIRE(log.accept(*db.find("q")));
+    CHECK(log.progress(db, ObjectiveKind::Kill, "wolf", 1, true));
+    CHECK_FALSE(log.progress(db, ObjectiveKind::Kill, "skeleton", 1, true)); // not shared
+    CHECK(log.progress(db, ObjectiveKind::Kill, "skeleton", 1));             // your own kill
+    CHECK_FALSE(log.progress(db, ObjectiveKind::Gather, "coal", 1, true));
+    CHECK(log.progress(db, ObjectiveKind::Gather, "wood", 1, true));
+    CHECK(log.find("q")->progress == std::vector<u32>{1, 0, 0, 0, 0, 0, 0, 0, 1, 1});
+}
+
+TEST_CASE("quests: gear rewards")
+{
+    auto withGear = [](const std::string& gear)
+    { return quest(R"("giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}],"rewards":{"gear":[)" + gear + "]}"); };
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hide_wrap:wolf_leather"},"affixes":["glowing"],"upgrade":5})")).empty());
+    CHECK(check(withGear(R"({"gear":"boots","parts":{"soles":"boot_soles:leather"},"affixes":["swift","steady"]})")).empty());
+    CHECK(check(withGear(R"({"gear":"nope","parts":{}})")).find("unknown gear") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"hilt":"hilt:oak"}})")).find("needs a blade") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hilt:oak","pommel":"hilt:oak"}})")).find("no part slot") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"hilt:oak","hilt":"hilt:oak"}})")).find("doesn't take") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:oak","hilt":"hilt:oak"}})")).find("can't be made of") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:mithril","hilt":"hilt:oak"}})")).find("unknown material") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade","hilt":"hilt:oak"}})")).find("part:material") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hilt:oak"},"affixes":["swift"]})")).find("doesn't go on that slot") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hilt:oak"},"affixes":["glowing","glowing"]})")).find("twice") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"ring","parts":{"band":"band:iron","gem":"gem_setting:ruby"},"affixes":["glowing","swift","tireless"]})")).find("at most") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hilt:oak"},"affixes":["nope"]})")).find("unknown affix") != std::string::npos);
+    CHECK(check(withGear(R"({"gear":"sword","parts":{"blade":"blade:iron","hilt":"hilt:oak"},"upgrade":6})")).find("upgrade") != std::string::npos);
+
+    // Parts come back in the template's slot order (JSON objects don't keep theirs), and the
+    // reward line names the piece as the bag would.
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(withGear(R"({"gear":"sword","parts":{"hilt":"hilt:oak","guard":"guard:steel","blade":"blade:steel"},"affixes":["glowing"],"upgrade":1})"), "g.json", errors);
+    db.validate(&content().items, &content().combat, &content().blockRegistry, errors);
+    REQUIRE(errors.empty());
+    db.orderGearParts(content().items);
+    const auto& parts = db.find("q")->reward.gear.front().parts;
+    REQUIRE(parts.size() == 3);
+    CHECK(parts[0].slot == "blade");
+    CHECK(parts[1].slot == "hilt");
+    CHECK(parts[2].slot == "guard");
+    CHECK(rewardText(db.find("q")->reward, content().items) == "Glowing Steel Sword +1");
+
+    // The shipped example rewards one, ordered by load().
+    const QuestDef* crypt = content().quests.find("into_the_crypt");
+    REQUIRE(crypt);
+    REQUIRE(crypt->reward.gear.size() == 1);
+    CHECK(crypt->reward.gear.front().parts.front().slot == "blade");
+    CHECK(rewardText(crypt->reward, content().items) == "180 XP, 20 gold, Glowing Iron Sword +1");
 }
 
 TEST_CASE("quests: the log's rules")

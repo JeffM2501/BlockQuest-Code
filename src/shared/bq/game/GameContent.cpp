@@ -54,7 +54,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.worldgen.towns.load(vfs, content.stamps, content.blockRegistry, &err)) return fail(err);
     if (vfs.readText("assets:/data/appearance/layers.json"))
         if (!content.appearance.load(vfs, &err)) return fail(err);
-    if (!content.quests.load(vfs, &content.items, &content.combat, &content.blockRegistry, &err)) return fail(err);
+    if (!content.quests.load(vfs, &content.items, &content.combat, &content.blockRegistry, &err, &content.stamps, &content.worldgen.towns)) return fail(err);
     // Stage 8: a mob_spawn marker whose tag names no spawn table used to spawn nothing, silently.
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
@@ -110,7 +110,16 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         for (const auto& p : content.items.parts())
             if (!checkModel("part " + p.id, p.model)) return std::nullopt;
         for (const auto& b : content.blocks)
+        {
             if (b.gather && !checkModel("block " + b.name + " gather", b.gather->model)) return std::nullopt;
+            if (b.render == BlockRender::Model && !checkModel("block " + b.name, b.model)) return std::nullopt;
+            if (!b.connectModel.empty() && !checkModel("block " + b.name + " connect", b.connectModel)) return std::nullopt;
+            if (b.toggle && !content.blockRegistry.find(b.toggle->to))
+            {
+                fail("block " + b.name + ": toggle.to '" + b.toggle->to + "' is not a block");
+                return std::nullopt;
+            }
+        }
     }
 
     u64 h = fnv1a64(std::string_view("bq-content-v2"));

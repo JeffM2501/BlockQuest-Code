@@ -7,8 +7,11 @@
 #include "bq/edit/StampDocument.h"
 #include "bq/edit/StampPreview.h"
 #include "bq/mesh/ChunkMesher.h"
+#include "bq/model/AvatarAnim.h"
+#include "bq/model/ModelDraw.h"
 #include "gpu/Renderer.h"
 
+#include <memory>
 #include <optional>
 #include <unordered_map>
 #include <vector>
@@ -32,6 +35,8 @@ public:
     void showChunks(const VoxelSampler& sampler, const std::vector<ChunkCoord>& chunks, client::Renderer& r, const BlockRegistry& blocks);
     void clear(client::Renderer& r);
     void appendLights(const BlockRegistry& blocks, glm::vec3 eye, float time, std::vector<client::GpuPointLight>& out) const;
+    // Model blocks (fences): their models, turned and joined as in the game (ClientNodes.cpp).
+    void appendModels(const BlockRegistry& blocks, model::ModelLibrary& models, const model::ModelAtlas* atlas, model::ModelDrawList& out);
 
 private:
     void mesh(const VoxelSampler& sampler, ChunkCoord c, client::Renderer& r, const BlockRegistry& blocks);
@@ -41,6 +46,8 @@ private:
     i32 m_lo = -1, m_hi = -1;
     u64 m_revision = ~0ull;
     std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash> m_chunks; // uploaded
+    std::unordered_map<ChunkCoord, std::vector<MeshNode>, ChunkCoordHash> m_modelBlocks;
+    std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_rest;
 };
 
 class StampTool final : public DocumentTool<edit::StampDocument>
@@ -111,6 +118,8 @@ public:
 
 private:
     StampScene m_scene;
+    std::unique_ptr<model::ModelLibrary> m_models; // for model blocks
+    model::ModelDrawList m_modelDraw;
     bool m_dragging = false;
     bool m_focusSelected = false; // bring the Selected block panel forward after a Select click
     glm::ivec3 m_dragStart{0}, m_dragEnd{0};

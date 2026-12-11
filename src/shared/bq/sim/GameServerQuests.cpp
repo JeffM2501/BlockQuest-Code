@@ -6,6 +6,10 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/script/ScriptHost.h"
+#include "bq/worldgen/TownPlanner.h"
+
+#include <sol/sol.hpp>
 
 #include <glm/geometric.hpp>
 
@@ -23,19 +27,11 @@ constexpr float kTalkRange = 5.0f;          // to start talking to an NPC
 constexpr float kTalkKeep = 8.0f;           // walking farther away closes the dialog
 constexpr double kKillOfferSeconds = 120.0; // a quest a kill offered stays open this long
 constexpr double kBagWarnSeconds = 15.0;    // "make room" for a quest that completes by itself
+constexpr double kVisitEvery = 0.5;         // how often visit objectives look where players are
+constexpr float kQuestPartyRange = 40.0f;   // party members this close share progress (as for kills)
 
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
-
-// "notice_board" -> "Notice board"
-std::string blockTitle(std::string_view id)
-{
-    std::string s(id);
-    for (char& c : s)
-        if (c == '_') c = ' ';
-    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
-    return s;
-}
 
 } // namespace
 
@@ -112,19 +108,40 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
 
 // ---- progress ---------------------------------------------------------------------------------
 
-void GameServer::questProgress(Player& p, ObjectiveKind kind, const std::string& target, u32 n)
+bool GameServer::questProgressOne(Player& p, ObjectiveKind kind, const std::string& target, u32 n, bool viaParty)
 {
-    if (n == 0 || p.quests.log.active.empty()) return;
-    if (p.quests.log.progress(m_content.quests, kind, target, n))
-    {
-        p.quests.dirty = true;
-        saveCharacter(p);
-    }
+    if (n == 0 || p.quests.log.active.empty()) return false;
+    if (!p.quests.log.progress(m_content.quests, kind, target, n, viaParty)) return false;
+    p.quests.dirty = true;
+    saveCharacter(p);
+    return true;
 }
 
-void GameServer::questKill(const std::vector<Player*>& earners, Player* killer, const CreatureDef& def)
+bool GameServer::questProgress(Player& p, ObjectiveKind kind, const std::string& target, u32 n)
 {
-    for (Player* p : earners) questProgress(*p, ObjectiveKind::Kill, def.id, 1);
+    const bool mine = questProgressOne(p, kind, target, n, false);
+    if (n > 0 && p.party)
+        for (Player* m : partyMembersNear(p, kQuestPartyRange)) questProgressOne(*m, kind, target, n, true);
+    return mine;
+}
+
+void GameServer::questVisit(Player& p, const std::string& target, u64 place)
+{
+    auto one = [&](Player& who, bool viaParty)
+    {
+        if (!who.quests.log.visit(m_content.quests, target, place, viaParty)) return;
+        who.quests.dirty = true;
+        saveCharacter(who);
+    };
+    one(p, false);
+    if (p.party)
+        for (Player* m : partyMembersNear(p, kQuestPartyRange)) one(*m, true);
+}
+
+void GameServer::questKill(const std::vector<Player*>& fought, const std::vector<Player*>& party, Player* killer, const CreatureDef& def)
+{
+    for (Player* p : fought) questProgressOne(*p, ObjectiveKind::Kill, def.id, 1, false);
+    for (Player* p : party) questProgressOne(*p, ObjectiveKind::Kill, def.id, 1, true);
     if (!killer) return;
     // A mob with a quest attached offers it to whoever killed it.
     bool any = false;
@@ -140,27 +157,68 @@ void GameServer::questKill(const std::vector<Player*>& earners, Player* killer, 
     sendQuestOffer(*killer, def.name, false);
 }
 
-std::string GameServer::completeQuest(Player& p, const QuestDef& q)
+void GameServer::questVisits(Player& p)
+{
+    if (p.realm != kOverworld || !m_generator) return;
+    const QuestDatabase& qdb = m_content.quests;
+    // Any visit objective still short, the player's own or (shared) a party member's nearby?
+    auto wants = [&](const Player& who, bool viaParty)
+    {
+        for (const auto& a : who.quests.log.active)
+            if (const QuestDef* q = qdb.find(a.id))
+                for (size_t i = 0; i < q->objectives.size() && i < a.progress.size(); ++i)
+                    if (const QuestObjective& o = q->objectives[i]; o.kind == ObjectiveKind::Visit && a.progress[i] < o.count && (!viaParty || o.party)) return true;
+        return false;
+    };
+    bool wanted = wants(p, false);
+    if (!wanted && p.party)
+        for (const Player* m : partyMembersNear(p, kQuestPartyRange)) wanted |= wants(*m, true);
+    if (!wanted) return;
+    const glm::vec3 at = p.sim.state.position;
+    const i32 x = floorToInt(at.x), z = floorToInt(at.z);
+    const StampPlacer& placer = m_generator->placer();
+    // Inside a POI's or town part's footprint (any height: a tower's top or a crypt's stair counts).
+    for (const auto& ps : placer.placementsTouching(x, z, x, z))
+        if (ps.stamp && ps.distanceToFootprint(at.x, at.z) <= 0.0f) questVisit(p, ps.stamp->meta.id, ps.poiKey());
+    // Inside a town's square.
+    if (placer.towns().enabled())
+        for (const auto& plan : placer.towns().plansTouching(x, z, x, z))
+            if (plan && plan->site.def && x >= plan->site.minX() && x <= plan->site.maxX() && z >= plan->site.minZ() && z <= plan->site.maxZ())
+                questVisit(p, plan->site.def->id, (static_cast<u64>(static_cast<u32>(plan->site.regionX)) << 32) | static_cast<u32>(plan->site.regionZ));
+}
+
+void GameServer::acceptQuest(Player& p, const QuestDef& q)
+{
+    p.quests.log.accept(q);
+    p.quests.dirty = true;
+    p.quests.visitAt = 0.0; // standing in the place already counts at once
+    saveCharacter(p, true);
+    m_events.emit(GameEvent::OnQuestAccepted, {{"player", static_cast<double>(p.id)}, {"quest", q.id}});
+}
+
+std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeItems)
 {
     const ItemDatabase& db = m_content.items;
     // Collect objectives hand their items over; rewards must fit in what's left.
     Inventory bag = p.inv;
     for (const auto& o : q.objectives)
-        if (o.kind == ObjectiveKind::Collect && !bag.take(o.target, {}, o.count)) return "You no longer have everything they asked for";
+        if (takeItems && o.kind == ObjectiveKind::Collect && !bag.take(o.target, {}, o.count)) return "You no longer have everything they asked for";
     for (const auto& it : q.reward.items)
         if (bag.add(it, db) > 0) return "Make room in your bag first";
+    u64 uid = m_nextGearUid; // numbered only once it's given
+    for (GearInstance g : q.reward.gear)
+    {
+        g.uid = uid++;
+        if (!bag.addGear(std::move(g))) return "Make room in your bag first";
+    }
+    m_nextGearUid = uid;
     p.inv = std::move(bag);
     if (q.reward.gold > 0) giveGold(p, q.reward.gold);
     if (q.reward.xp > 0) grantXp(p, q.reward.xp);
     p.quests.log.complete(q);
     p.quests.dirty = true;
     saveCharacter(p, true);
-    std::string got;
-    auto add = [&](const std::string& s)
-    { got += (got.empty() ? "" : ", ") + s; };
-    if (q.reward.xp) add(std::to_string(q.reward.xp) + " XP");
-    if (q.reward.gold) add(std::to_string(q.reward.gold) + " gold");
-    for (const auto& it : q.reward.items) add(std::to_string(it.count) + " x " + db.displayName(it.item, it.variant));
+    const std::string got = rewardText(q.reward, db);
     message(p, "Quest complete: " + q.name + (got.empty() ? std::string() : " (" + got + ")"));
     m_events.emit(GameEvent::OnQuestCompleted, {{"player", static_cast<double>(p.id)}, {"quest", q.id}});
     BQ_LOG_INFO("server", "{} completed quest {}", p.name, q.id);
@@ -188,7 +246,7 @@ std::optional<net::ActionResult> GameServer::useQuestBlock(Player& p, const net:
     o.id = def.name;
     o.at = m_now;
     o.open = true;
-    if (sendQuestOffer(p, blockTitle(def.name), false)) return done(a);
+    if (sendQuestOffer(p, prettyId(def.name), false)) return done(a);
     o.open = false;
     if (def.loot) return std::nullopt; // a chest that's also a quest block: open it as usual
     return done(a);
@@ -250,10 +308,7 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             if (!q) return fail(a, "Unknown quest");
             if (!questOfferInRange(p) || !q->giver.is(offer.source, offer.id)) return fail(a, "They're not offering that");
             if (const std::string why = p.quests.log.offerBlocker(*q, p.level); !why.empty()) return fail(a, why);
-            p.quests.log.accept(*q);
-            p.quests.dirty = true;
-            saveCharacter(p, true);
-            m_events.emit(GameEvent::OnQuestAccepted, {{"player", static_cast<double>(p.id)}, {"quest", q->id}});
+            acceptQuest(p, *q);
             return done(a, "Quest accepted: " + q->name);
         }
         case net::ActionKind::QuestComplete:
@@ -288,6 +343,11 @@ void GameServer::tickQuests(double now)
     for (auto& [_, p] : m_players)
     {
         auto& qs = p.quests;
+        if (qdb.anyVisits() && now >= qs.visitAt)
+        {
+            qs.visitAt = now + kVisitEvery;
+            questVisits(p);
+        }
         // Quests with nowhere to hand them in complete as soon as their objectives are met.
         std::vector<const QuestDef*> ready;
         for (const auto& a : qs.log.active)
@@ -317,6 +377,132 @@ void GameServer::tickQuests(double now)
             m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
         }
     }
+}
+
+// ---- scripting --------------------------------------------------------------------------------
+
+void GameServer::bindQuestApi()
+{
+    sol::state& lua = m_scripts->lua();
+    sol::table bq = lua["bq"];
+    sol::table quests = lua.create_table();
+    bq["quests"] = quests;
+    // Every function takes a player's entity id (as events give it) and a quest id. An unknown
+    // quest is an error (a typo); an unknown player is not (they may have left).
+    auto questOf = [this](const char* fn, const std::string& id) -> const QuestDef&
+    {
+        const QuestDef* q = m_content.quests.find(id);
+        if (!q) throw sol::error(std::string("bq.quests.") + fn + ": unknown quest '" + id + "'");
+        return *q;
+    };
+    auto playerOf = [this](double id) { return playerByEntity(static_cast<net::NetId>(id)); };
+
+    // bq.quests.give(player, quest) -> true | false, why. Skips the level and `requires` (the script
+    // decides); not if it's in the log, done (and not repeatable) or the log is full.
+    quests.set_function("give", [this, questOf, playerOf](double id, const std::string& quest) -> std::tuple<bool, std::string>
+    {
+        const QuestDef& q = questOf("give", quest);
+        Player* p = playerOf(id);
+        if (!p) return {false, "no such player"};
+        auto& log = p->quests.log;
+        if (log.find(q.id)) return {false, "already on it"};
+        if (!q.repeatable && log.isDone(q.id)) return {false, "already done"};
+        if (log.active.size() >= QuestLog::kMaxActive) return {false, "quest log full"};
+        acceptQuest(*p, q);
+        message(*p, "Quest accepted: " + q.name);
+        return {true, ""};
+    });
+    // bq.quests.complete(player, quest) -> true | false, why. Hands it in now wherever the player
+    // is, whatever its objectives: gives the rewards, takes no collect items.
+    quests.set_function("complete", [this, questOf, playerOf](double id, const std::string& quest) -> std::tuple<bool, std::string>
+    {
+        const QuestDef& q = questOf("complete", quest);
+        Player* p = playerOf(id);
+        if (!p) return {false, "no such player"};
+        if (!p->quests.log.find(q.id)) return {false, "not on it"};
+        if (std::string why = completeQuest(*p, q, false); !why.empty()) return {false, why};
+        return {true, ""};
+    });
+    // bq.quests.abandon(player, quest) -> true if it was in the log (its progress is forgotten).
+    quests.set_function("abandon", [this, questOf, playerOf](double id, const std::string& quest) -> bool
+    {
+        const QuestDef& q = questOf("abandon", quest);
+        Player* p = playerOf(id);
+        if (!p || !p->quests.log.abandon(q.id)) return false;
+        p->quests.dirty = true;
+        saveCharacter(*p, true);
+        return true;
+    });
+    // bq.quests.status(player, quest) -> "none", "active", "ready" (objectives met) or "done".
+    quests.set_function("status", [questOf, playerOf](double id, const std::string& quest) -> std::string
+    {
+        const QuestDef& q = questOf("status", quest);
+        Player* p = playerOf(id);
+        if (!p) return "none";
+        const auto& log = p->quests.log;
+        if (const ActiveQuest* a = log.find(q.id)) return log.objectivesMet(q, *a, &p->inv) ? "ready" : "active";
+        return log.isDone(q.id) ? "done" : "none";
+    });
+    // bq.quests.progress(player, quest) -> { count, ... } per objective (collect: the bag), or nil.
+    quests.set_function("progress", [questOf, playerOf](sol::this_state s, double id, const std::string& quest) -> sol::object
+    {
+        sol::state_view L(s);
+        const QuestDef& q = questOf("progress", quest);
+        Player* p = playerOf(id);
+        const ActiveQuest* a = p ? p->quests.log.find(q.id) : nullptr;
+        if (!a) return sol::make_object(L, sol::lua_nil);
+        sol::table t = L.create_table();
+        for (size_t i = 0; i < q.objectives.size(); ++i) t[i + 1] = p->quests.log.count(q, *a, i, &p->inv);
+        return t;
+    });
+    // bq.quests.setProgress(player, quest, objective (1-based), count) -> true if it changed. Any
+    // kind but collect; clamped to the objective's count.
+    quests.set_function("setProgress", [this, questOf, playerOf](double id, const std::string& quest, double objective, double value) -> bool
+    {
+        const QuestDef& q = questOf("setProgress", quest);
+        if (objective < 1 || objective > static_cast<double>(q.objectives.size()))
+            throw sol::error("bq.quests.setProgress: '" + q.id + "' has objectives 1.." + std::to_string(q.objectives.size()));
+        Player* p = playerOf(id);
+        if (!p || !p->quests.log.setProgress(q, static_cast<size_t>(objective) - 1, static_cast<u32>(std::clamp(value, 0.0, 999.0)))) return false;
+        p->quests.dirty = true;
+        saveCharacter(*p);
+        return true;
+    });
+    // bq.quests.advance(player, key [, n]) -> true if any script objective with this key moved in
+    // the player's log. The way scripts report their own objectives ({"script": key} in the quest
+    // file); party members nearby get it too where the objective has "party": true.
+    quests.set_function("advance", [this, playerOf](double id, const std::string& key, sol::optional<double> n) -> bool
+    {
+        const double by = n.value_or(1.0);
+        if (by < 1 || by > 999) throw sol::error("bq.quests.advance: n must be 1..999");
+        Player* p = playerOf(id);
+        return p && questProgress(*p, ObjectiveKind::Script, key, static_cast<u32>(by)); // party: objectives that say so
+    });
+    // bq.quests.info(quest) -> { id, name, level, repeatable, objectives = { {kind, target, count, text}, ... } } or nil
+    quests.set_function("info", [this](sol::this_state s, const std::string& quest) -> sol::object
+    {
+        sol::state_view L(s);
+        const QuestDef* q = m_content.quests.find(quest);
+        if (!q) return sol::make_object(L, sol::lua_nil);
+        sol::table t = L.create_table();
+        t["id"] = q->id;
+        t["name"] = q->name;
+        t["level"] = q->level;
+        t["repeatable"] = q->repeatable;
+        sol::table objs = L.create_table();
+        for (size_t i = 0; i < q->objectives.size(); ++i)
+        {
+            const QuestObjective& o = q->objectives[i];
+            sol::table ot = L.create_table();
+            ot["kind"] = nameOf(o.kind);
+            ot["target"] = o.target;
+            ot["count"] = o.count;
+            ot["text"] = objectiveText(o, &m_content.items, &m_content.combat);
+            objs[i + 1] = ot;
+        }
+        t["objectives"] = objs;
+        return t;
+    });
 }
 
 } // namespace bq::sim

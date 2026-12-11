@@ -212,6 +212,13 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     }
 
     if (in.blocked) dst->vitals.stamina = std::max(0.0, dst->vitals.stamina - kBlockStaminaPerHit);
+    // Status scripts may change the blow (a ward that halves it, a mark that makes it hurt more).
+    if (r.amount > 0.0)
+    {
+        r.amount = statusDamageHooks(srcId, dstId, r.amount, spec.type, spec.fromStatus);
+        dst = combatantOf(dstId);
+        if (!dst || !dst->alive()) return r;
+    }
     double amount = r.amount;
     if (amount > 0.0)
     {
@@ -296,7 +303,85 @@ bool GameServer::applyStatus(net::NetId dstId, const StatusDef& def, net::NetId 
                                                                                                                                                                                          stat(caster->stats, "spell_power");
     }
     if (def.harmful && dst->statuses.invulnerable()) return false;
-    return dst->statuses.apply(def, casterId, power, level);
+    const bool refreshed = std::any_of(dst->statuses.active().begin(), dst->statuses.active().end(), [&](const ActiveStatus& a)
+    { return a.def == &def && (def.stacking != StatusDef::Stacking::PerCaster || a.caster == casterId); });
+    if (!dst->statuses.apply(def, casterId, power, level)) return false;
+    if (!def.script.empty())
+        for (const ActiveStatus& a : dst->statuses.active())
+            if (a.def == &def && (def.stacking != StatusDef::Stacking::PerCaster || a.caster == casterId))
+            {
+                const ActiveStatus copy = a; // the hook may change the set
+                statusHook(dstId, copy, "onApply", {{"refreshed", refreshed ? 1.0 : 0.0}});
+                break;
+            }
+    return true;
+}
+
+void GameServer::statusHook(net::NetId bearer, const ActiveStatus& a, const char* hook, const script::ScriptTable& extra,
+    std::map<std::string, double>* values)
+{
+    if (!m_scripts || !a.def || a.def->script.empty() || !m_scripts->hasHook(a.def->script, hook)) return;
+    if (m_statusHookDepth >= 4) // a status applying a status applying ...: stop there
+    {
+        BQ_LOG_WARN("lua", "status {}: {} not run, hooks nested 4 deep", a.def->id, hook);
+        return;
+    }
+    script::ScriptTable ctx{{"bearer", static_cast<double>(bearer)}, {"caster", static_cast<double>(a.caster)}, {"status", a.def->id},
+        {"stacks", static_cast<double>(a.stacks)}, {"remaining", std::max(0.0, a.remaining)}};
+    for (const auto& [k, v] : extra) ctx[k] = v;
+    std::map<std::string, double> none;
+    ++m_statusHookDepth;
+    m_scripts->callHook(a.def->script, hook, ctx, values ? *values : none);
+    --m_statusHookDepth;
+}
+
+void GameServer::statusesEnded(net::NetId bearer, const std::vector<ActiveStatus>& gone, const char* reason)
+{
+    for (const ActiveStatus& a : gone)
+        if (a.def && !a.def->script.empty()) m_endedStatuses.push_back({bearer, a, reason});
+}
+
+size_t GameServer::purgeStatuses(Combatant& c, bool harmful, const char* reason)
+{
+    std::vector<ActiveStatus> gone;
+    const size_t n = c.statuses.purge(harmful, &gone);
+    statusesEnded(c.id, gone, reason);
+    return n;
+}
+
+void GameServer::flushEndedStatuses()
+{
+    // A hook may end more statuses (bq.removeStatus): those run in the same flush, a few rounds at most.
+    for (int round = 0; round < 4 && !m_endedStatuses.empty(); ++round)
+    {
+        std::vector<EndedStatus> now;
+        now.swap(m_endedStatuses);
+        for (const auto& e : now) statusHook(e.bearer, e.status, "onExpire", {{"reason", std::string(e.reason)}});
+    }
+    m_endedStatuses.clear();
+}
+
+double GameServer::statusDamageHooks(net::NetId src, net::NetId dst, double amount, DamageType type, bool overTime)
+{
+    if (!m_scripts || amount <= 0.0) return amount;
+    const std::string kind = type == DamageType::Physical ? "physical" : "magic";
+    auto run = [&](net::NetId bearer, net::NetId other, const char* hook)
+    {
+        const Combatant* c = bearer ? combatantOf(bearer) : nullptr;
+        if (!c) return;
+        std::vector<ActiveStatus> scripted; // copies: a hook may change the set
+        for (const ActiveStatus& a : c->statuses.active())
+            if (!a.def->script.empty() && m_scripts->hasHook(a.def->script, hook)) scripted.push_back(a);
+        for (const ActiveStatus& a : scripted)
+        {
+            std::map<std::string, double> v{{"amount", amount}};
+            statusHook(bearer, a, hook, {{"other", static_cast<double>(other)}, {"type", kind}, {"over_time", overTime ? 1.0 : 0.0}}, &v);
+            if (auto it = v.find("amount"); it != v.end() && std::isfinite(it->second)) amount = std::max(0.0, it->second);
+        }
+    };
+    if (src != dst) run(src, dst, "onDamageDealt");
+    run(dst, src, "onDamageTaken");
+    return amount;
 }
 
 void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const char* cause)
@@ -307,8 +392,8 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
     v->vitals.health = 0.0;
     v->diedAt = m_now;
     v->castAbility = 0;
-    v->statuses.purge(true);
-    v->statuses.purge(false);
+    purgeStatuses(*v, true, "died");
+    purgeStatuses(*v, false, "died");
     const glm::vec3 at = v->position;
     const u32 realmId = v->realm;
     if (v->isPlayer)
@@ -347,17 +432,22 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
     if (credit) earners.push_back(credit);
     for (const auto& [id, t] : cr->threat)
         if (id != credit) earners.push_back(id);
+    const size_t foughtCount = earners.size(); // the rest are party members who didn't fight
     // Party members near the kill share it (Stage 6A), whether or not they landed a hit.
     for (size_t i = 0, n = earners.size(); i < n; ++i)
         if (Player* p = playerByEntity(earners[i]))
             for (Player* m : partyMembersNear(*p, 40.0f))
                 if (std::find(earners.begin(), earners.end(), m->id) == earners.end()) earners.push_back(m->id);
-    std::vector<Player*> sharers;
-    for (net::NetId id : earners)
-        if (Player* p = playerByEntity(id); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f) sharers.push_back(p);
+    std::vector<Player*> sharers, fought, partyOnly;
+    for (size_t i = 0; i < earners.size(); ++i)
+        if (Player* p = playerByEntity(earners[i]); p && p->realm == realmId && glm::length(p->sim.state.position - at) < 60.0f)
+        {
+            sharers.push_back(p);
+            (i < foughtCount ? fought : partyOnly).push_back(p);
+        }
     if (cr->def->xp > 0)
         for (Player* p : sharers) grantXp(*p, cr->def->xp);
-    questKill(sharers, playerByEntity(credit), *cr->def);
+    questKill(fought, partyOnly, playerByEntity(credit), *cr->def);
     if (Player* p = playerByEntity(credit))
     {
         if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot))
@@ -447,7 +537,7 @@ void GameServer::tickCombat(double now, u32 tick)
 
     // Statuses: ticks (damage / healing over time) and expiry, for everyone.
     std::vector<StatusTick> ticks;
-    std::vector<const StatusDef*> expired;
+    std::vector<ActiveStatus> expired;
     std::vector<std::pair<net::NetId, StatusTick>> due;
     for (auto [e, c] : m_reg.view<Combatant>().each())
     {
@@ -456,11 +546,28 @@ void GameServer::tickCombat(double now, u32 tick)
         expired.clear();
         c.statuses.update(dt, ticks, expired);
         for (const auto& t : ticks) due.emplace_back(c.id, t);
+        for (const ActiveStatus& a : expired)
+            statusesEnded(c.id, {a}, a.remaining > 1e-9 && a.def->absorb + a.def->absorbCoeff > 0.0 ? "broken" : "expired");
     }
     for (const auto& [id, t] : due)
     {
+        double power = t.amount;
+        if (!t.def->script.empty())
+        { // onTick may change (or cancel, 0) this tick
+            ActiveStatus a;
+            a.def = t.def;
+            a.caster = t.caster;
+            a.stacks = t.stacks;
+            if (const Combatant* c = combatantOf(id))
+                for (const ActiveStatus& s : c->statuses.active())
+                    if (s.def == t.def && s.caster == t.caster) a = s;
+            std::map<std::string, double> v{{"amount", power}};
+            statusHook(id, a, "onTick", {{"heals", t.heals ? 1.0 : 0.0}}, &v);
+            if (auto it = v.find("amount"); it != v.end() && std::isfinite(it->second)) power = std::max(0.0, it->second);
+            if (power <= 0.0) continue;
+        }
         HitSpec h;
-        h.power = t.amount;
+        h.power = power;
         h.type = t.type;
         h.heal = t.heals;
         h.what = ItemDatabase::hashId(t.def->id);
@@ -470,6 +577,7 @@ void GameServer::tickCombat(double now, u32 tick)
         const auto caster = static_cast<net::NetId>(t.caster);
         applyHit(combatantOf(caster) ? caster : net::NetId{0}, id, h);
     }
+    flushEndedStatuses(); // onExpire for everything that ended since the last tick
 
     // Regen, history, dead bodies, respawns.
     std::vector<net::NetId> despawn;

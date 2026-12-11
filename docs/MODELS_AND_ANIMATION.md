@@ -108,6 +108,7 @@ pose the player's sockets sit where the Stage 3 attach points were (`head` at 1.
 | NPCs | `trader_npc`, `keeper_npc`; town NPCs `merchant_npc`, `smith_npc`, `carpenter_npc`, `farmer_npc`, `enchanter_npc`, `priest_npc`, `guildmaster_npc`, `town_guard`; townsfolk `villager`, `villager_b` to `_d` (the `villager` builder, in four colourings) and `farmhand` (the `farmhand` builder: straw hat, apron) (from the `trader`, `keeper` and `town_guard` builders in `scripts/make_starter_models.py`, which take colours and optional apron, hat and pack) |
 | Dummies | `training_dummy`, `armored_dummy`, `warded_dummy`, `sparring_dummy` (own nodes: `base`, `post`, `torso`, `head`, `arm_l/r`) |
 | Four-legged (Stage 8) | `wolf` (own nodes: `body`, `neck`, `head`, `jaw`, legs and paws, `tail`; [ART_GUIDE.md](ART_GUIDE.md#4-models) has the table) |
+| Ranch animals | `cow`, `sheep`, `horse` (the wolf's node names plus hooves, horns, fleece or mane, so the wolf's clips play on them; plain colours, no face textures yet; [TOWNS.md](TOWNS.md#ranches)) |
 | Gear parts | `parts/<part id>` for every part with `visuals` in `parts.json` |
 
 Each creature model is named after its creature id. The skeleton family uses the humanoid names
@@ -188,7 +189,7 @@ How the game picks clips is under [In the game](#in-the-game).
 | Humanoid | `humanoid/`: `idle`, `walk`, `run`, `block`, `climb` (loop); `jump`, `attack`, `shoot`, `cast`, `dodge`, `hit`, `death` (play once) |
 | Boss | `bone_warden/slam` |
 | Dummies | `training_dummy/hit` (a wobble; every dummy has the same nodes) |
-| Wolf (Stage 8) | `wolf/`: `idle`, `walk`, `run` (loop); `attack` (`hit` at 0.35 s), `hit`, `death` (play once); the wolf lists only this folder in `clips` |
+| Wolf (Stage 8) | `wolf/`: `idle`, `walk`, `run` (loop); `attack` (`hit` at 0.35 s), `hit`, `death` (play once); the wolf lists only this folder in `clips`; so do the ranch animals, which share its node names |
 
 The humanoid clips use only the standard node names, so they play on every humanoid model: the
 player, bandits, the brute, the skeleton family, the boss and the NPCs (a test checks each).

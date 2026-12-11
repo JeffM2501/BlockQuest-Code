@@ -89,7 +89,8 @@ struct GameConfig
 // their neighbours' faces; Post blocks are small centred props (torch, campfire) that hide nothing.
 // Liquid blocks (water) are drawn translucent in their own pass; the voxel's shape says the level:
 // Full = a source, Partial 75 / 50 / 25 % = flowing water 1, 2 or 3 cells from its feed (WATER.md).
-enum class BlockRender : u8 { None, Cube, Post, Cross, Liquid };
+// Model: drawn as a model (`BlockDef::model`) instead of faces; see ENGINEERING_GUIDE 5.1, "Model blocks".
+enum class BlockRender : u8 { None, Cube, Post, Cross, Liquid, Model };
 
 // Texture faces (world space). Slope = the angled face of ramps/corners; Cross = plant sprites.
 enum class TextureFace : u8 { East = 0, West = 1, Top = 2, Bottom = 3, South = 4, North = 5, Slope = 6, Cross = 7 };
@@ -133,6 +134,15 @@ struct LootSourceDef
     float refillSeconds = 600.0f;
 };
 
+// E swaps the block for `to` (a gate opening and closing). With revertSeconds > 0 it swaps back
+// by itself that long after, once nobody stands in the cell.
+struct BlockToggle
+{
+    std::string to;
+    float revertSeconds = 0.0f;
+    std::string hint; // the E prompt: "open the gate"
+};
+
 struct BlockDef
 {
     MaterialId id = 0;
@@ -145,6 +155,15 @@ struct BlockDef
     BlockRender render = BlockRender::Cube;
     float postWidth = 0.2f, postHeight = 0.7f; // metres, for BlockRender::Post
     std::optional<BlockLight> light;           // emissive blocks become point lights
+    // render "model": the model (path under assets/models without ".bqmodel"), standing on the
+    // cell's floor and facing north (-Z) when the voxel's orientation is North; it turns with it.
+    // `connectModel` is drawn toward each side (N/E/S/W) whose neighbour is a model block of the
+    // same `connectGroup`, or, with connectSolid, a full solid cube: fence rails, wall runs. A
+    // `connect` without a model (a gate) only joins the group: its neighbours reach it.
+    std::string model;
+    std::string connectModel;
+    std::string connectGroup;
+    bool connectSolid = true;
     // Texture ids per face (path under assets/textures/blocks without ".png"); empty = no texture,
     // the block renders with debug_color. Resolved from the `textures` keys (most specific wins).
     std::array<std::string, kTextureFaces> faceTextures;
@@ -152,6 +171,7 @@ struct BlockDef
     bool climbable = false;      // players can climb its side faces for stamina (docs/CLIMBING.md); solid only
     std::optional<GatherDef> gather;
     std::optional<LootSourceDef> loot;
+    std::optional<BlockToggle> toggle;
     bool hasTextures() const
     {
         for (const auto& t : faceTextures)

@@ -254,7 +254,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_server_loopback.cpp` | a real `GameServer` plus 16 bots over ENet for 8 s |
 | `test_item_messages.cpp` | round trips of every v4 message, appearance built from an inventory, malformed packets rejected |
 | `test_gameplay_loopback.cpp` | two bots over ENet: craft, equip and affix; stats, appearance and glow replicate; bad requests change nothing |
-| `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, props |
+| `test_gather.cpp` | gathering over ENet: depletion, `BlockUpdate` to both clients, regrow, tool rules, chests, gates (open, close, close by themselves, not on a player), props |
 | `test_combat_loopback.cpp` | creatures, telegraphs, blocking, death and respawn; classes, abilities, cooldowns, soft lock, XP, specializations, channels, heals, saving |
 | `test_action_bar.cpp` | `ActionBarState` round trip and malformed packets; edits validated by the server; the bar restored on reconnect and after a server restart |
 | `test_dungeon_messages.cpp` | v7 round trips and malformed packets; the realm gate's ordering rules |

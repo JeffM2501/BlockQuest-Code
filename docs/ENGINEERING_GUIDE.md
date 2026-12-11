@@ -202,6 +202,14 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.markers(entity, prefix)` | `{ {x, y, z, tag} }` | dungeon markers of its instance whose tag starts with `prefix` |
 | `bq.playersNear(entity, radius)` | `{ids}` | living players in its realm, radius ≤ 80 |
 | `bq.telegraph(caster, ability, x, y, z)` | `true` | a `ground_aoe` lands there after its delay; ≤ 60 m, 64 pending per realm |
+| `bq.quests.give(player, quest)` | `true` or `false, why` | puts it in the log, skipping `level` and `requires`; not if it's there, done (unless repeatable) or the log is full |
+| `bq.quests.complete(player, quest)` | `true` or `false, why` | hands it in now, wherever they are and whatever the objectives: rewards given, nothing taken |
+| `bq.quests.abandon(player, quest)` | `true` if it was in the log | its progress is forgotten |
+| `bq.quests.status(player, quest)` | `"none"`, `"active"`, `"ready"` or `"done"` | ready: the objectives are met |
+| `bq.quests.progress(player, quest)` | `{count, ...}` per objective, or `nil` | collect: what the bag holds |
+| `bq.quests.setProgress(player, quest, objective, n)` | `true` if it changed | objective 1-based, any kind but collect; clamped to its count |
+| `bq.quests.advance(player, key [, n])` | `true` if theirs moved | adds `n` (default 1) to every `{"script": key}` objective in their log, and nearby party members' where it has `"party": true` |
+| `bq.quests.info(quest)` | `{id, name, level, repeatable, objectives = { {kind, target, count, text} } }` or `nil` | |
 
 ### 4.3 Events (`bq.events.on`)
 
@@ -261,10 +269,21 @@ missing ones. `ctx` describes the situation. `values` holds the numbers a hook m
 | | `onDeath(ctx)` | it dies | `+ killer` | |
 | | `chooseAbility(ctx)` | it could cast | `+ target` | `{ "ability_id" }`, `{ "none" }`, or nothing for the weighted pick |
 | dungeon (`dungeons.script`) | `onBossPulled`, `onEncounterReset`, `onRoomCleared`, `onCleared` | encounter moments | `dungeon, instance` | |
+| status (`statuses.script`) | `onApply(ctx)` | it's applied, or refreshed / stacked | `bearer, caster, status, stacks, remaining, refreshed` (0 or 1) | |
+| | `onTick(ctx, values)` | each tick, before it lands | `+ heals` (0 or 1) | `values.amount` (0 cancels the tick) |
+| | `onDamageDealt(ctx, values)` | the bearer deals damage | `+ other` (the target), `type`, `over_time` (0 or 1) | `values.amount` |
+| | `onDamageTaken(ctx, values)` | the bearer takes damage (after armour, blocking and critical hits; before absorb shields) | `+ other` (the source, 0 = none), `type`, `over_time` | `values.amount` |
+| | `onExpire(ctx)` | it ends | `+ reason`: `expired`, `broken` (a shield used up), `removed` (`bq.removeStatus`, `bq.purge`, a reset or a duel's end) or `died` | |
 
 Players are passed as `player` and creatures as `creature`; both are entity ids. **Status
-scripts:** a status's `script` is loaded, but no status hooks are called yet. Use
-ability hooks and the status fields (ticks, absorbs, reflect) instead.
+hooks** name whoever has the status `bearer` and whoever applied it `caster` (0 for none), and
+work the same on players and creatures. A tick runs `onTick`, then lands as damage, so it also
+runs `onDamageTaken` with `over_time` 1. Damage hooks change the blow after armour and critical
+hits and before absorb shields; an amount below 0 counts as 0. `onExpire` runs at the end of the
+tick, so the status is already gone. Statuses on someone who leaves the game or despawns end
+without `onExpire`. A hook that applies a status runs that status's `onApply` too, nested at
+most 4 deep (deeper ones are skipped with a warning). `src/tests/test_status_scripts.cpp` runs every status hook on a
+server, with a status that exists only in the test.
 
 ### 4.5 Three complete examples
 
@@ -363,8 +382,11 @@ For a boss with phases, adds and telegraphed attacks, read
 | `solid` | bool | `true` | collides with players and creatures |
 | `allow_partial` | bool | `true` | may be a 25 / 50 / 75 % block (terrain, stamps) |
 | `allow_ramp` | bool | `true` | may be a ramp or corner |
-| `render` | `cube`, `post`, `cross`, `liquid`, `none` | `cube` (`none` for id 0) | `post`: a thin post (`post_size`); `cross`: two crossed quads (plants); `liquid`: water ([WATER.md](WATER.md)): never `solid`, no ramps, drawn translucent |
+| `render` | `cube`, `post`, `cross`, `liquid`, `model`, `none` | `cube` (`none` for id 0) | `post`: a thin post (`post_size`); `cross`: two crossed quads (plants); `liquid`: water ([WATER.md](WATER.md)): never `solid`, no ramps, drawn translucent; `model`: a model instead of faces ([Model blocks](#model-blocks)) |
 | `post_size` | `[width, height]` m | `[0.2, 0.7]` | `post` blocks |
+| `model` | model id | | `model` blocks, required ("a model block needs \"model\""); not allowed on other blocks |
+| `connect` | `{model, group = the block's name, solid = true}` | none | `model` blocks: `connect.model` is drawn toward each joined side; without `model` the block only joins the group (a gate) ([Model blocks](#model-blocks)) |
+| `toggle` | `{to, revert_seconds = 0, hint}` | none | E swaps the block for `to` (another block), keeping its facing; with `revert_seconds` (0..3600) it swaps back by itself ([Gates](#gates)). Not with `loot` or `gather` |
 | `debug_color` | colour | magenta | drawn where there's no texture; also the map colour |
 | `tint_noise` | 0..0.5 | 0.08 | per-voxel brightness variation |
 | `textures` | object | none | face → texture id ([ART_GUIDE.md](ART_GUIDE.md#2-block-textures)) |
@@ -415,6 +437,59 @@ with it, and they come back when it regrows.
 - **Harvesting jiggle:** while you gather a full-cube node it bulges and wobbles with a hit every
   0.5 s, and its pieces move with it (`ClientApp::setNodeJiggle`; this happens with or without a
   model). See [WORLD_ENGINE.md](WORLD_ENGINE.md) on how the shader finds the block.
+
+#### Model blocks
+
+A block with `"render": "model"` is drawn as a model instead of a cube: fences, benches, barrels,
+anything that should sit in the block grid but not look like a block. It is placed like any other
+block (stamps, worldgen, `place_block` props) and saved in the voxel, so nothing else changes. The
+ranch fences are `fence`:
+
+<!-- example: assets:/data/blocks/core.json#fence -->
+```json
+{ "id": 84, "name": "fence", "debug_color": "#8A6A44", "render": "model", "model": "props/fence_post",
+  "connect": { "model": "props/fence_rail", "group": "fence" } }
+```
+
+- **Authoring:** the model stands on the cell's floor: origin at the middle of the floor, +Y up,
+  facing -Z (north), everything within ±0.5 m in X and Z. The fence models come from
+  `scripts/make_starter_models.py` (`fence_post`, `fence_rail`); run it with
+  `--only props/fence_post,props/fence_rail`, or open them in the Editor.
+- **Facing:** the voxel's orientation turns the model a quarter turn clockwise (seen from above)
+  per step, north, east, south, west. In the Stamp Builder, R turns it (an arrow marks the front),
+  and the Selected block panel sets it; a stamp turned by worldgen turns its model blocks too.
+- **Joining:** with `connect`, `connect.model` is drawn once toward each side (N, E, S, W) whose
+  neighbour is a model block with a `connect` of the same `group`, or, unless `"solid": false`, a
+  full solid cube (a wall, a log post). It is authored pointing north from the middle (z from 0
+  to -0.5), and turned to each side. Give a gate the fence's group so the rails reach it.
+- **Collision:** a `solid` model block is a whole cell (walkers only step 0.5 m, so a 1 m fence
+  keeps ranch animals in); `"solid": false` makes it walk-through decoration. It
+  never hides its neighbours' faces and doesn't shade them.
+- **Lighting and range:** as node models (above): darkened by the sky light in its cell, lit by
+  nearby point lights, drawn within 96 m of the camera, sharing the model instance budget.
+- Missing model files fail the content load (`block fence: model ...`). The mesher lists model
+  blocks with the node models (`MeshNode::modelBlock`), so editing one in the world redraws it.
+
+#### Gates
+
+A gate is two blocks that `toggle` into each other: `gate` (solid) and `gate_open` (not solid).
+E on either swaps it; the closed one names `revert_seconds`, so a gate left open closes again,
+and the ranch animals don't wander off:
+
+<!-- example: assets:/data/blocks/core.json#gate -->
+```json
+{ "id": 85, "name": "gate", "debug_color": "#9A7A50", "render": "model", "model": "props/gate", "connect": { "group": "fence" },
+  "toggle": { "to": "gate_open", "revert_seconds": 8, "hint": "open the gate" } }
+```
+
+- **The server** does the swap (`UseBlock`, like a chest), replicates it as a block edit and sets
+  the revert timer; opening again cancels an older one. A block becomes solid (closing, by E or
+  by itself) only when nobody stands in the cell: E says "Someone is in the way", and the timer
+  tries again every half second. Regrowing nodes wait the same way.
+- **The client** shows `E: <hint>` (or `E: use <name>`) when you look at it.
+- **The models** (`props/gate`, `props/gate_open`) span the cell west to east; open, the gate has
+  swung on its west hinge to point north, past its own cell. Face a gate so it swings inward.
+- `connect` with only a `group` lets the fence rails reach the gate without drawing rails from it.
 
 **Stations and props:** a crafting station is a plain block (`workbench`, `forge`, `runeforge`).
 A recipe names it in `station`. To let players carry and place one, add an item with
@@ -828,7 +903,7 @@ other statuses:
 | `absorb`, `absorb_coeff` | 0 | a shield, plus × the caster's spell or healing power |
 | `reflect` | 0 | 0..2 of the direct damage taken, sent back |
 | `color` | | |
-| `script` | | loaded, but no status hooks are called yet ([4.4](#44-hook-modules)) |
+| `script` | | a hook module: `onApply`, `onTick`, `onDamageDealt`, `onDamageTaken`, `onExpire` ([4.4](#44-hook-modules)) |
 
 <!-- example: assets:/data/statuses/statuses.json#bleeding -->
 ```json
@@ -905,8 +980,8 @@ NPC, a mob, a block or an item, which offers it. The full reference is
 | `giver` | | exactly one of `{"npc": id}` (talk to it), `{"creature": id}` (offered when you kill it), `{"block": id}` (use it with E), `{"item": id}` (read it from the bag) |
 | `turn_in` | none | `{"npc": id}` or `{"block": id}`; none = completes as soon as the objectives are met |
 | `text`, `progress_text`, `complete_text` | | what the giver says on offering, before it's done, and on handing in |
-| `objectives` | | each one of `kill` (creature), `gather` (item), `craft` (item, part or gear), `collect` (item, taken at hand-in), `talk` (npc), `use` (block); `count` 1..999; optional `text` |
-| `rewards` | | `xp`, `gold`, `items` (`[{item, variant, count}]`) |
+| `objectives` | | each one of `kill` (creature), `gather` (item), `craft` (item, part or gear), `collect` (item, taken at hand-in), `talk` (npc), `use` (block), `visit` (a POI or town part stamp, or a town type; a count up to 50 needs that many different places), `script` (any key; a script calls `bq.quests.advance`); `count` 1..999; optional `text`; `party` (party members within 40 m share it; default on for kill, visit, talk and use) |
+| `rewards` | | `xp`, `gold`, `items` (`[{item, variant, count}]`), `gear` (`[{gear, parts: {slot: "part:material"}, affixes, upgrade}]`: finished pieces, checked like a workbench build; [QUESTS.md](QUESTS.md#gear-rewards)) |
 | `level` | 1 | lowest level it's offered at |
 | `requires` | | quests that must be done first |
 | `repeatable` | `false` | |
@@ -941,7 +1016,7 @@ When data and Lua aren't enough, these are the places to change C++. Every chang
 | To add | Change | Also |
 |---|---|---|
 | a data field | the loader (`items/ItemData.cpp`, `combat/CombatData.cpp`, `schema/Definitions.cpp`), its validation, and the `*Def` struct | the field table in this guide; a shipped-data test |
-| a Lua function | `bq.set_function` in `sim/GameServer{Items,Abilities,Dungeons}.cpp` | the table in [4.2](#42-server-functions-bq); `test_guides` checks it's listed |
+| a Lua function | `bq.set_function` in `sim/GameServer{Items,Abilities,Dungeons,Quests}.cpp` | the table in [4.2](#42-server-functions-bq); `test_guides` checks it's listed |
 | an event | `sim/EventBus.h` (`GameEvent`) and its name in `EventBus.cpp`; emit it where it happens | the table in [4.3](#43-events-bqeventson); `test_guides` checks it's listed |
 | a hook | `callHook` / `creatureHook` at the call site | the table in [4.4](#44-hook-modules) |
 | a network message | `net/GameMessages.h`, then bump `kProtocolVersion` in `net/Protocol.h` | [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md) |

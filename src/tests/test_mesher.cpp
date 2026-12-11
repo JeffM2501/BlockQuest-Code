@@ -510,3 +510,75 @@ TEST_CASE("Gather node faces are never merged and carry their corners")
         CHECK(c.x < 5.0f);
     }
 }
+
+TEST_CASE("Model blocks are listed with their facing and the sides they join")
+{
+    const auto parsed = parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"fence","render":"model","model":"props/fence_post","connect":{"model":"props/fence_rail","group":"fence"}},
+        {"id":3,"name":"gate","render":"model","model":"props/gate","connect":{"model":"props/fence_rail","group":"fence","solid":false}},
+        {"id":4,"name":"bench","render":"model","model":"props/bench"},
+        {"id":5,"name":"torch","solid":false,"render":"post"}]})");
+    REQUIRE(parsed.ok());
+    const BlockRegistry blocks(parsed.items);
+    CHECK(blocks.def(2).connectGroup == "fence");
+    CHECK_FALSE(blocks.def(2).allowPartial);
+    CHECK(blocks.def(4).connectModel.empty());
+
+    test::GridSampler grid;
+    // Two fences in a row (x 1, 2), a gate on (3) that ignores the stone wall past it, a stone
+    // block south of the first fence, and a bench facing east on its own.
+    grid.set(1, 0, 1, Voxel::make(2));
+    grid.set(2, 0, 1, Voxel::make(2));
+    grid.set(3, 0, 1, Voxel::make(3));
+    grid.set(4, 0, 1, Voxel::make(1));
+    grid.set(1, 0, 2, Voxel::make(1));
+    grid.set(1, 1, 1, Voxel::make(5)); // a torch on the post: neither joined nor hidden
+    grid.set(8, 0, 8, Voxel::make(4, VoxelShape::Full, HeightLevel::Full, Orientation::East));
+    const ChunkMesh m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    auto at = [&](glm::ivec3 c) -> const MeshNode*
+    {
+        for (const auto& n : m.nodes)
+            if (n.cell == c) return &n;
+        return nullptr;
+    };
+    constexpr u8 N = 1, E = 2, S = 4, W = 8;
+    REQUIRE(m.nodes.size() == 4);
+    REQUIRE(at({1, 0, 1}));
+    CHECK(at({1, 0, 1})->modelBlock);
+    CHECK((at({1, 0, 1})->connect & N) == 0);
+    CHECK(at({1, 0, 1})->connect == (E | S)); // the next fence, and the stone (a full solid cube)
+    CHECK(at({2, 0, 1})->connect == (E | W)); // fence and gate share the group
+    CHECK(at({3, 0, 1})->connect == W);       // "solid": false: not to the stone
+    CHECK(at({8, 0, 8})->connect == 0);
+    CHECK(at({8, 0, 8})->orient == Orientation::East);
+    CHECK(at({1, 0, 1})->sky[0] == 15);
+    // Not cubes: the stone's faces toward the fence are still drawn (5 open faces of 6 + ...).
+    bool westFace = false;
+    for (const auto& v : m.vertices)
+    {
+        const auto d = decodeVertex(v);
+        if (d.normal == 1 && d.material == 1 && d.position.x == doctest::Approx(4.0f)) westFace = true;
+    }
+    CHECK(westFace);
+    // Collision: a solid model block is a whole cell.
+    CHECK(blocks.collisionGeom(Voxel::make(2)).isFullCube());
+}
+
+TEST_CASE("Model block definitions are checked")
+{
+    auto bad = [](const char* block)
+    {
+        const auto r = parseBlockDefs(std::string(R"({"blocks":[{"id":0,"name":"air","solid":false,"render":"none"},)") + block + "]}");
+        return !r.ok();
+    };
+    CHECK(bad(R"({"id":1,"name":"a","render":"model"})"));                                  // no model
+    CHECK(bad(R"({"id":1,"name":"a","model":"props/x"})"));                                 // not render model
+    CHECK(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":"y"})"));  // connect not an object
+    CHECK(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":{"model":""}})")); // an empty model
+    CHECK(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","toggle":{"to":"a"}})"));  // toggles to itself
+    CHECK(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","toggle":{"to":"b","revert_seconds":-1}})"));
+    CHECK_FALSE(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":{"group":"fence"}})")); // joins, draws nothing
+    CHECK_FALSE(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":{"model":"props/y"}})"));
+}

@@ -39,10 +39,10 @@ public:
     bool set(const std::string& id, const std::string& key, const QuestJson& value, u64 mergeKey = 0);
 
     // Reads the state with the game's reader and checks it against the game's creatures, items
-    // and blocks, alongside `others` (the game's quests from other files, for "requires" and
+    // and blocks (and places, when given), alongside `others` (the game's quests from other files, for "requires" and
     // duplicate ids). False with errors when the game would refuse it.
     bool validate(const std::vector<QuestDef>& others, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks,
-        std::vector<std::string>& errors, QuestDatabase* out = nullptr) const;
+        std::vector<std::string>& errors, QuestDatabase* out = nullptr, const StampLibrary* stamps = nullptr, const TownDatabase* towns = nullptr) const;
 };
 
 // A new quest: an NPC's kill quest, ready to edit.

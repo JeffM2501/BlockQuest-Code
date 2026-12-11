@@ -599,13 +599,69 @@ def generate_all(preview_path=""):
             "faces": {"head_front": {"base": f"layers/eyes/{eid}_sclera", "tintable": f"layers/eyes/{eid}_iris"}},
         }
 
+    def cow_mark_entry(mid, name):
+        return {
+            "id": mid, "name": name, "tint": "accent",
+            "faces": {
+                "body_side_r": f"layers/cow/mark_{mid}_body_r",
+                "body_side_l": f"layers/cow/mark_{mid}_body_l",
+                "body_top":    f"layers/cow/mark_{mid}_body_top",
+                "head_front":  f"layers/cow/mark_{mid}_head_front",
+                "head_side_r": f"layers/cow/mark_{mid}_head_side",
+                "head_side_l": f"layers/cow/mark_{mid}_head_side",
+            },
+        }
+
+    def horse_mark_entry(mid, name):
+        return {
+            "id": mid, "name": name, "tint": "accent",
+            "faces": {
+                "body_side_r": f"layers/horse/mark_{mid}_body_r",
+                "body_side_l": f"layers/horse/mark_{mid}_body_l",
+                "body_top":    f"layers/horse/mark_{mid}_body_top",
+                "neck_side_r": f"layers/horse/mark_{mid}_neck_side",
+                "neck_side_l": f"layers/horse/mark_{mid}_neck_side",
+            },
+        }
+
+    def horse_face_entry(fid, name):
+        return {
+            "id": fid, "name": name, "tint": "accent",
+            "faces": {
+                "head_top":   f"layers/horse/face_{fid}_top",
+                "head_front": f"layers/horse/face_{fid}_front",
+            },
+        }
+
     catalog = {
         "target_faces": {
-            "head_front":  {"node": "head", "face": 5},
-            "head_back":   {"node": "head", "face": 4},
-            "head_top":    {"node": "head", "face": 2},
-            "head_side_r": {"node": "head", "face": 0},
-            "head_side_l": {"node": "head", "face": 1},
+            "head_front":     {"node": "head", "face": 5},
+            "head_back":      {"node": "head", "face": 4},
+            "head_top":       {"node": "head", "face": 2},
+            "head_side_r":    {"node": "head", "face": 0},
+            "head_side_l":    {"node": "head", "face": 1},
+            "body_side_r":    {"node": "body", "face": 0},
+            "body_side_l":    {"node": "body", "face": 1},
+            "body_top":       {"node": "body", "face": 2},
+            "body_back":      {"node": "body", "face": 4},
+            "body_front":     {"node": "body", "face": 5},
+            "neck_side_r":    {"node": "neck", "face": 0},
+            "neck_side_l":    {"node": "neck", "face": 1},
+            "neck_top":       {"node": "neck", "face": 2},
+            "neck_front":     {"node": "neck", "face": 5},
+            "snout_front":    {"node": "snout", "face": 5},
+            "fleece_a_r":     {"node": "fleece_a", "face": 0},
+            "fleece_a_l":     {"node": "fleece_a", "face": 1},
+            "fleece_a_top":   {"node": "fleece_a", "face": 2},
+            "fleece_a_back":  {"node": "fleece_a", "face": 4},
+            "fleece_a_front": {"node": "fleece_a", "face": 5},
+            "fleece_b_r":     {"node": "fleece_b", "face": 0},
+            "fleece_b_l":     {"node": "fleece_b", "face": 1},
+            "fleece_b_top":   {"node": "fleece_b", "face": 2},
+            "fleece_b_back":  {"node": "fleece_b", "face": 4},
+            "fleece_b_front": {"node": "fleece_b", "face": 5},
+            "poll_top":       {"node": "poll", "face": 2},
+            "poll_front":     {"node": "poll", "face": 5},
         },
         "species": {
             "humanoid": {
@@ -756,6 +812,203 @@ def generate_all(preview_path=""):
                 "hair": [],
                 "accessory": [
                     {"id": "headband", "name": "Tattered Band", "tint": "accent", "faces": {"head_front": "layers/accessories/headband_front", "head_side_l": "layers/accessories/headband_side", "head_side_r": "layers/accessories/headband_side", "head_back": "layers/accessories/headband_side"}},
+                ],
+            },
+            "cow": {
+                "skin_palette": ["#F2ECE0", "#D6B284", "#8E5A38", "#A44E32", "#343238"],
+                "hair_palette": ["#322E2C"],
+                "eye_palette": ["#3E281C", "#5C3C24", "#282220"],
+                "accent_palette": ["#2A282E", "#8E4E2E", "#F2ECE0", "#583824"],
+                "base_skin": [
+                    {
+                        "id": "cow_hide", "name": "Hide", "tint": "skin",
+                        "faces": {
+                            "body_side_r": "layers/cow/hide_body",
+                            "body_side_l": "layers/cow/hide_body",
+                            "body_back":   "layers/cow/hide_body",
+                            "body_front":  "layers/cow/hide_body",
+                            "body_top":    "layers/cow/hide_top",
+                            "neck_top":    "layers/cow/hide_top",
+                            "head_top":    "layers/cow/hide_top",
+                            "neck_side_r": "layers/cow/hide_side",
+                            "neck_side_l": "layers/cow/hide_side",
+                            "head_side_r": "layers/cow/hide_side",
+                            "head_side_l": "layers/cow/hide_side",
+                            "neck_front":  "layers/cow/hide_front",
+                            "head_front":  "layers/cow/hide_front",
+                            "head_back":   "layers/cow/hide_front",
+                        },
+                    }
+                ],
+                "complexion": [],
+                "marking": [
+                    cow_mark_entry("holstein", "Holstein Patches"),
+                    cow_mark_entry("spots_small", "Speckled Spots"),
+                    cow_mark_entry("belted", "Belted Galloway"),
+                    cow_mark_entry("hereford", "Hereford Blaze"),
+                ],
+                "eyes": [
+                    {
+                        "id": "gentle", "name": "Gentle", "tint": "eye", "blend": "alpha",
+                        "faces": {"head_front": {"base": "layers/cow/eyes_gentle_sclera", "tintable": "layers/cow/eyes_gentle_iris"}},
+                    },
+                    {
+                        "id": "sleepy", "name": "Sleepy", "tint": "eye", "blend": "alpha",
+                        "faces": {"head_front": {"base": "layers/cow/eyes_sleepy_sclera", "tintable": "layers/cow/eyes_sleepy_iris"}},
+                    },
+                ],
+                "brows": [],
+                "mouth": [
+                    {"id": "snout_pink", "name": "Rosy Snout", "tint": "none", "faces": {"snout_front": "layers/cow/snout_pink"}},
+                    {"id": "snout_cream", "name": "Cream Snout", "tint": "none", "faces": {"snout_front": "layers/cow/snout_cream"}},
+                    {"id": "snout_dark", "name": "Dark Snout", "tint": "none", "faces": {"snout_front": "layers/cow/snout_dark"}},
+                ],
+                "facial_hair": [],
+                "hair": [],
+                "accessory": [
+                    {
+                        "id": "cowbell", "name": "Brass Cowbell", "tint": "none",
+                        "faces": {
+                            "neck_front":  "layers/cow/bell_front",
+                            "neck_side_r": "layers/cow/bell_side",
+                            "neck_side_l": "layers/cow/bell_side",
+                        },
+                    }
+                ],
+            },
+            "sheep": {
+                "skin_palette": ["#EFE8D8", "#F7F4EC", "#DFD2B8", "#EFE8D8", "#A4A2A0", "#A87E5A", "#3E3B40"],
+                "hair_palette": ["#3E3632", "#E6DDD0", "#7A5C46"],
+                "eye_palette": ["#3E2E22", "#6A5034", "#2A2420"],
+                "accent_palette": ["#E6C44A", "#D86A6A", "#6898D8"],
+                "base_skin": [
+                    {
+                        "id": "sheep_fleece", "name": "Wool Fleece", "tint": "skin",
+                        "faces": {
+                            "body_side_r":    "layers/sheep/wool",
+                            "body_side_l":    "layers/sheep/wool",
+                            "body_back":      "layers/sheep/wool",
+                            "body_front":     "layers/sheep/wool",
+                            "body_top":       "layers/sheep/wool_top",
+                            "neck_side_r":    "layers/sheep/wool",
+                            "neck_side_l":    "layers/sheep/wool",
+                            "neck_front":     "layers/sheep/wool",
+                            "neck_top":       "layers/sheep/wool_top",
+                            "fleece_a_r":     "layers/sheep/wool",
+                            "fleece_a_l":     "layers/sheep/wool",
+                            "fleece_a_back":  "layers/sheep/wool",
+                            "fleece_a_front": "layers/sheep/wool",
+                            "fleece_a_top":   "layers/sheep/wool_top",
+                            "fleece_b_r":     "layers/sheep/wool",
+                            "fleece_b_l":     "layers/sheep/wool",
+                            "fleece_b_back":  "layers/sheep/wool",
+                            "fleece_b_front": "layers/sheep/wool",
+                            "fleece_b_top":   "layers/sheep/wool_top",
+                            "poll_front":     "layers/sheep/wool",
+                            "poll_top":       "layers/sheep/wool_top",
+                            "head_front":     {"tintable": "layers/sheep/face_base", "tint": "hair"},
+                            "head_side_r":    {"tintable": "layers/sheep/face_base", "tint": "hair"},
+                            "head_side_l":    {"tintable": "layers/sheep/face_base", "tint": "hair"},
+                            "head_top":       {"tintable": "layers/sheep/face_base", "tint": "hair"},
+                            "head_back":      {"tintable": "layers/sheep/face_base", "tint": "hair"},
+                        },
+                    }
+                ],
+                "complexion": [],
+                "marking": [],
+                "eyes": [
+                    {
+                        "id": "sheep_eye", "name": "Gentle Eyes", "tint": "eye", "blend": "alpha",
+                        "faces": {
+                            "head_side_r": {"base": "layers/sheep/eye_sclera", "tintable": "layers/sheep/eye_iris"},
+                            "head_side_l": {"base": "layers/sheep/eye_sclera", "tintable": "layers/sheep/eye_iris"},
+                        },
+                    }
+                ],
+                "brows": [],
+                "mouth": [
+                    {"id": "sheep_nose", "name": "Pink Nose", "tint": "none", "faces": {"head_front": "layers/sheep/nose"}},
+                ],
+                "facial_hair": [],
+                "hair": [],
+                "accessory": [
+                    {
+                        "id": "meadow_flowers", "name": "Meadow Flowers", "tint": "none",
+                        "faces": {
+                            "body_top":     "layers/sheep/flowers",
+                            "fleece_a_top": "layers/sheep/flowers",
+                            "fleece_b_top": "layers/sheep/flowers",
+                        },
+                    },
+                    {
+                        "id": "cowbell", "name": "Flock Bell", "tint": "none",
+                        "faces": {
+                            "neck_front":  "layers/cow/bell_front",
+                            "neck_side_r": "layers/cow/bell_side",
+                            "neck_side_l": "layers/cow/bell_side",
+                        },
+                    },
+                ],
+            },
+            "horse": {
+                "skin_palette": ["#8A5632", "#A4522E", "#D8B064", "#C89B58", "#A4AAB4", "#583824", "#2E2D34"],
+                "hair_palette": ["#2A2220", "#583A26", "#E8DEC8"],
+                "eye_palette": ["#3E281C", "#7A5026", "#6CA8D8"],
+                "accent_palette": ["#F4EFE6", "#E8E0D2", "#FFFFFF"],
+                "base_skin": [
+                    {
+                        "id": "horse_coat", "name": "Glossy Coat", "tint": "skin",
+                        "faces": {
+                            "body_side_r": "layers/horse/coat_body",
+                            "body_side_l": "layers/horse/coat_body",
+                            "body_back":   "layers/horse/coat_body",
+                            "body_front":  "layers/horse/coat_body",
+                            "body_top":    "layers/horse/coat_top",
+                            "neck_top":    "layers/horse/coat_top",
+                            "head_top":    "layers/horse/coat_top",
+                            "neck_side_r": "layers/horse/coat_side",
+                            "neck_side_l": "layers/horse/coat_side",
+                            "head_side_r": "layers/horse/coat_side",
+                            "head_side_l": "layers/horse/coat_side",
+                            "neck_front":  "layers/horse/coat_front",
+                            "head_front":  "layers/horse/coat_front",
+                            "head_back":   "layers/horse/coat_front",
+                            "snout_front": {"base": "layers/horse/snout", "tint": "none"},
+                        },
+                    }
+                ],
+                "complexion": [
+                    horse_face_entry("blaze", "White Blaze"),
+                    horse_face_entry("star", "Forehead Star"),
+                    horse_face_entry("stripe", "Thin Stripe"),
+                ],
+                "marking": [
+                    horse_mark_entry("dappled", "Dappled Grey"),
+                    horse_mark_entry("pinto", "Pinto Patches"),
+                    horse_mark_entry("appaloosa", "Appaloosa Spots"),
+                ],
+                "eyes": [
+                    {
+                        "id": "horse_eye", "name": "Equine Eyes", "tint": "eye", "blend": "alpha",
+                        "faces": {
+                            "head_side_r": {"base": "layers/horse/eye_sclera", "tintable": "layers/horse/eye_iris"},
+                            "head_side_l": {"base": "layers/horse/eye_sclera", "tintable": "layers/horse/eye_iris"},
+                        },
+                    }
+                ],
+                "brows": [],
+                "mouth": [],
+                "facial_hair": [],
+                "hair": [],
+                "accessory": [
+                    {
+                        "id": "bridle", "name": "Leather Bridle", "tint": "none",
+                        "faces": {
+                            "head_side_r": "layers/horse/bridle_side",
+                            "head_side_l": "layers/horse/bridle_side",
+                            "head_top":    "layers/horse/bridle_top",
+                        },
+                    }
                 ],
             },
         },

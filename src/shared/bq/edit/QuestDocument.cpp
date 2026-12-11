@@ -213,15 +213,16 @@ bool QuestDocument::set(const std::string& id, const std::string& key, const Que
 }
 
 bool QuestDocument::validate(const std::vector<QuestDef>& others, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks,
-    std::vector<std::string>& errors, QuestDatabase* out) const
+    std::vector<std::string>& errors, QuestDatabase* out, const StampLibrary* stamps, const TownDatabase* towns) const
 {
     QuestDatabase db;
     const size_t before = errors.size();
     db.parse(state().dump(), "this file", errors);
     if (errors.size() > before) return false;
     for (const auto& q : others) db.add(q);
-    db.validate(items, combat, blocks, errors);
+    db.validate(items, combat, blocks, errors, stamps, towns);
     if (errors.size() > before) return false;
+    if (items) db.orderGearParts(*items);
     if (out) *out = std::move(db);
     return true;
 }

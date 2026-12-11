@@ -247,9 +247,38 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
             else if (render == "cross") d.render = BlockRender::Cross;
             else if (render == "none") d.render = BlockRender::None;
             else if (render == "liquid") d.render = BlockRender::Liquid;
+            else if (render == "model") d.render = BlockRender::Model;
             else
             {
-                res.errors.push_back(d.name + ": render must be cube, post, cross, liquid or none");
+                res.errors.push_back(d.name + ": render must be cube, post, cross, liquid, model or none");
+                continue;
+            }
+            if (d.render == BlockRender::Model)
+            {
+                d.model = b.value("model", std::string());
+                if (d.model.empty())
+                {
+                    res.errors.push_back(d.name + ": a model block needs \"model\" (a path under assets/models, without .bqmodel)");
+                    continue;
+                }
+                d.allowPartial = false; // a model block is always a whole cell
+                d.allowRamp = false;
+                if (b.contains("connect"))
+                {
+                    const auto& c = b["connect"];
+                    if (!c.is_object() || (c.contains("model") && (!c["model"].is_string() || c["model"].get<std::string>().empty())))
+                    {
+                        res.errors.push_back(d.name + ": connect must be { \"model\": ..., \"group\": ..., \"solid\": true }");
+                        continue;
+                    }
+                    d.connectModel = c.value("model", std::string());
+                    d.connectGroup = c.value("group", d.name);
+                    d.connectSolid = c.value("solid", true);
+                }
+            }
+            else if (b.contains("model") || b.contains("connect"))
+            {
+                res.errors.push_back(d.name + ": \"model\" and \"connect\" need \"render\": \"model\"");
                 continue;
             }
             if (d.render == BlockRender::Liquid)
@@ -390,6 +419,28 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
                     continue;
                 }
                 d.loot = std::move(ld);
+            }
+            if (b.contains("toggle"))
+            {
+                const auto& t = b["toggle"];
+                BlockToggle tg;
+                if (t.is_object())
+                {
+                    tg.to = t.value("to", std::string());
+                    tg.revertSeconds = t.value("revert_seconds", 0.0f);
+                    tg.hint = t.value("hint", std::string());
+                }
+                if (tg.to.empty() || tg.to == d.name || !(tg.revertSeconds >= 0.0f && tg.revertSeconds <= 3600.0f))
+                {
+                    res.errors.push_back(d.name + ": toggle must be { \"to\": another block, \"revert_seconds\": 0..3600, \"hint\": ... }");
+                    continue;
+                }
+                if (d.loot || d.gather)
+                {
+                    res.errors.push_back(d.name + ": a toggle block can't also be loot or a gather node");
+                    continue;
+                }
+                d.toggle = std::move(tg);
             }
             if (!seenIds.insert(d.id).second)
             {

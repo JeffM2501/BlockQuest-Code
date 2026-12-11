@@ -69,13 +69,17 @@ struct MeshLight
 };
 
 // A gather node with a model (ore pieces; GatherDef::model) and which of its faces are open to
-// the air: the client draws the model on those faces (ClientNodes.cpp).
+// the air: the client draws the model on those faces (ClientNodes.cpp). Model blocks
+// (BlockRender::Model) are listed here too, with `modelBlock` set.
 struct MeshNode
 {
     glm::ivec3 cell{0};           // world cell
     MaterialId material = 0;
     u8 faces = 0;                 // bit per Face (PosX, NegX, PosY, NegY, PosZ, NegZ) that is exposed
     std::array<u8, 6> sky{};      // sky visibility (0..15) in front of each face, as the mesh has it
+    bool modelBlock = false;      // a model block: sky[0] is the light in its own cell
+    Orientation orient = Orientation::North; // model block: the way it faces
+    u8 connect = 0;               // model block: bit per Orientation (N, E, S, W) to draw connectModel toward
 };
 
 struct ChunkMesh

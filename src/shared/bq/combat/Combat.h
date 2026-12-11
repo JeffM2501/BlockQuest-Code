@@ -110,6 +110,7 @@ struct StatusTick
     bool heals = false;
     DamageType type = DamageType::Magic;
     int casterLevel = 1;
+    int stacks = 1;
 };
 
 class StatusSet
@@ -117,11 +118,13 @@ class StatusSet
 public:
     // Apply or refresh / stack per the status's rules. Returns true if anything changed.
     bool apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel);
-    bool remove(std::string_view id, EntityRef caster = 0); // caster 0 = every instance
+    // caster 0 = every instance. `gone` (optional) gets what was removed, for status scripts.
+    bool remove(std::string_view id, EntityRef caster = 0, std::vector<ActiveStatus>* gone = nullptr);
     // Remove all harmful (or all helpful) statuses; returns how many went.
-    size_t purge(bool harmful);
-    // Advance time: fills ticks due in this step and the statuses that expired.
-    void update(double dt, std::vector<StatusTick>& ticks, std::vector<const StatusDef*>& expired);
+    size_t purge(bool harmful, std::vector<ActiveStatus>* gone = nullptr);
+    // Advance time: fills ticks due in this step and the statuses that ended (ran out, or a
+    // shield used up: absorbLeft 0 with time left).
+    void update(double dt, std::vector<StatusTick>& ticks, std::vector<ActiveStatus>& expired);
 
     const std::vector<ActiveStatus>& active() const { return m_active; }
     bool has(std::string_view id) const;

@@ -18,7 +18,8 @@ namespace
 using edit::QuestJson;
 
 constexpr const char* kSourceKinds[] = {"npc", "creature", "block", "item"};
-constexpr const char* kObjectiveKinds[] = {"kill", "gather", "craft", "collect", "talk", "use"};
+constexpr const char* kObjectiveKinds[] = {"kill", "gather", "craft", "collect", "talk", "use", "visit", "script"};
+constexpr int kObjectiveKindCount = static_cast<int>(std::size(kObjectiveKinds));
 constexpr const char* kObjectiveHelp[] = {
     "kill: a mob dies and you share the kill (as for XP)",
     "gather: you gather the item, each one counts",
@@ -26,7 +27,10 @@ constexpr const char* kObjectiveHelp[] = {
     "collect: you have that many in your bag; they are taken when you hand it in",
     "talk: you press E on that NPC",
     "use: you press E on that block",
+    "visit: you stand inside that place (a POI or town part's footprint, or a town); a count above 1 needs different ones",
+    "script: a key of your choosing that a Lua script advances (bq.quests.advance)",
 };
+static_assert(std::size(kObjectiveHelp) == std::size(kObjectiveKinds));
 
 // Merge keys: one undo step per field edit (typing, dragging).
 u64 fieldKey(std::string_view quest, std::string_view field)
@@ -116,7 +120,7 @@ std::string uniqueId(const edit::QuestDocument& doc, const std::vector<QuestDef>
 // The objective's kind (index into kObjectiveKinds), -1 when it has none.
 int objectiveKind(const QuestJson& o)
 {
-    for (int k = 0; k < 6; ++k)
+    for (int k = 0; k < kObjectiveKindCount; ++k)
         if (o.contains(kObjectiveKinds[k])) return k;
     return -1;
 }
@@ -224,7 +228,8 @@ void QuestTool::refresh()
 {
     m_revSeen = doc.revision();
     m_problems.clear();
-    doc.validate(otherQuests(), &content->items, &content->combat, &content->blockRegistry, m_problems);
+    doc.validate(otherQuests(), &content->items, &content->combat, &content->blockRegistry, m_problems, nullptr, &content->stamps,
+        &content->worldgen.towns);
 }
 
 std::vector<std::string> QuestTool::sourceIds(QuestSourceKind kind) const
@@ -256,6 +261,17 @@ std::vector<std::string> QuestTool::objectiveIds(ObjectiveKind kind) const
         case ObjectiveKind::Kill: return sourceIds(QuestSourceKind::Creature);
         case ObjectiveKind::Talk: return sourceIds(QuestSourceKind::Npc);
         case ObjectiveKind::Use: return sourceIds(QuestSourceKind::Block);
+        case ObjectiveKind::Visit:
+        { // POIs, town parts and town types (no dungeon rooms: they're inside instances)
+            std::vector<std::string> out;
+            for (const auto& st : content->stamps.stamps())
+                if (!st.meta.isDungeonRoom()) out.push_back(st.meta.id);
+            for (const auto& t : content->worldgen.towns.towns()) out.push_back(t.id);
+            std::sort(out.begin(), out.end());
+            out.erase(std::unique(out.begin(), out.end()), out.end());
+            return out;
+        }
+        case ObjectiveKind::Script: return {};
         default: break;
     }
     std::vector<std::string> out = sourceIds(QuestSourceKind::Item);
@@ -471,21 +487,27 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
             n[kObjectiveKinds[k]] = t;
             if (c != 1) n["count"] = c;
             if (!tx.empty()) n["text"] = tx;
-            for (const auto& [ok, ov] : o.items()) // keys the tab doesn't know
+            for (const auto& [ok, ov] : o.items()) // keys the tab doesn't know, and "party"
                 if (objectiveKind(QuestJson{{ok, 0}}) < 0 && ok != "count" && ok != "text") n[ok] = ov;
+            // "party" is written only where it differs from the kind's default; collect never shares.
+            if (n.contains("party") && (!n["party"].is_boolean() || n["party"].get<bool>() == partySharedByDefault(static_cast<ObjectiveKind>(k)) ||
+                                           static_cast<ObjectiveKind>(k) == ObjectiveKind::Collect))
+                n.erase("party");
             objectives[i] = std::move(n);
             set("objectives", objectives, std::format("objective{}", i).c_str());
         };
         ImGui::SetNextItemWidth(90.0f);
         if (ImGui::BeginCombo("##kind", kind >= 0 ? kObjectiveKinds[kind] : "?"))
         {
-            for (int k = 0; k < 6; ++k)
+            for (int k = 0; k < kObjectiveKindCount; ++k)
             {
                 if (ImGui::Selectable(kObjectiveKinds[k], k == kind) && k != kind)
                 {
                     const auto ids = objectiveIds(static_cast<ObjectiveKind>(k));
                     const bool keep = std::find(ids.begin(), ids.end(), target) != ids.end();
-                    rebuild(k, keep ? target : ids.empty() ? std::string() : ids.front(), count, text);
+                    const bool visit = static_cast<ObjectiveKind>(k) == ObjectiveKind::Visit;
+                    if (static_cast<ObjectiveKind>(k) == ObjectiveKind::Script) rebuild(k, target.empty() ? "my_step" : target, count, text);
+                    else rebuild(k, keep ? target : ids.empty() ? std::string() : ids.front(), visit ? std::min(count, static_cast<int>(kMaxVisitCount)) : count, text);
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kObjectiveHelp[k]);
             }
@@ -496,12 +518,34 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
         {
             ImGui::SameLine();
             ImGui::SetNextItemWidth(-1.0f);
-            if (pickId("##target", target, objectiveIds(static_cast<ObjectiveKind>(kind)))) rebuild(kind, target, count, text);
-            ImGui::SetNextItemWidth(90.0f);
-            if (ImGui::InputInt("##count", &count, 1, 5)) rebuild(kind, target, std::clamp(count, 1, 999), text);
-            done();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("How many");
-            ImGui::SameLine();
+            if (static_cast<ObjectiveKind>(kind) == ObjectiveKind::Script)
+            { // free text: the key the script passes to bq.quests.advance
+                if (inputString("##target", target)) rebuild(kind, target, count, text);
+                done();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip("The key a script advances: bq.quests.advance(player, \"%s\")", target.c_str());
+            }
+            else if (pickId("##target", target, objectiveIds(static_cast<ObjectiveKind>(kind)))) rebuild(kind, target, count, text);
+            {
+                const bool visit = static_cast<ObjectiveKind>(kind) == ObjectiveKind::Visit;
+                ImGui::SetNextItemWidth(90.0f);
+                if (ImGui::InputInt("##count", &count, 1, 5)) rebuild(kind, target, std::clamp(count, 1, visit ? static_cast<int>(kMaxVisitCount) : 999), text);
+                done();
+                if (ImGui::IsItemHovered()) ImGui::SetTooltip(visit ? "How many different places (1..50)" : "How many");
+                ImGui::SameLine();
+            }
+            if (static_cast<ObjectiveKind>(kind) != ObjectiveKind::Collect)
+            {
+                const bool byDefault = partySharedByDefault(static_cast<ObjectiveKind>(kind));
+                bool party = o.contains("party") && o["party"].is_boolean() ? o["party"].get<bool>() : byDefault;
+                if (ImGui::Checkbox("party", &party))
+                {
+                    o["party"] = party;
+                    rebuild(kind, target, count, text);
+                }
+                if (ImGui::IsItemHovered())
+                    ImGui::SetTooltip("Party members within 40 m of whoever makes progress get it too\n(default for %s: %s)", kObjectiveKinds[kind], byDefault ? "on" : "off");
+                ImGui::SameLine();
+            }
         }
         if (ImGui::ArrowButton("##up", ImGuiDir_Up)) moveAt = static_cast<int>(i), moveBy = -1;
         ImGui::SameLine();
@@ -544,7 +588,8 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
     {
         for (const char* k : {"xp", "gold"})
             if (rewards.contains(k) && rewards[k].is_number() && rewards[k].get<i64>() <= 0) rewards.erase(k);
-        if (rewards.contains("items") && rewards["items"].is_array() && rewards["items"].empty()) rewards.erase("items");
+        for (const char* k : {"items", "gear"})
+            if (rewards.contains(k) && rewards[k].is_array() && rewards[k].empty()) rewards.erase(k);
         set("rewards", rewards.empty() ? QuestJson() : rewards, field);
     };
     for (const char* k : {"xp", "gold"})
@@ -601,6 +646,148 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
         setRewards(nullptr);
     }
 
+    // Gear: a finished piece, built as a workbench would (template, a part and material per slot),
+    // with affixes and an upgrade.
+    const ItemDatabase& idb = content->items;
+    QuestJson gear = rewards.contains("gear") && rewards["gear"].is_array() ? rewards["gear"] : QuestJson::array();
+    auto setGear = [&](const char* field)
+    {
+        if (gear.empty()) rewards.erase("gear");
+        else rewards["gear"] = gear;
+        setRewards(field);
+    };
+    // A template with each required slot filled by its first part in its first material.
+    auto defaultGear = [&](const GearDef& g)
+    {
+        QuestJson parts = QuestJson::object();
+        for (const auto& slot : g.parts)
+        {
+            if (slot.optional || slot.accepts.empty()) continue;
+            const PartDef* part = idb.part(slot.accepts.front());
+            std::string mat;
+            for (const auto& m : idb.materials())
+                if (part && part->accepts(m.category) && mat.empty()) mat = m.id;
+            parts[slot.name] = slot.accepts.front() + ":" + mat;
+        }
+        return QuestJson{{"gear", g.id}, {"parts", parts}};
+    };
+    std::vector<std::string> gearIds;
+    for (const auto& g : idb.gearTemplates()) gearIds.push_back(g.id);
+    int removeGear = -1;
+    for (size_t i = 0; i < gear.size(); ++i)
+    {
+        if (!gear[i].is_object()) continue;
+        ImGui::PushID(2000 + static_cast<int>(i));
+        QuestJson& gj = gear[i];
+        std::string gid = str(gj, "gear");
+        const GearDef* gd = idb.gear(gid);
+        ImGui::SetNextItemWidth(std::max(120.0f, ImGui::GetContentRegionAvail().x - 40.0f));
+        if (pickId("##gear", gid, gearIds) && idb.gear(gid))
+        {
+            gj = defaultGear(*idb.gear(gid));
+            setGear(nullptr);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("A gear template; picking another refills its parts");
+        ImGui::SameLine();
+        if (ImGui::Button("x")) removeGear = static_cast<int>(i);
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("Remove this gear");
+        if (gd)
+        {
+            ImGui::Indent();
+            QuestJson parts = gj.contains("parts") && gj["parts"].is_object() ? gj["parts"] : QuestJson::object();
+            for (const auto& slot : gd->parts)
+            {
+                ImGui::PushID(slot.name.c_str());
+                const std::string cur = parts.contains(slot.name) && parts[slot.name].is_string() ? parts[slot.name].get<std::string>() : std::string();
+                const size_t colon = cur.find(':');
+                std::string part = colon == std::string::npos ? cur : cur.substr(0, colon);
+                std::string mat = colon == std::string::npos ? std::string() : cur.substr(colon + 1);
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(std::format("{}{}", slot.name, slot.optional ? " (optional)" : "").c_str());
+                ImGui::SameLine(165.0f);
+                std::vector<std::string> partIds = slot.accepts;
+                if (slot.optional) partIds.insert(partIds.begin(), "(none)");
+                std::string shown = part.empty() ? "(none)" : part;
+                const float half = std::max(80.0f, (ImGui::GetContentRegionAvail().x - 8.0f) * 0.5f);
+                ImGui::SetNextItemWidth(half);
+                bool changed = false;
+                if (pickId("##part", shown, partIds))
+                {
+                    part = shown == "(none)" ? std::string() : shown;
+                    changed = true;
+                }
+                std::vector<std::string> matIds;
+                if (const PartDef* pd = idb.part(part))
+                    for (const auto& m : idb.materials())
+                        if (pd->accepts(m.category)) matIds.push_back(m.id);
+                if (!part.empty() && (mat.empty() || std::find(matIds.begin(), matIds.end(), mat) == matIds.end()) && !matIds.empty() && changed) mat = matIds.front();
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(-1.0f);
+                if (!part.empty() && pickId("##mat", mat, matIds)) changed = true;
+                if (changed)
+                {
+                    if (part.empty()) parts.erase(slot.name);
+                    else parts[slot.name] = part + ":" + mat;
+                    gj["parts"] = parts;
+                    setGear(nullptr);
+                }
+                ImGui::PopID();
+            }
+            // Affixes that fit this slot, at most two.
+            std::vector<std::string> affixIds{"(none)"};
+            for (const auto& a : idb.affixes())
+                if (a.slots.empty() || std::find(a.slots.begin(), a.slots.end(), gd->slot) != a.slots.end()) affixIds.push_back(a.id);
+            QuestJson affixes = gj.contains("affixes") && gj["affixes"].is_array() ? gj["affixes"] : QuestJson::array();
+            for (int k = 0; k < kMaxAffixes; ++k)
+            {
+                ImGui::PushID(k);
+                std::string a = k < static_cast<int>(affixes.size()) && affixes[static_cast<size_t>(k)].is_string() ? affixes[static_cast<size_t>(k)].get<std::string>() : "(none)";
+                ImGui::AlignTextToFramePadding();
+                ImGui::TextUnformatted(k == 0 ? "affixes" : "");
+                ImGui::SameLine(165.0f);
+                ImGui::SetNextItemWidth(-1.0f);
+                if (pickId("##affix", a, affixIds))
+                {
+                    std::vector<std::string> list;
+                    for (const auto& x : affixes)
+                        if (x.is_string()) list.push_back(x.get<std::string>());
+                    if (k < static_cast<int>(list.size())) list[static_cast<size_t>(k)] = a;
+                    else list.push_back(a);
+                    std::erase(list, std::string("(none)"));
+                    if (list.empty()) gj.erase("affixes");
+                    else gj["affixes"] = list;
+                    setGear(nullptr);
+                }
+                ImGui::PopID();
+            }
+            int up = static_cast<int>(num(gj, "upgrade", 0));
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("upgrade");
+            ImGui::SameLine(165.0f);
+            ImGui::SetNextItemWidth(110.0f);
+            if (ImGui::InputInt("##upgrade", &up, 1, 1))
+            {
+                up = std::clamp(up, 0, kMaxUpgrade);
+                if (up == 0) gj.erase("upgrade");
+                else gj["upgrade"] = up;
+                setGear(std::format("gearup{}", i).c_str());
+            }
+            done();
+            ImGui::Unindent();
+        }
+        ImGui::PopID();
+    }
+    if (removeGear >= 0)
+    {
+        gear.erase(gear.begin() + removeGear);
+        setGear(nullptr);
+    }
+    if (ImGui::Button("+ Gear") && !idb.gearTemplates().empty())
+    {
+        gear.push_back(defaultGear(idb.gearTemplates().front()));
+        setGear(nullptr);
+    }
+
     // ---- requires
     ImGui::SeparatorText("Requires (done first)");
     std::vector<std::string> all = doc.questIds();
@@ -634,7 +821,7 @@ void QuestTool::drawProblemsPanel()
         for (const auto& e : p) ImGui::TextColored(ImVec4(1.0f, 0.55f, 0.45f, 1.0f), "%s", e.c_str());
         ImGui::Spacing();
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-        ImGui::TextWrapped("Checked against the game's creatures, items, blocks and %zu quest(s) in other files.", otherQuests().size());
+        ImGui::TextWrapped("Checked against the game's creatures, items, blocks, places and %zu quest(s) in other files.", otherQuests().size());
         ImGui::PopStyleColor();
     }
     ImGui::End();
@@ -652,6 +839,7 @@ void QuestTool::drawPreview()
     QuestDatabase one;
     std::vector<std::string> errors;
     one.parse(QuestJson{{"quests", QuestJson::array({*qp})}}.dump(), "preview", errors);
+    one.orderGearParts(content->items);
     const QuestDef* q = one.find(m_selected);
     if (!q)
     {
@@ -685,11 +873,7 @@ void QuestTool::drawPreview()
     ImGui::Spacing();
     if (q->turnIn) ImGui::TextColored(dim, "Hand it in to: %s", nameOfSource(*q->turnIn).c_str());
     else ImGui::TextColored(dim, "Completes by itself when the objectives are met.");
-    std::string rw;
-    auto add = [&](const std::string& t) { rw += (rw.empty() ? "" : ",  ") + t; };
-    if (q->reward.xp) add(std::to_string(q->reward.xp) + " XP");
-    if (q->reward.gold) add(std::to_string(q->reward.gold) + " gold");
-    for (const auto& it : q->reward.items) add(std::to_string(it.count) + " x " + content->items.displayName(it.item, it.variant));
+    const std::string rw = rewardText(q->reward, content->items, ",  ");
     if (!rw.empty())
     {
         ImGui::Spacing();

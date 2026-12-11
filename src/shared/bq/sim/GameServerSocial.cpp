@@ -278,7 +278,7 @@ void GameServer::endDuel(Player& p, const std::string& winner, const std::string
         x.duel = {};
         x.duel.dirty = true;
         // Harmful statuses from the fight go with it.
-        if (Combatant* c = combatantOf(x.id)) c->statuses.purge(true);
+        if (Combatant* c = combatantOf(x.id)) purgeStatuses(*c, true, "removed");
     };
     Player* other = nullptr;
     if (auto it = m_players.find(p.duel.opponent); it != m_players.end()) other = &it->second;

@@ -630,6 +630,55 @@ def barn():
     return house("barn", 11, 9, wall_h=4, wall="planks_dark", district="farm", tags=("barn",), light="lantern", extras=extras)
 
 
+# Ranches (docs/TOWNS.md "Ranches"): a fenced paddock with a shelter, hay bales and a trough, and a
+# herd of npc animals (creatures.json: cow, sheep, horse) on npc_anchor markers. Their patrol_radius
+# keeps them near their marker and they never jump (GameServerAI.cpp), and the rails are 0.75 m,
+# over the 0.51 m a creature can step. The gate gap lets farmhands in.
+RANCH_HERDS = {
+    "cows": ("cow", [(6, 5), (10, 6), (7, 8)]),
+    "sheep": ("sheep", [(6, 5), (9, 5), (6, 8), (10, 8)]),
+    "horses": ("horse", [(6, 6), (9, 7)]),
+}
+
+
+def ranch(herd, w=15, d=13):
+    animal, spots = RANCH_HERDS[herd]
+    p = Part("ranch_" + herd, (w, 4, d), "farm", ("ranch", herd), leveling=2, foundation="dirt", foundation_depth=2, max_slope=4)
+    p.clear_above(1)
+    gx = w // 2
+    p.fill(0, 0, 0, w - 1, 0, d - 1, "grass")
+    p.fill(gx - 1, 0, d - 3, gx + 1, 0, d - 1, "dirt")   # the trodden way in
+    p.fill(1, 0, 1, 4, 0, 3, "cobblestone")              # the shelter's floor
+    for x, z in ((10, 3), (11, 3), (11, 4)):
+        p.set(x, 0, z, "dirt")                           # mud by the trough
+    # The fence: rails, log posts every 4 m and by the gate; the corner and gate posts are 2 high.
+    p.walls(0, 1, 0, w - 1, 1, d - 1, slab("beech_planks", 2))
+    for x in range(0, w, 4):
+        p.set(x, 1, 0, "stripped_log")
+        p.set(x, 1, d - 1, "stripped_log")
+    for z in range(0, d, 4):
+        p.set(0, 1, z, "stripped_log")
+        p.set(w - 1, 1, z, "stripped_log")
+    for x, z in ((0, 0), (w - 1, 0), (0, d - 1), (w - 1, d - 1), (gx - 1, d - 1), (gx + 1, d - 1)):
+        p.fill(x, 1, z, x, 2, z, "stripped_log")
+    p.set(gx, 1, d - 1, AIR)                             # the gate
+    p.set(gx - 1, 3, d - 1, "torch")
+    p.set(gx + 1, 3, d - 1, "torch")
+    # A lean-to shelter in the back corner: two walls, a post and a thatch roof.
+    p.fill(1, 1, 1, 4, 2, 1, "planks_dark")
+    p.fill(1, 1, 1, 1, 2, 3, "planks_dark")
+    p.fill(4, 1, 3, 4, 2, 3, "stripped_log")
+    p.fill(0, 3, 0, 5, 3, 4, slab("thatch", 1))
+    # Hay bales and a trough along the back fence.
+    for x, z in ((12, 1), (13, 1), (13, 2)):
+        p.set(x, 1, z, "hay_bale")
+    p.set(13, 2, 1, "hay_bale")
+    p.fill(8, 1, 1, 10, 1, 1, slab("wood_planks", 1))
+    for x, z in spots:
+        p.marker("npc_anchor", (x, 1, z), animal)
+    return p
+
+
 def guild_hall(pid, tags, banner, npc, station=None, w=13, d=11):
     def extras(p, x0, z0, x1, z1):
         cx = (x0 + x1) // 2
@@ -996,6 +1045,9 @@ def all_parts():
         farm_field("field_carrot", "carrot", w=11, d=9),
         farmhouse(),
         barn(),
+        ranch("cows"),
+        ranch("sheep"),
+        ranch("horses"),
         guild_hall("guild_adventurers", ("guild", "adventurers"), "cloth_red", "guildmaster_npc"),
         guild_hall("guild_mages", ("guild", "mages"), "cloth_blue", "guildmaster_npc", station="runeforge", w=11, d=11),
         guard_tower(),

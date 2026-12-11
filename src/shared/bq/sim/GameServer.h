@@ -289,6 +289,7 @@ private:
             QuestLog log;
             bool dirty = true;         // send QuestLogState at the end of the tick
             double bagWarnAt = 0.0;    // next "make room" message for a quest that completes by itself
+            double visitAt = 0.0;      // next check of where the player is, for visit objectives
             // The dialog the client was last sent: accepting and handing in only work from it.
             struct Offer
             {
@@ -361,13 +362,26 @@ private:
     net::ActionResult runQuestAction(Player& p, const net::PlayerAction& a);
     // UseBlock on a block quests care about: the dialog / use objective. Nullopt: not a quest block.
     std::optional<net::ActionResult> useQuestBlock(Player& p, const net::PlayerAction& a);
-    void questProgress(Player& p, ObjectiveKind kind, const std::string& target, u32 n);
-    void questKill(const std::vector<Player*>& earners, Player* killer, const CreatureDef& def);
+    // Progress for the player, and for party members within kQuestPartyRange whose objective is
+    // shared (`party`). Kills share their own way (questKill). True if the player's own moved.
+    bool questProgress(Player& p, ObjectiveKind kind, const std::string& target, u32 n);
+    bool questProgressOne(Player& p, ObjectiveKind kind, const std::string& target, u32 n, bool viaParty);
+    // The player stands in a place (`target` stamp or town type, `place` its placement key): counts
+    // for them and for party members nearby whose visit objective is shared.
+    void questVisit(Player& p, const std::string& target, u64 place);
+    // `fought`: the killer and whoever fought it; `party`: members near them who didn't.
+    void questKill(const std::vector<Player*>& fought, const std::vector<Player*>& party, Player* killer, const CreatureDef& def);
     // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
     bool sendQuestOffer(Player& p, const std::string& speaker, bool shop);
     bool questOfferInRange(const Player& p) const;
-    // Hands the quest in: takes collect items, gives the rewards. "" or why it can't (bag full).
-    std::string completeQuest(Player& p, const QuestDef& q);
+    // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
+    // "" or why it can't (bag full).
+    std::string completeQuest(Player& p, const QuestDef& q, bool takeItems = true);
+    // Visit objectives: the places (stamps, town types) the player stands in now.
+    void questVisits(Player& p);
+    // Accepts a quest for the player (dialog or script) and tells scripts.
+    void acceptQuest(Player& p, const QuestDef& q);
+    void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
     void tickQuests(double now);
     void flushWorld();
     void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
@@ -425,6 +439,8 @@ private:
     bool sinkableTerrain(const Realm& r, const glm::ivec3& cell) const;
     void placeStarterStations(Player& p);
     bool inReach(const Player& p, const glm::ivec3& cell) const;
+    // Anyone (player or creature) standing in `cell`: a gate doesn't close on them.
+    bool cellOccupied(u32 realm, const glm::ivec3& cell) const;
     void tickWorldGameplay(double now);
     void tickWater(u64 tickIndex); // WaterFlow, 4 times a second (docs/WATER.md)
     void finishGather(Player& p);
@@ -453,6 +469,17 @@ private:
     // Damage or heal `dst` from `src` (0 = environment). Returns what happened, or nullopt if not allowed.
     std::optional<HitResult> applyHit(net::NetId src, net::NetId dst, const HitSpec& spec);
     bool applyStatus(net::NetId dst, const StatusDef& def, net::NetId caster);
+    // Status scripts (docs/ENGINEERING_GUIDE.md#44-hook-modules). `bearer` has the status; ctx gets
+    // bearer, caster, status and stacks, plus `extra`. `values` (optional) is read back.
+    void statusHook(net::NetId bearer, const ActiveStatus& a, const char* hook, const script::ScriptTable& extra = {},
+        std::map<std::string, double>* values = nullptr);
+    // Statuses that ended: their onExpire runs at the next safe point (flushEndedStatuses), not
+    // from inside a registry loop. reason: expired, broken, removed, died.
+    void statusesEnded(net::NetId bearer, const std::vector<ActiveStatus>& gone, const char* reason);
+    size_t purgeStatuses(Combatant& c, bool harmful, const char* reason);
+    void flushEndedStatuses();
+    // onDamageDealt / onDamageTaken of the attacker's and defender's statuses; returns the amount.
+    double statusDamageHooks(net::NetId src, net::NetId dst, double amount, DamageType type, bool overTime);
     void killCombatant(net::NetId victim, net::NetId killer, const char* cause = "");
     void tickBreath(Player& p, Combatant& c, double dt);
     void tickMoveStamina(Player& p, Combatant& c, double dt);
@@ -553,6 +580,16 @@ private:
     u64 m_gearUidSaved = 0;
     bool m_worldSavedOnce = false;
     bool m_timersRelative = false;
+    // Status scripts: endings waiting for their onExpire, and how deep hooks are nested (a hook
+    // that applies a status runs that one's onApply, but not forever).
+    struct EndedStatus
+    {
+        net::NetId bearer = 0;
+        ActiveStatus status;
+        const char* reason = "";
+    };
+    std::vector<EndedStatus> m_endedStatuses;
+    int m_statusHookDepth = 0;
     std::unordered_map<u32, Party> m_parties;
     u32 m_nextParty = 1;
     std::string m_partiesSaved; // what the database has (saved again when it differs)

@@ -111,15 +111,7 @@ void ClientApp::updateQuestUi()
         if (s.kind == QuestSourceKind::Item) return m_content.items.displayName(s.id);
         return titleOf(s.id);
     };
-    auto rewardText = [&](const QuestDef& q)
-    {
-        std::string s;
-        auto add = [&](const std::string& t) { s += (s.empty() ? "" : ",  ") + t; };
-        if (q.reward.xp) add(std::to_string(q.reward.xp) + " XP");
-        if (q.reward.gold) add(std::to_string(q.reward.gold) + " gold");
-        for (const auto& it : q.reward.items) add(std::to_string(it.count) + " x " + m_content.items.displayName(it.item, it.variant));
-        return s;
-    };
+    auto rewardText = [&](const QuestDef& q) { return bq::rewardText(q.reward, m_content.items, ",  "); };
     // What a log signature needs to notice: progress, and what the bag holds for collect objectives.
     auto collectCounts = [&]
     {

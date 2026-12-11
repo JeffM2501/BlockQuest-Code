@@ -129,7 +129,7 @@ layer 0 on the grid.
 | Panel | |
 |---|---|
 | Stamp Tools | the mode and the brush |
-| Blocks | what Place puts down: a block, air (carves the terrain) or "keep terrain"; the shape (full, partial 25/50/75 %, ramp, inner and outer corner) and the side a ramp faces. Shapes a block doesn't allow are greyed out |
+| Blocks | what Place puts down: a block, air (carves the terrain) or "keep terrain"; the shape (full, partial 25/50/75 %, ramp, inner and outer corner) and the side a ramp or a model block faces. Shapes a block doesn't allow are greyed out. Model blocks (fences) show their models, joined as in game |
 | Layers | the top layer shown (everything above is cut away), solo, and the layer's cell grid with carved air in orange |
 | Region | the selection (editable corners), copy, cut, clear, fill, hollow fill, paint, turn left / right, mirror; the clipboard, which can be turned and mirrored before pasting |
 | Stamp | id, type, size (resize with a shift of the contents), anchor, blending (foundation depth and block, leveling radius, ramps), placement (weight, max slope, biomes), dungeon room role and doorways, town part district, tags, underground and biomes (with the town types that require its district); **Test in game** |
@@ -157,7 +157,7 @@ to the clicked one on its layer).
 
 | Input | Does |
 |---|---|
-| R / Shift+R | turn the ramp direction (while pasting: turn the clipboard) |
+| R / Shift+R | turn the ramp or model block direction (while pasting: turn the clipboard) |
 | PgUp / PgDn | top layer up / down |
 | Ctrl+C, Ctrl+X, Ctrl+V | copy, cut, paste (click to place; Shift+click keeps pasting) |
 | Delete | clear the selection to "keep terrain" |
@@ -414,7 +414,7 @@ and what each is attached to. The Files window lists the quest files.
 | Panel | Has |
 |---|---|
 | Quest list | the file's quests by name, with their giver; **+ New**, **Duplicate**, **Delete**, move up and down, a filter |
-| Quest | id (renamed when you leave the box, and in every quest of the file that requires it), name, level, repeatable; the **giver**: npc, creature (a mob: offered when killed), block or item, then which one from the game's own lists (with a filter); **Hand in to**: none (completes by itself), an npc or a block; the offer, progress and hand-in texts; **Objectives**: kind (kill, gather, craft, collect, talk, use; hover for what counts), target from the list that kind can name, count, order, remove, and the log text; **Rewards**: XP, gold and items with counts; **Requires**: the quests, in this file or others, that must be done first |
+| Quest | id (renamed when you leave the box, and in every quest of the file that requires it), name, level, repeatable; the **giver**: npc, creature (a mob: offered when killed), block or item, then which one from the game's own lists (with a filter); **Hand in to**: none (completes by itself), an npc or a block; the offer, progress and hand-in texts; **Objectives**: kind (kill, gather, craft, collect, talk, use, visit, script; hover for what counts), target from the list that kind can name (visit: POIs, town parts and town types; script: a key you type), count (for visit: how many different places, 1..50), **party** (whether party members nearby share it; hover for the kind's default; not for collect), order, remove, and the log text; **Rewards**: XP, gold, items with counts, and gear (**+ Gear**: a template, then each part slot's part and material from what it accepts, up to two affixes that fit the slot, and an upgrade; picking another template refills its parts); **Requires**: the quests, in this file or others, that must be done first |
 | Quest preview | in the middle: how the giver's dialog reads (name, offer, objectives with `0 / N`, where to hand it in, rewards), and what the turn-in says before and when it's handed in |
 | Quest problems | what the game would refuse the file for, checked with the game's reader against its creatures, items, blocks and the quests in other files (duplicate ids, unknown requires) |
 
@@ -490,6 +490,9 @@ one step.
 - the Quests tab: every quest file opens with no problems, saves, reopens and loads with the
   game's reader; a quest's giver, objectives and requires are edited and load; a rename follows
   through `requires` and undoes; an npc giver that is a mob, and an id another file has, are refused;
+  visit offers POIs, town parts and towns but no dungeon rooms; visit and script objectives load, and a
+  visit to an unknown place is refused; a gear reward loads and is named as the bag names it, and a
+  wooden blade is refused; an objective's party setting overrides its kind's default;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
   quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.

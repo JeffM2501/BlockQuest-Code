@@ -52,6 +52,8 @@ inline constexpr int kMaxUpgrade = 5;
 // Gold value of one unit of a slot's contents (gear: its parts, upgrades and affixes), and the
 // category vendor "buys" lists match (material, refined, rune, prop, misc, part, gear). Stage 6A.
 u32 itemValue(const ItemDatabase& db, const SlotContent& c);
+// "Swift Steel Sword +1": affixes, the first part's material, the template's name, the upgrade.
+std::string gearName(const GearInstance& g, const ItemDatabase& db);
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
 
 // Equipment index for a slot type (rings: 6 or 7; `second` picks ring 2). -1 for None.

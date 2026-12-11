@@ -35,7 +35,7 @@ std::optional<MaterialId> BlockRegistry::find(std::string_view name) const
 ShapeGeom BlockRegistry::collisionGeom(Voxel v) const
 {
     if (v.isEmpty() || !solid(v.material())) return ShapeGeom{};
-    if (render(v.material()) == BlockRender::Post || render(v.material()) == BlockRender::Cross)
+    if (render(v.material()) == BlockRender::Post || render(v.material()) == BlockRender::Cross || render(v.material()) == BlockRender::Model)
         return shapeGeom(Voxel::make(v.material()));
     return shapeGeom(v);
 }

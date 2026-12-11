@@ -93,7 +93,7 @@ struct StatusDef
     double absorbCoeff = 0.0;    // × caster's spell_power / healing_power
     double reflect = 0.0;        // fraction of direct damage taken sent back to the attacker (magic)
     u32 color = 0xCCCCCCFF;
-    std::string script;          // Lua hooks: onApply, onTick, onExpire, modifyDamage
+    std::string script;          // Lua hooks: onApply, onTick, onDamageDealt, onDamageTaken, onExpire (ENGINEERING_GUIDE 4.4)
 };
 
 struct AbilityDef

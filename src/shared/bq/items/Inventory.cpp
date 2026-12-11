@@ -239,6 +239,18 @@ u32 itemValue(const ItemDatabase& db, const SlotContent& c)
     return 0;
 }
 
+std::string gearName(const GearInstance& g, const ItemDatabase& db)
+{
+    const GearDef* gd = db.gear(g.gear);
+    std::string name = gd ? gd->name : g.gear;
+    if (!g.parts.empty())
+        if (const MaterialDef* m = db.material(g.parts.front().material)) name = m->name + " " + name;
+    for (const auto& a : g.affixes)
+        if (const AffixDef* ad = db.affix(a)) name = ad->name + " " + name;
+    if (g.upgrade > 0) name += " +" + std::to_string(g.upgrade);
+    return name;
+}
+
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c)
 {
     if (std::holds_alternative<GearInstance>(c)) return "gear";

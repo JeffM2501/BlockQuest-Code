@@ -490,8 +490,8 @@ void GameServer::resetEncounter(Realm& r)
         if (c.id == r.boss)
         {
             c.vitals.health = c.vitals.maxHealth;
-            c.statuses.purge(true);
-            c.statuses.purge(false);
+            purgeStatuses(c, true, "removed");
+            purgeStatuses(c, false, "removed");
             cr.threat.clear();
             cr.target = 0;
             cr.state = AiState::Idle;

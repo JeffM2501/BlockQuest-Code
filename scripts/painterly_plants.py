@@ -386,12 +386,280 @@ def make_bone_pile_64():
     return c
 
 
+def make_agapanthus():
+    """Tall blue-violet African lily umbel globes above arching strap leaves (64x64 cutout)."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    l_hi, l_mid, l_lo, l_deep = hex_rgb("#88BE52"), hex_rgb("#548832"), hex_rgb("#355E20"), hex_rgb("#213D14")
+    p_hi, p_mid, p_lo = hex_rgb("#C4D6FF"), hex_rgb("#6E8CF0"), hex_rgb("#4258B2")
+    # Arching basal strap leaves
+    for i, (ang, bh) in enumerate([(-1.05, 24), (-0.72, 30), (-0.32, 26), (0.35, 28), (0.74, 30), (1.08, 22)]):
+        bx = 32.0 + ang * 7.0
+        tx = clampf(bx + math.sin(ang) * bh * 0.95, 4, 60)
+        ty = 63.0 - math.cos(ang * 0.65) * bh
+        mx = (bx + tx) * 0.5
+        my = (63.0 + ty) * 0.5 - 4.0
+        c.paint_curve((bx, 63.5), (mx, my), (tx, ty), 3.0, 0.7, l_deep, l_hi if i % 2 == 0 else l_mid, alpha=1.0, wrap=False, cutout=True)
+    # Two tall flower stalks + radiant globe umbels
+    for idx, (hx, hy, hr) in enumerate([(22.0, 23.0, 9.5), (41.0, 15.0, 11.5)]):
+        bx = 30.0 + idx * 4.0
+        c.paint_curve((bx, 63.5), ((bx + hx) * 0.5, (63.0 + hy) * 0.5), (hx, hy + 2.0), 2.0, 1.3, l_lo, l_mid, alpha=1.0, wrap=False, cutout=True)
+        c.paint_disc(hx, hy, hr * 0.65, p_lo, p_mid, p_lo, alpha=0.95, cutout=True)
+        florets = 16
+        for k in range(florets):
+            a = k * (math.tau / florets) + idx * 0.25
+            dist = hr * (0.55 + (k % 2) * 0.38)
+            fx, fy = hx + math.cos(a) * dist, hy + math.sin(a) * dist
+            c.paint_curve((hx, hy), ((hx + fx) * 0.5, (hy + fy) * 0.5), (fx, fy), 1.0, 0.7, p_lo, p_mid, alpha=0.95, wrap=False, cutout=True)
+            c.paint_dab(fx, fy, 2.6, 1.5, a, p_hi if fy < hy else p_mid, alpha=0.98, softness=0.25, wrap=False, cutout=True)
+        c.paint_disc(hx - 1.0, hy - 1.0, 2.2, p_hi, hex_rgb("#EEF4FF"), p_mid, alpha=0.95, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_bird_of_paradise():
+    """Exotic orange & cobalt-blue bird-of-paradise bloom with broad tropical paddle leaves."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    l_hi, l_mid, l_lo, l_deep = hex_rgb("#7CC052"), hex_rgb("#488836"), hex_rgb("#2C5E24"), hex_rgb("#1B3C16")
+    o_hi, o_mid, o_lo = hex_rgb("#FFB83A"), hex_rgb("#F06D1C"), hex_rgb("#B23A12")
+    b_hi, b_lo = hex_rgb("#5A90FF"), hex_rgb("#2846A8")
+    bract_hi, bract_lo = hex_rgb("#7EA452"), hex_rgb("#4A6E30")
+    # Broad tropical paddle leaves
+    for ang, bh in [(-0.78, 42), (-0.36, 48), (0.52, 44), (0.92, 34)]:
+        tx = clampf(32.0 + math.sin(ang) * bh * 0.78, 6, 58)
+        ty = max(12.0, 63.0 - math.cos(ang * 0.65) * bh)
+        mx = (32.0 + tx) * 0.5
+        my = (63.0 + ty) * 0.5
+        c.paint_curve((32.0, 63.5), (mx, my), (tx, ty), 2.4, 1.2, l_deep, l_lo, alpha=1.0, wrap=False, cutout=True)
+        c.paint_dab(tx * 0.72 + 32.0 * 0.28, ty + 8.0, 5.2, 13.5, ang * 0.75, l_mid, alpha=0.98, softness=0.22, wrap=False, cutout=True)
+        c.paint_dab(tx * 0.72 + 32.0 * 0.28 - 1.2, ty + 7.0, 2.5, 11.0, ang * 0.75, l_hi, alpha=0.75, softness=0.35, wrap=False, cutout=True)
+    # Main flower stalks + crane blooms
+    for hx, hy, flip in [(26.0, 21.0, 1.0), (42.0, 29.0, -1.0)]:
+        c.paint_curve((32.0, 63.5), (32.0 + flip * 2.0, 44.0), (hx, hy + 4.0), 2.2, 1.4, l_lo, l_mid, alpha=1.0, wrap=False, cutout=True)
+        # Fiery orange crest spikes fanning upward
+        for k, a in enumerate([-1.35, -1.05, -0.72]):
+            tx = hx + math.cos(a) * flip * 14.0
+            ty = hy + math.sin(a) * 14.0
+            c.paint_curve((hx, hy + 1.0), ((hx + tx) * 0.5, (hy + ty) * 0.5 - 2.0), (tx, ty),
+                          2.6, 0.5, o_lo, o_hi if k == 1 else o_mid, alpha=1.0, wrap=False, cutout=True)
+        # Cobalt-blue tongue petal
+        c.paint_curve((hx, hy + 1.0), (hx + flip * 6.0, hy - 2.5), (hx + flip * 11.5, hy - 1.5),
+                      2.2, 0.5, b_lo, b_hi, alpha=1.0, wrap=False, cutout=True)
+        # Boat-shaped green-red spathe bract
+        c.paint_curve((hx - flip * 5.0, hy + 4.5), (hx + flip * 2.0, hy + 3.5), (hx + flip * 11.0, hy + 1.5),
+                      3.2, 0.9, bract_lo, bract_hi, alpha=1.0, wrap=False, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_bottlebrush():
+    """Crimson cylindrical bottlebrush flower spikes on woody stems with narrow grey-green leaves."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    wood_lo, wood_hi = hex_rgb("#5A4230"), hex_rgb("#88684C")
+    l_hi, l_mid, l_lo = hex_rgb("#8EA872"), hex_rgb("#5C7848"), hex_rgb("#38502C")
+    r_hi, r_mid, r_lo = hex_rgb("#FF5A4E"), hex_rgb("#D4262A"), hex_rgb("#88141C")
+    gold = hex_rgb("#FFE278")
+    branches = [
+        ((32, 63.5), (22, 44), (16, 18), 11),
+        ((32, 63.5), (33, 38), (33, 10), 13),
+        ((32, 63.5), (44, 44), (49, 21), 11),
+    ]
+    for b_idx, (p0, p1, p2, n_bristles) in enumerate(branches):
+        c.paint_curve(p0, p1, p2, 2.4, 1.0, wood_lo, wood_hi, alpha=1.0, wrap=False, cutout=True)
+        # Narrow willow-like leaves on lower half
+        for k in range(5):
+            u = 0.22 + k * 0.10
+            mt = 1.0 - u
+            px = mt * mt * p0[0] + 2 * mt * u * p1[0] + u * u * p2[0]
+            py = mt * mt * p0[1] + 2 * mt * u * p1[1] + u * u * p2[1]
+            side = -1.0 if k % 2 == 0 else 1.0
+            c.paint_curve((px, py), (px + side * 5.0, py - 2.0), (px + side * 10.0, py - 5.0),
+                          1.7, 0.5, l_lo, l_hi if k % 2 == 0 else l_mid, alpha=1.0, wrap=False, cutout=True)
+        # Crimson bottlebrush cylinder on upper 42% of stem
+        for k in range(n_bristles):
+            u = 0.56 + (k / float(max(1, n_bristles - 1))) * 0.40
+            mt = 1.0 - u
+            px = mt * mt * p0[0] + 2 * mt * u * p1[0] + u * u * p2[0]
+            py = mt * mt * p0[1] + 2 * mt * u * p1[1] + u * u * p2[1]
+            w = (1.0 - abs(u - 0.76) * 2.2) * 6.5
+            w = max(2.5, w)
+            c.paint_dab(px, py, w, 2.2, 0.0, r_lo, alpha=0.95, softness=0.25, wrap=False, cutout=True)
+            c.paint_dab(px - 0.8, py - 0.4, w * 0.78, 1.6, 0.0, r_hi if k % 2 == 0 else r_mid, alpha=0.95, softness=0.25, wrap=False, cutout=True)
+            if k % 3 == 1:
+                c.paint_disc(px + (w * 0.72) * (1 if k % 2 == 0 else -1), py, 0.9, gold, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_pricklypear():
+    """Branching flat oval desert prickly-pear cactus pads with spines and sunlit blossoms."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    hi, mid, lo, deep = hex_rgb("#96C868"), hex_rgb("#629644"), hex_rgb("#3F6A2C"), hex_rgb("#26441A")
+    pads = [
+        (32.0, 52.0, 10.5, 12.5, 0.0),
+        (19.0, 36.0, 8.8, 10.5, -0.45),
+        (45.0, 35.0, 8.8, 10.5, 0.42),
+        (31.0, 25.0, 8.0, 9.8, 0.08),
+        (15.0, 21.0, 6.2, 7.6, -0.35),
+        (49.0, 20.0, 6.0, 7.2, 0.32),
+    ]
+    for idx, (cx, cy, rx, ry, ang) in enumerate(pads):
+        c.paint_dab(cx + 0.8, cy + 1.0, rx + 0.8, ry + 0.8, ang, deep, alpha=1.0, softness=0.18, wrap=False, cutout=True)
+        c.paint_dab(cx, cy, rx, ry, ang, mid, alpha=1.0, softness=0.20, wrap=False, cutout=True)
+        c.paint_dab(cx - rx * 0.25, cy - ry * 0.22, rx * 0.55, ry * 0.55, ang, hi, alpha=0.72, softness=0.40, wrap=False, cutout=True)
+        c.paint_dab(cx + rx * 0.26, cy + ry * 0.24, rx * 0.45, ry * 0.48, ang, lo, alpha=0.55, softness=0.40, wrap=False, cutout=True)
+        # Pale areole spine dots
+        for k in range(5):
+            sx = cx + (h2(k, idx, 91) - 0.5) * rx * 1.1
+            sy = cy + (h2(k, idx + 7, 91) - 0.5) * ry * 1.1
+            c.paint_disc(sx, sy, 0.85, hex_rgb("#EAE4B8"), cutout=True)
+    # Bright golden & magenta prickly-pear buds atop upper pads
+    for bx, by, col_hi, col_lo in [
+        (31.0, 14.5, "#FFE65C", "#E28B1E"),
+        (14.0, 13.0, "#FF78B4", "#B82C6A"),
+        (49.5, 12.5, "#FFE65C", "#E28B1E"),
+    ]:
+        c.paint_disc(bx, by, 3.4, hex_rgb(col_hi), hex_rgb("#FFF6B8"), hex_rgb(col_lo), alpha=1.0, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_cattail():
+    """Marsh reeds with velvety brown cylindrical cattail spikes and tall sword-like blades."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    l_hi, l_mid, l_lo, l_deep = hex_rgb("#9CC858"), hex_rgb("#649238"), hex_rgb("#3F6624"), hex_rgb("#264216")
+    cat_hi, cat_mid, cat_lo = hex_rgb("#8C5A36"), hex_rgb("#5A341C"), hex_rgb("#341C0E")
+    # Tall arcing marsh reed blades
+    for i in range(10):
+        bx = 12.0 + i * 4.4 + (h2(i, 1, 93) - 0.5) * 3.0
+        lean = (bx - 32.0) * 0.45 + (h2(i, 2, 93) - 0.5) * 14.0
+        bh = 36.0 + h2(i, 3, 93) * 24.0
+        tx = clampf(bx + lean, 4.0, 60.0)
+        ty = max(4.0, 63.0 - bh)
+        c.paint_curve((bx, 63.5), (bx + lean * 0.4, 63.0 - bh * 0.55), (tx, ty),
+                      2.4, 0.5, l_deep if i % 2 == 0 else l_lo, l_hi if i % 3 == 0 else l_mid, alpha=1.0, wrap=False, cutout=True)
+    # Three straight cattail stalks with velvety brown cigar heads
+    for sx, top_y, head_len in [(21.0, 14.0, 13.0), (33.0, 7.0, 15.0), (45.0, 17.0, 12.0)]:
+        c.paint_curve((sx, 63.5), (sx + 0.5, (63.5 + top_y) * 0.5), (sx, top_y - 4.0),
+                      1.6, 0.7, l_lo, l_mid, alpha=1.0, wrap=False, cutout=True)
+        # Velvety cattail cylinder
+        c.paint_curve((sx, top_y + head_len), (sx, top_y + head_len * 0.5), (sx, top_y),
+                      3.6, 3.4, cat_lo, cat_mid, alpha=1.0, wrap=False, cutout=True)
+        c.paint_curve((sx - 1.1, top_y + head_len - 1.0), (sx - 1.1, top_y + head_len * 0.5), (sx - 1.0, top_y + 1.0),
+                      1.3, 1.2, cat_mid, cat_hi, alpha=0.85, wrap=False, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_creosote():
+    """Woody desert creosote bush with olive-green resinous twigs and bright yellow blossoms."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    wood_lo, wood_hi = hex_rgb("#4E3C2E"), hex_rgb("#7A6048")
+    f_hi, f_mid, f_lo = hex_rgb("#96AE56"), hex_rgb("#687E38"), hex_rgb("#405222")
+    y_hi, y_lo = hex_rgb("#FFF066"), hex_rgb("#D8A61E")
+    # Multi-stemmed desert branches
+    for ang, bh in [(-0.88, 36), (-0.42, 48), (0.04, 54), (0.48, 46), (0.86, 34)]:
+        tx = clampf(32.0 + math.sin(ang) * bh * 0.82, 6, 58)
+        ty = max(6.0, 63.0 - math.cos(ang * 0.65) * bh)
+        c.paint_curve((32.0, 63.5), (32.0 + math.sin(ang) * bh * 0.35, 63.0 - bh * 0.5), (tx, ty),
+                      2.3, 0.8, wood_lo, wood_hi, alpha=1.0, wrap=False, cutout=True)
+    # Airy olive-green resinous foliage dabs
+    for i in range(42):
+        a = h2(i, 1, 95) * math.tau
+        dist = h2(i, 2, 95) * 22.0
+        cx = clampf(32.0 + math.cos(a) * dist * 1.15, 7, 57)
+        cy = clampf(32.0 + math.sin(a) * dist * 0.95, 8, 52)
+        col = f_hi if cy < 26 else (f_lo if cy > 42 else f_mid)
+        c.paint_dab(cx, cy, 3.6, 2.2, h2(i, 3, 95) * 3.14, col, alpha=0.95, softness=0.30, wrap=False, cutout=True)
+    # Tiny sunny yellow desert creosote blossoms
+    for i in range(11):
+        bx = 14.0 + h2(i, 4, 95) * 36.0
+        by = 12.0 + h2(i, 5, 95) * 30.0
+        c.paint_disc(bx, by, 2.1, y_hi, hex_rgb("#FFF8A8"), y_lo, alpha=1.0, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_ginger():
+    """Tropical red torch/shell ginger cones nestled among broad glossy emerald leaves."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    l_hi, l_mid, l_lo, l_deep = hex_rgb("#7AC44E"), hex_rgb("#468C32"), hex_rgb("#295E20"), hex_rgb("#183C14")
+    r_hi, r_mid, r_lo = hex_rgb("#FF7478"), hex_rgb("#DC2E3E"), hex_rgb("#8C1826")
+    # Arching broad tropical ginger leaves
+    for ang, bh in [(-0.95, 34), (-0.52, 44), (0.50, 44), (0.94, 34)]:
+        tx = clampf(32.0 + math.sin(ang) * bh * 0.85, 5, 59)
+        ty = max(12.0, 63.0 - math.cos(ang * 0.65) * bh)
+        mx = (32.0 + tx) * 0.5
+        my = (63.0 + ty) * 0.5 - 3.0
+        c.paint_curve((32.0, 63.5), (mx, my), (tx, ty), 3.6, 0.8, l_deep, l_mid, alpha=1.0, wrap=False, cutout=True)
+        c.paint_curve((31.2, 62.5), (mx - 0.8, my - 1.0), (tx, ty), 1.8, 0.4, l_mid, l_hi, alpha=0.85, wrap=False, cutout=True)
+    # Two scarlet layered ginger flower cones
+    for sx, ty, h in [(24.0, 22.0, 16.0), (40.0, 13.0, 19.0)]:
+        c.paint_curve((32.0, 63.5), ((32.0 + sx) * 0.5, 45.0), (sx, ty + h), 2.1, 1.4, l_lo, l_mid, alpha=1.0, wrap=False, cutout=True)
+        for k in range(7):
+            u = k / 6.0
+            py = ty + u * h
+            rx = (2.6 + math.sin(u * math.pi * 0.85) * 4.4)
+            c.paint_dab(sx, py, rx, 2.4, 0.0, r_lo if u > 0.65 else r_mid, alpha=1.0, softness=0.22, wrap=False, cutout=True)
+            c.paint_dab(sx - 0.6, py - 0.6, rx * 0.78, 1.4, 0.0, r_hi, alpha=0.9, softness=0.25, wrap=False, cutout=True)
+    c.finalize_cutout(105)
+    return c
+
+
+def make_monstera():
+    """Lush tropical split-leaf monstera with broad fenestrated emerald leaves (64x64 cutout)."""
+    c = Canvas(TILE, TILE, (0, 0, 0, 0))
+    l_hi, l_mid, l_lo, l_deep = hex_rgb("#78C452"), hex_rgb("#428A34"), hex_rgb("#265C22"), hex_rgb("#163A14")
+    leaves = [
+        (19.0, 38.0, 12.5, 13.5, -0.35),
+        (46.0, 36.0, 12.5, 13.5, 0.35),
+        (32.0, 21.0, 15.0, 16.0, 0.02),
+    ]
+    # Thick green petioles/stems
+    for cx, cy, rx, ry, ang in leaves:
+        c.paint_curve((32.0, 63.5), ((32.0 + cx) * 0.5, (63.5 + cy) * 0.5), (cx, cy + ry * 0.4),
+                      2.6, 1.6, l_deep, l_lo, alpha=1.0, wrap=False, cutout=True)
+    # Broad fenestrated heart-shaped monstera leaves
+    for cx, cy, rx, ry, ang in leaves:
+        ca, sa = math.cos(-ang), math.sin(-ang)
+        for py in range(max(0, int(cy - ry - 2)), min(TILE, int(cy + ry + 3))):
+            for px in range(max(0, int(cx - rx - 2)), min(TILE, int(cx + rx + 3))):
+                dx0 = px + 0.5 - cx
+                dy0 = py + 0.5 - cy
+                lx = (dx0 * ca - dy0 * sa) / rx
+                ly = (dx0 * sa + dy0 * ca) / ry
+                # Heart/oval silhouette: slight notch at bottom, tapered point at top
+                width_mod = 1.0 - max(0.0, -ly) * 0.22
+                r2 = (lx / max(0.25, width_mod)) ** 2 + ly * ly
+                if r2 > 1.0:
+                    continue
+                if ly > 0.55 and abs(lx) < 0.18:
+                    continue
+                # Iconic monstera fenestration splits cutting inward from the leaf margins
+                split = False
+                for sy in (-0.38, 0.02, 0.36):
+                    if abs(ly - sy - abs(lx) * 0.14) < 0.085 and abs(lx) > 0.32:
+                        split = True
+                        break
+                if split:
+                    continue
+                lit = -(lx * 0.45 + ly * 0.65)
+                col = mix(l_mid, l_hi, clampf(lit * 0.9)) if lit > 0 else mix(l_mid, l_lo, clampf(-lit * 0.95))
+                # Central midrib vein highlight
+                if abs(lx) < 0.08 and ly > -0.75:
+                    col = mix(col, l_hi, 0.45)
+                c.over(px, py, col, 1.0 - smoothstep(0.86, 1.0, r2), wrap=False)
+    c.finalize_cutout(105)
+    return c
+
+
 def plant_specs():
-    """Return list of (id, builder_fn, args) for all 25 core.json cross-plant textures."""
+    """Return list of (id, builder_fn, args) for all 34 cross-plant textures."""
     return [
         ("plants/grass", make_grass_tuft, (["#A6D454", "#6DA83A", "#467926", "#2B5118"], 11, 12, (28, 48), False)),
         ("plants/grass2", make_grass_tuft, (["#B6DF60", "#7BB542", "#52862B", "#335B1B"], 12, 10, (20, 36), False)),
         ("plants/grass3", make_grass_tuft, (["#9AC64C", "#5E9632", "#3E6B22", "#264715"], 13, 13, (32, 54), True)),
+        ("plants/grass_tall", make_grass_tuft, (["#A8D656", "#6AA638", "#447624", "#284E16"], 15, 15, (44, 60), False)),
+        ("plants/grass_tall_flowering", make_grass_tuft, (["#B8DE64", "#76B03E", "#4C7E28", "#2E5418"], 16, 14, (44, 60), True)),
         ("plants/sedge", make_grass_tuft, (["#C8D672", "#8FA84E", "#627A34", "#3E5220"], 14, 14, (34, 56), True)),
         ("plants/fern", make_fern, (["#88C64A", "#508E30", "#326420", "#1E4214"], 21, 5)),
         ("plants/fern2", make_fern, (["#6EA846", "#3E722C", "#274E1E", "#173413"], 22, 4)),
@@ -403,9 +671,17 @@ def plant_specs():
         ("plants/goldenrod", make_wildflower, ("#FFF080", "#E6BE36", "#B4881A", "#FFE866", ["#82B046", "#547E2C", "#34541C"], "goldenrod", 36)),
         ("plants/mustard", make_wildflower, ("#F6EB8C", "#D6C44C", "#A49228", "#FFF4A4", ["#A6BE68", "#748C3C", "#4B6024"], "mustard", 37)),
         ("plants/thistle", make_wildflower, ("#E4A6F0", "#B264C4", "#76368A", "#F4C8FF", ["#88A878", "#5A7A4C", "#385230"], "thistle", 38)),
+        ("plants/agapanthus", make_agapanthus, ()),
+        ("plants/bird_of_paradise", make_bird_of_paradise, ()),
+        ("plants/bottlebrush", make_bottlebrush, ()),
+        ("plants/cattail", make_cattail, ()),
+        ("plants/creosote", make_creosote, ()),
+        ("plants/ginger", make_ginger, ()),
+        ("plants/monstera", make_monstera, ()),
         ("plants/mushroom_brown", make_mushroom, ("#C49A6E", "#966B44", "#644428", False, 41)),
         ("plants/mushroom_red", make_mushroom, ("#EC5B44", "#C63826", "#862018", True, 42)),
         ("plants/cactus_cholla", make_desert_plant, ("cactus",)),
+        ("plants/cactus_pricklypear", make_pricklypear, ()),
         ("plants/aloe", make_desert_plant, ("aloe",)),
         ("plants/sagebrush", make_desert_plant, ("sagebrush",)),
         ("plants/crops/wheat_stage5", make_crop, ("wheat",)),

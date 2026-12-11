@@ -258,11 +258,34 @@ void GameServer::tickWorldGameplay(double now)
             // (which then drains); never over a source or anything a player put there.
             const Voxel here = r->world->loaded(col) ? r->world->voxelAt(t.cell.x, t.cell.y, t.cell.z) : Voxel::air();
             const bool spill = m_content.blockRegistry.liquid(here) && !water::isSource(here);
+            // Something solid coming back (a gate closing, a node regrowing) waits for whoever
+            // stands in the cell to step out.
+            if (r->world->loaded(col) && (here == t.from || spill) && m_content.blockRegistry.solid(t.to.material()) &&
+                cellOccupied(r->id, t.cell))
+            {
+                t.at = now + 0.5;
+                ++i;
+                continue;
+            }
             if (r->world->loaded(col) && (here == t.from || spill)) editVoxel(*r, t.cell, t.to);
             timers[i] = timers.back();
             timers.pop_back();
         }
     }
+}
+
+bool GameServer::cellOccupied(u32 realm, const glm::ivec3& cell) const
+{
+    constexpr float kRadius = 0.35f, kHeight = 1.8f; // about a player's capsule
+    for (auto [e, c] : m_reg.view<Combatant>().each())
+    {
+        if (c.realm != realm || !c.alive()) continue;
+        const glm::vec3 p = c.position;
+        if (p.x + kRadius > static_cast<float>(cell.x) && p.x - kRadius < static_cast<float>(cell.x + 1) && p.z + kRadius > static_cast<float>(cell.z) &&
+            p.z - kRadius < static_cast<float>(cell.z + 1) && p.y < static_cast<float>(cell.y + 1) && p.y + kHeight > static_cast<float>(cell.y))
+            return true;
+    }
+    return false;
 }
 
 net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction& a)
@@ -316,6 +339,17 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (!inReach(p, cell)) return fail(a, "Too far away");
             const Voxel v = world.voxelAt(cell.x, cell.y, cell.z);
             const BlockDef& def = blocks.def(v.material());
+            if (!v.isEmpty() && def.toggle)
+            { // a gate: swap it, and (if it reverts) set the timer that swaps it back
+                const auto to = blocks.find(def.toggle->to);
+                if (!to) return fail(a, "Nothing to use there");
+                const Voxel toV = Voxel::make(*to, v.shape(), v.height(), v.orientation());
+                if (blocks.solid(*to) && cellOccupied(realm.id, cell)) return fail(a, "Someone is in the way");
+                std::erase_if(realm.timers, [&](const Timer& t) { return t.cell == cell; }); // an older revert
+                editVoxel(realm, cell, toV);
+                if (def.toggle->revertSeconds > 0.0f) realm.timers.push_back({cell, toV, v, m_now + def.toggle->revertSeconds * m_cfg.timerScale});
+                return done(a);
+            }
             if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");
             const LootTable* table = db.lootTable(def.loot->table);
             if (!table) return fail(a, "Empty");

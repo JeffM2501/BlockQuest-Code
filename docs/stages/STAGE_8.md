@@ -64,7 +64,8 @@ Riposte and Lifedrinker scripts) match their files.
 **Found:**
 - **Status scripts are never called.** `statuses.json` accepts a `script`, and the header comment
   promises `onApply`, `onTick`, `onExpire` and `modifyDamage`, but nothing calls them and no shipped
-  status has one. The guide says so; wiring them up would be engine work.
+  status has one. The guide says so; wiring them up would be engine work. (Wired up after Stage 8:
+  `onApply`, `onTick`, `onDamageDealt`, `onDamageTaken` and `onExpire`; ENGINEERING_GUIDE 4.4.)
 - Statuses use two stat names that `game.json` doesn't list, `damage_done` and `damage_taken`; the
   guide's stat list now has them.
 

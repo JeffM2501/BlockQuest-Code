@@ -420,6 +420,11 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
             cr.nextPatrol = now + 4.0 + static_cast<double>(rollCount(0, 4000)) / 1000.0;
         }
         moving = steerCreature(c, cr, cr.patrolTarget, 0.8f, in, now);
+        if (def.npc)
+        { // Ranch animals (docs/TOWNS.md) never hop their fence: stuck, they turn and pick another spot.
+            in.jump = false;
+            if (moving && cr.lastMoved < 0.02f) cr.nextPatrol = now;
+        }
     }
     if (!target && !moving)
     {
@@ -428,7 +433,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
             cr.evading = false;
             cr.state = AiState::Idle;
             c.vitals.health = c.vitals.maxHealth;
-            c.statuses.purge(true);
+            purgeStatuses(c, true, "removed");
             cr.lastCloser = now;
         }
         if (def.dummy) c.yaw = cr.homeYaw;

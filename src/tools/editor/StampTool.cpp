@@ -12,6 +12,7 @@
 #include <SDL3/SDL.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_transform.hpp>
 #include <glm/vector_relational.hpp>
 
 #include <algorithm>
@@ -158,6 +159,7 @@ void drawTownPart(const GameContent& content, edit::StampDocument& doc, StampMet
 void StampScene::forget()
 {
     m_chunks.clear();
+    m_modelBlocks.clear();
     m_valid = false;
 }
 
@@ -174,6 +176,11 @@ void StampScene::mesh(const VoxelSampler& sampler, ChunkCoord c, client::Rendere
     r.uploadMesh(c, m);
     if (m.empty()) m_chunks.erase(c);
     else m_chunks[c] = m.lights;
+    std::vector<MeshNode> blocksHere;
+    for (const auto& n : m.nodes)
+        if (n.modelBlock) blocksHere.push_back(n);
+    if (blocksHere.empty()) m_modelBlocks.erase(c);
+    else m_modelBlocks[c] = std::move(blocksHere);
 }
 
 void StampScene::update(const VoxelSampler& sampler, const edit::StampState& s, u64 revision, i32 lo, i32 hi, client::Renderer& r, const BlockRegistry& blocks)
@@ -227,6 +234,35 @@ void StampScene::showChunks(const VoxelSampler& sampler, const std::vector<Chunk
     m_size = glm::ivec3(64);
     for (const auto& c : chunks) mesh(sampler, c, r, blocks);
     m_valid = false; // editing remeshes everything when it comes back
+}
+
+void StampScene::appendModels(const BlockRegistry& blocks, model::ModelLibrary& models, const model::ModelAtlas* atlas, model::ModelDrawList& out)
+{
+    auto rest = [&](const model::Model& m) -> const std::vector<glm::mat4>&
+    {
+        auto [it, fresh] = m_rest.try_emplace(&m);
+        if (fresh) model::evaluate(m, nullptr, it->second);
+        return it->second;
+    };
+    for (const auto& [c, list] : m_modelBlocks)
+        for (const MeshNode& n : list)
+        {
+            if (out.draws.size() + 64 > client::kMaxModelInstances) return; // the renderer's cap
+            const BlockDef& def = blocks.def(n.material);
+            const model::Model* m = def.render == BlockRender::Model ? models.model(def.model) : nullptr;
+            if (!m) continue;
+            const glm::vec3 floor = glm::vec3(n.cell) + glm::vec3(0.5f, 0.0f, 0.5f);
+            auto turn = [&](int quarter)
+            { return glm::translate(glm::mat4(1.0f), floor) * glm::rotate(glm::mat4(1.0f), -glm::half_pi<float>() * static_cast<float>(quarter), {0.0f, 1.0f, 0.0f}); };
+            const float sky = static_cast<float>(n.sky[0]) / 15.0f;
+            const u8 l = static_cast<u8>(std::clamp(0.16f + 0.84f * sky * sky, 0.0f, 1.0f) * 255.0f + 0.5f);
+            const u32 tint = (u32{l} << 24) | (u32{l} << 16) | (u32{l} << 8) | 0xFFu;
+            model::appendModel(out, *m, rest(*m), turn(static_cast<int>(n.orient)), m->slotColors, atlas, tint);
+            if (n.connect && !def.connectModel.empty())
+                if (const model::Model* link = models.model(def.connectModel))
+                    for (int s = 0; s < 4; ++s)
+                        if (n.connect & (1u << s)) model::appendModel(out, *link, rest(*link), turn(s), link->slotColors, atlas, tint);
+        }
 }
 
 void StampScene::appendLights(const BlockRegistry& blocks, glm::vec3 eye, float time, std::vector<client::GpuPointLight>& out) const
@@ -622,6 +658,14 @@ void StampTool::drawViewport(EditorContext& ctx)
             wireLine(ctx, m - glm::vec3(u.x, 0, u.y) * 0.4f, m + glm::vec3(u.x, 0, u.y) * 0.4f, IM_COL32(255, 255, 255, 255), 2.5f);
             label(ctx, m + glm::vec3(u.x, 0, u.y) * 0.5f, IM_COL32(255, 255, 255, 255), "up");
         }
+        if (mode == StampMode::Place && inkKind == StampInk::Block && content->blockRegistry.render(ink().material()) == BlockRender::Model)
+        {
+            constexpr std::array<glm::vec2, 4> kFront = {glm::vec2(0, -1), glm::vec2(1, 0), glm::vec2(0, 1), glm::vec2(-1, 0)};
+            const glm::vec2 u = kFront[static_cast<size_t>(orient)];
+            const glm::vec3 m = c + glm::vec3(0.5f, 1.02f, 0.5f);
+            wireLine(ctx, m, m + glm::vec3(u.x, 0, u.y) * 0.5f, IM_COL32(255, 255, 255, 255), 2.5f);
+            label(ctx, m + glm::vec3(u.x, 0, u.y) * 0.6f, IM_COL32(255, 255, 255, 255), "front");
+        }
         if (mode == StampMode::Door) label(ctx, c + glm::vec3(0.5f, 1.2f, 0.5f), modeColor(mode), std::format("door facing {}", kOrientNames[static_cast<size_t>(orient)]).c_str());
     }
     glm::ivec3& dragEnd = m_dragEnd;
@@ -713,6 +757,13 @@ void StampTool::buildScene(EditorContext& ctx, client::FrameView& view)
         m_scene.update(sampler, doc.state(), doc.revision(), minLayer(), maxLayer(), r, blocks);
     }
     m_scene.appendLights(blocks, view.cameraPos, view.time, view.lights);
+    if (ctx.assets)
+    {
+        if (!m_models) m_models = std::make_unique<model::ModelLibrary>(ctx.assets->vfs);
+        m_modelDraw.clear();
+        m_scene.appendModels(blocks, *m_models, ctx.textures ? &ctx.textures->atlas : nullptr, m_modelDraw);
+        if (!m_modelDraw.draws.empty()) view.models = &m_modelDraw;
+    }
 }
 
 // ---- panels ------------------------------------------------------------------------------------
@@ -756,7 +807,7 @@ void StampTool::drawToolbar(EditorContext&)
         ImGui::Separator();
         switch (mode)
         {
-            case StampMode::Place: ImGui::TextWrapped("Click to place. Line and box brushes: drag from corner to corner. R turns ramps."); break;
+            case StampMode::Place: ImGui::TextWrapped("Click to place. Line and box brushes: drag from corner to corner. R turns ramps and model blocks."); break;
             case StampMode::Erase: ImGui::TextWrapped("Click a block to set it back to \"keep terrain\". Hold Ctrl and drag to erase a stroke."); break;
             case StampMode::Paint: ImGui::TextWrapped("Changes the block of existing cells and keeps their shapes."); break;
             case StampMode::Pick: ImGui::TextWrapped("Click a block to take its block, shape and orientation."); break;
@@ -806,7 +857,7 @@ void StampTool::drawBlocks(EditorContext&)
                 if (ImGui::RadioButton(hs[i].first, height == hs[i].second)) height = hs[i].second;
             }
         }
-        if (isRampShape(shape))
+        if (isRampShape(shape) || def.render == BlockRender::Model)
         {
             ImGui::TextUnformatted("Faces (R):");
             for (size_t i = 0; i < 4; ++i)
@@ -1002,8 +1053,8 @@ void StampTool::drawSelectedBlock(EditorContext& ctx)
             if (!canPartial) ImGui::TextDisabled("%s only comes in full blocks", def->name.c_str());
         }
 
-        // Facing: ramps and corners.
-        if (!sum.shape || isRampShape(*sum.shape))
+        // Facing: ramps, corners and model blocks.
+        if (!sum.shape || isRampShape(*sum.shape) || (def && def->render == BlockRender::Model))
         {
             ImGui::SeparatorText("Faces");
             for (size_t i = 0; i < 4; ++i)

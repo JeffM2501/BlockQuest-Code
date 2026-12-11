@@ -665,3 +665,73 @@ TEST_CASE("towns: a walled town's rampart walk goes all the way round, with no s
     MESSAGE(towns << " walled towns, " << joins << " joins, " << steps << " step crossings");
     CHECK(towns >= 3);
 }
+
+TEST_CASE("towns: ranches mix in with the farms, and each herd stays inside its fence")
+{
+    const auto& c = content();
+    std::map<std::string, std::string> herd = {{"ranch_cows", "cow"}, {"ranch_sheep", "sheep"}, {"ranch_horses", "horse"}};
+    for (const auto& [id, animal] : herd)
+    {
+        CAPTURE(id);
+        const auto* s = c.stamps.find(id);
+        REQUIRE(s);
+        REQUIRE(s->meta.town);
+        CHECK(s->meta.town->district == "farm");
+        int animals = 0;
+        for (const auto& m : s->meta.markers)
+        {
+            if (m.type != StampMarkerType::NpcAnchor) continue;
+            const CreatureDef* cr = c.combat.creature(m.tag);
+            REQUIRE(cr);
+            CHECK(m.tag == animal);
+            CHECK((cr->npc && cr->moveSpeed > 0.0 && cr->patrolRadius > 0.0 && !cr->model.empty()));
+            // Where it may wander (its patrol circle, plus half its body) keeps half a metre off the
+            // fence, which runs round the edge: the cells 0 and size - 1.
+            const float reach = static_cast<float>(cr->patrolRadius) + std::max(cr->size.x, cr->size.z) * 0.5f + 0.5f;
+            const float x = static_cast<float>(m.pos.x) + 0.5f, z = static_cast<float>(m.pos.z) + 0.5f;
+            CHECK(x - reach >= 1.0f);
+            CHECK(z - reach >= 1.0f);
+            CHECK(x + reach <= static_cast<float>(s->meta.size.x - 1));
+            CHECK(z + reach <= static_cast<float>(s->meta.size.z - 1));
+            ++animals;
+        }
+        CHECK(animals >= 2);
+        // The fence: every edge cell above the ground is solid but one, the way in: a gate that
+        // E opens (and that closes by itself).
+        int gates = 0;
+        const glm::ivec3 sz = s->meta.size;
+        for (i32 z = 0; z < sz.z; ++z)
+            for (i32 x = 0; x < sz.x; ++x)
+            {
+                if (!(x == 0 || z == 0 || x == sz.x - 1 || z == sz.z - 1)) continue;
+                const Voxel v = s->at(x, 1, z);
+                REQUIRE_FALSE(v.isEmpty());
+                CHECK(c.blockRegistry.solid(v.material()));
+                if (const auto& t = c.blockRegistry.def(v.material()).toggle)
+                {
+                    ++gates;
+                    CHECK(t->revertSeconds > 0.0f);
+                    CHECK_FALSE(c.blockRegistry.solid(*c.blockRegistry.find(t->to)));
+                }
+            }
+        CHECK(gates == 1);
+    }
+
+    // A walled town and a city lay some out among their fields.
+    for (const char* type : {"walled_town", "city"})
+    {
+        CAPTURE(type);
+        std::map<std::string, int> ranches;
+        int farms = 0;
+        OneTownWorld w(type, 11);
+        for (const auto& plan : w.nearest(2))
+            for (const auto& p : plan->parts)
+            {
+                if (!p.stamp->meta.town || p.stamp->meta.town->district != "farm") continue;
+                ++farms;
+                if (herd.count(p.stamp->meta.id)) ++ranches[p.stamp->meta.id];
+            }
+        CHECK(farms > 0);
+        CHECK(ranches.size() >= 2);
+    }
+}

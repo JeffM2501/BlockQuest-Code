@@ -66,6 +66,9 @@ on return. If the leader drops, the lead passes to the next online member.
 **XP.** When a creature dies, party members within 40 m of anyone who earned XP from it get the
 same XP, whether or not they hit it. Loot stays personal.
 
+**Quests.** Party members within 40 m share quest progress for objectives marked `party` (by
+default kills, visits, talks and uses; [QUESTS.md](QUESTS.md#party-progress)).
+
 **Dungeons:**
 - **The leader** steps into a portal: party members within 25 m of the portal go into the
   leader's portal group with them, and the group launches as usual.

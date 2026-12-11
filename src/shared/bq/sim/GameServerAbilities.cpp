@@ -733,13 +733,16 @@ void GameServer::bindCombatApi()
     bq.set_function("removeStatus", [this](double dst, const std::string& status) -> bool
     {
         Combatant* c = combatantOf(static_cast<net::NetId>(dst));
-        return c && c->statuses.remove(status);
+        std::vector<ActiveStatus> gone;
+        if (!c || !c->statuses.remove(status, 0, &gone)) return false;
+        statusesEnded(c->id, gone, "removed");
+        return true;
     });
     // bq.purge(id [, harmful = true]) -> number of statuses removed
     bq.set_function("purge", [this](double id, sol::optional<bool> harmful) -> double
     {
         Combatant* c = combatantOf(static_cast<net::NetId>(id));
-        return c ? static_cast<double>(c->statuses.purge(harmful.value_or(true))) : 0.0;
+        return c ? static_cast<double>(purgeStatuses(*c, harmful.value_or(true), "removed")) : 0.0;
     });
     bq.set_function("hasStatus", [this](double id, const std::string& status) -> bool
     {

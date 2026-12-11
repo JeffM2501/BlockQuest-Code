@@ -248,7 +248,7 @@ void ClientApp::interact(bool hold)
     const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
-    if (def.loot || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
+    if (def.loot || def.toggle || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
     else if (def.gather)
     {
         sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});
@@ -394,13 +394,7 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
     else if (const auto* g = std::get_if<GearInstance>(&c))
     {
         const GearDef* gd = db.gear(g->gear);
-        std::string name = gd ? gd->name : g->gear;
-        if (!g->parts.empty())
-            if (const MaterialDef* m = db.material(g->parts.front().material)) name = m->name + " " + name;
-        for (const auto& a : g->affixes)
-            if (const AffixDef* ad = db.affix(a)) name = ad->name + " " + name;
-        if (g->upgrade > 0) name += " +" + std::to_string(g->upgrade);
-        out.push_back(name);
+        out.push_back(gearName(*g, db));
         if (gd) out.push_back(std::string(equipSlotName(equipIndexFor(gd->slot))) + (gd->tool.empty() ? "" : " - gathering tool (" + gd->tool + ")"));
         for (const auto& p : g->parts) out.push_back("  " + statLabel(p.slot) + ": " + db.displayName(p.part, p.material));
         out.push_back("Stats:");
@@ -471,7 +465,7 @@ void ClientApp::updateHover()
         }
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
-    if (def.loot) m_game.hoverLoot = t->cell;
+    if (def.loot || def.toggle) m_game.hoverLoot = t->cell;
     else if (def.gather) m_game.hoverHarvest = t->cell;
 }
 
@@ -577,7 +571,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             outline(at, IM_COL32(120, 255, 140, 200));
         }
         std::string hint;
-        if (m_game.hoverLoot) hint = "E: open " + def.name;
+        if (m_game.hoverLoot) hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + def.name;
         else if (m_game.hoverHarvest)
             hint = "Hold E: gather " + def.name +
                 (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");

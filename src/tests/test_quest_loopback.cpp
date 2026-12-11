@@ -7,10 +7,13 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/sim/BotClient.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
+#include "bq/worldgen/WorldGenerator.h"
 
 #include <glm/geometric.hpp>
+#include <sol/sol.hpp>
 
 #include <functional>
 #include <memory>
@@ -21,8 +24,26 @@ using namespace bq;
 namespace
 {
 
-// Two quests just for this test, next to the game's own.
+// Quests just for these tests, next to the game's own: two for the dialog, one to visit each kind
+// of POI, and one a script drives.
 constexpr const char* kTestQuests = R"({"quests":[
+  {"id":"test_visit_camp_small","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"camp_small"}]},
+  {"id":"test_visit_crypt_entrance","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"crypt_entrance"}]},
+  {"id":"test_visit_outpost","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"outpost"}]},
+  {"id":"test_visit_ruined_tower","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"ruined_tower"}]},
+  {"id":"test_visit_shrine","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"shrine"}]},
+  {"id":"test_visit_wolf_den","name":"V","giver":{"npc":"town_guard"},"objectives":[{"visit":"wolf_den"}]},
+  {"id":"test_visit2_camp_small","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"camp_small","count":2}]},
+  {"id":"test_visit2_crypt_entrance","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"crypt_entrance","count":2}]},
+  {"id":"test_visit2_outpost","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"outpost","count":2}]},
+  {"id":"test_visit2_ruined_tower","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"ruined_tower","count":2}]},
+  {"id":"test_visit2_shrine","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"shrine","count":2}]},
+  {"id":"test_visit2_wolf_den","name":"V2","giver":{"npc":"town_guard"},"objectives":[{"visit":"wolf_den","count":2}]},
+  {"id":"test_party","name":"Together","giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},
+   "objectives":[{"script":"test_shared","party":true},{"script":"test_mine"},{"talk":"town_guard"},{"talk":"trader_npc","party":false}]},
+  {"id":"test_scripted","name":"Scripted","giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},"level":50,"requires":["test_report_in"],
+   "objectives":[{"script":"test_bells","count":3},{"kill":"wolf","count":2},{"collect":"coal","count":99}],
+   "rewards":{"gold":11,"gear":[{"gear":"sword","parts":{"hilt":"hilt:oak","blade":"blade:steel"},"affixes":["glowing"],"upgrade":2}]}},
   {"id":"test_report_in","name":"Report In","giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},
    "objectives":[{"talk":"trader_npc"}],"rewards":{"xp":10,"gold":7,"items":[{"item":"coal","count":3}]}},
   {"id":"test_read_me","name":"Read Me","giver":{"item":"weathered_letter"},"turn_in":{"npc":"town_guard"},
@@ -212,4 +233,165 @@ TEST_CASE("quests over the network: talk, accept, progress, hand in, read, aband
     REQUIRE(h.act(a, net::ActionKind::QuestComplete, {}, {"test_read_me"}).ok);
     CHECK(h.pumpUntil(2.0, [&] { return done(a, "test_read_me"); }));
     CHECK(inv->count("weathered_letter") == 0);
+}
+
+TEST_CASE("quests over the network: visit objectives, and scripts give, advance, check and complete quests")
+{
+    Harness h(27271);
+    // A POI near the origin (any kind): the bot arrives in the middle of it.
+    const StampPlacer& placer = h.server->generator().placer();
+    std::optional<PlacedStamp> poi;
+    for (i32 r = 0; r <= 4 && !poi; ++r)
+        for (i32 rz = -r; rz <= r && !poi; ++rz)
+            for (i32 rx = -r; rx <= r && !poi; ++rx)
+                if (auto p = placer.placementInRegion(rx, rz); p && h.content->quests.find("test_visit_" + p->stamp->meta.id)) poi = p;
+    REQUIRE(poi);
+    const std::string here = poi->stamp->meta.id;
+    const std::string elsewhere = here == "shrine" ? "outpost" : "shrine";
+    const glm::vec2 centre{static_cast<float>(poi->minX) + static_cast<float>(poi->sizeX) * 0.5f, static_cast<float>(poi->minZ) + static_cast<float>(poi->sizeZ) * 0.5f};
+    auto& a = h.addBot("Visitor", centre);
+    REQUIRE(h.pumpUntil(10.0, [&] { return a.connected() && a.character() && a.questLog(); }));
+    h.settle(0.5);
+    script::ScriptHost& lua = *h.server->scripts();
+    const double me = static_cast<double>(a.entityId());
+    lua.lua()["me"] = me;
+    sol::table out = lua.lua().create_table();
+    lua.lua()["out"] = out;
+    // runString gives each chunk its own environment: its assignments land in `out` instead.
+    auto run = [&](const std::string& src)
+    {
+        const auto err = lua.runString("local _ENV = setmetatable({}, {__index = _ENV, __newindex = out})\n" + src, "test");
+        CHECK_MESSAGE(!err, src << ": " << err.value_or(""));
+    };
+
+    // Visit: standing in the POI counts for its kind, not for another.
+    run("ok1 = bq.quests.give(me, 'test_visit_" + here + "'); ok2 = bq.quests.give(me, 'test_visit_" + elsewhere + "'); ok3 = bq.quests.give(me, 'test_visit2_" + here + "')");
+    CHECK(out["ok1"].get<bool>());
+    CHECK(out["ok2"].get<bool>());
+    CHECK(h.pumpUntil(3.0, [&] { return done(a, "test_visit_" + here); })); // no turn_in: completes by itself
+    // Two different places of the kind: standing in this one counts once, however long you stay.
+    CHECK(out["ok3"].get<bool>());
+    CHECK(h.pumpUntil(3.0, [&] { return active(a, "test_visit2_" + here) && active(a, "test_visit2_" + here)->progress == std::vector<u16>{1}; }));
+    h.settle(1.0);
+    CHECK(active(a, "test_visit_" + elsewhere));
+    CHECK(active(a, "test_visit_" + elsewhere)->progress == std::vector<u16>{0});
+    CHECK(active(a, "test_visit2_" + here)->progress == std::vector<u16>{1});
+
+    // give skips level and requires, and refuses what's in the log or done.
+    run("g1, why1 = bq.quests.give(me, 'test_scripted'); g2, why2 = bq.quests.give(me, 'test_scripted'); g3, why3 = bq.quests.give(me, 'test_visit_" + here + "')");
+    CHECK(out["g1"].get<bool>());
+    CHECK_FALSE(out["g2"].get<bool>());
+    CHECK(out["why2"].get<std::string>() == "already on it");
+    CHECK_FALSE(out["g3"].get<bool>());
+    CHECK(out["why3"].get<std::string>() == "already done");
+    REQUIRE(h.pumpUntil(2.0, [&] { return active(a, "test_scripted") != nullptr; }));
+
+    // Script objectives: advance by key, clamped at the count; other keys do nothing.
+    run("s0 = bq.quests.status(me, 'test_scripted'); a1 = bq.quests.advance(me, 'test_bells'); a2 = bq.quests.advance(me, 'nobody_uses_this'); "
+        "a3 = bq.quests.advance(me, 'test_bells', 5); a4 = bq.quests.advance(me, 'test_bells')");
+    CHECK(out["s0"].get<std::string>() == "active");
+    CHECK(out["a1"].get<bool>());
+    CHECK_FALSE(out["a2"].get<bool>());
+    CHECK(out["a3"].get<bool>());
+    CHECK_FALSE(out["a4"].get<bool>()); // already at 3
+    CHECK(h.pumpUntil(2.0, [&] { return active(a, "test_scripted") && active(a, "test_scripted")->progress == std::vector<u16>{3, 0, 0}; }));
+
+    // setProgress any kind but collect; progress reads every objective (collect: the bag).
+    run("p1 = bq.quests.setProgress(me, 'test_scripted', 2, 7); p2 = bq.quests.setProgress(me, 'test_scripted', 3, 99); "
+        "pr = bq.quests.progress(me, 'test_scripted'); none = bq.quests.progress(me, 'test_report_in') == nil; info = bq.quests.info('test_scripted')");
+    CHECK(out["p1"].get<bool>());
+    CHECK_FALSE(out["p2"].get<bool>());
+    sol::table pr = out["pr"];
+    CHECK(pr.size() == 3);
+    CHECK(pr[1].get<int>() == 3);
+    CHECK(pr[2].get<int>() == 2); // clamped to the kill count
+    CHECK(pr[3].get<int>() == static_cast<int>(h.server->inventoryOf(a.entityId())->count("coal")));
+    CHECK(out["none"].get<bool>()); // not on it: nil
+    sol::table info = out["info"];
+    CHECK(info["name"].get<std::string>() == "Scripted");
+    CHECK(info["objectives"][1]["kind"].get<std::string>() == "script");
+    CHECK(info["objectives"][2]["text"].get<std::string>() == "Kill Wolf");
+
+    // complete hands it in anywhere, unmet collect and all, takes nothing, and gives the rewards.
+    const u64 gold = h.server->goldOf(a.entityId());
+    const u32 coal = h.server->inventoryOf(a.entityId())->count("coal");
+    run("c1, cwhy = bq.quests.complete(me, 'test_scripted'); c2 = bq.quests.complete(me, 'test_scripted'); s1 = bq.quests.status(me, 'test_scripted')");
+    CHECK(out["c1"].get<bool>());
+    CHECK_FALSE(out["c2"].get<bool>());
+    CHECK(out["s1"].get<std::string>() == "done");
+    CHECK(h.server->goldOf(a.entityId()) == gold + 11);
+    CHECK(h.server->inventoryOf(a.entityId())->count("coal") == coal);
+    // The gear reward: built as the file says, parts in the template's order, with a fresh uid.
+    const GearInstance* sword = nullptr;
+    for (int i = 0; i < kInventorySlots; ++i)
+        if (const auto* g = std::get_if<GearInstance>(&h.server->inventoryOf(a.entityId())->at(i)); g && g->gear == "sword") sword = g;
+    REQUIRE(sword);
+    CHECK(sword->uid != 0);
+    CHECK(sword->upgrade == 2);
+    CHECK(sword->affixes == std::vector<std::string>{"glowing"});
+    REQUIRE(sword->parts.size() == 2);
+    CHECK(sword->parts[0] == GearPartInstance{"blade", "blade", "steel"});
+    CHECK(sword->parts[1] == GearPartInstance{"hilt", "hilt", "oak"});
+    CHECK(gearName(*sword, h.content->items) == "Glowing Steel Sword +2");
+    CHECK(h.pumpUntil(2.0, [&] { return done(a, "test_scripted"); }));
+
+    // abandon; unknown quests are script errors, unknown players aren't.
+    run("ab1 = bq.quests.abandon(me, 'test_visit_" + elsewhere + "'); ab2 = bq.quests.abandon(me, 'test_visit_" + elsewhere + "'); "
+        "gone = bq.quests.give(999999, 'test_scripted'); st = bq.quests.status(999999, 'test_scripted')");
+    CHECK(out["ab1"].get<bool>());
+    CHECK_FALSE(out["ab2"].get<bool>());
+    CHECK_FALSE(out["gone"].get<bool>());
+    CHECK(out["st"].get<std::string>() == "none");
+    CHECK(lua.runString("bq.quests.give(me, 'no_such_quest')", "test").has_value());
+    CHECK(lua.runString("bq.quests.setProgress(me, 'test_scripted', 4, 1)", "test").has_value());
+    CHECK(lua.runString("bq.quests.advance(me, 'test_bells', 0)", "test").has_value());
+    CHECK(h.pumpUntil(2.0, [&] { return !active(a, "test_visit_" + elsewhere); }));
+}
+
+TEST_CASE("quests over the network: party members nearby share the objectives that say so")
+{
+    Harness h(27272);
+    auto& a = h.addBot("Lead", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
+    auto& b = h.addBot("Mate", {-5.5f, 2.5f});
+    auto& c = h.addBot("Solo", {-7.5f, 2.5f}); // right there, but not in the party
+    REQUIRE(h.pumpUntil(10.0, [&] { return a.questLog() && b.questLog() && c.questLog() && h.server->vendors().size() == 2; }));
+    h.settle(0.5);
+    REQUIRE(h.act(a, net::ActionKind::PartyInvite, {}, {"mate"}).ok);
+    REQUIRE(h.pumpUntil(2.0, [&] { return b.partyInvite().has_value(); }));
+    REQUIRE(h.act(b, net::ActionKind::PartyRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(2.0, [&] { return a.party() && b.party() && a.party()->members.size() == 2; }));
+
+    script::ScriptHost& lua = *h.server->scripts();
+    lua.lua()["a"] = static_cast<double>(a.entityId());
+    lua.lua()["b"] = static_cast<double>(b.entityId());
+    lua.lua()["c"] = static_cast<double>(c.entityId());
+    for (const char* who : {"a", "b", "c"})
+        REQUIRE_FALSE(lua.runString(std::string("assert(bq.quests.give(") + who + ", 'test_party'))", "test").has_value());
+    REQUIRE(h.pumpUntil(2.0, [&] { return active(a, "test_party") && active(b, "test_party") && active(c, "test_party"); }));
+
+    // Lead reports both script steps and talks to a guard and to the trader.
+    REQUIRE_FALSE(lua.runString("assert(bq.quests.advance(a, 'test_shared')); assert(bq.quests.advance(a, 'test_mine'))", "test").has_value());
+    glm::vec3 me{0.0f};
+    for (const auto& p : h.server->players())
+        if (p.id == a.entityId()) me = p.position;
+    const net::NetId guard = h.server->spawnCreature("town_guard", me + glm::vec3(2.0f, 0.0f, 0.0f));
+    REQUIRE(guard);
+    h.server->combatantOf(guard)->npc = true;
+    h.settle(0.3);
+    REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(guard)}).ok);
+    net::NetId trader = 0;
+    for (net::NetId v : h.server->vendors())
+        if (const sim::Combatant* cc = h.server->combatantOf(v); cc && std::abs(cc->position.x + 6.5f) < 0.6f) trader = v;
+    REQUIRE(trader);
+    REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(trader)}).ok);
+
+    const std::vector<u16> lead{1, 1, 1, 1}, mate{1, 0, 1, 0}, solo{0, 0, 0, 0};
+    CHECK(h.pumpUntil(2.0, [&] { return active(a, "test_party")->progress == lead; }));
+    CHECK(h.pumpUntil(2.0, [&] { return active(b, "test_party")->progress == mate; })); // shared: the script step that says so, and talk
+    h.settle(0.3);
+    CHECK(active(c, "test_party")->progress == solo);
+
+    // Mate's own talk to the trader still counts for Mate.
+    REQUIRE(h.act(b, net::ActionKind::Talk, {static_cast<i32>(trader)}).ok);
+    CHECK(h.pumpUntil(2.0, [&] { return active(b, "test_party")->progress == std::vector<u16>{1, 0, 1, 1}; }));
 }

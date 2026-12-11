@@ -184,30 +184,34 @@ bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower
     return true;
 }
 
-bool StatusSet::remove(std::string_view id, EntityRef caster)
+bool StatusSet::remove(std::string_view id, EntityRef caster, std::vector<ActiveStatus>* gone)
 {
     const size_t before = m_active.size();
     std::erase_if(m_active, [&](const ActiveStatus& a)
     {
-        return a.def->id == id && (caster == 0 || a.caster == caster);
+        const bool go = a.def->id == id && (caster == 0 || a.caster == caster);
+        if (go && gone) gone->push_back(a);
+        return go;
     });
     if (m_active.size() == before) return false;
     ++m_version;
     return true;
 }
 
-size_t StatusSet::purge(bool harmful)
+size_t StatusSet::purge(bool harmful, std::vector<ActiveStatus>* gone)
 {
     const size_t before = m_active.size();
     std::erase_if(m_active, [&](const ActiveStatus& a)
     {
-        return a.def->harmful == harmful;
+        const bool go = a.def->harmful == harmful;
+        if (go && gone) gone->push_back(a);
+        return go;
     });
     if (m_active.size() != before) ++m_version;
     return before - m_active.size();
 }
 
-void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<const StatusDef*>& expired)
+void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<ActiveStatus>& expired)
 {
     bool changed = false;
     for (auto& a : m_active)
@@ -226,6 +230,7 @@ void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<co
                 t.heals = d.tickHeals;
                 t.type = d.tickType;
                 t.casterLevel = a.casterLevel;
+                t.stacks = a.stacks;
                 ticks.push_back(t);
                 a.nextTick += d.tickInterval;
             }
@@ -237,7 +242,7 @@ void StatusSet::update(double dt, std::vector<StatusTick>& ticks, std::vector<co
         const bool shieldGone = it->def->absorb + it->def->absorbCoeff > 0.0 && it->absorbLeft <= 1e-6;
         if (it->remaining <= 1e-9 || shieldGone)
         {
-            expired.push_back(it->def);
+            expired.push_back(*it);
             it = m_active.erase(it);
             changed = true;
         }
