@@ -21,6 +21,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstring>
+#include <format>
 #include <set>
 
 namespace bq::client
@@ -41,10 +42,10 @@ int barSlotForKey(int key)
 }
 constexpr i32 kStationReach = 4;       // matches the server
 constexpr i32 kStationLabelRange = 16; // debug labels (F1 overlay) for stations this close
-const char* const kStations[] = {"workbench", "forge", "runeforge"};
-// Debug labels: the crafting stations first (kStations order), then other placeable props.
-const char* const kLabelled[] = {"workbench", "forge", "runeforge", "campfire", "lantern"};
-constexpr int kCraftStations = static_cast<int>(std::size(kStations));
+// Stations of the fixed crafting actions (part, assemble, upgrade, affix); the recipes add their own.
+const char* const kActionStations[] = {"workbench", "forge", "runeforge"};
+// Debug labels also mark these placeables, which are stations only when a recipe names them.
+const char* const kLabelledProps[] = {"campfire", "lantern"};
 
 ImU32 toImColor(u32 rgba, float shade = 1.0f, u8 alpha = 255)
 {
@@ -296,6 +297,46 @@ void ClientApp::setBarSlot(int slot, BarKind kind, const std::string& id)
     sendAction(net::ActionKind::SetBarSlot, {slot}, {nameOf(kind), kind == BarKind::Empty ? std::string() : id});
 }
 
+std::vector<std::string> ClientApp::consumableLines(const StackItemDef& d) const
+{
+    std::vector<std::string> out;
+    if (!d.consumable) return out;
+    const ConsumableDef& c = *d.consumable;
+    std::string restores;
+    for (const auto& [amount, what] : {std::pair{c.heal, "health"}, std::pair{c.mana, "mana"}, std::pair{c.stamina, "stamina"}})
+        if (amount > 0.0) restores += (restores.empty() ? "" : ", ") + std::format("{:.0f} {}", amount, what);
+    if (!restores.empty()) out.push_back("  Restores " + restores);
+    for (const auto& id : c.applyStatus)
+    {
+        const StatusDef* s = m_content.combat.status(id);
+        std::string line = "  Grants " + (s ? s->name : id);
+        if (s && s->duration > 0.0) line += std::format(" ({:.0f} s)", s->duration);
+        if (s && !s->description.empty()) line += ": " + s->description;
+        out.push_back(std::move(line));
+    }
+    for (const auto& id : c.clearStatus)
+    {
+        const StatusDef* s = id == "harmful" ? nullptr : m_content.combat.status(id);
+        out.push_back("  Cures " + (id == "harmful" ? std::string("harmful effects") : s ? s->name :
+                                                                                           id));
+    }
+    if (c.castTime > 0.0) out.push_back(std::format("  Takes {:.0f} s; moving or being hit stops it", c.castTime));
+    if (c.when == ConsumableDef::When::OutOfCombat) out.push_back("  Not in combat");
+    else if (c.when == ConsumableDef::When::Combat) out.push_back("  Only in combat");
+    if (c.cooldown > 0.0)
+        out.push_back(std::format("  Cooldown {:.0f} s", c.cooldown) + (c.cooldownGroup != d.id ? " (shared: " + c.cooldownGroup + ")" : std::string()));
+    return out;
+}
+
+double ClientApp::itemCooldownLeft(const StackItemDef& d, double* total) const
+{
+    if (!d.consumable) return 0.0;
+    const auto it = m_game.cooldowns.find(itemCooldownHash(d.consumable->cooldownGroup));
+    if (it == m_game.cooldowns.end()) return 0.0;
+    if (total) *total = it->second.total;
+    return std::max(0.0, it->second.until - m_frameTime);
+}
+
 void ClientApp::useBarSlot(int slot, int key)
 {
     if (!m_game.bar || slot < 0 || slot >= kActionBarSlots) return;
@@ -304,6 +345,20 @@ void ClientApp::useBarSlot(int slot, int key)
     {
         const StackItemDef* d = m_content.items.item(s.id);
         if (!d) return;
+        if (d->consumable) // Stage 9: use one (the smallest stack, so partial stacks go first)
+        {
+            int best = -1;
+            u32 bestCount = 0;
+            for (int i = 0; i < kInventorySlots; ++i)
+                if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == s.id && st->variant.empty() && (best < 0 || st->count < bestCount))
+                {
+                    best = i;
+                    bestCount = st->count;
+                }
+            if (best < 0) toast("No " + d->name + " left", true);
+            else sendAction(net::ActionKind::UseItem, {best});
+            return;
+        }
         if (m_game.armedItem == s.id) m_game.armedItem.clear(); // pressing it again cancels
         else if (m_game.inv.count(s.id) == 0) toast("No " + d->name + " left", true);
         else m_game.armedItem = s.id;
@@ -377,7 +432,7 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
         }
         else if (const StackItemDef* d = db.item(s->item))
         {
-            static const char* kCats[] = {"Material", "Refined material", "Rune", "Placeable", "Item"};
+            static const char* kCats[] = {"Material", "Refined material", "Rune", "Placeable", "Item", "Consumable"};
             out.push_back(kCats[static_cast<int>(d->category)]);
             if (const MaterialDef* m = db.materialForItem(d->id)) out.push_back("  Crafting material: " + m->name + " (tier " + std::to_string(m->tier) + ")");
             if (const AffixDef* a = db.affix(d->affix))
@@ -389,6 +444,11 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
                     for (auto& line : m_uiScripts->callHookStrings(a->script, "tooltip", {})) out.push_back("    " + line);
             }
             if (d->category == ItemCategory::Prop) out.push_back("  Put it on the action bar to place it");
+            if (d->consumable)
+            {
+                for (auto& line : consumableLines(*d)) out.push_back(std::move(line));
+                out.push_back("  Double click to use, or put it on the action bar");
+            }
         }
     }
     else if (const auto* g = std::get_if<GearInstance>(&c))
@@ -396,6 +456,9 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
         const GearDef* gd = db.gear(g->gear);
         out.push_back(gearName(*g, db));
         if (gd) out.push_back(std::string(equipSlotName(equipIndexFor(gd->slot))) + (gd->tool.empty() ? "" : " - gathering tool (" + gd->tool + ")"));
+        if (m_content.config.durability.enabled) // Stage 9
+            out.push_back(g->broken() ? std::string("Broken: no stats or affixes until a smith repairs it") :
+                                        std::format("Durability {} / {}", g->durability, kMaxDurability));
         for (const auto& p : g->parts) out.push_back("  " + statLabel(p.slot) + ": " + db.displayName(p.part, p.material));
         out.push_back("Stats:");
         statLines(out, gearStats(*g, db));
@@ -482,11 +545,17 @@ void ClientApp::drawGameplayHud(const FrameView& view)
         m_game.nextStationScan = now + 0.5;
         m_game.nearbyStations.clear();
         m_game.stationCells.clear();
-        constexpr int kKinds = static_cast<int>(std::size(kLabelled));
-        std::array<std::optional<MaterialId>, kKinds> ids{};
-        for (int k = 0; k < kKinds; ++k)
-            if (auto id = m_content.blockRegistry.find(kLabelled[k])) ids[static_cast<size_t>(k)] = *id;
-        std::array<bool, kKinds> near{};
+        // Stations first, then the other labelled props.
+        std::vector<std::string> names(std::begin(kActionStations), std::end(kActionStations));
+        for (const auto& r : m_content.items.recipes())
+            if (!r.station.empty() && std::find(names.begin(), names.end(), r.station) == names.end()) names.push_back(r.station);
+        const size_t craftStations = names.size();
+        for (const char* n : kLabelledProps)
+            if (std::find(names.begin(), names.end(), n) == names.end()) names.emplace_back(n);
+        const size_t kinds = names.size();
+        std::vector<std::optional<MaterialId>> ids(kinds);
+        for (size_t k = 0; k < kinds; ++k) ids[k] = m_content.blockRegistry.find(names[k]);
+        std::vector<bool> near(kinds, false);
         const glm::vec3 c = m_player.position + glm::vec3(0.0f, 1.0f, 0.0f);
         const i32 cx = floorToInt(c.x), cy = floorToInt(c.y), cz = floorToInt(c.z);
         constexpr i32 r = kStationLabelRange;
@@ -495,17 +564,18 @@ void ClientApp::drawGameplayHud(const FrameView& view)
                 for (i32 x = cx - r; x <= cx + r; ++x)
                 {
                     const auto m = m_world->voxelAt(x, y, z).material();
-                    for (int k = 0; k < kKinds; ++k)
+                    for (size_t k = 0; k < kinds; ++k)
                     {
-                        if (!ids[static_cast<size_t>(k)] || m != *ids[static_cast<size_t>(k)]) continue;
-                        const bool inReach = k < kCraftStations && std::abs(x - cx) <= kStationReach && std::abs(y - cy) <= kStationReach &&
+                        if (!ids[k] || m != *ids[k]) continue;
+                        const bool station = k < craftStations;
+                        const bool inReach = station && std::abs(x - cx) <= kStationReach && std::abs(y - cy) <= kStationReach &&
                             std::abs(z - cz) <= kStationReach;
-                        near[static_cast<size_t>(k)] = near[static_cast<size_t>(k)] || inReach;
-                        m_game.stationCells.push_back({{x, y, z}, k, inReach});
+                        if (inReach) near[k] = true;
+                        m_game.stationCells.push_back({{x, y, z}, station, inReach});
                     }
                 }
-        for (int k = 0; k < kCraftStations; ++k)
-            if (near[static_cast<size_t>(k)]) m_game.nearbyStations.push_back(kStations[k]);
+        for (size_t k = 0; k < craftStations; ++k)
+            if (near[k]) m_game.nearbyStations.push_back(names[k]);
     }
     if (!m_online) m_game.stationCells.clear();
     if (m_uiScripts) m_uiScripts->pollHotReload();
@@ -528,8 +598,8 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             const ImVec2 ts = ImGui::CalcTextSize(text.c_str());
             const ImVec2 a{sx - ts.x * 0.5f - 4.0f, sy - ts.y - 2.0f};
             bg->AddRectFilled(a, {a.x + ts.x + 8.0f, a.y + ts.y + 4.0f}, IM_COL32(0, 0, 0, 150), 3.0f);
-            bg->AddText({a.x + 4.0f, a.y + 2.0f}, s.inReach ? IM_COL32(140, 255, 150, 255) : s.kind < kCraftStations ? IM_COL32(255, 225, 140, 255) :
-                                                                                                                       IM_COL32(225, 230, 240, 255),
+            bg->AddText({a.x + 4.0f, a.y + 2.0f}, s.inReach ? IM_COL32(140, 255, 150, 255) : s.station ? IM_COL32(255, 225, 140, 255) :
+                                                                                                         IM_COL32(225, 230, 240, 255),
                 text.c_str());
         }
     }

@@ -149,9 +149,11 @@ void GameServer::loadCharacter(Player& p)
         {
             // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
             p.inv = Inventory();
+            p.bank = Bank();
+            p.bank.setTabs(rec->bankTabs);
             for (const auto& [ref, content] : rec->inventory)
             {
-                if (!Inventory::valid(ref)) continue;
+                if (!Inventory::valid(ref) && !p.bank.isBank(ref)) continue;
                 if (const auto* st = std::get_if<ItemStack>(&content))
                 {
                     if (!m_content.items.item(st->item) && !m_content.items.part(st->item))
@@ -168,7 +170,11 @@ void GameServer::loadCharacter(Player& p)
                         continue;
                     }
                 }
-                p.inv.set(ref, content);
+                SlotContent c = content;
+                if (auto* g = std::get_if<GearInstance>(&c); g && !m_content.config.durability.enabled)
+                    g->durability = kMaxDurability; // durability is off on this server: nothing stays broken
+                if (Bank::isBankRef(ref)) p.bank.set(ref, std::move(c));
+                else p.inv.set(ref, std::move(c));
             }
             p.inventorySaved = true;
             p.stationsPending = false; // a returning character keeps what it has
@@ -227,6 +233,9 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
         if (!std::holds_alternative<std::monostate>(p.inv.at(ref))) r.inventory.emplace_back(ref, p.inv.at(ref));
     for (int i = 0; i < kEquipSlots; ++i)
         if (!std::holds_alternative<std::monostate>(p.inv.at(kEquipBase + i))) r.inventory.emplace_back(kEquipBase + i, p.inv.at(kEquipBase + i));
+    r.bankTabs = p.bank.tabs();
+    for (int i = 0; i < p.bank.slots(); ++i)
+        if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;
 }
 
@@ -344,6 +353,9 @@ void GameServer::sendCharacterState(Player& p)
     for (const AbilityDef* a : p.known) s.abilities.push_back(ItemDatabase::hashId(a->id));
     for (const auto& [a, until] : p.cooldownUntil)
         if (until > m_now) s.cooldowns.push_back({ItemDatabase::hashId(a->id), static_cast<f32>(until - m_now), static_cast<f32>(a->cooldown)});
+    for (const auto& [group, cd] : p.itemCooldownUntil) // Stage 9: consumable cooldown groups
+        if (cd.until > m_now)
+            s.cooldowns.push_back({itemCooldownHash(group), static_cast<f32>(cd.until - m_now), static_cast<f32>(cd.total)});
     s.globalCooldown = static_cast<f32>(std::max(0.0, p.gcdUntil - m_now));
     s.gold = p.gold;
     m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);

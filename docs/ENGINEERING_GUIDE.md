@@ -635,6 +635,7 @@ through the chest block's `loot.table`, and dungeons through `rewards`.
 { "id": "wolf_drops", "rolls_min": 1, "rolls_max": 2, "gold": [1, 4],
   "entries": [
     { "item": "wolf_pelt", "min": 1, "max": 2, "weight": 6 },
+    { "item": "raw_meat",  "min": 1, "max": 2, "weight": 4 },
     { "item": "hide",      "min": 1, "max": 1, "weight": 3 },
     { "item": "bone_dust", "min": 1, "max": 1, "weight": 1 }
   ] }
@@ -662,7 +663,9 @@ The other four are fixed rules that work for every part, gear template and mater
 | Upgrade | `forge` | +1 level (max 5), costs `2 + level` × the first part's material item |
 | Affix | `runeforge` | consumes a rune; ≤ 2 affixes, no duplicates, respects the affix's `slots` |
 
-A station must be within 4 blocks of the player. Recipes are always known: there are no recipe
+A station must be within 4 blocks of the player. Any block can be a station: name it in a
+recipe's `station` and both the server and the client's crafting screen treat it as one (a
+campfire cooks, an alchemy table brews). Recipes are always known: there are no recipe
 unlocks. The crafting screen (**C**) greys out what you can't make.
 
 **Example:** two wolf pelts make one wolf leather at a workbench.
@@ -735,13 +738,14 @@ refers to its slots by name. Adding parts to `accepts` is safe.
 | Field | Type | Default | Notes |
 |---|---|---|---|
 | `id`, `name` | string | name = id | |
-| `category` | `material`, `refined`, `rune`, `prop`, `misc` | `misc` | |
+| `category` | `material`, `refined`, `rune`, `prop`, `misc`, `consumable` | `misc` | |
 | `max_stack` | 1..999 | 64 | |
 | `color` | colour | | the slot colour |
 | `icon` | RPG Awesome name | `""` | without `ra-`; the list is `assets/ui/icons.json`; `test_ui` fails on a name the font lacks |
 | `value` | gold | by category | vendors' price base |
 | `affix` | affix id | | runes |
 | `place_block` | block name | | props |
+| `consumable` | object | | consumables (required for them, refused for the rest); fields in [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#consumables) |
 
 **`materials`**:
 
@@ -917,6 +921,9 @@ other statuses:
 - `sells`: `[{item, variant, count = 1, price = 0, stock = -1}]`, at most 48.
 - `buys`: item categories, from `material`, `refined`, `rune`, `prop`, `misc`, `part`, `gear`.
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
+- `repairs`: `true` lets it repair gear (Stage 9).
+- `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
+  sell and buy nothing.
 
 To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id as its tag.
 `--dev-vendors` puts every merchant at spawn. Prices and trading are covered in
@@ -1063,6 +1070,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `stamina` | | `sprint_per_second` 6, `climb_per_second` 12, `hang_per_second` 6 (0–1000), `recover_fraction` 0.2 (0–1) ([CLIMBING.md](CLIMBING.md#stamina-costs)) |
 | `wandering_mobs` | | `per_player` 6, `spawn_min` 28, `spawn_max` 64, `despawn` 112, `interval` 6, `town_margin` 48, `roam` 12, `cave_depth` 8 ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#wandering-mobs)) |
 | `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |
+| `bank` | | `tab_prices` [500, 2500]: gold for the 3rd and 4th bank tab (at most two prices; every character starts with two tabs) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)) |
+| `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
 | `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |

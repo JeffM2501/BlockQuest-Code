@@ -5,6 +5,7 @@
 //
 // One character per account; an account is a player name (case-insensitive) bound to the hash of
 // the client key that first used it.
+#include "bq/items/Bank.h"
 #include "bq/items/Inventory.h"
 #include "bq/persist/Database.h"
 
@@ -18,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 4; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests
+inline constexpr int kGameSchemaVersion = 5; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability
 
 struct AccountRecord
 {
@@ -41,7 +42,9 @@ struct CharacterRecord
     std::string lookJson;               // v3: AppearanceCatalog::serializeLookJson(); empty = default
     std::string questsJson;             // v4: QuestLog::toJson(); empty = no quests yet
     bool inventorySaved = false;        // false: imported from a Stage 4 file, give the starter kit
-    std::vector<std::pair<int, SlotContent>> inventory; // non-empty slots by ref
+    int bankTabs = kBankStartTabs;      // v5
+    // Non-empty slots by ref: bag, equipment, and the bank (kBankBase + index, same table).
+    std::vector<std::pair<int, SlotContent>> inventory;
 };
 
 // Lower-case ASCII: names compare without case.

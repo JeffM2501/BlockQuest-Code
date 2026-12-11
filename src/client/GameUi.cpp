@@ -211,6 +211,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     {
         updateHud(view, t);
         updateInventoryUi();
+        updateBankUi();
         updateCraftingUi();
         updateCharacterUi();
         updateDungeonUi(view, t);
@@ -221,7 +222,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     }
     else
     {
-        for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor",
+        for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
                  "party_invite", "duel", "player", "menu", "quest", "quests", "quest_tracker"})
             m_ui.show(s, false);
     }
@@ -242,6 +243,7 @@ void ClientApp::bindGameUi()
 {
     bindHud();
     bindInventoryUi();
+    bindBankUi();
     bindCraftingUi();
     bindCharacterUi();
     bindDungeonUi();
@@ -298,6 +300,8 @@ void ClientApp::fillSlot(ui::Node& slot, const SlotContent& c)
         }
         slot.image = modelIcon(key, parts);
         if (g->upgrade > 0) slot.badge = "+" + std::to_string(g->upgrade);
+        if (g->durability < kMaxDurability && m_content.config.durability.enabled) // Stage 9: worn gear shows how worn
+            slot.corner = g->broken() ? std::string("Broken") : std::to_string(g->durability) + "%";
     }
     for (size_t i = 0; i < label.size() && slot.text.size() < 2; ++i)
         if (i == 0 || label[i - 1] == ' ') slot.text += label[i];
@@ -372,10 +376,21 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     m_game.inv.set(kEquipBase + 6, gear("ring", {{"band", "band", "copper"}, {"gem", "gem_setting", "ruby"}}));
     m_game.inv.set(kEquipBase + 8, gear("amulet", {{"chain", "chain", "iron"}, {"pendant", "pendant", "sapphire"}}));
     m_game.inv.addGear(gear("bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}}));
+    // Stage 9: worn boots and a broken ring show their durability.
+    if (auto* boots = m_game.inv.gearAt(kEquipBase + 5)) boots->durability = 40;
+    if (auto* ring = m_game.inv.gearAt(kEquipBase + 6)) ring->durability = 0;
     m_game.inv.addGear(gear("staff", {{"shaft", "staff_shaft", "oak"}, {"focus", "focus_gem", "amethyst"}}));
     m_game.inv.addGear(gear("axe", {{"head", "axe_head", "iron"}, {"haft", "haft", "oak"}}));
     m_game.inv.addGear(gear("pickaxe", {{"head", "pick_head", "steel"}, {"haft", "haft", "oak"}}));
     m_game.bar = defaultActionBar(m_game.inv, m_content.items, {});
+    // A potion on the bar, part way through its cooldown (Stage 9: count and sweep).
+    for (auto& b : *m_game.bar)
+        if (b.kind == BarKind::Empty)
+        {
+            b = {BarKind::Item, "minor_healing_potion"};
+            m_game.cooldowns[itemCooldownHash("potion")] = {m_frameTime + 12.0, 30.0};
+            break;
+        }
     m_game.chat.push_back({net::ChatChannel::System, "", "", "Welcome to BlockQuest."});
     m_game.chat.push_back({net::ChatChannel::Say, "Watcher", "", "Hello there!"});
     m_game.chat.push_back({net::ChatChannel::Party, "Tester", "", "Ready for the crypt?"});
@@ -421,6 +436,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"character", {"character"}},
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
+        {"bank", {"bank", "inventory"}},
         {"quest", {"quest"}},
         {"quests", {"quests"}},
     };
@@ -448,12 +464,27 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             vs.items = {{ItemStack{"coal", "", 8}, 24, -1}, {ItemStack{"forge", "", 1}, 90, 3}};
             vs.buys = {"material", "refined"};
             vs.sellRate = 0.3f;
+            vs.repairRate = 0.25f;
             m_game.vendor = vs;
         }
         else
         {
             m_game.trade.reset();
             m_game.vendor.reset();
+        }
+        m_game.bank.reset();
+        if (name == "bank")
+        { // three tabs of four, a few things on the first, the next tab for 2500
+            net::BankState b;
+            b.banker = 9;
+            b.tabs = 3;
+            b.maxTabs = 4;
+            b.nextTabPrice = 2500;
+            b.slots = {{kBankBase + 0, ItemStack{"iron_ingot", "", 24}}, {kBankBase + 1, ItemStack{"coal", "", 60}},
+                {kBankBase + 2, ItemStack{"minor_healing_potion", "", 12}}, {kBankBase + 9, ItemStack{"amethyst_shard", "", 7}},
+                {kBankBase + 10, ItemStack{"rune_swift", "", 1}}, {kBankBase + 40, ItemStack{"leather", "", 8}}};
+            m_game.bank = b;
+            m_game.bankTab = 0;
         }
         // Quests: two under way (the tracker shows them on every shot), a guard with one to hand
         // in and one to offer, and the log.
@@ -477,6 +508,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {
             updateHud(view, 1.0);
             updateInventoryUi();
+            updateBankUi();
             updateCraftingUi();
             updateCharacterUi();
             updateDungeonUi(view, 1.0);

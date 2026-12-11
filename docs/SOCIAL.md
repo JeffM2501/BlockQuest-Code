@@ -123,8 +123,9 @@ An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guar
 `guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
 position; it has no window.
 
-`--dev-vendors` (Dev servers, on in `play_test.bat`) also puts both a few metres south-west of
-world spawn.
+`--dev-vendors` (Dev servers, on in `play_test.bat`) also puts both, and a banker (Stage 9), a
+few metres south-west of world spawn. Bankers stand in every adventurers' guild and mountain
+hold hall ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)).
 
 **What an NPC is:**
 - creatures with `"npc": true` have no AI;

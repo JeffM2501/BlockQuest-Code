@@ -154,6 +154,26 @@ void GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::v
     BQ_LOG_INFO("server", "{} at {:.0f}, {:.0f}, {:.0f}", v->name, at.x, at.y, at.z);
 }
 
+// Stage 9: dying wears every equipped piece; a piece that reaches 0 breaks and stops counting
+// (Inventory::equipped leaves it out) until a smith repairs it.
+void GameServer::wearOnDeath(Player& p)
+{
+    const auto& cfg = m_content.config.durability;
+    if (!cfg.enabled || cfg.deathLoss <= 0) return;
+    std::vector<std::string> broke;
+    for (int i = 0; i < kEquipSlots; ++i)
+    {
+        const GearInstance* g = p.inv.gearAt(kEquipBase + i);
+        if (!g || g->broken()) continue;
+        GearInstance worn = *g;
+        worn.durability = std::max(0, worn.durability - cfg.deathLoss);
+        if (worn.broken()) broke.push_back(gearName(worn, m_content.items));
+        p.inv.set(kEquipBase + i, std::move(worn));
+    }
+    p.statsDirty = true;
+    for (const auto& name : broke) message(p, "Your " + name + " broke. A smith can repair it.");
+}
+
 void GameServer::sendVendorStock(Player& p, net::NetId vendor)
 {
     net::VendorStock st;
@@ -172,6 +192,7 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         for (const auto& b : p.buyback) st.buyback.push_back({b.item, b.price});
         st.buys = def->buys;
         st.sellRate = static_cast<f32>(def->sellRate);
+        if (def->repairs && m_content.config.durability.enabled) st.repairRate = static_cast<f32>(m_content.config.durability.repairRate);
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
 }
@@ -342,12 +363,20 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
         case net::ActionKind::VendorBuy:
         case net::ActionKind::VendorSell:
         case net::ActionKind::VendorBuyback:
+        case net::ActionKind::VendorRepair:
         {
             const net::NetId vid = static_cast<net::NetId>(a.intAt(0));
             auto vit = m_vendors.find(vid);
             const Combatant* vc = combatantOf(vid);
             const VendorDef* def = vit != m_vendors.end() ? db.vendor(vit->second.vendor) : nullptr;
             if (!def || !vc || vc->realm != p.realm) return fail(a, "That's not a merchant");
+            if (def->bank)
+            { // a banker (Stage 9): opening it opens the bank; it sells nothing
+                if (a.kind != net::ActionKind::VendorOpen) return fail(a, "That's not a merchant");
+                net::PlayerAction open = a;
+                open.kind = net::ActionKind::BankOpen;
+                return runBankAction(p, open);
+            }
             if (glm::length(vc->position - p.sim.state.position) > kVendorRange) return fail(a, "Too far away");
             p.vendorOpen = vid;
             if (a.kind == net::ActionKind::VendorOpen)
@@ -410,6 +439,43 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (p.buyback.size() > net::kMaxBuyback) p.buyback.erase(p.buyback.begin());
                 result = std::format("Sold for {} gold", total);
             }
+            else if (a.kind == net::ActionKind::VendorRepair)
+            { // Stage 9: one piece, or everything worn and in the bag; all or nothing on gold
+                if (!def->repairs || !m_content.config.durability.enabled) return fail(a, def->name + " doesn't repair gear");
+                const double rate = m_content.config.durability.repairRate;
+                const int one = a.intAt(1, -1);
+                std::vector<int> refs;
+                if (one >= 0)
+                {
+                    if (!p.inv.gearAt(one)) return fail(a, "Pick a piece of gear");
+                    refs.push_back(one);
+                }
+                else
+                {
+                    for (int i = 0; i < kEquipSlots; ++i) refs.push_back(kEquipBase + i);
+                    for (int i = 0; i < kInventorySlots; ++i) refs.push_back(i);
+                }
+                u64 total = 0;
+                int pieces = 0;
+                for (int ref : refs)
+                    if (const GearInstance* g = p.inv.gearAt(ref); g && g->durability < kMaxDurability)
+                    {
+                        total += repairCost(db, *g, rate);
+                        ++pieces;
+                    }
+                if (pieces == 0) return fail(a, "Nothing needs repairing");
+                if (p.gold < total) return fail(a, std::format("You need {} gold", total));
+                takeGold(p, total);
+                for (int ref : refs)
+                    if (const GearInstance* g = p.inv.gearAt(ref); g && g->durability < kMaxDurability)
+                    {
+                        GearInstance fixed = *g;
+                        fixed.durability = kMaxDurability;
+                        p.inv.set(ref, std::move(fixed));
+                    }
+                p.statsDirty = true;
+                result = std::format("Repaired {} piece{} for {} gold", pieces, pieces == 1 ? "" : "s", total);
+            }
             else
             {
                 const int idx = a.intAt(1, -1);
@@ -439,7 +505,7 @@ void GameServer::tickEconomy(double now)
     if (m_cfg.devVendors && !m_devVendorsPlaced)
     {
         m_devVendorsPlaced = true;
-        const std::pair<const char*, glm::vec2> spots[] = {{"outpost_trader", {-6.5f, 4.5f}}, {"shrine_keeper", {-9.5f, 4.5f}}};
+        const std::pair<const char*, glm::vec2> spots[] = {{"outpost_trader", {-6.5f, 4.5f}}, {"shrine_keeper", {-9.5f, 4.5f}}, {"banker", {-12.5f, 4.5f}}};
         for (const auto& [id, xz] : spots)
             spawnVendor(realm(kOverworld), id, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
     }

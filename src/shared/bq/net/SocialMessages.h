@@ -106,6 +106,7 @@ struct VendorStock
     std::vector<VendorBuyback> buyback;
     std::vector<std::string> buys; // item categories it buys ("material", "gear", ...)
     f32 sellRate = 0.0f;
+    f32 repairRate = 0.0f;         // v16: > 0 = it repairs gear (game.json durability.repair_rate)
 };
 
 // S->C (reliable): your duel.

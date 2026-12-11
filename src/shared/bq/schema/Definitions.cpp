@@ -2,6 +2,7 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <set>
 
 namespace bq
@@ -155,6 +156,30 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             if (!bad.empty())
             {
                 if (error) *error = "game.json: wandering_mobs." + bad;
+                return std::nullopt;
+            }
+        }
+        if (j.contains("bank"))
+        {
+            const auto& b = j["bank"];
+            if (b.contains("tab_prices")) c.bankTabPrices = b["tab_prices"].get<std::vector<u64>>();
+            if (c.bankTabPrices.size() > 2 || std::any_of(c.bankTabPrices.begin(), c.bankTabPrices.end(), [](u64 v)
+            { return v == 0 || v > 1000000000ull; }))
+            {
+                if (error) *error = "game.json: bank.tab_prices: at most two prices, each 1 .. 1000000000 gold";
+                return std::nullopt;
+            }
+        }
+        if (j.contains("durability"))
+        {
+            const auto& d = j["durability"];
+            auto& m = c.durability;
+            m.enabled = d.value("enabled", m.enabled);
+            m.deathLoss = d.value("death_loss", m.deathLoss);
+            m.repairRate = d.value("repair_rate", m.repairRate);
+            if (m.deathLoss < 0 || m.deathLoss > 100 || !(m.repairRate >= 0.0 && m.repairRate <= 10.0))
+            {
+                if (error) *error = "game.json: durability.death_loss must be 0..100 and repair_rate 0..10";
                 return std::nullopt;
             }
         }

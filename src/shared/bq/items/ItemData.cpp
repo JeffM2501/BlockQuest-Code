@@ -7,6 +7,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <cctype>
 #include <set>
 
 namespace bq
@@ -37,6 +38,31 @@ const char* nameOf(MaterialCategory c)
         case MaterialCategory::Relic: return "relic";
     }
     return "?";
+}
+
+const char* nameOf(ItemCategory c)
+{
+    switch (c)
+    {
+        case ItemCategory::Material: return "material";
+        case ItemCategory::Refined: return "refined";
+        case ItemCategory::Rune: return "rune";
+        case ItemCategory::Prop: return "prop";
+        case ItemCategory::Misc: return "misc";
+        case ItemCategory::Consumable: return "consumable";
+    }
+    return "?";
+}
+
+u32 itemCooldownHash(std::string_view group) { return ItemDatabase::hashId("item:" + std::string(group)); }
+
+std::string stationPhrase(std::string_view block)
+{
+    std::string name(block);
+    std::replace(name.begin(), name.end(), '_', ' ');
+    if (name.empty()) return "a station";
+    const bool vowel = std::string_view("aeiou").find(static_cast<char>(std::tolower(static_cast<unsigned char>(name[0])))) != std::string_view::npos;
+    return (vowel ? "an " : "a ") + name;
 }
 
 bool PartDef::accepts(MaterialCategory c) const { return std::find(categories.begin(), categories.end(), c) != categories.end(); }
@@ -75,7 +101,40 @@ std::optional<ItemCategory> itemCategory(std::string_view s)
     if (s == "rune") return ItemCategory::Rune;
     if (s == "prop") return ItemCategory::Prop;
     if (s == "misc") return ItemCategory::Misc;
+    if (s == "consumable") return ItemCategory::Consumable;
     return std::nullopt;
+}
+
+std::vector<std::string> strings(const json& j, const char* key)
+{
+    std::vector<std::string> out;
+    if (j.contains(key) && j[key].is_array())
+        for (const auto& s : j[key]) out.push_back(s.get<std::string>());
+    return out;
+}
+
+// The `consumable` block of a consumable item. "" or the first thing wrong with it.
+std::string parseConsumable(const json& c, const std::string& itemId, ConsumableDef& d)
+{
+    if (!c.is_object()) return "consumable must be an object";
+    d.cooldownGroup = c.value("cooldown_group", itemId);
+    d.cooldown = c.value("cooldown", 0.0);
+    d.castTime = c.value("cast_time", 0.0);
+    const std::string when = c.value("use", std::string("any"));
+    if (when == "any") d.when = ConsumableDef::When::Any;
+    else if (when == "combat") d.when = ConsumableDef::When::Combat;
+    else if (when == "out_of_combat") d.when = ConsumableDef::When::OutOfCombat;
+    else return "use must be any, combat or out_of_combat";
+    d.heal = c.value("heal", 0.0);
+    d.mana = c.value("mana", 0.0);
+    d.stamina = c.value("stamina", 0.0);
+    d.applyStatus = strings(c, "apply_status");
+    d.clearStatus = strings(c, "clear_status");
+    if (d.cooldown < 0.0 || d.castTime < 0.0 || d.heal < 0.0 || d.mana < 0.0 || d.stamina < 0.0)
+        return "cooldown, cast_time, heal, mana and stamina can't be negative";
+    if (d.heal + d.mana + d.stamina <= 0.0 && d.applyStatus.empty() && d.clearStatus.empty())
+        return "does nothing (give it heal, mana, stamina, apply_status or clear_status)";
+    return {};
 }
 
 std::vector<ItemAmount> amounts(const json& j, const char* key)
@@ -220,8 +279,24 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.affix = i.value("affix", std::string());
             d.placeBlock = i.value("place_block", std::string());
             d.icon = i.value("icon", std::string());
-            static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4}; // material, refined, rune, prop, misc
+            static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4, 10}; // material, refined, rune, prop, misc, consumable
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
+            if (d.category == ItemCategory::Consumable)
+            {
+                ConsumableDef c;
+                const std::string why = i.contains("consumable") ? parseConsumable(i["consumable"], d.id, c) : "needs a consumable block";
+                if (!why.empty())
+                {
+                    err("item " + d.id + ": " + why);
+                    continue;
+                }
+                d.consumable = std::move(c);
+            }
+            else if (i.contains("consumable"))
+            {
+                err("item " + d.id + ": a consumable block needs \"category\": \"consumable\"");
+                continue;
+            }
             if (d.maxStack < 1 || d.maxStack > 999)
             {
                 err("item " + d.id + ": max_stack 1..999");
@@ -303,6 +378,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.name = v.value("name", d.id);
             d.creature = v.value("creature", std::string());
             d.sellRate = v.value("sell_rate", d.sellRate);
+            d.bank = v.value("bank", false);
+            d.repairs = v.value("repairs", false);
             d.markup = v.value("markup", d.markup);
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
             for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
@@ -319,6 +396,11 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0)
             {
                 err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate 0..1 and markup > 0");
+                continue;
+            }
+            if (d.bank && (!d.sells.empty() || !d.buys.empty()))
+            {
+                err("vendor " + d.id + ": a banker (\"bank\": true) sells and buys nothing");
                 continue;
             }
             m_vendors.push_back(std::move(d));
@@ -385,7 +467,7 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         }
     }
     std::set<std::string> vendorIds;
-    static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "part", "gear"};
+    static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "consumable", "part", "gear"};
     for (const auto& v : m_vendors)
     {
         if (!vendorIds.insert(v.id).second) errors.push_back("vendor '" + v.id + "': duplicate id");

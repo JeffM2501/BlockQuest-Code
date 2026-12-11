@@ -1,6 +1,7 @@
 #include "bq/items/Inventory.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace bq
 {
@@ -205,7 +206,7 @@ std::vector<const GearInstance*> Inventory::equipped() const
 {
     std::vector<const GearInstance*> out;
     for (const auto& e : m_equip)
-        if (const auto* g = std::get_if<GearInstance>(&e)) out.push_back(g);
+        if (const auto* g = std::get_if<GearInstance>(&e); g && !g->broken()) out.push_back(g);
     return out;
 }
 
@@ -239,6 +240,14 @@ u32 itemValue(const ItemDatabase& db, const SlotContent& c)
     return 0;
 }
 
+u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate)
+{
+    const int lost = std::clamp(kMaxDurability - g.durability, 0, kMaxDurability);
+    if (lost == 0) return 0;
+    const double cost = itemValue(db, g) * (static_cast<double>(lost) / kMaxDurability) * rate;
+    return std::max<u32>(1, static_cast<u32>(std::ceil(cost)));
+}
+
 std::string gearName(const GearInstance& g, const ItemDatabase& db)
 {
     const GearDef* gd = db.gear(g.gear);
@@ -259,8 +268,7 @@ std::string tradeCategory(const ItemDatabase& db, const SlotContent& c)
     if (!st->variant.empty()) return "part";
     const StackItemDef* d = db.item(st->item);
     if (!d) return {};
-    static const char* kNames[] = {"material", "refined", "rune", "prop", "misc"};
-    return kNames[static_cast<int>(d->category)];
+    return nameOf(d->category);
 }
 
 } // namespace bq

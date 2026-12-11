@@ -422,7 +422,7 @@ TEST_CASE("Social loopback: merchants buy, sell and buy back for gold")
     auto& a = h.addBot("Shopper", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
     REQUIRE(h.connectAll());
     REQUIRE(h.pumpUntil(5.0, [&]
-    { return h.server->vendors().size() == 2; }));
+    { return h.server->vendors().size() == 3; }));
     net::NetId trader = 0;
     for (net::NetId v : h.server->vendors())
         if (const sim::Combatant* c = h.server->combatantOf(v); c && std::abs(c->position.x + 6.5f) < 0.6f) trader = v;

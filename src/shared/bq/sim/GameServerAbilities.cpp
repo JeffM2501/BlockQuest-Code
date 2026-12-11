@@ -158,6 +158,7 @@ std::string GameServer::castBlocker(Player& p, const AbilityDef& a) const
     if (c->statuses.stunned()) return "You are stunned";
     if (c->statuses.silenced() && (a.damageType == DamageType::Magic || a.heals || a.resource == ResourceKind::Mana)) return "You are silenced";
     if (p.cast.ability) return "Already casting";
+    if (p.use.active) return "You're using an item"; // Stage 9 consumable with a cast time
     if (a.globalCooldown && m_now < p.gcdUntil) return "Not ready yet";
     if (auto it = p.cooldownUntil.find(&a); it != p.cooldownUntil.end() && m_now < it->second) return a.name + " isn't ready yet";
     if (!hasWeaponFor(p.inv, m_content.items, a.weapon))

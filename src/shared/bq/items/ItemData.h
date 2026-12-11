@@ -90,7 +90,27 @@ struct GearDef
     std::string icon;   // RPG Awesome icon name for slots; empty = initials
 };
 
-enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc };
+enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc, Consumable }; // consumable: Stage 9
+const char* nameOf(ItemCategory c); // "material", "refined", "rune", "prop", "misc", "consumable"
+
+// What using a consumable does (Stage 9; docs/ITEMS_AND_CRAFTING.md#consumables).
+struct ConsumableDef
+{
+    enum class When : u8 { Any, Combat, OutOfCombat };
+    std::string cooldownGroup;            // items in one group share a cooldown (default: the item id)
+    double cooldown = 0.0;                // seconds
+    double castTime = 0.0;                // seconds standing still (moving or taking damage interrupts)
+    When when = When::Any;
+    double heal = 0.0, mana = 0.0, stamina = 0.0;
+    std::vector<std::string> applyStatus; // status ids applied to the user
+    std::vector<std::string> clearStatus; // status ids removed; "harmful" = every harmful status
+};
+// The id a consumable cooldown group travels under in CharacterState.cooldowns (next to ability
+// hashes): the hash of "item:<group>".
+u32 itemCooldownHash(std::string_view group);
+// A station block name for messages, with its article: "alchemy_table" -> "an alchemy table".
+std::string stationPhrase(std::string_view block);
+
 struct StackItemDef
 {
     std::string id, name;
@@ -101,6 +121,7 @@ struct StackItemDef
     std::string placeBlock; // props: the block they place
     u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
     std::string icon;       // RPG Awesome icon name for slots; empty = initials
+    std::optional<ConsumableDef> consumable; // set for (and only for) ItemCategory::Consumable
 };
 
 struct AffixDef
@@ -158,6 +179,8 @@ struct VendorDef
     double sellRate = 0.25;        // what it pays, as a fraction of value
     double markup = 1.0;
     double restockSeconds = 300.0;
+    bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop
+    bool repairs = false; // Stage 9: repairs gear (smiths)
 };
 
 class ItemDatabase

@@ -198,7 +198,7 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 | `PartyState` | 62 | Control, members | `u32 partyId (0 = none), u8 n (≤5), n × {str name, u16 entity, u8 flags (online, leader, inDungeon), u8 level, u32 class, u8 health}`; exactly one leader |
 | `PartyInvite` | 63 | Control, invitee | `str from` |
 | `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × {u8 bag slot, u16 count (0 = all)} (yours only; the count since v9), u8 accepted` |
-| `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1)` |
+| `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1), f32 repairRate (0..10, 0 = doesn't repair; v16)` |
 | `DuelState` | 66 | Control, duellists | `u8 phase (none, incoming, outgoing, countdown, active), str opponent, u16 opponentEntity, f32 centre[3], f32 radius, f32 timeLeft` |
 | `WorldTime` | 67 | Control, everyone (v12) | `f32 hour (0..24), f32 dayMinutes (real minutes per day, 0 = stopped)`: on joining and when the clock jumps; clients run the clock between ([TOWNS.md](TOWNS.md#day-and-night)) |
 
@@ -215,6 +215,23 @@ from the last `QuestOffer` the server sent, while its giver is still in reach.
 |---|---|---|---|
 | `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress}, u16 d (≤4096), d × str id`: the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
 | `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries = close the dialog |
+
+### Bank messages (v16)
+
+The personal bank (Stage 9; [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)). Bank slot
+refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs the window open.
+
+| Action | Id | Ints |
+|---|---|---|
+| BankOpen | 110 | banker entity (`VendorOpen` / `Talk` on a banker does the same) |
+| BankMove | 111 | from ref, to ref, count (0 = all): bag ↔ bank or within the bank; splits, merges and swaps like `Move` |
+| BankBuyTab | 112 | — (the next tab, for `game.json` `bank.tab_prices`) |
+| BankClose | 113 | — |
+| BankDeposit | 114 | bag slot: tops up bank stacks of the same kind, then the first empty bank slot |
+
+| Type | Id | Channel | Payload |
+|---|---|---|---|
+| `BankState` | 72 | Control, owner | `u16 banker (0 = window closed), u8 tabs, u8 maxTabs (≤4), u32 nextTabPrice (0 = none left), u16 n (≤ tabs × 36), n × {u16 index, slot content}`: the whole bank, on opening and after every change |
 
 ## Handshake flow
 
@@ -262,6 +279,8 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_persistence_loopback.cpp` | names claimed by key (`NameTaken`, `AlreadyOnline`); progress over a server restart |
 | `test_social_loopback.cpp` | v8 round trips and malformed packets, chat cleaning; chat, parties, trades, merchants and duels over ENet |
 | `test_quests.cpp`, `test_quest_loopback.cpp` | v15 round trips and malformed packets; talking, accepting, progress, handing in, reading an item and abandoning over ENet |
+| `test_durability.cpp` | gear durability on the wire and `repairRate` round trips; wear on death, breaking and repairs over ENet |
+| `test_bank.cpp` | v16 round trip and a slot past the tabs refused; opening, deposits, withdrawals, tab purchases and closing over ENet; the bank over a server restart |
 
 ## Version history
 
@@ -280,3 +299,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 12 | towns | `WorldTime` (67): the day and night clock |
 | 13 | auto-climb | `kEntityAutoClimb` (entity flags 1 << 7): a climb started by walking into a low wall ([CLIMBING.md](CLIMBING.md#auto-climb-low-walls)) |
 | 15 | quests | `QuestLogState` (70), `QuestOffer` (71); actions `Talk` (25), `UseItem` (26), `QuestAccept` / `QuestComplete` / `QuestAbandon` (100-102) ([QUESTS.md](QUESTS.md)) |
+| 16 | 9 | the personal bank: `BankState` (72); actions `BankOpen` / `BankMove` / `BankBuyTab` / `BankClose` / `BankDeposit` (110-114). Gear durability: a `u8` (0-100) at the end of gear slot contents; `f32 repairRate` at the end of `VendorStock`; action `VendorRepair` (74: vendor, gear ref or -1 for all) |

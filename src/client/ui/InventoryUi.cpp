@@ -21,14 +21,15 @@ namespace
 constexpr int kDoll[3][3] = {{8, 2, 6}, {0, 3, 1}, {7, 4, 5}};
 constexpr int kBagColumns = 9;
 
-int refOf(const ui::Node& n)
+} // namespace
+
+int ClientApp::inventoryRefOf(const ui::Node& n)
 {
     const auto dot = n.id.find('.');
     if (dot == std::string::npos) return -1;
     const std::string kind = n.id.substr(0, dot);
-    return kind == "bag" || kind == "equip" ? std::stoi(n.id.substr(dot + 1)) : -1;
+    return kind == "bag" || kind == "equip" || kind == "bank" ? std::stoi(n.id.substr(dot + 1)) : -1;
 }
-} // namespace
 
 void ClientApp::bindInventoryUi()
 {
@@ -46,9 +47,17 @@ void ClientApp::bindInventoryUi()
         s->user = ref;
         s->onDrop = [this, ref](ui::Node& from)
         {
-            const int src = refOf(from);
+            const int src = inventoryRefOf(from);
             if (src < 0 || src == ref) return;
-            if (Inventory::isBag(src) && Inventory::isBag(ref))
+            if (Bank::isBankRef(src))
+            { // out of the open bank (Stage 9)
+                if (!Inventory::isBag(ref)) return;
+                u32 n = 0;
+                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                    if (const auto* st = std::get_if<ItemStack>(&bankAt(src))) n = std::max<u32>(1, st->count / 2);
+                sendAction(net::ActionKind::BankMove, {src, ref, static_cast<i32>(n)});
+            }
+            else if (Inventory::isBag(src) && Inventory::isBag(ref))
             {
                 u32 n = 0;
                 if (SDL_GetModState() & SDL_KMOD_SHIFT)
@@ -60,10 +69,17 @@ void ClientApp::bindInventoryUi()
         };
         s->onDoubleClick = [this, ref]
         {
+            if (m_game.bank && Inventory::isBag(ref))
+            { // the bank is open: double click deposits (Stage 9)
+                if (!std::holds_alternative<std::monostate>(m_game.inv.at(ref))) sendAction(net::ActionKind::BankDeposit, {ref});
+                return;
+            }
             if (Inventory::isEquip(ref)) sendAction(net::ActionKind::Unequip, {ref});
             else if (std::holds_alternative<GearInstance>(m_game.inv.at(ref))) sendAction(net::ActionKind::Equip, {ref});
             else if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(ref)); st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty())
                 sendAction(net::ActionKind::UseItem, {ref}); // a letter: read it
+            else if (const auto* sd = st ? m_content.items.item(st->item) : nullptr; sd && sd->consumable)
+                sendAction(net::ActionKind::UseItem, {ref}); // a potion or food: use it
         };
         s->onRightClick = [this, ref]
         {
@@ -80,7 +96,7 @@ void ClientApp::bindInventoryUi()
             {
                 const auto* st = std::get_if<ItemStack>(&c);
                 const StackItemDef* sd = st ? db.item(st->item) : nullptr;
-                if (sd && sd->category == ItemCategory::Prop && m_game.bar)
+                if (sd && (sd->category == ItemCategory::Prop || sd->consumable) && m_game.bar)
                 {
                     const ActionBar& bar = *m_game.bar;
                     const bool onBar = std::find(bar.begin(), bar.end(), BarSlot{BarKind::Item, sd->id}) != bar.end();
@@ -91,11 +107,15 @@ void ClientApp::bindInventoryUi()
                         !onBar && free >= 0 ? std::function<void()>([this, free, id = sd->id]
                     { setBarSlot(free, BarKind::Item, id); }) :
                                               nullptr);
-                    items.emplace_back("Place", [this, id = sd->id]
+                    if (sd->category == ItemCategory::Prop) items.emplace_back("Place", [this, id = sd->id]
                     {
                         m_game.armedItem = id;
                     });
                 }
+                if (sd && sd->consumable) items.emplace_back("Use", [this, ref]
+                {
+                    sendAction(net::ActionKind::UseItem, {ref});
+                });
                 if (st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty()) items.emplace_back("Read", [this, ref]
                 {
                     sendAction(net::ActionKind::UseItem, {ref});
@@ -113,6 +133,15 @@ void ClientApp::bindInventoryUi()
                     { sendAction(net::ActionKind::Move, {ref, free, static_cast<i32>(n)}); }) :
                                                                   nullptr);
                 }
+                if (const auto* g = std::get_if<GearInstance>(&c); g && m_game.vendor && m_game.vendor->repairRate > 0.0f && g->durability < kMaxDurability)
+                    items.emplace_back(std::format("Repair ({} g)", repairCost(db, *g, m_game.vendor->repairRate)), [this, ref]
+                    {
+                        if (m_game.vendor) sendAction(net::ActionKind::VendorRepair, {static_cast<i32>(m_game.vendor->vendor), ref});
+                    });
+                if (m_game.bank) items.emplace_back("Deposit in bank", [this, ref]
+                {
+                    sendAction(net::ActionKind::BankDeposit, {ref});
+                });
                 // While a merchant's window is open, selling is one click away.
                 if (m_game.vendor)
                 {
@@ -164,7 +193,7 @@ void ClientApp::bindInventoryUi()
     if (ui::Node* bin = root->find("inv.discard"))
         bin->onDrop = [this](ui::Node& from)
         {
-            if (const int ref = refOf(from); ref >= 0) sendAction(net::ActionKind::Discard, {ref, 0});
+            if (const int ref = inventoryRefOf(from); Inventory::valid(ref)) sendAction(net::ActionKind::Discard, {ref, 0});
         };
 }
 

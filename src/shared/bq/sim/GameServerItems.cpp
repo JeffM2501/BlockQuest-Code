@@ -41,11 +41,13 @@ std::vector<ItemStack> demoStarterKit()
 {
     // Placeables first, so the default action bar lists them in this order.
     return {{"workbench", {}, 1}, {"forge", {}, 1}, {"runeforge", {}, 1}, {"campfire_kit", {}, 2},
-        {"lantern_kit", {}, 2},
+        {"lantern_kit", {}, 2}, {"alchemy_table", {}, 1},
         {"oak_log", {}, 16}, {"pine_log", {}, 8}, {"iron_ore", {}, 24}, {"copper_ore", {}, 12},
         {"coal", {}, 32}, {"clay", {}, 8}, {"hide", {}, 8}, {"flax", {}, 6},
         {"amethyst_shard", {}, 8}, {"sapphire", {}, 2}, {"ruby", {}, 2},
-        {"rune_swift", {}, 1}, {"rune_glowing", {}, 1}};
+        {"rune_swift", {}, 1}, {"rune_glowing", {}, 1},
+        {"minor_healing_potion", {}, 5}, {"linen_bandage", {}, 5}, {"cooked_meat", {}, 5}, // Stage 9 consumables
+        {"raw_meat", {}, 4}, {"apple", {}, 4}, {"wildflower", {}, 8}, {"clay_vial", {}, 4}};
 }
 
 void GameServer::initGameplay()
@@ -163,11 +165,10 @@ void GameServer::bindScriptApi()
         sol::state_view L(s);
         const StackItemDef* d = db.item(id);
         if (!d) return sol::make_object(L, sol::lua_nil);
-        static const char* kCats[] = {"material", "refined", "rune", "prop", "misc"};
         sol::table t = L.create_table();
         t["id"] = d->id;
         t["name"] = d->name;
-        t["category"] = kCats[static_cast<int>(d->category)];
+        t["category"] = nameOf(d->category);
         t["max_stack"] = d->maxStack;
         return t;
     });
@@ -244,7 +245,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
     {
         if (nearStation(p, block)) return {};
         const auto id = m_content.blockRegistry.find(block);
-        return "needs a " + (id ? block : std::string("station")) + " within " + std::to_string(kStationReach) + " blocks";
+        return "needs " + stationPhrase(id ? block : std::string()) + " within " + std::to_string(kStationReach) + " blocks";
     };
 
     switch (a.kind)
@@ -429,9 +430,18 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::VendorBuy:
         case net::ActionKind::VendorSell:
         case net::ActionKind::VendorBuyback:
+        case net::ActionKind::VendorRepair:
             return runEconomyAction(p, a);
-        case net::ActionKind::Talk:
+        case net::ActionKind::BankOpen:
+        case net::ActionKind::BankMove:
+        case net::ActionKind::BankBuyTab:
+        case net::ActionKind::BankClose:
+        case net::ActionKind::BankDeposit:
+            return runBankAction(p, a);
         case net::ActionKind::UseItem:
+            if (auto r = useConsumable(p, a)) return *r;
+            return runQuestAction(p, a);
+        case net::ActionKind::Talk:
         case net::ActionKind::QuestAccept:
         case net::ActionKind::QuestComplete:
         case net::ActionKind::QuestAbandon:

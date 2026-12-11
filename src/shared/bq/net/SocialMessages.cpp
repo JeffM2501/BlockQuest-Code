@@ -310,6 +310,7 @@ Packet encode(const VendorStock& m)
     w.u8v(static_cast<u8>(nc));
     for (size_t i = 0; i < nc; ++i) w.str(m.buys[i].substr(0, 32));
     w.f32v(m.sellRate);
+    w.f32v(m.repairRate); // v16
     return p;
 }
 
@@ -347,7 +348,10 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
         if (c.size() > 32) return std::nullopt;
     }
     m.sellRate = r->f32v();
-    if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f) return std::nullopt;
+    m.repairRate = r->f32v();
+    if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f || !finite(m.repairRate) ||
+        m.repairRate < 0.0f || m.repairRate > 10.0f)
+        return std::nullopt;
     return m;
 }
 

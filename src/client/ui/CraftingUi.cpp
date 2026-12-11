@@ -84,7 +84,7 @@ void ClientApp::updateCraftingUi()
     };
     auto stationNote = [&](ui::Node& col, const std::string& station)
     {
-        if (!station.empty() && !stationNearby(station)) col.add(uih::label("Needs a " + station + " nearby", "bad"));
+        if (!station.empty() && !stationNearby(station)) col.add(uih::label("Needs " + stationPhrase(station) + " nearby", "bad"));
     };
     auto choice = [&](const std::string& text, bool on, std::function<void()> f)
     {

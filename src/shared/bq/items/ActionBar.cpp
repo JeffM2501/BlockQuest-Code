@@ -67,7 +67,8 @@ std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db, const Comb
         {
             const StackItemDef* d = db.item(s.id);
             if (!d) return "unknown item '" + s.id + "'";
-            if (d->category != ItemCategory::Prop) return d->name + " can't go on the action bar (only placeable items)";
+            if (d->category != ItemCategory::Prop && d->category != ItemCategory::Consumable)
+                return d->name + " can't go on the action bar (only placeable items and consumables)";
             return {};
         }
         case BarKind::Ability:

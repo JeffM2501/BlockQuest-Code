@@ -121,6 +121,7 @@ public:
     const std::optional<net::PartyInvite>& partyInvite() const { return m_partyInvite; }
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
+    const std::optional<net::BankState>& bank() const { return m_bank; } // while the bank window is open
     const net::DuelState& duel() const { return m_duel; }
     const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
     const std::optional<net::QuestLogState>& questLog() const { return m_questLog; }  // docs/QUESTS.md
@@ -197,6 +198,7 @@ private:
     std::optional<net::PartyInvite> m_partyInvite;
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;
+    std::optional<net::BankState> m_bank;
     net::DuelState m_duel;
     std::optional<net::WorldTime> m_worldTime;
     std::optional<net::QuestLogState> m_questLog;

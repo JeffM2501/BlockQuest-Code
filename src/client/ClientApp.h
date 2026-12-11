@@ -166,6 +166,9 @@ private:
     void onGameplayKeyUp(int key);
     void onGameplayMouse(int button);
     std::vector<std::string> describeSlot(const SlotContent& c);
+    // What a consumable does, for tooltips ("  Restores 60 health", "  Cooldown 30 s (potion)").
+    std::vector<std::string> consumableLines(const StackItemDef& d) const;
+    double itemCooldownLeft(const StackItemDef& d, double* total = nullptr) const; // 0 = ready
     bool stationNearby(const std::string& block) const;
     void onGameplayKey(int key);
     // Action bar (ADR-0015): the server owns the layout; these run its buttons and send edits.
@@ -236,6 +239,14 @@ private:
     void drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r);
     void bindSocialUi();
     void updateSocialUi(const FrameView& view, double t);
+    // The bank window (ui/BankUi.cpp; Stage 9).
+    void bindBankUi();
+    void updateBankUi();
+    void closeBankWindow();
+    u32 repairAllCost(double rate) const; // Stage 9: gold to repair every worn and carried piece (0: nothing to do)
+    const SlotContent& bankAt(int ref) const;     // the open bank's slot (empty if none)
+    int bagSlotFor(const SlotContent& c) const;    // where a withdrawal goes (-1: bag full)
+    static int inventoryRefOf(const ui::Node& n); // the ref of a bag, equipment or bank slot node (-1: none)
     // Quests (ui/QuestUi.cpp): the giver's dialog, the log (J) and the tracker.
     void bindQuestUi();
     void updateQuestUi();
@@ -491,7 +502,7 @@ private:
         bool showCharacter = false;
         bool classPickerDismissed = false;
         // Station blocks within kStationLabelRange (debug labels while the overlay is on).
-        struct StationSeen { glm::ivec3 cell; int kind; bool inReach; };
+        struct StationSeen { glm::ivec3 cell; bool station; bool inReach; };
         std::vector<StationSeen> stationCells;
         // Stage 5 dungeons.
         net::RealmGate gate;              // drops old-realm traffic still in flight after a realm change
@@ -523,6 +534,8 @@ private:
         std::vector<u32> tradeCounts;     // of each (0 = the whole stack)
         std::optional<net::VendorStock> vendor;
         int vendorTab = 0;
+        std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
+        int bankTab = 0;
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
         // Quests (QuestUi.cpp; docs/QUESTS.md).

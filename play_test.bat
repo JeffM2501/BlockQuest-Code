@@ -1,6 +1,6 @@
 @echo off
 rem Play test: builds Dev (incremental), starts a local server in its own window, then a client.
-rem A workbench, forge and runeforge appear a few metres ahead of you (north) when you join.
+rem A workbench, forge, runeforge, campfire and alchemy table appear a few metres ahead of you (north).
 rem Stage 4: a combat arena (training dummies, brutes) is a little east of spawn; Dev commands are
 rem on (F3 Debug window: levels, class reset, spawn creatures).
 rem Stage 5: a portal to the Sunken Crypt stands a few metres north-west of spawn (walk into it;
@@ -8,6 +8,8 @@ rem a second client that steps in within 10 s joins you). Camps and ruins have c
 rem Stage 6A: progress is saved in cache\server\world_<seed> (stop the server and start it again:
 rem you keep everything). Two merchants stand a few metres south-west of spawn. Enter opens chat.
 rem Stage 6B: the screens are the new game UI (assets\ui; edit theme.json while playing to restyle).
+rem Stage 9: a campfire and an alchemy table join the stations; a Banker stands with the merchants.
+rem   New characters get potions, bandages, food and ingredients (docs\stages\STAGE_9_PLAYTEST.md).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself

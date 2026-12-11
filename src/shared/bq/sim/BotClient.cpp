@@ -137,6 +137,13 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::TradeState:
             if (auto m = net::decodeTradeState(p)) m_trade = std::move(*m);
             break;
+        case net::MessageType::BankState:
+            if (auto m = net::decodeBankState(p))
+            {
+                if (m->banker == 0) m_bank.reset();
+                else m_bank = std::move(*m);
+            }
+            break;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {

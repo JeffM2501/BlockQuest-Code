@@ -31,6 +31,8 @@ struct GearPartInstance
     friend bool operator==(const GearPartInstance&, const GearPartInstance&) = default;
 };
 
+inline constexpr int kMaxDurability = 100; // Stage 9: gear wears from this down to 0 (broken)
+
 struct GearInstance
 {
     u64 uid = 0;
@@ -38,6 +40,8 @@ struct GearInstance
     std::vector<GearPartInstance> parts;
     std::vector<std::string> affixes; // at most kMaxAffixes
     i32 upgrade = 0;                  // 0..kMaxUpgrade
+    i32 durability = kMaxDurability;  // Stage 9: 0..kMaxDurability; 0 = broken (no stats, affixes or hooks)
+    bool broken() const { return durability <= 0; }
     friend bool operator==(const GearInstance&, const GearInstance&) = default;
 };
 
@@ -52,6 +56,9 @@ inline constexpr int kMaxUpgrade = 5;
 // Gold value of one unit of a slot's contents (gear: its parts, upgrades and affixes), and the
 // category vendor "buys" lists match (material, refined, rune, prop, misc, part, gear). Stage 6A.
 u32 itemValue(const ItemDatabase& db, const SlotContent& c);
+// Gold to bring a piece back to full durability: its value x the share it has lost x rate (at
+// least 1 when anything is missing). Stage 9, game.json durability.repair_rate.
+u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate);
 // "Swift Steel Sword +1": affixes, the first part's material, the template's name, the upgrade.
 std::string gearName(const GearInstance& g, const ItemDatabase& db);
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
@@ -87,6 +94,8 @@ public:
     std::string equip(int from, const ItemDatabase& db);
     std::string unequip(int equipRef);
 
+    // Equipped gear that works: broken pieces (durability 0) are left out, so they give no stats,
+    // affixes, glow or hooks. They still show on the character (appearanceOf uses gearAt).
     std::vector<const GearInstance*> equipped() const;
     const GearInstance* gearAt(int ref) const;
     GearInstance* gearAt(int ref);

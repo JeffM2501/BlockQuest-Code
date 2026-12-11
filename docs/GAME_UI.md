@@ -2,7 +2,7 @@
 
 Everything the player sees on screen is drawn by BlockQuest's own UI kit through SDL_GPU (ADR-0025):
 - the HUD, minimap, action bar, inventory, crafting, character, abilities, chat, party, trade,
-  merchant, dungeon and duel screens.
+  merchant, bank (Stage 9), dungeon and duel screens.
 
 Dear ImGui stays for the developer tools: the F1 stats strip, the F3 Debug window (with the Dev
 commands, which left the Character screen), debug labels, the
@@ -13,8 +13,8 @@ world-space rings and markers.
   JSON loading and the draw list. Unit-tested and usable offline.
 - `src/client/GameUi.cpp`: SDL input in, hot reload, scaling, remembered window positions,
   `--ui-screenshot`.
-- `src/client/ui/*.cpp`: one file per group of screens (HUD, inventory, crafting, character,
-  dungeon, social) that binds the screens to the game state.
+- `src/client/ui/*.cpp`: one file per group of screens (HUD, inventory, bank, crafting,
+  character, dungeon, social) that binds the screens to the game state.
 - `src/client/gpu/Renderer.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload, scissored
   draws.
 - `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.

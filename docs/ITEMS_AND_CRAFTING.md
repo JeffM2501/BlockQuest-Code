@@ -24,7 +24,7 @@ An overview of the sections (full field tables in the guide):
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
 | `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon`, `model` and `socket` (Stage 7) |
 | `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script`, `icon` |
-| `items` | stackable items | `category` (material, refined, rune, prop, misc), `max_stack`, `color`, `affix` (runes), `place_block` (props), `value` (gold; Stage 6A, defaults by category), `icon` |
+| `items` | stackable items | `category` (material, refined, rune, prop, misc, consumable), `max_stack`, `color`, `affix` (runes), `place_block` (props), `consumable` (consumables, below), `value` (gold; Stage 6A, defaults by category), `icon` |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
 | `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
@@ -40,6 +40,73 @@ initials. `test_ui` fails on a name the font doesn't have.
 runes → affixes, props and stations → blocks, block `gather`/`loot` → items, blocks and tables),
 ids must be unique, and no two ids may share a 32-bit hash. Bad data stops the server and client
 from starting, with the file and the reason in the error.
+
+### Consumables
+
+Stage 9 ([STAGE_9.md](stages/STAGE_9.md)). An item with `"category": "consumable"` has a
+`consumable` block; shipped ones are in `items/consumables.json`.
+
+| Field | Default | Meaning |
+|---|---|---|
+| `cooldown_group` | the item id | items in one group share a cooldown (`potion`, `bandage`, `food`) |
+| `cooldown` | 0 | seconds before the group can be used again |
+| `cast_time` | 0 | seconds standing still; moving 0.5 m, losing health or a stun interrupts it, and nothing is used up |
+| `use` | `any` | `any`, `combat` (only in a fight) or `out_of_combat` |
+| `heal`, `mana`, `stamina` | 0 | restored when it lands (heal shows as a combat number) |
+| `apply_status` | `[]` | status ids put on the user |
+| `clear_status` | `[]` | status ids removed; `"harmful"` removes every harmful status |
+
+It must do something (restore, apply or clear), and its status ids must exist. On the server
+(`GameServerConsumables.cpp`) `UseItem` on a bag slot with a consumable checks the rules, starts
+the cast or uses it at once, and takes one from the stack when it lands; abilities can't be cast
+during it. Cooldowns are kept per player and group and aren't saved. A quest item's `UseItem`
+still opens its quest dialog. In the bag, double-click or right-click > Use; drag it (or
+right-click > Add to action bar) onto the action bar to use it with a key. A running cooldown goes
+to the client in `CharacterState.cooldowns` with the ability cooldowns, under
+`itemCooldownHash(group)` (the hash of `item:<group>`), so the bar can draw the sweep with no new
+message. The tooltip lists what it restores, grants and cures, its cast time, combat rule and
+cooldown.
+
+### Bank
+
+Stage 9 (`items/Bank.h`, `sim/GameServerBank.cpp`). Every character has a personal bank: two tabs
+of 36 slots to start, and two more for gold (`game.json` `bank.tab_prices`, 500 and 2500). A
+**banker** is a vendor with `"bank": true`. Bankers stand in every adventurers' guild (walled
+towns, cities, desert towns, snow villages) and in the mountain hold's hall, and `--dev-vendors`
+puts one near spawn. Talking to one opens the bank, and walking more than 7 m away closes it.
+
+While it's open, `BankMove` moves, splits, merges or swaps between bag and bank slots (bank refs
+are 1000 + index), `BankDeposit` puts a whole bag stack into the bank (topping up stacks first),
+and `BankBuyTab` buys the next tab. The server sends the whole bank in `BankState` after every
+change ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md#bank-messages-v16)). Bank items are saved as
+inventory rows at refs 1000+, and the tab count in `characters.bank_tabs` (schema v5), so banked
+gear keeps its uid.
+
+**The window** (`screens/bank.json`, `ui/BankUi.cpp`) opens on the left with the inventory beside
+it. Its tab buttons switch tabs (tabs not bought yet are greyed, and **Buy tab (N g)** asks before
+spending). Drag between bank and bag to move (shift: half a stack). Double click a bag slot to
+deposit it and a bank slot to withdraw it (onto a stack of the same kind with room, else the first
+empty bag slot). Right click offers **Deposit in bank**, **Withdraw** and **Withdraw half**.
+**Esc** or the close button closes it.
+
+### Durability
+
+Stage 9. Every `GearInstance` has `durability` 0-100. Each death takes `death_loss` (10) from every
+equipped piece. At 0 the piece is **broken**: it stays equipped and visible, but
+`Inventory::equipped()` leaves it out, so it gives no stats, affixes, glow or script hooks. The
+server says "Your Iron Sword broke. A smith can repair it."
+
+**Repairs:** vendors with `"repairs": true` (the Master Smith, Ore and Ingots in every market and
+hold hall, and the Outpost Trader) show **Repair all (N g)** in their window, and a worn piece's
+right-click menu offers **Repair (N g)** while one is open (`VendorRepair`, 74). One piece costs
+`ceil(value × lost / 100 × repair_rate)` gold, at least 1. `repair_rate` is 0.25.
+
+**Off switch:** `game.json` `"durability": { "enabled": false }`. Then gear never wears, saved
+gear loads whole, and tooltips and slots show nothing about it.
+
+**In the UI:** tooltips show "Durability 70 / 100" (or "Broken: ..."), and a worn slot's corner
+shows the percentage, or "Broken". Durability travels in the slot encoding (protocol v16) and is
+saved in `inventory.durability` (schema v5).
 
 ## Instances
 
@@ -65,7 +132,7 @@ client greys out what it can't do).
 
 | Action | Station | Rule |
 |---|---|---|
-| Refine | per recipe | inputs → outputs (ore + coal → ingot at a forge, log → planks by hand, hide → leather at a workbench) |
+| Refine | per recipe | inputs → outputs (ore + coal → ingot at a forge, log → planks by hand, hide → leather at a workbench, meat at a campfire, potions at an alchemy table) |
 | Craft part | workbench | part + material → `part:material`; costs `part.cost` × the material's item; the material's category must be allowed |
 | Assemble | workbench | gear template + one part per required slot (optional slots may stay empty) → a new `GearInstance` |
 | Upgrade | forge | +1 level (max 5); costs `2 + level` × the first part's material item |
@@ -128,6 +195,12 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
 - **Loot tables:** `crypt_trash`, `crypt_chest` (the vault's chests), `warden_core_drop` and
   `warden_spoils` (rolled by every player when the boss dies), and `bandit_drops`.
 
+**Cooking and alchemy (Stage 9):** a campfire cooks **Raw Meat** (wolves, brutes) and **Apples**
+into food; an **Alchemy Table** (workbench: planks, clay, wildflowers) brews potions from **Clay
+Vials** (forge: clay and coal) with wildflowers, plus an amethyst shard for mana or flax for the
+stamina tonic. Linen makes bandages at a workbench. General Goods sells the ingredients, the
+table and the cheap consumables.
+
 **The guides' worked example (Stage 8):** wolves drop **Wolf Pelts** (`wolf_drops`); two refine
 into **Wolf Leather** at a workbench, a tier 2 **hide** material (multiplier 1.2, +0.05 attack
 speed). The **Hide Wrap** grip part takes any hide, and the sword's hilt slot accepts it.
@@ -139,15 +212,19 @@ are game UI screens since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is onl
 windows. Crafting previews use the same shared calculator as the server, and the server checks
 every request again.
 
-- **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions and placeable shortcuts, kept
-  per character by the server.
+- **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions, abilities, placeables and
+  consumables (Stage 9), kept per character by the server. A consumable button shows how many are
+  in the bag and its group's cooldown sweep, and uses one from the smallest stack.
 - Debug (station labels in the F3 Debug window, on by default): labels over stations, campfires
-  and lanterns within 16 m; stations are green when in crafting reach.
+  and lanterns within 16 m; stations are green when in crafting reach. The client counts as a
+  station the workbench, forge and runeforge plus every block a recipe names as its `station`.
 
 ## Testing aids (Dev servers)
 
 - `--starter-kit`: every player joins with materials, stations and two runes (a new character's
-  default action bar then lists the five placeables).
+  default action bar then lists the six placeables), cooking and brewing ingredients and a few
+  consumables. `--spawn-stations` puts a workbench, forge, runeforge, campfire and alchemy table
+  just ahead of the player.
 - `--demo-gear`: every player joins wearing a full set in one of three material schemes (visual
   QA, load testing appearance data).
 - `--no-hot-reload`: don't watch `assets:/scripts`.

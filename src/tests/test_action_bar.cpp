@@ -44,6 +44,7 @@ TEST_CASE("Action bar: validation, defaults and the save format")
     CHECK(validateBarSlot({BarKind::Item, "workbench"}, db).empty());
     CHECK_FALSE(validateBarSlot({BarKind::Action, "fireball"}, db).empty()); // not an action (yet)
     CHECK_FALSE(validateBarSlot({BarKind::Item, "oak_log"}, db).empty());    // not placeable
+    CHECK(validateBarSlot({BarKind::Item, "minor_healing_potion"}, db).empty()); // consumables too (Stage 9)
     CHECK_FALSE(validateBarSlot({BarKind::Item, "no_such_item"}, db).empty());
     CHECK_FALSE(validateBarSlot({BarKind::Empty, "interact"}, db).empty());
     for (const ActionDef& a : actionDefs()) CHECK(findAction(a.id) == &a);

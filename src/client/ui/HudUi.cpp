@@ -84,8 +84,8 @@ void ClientApp::bindHud()
                     {
                         const auto* st = std::get_if<ItemStack>(&m_game.inv.at(std::stoi(what)));
                         const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
-                        if (d && d->category == ItemCategory::Prop) setBarSlot(i, BarKind::Item, d->id);
-                        else toast("Only placeable items go on the action bar", true);
+                        if (d && (d->category == ItemCategory::Prop || d->consumable)) setBarSlot(i, BarKind::Item, d->id);
+                        else toast("Only placeable items and consumables go on the action bar", true);
                     }
                 };
                 bar->add(std::move(s));
@@ -332,6 +332,14 @@ void ClientApp::updateHud(const FrameView& view, double t)
                     icon = d->icon;
                     image = itemIcon(d->id);
                     desc = "Click to arm it, then left click the ground to place it (shift: keep placing).";
+                    if (d->consumable) // Stage 9: what it does, and its cooldown sweep
+                    {
+                        desc.clear();
+                        for (const auto& line : consumableLines(*d)) desc += (desc.empty() ? "" : "\n") + line.substr(2);
+                        double total = 0.0;
+                        const double left = itemCooldownLeft(*d, &total);
+                        if (left > 0.0 && total > 0.0) cd = static_cast<float>(std::clamp(left / total, 0.0, 1.0));
+                    }
                 }
                 const u32 count = m_game.haveInventory ? m_game.inv.count(slot.id) : 0;
                 corner = std::to_string(count);

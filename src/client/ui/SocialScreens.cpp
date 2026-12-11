@@ -35,6 +35,17 @@ constexpr double kChatIdleSeconds = 20.0; // the chat collapses this long after 
 constexpr float kChatSlideSeconds = 0.25f;
 } // namespace
 
+// Stage 9: what "Repair all" costs at a smith (equipment and bag).
+u32 ClientApp::repairAllCost(double rate) const
+{
+    u32 total = 0;
+    for (int ref = 0; ref < kInventorySlots; ++ref)
+        if (const GearInstance* g = m_game.inv.gearAt(ref)) total += repairCost(m_content.items, *g, rate);
+    for (int i = 0; i < kEquipSlots; ++i)
+        if (const GearInstance* g = m_game.inv.gearAt(kEquipBase + i)) total += repairCost(m_content.items, *g, rate);
+    return total;
+}
+
 void ClientApp::bindSocialUi()
 {
     if (ui::Node* r = m_ui.screen("chat"))
@@ -417,6 +428,17 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             const i32 vid = static_cast<i32>(v.vendor);
             if (ui::Node* n = r->find("vendor.name")) n->text = v.name;
             if (ui::Node* n = r->find("vendor.gold")) n->text = std::format("{} g", have);
+            if (ui::Node* n = r->find("vendor.repair"))
+            { // Stage 9: smiths repair everything worn and in the bag
+                const u32 cost = repairAllCost(v.repairRate);
+                n->visible = v.repairRate > 0.0f;
+                n->text = cost ? std::format("Repair all ({} g)", cost) : std::string("Repair all");
+                n->enabled = cost > 0 && have >= cost;
+                n->tooltip = cost == 0 ? "Nothing needs repairing" : have >= cost ? "Repairs what you wear and carry" :
+                                                                                    std::format("You need {} gold", cost);
+                n->onClick = [this, vid]
+                { sendAction(net::ActionKind::VendorRepair, {vid, -1}); };
+            }
             const char* tabs[] = {"vtab.buy", "vtab.sell", "vtab.buyback"};
             for (int i = 0; i < 3; ++i)
                 if (ui::Node* b = r->find(tabs[i])) b->style = g.vendorTab == i ? "tab_active" : "tab";

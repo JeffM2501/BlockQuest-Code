@@ -48,7 +48,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)
 `--no-wandering-mobs` (no biome mobs roam near players)
 `--time H` (Dev: start the day clock at hour H, 0–24) `--no-townsfolk` (Dev: towns get no pedestrians or farm workers)
-`--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: the two merchants near spawn)
+`--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: two merchants and a banker near spawn)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px] [--preview-center x,z]` (write a map to `cache/debug/` and exit; the log lists

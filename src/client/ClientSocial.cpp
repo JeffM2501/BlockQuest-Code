@@ -129,6 +129,19 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::BankState: // Stage 9 (ui/BankUi.cpp)
+            if (auto m = net::decodeBankState(p))
+            {
+                if (m->banker == 0) g.bank.reset();
+                else
+                {
+                    if (!g.bank || g.bank->banker != m->banker) g.bankTab = 0; // newly opened: first tab
+                    g.bank = std::move(*m);
+                    g.showInventory = true; // the bag sits next to it for dragging
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {
@@ -169,7 +182,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                             for (size_t i = 0; i < aq.progress.size() && i < q->objectives.size(); ++i)
                                 if (i < old->progress.size() && aq.progress[i] > old->progress[i])
                                     toast(objectiveText(q->objectives[i], &m_content.items, &m_content.combat) + ": " +
-                                          std::to_string(aq.progress[i]) + " / " + std::to_string(q->objectives[i].count));
+                                        std::to_string(aq.progress[i]) + " / " + std::to_string(q->objectives[i].count));
                     log.active.push_back(std::move(aq));
                 }
                 log.done = std::move(m->done);

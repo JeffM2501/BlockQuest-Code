@@ -176,6 +176,7 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
         p.vendorOpen = 0;
         sendVendorStock(p, 0);
     }
+    closeBank(p);
     const u8 radius = from.streamer->radiusFor(p.clientId);
     from.streamer->removeClient(p.clientId);
     // Tell the client first, on both reliable channels it orders world traffic on: everything

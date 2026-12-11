@@ -5,6 +5,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/items/ActionBar.h"
+#include "bq/items/Bank.h"
 #include "bq/items/Inventory.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/ServerHost.h"
@@ -88,7 +89,7 @@ struct GameServerConfig
     double instanceLinger = 60.0; // an empty instance is torn down after this long
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
-    bool devVendors = false;    // Dev / play tests: a general trader and a smith a few metres from world spawn
+    bool devVendors = false;    // Dev / play tests: a trader, a shrine keeper and a banker a few metres from world spawn
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
@@ -151,6 +152,7 @@ public:
     // Gameplay test access (by entity id). Null if no such player.
     const Inventory* inventoryOf(net::NetId id) const;
     Inventory* inventoryOf(net::NetId id);
+    const Bank* bankOf(net::NetId id) const; // Stage 9: a player's bank (tests)
     const StatMap* statsOf(net::NetId id) const;
     const ActionBar* actionBarOf(net::NetId id) const;
     // Combat test access (Stage 4).
@@ -165,6 +167,9 @@ public:
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    // Stage 9 consumables: seconds left on a cooldown group (0 = ready), and a cast in progress.
+    double itemCooldownLeft(net::NetId player, const std::string& group) const;
+    bool usingItem(net::NetId player) const;
     u64 goldOf(net::NetId player) const;
     std::vector<net::NetId> vendors() const;
     std::vector<net::NetId> creatures() const;
@@ -244,6 +249,19 @@ private:
         double gcdUntil = 0.0;
         bool characterSent = false;   // CharacterState goes out on the first sync and after changes
         ActiveCast cast;
+        // Stage 9 consumables (GameServerConsumables.cpp): cooldown group -> ready again at, and
+        // the one being used (cast time).
+        struct ItemCooldown { double until = 0.0, total = 0.0; };
+        std::unordered_map<std::string, ItemCooldown> itemCooldownUntil;
+        struct ItemUse
+        {
+            bool active = false;
+            std::string item;
+            int slot = -1;
+            double end = 0.0;
+            glm::vec3 from{0.0f}; // moving away interrupts
+            double health = 0.0;  // losing health interrupts
+        } use;
         // Stage 6A persistence.
         std::string account;          // folded name: the accounts / characters key
         u64 gold = 0;
@@ -280,6 +298,8 @@ private:
             bool dirty = false;
         } duel;
         net::NetId vendorOpen = 0;    // the vendor whose window is open
+        Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
+        net::NetId bankOpen = 0;      // the banker whose bank window is open
         struct Buyback { SlotContent item; u32 price = 0; };
         std::vector<Buyback> buyback; // newest last, at most kMaxBuyback
         bool goldDirty = false;
@@ -356,6 +376,12 @@ private:
     void closeTrade(Player& p, const std::string& why);
     void sendTradeState(Player& p);
     void sendVendorStock(Player& p, net::NetId vendor);
+    void wearOnDeath(Player& p); // Stage 9 durability (GameServerEconomy.cpp)
+    // Stage 9 bank (GameServerBank.cpp).
+    net::ActionResult runBankAction(Player& p, const net::PlayerAction& a);
+    void sendBankState(Player& p);
+    void closeBank(Player& p);
+    void tickBank();
     void tickEconomy(double now);
     void spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
     // Quests (GameServerQuests.cpp; docs/QUESTS.md).
@@ -383,6 +409,11 @@ private:
     void acceptQuest(Player& p, const QuestDef& q);
     void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
     void tickQuests(double now);
+    // Consumables (GameServerConsumables.cpp; Stage 9). Nullopt: the slot holds no consumable.
+    std::optional<net::ActionResult> useConsumable(Player& p, const net::PlayerAction& a);
+    std::string consumeBlocker(Player& p, const StackItemDef& d) const; // "" = it can be used now
+    std::string finishConsumable(Player& p);                            // takes one, applies it; "" or why not
+    void tickConsumables(double now);
     void flushWorld();
     void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
     void recomputeKnown(Player& p);

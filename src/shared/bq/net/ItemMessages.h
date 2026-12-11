@@ -7,6 +7,7 @@
 // FNV hashes inside EntityAppearance (broadcast to everyone nearby). Clients and servers have the
 // same item data because the content hash matched at the handshake.
 #include "bq/items/ActionBar.h"
+#include "bq/items/Bank.h"
 #include "bq/items/Inventory.h"
 #include "bq/model/AppearanceCatalog.h"
 #include "bq/net/GameMessages.h"
@@ -72,6 +73,7 @@ enum class ActionKind : u8
     VendorBuy = 71,     // ints: vendor entity, stock index, count
     VendorSell = 72,    // ints: vendor entity, bag slot, count (0 = all)
     VendorBuyback = 73, // ints: vendor entity, buyback index
+    VendorRepair = 74,  // ints: vendor entity (one that repairs), gear ref (-1 = everything worn and in the bag) (v16)
     DuelRequest = 80,   // strs: player name
     DuelRespond = 81,   // ints: 1 accept / 0 decline
     DuelForfeit = 82,
@@ -80,6 +82,12 @@ enum class ActionKind : u8
     QuestAccept = 100,  // strs: quest id
     QuestComplete = 101, // strs: quest id
     QuestAbandon = 102, // strs: quest id (from the quest log)
+    // Personal bank (v16; Stage 9, items/Bank.h). Refs: bag 0..35, bank kBankBase + index.
+    BankOpen = 110,     // ints: banker entity id
+    BankMove = 111,     // ints: from ref, to ref, count (0 = all); bag <-> bank or within the bank
+    BankBuyTab = 112,   // the next tab, for game.json bank.tab_prices
+    BankClose = 113,
+    BankDeposit = 114,  // ints: bag slot: into the bank, merging into stacks first, then the first empty slot
 };
 const char* nameOf(ActionKind k);
 
@@ -180,6 +188,17 @@ struct ActionBarState
     ActionBar bar;
 };
 
+// The owner's bank while its window is open (v16; Stage 9). Sent on opening and after every
+// change; banker 0 closes the window.
+struct BankState
+{
+    NetId banker = 0;
+    u8 tabs = 0;          // usable tabs (36 slots each)
+    u8 maxTabs = 0;       // tabs that can be had (start + the prices in game.json)
+    u32 nextTabPrice = 0; // 0 = no more tabs to buy
+    std::vector<InventorySlotUpdate> slots; // non-empty slots; ref = kBankBase + index
+};
+
 // Build an appearance from an inventory's equipment.
 EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius);
 
@@ -192,6 +211,7 @@ Packet encode(const BlockUpdate& m);
 Packet encode(const EntityAppearance& m);
 Packet encode(const ServerMessage& m);
 Packet encode(const ActionBarState& m);
+Packet encode(const BankState& m);
 
 std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p);
 std::optional<ActionResult> decodeActionResult(std::span<const u8> p);
@@ -202,5 +222,6 @@ std::optional<BlockUpdate> decodeBlockUpdate(std::span<const u8> p);
 std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p);
 std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
 std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p);
+std::optional<BankState> decodeBankState(std::span<const u8> p);
 
 } // namespace bq::net

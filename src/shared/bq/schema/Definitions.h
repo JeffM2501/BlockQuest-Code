@@ -9,6 +9,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <vector>
 #include <string_view>
 #include <vector>
 
@@ -72,6 +73,18 @@ struct GameConfig
         double roam = 12.0;        // metres a wanderer walks per leg
         double caveDepth = 8.0;    // a player this far under the surface counts as in a cave
     } wandering;
+    // Personal bank (game.json "bank"; Stage 9): every character starts with two tabs of 36
+    // slots; each price buys the next tab, so two prices allow four tabs (the most there are).
+    std::vector<u64> bankTabPrices{500, 2500};
+    // Gear durability (game.json "durability"; Stage 9): every death takes death_loss points (of
+    // 100) from each equipped piece; at 0 it is broken and counts for nothing until repaired at a
+    // smith for value x lost share x repair_rate gold. Off: gear never wears.
+    struct DurabilityConfig
+    {
+        bool enabled = true;
+        int deathLoss = 10;       // 0..100
+        double repairRate = 0.25; // 0..10
+    } durability;
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},

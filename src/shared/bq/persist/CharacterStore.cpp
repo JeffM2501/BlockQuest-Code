@@ -35,6 +35,11 @@ namespace store
 namespace
 {
 
+constexpr const char* kSchemaV5 = R"SQL(
+ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
+ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
+)SQL";
+
 constexpr const char* kSchemaV4 = R"SQL(
 ALTER TABLE characters ADD COLUMN quests TEXT NOT NULL DEFAULT '';
 )SQL";
@@ -171,6 +176,7 @@ bool migrate(Database& db)
     if (v < 2 && !db.exec(kSchemaV2)) return false; // Stage 6B: parties
     if (v < 3 && !db.exec(kSchemaV3)) return false; // layered player look
     if (v < 4 && !db.exec(kSchemaV4)) return false; // quest log
+    if (v < 5 && !db.exec(kSchemaV5)) return false; // bank tabs (bank items share the inventory table)
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -206,7 +212,7 @@ bool touchLogin(Database& db, std::string_view key, i64 when)
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey)
 {
     auto s = db.prepare(
-        "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests "
+        "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests, bank_tabs "
         "FROM characters WHERE account = ?1;");
     s.bind(1, accountKey);
     if (!s.step()) return std::nullopt;
@@ -225,9 +231,10 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     c.inventorySaved = s.getInt(11) != 0;
     c.lookJson = s.getText(12);
     c.questsJson = s.getText(13);
+    c.bankTabs = static_cast<int>(std::clamp<i64>(s.getInt(14), kBankStartTabs, kBankMaxTabs));
 
     auto inv = db.prepare(
-        "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade FROM inventory WHERE account = ?1 ORDER BY slot;");
+        "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM inventory WHERE account = ?1 ORDER BY slot;");
     inv.bind(1, accountKey);
     while (inv.step())
     {
@@ -240,6 +247,7 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
             g.parts = partsFromJson(inv.getText(6));
             g.affixes = affixesFromJson(inv.getText(7));
             g.upgrade = static_cast<i32>(inv.getInt(8));
+            g.durability = static_cast<i32>(std::clamp<i64>(inv.getInt(9), 0, kMaxDurability));
             c.inventory.emplace_back(ref, std::move(g));
         }
         else
@@ -258,13 +266,13 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
     if (!t.active()) return false;
     auto up = db.prepare(
         "INSERT INTO characters (account, class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, "
-        "inventory_saved, saved_at, look, quests) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16) "
+        "inventory_saved, saved_at, look, quests, bank_tabs) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) "
         "ON CONFLICT(account) DO UPDATE SET class = ?2, spec = ?3, level = ?4, xp = ?5, gold = ?6, has_pos = ?7, x = ?8, "
-        "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16;");
+        "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16, bank_tabs = ?17;");
     auto clear = db.prepare("DELETE FROM inventory WHERE account = ?1;");
     auto add = db.prepare(
-        "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);");
+        "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
     const i64 now = unixNow();
     for (const SaveRow& row : rows)
     {
@@ -275,6 +283,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
         up.bind(6, static_cast<i64>(c.gold)).bind(7, static_cast<i64>(c.hasPosition ? 1 : 0));
         up.bind(8, static_cast<double>(c.x)).bind(9, static_cast<double>(c.y)).bind(10, static_cast<double>(c.z));
         up.bind(11, static_cast<double>(c.yaw)).bind(12, c.actionBar).bind(13, static_cast<i64>(c.inventorySaved ? 1 : 0)).bind(14, now).bind(15, c.lookJson).bind(16, c.questsJson);
+        up.bind(17, static_cast<i64>(c.bankTabs));
         if (!up.run()) return false;
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();
@@ -287,13 +296,13 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
             if (const auto* st = std::get_if<ItemStack>(&content))
             {
                 add.bind(3, st->item).bind(4, st->variant).bind(5, static_cast<i64>(st->count));
-                add.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0});
+                add.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0}).bind(11, static_cast<i64>(kMaxDurability));
             }
             else if (const auto* g = std::get_if<GearInstance>(&content))
             {
                 add.bind(3, std::string_view()).bind(4, std::string_view()).bind(5, i64{1});
                 add.bind(6, static_cast<i64>(g->uid)).bind(7, g->gear).bind(8, partsToJson(g->parts));
-                add.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade));
+                add.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade)).bind(11, static_cast<i64>(g->durability));
             }
             else
             {

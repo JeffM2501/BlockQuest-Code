@@ -194,20 +194,21 @@ bool GameServer::sinkableTerrain(const Realm& r, const glm::ivec3& cell) const
     return !below.isEmpty() && below.shape() == VoxelShape::Full && blocks.opaqueCube(below.material());
 }
 
-// Dev play tests (--spawn-stations): a workbench, forge and runeforge 3 m north of the player
+// Dev play tests (--spawn-stations): a workbench, forge, runeforge, campfire and alchemy table 3 m
+// north of the player
 // (the way a new client faces). World blocks, not props: nobody owns or can pick them up.
 void GameServer::placeStarterStations(Player& p)
 {
     const BlockRegistry& blocks = m_content.blockRegistry;
     const glm::vec3 pos = p.sim.state.position;
     Realm& realm = realmOf(p);
-    static const char* kStations[] = {"workbench", "forge", "runeforge"};
+    static const char* kStations[] = {"workbench", "forge", "runeforge", "campfire", "alchemy_table"};
     u32 placed = 0;
-    for (int i = 0; i < 3; ++i)
+    for (int i = 0; i < static_cast<int>(std::size(kStations)); ++i)
     {
         const auto id = blocks.find(kStations[i]);
         if (!id || nearStation(p, kStations[i])) continue;
-        const i32 x = floorToInt(pos.x) + (i - 1) * 2, z = floorToInt(pos.z) - 3;
+        const i32 x = floorToInt(pos.x) + (i - 2) * 2, z = floorToInt(pos.z) - 3;
         // Highest solid, non-plant block in a band around the player's height.
         for (i32 y = floorToInt(pos.y) + 4; y >= floorToInt(pos.y) - 8; --y)
         {
@@ -220,7 +221,7 @@ void GameServer::placeStarterStations(Player& p)
     }
     if (placed > 0)
     {
-        message(p, "Play test: a workbench, forge and runeforge are just ahead of you");
+        message(p, "Play test: a workbench, forge, runeforge, campfire and alchemy table are just ahead of you");
         BQ_LOG_INFO("server", "{}: placed {} play-test stations", p.name, placed);
     }
 }
@@ -345,7 +346,8 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
                 if (!to) return fail(a, "Nothing to use there");
                 const Voxel toV = Voxel::make(*to, v.shape(), v.height(), v.orientation());
                 if (blocks.solid(*to) && cellOccupied(realm.id, cell)) return fail(a, "Someone is in the way");
-                std::erase_if(realm.timers, [&](const Timer& t) { return t.cell == cell; }); // an older revert
+                std::erase_if(realm.timers, [&](const Timer& t)
+                { return t.cell == cell; }); // an older revert
                 editVoxel(realm, cell, toV);
                 if (def.toggle->revertSeconds > 0.0f) realm.timers.push_back({cell, toV, v, m_now + def.toggle->revertSeconds * m_cfg.timerScale});
                 return done(a);

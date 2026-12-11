@@ -402,6 +402,7 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
             if (auto p = m_players.find(it->second); p != m_players.end())
             {
                 cancelGather(p->second, "You died");
+                wearOnDeath(p->second);
                 const std::string how = std::string_view(cause) == "drowned" ? "You drowned" : "You died";
                 message(p->second, how + ". Respawning in " + std::to_string(static_cast<int>(kPlayerRespawnSeconds)) + " s (or press Respawn).");
             }

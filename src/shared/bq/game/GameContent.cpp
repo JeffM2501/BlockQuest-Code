@@ -35,6 +35,14 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     content.blockRegistry = BlockRegistry(content.blocks);
     if (!content.items.load(vfs, &content.blockRegistry, &err)) return fail(err);
     if (!content.combat.load(vfs, &content.items, &err)) return fail(err);
+    for (const StackItemDef& i : content.items.items()) // Stage 9: what a consumable does must exist
+        if (i.consumable)
+        {
+            for (const std::string& s : i.consumable->applyStatus)
+                if (!content.combat.status(s)) return fail("item '" + i.id + "': unknown status '" + s + "' in apply_status");
+            for (const std::string& s : i.consumable->clearStatus)
+                if (s != "harmful" && !content.combat.status(s)) return fail("item '" + i.id + "': unknown status '" + s + "' in clear_status");
+        }
 
     auto worldJson = vfs.readText("assets:/data/worldgen/world.json");
     if (!worldJson) return fail("missing assets:/data/worldgen/world.json");

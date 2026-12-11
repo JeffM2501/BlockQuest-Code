@@ -66,6 +66,7 @@ void putSlot(BinaryWriter& w, const SlotContent& c)
         w.u8v(static_cast<u8>(std::min<size_t>(g->affixes.size(), kMaxAffixes)));
         for (size_t i = 0; i < g->affixes.size() && i < kMaxAffixes; ++i) putId(w, g->affixes[i]);
         w.u8v(static_cast<u8>(std::clamp(g->upgrade, 0, kMaxUpgrade)));
+        w.u8v(static_cast<u8>(std::clamp(g->durability, 0, kMaxDurability))); // v16
     }
     else
     {
@@ -113,6 +114,8 @@ bool getSlot(BinaryReader& r, SlotContent& out)
         }
         g.upgrade = r.u8v();
         if (g.upgrade > kMaxUpgrade) return false;
+        g.durability = r.u8v();
+        if (g.durability > kMaxDurability) return false;
         out = std::move(g);
         return r.ok();
     }
@@ -168,6 +171,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::VendorBuy: return "vendor_buy";
         case ActionKind::VendorSell: return "vendor_sell";
         case ActionKind::VendorBuyback: return "vendor_buyback";
+        case ActionKind::VendorRepair: return "vendor_repair";
         case ActionKind::DuelRequest: return "duel_request";
         case ActionKind::DuelRespond: return "duel_respond";
         case ActionKind::DuelForfeit: return "duel_forfeit";
@@ -177,6 +181,11 @@ const char* nameOf(ActionKind k)
         case ActionKind::QuestAccept: return "quest_accept";
         case ActionKind::QuestComplete: return "quest_complete";
         case ActionKind::QuestAbandon: return "quest_abandon";
+        case ActionKind::BankOpen: return "bank_open";
+        case ActionKind::BankMove: return "bank_move";
+        case ActionKind::BankBuyTab: return "bank_buy_tab";
+        case ActionKind::BankClose: return "bank_close";
+        case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";
 }
@@ -533,6 +542,48 @@ std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p)
         if (kind > static_cast<u8>(BarKind::Ability) || !getId(*r, s.id)) return std::nullopt;
         s.kind = static_cast<BarKind>(kind);
         if ((s.kind == BarKind::Empty) != s.id.empty()) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- BankState (v16) ------------------------------------------------------------------------
+Packet encode(const BankState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::BankState);
+    w.u16v(m.banker);
+    w.u8v(m.tabs);
+    w.u8v(m.maxTabs);
+    w.u32v(m.nextTabPrice);
+    const size_t n = std::min<size_t>(m.slots.size(), kBankSlots);
+    w.u16v(static_cast<u16>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u16v(static_cast<u16>(m.slots[i].ref - kBankBase));
+        writeSlotContent(w, m.slots[i].content);
+    }
+    return p;
+}
+
+std::optional<BankState> decodeBankState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::BankState);
+    if (!r) return std::nullopt;
+    BankState m;
+    m.banker = r->u16v();
+    m.tabs = r->u8v();
+    m.maxTabs = r->u8v();
+    m.nextTabPrice = r->u32v();
+    if (m.tabs > kBankMaxTabs || m.maxTabs > kBankMaxTabs || m.tabs > m.maxTabs) return std::nullopt;
+    const u16 n = r->u16v();
+    if (n > m.tabs * kBankTabSlots) return std::nullopt;
+    m.slots.resize(n);
+    for (auto& s : m.slots)
+    {
+        const u16 index = r->u16v();
+        if (index >= m.tabs * kBankTabSlots || !readSlotContent(*r, s.content) || std::holds_alternative<std::monostate>(s.content)) return std::nullopt;
+        s.ref = kBankBase + index;
     }
     if (!finished(*r)) return std::nullopt;
     return m;

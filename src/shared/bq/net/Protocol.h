@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 15; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests
+inline constexpr u32 kProtocolVersion = 16; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -96,6 +96,8 @@ enum class MessageType : u8
     // Quests (v15; QuestMessages.h, docs/QUESTS.md).
     QuestLogState = 70,
     QuestOffer = 71,
+    // Stage 9 (v16; ItemMessages.h).
+    BankState = 72,
 };
 
 inline constexpr size_t kAccountKeySize = 32;

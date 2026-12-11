@@ -155,7 +155,7 @@ TEST_CASE("quests over the network: talk, accept, progress, hand in, read, aband
 {
     Harness h(27270);
     auto& a = h.addBot("Quester", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
-    REQUIRE(h.pumpUntil(10.0, [&] { return a.connected() && a.character() && a.haveInventory() && a.questLog() && h.server->vendors().size() == 2; }));
+    REQUIRE(h.pumpUntil(10.0, [&] { return a.connected() && a.character() && a.haveInventory() && a.questLog() && h.server->vendors().size() == 3; }));
     h.settle(0.5);
     net::NetId trader = 0;
     for (net::NetId v : h.server->vendors())
@@ -354,7 +354,7 @@ TEST_CASE("quests over the network: party members nearby share the objectives th
     auto& a = h.addBot("Lead", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
     auto& b = h.addBot("Mate", {-5.5f, 2.5f});
     auto& c = h.addBot("Solo", {-7.5f, 2.5f}); // right there, but not in the party
-    REQUIRE(h.pumpUntil(10.0, [&] { return a.questLog() && b.questLog() && c.questLog() && h.server->vendors().size() == 2; }));
+    REQUIRE(h.pumpUntil(10.0, [&] { return a.questLog() && b.questLog() && c.questLog() && h.server->vendors().size() == 3; }));
     h.settle(0.5);
     REQUIRE(h.act(a, net::ActionKind::PartyInvite, {}, {"mate"}).ok);
     REQUIRE(h.pumpUntil(2.0, [&] { return b.partyInvite().has_value(); }));

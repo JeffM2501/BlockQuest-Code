@@ -340,7 +340,7 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     server.shutdown();
 }
 
-TEST_CASE("Play-test stations: a joining player finds a workbench, forge and runeforge ahead")
+TEST_CASE("Play-test stations: a joining player finds a workbench, forge, runeforge, campfire and alchemy table ahead")
 {
     static Loaded l;
     REQUIRE(l.content);
@@ -404,7 +404,7 @@ TEST_CASE("Play-test stations: a joining player finds a workbench, forge and run
     REQUIRE(pumpUntil(10.0, [&]
     { return bot.connected(); }));
     CHECK(pumpUntil(25.0, [&]
-    { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge"); }));
+    { return stationNear("workbench") && stationNear("forge") && stationNear("runeforge") && stationNear("campfire") && stationNear("alchemy_table"); }));
 
     bot.stop();
     pumpUntil(0.3, []

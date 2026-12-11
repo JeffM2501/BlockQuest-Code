@@ -751,6 +751,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
             else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
             else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
