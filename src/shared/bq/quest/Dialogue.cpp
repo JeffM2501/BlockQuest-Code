@@ -185,7 +185,9 @@ std::optional<DialogueAction> actionOf(const json& j, std::string& why)
     }
     if (j.is_object() && j.size() == 1)
     {
-        const auto& [k, v] = *j.items().begin();
+        const auto it = j.begin();
+        const std::string& k = it.key();
+        const json& v = it.value();
         if (v.is_string() && !v.get<std::string>().empty())
         {
             if (k == "accept_quest") return DialogueAction{DialogueActionKind::AcceptQuest, v.get<std::string>()};
