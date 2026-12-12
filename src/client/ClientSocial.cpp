@@ -222,7 +222,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 QuestLog log;
                 for (const auto& a : m->active)
                 {
-                    ActiveQuest aq{a.id, {}};
+                    ActiveQuest aq{a.id, {}, {}, a.timeLeft};
                     for (u16 v : a.progress) aq.progress.push_back(v);
                     // An objective moved on: say so (the tracker shows it too).
                     if (const ActiveQuest* old = g.quests.find(a.id))
@@ -235,9 +235,12 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
                 log.done = std::move(m->done);
                 std::sort(log.done.begin(), log.done.end());
+                log.heard = std::move(m->heard); // Stage 11: rumors (leads)
+                std::sort(log.heard.begin(), log.heard.end());
                 for (const auto& d : log.done)
                     if (!g.quests.isDone(d) && g.quests.find(d)) sfx("quest.complete");
                 g.quests = std::move(log);
+                g.questsAt = m_frameTime;
                 if (!g.questSel.empty() && !g.quests.find(g.questSel)) g.questSel.clear();
             }
             return true;
@@ -263,6 +266,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 else
                 {
                     g.questPick = m->entries.empty() ? std::string() : m->entries.front().quest; // Stage 10: a binder may have no quests
+                    g.questReward = -1;
                     g.questOffer = std::move(*m);
                     g.questOfferAt = static_cast<double>(SDL_GetTicks()) / 1000.0; // Stage 11: the priest's wait counts from here
                     g.vendor.reset(); // one window at a time with the giver

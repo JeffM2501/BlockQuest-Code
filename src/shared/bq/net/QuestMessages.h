@@ -21,6 +21,7 @@ inline constexpr size_t kMaxQuestsActive = 20;
 inline constexpr size_t kMaxQuestsDone = 4096;
 inline constexpr size_t kMaxQuestObjectives = 16;
 inline constexpr size_t kMaxOfferEntries = 16;
+inline constexpr size_t kMaxQuestsHeard = 1024;
 
 // S->C (reliable): your whole quest log, on joining and whenever it changes.
 struct QuestLogState
@@ -29,9 +30,11 @@ struct QuestLogState
     {
         std::string id;
         std::vector<u16> progress; // per objective (collect objectives: the client counts its bag)
+        u32 timeLeft = 0;          // v18: seconds left on a timed quest (0 = no limit); the client counts down
     };
     std::vector<Active> active;
     std::vector<std::string> done;
+    std::vector<std::string> heard; // v18: rumors overheard (<= kMaxQuestsHeard; docs/DIALOGUE.md#rumors)
 };
 
 // S->C (reliable): the quest dialog for something you used or talked to, or a quest a kill or an

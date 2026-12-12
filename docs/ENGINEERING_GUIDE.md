@@ -239,6 +239,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnRecipeLearned` | `player, recipe` | a recipe scroll taught a recipe ([SKILLS.md](SKILLS.md#known-recipes)) |
 | `OnReputationChanged` | `player, faction, standing, delta` | a kill, quest or dev command changed a standing ([FACTIONS.md](FACTIONS.md#reputation)) |
 | `OnDialogueAction` | `player, npc, creature, dialogue, node, key` | a player picked a dialogue answer with a `{"script": key}` action ([DIALOGUE.md](DIALOGUE.md)) |
+| `OnRumorHeard` | `player, rumor` | a player overheard a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
+| `OnQuestFailed` | `player, quest` | a timed quest ran out of time and left the log ([QUESTS.md](QUESTS.md#time-limits)) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -1016,7 +1018,8 @@ and the factions it fights; creatures name theirs. The full reference is
 
 **Dialogue** (`assets/data/dialogue/*.json`, `{ "dialogues": [ ... ] }`, Stage 11): what npcs say
 and the player's answers, with conditions and actions. The full reference is
-[DIALOGUE.md](DIALOGUE.md).
+[DIALOGUE.md](DIALOGUE.md). **Rumors** (`assets/data/rumors/*.json`): lines overheard in town,
+with leads to quests ([DIALOGUE.md](DIALOGUE.md#rumors)).
 
 **Quests** (`assets/data/quests/*.json`, `{ "quests": [ ... ] }`): each quest is attached to an
 NPC, a mob, a block or an item, which offers it. The full reference is
@@ -1115,6 +1118,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `bank` | | `tab_prices` [500, 2500]: gold for the 3rd and 4th bank tab (at most two prices; every character starts with two tabs) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)) |
 | `gathering` | | `shared_seconds` 60 (0..3600): how long a gather node stays after its first harvest, for everyone to harvest once ([SKILLS.md](SKILLS.md#shared-nodes)) |
 | `shifts` | | `day_start` 6, `night_start` 18, `tavern_until` 22 (hours 0–24), `handover_limit_seconds` 90 (5–600): day and night staff at service posts, townsfolk routines ([TOWNS.md](TOWNS.md#shifts-and-routines)) |
+| `rumors` | | `cooldown_seconds` 180 (0–3600), `range` 8 (1–32 m): how often and how near a player overhears a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 | `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |

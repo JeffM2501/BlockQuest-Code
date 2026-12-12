@@ -12,7 +12,7 @@ which an Artificer turns into rolled gear of the type and stat focus the player 
 biome has a quest chain from the starting levels to the cap. Everything survives a server
 restart.
 
-> **In progress.** Milestones 1-8 are done; milestone 9 (rumors) is next.
+> **In progress.** Milestones 1-10 are done; milestone 11 (escort and defend objectives) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §3.5, §4.4.
 
@@ -57,8 +57,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 6 | NPC schedules and shifts: day and night staff at service posts, townsfolk work / tavern / home | done |
 | 7 | Organization-backed quests: `{"org": id}` givers and turn-ins, NPC `org`, any on-duty member serves | done |
 | 8 | Dialogue trees: `data/dialogue/`, conditions and actions, a dialogue window, NPCs that only talk | done |
-| 9 | Rumors: overheard lines near townsfolk, taverns and markets that add leads, no repeats | |
-| 10 | Quest extensions: `choose_one` rewards, `time_limit_seconds`, chains with chapters in the log | |
+| 9 | Rumors: overheard lines near townsfolk, taverns and markets that add leads, no repeats | done |
+| 10 | Quest extensions: `choose_one` rewards, `time_limit_seconds`, chains with chapters in the log | done |
 | 11 | Escort and defend objectives (Lua events), with a showcase quest each | |
 | 12 | Bounty boards: `bounty_board` block, Bounty Hunters, rotating repeatable contracts | |
 | 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | |
@@ -182,6 +182,40 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 - **Client:** a dialogue window (`dialogue.json`) with numbered answers (keys 1-9); `dialogue.png`
   shot.
 - **Tests:** two more cases in `test_factions.cpp` (port 27309).
+
+## Milestone 9: Rumors
+
+> **Done.** How it works: [DIALOGUE.md](../DIALOGUE.md#rumors).
+
+- **Data:** `data/rumors/town.json` (six leads to quests and three bits of news);
+  `game.json` `rumors` (one every 180 s, within 8 m).
+- **Server:** each second, a player near walking townsfolk, a tavern or a merchant may overhear a
+  rumor they haven't heard whose condition holds and whose quest isn't taken; it's saved in the
+  quest log (`heard`), so never repeated. Event `OnRumorHeard`.
+- **Wire and save:** `QuestLogState` gains the rumors heard; the quest log's JSON gains `heard`
+  (still protocol v18 and schema v7).
+- **Client:** the quest log lists open leads; `quests.png` shows two.
+- **Tests:** two more cases in `test_factions.cpp` (port 27310) and a check in `test_townsfolk.cpp`.
+
+## Milestone 10: Quest extensions
+
+> **Done.** How it works: [QUESTS.md](../QUESTS.md#rewards-to-choose) (rewards to choose, time
+> limits, chains).
+
+- **Data:** quests gain `rewards.choose_one` (2..6 options, each an item stack or a piece of
+  gear) and `time_limit_seconds`; quest files gain `chains`. Showcase: The Guard's Watch (Wolves
+  at the Gate, Into the Crypt and the new The Last Watch: kill five skeletons in 15 minutes, then
+  pick potions or a rune).
+- **Server:** handing in needs a pick where there is a choice. Each second a timed quest's clock
+  runs down while its player is online; at zero the quest leaves the log, undone, with a "Quest
+  failed" message and `OnQuestFailed`. `bq.quests.complete` takes a pick; `bq.quests.info` tells
+  the time limit, the choices and the chain.
+- **Wire and save:** `QuestLogState` gains the seconds left per quest and `QuestComplete` the pick;
+  the log's JSON gains `time_left` (still protocol v18 and schema v7).
+- **Client:** the dialog's "Choose one" buttons, chapter lines in the dialog and the log, the
+  chains under way in the log, and clocks in the dialog, the log and the tracker.
+  `quest_reward.png` and `quests.png` show them.
+- **Tests:** a case in `test_quests.cpp` and one over ENet in `test_factions.cpp` (port 27311).
 
 ## Notes from planning
 

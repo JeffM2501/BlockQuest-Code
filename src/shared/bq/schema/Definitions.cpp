@@ -224,6 +224,17 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
         }
+        if (j.contains("rumors"))
+        {
+            auto& m = c.rumors;
+            m.cooldownSeconds = j["rumors"].value("cooldown_seconds", m.cooldownSeconds);
+            m.range = j["rumors"].value("range", m.range);
+            if (!(m.cooldownSeconds >= 0.0 && m.cooldownSeconds <= 3600.0) || !(m.range >= 1.0 && m.range <= 32.0))
+            {
+                if (error) *error = "game.json: rumors.cooldown_seconds must be 0..3600 and rumors.range 1..32";
+                return std::nullopt;
+            }
+        }
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

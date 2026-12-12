@@ -1,7 +1,7 @@
-# NPC dialogue
+# NPC dialogue and rumors
 
-Stage 11. Town NPCs can talk: a **dialogue** is a small graph of what an NPC says and what the
-player can answer. Answers can depend on the player (level, class, a quest, standing, the hour,
+Stage 11. Town NPCs can talk, and players overhear [rumors](#rumors) in town. A **dialogue** is
+a small graph of what an NPC says and what the player can answer. Answers can depend on the player (level, class, a quest, standing, the hour,
 what they carry) and can do things: open the NPC's usual window, its shop, give a quest, or tell
 a Lua script. NPCs with no dialogue work as before: talking to them opens their quests and
 services straight away.
@@ -86,11 +86,55 @@ condition no longer holds, is refused with "You can't say that".
 - **Guildmasters** turn newcomers away; from level 7 they offer to put your name forward to the
   Mages Guild, which gives The Guild's Errand straight from the conversation.
 
+## Rumors
+
+Milestone 9. Walking about town, a player overhears things: near a townsperson, at a tavern or at
+a market. Each rumor is heard once per character, at most one every few minutes. Most carry a
+**lead**: a hint at a quest, listed under "Leads" in the quest log (J) until that quest is taken
+or done.
+
+`assets/data/rumors/*.json`, each `{ "rumors": [ ... ] }`, loaded and checked like dialogue:
+
+```json
+{ "id": "crypt_lights", "where": ["townsfolk", "tavern"],
+  "text": "Green lights, out where the old crypts are...",
+  "if": { "level": 2, "quest": "into_the_crypt", "state": "available" },
+  "lead": { "quest": "into_the_crypt", "text": "Ask a Town Guard about the old crypts and their lights." } }
+```
+
+| Field | Notes |
+|---|---|
+| `id` | 1..64 characters, unique |
+| `text` | what is overheard, 1..400 characters; `{name}` works |
+| `where` | any of `townsfolk` (a walking townsperson, not a guard), `tavern` (a living town's tavern: its night spot) and `market` (any merchant); default all three |
+| `if` | a [condition](#the-file-format), as for dialogue answers |
+| `lead` | `{"quest": id, "text": ...}` (text 1..200 characters). The quest is optional: a lead without one stays in the log |
+
+**Hearing.** Once a second the server looks at each player who may hear another rumor
+(`game.json` `"rumors": {"cooldown_seconds": 180, "range": 8}`: 0..3600 s, 1..32 m). If the player
+is within `range` of somewhere to overhear things, it picks one at random from the rumors for
+those places that the character hasn't heard, whose `if` holds, and whose lead's quest is neither
+taken nor done (old news). The player reads `You overhear a villager: "..."` (the nearest speaker)
+and, with a lead, `New lead: ... (quest log, J)`. `OnRumorHeard {player, rumor}` fires for Lua.
+
+**Saved** with the quest log (`"heard"`, sorted ids, at most 1024; [QUESTS.md](QUESTS.md#saving)),
+so nothing is heard twice, even after a restart; ids the data no longer has are kept and do no
+harm. `QuestLogState` carries the list; the client shows the open leads.
+
+**Shipped** (`assets/data/rumors/town.json`): leads to Wolves at the Gate, The Bandit's Orders,
+Into the Crypt, Ashes to Ashes, The Guild's Errand and The Guard's Trust (each while it can't be
+taken yet or hasn't been), and three without leads (a desert caravan, early snow, the smith's
+letter).
+
+`GameServer::rumorPlacesAt(realm, position)` gives the places (a `RumorPlace` mask) and the
+nearest speaker, for tests.
+
 ## Messages
 
 - `DialogueState` (78, server to client): the NPC's entity, its name, the line, and the answers
   that hold, each with its index in the node. Entity 0 closes the window.
 - Action `DialogueChoose` (126): ints `npc entity, choice index`.
+- `QuestLogState` (70) ends with the rumors heard (milestone 9).
 
 Both are part of protocol v18 ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)).
 
@@ -103,4 +147,8 @@ ENet: the guildmaster's greeting with the player's name, an answer that isn't th
 NPC you aren't talking to refused, Goodbye closing the window; at level 7 The Guild's Errand
 taken from the conversation and its answer gone (and refused) after; `services` handing over to
 the quest dialog; a `script` action reaching the event bus; `shop` on an NPC that sells nothing;
-and walking off ending the conversation.
+and walking off ending the conversation. Rumors: the file and its refusals, which rumors can be
+heard where and when, once only, leads closing when their quest is taken, the log's save and
+message; over ENet two market rumors heard one at a time at the dev trader (by name, with the
+lead's line), nothing else, and nothing again after a restart. `test_townsfolk.cpp`: walking
+townsfolk are somewhere to overhear things.

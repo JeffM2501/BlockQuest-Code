@@ -8,6 +8,7 @@
 #include "bq/core/Types.h"
 #include "bq/items/Inventory.h"
 
+#include <algorithm>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -76,10 +77,17 @@ struct QuestReward
     // Stage 11: standing with factions (docs/FACTIONS.md#reputation). In the file:
     // "reputation": {"townsfolk": 250}; loadGameContent checks the factions.
     std::vector<std::pair<std::string, i32>> reputation;
+    // Stage 11: the player picks one of these when handing it in ("choose_one": 2..6 options, each
+    // one item stack or one piece of gear). Each option holds only items or gear.
+    std::vector<QuestReward> chooseOne;
 };
 
+inline constexpr size_t kMaxRewardChoices = 6;
+inline constexpr u32 kMaxQuestTimeLimit = 86400; // seconds
+
 // The reward line: "150 XP, 25 gold, 2 x Leather, Swift Steel Sword +1, +250 Townsfolk" ("" for
-// none). Without factions, reputation shows the faction ids.
+// none), then "one of: A / B / C" for choose_one. Without factions, reputation shows the faction
+// ids.
 std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep = ", ", const FactionDatabase* factions = nullptr);
 
 struct QuestDef
@@ -98,8 +106,21 @@ struct QuestDef
     // Stage 11: offered only at this standing tier or above with a faction ("requires_standing":
     // {"faction": "townsfolk", "tier": "friendly"}); loadGameContent checks both.
     std::string requiresFaction, requiresTier;
+    // Stage 11: "time_limit_seconds" (1..86400; 0 = none): fails if not finished in time. The clock
+    // runs while the player is online, from accepting it until it's handed in or completes.
+    u32 timeLimit = 0;
     std::string source; // the file it came from ("assets:/data/quests/starter.json")
 };
+
+// Stage 11: a chain of quests told in chapters ("chains" in a quest file): each chapter after the
+// first must require the one before it. Shown in the log as "Chapter 2 of 4".
+struct QuestChain
+{
+    std::string id, name;
+    std::vector<std::string> quests; // in order: chapter 1, 2, ...
+    std::string source;
+};
+inline constexpr size_t kMaxChainChapters = 20;
 
 class QuestDatabase
 {
@@ -120,6 +141,9 @@ public:
     void add(QuestDef q);
     const QuestDef* find(std::string_view id) const;
     const std::vector<QuestDef>& quests() const { return m_quests; }
+    const std::vector<QuestChain>& chains() const { return m_chains; }
+    // The chain a quest is a chapter of (and which chapter, from 1), or null.
+    const QuestChain* chainOf(std::string_view quest, size_t* chapter = nullptr) const;
     bool empty() const { return m_quests.empty(); }
     // Quests given by / handed in at this thing; an npc's `org` adds its organization's quests.
     std::vector<const QuestDef*> givenBy(QuestSourceKind kind, std::string_view id, std::string_view org = {}) const;
@@ -132,6 +156,7 @@ public:
 
 private:
     std::vector<QuestDef> m_quests;
+    std::vector<QuestChain> m_chains;
     bool m_anyVisits = false;
 };
 
@@ -150,6 +175,7 @@ struct ActiveQuest
     // Per objective: the places a visit objective has counted (placement keys), so each counts
     // once. Empty for every other kind; may be shorter than `progress`.
     std::vector<std::vector<u64>> visited;
+    u32 timeLeft = 0; // Stage 11: seconds left on a timed quest (0 = no limit)
     friend bool operator==(const ActiveQuest&, const ActiveQuest&) = default;
 };
 
@@ -161,6 +187,11 @@ public:
 
     std::vector<ActiveQuest> active;
     std::vector<std::string> done; // sorted
+    // Stage 11: rumors this character has overheard (ids, sorted; docs/DIALOGUE.md#rumors). Saved
+    // with the log; never heard twice.
+    std::vector<std::string> heard;
+    bool hasHeard(std::string_view rumor) const { return std::binary_search(heard.begin(), heard.end(), rumor); }
+    void hear(const std::string& rumor);
 
     const ActiveQuest* find(std::string_view id) const;
     bool isDone(std::string_view id) const;
@@ -181,6 +212,9 @@ public:
     // A script set the count of one objective (bq.quests.setProgress): clamped to 0..count. Not
     // collect. True if it changed.
     bool setProgress(const QuestDef& q, size_t objective, u32 value);
+    // Stage 11: `seconds` passed for timed quests. Those that ran out are taken out of the log
+    // (failed; they may be taken again) and returned.
+    std::vector<std::string> runClock(u32 seconds);
     // In progress -> done (a repeatable quest is not remembered as done).
     void complete(const QuestDef& q);
 

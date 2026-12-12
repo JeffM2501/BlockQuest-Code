@@ -923,3 +923,218 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
     }
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("Rumors: the file, what can be heard, leads and the log (milestone 9)")
+{
+    RumorDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"rumors": [
+        {"id": "wolves", "where": ["townsfolk", "tavern"], "text": "Wolves again.",
+         "if": {"quest": "wolves_at_the_gate", "state": "available"},
+         "lead": {"quest": "wolves_at_the_gate", "text": "Ask a guard about the wolves."}},
+        {"id": "snow", "where": ["market"], "text": "Snow, {name}."},
+        {"id": "veteran", "text": "Old soldiers' talk.", "if": {"level": 10}}]})",
+        "test", errors);
+    REQUIRE(errors.empty());
+    db.validate(&shipped().combat, &shipped().quests, &shipped().factions, &shipped().items, errors);
+    CHECK(errors.empty());
+    CHECK(db.find("snow")->where == kRumorMarket);
+    CHECK(db.find("veteran")->where == kRumorAnywhere);
+    QuestLog log;
+    DialogueContext ctx;
+    ctx.level = 3;
+    ctx.log = &log;
+    ctx.quests = &shipped().quests;
+    auto ids = [&](u8 places)
+    {
+        std::vector<std::string> out;
+        for (const RumorDef* r : db.hearable(ctx, places, log.heard)) out.push_back(r->id);
+        return out;
+    };
+    CHECK(ids(kRumorTavern) == std::vector<std::string>{"wolves"});
+    CHECK(ids(kRumorMarket) == std::vector<std::string>{"snow"});
+    CHECK(ids(kRumorAnywhere) == std::vector<std::string>{"wolves", "snow"});
+    CHECK(ids(0).empty());
+    ctx.level = 10;
+    CHECK(ids(kRumorAnywhere).size() == 3);
+    // Heard once: never again; the lead stays open until the quest is taken.
+    log.hear("wolves");
+    log.hear("wolves");
+    CHECK(log.heard == std::vector<std::string>{"wolves"});
+    CHECK(ids(kRumorAnywhere) == std::vector<std::string>{"snow", "veteran"});
+    CHECK(RumorDatabase::leadOpen(*db.find("wolves"), log));
+    CHECK_FALSE(RumorDatabase::leadOpen(*db.find("snow"), log)); // no lead
+    log.accept(*shipped().quests.find("wolves_at_the_gate"));
+    CHECK_FALSE(RumorDatabase::leadOpen(*db.find("wolves"), log));
+    // A rumor whose lead quest is already taken is old news.
+    QuestLog other;
+    other.accept(*shipped().quests.find("wolves_at_the_gate"));
+    ctx.log = &other;
+    const auto fresh = db.hearable(ctx, kRumorTavern, {}); // never heard anything: only the veteran's talk
+    REQUIRE(fresh.size() == 1);
+    CHECK(fresh[0]->id == "veteran");
+    // Saved with the log, and sent with it.
+    log.hear("snow");
+    const QuestLog back = QuestLog::fromJson(log.toJson(), shipped().quests);
+    CHECK(back.heard == std::vector<std::string>{"snow", "wolves"});
+    CHECK(QuestLog::fromJson(QuestLog{}.toJson(), shipped().quests).heard.empty());
+    net::QuestLogState m;
+    m.heard = {"snow", "wolves"};
+    const auto d = net::decodeQuestLogState(net::encode(m));
+    REQUIRE(d);
+    CHECK(d->heard == m.heard);
+    m.heard = {""};
+    CHECK_FALSE(net::decodeQuestLogState(net::encode(m)));
+
+    auto refused = [&](const char* text, const char* why)
+    {
+        RumorDatabase bad;
+        std::vector<std::string> errs;
+        bad.parse(text, "bad", errs);
+        if (errs.empty()) bad.validate(&shipped().combat, &shipped().quests, &shipped().factions, &shipped().items, errs);
+        INFO(text);
+        REQUIRE_FALSE(errs.empty());
+        CHECK_MESSAGE(errs.front().find(why) != std::string::npos, errs.front());
+    };
+    refused(R"({"rumors": [{"id": "a"}]})", "text must be");
+    refused(R"({"rumors": [{"id": "a", "text": "t", "where": ["church"]}]})", "'church' is not townsfolk");
+    refused(R"({"rumors": [{"id": "a", "text": "t", "where": []}]})", "where names no place");
+    refused(R"({"rumors": [{"id": "a", "text": "t", "lead": {"quest": "wolves_at_the_gate"}}]})", "lead needs a text");
+    refused(R"({"rumors": [{"id": "a", "text": "t", "lead": {"quest": "nope", "text": "x"}}]})", "unknown quest 'nope'");
+    refused(R"({"rumors": [{"id": "a", "text": "t", "if": {"quest": "nope"}}]})", "unknown quest 'nope'");
+    refused(R"({"rumors": [{"id": "a", "text": "t"}, {"id": "a", "text": "u"}]})", "defined twice");
+
+    // The shipped rumors and settings.
+    CHECK(shipped().rumors.rumors().size() >= 6);
+    CHECK(shipped().rumors.find("crypt_lights"));
+    CHECK(shipped().config.rumors.cooldownSeconds == 180.0);
+    CHECK(shipped().config.rumors.range == 8.0);
+}
+
+TEST_CASE("Rumors over the network: overheard at a market, once each, on a cooldown, kept over a restart (milestone 9)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_rumors";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27310, dir);
+        h.content->rumors = RumorDatabase{};
+        std::vector<std::string> errs;
+        h.content->rumors.parse(R"({"rumors": [
+            {"id": "price_of_iron", "where": ["market"], "text": "Iron's gone up again, {name}."},
+            {"id": "wolf_trouble", "where": ["market"], "text": "Wolves took the Marrow sheep.",
+             "lead": {"quest": "wolves_at_the_gate", "text": "Ask a guard about the wolves."}},
+            {"id": "tavern_only", "where": ["tavern"], "text": "Only at the tavern."},
+            {"id": "veterans_only", "text": "Old soldiers' talk.", "if": {"level": 20}}]})",
+            "test", errs);
+        REQUIRE(errs.empty());
+        h.content->config.rumors.cooldownSeconds = 1.5;
+        auto& a = h.addBot("Listener", {-6.5f, 2.5f}); // the dev trader stands at (-6.5, 4.5)
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.haveReputation() && a.self().maxHealth > 0 && h.server->vendors().size() == 3; }));
+        const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
+        std::string who;
+        CHECK((h.server->rumorPlacesAt(0, me, &who) & kRumorMarket) != 0);
+        CHECK(who == "an outpost trader");
+        auto heard = [&]
+        { return a.questLog() ? a.questLog()->heard.size() : 0u; };
+        auto said = [&](const char* text)
+        { return std::any_of(a.messages().begin(), a.messages().end(), [&](const std::string& m)
+          { return m.find(text) != std::string::npos; }); };
+
+        // Both market rumors, one at a time, then nothing more (the tavern and level 20 ones never).
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return heard() == 1; }));
+        CHECK_FALSE(h.pumpUntil(1.0, [&]
+        { return heard() == 2; })); // the cooldown
+        REQUIRE(h.pumpUntil(4.0, [&]
+        { return heard() == 2; }));
+        CHECK(a.questLog()->heard == std::vector<std::string>{"price_of_iron", "wolf_trouble"});
+        CHECK(said("You overhear an outpost trader: \"Iron's gone up again, Listener.\""));
+        CHECK(said("New lead: Ask a guard about the wolves."));
+        CHECK_FALSE(h.pumpUntil(3.5, [&]
+        { return heard() > 2; }));
+
+        // Kept over a restart, and not heard again.
+        h.restart();
+        auto& b = h.addBot("Listener", {-6.5f, 2.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return b.connected() && b.questLog().has_value() && b.self().maxHealth > 0; }));
+        CHECK(b.questLog()->heard.size() == 2);
+        CHECK_FALSE(h.pumpUntil(3.0, [&]
+        { return std::any_of(b.messages().begin(), b.messages().end(), [](const std::string& m)
+          { return m.starts_with("You overhear"); }); }));
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Quest extensions over the network: a reward to choose and a quest that runs out of time (milestone 10)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_quest_extensions";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27311, dir);
+        std::vector<std::string> errs;
+        h.content->quests.parse(R"({"quests": [
+            {"id": "pick_a_prize", "name": "Pick a Prize", "giver": {"npc": "smith_npc"}, "turn_in": {"npc": "smith_npc"},
+             "rewards": {"xp": 10, "choose_one": [{"item": "apple", "count": 2}, {"item": "raw_meat", "count": 1}]}},
+            {"id": "in_a_hurry", "name": "In a Hurry", "giver": {"npc": "smith_npc"}, "turn_in": {"npc": "smith_npc"},
+             "time_limit_seconds": 2, "objectives": [{"script": "never_happens"}]}]})",
+            "test", errs);
+        REQUIRE(errs.empty());
+        auto& a = h.addBot("Chooser", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.haveReputation() && a.self().maxHealth > 0; }));
+        const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
+        const net::NetId smith = h.server->spawnCreature("smith_npc", me + glm::vec3(2.0f, 0.0f, 0.0f));
+        REQUIRE(smith);
+        auto said = [&](const char* text)
+        { return std::any_of(a.messages().begin(), a.messages().end(), [&](const std::string& m)
+          { return m.find(text) != std::string::npos; }); };
+        auto active = [&](const char* id) -> const net::QuestLogState::Active*
+        {
+            if (!a.questLog()) return nullptr;
+            for (const auto& q : a.questLog()->active)
+                if (q.id == id) return &q;
+            return nullptr;
+        };
+
+        REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(smith)}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.questOffer().has_value(); }));
+        REQUIRE(h.act(a, net::ActionKind::QuestAccept, {}, {"pick_a_prize"}).ok);
+        REQUIRE(h.act(a, net::ActionKind::QuestAccept, {}, {"in_a_hurry"}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return active("in_a_hurry") != nullptr; }));
+        CHECK(active("in_a_hurry")->timeLeft == 2);
+        CHECK(active("pick_a_prize")->timeLeft == 0);
+
+        // Handing in needs a pick, from the options there are.
+        REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(smith)}).ok);
+        auto r = h.act(a, net::ActionKind::QuestComplete, {}, {"pick_a_prize"});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Choose a reward first");
+        CHECK_FALSE(h.act(a, net::ActionKind::QuestComplete, {2}, {"pick_a_prize"}).ok);
+        r = h.act(a, net::ActionKind::QuestComplete, {1}, {"pick_a_prize"});
+        CHECK_MESSAGE(r.ok, r.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return said("Quest complete: Pick a Prize"); }));
+        CHECK(said("Quest complete: Pick a Prize (10 XP, 1 x Raw Meat)"));
+        CHECK(h.server->inventoryOf(a.entityId())->count("raw_meat") == 1);
+        CHECK(h.server->inventoryOf(a.entityId())->count("apple") == 0);
+
+        // The other runs out of time: out of the log, not done, and on offer again.
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return a.questLog() && !active("in_a_hurry"); }));
+        CHECK(said("Quest failed: In a Hurry (out of time)"));
+        CHECK(std::find(a.questLog()->done.begin(), a.questLog()->done.end(), "in_a_hurry") == a.questLog()->done.end());
+        CHECK(h.act(a, net::ActionKind::Talk, {static_cast<i32>(smith)}).ok);
+        CHECK(h.act(a, net::ActionKind::QuestAccept, {}, {"in_a_hurry"}).ok);
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}

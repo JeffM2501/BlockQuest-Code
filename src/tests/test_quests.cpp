@@ -365,3 +365,99 @@ TEST_CASE("quests: QuestLogState and QuestOffer round-trip and refuse junk")
     bad.active = {{"", {}}};
     CHECK_FALSE(net::decodeQuestLogState(net::encode(bad)));
 }
+
+TEST_CASE("quests: choose_one rewards, time limits and chains (Stage 11 milestone 10)")
+{
+    // A reward to choose, a time limit and a chain, as the file has them.
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"quests": [
+        {"id": "first", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}},
+        {"id": "second", "giver": {"npc": "town_guard"}, "requires": ["first"], "time_limit_seconds": 90,
+         "objectives": [{"kill": "wolf", "count": 2}]},
+        {"id": "third", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "requires": ["second"],
+         "rewards": {"xp": 50, "choose_one": [{"item": "leather", "count": 2},
+            {"gear": "sword", "parts": {"blade": "blade:iron", "hilt": "hilt:oak", "guard": "guard:iron"}}]}}],
+      "chains": [{"id": "saga", "name": "The Saga", "quests": ["first", "second", "third"]}]})",
+        "test.json", errors);
+    REQUIRE(errors.empty());
+    db.validate(&content().items, &content().combat, &content().blockRegistry, errors);
+    REQUIRE_MESSAGE(errors.empty(), errors.front());
+    db.orderGearParts(content().items);
+    const QuestDef* third = db.find("third");
+    REQUIRE(third);
+    REQUIRE(third->reward.chooseOne.size() == 2);
+    CHECK(third->reward.chooseOne[0].items.size() == 1);
+    CHECK(third->reward.chooseOne[1].gear.size() == 1);
+    CHECK(rewardText(third->reward, content().items).starts_with("50 XP, one of: 2 x Leather / "));
+    CHECK(db.find("second")->timeLimit == 90);
+    CHECK(third->timeLimit == 0);
+    size_t chapter = 0;
+    REQUIRE(db.chainOf("second", &chapter));
+    CHECK(chapter == 2);
+    CHECK(db.chainOf("third")->name == "The Saga");
+    CHECK_FALSE(db.chainOf("nothing"));
+
+    // Refused, with a reason.
+    CHECK(check(quest(R"("giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "rewards": {"choose_one": [{"item": "leather"}]})"))
+              .find("choose_one needs 2..6 options") != std::string::npos);
+    CHECK(check(quest(R"("giver": {"npc": "town_guard"}, "objectives": [{"kill": "wolf"}], "rewards": {"choose_one": [{"item": "leather"}, {"item": "hide"}]})"))
+              .find("choose_one needs a turn_in") != std::string::npos);
+    CHECK(check(quest(R"("giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "rewards": {"choose_one": [{"gold": 5}, {"item": "hide"}]})"))
+              .find("each choose_one option is") != std::string::npos);
+    CHECK(check(quest(R"("giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "rewards": {"choose_one": [{"item": "nope"}, {"item": "hide"}]})"))
+              .find("unknown item 'nope'") != std::string::npos);
+    CHECK(check(quest(R"("giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "time_limit_seconds": 0)")).find("time_limit_seconds must be 1..86400") !=
+        std::string::npos);
+    const std::string two = R"({"id": "a", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}},
+        {"id": "b", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}},
+        {"id": "r", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "repeatable": true, "requires": ["a"]})";
+    CHECK(check(R"({"quests": [)" + two + R"(], "chains": [{"id": "c", "quests": ["a", "b"]}]})") == "chain c: 'b' (chapter 2) must require 'a'");
+    CHECK(check(R"({"quests": [)" + two + R"(], "chains": [{"id": "c", "quests": ["a", "zzz"]}]})") == "chain c: unknown quest 'zzz'");
+    CHECK(check(R"({"quests": [)" + two + R"(], "chains": [{"id": "c", "quests": ["a", "r"]}]})") == "chain c: 'r' is repeatable (a chapter is done once)");
+    CHECK(check(R"({"quests": [)" + two + R"(], "chains": [{"id": "c", "quests": ["a"]}]})").find("2..20 quests") != std::string::npos);
+    const std::string linked = R"({"id": "a", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}},
+        {"id": "b", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}, "requires": ["a"]})";
+    CHECK(check(R"({"quests": [)" + linked + R"(], "chains": [{"id": "c", "quests": ["a", "b"]}]})").empty());
+    CHECK(check(R"({"quests": [)" + linked + R"(], "chains": [{"id": "c", "quests": ["a", "b"]}, {"id": "d", "quests": ["a", "b"]}]})") ==
+        "chain d: 'a' is already a chapter of a chain");
+
+    // The clock: accepting starts it; running out takes the quest out of the log (not done).
+    QuestLog log;
+    REQUIRE(log.accept(*db.find("second")));
+    REQUIRE(log.accept(*db.find("first")));
+    CHECK(log.find("second")->timeLeft == 90);
+    CHECK(log.find("first")->timeLeft == 0);
+    CHECK(log.runClock(60).empty());
+    CHECK(log.find("second")->timeLeft == 30);
+
+    // Saved and loaded with what's left; a newly timed quest gets a full clock.
+    const QuestLog back = QuestLog::fromJson(log.toJson(), db);
+    CHECK(back == log);
+    CHECK(QuestLog::fromJson(R"({"active": [{"id": "second", "progress": [1]}]})", db).find("second")->timeLeft == 90);
+    CHECK(QuestLog::fromJson(R"({"active": [{"id": "second", "progress": [1], "time_left": 5000}]})", db).find("second")->timeLeft == 90);
+    CHECK(QuestLog::fromJson(R"({"active": [{"id": "first", "progress": [], "time_left": 50}]})", db).find("first")->timeLeft == 0);
+
+    CHECK(log.runClock(45) == std::vector<std::string>{"second"});
+    CHECK_FALSE(log.find("second"));
+    CHECK_FALSE(log.isDone("second"));
+    CHECK(log.offerBlocker(*db.find("second"), 1) == "Not yet"); // "first" isn't done; taking it again is fine once it is
+    CHECK(log.find("first"));
+
+    // The wire carries the clock.
+    net::QuestLogState s;
+    s.active = {{"second", {1}, 77}};
+    auto m = net::decodeQuestLogState(net::encode(s));
+    REQUIRE(m);
+    CHECK(m->active[0].timeLeft == 77);
+    s.active[0].timeLeft = 90000;
+    CHECK_FALSE(net::decodeQuestLogState(net::encode(s)));
+
+    // The shipped showcase: The Guard's Watch, its last chapter timed with a reward to choose.
+    const QuestDatabase& game = content().quests;
+    REQUIRE(game.chainOf("the_last_watch", &chapter));
+    CHECK(chapter == 3);
+    CHECK(game.chainOf("wolves_at_the_gate")->id == "the_guards_watch");
+    CHECK(game.find("the_last_watch")->timeLimit == 900);
+    CHECK(game.find("the_last_watch")->reward.chooseOne.size() == 3);
+}

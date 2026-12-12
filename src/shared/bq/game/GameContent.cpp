@@ -118,6 +118,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 return fail("quest " + q.id + ": reputation reward names '" + faction + "', no faction with reputation");
     // NPC dialogue trees (docs/DIALOGUE.md).
     if (!content.dialogue.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);
+    if (!content.rumors.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);
     // Skills (docs/SKILLS.md): what gather nodes, recipes and material categories name must exist.
     if (!content.skills.load(vfs, &err)) return fail(err);
     for (const auto& b : content.blocks)

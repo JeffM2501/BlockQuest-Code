@@ -81,7 +81,7 @@ enum class ActionKind : u8
     SetLook = 90,       // v14: strs[0] = serialized CharacterLook JSON
     // Quests (v15; docs/QUESTS.md): from the quest dialog the server last sent (QuestOffer).
     QuestAccept = 100,  // strs: quest id
-    QuestComplete = 101, // strs: quest id
+    QuestComplete = 101, // strs: quest id; ints (v18, optional): the choose_one reward picked (from 0)
     QuestAbandon = 102, // strs: quest id (from the quest log)
     // Personal bank (v16; Stage 9, items/Bank.h). Refs: bag 0..35, bank kBankBase + index.
     BankOpen = 110,     // ints: banker entity id

@@ -209,12 +209,13 @@ Slot contents use the `InventoryUpdate` encoding (`writeSlotContent`).
 
 See [QUESTS.md](QUESTS.md). Both sides load the same quest files, so messages carry quest ids
 and progress only. New actions: 25 `Talk`, 26 `UseItem` (above); 100 `QuestAccept`,
-101 `QuestComplete`, 102 `QuestAbandon` (strs: quest id). Accepting and handing in only work
+101 `QuestComplete`, 102 `QuestAbandon` (strs: quest id; v18: `QuestComplete` may add an int, the
+`choose_one` reward picked, from 0). Accepting and handing in only work
 from the last `QuestOffer` the server sent, while its giver is still in reach.
 
 | Type | Id | Channel | Payload |
 |---|---|---|---|
-| `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress}, u16 d (≤4096), d × str id`: the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
+| `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress, u32 seconds left (≤86400, 0 = untimed; v18)}, u16 d (≤4096), d × str id, u16 h (≤1024), h × str rumor id` (the rumors, v18): the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
 | `MapState` | 73 | Control, owner | `u8 full, u16 n (≤8192), n × {i16 x, i16 z}, u16 m (≤512), m × {i32 regionX, i32 regionZ}, u8 hasBind, [f32 x, f32 z, str name (≤64)]` (v17): explored map cells and visited towns, all of them (`full`, maybe over several messages) or the new ones; the bind point ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#exploration)) |
 | `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 bind (v17), str boundTo (≤64; only with bind), u8 caravan (v17), u8 heals (v18), [u16 healReadyIn (seconds; only with heals)], u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries, no shop, no bind and no caravan = close the dialog |
 | `RecipeState` | 76 | Control, owner | `u8 full, u16 n (≤1024), n × str recipe (≤64)` (v17): recipes learned from scrolls, all at join (`full`), then each newly learned one ([SKILLS.md](SKILLS.md#known-recipes)) |
@@ -320,4 +321,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 15 | quests | `QuestLogState` (70), `QuestOffer` (71); actions `Talk` (25), `UseItem` (26), `QuestAccept` / `QuestComplete` / `QuestAbandon` (100-102) ([QUESTS.md](QUESTS.md)) |
 | 16 | 9 | the personal bank: `BankState` (72); actions `BankOpen` / `BankMove` / `BankBuyTab` / `BankClose` / `BankDeposit` (110-114). Gear durability: a `u8` (0-100) at the end of gear slot contents; `f32 repairRate` at the end of `VendorStock`; action `VendorRepair` (74: vendor, gear ref or -1 for all) |
 | 17 | 10 | bind points: `QuestOffer` gains `bind` and `boundTo`; action `Bind` (27). Exploration: `MapState` (73). Caravans: `QuestOffer` gains `caravan`, `CaravanState` (74), actions `CaravanOpen` / `CaravanTravel` / `CaravanClose` (120–122). Skills: `SkillState` (75), dev action `SetSkill` (123). Known recipes: `RecipeState` (76) |
-| 18 | 11 | reputation: `RepState` (77), dev action `SetReputation` (124). What it unlocks: `VendorStock` gains `locked` per item and `discount`. Priests: `QuestOffer` gains `heals` and `healReadyIn`, action `PriestHeal` (125). Dialogue: `DialogueState` (78), action `DialogueChoose` (126) |
+| 18 | 11 | reputation: `RepState` (77), dev action `SetReputation` (124). What it unlocks: `VendorStock` gains `locked` per item and `discount`. Priests: `QuestOffer` gains `heals` and `healReadyIn`, action `PriestHeal` (125). Dialogue: `DialogueState` (78), action `DialogueChoose` (126). Rumors: `QuestLogState` gains the rumors heard. Quest extensions: `QuestLogState` gains each quest's seconds left, `QuestComplete` an optional int (the `choose_one` pick) |

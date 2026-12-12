@@ -44,10 +44,14 @@ Packet encode(const QuestLogState& m)
         const size_t no = std::min(a.progress.size(), kMaxQuestObjectives);
         w.u8v(static_cast<u8>(no));
         for (size_t k = 0; k < no; ++k) w.u16v(a.progress[k]);
+        w.u32v(a.timeLeft); // v18
     }
     const size_t nd = std::min(m.done.size(), kMaxQuestsDone);
     w.u16v(static_cast<u16>(nd));
     for (size_t i = 0; i < nd; ++i) w.str(m.done[i]);
+    const size_t nh = std::min(m.heard.size(), kMaxQuestsHeard); // v18
+    w.u16v(static_cast<u16>(nh));
+    for (size_t i = 0; i < nh; ++i) w.str(m.heard[i]);
     return p;
 }
 
@@ -66,6 +70,8 @@ std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p)
         if (!r->ok() || !idOk(a.id) || no > kMaxQuestObjectives) return std::nullopt;
         a.progress.resize(no);
         for (auto& v : a.progress) v = r->u16v();
+        a.timeLeft = r->u32v();
+        if (!r->ok() || a.timeLeft > 86400) return std::nullopt;
     }
     const u16 nd = r->u16v();
     if (!r->ok() || nd > kMaxQuestsDone) return std::nullopt;
@@ -74,6 +80,14 @@ std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p)
     {
         d = r->str();
         if (!r->ok() || !idOk(d)) return std::nullopt;
+    }
+    const u16 nh = r->u16v();
+    if (!r->ok() || nh > kMaxQuestsHeard) return std::nullopt;
+    m.heard.resize(nh);
+    for (auto& h : m.heard)
+    {
+        h = r->str();
+        if (!r->ok() || !idOk(h)) return std::nullopt;
     }
     if (!finished(*r)) return std::nullopt;
     return m;
