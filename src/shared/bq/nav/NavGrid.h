@@ -99,6 +99,10 @@ public:
     NavPath findPath(const glm::vec3& from, const glm::vec3& to, const PathQuery& q = {});
     // True if a creature can walk straight from a to b without jumping or dropping more than a step.
     bool walkableLine(const glm::vec3& a, const glm::vec3& b);
+    // True if a creature standing at `feet` can jump up onto the cell under `to`: the same rule as a
+    // jump edge in findPath (a cardinal neighbour, more than a step but at most jumpHeight up, with
+    // head room above the take-off cell). False for walls, counters, fences: anything it can't clear.
+    bool canJumpTo(const glm::vec3& feet, const glm::vec3& to);
     // True if the floor in the cell under `feet` (closest to feet.y) is under water.
     bool wetAt(const glm::vec3& feet);
 

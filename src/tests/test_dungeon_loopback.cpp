@@ -304,7 +304,15 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
     REQUIRE(sk);
     REQUIRE(h.pumpUntil(6.0, [&]
     { return flat(h.server->combatantOf(sk)->position, pa) < 2.5f; })); // runs to the pillar
-    // ~8 s without getting closer: it walks home.
+    // ~8 s without getting closer: it walks home. While it waits at the pillar it stands still:
+    // no hopping at a wall it can't clear, no walking straight into it.
+    const float arrivedY = h.server->combatantOf(sk)->position.y;
+    float maxRise = 0.0f;
     REQUIRE(h.pumpUntil(18.0, [&]
-    { return flat(h.server->combatantOf(sk)->position, home) < 1.6f; }));
+    {
+        const glm::vec3 p = h.server->combatantOf(sk)->position;
+        if (flat(p, pa) < 2.5f) maxRise = std::max(maxRise, p.y - arrivedY);
+        return flat(p, home) < 1.6f;
+    }));
+    CHECK(maxRise < 0.3f);
 }

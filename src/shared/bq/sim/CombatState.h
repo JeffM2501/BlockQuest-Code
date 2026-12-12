@@ -97,6 +97,7 @@ struct Creature
     size_t pathIndex = 0;
     glm::vec3 pathGoal{0.0f};
     double nextRepath = 0.0;
+    bool pathFailed = false;         // the last search toward pathGoal found no way closer: don't walk into what's in the way
     bool pathPending = false;        // waiting for this tick's path budget
     double lastCloser = 0.0;         // last time it got closer to its target (leash on no progress)
     float bestDistance = 1e9f;

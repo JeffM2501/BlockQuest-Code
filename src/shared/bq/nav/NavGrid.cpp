@@ -235,6 +235,32 @@ bool NavGrid::walkableLine(const glm::vec3& a, const glm::vec3& b)
     return true;
 }
 
+bool NavGrid::canJumpTo(const glm::vec3& feet, const glm::vec3& to)
+{
+    const i32 x = floorToInt(feet.x), z = floorToInt(feet.z);
+    const i32 dx = floorToInt(to.x) - x, dz = floorToInt(to.z) - z;
+    if (std::abs(dx) + std::abs(dz) != 1) return false; // cardinal neighbours only: no diagonal jumps
+    const Cell* here = cell(x, z);
+    const Cell* there = cell(x + dx, z + dz);
+    if (!here || !there) return false;
+    // Take-off floor: the one under the feet.
+    const i32 feetQ = toQ(feet.y);
+    int hi = -1;
+    for (u8 i = 0; i < here->count; ++i)
+        if (std::abs(here->floor[i] - feetQ) <= 4 && (hi < 0 || std::abs(here->floor[i] - feetQ) < std::abs(here->floor[static_cast<size_t>(hi)] - feetQ)))
+            hi = i;
+    if (hi < 0) return false;
+    const size_t h = static_cast<size_t>(hi);
+    const i32 stepQ = toQ(m_cfg.stepHeight), jumpQ = toQ(m_cfg.jumpHeight), clearanceQ = toQ(m_cfg.clearance);
+    const i32 fromEdge = here->edge[h][static_cast<size_t>(sideIndex(dx, dz))];
+    for (u8 i = 0; i < there->count; ++i)
+    {
+        const i32 dh = there->edge[i][static_cast<size_t>(sideIndex(-dx, -dz))] - fromEdge;
+        if (dh > stepQ && dh <= jumpQ && here->ceiling[h] >= std::max<i32>(here->floor[h], there->floor[i]) + clearanceQ) return true;
+    }
+    return false;
+}
+
 NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const PathQuery& q)
 {
     NavPath out;

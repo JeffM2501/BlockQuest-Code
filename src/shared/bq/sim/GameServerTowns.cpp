@@ -350,10 +350,15 @@ bool GameServer::tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double
         }
         return false;
     }
-    if (now - w->lastProgress > kGiveUp)
+    // The path search found no way closer to this goal (e.g. a spot shut in behind a stall): no use
+    // waiting out kGiveUp pressed against whatever is in the way.
+    const bool unreachable = cr.pathFailed && flatDistance(cr.pathGoal, w->goal) < 0.5f;
+    if (now - w->lastProgress > kGiveUp || unreachable)
     {
         // Stuck: try elsewhere. A walker that keeps failing is put where it was going, if nobody sees.
         w->walking = false;
+        cr.path.clear();
+        cr.pathFailed = false; // the next goal (even this one again) gets a fresh search
         ++w->failures;
         const glm::vec3 was = w->goal;
         if (!farmWorker) w->route.clear();

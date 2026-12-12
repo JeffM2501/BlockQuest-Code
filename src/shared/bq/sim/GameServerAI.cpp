@@ -160,6 +160,7 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
     if (dist <= stopAt)
     {
         cr.path.clear();
+        cr.pathFailed = false;
         return false;
     }
     nav::NavGrid& navGrid = *realmOf(c).nav;
@@ -170,10 +171,16 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
     if (direct)
     {
         cr.path.clear();
+        cr.pathFailed = false;
     }
     else
     {
-        const bool stale = cr.path.empty() || cr.pathIndex >= cr.path.size() || flatDistance(cr.pathGoal, goal) > kRepathMove || now >= cr.nextRepath;
+        const bool goalMoved = flatDistance(cr.pathGoal, goal) > kRepathMove;
+        if (goalMoved) cr.pathFailed = false;
+        // A used-up path is searched again at once, unless the last search already found no way
+        // closer: then only once a second (the world may have changed), not every tick.
+        const bool usedUp = cr.path.empty() || cr.pathIndex >= cr.path.size();
+        const bool stale = goalMoved || now >= cr.nextRepath || (usedUp && !cr.pathFailed);
         if (stale && m_pathBudget > 0)
         {
             --m_pathBudget;
@@ -184,6 +191,7 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
             cr.pathIndex = 0;
             cr.pathGoal = goal;
             cr.nextRepath = now + kRepathInterval;
+            cr.pathFailed = cr.path.empty(); // no route, or already as close as it can get
             if (m_cfg.debugPaths)
             { // Dev overlay: who's walking where
                 net::DebugPath dp{c.id, cr.path};
@@ -195,12 +203,22 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
         }
         while (cr.pathIndex < cr.path.size() && flatDistance(pos, cr.path[cr.pathIndex]) < kWaypointReach) ++cr.pathIndex;
         if (cr.pathIndex < cr.path.size()) next = cr.path[cr.pathIndex];
-        else if (!cr.path.empty()) return false; // at the end of a partial path: nowhere closer to go
+        // At the end of a partial path, or no way closer at all: stop rather than walk straight at
+        // the goal into whatever is in the way (a stall counter, a wall). Only with no search yet
+        // (waiting for this tick's budget) does it head straight for the goal meanwhile.
+        else if (!cr.path.empty() || cr.pathFailed) return false;
     }
     in.yaw = c.yaw = yawTowards(pos, next);
     in.move = {0.0f, 1.0f};
-    // Steps and ramps are automatic; jump a full block when the next waypoint is up one, or when stuck.
-    if (cr.body.onGround && ((next.y - pos.y > 0.55f && flatDistance(pos, next) < 1.6f) || cr.lastMoved < 0.02f)) in.jump = true;
+    // Steps and ramps are automatic. Jump when the next waypoint is up a block, or when stuck, but
+    // only where the nav grid says the block ahead can be jumped onto: never at a wall or counter
+    // it can't clear.
+    if (cr.body.onGround && ((next.y - pos.y > 0.55f && flatDistance(pos, next) < 1.6f) || cr.lastMoved < 0.02f))
+    {
+        const float ax = next.x - pos.x, az = next.z - pos.z;
+        const glm::vec3 ahead = pos + (std::abs(ax) >= std::abs(az) ? glm::vec3(ax >= 0.0f ? 1.0f : -1.0f, 0.0f, 0.0f) : glm::vec3(0.0f, 0.0f, az >= 0.0f ? 1.0f : -1.0f));
+        if (navGrid.canJumpTo(pos, ahead)) in.jump = true;
+    }
     return true;
 }
 

@@ -185,6 +185,30 @@ TEST_CASE_FIXTURE(NavFixture, "nav: single blocks are jumped (with head room), d
     CHECK_FALSE(f2.nav.findPath(at(1, 6, 1), at(7, 1, 1)).found);
 }
 
+TEST_CASE_FIXTURE(NavFixture, "nav: canJumpTo allows single blocks with head room only, like a jump edge")
+{
+    plane(0, 0, 10, 10);
+    column(5, 4, 1, 1);                                   // a 1 m block east of (4, 4)
+    src.grid.set(4, 1, 5, slab(HeightLevel::Half));       // a half slab north: a step, not a jump
+    column(3, 4, 1, 2);                                   // a 2 m wall west
+    column(4, 3, 1, 1);                                   // a 1 m block south ...
+    const glm::vec3 feet = at(4, 1, 4);
+    CHECK(nav.canJumpTo(feet, at(5, 1, 4)));
+    CHECK(nav.canJumpTo(feet, at(4, 1, 3)));
+    CHECK_FALSE(nav.canJumpTo(feet, at(4, 1, 5)));        // step: walk it
+    CHECK_FALSE(nav.canJumpTo(feet, at(3, 1, 4)));        // too high to clear
+    CHECK_FALSE(nav.canJumpTo(feet, at(5, 1, 5)));        // diagonal
+    CHECK_FALSE(nav.canJumpTo(feet, at(6, 1, 4)));        // not a neighbour
+    CHECK_FALSE(nav.canJumpTo(feet, feet));
+    CHECK_FALSE(nav.canJumpTo(at(7, 1, 7), at(8, 1, 7))); // flat ground: nothing to jump
+
+    // ... and a ceiling over the take-off cell leaves no room to jump onto it.
+    column(4, 4, 3, 3);                                   // 2 m clear above (4, 4); a jump to 2 m needs 2.8
+    nav.clear();
+    CHECK_FALSE(nav.canJumpTo(feet, at(5, 1, 4)));
+    CHECK_FALSE(nav.canJumpTo(feet, at(4, 1, 3)));
+}
+
 TEST_CASE_FIXTURE(NavFixture, "nav: tunnels need 1.8 m of head room")
 {
     plane(0, 0, 12, 2);

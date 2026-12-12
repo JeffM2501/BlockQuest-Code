@@ -36,6 +36,12 @@ is the top of a solid block with at least 1.8 m of free space above it.
     checked along the centre line and both shoulders.
 - **Budget:** 24 searches per server tick across all creatures. A creature that misses out keeps
   its old path and tries again next tick.
+- **No way closer.** When a search finds nothing (or the creature is at the end of a partial
+  path), it stops instead of walking straight at the goal, and searches again at most once a
+  second. Townsfolk give up on such a goal at once rather than after 10 s.
+- **Jumping.** A creature jumps when the next waypoint is a block up, or when it's stuck, but only
+  if `NavGrid::canJumpTo` says the cell ahead is a jump edge (a cardinal neighbour 0.5–1 m up, with
+  head room). It never hops at a wall, counter or fence it can't clear.
 
 ## The brain (`GameServerAI.cpp`)
 
