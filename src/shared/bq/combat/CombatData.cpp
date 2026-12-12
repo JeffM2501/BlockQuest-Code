@@ -321,10 +321,17 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.name = c.value("name", d.id);
             d.dummy = c.value("dummy", false);
             d.npc = c.value("npc", false);
+            d.faction = c.value("faction", std::string());
             d.binds = c.value("binds", false);
             if (d.binds && !d.npc) err("creature " + d.id + ": binds needs npc");
+            d.heals = c.value("heals", false);
+            if (d.heals && !d.npc) err("creature " + d.id + ": heals needs npc");
             d.caravan = c.value("caravan", false);
             if (d.caravan && !d.npc) err("creature " + d.id + ": caravan needs npc");
+            d.org = c.value("org", std::string());
+            if (!d.org.empty() && !d.npc) err("creature " + d.id + ": org needs npc");
+            d.guard = c.value("guard", false);
+            if (d.guard && !d.npc) err("creature " + d.id + ": guard needs npc");
             d.health = c.value("health", d.health);
             d.armor = c.value("armor", 0.0);
             d.ward = c.value("ward", 0.0);

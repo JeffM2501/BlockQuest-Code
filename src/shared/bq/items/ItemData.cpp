@@ -436,6 +436,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.bank = v.value("bank", false);
             d.repairs = v.value("repairs", false);
             d.markup = v.value("markup", d.markup);
+            d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
             for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
             for (const auto& e : v.value("sells", json::array()))
@@ -446,6 +447,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 ve.count = e.value("count", 1u);
                 ve.price = e.value("price", 0u);
                 ve.stock = e.value("stock", -1);
+                ve.needsTier = e.value("requires", std::string());
                 d.sells.push_back(std::move(ve));
             }
             if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0)

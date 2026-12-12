@@ -92,6 +92,7 @@ struct VendorItem
     SlotContent item;  // an ItemStack (count = how many one purchase gives)
     u32 price = 0;     // per purchase
     i32 stock = -1;    // -1 = unlimited
+    std::string locked; // v18: why this player can't buy it yet ("Requires Honored with Townsfolk"; "" = can)
 };
 struct VendorBuyback
 {
@@ -107,6 +108,7 @@ struct VendorStock
     std::vector<std::string> buys; // item categories it buys ("material", "gear", ...)
     f32 sellRate = 0.0f;
     f32 repairRate = 0.0f;         // v16: > 0 = it repairs gear (game.json durability.repair_rate)
+    u8 discount = 0;               // v18: percent off the prices shown, for this player's standing (0..50)
 };
 
 // S->C (reliable): your duel.

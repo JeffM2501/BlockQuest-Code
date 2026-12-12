@@ -199,7 +199,7 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 | `PartyState` | 62 | Control, members | `u32 partyId (0 = none), u8 n (≤5), n × {str name, u16 entity, u8 flags (online, leader, inDungeon), u8 level, u32 class, u8 health}`; exactly one leader |
 | `PartyInvite` | 63 | Control, invitee | `str from` |
 | `TradeState` | 64 | Control, both traders | `u8 phase (closed, incoming, outgoing, open), str partner, side mine, side theirs, str message (≤128)`; side = `u64 gold, u8 n (≤8), n × slot content, u8 m, m × {u8 bag slot, u16 count (0 = all)} (yours only; the count since v9), u8 accepted` |
-| `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1), f32 repairRate (0..10, 0 = doesn't repair; v16)` |
+| `VendorStock` | 65 | Control, shopper | `u16 vendor (0 = window closed), str name, u8 n (≤48), n × {slot content, u32 price, i32 stock (-1 = unlimited), str locked (≤96, v18: why this player can't buy it, "" = can)}, u8 b (≤10), b × {slot content, u32 price}, u8 c (≤16), c × str category, f32 sellRate (0..1), f32 repairRate (0..10, 0 = doesn't repair; v16), u8 discount (percent, 0..50; v18)`. Prices are this player's, after the standing discount ([FACTIONS.md](FACTIONS.md#what-reputation-unlocks)) |
 | `DuelState` | 66 | Control, duellists | `u8 phase (none, incoming, outgoing, countdown, active), str opponent, u16 opponentEntity, f32 centre[3], f32 radius, f32 timeLeft` |
 | `WorldTime` | 67 | Control, everyone (v12) | `f32 hour (0..24), f32 dayMinutes (real minutes per day, 0 = stopped)`: on joining and when the clock jumps; clients run the clock between ([TOWNS.md](TOWNS.md#day-and-night)) |
 
@@ -216,8 +216,10 @@ from the last `QuestOffer` the server sent, while its giver is still in reach.
 |---|---|---|---|
 | `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress}, u16 d (≤4096), d × str id`: the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
 | `MapState` | 73 | Control, owner | `u8 full, u16 n (≤8192), n × {i16 x, i16 z}, u16 m (≤512), m × {i32 regionX, i32 regionZ}, u8 hasBind, [f32 x, f32 z, str name (≤64)]` (v17): explored map cells and visited towns, all of them (`full`, maybe over several messages) or the new ones; the bind point ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#exploration)) |
-| `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 bind (v17), str boundTo (≤64; only with bind), u8 caravan (v17), u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries, no shop, no bind and no caravan = close the dialog |
+| `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 bind (v17), str boundTo (≤64; only with bind), u8 caravan (v17), u8 heals (v18), [u16 healReadyIn (seconds; only with heals)], u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries, no shop, no bind and no caravan = close the dialog |
 | `RecipeState` | 76 | Control, owner | `u8 full, u16 n (≤1024), n × str recipe (≤64)` (v17): recipes learned from scrolls, all at join (`full`), then each newly learned one ([SKILLS.md](SKILLS.md#known-recipes)) |
+| `RepState` | 77 | Control, owner | `u8 full, u16 n (≤256), n × {str faction (≤64), i32 standing}` (v18): standing with each faction, every non-zero one at join (`full`), then the changed ones ([FACTIONS.md](FACTIONS.md#reputation)) |
+| `DialogueState` | 78 | Control, owner | `u16 npc entity, str speaker (≤64), str text (≤1024), u8 n (≤12), n × {u8 index (<12), str answer (1..200)}` (v18): an NPC's line and the answers that hold; entity 0 closes the window ([DIALOGUE.md](DIALOGUE.md)) |
 | `SkillState` | 75 | Control, owner | `u8 full, u8 n (≤64), n × {str skill (≤64), u32 xp}` (v17): total XP per skill, every skill with XP at join (`full`), then the changed ones ([SKILLS.md](SKILLS.md)) |
 | `CaravanState` | 74 | Control, owner | `u16 master (0 = window closed, then n = 0), str from (≤64), u16 n (≤512), n × {i32 regionX, i32 regionZ, str name (≤64), u32 fee, u32 metres}` (v17): the towns this character has visited, nearest first, with the fare from here ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 
@@ -237,6 +239,9 @@ refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs t
 | CaravanTravel | 121 | town region x, z: a visited town; pays the fare and goes there (v17) |
 | CaravanClose | 122 | — (v17) |
 | SetSkill | 123 | Dev: ints: level; strs: skill id (`""` = every skill) (v17; [SKILLS.md](SKILLS.md#requirements)) |
+| PriestHeal | 125 | priest entity (its creature `heals`): full health and mana, harmful statuses lifted, once per `priests.cooldown_seconds` (v18; [FACTIONS.md](FACTIONS.md#priests)) |
+| DialogueChoose | 126 | npc entity, choice index (from `DialogueState`): say that answer; refused if it isn't on the node or its condition no longer holds (v18; [DIALOGUE.md](DIALOGUE.md)) |
+| SetReputation | 124 | Dev: ints: standing; strs: faction id (`""` = every faction with reputation) (v18; [FACTIONS.md](FACTIONS.md#reputation)) |
 
 | Type | Id | Channel | Payload |
 |---|---|---|---|
@@ -315,3 +320,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 15 | quests | `QuestLogState` (70), `QuestOffer` (71); actions `Talk` (25), `UseItem` (26), `QuestAccept` / `QuestComplete` / `QuestAbandon` (100-102) ([QUESTS.md](QUESTS.md)) |
 | 16 | 9 | the personal bank: `BankState` (72); actions `BankOpen` / `BankMove` / `BankBuyTab` / `BankClose` / `BankDeposit` (110-114). Gear durability: a `u8` (0-100) at the end of gear slot contents; `f32 repairRate` at the end of `VendorStock`; action `VendorRepair` (74: vendor, gear ref or -1 for all) |
 | 17 | 10 | bind points: `QuestOffer` gains `bind` and `boundTo`; action `Bind` (27). Exploration: `MapState` (73). Caravans: `QuestOffer` gains `caravan`, `CaravanState` (74), actions `CaravanOpen` / `CaravanTravel` / `CaravanClose` (120–122). Skills: `SkillState` (75), dev action `SetSkill` (123). Known recipes: `RecipeState` (76) |
+| 18 | 11 | reputation: `RepState` (77), dev action `SetReputation` (124). What it unlocks: `VendorStock` gains `locked` per item and `discount`. Priests: `QuestOffer` gains `heals` and `healReadyIn`, action `PriestHeal` (125). Dialogue: `DialogueState` (78), action `DialogueChoose` (126) |

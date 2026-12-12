@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 6; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point
+inline constexpr int kGameSchemaVersion = 7; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point
 
 struct AccountRecord
 {
@@ -51,6 +51,7 @@ struct CharacterRecord
     std::string townsVisited;           // v6: Exploration::townsText()
     std::vector<std::pair<std::string, u64>> skills; // v6: character_skills (skill id, total XP > 0)
     std::vector<std::string> recipes;                // v6: character_recipes (learned, not basic, recipe ids)
+    std::vector<std::pair<std::string, i32>> reputation; // v7: character_reputation (faction id, standing != 0)
     // Non-empty slots by ref: bag, equipment, and the bank (kBankBase + index, same table).
     std::vector<std::pair<int, SlotContent>> inventory;
 };

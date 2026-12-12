@@ -197,6 +197,33 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
         }
+        if (j.contains("shifts"))
+        {
+            const auto& s = j["shifts"];
+            auto& m = c.shifts;
+            m.dayStart = s.value("day_start", m.dayStart);
+            m.nightStart = s.value("night_start", m.nightStart);
+            m.tavernUntil = s.value("tavern_until", m.tavernUntil);
+            m.handoverLimitSeconds = s.value("handover_limit_seconds", m.handoverLimitSeconds);
+            auto hour = [](double h)
+            { return h >= 0.0 && h < 24.0; };
+            if (!hour(m.dayStart) || !hour(m.nightStart) || !hour(m.tavernUntil) || m.dayStart == m.nightStart ||
+                !(m.handoverLimitSeconds >= 5.0 && m.handoverLimitSeconds <= 600.0))
+            {
+                if (error) *error = "game.json: shifts hours must be 0..24 (day_start != night_start) and handover_limit_seconds 5..600";
+                return std::nullopt;
+            }
+        }
+        if (j.contains("priests"))
+        {
+            auto& m = c.priests;
+            m.cooldownSeconds = j["priests"].value("cooldown_seconds", m.cooldownSeconds);
+            if (!(m.cooldownSeconds >= 0.0 && m.cooldownSeconds <= 3600.0))
+            {
+                if (error) *error = "game.json: priests.cooldown_seconds must be 0..3600";
+                return std::nullopt;
+            }
+        }
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

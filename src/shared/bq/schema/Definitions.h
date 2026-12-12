@@ -95,6 +95,21 @@ struct GameConfig
         u32 feePer100m = 1;
         u32 maxFee = 250;
     } travel;
+    // Priests (game.json "priests"; Stage 11, docs/FACTIONS.md#priests): a creature with `heals`
+    // restores health and mana and clears harmful statuses, free, once per cooldown per player.
+    struct PriestConfig
+    {
+        double cooldownSeconds = 60.0; // 0..3600
+    } priests;
+    // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
+    // service posts from day_start, night staff from night_start; off duty, day staff spend the
+    // evening at the tavern until tavern_until, then go home. A handover that takes longer than
+    // handover_limit_seconds puts the incoming staff at the post.
+    struct ShiftConfig
+    {
+        double dayStart = 6.0, nightStart = 18.0, tavernUntil = 22.0; // hours, 0..24
+        double handoverLimitSeconds = 90.0;
+    } shifts;
     // Shared harvest nodes (game.json "gathering"; Stage 10, docs/SKILLS.md#shared-nodes): the
     // first harvest leaves a node standing for shared_seconds; everyone may harvest it once in that
     // time, then it turns into its depleted block and starts to regrow. A node's own

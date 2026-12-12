@@ -61,6 +61,16 @@ CREATE TABLE IF NOT EXISTS character_recipes (
 );
 )SQL";
 
+// Stage 11: standing with each faction (docs/FACTIONS.md#reputation).
+constexpr const char* kSchemaV7 = R"SQL(
+CREATE TABLE IF NOT EXISTS character_reputation (
+    account  TEXT NOT NULL,
+    faction  TEXT NOT NULL,
+    standing INTEGER NOT NULL,
+    PRIMARY KEY (account, faction)
+);
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -205,6 +215,7 @@ bool migrate(Database& db)
     if (v < 5 && !db.exec(kSchemaV5)) return false; // bank tabs (bank items share the inventory table)
     if (v < 6 && !db.exec(kSchemaV6)) return false; // Stage 10: bind point, recall, exploration
     if (!db.exec(kSkillsTable)) return false;       // ... and skills and learned recipes (v6)
+    if (v < 7 && !db.exec(kSchemaV7)) return false; // Stage 11: reputation
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -299,6 +310,10 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     auto rc = db.prepare("SELECT recipe FROM character_recipes WHERE account = ?1 ORDER BY recipe;");
     rc.bind(1, accountKey);
     while (rc.step()) c.recipes.push_back(rc.getText(0));
+    auto rp = db.prepare("SELECT faction, standing FROM character_reputation WHERE account = ?1 ORDER BY faction;");
+    rp.bind(1, accountKey);
+    while (rp.step())
+        if (const i64 st = rp.getInt(1); st != 0) c.reputation.emplace_back(rp.getText(0), static_cast<i32>(std::clamp<i64>(st, -1000000, 1000000)));
     return c;
 }
 
@@ -319,6 +334,8 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
     auto addSkill = db.prepare("INSERT INTO character_skills (account, skill, xp) VALUES (?1, ?2, ?3);");
     auto clearRecipes = db.prepare("DELETE FROM character_recipes WHERE account = ?1;");
     auto addRecipe = db.prepare("INSERT OR IGNORE INTO character_recipes (account, recipe) VALUES (?1, ?2);");
+    auto clearRep = db.prepare("DELETE FROM character_reputation WHERE account = ?1;");
+    auto addRep = db.prepare("INSERT OR REPLACE INTO character_reputation (account, faction, standing) VALUES (?1, ?2, ?3);");
     auto add = db.prepare(
         "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
@@ -355,6 +372,16 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
             addRecipe.reset();
             addRecipe.bind(1, key).bind(2, recipe);
             if (!addRecipe.run()) return false;
+        }
+        clearRep.reset();
+        clearRep.bind(1, key);
+        if (!clearRep.run()) return false;
+        for (const auto& [faction, standing] : c.reputation)
+        {
+            if (standing == 0) continue;
+            addRep.reset();
+            addRep.bind(1, key).bind(2, faction).bind(3, static_cast<i64>(standing));
+            if (!addRep.run()) return false;
         }
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();

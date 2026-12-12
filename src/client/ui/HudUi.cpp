@@ -241,8 +241,17 @@ void ClientApp::updateHud(const FrameView& view, double t)
         set("target.name", [&](ui::Node& n)
         {
             n.text = std::format("{}  ({}){}{}", e.name, e.level, (e.state & net::kStateDead) ? "  - dead" : "", m_game.currentTarget ? "" : "   (hover)");
-            n.color = cd && cd->npc ? 0x9BD38AFF : creature ? 0xFFBE96FF :
-                                                              0xDCF0FFFF;
+            // Green: leaves you alone (npcs, factions neutral to players; Stage 11); orange: fights you.
+            // A guard fights you once you're at a tier with no service with its faction (Hostile).
+            bool peaceful = cd && (cd->npc || (!cd->faction.empty() && !m_content.factions.hostileToPlayers(m_content.factions.index(cd->faction))));
+            if (cd && cd->guard)
+                if (const FactionDef* gf = m_content.factions.find(cd->faction); gf && gf->reputation)
+                {
+                    auto it = m_game.reputation.find(gf->id);
+                    peaceful = m_content.factions.tierAt(it == m_game.reputation.end() ? 0 : it->second).service;
+                }
+            n.color = peaceful ? 0x9BD38AFF : creature ? 0xFFBE96FF :
+                                                         0xDCF0FFFF;
         });
         set("target.health", [&](ui::Node& n)
         {

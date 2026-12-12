@@ -94,6 +94,10 @@ enum class ActionKind : u8
     CaravanTravel = 121, // ints: town region x, z: pay the fee and go there
     CaravanClose = 122,
     SetSkill = 123,      // Dev: ints: level; strs: skill id ("" = every skill) (docs/SKILLS.md)
+    // Stage 11 (v18; docs/FACTIONS.md#reputation).
+    SetReputation = 124, // Dev: ints: standing; strs: faction id ("" = every faction with reputation)
+    PriestHeal = 125,    // ints: priest entity id: full health and mana, harmful statuses gone; once per cooldown (v18)
+    DialogueChoose = 126, // ints: npc entity id, choice index (DialogueState): say it (v18; docs/DIALOGUE.md)
 };
 const char* nameOf(ActionKind k);
 

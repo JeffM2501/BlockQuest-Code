@@ -186,9 +186,10 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         for (size_t i = 0; i < def->sells.size(); ++i)
         {
             const VendorEntry& e = def->sells[i];
-            const u32 price = e.price ? e.price : static_cast<u32>(std::ceil(m_content.items.valueOf(e.item, e.variant) * e.count * def->markup));
-            st.items.push_back({ItemStack{e.item, e.variant, e.count}, std::max<u32>(1, price), it->second.stock[i]});
+            st.items.push_back({ItemStack{e.item, e.variant, e.count}, vendorPrice(p, *def, e), it->second.stock[i],
+                standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)}); // Stage 11: discount and locks
         }
+        st.discount = static_cast<u8>(std::lround(discountFor(p, vendorFaction(m_content, *def)) * 100.0));
         for (const auto& b : p.buyback) st.buyback.push_back({b.item, b.price});
         st.buys = def->buys;
         st.sellRate = static_cast<f32>(def->sellRate);
@@ -393,8 +394,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (idx < 0 || static_cast<size_t>(idx) >= def->sells.size()) return fail(a, "Not for sale");
                 const VendorEntry& e = def->sells[static_cast<size_t>(idx)];
                 i32& stock = vit->second.stock[static_cast<size_t>(idx)];
+                if (const std::string why = standingBlocker(p, vendorFaction(m_content, *def), e.needsTier); !why.empty()) return fail(a, why);
                 if (stock >= 0 && static_cast<u32>(stock) < n) return fail(a, stock == 0 ? "Sold out" : "Only " + std::to_string(stock) + " left");
-                const u32 each = e.price ? e.price : std::max<u32>(1, static_cast<u32>(std::ceil(db.valueOf(e.item, e.variant) * e.count * def->markup)));
+                const u32 each = vendorPrice(p, *def, e);
                 const u64 total = static_cast<u64>(each) * n;
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
                 Inventory copy = p.inv;

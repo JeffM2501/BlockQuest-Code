@@ -36,6 +36,8 @@ enum class GameEvent : u8
     OnQuestCompleted, // {player, quest}
     OnSkillXp,        // {player, skill, xp, level}                       (Stage 10; docs/SKILLS.md)
     OnRecipeLearned,  // {player, recipe}                                 (Stage 10; docs/SKILLS.md#known-recipes)
+    OnReputationChanged, // {player, faction, standing, delta}            (Stage 11; docs/FACTIONS.md#reputation)
+    OnDialogueAction, // {player, npc, creature, dialogue, node, key}     (Stage 11; docs/DIALOGUE.md)
     Count,
 };
 

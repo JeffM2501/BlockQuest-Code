@@ -27,6 +27,8 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnQuestCompleted: return "OnQuestCompleted";
         case GameEvent::OnSkillXp: return "OnSkillXp";
         case GameEvent::OnRecipeLearned: return "OnRecipeLearned";
+        case GameEvent::OnReputationChanged: return "OnReputationChanged";
+        case GameEvent::OnDialogueAction: return "OnDialogueAction";
         case GameEvent::Count: break;
     }
     return "?";

@@ -83,28 +83,18 @@ void GameServer::activateTowns(const glm::vec3& near)
         { return m_generator->surfaceHeight(cx, cz); }));
         const TownDef& def = *plan->site.def;
         const TownFolk& folk = def.folk;
-        Realm& world = realm(kOverworld);
         int pedestrians = 0, workers = 0;
         auto randIn = [&](i32 lo, i32 hi)
         { return lo + static_cast<i32>(rollCount(0, static_cast<u32>(std::max(0, hi - lo)))); };
         auto spawnOne = [&](const std::string& creature, const glm::vec3& at, int farm) -> FolkWalker*
         {
-            const CreatureDef* cd = m_content.combat.creature(creature);
-            if (!cd || !cd->npc) return nullptr;
-            const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
-            const net::NetId id = spawnCreatureAt(world, *cd, at + glm::vec3(0.0f, 0.2f, 0.0f), yaw, -1);
-            if (!id) return nullptr;
-            if (Combatant* c = combatantOf(id)) c->npc = true;
-            const entt::entity e = entityOf(id);
-            m_reg.get<Creature>(e).folk = true;
-            FolkWalker& w = m_reg.emplace<FolkWalker>(e);
-            w.town = key;
-            w.farm = farm;
-            w.workStart = folk.workStart;
-            w.workEnd = folk.workEnd;
-            w.waitUntil = m_now + static_cast<double>(rollCount(0, 4000)) / 1000.0;
-            w.lastProgress = m_now;
-            return &w;
+            FolkWalker* w = spawnFolk(key, creature, at, farm);
+            if (w)
+            {
+                w->workStart = folk.workStart;
+                w->workEnd = folk.workEnd;
+            }
+            return w;
         };
         if (!life->empty() && folk.any())
         {
@@ -131,10 +121,63 @@ void GameServer::activateTowns(const glm::vec3& near)
                     }
                 }
         }
+        int guards = 0;
+        if (!life->empty())
+            for (i32 i = 0; i < folk.guards && !folk.guardCreatures.empty(); ++i)
+            { // Stage 11: patrolling guards
+                GuardPatrol gp;
+                gp.town = key;
+                gp.creature = folk.guardCreatures[static_cast<size_t>(i) % folk.guardCreatures.size()];
+                const auto& node = life->nodes[rollCount(0, static_cast<u32>(life->nodes.size()) - 1)];
+                if (spawnFolk(key, gp.creature, node.pos, -1, &gp.current)) ++guards;
+                m_patrols.push_back(std::move(gp));
+            }
         const glm::vec3 night = life->empty() ? glm::vec3(0.0f) : life->nodes[life->nightSpot].pos;
-        BQ_LOG_INFO("server", "{} ({}) wakes up: {} pedestrians, {} farm workers, {} road points, {} farms; nights by {:.0f}, {:.0f}", life->name, def.id,
-            pedestrians, workers, life->nodes.size(), life->farms.size(), night.x, night.z);
+        BQ_LOG_INFO("server", "{} ({}) wakes up: {} pedestrians, {} farm workers, {} guards, {} road points, {} farms; nights by {:.0f}, {:.0f}", life->name,
+            def.id, pedestrians, workers, guards, life->nodes.size(), life->farms.size(), night.x, night.z);
         m_townLife.emplace(key, std::move(life));
+    }
+}
+
+FolkWalker* GameServer::spawnFolk(u64 town, const std::string& creature, const glm::vec3& at, int farm, net::NetId* spawned)
+{
+    const CreatureDef* cd = m_content.combat.creature(creature);
+    if (!cd || !cd->npc) return nullptr;
+    const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+    const net::NetId id = spawnCreatureAt(realm(kOverworld), *cd, at + glm::vec3(0.0f, 0.2f, 0.0f), yaw, -1);
+    if (!id) return nullptr;
+    const entt::entity e = entityOf(id);
+    m_reg.get<Creature>(e).folk = true;
+    FolkWalker& w = m_reg.emplace<FolkWalker>(e);
+    w.town = town;
+    if (auto it = m_townLife.find(town); it != m_townLife.end() && !it->second->empty()) // Stage 11: where it lives
+        w.home = static_cast<int>(rollCount(0, static_cast<u32>(it->second->nodes.size()) - 1));
+    w.farm = farm;
+    w.guard = cd->guard;
+    if (spawned) *spawned = id;
+    w.waitUntil = m_now + static_cast<double>(rollCount(0, 4000)) / 1000.0;
+    w.lastProgress = m_now;
+    return &w;
+}
+
+void GameServer::tickPatrols(double now)
+{
+    for (auto& gp : m_patrols)
+    {
+        if (gp.current)
+        {
+            const Combatant* c = combatantOf(gp.current);
+            if (c && c->alive()) continue;
+            const CreatureDef* cd = m_content.combat.creature(gp.creature);
+            gp.current = 0;
+            gp.respawnAt = now + (cd && cd->respawnSeconds > 0.0 ? cd->respawnSeconds : 120.0);
+        }
+        if (now < gp.respawnAt) continue;
+        auto it = m_townLife.find(gp.town);
+        if (it == m_townLife.end() || it->second->empty()) continue;
+        const TownLife& life = *it->second;
+        const auto& node = life.nodes[rollCount(0, static_cast<u32>(life.nodes.size()) - 1)];
+        if (!spawnFolk(gp.town, gp.creature, node.pos, -1, &gp.current)) gp.respawnAt = now + 30.0;
     }
 }
 
@@ -183,11 +226,52 @@ bool GameServer::tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double
             w->waitUntil = now + static_cast<double>(rollCount(0, 10000)) / 1000.0;
         }
     }
+    // Stage 11 routines (docs/TOWNS.md#shifts-and-routines): pedestrians wander in the working
+    // hours, go to the tavern for the evening and home for the night; staff hold their post on
+    // shift and, off it, go to the tavern (day staff, in the evening) or home.
+    using Routine = FolkWalker::Routine;
+    const ServicePost* post = w->post >= 0 && static_cast<size_t>(w->post) < m_posts.size() ? &m_posts[static_cast<size_t>(w->post)] : nullptr;
+    if (!farmWorker && !w->guard)
+    {
+        const auto& sh = m_content.config.shifts;
+        const double hour = hourOfDay();
+        Routine want = Routine::Wander;
+        if (post)
+        {
+            const bool duty = post->staff[post->onDuty] == c.id || (post->incoming >= 0 && post->staff[post->incoming] == c.id);
+            const bool dayStaff = post->staff[0] == c.id;
+            want = duty ? Routine::Post : dayStaff && inHours(hour, sh.nightStart, sh.tavernUntil) ? Routine::Tavern :
+                                                                                                     Routine::Home;
+        }
+        else if (!withinHours(hour, w->workStart, w->workEnd))
+            want = inHours(hour, w->workEnd, sh.tavernUntil) ? Routine::Tavern : Routine::Home;
+        if (want != w->routine)
+        {
+            w->routine = want;
+            w->atRest = false;
+            w->route.clear();
+            w->walking = false;
+            std::optional<u32> to;
+            if (want == Routine::Post) to = life.nearest(post->pos);
+            else if (want == Routine::Tavern) to = life.nightSpot;
+            else if (want == Routine::Home && w->home >= 0) to = static_cast<u32>(w->home);
+            if (to) routeTo(*to);
+            w->waitUntil = post ? now : now + static_cast<double>(rollCount(0, 10000)) / 1000.0; // folk leave a few at a time
+        }
+    }
     if (now < w->waitUntil) return false;
 
     if (!w->walking)
     {
         glm::vec3 goal;
+        const bool settled = !farmWorker && !w->guard && w->routine != Routine::Wander;
+        if (settled && w->route.empty() && w->atRest)
+        { // Standing at its post (facing the counter), the tavern (moving about a little) or home.
+            if (w->routine == Routine::Post) c.yaw = post->yaw;
+            if (w->routine == Routine::Tavern) w->atRest = false;
+            w->waitUntil = now + static_cast<double>(rollCount(6000, 20000)) / 1000.0;
+            return false;
+        }
         if (!w->route.empty())
         {
             goal = life.nodes[w->route.front()].pos;
@@ -200,6 +284,15 @@ bool GameServer::tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double
             const i32 x1 = std::min(f.minX + 1, f.maxX), x2 = std::max(f.maxX - 1, x1), z1 = std::min(f.minZ + 1, f.maxZ), z2 = std::max(f.maxZ - 1, z1);
             goal = {static_cast<float>(x1 + static_cast<i32>(rollCount(0, static_cast<u32>(x2 - x1)))) + 0.5f, f.y,
                 static_cast<float>(z1 + static_cast<i32>(rollCount(0, static_cast<u32>(z2 - z1)))) + 0.5f};
+        }
+        else if (settled)
+        {
+            const float jitter = w->routine == Routine::Tavern ? 3.0f : w->routine == Routine::Home ? 1.0f :
+                                                                                                      0.0f;
+            const glm::vec3 base = w->routine == Routine::Post ? post->pos :
+                w->routine == Routine::Tavern                  ? life.nodes[life.nightSpot].pos :
+                                                                 life.nodes[static_cast<size_t>(std::max(0, w->home))].pos;
+            goal = base + glm::vec3(static_cast<float>(rollCount(0, 100)) / 50.0f * jitter - jitter, 0.0f, static_cast<float>(rollCount(0, 100)) / 50.0f * jitter - jitter);
         }
         else if (farmWorker)
         {
@@ -245,6 +338,11 @@ bool GameServer::tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double
     {
         w->walking = false;
         w->failures = 0;
+        if (w->route.empty() && !farmWorker && !w->guard && w->routine != Routine::Wander)
+        { // Stage 11: at its post, the tavern or home
+            w->atRest = true;
+            return false;
+        }
         if (w->route.empty())
         { // there: stand a while
             const u32 lo = farmWorker ? (w->working ? 3000u : 8000u) : 2000u, hi = farmWorker ? (w->working ? 9000u : 20000u) : 10000u;
@@ -288,6 +386,12 @@ std::vector<GameServer::FolkInfo> GameServer::townFolk() const
         f.id = c.id;
         if (auto it = m_townLife.find(w.town); it != m_townLife.end()) f.town = it->second->name;
         f.farmWorker = w.farm >= 0;
+        f.guard = w.guard;
+        f.staff = w.post >= 0;
+        static constexpr const char* kRoutine[] = {"wander", "tavern", "home", "post"};
+        f.routine = kRoutine[static_cast<int>(w.routine)];
+        if (auto it = m_townLife.find(w.town); it != m_townLife.end() && w.home >= 0 && static_cast<size_t>(w.home) < it->second->nodes.size())
+            f.home = it->second->nodes[static_cast<size_t>(w.home)].pos;
         f.working = w.working;
         f.position = cr.body.position;
         f.heading = w.walking ? w.goal : cr.body.position;

@@ -42,9 +42,14 @@ is the top of a solid block with at least 1.8 m of free space above it.
 **States:** `Idle` (home, or patrolling within `patrol_radius`) → `Combat` → `Evade` (walking home).
 
 **Aggro.** A creature aggroes on any of these:
-- the nearest living player it can see within `aggro_radius` (line of sight from its eyes);
-- being hit by a player;
-- another creature of its **group** aggroing.
+- the nearest living player it can see within `aggro_radius` (line of sight from its eyes) that
+  it's hostile to;
+- being hit by a player, or by a guard (Stage 11);
+- another creature of its **group** aggroing;
+- guards only (Stage 11, [FACTIONS.md](FACTIONS.md#guards)): the nearest monster of an enemy
+  faction it can see within `aggro_radius`, looked for twice a second when no player is in reach.
+
+A melee swing lands on every enemy player in its arc and on its target if that's a creature.
 
 A group is a POI's whole camp, or one dungeon room. Every creature of the group that is idle comes
 too.

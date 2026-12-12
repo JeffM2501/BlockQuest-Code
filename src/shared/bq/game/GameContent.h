@@ -1,8 +1,10 @@
 #pragma once
 // Loads the core content both Server and Client need at startup, through the VFS.
 #include "bq/combat/CombatData.h"
+#include "bq/combat/Factions.h"
 #include "bq/items/ItemData.h"
 #include "bq/model/AppearanceCatalog.h"
+#include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
 #include "bq/schema/Definitions.h"
 #include "bq/skills/Skills.h"
@@ -36,11 +38,17 @@ struct GameContent
     model::AppearanceCatalog appearance; // assets:/data/appearance/layers.json (layered player/mob faces)
     QuestDatabase quests;    // assets:/data/quests (docs/QUESTS.md)
     SkillDatabase skills;    // assets:/data/skills/skills.json (Stage 10, docs/SKILLS.md)
+    FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
+    DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;
     size_t dataFileCount = 0;
 };
+
+// Stage 11 (docs/FACTIONS.md#what-reputation-unlocks): the faction whose standing sets a vendor's
+// prices and locks: its own `faction`, else its creature's ("" for none).
+std::string vendorFaction(const GameContent& content, const VendorDef& vendor);
 
 // Returns nullopt (with `error`) if game.json is missing or any definition file is invalid.
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error = nullptr);

@@ -29,6 +29,8 @@ struct Combatant
     net::NetId id = 0;
     bool isPlayer = false;
     bool npc = false;                 // vendors and other townsfolk: nobody's enemy, never hurt (Stage 6A)
+    bool guard = false;               // Stage 11: an npc that fights (its creature's `guard`; docs/FACTIONS.md#guards)
+    u16 faction = 0;                  // creatures: FactionDatabase index (0 = none; players have none)
     u32 clientId = 0;                 // players
     u32 realm = 0;                    // GameServer realm (0 = overworld)
     glm::vec3 position{0.0f};         // feet
@@ -101,6 +103,7 @@ struct Creature
     glm::vec3 patrolTarget{0.0f};
     double nextPatrol = 0.0;
     double nextThink = 0.0;          // Lua onTick
+    double nextScan = 0.0;           // guards: next look round for monsters (Stage 11)
     int phase = 1;                   // boss scripts (bq.setPhase)
     u32 instance = 0;                // realm it belongs to (dungeon encounters)
     std::string room;                // dungeon room tag ("" = overworld)
@@ -115,6 +118,14 @@ struct FolkWalker
 {
     u64 town = 0;                 // key of its TownLife on the server
     int farm = -1;                // farm workers: index into TownLife::farms (-1 = pedestrian)
+    bool guard = false;           // Stage 11: a patrolling guard (walks like a pedestrian, fights)
+    // Stage 11 routines (docs/TOWNS.md#shifts-and-routines): pedestrians wander by day, spend the
+    // evening at the tavern and the night at home; staff hold their post on shift.
+    enum class Routine : u8 { Wander, Tavern, Home, Post };
+    Routine routine = Routine::Wander;
+    int home = -1;                // its graph point at home
+    int post = -1;                // staff: index of its service post on the server
+    bool atRest = false;          // standing at its tavern, home or post
     float workStart = 7.0f, workEnd = 19.0f;
     std::vector<u32> route;       // graph points still to walk, the next first
     glm::vec3 goal{0.0f};         // where it is walking now (a graph point, or a spot in its field)

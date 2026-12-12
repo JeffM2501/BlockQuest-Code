@@ -94,6 +94,8 @@ Packet encode(const QuestOffer& m)
     w.u8v(m.bind ? 1 : 0);
     if (m.bind) w.str(m.boundTo.substr(0, 64));
     w.u8v(m.caravan ? 1 : 0);
+    w.u8v(m.heals ? 1 : 0); // v18
+    if (m.heals) w.u16v(m.healReadyIn);
     const size_t n = std::min(m.entries.size(), kMaxOfferEntries);
     w.u8v(static_cast<u8>(n));
     for (size_t i = 0; i < n; ++i)
@@ -120,10 +122,13 @@ std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p)
     const u8 bind = r->u8v();
     if (bind == 1) m.boundTo = r->str();
     const u8 caravan = r->u8v();
+    const u8 heals = r->u8v();
+    if (heals == 1) m.healReadyIn = r->u16v();
+    m.heals = heals == 1;
     const u8 n = r->u8v();
     m.bind = bind == 1;
     m.caravan = caravan == 1;
-    if (!r->ok() || m.source > 3 || shop > 1 || bind > 1 || caravan > 1 || m.boundTo.size() > 64 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
+    if (!r->ok() || m.source > 3 || shop > 1 || bind > 1 || caravan > 1 || heals > 1 || m.boundTo.size() > 64 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
     m.shop = shop != 0;
     m.entries.resize(n);
     for (auto& e : m.entries)
@@ -132,6 +137,44 @@ std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p)
         const u8 st = r->u8v();
         if (!r->ok() || !idOk(e.quest) || st > static_cast<u8>(QuestOfferState::InProgress)) return std::nullopt;
         e.state = static_cast<QuestOfferState>(st);
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const DialogueState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::DialogueState);
+    w.u16v(m.entity);
+    w.str(m.speaker.substr(0, 64));
+    w.str(m.text.substr(0, kMaxDialogueLine));
+    const size_t n = std::min(m.choices.size(), kMaxDialogueAnswers);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u8v(m.choices[i].index);
+        w.str(m.choices[i].text.substr(0, kMaxDialogueAnswer));
+    }
+    return p;
+}
+
+std::optional<DialogueState> decodeDialogueState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::DialogueState);
+    if (!r) return std::nullopt;
+    DialogueState m;
+    m.entity = r->u16v();
+    m.speaker = r->str();
+    m.text = r->str();
+    const u8 n = r->u8v();
+    if (!r->ok() || m.speaker.size() > 64 || m.text.size() > kMaxDialogueLine || n > kMaxDialogueAnswers) return std::nullopt;
+    m.choices.resize(n);
+    for (auto& c : m.choices)
+    {
+        c.index = r->u8v();
+        c.text = r->str();
+        if (!r->ok() || c.index >= kMaxDialogueAnswers || c.text.empty() || c.text.size() > kMaxDialogueAnswer) return std::nullopt;
     }
     if (!finished(*r)) return std::nullopt;
     return m;

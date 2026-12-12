@@ -157,6 +157,9 @@ void GameServer::loadCharacter(Player& p)
         p.map.explored.loadTowns(rec->townsVisited);
         for (const auto& [skill, xp] : rec->skills)
             if (m_content.skills.find(skill)) p.skills.set.set(skill, std::min(xp, m_content.skills.xpCap()));
+        for (const auto& [faction, s] : rec->reputation) // factions the data dropped (or no longer tracks) are forgotten
+            if (const FactionDef* f = m_content.factions.find(faction); f && f->reputation && s != 0)
+                p.reputation.standing[faction] = m_content.factions.clampStanding(s);
         for (const auto& id : rec->recipes) // recipes the data dropped, or made basic since, are forgotten
             if (const RecipeDef* r = m_content.items.recipe(id); r && !r->basic) p.recipes.learned.insert(id);
         // Stage 10: the recall cooldown keeps running while you're away (saved as a wall-clock time).
@@ -264,6 +267,7 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     r.townsVisited = p.map.explored.townsText();
     for (const auto& [skill, xp] : p.skills.set.all()) r.skills.emplace_back(skill, xp);
     r.recipes.assign(p.recipes.learned.begin(), p.recipes.learned.end());
+    r.reputation.assign(p.reputation.standing.begin(), p.reputation.standing.end());
     for (int i = 0; i < p.bank.slots(); ++i)
         if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;
@@ -299,6 +303,39 @@ net::ActionResult GameServer::runBind(Player& p, const net::PlayerAction& a)
     saveCharacter(p, true);
     BQ_LOG_INFO("server", "{} bound at {} ({:.1f}, {:.1f}, {:.1f})", p.name, name, p.bind.pos.x, p.bind.pos.y, p.bind.pos.z);
     return done(a, "You will return to " + name + " when you die");
+}
+
+// Stage 11 (docs/FACTIONS.md#priests): full health and mana, harmful statuses gone, free, once
+// per cooldown. Nothing to mend uses no cooldown. The dialog stays open with the new wait.
+net::ActionResult GameServer::runPriestHeal(Player& p, const net::PlayerAction& a)
+{
+    const auto id = static_cast<net::NetId>(a.intAt(0));
+    const entt::entity e = entityOf(id);
+    const Combatant* c = e != entt::null && m_reg.valid(e) ? m_reg.try_get<Combatant>(e) : nullptr;
+    const Creature* cr = c ? m_reg.try_get<Creature>(e) : nullptr;
+    if (!cr || !cr->def || !cr->def->heals) return fail(a, "They can't heal you");
+    if (c->realm != p.realm || glm::length(c->position - p.sim.state.position) > kBindRange) return fail(a, "Too far away");
+    Combatant* me = combatantOf(p.id);
+    if (!me || !me->alive()) return fail(a, "You're dead");
+    if (m_now < p.priestReadyAt)
+        return fail(a, std::format("{} can heal you again in {} s", cr->def->name, static_cast<int>(std::ceil(p.priestReadyAt - m_now))));
+    const bool hurt = me->vitals.health < me->vitals.maxHealth || me->vitals.mana < me->vitals.maxMana;
+    const bool ailing = std::any_of(me->statuses.active().begin(), me->statuses.active().end(), [](const ActiveStatus& s)
+    { return s.def && s.def->harmful; });
+    if (!hurt && !ailing) return fail(a, "You're in good health");
+    me->vitals.health = me->vitals.maxHealth;
+    me->vitals.mana = me->vitals.maxMana;
+    const size_t cured = purgeStatuses(*me, true, "cured");
+    p.priestReadyAt = m_now + m_content.config.priests.cooldownSeconds;
+    m_events.emit(GameEvent::OnNpcInteracted, {{"player", static_cast<double>(p.id)}, {"npc", cr->def->id}});
+    // The dialog shows the new wait.
+    if (p.quests.offer.open && p.quests.offer.entity == id)
+    {
+        const auto vit = m_vendors.find(id);
+        const VendorDef* vendor = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+        sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, true);
+    }
+    return done(a, cured ? std::format("{} heals you and lifts {} ailment{}", cr->def->name, cured, cured == 1 ? "" : "s") : cr->def->name + " heals you");
 }
 
 void GameServer::saveCharacter(Player& p, bool now)
@@ -516,6 +553,17 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             }
             p.saveDirty = true;
             return done(a, (id.empty() ? std::string("Every skill") : sdb.find(id)->name) + " at level " + std::to_string(level));
+        }
+        case net::ActionKind::SetReputation: // Stage 11 (docs/FACTIONS.md#reputation)
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const FactionDatabase& fdb = m_content.factions;
+            const std::string id = a.strAt(0);
+            if (!id.empty() && (!fdb.find(id) || !fdb.find(id)->reputation)) return fail(a, "unknown faction");
+            const i32 to = fdb.clampStanding(a.intAt(0, 0));
+            for (const FactionDef* f : fdb.tracked())
+                if (id.empty() || f->id == id) changeStanding(p, f->id, to - standing(p, f->id), false);
+            return done(a, std::format("{} at {} ({})", id.empty() ? std::string("Every faction") : fdb.find(id)->name, to, fdb.tierAt(to).name));
         }
         case net::ActionKind::ResetClass:
         {

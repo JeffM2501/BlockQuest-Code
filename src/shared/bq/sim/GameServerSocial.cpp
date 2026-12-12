@@ -35,11 +35,32 @@ net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { retur
 
 // ---- hostility --------------------------------------------------------------------------------
 
+// Who fights whom (Stage 11, docs/FACTIONS.md). npcs stay out of every fight, except guards.
+// Players fight each other only in a duel. A guard and a player: only when the player's standing
+// with the guard's faction is at a tier with no service (Hostile). A creature and a player: its
+// faction's attitude to players (a creature with no faction fights players, as before factions).
+// Two creatures (a guard among them): the faction matrix.
 bool GameServer::hostile(const Combatant& a, const Combatant& b) const
 {
-    if (a.npc || b.npc) return false;
-    if (a.isPlayer != b.isPlayer) return true;
-    return a.isPlayer && dueling(a.id, b.id);
+    if ((a.npc && !a.guard) || (b.npc && !b.guard)) return false;
+    if (a.isPlayer && b.isPlayer) return dueling(a.id, b.id);
+    if ((a.guard && b.isPlayer) || (b.guard && a.isPlayer))
+    {
+        const Combatant& guard = a.guard ? a : b;
+        const Combatant& pc = a.guard ? b : a;
+        const FactionDef* f = m_content.factions.at(guard.faction);
+        if (!f || !f->reputation) return false;
+        auto ie = m_byEntity.find(pc.id);
+        if (ie == m_byEntity.end()) return false;
+        auto ip = m_players.find(ie->second);
+        return ip != m_players.end() && !m_content.factions.tierAt(standing(ip->second, f->id)).service;
+    }
+    if (a.isPlayer != b.isPlayer)
+    {
+        const Combatant& creature = a.isPlayer ? b : a;
+        return creature.faction == FactionDatabase::kNone || m_content.factions.hostileToPlayers(creature.faction);
+    }
+    return m_content.factions.enemies(a.faction, b.faction);
 }
 
 bool GameServer::dueling(net::NetId a, net::NetId b) const

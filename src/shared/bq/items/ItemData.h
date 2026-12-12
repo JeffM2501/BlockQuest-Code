@@ -198,10 +198,12 @@ struct VendorEntry
     u32 count = 1;             // per purchase
     u32 price = 0;             // per purchase (0 = value x count x markup)
     i32 stock = -1;            // per restock (-1 = unlimited)
+    std::string needsTier;     // Stage 11 ("requires" in the file): a standing tier with the vendor's faction ("honored"; "" = anyone)
 };
 struct VendorDef
 {
     std::string id, name, creature;
+    std::string faction; // Stage 11: whose standing sets prices and `requires` ("" = its creature's faction)
     std::vector<VendorEntry> sells;
     std::vector<std::string> buys; // categories: material, refined, rune, prop, misc, part, gear
     double sellRate = 0.25;        // what it pays, as a fraction of value

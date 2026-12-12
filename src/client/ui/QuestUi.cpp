@@ -10,6 +10,8 @@
 #include <cctype>
 #include <format>
 
+#include <SDL3/SDL.h>
+
 namespace bq::client
 {
 
@@ -39,11 +41,19 @@ char ClientApp::questMark(const std::string& creature) const
     const QuestDatabase& db = m_content.quests;
     if (db.empty()) return 0;
     const QuestLog& log = m_game.quests;
-    for (const QuestDef* q : db.turnedInAt(QuestSourceKind::Npc, creature))
+    const CreatureDef* def = m_content.combat.creature(creature);
+    const std::string org = def ? def->org : std::string(); // Stage 11: its organization's quests too
+    for (const QuestDef* q : db.turnedInAt(QuestSourceKind::Npc, creature, org))
         if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &m_game.inv)) return '?';
     const int level = m_game.character ? m_game.character->level : 1;
-    for (const QuestDef* q : db.givenBy(QuestSourceKind::Npc, creature))
-        if (log.offerBlocker(*q, level).empty()) return '!';
+    auto standingOk = [&](const QuestDef& q) // Stage 11: a quest that needs a tier with a faction
+    {
+        if (q.requiresFaction.empty()) return true;
+        auto it = m_game.reputation.find(q.requiresFaction);
+        return m_content.factions.reaches(it == m_game.reputation.end() ? 0 : it->second, q.requiresTier);
+    };
+    for (const QuestDef* q : db.givenBy(QuestSourceKind::Npc, creature, org))
+        if (log.offerBlocker(*q, level).empty() && standingOk(*q)) return '!';
     return 0;
 }
 
@@ -88,6 +98,12 @@ void ClientApp::bindQuestUi()
             sendAction(net::ActionKind::Bind, {static_cast<i32>(m_game.questOffer->entity)});
             m_game.questOffer.reset();
         };
+        // Stage 11: priests heal and cure; the dialog stays open (the server sends the new wait).
+        if (ui::Node* b = r->find("quest.heal")) b->onClick = [this]
+        {
+            if (!m_game.questOffer) return;
+            sendAction(net::ActionKind::PriestHeal, {static_cast<i32>(m_game.questOffer->entity)});
+        };
         // Stage 10: Caravan Masters take you to towns you've visited.
         if (ui::Node* b = r->find("quest.travel")) b->onClick = [this]
         {
@@ -113,6 +129,15 @@ void ClientApp::bindQuestUi()
     }
     if (ui::Node* r = m_ui.screen("quest_tracker"))
         if (ui::Node* l = r->find("qt.list")) l->userText.clear();
+    // Stage 11: npc dialogue (docs/DIALOGUE.md). Closing only hides it; the server ends the
+    // conversation when you walk off or talk to someone else.
+    if (ui::Node* r = m_ui.screen("dialogue"))
+    {
+        if (ui::Node* b = r->find("dialogue.close")) b->onClick = [this]
+        { m_game.dialogue.reset(); };
+        for (const char* id : {"dialogue.body", "dialogue.choices"})
+            if (ui::Node* n = r->find(id)) n->userText.clear();
+    }
     m_uiCache.questDialogKey.clear();
 }
 
@@ -126,10 +151,13 @@ void ClientApp::updateQuestUi()
         if (s.kind == QuestSourceKind::Npc || s.kind == QuestSourceKind::Creature)
             if (const CreatureDef* c = m_content.combat.creature(s.id)) return c->name;
         if (s.kind == QuestSourceKind::Item) return m_content.items.displayName(s.id);
+        if (s.kind == QuestSourceKind::Org) // Stage 11: "a member of the Temple"
+            if (const FactionDef* f = m_content.factions.find(s.id))
+                return "a member of " + (f->name.starts_with("The ") ? "the " + f->name.substr(4) : "the " + f->name);
         return titleOf(s.id);
     };
     auto rewardText = [&](const QuestDef& q)
-    { return bq::rewardText(q.reward, m_content.items, ",  "); };
+    { return bq::rewardText(q.reward, m_content.items, ",  ", &m_content.factions); };
     // What a log signature needs to notice: progress, and what the bag holds for collect objectives.
     auto collectCounts = [&]
     {
@@ -162,6 +190,36 @@ void ClientApp::updateQuestUi()
         }
     };
 
+    // ---- npc dialogue (Stage 11) ----
+    m_ui.show("dialogue", g.dialogue.has_value());
+    if (g.dialogue)
+        if (ui::Node* r = m_ui.screen("dialogue"))
+        {
+            const net::DialogueState& d = *g.dialogue;
+            if (ui::Node* n = r->find("dialogue.speaker")) n->text = d.speaker;
+            std::string key = std::to_string(d.entity) + "|" + d.text;
+            for (const auto& c : d.choices) key += "|" + std::to_string(c.index) + c.text;
+            if (ui::Node* body = r->find("dialogue.body"); body && uih::changed(*body, key))
+            {
+                auto text = uih::wrapped(d.text, 460.0f);
+                text->color = kInk;
+                body->add(std::move(text));
+            }
+            if (ui::Node* choices = r->find("dialogue.choices"); choices && uih::changed(*choices, key))
+            {
+                int n = 0;
+                for (const auto& c : d.choices)
+                {
+                    auto b = uih::button(std::format("{}.  {}", ++n, c.text), [this, entity = d.entity, index = c.index]
+                    { sendAction(net::ActionKind::DialogueChoose, {static_cast<i32>(entity), static_cast<i32>(index)}); },
+                        "tab");
+                    b->textAlign = ui::Align::Start;
+                    b->size.x = 460.0f;
+                    choices->add(std::move(b));
+                }
+            }
+        }
+
     // ---- the dialog ----
     m_ui.show("quest", g.questOffer.has_value());
     if (g.questOffer)
@@ -180,6 +238,13 @@ void ClientApp::updateQuestUi()
             if (ui::Node* b = r->find("quest.trade")) b->visible = o.shop;
             if (ui::Node* b = r->find("quest.bind")) b->visible = o.bind;
             if (ui::Node* b = r->find("quest.travel")) b->visible = o.caravan;
+            if (ui::Node* b = r->find("quest.heal"))
+            {
+                b->visible = o.heals;
+                const double wait = o.healReadyIn - (static_cast<double>(SDL_GetTicks()) / 1000.0 - g.questOfferAt);
+                b->enabled = wait <= 0.0;
+                b->text = wait <= 0.0 ? std::string("Heal") : std::format("Heal ({}s)", static_cast<int>(std::ceil(wait)));
+            }
             std::string key = g.questPick + "|" + logSig + "|" + o.boundTo;
             for (const auto& e : o.entries) key += "|" + e.quest + std::to_string(static_cast<int>(e.state));
             if (ui::Node* choices = r->find("quest.choices"))

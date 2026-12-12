@@ -1,6 +1,7 @@
 #include "bq/quest/Quests.h"
 
 #include "bq/combat/CombatData.h"
+#include "bq/combat/Factions.h"
 #include "bq/items/ItemData.h"
 #include "bq/vfs/Vfs.h"
 #include "bq/world/BlockRegistry.h"
@@ -26,6 +27,7 @@ const char* nameOf(QuestSourceKind k)
         case QuestSourceKind::Creature: return "creature";
         case QuestSourceKind::Block: return "block";
         case QuestSourceKind::Item: return "item";
+        case QuestSourceKind::Org: return "org";
     }
     return "?";
 }
@@ -54,7 +56,7 @@ bool partySharedByDefault(ObjectiveKind k)
 namespace
 {
 
-constexpr QuestSourceKind kSourceKinds[] = {QuestSourceKind::Npc, QuestSourceKind::Creature, QuestSourceKind::Block, QuestSourceKind::Item};
+constexpr QuestSourceKind kSourceKinds[] = {QuestSourceKind::Npc, QuestSourceKind::Creature, QuestSourceKind::Block, QuestSourceKind::Item, QuestSourceKind::Org};
 constexpr ObjectiveKind kObjectiveKinds[] = {ObjectiveKind::Kill, ObjectiveKind::Gather, ObjectiveKind::Craft, ObjectiveKind::Collect, ObjectiveKind::Talk,
     ObjectiveKind::Use, ObjectiveKind::Visit, ObjectiveKind::Script};
 
@@ -63,7 +65,7 @@ std::optional<QuestSource> sourceOf(const json& j, std::string& why)
 {
     if (!j.is_object() || j.size() != 1)
     {
-        why = "needs exactly one of npc, creature, block or item";
+        why = "needs exactly one of npc, org, creature, block or item";
         return std::nullopt;
     }
     for (QuestSourceKind k : kSourceKinds)
@@ -73,7 +75,7 @@ std::optional<QuestSource> sourceOf(const json& j, std::string& why)
             if (s.id.empty()) break;
             return s;
         }
-    why = "needs exactly one of npc, creature, block or item";
+    why = "needs exactly one of npc, org, creature, block or item";
     return std::nullopt;
 }
 
@@ -97,6 +99,12 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
             q.completeText = d.value("complete_text", std::string());
             q.level = d.value("level", 1);
             q.repeatable = d.value("repeatable", false);
+            if (const json rs = d.value("requires_standing", json::object()); !rs.empty())
+            {
+                q.requiresFaction = rs.value("faction", std::string());
+                q.requiresTier = rs.value("tier", std::string());
+                if (q.requiresFaction.empty() || q.requiresTier.empty()) err("quest " + q.id + ": requires_standing needs a faction and a tier");
+            }
             std::string why;
             auto giver = sourceOf(d.value("giver", json()), why);
             if (!giver)
@@ -113,9 +121,9 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                     err("quest " + q.id + ": turn_in " + why);
                     continue;
                 }
-                if (t->kind != QuestSourceKind::Npc && t->kind != QuestSourceKind::Block)
+                if (t->kind != QuestSourceKind::Npc && t->kind != QuestSourceKind::Org && t->kind != QuestSourceKind::Block)
                 {
-                    err("quest " + q.id + ": turn_in must be an npc or a block");
+                    err("quest " + q.id + ": turn_in must be an npc, an org or a block");
                     continue;
                 }
                 q.turnIn = *t;
@@ -162,6 +170,13 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
             {
                 q.reward.xp = r.value("xp", 0u);
                 q.reward.gold = r.value("gold", u64{0});
+                const json rep = r.value("reputation", json::object()); // kept alive for items()
+                for (const auto& [faction, v] : rep.items())
+                {
+                    const i32 delta = v.get<i32>();
+                    if (delta == 0 || delta < -10000 || delta > 10000) err("quest " + q.id + ": reputation for " + faction + " must be -10000..10000 and not 0");
+                    else q.reward.reputation.emplace_back(faction, delta);
+                }
                 for (const auto& it : r.value("items", json::array()))
                     q.reward.items.push_back({it.at("item").get<std::string>(), it.value("variant", std::string()), it.value("count", 1u)});
                 for (const auto& g : r.value("gear", json::array()))
@@ -241,6 +256,11 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                 case QuestSourceKind::Item:
                     if (items && !items->item(s.id)) err(std::string(what) + ": unknown item '" + s.id + "'");
                     break;
+                case QuestSourceKind::Org:
+                    if (combat && std::none_of(combat->creatures().begin(), combat->creatures().end(), [&](const CreatureDef& c)
+                    { return c.npc && c.org == s.id; }))
+                        err(std::string(what) + ": no npc works for the org '" + s.id + "'");
+                    break;
             }
         };
         checkSource(q.giver, "giver");
@@ -295,7 +315,8 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                 const std::string what = "reward " + g.gear + ": ";
                 for (const auto& p : g.parts)
                 {
-                    const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s) { return s.name == p.slot; });
+                    const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
+                    { return s.name == p.slot; });
                     const PartDef* part = items->part(p.part);
                     const MaterialDef* mat = items->material(p.material);
                     if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
@@ -306,7 +327,8 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                     else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
                 }
                 for (const auto& s : gd->parts)
-                    if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p) { return p.slot == s.name; }))
+                    if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p)
+                    { return p.slot == s.name; }))
                         err(what + "needs a " + s.name);
                 if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
                 for (size_t i = 0; i < g.affixes.size(); ++i)
@@ -353,7 +375,8 @@ void QuestDatabase::orderGearParts(const ItemDatabase& items)
                         if (gd->parts[i].name == p.slot) return i;
                     return gd->parts.size();
                 };
-                std::stable_sort(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& a, const GearPartInstance& b) { return rank(a) < rank(b); });
+                std::stable_sort(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& a, const GearPartInstance& b)
+                { return rank(a) < rank(b); });
             }
 }
 
@@ -364,19 +387,19 @@ const QuestDef* QuestDatabase::find(std::string_view id) const
     return nullptr;
 }
 
-std::vector<const QuestDef*> QuestDatabase::givenBy(QuestSourceKind kind, std::string_view id) const
+std::vector<const QuestDef*> QuestDatabase::givenBy(QuestSourceKind kind, std::string_view id, std::string_view org) const
 {
     std::vector<const QuestDef*> out;
     for (const auto& q : m_quests)
-        if (q.giver.is(kind, id)) out.push_back(&q);
+        if (q.giver.reachedBy(kind, id, org)) out.push_back(&q);
     return out;
 }
 
-std::vector<const QuestDef*> QuestDatabase::turnedInAt(QuestSourceKind kind, std::string_view id) const
+std::vector<const QuestDef*> QuestDatabase::turnedInAt(QuestSourceKind kind, std::string_view id, std::string_view org) const
 {
     std::vector<const QuestDef*> out;
     for (const auto& q : m_quests)
-        if (q.turnIn && q.turnIn->is(kind, id)) out.push_back(&q);
+        if (q.turnIn && q.turnIn->reachedBy(kind, id, org)) out.push_back(&q);
     return out;
 }
 
@@ -391,7 +414,7 @@ bool QuestDatabase::blockMatters(std::string_view block) const
     return false;
 }
 
-std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep)
+std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep, const FactionDatabase* factions)
 {
     std::string out;
     auto add = [&](const std::string& s)
@@ -400,6 +423,11 @@ std::string rewardText(const QuestReward& r, const ItemDatabase& items, const ch
     if (r.gold) add(std::to_string(r.gold) + " gold");
     for (const auto& it : r.items) add(std::to_string(it.count) + " x " + items.displayName(it.item, it.variant));
     for (const auto& g : r.gear) add(gearName(g, items));
+    for (const auto& [faction, delta] : r.reputation)
+    {
+        const FactionDef* f = factions ? factions->find(faction) : nullptr;
+        add((delta > 0 ? "+" : "") + std::to_string(delta) + " " + (f ? f->name : faction));
+    }
     return out;
 }
 
@@ -478,7 +506,8 @@ bool QuestLog::accept(const QuestDef& q)
 
 bool QuestLog::abandon(std::string_view id)
 {
-    const auto it = std::find_if(active.begin(), active.end(), [&](const ActiveQuest& a) { return a.id == id; });
+    const auto it = std::find_if(active.begin(), active.end(), [&](const ActiveQuest& a)
+    { return a.id == id; });
     if (it == active.end()) return false;
     active.erase(it);
     return true;
@@ -543,7 +572,8 @@ bool QuestLog::objectivesMet(const QuestDef& q, const ActiveQuest& a, const Inve
 
 bool QuestLog::setProgress(const QuestDef& q, size_t i, u32 value)
 {
-    auto it = std::find_if(active.begin(), active.end(), [&](const ActiveQuest& a) { return a.id == q.id; });
+    auto it = std::find_if(active.begin(), active.end(), [&](const ActiveQuest& a)
+    { return a.id == q.id; });
     if (it == active.end() || i >= q.objectives.size() || i >= it->progress.size() || q.objectives[i].kind == ObjectiveKind::Collect) return false;
     value = std::min(value, q.objectives[i].count);
     if (it->progress[i] == value) return false;
@@ -565,7 +595,8 @@ std::string QuestLog::toJson() const
     for (const auto& a : active)
     {
         json e = {{"id", a.id}, {"progress", a.progress}};
-        if (std::any_of(a.visited.begin(), a.visited.end(), [](const auto& v) { return !v.empty(); })) e["visited"] = a.visited;
+        if (std::any_of(a.visited.begin(), a.visited.end(), [](const auto& v)
+        { return !v.empty(); })) e["visited"] = a.visited;
         act.push_back(std::move(e));
     }
     j["active"] = std::move(act);

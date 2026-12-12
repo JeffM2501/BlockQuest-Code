@@ -61,6 +61,8 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md) | Bind points, recall, exploration, the world map window and caravans (Stage 10) |
 | [SKILLS.md](SKILLS.md) | Gathering and crafting skills (Stage 10): skills.json, the XP curve, where XP comes from |
+| [DIALOGUE.md](DIALOGUE.md) | NPC dialogue trees (Stage 11): data/dialogue, conditions, actions, the dialogue window |
+| [FACTIONS.md](FACTIONS.md) | Factions and reputation (Stage 11): factions.json, creature factions, the hostility rule, standing and its tiers |
 | [QUESTS.md](QUESTS.md) | Quests attached to NPCs, mobs, blocks and items: the file format, objectives, the dialog and log, saving, messages |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
 | [AUDIO.md](AUDIO.md) | Sound events, the mixer, streamed music, music zones (priority, crossfades), the events the game posts |

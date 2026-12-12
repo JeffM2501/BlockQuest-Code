@@ -284,7 +284,7 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 - uses the same layout and draw list, rasterized in software (`ui::rasterize`);
 - writes `hud.png`, `inventory.png`, `crafting.png`, `crafting_parts.png`,
   `crafting_addins.png` (the refine list scrolled to the healing potion), `character.png`,
-  `skills.png` (the character window's Skills tab), `actions.png`, `social.png`, `bank.png`, `quest.png`, `quests.png`, `worldmap.png` and `travel.png` (explored ground around
+  `skills.png` (the character window's Skills tab), `reputation.png` (its Reputation tab), `actions.png`, `social.png`, `bank.png`, `quest.png`, `priest.png` (a priest's dialog: Bind here and a Heal still counting down), `dialogue.png` (an innkeeper's dialogue with three numbered answers), `quests.png`, `worldmap.png` and `travel.png` (explored ground around
   the origin and the nearest town, a bind point, two pins and the crypts a quest wants).
 
 It's useful for checking a theme or screen change without running the game.

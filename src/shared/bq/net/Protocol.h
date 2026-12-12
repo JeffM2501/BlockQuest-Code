@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 17; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state
+inline constexpr u32 kProtocolVersion = 18; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -103,6 +103,8 @@ enum class MessageType : u8
     CaravanState = 74, // the Caravan Master's travel window
     SkillState = 75,   // gathering and crafting skills (SkillMessages.h)
     RecipeState = 76,  // learned recipes (SkillMessages.h)
+    RepState = 77,     // Stage 11: standing with each faction (FactionMessages.h)
+    DialogueState = 78, // Stage 11: a node of an npc's dialogue tree (QuestMessages.h)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

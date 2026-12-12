@@ -750,6 +750,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.dialogue) m_game.dialogue.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
@@ -774,6 +775,12 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                 saveUiLayout();
             }
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online) toggleWorldMap(); // M: the world map
+            else if (!io.WantTextInput && m_game.dialogue && ev.key.key >= SDLK_1 && ev.key.key <= SDLK_9)
+            { // Stage 11: in a conversation, 1-9 pick an answer (not the action bar)
+                const auto n = static_cast<size_t>(ev.key.key - SDLK_1);
+                if (n < m_game.dialogue->choices.size())
+                    sendAction(net::ActionKind::DialogueChoose, {static_cast<i32>(m_game.dialogue->entity), static_cast<i32>(m_game.dialogue->choices[n].index)});
+            }
             else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
@@ -1188,6 +1195,12 @@ void ClientApp::drawDebugWindow(float frameMs)
         if (ImGui::Button("Skills 10")) sendAction(net::ActionKind::SetSkill, {10}, {""});
         ImGui::SameLine();
         if (ImGui::Button("Skills 50")) sendAction(net::ActionKind::SetSkill, {50}, {""});
+        // Stage 11 (docs/FACTIONS.md#reputation): every faction's standing at a tier's start.
+        for (const auto& t : m_content.factions.tiers())
+        {
+            if (&t != &m_content.factions.tiers().front()) ImGui::SameLine();
+            if (ImGui::Button(("Rep " + t.name).c_str())) sendAction(net::ActionKind::SetReputation, {t.id == "neutral" ? 0 : t.from}, {""});
+        }
         if (ImGui::Button("Return to spawn")) sendAction(net::ActionKind::ReturnToSpawn);
         ImGui::SameLine();
         if (ImGui::Button("Reset class"))

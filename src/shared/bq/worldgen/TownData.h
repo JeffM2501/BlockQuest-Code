@@ -79,7 +79,9 @@ struct TownFolk
     i32 farmWorkers = 0;                       // per farm-district part: tend it by day, go into town at night
     std::vector<std::string> farmWorkerCreatures;
     float workStart = 7.0f, workEnd = 19.0f;   // hours of the day (0..24) farm workers are in the fields
-    bool any() const { return pedestrians > 0 || farmWorkers > 0; }
+    i32 guards = 0;                            // Stage 11: guards who patrol the roads, day and night (docs/FACTIONS.md#guards)
+    std::vector<std::string> guardCreatures;
+    bool any() const { return pedestrians > 0 || farmWorkers > 0 || guards > 0; }
 };
 
 struct TownDef

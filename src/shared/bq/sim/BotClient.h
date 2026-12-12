@@ -15,6 +15,7 @@
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/MapMessages.h"
+#include "bq/net/FactionMessages.h"
 #include "bq/net/SkillMessages.h"
 #include "bq/skills/Skills.h"
 #include "bq/net/RealmGate.h"
@@ -131,11 +132,19 @@ public:
     const SkillSet& skills() const { return m_skills; } // total XP per skill (SkillState)
     bool haveSkills() const { return m_haveSkills; }
     const std::set<std::string>& recipes() const { return m_recipes; } // learned from scrolls (RecipeState)
+    // Stage 11: standing with a faction (RepState; 0 when never sent).
+    i32 standing(const std::string& faction) const
+    {
+        auto it = m_reputation.find(faction);
+        return it == m_reputation.end() ? 0 : it->second;
+    }
+    bool haveReputation() const { return m_haveReputation; }
     const net::MapView& map() const { return m_map; }                   // Stage 10: explored cells, visited towns, bind point
     const net::DuelState& duel() const { return m_duel; }
     const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
     const std::optional<net::QuestLogState>& questLog() const { return m_questLog; }  // docs/QUESTS.md
     const std::optional<net::QuestOffer>& questOffer() const { return m_questOffer; } // the open dialog
+    const std::optional<net::DialogueState>& dialogue() const { return m_dialogue; }  // Stage 11: the npc's line and answers
     u64 gold() const { return m_character ? m_character->gold : 0; }
     std::vector<net::NetId> knownCreatures() const;
     std::optional<glm::vec3> positionOf(net::NetId id) const;
@@ -213,11 +222,14 @@ private:
     SkillSet m_skills;
     bool m_haveSkills = false;
     std::set<std::string> m_recipes;
+    std::map<std::string, i32> m_reputation;
+    bool m_haveReputation = false;
     net::MapView m_map;
     net::DuelState m_duel;
     std::optional<net::WorldTime> m_worldTime;
     std::optional<net::QuestLogState> m_questLog;
     std::optional<net::QuestOffer> m_questOffer;
+    std::optional<net::DialogueState> m_dialogue;
     std::optional<glm::vec3> m_goal;
     u8 m_heldButtons = 0, m_pulseButtons = 0;
     u32 m_lastServerTick = 0;

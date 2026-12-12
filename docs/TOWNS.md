@@ -60,7 +60,8 @@ A biome can also weight town types with `"town_weights": { "city": 2.0 }` in `bi
   "themes": { "forest": "forest", "hills": "hills" },
   "names": "common",
   "folk": { "pedestrians": 14, "pedestrian_creatures": ["villager", "villager_b", "villager_c", "villager_d"],
-            "farm_workers": 1, "farm_worker_creatures": ["farmhand"], "work_hours": [7, 19] },
+            "farm_workers": 1, "farm_worker_creatures": ["farmhand"], "work_hours": [7, 19],
+            "guards": 3, "guard_creatures": ["town_guard"] },
   "params": { "market_half": 9, "rings": [16, 36], "water": [{ "id": "well", "w": 3 }], "...": "..." }
 }
 ```
@@ -429,6 +430,8 @@ first time a player comes within 128 m of it, and they stay. The town type sets 
 | `farm_workers` | how many work each farm-district part (0–4) |
 | `farm_worker_creatures` | npc creatures they are |
 | `work_hours` | `[start, end]`: the hours farm workers spend in the fields (default `[7, 19]`) |
+| `guards` | Stage 11: how many guards patrol the roads like pedestrians, day and night (0–16; [FACTIONS.md](FACTIONS.md#guards)) |
+| `guard_creatures` | `guard` creatures they are |
 
 **Where they walk.** `buildTownLife` turns a layout into a graph. It puts a point every 5 m along
 each road, a 6 m grid over each paved square and plaza, and a point in the middle of each
@@ -438,7 +441,10 @@ point nearest the centre), and the **night spot**, by the inn (the `civic` part 
 centre) or else the square. A walker goes from point to point and steers between them like any
 creature, using the nav grid and A* when the way isn't straight.
 
-- **Pedestrians** pick a point 15–70 m away, walk the shortest route there, and stand for 2–10 s.
+- **Pedestrians** pick a point 15–70 m away, walk the shortest route there, and stand for 2–10 s,
+  in their working hours (the type's `work_hours`). Stage 11: after work they go to the tavern
+  (the night spot) until `shifts.tavern_until`, then home (a graph point each one is given) for the
+  night; see [Shifts and routines](#shifts-and-routines).
 - **Farm workers** walk to spots in their field during work hours and stand there "working" for
   3–9 s. When work ends, they walk the roads to the night spot (spread over 10 s, not all at
   once) and stand about there until morning, then go back.
@@ -447,6 +453,32 @@ creature, using the nav grid and A* when the way isn't straight.
 
 The Editor's Town map draws the graph (yellow; underground points purple), the farms (green) and
 the night spot (a star). `Server --no-townsfolk` (Dev) leaves towns empty.
+
+### Shifts and routines
+
+Stage 11. In a town with townsfolk, every **service post** has two staff: one for the day shift and
+one for the night shift. Posts are the merchants, trainers and bankers at `npc_anchor` vendor
+markers, every other npc at an `npc_anchor` (priests, innkeepers, and the like; guards are
+[guard posts](FACTIONS.md#guards)), and each town's Caravan Master. Both staff are the same
+creature, so they look different but do the same job.
+
+- **The clock** (`game.json` `"shifts"`): the day shift runs from `day_start` (6) and the night
+  shift from `night_start` (18). Off duty, day staff spend the evening at the tavern until
+  `tavern_until` (22) and then go home; night staff spend the day at home.
+- **Handover:** at a shift change the incoming staff walks to the post. When it is within 1.6 m it
+  takes over: the vendor's stock moves to it (the shelves don't refill), and so does a Caravan
+  Master's role. Any window a player had open with the outgoing staff (shop, bank, travel, quest
+  dialog) closes with "The Temple Priest hands over to the night shift." The outgoing one then walks
+  off. A post is never empty. A handover that takes longer than `handover_limit_seconds` (90) puts
+  the incoming staff at the post.
+- **Off duty**, staff refuse to talk, trade, bank, bind, heal or carry anyone: "The Temple Priest
+  is off duty. Find the night shift at the post."
+- Staff with no `move_speed` of their own stroll at 2.2 m/s.
+- Without townsfolk (`--no-townsfolk`, or a town that hasn't woken), a post has one NPC on duty all
+  the time, as before. Like every creature, staff and folk stand still where the server hasn't
+  loaded the ground (away from players).
+- `GameServer::servicePosts()` lists the posts (tests); `townFolk()` gives each walker's routine
+  (`wander`, `tavern`, `home`, `post`) and home.
 
 ## Ranches
 
@@ -550,6 +582,10 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 - the day clock, the sun, and the `WorldTime` message;
 - that every type's walking graph joins most of the town, its farms and its night spot;
 - that on a loopback server a town's pedestrians and farm workers appear when a player comes near,
-  that the bot hears the clock, and that a farm worker leaves its field for town when night falls.
+  that the bot hears the clock, and that a farm worker leaves its field for town when night falls;
+- Stage 11: that every post has a day and a night member of staff, the day one at the post and
+  trading at 10:00 and the night one at home and refusing to talk; that at 19:30 the night staff
+  take over every post and the vendors with them; that the day staff and the pedestrians go to the
+  tavern; and that at 23:00 they go home and a pedestrian gets there.
 
 The Editor's self-test opens, validates and re-saves every town type, and lays out a walled town.

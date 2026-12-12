@@ -237,6 +237,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnQuestCompleted` | `player, quest` | a quest is handed in, or completes by itself |
 | `OnSkillXp` | `player, skill, xp, level` | a harvest or craft gave skill XP (`level` after it; [SKILLS.md](SKILLS.md)) |
 | `OnRecipeLearned` | `player, recipe` | a recipe scroll taught a recipe ([SKILLS.md](SKILLS.md#known-recipes)) |
+| `OnReputationChanged` | `player, faction, standing, delta` | a kill, quest or dev command changed a standing ([FACTIONS.md](FACTIONS.md#reputation)) |
+| `OnDialogueAction` | `player, npc, creature, dialogue, node, key` | a player picked a dialogue answer with a `{"script": key}` action ([DIALOGUE.md](DIALOGUE.md)) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -536,7 +538,7 @@ A recipe names it in `station`. To let players carry and place one, add an item 
 
 <!-- example: assets:/data/creatures/creatures.json#wolf -->
 ```json
-{ "id": "wolf", "model": "wolf", "clips": ["wolf"], "name": "Wolf", "level": 2,
+{ "id": "wolf", "model": "wolf", "clips": ["wolf"], "name": "Wolf", "faction": "wild_beasts", "level": 2,
   "health": 90, "armor": 5, "damage": 9,
   "attack_range": 1.8, "attack_arc": 90, "windup": 0.45, "attack_interval": 1.6,
   "move_speed": 5.0, "aggro_radius": 14, "leash_radius": 32,
@@ -581,7 +583,11 @@ own folder makes a missing clip use the wolf's own stand-in instead ([ART_GUIDE.
 | `clips` | `[folder, ...]` | the model's folder, then `humanoid` | folders in `assets:/animations/`; the first folder with a clip name wins |
 | `dummy`, `reset_after`, `hits_back` | bool, s, bool | `false`, 8, `false` | training dummies |
 | `npc` | bool | `false` | townsfolk: no AI, can't be hurt (vendors) |
+| `heals` | bool | `false` | a priest: its dialog offers Heal (needs `npc`; Stage 11; [FACTIONS.md](FACTIONS.md#priests)) |
+| `guard` | bool | `false` | an `npc` that fights its faction's enemies and players Hostile to its faction (Stage 11; [FACTIONS.md](FACTIONS.md#guards)) |
+| `faction` | faction id | `""` | who it fights (Stage 11, [FACTIONS.md](FACTIONS.md)); none: players, unless `npc` |
 | `binds` | bool | `false` | players bind their respawn point here (needs `npc`; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#bind-points)) |
+| `org` | faction id | `""` | the organization an `npc` works for: it gives and takes the org's quests (Stage 11; [QUESTS.md](QUESTS.md#organizations)) |
 | `caravan` | bool | `false` | a Caravan Master: the dialog offers Travel (needs `npc`; `game.json` `travel.master` must name one; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 
 **AI kinds:**
@@ -937,7 +943,10 @@ other statuses:
 **Vendors** (`assets/data/vendors`, `{ "vendors": [ ... ] }`):
 - `id`, `name`.
 - `creature`: an `npc` creature, required.
-- `sells`: `[{item, variant, count = 1, price = 0, stock = -1}]`, at most 48.
+- `sells`: `[{item, variant, count = 1, price = 0, stock = -1, requires}]`, at most 48. `requires`
+  (Stage 11): a standing tier with the vendor's faction needed to buy it
+  ([FACTIONS.md](FACTIONS.md#what-reputation-unlocks)).
+- `faction` (Stage 11): whose standing sets its discount and locks; default its creature's.
 - `buys`: item categories, from `material`, `refined`, `rune`, `prop`, `misc`, `part`, `gear`.
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
 - `repairs`: `true` lets it repair gear (Stage 9).
@@ -1001,6 +1010,14 @@ XP curve (levels 1-50), which skill a part's material category trains, and what 
 give. Gather nodes and recipes name their own `skill` and `xp`. The full reference is
 [SKILLS.md](SKILLS.md).
 
+**Factions** (`assets/data/factions/factions.json`, Stage 11): each faction's attitude to players
+and the factions it fights; creatures name theirs. The full reference is
+[FACTIONS.md](FACTIONS.md).
+
+**Dialogue** (`assets/data/dialogue/*.json`, `{ "dialogues": [ ... ] }`, Stage 11): what npcs say
+and the player's answers, with conditions and actions. The full reference is
+[DIALOGUE.md](DIALOGUE.md).
+
 **Quests** (`assets/data/quests/*.json`, `{ "quests": [ ... ] }`): each quest is attached to an
 NPC, a mob, a block or an item, which offers it. The full reference is
 [QUESTS.md](QUESTS.md).
@@ -1012,10 +1029,11 @@ NPC, a mob, a block or an item, which offers it. The full reference is
 | `turn_in` | none | `{"npc": id}` or `{"block": id}`; none = completes as soon as the objectives are met |
 | `text`, `progress_text`, `complete_text` | | what the giver says on offering, before it's done, and on handing in |
 | `objectives` | | each one of `kill` (creature), `gather` (item), `craft` (item, part or gear), `collect` (item, taken at hand-in), `talk` (npc), `use` (block), `visit` (a POI or town part stamp, or a town type; a count up to 50 needs that many different places), `script` (any key; a script calls `bq.quests.advance`); `count` 1..999; optional `text`; `party` (party members within 40 m share it; default on for kill, visit, talk and use) |
-| `rewards` | | `xp`, `gold`, `items` (`[{item, variant, count}]`), `gear` (`[{gear, parts: {slot: "part:material"}, affixes, upgrade}]`: finished pieces, checked like a workbench build; [QUESTS.md](QUESTS.md#gear-rewards)) |
+| `rewards` | | `xp`, `gold`, `reputation` (`{faction: standing}`, Stage 11; [FACTIONS.md](FACTIONS.md#reputation)), `items` (`[{item, variant, count}]`), `gear` (`[{gear, parts: {slot: "part:material"}, affixes, upgrade}]`: finished pieces, checked like a workbench build; [QUESTS.md](QUESTS.md#gear-rewards)) |
 | `level` | 1 | lowest level it's offered at |
 | `requires` | | quests that must be done first |
 | `repeatable` | `false` | |
+| `requires_standing` | | `{"faction": id, "tier": id}`: offered only at that standing tier or above (Stage 11; [FACTIONS.md](FACTIONS.md#what-reputation-unlocks)) |
 
 <!-- example: assets:/data/quests/starter.json#wolves_at_the_gate -->
 ```json
@@ -1029,7 +1047,7 @@ NPC, a mob, a block or an item, which offers it. The full reference is
     { "kill": "wolf", "count": 4 },
     { "collect": "wolf_pelt", "count": 2 }
   ],
-  "rewards": { "xp": 150, "gold": 25, "items": [ { "item": "leather", "count": 2 } ] } }
+  "rewards": { "reputation": { "townsfolk": 150 }, "xp": 150, "gold": 25, "items": [ { "item": "leather", "count": 2 } ] } }
 ```
 
 **UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
@@ -1096,6 +1114,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |
 | `bank` | | `tab_prices` [500, 2500]: gold for the 3rd and 4th bank tab (at most two prices; every character starts with two tabs) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)) |
 | `gathering` | | `shared_seconds` 60 (0..3600): how long a gather node stays after its first harvest, for everyone to harvest once ([SKILLS.md](SKILLS.md#shared-nodes)) |
+| `shifts` | | `day_start` 6, `night_start` 18, `tavern_until` 22 (hours 0–24), `handover_limit_seconds` 90 (5–600): day and night staff at service posts, townsfolk routines ([TOWNS.md](TOWNS.md#shifts-and-routines)) |
+| `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 | `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |
 | `player_stats` | below | base stats before gear and class |

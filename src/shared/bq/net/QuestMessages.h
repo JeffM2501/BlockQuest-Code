@@ -48,6 +48,8 @@ struct QuestOffer
     bool bind = false;      // v17: an innkeeper or priest: the dialog offers Bind here
     std::string boundTo;    // v17, with bind: where the player is bound now ("" = world spawn)
     bool caravan = false;   // v17: a Caravan Master: the dialog offers Travel
+    bool heals = false;     // v18: a priest: the dialog offers Heal
+    u16 healReadyIn = 0;    // v18, with heals: seconds until this player may be healed again (0 = now)
     struct Entry
     {
         std::string quest;
@@ -56,9 +58,30 @@ struct QuestOffer
     std::vector<Entry> entries;
 };
 
+// S->C (reliable), Stage 11 (v18; docs/DIALOGUE.md): what an npc says and what the player can
+// answer. Each choice carries its index in the node, which DialogueChoose sends back. entity 0 =
+// the conversation is over (close the window).
+inline constexpr size_t kMaxDialogueLine = 1024;
+inline constexpr size_t kMaxDialogueAnswers = 12;
+inline constexpr size_t kMaxDialogueAnswer = 200;
+struct DialogueState
+{
+    NetId entity = 0;
+    std::string speaker; // <= 64
+    std::string text;    // <= kMaxDialogueLine
+    struct Choice
+    {
+        u8 index = 0;
+        std::string text; // <= kMaxDialogueAnswer
+    };
+    std::vector<Choice> choices; // <= kMaxDialogueAnswers
+};
+
 Packet encode(const QuestLogState& m);
 Packet encode(const QuestOffer& m);
+Packet encode(const DialogueState& m);
 std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p);
 std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p);
+std::optional<DialogueState> decodeDialogueState(std::span<const u8> p);
 
 } // namespace bq::net

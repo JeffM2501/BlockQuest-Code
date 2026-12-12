@@ -17,21 +17,32 @@ namespace bq
 {
 class BlockRegistry;
 class CombatDatabase;
+class FactionDatabase;
 class ItemDatabase;
 class StampLibrary;
 class TownDatabase;
-namespace vfs { class Vfs; }
+namespace vfs
+{
+class Vfs;
+}
 
-enum class QuestSourceKind : u8 { Npc = 0, Creature = 1, Block = 2, Item = 3 };
+// Org (Stage 11): an organization, a faction its npcs name as their "org"; never sent on the wire.
+enum class QuestSourceKind : u8 { Npc = 0, Creature = 1, Block = 2, Item = 3, Org = 4 };
 const char* nameOf(QuestSourceKind k);
 
 // What a quest is attached to: "npc" (a creature with npc: true), "creature" (a mob), "block" or
-// "item" (a stackable item), by id.
+// "item" (a stackable item), by id. Stage 11: "org", an organization (a faction id): any npc whose
+// `org` it is gives or takes the quest (docs/QUESTS.md#organizations).
 struct QuestSource
 {
     QuestSourceKind kind = QuestSourceKind::Npc;
     std::string id;
     bool is(QuestSourceKind k, std::string_view what) const { return kind == k && id == what; }
+    // Whether talking to this thing reaches the source: an npc also reaches its organization's.
+    bool reachedBy(QuestSourceKind k, std::string_view what, std::string_view org = {}) const
+    {
+        return is(k, what) || (k == QuestSourceKind::Npc && !org.empty() && is(QuestSourceKind::Org, org));
+    }
 };
 
 // Visit: be inside a place (a POI stamp or town part's footprint, or a town's square); a count
@@ -62,10 +73,14 @@ struct QuestReward
     // Finished gear, one piece each (uid 0: the server numbers them when it gives them). In the
     // file: {"gear": id, "parts": {slot: "part:material"}, "affixes": [...], "upgrade": n}.
     std::vector<GearInstance> gear;
+    // Stage 11: standing with factions (docs/FACTIONS.md#reputation). In the file:
+    // "reputation": {"townsfolk": 250}; loadGameContent checks the factions.
+    std::vector<std::pair<std::string, i32>> reputation;
 };
 
-// The reward line: "150 XP, 25 gold, 2 x Leather, Swift Steel Sword +1" ("" for none).
-std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep = ", ");
+// The reward line: "150 XP, 25 gold, 2 x Leather, Swift Steel Sword +1, +250 Townsfolk" ("" for
+// none). Without factions, reputation shows the faction ids.
+std::string rewardText(const QuestReward& r, const ItemDatabase& items, const char* sep = ", ", const FactionDatabase* factions = nullptr);
 
 struct QuestDef
 {
@@ -74,12 +89,15 @@ struct QuestDef
     std::string progressText;  // turning in before it's done ("" = a stock line)
     std::string completeText;  // handing it in
     QuestSource giver;
-    std::optional<QuestSource> turnIn; // npc or block; none = completes when the objectives are met
+    std::optional<QuestSource> turnIn; // npc, org or block; none = completes when the objectives are met
     int level = 1;                     // lowest level offered at
     std::vector<std::string> prerequisites; // "requires": quests that must be complete first
     std::vector<QuestObjective> objectives;
     QuestReward reward;
     bool repeatable = false;
+    // Stage 11: offered only at this standing tier or above with a faction ("requires_standing":
+    // {"faction": "townsfolk", "tier": "friendly"}); loadGameContent checks both.
+    std::string requiresFaction, requiresTier;
     std::string source; // the file it came from ("assets:/data/quests/starter.json")
 };
 
@@ -103,9 +121,9 @@ public:
     const QuestDef* find(std::string_view id) const;
     const std::vector<QuestDef>& quests() const { return m_quests; }
     bool empty() const { return m_quests.empty(); }
-    // Quests given by / handed in at this thing.
-    std::vector<const QuestDef*> givenBy(QuestSourceKind kind, std::string_view id) const;
-    std::vector<const QuestDef*> turnedInAt(QuestSourceKind kind, std::string_view id) const;
+    // Quests given by / handed in at this thing; an npc's `org` adds its organization's quests.
+    std::vector<const QuestDef*> givenBy(QuestSourceKind kind, std::string_view id, std::string_view org = {}) const;
+    std::vector<const QuestDef*> turnedInAt(QuestSourceKind kind, std::string_view id, std::string_view org = {}) const;
     // Anything about this block for quests (a giver, a turn-in or a use objective): the client
     // sends UseBlock for it.
     bool blockMatters(std::string_view block) const;

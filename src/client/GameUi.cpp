@@ -246,7 +246,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "quests", "quest_tracker", "worldmap", "travel"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -389,6 +389,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     for (const auto& [id, level, extra] : std::vector<std::tuple<std::string, int, u64>>{{"mining", 4, 40}, {"woodcutting", 2, 12}, {"smithing", 3, 70}, {"carpentry", 5, 3}, {"alchemy", 1, 30}})
         m_game.skills.set(id, sdb.xpForLevel(level) + extra);
     m_game.recipes = {"brew_mana"};
+    m_game.reputation = {{"townsfolk", 820}, {"bounty_hunters_guild", 1960}, {"thieves_guild", -1400}}; // Stage 11: the reputation shot
     // Gear worn and carried, so the slots show their model pictures (Stage 7).
     auto gear = [](const char* id, std::vector<GearPartInstance> parts)
     {
@@ -465,12 +466,15 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"crafting", {"crafting"}},
         {"character", {"character"}},
         {"skills", {"character"}},
+        {"reputation", {"character"}},
         {"crafting_parts", {"crafting"}},
         {"crafting_addins", {"crafting"}},
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
         {"bank", {"bank", "inventory"}},
         {"quest", {"quest"}},
+        {"priest", {"quest"}},
+        {"dialogue", {"dialogue"}},
         {"quests", {"quests"}},
         {"worldmap", {"worldmap"}},
         {"travel", {"travel"}},
@@ -484,7 +488,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
         m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
-        m_uiCache.charTab = name == "skills" ? "skills" : "character"; // Stage 10
+        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" :
+                                                                                 "character"; // Stage 10, 11
         m_uiCache.craftTab = name == "crafting_parts" ? "parts" : "refine";
         if (name == "crafting_addins") m_game.addIns["brew_healing"] = {"ruby"}; // one of two chosen
         else m_game.addIns.clear();
@@ -505,7 +510,9 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             net::VendorStock vs;
             vs.vendor = 9;
             vs.name = "Outpost Trader";
-            vs.items = {{ItemStack{"coal", "", 8}, 24, -1}, {ItemStack{"forge", "", 1}, 90, 3}};
+            vs.items = {{ItemStack{"coal", "", 8}, 23, -1}, {ItemStack{"forge", "", 1}, 86, 3},
+                {ItemStack{"recipe_gravesteel", "", 1}, 114, 2, "Requires Friendly with Townsfolk"}}; // Stage 11: a tier lock
+            vs.discount = 5;
             vs.buys = {"material", "refined"};
             vs.sellRate = 0.3f;
             vs.repairRate = 0.25f;
@@ -546,6 +553,30 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             o.entries = {{"wolves_at_the_gate", net::QuestOfferState::Offer}, {"the_bandits_orders", net::QuestOfferState::TurnIn}};
             m_game.questOffer = o;
             m_game.questPick = "wolves_at_the_gate";
+        }
+        if (name == "priest")
+        { // Stage 11: a priest who binds and heals, with 23 seconds still to wait
+            net::QuestOffer o;
+            o.source = static_cast<u8>(QuestSourceKind::Npc);
+            o.entity = 10;
+            o.name = "Temple Priest";
+            o.bind = true;
+            o.boundTo = "Ashford";
+            o.heals = true;
+            o.healReadyIn = 23;
+            m_game.questOffer = o;
+            m_game.questOfferAt = static_cast<double>(SDL_GetTicks()) / 1000.0;
+            m_game.questPick.clear();
+        }
+        m_game.dialogue.reset();
+        if (name == "dialogue")
+        { // Stage 11: an innkeeper with three answers
+            net::DialogueState d;
+            d.entity = 11;
+            d.speaker = "Innkeeper";
+            d.text = "Evening, Aldric! Come in out of the cold. There's stew on, and the beds are dry, which is more than most inns between here and the mountains can say.";
+            d.choices = {{0, "What's the news around here?"}, {1, "I'd like a room for the night."}, {3, "Just passing through. Goodbye."}};
+            m_game.dialogue = d;
         }
         m_game.showQuests = name == "quests";
         m_worldMap.shown = name == "worldmap";

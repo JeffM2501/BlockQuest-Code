@@ -188,11 +188,25 @@ public:
         net::NetId id = 0;
         std::string town;
         bool farmWorker = false;
+        bool guard = false;    // Stage 11: a patrolling guard
         bool working = false;  // farm workers: in their fields (day) rather than in town (night)
         glm::vec3 position{0.0f};
         glm::vec3 heading{0.0f}; // the point it is walking to (its own position when standing)
+        bool staff = false;      // Stage 11: one of a service post's two staff
+        std::string routine;     // Stage 11: "wander", "tavern", "home" or "post"
+        glm::vec3 home{0.0f};    // Stage 11: its home graph point
     };
     std::vector<FolkInfo> townFolk() const;
+    // Stage 11 service posts (tests, Dev; docs/TOWNS.md#shifts-and-routines).
+    struct PostInfo
+    {
+        std::string town, creature, vendor;
+        glm::vec3 position{0.0f};
+        net::NetId day = 0, night = 0;
+        net::NetId onDuty = 0;
+        net::NetId incoming = 0; // walking in for a handover
+    };
+    std::vector<PostInfo> servicePosts() const;
     // Wandering mobs (tests, docs/AI_AND_NAVIGATION.md).
     struct WandererInfo
     {
@@ -319,12 +333,19 @@ private:
             bool sent = false;              // the full RecipeState went out
             std::vector<std::string> added; // to send
         } recipes;
+        struct Reputation
+        {
+            std::map<std::string, i32> standing; // Stage 11: faction -> standing (0 is left out); character_reputation
+            bool sent = false;                   // the full RepState went out
+            std::vector<std::string> changed;    // factions to send
+        } reputation;
         struct BindPoint
         {
             bool set = false;         // false: respawn at the world spawn
             glm::vec3 pos{0.0f};
             std::string name;         // the town (or the npc, outside towns)
         } bind;                       // Stage 10 (GameServerCharacter.cpp): saved with the character
+        double priestReadyAt = 0.0;   // Stage 11: when a priest may heal this player again (not saved)
         struct MapProgress
         {
             Exploration explored;     // fog-of-war cells and visited towns, saved with the character
@@ -352,10 +373,18 @@ private:
                 glm::ivec3 cell{0};
                 int slot = -1;
                 std::string id;        // the npc's / block's / item's / creature's id
+                std::string org;       // Stage 11: the npc's organization (its quests too)
                 double at = 0.0;
                 bool open = false;
             } offer;
         } quests;
+        // Stage 11: the npc dialogue the player is in (GameServerDialogue.cpp; docs/DIALOGUE.md).
+        struct Dialogue
+        {
+            bool open = false;
+            net::NetId npc = 0;
+            std::string dialogue, node; // ids
+        } dialogue;
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -434,7 +463,7 @@ private:
     // `fought`: the killer and whoever fought it; `party`: members near them who didn't.
     void questKill(const std::vector<Player*>& fought, const std::vector<Player*>& party, Player* killer, const CreatureDef& def);
     // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
-    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false);
+    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false, bool heals = false);
     bool questOfferInRange(const Player& p) const;
     // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
     // "" or why it can't (bag full).
@@ -444,6 +473,7 @@ private:
     // Accepts a quest for the player (dialog or script) and tells scripts.
     void acceptQuest(Player& p, const QuestDef& q);
     net::ActionResult runBind(Player& p, const net::PlayerAction& a); // Stage 10: bind at an innkeeper or priest
+    net::ActionResult runPriestHeal(Player& p, const net::PlayerAction& a); // Stage 11: a priest heals and cures
     std::string townNameAt(const glm::vec3& pos) const;               // "" outside every town square
     // Caravans (GameServerTravel.cpp; docs/WORLD_MAP_AND_TRAVEL.md#caravans).
     net::ActionResult runCaravanAction(Player& p, const net::PlayerAction& a);
@@ -465,6 +495,28 @@ private:
     int skillAbove(const Player& p, const std::string& skill, int minLevel) const;
     bool rollPerk(double chance);
     void tickSkills();
+    // Reputation (GameServerReputation.cpp; Stage 11, docs/FACTIONS.md#reputation).
+    i32 standing(const Player& p, std::string_view faction) const;
+    // Clamped; says so on a new tier (and, with `say`, on any change).
+    void changeStanding(Player& p, const std::string& faction, i32 delta, bool say);
+    void reputationForKill(const std::vector<Player*>& sharers, const CreatureDef& def);
+    // What reputation unlocks (milestone 3). "" when the npc serves this player, else why not.
+    std::string serviceRefusal(const Player& p, net::NetId npc) const;
+    // Stage 11 dialogue trees (GameServerDialogue.cpp; docs/DIALOGUE.md).
+    DialogueContext dialogueContext(const Player& p) const;
+    bool openDialogue(Player& p, net::NetId npc, const CreatureDef& def); // false: no dialogue (or no start holds)
+    void sendDialogue(Player& p);
+    void closeDialogue(Player& p); // tells the client
+    bool dialogueInRange(const Player& p) const;
+    net::ActionResult runDialogueChoose(Player& p, const net::PlayerAction& a);
+    // Talking to an npc without its dialogue: its quests and services (GameServerQuests.cpp).
+    net::ActionResult talkServices(Player& p, const net::PlayerAction& a, net::NetId npc);
+    double discountFor(const Player& p, const std::string& faction) const; // 0 .. 0.5
+    // "" when the player's standing with `faction` reaches `tier`, else "Requires Honored with Townsfolk".
+    std::string standingBlocker(const Player& p, const std::string& faction, const std::string& tier) const;
+    // A vendor entry's price for this player, after the faction discount.
+    u32 vendorPrice(const Player& p, const VendorDef& vendor, const VendorEntry& e) const;
+    void tickReputation();
     void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
     void tickQuests(double now);
     // Consumables (GameServerConsumables.cpp; Stage 9). Nullopt: the slot holds no consumable.
@@ -591,6 +643,39 @@ private:
     // Townsfolk (GameServerTowns.cpp).
     void activateTowns(const glm::vec3& near);
     bool tickFolk(Combatant& c, Creature& cr, CharacterInput& in, double now);
+    FolkWalker* spawnFolk(u64 town, const std::string& creature, const glm::vec3& at, int farm, net::NetId* spawned = nullptr);
+    // Stage 11: patrolling guards, one slot each; a fallen one is replaced at a road point (docs/FACTIONS.md#guards).
+    struct GuardPatrol
+    {
+        u64 town = 0;
+        std::string creature;
+        net::NetId current = 0;
+        double respawnAt = 0.0;
+    };
+    std::vector<GuardPatrol> m_patrols;
+    void tickPatrols(double now);
+    // Stage 11: service posts in towns: a day and a night member of staff, swapping at the shift
+    // hours; the vendor stock and the Caravan Master's role follow whoever is on duty.
+    struct ServicePost
+    {
+        u64 town = 0;
+        const CreatureDef* def = nullptr;
+        std::string vendor;          // its VendorDef, if it trades
+        bool caravan = false;        // a Caravan Master (m_caravanMasters / m_caravanTowns)
+        glm::vec3 pos{0.0f};
+        float yaw = 0.0f;
+        net::NetId staff[2]{};       // day, night
+        int onDuty = 0;
+        int incoming = -1;           // walking in for a handover
+        double handoverSince = 0.0;
+    };
+    std::vector<ServicePost> m_posts;
+    std::unordered_map<net::NetId, int> m_staffPost; // staff entity -> post
+    int shiftAt(double hour) const;                  // 0 day, 1 night
+    // A post in a town that has its TownLife: both staff, the one on shift at the post. Returns who
+    // is on duty (0 when the town has no life: the caller spawns one NPC as before).
+    net::NetId addServicePost(const glm::vec3& pos, float yaw, const CreatureDef& def, const std::string& vendor, bool caravan);
+    void tickShifts(double now);
     // Wandering mobs (GameServerWander.cpp): biome mobs spawn near players, roam, and leave when
     // nobody is near.
     void tickWanderers(double now);

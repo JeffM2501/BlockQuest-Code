@@ -19,6 +19,8 @@ namespace
 {
 
 constexpr double kThinkInterval = 0.5;    // Lua onTick
+constexpr double kGuardScanInterval = 0.5; // Stage 11: guards look round for monsters
+constexpr double kStaffWalkSpeed = 2.2;    // Stage 11: staff with no move_speed of their own
 constexpr double kRepathInterval = 1.0;
 constexpr float kRepathMove = 2.0f;       // target moved this far from the path's end: new path
 constexpr double kNoProgressLeash = 8.0;  // seconds without getting closer before giving up
@@ -226,7 +228,8 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     auto valid = [&](net::NetId id, float maxDist) -> const Combatant*
     {
         const Combatant* t = combatantOf(id);
-        if (!t || !t->isPlayer || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr; // npcs pick no fights
+        // Players, and (Stage 11) creatures it's hostile to: guards and the monsters they fight. npcs pick no fights.
+        if (!t || t->id == c.id || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr;
         if (glm::length(t->position - c.position) > maxDist) return nullptr;
         return t;
     };
@@ -279,6 +282,25 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
                             target = cand;
                         }
                     }
+            // Guards (Stage 11) also look round for monsters, twice a second; a player Hostile to
+            // them, found above, comes first.
+            if (!target && def.guard && now >= cr.nextScan)
+            {
+                cr.nextScan = now + kGuardScanInterval;
+                for (auto [oe, oc] : m_reg.view<Combatant>().each())
+                {
+                    if (oc.isPlayer) continue;
+                    if (const Combatant* cand = valid(oc.id, aggro))
+                    {
+                        const float d = glm::length(cand->position - c.position);
+                        if (d <= nearest && lineOfSight(realm, eye, cand->centre()))
+                        {
+                            nearest = d;
+                            target = cand;
+                        }
+                    }
+                }
+            }
         }
     }
     if (target && cr.state == AiState::Idle && !def.dummy) creatureAggro(c, cr, target->id);
@@ -318,16 +340,23 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     {
         cr.windupUntil = -1.0;
         cr.nextAttack = now + def.attackInterval;
-        for (auto& [_, p] : m_players)
+        // Every enemy player in the arc, and its target if that's a creature (Stage 11: guards and
+        // the monsters they fight). A guard's swing never lands on a player it isn't hostile to.
+        std::vector<net::NetId> victims;
+        for (auto& [_, p] : m_players) victims.push_back(p.id);
+        if (const Combatant* t = cr.target ? combatantOf(cr.target) : nullptr; t && !t->isPlayer) victims.push_back(cr.target);
+        const net::NetId self = c.id;
+        for (net::NetId vid : victims)
         {
-            Combatant* victim = combatantOf(p.id);
-            if (!victim || !victim->alive() || victim->realm != c.realm) continue;
+            Combatant* victim = combatantOf(vid);
+            if (!victim || !victim->alive() || victim->realm != c.realm || !hostile(c, *victim)) continue;
             if (std::abs(victim->position.y - c.position.y) > 2.5f) continue;
             if (!insideArc(c.position, cr.windupYaw, victim->position, static_cast<float>(def.attackRange + 0.4), static_cast<float>(def.attackArc))) continue;
             HitSpec h;
             h.power = def.damage;
             h.type = DamageType::Physical;
-            applyHit(c.id, victim->id, h);
+            applyHit(self, vid, h);
+            if (const Combatant* me = combatantOf(self); !me || !me->alive()) return; // a reflected blow killed it
         }
     }
     const bool windingUp = cr.windupUntil >= 0.0;
@@ -348,7 +377,9 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     CharacterInput in;
     in.yaw = c.yaw;
     bool moving = false;
-    const bool canMove = def.moveSpeed > 0.0 && !stunned && !rooted && !windingUp && !cr.cast.ability;
+    // Stage 11: shift staff (npcs that stand by default) walk to and from their posts at a stroll.
+    const double moveSpeed = def.moveSpeed > 0.0 ? def.moveSpeed : cr.folk ? kStaffWalkSpeed : 0.0;
+    const bool canMove = moveSpeed > 0.0 && !stunned && !rooted && !windingUp && !cr.cast.ability;
     if (target)
     {
         const float d = flatDistance(c.position, target->position);
@@ -392,6 +423,17 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     }
     else if (cr.folk)
     {
+        // Stage 11: a patrolling guard that gave up a chase heals and walks on; its leash runs from
+        // wherever its next fight starts.
+        if (cr.evading)
+        {
+            cr.evading = false;
+            cr.state = AiState::Idle;
+            c.vitals.health = c.vitals.maxHealth;
+            purgeStatuses(c, true, "removed");
+            cr.lastCloser = now;
+        }
+        cr.home = c.position;
         if (canMove) moving = tickFolk(c, cr, in, now); // townsfolk walk their town (GameServerTowns.cpp)
     }
     else if (!def.dummy && (cr.evading || (!cr.wanderer && def.patrolRadius <= 0.0 && flatDistance(c.position, cr.home) > 1.0f)))
@@ -443,9 +485,9 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         in.move = {0.0f, 0.0f};
         in.jump = false;
     }
-    params.walkSpeed = params.sprintSpeed = static_cast<float>(def.moveSpeed * stat(c.stats, "move_speed", 1.0) * (cr.evading ? 1.6 : 1.0));
+    params.walkSpeed = params.sprintSpeed = static_cast<float>(moveSpeed * stat(c.stats, "move_speed", 1.0) * (cr.evading ? 1.6 : 1.0));
     const glm::vec3 before = cr.body.position;
-    if (def.moveSpeed > 0.0 || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, params);
+    if (moveSpeed > 0.0 || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, params);
     cr.lastMoved = flatDistance(before, cr.body.position);
     if (moving && cr.lastMoved < 0.02f) cr.nextRepath = std::min(cr.nextRepath, now + 0.5); // stuck: rethink the path soon
     if (cr.body.position.y < static_cast<float>(kWorldMinY))

@@ -122,6 +122,9 @@ net::NetId GameServer::spawnCreatureAt(Realm& r, const CreatureDef& def, const g
     c.yaw = yaw;
     c.size = def.size;
     c.level = def.level;
+    c.faction = m_content.factions.index(def.faction); // Stage 11 (docs/FACTIONS.md)
+    c.npc = def.npc;
+    c.guard = def.guard;
     c.baseStats = {{"max_health", def.health}, {"armor", def.armor}, {"ward", def.ward}, {"damage", def.damage},
         {"max_stamina", 0.0}, {"max_mana", 0.0}, {"crit_chance", 0.0}, {"move_speed", 1.0},
         {"spell_power", def.spellPower}, {"healing_power", def.healingPower}};
@@ -277,7 +280,8 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     if (dstCreature && srcId)
     {
         dstCreature->threat[srcId] += std::max(1.0, r.amount) * spec.threat;
-        if (src && src->isPlayer && !dstCreature->def->dummy) creatureAggro(*dst, *dstCreature, srcId);
+        if (src && srcId != dstId && (src->isPlayer || src->guard || dst->guard) && !dstCreature->def->dummy)
+            creatureAggro(*dst, *dstCreature, srcId); // Stage 11: a guard's blow starts a fight too, and a guard fights back
         if (r.amount > 0.0) creatureHook(*dst, *dstCreature, "onDamaged", {{"source", static_cast<double>(srcId)}, {"amount", r.amount}});
         dst = combatantOf(dstId);
         if (!dst) return r;
@@ -454,6 +458,7 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         }
     if (cr->def->xp > 0)
         for (Player* p : sharers) grantXp(*p, cr->def->xp);
+    reputationForKill(sharers, *cr->def); // Stage 11 (docs/FACTIONS.md#reputation)
     questKill(fought, partyOnly, playerByEntity(credit), *cr->def);
     if (Player* p = playerByEntity(credit))
     {
@@ -602,6 +607,7 @@ void GameServer::tickCombat(double now, u32 tick)
         m_removedEntities.push_back(id);
         for (auto& [_, p] : m_players) p.view->forget(id);
     }
+    tickPatrols(now); // Stage 11: patrolling guards come back
     for (auto& [_, r] : m_realms)
         for (size_t i = 0; i < r->spawners.size(); ++i)
         {
@@ -776,8 +782,11 @@ void GameServer::activatePoiSpawners()
                     continue;
                 }
                 if (m.type == StampMarkerType::NpcAnchor && m_content.items.vendor(m.tag))
-                { // Stage 6A merchants
-                    spawnVendor(world, m.tag, glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), 0.0f);
+                { // Stage 6A merchants; Stage 11: a post with day and night staff in a living town
+                    const VendorDef* vd = m_content.items.vendor(m.tag);
+                    const CreatureDef* vc = m_content.combat.creature(vd->creature);
+                    const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
+                    if (!vc || !addServicePost(at, 0.0f, *vc, m.tag, false)) spawnVendor(world, m.tag, at, 0.0f);
                     continue;
                 }
                 if (m.type == StampMarkerType::NpcAnchor)
@@ -786,6 +795,17 @@ void GameServer::activatePoiSpawners()
                     if (!def || !def->npc) continue;
                     const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
                     const float yaw = static_cast<float>(gen::mix64(ps.poiKey() ^ static_cast<u64>(m.pos.x * 31 + m.pos.z)) % 6283u) / 1000.0f;
+                    if (def->guard)
+                    { // Stage 11: a guard post. A spawner, so a guard that falls is replaced (docs/FACTIONS.md#guards).
+                        CreatureSpawner sp;
+                        sp.def = def;
+                        sp.position = at;
+                        sp.fixedY = true;
+                        sp.yaw = yaw;
+                        world.spawners.push_back(sp);
+                        continue;
+                    }
+                    if (addServicePost(at, yaw, *def, {}, false)) continue; // Stage 11: day and night staff
                     if (const net::NetId id = spawnCreatureAt(world, *def, at, yaw, -1))
                         if (Combatant* c = combatantOf(id)) c->npc = true;
                     continue;

@@ -1,0 +1,205 @@
+# Stage 11: Living towns and narrative
+
+**Definition of Done:** town NPCs keep daily schedules, with day and night staff swapping at
+every service post so shops, inns and guild desks never close. Creatures and NPCs belong to
+factions; a player's standing with each (Hostile to Exalted) rises and falls with what they do
+and unlocks discounts, items, recipes and quests. Guards fight monsters near town and players
+who are Hostile to the town; priests heal and cure. NPCs talk through branching dialogue.
+Quests can belong to an organization (any of its staff gives and takes them), be overheard as
+rumors, offer a choice of rewards, run on a timer, ask for an escort or a defence, and form
+chains. Bounty boards offer rotating contracts paid in coin, reputation and Artificer vouchers,
+which an Artificer turns into rolled gear of the type and stat focus the player picks. Each
+biome has a quest chain from the starting levels to the cap. Everything survives a server
+restart.
+
+> **In progress.** Milestones 1-8 are done; milestone 9 (rumors) is next.
+
+Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §3.5, §4.4.
+
+**Decisions with the project owner:**
+- **Vouchers now:** bounties pay coin, reputation and Artificer vouchers. This stage builds a gear
+  roller and an Artificer NPC who redeems a voucher for a chosen item type and stat focus; the
+  Artificers Guild of Stage 12 builds on them.
+- **Shifts at the post:** day and night staff swap at each service post (vendors, trainers,
+  bankers, innkeepers, priests, Caravan Masters), so services never close. The off-shift NPC
+  walks home or to the tavern. Townsfolk follow work, tavern and home routines.
+- **Full biome chains:** a 4-6 quest chain for each biome (plains, forest, hills, desert, snow,
+  mountains) and lead-in quests for the dungeons, on top of one showcase of each new quest
+  feature.
+- **Guards** attack monsters near town and players whose standing with the town's faction is
+  Hostile; everyone else is left alone.
+
+**Proposed defaults (change in `game.json` or the data files):**
+- Standing runs from -3000 to +3000 per faction: Hostile below -1000, Neutral from -1000,
+  Friendly from 500, Honored from 1500, Exalted from 2500. Everyone starts Neutral (0).
+- Friendly and up get vendor discounts (5 / 10 / 15 %); a vendor item or recipe can require a tier.
+- Shifts change at 06:00 and 18:00 game time; the incoming NPC walks to the post before the
+  outgoing one leaves, so a post is never empty.
+- Rumors: at most one every 3 minutes per player, never the same lead twice, heard within 8 m of
+  townsfolk, a tavern or a market.
+- Bounty contracts rotate once a game day; each board shows 3-5; each contract can be done once a
+  rotation.
+- A contract pays 1 voucher; an Artificer makes one piece of gear for 1 voucher, at the player's
+  level, of the item type (weapon, armour slot, ring, amulet) and one or two stat categories the
+  player picks; the values are rolled.
+- Priests heal to full and clear harmful statuses for free, once a minute per player; no
+  resurrection (there are no corpses to raise).
+
+## Milestones
+
+| # | Milestone | State |
+|---|---|---|
+| 1 | Factions: `data/factions/`, creature `faction`, a hostility matrix replacing the `npc` check in `hostile` | done |
+| 2 | Reputation: schema v7 `character_reputation`, tiers, gains and losses, `RepState`, a Reputation tab | done |
+| 3 | Reputation unlocks: vendor discounts, tier-gated vendor items and recipes, quests that need a tier | done |
+| 4 | Active guards: posts and patrols, attacking hostile creatures and Hostile players near town, returning to post | done |
+| 5 | Priest services: heal and cure in the priest's dialog, on a cooldown | done |
+| 6 | NPC schedules and shifts: day and night staff at service posts, townsfolk work / tavern / home | done |
+| 7 | Organization-backed quests: `{"org": id}` givers and turn-ins, NPC `org`, any on-duty member serves | done |
+| 8 | Dialogue trees: `data/dialogue/`, conditions and actions, a dialogue window, NPCs that only talk | done |
+| 9 | Rumors: overheard lines near townsfolk, taverns and markets that add leads, no repeats | |
+| 10 | Quest extensions: `choose_one` rewards, `time_limit_seconds`, chains with chapters in the log | |
+| 11 | Escort and defend objectives (Lua events), with a showcase quest each | |
+| 12 | Bounty boards: `bounty_board` block, Bounty Hunters, rotating repeatable contracts | |
+| 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | |
+| 14 | Editor: the Quests tab edits the new quest fields; dialogue and factions checked in the self-test | |
+| 15 | Content: a quest chain per biome and dungeon lead-ins | |
+| 16 | Playtest and wrap-up (`STAGE_11_PLAYTEST.md`, docs) | |
+
+## Milestone 1: factions
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md).
+
+- **Data:** `data/factions/factions.json` with nine factions (townsfolk, wild beasts, bandits,
+  undead, training, and four guilds for later milestones); every creature names one.
+- **Code:** `bq/combat/Factions` (`FactionDatabase`: a symmetric enemies matrix and each faction's
+  attitude to players), loaded by `loadGameContent`, which refuses a creature naming an unknown
+  faction. `Combatant::faction` is set at spawn.
+- **Hostility:** `GameServer::hostile` asks the factions for a creature and a player, and the
+  matrix for two creatures. npcs still stay out of every fight (guards fight in milestone 4), so
+  nothing shipped behaves differently yet.
+- **Client:** a target's name is green for anything that leaves players alone, by faction.
+- **Tests:** `test_factions.cpp` (2 cases).
+
+## Milestone 2: reputation
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md#reputation).
+
+- **Data:** `factions.json` gains `standing` (range and tiers: Hostile, Neutral, Friendly,
+  Honored, Exalted), per-faction `reputation` (off for monsters) and `kill_reputation` (wolves,
+  bandits and undead pay Townsfolk standing, and some Bounty Hunters or Mages Guild). Quests take
+  `rewards.reputation`; the guard's two starter quests and the bandit's orders give Townsfolk
+  standing.
+- **Server** (`sim/GameServerReputation.cpp`): standings per player, changed by kills (everyone
+  sharing the XP) and quest rewards, clamped, with a message on a new tier and
+  `OnReputationChanged`. Dev action `SetReputation` (124) and F3 buttons per tier.
+- **Wire and save:** protocol v18 (`RepState`, 77); schema v7 (`character_reputation`).
+- **Client:** a Reputation tab in the character window; reputation in quest reward lines.
+- **Tests:** two more cases in `test_factions.cpp` (port 27304, persistent with a restart).
+
+## Milestone 3: reputation unlocks
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md#what-reputation-unlocks).
+
+- **Data:** standing tiers gain `discount` (Friendly 5 %, Honored 10 %, Exalted 15 %) and
+  `service` (off at Hostile). Vendor entries take `requires` (a tier) and vendors an optional
+  `faction`; the trainers' rarer recipe scrolls need Friendly with Townsfolk. Quests take
+  `requires_standing`; the guard's new **The Guard's Trust** needs Friendly.
+- **Server:** prices after the discount, locked wares refused, quests that need a tier neither
+  offered nor accepted below it, and npcs of a faction the player is Hostile with refuse every
+  service.
+- **Wire:** `VendorStock` gains `locked` per item and `discount` (v18, extended in place).
+- **Client:** the Buy tab shows the discount and a red "Requires Friendly" (full text in the
+  tooltip) with Buy greyed out; npc "!" marks respect the tier.
+- **Tests:** two more cases in `test_factions.cpp` (port 27305, with the dev vendors).
+
+## Milestone 4: active guards
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md#guards).
+
+- **Data:** creatures take `guard` (an npc that fights); `town_guard` gets melee stats. Town types
+  take `folk` `guards` / `guard_creatures`: 6 in a city, 3 in walled and desert towns, 2 in
+  mountain holds and snow villages.
+- **Server:** the hostility rule lets guards fight their faction's enemies and Hostile players.
+  Creature AI can now target creatures (guards look round for monsters; monsters fight back). A
+  creature's swing lands only on enemies. Guard posts at `npc_anchor` markers are spawners;
+  patrolling guards walk the town graph and are replaced when they fall.
+- **Client:** a guard's name is orange when you're Hostile to its faction.
+- **Tests:** one more case in `test_factions.cpp` (port 27306); `test_townsfolk.cpp` counts the
+  patrols.
+
+## Milestone 5: priest services
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md#priests).
+
+- **Data:** creatures take `heals` (the Temple Priest has it); `game.json` `priests.cooldown_seconds`
+  (60).
+- **Server:** action `PriestHeal` (125): full health and mana, harmful statuses lifted, once a
+  minute per player; nothing to mend uses no cooldown; Hostile players are refused.
+- **Wire:** `QuestOffer` gains `heals` and `healReadyIn` (v18, extended in place).
+- **Client:** a Heal button in the dialog, counting down while it waits; `priest.png` shot.
+- **Tests:** one more case in `test_factions.cpp` (port 27307).
+
+## Milestone 6: NPC schedules and shifts
+
+> **Done.** How it works: [TOWNS.md](../TOWNS.md#shifts-and-routines).
+
+- **Data:** `game.json` `shifts` (day from 06:00, night from 18:00, tavern until 22:00, a 90 s
+  handover limit).
+- **Server** (`sim/GameServerShifts.cpp`): every vendor, npc-anchor and Caravan Master post in a
+  living town gets day and night staff. At a shift change the incoming one walks in and takes over
+  (vendor stock, Caravan Master role, open windows close) before the outgoing one leaves; off-duty
+  staff refuse service. Townsfolk walkers gained routines: pedestrians wander by day, go to the
+  tavern in the evening and home at night; staff hold their post or go to the tavern or home.
+- **Tests:** one more case in `test_townsfolk.cpp` (port 27263).
+
+## Milestone 7: Organization-backed quests
+
+> **Done.** How it works: [QUESTS.md](../QUESTS.md#organizations).
+
+- **Data:** creatures gain `org` (an npc's organization, a faction with reputation). New faction
+  `temple`; priests and shrine keepers work for it, enchanters for the Mages Guild. Quests take
+  `{"org": id}` as giver or turn-in (planned as `giver_org` / `turnin_org`; one more source kind
+  fit the existing format better). Two quests: Ashes to Ashes (Temple) and The Guild's Errand.
+- **Server:** the dialog remembers the npc's organization; offers, accepting and handing in count
+  its organization's quests. Nothing changed on the wire.
+- **Client and Editor:** quest marks count org quests; the log reads "Hand it in to a member of the
+  Temple"; the Editor's giver and turn-in pickers offer `org`.
+- **Tests:** one more case in `test_factions.cpp` (port 27308).
+
+## Milestone 8: Dialogue trees
+
+> **Done.** How it works: [DIALOGUE.md](../DIALOGUE.md).
+
+- **Data:** `data/dialogue/townsfolk.json`: villagers and farmhands chat (and send you to bed
+  after 22:00), innkeepers share news and rent rooms, farmers talk before their quests, and
+  guildmasters give The Guild's Errand from level 7.
+- **Code:** `bq/quest/Dialogue` (nodes, choices, conditions on level, class, quest state,
+  standing, hours and items, and the actions `services`, `shop`, `accept_quest` and `script`);
+  `sim/GameServerDialogue.cpp` walks the graph and checks every answer again; event
+  `OnDialogueAction`.
+- **Wire:** `DialogueState` (78) and action `DialogueChoose` (126), still protocol v18.
+- **Client:** a dialogue window (`dialogue.json`) with numbered answers (keys 1-9); `dialogue.png`
+  shot.
+- **Tests:** two more cases in `test_factions.cpp` (port 27309).
+
+## Notes from planning
+
+- **Builds on:** `GameServer::hostile` (today: an `npc` is never hostile, players and creatures
+  always are), `GameServerAI.cpp`, the town folk walkers in `GameServerTowns.cpp` (work hours,
+  road nodes, a night spot) and `hourOfDay`, `npc_anchor` markers in town stamps (vendors and
+  trainers stand at them), `bq/quest/Quests` (`QuestSource`, objectives, rewards, `repeatable`),
+  `GameServerQuests.cpp`, the quest dialog and log in `client/ui/QuestUi.cpp`, Lua `script`
+  objectives, the Editor's Quests tab, `GearInstance` and gear templates.
+- **NPCs that exist:** traders, keepers, merchants, the three trainers, priests, innkeepers,
+  Caravan Masters, a guildmaster, `town_guard`, farmers, villagers, farmhands and animals.
+  Bounty Hunters and the Artificer are new.
+- **Monsters for the biome chains:** wolves, brutes, bandits and the crypt's undead are all there
+  is. Chains in the desert, snow and mountains need new creatures, and every creature needs a
+  model named after it. Milestone 15 adds them as copies of existing models (as the Innkeeper and
+  Caravan Master were), for the art agent to replace.
+- **Gear roller:** gear rewards today name fixed parts. The roller picks a gear template for the
+  slot, parts and materials for the player's level, and rolls stats within ranges for the chosen
+  categories; it should be reusable by loot and Stage 12's Artificers Guild.
+- **Wire and save versions:** expected protocol v18 and schema v7 for the whole stage, as v17 and
+  v6 did for Stage 10.

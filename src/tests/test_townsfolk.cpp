@@ -336,10 +336,12 @@ TEST_CASE("townsfolk: a server wakes a town's folk, sends the time, and farm wor
     h.pumpUntil(1.0, []
     { return false; });
     const TownDef& def = *plan->site.def;
-    int pedestrians = 0, workers = 0;
+    int pedestrians = 0, workers = 0, guards = 0;
     for (const auto& f : h.server->townFolk())
-        if (f.town == plan->site.name) (f.farmWorker ? workers : pedestrians)++;
+        if (f.town == plan->site.name && !f.staff) (f.guard ? guards : f.farmWorker ? workers :
+                                                                                      pedestrians)++;
     CHECK(pedestrians == def.folk.pedestrians);
+    CHECK(guards == def.folk.guards); // Stage 11: patrolling guards walk with them
     CHECK(workers == static_cast<int>(life.farms.size()) * def.folk.farmWorkers);
 
     // The clock: the bot hears the hour on joining, and again when it jumps.
@@ -380,4 +382,123 @@ TEST_CASE("townsfolk: a server wakes a town's folk, sends the time, and farm wor
     // (Out of the field it may first follow the farm track round the wall.)
     CHECK(h.pumpUntil(30.0, [&]
     { return flat(info().position, night) < flat(from, night) - 5.0f; }));
+}
+
+TEST_CASE("townsfolk: day and night staff swap at the service posts; folk go to the tavern and home (Stage 11)")
+{
+    // The town nearest the origin of seed 1337 with a market or a temple to staff.
+    WorldGenerator gen(1337, content().worldgen, content().blockRegistry, content().stamps);
+    const auto& towns = gen.placer().towns();
+    std::shared_ptr<const TownPlan> plan;
+    for (i32 r = 0; r <= 4 && !plan; ++r)
+        for (i32 rz = -r; rz <= r && !plan; ++rz)
+            for (i32 rx = -r; rx <= r && !plan; ++rx)
+                if (std::max(std::abs(rx), std::abs(rz)) == r)
+                    if (auto p = towns.planInRegion(rx, rz); p && p->ok() && p->site.def->folk.pedestrians > 0) plan = p;
+    REQUIRE(plan);
+    INFO(plan->site.name << " (" << plan->site.def->id << ")");
+    // A short handover limit, so a stuck walker doesn't hold the test up (restored at the end).
+    auto& shifts = const_cast<GameContent&>(content()).config.shifts;
+    const double limitWas = shifts.handoverLimitSeconds;
+    shifts.handoverLimitSeconds = 15.0;
+
+    FolkHarness h(27263, {static_cast<float>(plan->site.centerX) + 0.5f, static_cast<float>(plan->site.centerZ) + 0.5f});
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.bot->connected() && !h.server->servicePosts().empty(); }));
+    h.pumpUntil(2.0, []
+    { return false; });
+    auto posts = h.server->servicePosts();
+    INFO(posts.size() << " posts");
+    auto vendors = h.server->vendors();
+    auto isVendor = [&](net::NetId id)
+    { return std::find(vendors.begin(), vendors.end(), id) != vendors.end(); };
+    auto folk = [&](net::NetId id)
+    {
+        for (const auto& f : h.server->townFolk())
+            if (f.id == id) return f;
+        return sim::GameServer::FolkInfo{};
+    };
+    auto flat = [](glm::vec3 a, glm::vec3 b)
+    { return glm::length(glm::vec2(a.x - b.x, a.z - b.z)); };
+
+    // 10:00: the day staff hold every post, the night staff are at home.
+    int trading = 0;
+    for (const auto& p : posts)
+    {
+        REQUIRE(p.day);
+        REQUIRE(p.night);
+        CHECK(p.onDuty == p.day);
+        CHECK(folk(p.day).staff);
+        CHECK(folk(p.day).routine == "post");
+        CHECK(flat(folk(p.day).position, p.position) < 2.0f);
+        CHECK(folk(p.night).routine == "home");
+        if (!p.vendor.empty())
+        {
+            ++trading;
+            CHECK(isVendor(p.day));
+            CHECK_FALSE(isVendor(p.night));
+        }
+    }
+    CHECK(trading > 0);
+
+    // The post nearest the bot (creatures far out, where the ground isn't loaded, stand still).
+    const glm::vec3 centre{static_cast<float>(plan->site.centerX) + 0.5f, 0.0f, static_cast<float>(plan->site.centerZ) + 0.5f};
+    const auto near = *std::min_element(posts.begin(), posts.end(), [&](const auto& a, const auto& b)
+    { return flat(a.position, centre) < flat(b.position, centre); });
+    INFO("nearest post: " << near.creature << " at " << flat(near.position, centre) << " m");
+    REQUIRE(flat(near.position, centre) < 40.0f);
+
+    // Off duty, staff serve nobody.
+    const u32 ask = h.bot->sendAction(net::ActionKind::Talk, {static_cast<i32>(posts.front().night)});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return h.bot->result(ask).has_value(); }));
+    CHECK_FALSE(h.bot->result(ask)->ok);
+    CHECK(h.bot->result(ask)->message.find("off duty") != std::string::npos);
+
+    // 19:30: the night staff walk in and take over; the vendor's stock goes with the post.
+    h.server->setHourOfDay(19.5);
+    CHECK(h.pumpUntil(40.0, [&]
+    {
+        for (const auto& p : h.server->servicePosts())
+            if (p.onDuty != p.night) return false;
+        return true;
+    }));
+    vendors = h.server->vendors();
+    for (const auto& p : h.server->servicePosts())
+    {
+        CHECK(p.incoming == 0);
+        if (p.vendor.empty()) continue;
+        CHECK(isVendor(p.night));
+        CHECK_FALSE(isVendor(p.day));
+    }
+    // The day staff go to the tavern for the evening, and so do the pedestrians (after work, 19:00).
+    CHECK(h.pumpUntil(3.0, [&]
+    { return folk(near.day).routine == "tavern"; }));
+    auto everyone = [&](const char* routine)
+    {
+        int n = 0;
+        for (const auto& f : h.server->townFolk())
+            if (f.town == plan->site.name && !f.staff && !f.guard && !f.farmWorker && flat(f.position, centre) < 40.0f)
+            {
+                ++n;
+                if (f.routine != routine) return false;
+            }
+        return n > 0;
+    };
+    CHECK(h.pumpUntil(5.0, [&]
+    { return everyone("tavern"); }));
+
+    // 23:00: home to bed. A pedestrian ends up by its home.
+    h.server->setHourOfDay(23.0);
+    CHECK(h.pumpUntil(5.0, [&]
+    { return everyone("home") && folk(near.day).routine == "home"; }));
+    net::NetId walker = 0;
+    for (const auto& f : h.server->townFolk())
+        if (f.town == plan->site.name && !f.staff && !f.guard && !f.farmWorker && flat(f.position, centre) < 30.0f && flat(f.home, centre) < 40.0f &&
+            flat(f.position, f.home) > 10.0f)
+            walker = f.id;
+    if (walker)
+        CHECK(h.pumpUntil(60.0, [&]
+        { return flat(folk(walker).position, folk(walker).home) < 4.0f; }));
+    shifts.handoverLimitSeconds = limitWas;
 }

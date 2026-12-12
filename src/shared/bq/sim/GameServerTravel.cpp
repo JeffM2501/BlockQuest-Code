@@ -57,7 +57,8 @@ void GameServer::activateCaravans(const glm::vec3& near)
         Realm& world = realm(kOverworld);
         const float mx = static_cast<float>(plan->spawnX) + 0.5f, mz = static_cast<float>(plan->spawnZ) + 0.5f;
         const glm::vec3 at{mx, world.source->surfaceHeight(plan->spawnX, plan->spawnZ), mz};
-        const net::NetId id = spawnCreatureAt(world, *def, at, 3.14159f, -1); // facing south, where travellers arrive
+        net::NetId id = addServicePost(at, 3.14159f, *def, {}, true); // Stage 11: day and night staff
+        if (!id) id = spawnCreatureAt(world, *def, at, 3.14159f, -1); // facing south, where travellers arrive
         m_caravanTowns[key] = id;
         if (!id) continue;
         if (Combatant* c = combatantOf(id)) c->npc = true;

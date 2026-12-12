@@ -8,8 +8,9 @@ A quest is attached to one thing in the world, which offers it:
 | a **mob** (`{"creature": id}`, any creature that isn't an npc) | kill it: the dialog opens for whoever got the kill |
 | a **block** (`{"block": id}`) | press E on it |
 | an **item** (`{"item": id}`, a stackable item) | read it from the bag: right-click > Read, or double-click |
+| an **organization** (`{"org": id}`, Stage 11) | press E on any NPC that works for it ([Organizations](#organizations)) |
 
-A quest is handed in at an NPC or a block (`turn_in`), or, with no `turn_in`, it completes by
+A quest is handed in at an NPC, an organization or a block (`turn_in`), or, with no `turn_in`, it completes by
 itself as soon as its objectives are met. The server owns every player's quest log and saves it
 with the character. The client draws the dialog, the log (J), the tracker and the marks over
 NPCs from the same quest files.
@@ -28,8 +29,8 @@ them with pickers for every giver and target, a preview of the dialog and the sa
 | Field | Default | Notes |
 |---|---|---|
 | `id`, `name` | | `id` is unique across all files |
-| `giver` | | exactly one of `npc`, `creature`, `block`, `item` (table above) |
-| `turn_in` | none | `{"npc": id}` or `{"block": id}`. None: the quest completes by itself |
+| `giver` | | exactly one of `npc`, `org`, `creature`, `block`, `item` (table above) |
+| `turn_in` | none | `{"npc": id}`, `{"org": id}` or `{"block": id}`. None: the quest completes by itself |
 | `text` | | what the giver says when offering it |
 | `progress_text` | a stock line | said by the turn-in NPC or block before the quest is done |
 | `complete_text` | `text` | said when handing it in |
@@ -98,6 +99,21 @@ members who didn't. A shared `visit` also wakes the check for a member who isn't
 whoever stands in the place counts for the party near them. Sharing adds to each member's own
 count; it never takes from anyone.
 
+### Organizations
+
+Stage 11. An organization is a faction that town NPCs work for: a creature's `"org"` (an `npc`,
+naming a faction players have a standing with) says which. A quest given by `{"org": "temple"}` is
+offered by every NPC whose `org` is `temple`, and one handed in at `{"org": "temple"}` can be
+handed in to any of them, so a quest taken from one town's priest can go back to another town's
+shrine keeper. With [shifts](TOWNS.md#shifts-and-routines) that means whoever is on duty: off-duty
+staff refuse to talk. An NPC's dialog lists its own quests and its organization's; the marks over
+NPCs count both. The log says "Hand it in to a member of the Temple".
+
+The content check refuses an `org` giver or turn-in that no npc works for, and a creature `org`
+that isn't a faction with reputation. Shipped: the Temple (Temple Priests and Shrine Keepers) and
+the Mages Guild (Master Enchanters), with one quest each: Ashes to Ashes (skeletons and bone dust
+for the Temple) and The Guild's Errand (bone mages for the Mages Guild).
+
 ### Gear rewards
 
 `rewards.gear` is a list of finished pieces, one each, built by the same rules as a workbench
@@ -140,6 +156,9 @@ reward items; the server numbers each piece (its uid) only when it is given.
   has nothing to say.
 
 ## In the game
+
+Stage 11: an NPC with a [dialogue](DIALOGUE.md) talks first; one of its answers usually opens
+the window below.
 
 - **Marks:** a gold **!** over an NPC that has a quest for you, a gold **?** over one you can hand
   a quest in to.
@@ -208,5 +227,6 @@ and choosing one reward of several.
 
 | File | Covers |
 |---|---|
+| `test_factions.cpp` | Stage 11 organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
 | `test_quests.cpp` | the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
 | `test_quest_loopback.cpp` | over ENet: talk to an NPC, accept, a `talk` objective, hand in for gold and items, not twice; read an item for a quest, abandon, take it again and deliver it; out of range and wrong-giver requests refused. Standing in a POI completes a visit to its kind and not another, and counts once toward a visit of two; every `bq.quests` function, and its errors; a gear reward arrives in the bag as built, with a uid. In a party of two with a third player beside them: a talk and a shared script step count for the partner, an unshared one and a `"party": false` talk don't, and the outsider gets nothing |

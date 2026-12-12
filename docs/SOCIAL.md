@@ -183,9 +183,10 @@ Harmful statuses are cleared from both players at the end. `OnDuelEnd` fires wit
 
 **The hostility rule** (`GameServer::hostile`) is used by every hit, AoE, projectile, soft lock,
 heal and Lua entity query:
-- NPCs are nobody's enemy;
-- creatures and players are enemies;
-- two players are enemies only while dueling each other.
+- NPCs are nobody's enemy, except guards (Stage 11, [FACTIONS.md](FACTIONS.md#guards));
+- two players are enemies only while dueling each other;
+- a creature and a player: its faction's attitude to players; a guard: only players Hostile to its faction (Stage 11, [FACTIONS.md](FACTIONS.md));
+- two creatures: the faction matrix.
 
 Bystanders can still heal duellists.
 

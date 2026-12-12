@@ -10,6 +10,13 @@
 namespace bq
 {
 
+std::string vendorFaction(const GameContent& content, const VendorDef& vendor)
+{
+    if (!vendor.faction.empty()) return vendor.faction;
+    const CreatureDef* c = content.combat.creature(vendor.creature);
+    return c ? c->faction : std::string();
+}
+
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error)
 {
     auto fail = [&](std::string msg) -> std::optional<GameContent>
@@ -79,6 +86,38 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             if (m.type == StampMarkerType::NpcAnchor && !m.tag.empty() && !content.items.vendor(m.tag))
                 if (const CreatureDef* c = content.combat.creature(m.tag); !c || !c->npc)
                     return fail("stamp " + s.meta.id + ": npc_anchor tag '" + m.tag + "' names no vendor and no npc creature");
+    // Factions (docs/FACTIONS.md): every faction a creature names must exist.
+    if (!content.factions.load(vfs, &err)) return fail(err);
+    for (const auto& c : content.combat.creatures())
+        if (!c.faction.empty() && !content.factions.find(c.faction))
+            return fail("creature " + c.id + ": faction '" + c.faction + "' names no faction (assets:/data/factions/factions.json)");
+        else if (!c.org.empty() && (!content.factions.find(c.org) || !content.factions.find(c.org)->reputation))
+            return fail("creature " + c.id + ": org '" + c.org + "' names no faction players have a standing with");
+    // What reputation unlocks (milestone 3): vendor factions, tier-locked wares, quests that need a tier.
+    for (const auto& v : content.items.vendors())
+    {
+        if (!v.faction.empty() && !content.factions.find(v.faction)) return fail("vendor " + v.id + ": faction '" + v.faction + "' names no faction");
+        const FactionDef* vf = content.factions.find(vendorFaction(content, v));
+        for (const auto& e : v.sells)
+            if (!e.needsTier.empty())
+            {
+                if (!vf || !vf->reputation) return fail("vendor " + v.id + ": " + e.item + " requires a standing, but the vendor's faction has no reputation");
+                if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.item + " requires '" + e.needsTier + "', no standing tier");
+            }
+    }
+    for (const auto& q : content.quests.quests())
+        if (!q.requiresFaction.empty())
+        {
+            if (const FactionDef* f = content.factions.find(q.requiresFaction); !f || !f->reputation)
+                return fail("quest " + q.id + ": requires_standing names '" + q.requiresFaction + "', no faction with reputation");
+            if (content.factions.tierIndex(q.requiresTier) < 0) return fail("quest " + q.id + ": requires_standing tier '" + q.requiresTier + "' is no standing tier");
+        }
+    for (const auto& q : content.quests.quests())
+        for (const auto& [faction, delta] : q.reward.reputation)
+            if (const FactionDef* f = content.factions.find(faction); !f || !f->reputation)
+                return fail("quest " + q.id + ": reputation reward names '" + faction + "', no faction with reputation");
+    // NPC dialogue trees (docs/DIALOGUE.md).
+    if (!content.dialogue.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);
     // Skills (docs/SKILLS.md): what gather nodes, recipes and material categories name must exist.
     if (!content.skills.load(vfs, &err)) return fail(err);
     for (const auto& b : content.blocks)

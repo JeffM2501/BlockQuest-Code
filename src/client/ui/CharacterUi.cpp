@@ -27,7 +27,7 @@ void ClientApp::bindCharacterUi()
     {
         if (ui::Node* b = r->find("char.close")) b->onClick = [this]
         { m_game.showCharacter = false; };
-        for (const char* t : {"character", "skills"}) // Stage 10: tabs
+        for (const char* t : {"character", "skills", "reputation"}) // Stage 10: tabs (Stage 11: reputation)
             if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->onClick = [this, t]
             { m_uiCache.charTab = t; };
         if (ui::Node* body = r->find("char.body")) body->userText.clear();
@@ -95,8 +95,8 @@ void ClientApp::updateCharacterUi()
         {
             ui::Node& body = *r->find("char.body");
             ui::Node& look = *r->find("char.look");
-            const bool skillsTab = m_uiCache.charTab == "skills";
-            for (const char* t : {"character", "skills"})
+            const bool skillsTab = m_uiCache.charTab != "character"; // Skills or Reputation: no face preview
+            for (const char* t : {"character", "skills", "reputation"})
                 if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->style = m_uiCache.charTab == t ? "tab_active" : "tab";
             if (ui::Node* side = r->find("char.side")) side->visible = !skillsTab;
             // Two columns that scroll past this height, so the window fits the screen: it starts
@@ -109,7 +109,8 @@ void ClientApp::updateCharacterUi()
             if (skillsTab)
             {
                 body.maxSize.y = std::clamp(m_ui.logicalSize().y - 280.0f, 180.0f, 640.0f);
-                buildSkillsTab(body);
+                if (m_uiCache.charTab == "reputation") buildReputationTab(body);
+                else buildSkillsTab(body);
             }
             else
             {
@@ -403,6 +404,48 @@ void ClientApp::buildSkillsTab(ui::Node& body)
     if (m_game.recipes.empty()) body.add(uih::label("None yet: trainers sell recipe scrolls.", "small"));
     for (const auto& id : m_game.recipes)
         if (const RecipeDef* r = db.recipe(id)) body.add(uih::label(r->name, "small"));
+}
+
+// The Reputation tab (Stage 11; docs/FACTIONS.md#reputation): each faction players have a
+// standing with, its tier and how far into it, and what it is.
+void ClientApp::buildReputationTab(ui::Node& body)
+{
+    const FactionDatabase& fdb = m_content.factions;
+    std::string key = "reputation";
+    for (const auto& [id, s] : m_game.reputation) key += "|" + id + std::to_string(s);
+    if (!uih::changed(body, key)) return;
+    const auto tracked = fdb.tracked();
+    if (tracked.empty())
+    {
+        body.add(uih::label("No factions in this game's data.", "small"));
+        return;
+    }
+    // Hostile red, Neutral grey, Friendly green, Honored blue, Exalted gold (by place, for any tiers).
+    static const ui::Color kTierColors[] = {0xC8403AFF, 0x9A9488FF, 0x46BE50FF, 0x4F8FB8FF, 0xD4AF37FF};
+    const auto& tiers = fdb.tiers();
+    body.add(uih::wrapped("Your standing with each faction. Killing their enemies and doing their work raises it; higher tiers bring better prices and more to buy and do.", 500, "small"));
+    for (const FactionDef* f : tracked)
+    {
+        auto it = m_game.reputation.find(f->id);
+        const i32 s = it == m_game.reputation.end() ? 0 : it->second;
+        const size_t t = fdb.tierOf(s);
+        const ui::Color color = kTierColors[std::min(t * (std::size(kTierColors) - 1) / std::max<size_t>(1, tiers.size() - 1), std::size(kTierColors) - 1)];
+        auto row = uih::row(10);
+        row->cross = ui::Align::Center;
+        auto name = uih::label(f->name, "bold");
+        name->size.x = 170;
+        row->add(std::move(name));
+        auto tier = uih::label(tiers[t].name, "small", color);
+        tier->size.x = 70;
+        row->add(std::move(tier));
+        const i32 lo = tiers[t].from, hi = t + 1 < tiers.size() ? tiers[t + 1].from : fdb.maxStanding();
+        const float fill = hi > lo ? static_cast<float>(s - lo) / static_cast<float>(hi - lo) : 1.0f;
+        // The standing itself, and where the next tier starts (the bar fills across this tier).
+        const std::string text = t + 1 < tiers.size() ? std::format("{} / {}", s, hi) : std::format("{}", s);
+        row->add(uih::bar(std::clamp(fill, 0.0f, 1.0f), color, text, {240, 14}));
+        body.add(std::move(row));
+        if (!f->description.empty()) body.add(uih::wrapped(f->description, 500, "small"));
+    }
 }
 
 } // namespace bq::client

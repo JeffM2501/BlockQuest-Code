@@ -81,6 +81,8 @@ void TownDatabase::parseTown(std::string_view json, const std::string& sourceNam
             d.folk.pedestrianCreatures = f.value("pedestrian_creatures", std::vector<std::string>{});
             d.folk.farmWorkers = f.value("farm_workers", 0);
             d.folk.farmWorkerCreatures = f.value("farm_worker_creatures", std::vector<std::string>{});
+            d.folk.guards = f.value("guards", 0);
+            d.folk.guardCreatures = f.value("guard_creatures", std::vector<std::string>{});
             if (f.contains("work_hours"))
             {
                 const auto& h = f["work_hours"];
@@ -92,6 +94,8 @@ void TownDatabase::parseTown(std::string_view json, const std::string& sourceNam
             if (d.folk.farmWorkers < 0 || d.folk.farmWorkers > 4) return fail("folk 'farm_workers' must be 0..4 per farm part");
             if (d.folk.pedestrians > 0 && d.folk.pedestrianCreatures.empty()) return fail("folk: pedestrians need 'pedestrian_creatures'");
             if (d.folk.farmWorkers > 0 && d.folk.farmWorkerCreatures.empty()) return fail("folk: farm workers need 'farm_worker_creatures'");
+            if (d.folk.guards < 0 || d.folk.guards > 16) return fail("folk 'guards' must be 0..16");
+            if (d.folk.guards > 0 && d.folk.guardCreatures.empty()) return fail("folk: guards need 'guard_creatures'");
             if (d.folk.workStart < 0.0f || d.folk.workEnd > 24.0f || d.folk.workEnd <= d.folk.workStart)
                 return fail("folk 'work_hours' must be [start, end] with 0 <= start < end <= 24");
         }

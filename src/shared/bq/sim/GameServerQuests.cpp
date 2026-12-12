@@ -68,7 +68,7 @@ bool GameServer::questOfferInRange(const Player& p) const
     return false;
 }
 
-bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan)
+bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan, bool heals)
 {
     const auto& o = p.quests.offer;
     const QuestDatabase& db = m_content.quests;
@@ -83,6 +83,8 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
     m.bind = bind;
     if (bind && p.bind.set) m.boundTo = p.bind.name;
     m.caravan = caravan;
+    m.heals = heals;
+    if (heals) m.healReadyIn = static_cast<u16>(std::clamp(std::ceil(p.priestReadyAt - m_now), 0.0, 65535.0));
     auto add = [&](const QuestDef& q, net::QuestOfferState s)
     {
         for (const auto& e : m.entries)
@@ -92,19 +94,20 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
     // Hand-ins first, then what's on offer, then reminders of quests this giver set you on.
     const bool canTurnIn = o.source == QuestSourceKind::Npc || o.source == QuestSourceKind::Block;
     if (canTurnIn)
-        for (const QuestDef* q : db.turnedInAt(o.source, o.id))
+        for (const QuestDef* q : db.turnedInAt(o.source, o.id, o.org))
             if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &p.inv)) add(*q, net::QuestOfferState::TurnIn);
-    for (const QuestDef* q : db.givenBy(o.source, o.id))
-        if (log.offerBlocker(*q, p.level).empty()) add(*q, net::QuestOfferState::Offer);
+    for (const QuestDef* q : db.givenBy(o.source, o.id, o.org))
+        if (log.offerBlocker(*q, p.level).empty() && standingBlocker(p, q->requiresFaction, q->requiresTier).empty()) // Stage 11
+            add(*q, net::QuestOfferState::Offer);
     if (o.source != QuestSourceKind::Creature)
     {
         if (canTurnIn)
-            for (const QuestDef* q : db.turnedInAt(o.source, o.id))
+            for (const QuestDef* q : db.turnedInAt(o.source, o.id, o.org))
                 if (log.find(q->id)) add(*q, net::QuestOfferState::InProgress);
-        for (const QuestDef* q : db.givenBy(o.source, o.id))
+        for (const QuestDef* q : db.givenBy(o.source, o.id, o.org))
             if (log.find(q->id)) add(*q, net::QuestOfferState::InProgress);
     }
-    if (m.entries.empty() && !bind && !caravan) return false; // binders and Caravan Masters always talk: Bind here, Travel
+    if (m.entries.empty() && !bind && !caravan && !heals) return false; // binders, Caravan Masters and priests always talk
     m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
     return true;
 }
@@ -149,7 +152,7 @@ void GameServer::questKill(const std::vector<Player*>& fought, const std::vector
     // A mob with a quest attached offers it to whoever killed it.
     bool any = false;
     for (const QuestDef* q : m_content.quests.givenBy(QuestSourceKind::Creature, def.id))
-        any |= killer->quests.log.offerBlocker(*q, killer->level).empty();
+        any |= killer->quests.log.offerBlocker(*q, killer->level).empty() && standingBlocker(*killer, q->requiresFaction, q->requiresTier).empty();
     if (!any) return;
     auto& o = killer->quests.offer;
     o = {};
@@ -218,6 +221,7 @@ std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeIte
     p.inv = std::move(bag);
     if (q.reward.gold > 0) giveGold(p, q.reward.gold);
     if (q.reward.xp > 0) grantXp(p, q.reward.xp);
+    for (const auto& [faction, delta] : q.reward.reputation) changeStanding(p, faction, delta, true); // Stage 11
     p.quests.log.complete(q);
     p.quests.dirty = true;
     saveCharacter(p, true);
@@ -255,6 +259,32 @@ std::optional<net::ActionResult> GameServer::useQuestBlock(Player& p, const net:
     return done(a);
 }
 
+net::ActionResult GameServer::talkServices(Player& p, const net::PlayerAction& a, net::NetId id)
+{
+    const Creature* cr = m_reg.try_get<Creature>(entityOf(id));
+    if (!cr || !cr->def) return fail(a, "Nobody to talk to");
+    const auto vit = m_vendors.find(id);
+    const VendorDef* vendor = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+    auto& offer = p.quests.offer;
+    offer = {};
+    offer.source = QuestSourceKind::Npc;
+    offer.entity = id;
+    offer.id = cr->def->id;
+    offer.org = cr->def->org; // Stage 11: any on-duty member serves its organization's quests
+    offer.at = m_now;
+    offer.open = true;
+    if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, cr->def->heals)) return done(a);
+    offer.open = false;
+    if (vendor)
+    {
+        net::PlayerAction open = a;
+        open.kind = net::ActionKind::VendorOpen;
+        open.ints = {static_cast<i32>(id)};
+        return runEconomyAction(p, open);
+    }
+    return done(a, cr->def->name + " has nothing for you right now");
+}
+
 net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction& a)
 {
     const QuestDatabase& qdb = m_content.quests;
@@ -270,24 +300,10 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             if (!cr || !cr->def || !cr->def->npc) return fail(a, "Nobody to talk to");
             if (c->realm != p.realm || glm::length(c->position - p.sim.state.position) > kTalkRange) return fail(a, "Too far away");
             questProgress(p, ObjectiveKind::Talk, cr->def->id, 1);
-            const auto vit = m_vendors.find(id);
-            const VendorDef* vendor = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
-            offer = {};
-            offer.source = QuestSourceKind::Npc;
-            offer.entity = id;
-            offer.id = cr->def->id;
-            offer.at = m_now;
-            offer.open = true;
             m_events.emit(GameEvent::OnNpcInteracted, {{"player", static_cast<double>(p.id)}, {"npc", cr->def->id}});
-            if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan)) return done(a);
-            offer.open = false;
-            if (vendor)
-            {
-                net::PlayerAction open = a;
-                open.kind = net::ActionKind::VendorOpen;
-                return runEconomyAction(p, open);
-            }
-            return done(a, cr->def->name + " has nothing for you right now");
+            if (p.dialogue.open) closeDialogue(p);
+            if (openDialogue(p, id, *cr->def)) return done(a); // Stage 11: an npc with a dialogue talks first
+            return talkServices(p, a, id);
         }
         case net::ActionKind::UseItem:
         {
@@ -309,8 +325,9 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
         {
             const QuestDef* q = qdb.find(a.strAt(0));
             if (!q) return fail(a, "Unknown quest");
-            if (!questOfferInRange(p) || !q->giver.is(offer.source, offer.id)) return fail(a, "They're not offering that");
+            if (!questOfferInRange(p) || !q->giver.reachedBy(offer.source, offer.id, offer.org)) return fail(a, "They're not offering that");
             if (const std::string why = p.quests.log.offerBlocker(*q, p.level); !why.empty()) return fail(a, why);
+            if (const std::string why = standingBlocker(p, q->requiresFaction, q->requiresTier); !why.empty()) return fail(a, why);
             acceptQuest(p, *q);
             return done(a, "Quest accepted: " + q->name);
         }
@@ -320,7 +337,7 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             const ActiveQuest* active = q ? p.quests.log.find(q->id) : nullptr;
             if (!active) return fail(a, "You're not on that quest");
             if (!q->turnIn) return fail(a, "It completes by itself");
-            if (!questOfferInRange(p) || !q->turnIn->is(offer.source, offer.id)) return fail(a, "Hand it in where you were told to");
+            if (!questOfferInRange(p) || !q->turnIn->reachedBy(offer.source, offer.id, offer.org)) return fail(a, "Hand it in where you were told to");
             if (!p.quests.log.objectivesMet(*q, *active, &p.inv)) return fail(a, "It isn't finished yet");
             if (const std::string why = completeQuest(p, *q); !why.empty()) return fail(a, why);
             return done(a);
@@ -366,6 +383,7 @@ void GameServer::tickQuests(double now)
             qs.offer.open = false;
             m_host.send(p.clientId, net::Channel::Control, net::encode(net::QuestOffer{}), true); // closes the dialog
         }
+        if (p.dialogue.open && !dialogueInRange(p)) closeDialogue(p); // Stage 11: walked away, or the npc is gone
         if (qs.dirty)
         {
             qs.dirty = false;

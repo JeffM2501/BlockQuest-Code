@@ -445,12 +445,13 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             std::string cats;
             for (const auto& c : v.buys) cats += (cats.empty() ? "" : ", ") + c;
             if (ui::Node* n = r->find("vendor.hint"))
-                n->text = g.vendorTab == 0 ? "Click Buy (shift: five at once)." : g.vendorTab == 1 ? "Buys: " + (cats.empty() ? std::string("nothing") : cats) :
-                                                                                                     "Your last sales, at what you were paid.";
+                n->text = g.vendorTab == 0 ? (v.discount ? std::format("Click Buy (shift: five at once). Your standing: {}% off.", v.discount) : std::string("Click Buy (shift: five at once).")) :
+                    g.vendorTab == 1       ? "Buys: " + (cats.empty() ? std::string("nothing") : cats) :
+                                             "Your last sales, at what you were paid.";
             if (ui::Node* list = r->find("vendor.list"))
             {
                 std::string key = std::format("{}:{}:{}:", g.vendorTab, have, v.vendor);
-                for (const auto& it : v.items) key += std::to_string(it.stock) + ",";
+                for (const auto& it : v.items) key += std::to_string(it.stock) + "/" + std::to_string(it.price) + it.locked + ",";
                 for (const auto& b : v.buyback) key += std::to_string(b.price) + ",";
                 for (int s = 0; s < kInventorySlots; ++s)
                     if (const auto* st = std::get_if<ItemStack>(&g.inv.at(s))) key += st->item + std::to_string(st->count) + ";";
@@ -473,7 +474,13 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         p->textAlign = ui::Align::End;
                         row->add(std::move(p));
                         row->add(std::move(button));
-                        if (!extra.empty()) row->add(uih::label(extra, "small"));
+                        if (!extra.empty())
+                        {
+                            const bool lock = extra.starts_with("Requires "); // Stage 11: a tier lock, in red, without "with <faction>"
+                            auto l = uih::label(lock ? extra.substr(0, extra.find(" with ")) : extra, "small", lock ? 0xE06A5AFF : 0);
+                            if (lock) l->tooltip = extra;
+                            row->add(std::move(l));
+                        }
                         list->add(std::move(row));
                     };
                     if (g.vendorTab == 0)
@@ -482,8 +489,11 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             const auto& it = v.items[i];
                             auto b = uih::button("Buy", [this, vid, i]
                             { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) ? 5 : 1}); }, "tab");
-                            b->enabled = have >= it.price && it.stock != 0;
-                            line(it.item, std::format("{} g", it.price), it.stock >= 0 ? std::format("{} left", it.stock) : "", std::move(b));
+                            b->enabled = have >= it.price && it.stock != 0 && it.locked.empty();
+                            if (!it.locked.empty()) b->tooltip = it.locked; // Stage 11: a standing tier first
+                            std::string extra = it.stock >= 0 ? std::format("{} left", it.stock) : "";
+                            if (!it.locked.empty()) extra = it.locked;
+                            line(it.item, std::format("{} g", it.price), extra, std::move(b));
                         }
                     else if (g.vendorTab == 1)
                     {

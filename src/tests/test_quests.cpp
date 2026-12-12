@@ -73,7 +73,7 @@ TEST_CASE("quests: bad definitions are refused with a reason")
     CHECK(check(quest(R"("giver":{"creature":"town_guard"},"objectives":[{"kill":"wolf"}])")).find("is an npc") != std::string::npos);
     CHECK(check(quest(R"("giver":{"block":"no_such_block"},"objectives":[{"kill":"wolf"}])")).find("unknown block") != std::string::npos);
     CHECK(check(quest(R"("giver":{"item":"no_such_item"},"objectives":[{"kill":"wolf"}])")).find("unknown item") != std::string::npos);
-    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"turn_in":{"creature":"wolf"},"objectives":[{"kill":"wolf"}])")).find("npc or a block") != std::string::npos);
+    CHECK(check(quest(R"("giver":{"npc":"town_guard"},"turn_in":{"creature":"wolf"},"objectives":[{"kill":"wolf"}])")).find("an npc, an org or a block") != std::string::npos);
     CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"kill":"town_guard"}])")).find("is an npc") != std::string::npos);
     CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"talk":"wolf"}])")).find("isn't an npc") != std::string::npos);
     CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf","gather":"coal"}])")).find("objective") != std::string::npos);
@@ -83,7 +83,8 @@ TEST_CASE("quests: bad definitions are refused with a reason")
     CHECK(check(quest(R"("giver":{"npc":"town_guard"})")).find("turn_in") != std::string::npos); // nothing to do, nowhere to go
     CHECK(check(quest(R"("giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}],"rewards":{"items":[{"item":"nope"}]})")).find("reward") != std::string::npos);
     CHECK(check(R"({"quests":[{"id":"a","giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}]},
-                              {"id":"a","giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}]}]})").find("twice") != std::string::npos);
+                              {"id":"a","giver":{"npc":"town_guard"},"objectives":[{"kill":"wolf"}]}]})")
+              .find("twice") != std::string::npos);
 }
 
 TEST_CASE("quests: visit and script objectives")
@@ -102,7 +103,8 @@ TEST_CASE("quests: visit and script objectives")
     QuestDatabase db;
     std::vector<std::string> errors;
     db.parse(R"({"quests":[{"id":"q","giver":{"npc":"town_guard"},
-        "objectives":[{"visit":"crypt_entrance"},{"script":"ring_the_bells","count":3},{"collect":"coal","count":2},{"use":"bone_pile"}]}]})", "v.json", errors);
+        "objectives":[{"visit":"crypt_entrance"},{"script":"ring_the_bells","count":3},{"collect":"coal","count":2},{"use":"bone_pile"}]}]})",
+        "v.json", errors);
     REQUIRE(errors.empty());
     CHECK(db.anyVisits());
     const QuestDef& q = *db.find("q");
@@ -140,7 +142,8 @@ TEST_CASE("quests: visiting several different places")
     QuestDatabase db;
     std::vector<std::string> errors;
     db.parse(R"({"quests":[{"id":"tour","giver":{"npc":"town_guard"},"turn_in":{"npc":"town_guard"},
-        "objectives":[{"visit":"shrine","count":3},{"visit":"walled_town"},{"visit":"wolf_den","count":2,"party":false}]}]})", "t.json", errors);
+        "objectives":[{"visit":"shrine","count":3},{"visit":"walled_town"},{"visit":"wolf_den","count":2,"party":false}]}]})",
+        "t.json", errors);
     REQUIRE(errors.empty());
     const QuestDef& q = *db.find("tour");
     CHECK(objectiveText(q.objectives[0], nullptr, nullptr) == "Find 3 different shrines");
@@ -183,7 +186,8 @@ TEST_CASE("quests: which objectives a party shares")
     db.parse(R"({"quests":[{"id":"q","giver":{"npc":"town_guard"},"objectives":[
         {"kill":"wolf"},{"visit":"shrine"},{"talk":"town_guard"},{"use":"bone_pile"},
         {"gather":"coal"},{"craft":"coal"},{"script":"k"},{"collect":"coal"},
-        {"kill":"skeleton","party":false},{"gather":"wood","party":true}]}]})", "p.json", errors);
+        {"kill":"skeleton","party":false},{"gather":"wood","party":true}]}]})",
+        "p.json", errors);
     REQUIRE(errors.empty());
     std::vector<bool> shared;
     for (const auto& o : db.find("q")->objectives) shared.push_back(o.party);
@@ -239,7 +243,7 @@ TEST_CASE("quests: gear rewards")
     REQUIRE(crypt);
     REQUIRE(crypt->reward.gear.size() == 1);
     CHECK(crypt->reward.gear.front().parts.front().slot == "blade");
-    CHECK(rewardText(crypt->reward, content().items) == "180 XP, 20 gold, Glowing Iron Sword +1");
+    CHECK(rewardText(crypt->reward, content().items) == "180 XP, 20 gold, Glowing Iron Sword +1, +250 townsfolk");
 }
 
 TEST_CASE("quests: the log's rules")

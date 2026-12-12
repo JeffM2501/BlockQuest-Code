@@ -170,8 +170,14 @@ struct CreatureDef
     double patrolRadius = 0.0;    // wander around home when idle
     bool elite = false, boss = false;
     bool npc = false;             // Stage 6A: townsfolk (vendors): no AI, nobody's enemy, can't be hurt
+    bool guard = false;           // Stage 11: an npc that fights its faction's enemies and players Hostile to it (docs/FACTIONS.md#guards)
+    std::string faction;          // Stage 11 (docs/FACTIONS.md): assets:/data/factions; "" = none (fights players unless npc)
     bool binds = false;           // Stage 10: an npc players bind their respawn point at (innkeepers, priests)
+    bool heals = false;           // Stage 11: an npc that heals and cures players for free (priests; docs/FACTIONS.md#priests)
     bool caravan = false;         // Stage 10: a Caravan Master (npc): travel to visited towns for gold
+    // Stage 11: the organization an npc works for (a faction id, e.g. "temple"); any of its members
+    // gives and takes the organization's quests (docs/QUESTS.md#organizations). "" = none.
+    std::string org;
     // Stage 7 (docs/MODELS_AND_ANIMATION.md): how clients draw it. `size` stays the hitbox and
     // the box drawn when there is no model.
     std::string model;               // assets:/models/<model>.bqmodel ("" = boxes)

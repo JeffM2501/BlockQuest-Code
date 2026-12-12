@@ -190,6 +190,9 @@ const char* nameOf(ActionKind k)
         case ActionKind::CaravanTravel: return "caravan_travel";
         case ActionKind::CaravanClose: return "caravan_close";
         case ActionKind::SetSkill: return "set_skill";
+        case ActionKind::SetReputation: return "set_reputation";
+        case ActionKind::PriestHeal: return "priest_heal";
+        case ActionKind::DialogueChoose: return "dialogue_choose";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

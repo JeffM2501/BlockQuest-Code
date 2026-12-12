@@ -298,6 +298,7 @@ Packet encode(const VendorStock& m)
         writeSlotContent(w, m.items[i].item);
         w.u32v(m.items[i].price);
         w.i32v(m.items[i].stock);
+        w.str(m.items[i].locked.substr(0, 96)); // v18
     }
     const size_t nb = std::min(m.buyback.size(), kMaxBuyback);
     w.u8v(static_cast<u8>(nb));
@@ -311,6 +312,7 @@ Packet encode(const VendorStock& m)
     for (size_t i = 0; i < nc; ++i) w.str(m.buys[i].substr(0, 32));
     w.f32v(m.sellRate);
     w.f32v(m.repairRate); // v16
+    w.u8v(std::min<u8>(m.discount, 50)); // v18
     return p;
 }
 
@@ -329,7 +331,8 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
         if (!readSlotContent(*r, it.item) || std::holds_alternative<std::monostate>(it.item)) return std::nullopt;
         it.price = r->u32v();
         it.stock = r->i32v();
-        if (it.stock < -1) return std::nullopt;
+        it.locked = r->str();
+        if (it.stock < -1 || it.locked.size() > 96) return std::nullopt;
     }
     const u8 nb = r->u8v();
     if (nb > kMaxBuyback) return std::nullopt;
@@ -349,6 +352,8 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
     }
     m.sellRate = r->f32v();
     m.repairRate = r->f32v();
+    m.discount = r->u8v();
+    if (m.discount > 50) return std::nullopt;
     if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f || !finite(m.repairRate) ||
         m.repairRate < 0.0f || m.repairRate > 10.0f)
         return std::nullopt;

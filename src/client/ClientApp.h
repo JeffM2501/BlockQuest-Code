@@ -13,6 +13,7 @@
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/MapMessages.h"
+#include "bq/net/FactionMessages.h"
 #include "bq/net/SkillMessages.h"
 #include "bq/net/QuestMessages.h"
 #include "bq/net/RealmGate.h"
@@ -234,6 +235,7 @@ private:
     void bindCharacterUi();
     void updateCharacterUi();
     void buildSkillsTab(ui::Node& body); // Stage 10: the character window's Skills tab (ui/CharacterUi.cpp)
+    void buildReputationTab(ui::Node& body); // Stage 11: its Reputation tab
     void bindDungeonUi();
     void updateDungeonUi(const FrameView& view, double t);
     // The minimap (client/ui/MinimapUi.cpp).
@@ -555,6 +557,7 @@ private:
         SkillSet skills;                    // Stage 10: gathering and crafting skills (docs/SKILLS.md)
         bool haveSkills = false;            // the full SkillState arrived
         std::set<std::string> recipes;      // Stage 10: recipes learned from scrolls (RecipeState); basic ones aren't listed
+        std::map<std::string, i32> reputation; // Stage 11: standing per faction (RepState); missing = 0
         net::MapView worldMap;            // Stage 10: explored cells, visited towns, bind point (the world map)
         int bankTab = 0;
         net::DuelState duel;
@@ -562,6 +565,8 @@ private:
         // Quests (QuestUi.cpp; docs/QUESTS.md).
         QuestLog quests;                  // as the server last sent it
         std::optional<net::QuestOffer> questOffer; // the open quest dialog
+        std::optional<net::DialogueState> dialogue; // Stage 11: the npc's line and answers (docs/DIALOGUE.md)
+        double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)
         std::string questPick;            // the quest the dialog shows
         bool showQuests = false;          // the quest log (J)
         std::string questSel;             // selected in the log
@@ -624,7 +629,7 @@ private:
         double chatTickAt = 0.0;  // when chatOpen last moved
         u32 partyVersion = 0;
         std::string craftTab = "refine";
-        std::string charTab = "character"; // or "skills" (Stage 10)
+        std::string charTab = "character"; // or "skills" (Stage 10), "reputation" (Stage 11)
         int craftSel = -1;
         std::string questDialogKey, questLogKey, questTrackerKey;
     } m_uiCache;

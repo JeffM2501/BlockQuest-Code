@@ -155,6 +155,16 @@ void BotClient::handle(const net::Packet& p)
                 m_recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             break;
+        case net::MessageType::RepState:
+            if (auto m = net::decodeRepState(p))
+            {
+                if (m->full) m_reputation.clear();
+                for (const auto& s : m->standings)
+                    if (s.standing == 0) m_reputation.erase(s.faction);
+                    else m_reputation[s.faction] = s.standing;
+                m_haveReputation = true;
+            }
+            break;
         case net::MessageType::CaravanState:
             if (auto m = net::decodeCaravanState(p))
             {
@@ -185,10 +195,17 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::QuestLogState:
             if (auto m = net::decodeQuestLogState(p)) m_questLog = std::move(*m);
             break;
+        case net::MessageType::DialogueState:
+            if (auto m = net::decodeDialogueState(p))
+            {
+                if (m->entity == 0) m_dialogue.reset();
+                else m_dialogue = std::move(*m);
+            }
+            break;
         case net::MessageType::QuestOffer:
             if (auto m = net::decodeQuestOffer(p))
             {
-                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan) m_questOffer.reset(); // an empty offer closes the dialog
+                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan && !m->heals) m_questOffer.reset(); // an empty offer closes the dialog
                 else m_questOffer = std::move(*m);
             }
             break;

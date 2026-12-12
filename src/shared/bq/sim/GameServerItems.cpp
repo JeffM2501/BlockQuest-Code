@@ -248,6 +248,26 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         return "needs " + stationPhrase(id ? block : std::string()) + " within " + std::to_string(kStationReach) + " blocks";
     };
 
+    // Stage 11 (docs/FACTIONS.md#what-reputation-unlocks): an npc whose faction you're Hostile with
+    // won't talk, trade, bank, bind or carry you.
+    switch (a.kind)
+    {
+        case net::ActionKind::Talk:
+        case net::ActionKind::VendorOpen:
+        case net::ActionKind::VendorBuy:
+        case net::ActionKind::VendorSell:
+        case net::ActionKind::VendorBuyback:
+        case net::ActionKind::VendorRepair:
+        case net::ActionKind::BankOpen:
+        case net::ActionKind::Bind:
+        case net::ActionKind::CaravanOpen:
+        case net::ActionKind::PriestHeal:
+        case net::ActionKind::DialogueChoose:
+            if (const std::string why = serviceRefusal(p, static_cast<net::NetId>(a.intAt(0))); !why.empty()) return fail(a, why);
+            break;
+        default: break;
+    }
+
     switch (a.kind)
     {
         case net::ActionKind::Move:
@@ -433,6 +453,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ChooseSpec:
         case net::ActionKind::SetLevel:
         case net::ActionKind::SetSkill:
+        case net::ActionKind::SetReputation:
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
@@ -488,6 +509,10 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             return runQuestAction(p, a);
         case net::ActionKind::Bind:
             return runBind(p, a);
+        case net::ActionKind::PriestHeal:
+            return runPriestHeal(p, a);
+        case net::ActionKind::DialogueChoose:
+            return runDialogueChoose(p, a);
         case net::ActionKind::CaravanOpen:
         case net::ActionKind::CaravanTravel:
         case net::ActionKind::CaravanClose:

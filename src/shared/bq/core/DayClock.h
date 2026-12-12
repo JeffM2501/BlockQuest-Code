@@ -40,5 +40,7 @@ inline float sunAzimuthAt(double hour)
 
 // True between `start` and `end` (hours; start < end).
 inline bool withinHours(double hour, double start, double end) { return hour >= start && hour < end; }
+// Stage 11: true from `from` until `to` (hours), going past midnight when `to` is earlier.
+inline bool inHours(double hour, double from, double to) { return from <= to ? hour >= from && hour < to : hour >= from || hour < to; }
 
 } // namespace bq

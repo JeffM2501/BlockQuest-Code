@@ -15,6 +15,8 @@
 #include <format>
 #include <sstream>
 
+#include <SDL3/SDL.h>
+
 namespace bq::client
 {
 
@@ -155,6 +157,15 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 g.recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             return true;
+        case net::MessageType::RepState: // Stage 11: standing with factions (docs/FACTIONS.md#reputation)
+            if (auto m = net::decodeRepState(p))
+            {
+                if (m->full) g.reputation.clear();
+                for (const auto& s : m->standings)
+                    if (s.standing == 0) g.reputation.erase(s.faction);
+                    else g.reputation[s.faction] = s.standing;
+            }
+            return true;
         case net::MessageType::CaravanState: // Stage 10 (ui/TravelUi.cpp)
             if (auto m = net::decodeCaravanState(p))
             {
@@ -230,14 +241,30 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 if (!g.questSel.empty() && !g.quests.find(g.questSel)) g.questSel.clear();
             }
             return true;
+        case net::MessageType::DialogueState: // Stage 11: an npc's dialogue (docs/DIALOGUE.md)
+            if (auto m = net::decodeDialogueState(p))
+            {
+                if (m->entity == 0) g.dialogue.reset();
+                else
+                {
+                    if (!g.dialogue || g.dialogue->entity != m->entity) sfx("quest.offer");
+                    g.dialogue = std::move(*m);
+                    g.questOffer.reset(); // one window at a time with the npc
+                    g.vendor.reset();
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::QuestOffer:
             if (auto m = net::decodeQuestOffer(p))
             {
-                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan) g.questOffer.reset(); // an empty offer closes the dialog
+                if (!m->entries.empty() || m->shop || m->bind || m->caravan || m->heals) g.dialogue.reset();
+                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan && !m->heals) g.questOffer.reset(); // an empty offer closes the dialog
                 else
                 {
                     g.questPick = m->entries.empty() ? std::string() : m->entries.front().quest; // Stage 10: a binder may have no quests
                     g.questOffer = std::move(*m);
+                    g.questOfferAt = static_cast<double>(SDL_GetTicks()) / 1000.0; // Stage 11: the priest's wait counts from here
                     g.vendor.reset(); // one window at a time with the giver
                     sfx("quest.offer");
                     setMouseLook(false);

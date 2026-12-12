@@ -17,7 +17,7 @@ namespace
 
 using edit::QuestJson;
 
-constexpr const char* kSourceKinds[] = {"npc", "creature", "block", "item"};
+constexpr const char* kSourceKinds[] = {"npc", "creature", "block", "item", "org"}; // as QuestSourceKind
 constexpr const char* kObjectiveKinds[] = {"kill", "gather", "craft", "collect", "talk", "use", "visit", "script"};
 constexpr int kObjectiveKindCount = static_cast<int>(std::size(kObjectiveKinds));
 constexpr const char* kObjectiveHelp[] = {
@@ -111,7 +111,8 @@ bool pickId(const char* label, std::string& value, const std::vector<std::string
 std::string uniqueId(const edit::QuestDocument& doc, const std::vector<QuestDef>& others, const std::string& base)
 {
     auto taken = [&](const std::string& id)
-    { return doc.quest(id) || std::any_of(others.begin(), others.end(), [&](const QuestDef& q) { return q.id == id; }); };
+    { return doc.quest(id) || std::any_of(others.begin(), others.end(), [&](const QuestDef& q)
+      { return q.id == id; }); };
     if (!taken(base)) return base;
     for (int i = 2;; ++i)
         if (const std::string id = std::format("{}_{}", base, i); !taken(id)) return id;
@@ -248,6 +249,10 @@ std::vector<std::string> QuestTool::sourceIds(QuestSourceKind kind) const
             break;
         case QuestSourceKind::Item:
             for (const auto& it : content->items.items()) out.push_back(it.id);
+            break;
+        case QuestSourceKind::Org: // Stage 11: the organizations npcs work for
+            for (const auto& c : content->combat.creatures())
+                if (c.npc && !c.org.empty() && std::find(out.begin(), out.end(), c.org) == out.end()) out.push_back(c.org);
             break;
     }
     std::sort(out.begin(), out.end());
@@ -413,13 +418,13 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
 
     // ---- giver and turn-in
     ImGui::SeparatorText("Giver");
-    auto sourceEditor = [&](const char* key, bool optional, int firstKind, int lastKind)
+    auto sourceEditor = [&](const char* key, bool optional, std::initializer_list<int> kinds)
     {
         int kind = -1;
         std::string target;
         if (auto it = q.find(key); it != q.end() && it->is_object() && !it->empty())
         {
-            for (int k = 0; k < 4; ++k)
+            for (int k = 0; k < 5; ++k)
                 if (it->contains(kSourceKinds[k])) kind = k;
             if (kind >= 0 && (*it)[kSourceKinds[kind]].is_string()) target = (*it)[kSourceKinds[kind]].get<std::string>();
         }
@@ -429,9 +434,8 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
         if (ImGui::BeginCombo("##kind", preview.c_str()))
         {
             if (optional && ImGui::Selectable("none (completes by itself)", kind < 0)) set(key, QuestJson());
-            for (int k = firstKind; k <= lastKind; ++k)
+            for (int k : kinds)
             {
-                if (k == 1 && lastKind == 2) continue; // turn-in: npc or block
                 if (ImGui::Selectable(kSourceKinds[k], k == kind) && k != kind)
                 {
                     const auto ids = sourceIds(static_cast<QuestSourceKind>(k));
@@ -448,12 +452,12 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
         }
         ImGui::PopID();
     };
-    sourceEditor("giver", false, 0, 3);
+    sourceEditor("giver", false, {0, 4, 1, 2, 3});
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     ImGui::TextWrapped("npc: press E on it.  creature: kill one.  block: press E on it.  item: read it from the bag.");
     ImGui::PopStyleColor();
     ImGui::SeparatorText("Hand in to");
-    sourceEditor("turn_in", true, 0, 2);
+    sourceEditor("turn_in", true, {0, 4, 2}); // npc, org or block
 
     // ---- texts
     ImGui::SeparatorText("Texts");
@@ -490,8 +494,7 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
             for (const auto& [ok, ov] : o.items()) // keys the tab doesn't know, and "party"
                 if (objectiveKind(QuestJson{{ok, 0}}) < 0 && ok != "count" && ok != "text") n[ok] = ov;
             // "party" is written only where it differs from the kind's default; collect never shares.
-            if (n.contains("party") && (!n["party"].is_boolean() || n["party"].get<bool>() == partySharedByDefault(static_cast<ObjectiveKind>(k)) ||
-                                           static_cast<ObjectiveKind>(k) == ObjectiveKind::Collect))
+            if (n.contains("party") && (!n["party"].is_boolean() || n["party"].get<bool>() == partySharedByDefault(static_cast<ObjectiveKind>(k)) || static_cast<ObjectiveKind>(k) == ObjectiveKind::Collect))
                 n.erase("party");
             objectives[i] = std::move(n);
             set("objectives", objectives, std::format("objective{}", i).c_str());
@@ -507,7 +510,9 @@ void QuestTool::drawQuestPanel(EditorContext& ctx)
                     const bool keep = std::find(ids.begin(), ids.end(), target) != ids.end();
                     const bool visit = static_cast<ObjectiveKind>(k) == ObjectiveKind::Visit;
                     if (static_cast<ObjectiveKind>(k) == ObjectiveKind::Script) rebuild(k, target.empty() ? "my_step" : target, count, text);
-                    else rebuild(k, keep ? target : ids.empty() ? std::string() : ids.front(), visit ? std::min(count, static_cast<int>(kMaxVisitCount)) : count, text);
+                    else rebuild(k, keep ? target : ids.empty() ? std::string() :
+                                                                  ids.front(),
+                        visit ? std::min(count, static_cast<int>(kMaxVisitCount)) : count, text);
                 }
                 if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", kObjectiveHelp[k]);
             }
@@ -851,12 +856,14 @@ void QuestTool::drawPreview()
         if (s.kind == QuestSourceKind::Npc || s.kind == QuestSourceKind::Creature)
             if (const CreatureDef* c = content->combat.creature(s.id)) return c->name;
         if (s.kind == QuestSourceKind::Item) return content->items.displayName(s.id);
+        if (s.kind == QuestSourceKind::Org)
+            if (const FactionDef* f = content->factions.find(s.id)) return "a member of " + f->name;
         return s.id;
     };
     const ImVec4 ink(0.93f, 0.86f, 0.70f, 1.0f), dim(0.70f, 0.65f, 0.55f, 1.0f), gold(1.0f, 0.82f, 0.30f, 1.0f);
     const float wrap = ImGui::GetContentRegionAvail().x;
     ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + wrap);
-    const char* how[] = {"talk to", "kill a", "press E on a", "read a"};
+    const char* how[] = {"talk to", "kill a", "press E on a", "read a", "talk to"};
     ImGui::TextColored(dim, "Given when you %s %s%s", how[static_cast<int>(q->giver.kind)], nameOfSource(q->giver).c_str(),
         q->level > 1 ? std::format(", from level {}", q->level).c_str() : "");
     ImGui::Separator();
