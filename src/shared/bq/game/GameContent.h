@@ -40,6 +40,7 @@ struct GameContent
     SkillDatabase skills;    // assets:/data/skills/skills.json (Stage 10, docs/SKILLS.md)
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
+    RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;

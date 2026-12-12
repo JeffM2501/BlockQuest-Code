@@ -101,6 +101,13 @@ struct GameConfig
     {
         double cooldownSeconds = 60.0; // 0..3600
     } priests;
+    // Rumors (game.json "rumors"; Stage 11, docs/DIALOGUE.md#rumors): a player overhears at most
+    // one per cooldown, within `range` metres of townsfolk, a tavern or a market.
+    struct RumorConfig
+    {
+        double cooldownSeconds = 180.0; // 0..3600
+        double range = 8.0;             // 1..32 m
+    } rumors;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the
     // evening at the tavern until tavern_until, then go home. A handover that takes longer than

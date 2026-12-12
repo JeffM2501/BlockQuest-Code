@@ -196,6 +196,22 @@ std::optional<DialogueAction> actionOf(const json& j, std::string& why)
     return std::nullopt;
 }
 
+// The ids a condition names must exist.
+template <typename Err>
+void checkConditionRefs(const DialogueCondition& c, const std::string& where, Err& err, const CombatDatabase* combat, const QuestDatabase* quests,
+    const FactionDatabase* factions, const ItemDatabase* items)
+{
+    if (!c.cls.empty() && combat && !combat->cls(c.cls)) err(where + ": unknown class '" + c.cls + "'");
+    if (!c.quest.empty() && quests && !quests->find(c.quest)) err(where + ": unknown quest '" + c.quest + "'");
+    if (!c.faction.empty() && factions)
+    {
+        if (const FactionDef* f = factions->find(c.faction); !f || !f->reputation) err(where + ": '" + c.faction + "' is no faction with reputation");
+        if (factions->tierIndex(c.tier) < 0) err(where + ": unknown standing tier '" + c.tier + "'");
+    }
+    if (!c.item.empty() && items && !items->item(c.item)) err(where + ": unknown item '" + c.item + "'");
+    for (const auto& n : c.negated) checkConditionRefs(n, where, err, combat, quests, factions, items);
+}
+
 } // namespace
 
 void DialogueDatabase::parse(std::string_view text, const std::string& sourceName, std::vector<std::string>& errors)
@@ -277,18 +293,8 @@ void DialogueDatabase::validate(const CombatDatabase* combat, const QuestDatabas
             }
             if (auto [it, fresh] = npcOwner.emplace(n, d.id); !fresh) err("'" + n + "' already talks through dialogue " + it->second);
         }
-        auto checkCondition = [&](const DialogueCondition& c, const std::string& where, auto& self) -> void
-        {
-            if (!c.cls.empty() && combat && !combat->cls(c.cls)) err(where + ": unknown class '" + c.cls + "'");
-            if (!c.quest.empty() && quests && !quests->find(c.quest)) err(where + ": unknown quest '" + c.quest + "'");
-            if (!c.faction.empty() && factions)
-            {
-                if (const FactionDef* f = factions->find(c.faction); !f || !f->reputation) err(where + ": '" + c.faction + "' is no faction with reputation");
-                if (factions->tierIndex(c.tier) < 0) err(where + ": unknown standing tier '" + c.tier + "'");
-            }
-            if (!c.item.empty() && items && !items->item(c.item)) err(where + ": unknown item '" + c.item + "'");
-            for (const auto& n : c.negated) self(n, where, self);
-        };
+        auto checkCondition = [&](const DialogueCondition& c, const std::string& where, auto&)
+        { checkConditionRefs(c, where, err, combat, quests, factions, items); };
         for (const auto& s : d.start)
         {
             if (!d.node(s.node)) err("start: unknown node '" + s.node + "'");
@@ -359,6 +365,111 @@ const DialogueDef* DialogueDatabase::forNpc(std::string_view creature) const
     for (const auto& d : m_dialogues)
         if (std::find(d.npcs.begin(), d.npcs.end(), creature) != d.npcs.end()) return &d;
     return nullptr;
+}
+
+// ---- rumors -----------------------------------------------------------------------------------
+
+void RumorDatabase::parse(std::string_view text, const std::string& sourceName, std::vector<std::string>& errors)
+{
+    try
+    {
+        const json j = json::parse(text);
+        for (const auto& d : j.value("rumors", json::array()))
+        {
+            RumorDef r;
+            r.id = d.at("id").get<std::string>();
+            r.source = sourceName;
+            auto err = [&](const std::string& e)
+            { errors.push_back(sourceName + ": rumor " + r.id + ": " + e); };
+            if (r.id.empty() || r.id.size() > 64) err("the id must be 1..64 characters");
+            r.text = d.value("text", std::string());
+            if (r.text.empty() || r.text.size() > kMaxRumorText) err("text must be 1.." + std::to_string(kMaxRumorText) + " characters");
+            if (d.contains("where"))
+            {
+                r.where = 0;
+                for (const auto& w : d["where"])
+                {
+                    const std::string s = w.is_string() ? w.get<std::string>() : std::string();
+                    if (s == "townsfolk") r.where |= kRumorTownsfolk;
+                    else if (s == "tavern") r.where |= kRumorTavern;
+                    else if (s == "market") r.where |= kRumorMarket;
+                    else err("where: '" + s + "' is not townsfolk, tavern or market");
+                }
+                if (r.where == 0) err("where names no place");
+            }
+            std::string why;
+            if (auto c = conditionOf(d.value("if", json()), why)) r.when = std::move(*c);
+            else err(why);
+            if (d.contains("lead"))
+            {
+                const json& l = d["lead"];
+                r.leadQuest = l.value("quest", std::string());
+                r.leadText = l.value("text", std::string());
+                if (r.leadText.empty() || r.leadText.size() > 200) err("lead needs a text of 1..200 characters");
+            }
+            m_rumors.push_back(std::move(r));
+        }
+    }
+    catch (const std::exception& e)
+    {
+        errors.push_back(sourceName + ": " + e.what());
+    }
+}
+
+void RumorDatabase::validate(const CombatDatabase* combat, const QuestDatabase* quests, const FactionDatabase* factions, const ItemDatabase* items,
+    std::vector<std::string>& errors) const
+{
+    std::set<std::string> ids;
+    for (const auto& r : m_rumors)
+    {
+        auto err = [&](const std::string& e)
+        { errors.push_back("rumor " + r.id + ": " + e); };
+        if (!ids.insert(r.id).second) err("defined twice");
+        checkConditionRefs(r.when, "if", err, combat, quests, factions, items);
+        if (!r.leadQuest.empty() && quests && !quests->find(r.leadQuest)) err("lead: unknown quest '" + r.leadQuest + "'");
+    }
+}
+
+bool RumorDatabase::load(const vfs::Vfs& vfs, const CombatDatabase* combat, const QuestDatabase* quests, const FactionDatabase* factions,
+    const ItemDatabase* items, std::string* error)
+{
+    std::vector<std::string> errors;
+    auto files = vfs.list("assets:/data/rumors");
+    std::sort(files.begin(), files.end());
+    for (const auto& path : files)
+        if (path.ends_with(".json")) parse(vfs.readText(path).value_or(""), path, errors);
+    if (errors.empty()) validate(combat, quests, factions, items, errors);
+    if (!errors.empty())
+    {
+        if (error) *error = errors.front();
+        return false;
+    }
+    return true;
+}
+
+const RumorDef* RumorDatabase::find(std::string_view id) const
+{
+    for (const auto& r : m_rumors)
+        if (r.id == id) return &r;
+    return nullptr;
+}
+
+bool RumorDatabase::leadOpen(const RumorDef& r, const QuestLog& log)
+{
+    if (r.leadText.empty()) return false;
+    return r.leadQuest.empty() || (!log.find(r.leadQuest) && !log.isDone(r.leadQuest));
+}
+
+std::vector<const RumorDef*> RumorDatabase::hearable(const DialogueContext& ctx, u8 places, const std::vector<std::string>& heard) const
+{
+    std::vector<const RumorDef*> out;
+    for (const auto& r : m_rumors)
+    {
+        if ((r.where & places) == 0 || std::binary_search(heard.begin(), heard.end(), r.id)) continue;
+        if (!r.leadQuest.empty() && ctx.log && (ctx.log->find(r.leadQuest) || ctx.log->isDone(r.leadQuest))) continue; // old news
+        if (r.when.holds(ctx)) out.push_back(&r);
+    }
+    return out;
 }
 
 std::string dialogueText(std::string_view text, std::string_view playerName)

@@ -138,6 +138,56 @@ private:
     std::vector<DialogueDef> m_dialogues;
 };
 
+// ---- rumors (milestone 9; docs/DIALOGUE.md#rumors) -------------------------------------------
+// assets:/data/rumors/*.json: lines a player overhears in town, near townsfolk, at a tavern or at
+// a market. Each is heard once per character; most carry a lead, a hint at a quest shown in the
+// quest log until the quest is taken.
+
+inline constexpr size_t kMaxRumorText = 400;
+inline constexpr size_t kMaxRumorsHeard = 1024; // per character
+
+// Where a rumor can be overheard (a mask).
+enum RumorPlace : u8
+{
+    kRumorTownsfolk = 1, // near a walking townsperson (not a guard)
+    kRumorTavern = 2,    // near a town's tavern (its night spot)
+    kRumorMarket = 4,    // near a merchant
+    kRumorAnywhere = 7,
+};
+
+struct RumorDef
+{
+    std::string id;
+    std::string text;           // what is overheard
+    u8 where = kRumorAnywhere;  // "where": ["townsfolk", "tavern", "market"]; default all
+    DialogueCondition when;     // "if"
+    std::string leadQuest;      // "lead": {"quest": id, "text": ...}: shown until the quest is taken or done
+    std::string leadText;
+    std::string source;
+};
+
+class RumorDatabase
+{
+public:
+    void parse(std::string_view json, const std::string& sourceName, std::vector<std::string>& errors);
+    void validate(const CombatDatabase* combat, const QuestDatabase* quests, const FactionDatabase* factions, const ItemDatabase* items,
+        std::vector<std::string>& errors) const;
+    // Every assets:/data/rumors/*.json (none is fine). False with the first error.
+    bool load(const vfs::Vfs& vfs, const CombatDatabase* combat, const QuestDatabase* quests, const FactionDatabase* factions, const ItemDatabase* items,
+        std::string* error);
+    const RumorDef* find(std::string_view id) const;
+    const std::vector<RumorDef>& rumors() const { return m_rumors; }
+    bool empty() const { return m_rumors.empty(); }
+    // What this player could overhear at `places` now: not heard yet (`heard` sorted), its
+    // condition holds, and its lead's quest neither taken nor done.
+    std::vector<const RumorDef*> hearable(const DialogueContext& ctx, u8 places, const std::vector<std::string>& heard) const;
+    // Whether a heard rumor's lead is still open (its quest not taken or done).
+    static bool leadOpen(const RumorDef& r, const QuestLog& log);
+
+private:
+    std::vector<RumorDef> m_rumors;
+};
+
 // "{name}" -> the player's name.
 std::string dialogueText(std::string_view text, std::string_view playerName);
 

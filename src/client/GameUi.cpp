@@ -474,6 +474,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"bank", {"bank", "inventory"}},
         {"quest", {"quest"}},
         {"priest", {"quest"}},
+        {"quest_reward", {"quest"}},
         {"dialogue", {"dialogue"}},
         {"quests", {"quests"}},
         {"worldmap", {"worldmap"}},
@@ -540,8 +541,17 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         // Quests: two under way (the tracker shows them on every shot), a guard with one to hand
         // in and one to offer, and the log.
         m_game.quests = QuestLog{};
+        if (name == "quests") // Stage 11: rumors heard: two open leads, one closed (its quest is done) and one without
+            for (const char* r : {"crypt_lights", "temple_needs_hands", "guild_pays_for_runes", "desert_caravan"})
+                if (m_content.rumors.find(r)) m_game.quests.hear(r);
         for (const auto& [id, progress] : std::vector<std::pair<std::string, std::vector<u32>>>{{"the_bandits_orders", {1}}, {"rest_for_the_restless", {3}}})
             if (m_content.quests.find(id)) m_game.quests.active.push_back({id, progress});
+        m_game.questsAt = m_frameTime;
+        if ((name == "quests" || name == "quest_reward") && m_content.quests.find("the_last_watch"))
+        { // Stage 11: the third chapter of a chain, timed, with a reward to choose
+            m_game.quests.done = {"into_the_crypt", "wolves_at_the_gate"};
+            m_game.quests.active.insert(m_game.quests.active.begin(), {"the_last_watch", {name == "quests" ? 2u : 5u}, {}, 543});
+        }
         if (name == "worldmap" && m_content.quests.find("into_the_crypt")) m_game.quests.active.push_back({"into_the_crypt", {0, 0}}); // crypts marked
         m_game.questOffer.reset();
         if (name == "quest" && m_content.quests.find("wolves_at_the_gate"))
@@ -553,6 +563,17 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             o.entries = {{"wolves_at_the_gate", net::QuestOfferState::Offer}, {"the_bandits_orders", net::QuestOfferState::TurnIn}};
             m_game.questOffer = o;
             m_game.questPick = "wolves_at_the_gate";
+        }
+        if (name == "quest_reward" && m_content.quests.find("the_last_watch"))
+        { // Stage 11: handing in a quest with a reward to choose; the second is picked
+            net::QuestOffer o;
+            o.source = static_cast<u8>(QuestSourceKind::Npc);
+            o.entity = 9;
+            o.name = "Town Guard";
+            o.entries = {{"the_last_watch", net::QuestOfferState::TurnIn}};
+            m_game.questOffer = o;
+            m_game.questPick = "the_last_watch";
+            m_game.questReward = 1;
         }
         if (name == "priest")
         { // Stage 11: a priest who binds and heals, with 23 seconds still to wait
@@ -620,7 +641,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_worldMap.queueDirty = true;
             for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
         }
-        m_game.questSel = name == "quests" ? "rest_for_the_restless" : "";
+        m_game.questSel = name == "quests" ? (m_content.quests.find("the_last_watch") ? "the_last_watch" : "rest_for_the_restless") : "";
         for (int pass = 0; pass < 2; ++pass) // the second pass sees the first one's layout
         {
             updateHud(view, 1.0);

@@ -5,10 +5,13 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/worldgen/TownLife.h"
 
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <cctype>
+#include <format>
 
 namespace bq::sim
 {
@@ -17,6 +20,15 @@ namespace
 {
 
 constexpr float kDialogueKeep = 8.0f; // walking farther away ends the conversation (as the quest dialog)
+
+// "Villager" -> "a villager", "Innkeeper" -> "an innkeeper".
+std::string someone(const std::string& name)
+{
+    std::string s = name;
+    for (char& ch : s) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    const bool vowel = !s.empty() && std::string_view("aeiou").find(s[0]) != std::string_view::npos;
+    return (vowel ? "an " : "a ") + s;
+}
 
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
@@ -163,6 +175,62 @@ net::ActionResult GameServer::runDialogueChoose(Player& p, const net::PlayerActi
     }
     else closeDialogue(p);
     return done(a, said);
+}
+
+// ---- rumors (milestone 9) ----------------------------------------------------------------------
+
+u8 GameServer::rumorPlacesAt(u32 realm, glm::vec3 pos, std::string* who) const
+{
+    const float range = static_cast<float>(m_content.config.rumors.range);
+    u8 places = 0;
+    float best = range + 1.0f;
+    auto near = [&](glm::vec3 at, u8 place, const std::string& speaker)
+    {
+        const float d = glm::length(glm::vec2(at.x - pos.x, at.z - pos.z));
+        if (d > range || std::abs(at.y - pos.y) > 6.0f) return;
+        places |= place;
+        if (who && d < best)
+        {
+            best = d;
+            *who = speaker;
+        }
+    };
+    // Merchants (any vendor) and walking townsfolk (not guards).
+    for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
+    {
+        if (c.realm != realm || !c.alive() || !cr.def) continue;
+        const net::NetId id = c.id;
+        if (m_vendors.contains(id)) near(c.position, kRumorMarket, someone(cr.def->name));
+        else if (cr.folk && !cr.def->guard && !c.guard) near(c.position, kRumorTownsfolk, someone(cr.def->name));
+    }
+    // Taverns: each living town's night spot (by its inn).
+    if (realm == kOverworld)
+        for (const auto& [_, life] : m_townLife)
+            if (life && !life->empty() && life->nightSpot < life->nodes.size()) near(life->nodes[life->nightSpot].pos, kRumorTavern, "someone at the tavern");
+    return places;
+}
+
+void GameServer::tickRumors(Player& p, double now)
+{
+    const RumorDatabase& db = m_content.rumors;
+    if (db.empty() || now < p.rumorCheckAt) return;
+    p.rumorCheckAt = now + 1.0;
+    if (now < p.rumorReadyAt) return;
+    const Combatant* c = combatantOf(p.id);
+    if (!c || !c->alive() || p.quests.log.heard.size() >= kMaxRumorsHeard) return;
+    std::string who;
+    const u8 places = rumorPlacesAt(p.realm, p.sim.state.position, &who);
+    if (places == 0) return;
+    const auto can = db.hearable(dialogueContext(p), places, p.quests.log.heard);
+    if (can.empty()) return;
+    const RumorDef& r = *can[rollCount(0, static_cast<u32>(can.size()) - 1)];
+    p.quests.log.hear(r.id);
+    p.quests.dirty = true;
+    p.rumorReadyAt = now + m_content.config.rumors.cooldownSeconds;
+    saveCharacter(p);
+    message(p, std::format("You overhear {}: \"{}\"", who, dialogueText(r.text, p.name)));
+    if (!r.leadText.empty()) message(p, "New lead: " + r.leadText + " (quest log, J)");
+    m_events.emit(GameEvent::OnRumorHeard, {{"player", static_cast<double>(p.id)}, {"rumor", r.id}});
 }
 
 } // namespace bq::sim

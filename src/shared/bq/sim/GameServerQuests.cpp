@@ -202,30 +202,39 @@ void GameServer::acceptQuest(Player& p, const QuestDef& q)
     m_events.emit(GameEvent::OnQuestAccepted, {{"player", static_cast<double>(p.id)}, {"quest", q.id}});
 }
 
-std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeItems)
+std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeItems, size_t choice)
 {
+    // Stage 11: the fixed rewards plus the choose_one option picked.
+    QuestReward reward = q.reward;
+    reward.chooseOne.clear();
+    if (!q.reward.chooseOne.empty())
+    {
+        const QuestReward& picked = q.reward.chooseOne[std::min(choice, q.reward.chooseOne.size() - 1)];
+        reward.items.insert(reward.items.end(), picked.items.begin(), picked.items.end());
+        reward.gear.insert(reward.gear.end(), picked.gear.begin(), picked.gear.end());
+    }
     const ItemDatabase& db = m_content.items;
     // Collect objectives hand their items over; rewards must fit in what's left.
     Inventory bag = p.inv;
     for (const auto& o : q.objectives)
         if (takeItems && o.kind == ObjectiveKind::Collect && !bag.take(o.target, {}, o.count)) return "You no longer have everything they asked for";
-    for (const auto& it : q.reward.items)
+    for (const auto& it : reward.items)
         if (bag.add(it, db) > 0) return "Make room in your bag first";
     u64 uid = m_nextGearUid; // numbered only once it's given
-    for (GearInstance g : q.reward.gear)
+    for (GearInstance g : reward.gear)
     {
         g.uid = uid++;
         if (!bag.addGear(std::move(g))) return "Make room in your bag first";
     }
     m_nextGearUid = uid;
     p.inv = std::move(bag);
-    if (q.reward.gold > 0) giveGold(p, q.reward.gold);
-    if (q.reward.xp > 0) grantXp(p, q.reward.xp);
-    for (const auto& [faction, delta] : q.reward.reputation) changeStanding(p, faction, delta, true); // Stage 11
+    if (reward.gold > 0) giveGold(p, reward.gold);
+    if (reward.xp > 0) grantXp(p, reward.xp);
+    for (const auto& [faction, delta] : reward.reputation) changeStanding(p, faction, delta, true); // Stage 11
     p.quests.log.complete(q);
     p.quests.dirty = true;
     saveCharacter(p, true);
-    const std::string got = rewardText(q.reward, db);
+    const std::string got = rewardText(reward, db);
     message(p, "Quest complete: " + q.name + (got.empty() ? std::string() : " (" + got + ")"));
     m_events.emit(GameEvent::OnQuestCompleted, {{"player", static_cast<double>(p.id)}, {"quest", q.id}});
     BQ_LOG_INFO("server", "{} completed quest {}", p.name, q.id);
@@ -339,7 +348,9 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             if (!q->turnIn) return fail(a, "It completes by itself");
             if (!questOfferInRange(p) || !q->turnIn->reachedBy(offer.source, offer.id, offer.org)) return fail(a, "Hand it in where you were told to");
             if (!p.quests.log.objectivesMet(*q, *active, &p.inv)) return fail(a, "It isn't finished yet");
-            if (const std::string why = completeQuest(p, *q); !why.empty()) return fail(a, why);
+            const int choice = a.intAt(0, -1); // Stage 11: choose_one
+            if (!q->reward.chooseOne.empty() && (choice < 0 || choice >= static_cast<int>(q->reward.chooseOne.size()))) return fail(a, "Choose a reward first");
+            if (const std::string why = completeQuest(p, *q, true, static_cast<size_t>(std::max(choice, 0))); !why.empty()) return fail(a, why);
             return done(a);
         }
         case net::ActionKind::QuestAbandon:
@@ -384,17 +395,34 @@ void GameServer::tickQuests(double now)
             m_host.send(p.clientId, net::Channel::Control, net::encode(net::QuestOffer{}), true); // closes the dialog
         }
         if (p.dialogue.open && !dialogueInRange(p)) closeDialogue(p); // Stage 11: walked away, or the npc is gone
+        tickRumors(p, now);
+        // Stage 11: timed quests' clocks run each second the player is here.
+        if (qs.clockAt == 0.0 || now < qs.clockAt - 2.0) qs.clockAt = now + 1.0;
+        else if (now >= qs.clockAt)
+        {
+            qs.clockAt += 1.0;
+            for (const std::string& id : qs.log.runClock(1))
+            {
+                const QuestDef* q = qdb.find(id);
+                message(p, "Quest failed: " + (q ? q->name : id) + " (out of time)");
+                m_events.emit(GameEvent::OnQuestFailed, {{"player", static_cast<double>(p.id)}, {"quest", id}});
+                BQ_LOG_INFO("server", "{} ran out of time on quest {}", p.name, id);
+                qs.dirty = true;
+                saveCharacter(p, true);
+            }
+        }
         if (qs.dirty)
         {
             qs.dirty = false;
             net::QuestLogState m;
             for (const auto& a : qs.log.active)
             {
-                net::QuestLogState::Active e{a.id, {}};
+                net::QuestLogState::Active e{a.id, {}, a.timeLeft};
                 for (u32 v : a.progress) e.progress.push_back(static_cast<u16>(std::min<u32>(v, 0xFFFF)));
                 m.active.push_back(std::move(e));
             }
             m.done = qs.log.done;
+            m.heard = qs.log.heard; // Stage 11: rumors (leads in the log)
             m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
         }
     }
@@ -434,15 +462,19 @@ void GameServer::bindQuestApi()
         message(*p, "Quest accepted: " + q.name);
         return {true, ""};
     });
-    // bq.quests.complete(player, quest) -> true | false, why. Hands it in now wherever the player
-    // is, whatever its objectives: gives the rewards, takes no collect items.
-    quests.set_function("complete", [this, questOf, playerOf](double id, const std::string& quest) -> std::tuple<bool, std::string>
+    // bq.quests.complete(player, quest [, choice]) -> true | false, why. Hands it in now wherever
+    // the player is, whatever its objectives: gives the rewards, takes no collect items. `choice`:
+    // which choose_one reward (1-based, default 1).
+    quests.set_function("complete", [this, questOf, playerOf](double id, const std::string& quest, sol::optional<double> choice) -> std::tuple<bool, std::string>
     {
         const QuestDef& q = questOf("complete", quest);
+        const double pick = choice.value_or(1.0);
+        if (!q.reward.chooseOne.empty() && (pick < 1 || pick > static_cast<double>(q.reward.chooseOne.size())))
+            throw sol::error("bq.quests.complete: '" + q.id + "' has rewards to choose 1.." + std::to_string(q.reward.chooseOne.size()));
         Player* p = playerOf(id);
         if (!p) return {false, "no such player"};
         if (!p->quests.log.find(q.id)) return {false, "not on it"};
-        if (std::string why = completeQuest(*p, q, false); !why.empty()) return {false, why};
+        if (std::string why = completeQuest(*p, q, false, static_cast<size_t>(pick) - (q.reward.chooseOne.empty() ? 0 : 1)); !why.empty()) return {false, why};
         return {true, ""};
     });
     // bq.quests.abandon(player, quest) -> true if it was in the log (its progress is forgotten).
@@ -500,7 +532,9 @@ void GameServer::bindQuestApi()
         Player* p = playerOf(id);
         return p && questProgress(*p, ObjectiveKind::Script, key, static_cast<u32>(by)); // party: objectives that say so
     });
-    // bq.quests.info(quest) -> { id, name, level, repeatable, objectives = { {kind, target, count, text}, ... } } or nil
+    // bq.quests.info(quest) -> { id, name, level, repeatable, time_limit, choices, chain, chapter,
+    // objectives = { {kind, target, count, text}, ... } } or nil. time_limit: seconds (0 = none);
+    // choices: how many choose_one rewards; chain and chapter only for a chapter of a chain.
     quests.set_function("info", [this](sol::this_state s, const std::string& quest) -> sol::object
     {
         sol::state_view L(s);
@@ -511,6 +545,14 @@ void GameServer::bindQuestApi()
         t["name"] = q->name;
         t["level"] = q->level;
         t["repeatable"] = q->repeatable;
+        t["time_limit"] = q->timeLimit;              // Stage 11
+        t["choices"] = q->reward.chooseOne.size();
+        size_t chapter = 0;
+        if (const QuestChain* c = m_content.quests.chainOf(q->id, &chapter))
+        {
+            t["chain"] = c->id;
+            t["chapter"] = chapter;
+        }
         sol::table objs = L.create_table();
         for (size_t i = 0; i < q->objectives.size(); ++i)
         {

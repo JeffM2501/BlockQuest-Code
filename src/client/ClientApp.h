@@ -564,6 +564,8 @@ private:
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
         // Quests (QuestUi.cpp; docs/QUESTS.md).
         QuestLog quests;                  // as the server last sent it
+        double questsAt = 0.0;            // Stage 11: when it arrived (m_frameTime; timed quests count down from here)
+        int questReward = -1;             // Stage 11: the choose_one reward picked in the dialog (-1 = none yet)
         std::optional<net::QuestOffer> questOffer; // the open quest dialog
         std::optional<net::DialogueState> dialogue; // Stage 11: the npc's line and answers (docs/DIALOGUE.md)
         double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)

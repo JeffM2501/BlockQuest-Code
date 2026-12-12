@@ -99,6 +99,16 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
             q.completeText = d.value("complete_text", std::string());
             q.level = d.value("level", 1);
             q.repeatable = d.value("repeatable", false);
+            if (d.contains("time_limit_seconds"))
+            {
+                const i64 t = d["time_limit_seconds"].get<i64>();
+                if (t < 1 || t > static_cast<i64>(kMaxQuestTimeLimit))
+                {
+                    err("quest " + q.id + ": time_limit_seconds must be 1.." + std::to_string(kMaxQuestTimeLimit));
+                    continue;
+                }
+                q.timeLimit = static_cast<u32>(t);
+            }
             if (const json rs = d.value("requires_standing", json::object()); !rs.empty())
             {
                 q.requiresFaction = rs.value("faction", std::string());
@@ -177,11 +187,11 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                     if (delta == 0 || delta < -10000 || delta > 10000) err("quest " + q.id + ": reputation for " + faction + " must be -10000..10000 and not 0");
                     else q.reward.reputation.emplace_back(faction, delta);
                 }
-                for (const auto& it : r.value("items", json::array()))
-                    q.reward.items.push_back({it.at("item").get<std::string>(), it.value("variant", std::string()), it.value("count", 1u)});
-                for (const auto& g : r.value("gear", json::array()))
+                auto itemOf = [](const json& it) -> ItemStack
+                { return {it.at("item").get<std::string>(), it.value("variant", std::string()), it.value("count", 1u)}; };
+                // {"gear": id, "parts": {slot: "part:material"}, ...}; false (and an error) if a part is malformed.
+                auto gearOf = [&](const json& g, GearInstance& gi)
                 {
-                    GearInstance gi;
                     gi.gear = g.at("gear").get<std::string>();
                     gi.upgrade = g.value("upgrade", 0);
                     const json parts = g.value("parts", json::object());
@@ -192,15 +202,60 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                         if (colon == std::string::npos || colon == 0 || colon + 1 == pm.size())
                         {
                             err("quest " + q.id + ": reward gear " + gi.gear + ": part " + slot + " must be \"part:material\", not \"" + pm + "\"");
-                            bad = true;
-                            break;
+                            return false;
                         }
                         gi.parts.push_back({slot, pm.substr(0, colon), pm.substr(colon + 1)});
                     }
                     for (const auto& a : g.value("affixes", json::array())) gi.affixes.push_back(a.get<std::string>());
+                    return true;
+                };
+                for (const auto& it : r.value("items", json::array())) q.reward.items.push_back(itemOf(it));
+                for (const auto& g : r.value("gear", json::array()))
+                {
+                    GearInstance gi;
+                    if (!gearOf(g, gi))
+                    {
+                        bad = true;
+                        break;
+                    }
                     q.reward.gear.push_back(std::move(gi));
                 }
                 if (bad) continue;
+                // Stage 11: one of these, the player's pick.
+                const json choices = r.value("choose_one", json::array());
+                if (!choices.empty() && (choices.size() < 2 || choices.size() > kMaxRewardChoices))
+                {
+                    err("quest " + q.id + ": choose_one needs 2.." + std::to_string(kMaxRewardChoices) + " options");
+                    continue;
+                }
+                for (const auto& c : choices)
+                {
+                    QuestReward option;
+                    if (c.is_object() && c.contains("item") && !c.contains("gear")) option.items.push_back(itemOf(c));
+                    else if (c.is_object() && c.contains("gear") && !c.contains("item"))
+                    {
+                        GearInstance gi;
+                        if (!gearOf(c, gi))
+                        {
+                            bad = true;
+                            break;
+                        }
+                        option.gear.push_back(std::move(gi));
+                    }
+                    else
+                    {
+                        err("quest " + q.id + ": each choose_one option is {\"item\": ...} or {\"gear\": ...}");
+                        bad = true;
+                        break;
+                    }
+                    q.reward.chooseOne.push_back(std::move(option));
+                }
+                if (bad) continue;
+            }
+            if (!q.reward.chooseOne.empty() && !q.turnIn)
+            {
+                err("quest " + q.id + ": choose_one needs a turn_in (the player picks when handing it in)");
+                continue;
             }
             if (q.objectives.empty() && !q.turnIn)
             {
@@ -213,6 +268,21 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                 continue;
             }
             add(std::move(q));
+        }
+        // Stage 11: chains of quests, told in chapters.
+        for (const auto& c : j.value("chains", json::array()))
+        {
+            QuestChain ch;
+            ch.id = c.at("id").get<std::string>();
+            ch.name = c.value("name", prettyId(ch.id));
+            ch.source = sourceName;
+            for (const auto& qid : c.value("quests", json::array())) ch.quests.push_back(qid.get<std::string>());
+            if (ch.id.empty() || ch.id.size() > 64 || ch.name.empty() || ch.quests.size() < 2 || ch.quests.size() > kMaxChainChapters)
+            {
+                err("chain " + ch.id + ": needs an id (1..64 characters), a name and 2.." + std::to_string(kMaxChainChapters) + " quests");
+                continue;
+            }
+            m_chains.push_back(std::move(ch));
         }
     }
     catch (const json::exception& e)
@@ -299,49 +369,79 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                     break;
                 case ObjectiveKind::Script: break; // any key: scripts advance it
             }
-        if (items)
-            for (const auto& it : q.reward.items)
-                if (!items->item(it.item) && !items->part(it.item)) err("reward: unknown item '" + it.item + "'");
-                else if (it.count < 1) err("reward: count must be at least 1");
-        if (items)
-            for (const auto& g : q.reward.gear)
-            { // the same rules as assembling it at a workbench and adding runes and upgrades
-                const GearDef* gd = items->gear(g.gear);
-                if (!gd)
-                {
-                    err("reward: unknown gear '" + g.gear + "'");
-                    continue;
-                }
-                const std::string what = "reward " + g.gear + ": ";
-                for (const auto& p : g.parts)
-                {
-                    const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
-                    { return s.name == p.slot; });
-                    const PartDef* part = items->part(p.part);
-                    const MaterialDef* mat = items->material(p.material);
-                    if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
-                    else if (!part) err(what + "unknown part '" + p.part + "'");
-                    else if (std::find(slot->accepts.begin(), slot->accepts.end(), p.part) == slot->accepts.end())
-                        err(what + "the " + p.slot + " slot doesn't take '" + p.part + "'");
-                    else if (!mat) err(what + "unknown material '" + p.material + "'");
-                    else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
-                }
-                for (const auto& s : gd->parts)
-                    if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p)
-                    { return p.slot == s.name; }))
-                        err(what + "needs a " + s.name);
-                if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
-                for (size_t i = 0; i < g.affixes.size(); ++i)
-                {
-                    const AffixDef* a = items->affix(g.affixes[i]);
-                    if (!a) err(what + "unknown affix '" + g.affixes[i] + "'");
-                    else if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), gd->slot) == a->slots.end())
-                        err(what + "'" + a->id + "' doesn't go on that slot");
-                    else if (std::find(g.affixes.begin(), g.affixes.begin() + static_cast<std::ptrdiff_t>(i), g.affixes[i]) != g.affixes.begin() + static_cast<std::ptrdiff_t>(i))
-                        err(what + "'" + a->id + "' twice");
-                }
-                if (g.upgrade < 0 || g.upgrade > kMaxUpgrade) err(what + "upgrade 0.." + std::to_string(kMaxUpgrade));
+        if (!items) continue;
+        std::vector<const ItemStack*> rewardItems;
+        std::vector<const GearInstance*> rewardGear;
+        for (const auto& it : q.reward.items) rewardItems.push_back(&it);
+        for (const auto& g : q.reward.gear) rewardGear.push_back(&g);
+        for (const auto& option : q.reward.chooseOne) // Stage 11
+        {
+            for (const auto& it : option.items) rewardItems.push_back(&it);
+            for (const auto& g : option.gear) rewardGear.push_back(&g);
+        }
+        for (const ItemStack* it : rewardItems)
+            if (!items->item(it->item) && !items->part(it->item)) err("reward: unknown item '" + it->item + "'");
+            else if (it->count < 1) err("reward: count must be at least 1");
+        for (const GearInstance* gp : rewardGear)
+        { // the same rules as assembling it at a workbench and adding runes and upgrades
+            const GearInstance& g = *gp;
+            const GearDef* gd = items->gear(g.gear);
+            if (!gd)
+            {
+                err("reward: unknown gear '" + g.gear + "'");
+                continue;
             }
+            const std::string what = "reward " + g.gear + ": ";
+            for (const auto& p : g.parts)
+            {
+                const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
+                { return s.name == p.slot; });
+                const PartDef* part = items->part(p.part);
+                const MaterialDef* mat = items->material(p.material);
+                if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
+                else if (!part) err(what + "unknown part '" + p.part + "'");
+                else if (std::find(slot->accepts.begin(), slot->accepts.end(), p.part) == slot->accepts.end())
+                    err(what + "the " + p.slot + " slot doesn't take '" + p.part + "'");
+                else if (!mat) err(what + "unknown material '" + p.material + "'");
+                else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
+            }
+            for (const auto& s : gd->parts)
+                if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p)
+                { return p.slot == s.name; }))
+                    err(what + "needs a " + s.name);
+            if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
+            for (size_t i = 0; i < g.affixes.size(); ++i)
+            {
+                const AffixDef* a = items->affix(g.affixes[i]);
+                if (!a) err(what + "unknown affix '" + g.affixes[i] + "'");
+                else if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), gd->slot) == a->slots.end())
+                    err(what + "'" + a->id + "' doesn't go on that slot");
+                else if (std::find(g.affixes.begin(), g.affixes.begin() + static_cast<std::ptrdiff_t>(i), g.affixes[i]) != g.affixes.begin() + static_cast<std::ptrdiff_t>(i))
+                    err(what + "'" + a->id + "' twice");
+            }
+            if (g.upgrade < 0 || g.upgrade > kMaxUpgrade) err(what + "upgrade 0.." + std::to_string(kMaxUpgrade));
+        }
+    }
+    // Stage 11: chains. Each quest in one chain at most; each chapter requires the one before.
+    std::set<std::string> chainIds, chained;
+    for (const auto& c : m_chains)
+    {
+        auto err = [&](const std::string& e)
+        { errors.push_back("chain " + c.id + ": " + e); };
+        if (!chainIds.insert(c.id).second) err("defined twice");
+        for (size_t i = 0; i < c.quests.size(); ++i)
+        {
+            const QuestDef* q = find(c.quests[i]);
+            if (!q)
+            {
+                err("unknown quest '" + c.quests[i] + "'");
+                continue;
+            }
+            if (!chained.insert(q->id).second) err("'" + q->id + "' is already a chapter of a chain");
+            if (q->repeatable) err("'" + q->id + "' is repeatable (a chapter is done once)");
+            if (i > 0 && std::find(q->prerequisites.begin(), q->prerequisites.end(), c.quests[i - 1]) == q->prerequisites.end())
+                err("'" + q->id + "' (chapter " + std::to_string(i + 1) + ") must require '" + c.quests[i - 1] + "'");
+        }
     }
 }
 
@@ -366,8 +466,13 @@ bool QuestDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, const C
 void QuestDatabase::orderGearParts(const ItemDatabase& items)
 {
     for (auto& q : m_quests)
-        for (auto& g : q.reward.gear)
-            if (const GearDef* gd = items.gear(g.gear))
+    {
+        std::vector<GearInstance*> all;
+        for (auto& g : q.reward.gear) all.push_back(&g);
+        for (auto& option : q.reward.chooseOne)
+            for (auto& g : option.gear) all.push_back(&g);
+        for (GearInstance* gp : all)
+            if (GearInstance& g = *gp; const GearDef* gd = items.gear(g.gear))
             {
                 auto rank = [&](const GearPartInstance& p)
                 {
@@ -378,6 +483,19 @@ void QuestDatabase::orderGearParts(const ItemDatabase& items)
                 std::stable_sort(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& a, const GearPartInstance& b)
                 { return rank(a) < rank(b); });
             }
+    }
+}
+
+const QuestChain* QuestDatabase::chainOf(std::string_view quest, size_t* chapter) const
+{
+    for (const auto& c : m_chains)
+        for (size_t i = 0; i < c.quests.size(); ++i)
+            if (c.quests[i] == quest)
+            {
+                if (chapter) *chapter = i + 1;
+                return &c;
+            }
+    return nullptr;
 }
 
 const QuestDef* QuestDatabase::find(std::string_view id) const
@@ -427,6 +545,12 @@ std::string rewardText(const QuestReward& r, const ItemDatabase& items, const ch
     {
         const FactionDef* f = factions ? factions->find(faction) : nullptr;
         add((delta > 0 ? "+" : "") + std::to_string(delta) + " " + (f ? f->name : faction));
+    }
+    if (!r.chooseOne.empty()) // Stage 11
+    {
+        std::string options;
+        for (const auto& o : r.chooseOne) options += (options.empty() ? "" : " / ") + rewardText(o, items, sep, factions);
+        add("one of: " + options);
     }
     return out;
 }
@@ -500,7 +624,7 @@ std::string QuestLog::offerBlocker(const QuestDef& q, int level) const
 bool QuestLog::accept(const QuestDef& q)
 {
     if (find(q.id) || active.size() >= kMaxActive) return false;
-    active.push_back({q.id, std::vector<u32>(q.objectives.size(), 0)});
+    active.push_back({q.id, std::vector<u32>(q.objectives.size(), 0), {}, q.timeLimit});
     return true;
 }
 
@@ -588,6 +712,24 @@ void QuestLog::complete(const QuestDef& q)
     if (!q.repeatable && !isDone(q.id)) done.insert(std::upper_bound(done.begin(), done.end(), q.id), q.id);
 }
 
+std::vector<std::string> QuestLog::runClock(u32 seconds)
+{
+    std::vector<std::string> failed;
+    for (auto& a : active)
+        if (a.timeLeft > 0)
+        {
+            a.timeLeft = a.timeLeft > seconds ? a.timeLeft - seconds : 0;
+            if (a.timeLeft == 0) failed.push_back(a.id);
+        }
+    for (const auto& id : failed) abandon(id);
+    return failed;
+}
+
+void QuestLog::hear(const std::string& rumor)
+{
+    if (!hasHeard(rumor)) heard.insert(std::upper_bound(heard.begin(), heard.end(), rumor), rumor);
+}
+
 std::string QuestLog::toJson() const
 {
     json j = json::object();
@@ -597,10 +739,12 @@ std::string QuestLog::toJson() const
         json e = {{"id", a.id}, {"progress", a.progress}};
         if (std::any_of(a.visited.begin(), a.visited.end(), [](const auto& v)
         { return !v.empty(); })) e["visited"] = a.visited;
+        if (a.timeLeft > 0) e["time_left"] = a.timeLeft; // Stage 11
         act.push_back(std::move(e));
     }
     j["active"] = std::move(act);
     j["done"] = done;
+    if (!heard.empty()) j["heard"] = heard; // Stage 11
     return j.dump();
 }
 
@@ -631,12 +775,21 @@ QuestLog QuestLog::fromJson(std::string_view text, const QuestDatabase& db)
                         std::find(aq.visited[i].begin(), aq.visited[i].end(), k.get<u64>()) == aq.visited[i].end())
                         aq.visited[i].push_back(k.get<u64>());
             }
+            if (q->timeLimit > 0) // Stage 11: what was left (a full clock if it's newly timed)
+            {
+                const json t = a.value("time_left", json());
+                aq.timeLeft = t.is_number_unsigned() ? std::clamp(t.get<u32>(), 1u, q->timeLimit) : q->timeLimit;
+            }
             log.active.push_back(std::move(aq));
         }
         for (const auto& d : j.value("done", json::array()))
             if (d.is_string() && db.find(d.get<std::string>())) log.done.push_back(d.get<std::string>());
         std::sort(log.done.begin(), log.done.end());
         log.done.erase(std::unique(log.done.begin(), log.done.end()), log.done.end());
+        for (const auto& h : j.value("heard", json::array())) // rumors: kept even if no longer in the data (harmless)
+            if (h.is_string() && !h.get<std::string>().empty() && h.get<std::string>().size() <= 64 && log.heard.size() < 1024) log.heard.push_back(h.get<std::string>());
+        std::sort(log.heard.begin(), log.heard.end());
+        log.heard.erase(std::unique(log.heard.begin(), log.heard.end()), log.heard.end());
     }
     catch (const json::exception&)
     {

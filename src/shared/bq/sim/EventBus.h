@@ -38,6 +38,8 @@ enum class GameEvent : u8
     OnRecipeLearned,  // {player, recipe}                                 (Stage 10; docs/SKILLS.md#known-recipes)
     OnReputationChanged, // {player, faction, standing, delta}            (Stage 11; docs/FACTIONS.md#reputation)
     OnDialogueAction, // {player, npc, creature, dialogue, node, key}     (Stage 11; docs/DIALOGUE.md)
+    OnRumorHeard,     // {player, rumor}                                  (Stage 11; docs/DIALOGUE.md#rumors)
+    OnQuestFailed,    // {player, quest}: a timed quest ran out            (Stage 11; docs/QUESTS.md#time-limits)
     Count,
 };
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <format>
 
 #include <SDL3/SDL.h>
@@ -32,6 +33,14 @@ std::string titleOf(std::string_view id)
         if (c == '_') c = ' ';
     if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
     return s;
+}
+
+// "4:05", "1:02:00" (Stage 11: a timed quest's clock).
+std::string clockText(double seconds)
+{
+    const int s = static_cast<int>(std::ceil(std::max(0.0, seconds)));
+    if (s >= 3600) return std::format("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60);
+    return std::format("{}:{:02}", s / 60, s % 60);
 }
 
 } // namespace
@@ -74,6 +83,7 @@ void ClientApp::bindQuestUi()
             { return e.quest == m_game.questPick; });
             if (o->entries.empty() && !o->shop && !o->bind) o.reset();
             else if (!o->entries.empty()) m_game.questPick = o->entries.front().quest;
+            m_game.questReward = -1;
         };
         if (ui::Node* b = r->find("quest.accept")) b->onClick = [this, answered]
         {
@@ -82,7 +92,14 @@ void ClientApp::bindQuestUi()
         };
         if (ui::Node* b = r->find("quest.complete")) b->onClick = [this, answered]
         {
-            sendAction(net::ActionKind::QuestComplete, {}, {m_game.questPick});
+            // Stage 11: the choose_one reward picked (the button waits for a pick).
+            const QuestDef* q = m_content.quests.find(m_game.questPick);
+            if (q && !q->reward.chooseOne.empty())
+            {
+                if (m_game.questReward < 0) return;
+                sendAction(net::ActionKind::QuestComplete, {m_game.questReward}, {m_game.questPick});
+            }
+            else sendAction(net::ActionKind::QuestComplete, {}, {m_game.questPick});
             answered();
         };
         if (ui::Node* b = r->find("quest.trade")) b->onClick = [this]
@@ -168,7 +185,24 @@ void ClientApp::updateQuestUi()
                     if (o.kind == ObjectiveKind::Collect) s += std::to_string(g.inv.count(o.target)) + ",";
         return s;
     };
-    const std::string logSig = log.toJson() + collectCounts();
+    // Stage 11: seconds left on a timed quest (counting down from when the log arrived; 0 = none).
+    auto timeLeft = [&](const ActiveQuest& a)
+    { return a.timeLeft > 0 ? std::max(0.0, a.timeLeft - (m_frameTime - g.questsAt)) : 0.0; };
+    auto clocks = [&]
+    {
+        std::string s;
+        for (const auto& a : log.active)
+            if (a.timeLeft > 0) s += std::to_string(static_cast<int>(std::ceil(timeLeft(a)))) + ",";
+        return s;
+    };
+    // Stage 11: "Chapter 2 of 4: The Guard's Watch" ("" if it's no chapter of a chain).
+    auto chapterText = [&](const QuestDef& q) -> std::string
+    {
+        size_t chapter = 0;
+        const QuestChain* c = db.chainOf(q.id, &chapter);
+        return c ? std::format("Chapter {} of {}: {}", chapter, c->quests.size(), c->name) : std::string();
+    };
+    const std::string logSig = log.toJson() + collectCounts() + clocks();
     // One objective line: "Kill Wolf   2 / 4".
     auto objectiveRows = [&](ui::Node& into, const QuestDef& q, const ActiveQuest* a, ui::Color ink, ui::Color inkDone, float width)
     {
@@ -234,7 +268,12 @@ void ClientApp::updateQuestUi()
             const QuestDef* q = pick ? db.find(pick->quest) : nullptr;
             if (ui::Node* n = r->find("quest.giver")) n->text = o.name;
             if (ui::Node* b = r->find("quest.accept")) b->visible = q && pick->state == net::QuestOfferState::Offer;
-            if (ui::Node* b = r->find("quest.complete")) b->visible = q && pick->state == net::QuestOfferState::TurnIn;
+            if (q && (g.questReward >= static_cast<int>(q->reward.chooseOne.size()))) g.questReward = -1;
+            if (ui::Node* b = r->find("quest.complete"))
+            {
+                b->visible = q && pick->state == net::QuestOfferState::TurnIn;
+                b->enabled = q && (q->reward.chooseOne.empty() || g.questReward >= 0); // Stage 11: pick a reward first
+            }
             if (ui::Node* b = r->find("quest.trade")) b->visible = o.shop;
             if (ui::Node* b = r->find("quest.bind")) b->visible = o.bind;
             if (ui::Node* b = r->find("quest.travel")) b->visible = o.caravan;
@@ -245,7 +284,7 @@ void ClientApp::updateQuestUi()
                 b->enabled = wait <= 0.0;
                 b->text = wait <= 0.0 ? std::string("Heal") : std::format("Heal ({}s)", static_cast<int>(std::ceil(wait)));
             }
-            std::string key = g.questPick + "|" + logSig + "|" + o.boundTo;
+            std::string key = g.questPick + "|" + logSig + "|" + o.boundTo + "|" + std::to_string(g.questReward);
             for (const auto& e : o.entries) key += "|" + e.quest + std::to_string(static_cast<int>(e.state));
             if (ui::Node* choices = r->find("quest.choices"))
             {
@@ -257,8 +296,10 @@ void ClientApp::updateQuestUi()
                         const char* mark = e.state == net::QuestOfferState::Offer ? "!  " : e.state == net::QuestOfferState::TurnIn ? "?  " :
                                                                                                                                       "...  ";
                         auto b = uih::button(mark + (eq ? eq->name : e.quest), [this, id = e.quest]
-                        { m_game.questPick = id; },
-                            e.quest == g.questPick ? "tab_active" : "tab");
+                        {
+                            m_game.questPick = id;
+                            m_game.questReward = -1;
+                        }, e.quest == g.questPick ? "tab_active" : "tab");
                         b->textAlign = ui::Align::Start;
                         b->size.x = 460.0f;
                         choices->add(std::move(b));
@@ -283,6 +324,12 @@ void ClientApp::updateQuestUi()
             {
                 const ActiveQuest* a = log.find(q->id);
                 body->add(uih::label(q->name, "heading", kInk));
+                if (const std::string ch = chapterText(*q); !ch.empty()) // Stage 11
+                {
+                    auto t = uih::wrapped(ch, 460.0f, "small");
+                    t->color = kInkFaint;
+                    body->add(std::move(t));
+                }
                 std::string said = q->text;
                 if (pick->state == net::QuestOfferState::TurnIn && !q->completeText.empty()) said = q->completeText;
                 if (pick->state == net::QuestOfferState::InProgress)
@@ -301,12 +348,35 @@ void ClientApp::updateQuestUi()
                     where->color = kInkFaint;
                     body->add(std::move(where));
                 }
-                if (const std::string rw = rewardText(*q); !rw.empty())
+                if (q->timeLimit > 0) // Stage 11
+                {
+                    const std::string clock = a ? "Time left: " + clockText(timeLeft(*a)) : "Time limit: " + clockText(q->timeLimit);
+                    auto t = uih::wrapped(clock, 460.0f, "small");
+                    t->color = kInkFaint;
+                    body->add(std::move(t));
+                }
+                const bool choosing = pick->state == net::QuestOfferState::TurnIn && !q->reward.chooseOne.empty();
+                QuestReward fixed = q->reward;
+                if (choosing) fixed.chooseOne.clear(); // the options are buttons below
+                if (const std::string rw = bq::rewardText(fixed, m_content.items, ",  ", &m_content.factions); !rw.empty())
                 {
                     body->add(uih::label("Rewards", "bold", kInk));
                     auto t = uih::wrapped(rw, 460.0f);
                     t->color = kInk;
                     body->add(std::move(t));
+                }
+                if (choosing) // Stage 11: pick one, then Complete
+                {
+                    body->add(uih::label("Choose one", "bold", kInk));
+                    for (size_t i = 0; i < q->reward.chooseOne.size(); ++i)
+                    {
+                        auto b = uih::button(bq::rewardText(q->reward.chooseOne[i], m_content.items), [this, i]
+                        { m_game.questReward = static_cast<int>(i); },
+                            g.questReward == static_cast<int>(i) ? "tab_active" : "tab");
+                        b->textAlign = ui::Align::Start;
+                        b->size.x = 460.0f;
+                        body->add(std::move(b));
+                    }
                 }
             }
         }
@@ -332,7 +402,8 @@ void ClientApp::updateQuestUi()
                     const QuestDef* q = db.find(a.id);
                     if (!q) continue;
                     const bool met = log.objectivesMet(*q, a, &g.inv);
-                    auto b = uih::button((met ? "+ " : "") + q->name, [this, id = a.id]
+                    const std::string clock = a.timeLeft > 0 ? "  (" + clockText(timeLeft(a)) + ")" : std::string(); // Stage 11
+                    auto b = uih::button((met ? "+ " : "") + q->name + clock, [this, id = a.id]
                     { m_game.questSel = id; },
                         a.id == g.questSel ? "tab_active" : "tab");
                     b->textAlign = ui::Align::Start;
@@ -340,6 +411,38 @@ void ClientApp::updateQuestUi()
                     if (met) b->color = kDone;
                     list->add(std::move(b));
                 }
+                // Stage 11: chains under way or finished: how far along each is.
+                bool chainHeader = false;
+                for (const QuestChain& c : db.chains())
+                {
+                    size_t doneCount = 0;
+                    bool started = false;
+                    for (const auto& id : c.quests)
+                    {
+                        doneCount += log.isDone(id) ? 1 : 0;
+                        started |= log.isDone(id) || log.find(id);
+                    }
+                    if (!started) continue;
+                    if (!chainHeader)
+                    {
+                        list->add(uih::label("Chains", "bold"));
+                        chainHeader = true;
+                    }
+                    const std::string state = doneCount == c.quests.size() ? std::string("complete") : std::format("chapter {} of {}", doneCount + 1, c.quests.size());
+                    list->add(uih::wrapped("- " + c.name + ": " + state, 220.0f, "small"));
+                }
+                // Stage 11: leads from rumors overheard in town, until their quests are taken.
+                bool header = false;
+                for (const auto& id : log.heard)
+                    if (const RumorDef* rd = m_content.rumors.find(id); rd && RumorDatabase::leadOpen(*rd, log))
+                    {
+                        if (!header)
+                        {
+                            list->add(uih::label("Leads", "bold"));
+                            header = true;
+                        }
+                        list->add(uih::wrapped("- " + rd->leadText, 220.0f, "small"));
+                    }
             }
             if (ui::Node* detail = r->find("quests.detail"); detail && uih::changed(*detail, key))
             {
@@ -348,7 +451,9 @@ void ClientApp::updateQuestUi()
                 if (q)
                 {
                     detail->add(uih::label(q->name, "heading", kGold));
+                    if (const std::string ch = chapterText(*q); !ch.empty()) detail->add(uih::wrapped(ch, 396.0f, "small")); // Stage 11
                     detail->add(uih::wrapped(q->text, 396.0f, "muted"));
+                    if (a->timeLeft > 0) detail->add(uih::label("Time left: " + clockText(timeLeft(*a)), "bold", kGold));
                     if (!q->objectives.empty())
                     {
                         detail->add(uih::label("Objectives", "bold"));
@@ -378,7 +483,7 @@ void ClientApp::updateQuestUi()
             {
                 const QuestDef* q = db.find(a.id);
                 if (!q || shown++ >= kTrackerMax) continue;
-                list->add(uih::label(q->name, "bold", kGold));
+                list->add(uih::label(q->name + (a.timeLeft > 0 ? "  " + clockText(timeLeft(a)) : std::string()), "bold", kGold));
                 const bool met = log.objectivesMet(*q, a, &g.inv);
                 if (met && q->turnIn)
                 {

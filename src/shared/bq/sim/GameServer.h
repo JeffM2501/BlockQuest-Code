@@ -207,6 +207,9 @@ public:
         net::NetId incoming = 0; // walking in for a handover
     };
     std::vector<PostInfo> servicePosts() const;
+    // Stage 11 rumors (docs/DIALOGUE.md#rumors): the places (RumorPlace mask) a player at `pos` in
+    // `realm` could overhear something, and who would say it ("a villager").
+    u8 rumorPlacesAt(u32 realm, glm::vec3 pos, std::string* who = nullptr) const;
     // Wandering mobs (tests, docs/AI_AND_NAVIGATION.md).
     struct WandererInfo
     {
@@ -365,6 +368,7 @@ private:
             bool dirty = true;         // send QuestLogState at the end of the tick
             double bagWarnAt = 0.0;    // next "make room" message for a quest that completes by itself
             double visitAt = 0.0;      // next check of where the player is, for visit objectives
+            double clockAt = 0.0;      // Stage 11: next tick of timed quests' clocks (each second)
             // The dialog the client was last sent: accepting and handing in only work from it.
             struct Offer
             {
@@ -385,6 +389,8 @@ private:
             net::NetId npc = 0;
             std::string dialogue, node; // ids
         } dialogue;
+        double rumorCheckAt = 0.0; // Stage 11: next look for something to overhear
+        double rumorReadyAt = 0.0; // and the earliest the next rumor may be heard
     };
 
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
@@ -467,7 +473,8 @@ private:
     bool questOfferInRange(const Player& p) const;
     // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
     // "" or why it can't (bag full).
-    std::string completeQuest(Player& p, const QuestDef& q, bool takeItems = true);
+    // `choice`: the choose_one reward picked (Stage 11; ignored when there is none).
+    std::string completeQuest(Player& p, const QuestDef& q, bool takeItems = true, size_t choice = 0);
     // Visit objectives: the places (stamps, town types) the player stands in now.
     void questVisits(Player& p);
     // Accepts a quest for the player (dialog or script) and tells scripts.
@@ -509,6 +516,7 @@ private:
     void closeDialogue(Player& p); // tells the client
     bool dialogueInRange(const Player& p) const;
     net::ActionResult runDialogueChoose(Player& p, const net::PlayerAction& a);
+    void tickRumors(Player& p, double now); // overhearing (docs/DIALOGUE.md#rumors)
     // Talking to an npc without its dialogue: its quests and services (GameServerQuests.cpp).
     net::ActionResult talkServices(Player& p, const net::PlayerAction& a, net::NetId npc);
     double discountFor(const Player& p, const std::string& faction) const; // 0 .. 0.5

@@ -440,6 +440,14 @@ TEST_CASE("townsfolk: day and night staff swap at the service posts; folk go to 
         }
     }
     CHECK(trading > 0);
+    // Stage 11 rumors: walking townsfolk are somewhere to overhear things; far off, nothing is.
+    for (const auto& f : h.server->townFolk())
+        if (f.town == plan->site.name && !f.staff && !f.guard && !f.farmWorker)
+        {
+            CHECK((h.server->rumorPlacesAt(0, f.position) & kRumorTownsfolk) != 0);
+            CHECK(h.server->rumorPlacesAt(0, f.position + glm::vec3(500.0f, 0.0f, 0.0f)) == 0);
+            break;
+        }
 
     // The post nearest the bot (creatures far out, where the ground isn't loaded, stand still).
     const glm::vec3 centre{static_cast<float>(plan->site.centerX) + 0.5f, 0.0f, static_cast<float>(plan->site.centerZ) + 0.5f};
