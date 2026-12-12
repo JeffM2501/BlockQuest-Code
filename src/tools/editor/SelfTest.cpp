@@ -184,6 +184,11 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         n.offset = {0.0f, -0.3f, 0.0f};
         n.size = {0.15f, 0.6f, 0.15f};
         d.setNode(arm, n);
+        const i32 hair = d.addNode(torso, model::Primitive::Plane, "mane");
+        model::ModelNode hn = d.state().nodes[static_cast<size_t>(hair)];
+        hn.position = {0.0f, 0.55f, 0.0f};
+        hn.size = {0.4f, 0.0f, 0.4f};
+        d.setNode(hair, hn);
         d.addSocket({"hand_r", arm, {0.0f, -0.6f, 0.0f}, glm::quat(1, 0, 0, 0)});
         d.mirror(arm);
         d.setNodeSet({"upper_body", {static_cast<u16>(torso), static_cast<u16>(arm)}});
@@ -211,11 +216,13 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             model::evaluate(*r.model, nullptr, mats);
             model::ModelDrawList list;
             model::appendModel(list, *r.model, mats, glm::mat4(1.0f), r.model->slotColors, nullptr);
-            c.check(list.draws.size() == 3, std::format("the model draws its three primitives ({})", list.draws.size()));
-            // Clicking the right arm in the viewport selects it.
+            c.check(list.draws.size() == 4, std::format("the model draws its four primitives ({})", list.draws.size()));
+            // Clicking the right arm or the flat plane in the viewport selects it.
             const i32 armR = again.doc.state().findNode("arm_r");
             const glm::vec3 armCentre = glm::vec3(mats[static_cast<size_t>(armR)] * glm::vec4(0.0f, -0.3f, 0.0f, 1.0f));
             c.check(again.pickNode(armCentre + glm::vec3(0, 0, -5), {0, 0, 1}) == armR, "picking selects the node under the cursor");
+            const i32 maneIdx = again.doc.state().findNode("mane");
+            c.check(again.pickNode({0.0f, 2.0f, 0.0f}, {0, -1, 0}) == maneIdx, "picking selects a flat plane");
         }
     }
 

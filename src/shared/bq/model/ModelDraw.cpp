@@ -127,8 +127,21 @@ void sphere(Builder& b, int seg)
 void plane(Builder& b)
 {
     const float h = 0.5f;
+    // Front (+Y, face 2) and back (-Y, face 3) share the exact same UV at every (x, 0, z) point
+    // so double-sided alpha-cutout textures (hair, fur, leaves) align pixel-for-pixel.
     b.quad({-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}, {0, 1, 0}, 2);
-    b.quad({-h, 0, -h}, {h, 0, -h}, {h, 0, h}, {-h, 0, h}, {0, -1, 0}, 3);
+    auto backVert = [](glm::vec3 p)
+    {
+        PrimVertex v;
+        v.pos = p;
+        v.normal = {0.0f, -1.0f, 0.0f};
+        v.uv = glm::clamp(glm::vec2(p.x + 0.5f, p.z + 0.5f), glm::vec2(0.0f), glm::vec2(1.0f));
+        v.face = 3;
+        return v;
+    };
+    const glm::vec3 bn(0.0f, -1.0f, 0.0f);
+    b.tri(backVert({-h, 0, -h}), backVert({h, 0, -h}), backVert({h, 0, h}), bn);
+    b.tri(backVert({-h, 0, -h}), backVert({h, 0, h}), backVert({-h, 0, h}), bn);
 }
 
 u32 packColor(u32 c, u32 tint)
@@ -388,6 +401,15 @@ void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4
                 flags |= 1u << f;
                 flags |= static_cast<u32>(t.rotation & 3u) << (8 + 2 * f);
             }
+            // A plane's back (-Y, face 3) mirrors its front (+Y, face 2) texture automatically when
+            // left unset, so double-sided cutout cards don't draw a solid untextured back face.
+            if (n.primitive == Primitive::Plane && (flags & (1u << 2)) != 0u && (flags & (1u << 3)) == 0u)
+            {
+                rects[3] = rects[2];
+                flags |= 1u << 3;
+                flags |= ((flags >> (8 + 2 * 2)) & 3u) << (8 + 2 * 3);
+                if ((flags & (1u << (kTexFlagCompositeBase + 2))) != 0u) flags |= 1u << (kTexFlagCompositeBase + 3);
+            }
             if (flags)
             {
                 d.inst.texBase = static_cast<u32>(out.faceRects.size());
@@ -422,6 +444,26 @@ float rayUnitBox(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir)
     return t0;
 }
 
+float rayUnitPlane(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir)
+{
+    // Intersect directly with the transformed XZ quad so flat planes (size.y == 0) pick cleanly.
+    const glm::vec3 c(m[3]), ax(m[0]), az(m[2]);
+    const glm::vec3 n = glm::cross(az, ax);
+    if (glm::dot(n, n) < 1e-12f) return -1.0f;
+    const float denom = glm::dot(dir, n);
+    if (std::abs(denom) < 1e-8f) return -1.0f;
+    const float t = glm::dot(c - origin, n) / denom;
+    if (t < 0.0f) return -1.0f;
+    const glm::vec3 p = origin + dir * t - c;
+    const float dxx = glm::dot(ax, ax), dzz = glm::dot(az, az), dxz = glm::dot(ax, az);
+    const float det = dxx * dzz - dxz * dxz;
+    if (std::abs(det) < 1e-12f) return -1.0f;
+    const float px = glm::dot(p, ax), pz = glm::dot(p, az);
+    const float u = (px * dzz - pz * dxz) / det;
+    const float v = (pz * dxx - px * dxz) / det;
+    return (std::abs(u) <= 0.5f && std::abs(v) <= 0.5f) ? t : -1.0f;
+}
+
 i32 pickPrimitive(const Model& m, const std::vector<glm::mat4>& nodeMats, glm::vec3 origin, glm::vec3 dir)
 {
     i32 best = -1;
@@ -429,7 +471,8 @@ i32 pickPrimitive(const Model& m, const std::vector<glm::mat4>& nodeMats, glm::v
     for (size_t i = 0; i < m.nodes.size() && i < nodeMats.size(); ++i)
     {
         if (m.nodes[i].primitive == Primitive::None) continue;
-        const float t = rayUnitBox(primitiveMatrix(m.nodes[i], nodeMats[i]), origin, dir);
+        const glm::mat4 pm = primitiveMatrix(m.nodes[i], nodeMats[i]);
+        const float t = m.nodes[i].primitive == Primitive::Plane ? rayUnitPlane(pm, origin, dir) : rayUnitBox(pm, origin, dir);
         if (t >= 0.0f && t < bestT)
         {
             bestT = t;

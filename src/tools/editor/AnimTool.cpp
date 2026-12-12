@@ -336,13 +336,15 @@ void AnimTool::drawViewport(EditorContext& ctx)
             model::evaluate(m_model, &op, om);
             const ImU32 col = side < 0 ? IM_COL32(90, 150, 255, 150) : IM_COL32(255, 160, 60, 150);
             for (size_t i = 0; i < m_model.nodes.size(); ++i)
-                if (m_model.nodes[i].primitive != model::Primitive::None) wireBox(ctx, model::primitiveMatrix(m_model.nodes[i], om[i]), col, 1.0f);
+                if (m_model.nodes[i].primitive != model::Primitive::None)
+                    wirePrimitive(ctx, m_model.nodes[i].primitive, model::primitiveMatrix(m_model.nodes[i], om[i]), col, 1.0f);
         }
 
     if (selected >= 0)
     {
         const auto& n = m_model.nodes[static_cast<size_t>(selected)];
-        if (n.primitive != model::Primitive::None) wireBox(ctx, model::primitiveMatrix(n, mats[static_cast<size_t>(selected)]), IM_COL32(255, 220, 60, 255), 2.0f);
+        if (n.primitive != model::Primitive::None)
+            wirePrimitive(ctx, n.primitive, model::primitiveMatrix(n, mats[static_cast<size_t>(selected)]), IM_COL32(255, 220, 60, 255), 2.0f);
         label(ctx, glm::vec3(mats[static_cast<size_t>(selected)][3]), IM_COL32(255, 255, 255, 230), n.name.c_str());
     }
 

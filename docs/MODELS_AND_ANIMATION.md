@@ -42,7 +42,9 @@ Each node has:
 - an optional **primitive**: `box`, `wedge`, `cylinder`, `sphere` or `plane`, with a `size` (before
   the node's scale) and an `offset` of its centre from the pivot. Cylinders and spheres have
   3–64 `segments`. A wedge is a ramp: full height at -Z, nothing at +Z (like a voxel ramp facing
-  north);
+  north). A plane is a flat double-sided XZ quad whose front (+Y) and back (-Y) share matching UVs;
+  assigning a texture to front mirrors it onto the back unless back has its own texture, so
+  alpha-cutout hair, fur and foliage cards line up on both sides;
 - a **colour source**: `fixed` uses the node's six face colours; `skin`, `primary`, `accent` and
   `material` take a slot colour (below);
 - an optional **texture per face** (an index into the model's texture list, quarter-turn rotation,

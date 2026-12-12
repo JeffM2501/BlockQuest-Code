@@ -27,6 +27,20 @@ inline void wireBox(const EditorContext& ctx, const glm::mat4& m, ImU32 col, flo
     for (const auto& e : edges) wireLine(ctx, c[e[0]], c[e[1]], col, thickness);
 }
 
+// A wire quad (4 edges) through `m` applied to the unit XZ plane centred on the origin.
+inline void wirePlane(const EditorContext& ctx, const glm::mat4& m, ImU32 col, float thickness = 1.5f)
+{
+    const glm::vec3 c[4] = {glm::vec3(m * glm::vec4(-0.5f, 0.0f, -0.5f, 1.0f)), glm::vec3(m * glm::vec4(0.5f, 0.0f, -0.5f, 1.0f)),
+        glm::vec3(m * glm::vec4(0.5f, 0.0f, 0.5f, 1.0f)), glm::vec3(m * glm::vec4(-0.5f, 0.0f, 0.5f, 1.0f))};
+    for (int i = 0; i < 4; ++i) wireLine(ctx, c[i], c[(i + 1) & 3], col, thickness);
+}
+
+inline void wirePrimitive(const EditorContext& ctx, model::Primitive p, const glm::mat4& m, ImU32 col, float thickness = 1.5f)
+{
+    if (p == model::Primitive::Plane) wirePlane(ctx, m, col, thickness);
+    else if (p != model::Primitive::None) wireBox(ctx, m, col, thickness);
+}
+
 // An axis-aligned wire box between two corners (world metres).
 inline void wireAabb(const EditorContext& ctx, glm::vec3 lo, glm::vec3 hi, ImU32 col, float thickness = 1.5f)
 {

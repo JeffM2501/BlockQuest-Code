@@ -82,11 +82,19 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
             if (it == meshes.end()) it = meshes.emplace(key, buildPrimitiveMesh(n.primitive, n.segments)).first;
             const PrimitiveMesh& mesh = it->second;
             const glm::mat4 world = pre * part.world * primitiveMatrix(n, mats[i]);
-            const glm::mat3 normalMat = glm::transpose(glm::inverse(glm::mat3(world)));
+            // Cofactor matrix handles non-uniform scale and flat planes (size.y == 0) without NaN.
+            const glm::vec3 c0(world[0]), c1(world[1]), c2(world[2]);
+            const glm::mat3 normalMat(glm::cross(c1, c2), glm::cross(c2, c0), glm::cross(c0, c1));
             for (size_t t = 0; t + 2 < mesh.indices.size(); t += 3)
             {
                 Tri tri;
                 const PrimVertex& v0 = mesh.vertices[mesh.indices[t]];
+                const glm::vec3 rawN = normalMat * v0.normal;
+                const float nLen = glm::length(rawN);
+                if (nLen < 1e-6f) continue;
+                const glm::vec3 nw = rawN / nLen;
+                // A plane's front and back quads are coplanar: only rasterize the camera-facing side.
+                if (n.primitive == Primitive::Plane && (viewMat * glm::vec4(nw, 0.0f)).z < 0.0f) continue;
                 const u32 face = std::min<u32>(v0.face, static_cast<u32>(kFaceCount - 1));
                 u32 base = n.slot == MaterialSlot::Fixed ? n.faceColor[face] : part.slotColors[static_cast<size_t>(n.slot)];
                 for (const IconFaceImage& img : part.faceImages)
@@ -98,7 +106,9 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                     }
                 if ((base & 0xFFu) == 0) continue; // fully transparent face
                 glm::vec4 rect(0.0f);
-                const FaceTexture& ft = n.faceTexture[face];
+                const FaceTexture& ft = (n.primitive == Primitive::Plane && face == 3 && n.faceTexture[3].texture < 0 && n.faceTexture[2].texture >= 0) ?
+                    n.faceTexture[2] :
+                    n.faceTexture[face];
                 if (!tri.image && atlas && atlas->size > 0 && ft.texture >= 0 && static_cast<size_t>(ft.texture) < m.textures.size())
                 {
                     if (auto rit = atlas->rects.find(m.textures[static_cast<size_t>(ft.texture)]); rit != atlas->rects.end())
@@ -119,7 +129,6 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
                         tri.uv[k] = {rect.x + uv.x * rect.z, rect.y + uv.y * rect.w};
                     }
                 }
-                const glm::vec3 nw = glm::normalize(normalMat * v0.normal);
                 const float shade = 0.5f + 0.5f * std::max(0.0f, glm::dot(nw, light)) + 0.08f * std::max(0.0f, nw.y);
                 tri.rgb = glm::min(unpackRgb(base) * shade, glm::vec3(1.0f));
                 tris.push_back(tri);

@@ -39,7 +39,8 @@ void ClientApp::initModels()
     m_useModels = !m_cli.has("box-avatars");
     m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs);
     std::string err;
-    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err))
+    const i32 atlasMax = std::clamp(m_renderer.maxTextureSize(), 1024, 4096);
+    if (auto atlas = model::buildModelAtlas(m_assets.vfs, atlasMax, &err))
     {
         if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
     }
@@ -74,7 +75,8 @@ void ClientApp::pollModels(double now)
     m_modelIcons.clear();
     m_itemIcons.clear();
     std::string err;
-    if (auto atlas = model::buildModelAtlas(m_assets.vfs, 1024, &err))
+    const i32 atlasMax = std::clamp(m_renderer.maxTextureSize(), 1024, 4096);
+    if (auto atlas = model::buildModelAtlas(m_assets.vfs, atlasMax, &err))
     {
         if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
     }
@@ -266,7 +268,7 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
 {
     if (!m_useModels) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
-    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 1024);
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 2048);
     if (auto it = m_modelIcons.find(key); it != m_modelIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
     // Every part of one piece of gear is built at the same socket's origin, so they assemble
     // where they stand.
@@ -301,7 +303,7 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
 {
     if (!m_useModels || m_content.appearance.empty()) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
-    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 1024);
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 2048);
     if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
     const model::Model* body = m_models->model(m_content.config.playerModel);
     if (!body) return {};

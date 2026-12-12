@@ -206,12 +206,12 @@ marker and the 1 m grid. Models face -Z, so the tab opens on a three-quarter fro
 | Panel | Has |
 |---|---|
 | Outliner | the node tree. Drag a node onto another to re-parent it (or onto "drop here" to make it a root); Add (any primitive or an empty node), Duplicate (with children), Mirror X, Delete |
-| Node | name, pivot position, rotation (degrees), scale, primitive, size, offset, segments, colour source; the Faces header has a colour and a texture per face, with rotation and UV offset / scale |
+| Node | name, pivot position, rotation (degrees), scale, primitive, size (W, D for planes), offset, segments, colour source; the Faces header has a colour and a texture per face (Front and Back for planes, with Back mirroring Front unless set), with rotation, flip and UV offset / scale |
 | Sockets | add a socket (standard names or any name) on the selected node, edit its offset and rotation, and preview a gear model from `assets/models` on it |
 | Node sets | make a set from a node and its children, add or remove the selected node, delete |
 | Model | the slot preview colours (skin, primary, accent, material) and the model's size |
-| Textures | the face textures in `assets/textures/models`; make a new 16×16 or 32×32 one |
-| Pixel painter | edits the selected texture: pencil, flood fill, right click to pick a colour, recent colours, undo a stroke, Save PNG |
+| Textures | the face textures in `assets/textures/models` (with filter and reload); make a new 16×16 or 32×32 opaque or transparent one |
+| Pixel painter | edits the selected texture: pencil, flood fill, eraser (transparent cutout), clear transparent, right click to pick a colour, recent colours, undo a stroke, Apply to selected, Save texture |
 
 ### Editing
 

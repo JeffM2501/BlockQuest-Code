@@ -197,3 +197,80 @@ TEST_CASE("Picking finds the nearest primitive under a ray; decompose inverts to
     CHECK(glm::length(d.scale - t.scale) < 1e-5f);
     CHECK(std::abs(glm::dot(d.rotation, t.rotation)) == doctest::Approx(1.0f).epsilon(1e-5));
 }
+
+TEST_CASE("Planes align front/back UVs, mirror textures onto the back, compute flat bounds and pick cleanly")
+{
+    // Every front (+Y) and back (-Y) vertex at the same 3D corner must carry identical UVs so
+    // double-sided alpha-cutout silhouettes line up on both sides.
+    const auto mesh = buildPrimitiveMesh(Primitive::Plane, 0);
+    for (const auto& a : mesh.vertices)
+    {
+        if (a.face != 2) continue;
+        bool matched = false;
+        for (const auto& b : mesh.vertices)
+        {
+            if (b.face == 3 && glm::length(a.pos - b.pos) < 1e-5f)
+            {
+                CHECK(b.uv.x == doctest::Approx(a.uv.x));
+                CHECK(b.uv.y == doctest::Approx(a.uv.y));
+                matched = true;
+            }
+        }
+        CHECK(matched);
+    }
+
+    // Double-sided auto-mirror: setting only Front (+Y) copies to Back (-Y); setting Back overrides it.
+    Model m;
+    m.textures = {"fur_front", "fur_back"};
+    ModelNode root;
+    root.name = "root";
+    m.nodes.push_back(root);
+    ModelNode hair;
+    hair.name = "mane";
+    hair.parent = 0;
+    hair.primitive = Primitive::Plane;
+    hair.position = {0.0f, 1.0f, 0.0f};
+    hair.size = {0.6f, 0.0f, 0.4f};
+    hair.faceTexture[2] = {0, 2, {0.0f, 0.0f, 1.0f, 1.0f}};
+    m.nodes.push_back(hair);
+
+    ModelNode ear;
+    ear.name = "ear";
+    ear.parent = 0;
+    ear.primitive = Primitive::Plane;
+    ear.position = {0.0f, 2.0f, 0.0f};
+    ear.size = {0.2f, 0.5f, 0.2f}; // non-zero size.y still produces flat bounds
+    ear.faceTexture[2] = {0, 0, {0, 0, 1, 1}};
+    ear.faceTexture[3] = {1, 1, {0, 0, 1, 1}};
+    m.nodes.push_back(ear);
+
+    computeBounds(m);
+    CHECK(m.boundsMin.y == doctest::Approx(1.0f));
+    CHECK(m.boundsMax.y == doctest::Approx(2.0f));
+
+    ModelAtlas atlas;
+    atlas.size = 64;
+    atlas.rects["fur_front"] = {0.0f, 0.0f, 0.5f, 0.5f};
+    atlas.rects["fur_back"] = {0.5f, 0.0f, 0.5f, 0.5f};
+    std::vector<glm::mat4> mats;
+    evaluate(m, nullptr, mats);
+    ModelDrawList list;
+    appendModel(list, m, mats, glm::mat4(1.0f), m.slotColors, &atlas);
+    REQUIRE(list.draws.size() == 2);
+    // Hair plane: face 3 mirrored from face 2 (textured bit + rotation 2 + same UV rect).
+    const auto& hd = list.draws[0];
+    CHECK((hd.inst.texFlags & (1u << 2)) != 0u);
+    CHECK((hd.inst.texFlags & (1u << 3)) != 0u);
+    CHECK(((hd.inst.texFlags >> (8 + 2 * 3)) & 3u) == 2u);
+    CHECK(list.faceRects[hd.inst.texBase + 3] == list.faceRects[hd.inst.texBase + 2]);
+    // Ear plane: explicit face 3 texture kept distinct from face 2.
+    const auto& ed = list.draws[1];
+    CHECK(((ed.inst.texFlags >> (8 + 2 * 3)) & 3u) == 1u);
+    CHECK(list.faceRects[ed.inst.texBase + 3].x == doctest::Approx(0.5f));
+
+    // Picking a flat plane (size.y == 0) works from both sides and misses outside its quad.
+    CHECK(pickPrimitive(m, mats, {0.1f, 3.0f, 0.1f}, {0, -1, 0}) == 2);  // hits ear at y=2 first
+    CHECK(pickPrimitive(m, mats, {0.25f, 3.0f, 0.0f}, {0, -1, 0}) == 1); // misses ear (x in [-0.1,0.1]), hits mane
+    CHECK(pickPrimitive(m, mats, {0.0f, 0.0f, 0.0f}, {0, 1, 0}) == 1);   // hits mane from below (-Y side)
+    CHECK(pickPrimitive(m, mats, {0.5f, 3.0f, 0.0f}, {0, -1, 0}) == -1); // misses both
+}

@@ -406,3 +406,60 @@ TEST_CASE("Model icons: a portrait draws only the chosen nodes, with face images
     std::fill(only.begin(), only.end(), u8{0});
     CHECK(renderModelIcon(std::span<const IconPart>(&part, 1), kSize, IconView::Portrait).empty());
 }
+
+TEST_CASE("Model icons: a flat plane with an alpha-cutout texture renders cleanly from both sides")
+{
+    // A 16 x 16 cutout texture: top half transparent, bottom half solid red.
+    TileImage img{"cutout_hair", 16, 16, std::vector<u8>(16 * 16 * 4, 0)};
+    for (i32 y = 8; y < 16; ++y)
+        for (i32 x = 0; x < 16; ++x)
+        {
+            u8* p = &img.rgba[static_cast<size_t>((y * 16 + x) * 4)];
+            p[0] = 220;
+            p[1] = 40;
+            p[2] = 40;
+            p[3] = 255;
+        }
+    auto atlas = packModelTextures({img}, 256);
+    REQUIRE(atlas);
+
+    auto makePlane = [&](float pitchDeg)
+    {
+        Model m;
+        m.textures = {"cutout_hair"};
+        ModelNode root;
+        root.name = "root";
+        m.nodes.push_back(root);
+        ModelNode p;
+        p.name = "hair";
+        p.parent = 0;
+        p.primitive = Primitive::Plane;
+        p.size = {1.0f, 0.0f, 1.0f}; // flat plane (size.y == 0)
+        p.rotation = glm::angleAxis(glm::radians(pitchDeg), glm::vec3(1, 0, 0));
+        p.faceTexture[2] = {0, 0, {0, 0, 1, 1}}; // front only: back mirrors automatically
+        m.nodes.push_back(p);
+        return m;
+    };
+
+    constexpr i32 kSize = 32;
+    auto countRed = [&](const std::vector<u8>& px)
+    {
+        size_t n = 0;
+        for (size_t i = 0; i + 3 < px.size(); i += 4)
+            if (px[i + 3] >= 200 && px[i] > 100 && px[i + 1] < 80) ++n;
+        return n;
+    };
+
+    // Front (+Y) facing camera and flipped 180 degrees so Back (-Y) faces camera.
+    for (float pitch : {0.0f, 180.0f})
+    {
+        const Model m = makePlane(pitch);
+        IconPart part{&m, glm::mat4(1.0f), m.slotColors};
+        const auto px = renderModelIcon(std::span<const IconPart>(&part, 1), kSize, IconView::Object, &*atlas);
+        REQUIRE(px.size() == static_cast<size_t>(kSize * kSize * 4));
+        const size_t red = countRed(px);
+        CHECK(red > 40);
+        // Half the quad is cut out by alpha, so far less than the whole icon is opaque red.
+        CHECK(red < static_cast<size_t>(kSize * kSize / 2));
+    }
+}

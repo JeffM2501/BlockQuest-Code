@@ -42,8 +42,8 @@ struct PrimitiveMesh
 
 // Box: six quads. Wedge: a ramp, full height at -Z, nothing at +Z (the slope counts as +Y).
 // Cylinder: along y, `segments` sides. Sphere: `segments` around, segments / 2 rings. Plane: a
-// 1 x 1 quad in xz, both sides (+Y on top, -Y below). Curved surfaces use the face their normal
-// points at most.
+// 1 x 1 quad in xz, both sides (+Y front, -Y back) with matching UVs so alpha-cutout textures line
+// up on both sides. Curved surfaces use the face their normal points at most.
 PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments);
 u32 dominantFace(const glm::vec3& n);
 // The texture axes of a face seen from outside: u to the right, v down. Top: north is up.
@@ -77,9 +77,10 @@ std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std:
 // PNG (RGBA8, uncompressed deflate blocks) for the Editor's pixel painter.
 std::vector<u8> encodePng(i32 width, i32 height, std::span<const u8> rgba);
 
-// Ray against the unit box under `m`: the ray parameter where it enters, or a negative number.
+// Ray against the unit box or unit XZ plane under `m`: ray parameter where it enters, or negative.
 float rayUnitBox(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir);
-// The node whose primitive box (posed by `nodeMats`) the ray hits first, or -1. Editor picking.
+float rayUnitPlane(const glm::mat4& m, glm::vec3 origin, glm::vec3 dir);
+// The node whose primitive (posed by `nodeMats`) the ray hits first, or -1. Editor picking.
 i32 pickPrimitive(const Model& m, const std::vector<glm::mat4>& nodeMats, glm::vec3 origin, glm::vec3 dir);
 
 // ---- instances ----------------------------------------------------------------------------------

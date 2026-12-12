@@ -103,7 +103,8 @@ i32 ModelDocument::addNode(i32 parent, Primitive primitive, std::string_view nam
     n.name = uniqueName(name.empty() ? primitiveName(primitive) : name);
     n.parent = parent;
     n.primitive = primitive;
-    if (primitive != Primitive::None) n.size = glm::vec3(0.25f);
+    if (primitive == Primitive::Plane) n.size = glm::vec3(0.25f, 0.0f, 0.25f);
+    else if (primitive != Primitive::None) n.size = glm::vec3(0.25f);
     auto& m = edit("Add node");
     m.nodes.push_back(std::move(n));
     return static_cast<i32>(m.nodes.size() - 1);
@@ -173,6 +174,26 @@ i32 ModelDocument::mirror(i32 index)
         n.rotation = glm::quat(n.rotation.w, n.rotation.x, -n.rotation.y, -n.rotation.z);
         std::swap(n.faceColor[0], n.faceColor[1]);
         std::swap(n.faceTexture[0], n.faceTexture[1]);
+        if (n.primitive == Primitive::Plane)
+        {
+            // Reflecting across x = 0 flips the plane's local +X axis relative to the geometric
+            // mirror, so flip the corresponding UV axis on textured front/back faces.
+            for (size_t f : {2u, 3u})
+            {
+                auto& ft = n.faceTexture[f];
+                if (ft.texture < 0) continue;
+                if ((ft.rotation & 1u) == 0u)
+                {
+                    ft.uv.x += ft.uv.z;
+                    ft.uv.z = -ft.uv.z;
+                }
+                else
+                {
+                    ft.uv.y += ft.uv.w;
+                    ft.uv.w = -ft.uv.w;
+                }
+            }
+        }
     });
     if (first < 0) return -1;
     // Sockets on mirrored nodes come along with their side swapped.

@@ -109,6 +109,23 @@ TEST_CASE("Model document: duplicate and mirror copy a whole subtree")
     CHECK(validate(m).empty());
     CHECK(swapSideName("left_eye") == "right_eye");
     CHECK(swapSideName("torso") == "torso");
+
+    // A plane defaults flat (size.y == 0), and mirroring across X flips its texture UV so asymmetric
+    // hair/fur cards mirror cleanly.
+    const i32 hairL = d.addNode(0, Primitive::Plane, "cheek_fur_l");
+    CHECK(d.state().nodes[static_cast<size_t>(hairL)].size.y == doctest::Approx(0.0f));
+    const i32 tex = d.addTexture("creatures/wolf_mane");
+    ModelNode hn = d.state().nodes[static_cast<size_t>(hairL)];
+    hn.position = {-0.2f, 0.8f, -0.3f};
+    hn.faceTexture[2] = {static_cast<i16>(tex), 0, {0.0f, 0.0f, 1.0f, 1.0f}};
+    d.setNode(hairL, hn);
+    const i32 hairR = d.mirror(hairL);
+    REQUIRE(hairR >= 0);
+    const auto& mr = d.state().nodes[static_cast<size_t>(hairR)];
+    CHECK(mr.name == "cheek_fur_r");
+    CHECK(mr.position.x == doctest::Approx(0.2f));
+    CHECK(mr.faceTexture[2].uv.x == doctest::Approx(1.0f));
+    CHECK(mr.faceTexture[2].uv.z == doctest::Approx(-1.0f));
 }
 
 TEST_CASE("Model document: saving gives a file the runtime reader loads, with bounds")

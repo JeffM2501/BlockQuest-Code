@@ -73,12 +73,14 @@ private:
     // Pixel painter.
     std::string m_paintId;
     u32 m_paintColor = 0xC0A080FFu;
-    int m_paintTool = 0; // 0 pencil, 1 fill
+    int m_paintTool = 0; // 0 pencil, 1 fill, 2 eraser
     std::vector<u32> m_recent;
     std::vector<std::vector<u8>> m_paintUndo;
     bool m_stroke = false;
     char m_newTexName[48] = {};
-    int m_newTexSize = 16;
+    int m_newTexSize = 32;
+    bool m_newTexTransparent = true;
+    char m_texFilter[48] = {};
 };
 
 } // namespace bq::editor

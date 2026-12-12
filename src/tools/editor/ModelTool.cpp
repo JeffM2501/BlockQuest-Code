@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cctype>
 #include <cstring>
 #include <format>
 #include <fstream>
@@ -67,6 +68,7 @@ void EditorTextures::load(const std::filesystem::path& dir)
         {
             if (!e.is_regular_file() || e.path().extension() != ".png") continue;
             std::string id = std::filesystem::relative(e.path(), dir, ec).replace_extension().generic_string();
+            if (id.starts_with("layers/")) continue; // appearance layers aren't packed into ModelAtlas
             std::vector<u8> bytes;
             std::string err;
             if (!readFileBytes(e.path(), bytes)) continue;
@@ -260,7 +262,7 @@ void ModelTool::drawViewport(EditorContext& ctx)
     {
         const auto& n = m.nodes[static_cast<size_t>(selected)];
         if (n.primitive != model::Primitive::None)
-            wireBox(ctx, model::primitiveMatrix(n, mats[static_cast<size_t>(selected)]), IM_COL32(255, 220, 60, 255), 2.0f);
+            wirePrimitive(ctx, n.primitive, model::primitiveMatrix(n, mats[static_cast<size_t>(selected)]), IM_COL32(255, 220, 60, 255), 2.0f);
         const glm::vec3 p = glm::vec3(mats[static_cast<size_t>(selected)][3]);
         wireAabb(ctx, p - glm::vec3(0.02f), p + glm::vec3(0.02f), IM_COL32(255, 255, 255, 255), 2.0f);
         if (pivotMode) label(ctx, p, IM_COL32(255, 255, 255, 255), "pivot");
@@ -341,8 +343,10 @@ void ModelTool::drawTreeNode(const std::vector<std::vector<i32>>& children, i32 
 {
     const auto& n = doc.state().nodes[static_cast<size_t>(i)];
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
-    if (children[static_cast<size_t>(i)].empty()) flags |= ImGuiTreeNodeFlags_Leaf;
-    if (i == selected) flags |= ImGuiTreeNodeFlags_Selected;
+    const auto& sockets = doc.state().sockets;
+    const bool hasSockets = std::any_of(sockets.begin(), sockets.end(), [i](const model::Socket& s) { return s.node == i; });
+    if (children[static_cast<size_t>(i)].empty() && !hasSockets) flags |= ImGuiTreeNodeFlags_Leaf;
+    if (i == selected && selectedSocket < 0) flags |= ImGuiTreeNodeFlags_Selected;
     const std::string text = n.primitive == model::Primitive::None ? n.name : std::format("{}  ({})", n.name, model::primitiveName(n.primitive));
     const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i + 1)), flags, "%s", text.c_str());
     if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
@@ -368,6 +372,23 @@ void ModelTool::drawTreeNode(const std::vector<std::vector<i32>>& children, i32 
     }
     if (open)
     {
+        // Sockets hang off their node so they can be picked and edited from the tree.
+        for (size_t si = 0; si < sockets.size(); ++si)
+        {
+            if (sockets[si].node != i) continue;
+            ImGui::PushID(static_cast<int>(si) + 100000);
+            const std::string label = std::format("[socket] {}", sockets[si].name);
+            if (ImGui::TreeNodeEx("socket", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth |
+                                                (selectedSocket == static_cast<int>(si) ? ImGuiTreeNodeFlags_Selected : 0), "%s", label.c_str()))
+            {
+            }
+            if (ImGui::IsItemClicked())
+            {
+                selectedSocket = static_cast<int>(si);
+                selected = i;
+            }
+            ImGui::PopID();
+        }
         for (i32 c : children[static_cast<size_t>(i)]) drawTreeNode(children, c);
         ImGui::TreePop();
     }
@@ -484,12 +505,25 @@ void ModelTool::drawNode(EditorContext& ctx)
         int prim = static_cast<int>(n.primitive);
         if (ImGui::Combo("Primitive", &prim, "None\0Box\0Wedge\0Cylinder\0Sphere\0Plane\0"))
         {
-            n.primitive = static_cast<model::Primitive>(prim);
+            const auto next = static_cast<model::Primitive>(prim);
+            if (next == model::Primitive::Plane) n.size.y = 0.0f;
+            else if (n.primitive == model::Primitive::Plane && n.size.y < 1e-4f) n.size.y = 0.25f;
+            n.primitive = next;
             changed = true;
         }
         if (n.primitive != model::Primitive::None)
         {
-            if (ImGui::DragFloat3("Size", &n.size.x, 0.005f, 0.0f, 100.0f, "%.3f")) changed = true;
+            if (n.primitive == model::Primitive::Plane)
+            {
+                float xz[2] = {n.size.x, n.size.z};
+                if (ImGui::DragFloat2("Size (W, D)", xz, 0.005f, 0.0f, 100.0f, "%.3f"))
+                {
+                    n.size = {xz[0], 0.0f, xz[1]};
+                    changed = true;
+                }
+            }
+            else if (ImGui::DragFloat3("Size", &n.size.x, 0.005f, 0.0f, 100.0f, "%.3f"))
+                changed = true;
             breakWhenDone(doc);
             if (ImGui::DragFloat3("Offset", &n.offset.x, 0.005f, -100.0f, 100.0f, "%.3f")) changed = true;
             breakWhenDone(doc);
@@ -538,25 +572,35 @@ void ModelTool::drawFaces(EditorContext& ctx, model::ModelNode& n)
     if (!ImGui::CollapsingHeader("Faces: colours and textures")) return;
     const auto& m = doc.state();
     const u64 key = kKeyNode + static_cast<u64>(selected) * 64 + 8;
-    for (size_t f = 0; f < model::kFaceCount; ++f)
+    const bool isPlane = n.primitive == model::Primitive::Plane;
+    if (isPlane) ImGui::TextDisabled("Transparent pixels (alpha < 50%%) cut out. Back mirrors Front unless set.");
+    const std::array<size_t, 2> planeFaces = {2, 3};
+    const std::array<size_t, 6> allFaces = {0, 1, 2, 3, 4, 5};
+    const size_t* faces = isPlane ? planeFaces.data() : allFaces.data();
+    const size_t faceCount = isPlane ? planeFaces.size() : allFaces.size();
+    for (size_t fi = 0; fi < faceCount; ++fi)
     {
+        const size_t f = faces[fi];
         ImGui::PushID(static_cast<int>(f));
-        ImGui::SeparatorText(kFaceNames[f]);
+        const char* heading = isPlane ? (f == 2 ? "Front (+Y)" : "Back (-Y)") : kFaceNames[f];
+        ImGui::SeparatorText(heading);
         bool changed = false;
         if (n.slot == model::MaterialSlot::Fixed && colorEdit("Colour", n.faceColor[f])) changed = true;
         breakWhenDone(doc);
         auto& t = n.faceTexture[f];
-        const std::string current = t.texture >= 0 && static_cast<size_t>(t.texture) < m.textures.size() ? m.textures[static_cast<size_t>(t.texture)] : "(none)";
+        const bool mirrorBack = isPlane && f == 3 && t.texture < 0 && n.faceTexture[2].texture >= 0;
+        const std::string current = t.texture >= 0 && static_cast<size_t>(t.texture) < m.textures.size() ? m.textures[static_cast<size_t>(t.texture)] :
+                                                                                                           (mirrorBack ? "(same as front)" : "(none)");
         if (ImGui::BeginCombo("Texture", current.c_str()))
         {
-            if (ImGui::Selectable("(none)", t.texture < 0))
+            if (ImGui::Selectable(isPlane && f == 3 && n.faceTexture[2].texture >= 0 ? "(same as front)" : "(none)", t.texture < 0))
             {
                 t.texture = -1;
                 changed = true;
             }
             if (ctx.textures)
                 for (const auto& [id, img] : ctx.textures->images)
-                    if (ImGui::Selectable(id.c_str(), id == current))
+                    if (ImGui::Selectable(id.c_str(), t.texture >= 0 && id == current))
                     {
                         const i32 idx = doc.addTexture(id);
                         t.texture = static_cast<i16>(idx);
@@ -574,11 +618,35 @@ void ModelTool::drawFaces(EditorContext& ctx, model::ModelNode& n)
             }
             if (ImGui::DragFloat4("UV offset, scale", &t.uv.x, 0.01f, -4.0f, 4.0f, "%.3f")) changed = true;
             breakWhenDone(doc);
-            if (ImGui::SmallButton("Use on all faces"))
+            if (ImGui::SmallButton("Flip H"))
             {
-                const model::FaceTexture copy = t;
-                n.faceTexture.fill(copy);
+                t.uv.x += t.uv.z;
+                t.uv.z = -t.uv.z;
                 changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Flip V"))
+            {
+                t.uv.y += t.uv.w;
+                t.uv.w = -t.uv.w;
+                changed = true;
+            }
+            ImGui::SameLine();
+            if (ImGui::SmallButton("Reset UV"))
+            {
+                t.rotation = 0;
+                t.uv = {0, 0, 1, 1};
+                changed = true;
+            }
+            if (!isPlane)
+            {
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Use on all faces"))
+                {
+                    const model::FaceTexture copy = t;
+                    n.faceTexture.fill(copy);
+                    changed = true;
+                }
             }
         }
         if (changed) doc.setNode(selected, n, key + f);
@@ -756,8 +824,8 @@ void ModelTool::drawTextures(EditorContext& ctx)
     auto& tex = *ctx.textures;
     if (ImGui::Begin("Textures"))
     {
-        ImGui::TextDisabled("assets/textures/models: 16 x 16 or 32 x 32 PNGs.");
-        ImGui::SetNextItemWidth(140);
+        ImGui::TextDisabled("assets/textures/models: 16 x 16 or 32 x 32 PNGs (alpha < 50%% cuts out).");
+        ImGui::SetNextItemWidth(130);
         ImGui::InputTextWithHint("##new", "new texture id", m_newTexName, sizeof(m_newTexName));
         ImGui::SameLine();
         ImGui::RadioButton("16", &m_newTexSize, 16);
@@ -767,7 +835,8 @@ void ModelTool::drawTextures(EditorContext& ctx)
         ImGui::BeginDisabled(!m_newTexName[0] || tex.images.contains(m_newTexName));
         if (ImGui::Button("New"))
         {
-            TileImage img{m_newTexName, m_newTexSize, m_newTexSize, std::vector<u8>(static_cast<size_t>(m_newTexSize * m_newTexSize * 4), 255)};
+            const u8 fill = m_newTexTransparent ? 0u : 255u;
+            TileImage img{m_newTexName, m_newTexSize, m_newTexSize, std::vector<u8>(static_cast<size_t>(m_newTexSize * m_newTexSize * 4), fill)};
             tex.images[img.id] = img;
             tex.unsaved.insert(img.id);
             tex.dirty = true;
@@ -776,13 +845,33 @@ void ModelTool::drawTextures(EditorContext& ctx)
             m_newTexName[0] = 0;
         }
         ImGui::EndDisabled();
+        ImGui::Checkbox("Start transparent", &m_newTexTransparent);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reload from disk"))
+        {
+            tex.load(tex.folder);
+            m_paintUndo.clear();
+            ctx.status(std::format("Reloaded {} model textures", tex.images.size()));
+        }
+        ImGui::SetNextItemWidth(-1.0f);
+        ImGui::InputTextWithHint("##texfilter", "filter textures", m_texFilter, sizeof(m_texFilter));
         ImGui::Separator();
+        std::string flt = m_texFilter;
+        for (char& c : flt) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
         for (const auto& [id, img] : tex.images)
+        {
+            if (!flt.empty())
+            {
+                std::string low = id;
+                for (char& c : low) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+                if (low.find(flt) == std::string::npos) continue;
+            }
             if (ImGui::Selectable(std::format("{}{}  ({} px)", id, tex.unsaved.contains(id) ? " *" : "", img.width).c_str(), id == m_paintId))
             {
                 m_paintId = id;
                 m_paintUndo.clear();
             }
+        }
     }
     ImGui::End();
 }
@@ -807,7 +896,9 @@ void ModelTool::drawPainter(EditorContext& ctx)
         ImGui::SameLine();
         ImGui::RadioButton("Fill", &m_paintTool, 1);
         ImGui::SameLine();
-        ImGui::TextDisabled("right click: pick");
+        ImGui::RadioButton("Eraser", &m_paintTool, 2);
+        ImGui::SameLine();
+        ImGui::TextDisabled("RMB: pick");
         for (size_t i = 0; i < m_recent.size(); ++i)
         {
             if (i) ImGui::SameLine();
@@ -816,7 +907,7 @@ void ModelTool::drawPainter(EditorContext& ctx)
             ImGui::PopID();
         }
 
-        const float avail = std::max(64.0f, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 40.0f));
+        const float avail = std::max(64.0f, std::min(ImGui::GetContentRegionAvail().x, ImGui::GetContentRegionAvail().y - 58.0f));
         const float cell = std::floor(avail / static_cast<float>(img.width));
         const ImVec2 origin = ImGui::GetCursorScreenPos();
         const ImVec2 canvas(cell * static_cast<float>(img.width), cell * static_cast<float>(img.height));
@@ -842,6 +933,7 @@ void ModelTool::drawPainter(EditorContext& ctx)
                 u8* p = &img.rgba[static_cast<size_t>((y * img.width + x) * 4)];
                 const u8 want[4] = {static_cast<u8>(m_paintColor >> 24), static_cast<u8>(m_paintColor >> 16), static_cast<u8>(m_paintColor >> 8),
                     static_cast<u8>(m_paintColor)};
+                const u8 clearPx[4] = {0, 0, 0, 0};
                 if (ImGui::IsMouseClicked(ImGuiMouseButton_Right)) m_paintColor = (u32(p[0]) << 24) | (u32(p[1]) << 16) | (u32(p[2]) << 8) | p[3];
                 else if (ImGui::IsMouseDown(ImGuiMouseButton_Left))
                 {
@@ -850,14 +942,22 @@ void ModelTool::drawPainter(EditorContext& ctx)
                         m_paintUndo.push_back(img.rgba);
                         if (m_paintUndo.size() > 32) m_paintUndo.erase(m_paintUndo.begin());
                         m_stroke = true;
-                        std::erase(m_recent, m_paintColor);
-                        m_recent.insert(m_recent.begin(), m_paintColor);
-                        if (m_recent.size() > 10) m_recent.pop_back();
+                        if (m_paintTool != 2)
+                        {
+                            std::erase(m_recent, m_paintColor);
+                            m_recent.insert(m_recent.begin(), m_paintColor);
+                            if (m_recent.size() > 10) m_recent.pop_back();
+                        }
                     }
                     bool changed = false;
                     if (m_paintTool == 0 && std::memcmp(p, want, 4) != 0)
                     {
                         std::memcpy(p, want, 4);
+                        changed = true;
+                    }
+                    else if (m_paintTool == 2 && std::memcmp(p, clearPx, 4) != 0)
+                    {
+                        std::memcpy(p, clearPx, 4);
                         changed = true;
                     }
                     else if (m_paintTool == 1 && ImGui::IsMouseClicked(ImGuiMouseButton_Left) && std::memcmp(p, want, 4) != 0)
@@ -898,6 +998,15 @@ void ModelTool::drawPainter(EditorContext& ctx)
         }
         ImGui::EndDisabled();
         ImGui::SameLine();
+        if (ImGui::Button("Clear transparent"))
+        {
+            m_paintUndo.push_back(img.rgba);
+            if (m_paintUndo.size() > 32) m_paintUndo.erase(m_paintUndo.begin());
+            std::fill(img.rgba.begin(), img.rgba.end(), 0);
+            tex.unsaved.insert(m_paintId);
+            tex.dirty = true;
+        }
+        ImGui::SameLine();
         ImGui::BeginDisabled(!tex.unsaved.contains(m_paintId));
         if (ImGui::Button("Save texture"))
         {
@@ -905,8 +1014,26 @@ void ModelTool::drawPainter(EditorContext& ctx)
             ctx.status(err.empty() ? "Saved textures/models/" + m_paintId + ".png" : err);
         }
         ImGui::EndDisabled();
-        ImGui::SameLine();
-        ImGui::TextDisabled("(textures aren't part of the model's undo)");
+        if (selected >= 0 && doc.state().nodes[static_cast<size_t>(selected)].primitive != model::Primitive::None)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("Apply to selected"))
+            {
+                const i32 idx = doc.addTexture(m_paintId);
+                model::ModelNode n = doc.state().nodes[static_cast<size_t>(selected)];
+                if (n.primitive == model::Primitive::Plane)
+                {
+                    n.faceTexture[2].texture = static_cast<i16>(idx);
+                    n.faceTexture[3].texture = -1; // mirror front onto back
+                }
+                else
+                {
+                    for (auto& ft : n.faceTexture) ft.texture = static_cast<i16>(idx);
+                }
+                doc.setNode(selected, n);
+            }
+        }
+        ImGui::TextDisabled("Alpha < 50%% cuts out on models. (Textures aren't part of model undo.)");
     }
     ImGui::End();
     if (!open) m_paintId.clear();

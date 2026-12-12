@@ -295,10 +295,15 @@ weights. A node turns around its **pivot**, and its children follow.
      offset from the pivot.
 4. **Colour:** the Node panel gives each node a colour, or a **material slot** (below), per node or
    per face.
-5. **Face textures** (optional): the **Textures** panel lists `assets/textures/models/`. Make a new
-   16 × 16 or 32 × 32 texture there and paint it in the **Pixel painter**: pencil, fill, right-click
-   to pick a colour. The view updates as you paint. **Save PNG** writes the file. In the Node
-   panel's Faces section, pick the texture per face, with a rotation and UV offset and scale.
+5. **Face textures and alpha-cutout planes** (optional): the **Textures** panel lists
+   `assets/textures/models/` (with **Reload from disk** if you paint PNGs externally). Make a new
+   16 × 16 or 32 × 32 texture there — tick **Start transparent** for hair, fur or leaf cards — and
+   paint it in the **Pixel painter**: pencil, fill, eraser, clear transparent, right-click to pick a
+   colour. Pixels with alpha under 50 % are cut out. The view updates as you paint; **Apply to
+   selected** puts the texture on the selected node, and **Save texture** writes the PNG. For a
+   `plane`, setting **Front (+Y)** automatically mirrors the cutout onto **Back (-Y)** with aligned
+   UVs unless you assign a separate back texture. In the Node panel's Faces section, you can also
+   rotate, flip or adjust UV offset and scale per face.
 6. **Sockets:** select a node, then add a socket in the **Sockets** panel. Move it with the gizmo.
    **Preview** loads a gear model onto it, such as a sword in `hand_r`.
 7. **Node sets:** the **Node sets** panel makes a set from a node and its children. Animations use

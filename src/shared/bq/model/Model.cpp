@@ -141,9 +141,12 @@ void computeBounds(Model& m)
     {
         if (m.nodes[i].primitive == Primitive::None) continue;
         const glm::mat4 pm = primitiveMatrix(m.nodes[i], mats[i]);
-        for (int c = 0; c < 8; ++c)
+        const bool flat = m.nodes[i].primitive == Primitive::Plane;
+        const int count = flat ? 4 : 8;
+        for (int c = 0; c < count; ++c)
         {
-            const glm::vec3 corner((c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f);
+            const glm::vec3 corner = flat ? glm::vec3((c & 1) ? 0.5f : -0.5f, 0.0f, (c & 2) ? 0.5f : -0.5f) :
+                                            glm::vec3((c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f);
             const glm::vec3 p = glm::vec3(pm * glm::vec4(corner, 1.0f));
             lo = any ? glm::min(lo, p) : p;
             hi = any ? glm::max(hi, p) : p;
