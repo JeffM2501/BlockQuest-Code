@@ -280,6 +280,13 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.script = a.value("script", std::string());
             d.color = color(a, "color", d.color);
             d.anim = a.value("anim", std::string());
+            d.effect = a.value("effect", std::string());
+            d.breakOnDamage = a.value("breaks_on_damage", false);
+            if (!d.effect.empty() && (d.effect != "recall" || d.kind != AbilityKind::Self))
+            {
+                err("ability " + d.id + ": effect must be \"recall\", on a self ability");
+                continue;
+            }
             if (d.cost < 0 || d.cooldown < 0 || d.castTime < 0 || d.channel < 0 || d.range <= 0 || d.range > 60)
             {
                 err("ability " + d.id + ": cost, cooldown and cast times must be >= 0 and range 0..60 m");
@@ -314,6 +321,10 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.name = c.value("name", d.id);
             d.dummy = c.value("dummy", false);
             d.npc = c.value("npc", false);
+            d.binds = c.value("binds", false);
+            if (d.binds && !d.npc) err("creature " + d.id + ": binds needs npc");
+            d.caravan = c.value("caravan", false);
+            if (d.caravan && !d.npc) err("creature " + d.id + ": caravan needs npc");
             d.health = c.value("health", d.health);
             d.armor = c.value("armor", 0.0);
             d.ward = c.value("ward", 0.0);

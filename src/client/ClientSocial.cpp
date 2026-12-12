@@ -129,6 +129,43 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::MapState: // Stage 10: what the world map may show
+            if (auto m = net::decodeMapState(p)) g.worldMap.apply(*m);
+            return true;
+        case net::MessageType::SkillState: // Stage 10: skills (docs/SKILLS.md)
+            if (auto m = net::decodeSkillState(p))
+            {
+                const SkillDatabase& db = m_content.skills;
+                if (m->full) g.skills.clear();
+                for (const auto& s : m->skills)
+                {
+                    const int before = g.skills.level(db, s.skill);
+                    g.skills.set(s.skill, s.xp);
+                    const SkillDef* d = db.find(s.skill);
+                    if (!m->full && g.haveSkills && d && g.skills.level(db, s.skill) > before)
+                        toast(std::format("{} {}", d->name, g.skills.level(db, s.skill)), false);
+                }
+                g.haveSkills = true;
+            }
+            return true;
+        case net::MessageType::RecipeState: // Stage 10: learned recipes (docs/SKILLS.md#known-recipes)
+            if (auto m = net::decodeRecipeState(p))
+            {
+                if (m->full) g.recipes.clear();
+                g.recipes.insert(m->recipes.begin(), m->recipes.end());
+            }
+            return true;
+        case net::MessageType::CaravanState: // Stage 10 (ui/TravelUi.cpp)
+            if (auto m = net::decodeCaravanState(p))
+            {
+                if (m->master == 0) g.caravan.reset();
+                else
+                {
+                    g.caravan = std::move(*m);
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::BankState: // Stage 9 (ui/BankUi.cpp)
             if (auto m = net::decodeBankState(p))
             {
@@ -196,10 +233,10 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
         case net::MessageType::QuestOffer:
             if (auto m = net::decodeQuestOffer(p))
             {
-                if (m->entries.empty()) g.questOffer.reset();
+                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan) g.questOffer.reset(); // an empty offer closes the dialog
                 else
                 {
-                    g.questPick = m->entries.front().quest;
+                    g.questPick = m->entries.empty() ? std::string() : m->entries.front().quest; // Stage 10: a binder may have no quests
                     g.questOffer = std::move(*m);
                     g.vendor.reset(); // one window at a time with the giver
                     sfx("quest.offer");

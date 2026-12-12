@@ -25,7 +25,7 @@ net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { retur
 const StackItemDef* consumableAt(const Inventory& inv, const ItemDatabase& db, int slot, const ItemStack** stack = nullptr)
 {
     const auto* st = Inventory::isBag(slot) ? std::get_if<ItemStack>(&inv.at(slot)) : nullptr;
-    if (!st || !st->variant.empty() || st->count == 0) return nullptr;
+    if (!st || st->count == 0 || (!st->variant.empty() && db.part(st->item))) return nullptr; // Stage 10: consumables may carry an add-in variant
     const StackItemDef* d = db.item(st->item);
     if (!d || !d->consumable) return nullptr;
     if (stack) *stack = st;
@@ -59,6 +59,7 @@ std::optional<net::ActionResult> GameServer::useConsumable(Player& p, const net:
     const Combatant* me = combatantOf(p.id);
     p.use = {};
     p.use.item = d->id;
+    p.use.variant = std::get<ItemStack>(p.inv.at(slot)).variant;
     p.use.slot = slot;
     p.use.from = p.sim.state.position;
     p.use.health = me->vitals.health;
@@ -80,16 +81,16 @@ std::string GameServer::finishConsumable(Player& p)
     if (!d || !d->consumable || !me || !me->alive()) return "You can't do that now";
     // Take one: from the slot it was used from if it is still there (the bag may have moved).
     const ItemStack* st = nullptr;
-    if (consumableAt(p.inv, m_content.items, p.use.slot, &st) == d)
+    if (consumableAt(p.inv, m_content.items, p.use.slot, &st) == d && st->variant == p.use.variant)
     {
         ItemStack left = *st;
         --left.count;
         p.inv.set(p.use.slot, left.count ? SlotContent{left} : SlotContent{});
     }
-    else if (!p.inv.take(d->id, "", 1))
-        return "You don't have " + d->name + " any more";
+    else if (!p.inv.take(d->id, p.use.variant, 1))
+        return "You don't have " + m_content.items.displayName(d->id, p.use.variant) + " any more";
 
-    const ConsumableDef& c = *d->consumable;
+    const ConsumableDef c = m_content.items.consumable(*d, p.use.variant); // with the variant's bonuses (Stage 10)
     if (c.cooldown > 0.0)
     {
         p.itemCooldownUntil[c.cooldownGroup] = {m_now + c.cooldown, c.cooldown};

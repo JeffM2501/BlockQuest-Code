@@ -9,6 +9,7 @@
 #include "bq/core/Log.h"
 #include "bq/sim/GameServer.h"
 #include "bq/ui/SoftRaster.h"
+#include "bq/worldgen/WorldPreview.h"
 #include "ui/UiHelpers.h"
 
 #include <SDL3/SDL.h>
@@ -20,6 +21,7 @@
 #include <cmath>
 #include <fstream>
 #include <set>
+#include <tuple>
 #include <sstream>
 #include <thread>
 
@@ -92,6 +94,11 @@ void ClientApp::initGameUi()
             if (m_uiScaleOverride <= 0.0f && j.contains("scale")) m_uiScaleOverride = j["scale"].get<float>();
             m_map.shown = j.value("minimap", true);
             m_map.zoom = j.value("minimap_zoom", 0);
+            m_worldMap.zoom = j.value("worldmap_zoom", 1);
+            m_worldMap.pins.clear();
+            if (const auto pins = j.value("map_pins", nlohmann::json::object()); pins.contains(m_playerName) && pins[m_playerName].is_array())
+                for (const auto& p : pins[m_playerName])
+                    if (p.is_array() && p.size() == 2 && p[0].is_number() && p[1].is_number()) m_worldMap.pins.push_back({p[0].get<float>(), p[1].get<float>()});
         }
     }
     bindGameUi();
@@ -112,7 +119,20 @@ void ClientApp::saveUiLayout()
     if (m_uiScaleOverride > 0.0f) j["scale"] = m_uiScaleOverride;
     j["minimap"] = m_map.shown;
     j["minimap_zoom"] = m_map.zoom;
+    j["worldmap_zoom"] = m_worldMap.zoom;
     const auto path = layoutFile(m_assets.paths.cacheRoot);
+    // World map pins are per character: keep the other characters' pins from the file.
+    nlohmann::json pins = nlohmann::json::object();
+    if (std::ifstream f(path); f)
+        if (const auto old = nlohmann::json::parse(f, nullptr, false); old.is_object() && old.contains("map_pins") && old["map_pins"].is_object())
+            pins = old["map_pins"];
+    if (m_worldMap.pins.empty()) pins.erase(m_playerName);
+    else
+    {
+        auto& mine = pins[m_playerName] = nlohmann::json::array();
+        for (const auto& p : m_worldMap.pins) mine.push_back({p.x, p.z});
+    }
+    if (!pins.empty()) j["map_pins"] = pins;
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream(path) << j.dump(2);
@@ -134,6 +154,7 @@ bool ClientApp::routeUiEvent(const SDL_Event& ev)
     if (m_imguiReady && ImGui::GetIO().WantCaptureMouse && (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_WHEEL))
         return false; // a Dev window is on top
     const float d = SDL_GetWindowPixelDensity(m_window);
+    if (worldMapEvent(ev, d)) return true; // panning, zooming and pins on the world map
     switch (ev.type)
     {
         case SDL_EVENT_MOUSE_MOTION:
@@ -218,12 +239,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateSocialUi(view, t);
         updateQuestUi();
         updateMinimap(t);
+        updateWorldMap(t);
+        updateTravelUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "quests", "quest_tracker"})
+                 "party_invite", "duel", "player", "menu", "quest", "quests", "quest_tracker", "worldmap", "travel"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -250,6 +273,8 @@ void ClientApp::bindGameUi()
     bindSocialUi();
     bindQuestUi();
     bindMinimap();
+    bindWorldMap();
+    bindTravelUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -359,6 +384,11 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     cs.gold = 1234;
     m_game.character = cs;
     for (const auto& s : sim::demoStarterKit()) m_game.inv.add(s, m_content.items);
+    // Stage 10 skills: a few levels in, one recipe learned (the skills and crafting_parts shots).
+    const SkillDatabase& sdb = m_content.skills;
+    for (const auto& [id, level, extra] : std::vector<std::tuple<std::string, int, u64>>{{"mining", 4, 40}, {"woodcutting", 2, 12}, {"smithing", 3, 70}, {"carpentry", 5, 3}, {"alchemy", 1, 30}})
+        m_game.skills.set(id, sdb.xpForLevel(level) + extra);
+    m_game.recipes = {"brew_mana"};
     // Gear worn and carried, so the slots show their model pictures (Stage 7).
     auto gear = [](const char* id, std::vector<GearPartInstance> parts)
     {
@@ -434,11 +464,16 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
         {"character", {"character"}},
+        {"skills", {"character"}},
+        {"crafting_parts", {"crafting"}},
+        {"crafting_addins", {"crafting"}},
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
         {"bank", {"bank", "inventory"}},
         {"quest", {"quest"}},
         {"quests", {"quests"}},
+        {"worldmap", {"worldmap"}},
+        {"travel", {"travel"}},
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -449,6 +484,15 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
         m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
+        m_uiCache.charTab = name == "skills" ? "skills" : "character"; // Stage 10
+        m_uiCache.craftTab = name == "crafting_parts" ? "parts" : "refine";
+        if (name == "crafting_addins") m_game.addIns["brew_healing"] = {"ruby"}; // one of two chosen
+        else m_game.addIns.clear();
+        if (name == "crafting_parts")
+        {
+            m_game.partId = "blade";
+            m_game.materialId = "gravesteel";
+        }
         if (name == "social")
         {
             net::TradeState ts;
@@ -491,6 +535,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.quests = QuestLog{};
         for (const auto& [id, progress] : std::vector<std::pair<std::string, std::vector<u32>>>{{"the_bandits_orders", {1}}, {"rest_for_the_restless", {3}}})
             if (m_content.quests.find(id)) m_game.quests.active.push_back({id, progress});
+        if (name == "worldmap" && m_content.quests.find("into_the_crypt")) m_game.quests.active.push_back({"into_the_crypt", {0, 0}}); // crypts marked
         m_game.questOffer.reset();
         if (name == "quest" && m_content.quests.find("wolves_at_the_gate"))
         {
@@ -503,6 +548,47 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.questPick = "wolves_at_the_gate";
         }
         m_game.showQuests = name == "quests";
+        m_worldMap.shown = name == "worldmap";
+        m_game.caravan.reset();
+        if (name == "travel")
+        { // a Caravan Master's list: three towns, nearest first
+            net::CaravanState c;
+            c.master = 9;
+            c.from = "Heatherworth";
+            c.destinations = {{{1, 0}, "Ashford", 9, 380}, {{-1, 2}, "Millbrook Cross", 21, 1640}, {{4, -3}, "Stonereach Hold", 250, 26400}};
+            m_game.caravan = c;
+        }
+        if (name == "worldmap" && m_world)
+        { // explored ground around the origin and the nearest town (visited), a bind point and two pins
+            net::MapState ms;
+            ms.full = true;
+            Exploration ex;
+            for (float x = -700.0f; x <= 700.0f; x += 48.0f)
+                for (float z = -450.0f; z <= 450.0f; z += 48.0f)
+                    if ((x * x) / (700.0f * 700.0f) + (z * z) / (450.0f * 450.0f) <= 1.0f) ex.reveal(x, z);
+            const auto towns = townsAround(m_world->generator(), 0, 0, 2048);
+            const TownPlan* near = nullptr;
+            for (const auto& t : towns)
+                if (t && (!near || std::hypot(t->site.centerX, t->site.centerZ) < std::hypot(near->site.centerX, near->site.centerZ))) near = t.get();
+            if (near)
+            {
+                ex.reveal(static_cast<float>(near->site.centerX), static_cast<float>(near->site.centerZ), 300.0f);
+                for (float f = 0.0f; f <= 1.0f; f += 0.05f) ex.reveal(near->site.centerX * f, near->site.centerZ * f); // the way there
+                ms.towns = {{near->site.regionX, near->site.regionZ}};
+                ms.hasBind = true;
+                ms.bindX = static_cast<f32>(near->site.centerX) + 50.0f; // (clear of the town's marker)
+                ms.bindZ = static_cast<f32>(near->site.centerZ) - 40.0f;
+                ms.bindName = near->site.name;
+            }
+            for (const MapCell& c : ex.cells()) ms.cells.push_back(c);
+            m_game.worldMap = {};
+            m_game.worldMap.apply(ms);
+            m_worldMap.pins = {{180.0f, -140.0f}, {-320.0f, 210.0f}};
+            m_worldMap.zoom = 2;
+            m_worldMap.follow = true;
+            m_worldMap.queueDirty = true;
+            for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
+        }
         m_game.questSel = name == "quests" ? "rest_for_the_restless" : "";
         for (int pass = 0; pass < 2; ++pass) // the second pass sees the first one's layout
         {
@@ -515,10 +601,23 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateSocialUi(view, 1.0);
             updateQuestUi();
             updateMinimap(30.0 + pass);
+            updateWorldMap(30.0 + pass);
+            updateTravelUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);
             m_ui.layout();
+            // The add-ins shot scrolls the recipe list to the healing potion's card (after the
+            // first pass has laid it out).
+            if (name == "crafting_addins" && pass == 0)
+                if (ui::Node* r = m_ui.screen("crafting"); r && r->find("craft.body") && !r->find("craft.body")->children.empty())
+                {
+                    ui::Node& list = *r->find("craft.body")->children.front();
+                    const RecipeDef* heal = m_content.items.recipe("brew_healing");
+                    for (const auto& card : list.children)
+                        if (heal && !card->children.empty() && !card->children.front()->children.empty() && card->children.front()->children.front()->text == heal->name)
+                            list.scrollY = card->rect.y - list.rect.y - 4.0f;
+                }
             m_ui.draw(m_uiDraw, 1.0);
         }
         // --ui-dump DIR: each screen's bound tree as JSON, the Editor's sample data. A screen is

@@ -2,8 +2,9 @@
 
 Voxel multiplayer RPG (C++20, SDL3 + SDL_GPU, ENet, Lua 5.4). Authoritative dedicated server,
 predictive client, up to 128 players per world, and an Editor for stamps, models and animations.
-**Stages 0-9 are done** (Stage 9: consumables, cooking and alchemy, a personal bank and gear durability;
-its play test is still to run);
+**Stages 0-10 are done** (Stage 10: the world map, bind points, recall, caravans, gathering and
+crafting skills, shared nodes, recipe scrolls and add-ins; its play test is still to run, as is
+Stage 9's);
 each stage's log is in [docs/stages](docs/stages).
 
 ## Workspace

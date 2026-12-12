@@ -127,6 +127,8 @@ struct AbilityDef
     std::string script;          // Lua hooks: canCast, onCast, onHit, modifyDamage
     u32 color = 0xCCCCCCFF;
     std::string anim;            // Stage 7: the clip casters play ("" = attack, shoot or cast by kind)
+    std::string effect;          // Stage 10: a built-in effect on completion ("recall": to the bind point); self abilities only
+    bool breakOnDamage = false;  // Stage 10: taking damage interrupts the cast
 };
 
 struct CreatureDef
@@ -168,6 +170,8 @@ struct CreatureDef
     double patrolRadius = 0.0;    // wander around home when idle
     bool elite = false, boss = false;
     bool npc = false;             // Stage 6A: townsfolk (vendors): no AI, nobody's enemy, can't be hurt
+    bool binds = false;           // Stage 10: an npc players bind their respawn point at (innkeepers, priests)
+    bool caravan = false;         // Stage 10: a Caravan Master (npc): travel to visited towns for gold
     // Stage 7 (docs/MODELS_AND_ANIMATION.md): how clients draw it. `size` stays the hitbox and
     // the box drawn when there is no model.
     std::string model;               // assets:/models/<model>.bqmodel ("" = boxes)

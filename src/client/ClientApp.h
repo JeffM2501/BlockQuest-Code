@@ -12,6 +12,8 @@
 #include "bq/net/ClientConnection.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
+#include "bq/net/MapMessages.h"
+#include "bq/net/SkillMessages.h"
 #include "bq/net/QuestMessages.h"
 #include "bq/net/RealmGate.h"
 #include "bq/net/SocialMessages.h"
@@ -24,6 +26,7 @@
 #include "bq/vfs/FileWatcher.h"
 #include "bq/worldgen/StampPlacer.h"
 #include "bq/ui/Minimap.h"
+#include "bq/ui/WorldMapTiles.h"
 #include "bq/ui/Ui.h"
 #include "gpu/Renderer.h"
 #include "gpu/VideoMemory.h"
@@ -32,6 +35,8 @@
 #include <array>
 #include <deque>
 #include <functional>
+#include <map>
+#include <set>
 #include <memory>
 #include <optional>
 #include <unordered_map>
@@ -167,7 +172,7 @@ private:
     void onGameplayMouse(int button);
     std::vector<std::string> describeSlot(const SlotContent& c);
     // What a consumable does, for tooltips ("  Restores 60 health", "  Cooldown 30 s (potion)").
-    std::vector<std::string> consumableLines(const StackItemDef& d) const;
+    std::vector<std::string> consumableLines(const StackItemDef& d, const std::string& variant = {}) const;
     double itemCooldownLeft(const StackItemDef& d, double* total = nullptr) const; // 0 = ready
     bool stationNearby(const std::string& block) const;
     void onGameplayKey(int key);
@@ -228,6 +233,7 @@ private:
     void updateCraftingUi();
     void bindCharacterUi();
     void updateCharacterUi();
+    void buildSkillsTab(ui::Node& body); // Stage 10: the character window's Skills tab (ui/CharacterUi.cpp)
     void bindDungeonUi();
     void updateDungeonUi(const FrameView& view, double t);
     // The minimap (client/ui/MinimapUi.cpp).
@@ -237,6 +243,15 @@ private:
     void setMapBlockColors(const AtlasLayout& atlas, const std::vector<BlockDef>& defs);
     ui::MapTile paintMapTile(const ColumnData& col, const ColumnData* west, const ColumnData* north, i32 ceiling) const;
     void drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r);
+    // The world map window (ui/WorldMapUi.cpp; docs/WORLD_MAP_AND_TRAVEL.md#the-world-map).
+    void bindWorldMap();
+    void bindTravelUi();
+    void updateTravelUi();
+    void updateWorldMap(double t);
+    void toggleWorldMap();
+    bool worldMapEvent(const SDL_Event& ev, float density); // true: the map used it
+    void drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r);
+    const WorldGenerator* worldMapGenerator();
     void bindSocialUi();
     void updateSocialUi(const FrameView& view, double t);
     // The bank window (ui/BankUi.cpp; Stage 9).
@@ -465,6 +480,7 @@ private:
         bool showActions = false;         // Actions window (K)
         // Crafting selections.
         std::string partId, materialId, gearId;
+        std::map<std::string, std::set<std::string>> addIns; // Stage 10: add-ins chosen per recipe in the crafting window
         std::vector<int> assembleSlots;
         int selectedGear = -1, selectedRune = -1;
         double nextStationScan = 0.0;
@@ -535,6 +551,11 @@ private:
         std::optional<net::VendorStock> vendor;
         int vendorTab = 0;
         std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
+        std::optional<net::CaravanState> caravan; // Stage 10: the open travel window (ui/TravelUi.cpp)
+        SkillSet skills;                    // Stage 10: gathering and crafting skills (docs/SKILLS.md)
+        bool haveSkills = false;            // the full SkillState arrived
+        std::set<std::string> recipes;      // Stage 10: recipes learned from scrolls (RecipeState); basic ones aren't listed
+        net::MapView worldMap;            // Stage 10: explored cells, visited towns, bind point (the world map)
         int bankTab = 0;
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
@@ -603,6 +624,7 @@ private:
         double chatTickAt = 0.0;  // when chatOpen last moved
         u32 partyVersion = 0;
         std::string craftTab = "refine";
+        std::string charTab = "character"; // or "skills" (Stage 10)
         int craftSel = -1;
         std::string questDialogKey, questLogKey, questTrackerKey;
     } m_uiCache;
@@ -632,6 +654,36 @@ private:
         u64 townRegion = ~0ull;        // town region of the square the player was last in
         double townBanner = 0.0;       // the banner shows until then
     } m_map;
+    struct WorldMapWindow
+    {
+        bool shown = false, follow = true, dragging = false;
+        int zoom = 1;                  // index into kZooms (metres per pixel)
+        float cx = 0.0f, cz = 0.0f;    // world x / z at the centre
+        glm::vec2 dragFrom{0.0f};
+        float dragCx = 0.0f, dragCz = 0.0f;
+        ui::Rect imageRect;            // where the image was last drawn (logical pixels)
+        ui::WorldMapTiles tiles;
+        std::vector<MapCell> queue;    // explored cells still to paint, the nearest last
+        bool queueDirty = true, dirty = true, atlasWarned = false;
+        size_t exploredSeen = ~size_t(0);
+        std::vector<u8> pixels;
+        double nextCompose = 0.0;
+        const WorldGenerator* gen = nullptr;
+        u64 worldResets = 0;
+        std::vector<glm::vec2> portals; // dungeon portal centres around portalsAt (the minimap's placements query)
+        glm::ivec3 portalsAt{INT32_MIN};  // x, z bucket and zoom they were gathered for
+        struct Place
+        {
+            glm::vec2 at{0.0f};
+            std::string id;               // stamp id, or town type id for a town's square
+        };
+        std::vector<Place> places;        // POIs, town parts and town squares there (quest visits)
+        struct Pin
+        {
+            float x = 0.0f, z = 0.0f;
+        };
+        std::vector<Pin> pins;         // saved per character with the UI layout
+    } m_worldMap;
 };
 
 } // namespace bq::client

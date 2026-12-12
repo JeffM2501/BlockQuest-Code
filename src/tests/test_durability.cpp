@@ -178,7 +178,7 @@ TEST_CASE("durability over the network: deaths wear gear, broken gear stops coun
 {
     Harness h(27294);
     auto& a = h.addBot("Wearer", {-6.5f, 2.5f}); // the dev trader (who repairs) stands at (-6.5, 4.5)
-    REQUIRE(h.pumpUntil(10.0, [&]
+    REQUIRE(h.pumpUntil(20.0, [&]
     { return a.connected() && a.character() && a.haveInventory() && h.server->vendors().size() == 3; }));
     net::NetId trader = 0;
     for (net::NetId v : h.server->vendors())

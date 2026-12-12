@@ -150,6 +150,8 @@ void GameServer::finishGather(Player& p)
     const std::string tool = equippedTool(p.inv, db);
     std::string got;
     bool full = false;
+    // Stage 10 perk: a skilled hand sometimes gets one more of the first drop it gets.
+    bool bonus = rollPerk(m_content.skills.yieldChance(skillAbove(p, def.gather->skill, def.gather->minLevel)));
     for (const auto& d : def.gather->drops)
     {
         if (d.chance < 1.0f && static_cast<float>(rollCount(0, 9999)) / 10000.0f >= d.chance) continue;
@@ -164,19 +166,38 @@ void GameServer::finishGather(Player& p)
                     if (const AffixDef* ad = db.affix(a); ad && !ad->script.empty()) m_scripts->callHook(ad->script, "onGather", ctx, values);
             }
         }
-        const u32 count = static_cast<u32>(std::clamp(std::lround(values["count"]), 0l, 64l));
+        u32 count = static_cast<u32>(std::clamp(std::lround(values["count"]), 0l, 64l));
         if (count == 0) continue;
+        if (bonus && count < 64) ++count, bonus = false;
         const u32 left = p.inv.add({d.item, {}, count}, db);
         full |= left > 0;
         if (count > left) got += (got.empty() ? "+" : ", +") + std::to_string(count - left) + " " + db.displayName(d.item);
         m_events.emit(GameEvent::OnItemGathered, {{"player", static_cast<double>(p.id)}, {"item", d.item}, {"count", static_cast<double>(count - left)}, {"node", def.name}, {"x", static_cast<double>(g.cell.x)}, {"y", static_cast<double>(g.cell.y)}, {"z", static_cast<double>(g.cell.z)}});
         questProgress(p, ObjectiveKind::Gather, d.item, count - left);
     }
+    awardSkill(p, def.gather->skill, def.gather->xp, def.gather->minLevel); // Stage 10 (docs/SKILLS.md)
     const auto depletedId = m_content.blockRegistry.find(def.gather->depleted);
     const Voxel depleted = depletedId && *depletedId != 0 ? Voxel::make(*depletedId) : Voxel::air();
     Realm& realm = realmOf(p);
-    editVoxel(realm, g.cell, depleted);
-    if (def.gather->regrowSeconds > 0.0f) realm.timers.push_back({g.cell, depleted, g.node, m_now + def.gather->regrowSeconds * m_cfg.timerScale});
+    // Stage 10 (docs/SKILLS.md#shared-nodes): the first harvest leaves the node standing for
+    // everyone else for a while; a Timer turns it into its depleted block, and then it regrows.
+    const float shared = def.gather->sharedSeconds >= 0.0f ? def.gather->sharedSeconds : m_content.config.gathering.sharedSeconds;
+    if (shared > 0.0f)
+    {
+        auto& sn = realm.shared[packCell(g.cell)];
+        if (sn.node != g.node || m_now >= sn.expires) // first pull (or what was there before is gone)
+        {
+            sn = {g.node, m_now + shared * m_cfg.timerScale, {}};
+            realm.timers.push_back({g.cell, g.node, depleted, sn.expires});
+            if (realm.overworld()) m_timersDirty = true;
+        }
+        sn.harvested.push_back(p.account);
+    }
+    else
+    {
+        editVoxel(realm, g.cell, depleted);
+        if (def.gather->regrowSeconds > 0.0f) realm.timers.push_back({g.cell, depleted, g.node, m_now + def.gather->regrowSeconds * m_cfg.timerScale});
+    }
     if (full) got += (got.empty() ? "" : " - ") + std::string("bag full");
     const auto& c = g.cell;
     m_host.send(p.clientId, net::Channel::Control,
@@ -238,7 +259,7 @@ void GameServer::tickWorldGameplay(double now)
     {
         auto& g = p.gather;
         if (!g.active) continue;
-        if (realmOf(p).world->voxelAt(g.cell.x, g.cell.y, g.cell.z) != g.node) cancelGather(p, "Someone else got there first");
+        if (realmOf(p).world->voxelAt(g.cell.x, g.cell.y, g.cell.z) != g.node) cancelGather(p, "It's gone");
         else if (glm::length(p.sim.state.position - g.from) > kGatherLeash) cancelGather(p, "Moved away");
         else if (now - g.start >= g.duration) finishGather(p);
     }
@@ -269,8 +290,20 @@ void GameServer::tickWorldGameplay(double now)
                 continue;
             }
             if (r->world->loaded(col) && (here == t.from || spill)) editVoxel(*r, t.cell, t.to);
+            // A shared node running out (node -> its depleted block) starts to regrow now.
+            const Timer done = t;
             timers[i] = timers.back();
             timers.pop_back();
+            if (const auto& from = m_content.blockRegistry.def(done.from.material()); from.gather && !done.from.isEmpty())
+            {
+                const auto dep = m_content.blockRegistry.find(from.gather->depleted);
+                const Voxel depleted = dep && *dep != 0 ? Voxel::make(*dep) : Voxel::air();
+                if (done.to == depleted)
+                {
+                    r->shared.erase(packCell(done.cell));
+                    if (from.gather->regrowSeconds > 0.0f) timers.push_back({done.cell, depleted, done.from, now + from.gather->regrowSeconds * m_cfg.timerScale});
+                }
+            }
         }
     }
 }
@@ -309,8 +342,17 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             const std::string tool = equippedTool(p.inv, db);
             const bool rightTool = !def.gather->tool.empty() && tool == def.gather->tool;
             if (def.gather->toolRequired && !rightTool) return fail(a, "Needs " + toolName(def.gather->tool));
+            if (auto it = realm.shared.find(packCell(cell)); it != realm.shared.end()) // Stage 10 (docs/SKILLS.md#shared-nodes)
+            {
+                if (it->second.node != v || m_now >= it->second.expires)
+                    realm.shared.erase(it); // stale: the block changed since
+                else if (std::find(it->second.harvested.begin(), it->second.harvested.end(), p.account) != it->second.harvested.end())
+                    return fail(a, "You already harvested this; it is left for others");
+            }
+            if (auto e = skillGate(p, def.gather->skill, def.gather->minLevel); !e.empty()) return fail(a, e); // Stage 10 (docs/SKILLS.md)
             const double speed = std::max(0.1, p.stats.contains("gather_speed") ? p.stats.at("gather_speed") : 1.0);
-            std::map<std::string, double> values{{"seconds", def.gather->seconds / speed * (rightTool ? 0.5 : 1.0)}};
+            const double skilled = 1.0 - m_content.skills.speedBonus(skillAbove(p, def.gather->skill, def.gather->minLevel));
+            std::map<std::string, double> values{{"seconds", def.gather->seconds / speed * (rightTool ? 0.5 : 1.0) * skilled}};
             if (m_scripts)
             {
                 const script::ScriptTable ctx{{"player", static_cast<double>(p.id)}, {"item", def.gather->drops.front().item}, {"node", def.name}, {"tool", tool}};
@@ -446,9 +488,11 @@ void GameServer::flushWorld()
     Realm& r = *m_realms.at(kOverworld);
     const bool all = !m_worldSavedOnce;
     auto columns = r.world->takeDirtyColumns(all);
-    if (columns.empty() && !all) return;
+    if (columns.empty() && !all && !m_timersDirty) return;
     m_worldSavedOnce = true;
-    // Timers and props change only together with voxel edits, so they ride along with them.
+    m_timersDirty = false;
+    // Timers and props change together with voxel edits, so they ride along with them (and a
+    // shared node's expiry, which starts without one, sets m_timersDirty).
     std::vector<persist::SavedTimer> timers;
     for (const auto& t : r.timers)
         timers.push_back({t.cell.x, t.cell.y, t.cell.z, t.from.bits, t.to.bits, std::max(0.0, t.at - m_now) / std::max(1e-6, m_cfg.timerScale)});

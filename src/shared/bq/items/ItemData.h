@@ -111,6 +111,16 @@ u32 itemCooldownHash(std::string_view group);
 // A station block name for messages, with its article: "alchemy_table" -> "an alchemy table".
 std::string stationPhrase(std::string_view block);
 
+// A variant of a consumable (Stage 10 recipe add-ins; docs/ITEMS_AND_CRAFTING.md#add-ins): made by
+// crafting it with an add-in; its name goes in front of the item's and its bonuses add to what the
+// consumable does. A stack's variant is one id, or several joined with '+' ("clarifying+potent").
+struct ItemVariant
+{
+    std::string id, name;
+    double heal = 0.0, mana = 0.0, stamina = 0.0;
+    std::vector<std::string> applyStatus;
+};
+
 struct StackItemDef
 {
     std::string id, name;
@@ -122,6 +132,9 @@ struct StackItemDef
     u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
     std::string icon;       // RPG Awesome icon name for slots; empty = initials
     std::optional<ConsumableDef> consumable; // set for (and only for) ItemCategory::Consumable
+    std::string teaches;    // recipe scrolls (Stage 10): the recipe using it teaches
+    std::vector<ItemVariant> variants; // consumables (Stage 10): what recipe add-ins make of it
+    const ItemVariant* variant(std::string_view variantId) const;
 };
 
 struct AffixDef
@@ -144,6 +157,21 @@ struct RecipeDef
     std::string id, name;
     std::string station; // block name of the required station ("" = anywhere)
     std::vector<ItemAmount> inputs, outputs;
+    std::string skill;   // Stage 10 (docs/SKILLS.md): the skill crafting it trains ("" = none)
+    u32 xp = 0;          // ... and by how much per craft
+    int minLevel = 1;    // ... and the level it needs (Stage 10 milestone 7)
+    bool basic = true;   // every character knows it; false: learned from a recipe scroll (milestone 9)
+    // Optional add-ins (milestone 10): extra items a craft may take, each turning the first output
+    // into a variant; at most addInSlots of them per craft.
+    struct AddIn
+    {
+        std::string item;
+        u32 count = 1;
+        std::string variant; // of the first output item
+    };
+    std::vector<AddIn> addIns;
+    int addInSlots = 0;
+    const AddIn* addIn(std::string_view item) const;
 };
 
 // Loot table (assets:/data/loot/*.json): `rolls` weighted picks, each giving min..max of an item
@@ -202,6 +230,11 @@ public:
     const LootTable* lootTable(std::string_view id) const;
     const VendorDef* vendor(std::string_view id) const;
     const std::vector<VendorDef>& vendors() const { return m_vendors; }
+    // A consumable with its variant's bonuses added (Stage 10); unknown variant ids add nothing.
+    ConsumableDef consumable(const StackItemDef& item, std::string_view variant) const;
+    // The variant ids of a stack's variant string, and the string for a set of them (sorted, '+').
+    static std::vector<std::string> splitVariant(std::string_view variant);
+    static std::string joinVariant(std::vector<std::string> ids);
     // Gold value of one stackable item or one part made of `variant` (Stage 6A). Gear: itemValue()
     // in Inventory.h.
     u32 valueOf(std::string_view item, std::string_view variant = {}) const;

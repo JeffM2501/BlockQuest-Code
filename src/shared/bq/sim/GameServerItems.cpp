@@ -287,36 +287,78 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         {
             const RecipeDef* r = db.recipe(a.strAt(0));
             if (!r) return fail(a, "unknown recipe");
+            if (!knowsRecipe(p, *r)) return fail(a, "You don't know how to make " + r->name + " (learn it from a recipe scroll)"); // Stage 10
             if (auto e = needStation(r->station); !e.empty()) return fail(a, e);
-            auto res = refine(inv, db, *r);
+            if (auto e = skillGate(p, r->skill, r->minLevel); !e.empty()) return fail(a, e); // Stage 10 (docs/SKILLS.md)
+            // Add-ins (Stage 10; docs/ITEMS_AND_CRAFTING.md#add-ins): strs after the recipe id.
+            std::vector<const RecipeDef::AddIn*> addIns;
+            for (size_t i = 1; i < a.strs.size(); ++i)
+            {
+                const RecipeDef::AddIn* in = r->addIn(a.strs[i]);
+                if (!in) return fail(a, db.displayName(a.strs[i]) + " can't go into " + r->name);
+                if (std::find(addIns.begin(), addIns.end(), in) != addIns.end()) return fail(a, "the same add-in twice");
+                addIns.push_back(in);
+            }
+            if (static_cast<int>(addIns.size()) > r->addInSlots)
+                return fail(a, r->name + " takes " + (r->addInSlots == 0 ? std::string("no add-ins") : "at most " + std::to_string(r->addInSlots) + " add-in" + (r->addInSlots == 1 ? "" : "s")));
+            auto res = refine(inv, db, *r, addIns);
             if (!res.ok) return fail(a, res.error);
             crafted(r->outputs.front().item, r->id, r->station, "refine");
-            return done(a, "Crafted " + res.produced);
+            std::string extra;
+            if (rollPerk(m_content.skills.yieldChance(skillAbove(p, r->skill, r->minLevel))) && inv.add({r->outputs.front().item, {}, 1}, db) == 0)
+                extra = " (+1 " + db.displayName(r->outputs.front().item) + ")";
+            awardSkill(p, r->skill, r->xp, r->minLevel);
+            return done(a, "Crafted " + res.produced + extra);
         }
         case net::ActionKind::CraftPart:
         {
             if (auto e = needStation("workbench"); !e.empty()) return fail(a, e);
+            // Stage 10 (docs/SKILLS.md): the material's skill and the level its tier needs.
+            const MaterialDef* m = db.material(a.strAt(1));
+            const SkillDef* s = m ? m_content.skills.partSkill(nameOf(m->category)) : nullptr;
+            const int need = m ? m_content.skills.tierLevel(m->tier) : 1;
+            if (s)
+                if (auto e = skillGate(p, s->id, need); !e.empty()) return fail(a, e);
             auto res = craftPart(inv, db, a.strAt(0), a.strAt(1));
             if (!res.ok) return fail(a, res.error);
             crafted(a.strAt(0), "part", "workbench", "part");
-            return done(a, "Crafted " + res.produced);
+            std::string extra;
+            if (s)
+            {
+                if (rollPerk(m_content.skills.yieldChance(skillAbove(p, s->id, need))) && inv.add({a.strAt(0), a.strAt(1), 1}, db) == 0) extra = " (+1)";
+                awardSkill(p, s->id, m_content.skills.partXpPerTier() * static_cast<u32>(std::max(1, m->tier)), need);
+            }
+            return done(a, "Crafted " + res.produced + extra);
         }
         case net::ActionKind::Assemble:
         {
             if (auto e = needStation("workbench"); !e.empty()) return fail(a, e);
-            auto res = assemble(inv, db, a.strAt(0), a.ints, m_nextGearUid);
+            // Stage 10 perk (docs/SKILLS.md): skilled in the first part's material, the gear may
+            // come out a masterwork, already +1.
+            bool masterwork = false;
+            if (const GearDef* gd = db.gear(a.strAt(0)); gd && !a.ints.empty() && Inventory::isBag(a.ints.front()))
+                if (const auto* st = std::get_if<ItemStack>(&inv.at(a.ints.front())))
+                    if (const MaterialDef* m = db.material(st->variant))
+                        if (const SkillDef* s = m_content.skills.partSkill(nameOf(m->category)))
+                            masterwork = rollPerk(m_content.skills.masterworkChance(skillAbove(p, s->id, m_content.skills.tierLevel(m->tier))));
+            auto res = assemble(inv, db, a.strAt(0), a.ints, m_nextGearUid, masterwork ? 1 : 0);
             if (!res.ok) return fail(a, res.error);
             ++m_nextGearUid;
             crafted(a.strAt(0), "assemble", "workbench", "assemble");
-            return done(a, "Assembled " + res.produced);
+            return done(a, "Assembled " + res.produced + (masterwork ? " - a masterwork (+1)" : ""));
         }
         case net::ActionKind::Upgrade:
         {
             if (auto e = needStation("forge"); !e.empty()) return fail(a, e);
             const int ref = a.intAt(0, -1);
+            const auto& award = m_content.skills.upgradeAward();
+            const int need = m_content.skills.upgradeLevel(inv.gearAt(ref) ? inv.gearAt(ref)->upgrade + 1 : 1); // Stage 10 (docs/SKILLS.md)
+            if (inv.gearAt(ref) && inv.gearAt(ref)->upgrade < kMaxUpgrade)
+                if (auto e = skillGate(p, award.skill, need); !e.empty()) return fail(a, e);
             auto res = upgrade(inv, db, ref);
             if (!res.ok) return fail(a, res.error);
             if (const GearInstance* g = inv.gearAt(ref)) crafted(g->gear, "upgrade", "forge", "upgrade");
+            awardSkill(p, award.skill, award.xp, need);
             return done(a, "Upgraded to " + res.produced);
         }
         case net::ActionKind::Affix:
@@ -326,6 +368,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             auto res = applyAffix(inv, db, ref, a.intAt(1, -1));
             if (!res.ok) return fail(a, res.error);
             if (const GearInstance* g = inv.gearAt(ref)) crafted(g->gear, "affix", "runeforge", "affix");
+            awardSkill(p, m_content.skills.affixAward().skill, m_content.skills.affixAward().xp);
             return done(a, "Applied " + res.produced);
         }
         case net::ActionKind::SetBarSlot:
@@ -389,6 +432,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ChooseClass:
         case net::ActionKind::ChooseSpec:
         case net::ActionKind::SetLevel:
+        case net::ActionKind::SetSkill:
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
@@ -439,8 +483,15 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::BankDeposit:
             return runBankAction(p, a);
         case net::ActionKind::UseItem:
+            if (auto r = useRecipeScroll(p, a)) return *r;
             if (auto r = useConsumable(p, a)) return *r;
             return runQuestAction(p, a);
+        case net::ActionKind::Bind:
+            return runBind(p, a);
+        case net::ActionKind::CaravanOpen:
+        case net::ActionKind::CaravanTravel:
+        case net::ActionKind::CaravanClose:
+            return runCaravanAction(p, a);
         case net::ActionKind::Talk:
         case net::ActionKind::QuestAccept:
         case net::ActionKind::QuestComplete:

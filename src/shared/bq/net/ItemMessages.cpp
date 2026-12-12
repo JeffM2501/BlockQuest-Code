@@ -178,6 +178,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::SetLook: return "set_look";
         case ActionKind::Talk: return "talk";
         case ActionKind::UseItem: return "use_item";
+        case ActionKind::Bind: return "bind";
         case ActionKind::QuestAccept: return "quest_accept";
         case ActionKind::QuestComplete: return "quest_complete";
         case ActionKind::QuestAbandon: return "quest_abandon";
@@ -185,6 +186,10 @@ const char* nameOf(ActionKind k)
         case ActionKind::BankMove: return "bank_move";
         case ActionKind::BankBuyTab: return "bank_buy_tab";
         case ActionKind::BankClose: return "bank_close";
+        case ActionKind::CaravanOpen: return "caravan_open";
+        case ActionKind::CaravanTravel: return "caravan_travel";
+        case ActionKind::CaravanClose: return "caravan_close";
+        case ActionKind::SetSkill: return "set_skill";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

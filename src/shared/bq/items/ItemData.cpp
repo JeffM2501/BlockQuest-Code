@@ -279,6 +279,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.affix = i.value("affix", std::string());
             d.placeBlock = i.value("place_block", std::string());
             d.icon = i.value("icon", std::string());
+            d.teaches = i.value("teaches", std::string());
             static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4, 10}; // material, refined, rune, prop, misc, consumable
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
             if (d.category == ItemCategory::Consumable)
@@ -291,6 +292,38 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                     continue;
                 }
                 d.consumable = std::move(c);
+                if (i.contains("variants"))
+                {
+                    if (!i["variants"].is_object())
+                    {
+                        err("item " + d.id + ": variants must be an object");
+                        continue;
+                    }
+                    bool bad = false;
+                    for (const auto& [vid, vj] : i["variants"].items())
+                    {
+                        ItemVariant v;
+                        v.id = vid;
+                        v.name = vj.value("name", vid);
+                        v.heal = vj.value("heal", 0.0);
+                        v.mana = vj.value("mana", 0.0);
+                        v.stamina = vj.value("stamina", 0.0);
+                        v.applyStatus = strings(vj, "apply_status");
+                        if (vid.empty() || vid.find('+') != std::string::npos || vid.size() > 24 || v.heal < 0.0 || v.mana < 0.0 || v.stamina < 0.0)
+                        {
+                            err("item " + d.id + ": variant '" + vid + "': ids are 1..24 characters without '+', bonuses can't be negative");
+                            bad = true;
+                            break;
+                        }
+                        d.variants.push_back(std::move(v));
+                    }
+                    if (bad) continue;
+                }
+            }
+            else if (i.contains("variants"))
+            {
+                err("item " + d.id + ": only consumables have variants");
+                continue;
             }
             else if (i.contains("consumable"))
             {
@@ -328,6 +361,28 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.station = r.value("station", std::string());
             d.inputs = amounts(r, "inputs");
             d.outputs = amounts(r, "outputs");
+            d.skill = r.value("skill", std::string());
+            d.xp = r.value("xp", 0u);
+            d.minLevel = r.value("min_level", 1);
+            d.basic = r.value("basic", true);
+            for (const auto& a : r.value("add_ins", json::array()))
+                d.addIns.push_back({a.at("item").get<std::string>(), a.value("count", 1u), a.value("variant", std::string())});
+            d.addInSlots = r.value("add_in_slots", d.addIns.empty() ? 0 : 1);
+            if (d.addInSlots < 0 || d.addInSlots > 3 || d.addInSlots > static_cast<int>(d.addIns.size()))
+            {
+                err("recipe " + d.id + ": add_in_slots must be 0..3 and at most the number of add_ins");
+                continue;
+            }
+            if (d.xp > 100000)
+            {
+                err("recipe " + d.id + ": xp must be at most 100000");
+                continue;
+            }
+            if (d.minLevel < 1 || d.minLevel > 99)
+            {
+                err("recipe " + d.id + ": min_level must be 1..99");
+                continue;
+            }
             if (d.inputs.empty() || d.outputs.empty())
             {
                 err("recipe " + d.id + ": needs inputs and outputs");
@@ -455,6 +510,15 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         if (i.category == ItemCategory::Rune && !affix(i.affix)) errors.push_back("rune '" + i.id + "': unknown affix '" + i.affix + "'");
         if (i.category == ItemCategory::Prop && blocks && !blocks->find(i.placeBlock))
             errors.push_back("prop '" + i.id + "': unknown block '" + i.placeBlock + "'");
+        for (const auto& v : i.variants)
+            if (v.name.empty()) errors.push_back("item '" + i.id + "': variant '" + v.id + "' needs a name");
+        if (!i.teaches.empty())
+        {
+            const RecipeDef* r = recipe(i.teaches);
+            if (!r) errors.push_back("item '" + i.id + "': teaches unknown recipe '" + i.teaches + "'");
+            else if (r->basic) errors.push_back("item '" + i.id + "': teaches '" + i.teaches + "', which everyone knows (set \"basic\": false on it)");
+            if (i.consumable) errors.push_back("item '" + i.id + "': a recipe scroll can't also be a consumable");
+        }
     }
     std::set<std::string> lootIds;
     for (const auto& t : m_loot)
@@ -504,6 +568,17 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
             if (!item(a.item)) errors.push_back("recipe '" + r.id + "': unknown output '" + a.item + "'");
         if (blocks && !r.station.empty() && !blocks->find(r.station))
             errors.push_back("recipe '" + r.id + "': unknown station block '" + r.station + "'");
+        // Add-ins (Stage 10): an item, a count, and a variant the first output has.
+        const StackItemDef* out = r.outputs.empty() ? nullptr : item(r.outputs.front().item);
+        std::set<std::string> seen;
+        for (const auto& a : r.addIns)
+        {
+            if (!item(a.item)) errors.push_back("recipe '" + r.id + "': unknown add-in '" + a.item + "'");
+            if (!seen.insert(a.item).second) errors.push_back("recipe '" + r.id + "': add-in '" + a.item + "' twice");
+            if (a.count < 1 || a.count > 64) errors.push_back("recipe '" + r.id + "': add-in '" + a.item + "' count must be 1..64");
+            if (!out || !out->variant(a.variant))
+                errors.push_back("recipe '" + r.id + "': add-in '" + a.item + "' makes variant '" + a.variant + "', which " + (out ? out->id : std::string("the output")) + " doesn't have");
+        }
     }
 }
 
@@ -589,8 +664,67 @@ std::string ItemDatabase::displayName(std::string_view itemId, std::string_view 
         const auto* m = material(variant);
         return (m ? m->name + " " : std::string()) + p->name;
     }
-    if (const auto* i = item(itemId)) return i->name;
+    if (const auto* i = item(itemId))
+    {
+        std::string name; // Stage 10: "Potent Minor Healing Potion"
+        for (const auto& id : splitVariant(variant))
+            if (const ItemVariant* v = i->variant(id)) name += v->name + " ";
+        return name + i->name;
+    }
     return std::string(itemId);
+}
+
+const ItemVariant* StackItemDef::variant(std::string_view variantId) const
+{
+    for (const auto& v : variants)
+        if (v.id == variantId) return &v;
+    return nullptr;
+}
+
+const RecipeDef::AddIn* RecipeDef::addIn(std::string_view item) const
+{
+    for (const auto& a : addIns)
+        if (a.item == item) return &a;
+    return nullptr;
+}
+
+std::vector<std::string> ItemDatabase::splitVariant(std::string_view variant)
+{
+    std::vector<std::string> out;
+    size_t start = 0;
+    while (start <= variant.size() && !variant.empty())
+    {
+        const size_t plus = variant.find('+', start);
+        const std::string_view part = variant.substr(start, plus == std::string_view::npos ? std::string_view::npos : plus - start);
+        if (!part.empty()) out.emplace_back(part);
+        if (plus == std::string_view::npos) break;
+        start = plus + 1;
+    }
+    return out;
+}
+
+std::string ItemDatabase::joinVariant(std::vector<std::string> ids)
+{
+    std::sort(ids.begin(), ids.end());
+    ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+    std::string out;
+    for (const auto& id : ids) out += (out.empty() ? "" : "+") + id;
+    return out;
+}
+
+ConsumableDef ItemDatabase::consumable(const StackItemDef& item, std::string_view variant) const
+{
+    ConsumableDef c = item.consumable.value_or(ConsumableDef{});
+    for (const auto& id : splitVariant(variant))
+        if (const ItemVariant* v = item.variant(id))
+        {
+            c.heal += v->heal;
+            c.mana += v->mana;
+            c.stamina += v->stamina;
+            for (const auto& s : v->applyStatus)
+                if (std::find(c.applyStatus.begin(), c.applyStatus.end(), s) == c.applyStatus.end()) c.applyStatus.push_back(s);
+        }
+    return c;
 }
 
 u32 ItemDatabase::maxStack(std::string_view itemId) const

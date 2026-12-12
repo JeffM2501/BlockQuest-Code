@@ -10,6 +10,8 @@ rem you keep everything). Two merchants stand a few metres south-west of spawn. 
 rem Stage 6B: the screens are the new game UI (assets\ui; edit theme.json while playing to restyle).
 rem Stage 9: a campfire and an alchemy table join the stations; a Banker stands with the merchants.
 rem   New characters get potions, bandages, food and ingredients (docs\stages\STAGE_9_PLAYTEST.md).
+rem Stage 10: a Temple Priest (bind point) stands past the Banker. M: world map, Shift+P: skills,
+rem   F3 Dev panel: Skills 1/10/50. Towns have Caravan Masters (docs\stages\STAGE_10_PLAYTEST.md).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself

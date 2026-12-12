@@ -50,6 +50,7 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     cfg.allowDebugSpawn = true;
     cfg.vfs = &assets.vfs;
     cfg.starterKit = sim::demoStarterKit();
+    cfg.skillGates = false; // iron ingots and blades at skill level 1 (requirements: test_skills.cpp)
     sim::GameServer server(*content, 1337, jobs, cfg);
     REQUIRE(server.start());
 

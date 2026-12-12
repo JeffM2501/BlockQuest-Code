@@ -120,6 +120,7 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     cfg.vfs = &l.assets.vfs;
     cfg.starterKit = sim::demoStarterKit();
     cfg.timerScale = 0.005; // 240 s regrow -> 1.2 s
+    cfg.skillGates = false; // iron at skill level 1 (requirements: test_skills.cpp)
     sim::GameServer server(content, 777, jobs, cfg);
     REQUIRE(server.start());
 
@@ -198,7 +199,9 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     REQUIRE(pumpUntil(6.0, [&]
     { return a.inventory().count("copper_ore") > copperBefore; }));
     CHECK(a.inventory().count("copper_ore") - copperBefore >= 1);
-    CHECK(at(ore).material() == *reg.find("stone"));
+    // A shared node (Stage 10; 60 s here 0.3 s) stands a little while, then goes to stone.
+    REQUIRE(pumpUntil(3.0, [&]
+    { return at(ore).material() == *reg.find("stone"); }));
     auto sawUpdate = [&](sim::BotClient& who, glm::ivec3 c, const char* block)
     {
         for (const auto& u : who.blockUpdates())

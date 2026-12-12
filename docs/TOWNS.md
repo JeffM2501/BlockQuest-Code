@@ -97,7 +97,7 @@ lists the districts it requires:
 
 | District | Shipped parts | What is inside |
 |---|---|---|
-| `temple` | `temple_small`, `temple_large`, `hold_temple` | a priest (`priest_npc`), an altar |
+| `temple` | `temple_small`, `temple_large`, `hold_temple` | a priest (`priest_npc`, who binds respawn points), an altar |
 | `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`) |
 | `crafting` | `smithy`, `carpentry`, `tailor_shop`, `enchanter_tower`, `hold_forge` | craft trainers (`smith_trainer`, `carpenter_trainer`, `enchanter_trainer`) and their stations (forge, workbench, runeforge) |
 | `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `ranch_cows`, `ranch_sheep`, `ranch_horses`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground); [ranches](#ranches) with a herd |
@@ -105,7 +105,7 @@ lists the districts it requires:
 | `guard` | `guard_tower`, `barracks`, `hold_gate`, `hold_barracks` | town guards |
 | `wall` | `wall_12`, `wall_6`, `wall_3`, `wall_1`, `wall_gate`, `wall_tower` | the protective wall, in pieces that step over hills |
 | `house` | `house_small`, `house_medium`, `house_long`, `house_tall`, `desert_house*`, `snow_longhouse`, `hold_dwellings` | homes |
-| `civic` | `inn`, `town_sign` | buildings for everyone; the [signposts](#signposts) by the roads in |
+| `civic` | `inn`, `town_sign` | buildings for everyone (the inn's Innkeeper sells food and binds respawn points); the [signposts](#signposts) by the roads in |
 | `connector` | `hold_tunnel_6`, `hold_corridor_8` | passages that only join other parts |
 | `water` | `well`, `garden_pond`, `fountain` | water features among the houses; the fountain is a `centerpiece` |
 
@@ -312,6 +312,11 @@ Lua's string hash seed is fixed at build time (`luai_makeseed` in `premake/deps.
 and sorted keys.
 
 ## In the world
+
+**Caravan Master.** Every town gets one, whatever its type: the server puts `game.json`
+`travel.master` (`caravan_master`) on the town's arrival point (`spawn_point`, else the centre)
+when a player first comes within 128 m of it, facing south, where travellers arrive. Scripts don't
+place it. See [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans).
 
 **Levelling.** A town has many parts, each with its own levelling band. Inside a footprint the
 ground is exactly the part's height. Between parts the height is a blend of the bands, weighted by

@@ -203,6 +203,7 @@ void GameServer::handleCast(Player& p, const net::CastRequest& req)
     if (!a) return reject("Unknown ability");
     if (std::find(p.known.begin(), p.known.end(), a) == p.known.end()) return reject("You don't know " + a->name);
     if (auto why = castBlocker(p, *a); !why.empty()) return reject(why);
+    if (a->effect == "recall" && p.realm != kOverworld) return reject("You can't recall from here");
     Caster cs = casterFor(p);
     // Targeted abilities need a target before anything is spent.
     if (a->kind == AbilityKind::Targeted && !softLock(cs, *a, req) && !(a->targets == TargetFilter::Ally || a->heals))
@@ -430,6 +431,12 @@ void GameServer::executeAbility(Caster& cs, const AbilityDef& a, const net::Cast
             break;
         }
         case AbilityKind::Self:
+            if (a.effect == "recall")
+            { // Stage 10: home to the bind point (the world spawn if you never bound)
+                if (cs.player && cs.player->realm == kOverworld)
+                    debugTeleport(cs.id, cs.player->bind.set ? cs.player->bind.pos : realmSpawn(realmOf(*cs.player)));
+                break;
+            }
             hitWith(cs.id, a, cs.id);
             break;
         case AbilityKind::Targeted:

@@ -183,6 +183,29 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
         }
+        if (j.contains("travel"))
+        {
+            const auto& t = j["travel"];
+            auto& m = c.travel;
+            m.master = t.value("master", m.master);
+            m.baseFee = t.value("base_fee", m.baseFee);
+            m.feePer100m = t.value("fee_per_100m", m.feePer100m);
+            m.maxFee = t.value("max_fee", m.maxFee);
+            if (m.master.empty() || m.baseFee > 1000000 || m.feePer100m > 1000000 || m.maxFee < m.baseFee || m.maxFee > 1000000)
+            {
+                if (error) *error = "game.json: travel needs a master creature, fees of at most 1000000 gold and max_fee >= base_fee";
+                return std::nullopt;
+            }
+        }
+        if (j.contains("gathering"))
+        {
+            c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);
+            if (!(c.gathering.sharedSeconds >= 0.0f && c.gathering.sharedSeconds <= 3600.0f))
+            {
+                if (error) *error = "game.json: gathering.shared_seconds must be 0..3600";
+                return std::nullopt;
+            }
+        }
         if (j.contains("player_stats") && j["player_stats"].is_object())
             for (const auto& [k, v] : j["player_stats"].items())
                 if (v.is_number()) c.playerStats[k] = v.get<double>();
@@ -410,10 +433,14 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
                 gd.seconds = g.value("seconds", gd.seconds);
                 gd.depleted = g.value("depleted", gd.depleted);
                 gd.regrowSeconds = g.value("regrow_seconds", gd.regrowSeconds);
+                gd.sharedSeconds = g.value("shared_seconds", gd.sharedSeconds);
                 gd.tool = g.value("tool", gd.tool);
                 gd.toolRequired = g.value("tool_required", gd.toolRequired);
                 gd.model = g.value("model", gd.model);
-                bool bad = false;
+                gd.skill = g.value("skill", gd.skill);
+                gd.xp = g.value("xp", gd.xp);
+                gd.minLevel = g.value("min_level", gd.minLevel);
+                bool bad = gd.xp > 100000 || gd.minLevel < 1 || gd.minLevel > 99 || gd.sharedSeconds > 3600.0f;
                 for (const auto& dr : g.value("drops", nlohmann::json::array()))
                 {
                     GatherDrop drop;

@@ -43,6 +43,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
 `--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped)
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
+`--no-skill-gates` (anyone gathers and crafts anything, whatever their skill levels; [SKILLS.md](SKILLS.md#requirements))
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests)
 `--dev-commands` (Character window Dev buttons: levels, class reset, return to spawn, spawn creatures; `JoinInstance`) `--start-level N`
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn) `--no-poi-creatures` (camps and ruins stay empty)

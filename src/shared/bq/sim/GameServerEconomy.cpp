@@ -508,6 +508,13 @@ void GameServer::tickEconomy(double now)
         const std::pair<const char*, glm::vec2> spots[] = {{"outpost_trader", {-6.5f, 4.5f}}, {"shrine_keeper", {-9.5f, 4.5f}}, {"banker", {-12.5f, 4.5f}}};
         for (const auto& [id, xz] : spots)
             spawnVendor(realm(kOverworld), id, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
+        // Stage 10: a Temple Priest to bind at (not a merchant, so vendors() still lists three).
+        if (const CreatureDef* priest = m_content.combat.creature("priest_npc"))
+        {
+            const glm::vec2 xz{-15.5f, 4.5f};
+            if (const net::NetId pid = spawnCreatureAt(realm(kOverworld), *priest, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f, -1))
+                if (Combatant* c = combatantOf(pid)) c->npc = true;
+        }
     }
     for (auto& [_, p] : m_players)
     {

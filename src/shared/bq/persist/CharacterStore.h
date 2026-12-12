@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 5; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability
+inline constexpr int kGameSchemaVersion = 6; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point
 
 struct AccountRecord
 {
@@ -43,6 +43,14 @@ struct CharacterRecord
     std::string questsJson;             // v4: QuestLog::toJson(); empty = no quests yet
     bool inventorySaved = false;        // false: imported from a Stage 4 file, give the starter kit
     int bankTabs = kBankStartTabs;      // v5
+    bool hasBind = false;               // v6: false = respawn at the world spawn
+    float bindX = 0.0f, bindY = 0.0f, bindZ = 0.0f;
+    std::string bindName;               // v6: "Thornwick" (the town) or the npc's name
+    i64 recallReadyAt = 0;              // v6: unix seconds the recall cooldown ends (0 = ready)
+    std::vector<u8> explored;           // v6: Exploration::cellsBlob() (fog-of-war cells)
+    std::string townsVisited;           // v6: Exploration::townsText()
+    std::vector<std::pair<std::string, u64>> skills; // v6: character_skills (skill id, total XP > 0)
+    std::vector<std::string> recipes;                // v6: character_recipes (learned, not basic, recipe ids)
     // Non-empty slots by ref: bag, equipment, and the bank (kBankBase + index, same table).
     std::vector<std::pair<int, SlotContent>> inventory;
 };

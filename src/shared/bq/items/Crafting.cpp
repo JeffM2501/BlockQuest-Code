@@ -3,22 +3,35 @@
 #include "bq/script/ScriptHost.h"
 
 #include <algorithm>
+#include <map>
 
 namespace bq
 {
 
-CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& r)
+CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& r, const std::vector<const RecipeDef::AddIn*>& addIns)
 {
-    for (const auto& in : r.inputs)
-        if (inv.count(in.item) < in.count) return CraftResult::fail("missing " + std::to_string(in.count) + " x " + db.displayName(in.item));
+    // Everything it takes: the inputs, then the add-ins (one item may be both).
+    std::map<std::string, u32> need;
+    for (const auto& in : r.inputs) need[in.item] += in.count;
+    std::vector<std::string> variants;
+    for (const RecipeDef::AddIn* a : addIns)
+    {
+        need[a->item] += a->count;
+        variants.push_back(a->variant);
+    }
+    for (const auto& [item, n] : need)
+        if (inv.count(item) < n) return CraftResult::fail("missing " + std::to_string(n) + " x " + db.displayName(item));
+    const std::string variant = ItemDatabase::joinVariant(variants);
+    auto outputs = [&](size_t i)
+    { return ItemStack{r.outputs[i].item, i == 0 ? variant : std::string(), r.outputs[i].count}; };
     // Make sure the outputs fit before consuming anything.
     Inventory probe = inv;
-    for (const auto& in : r.inputs) probe.take(in.item, {}, in.count);
-    for (const auto& out : r.outputs)
-        if (probe.add({out.item, {}, out.count}, db) > 0) return CraftResult::fail("not enough bag space");
-    for (const auto& in : r.inputs) inv.take(in.item, {}, in.count);
-    for (const auto& out : r.outputs) inv.add({out.item, {}, out.count}, db);
-    return {true, {}, db.displayName(r.outputs.front().item)};
+    for (const auto& [item, n] : need) probe.take(item, {}, n);
+    for (size_t i = 0; i < r.outputs.size(); ++i)
+        if (probe.add(outputs(i), db) > 0) return CraftResult::fail("not enough bag space");
+    for (const auto& [item, n] : need) inv.take(item, {}, n);
+    for (size_t i = 0; i < r.outputs.size(); ++i) inv.add(outputs(i), db);
+    return {true, {}, db.displayName(r.outputs.front().item, variant)};
 }
 
 CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string& partId, const std::string& materialId)
@@ -38,7 +51,7 @@ CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string&
     return {true, {}, db.displayName(partId, materialId)};
 }
 
-CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid)
+CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid, int upgrade)
 {
     const GearDef* g = db.gear(gearId);
     if (!g) return CraftResult::fail("unknown gear");
@@ -46,6 +59,7 @@ CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& 
     GearInstance out;
     out.uid = uid;
     out.gear = gearId;
+    out.upgrade = std::clamp(upgrade, 0, kMaxUpgrade);
     std::vector<int> used;
     for (size_t i = 0; i < g->parts.size(); ++i)
     {

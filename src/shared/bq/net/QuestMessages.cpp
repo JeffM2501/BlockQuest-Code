@@ -91,6 +91,9 @@ Packet encode(const QuestOffer& m)
     w.i32v(m.slot);
     w.str(m.name.substr(0, 64));
     w.u8v(m.shop ? 1 : 0);
+    w.u8v(m.bind ? 1 : 0);
+    if (m.bind) w.str(m.boundTo.substr(0, 64));
+    w.u8v(m.caravan ? 1 : 0);
     const size_t n = std::min(m.entries.size(), kMaxOfferEntries);
     w.u8v(static_cast<u8>(n));
     for (size_t i = 0; i < n; ++i)
@@ -114,8 +117,13 @@ std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p)
     m.slot = r->i32v();
     m.name = r->str();
     const u8 shop = r->u8v();
+    const u8 bind = r->u8v();
+    if (bind == 1) m.boundTo = r->str();
+    const u8 caravan = r->u8v();
     const u8 n = r->u8v();
-    if (!r->ok() || m.source > 3 || shop > 1 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
+    m.bind = bind == 1;
+    m.caravan = caravan == 1;
+    if (!r->ok() || m.source > 3 || shop > 1 || bind > 1 || caravan > 1 || m.boundTo.size() > 64 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
     m.shop = shop != 0;
     m.entries.resize(n);
     for (auto& e : m.entries)

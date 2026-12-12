@@ -11,6 +11,7 @@
 #include "bq/net/ServerHost.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/QuestMessages.h"
+#include "bq/net/SkillMessages.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/ChunkStreamer.h"
@@ -20,6 +21,7 @@
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
 #include "bq/sim/WaterFlow.h"
+#include "bq/world/Exploration.h"
 #include "bq/worldgen/TownLife.h"
 #include "bq/worldgen/WorldGenerator.h"
 
@@ -28,6 +30,7 @@
 #include <filesystem>
 #include <optional>
 #include <memory>
+#include <set>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -65,6 +68,8 @@ struct GameServerConfig
     bool scriptHotReload = false;   // Dev: reload changed scripts while running
     std::vector<ItemStack> starterKit; // given to every joining player (testing / demos)
     double timerScale = 1.0;           // scales regrow / chest refill times (tests use small values)
+    bool skillGates = true;            // Stage 10: nodes and recipes need their skill level (--no-skill-gates turns it off)
+    std::optional<double> perkRoll;    // tests: every perk roll (0..1) comes out this; unset = random
     bool demoGear = false;             // Dev: every joining player wears a full gear set (visual QA)
     bool spawnStations = false;        // Dev play tests: put a workbench, forge and runeforge in front of each joining player
     // Stage 6 persistence (docs/PERSISTENCE.md): game.db (accounts, characters, inventories) and
@@ -257,6 +262,7 @@ private:
         {
             bool active = false;
             std::string item;
+            std::string variant; // Stage 10: an add-in variant ("" plain)
             int slot = -1;
             double end = 0.0;
             glm::vec3 from{0.0f}; // moving away interrupts
@@ -300,6 +306,34 @@ private:
         net::NetId vendorOpen = 0;    // the vendor whose window is open
         Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
         net::NetId bankOpen = 0;      // the banker whose bank window is open
+        net::NetId caravanOpen = 0;   // Stage 10: the Caravan Master whose travel window is open
+        struct SkillProgress
+        {
+            SkillSet set;             // Stage 10 (GameServerSkills.cpp): saved in character_skills
+            bool sent = false;        // the full SkillState went out
+            std::vector<std::string> changed; // skills to send
+        } skills;
+        struct RecipeBook
+        {
+            std::set<std::string> learned;  // Stage 10: recipes learned from scrolls (character_recipes)
+            bool sent = false;              // the full RecipeState went out
+            std::vector<std::string> added; // to send
+        } recipes;
+        struct BindPoint
+        {
+            bool set = false;         // false: respawn at the world spawn
+            glm::vec3 pos{0.0f};
+            std::string name;         // the town (or the npc, outside towns)
+        } bind;                       // Stage 10 (GameServerCharacter.cpp): saved with the character
+        struct MapProgress
+        {
+            Exploration explored;     // fog-of-war cells and visited towns, saved with the character
+            double revealAt = 0.0;
+            bool sent = false;        // the full map went to the client
+            bool bindDirty = false;   // the bind point changed since the last MapState
+            std::vector<MapCell> newCells;
+            std::vector<TownKey> newTowns;
+        } map;                        // Stage 10 (GameServerMap.cpp)
         struct Buyback { SlotContent item; u32 price = 0; };
         std::vector<Buyback> buyback; // newest last, at most kMaxBuyback
         bool goldDirty = false;
@@ -382,6 +416,8 @@ private:
     void sendBankState(Player& p);
     void closeBank(Player& p);
     void tickBank();
+    void tickExploration(double now);  // Stage 10 (GameServerMap.cpp): reveal cells, visit towns, send MapState
+    void sendFullMap(Player& p);
     void tickEconomy(double now);
     void spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
     // Quests (GameServerQuests.cpp; docs/QUESTS.md).
@@ -398,7 +434,7 @@ private:
     // `fought`: the killer and whoever fought it; `party`: members near them who didn't.
     void questKill(const std::vector<Player*>& fought, const std::vector<Player*>& party, Player* killer, const CreatureDef& def);
     // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
-    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop);
+    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false);
     bool questOfferInRange(const Player& p) const;
     // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
     // "" or why it can't (bag full).
@@ -407,6 +443,28 @@ private:
     void questVisits(Player& p);
     // Accepts a quest for the player (dialog or script) and tells scripts.
     void acceptQuest(Player& p, const QuestDef& q);
+    net::ActionResult runBind(Player& p, const net::PlayerAction& a); // Stage 10: bind at an innkeeper or priest
+    std::string townNameAt(const glm::vec3& pos) const;               // "" outside every town square
+    // Caravans (GameServerTravel.cpp; docs/WORLD_MAP_AND_TRAVEL.md#caravans).
+    net::ActionResult runCaravanAction(Player& p, const net::PlayerAction& a);
+    void sendCaravanState(Player& p);
+    void closeCaravan(Player& p);
+    void activateCaravans(const glm::vec3& near); // a Caravan Master at each town's arrival point
+    void tickCaravans();                          // walking away closes the window
+    u32 caravanFee(float metres) const;
+    // Skills (GameServerSkills.cpp; docs/SKILLS.md).
+    // XP after the falloff above `minLevel` (docs/SKILLS.md).
+    void awardSkill(Player& p, const std::string& skill, u32 xp, int minLevel = 1);
+    // "" when the player's skill reaches minLevel, else "Needs Mining 10".
+    std::string skillGate(const Player& p, const std::string& skill, int minLevel) const;
+    // Known recipes (docs/SKILLS.md#known-recipes): basic ones, or learned from a scroll.
+    bool knowsRecipe(const Player& p, const RecipeDef& r) const { return r.basic || p.recipes.learned.contains(r.id); }
+    bool learnRecipe(Player& p, const std::string& recipe); // false: unknown, basic or already known
+    std::optional<net::ActionResult> useRecipeScroll(Player& p, const net::PlayerAction& a); // nullopt: not a scroll
+    // Levels over the requirement (perks; 0 when at or below it, or no such skill).
+    int skillAbove(const Player& p, const std::string& skill, int minLevel) const;
+    bool rollPerk(double chance);
+    void tickSkills();
     void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
     void tickQuests(double now);
     // Consumables (GameServerConsumables.cpp; Stage 9). Nullopt: the slot holds no consumable.
@@ -574,6 +632,8 @@ private:
     void addMarkerSpawners(Realm& r, const SpawnTableDef& table, const glm::vec3& pos, int group, const std::string& room);
     std::unordered_set<u64> m_activePois; // placement regions whose spawners exist
     std::unordered_map<u64, std::unique_ptr<TownLife>> m_townLife; // towns whose folk exist, by town region
+    std::unordered_map<u64, net::NetId> m_caravanTowns;            // town region -> its Caravan Master
+    std::unordered_map<net::NetId, TownKey> m_caravanMasters;      // ... and back
     double m_clockHour = 8.0, m_clockAt = -1.0; // the hour at server time m_clockAt (< 0: not started)
     double m_nextTimeSync = 0.0;
     int m_nextGroup = 1;
@@ -598,7 +658,7 @@ private:
     std::unique_ptr<script::ScriptHost> m_scripts;
     EventBus m_events;
     u64 m_nextGearUid = 1;
-    struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests
+    struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;
     // Persistence (GameServerCharacter.cpp). m_characters is the newest copy of every character
@@ -611,6 +671,7 @@ private:
     u64 m_gearUidSaved = 0;
     bool m_worldSavedOnce = false;
     bool m_timersRelative = false;
+    bool m_timersDirty = false; // a timer started without a voxel edit (a shared node's first pull): save it anyway
     // Status scripts: endings waiting for their onExpire, and how deep hooks are nested (a hook
     // that applies a status runs that one's onApply, but not forever).
     struct EndedStatus
@@ -657,6 +718,15 @@ private:
         std::unique_ptr<WaterFlow> water;
         std::vector<Timer> timers;
         std::unordered_map<u64, Prop> props;       // by packed cell
+        // Shared harvest nodes (Stage 10; docs/SKILLS.md#shared-nodes): by packed cell, the
+        // accounts that harvested a node since its first pull. Its expiry is a Timer (node -> depleted).
+        struct SharedNode
+        {
+            Voxel node;
+            double expires = 0.0;
+            std::vector<std::string> harvested;
+        };
+        std::unordered_map<u64, SharedNode> shared;
         std::vector<Projectile> projectiles;
         std::vector<PendingAoe> aoes;
         std::vector<CreatureSpawner> spawners;

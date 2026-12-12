@@ -1,6 +1,6 @@
 // The minimap (Stage 6B, docs/GAME_UI.md): a north-up, top-down picture of the loaded columns in
 // the top-right corner, with the player, party members, other players, creatures and points of
-// interest marked on it. M shows / hides it; the - / + buttons zoom.
+// interest marked on it. Shift+M shows / hides it, a click opens the world map; the - / + buttons zoom.
 //
 // Each column is painted once into a 32 x 32 tile (one pixel per block: the top block's colour,
 // shaded by the slope towards the north-west, tinted blue under water) and painted again only when the column changes:
@@ -133,8 +133,12 @@ void ClientApp::bindMinimap()
     ui::Node* root = m_ui.screen("minimap");
     if (!root) return;
     if (ui::Node* n = root->find("map.image"))
+    {
         n->onDraw = [this](ui::DrawList& out, const ui::Rect& r)
         { drawMinimapMarkers(out, r); };
+        n->onClick = [this]
+        { toggleWorldMap(); };
+    }
     auto zoom = [this](int d)
     {
         m_map.zoom = std::clamp(m_map.zoom + d, 0, kZoomCount - 1);

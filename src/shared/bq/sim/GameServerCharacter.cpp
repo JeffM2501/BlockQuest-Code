@@ -7,6 +7,9 @@
 #include "bq/core/Sha256.h"
 #include "bq/persist/IoThread.h"
 #include "bq/items/Crafting.h"
+#include "bq/worldgen/TownPlanner.h"
+
+#include <glm/geometric.hpp>
 
 #include <nlohmann/json.hpp>
 
@@ -28,7 +31,8 @@ net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
 
 // Weapon basic attacks every character knows.
-constexpr const char* kBasics[] = {"strike", "shoot", "bolt"};
+constexpr const char* kBasics[] = {"strike", "shoot", "bolt", "recall"}; // recall: Stage 10
+constexpr float kBindRange = 5.0f; // as far as talking to them
 
 } // namespace
 
@@ -37,7 +41,10 @@ static std::vector<const AbilityDef*> barAbilities(const std::vector<const Abili
 {
     std::vector<const AbilityDef*> out;
     for (const AbilityDef* a : known)
+    {
+        if (!a->effect.empty()) continue; // Stage 10: recall stays in the ability list (K) until the player drags it to the bar
         if ((a->id != "shoot" && a->id != "bolt") || hasWeaponFor(inv, items, a->weapon)) out.push_back(a);
+    }
     return out;
 }
 
@@ -145,6 +152,17 @@ void GameServer::loadCharacter(Player& p)
         if (!rec->lookJson.empty() && !m_content.appearance.empty())
             p.look = m_content.appearance.deserializeLookJson(rec->lookJson);
         p.quests.log = QuestLog::fromJson(rec->questsJson, m_content.quests);
+        p.bind = {rec->hasBind, {rec->bindX, rec->bindY, rec->bindZ}, rec->bindName};
+        p.map.explored.loadCells(rec->explored);
+        p.map.explored.loadTowns(rec->townsVisited);
+        for (const auto& [skill, xp] : rec->skills)
+            if (m_content.skills.find(skill)) p.skills.set.set(skill, std::min(xp, m_content.skills.xpCap()));
+        for (const auto& id : rec->recipes) // recipes the data dropped, or made basic since, are forgotten
+            if (const RecipeDef* r = m_content.items.recipe(id); r && !r->basic) p.recipes.learned.insert(id);
+        // Stage 10: the recall cooldown keeps running while you're away (saved as a wall-clock time).
+        if (const AbilityDef* recall = m_content.combat.ability("recall"))
+            if (const i64 left = rec->recallReadyAt - static_cast<i64>(std::time(nullptr)); left > 0)
+                p.cooldownUntil[recall] = m_now + static_cast<double>(std::min<i64>(left, static_cast<i64>(recall->cooldown)));
         if (rec->inventorySaved)
         {
             // Saved items replace the starter kit. Anything today's data no longer knows is dropped.
@@ -234,9 +252,53 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     for (int i = 0; i < kEquipSlots; ++i)
         if (!std::holds_alternative<std::monostate>(p.inv.at(kEquipBase + i))) r.inventory.emplace_back(kEquipBase + i, p.inv.at(kEquipBase + i));
     r.bankTabs = p.bank.tabs();
+    r.hasBind = p.bind.set;
+    r.bindX = p.bind.pos.x;
+    r.bindY = p.bind.pos.y;
+    r.bindZ = p.bind.pos.z;
+    r.bindName = p.bind.name;
+    if (const AbilityDef* recall = m_content.combat.ability("recall"))
+        if (auto it = p.cooldownUntil.find(recall); it != p.cooldownUntil.end() && it->second > m_now)
+            r.recallReadyAt = static_cast<i64>(std::time(nullptr)) + static_cast<i64>(std::ceil(it->second - m_now));
+    r.explored = p.map.explored.cellsBlob();
+    r.townsVisited = p.map.explored.townsText();
+    for (const auto& [skill, xp] : p.skills.set.all()) r.skills.emplace_back(skill, xp);
+    r.recipes.assign(p.recipes.learned.begin(), p.recipes.learned.end());
     for (int i = 0; i < p.bank.slots(); ++i)
         if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;
+}
+
+// ---- bind points (Stage 10; docs/WORLD_MAP_AND_TRAVEL.md#bind-points) ---------------------------
+
+std::string GameServer::townNameAt(const glm::vec3& pos) const
+{
+    const auto& towns = m_generator->placer().towns();
+    if (!towns.enabled()) return {};
+    const i32 x = floorToInt(pos.x), z = floorToInt(pos.z);
+    for (const auto& plan : towns.plansTouching(x, z, x, z))
+        if (plan && plan->ok() && x >= plan->site.minX() && x <= plan->site.maxX() && z >= plan->site.minZ() && z <= plan->site.maxZ())
+            return plan->site.name;
+    return {};
+}
+
+net::ActionResult GameServer::runBind(Player& p, const net::PlayerAction& a)
+{
+    const auto id = static_cast<net::NetId>(a.intAt(0));
+    const entt::entity e = entityOf(id);
+    const Combatant* c = e != entt::null && m_reg.valid(e) ? m_reg.try_get<Combatant>(e) : nullptr;
+    const Creature* cr = c ? m_reg.try_get<Creature>(e) : nullptr;
+    if (!cr || !cr->def || !cr->def->binds) return fail(a, "They can't bind you here");
+    if (c->realm != p.realm || p.realm != kOverworld || glm::length(c->position - p.sim.state.position) > kBindRange) return fail(a, "Too far away");
+    if (const Combatant* me = combatantOf(p.id); me && !me->alive()) return fail(a, "You're dead");
+    std::string name = townNameAt(c->position);
+    if (name.empty()) name = cr->def->name;
+    // Where you stand now (next to them, on a floor): respawns land on it.
+    p.bind = {true, p.sim.state.position, name};
+    p.map.bindDirty = true; // the world map shows it
+    saveCharacter(p, true);
+    BQ_LOG_INFO("server", "{} bound at {} ({:.1f}, {:.1f}, {:.1f})", p.name, name, p.bind.pos.x, p.bind.pos.y, p.bind.pos.z);
+    return done(a, "You will return to " + name + " when you die");
 }
 
 void GameServer::saveCharacter(Player& p, bool now)
@@ -438,6 +500,22 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             setLevel(p, a.intAt(0, p.level));
             if (Combatant* c = combatantOf(p.id)) c->vitals.health = c->vitals.maxHealth;
             return done(a, "Level " + std::to_string(p.level));
+        }
+        case net::ActionKind::SetSkill: // Stage 10 (docs/SKILLS.md)
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const SkillDatabase& sdb = m_content.skills;
+            const std::string id = a.strAt(0);
+            if (!id.empty() && !sdb.find(id)) return fail(a, "unknown skill");
+            const int level = std::clamp(a.intAt(0, 1), 1, sdb.maxLevel());
+            for (const auto& s : sdb.skills())
+            {
+                if (!id.empty() && s.id != id) continue;
+                p.skills.set.set(s.id, sdb.xpForLevel(level));
+                if (std::find(p.skills.changed.begin(), p.skills.changed.end(), s.id) == p.skills.changed.end()) p.skills.changed.push_back(s.id);
+            }
+            p.saveDirty = true;
+            return done(a, (id.empty() ? std::string("Every skill") : sdb.find(id)->name) + " at level " + std::to_string(level));
         }
         case net::ActionKind::ResetClass:
         {

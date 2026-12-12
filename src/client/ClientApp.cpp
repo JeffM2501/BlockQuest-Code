@@ -751,7 +751,13 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
             else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
+            else if (ev.key.key == SDLK_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.caravan)
+            {
+                sendAction(net::ActionKind::CaravanClose);
+                m_game.caravan.reset();
+            }
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
             else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
@@ -762,11 +768,12 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J)) onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online)
+            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
             {
-                m_map.shown = !m_map.shown;
+                m_map.shown = !m_map.shown; // Shift+M: the minimap
                 saveUiLayout();
             }
+            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online) toggleWorldMap(); // M: the world map
             else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
                 onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
@@ -775,7 +782,10 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                 if (ev.key.key == SDLK_F) toggleFly();
                 else if (ev.key.key == SDLK_P && m_online)
                 {
-                    m_game.showCharacter = !m_game.showCharacter;
+                    // P: the character window; Shift+P: straight to its Skills tab (Stage 10).
+                    const std::string tab = (SDL_GetModState() & SDL_KMOD_SHIFT) ? "skills" : "character";
+                    m_game.showCharacter = !(m_game.showCharacter && m_uiCache.charTab == tab);
+                    m_uiCache.charTab = tab;
                     if (m_game.showCharacter) setMouseLook(false);
                 }
                 else if (ev.key.key == SDLK_P) teleportToPoi(1);
@@ -1173,6 +1183,11 @@ void ClientApp::drawDebugWindow(float frameMs)
         if (ImGui::Button("Level 10")) sendAction(net::ActionKind::SetLevel, {10});
         ImGui::SameLine();
         if (ImGui::Button("Level 20")) sendAction(net::ActionKind::SetLevel, {20});
+        if (ImGui::Button("Skills 1")) sendAction(net::ActionKind::SetSkill, {1}, {""}); // Stage 10 (docs/SKILLS.md)
+        ImGui::SameLine();
+        if (ImGui::Button("Skills 10")) sendAction(net::ActionKind::SetSkill, {10}, {""});
+        ImGui::SameLine();
+        if (ImGui::Button("Skills 50")) sendAction(net::ActionKind::SetSkill, {50}, {""});
         if (ImGui::Button("Return to spawn")) sendAction(net::ActionKind::ReturnToSpawn);
         ImGui::SameLine();
         if (ImGui::Button("Reset class"))

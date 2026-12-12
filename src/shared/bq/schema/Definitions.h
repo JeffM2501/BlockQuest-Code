@@ -85,6 +85,24 @@ struct GameConfig
         int deathLoss = 10;       // 0..100
         double repairRate = 0.25; // 0..10
     } durability;
+    // Caravans (game.json "travel"; Stage 10, docs/WORLD_MAP_AND_TRAVEL.md#caravans): a Caravan
+    // Master stands at every town's arrival point; a trip to a visited town costs base_fee plus
+    // fee_per_100m for every started 100 m (straight line), at most max_fee.
+    struct TravelConfig
+    {
+        std::string master = "caravan_master"; // the creature (npc, caravan) put in every town
+        u32 baseFee = 5;
+        u32 feePer100m = 1;
+        u32 maxFee = 250;
+    } travel;
+    // Shared harvest nodes (game.json "gathering"; Stage 10, docs/SKILLS.md#shared-nodes): the
+    // first harvest leaves a node standing for shared_seconds; everyone may harvest it once in that
+    // time, then it turns into its depleted block and starts to regrow. A node's own
+    // gather.shared_seconds overrides it; 0 = depleted at the first harvest.
+    struct GatheringConfig
+    {
+        float sharedSeconds = 60.0f; // 0..3600
+    } gathering;
     // Base player stats before equipment (game.json "player_stats").
     std::map<std::string, double> playerStats{{"move_speed", 1.0}, {"jump_power", 1.0}, {"gather_speed", 1.0},
         {"light_radius", 0.0}, {"max_health", 100.0}, {"damage", 1.0},
@@ -133,6 +151,10 @@ struct GatherDef
     float regrowSeconds = 120.0f;  // 0 = never grows back
     std::string tool;              // tool kind that halves the time ("pick", "axe"); "" = none
     bool toolRequired = false;     // without the tool the node can't be gathered
+    float sharedSeconds = -1.0f;   // Stage 10: how long it stays after the first harvest (< 0: game.json gathering.shared_seconds; 0: not shared)
+    std::string skill;             // Stage 10 (docs/SKILLS.md): the skill a harvest trains ("" = none)
+    u32 xp = 0;                    // ... and by how much
+    int minLevel = 1;              // ... and the level it needs (Stage 10 milestone 7)
     // Optional model drawn on each exposed face while the block is unharvested (ore pieces
     // sticking out; ENGINEERING_GUIDE.md 5.1, "Node models"): assets:/models/<model>.bqmodel, authored
     // standing on a top face. Harvesting swaps the block for `depleted`, which takes it away.

@@ -14,6 +14,9 @@
 #include "bq/net/GameMessages.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/ItemMessages.h"
+#include "bq/net/MapMessages.h"
+#include "bq/net/SkillMessages.h"
+#include "bq/skills/Skills.h"
 #include "bq/net/RealmGate.h"
 
 #include <glm/vec2.hpp>
@@ -22,6 +25,7 @@
 #include <map>
 #include <optional>
 #include <random>
+#include <set>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -113,6 +117,7 @@ public:
     const std::optional<net::EncounterState>& encounter() const { return m_encounter; }
     const std::optional<net::PortalGroup>& portalGroup() const { return m_portalGroup; }
     const std::vector<std::string>& messages() const { return m_messages; } // ServerMessage texts
+    const std::optional<net::GatherProgress>& lastGather() const { return m_lastGather; } // the last harvest that ended (done or cancelled)
     const std::vector<net::CreatureYell>& yells() const { return m_yells; }
     // Stage 6A social and economy.
     void sendChat(net::ChatChannel ch, const std::string& text, const std::string& target = {});
@@ -122,6 +127,11 @@ public:
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
     const std::optional<net::BankState>& bank() const { return m_bank; } // while the bank window is open
+    const std::optional<net::CaravanState>& caravan() const { return m_caravan; } // while the travel window is open
+    const SkillSet& skills() const { return m_skills; } // total XP per skill (SkillState)
+    bool haveSkills() const { return m_haveSkills; }
+    const std::set<std::string>& recipes() const { return m_recipes; } // learned from scrolls (RecipeState)
+    const net::MapView& map() const { return m_map; }                   // Stage 10: explored cells, visited towns, bind point
     const net::DuelState& duel() const { return m_duel; }
     const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
     const std::optional<net::QuestLogState>& questLog() const { return m_questLog; }  // docs/QUESTS.md
@@ -199,6 +209,11 @@ private:
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;
     std::optional<net::BankState> m_bank;
+    std::optional<net::CaravanState> m_caravan;
+    SkillSet m_skills;
+    bool m_haveSkills = false;
+    std::set<std::string> m_recipes;
+    net::MapView m_map;
     net::DuelState m_duel;
     std::optional<net::WorldTime> m_worldTime;
     std::optional<net::QuestLogState> m_questLog;
@@ -215,6 +230,7 @@ private:
     net::NetId m_dodgedWindupOf = 0;
     // --gather behaviour.
     std::optional<glm::ivec3> m_gatherTarget;
+    std::optional<net::GatherProgress> m_lastGather;
     bool m_gathering = false;
     double m_gatherTimeout = 0.0, m_nextGatherAt = 5.0;
     void thinkGather(double now);

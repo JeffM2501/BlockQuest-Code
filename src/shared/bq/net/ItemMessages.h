@@ -46,6 +46,7 @@ enum class ActionKind : u8
     PickupProp = 24,  // ints: x, y, z
     Talk = 25,        // ints: npc entity id: its quests, else its shop               (v15)
     UseItem = 26,     // ints: bag slot (an item that gives a quest: read it)         (v15)
+    Bind = 27,        // ints: npc entity id (one whose creature `binds`): respawn here (v17)
     SetBarSlot = 30,   // ints: bar slot; strs: kind ("", "action", "item"), id   (v5)
     SwapBarSlots = 31, // ints: bar slot a, bar slot b                           (v5)
     Respawn = 40,      // dead: come back at the spawn point now                 (v6)
@@ -88,6 +89,11 @@ enum class ActionKind : u8
     BankBuyTab = 112,   // the next tab, for game.json bank.tab_prices
     BankClose = 113,
     BankDeposit = 114,  // ints: bag slot: into the bank, merging into stacks first, then the first empty slot
+    // Stage 10 (v17; docs/WORLD_MAP_AND_TRAVEL.md#caravans).
+    CaravanOpen = 120,   // ints: Caravan Master entity id: the travel window (CaravanState)
+    CaravanTravel = 121, // ints: town region x, z: pay the fee and go there
+    CaravanClose = 122,
+    SetSkill = 123,      // Dev: ints: level; strs: skill id ("" = every skill) (docs/SKILLS.md)
 };
 const char* nameOf(ActionKind k);
 

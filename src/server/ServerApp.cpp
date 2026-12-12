@@ -100,6 +100,7 @@ bool ServerApp::init()
     if (m_cli.has("starter-kit")) gc.starterKit = sim::demoStarterKit();
     gc.demoGear = m_cli.has("demo-gear");
     gc.spawnStations = m_cli.has("spawn-stations");
+    gc.skillGates = !m_cli.has("no-skill-gates"); // Stage 10: gather and craft anything at any skill level
 #endif
     m_dataDir = gc.dataDir;
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());

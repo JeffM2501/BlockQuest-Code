@@ -34,6 +34,8 @@ enum class GameEvent : u8
     OnDuelEnd,        // {winner, reason, a, b} (winner "" = no winner)  (Stage 6A)
     OnQuestAccepted,  // {player, quest}                                 (docs/QUESTS.md)
     OnQuestCompleted, // {player, quest}
+    OnSkillXp,        // {player, skill, xp, level}                       (Stage 10; docs/SKILLS.md)
+    OnRecipeLearned,  // {player, recipe}                                 (Stage 10; docs/SKILLS.md#known-recipes)
     Count,
 };
 

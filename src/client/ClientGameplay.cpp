@@ -297,11 +297,11 @@ void ClientApp::setBarSlot(int slot, BarKind kind, const std::string& id)
     sendAction(net::ActionKind::SetBarSlot, {slot}, {nameOf(kind), kind == BarKind::Empty ? std::string() : id});
 }
 
-std::vector<std::string> ClientApp::consumableLines(const StackItemDef& d) const
+std::vector<std::string> ClientApp::consumableLines(const StackItemDef& d, const std::string& variant) const
 {
     std::vector<std::string> out;
     if (!d.consumable) return out;
-    const ConsumableDef& c = *d.consumable;
+    const ConsumableDef c = m_content.items.consumable(d, variant); // Stage 10: with an add-in variant's bonuses
     std::string restores;
     for (const auto& [amount, what] : {std::pair{c.heal, "health"}, std::pair{c.mana, "mana"}, std::pair{c.stamina, "stamina"}})
         if (amount > 0.0) restores += (restores.empty() ? "" : ", ") + std::format("{:.0f} {}", amount, what);
@@ -345,15 +345,17 @@ void ClientApp::useBarSlot(int slot, int key)
     {
         const StackItemDef* d = m_content.items.item(s.id);
         if (!d) return;
-        if (d->consumable) // Stage 9: use one (the smallest stack, so partial stacks go first)
+        if (d->consumable) // Stage 9: use one (the smallest stack, so partial stacks go first; plain before add-in variants)
         {
             int best = -1;
-            u32 bestCount = 0;
+            std::pair<bool, u32> bestRank{true, 0};
             for (int i = 0; i < kInventorySlots; ++i)
-                if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == s.id && st->variant.empty() && (best < 0 || st->count < bestCount))
+                if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == s.id)
                 {
+                    const std::pair<bool, u32> rank{!st->variant.empty(), st->count};
+                    if (best >= 0 && !(rank < bestRank)) continue;
                     best = i;
-                    bestCount = st->count;
+                    bestRank = rank;
                 }
             if (best < 0) toast("No " + d->name + " left", true);
             else sendAction(net::ActionKind::UseItem, {best});
@@ -444,9 +446,11 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
                     for (auto& line : m_uiScripts->callHookStrings(a->script, "tooltip", {})) out.push_back("    " + line);
             }
             if (d->category == ItemCategory::Prop) out.push_back("  Put it on the action bar to place it");
+            if (const RecipeDef* r = d->teaches.empty() ? nullptr : db.recipe(d->teaches)) // Stage 10: a recipe scroll
+                out.push_back(m_game.recipes.contains(r->id) ? "  Teaches " + r->name + " (you know it)" : "  Teaches " + r->name + ": double click to learn it");
             if (d->consumable)
             {
-                for (auto& line : consumableLines(*d)) out.push_back(std::move(line));
+                for (auto& line : consumableLines(*d, s->variant)) out.push_back(std::move(line));
                 out.push_back("  Double click to use, or put it on the action bar");
             }
         }

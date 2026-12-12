@@ -247,8 +247,9 @@ over NPCs are drawn with the nameplates. What each shows is in [QUESTS.md](QUEST
 A north-up map of the ground around the player, top right (`screens/minimap.json`,
 `client/ui/MinimapUi.cpp`, `bq/ui/Minimap`).
 
-- **Showing it.** M shows or hides it; - / + zoom between 1, 2 and 4 blocks a pixel. Both are
-  saved in `ui_layout.json`. The title is the biome (or the dungeon's name), with the coordinates
+- **Showing it.** Shift+M shows or hides it (M opens the
+  [world map](WORLD_MAP_AND_TRAVEL.md#the-world-map), as does a click on the minimap); - / + zoom
+  between 1, 2 and 4 blocks a pixel. Both are saved in `ui_layout.json`. The title is the biome (or the dungeon's name), with the coordinates
   under the map.
 - **The picture.** 160 x 160 pixels, painted from the columns the client has loaded:
   - Each 32 x 32 column becomes a tile, one pixel per block: the top block's colour, shaded by the
@@ -281,8 +282,10 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 - draws every screen with sample data, with no window or GPU (the minimap shows the generated
   ground around the origin, or around block X, Z with `--map-at X,Z`);
 - uses the same layout and draw list, rasterized in software (`ui::rasterize`);
-- writes `hud.png`, `inventory.png`, `crafting.png`, `character.png`, `actions.png` and
-  `social.png`.
+- writes `hud.png`, `inventory.png`, `crafting.png`, `crafting_parts.png`,
+  `crafting_addins.png` (the refine list scrolled to the healing potion), `character.png`,
+  `skills.png` (the character window's Skills tab), `actions.png`, `social.png`, `bank.png`, `quest.png`, `quests.png`, `worldmap.png` and `travel.png` (explored ground around
+  the origin and the nearest town, a bind point, two pins and the crypts a quest wants).
 
 It's useful for checking a theme or screen change without running the game.
 

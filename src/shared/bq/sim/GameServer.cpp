@@ -353,6 +353,9 @@ void GameServer::tick(u64 tickIndex, double now)
     tickSocial(now);
     tickEconomy(now);
     tickBank();
+    tickCaravans();
+    tickSkills();
+    tickExploration(now);
     tickQuests(now);
     tickConsumables(now);
     m_events.dispatch(m_scripts.get());

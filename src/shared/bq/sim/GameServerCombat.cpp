@@ -228,6 +228,12 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     }
     dst->vitals.health = std::max(0.0, dst->vitals.health - amount);
     dst->lastHostile = m_now;
+    if (amount > 0.0 && dst->isPlayer)
+        if (Player* hit = playerByEntity(dstId); hit && hit->cast.ability && hit->cast.ability->breakOnDamage)
+        { // Stage 10: recall and anything like it stops when you're hurt
+            Caster cs = casterFor(*hit);
+            interruptCast(cs, "Interrupted: you were hit");
+        }
     if (src) src->lastHostile = m_now;
     m_combatEvents.push_back({srcId, dstId, spec.what, static_cast<u8>(r.kind), static_cast<f32>(r.amount)});
 
@@ -482,7 +488,9 @@ void GameServer::respawnPlayer(Player& p)
     c->lastHostile = -1e9;
     auto& s = p.sim.state;
     s = {};
-    s.position = realmSpawn(realmOf(p));
+    // Stage 10: the overworld sends you back to where you bound (an inn or temple); dungeons keep
+    // their entrance.
+    s.position = p.realm == kOverworld && p.bind.set ? p.bind.pos : realmSpawn(realmOf(p));
     p.settled = false;
     p.sim.resetInputs(p.sim.lastAppliedSeq());
     c->history.clear();
@@ -752,6 +760,7 @@ void GameServer::activatePoiSpawners()
     {
         if (p.realm != kOverworld) continue;
         activateTowns(p.sim.state.position);
+        activateCaravans(p.sim.state.position);
         const i32 x = floorToInt(p.sim.state.position.x), z = floorToInt(p.sim.state.position.z);
         for (const auto& ps : m_generator->placer().placementsTouching(x - 96, z - 96, x + 96, z + 96))
         {

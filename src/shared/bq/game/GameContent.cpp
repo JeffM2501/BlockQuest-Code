@@ -5,6 +5,8 @@
 #include "bq/model/Model.h"
 #include "bq/vfs/Vfs.h"
 
+#include <algorithm>
+
 namespace bq
 {
 
@@ -42,6 +44,9 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 if (!content.combat.status(s)) return fail("item '" + i.id + "': unknown status '" + s + "' in apply_status");
             for (const std::string& s : i.consumable->clearStatus)
                 if (s != "harmful" && !content.combat.status(s)) return fail("item '" + i.id + "': unknown status '" + s + "' in clear_status");
+            for (const ItemVariant& v : i.variants) // Stage 10 add-in variants
+                for (const std::string& s : v.applyStatus)
+                    if (!content.combat.status(s)) return fail("item '" + i.id + "': variant '" + v.id + "': unknown status '" + s + "' in apply_status");
         }
 
     auto worldJson = vfs.readText("assets:/data/worldgen/world.json");
@@ -74,6 +79,24 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             if (m.type == StampMarkerType::NpcAnchor && !m.tag.empty() && !content.items.vendor(m.tag))
                 if (const CreatureDef* c = content.combat.creature(m.tag); !c || !c->npc)
                     return fail("stamp " + s.meta.id + ": npc_anchor tag '" + m.tag + "' names no vendor and no npc creature");
+    // Skills (docs/SKILLS.md): what gather nodes, recipes and material categories name must exist.
+    if (!content.skills.load(vfs, &err)) return fail(err);
+    for (const auto& b : content.blocks)
+        if (b.gather && !b.gather->skill.empty() && !content.skills.find(b.gather->skill))
+            return fail("block " + b.name + ": gather skill '" + b.gather->skill + "' names no skill (assets:/data/skills/skills.json)");
+        else if (b.gather && b.gather->minLevel > std::max(1, content.skills.maxLevel()))
+            return fail("block " + b.name + ": gather min_level is above the skills' max level");
+    for (const auto& s : content.skills.skills())
+        for (const auto& m : s.materials)
+            if (!materialCategoryFromString(m)) return fail("skills.json: skill " + s.id + ": '" + m + "' is no material category");
+    for (const auto& r : content.items.recipes())
+        if (!r.skill.empty() && !content.skills.find(r.skill))
+            return fail("recipe " + r.id + ": skill '" + r.skill + "' names no skill (assets:/data/skills/skills.json)");
+        else if (r.minLevel > std::max(1, content.skills.maxLevel()))
+            return fail("recipe " + r.id + ": min_level is above the skills' max level");
+    // Caravans (game.json "travel"): the Caravan Master put in every town is a caravan npc.
+    if (const CreatureDef* c = content.combat.creature(content.config.travel.master); !c || !c->npc || !c->caravan)
+        return fail("game.json: travel.master '" + content.config.travel.master + "' must be a creature with npc and caravan");
     // Townsfolk (docs/TOWNS.md): every creature a town type sends walking must be an npc.
     for (const auto& t : content.worldgen.towns.towns())
         for (const auto* list : {&t.folk.pedestrianCreatures, &t.folk.farmWorkerCreatures})

@@ -68,7 +68,7 @@ bool GameServer::questOfferInRange(const Player& p) const
     return false;
 }
 
-bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop)
+bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan)
 {
     const auto& o = p.quests.offer;
     const QuestDatabase& db = m_content.quests;
@@ -80,6 +80,9 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
     m.slot = o.slot;
     m.name = speaker;
     m.shop = shop;
+    m.bind = bind;
+    if (bind && p.bind.set) m.boundTo = p.bind.name;
+    m.caravan = caravan;
     auto add = [&](const QuestDef& q, net::QuestOfferState s)
     {
         for (const auto& e : m.entries)
@@ -101,7 +104,7 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
         for (const QuestDef* q : db.givenBy(o.source, o.id))
             if (log.find(q->id)) add(*q, net::QuestOfferState::InProgress);
     }
-    if (m.entries.empty()) return false;
+    if (m.entries.empty() && !bind && !caravan) return false; // binders and Caravan Masters always talk: Bind here, Travel
     m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
     return true;
 }
@@ -276,7 +279,7 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             offer.at = m_now;
             offer.open = true;
             m_events.emit(GameEvent::OnNpcInteracted, {{"player", static_cast<double>(p.id)}, {"npc", cr->def->id}});
-            if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr)) return done(a);
+            if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan)) return done(a);
             offer.open = false;
             if (vendor)
             {
@@ -395,7 +398,8 @@ void GameServer::bindQuestApi()
         if (!q) throw sol::error(std::string("bq.quests.") + fn + ": unknown quest '" + id + "'");
         return *q;
     };
-    auto playerOf = [this](double id) { return playerByEntity(static_cast<net::NetId>(id)); };
+    auto playerOf = [this](double id)
+    { return playerByEntity(static_cast<net::NetId>(id)); };
 
     // bq.quests.give(player, quest) -> true | false, why. Skips the level and `requires` (the script
     // decides); not if it's in the log, done (and not repeatable) or the log is full.

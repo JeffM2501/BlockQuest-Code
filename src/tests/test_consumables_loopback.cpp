@@ -60,6 +60,7 @@ struct Harness
         cfg.host.tickRate = 20;
         cfg.allowDebugSpawn = true;
         cfg.starterKit = sim::demoStarterKit();
+        cfg.starterKit.push_back({"recipe_mana_potion", {}, 1}); // brew_mana is learned (Stage 10)
         cfg.vfs = &assets.vfs;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
@@ -298,6 +299,16 @@ TEST_CASE("cooking and alchemy: every consumable has a recipe, and the stations 
     CHECK(inv->count("clay_vial") == 3);
     CHECK(inv->count("wildflower") == 6);
     CHECK(inv->count("minor_healing_potion") == 6);
+    r = refine("brew_mana"); // learned from a scroll first (Stage 10; test_skills.cpp)
+    CHECK_FALSE(r.ok);
+    int scroll = -1;
+    for (int i = 0; i < kInventorySlots; ++i)
+        if (const auto* st = std::get_if<ItemStack>(&inv->at(i)); st && st->item == "recipe_mana_potion") scroll = i;
+    REQUIRE(scroll >= 0);
+    const u32 learn = a.sendAction(net::ActionKind::UseItem, {scroll});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.result(learn).has_value(); }));
+    REQUIRE_MESSAGE(a.result(learn)->ok, a.result(learn)->message);
     r = refine("brew_mana");
     CHECK_MESSAGE(r.ok, r.message);
     CHECK(inv->count("minor_mana_potion") == 2);

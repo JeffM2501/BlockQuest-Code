@@ -138,6 +138,44 @@ client greys out what it can't do).
 | Upgrade | forge | +1 level (max 5); costs `2 + level` × the first part's material item |
 | Affix | runeforge | consumes a rune; at most 2 affixes, no duplicates, respects the affix's `slots` |
 
+### Add-ins
+
+Stage 10 ([STAGE_10.md](stages/STAGE_10.md), milestone 10). A recipe may take optional
+**add-ins**: extra items that turn its first output into a **variant** of it.
+
+```json
+{ "id": "brew_healing", "inputs": [ ... ], "outputs": [ { "item": "minor_healing_potion", "count": 1 } ],
+  "add_in_slots": 2, "add_ins": [ { "item": "ruby", "count": 1, "variant": "potent" },
+                                  { "item": "amethyst_shard", "count": 1, "variant": "clarifying" } ] }
+```
+
+The output item lists its variants. Only consumables have them, and their bonuses add to what the
+consumable does:
+
+```json
+"variants": { "potent": { "name": "Potent", "heal": 40 }, "clarifying": { "name": "Clarifying", "mana": 25 } }
+```
+
+| Field | Default | Notes |
+|---|---|---|
+| recipe `add_ins[]` | `[]` | `item`, `count` (1..64), `variant` (one the first output has); each item once |
+| recipe `add_in_slots` | 1 with add-ins, else 0 | how many add-ins one craft may take: 0..3, at most the number of `add_ins` |
+| item `variants.<id>` | | `name` (put in front of the item's), `heal`, `mana`, `stamina` (added), `apply_status` (more statuses). Ids are 1..24 characters without `+` |
+
+`Refine` takes the add-in item ids after the recipe id (strs). The server refuses an item that is
+not an add-in of the recipe, the same add-in twice, or more than `add_in_slots`; then it takes
+the inputs and the add-ins and makes the first output with the variant. Several add-ins make one
+variant string, sorted and joined with `+`: ruby and amethyst make a
+`minor_healing_potion:clarifying+potent`, "Clarifying Potent Minor Healing Potion" (heals 100,
+restores 25 mana). Variant stacks are kept apart from plain ones. Using one applies its bonuses
+and takes it, not a plain one. The action bar uses plain ones first. Recipe inputs are always
+plain items.
+
+Shipped: healing potions (ruby: Potent, +40 health; amethyst: Clarifying, +25 mana; both at
+once), cooked meat (wildflower: Herbed, +40 stamina), stamina tonics (apple: Sweetened, +30
+stamina). In the crafting window each add-in is a toggle on its recipe card, and the output line
+shows the variant's name.
+
 ## Stats
 
 ```

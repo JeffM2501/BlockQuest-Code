@@ -22,8 +22,9 @@ its default and the load error a mistake gives, is in the Engineering Guide:
 
 Level cap 20. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
-**Shoot** (bow) and **Bolt** (staff). Left click in the world uses the basic attack for what you
-hold.
+**Shoot** (bow) and **Bolt** (staff), and **Recall** (home to the bind point;
+[WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#recall)). Left click in the world uses the basic
+attack for what you hold.
 
 A specialization's stats and abilities add to its parent's. The data model allows a third tier (a
 class with `tier: 3` and a tier 2 parent), but the client's Character window only offers tier 2

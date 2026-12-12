@@ -59,6 +59,8 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | The nav grid and A*, the creature brain, roles, creature hooks, spawn tables, world encounters |
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, layouts, the boss encounter |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
+| [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md) | Bind points, recall, exploration, the world map window and caravans (Stage 10) |
+| [SKILLS.md](SKILLS.md) | Gathering and crafting skills (Stage 10): skills.json, the XP curve, where XP comes from |
 | [QUESTS.md](QUESTS.md) | Quests attached to NPCs, mobs, blocks and items: the file format, objectives, the dialog and log, saving, messages |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |
 | [AUDIO.md](AUDIO.md) | Sound events, the mixer, streamed music, music zones (priority, crossfades), the events the game posts |
@@ -77,4 +79,4 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 - [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0030), the why behind
   the big choices.
 - [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
-  (Stages 0–8).
+  (Stages 0–10).

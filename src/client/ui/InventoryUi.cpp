@@ -78,8 +78,8 @@ void ClientApp::bindInventoryUi()
             else if (std::holds_alternative<GearInstance>(m_game.inv.at(ref))) sendAction(net::ActionKind::Equip, {ref});
             else if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(ref)); st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty())
                 sendAction(net::ActionKind::UseItem, {ref}); // a letter: read it
-            else if (const auto* sd = st ? m_content.items.item(st->item) : nullptr; sd && sd->consumable)
-                sendAction(net::ActionKind::UseItem, {ref}); // a potion or food: use it
+            else if (const auto* sd = st ? m_content.items.item(st->item) : nullptr; sd && (sd->consumable || !sd->teaches.empty()))
+                sendAction(net::ActionKind::UseItem, {ref}); // a potion or food: use it; a recipe scroll: learn it
         };
         s->onRightClick = [this, ref]
         {
@@ -113,6 +113,10 @@ void ClientApp::bindInventoryUi()
                     });
                 }
                 if (sd && sd->consumable) items.emplace_back("Use", [this, ref]
+                {
+                    sendAction(net::ActionKind::UseItem, {ref});
+                });
+                if (sd && !sd->teaches.empty()) items.emplace_back("Learn", [this, ref] // Stage 10: a recipe scroll
                 {
                     sendAction(net::ActionKind::UseItem, {ref});
                 });

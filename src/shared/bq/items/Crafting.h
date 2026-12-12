@@ -33,10 +33,12 @@ struct CraftResult
     static CraftResult fail(std::string e) { return {false, std::move(e), {}}; }
 };
 
-CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& recipe);
+// `addIns` (Stage 10): add-ins of this recipe to take as well; the first output becomes their variant.
+CraftResult refine(Inventory& inv, const ItemDatabase& db, const RecipeDef& recipe, const std::vector<const RecipeDef::AddIn*>& addIns = {});
 CraftResult craftPart(Inventory& inv, const ItemDatabase& db, const std::string& partId, const std::string& materialId);
 // `partSlots[i]` = bag slot holding the part for gear part-slot i (-1 = leave an optional slot empty).
-CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid);
+// `upgrade`: the level the gear starts at (a masterwork, Stage 10: 1).
+CraftResult assemble(Inventory& inv, const ItemDatabase& db, const std::string& gearId, const std::vector<int>& partSlots, u64 uid, int upgrade = 0);
 CraftResult upgrade(Inventory& inv, const ItemDatabase& db, int gearRef);
 CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int runeRef);
 

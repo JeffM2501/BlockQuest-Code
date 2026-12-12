@@ -66,7 +66,10 @@ Statement& Statement::bind(int index, std::string_view v)
 
 Statement& Statement::bind(int index, std::span<const u8> blob)
 {
-    if (m_stmt) sqlite3_bind_blob(m_stmt, index, blob.data(), static_cast<int>(blob.size()), SQLITE_TRANSIENT);
+    // An empty span has no data pointer, and sqlite3_bind_blob(nullptr) binds NULL: bind a
+    // zero-length blob instead, so NOT NULL blob columns accept "nothing yet".
+    if (m_stmt && blob.empty()) sqlite3_bind_zeroblob(m_stmt, index, 0);
+    else if (m_stmt) sqlite3_bind_blob(m_stmt, index, blob.data(), static_cast<int>(blob.size()), SQLITE_TRANSIENT);
     return *this;
 }
 

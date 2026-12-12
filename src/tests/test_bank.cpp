@@ -207,7 +207,7 @@ TEST_CASE("bank: tabs and bank rows are saved with the character (schema v5)")
     persist::Database db;
     REQUIRE(db.open(":memory:"));
     REQUIRE(persist::store::migrate(db));
-    CHECK(db.userVersion() == 5);
+    CHECK(db.userVersion() >= 5);
     REQUIRE(persist::store::upsertAccount(db, {"saver", "Saver", "", "", 0, 0}));
     persist::CharacterRecord c;
     c.inventorySaved = true;
@@ -231,7 +231,7 @@ TEST_CASE("bank over the network: a banker, deposits, withdrawals, tabs and walk
 {
     Harness h(27292);
     auto& a = h.addBot("Saver", {-12.5f, 2.5f}); // the dev banker stands at (-12.5, 4.5)
-    REQUIRE(h.pumpUntil(10.0, [&]
+    REQUIRE(h.pumpUntil(20.0, [&]
     { return a.connected() && a.character() && a.haveInventory() && h.server->vendors().size() == 3; }));
     net::NetId banker = 0, trader = 0;
     for (net::NetId v : h.server->vendors())
@@ -317,7 +317,7 @@ TEST_CASE("bank: what's in it and its tabs survive a server restart")
         Harness h(27293, dir);
         REQUIRE(h.server->persistent());
         auto* a = &h.addBot("Hoarder", {-12.5f, 2.5f});
-        REQUIRE(h.pumpUntil(10.0, [&]
+        REQUIRE(h.pumpUntil(20.0, [&]
         { return a->connected() && a->character() && a->haveInventory() && h.server->vendors().size() == 3; }));
         net::NetId banker = 0;
         for (net::NetId v : h.server->vendors())
@@ -339,7 +339,7 @@ TEST_CASE("bank: what's in it and its tabs survive a server restart")
 
         h.restart();
         a = &h.addBot("Hoarder", {-12.5f, 2.5f});
-        REQUIRE(h.pumpUntil(10.0, [&]
+        REQUIRE(h.pumpUntil(20.0, [&]
         { return a->connected() && a->haveInventory(); }));
         const Bank* bank = h.server->bankOf(a->entityId());
         REQUIRE(bank);

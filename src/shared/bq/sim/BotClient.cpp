@@ -137,6 +137,31 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::TradeState:
             if (auto m = net::decodeTradeState(p)) m_trade = std::move(*m);
             break;
+        case net::MessageType::MapState:
+            if (auto m = net::decodeMapState(p)) m_map.apply(*m);
+            break;
+        case net::MessageType::SkillState:
+            if (auto m = net::decodeSkillState(p))
+            {
+                if (m->full) m_skills.clear();
+                for (const auto& s : m->skills) m_skills.set(s.skill, s.xp);
+                m_haveSkills = true;
+            }
+            break;
+        case net::MessageType::RecipeState:
+            if (auto m = net::decodeRecipeState(p))
+            {
+                if (m->full) m_recipes.clear();
+                m_recipes.insert(m->recipes.begin(), m->recipes.end());
+            }
+            break;
+        case net::MessageType::CaravanState:
+            if (auto m = net::decodeCaravanState(p))
+            {
+                if (m->master == 0) m_caravan.reset();
+                else m_caravan = std::move(*m);
+            }
+            break;
         case net::MessageType::BankState:
             if (auto m = net::decodeBankState(p))
             {
@@ -163,7 +188,7 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::QuestOffer:
             if (auto m = net::decodeQuestOffer(p))
             {
-                if (m->entries.empty()) m_questOffer.reset();
+                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan) m_questOffer.reset(); // an empty offer closes the dialog
                 else m_questOffer = std::move(*m);
             }
             break;
@@ -261,6 +286,7 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::GatherProgress:
             if (auto g = net::decodeGatherProgress(p); g && g->state != net::GatherState::Active)
             {
+                m_lastGather = *g;
                 (g->state == net::GatherState::Done ? m_stats.gathersDone : m_stats.gathersCancelled)++;
                 m_gathering = false;
                 m_gatherTarget.reset();

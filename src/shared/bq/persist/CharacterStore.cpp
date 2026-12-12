@@ -35,6 +35,32 @@ namespace store
 namespace
 {
 
+constexpr const char* kSchemaV6 = R"SQL(
+ALTER TABLE characters ADD COLUMN has_bind INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN bind_x REAL NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN bind_y REAL NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN bind_z REAL NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN bind_name TEXT NOT NULL DEFAULT '';
+ALTER TABLE characters ADD COLUMN recall_ready_at INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE characters ADD COLUMN explored BLOB NOT NULL DEFAULT x'';
+ALTER TABLE characters ADD COLUMN towns_visited TEXT NOT NULL DEFAULT '';
+)SQL";
+
+// Part of v6 too; also run on databases that earlier Stage 10 builds took to v6 without it.
+constexpr const char* kSkillsTable = R"SQL(
+CREATE TABLE IF NOT EXISTS character_skills (
+    account TEXT NOT NULL,
+    skill   TEXT NOT NULL,
+    xp      INTEGER NOT NULL,
+    PRIMARY KEY (account, skill)
+);
+CREATE TABLE IF NOT EXISTS character_recipes (
+    account TEXT NOT NULL,
+    recipe  TEXT NOT NULL,
+    PRIMARY KEY (account, recipe)
+);
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -168,7 +194,7 @@ bool migrate(Database& db)
         BQ_LOG_ERROR("db", "game database schema v{} is newer than this server (v{})", v, kGameSchemaVersion);
         return false;
     }
-    if (v == kGameSchemaVersion) return true;
+    if (v == kGameSchemaVersion) return db.exec(kSkillsTable);
     Transaction t(db);
     if (!t.active()) return false;
     // v0 -> v1: the first schema. Later versions add steps here, one per version.
@@ -177,6 +203,8 @@ bool migrate(Database& db)
     if (v < 3 && !db.exec(kSchemaV3)) return false; // layered player look
     if (v < 4 && !db.exec(kSchemaV4)) return false; // quest log
     if (v < 5 && !db.exec(kSchemaV5)) return false; // bank tabs (bank items share the inventory table)
+    if (v < 6 && !db.exec(kSchemaV6)) return false; // Stage 10: bind point, recall, exploration
+    if (!db.exec(kSkillsTable)) return false;       // ... and skills and learned recipes (v6)
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -212,8 +240,8 @@ bool touchLogin(Database& db, std::string_view key, i64 when)
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey)
 {
     auto s = db.prepare(
-        "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests, bank_tabs "
-        "FROM characters WHERE account = ?1;");
+        "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests, bank_tabs, "
+        "has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited FROM characters WHERE account = ?1;");
     s.bind(1, accountKey);
     if (!s.step()) return std::nullopt;
     CharacterRecord c;
@@ -232,6 +260,14 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     c.lookJson = s.getText(12);
     c.questsJson = s.getText(13);
     c.bankTabs = static_cast<int>(std::clamp<i64>(s.getInt(14), kBankStartTabs, kBankMaxTabs));
+    c.hasBind = s.getInt(15) != 0;
+    c.bindX = static_cast<float>(s.getDouble(16));
+    c.bindY = static_cast<float>(s.getDouble(17));
+    c.bindZ = static_cast<float>(s.getDouble(18));
+    c.bindName = s.getText(19);
+    c.recallReadyAt = s.getInt(20);
+    c.explored = s.getBlob(21);
+    c.townsVisited = s.getText(22);
 
     auto inv = db.prepare(
         "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM inventory WHERE account = ?1 ORDER BY slot;");
@@ -256,6 +292,13 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
             if (st.count > 0) c.inventory.emplace_back(ref, std::move(st));
         }
     }
+    auto sk = db.prepare("SELECT skill, xp FROM character_skills WHERE account = ?1 ORDER BY skill;");
+    sk.bind(1, accountKey);
+    while (sk.step())
+        if (const i64 xp = sk.getInt(1); xp > 0) c.skills.emplace_back(sk.getText(0), static_cast<u64>(xp));
+    auto rc = db.prepare("SELECT recipe FROM character_recipes WHERE account = ?1 ORDER BY recipe;");
+    rc.bind(1, accountKey);
+    while (rc.step()) c.recipes.push_back(rc.getText(0));
     return c;
 }
 
@@ -266,10 +309,16 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
     if (!t.active()) return false;
     auto up = db.prepare(
         "INSERT INTO characters (account, class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, "
-        "inventory_saved, saved_at, look, quests, bank_tabs) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17) "
+        "inventory_saved, saved_at, look, quests, bank_tabs, has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) "
         "ON CONFLICT(account) DO UPDATE SET class = ?2, spec = ?3, level = ?4, xp = ?5, gold = ?6, has_pos = ?7, x = ?8, "
-        "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16, bank_tabs = ?17;");
+        "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16, bank_tabs = ?17, "
+        "has_bind = ?18, bind_x = ?19, bind_y = ?20, bind_z = ?21, bind_name = ?22, recall_ready_at = ?23, explored = ?24, towns_visited = ?25;");
     auto clear = db.prepare("DELETE FROM inventory WHERE account = ?1;");
+    auto clearSkills = db.prepare("DELETE FROM character_skills WHERE account = ?1;");
+    auto addSkill = db.prepare("INSERT INTO character_skills (account, skill, xp) VALUES (?1, ?2, ?3);");
+    auto clearRecipes = db.prepare("DELETE FROM character_recipes WHERE account = ?1;");
+    auto addRecipe = db.prepare("INSERT OR IGNORE INTO character_recipes (account, recipe) VALUES (?1, ?2);");
     auto add = db.prepare(
         "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
@@ -284,7 +333,29 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
         up.bind(8, static_cast<double>(c.x)).bind(9, static_cast<double>(c.y)).bind(10, static_cast<double>(c.z));
         up.bind(11, static_cast<double>(c.yaw)).bind(12, c.actionBar).bind(13, static_cast<i64>(c.inventorySaved ? 1 : 0)).bind(14, now).bind(15, c.lookJson).bind(16, c.questsJson);
         up.bind(17, static_cast<i64>(c.bankTabs));
+        up.bind(18, static_cast<i64>(c.hasBind ? 1 : 0)).bind(19, static_cast<double>(c.bindX)).bind(20, static_cast<double>(c.bindY));
+        up.bind(21, static_cast<double>(c.bindZ)).bind(22, c.bindName).bind(23, c.recallReadyAt);
+        up.bind(24, std::span<const u8>(c.explored)).bind(25, c.townsVisited);
         if (!up.run()) return false;
+        clearSkills.reset();
+        clearSkills.bind(1, key);
+        if (!clearSkills.run()) return false;
+        for (const auto& [skill, xp] : c.skills)
+        {
+            if (xp == 0) continue;
+            addSkill.reset();
+            addSkill.bind(1, key).bind(2, skill).bind(3, static_cast<i64>(std::min<u64>(xp, 0x7FFFFFFFFFFFFFFFull)));
+            if (!addSkill.run()) return false;
+        }
+        clearRecipes.reset();
+        clearRecipes.bind(1, key);
+        if (!clearRecipes.run()) return false;
+        for (const auto& recipe : c.recipes)
+        {
+            addRecipe.reset();
+            addRecipe.bind(1, key).bind(2, recipe);
+            if (!addRecipe.run()) return false;
+        }
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();
         clear.bind(1, key);

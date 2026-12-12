@@ -45,6 +45,9 @@ struct QuestOffer
     i32 slot = -1;          // item: bag slot
     std::string name;       // who or what is speaking ("Town Guard")
     bool shop = false;      // the npc is also a merchant: the dialog offers Trade
+    bool bind = false;      // v17: an innkeeper or priest: the dialog offers Bind here
+    std::string boundTo;    // v17, with bind: where the player is bound now ("" = world spawn)
+    bool caravan = false;   // v17: a Caravan Master: the dialog offers Travel
     struct Entry
     {
         std::string quest;

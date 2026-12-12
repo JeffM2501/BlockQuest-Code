@@ -51,7 +51,8 @@ void ClientApp::bindQuestUi()
 {
     if (ui::Node* r = m_ui.screen("quest"))
     {
-        auto close = [this] { m_game.questOffer.reset(); };
+        auto close = [this]
+        { m_game.questOffer.reset(); };
         if (ui::Node* b = r->find("quest.close")) b->onClick = close;
         if (ui::Node* b = r->find("quest.decline")) b->onClick = close;
         // Accepting or handing in takes that quest off the dialog; the last one closes it.
@@ -59,8 +60,9 @@ void ClientApp::bindQuestUi()
         {
             auto& o = m_game.questOffer;
             if (!o) return;
-            std::erase_if(o->entries, [&](const net::QuestOffer::Entry& e) { return e.quest == m_game.questPick; });
-            if (o->entries.empty() && !o->shop) o.reset();
+            std::erase_if(o->entries, [&](const net::QuestOffer::Entry& e)
+            { return e.quest == m_game.questPick; });
+            if (o->entries.empty() && !o->shop && !o->bind) o.reset();
             else if (!o->entries.empty()) m_game.questPick = o->entries.front().quest;
         };
         if (ui::Node* b = r->find("quest.accept")) b->onClick = [this, answered]
@@ -79,12 +81,27 @@ void ClientApp::bindQuestUi()
             sendAction(net::ActionKind::VendorOpen, {static_cast<i32>(m_game.questOffer->entity)});
             m_game.questOffer.reset();
         };
+        // Stage 10: innkeepers and priests set where you come back after dying.
+        if (ui::Node* b = r->find("quest.bind")) b->onClick = [this]
+        {
+            if (!m_game.questOffer) return;
+            sendAction(net::ActionKind::Bind, {static_cast<i32>(m_game.questOffer->entity)});
+            m_game.questOffer.reset();
+        };
+        // Stage 10: Caravan Masters take you to towns you've visited.
+        if (ui::Node* b = r->find("quest.travel")) b->onClick = [this]
+        {
+            if (!m_game.questOffer) return;
+            sendAction(net::ActionKind::CaravanOpen, {static_cast<i32>(m_game.questOffer->entity)});
+            m_game.questOffer.reset();
+        };
         for (const char* id : {"quest.body", "quest.choices"})
             if (ui::Node* n = r->find(id)) n->userText.clear();
     }
     if (ui::Node* r = m_ui.screen("quests"))
     {
-        if (ui::Node* b = r->find("quests.close")) b->onClick = [this] { m_game.showQuests = false; };
+        if (ui::Node* b = r->find("quests.close")) b->onClick = [this]
+        { m_game.showQuests = false; };
         if (ui::Node* b = r->find("quests.abandon")) b->onClick = [this]
         {
             if (m_game.questSel.empty()) return;
@@ -111,7 +128,8 @@ void ClientApp::updateQuestUi()
         if (s.kind == QuestSourceKind::Item) return m_content.items.displayName(s.id);
         return titleOf(s.id);
     };
-    auto rewardText = [&](const QuestDef& q) { return bq::rewardText(q.reward, m_content.items, ",  "); };
+    auto rewardText = [&](const QuestDef& q)
+    { return bq::rewardText(q.reward, m_content.items, ",  "); };
     // What a log signature needs to notice: progress, and what the bag holds for collect objectives.
     auto collectCounts = [&]
     {
@@ -160,7 +178,9 @@ void ClientApp::updateQuestUi()
             if (ui::Node* b = r->find("quest.accept")) b->visible = q && pick->state == net::QuestOfferState::Offer;
             if (ui::Node* b = r->find("quest.complete")) b->visible = q && pick->state == net::QuestOfferState::TurnIn;
             if (ui::Node* b = r->find("quest.trade")) b->visible = o.shop;
-            std::string key = g.questPick + "|" + logSig;
+            if (ui::Node* b = r->find("quest.bind")) b->visible = o.bind;
+            if (ui::Node* b = r->find("quest.travel")) b->visible = o.caravan;
+            std::string key = g.questPick + "|" + logSig + "|" + o.boundTo;
             for (const auto& e : o.entries) key += "|" + e.quest + std::to_string(static_cast<int>(e.state));
             if (ui::Node* choices = r->find("quest.choices"))
             {
@@ -169,13 +189,30 @@ void ClientApp::updateQuestUi()
                     for (const auto& e : o.entries)
                     {
                         const QuestDef* eq = db.find(e.quest);
-                        const char* mark = e.state == net::QuestOfferState::Offer ? "!  " : e.state == net::QuestOfferState::TurnIn ? "?  " : "...  ";
-                        auto b = uih::button(mark + (eq ? eq->name : e.quest), [this, id = e.quest] { m_game.questPick = id; },
+                        const char* mark = e.state == net::QuestOfferState::Offer ? "!  " : e.state == net::QuestOfferState::TurnIn ? "?  " :
+                                                                                                                                      "...  ";
+                        auto b = uih::button(mark + (eq ? eq->name : e.quest), [this, id = e.quest]
+                        { m_game.questPick = id; },
                             e.quest == g.questPick ? "tab_active" : "tab");
                         b->textAlign = ui::Align::Start;
                         b->size.x = 460.0f;
                         choices->add(std::move(b));
                     }
+            }
+            if (ui::Node* body = r->find("quest.body"); body && !q && o.caravan && !o.bind && uih::changed(*body, key))
+            { // Nothing to hand out: just the caravans.
+                auto text = uih::wrapped("The caravans leave every hour for any town you've been to. The fare goes by the distance.", 460.0f);
+                text->color = kInk;
+                body->add(std::move(text));
+            }
+            if (ui::Node* body = r->find("quest.body"); body && !q && o.bind && uih::changed(*body, key))
+            { // Nothing to hand out: just the binding.
+                auto text = uih::wrapped("Rest here and you will wake here: after a death you come back to this place, not the world spawn.", 460.0f);
+                text->color = kInk;
+                body->add(std::move(text));
+                auto now = uih::wrapped(o.boundTo.empty() ? std::string("You aren't bound anywhere yet.") : "You are bound to " + o.boundTo + ".", 460.0f, "small");
+                now->color = kInkFaint;
+                body->add(std::move(now));
             }
             if (ui::Node* body = r->find("quest.body"); body && q && uih::changed(*body, key))
             {
@@ -230,7 +267,8 @@ void ClientApp::updateQuestUi()
                     const QuestDef* q = db.find(a.id);
                     if (!q) continue;
                     const bool met = log.objectivesMet(*q, a, &g.inv);
-                    auto b = uih::button((met ? "+ " : "") + q->name, [this, id = a.id] { m_game.questSel = id; },
+                    auto b = uih::button((met ? "+ " : "") + q->name, [this, id = a.id]
+                    { m_game.questSel = id; },
                         a.id == g.questSel ? "tab_active" : "tab");
                     b->textAlign = ui::Align::Start;
                     b->size.x = 226.0f;

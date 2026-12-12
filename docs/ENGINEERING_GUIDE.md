@@ -91,6 +91,7 @@ whose **Dev commands** section sets your level, returns you to spawn and spawns 
 front of you. The server is also started with these flags:
 - `--starter-kit`: materials, stations and runes;
 - `--spawn-stations`: stations at spawn;
+- `--no-skill-gates`: gather and craft anything at skill level 1 (the panel's Skills buttons set levels too);
 - `--combat-arena`: dummies and creatures near spawn;
 - `--dungeon-portal crypt`: the crypt portal;
 - `--dev-vendors`: merchants.
@@ -234,6 +235,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnDuelEnd` | `winner` ("" = none), `reason, a, b` | a duel ends |
 | `OnQuestAccepted` | `player, quest` | a player takes a quest |
 | `OnQuestCompleted` | `player, quest` | a quest is handed in, or completes by itself |
+| `OnSkillXp` | `player, skill, xp, level` | a harvest or craft gave skill XP (`level` after it; [SKILLS.md](SKILLS.md)) |
+| `OnRecipeLearned` | `player, recipe` | a recipe scroll taught a recipe ([SKILLS.md](SKILLS.md#known-recipes)) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -403,7 +406,7 @@ five minutes, and shows pieces of ore sticking out of it until then:
 ```json
 { "id": 25, "name": "iron_ore", "climbable": true, "debug_color": "#9A8F86", "tint_noise": 0.08, "allow_partial": false, "allow_ramp": false,
   "textures": { "all": "iron_ore" },
-  "gather": { "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true, "model": "nodes/iron_ore",
+  "gather": { "skill": "mining", "xp": 14, "min_level": 2, "drops": [ { "item": "iron_ore", "min": 1, "max": 2 } ], "seconds": 3.5, "tool": "pick", "tool_required": true, "model": "nodes/iron_ore",
               "depleted": "stone", "regrow_seconds": 300 } }
 ```
 
@@ -412,10 +415,14 @@ five minutes, and shows pieces of ore sticking out of it until then:
 | `drops` | `[{item, min = 1, max = min, chance = 1}]`, required | | `min ≤ max ≤ 64`, `0 < chance ≤ 1`; items must exist |
 | `seconds` | 0..60 | 1.5 | base time at `gather_speed` 1 |
 | `depleted` | block name | `"air"` | what the node becomes |
-| `regrow_seconds` | ≥ 0 | 120 | 0 = never grows back |
+| `regrow_seconds` | ≥ 0 | 120 | 0 = never grows back (counted from when the node is used up) |
+| `shared_seconds` | ≤ 3600 | `game.json` `gathering.shared_seconds` | how long the node stays after its first harvest, once per player ([SKILLS.md](SKILLS.md#shared-nodes)); 0 = used up at the first harvest |
 | `tool` | `"pick"`, `"axe"` | `""` | halves the time |
 | `tool_required` | bool | `false` | without the tool it can't be gathered |
 | `model` | model id | `""` | drawn on the node's open faces until it is gathered ([Node models](#node-models)) |
+| `skill` | skill id | `""` | the skill each harvest trains ([SKILLS.md](SKILLS.md)); must exist in `skills.json` |
+| `xp` | 0..100000 | 0 | skill XP per harvest |
+| `min_level` | 1..99 | 1 | the skill level it needs ([SKILLS.md](SKILLS.md#requirements)) |
 
 #### Node models
 
@@ -574,6 +581,8 @@ own folder makes a missing clip use the wolf's own stand-in instead ([ART_GUIDE.
 | `clips` | `[folder, ...]` | the model's folder, then `humanoid` | folders in `assets:/animations/`; the first folder with a clip name wins |
 | `dummy`, `reset_after`, `hits_back` | bool, s, bool | `false`, 8, `false` | training dummies |
 | `npc` | bool | `false` | townsfolk: no AI, can't be hurt (vendors) |
+| `binds` | bool | `false` | players bind their respawn point here (needs `npc`; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#bind-points)) |
+| `caravan` | bool | `false` | a Caravan Master: the dialog offers Travel (needs `npc`; `game.json` `travel.master` must name one; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 
 **AI kinds:**
 
@@ -672,7 +681,7 @@ unlocks. The crafting screen (**C**) greys out what you can't make.
 
 <!-- example: assets:/data/items/recipes.json#wolf_leather -->
 ```json
-{ "id": "wolf_leather", "name": "Wolf Leather", "station": "workbench",
+{ "id": "wolf_leather", "name": "Wolf Leather", "skill": "tailoring", "xp": 14, "station": "workbench",
   "inputs": [ { "item": "wolf_pelt", "count": 2 } ], "outputs": [ { "item": "wolf_leather", "count": 1 } ] }
 ```
 
@@ -682,6 +691,11 @@ unlocks. The crafting screen (**C**) greys out what you can't make.
 | `name` | string | id | |
 | `station` | block name | `""` (by hand) | |
 | `inputs`, `outputs` | `[{item, count = 1}]`, required | | items must exist (not parts or gear) |
+| `skill` | skill id | `""` | the skill each craft trains ([SKILLS.md](SKILLS.md)); must exist in `skills.json` |
+| `xp` | 0..100000 | 0 | skill XP per craft |
+| `min_level` | 1..99 | 1 | the skill level it needs ([SKILLS.md](SKILLS.md#requirements)) |
+| `basic` | bool | `true` | every character knows it; `false`: learned from a recipe scroll ([SKILLS.md](SKILLS.md#known-recipes)) |
+| `add_ins`, `add_in_slots` | | none | optional extra items that make the first output a variant ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#add-ins)) |
 
 **Errors:** `recipe 'wolf_leather': unknown input 'wolf_pelts'`, `unknown station block
 'work_bench'`, `needs inputs and outputs`.
@@ -745,6 +759,8 @@ refers to its slots by name. Adding parts to `accepts` is safe.
 | `value` | gold | by category | vendors' price base |
 | `affix` | affix id | | runes |
 | `place_block` | block name | | props |
+| `variants` | object | | consumables (Stage 10): what recipe add-ins make of it ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#add-ins)) |
+| `teaches` | recipe id | | recipe scrolls (Stage 10): using it teaches that recipe, which must have `"basic": false` ([SKILLS.md](SKILLS.md#known-recipes)) |
 | `consumable` | object | | consumables (required for them, refused for the rest); fields in [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#consumables) |
 
 **`materials`**:
@@ -864,9 +880,12 @@ refuses when no enemy is near:
 | `script` | path | | ability hooks ([4.4](#44-hook-modules)) |
 | `color` | colour | | |
 | `anim` | clip name | `attack`, `shoot` or `cast` by kind | ([ART_GUIDE.md](ART_GUIDE.md#5-animations)) |
+| `effect` | `recall` | | a built-in effect when the cast completes; `self` abilities only ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#recall)) |
+| `breaks_on_damage` | bool | `false` | taking damage interrupts the cast (moving always does) |
 
 **Errors:** `unknown kind`, `an area ability needs a radius`, `projectile speed must be 5..120
-m/s`, `cost, cooldown and cast times must be >= 0 and range 0..60 m`, `unknown status`.
+m/s`, `cost, cooldown and cast times must be >= 0 and range 0..60 m`, `unknown status`,
+`effect must be "recall", on a self ability`.
 
 **Classes** (`assets/data/classes/classes.json`) form a tree. Tier 1 classes (Fighter, Mage,
 Healer) branch into tier 2 specializations at `spec_level`. A class grants abilities at levels.
@@ -977,6 +996,11 @@ none, models keep their own textures.
   it. In Dev the client
   reloads the file when it changes.
 
+**Skills** (`assets/data/skills/skills.json`, Stage 10): the gathering and crafting skills, the
+XP curve (levels 1-50), which skill a part's material category trains, and what upgrades and runes
+give. Gather nodes and recipes name their own `skill` and `xp`. The full reference is
+[SKILLS.md](SKILLS.md).
+
 **Quests** (`assets/data/quests/*.json`, `{ "quests": [ ... ] }`): each quest is attached to an
 NPC, a mob, a block or an item, which offers it. The full reference is
 [QUESTS.md](QUESTS.md).
@@ -1071,6 +1095,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `wandering_mobs` | | `per_player` 6, `spawn_min` 28, `spawn_max` 64, `despawn` 112, `interval` 6, `town_margin` 48, `roam` 12, `cave_depth` 8 ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#wandering-mobs)) |
 | `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |
 | `bank` | | `tab_prices` [500, 2500]: gold for the 3rd and 4th bank tab (at most two prices; every character starts with two tabs) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)) |
+| `gathering` | | `shared_seconds` 60 (0..3600): how long a gather node stays after its first harvest, for everyone to harvest once ([SKILLS.md](SKILLS.md#shared-nodes)) |
+| `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 | `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |

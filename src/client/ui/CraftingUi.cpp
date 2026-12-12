@@ -75,7 +75,32 @@ void ClientApp::updateCraftingUi()
         else if (const auto* g = std::get_if<GearInstance>(&inv.at(r))) key += std::to_string(g->uid) + "+" + std::to_string(g->upgrade) + std::to_string(g->affixes.size()) + ";";
     for (int e = 0; e < kEquipSlots; ++e)
         if (const auto* g = inv.gearAt(kEquipBase + e)) key += "E" + std::to_string(g->uid) + "+" + std::to_string(g->upgrade) + std::to_string(g->affixes.size()) + ";";
+    // Stage 10: skills, learned recipes and chosen add-ins change what the cards say.
+    for (const auto& [id, xp] : m_game.skills.all()) key += "S" + id + std::to_string(xp);
+    for (const auto& id : m_game.recipes) key += "R" + id;
+    for (const auto& [rid, set] : m_game.addIns)
+        for (const auto& item : set) key += "A" + rid + item;
     if (!uih::changed(*body, key)) return;
+
+    // Skill lines (Stage 10; docs/SKILLS.md): the level a craft needs, and the XP it gives.
+    const SkillDatabase& sdb = m_content.skills;
+    auto skillLevel = [&](const std::string& skill)
+    { return m_game.skills.level(sdb, skill); };
+    auto needSkill = [&](ui::Node& col, const std::string& skill, int minLevel)
+    {
+        const SkillDef* s = sdb.find(skill);
+        if (!s || minLevel <= 1) return true;
+        const bool met = skillLevel(skill) >= minLevel;
+        col.add(uih::label(std::format("Needs {} {}  (you: {})", s->name, minLevel, skillLevel(skill)), met ? "good" : "bad"));
+        return met;
+    };
+    auto xpText = [&](const std::string& skill, u32 xp, int minLevel)
+    {
+        const SkillDef* s = sdb.find(skill);
+        if (!s || xp == 0) return std::string();
+        const u32 got = sdb.scaledXp(xp, skillLevel(skill), minLevel);
+        return got ? std::format("+{} {} XP", got, s->name) : std::format("No {} XP (too easy now)", s->name);
+    };
 
     auto needLine = [&](const std::string& item, u32 n)
     {
@@ -111,8 +136,16 @@ void ClientApp::updateCraftingUi()
     if (tab == "refine")
     {
         auto list = scrollList(640, 410);
+        // Known recipes first; the ones still to learn after them, greyed (Stage 10).
+        std::vector<const RecipeDef*> order;
         for (const auto& r : db.recipes())
+            if (r.basic || m_game.recipes.contains(r.id)) order.push_back(&r);
+        for (const auto& r : db.recipes())
+            if (!r.basic && !m_game.recipes.contains(r.id)) order.push_back(&r);
+        for (const RecipeDef* rp : order)
         {
+            const RecipeDef& r = *rp;
+            const bool known = r.basic || m_game.recipes.contains(r.id);
             auto card = uih::column(2);
             card->style = "panel";
             card->padding = ui::Insets{8, 6, 8, 6};
@@ -121,23 +154,66 @@ void ClientApp::updateCraftingUi()
             head->add(uih::label(r.name, "heading"));
             if (!r.station.empty()) head->add(uih::label("[" + r.station + "]", "small"));
             card->add(std::move(head));
+            if (!known)
+            {
+                card->add(uih::label("Not known yet: learn it from a recipe scroll (trainers sell them)", "bad"));
+                list->add(std::move(card));
+                continue;
+            }
             bool ok = stationNearby(r.station);
+            ok &= needSkill(*card, r.skill, r.minLevel);
             for (const auto& in : r.inputs)
             {
                 auto [l, have] = needLine(in.item, in.count);
                 ok &= have;
                 card->add(std::move(l));
             }
-            std::string outs;
-            for (const auto& o : r.outputs) outs += (outs.empty() ? "" : ", ") + std::to_string(o.count) + " x " + db.displayName(o.item);
-            auto foot = uih::row(10);
-            auto craft = uih::button("Craft", [this, id = r.id]
+            // Add-ins (Stage 10; docs/ITEMS_AND_CRAFTING.md#add-ins): click to put one in or take it out.
+            auto& chosen = m_game.addIns[r.id];
+            std::erase_if(chosen, [&](const std::string& item)
+            { return !r.addIn(item); });
+            std::vector<std::string> variants;
+            if (!r.addIns.empty())
             {
-                sendAction(net::ActionKind::Refine, {}, {id});
+                card->add(uih::label(std::format("Add-ins: {} of {} chosen (optional)", chosen.size(), r.addInSlots), "small"));
+                const StackItemDef* outDef = db.item(r.outputs.front().item);
+                for (const auto& in : r.addIns)
+                {
+                    const bool on = chosen.contains(in.item);
+                    const ItemVariant* v = outDef ? outDef->variant(in.variant) : nullptr;
+                    const bool have = inv.count(in.item) >= in.count;
+                    std::string text = std::format("{} {} x {}  (have {})", on ? "[x]" : "[ ]", in.count, db.displayName(in.item), inv.count(in.item));
+                    if (v) text += " -> " + v->name;
+                    const bool full = !on && static_cast<int>(chosen.size()) >= r.addInSlots;
+                    auto b = choice(text, on, full ? std::function<void()>() : std::function<void()>([this, id = r.id, item = in.item]
+                    {
+                        auto& set = m_game.addIns[id];
+                        if (!set.erase(item)) set.insert(item);
+                    }));
+                    b->enabled = !full;
+                    card->add(std::move(b));
+                    if (on)
+                    {
+                        ok &= have;
+                        variants.push_back(in.variant);
+                    }
+                }
+            }
+            const std::string variant = ItemDatabase::joinVariant(variants);
+            std::string outs;
+            for (size_t i = 0; i < r.outputs.size(); ++i)
+                outs += (outs.empty() ? "" : ", ") + std::to_string(r.outputs[i].count) + " x " + db.displayName(r.outputs[i].item, i == 0 ? variant : std::string());
+            auto foot = uih::row(10);
+            std::vector<std::string> strs{r.id};
+            strs.insert(strs.end(), chosen.begin(), chosen.end());
+            auto craft = uih::button("Craft", [this, strs]
+            {
+                sendAction(net::ActionKind::Refine, {}, strs);
             });
             craft->enabled = ok;
             foot->add(std::move(craft));
             foot->add(uih::label("-> " + outs, "small"));
+            if (const std::string x = xpText(r.skill, r.xp, r.minLevel); !x.empty()) foot->add(uih::label(x, "small"));
             card->add(std::move(foot));
             stationNote(*card, r.station);
             list->add(std::move(card));
@@ -157,8 +233,14 @@ void ClientApp::updateCraftingUi()
         if (part)
             for (const auto& m : db.materials())
                 if (part->accepts(m.category))
-                    mats->add(choice(std::format("{}  (tier {})", m.name, m.tier), mat && m.id == mat->id, [this, id = m.id]
+                {
+                    const SkillDef* s = sdb.partSkill(nameOf(m.category));
+                    const int need = sdb.tierLevel(m.tier);
+                    // The skill level it needs, in place of the tier where there is one (the details say whether it's met).
+                    const std::string req = s && need > 1 ? std::format("{} {}", s->name, need) : std::format("tier {}", m.tier);
+                    mats->add(choice(std::format("{}  ({})", m.name, req), mat && m.id == mat->id, [this, id = m.id]
                     { m_game.materialId = id; }));
+                }
         body->add(std::move(mats));
         auto detail = uih::column(4);
         detail->size.x = 230;
@@ -169,11 +251,18 @@ void ClientApp::updateCraftingUi()
             detail->add(uih::label("Costs:", "heading"));
             auto [l, have] = needLine(mat->item, static_cast<u32>(part->cost));
             detail->add(std::move(l));
+            bool skilled = true;
+            if (const SkillDef* s = sdb.partSkill(nameOf(mat->category)))
+            {
+                const int need = sdb.tierLevel(mat->tier);
+                skilled = needSkill(*detail, s->id, need);
+                if (const std::string x = xpText(s->id, sdb.partXpPerTier() * static_cast<u32>(std::max(1, mat->tier)), need); !x.empty()) detail->add(uih::label(x, "small"));
+            }
             auto craft = uih::button("Craft part", [this, p = part->id, m = mat->id]
             {
                 sendAction(net::ActionKind::CraftPart, {}, {p, m});
             });
-            craft->enabled = have && stationNearby("workbench");
+            craft->enabled = have && skilled && stationNearby("workbench");
             detail->add(std::move(craft));
             stationNote(*detail, "workbench");
         }
@@ -272,11 +361,15 @@ void ClientApp::updateCraftingUi()
                     detail->add(uih::label("Costs:", "small"));
                     auto [l, have] = needLine(m->item, upgradeCost(*g));
                     detail->add(std::move(l));
+                    const auto& award = sdb.upgradeAward();
+                    const int need = sdb.upgradeLevel(g->upgrade + 1);
+                    const bool skilled = needSkill(*detail, award.skill, need);
+                    if (const std::string x = xpText(award.skill, award.xp, need); !x.empty()) detail->add(uih::label(x, "small"));
                     auto up = uih::button("Upgrade", [this, ref = m_game.selectedGear]
                     {
                         sendAction(net::ActionKind::Upgrade, {ref});
                     });
-                    up->enabled = have && stationNearby("forge");
+                    up->enabled = have && skilled && stationNearby("forge");
                     detail->add(std::move(up));
                     stationNote(*detail, "forge");
                 }

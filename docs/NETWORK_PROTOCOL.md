@@ -123,6 +123,7 @@ Slot refs: 0–35 bag, 100–108 equipment.
 | PickupProp | 24 | x, y, z |
 | Talk | 25 | npc entity: its quest dialog, else its shop (v15; the client's E on an NPC) |
 | UseItem | 26 | bag slot: read an item that gives a quest (v15) |
+| Bind | 27 | npc entity (its creature `binds`): respawn at the player's spot ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#bind-points); v17) |
 | SetBarSlot | 30 | ints: bar slot 0–11; strs: kind (`""`, `"action"`, `"item"`), id (v5) |
 | SwapBarSlots | 31 | bar slot a, bar slot b (v5) |
 | Respawn | 40 | — (only when dead) (v6) |
@@ -214,7 +215,11 @@ from the last `QuestOffer` the server sent, while its giver is still in reach.
 | Type | Id | Channel | Payload |
 |---|---|---|---|
 | `QuestLogState` | 70 | Control, owner | `u8 n (≤20), n × {str id (≤64), u8 m (≤16), m × u16 progress}, u16 d (≤4096), d × str id`: the whole log, on joining and whenever it changes (collect objectives: the client counts its own bag) |
-| `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries = close the dialog |
+| `MapState` | 73 | Control, owner | `u8 full, u16 n (≤8192), n × {i16 x, i16 z}, u16 m (≤512), m × {i32 regionX, i32 regionZ}, u8 hasBind, [f32 x, f32 z, str name (≤64)]` (v17): explored map cells and visited towns, all of them (`full`, maybe over several messages) or the new ones; the bind point ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#exploration)) |
+| `QuestOffer` | 71 | Control, owner | `u8 source (npc, creature, block, item), u16 entity, i32 cell[3], i32 slot (-1..), str name (≤64), u8 shop, u8 bind (v17), str boundTo (≤64; only with bind), u8 caravan (v17), u8 n (≤16), n × {str quest, u8 state (offer, turn in, in progress)}`; no entries, no shop, no bind and no caravan = close the dialog |
+| `RecipeState` | 76 | Control, owner | `u8 full, u16 n (≤1024), n × str recipe (≤64)` (v17): recipes learned from scrolls, all at join (`full`), then each newly learned one ([SKILLS.md](SKILLS.md#known-recipes)) |
+| `SkillState` | 75 | Control, owner | `u8 full, u8 n (≤64), n × {str skill (≤64), u32 xp}` (v17): total XP per skill, every skill with XP at join (`full`), then the changed ones ([SKILLS.md](SKILLS.md)) |
+| `CaravanState` | 74 | Control, owner | `u16 master (0 = window closed, then n = 0), str from (≤64), u16 n (≤512), n × {i32 regionX, i32 regionZ, str name (≤64), u32 fee, u32 metres}` (v17): the towns this character has visited, nearest first, with the fare from here ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 
 ### Bank messages (v16)
 
@@ -228,6 +233,10 @@ refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs t
 | BankBuyTab | 112 | — (the next tab, for `game.json` `bank.tab_prices`) |
 | BankClose | 113 | — |
 | BankDeposit | 114 | bag slot: tops up bank stacks of the same kind, then the first empty bank slot |
+| CaravanOpen | 120 | Caravan Master entity: the travel window (`CaravanState`; v17) |
+| CaravanTravel | 121 | town region x, z: a visited town; pays the fare and goes there (v17) |
+| CaravanClose | 122 | — (v17) |
+| SetSkill | 123 | Dev: ints: level; strs: skill id (`""` = every skill) (v17; [SKILLS.md](SKILLS.md#requirements)) |
 
 | Type | Id | Channel | Payload |
 |---|---|---|---|
@@ -280,6 +289,11 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | `test_social_loopback.cpp` | v8 round trips and malformed packets, chat cleaning; chat, parties, trades, merchants and duels over ENet |
 | `test_quests.cpp`, `test_quest_loopback.cpp` | v15 round trips and malformed packets; talking, accepting, progress, handing in, reading an item and abandoning over ENet |
 | `test_durability.cpp` | gear durability on the wire and `repairRate` round trips; wear on death, breaking and repairs over ENet |
+| `test_map.cpp` | v17 `MapState` round trip and refusals; cells, a town discovered and the bind point arriving over ENet, and after a restart |
+| `test_shared_nodes.cpp` | shared harvest nodes over ENet: once per player, running out (`BlockUpdate` to both), regrowing, and a node's lifetime over a restart |
+| `test_skills.cpp` | v17 `SkillState` round trip and refusals; XP from a harvest, refining and a part, a level-up and a restart; requirements refusing, `SetSkill`, perks; `RecipeState`, a recipe refused until a scroll teaches it, and kept over a restart; add-ins (`Refine` strs after the recipe id) and their variant used up, over ENet |
+| `test_travel.cpp` | v17 `CaravanState` round trip and refusals, `QuestOffer` caravan flag; a Caravan Master listing visited towns, refusing others, charging the fare and taking the player there, over ENet |
+| `test_bind.cpp` | v17 `QuestOffer` bind fields; binding at a priest, respawning at the bind point and the bind point over a restart, over ENet |
 | `test_bank.cpp` | v16 round trip and a slot past the tabs refused; opening, deposits, withdrawals, tab purchases and closing over ENet; the bank over a server restart |
 
 ## Version history
@@ -300,3 +314,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 13 | auto-climb | `kEntityAutoClimb` (entity flags 1 << 7): a climb started by walking into a low wall ([CLIMBING.md](CLIMBING.md#auto-climb-low-walls)) |
 | 15 | quests | `QuestLogState` (70), `QuestOffer` (71); actions `Talk` (25), `UseItem` (26), `QuestAccept` / `QuestComplete` / `QuestAbandon` (100-102) ([QUESTS.md](QUESTS.md)) |
 | 16 | 9 | the personal bank: `BankState` (72); actions `BankOpen` / `BankMove` / `BankBuyTab` / `BankClose` / `BankDeposit` (110-114). Gear durability: a `u8` (0-100) at the end of gear slot contents; `f32 repairRate` at the end of `VendorStock`; action `VendorRepair` (74: vendor, gear ref or -1 for all) |
+| 17 | 10 | bind points: `QuestOffer` gains `bind` and `boundTo`; action `Bind` (27). Exploration: `MapState` (73). Caravans: `QuestOffer` gains `caravan`, `CaravanState` (74), actions `CaravanOpen` / `CaravanTravel` / `CaravanClose` (120–122). Skills: `SkillState` (75), dev action `SetSkill` (123). Known recipes: `RecipeState` (76) |

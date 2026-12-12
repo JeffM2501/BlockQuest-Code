@@ -27,6 +27,9 @@ void ClientApp::bindCharacterUi()
     {
         if (ui::Node* b = r->find("char.close")) b->onClick = [this]
         { m_game.showCharacter = false; };
+        for (const char* t : {"character", "skills"}) // Stage 10: tabs
+            if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->onClick = [this, t]
+            { m_uiCache.charTab = t; };
         if (ui::Node* body = r->find("char.body")) body->userText.clear();
     }
     if (ui::Node* r = m_ui.screen("class_picker"))
@@ -92,6 +95,10 @@ void ClientApp::updateCharacterUi()
         {
             ui::Node& body = *r->find("char.body");
             ui::Node& look = *r->find("char.look");
+            const bool skillsTab = m_uiCache.charTab == "skills";
+            for (const char* t : {"character", "skills"})
+                if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->style = m_uiCache.charTab == t ? "tab_active" : "tab";
+            if (ui::Node* side = r->find("char.side")) side->visible = !skillsTab;
             // Two columns that scroll past this height, so the window fits the screen: it starts
             // 90 px down and keeps clear of the action bar at the bottom.
             const float maxH = std::clamp(m_ui.logicalSize().y - 280.0f, 180.0f, 640.0f);
@@ -99,177 +106,189 @@ void ClientApp::updateCharacterUi()
             ui::Node* portrait = r->find("char.portrait");
             // The appearance list shares its column with the face preview above it.
             look.maxSize.y = std::max(120.0f, maxH - (portrait ? portrait->size.y + look.parent->spacing : 0.0f));
-            std::string key = "none";
-            if (m_game.character)
+            if (skillsTab)
             {
-                const auto& ch = *m_game.character;
-                key = std::format("{}:{}:{}:{}:{}:{}:{}", ch.cls, ch.spec, ch.level, ch.xp, ch.flags, ch.abilities.size(), m_game.classPickerDismissed);
+                body.maxSize.y = std::clamp(m_ui.logicalSize().y - 280.0f, 180.0f, 640.0f);
+                buildSkillsTab(body);
             }
-            if (m_localLook)
-                key += std::format("|{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}", m_localLook->skinColor,
-                    m_localLook->hairColor, m_localLook->eyeColor, m_localLook->accentColor, m_localLook->complexion,
-                    m_localLook->marking, m_localLook->eyes, m_localLook->brows, m_localLook->mouth, m_localLook->facialHair,
-                    m_localLook->hair, m_localLook->accessory ^ (m_localLook->accessory2 * 2654435761u));
-            if (uih::changed(body, key))
+            else
             {
-                look.clearChildren();
-                if (!m_game.character) body.add(uih::label("Waiting for the server...", "small"));
-                else
+                std::string key = "none";
+                if (m_game.character)
                 {
                     const auto& ch = *m_game.character;
-                    const ClassDef* cls = cdb.classByHash(ch.cls);
-                    const ClassDef* spec = cdb.classByHash(ch.spec);
-                    body.add(uih::label(std::format("{}  -  level {}{}", cls ? cls->name : std::string("No class yet"), ch.level, spec ? "  -  " + spec->name : std::string()), "heading"));
-                    if (ch.xpToNext > 0) body.add(uih::bar(static_cast<float>(ch.xp) / static_cast<float>(ch.xpToNext), 0x7B4FB8FF, std::format("{} / {} XP", ch.xp, ch.xpToNext), {500, 16}));
-                    else body.add(uih::label("Maximum level", "small"));
-                    if (!cls) body.add(uih::button("Choose a class...", [this]
-                    { m_game.classPickerDismissed = false; }));
-                    if (ch.flags & net::kCharCanSpecialize)
-                    {
-                        body.add(uih::label("Choose a specialization", "heading"));
-                        for (const ClassDef* sp : cdb.specializations(cls ? cls->id : std::string()))
-                        {
-                            auto row = uih::row(10);
-                            auto b = uih::button(sp->name, [this, id = sp->id]
-                            {
-                                sendAction(net::ActionKind::ChooseSpec, {}, {id});
-                            });
-                            b->size = {140, 36};
-                            row->add(std::move(b));
-                            row->add(uih::wrapped(sp->description, 360, "small"));
-                            body.add(std::move(row));
-                        }
-                    }
-                    body.add(uih::label("Abilities", "heading"));
-                    for (u32 h : ch.abilities)
-                        if (const AbilityDef* a = cdb.abilityByHash(h))
-                        {
-                            auto row = uih::row(10);
-                            auto name = uih::label(a->name, "bold", opaque(a->color, 1.25f));
-                            name->size.x = 150;
-                            row->add(std::move(name));
-                            row->add(uih::wrapped(a->description, 360, "small"));
-                            body.add(std::move(row));
-                        }
-                    if (cls)
-                    {
-                        body.add(uih::label("Coming up", "heading"));
-                        int shown = 0;
-                        for (const ClassDef* c : {cls, spec})
-                            if (c)
-                                for (const auto& g : c->abilities)
-                                    if (g.level > ch.level && shown < 6)
-                                        if (const AbilityDef* a = cdb.ability(g.ability))
-                                        {
-                                            body.add(uih::label(std::format("Level {}: {}", g.level, a->name), "small"));
-                                            ++shown;
-                                        }
-                        if (!spec && ch.level < cdb.progression().specLevel)
-                            body.add(uih::label(std::format("Level {}: choose a specialization", cdb.progression().specLevel), "small"));
-                    }
+                    key = std::format("{}:{}:{}:{}:{}:{}:{}", ch.cls, ch.spec, ch.level, ch.xp, ch.flags, ch.abilities.size(), m_game.classPickerDismissed);
                 }
-                // ---- Appearance customizer (works both online & offline) ----
-                if (const model::SpeciesAppearanceDef* sp = m_content.appearance.species("humanoid"))
+                if (m_localLook)
+                    key += std::format("|{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}:{:x}", m_localLook->skinColor,
+                        m_localLook->hairColor, m_localLook->eyeColor, m_localLook->accentColor, m_localLook->complexion,
+                        m_localLook->marking, m_localLook->eyes, m_localLook->brows, m_localLook->mouth, m_localLook->facialHair,
+                        m_localLook->hair, m_localLook->accessory ^ (m_localLook->accessory2 * 2654435761u));
+                if (uih::changed(body, key))
                 {
-                    if (!m_localLook) m_localLook = m_content.appearance.defaultLook("humanoid");
-                    const model::CharacterLook cur = *m_localLook;
+                    look.clearChildren();
+                    if (!m_game.character) body.add(uih::label("Waiting for the server...", "small"));
+                    else
+                    {
+                        const auto& ch = *m_game.character;
+                        const ClassDef* cls = cdb.classByHash(ch.cls);
+                        const ClassDef* spec = cdb.classByHash(ch.spec);
+                        body.add(uih::label(std::format("{}  -  level {}{}", cls ? cls->name : std::string("No class yet"), ch.level, spec ? "  -  " + spec->name : std::string()), "heading"));
+                        if (ch.xpToNext > 0) body.add(uih::bar(static_cast<float>(ch.xp) / static_cast<float>(ch.xpToNext), 0x7B4FB8FF, std::format("{} / {} XP", ch.xp, ch.xpToNext), {500, 16}));
+                        else body.add(uih::label("Maximum level", "small"));
+                        if (!cls) body.add(uih::button("Choose a class...", [this]
+                        { m_game.classPickerDismissed = false; }));
+                        if (ch.flags & net::kCharCanSpecialize)
+                        {
+                            body.add(uih::label("Choose a specialization", "heading"));
+                            for (const ClassDef* sp : cdb.specializations(cls ? cls->id : std::string()))
+                            {
+                                auto row = uih::row(10);
+                                auto b = uih::button(sp->name, [this, id = sp->id]
+                                {
+                                    sendAction(net::ActionKind::ChooseSpec, {}, {id});
+                                });
+                                b->size = {140, 36};
+                                row->add(std::move(b));
+                                row->add(uih::wrapped(sp->description, 360, "small"));
+                                body.add(std::move(row));
+                            }
+                        }
+                        body.add(uih::label("Abilities", "heading"));
+                        for (u32 h : ch.abilities)
+                            if (const AbilityDef* a = cdb.abilityByHash(h))
+                            {
+                                auto row = uih::row(10);
+                                auto name = uih::label(a->name, "bold", opaque(a->color, 1.25f));
+                                name->size.x = 150;
+                                row->add(std::move(name));
+                                row->add(uih::wrapped(a->description, 360, "small"));
+                                body.add(std::move(row));
+                            }
+                        if (cls)
+                        {
+                            body.add(uih::label("Coming up", "heading"));
+                            int shown = 0;
+                            for (const ClassDef* c : {cls, spec})
+                                if (c)
+                                    for (const auto& g : c->abilities)
+                                        if (g.level > ch.level && shown < 6)
+                                            if (const AbilityDef* a = cdb.ability(g.ability))
+                                            {
+                                                body.add(uih::label(std::format("Level {}: {}", g.level, a->name), "small"));
+                                                ++shown;
+                                            }
+                            if (!spec && ch.level < cdb.progression().specLevel)
+                                body.add(uih::label(std::format("Level {}: choose a specialization", cdb.progression().specLevel), "small"));
+                        }
+                    }
+                // ---- Appearance customizer (works both online & offline) ----
+                    if (const model::SpeciesAppearanceDef* sp = m_content.appearance.species("humanoid"))
+                    {
+                        if (!m_localLook) m_localLook = m_content.appearance.defaultLook("humanoid");
+                        const model::CharacterLook cur = *m_localLook;
                     // The live preview: redrawn whenever the look changes (the key above holds it).
-                    if (portrait) portrait->image = lookPortrait(cur);
-                    look.add(uih::label("Appearance", "heading"));
+                        if (portrait) portrait->image = lookPortrait(cur);
+                        look.add(uih::label("Appearance", "heading"));
 
-                    auto partName = [](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
-                    {
-                        if (h == 0u && allowNone) return "None";
-                        for (const auto& p : list)
-                            if (p.hash == h) return p.displayName;
-                        return list.empty() ? "None" : list.front().displayName;
-                    };
-                    auto cyclePart = [this](const std::vector<model::LayerPartDef>& list, bool allowNone, u32 model::CharacterLook::*field, int dir)
-                    {
-                        if (!m_localLook) return;
-                        model::CharacterLook next = *m_localLook;
-                        std::vector<u32> vals;
-                        if (allowNone) vals.push_back(0u);
-                        for (const auto& p : list) vals.push_back(p.hash);
-                        if (vals.empty()) return;
-                        size_t idx = 0;
-                        for (size_t i = 0; i < vals.size(); ++i)
-                            if (vals[i] == next.*field) idx = i;
-                        idx = (idx + vals.size() + static_cast<size_t>(dir)) % vals.size();
-                        next.*field = vals[idx];
-                        applyLocalLook(next);
-                    };
-                    auto cycleColor = [this](const std::vector<u32>& pal, u32 model::CharacterLook::*field, int dir)
-                    {
-                        if (!m_localLook || pal.empty()) return;
-                        model::CharacterLook next = *m_localLook;
-                        size_t idx = 0;
-                        for (size_t i = 0; i < pal.size(); ++i)
-                            if (pal[i] == next.*field) idx = i;
-                        idx = (idx + pal.size() + static_cast<size_t>(dir)) % pal.size();
-                        next.*field = pal[idx];
-                        applyLocalLook(next);
-                    };
-                    auto addPartRow = [&](const char* title, const std::vector<model::LayerPartDef>& list, bool allowNone,
-                                          u32 model::CharacterLook::*field)
-                    {
-                        auto row = uih::row(8);
-                        auto lbl = uih::label(title, "bold");
-                        lbl->size.x = 120;
-                        row->add(std::move(lbl));
-                        auto prev = uih::button("<", [cyclePart, &list, allowNone, field] { cyclePart(list, allowNone, field, -1); });
-                        prev->size = {32, 26};
-                        row->add(std::move(prev));
-                        auto val = uih::label(partName(list, cur.*field, allowNone), "small");
-                        val->size.x = 150;
-                        row->add(std::move(val));
-                        auto next = uih::button(">", [cyclePart, &list, allowNone, field] { cyclePart(list, allowNone, field, +1); });
-                        next->size = {32, 26};
-                        row->add(std::move(next));
-                        look.add(std::move(row));
-                    };
-                    auto addColorRow = [&](const char* title, const std::vector<u32>& pal, u32 model::CharacterLook::*field)
-                    {
-                        auto row = uih::row(8);
-                        auto lbl = uih::label(title, "bold");
-                        lbl->size.x = 120;
-                        row->add(std::move(lbl));
-                        auto prev = uih::button("<", [cycleColor, &pal, field] { cycleColor(pal, field, -1); });
-                        prev->size = {32, 26};
-                        row->add(std::move(prev));
-                        auto swatch = uih::node(ui::NodeType::Slot, "slot");
-                        swatch->size = {150, 24};
-                        swatch->color = opaque(cur.*field);
-                        row->add(std::move(swatch));
-                        auto next = uih::button(">", [cycleColor, &pal, field] { cycleColor(pal, field, +1); });
-                        next->size = {32, 26};
-                        row->add(std::move(next));
-                        look.add(std::move(row));
-                    };
+                        auto partName = [](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
+                        {
+                            if (h == 0u && allowNone) return "None";
+                            for (const auto& p : list)
+                                if (p.hash == h) return p.displayName;
+                            return list.empty() ? "None" : list.front().displayName;
+                        };
+                        auto cyclePart = [this](const std::vector<model::LayerPartDef>& list, bool allowNone, u32 model::CharacterLook::* field, int dir)
+                        {
+                            if (!m_localLook) return;
+                            model::CharacterLook next = *m_localLook;
+                            std::vector<u32> vals;
+                            if (allowNone) vals.push_back(0u);
+                            for (const auto& p : list) vals.push_back(p.hash);
+                            if (vals.empty()) return;
+                            size_t idx = 0;
+                            for (size_t i = 0; i < vals.size(); ++i)
+                                if (vals[i] == next.*field) idx = i;
+                            idx = (idx + vals.size() + static_cast<size_t>(dir)) % vals.size();
+                            next.*field = vals[idx];
+                            applyLocalLook(next);
+                        };
+                        auto cycleColor = [this](const std::vector<u32>& pal, u32 model::CharacterLook::* field, int dir)
+                        {
+                            if (!m_localLook || pal.empty()) return;
+                            model::CharacterLook next = *m_localLook;
+                            size_t idx = 0;
+                            for (size_t i = 0; i < pal.size(); ++i)
+                                if (pal[i] == next.*field) idx = i;
+                            idx = (idx + pal.size() + static_cast<size_t>(dir)) % pal.size();
+                            next.*field = pal[idx];
+                            applyLocalLook(next);
+                        };
+                        auto addPartRow = [&](const char* title, const std::vector<model::LayerPartDef>& list, bool allowNone,
+                                              u32 model::CharacterLook::* field)
+                        {
+                            auto row = uih::row(8);
+                            auto lbl = uih::label(title, "bold");
+                            lbl->size.x = 120;
+                            row->add(std::move(lbl));
+                            auto prev = uih::button("<", [cyclePart, &list, allowNone, field]
+                            { cyclePart(list, allowNone, field, -1); });
+                            prev->size = {32, 26};
+                            row->add(std::move(prev));
+                            auto val = uih::label(partName(list, cur.*field, allowNone), "small");
+                            val->size.x = 150;
+                            row->add(std::move(val));
+                            auto next = uih::button(">", [cyclePart, &list, allowNone, field]
+                            { cyclePart(list, allowNone, field, +1); });
+                            next->size = {32, 26};
+                            row->add(std::move(next));
+                            look.add(std::move(row));
+                        };
+                        auto addColorRow = [&](const char* title, const std::vector<u32>& pal, u32 model::CharacterLook::* field)
+                        {
+                            auto row = uih::row(8);
+                            auto lbl = uih::label(title, "bold");
+                            lbl->size.x = 120;
+                            row->add(std::move(lbl));
+                            auto prev = uih::button("<", [cycleColor, &pal, field]
+                            { cycleColor(pal, field, -1); });
+                            prev->size = {32, 26};
+                            row->add(std::move(prev));
+                            auto swatch = uih::node(ui::NodeType::Slot, "slot");
+                            swatch->size = {150, 24};
+                            swatch->color = opaque(cur.*field);
+                            row->add(std::move(swatch));
+                            auto next = uih::button(">", [cycleColor, &pal, field]
+                            { cycleColor(pal, field, +1); });
+                            next->size = {32, 26};
+                            row->add(std::move(next));
+                            look.add(std::move(row));
+                        };
 
-                    addColorRow("Skin Tone", sp->skinPalette, &model::CharacterLook::skinColor);
-                    addPartRow("Eyes", sp->eyes, false, &model::CharacterLook::eyes);
-                    addColorRow("Eye Color", sp->eyePalette, &model::CharacterLook::eyeColor);
-                    addPartRow("Eyebrows", sp->brows, true, &model::CharacterLook::brows);
-                    addPartRow("Mouth", sp->mouth, false, &model::CharacterLook::mouth);
-                    addPartRow("Hair Style", sp->hair, true, &model::CharacterLook::hair);
-                    addColorRow("Hair Color", sp->hairPalette, &model::CharacterLook::hairColor);
-                    addPartRow("Facial Hair", sp->facialHair, true, &model::CharacterLook::facialHair);
-                    addPartRow("Complexion", sp->complexion, true, &model::CharacterLook::complexion);
-                    addPartRow("Markings", sp->marking, true, &model::CharacterLook::marking);
-                    addPartRow("Accessory 1", sp->accessory, true, &model::CharacterLook::accessory);
-                    addPartRow("Accessory 2", sp->accessory, true, &model::CharacterLook::accessory2);
-                    addColorRow("Accent Color", sp->accentPalette, &model::CharacterLook::accentColor);
+                        addColorRow("Skin Tone", sp->skinPalette, &model::CharacterLook::skinColor);
+                        addPartRow("Eyes", sp->eyes, false, &model::CharacterLook::eyes);
+                        addColorRow("Eye Color", sp->eyePalette, &model::CharacterLook::eyeColor);
+                        addPartRow("Eyebrows", sp->brows, true, &model::CharacterLook::brows);
+                        addPartRow("Mouth", sp->mouth, false, &model::CharacterLook::mouth);
+                        addPartRow("Hair Style", sp->hair, true, &model::CharacterLook::hair);
+                        addColorRow("Hair Color", sp->hairPalette, &model::CharacterLook::hairColor);
+                        addPartRow("Facial Hair", sp->facialHair, true, &model::CharacterLook::facialHair);
+                        addPartRow("Complexion", sp->complexion, true, &model::CharacterLook::complexion);
+                        addPartRow("Markings", sp->marking, true, &model::CharacterLook::marking);
+                        addPartRow("Accessory 1", sp->accessory, true, &model::CharacterLook::accessory);
+                        addPartRow("Accessory 2", sp->accessory, true, &model::CharacterLook::accessory2);
+                        addColorRow("Accent Color", sp->accentPalette, &model::CharacterLook::accentColor);
 
-                    auto randBtn = uih::button("Randomize Look", [this]
-                    {
-                        static u32 s_randCounter = 1;
-                        applyLocalLook(m_content.appearance.randomLook("humanoid", ++s_randCounter * 2654435761u ^ static_cast<u32>(m_frameTime * 1000.0)));
-                    });
-                    randBtn->size = {160, 32};
-                    look.add(std::move(randBtn));
+                        auto randBtn = uih::button("Randomize Look", [this]
+                        {
+                            static u32 s_randCounter = 1;
+                            applyLocalLook(m_content.appearance.randomLook("humanoid", ++s_randCounter * 2654435761u ^ static_cast<u32>(m_frameTime * 1000.0)));
+                        });
+                        randBtn->size = {160, 32};
+                        look.add(std::move(randBtn));
+                    }
                 }
-            }
+            } // character tab
         }
 
     // ---- abilities & actions ----
@@ -314,6 +333,76 @@ void ClientApp::updateCharacterUi()
                 for (const ActionDef& a : actionDefs()) entry(a.id, a.name, a.description, a.color, a.icon ? a.icon : "", false);
             }
         }
+}
+
+// The Skills tab (Stage 10; docs/SKILLS.md): each skill's level and XP bar, and what its next
+// level opens up (nodes, recipes, part materials, upgrades); then the recipes learned from scrolls.
+void ClientApp::buildSkillsTab(ui::Node& body)
+{
+    const SkillDatabase& sdb = m_content.skills;
+    const ItemDatabase& db = m_content.items;
+    std::string key = "skills";
+    for (const auto& [id, xp] : m_game.skills.all()) key += "|" + id + std::to_string(xp);
+    for (const auto& id : m_game.recipes) key += "|R" + id;
+    if (!uih::changed(body, key)) return;
+    if (sdb.empty())
+    {
+        body.add(uih::label("No skills in this game's data.", "small"));
+        return;
+    }
+    // What each skill needs a level for: (level, what).
+    auto unlocks = [&](const SkillDef& s)
+    {
+        std::vector<std::pair<int, std::string>> out;
+        for (const auto& b : m_content.blocks)
+            if (b.gather && b.gather->skill == s.id && !b.gather->drops.empty()) out.emplace_back(b.gather->minLevel, db.displayName(b.gather->drops.front().item));
+        for (const auto& r : db.recipes())
+            if (r.skill == s.id) out.emplace_back(r.minLevel, r.name);
+        for (const auto& m : db.materials())
+            if (std::find(s.materials.begin(), s.materials.end(), nameOf(m.category)) != s.materials.end()) out.emplace_back(sdb.tierLevel(m.tier), m.name + " parts");
+        if (sdb.upgradeAward().skill == s.id)
+            for (int step = 1; step <= kMaxUpgrade; ++step) out.emplace_back(sdb.upgradeLevel(step), std::format("upgrades to +{}", step));
+        return out;
+    };
+    for (const char* kind : {"gathering", "crafting"})
+    {
+        body.add(uih::label(std::string(kind) == "gathering" ? "Gathering" : "Crafting", "heading"));
+        for (const auto& s : sdb.skills())
+        {
+            if (s.kind != kind) continue;
+            const u64 xp = m_game.skills.xp(s.id);
+            const int level = sdb.levelOf(xp);
+            auto row = uih::row(10);
+            row->cross = ui::Align::Center;
+            auto name = uih::label(s.name, "bold");
+            name->size.x = 110;
+            row->add(std::move(name));
+            auto lv = uih::label(std::format("Level {}", level), "small");
+            lv->size.x = 64;
+            row->add(std::move(lv));
+            if (level >= sdb.maxLevel()) row->add(uih::bar(1.0f, 0xD4AF37FF, "Max level", {320, 14}));
+            else
+            {
+                const u64 into = xp - sdb.xpForLevel(level);
+                const u32 need = sdb.xpToNext(level);
+                row->add(uih::bar(need ? static_cast<float>(into) / static_cast<float>(need) : 0.0f, 0x4F8FB8FF, std::format("{} / {} XP", into, need), {320, 14}));
+            }
+            body.add(std::move(row));
+            // The next level that opens something, and what.
+            int next = 0;
+            std::string what;
+            for (const auto& [l, n] : unlocks(s))
+                if (l > level && (next == 0 || l < next)) next = l;
+            for (const auto& [l, n] : unlocks(s))
+                if (l == next && what.find(n) == std::string::npos) what += (what.empty() ? "" : ", ") + n;
+            if (next) body.add(uih::wrapped(std::format("Level {}: {}", next, what), 500, "small"));
+        }
+    }
+    body.add(uih::wrapped("Each level above what a node or recipe needs makes you faster and luckier at it; far above it, it teaches you little.", 500, "small"));
+    body.add(uih::label("Recipes learned", "heading"));
+    if (m_game.recipes.empty()) body.add(uih::label("None yet: trainers sell recipe scrolls.", "small"));
+    for (const auto& id : m_game.recipes)
+        if (const RecipeDef* r = db.recipe(id)) body.add(uih::label(r->name, "small"));
 }
 
 } // namespace bq::client
