@@ -110,6 +110,7 @@ Packet encode(const QuestOffer& m)
     w.u8v(m.caravan ? 1 : 0);
     w.u8v(m.heals ? 1 : 0); // v18
     if (m.heals) w.u16v(m.healReadyIn);
+    w.u8v(m.artificer ? 1 : 0); // v18
     const size_t n = std::min(m.entries.size(), kMaxOfferEntries);
     w.u8v(static_cast<u8>(n));
     for (size_t i = 0; i < n; ++i)
@@ -139,10 +140,12 @@ std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p)
     const u8 heals = r->u8v();
     if (heals == 1) m.healReadyIn = r->u16v();
     m.heals = heals == 1;
+    const u8 artificer = r->u8v();
+    m.artificer = artificer == 1;
     const u8 n = r->u8v();
     m.bind = bind == 1;
     m.caravan = caravan == 1;
-    if (!r->ok() || m.source > 3 || shop > 1 || bind > 1 || caravan > 1 || heals > 1 || m.boundTo.size() > 64 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
+    if (!r->ok() || m.source > 3 || shop > 1 || bind > 1 || caravan > 1 || heals > 1 || artificer > 1 || m.boundTo.size() > 64 || n > kMaxOfferEntries || m.name.size() > 64 || m.slot < -1 || m.slot > 1000) return std::nullopt;
     m.shop = shop != 0;
     m.entries.resize(n);
     for (auto& e : m.entries)

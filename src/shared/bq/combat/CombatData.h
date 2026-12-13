@@ -170,11 +170,15 @@ struct CreatureDef
     double patrolRadius = 0.0;    // wander around home when idle
     bool elite = false, boss = false;
     bool npc = false;             // Stage 6A: townsfolk (vendors): no AI, nobody's enemy, can't be hurt
+    // Stage 11 (docs/QUESTS.md#escort-and-defend): never picks a fight or fights back, but its
+    // faction's enemies can attack it (escorted travellers, things to defend). Not an npc.
+    bool passive = false;
     bool guard = false;           // Stage 11: an npc that fights its faction's enemies and players Hostile to it (docs/FACTIONS.md#guards)
     std::string faction;          // Stage 11 (docs/FACTIONS.md): assets:/data/factions; "" = none (fights players unless npc)
     bool binds = false;           // Stage 10: an npc players bind their respawn point at (innkeepers, priests)
     bool heals = false;           // Stage 11: an npc that heals and cures players for free (priests; docs/FACTIONS.md#priests)
     bool caravan = false;         // Stage 10: a Caravan Master (npc): travel to visited towns for gold
+    bool artificer = false;       // Stage 11: makes rolled gear for a voucher (npc; docs/ITEMS_AND_CRAFTING.md#rolled-gear)
     // Stage 11: the organization an npc works for (a faction id, e.g. "temple"); any of its members
     // gives and takes the organization's quests (docs/QUESTS.md#organizations). "" = none.
     std::string org;

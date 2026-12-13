@@ -40,6 +40,7 @@ them with pickers for every giver and target, a preview of the dialog and the sa
 | `requires` | | quest ids that must be done first |
 | `repeatable` | `false` | a repeatable quest is offered again once handed in |
 | `time_limit_seconds` | none | Stage 11: 1..86400; it fails when time runs out ([below](#time-limits)) |
+| `bounty` | `false` | Stage 11: a bounty contract, posted on a board and done once a rotation ([below](#bounty-contracts)) |
 
 Each objective has exactly one kind key, a `count` (1..999, default 1), an optional `text`
 for the log (otherwise "Kill Wolf", "Bring Wolf Pelt", ...) and `party` ([below](#party-progress)):
@@ -81,6 +82,8 @@ The shipped quests (`assets/data/quests/starter.json`) use one of each giver:
 | Rest for the Restless | a bone pile (block) | by itself | kill 5 skeletons |
 | A Letter for the Smith | a Weathered Letter (item; found in chests) | Master Smith | bring the letter |
 | Into the Crypt (level 2, after Wolves at the Gate) | Town Guard | Town Guard | visit a crypt entrance; go down into the crypt (a script step). Rewards a Glowing Iron Sword +1 |
+| The Pilgrim's Road (level 3; Stage 11) | the Temple (org) | the Temple | escort a pilgrim to the nearest shrine, past two wolf ambushes ([escort](#escort-and-defend)) |
+| Vigil at the Shrine (level 5, after The Pilgrim's Road) | the Temple | the Temple | at a shrine, keep the pilgrim alive through three waves of skeletons ([defend](#escort-and-defend)) |
 
 ### Party progress
 
@@ -185,6 +188,105 @@ A chain adds no rules of its own: `requires` already orders the chapters. The di
 show "Chapter 3 of 3: The Guard's Watch" under the quest's name, and the log lists the chains
 you've started ("The Guard's Watch: chapter 2 of 3", or "complete").
 
+### Escort and defend
+
+Stage 11. An escort or a defence is a `script` objective that a Lua event runs: the quest file
+has no new fields. `assets/scripts/lib/quest_events.lua` does the work, and a quest script starts
+it for a player:
+
+- **Escort** (`events.escort{...}`): a creature appears beside the player and walks to a place
+  in legs of up to 20 m, waiting while the player is more than 20 m behind. Ambushes spring when
+  a set share of the way is behind it; it stands still until they're dead. On arrival the step
+  advances (`bq.quests.advance`) and it leaves a few seconds later.
+- **Defend** (`events.defend{...}`): a creature stands at a spot while waves come at it from
+  about 22 m away, each a set time after the one before is beaten. With every wave beaten the
+  step advances.
+- **Failing:** the creature dies, or the player stays away (escort: more than 80 m for 45 s;
+  defend: 50 m for 30 s). The quest leaves the log, undone, with "Quest failed: The Pilgrim's
+  Road (the pilgrim was killed)" and `OnQuestFailed`, and can be taken again. Abandoning the
+  quest or leaving the game ends the event and removes its creatures.
+
+The creature escorted or defended (the "ward") is **passive** (`"passive": true` in its creature
+data): never an npc, it never picks a fight or fights back, players can't hurt it, but its
+faction's enemies can, and the attackers the event spawns go for it rather than the player. Its
+hook module is `assets/scripts/creatures/quest_ward.lua`, which hands each tick to the library.
+
+The shipped pair, The Pilgrim's Way (`assets/scripts/quests/temple.lua`):
+
+| Quest | Starts | Event |
+|---|---|---|
+| The Pilgrim's Road | on accepting it, from a priest or a shrine keeper | escort the Pilgrim to the nearest shrine 60..700 m away; 2 wolves at 30 % of the way, 3 at 65 % |
+| Vigil at the Shrine | on accepting it within 40 m of a shrine, or by talking to a shrine keeper | three waves: 2 skeletons, 2 skeletons, 2 skeletons and a skeleton archer, 8 / 12 / 12 s apart |
+
+An event lives in the library's memory, so a server restart or a reload of the library forgets
+it: its creatures leave, the quest stays in the log, and talking to the Temple (a priest or a
+shrine keeper for the road, a shrine keeper for the vigil) starts it again. The same goes after
+a failure, once the quest is taken again.
+
+**Writing one:** a quest with a `{"script": key}` objective, and a script that calls the library
+when the quest is accepted (`OnQuestAccepted`) and when the player talks to the giver
+(`OnNpcInteracted`) while `events.running(player, quest)` is false:
+
+```lua
+local events = bq.require("scripts/lib/quest_events")
+bq.events.on("OnQuestAccepted", function(e)
+  if e.quest ~= "my_escort" then return end
+  local to = bq.places(bq.entity(e.player).x, bq.entity(e.player).z, 500, "outpost")[1]
+  if to then
+    events.escort{ player = e.player, quest = "my_escort", key = "my_escort_key", creature = "pilgrim",
+      to = { x = to.x, y = to.y, z = to.z },
+      ambushes = { { at = 0.5, creatures = { "bandit", "bandit" } } },
+      lines = { start = "Lead on.", ambush = "Bandits!", arrive = "Thank you!", killed = "the traveller was killed" } }
+  end
+end)
+```
+
+| Field | Escort | Defend |
+|---|---|---|
+| `player`, `quest`, `key` | the player, the quest, the objective's script key | same |
+| `creature` | a `passive` creature with the ward's hooks | same |
+| `to` / `at` | `to = {x, y, z}`: where it walks | `at = {x, y, z}`: where it stands (default: beside the player) |
+| `ambushes` / `waves` | `{ {at = 0..1, creatures = {...}} }` | `{ {after = seconds, creatures = {...}} }`; `radius` (default 22) is how far off they appear |
+| `lines` | `start`, `wait`, `ambush`, `arrive` said aloud; `killed`, `left` the reasons it fails | `start`, `wave` (`"%d of %d"`), `done` said aloud; `killed`, `left` |
+
+Both return `true`, or `false, why` (already under way, no room to spawn). `events.running(player,
+quest)` and `events.ward(player, quest)` (its entity id) tell what is under way. The engine
+functions they use (`bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places`) are in
+[ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#42-server-functions-bq); creatures a script spawns
+in the overworld leave by themselves once whoever summoned them is gone and they're out of a
+fight.
+
+### Bounty contracts
+
+Stage 11. A quest with `"bounty": true` is a **contract**: it must be given by a block (a bounty
+board) and can't `require` other quests; it is repeatable. Instead of offering every contract it
+gives, a board **posts** a few each **rotation**:
+
+- **A rotation** is `game.json` `bounties.rotation_minutes` of real time (24, one game day),
+  counted on the wall clock, so a server restart doesn't change it.
+- **What a board posts:** `min`..`max` (3..5) of its contracts. They are sorted by level and split
+  into that many bands, and one is picked from each band, so a board has something for low and
+  high levels alike. The pick comes from the world seed, the rotation and the board's position:
+  every player sees the same contracts at that board, and boards in other towns differ.
+- **Once a rotation:** a contract handed in can't be taken again until a later rotation posts it.
+  The quest log keeps the rotation each contract was last done in (saved, so it holds over a
+  restart). A contract taken earlier can be handed in after the rotation changes.
+- **Refusals:** "That contract isn't posted here now", "You've done that contract. New ones are
+  posted every day". A board with nothing left for the player says "Nothing on the board for
+  you now. New contracts are posted every day". A dialogue can't `accept_quest` a contract.
+
+The dialog marks a contract on offer ("Bounty contract: you can do each contract once a day…").
+`bounty_board.png` shows a board ([GAME_UI.md](GAME_UI.md)).
+
+**Shipped:** the `bounty_board` block stands in every adventurers' guild hall (`guild_adventurers`,
+and the mountain holds' `hold_guildhall`), beside a post for a **Bounty Hunter** (an npc of the
+Bounty Hunters Guild, with day and night staff like every post). `assets/data/quests/bounties.json`
+has ten contracts from level 1 to 7: wolves, wolf pelts, bandits, brutes, bandit archers,
+skeletons, bone dust, skeleton archers, bone mages and grave acolytes. Each is handed in to any
+Bounty Hunter and pays gold, Bounty Hunters Guild standing (some also Townsfolk, the Temple or the
+Mages Guild) and an **Artificer's Voucher**, which an Artificer turns into a piece of gear
+([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)).
+
 ## The rules
 
 - **Offered** when you are at least the quest's level, every quest it `requires` is done, it isn't
@@ -226,7 +328,9 @@ The log is JSON in the character row's `quests` column (schema v4,
 `visited` (only when a visit objective has counted somewhere) holds, per objective, the placement
 keys of the places it counted, so the same crypt never counts twice, even after a restart.
 Stage 11: `"heard"` lists the rumors the character has overheard ([DIALOGUE.md](DIALOGUE.md#rumors)),
-and a timed quest has `"time_left"` (seconds; a quest that became timed since gets a full clock).
+a timed quest has `"time_left"` (seconds; a quest that became timed since gets a full clock), and
+`"contracts"` maps each bounty contract handed in to the rotation it was done in (only the latest
+rotation's are kept).
 Loading drops quests the data no longer has and clamps progress to each objective's count, so
 quests can be renamed or removed without breaking saves (their progress is lost).
 
@@ -242,7 +346,7 @@ the log carries only counts. Stage 11 (still v18): `QuestComplete` may carry the
 
 ## Scripting
 
-Scripts see `OnQuestAccepted`, `OnQuestCompleted` and (Stage 11) `OnQuestFailed` (`player, quest`) and, for any talk,
+Scripts see `OnQuestAccepted`, `OnQuestCompleted` and (Stage 11) `OnQuestFailed` (`player, quest`; it also has `why`) and, for any talk,
 `OnNpcInteracted` ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#43-events-bqeventson)). The
 `bq.quests` table controls quests (code: `bindQuestApi` in `GameServerQuests.cpp`). `player` is
 the entity id events pass; an unknown quest id is a script error, and a player who has left is
@@ -253,6 +357,7 @@ simply `false` / `"none"`. Changes reach the player's log and are saved like any
 | `bq.quests.give(player, quest)` | `true` or `false, why` | puts the quest in the log (with `OnQuestAccepted` and a "Quest accepted" message). Skips `level` and `requires`, the script decides; refused when it's already in the log, done (and not repeatable), or the log is full |
 | `bq.quests.complete(player, quest [, choice])` | `true` or `false, why` | hands it in now, wherever the player is and whatever its objectives: gives the rewards (refused if they don't fit), takes no `collect` items, fires `OnQuestCompleted`. `choice`: which `choose_one` option (1-based, default 1; out of range is an error) |
 | `bq.quests.abandon(player, quest)` | `true` if it was in the log | drops it and its progress |
+| `bq.quests.fail(player, quest [, why])` | `true` if it was in the log | Stage 11: drops it, undone, with "Quest failed: Name (why)" and `OnQuestFailed`, as when a timed quest runs out. `why` is cut to 80 characters |
 | `bq.quests.status(player, quest)` | `"none"`, `"active"`, `"ready"`, `"done"` | ready: every objective met. A repeatable quest is never `"done"` |
 | `bq.quests.progress(player, quest)` | `{count, ...}` or `nil` | each objective's count, 1-based; `collect` reads the bag. `nil` when it isn't in the log |
 | `bq.quests.setProgress(player, quest, objective, n)` | `true` if it changed | sets one objective (1-based) of any kind but `collect`, clamped to 0..count. A wrong objective number is an error |
@@ -270,12 +375,13 @@ end)
 
 ## Not built yet
 
-Nothing on the quest list. Chains, time limits and rewards to choose came in Stage 11.
+Nothing on the quest list. Chains, time limits, rewards to choose, escorts and defences and bounty
+contracts came in Stage 11.
 
 ## Tests
 
 | File | Covers |
 |---|---|
-| `test_factions.cpp` | Stage 11: over ENet, handing in without a pick or with a wrong one is refused and the pick arrives in the bag; a 2-second quest fails, leaves the log undone and can be taken again. Organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
-| `test_quests.cpp` | Stage 11: `choose_one` (items and gear, the reward line, each refusal), time limits (the clock, failing, saved and loaded, the wire), chains (chapters, each refusal) and the shipped Guard's Watch. Before: the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
+| `test_factions.cpp` | Stage 11 milestone 12, over ENet: a board posts 3..5 of six contracts, the same each time; one not posted is refused; one handed in to a Bounty Hunter pays a voucher and leaves the board for that player until a later rotation, also after a restart; later rotations post others and the contract can be taken again. Milestone 11, over ENet: `bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places` and their refusals; a passive pilgrim is attacked, walks where it's sent and never fights; what a removed creature summoned leaves; `bq.quests.fail`; an unowned ward removes itself; an escort with an ambush advances on arrival; a killed ward fails the quest with the reason; abandoning removes the ward; a defence advances once its wave is beaten. Milestone 10: handing in without a pick or with a wrong one is refused and the pick arrives in the bag; a 2-second quest fails, leaves the log undone and can be taken again. Organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
+| `test_quests.cpp` | Stage 11: bounty contracts (repeatable, the two refusals, the log's record of rotations, saving and junk) and the shipped board, contracts, Bounty Hunter and guild halls; the shipped Pilgrim's Way (an escort and a defence, the chain, the passive pilgrim); `choose_one` (items and gear, the reward line, each refusal), time limits (the clock, failing, saved and loaded, the wire), chains (chapters, each refusal) and the shipped Guard's Watch. Before: the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
 | `test_quest_loopback.cpp` | over ENet: talk to an NPC, accept, a `talk` objective, hand in for gold and items, not twice; read an item for a quest, abandon, take it again and deliver it; out of range and wrong-giver requests refused. Standing in a POI completes a visit to its kind and not another, and counts once toward a visit of two; every `bq.quests` function, and its errors; a gear reward arrives in the bag as built, with a uid. In a party of two with a third player beside them: a talk and a shared script step count for the partner, an unshared one and a `"party": false` talk don't, and the outsider gets nothing |

@@ -99,6 +99,8 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
             q.completeText = d.value("complete_text", std::string());
             q.level = d.value("level", 1);
             q.repeatable = d.value("repeatable", false);
+            q.bounty = d.value("bounty", false); // Stage 11: a contract is done once a rotation, again and again
+            if (q.bounty) q.repeatable = true;
             if (d.contains("time_limit_seconds"))
             {
                 const i64 t = d["time_limit_seconds"].get<i64>();
@@ -335,6 +337,8 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
         };
         checkSource(q.giver, "giver");
         if (q.turnIn) checkSource(*q.turnIn, "turn_in");
+        if (q.bounty && q.giver.kind != QuestSourceKind::Block) err("a bounty contract is given by a block (a bounty board)");
+        if (q.bounty && !q.prerequisites.empty()) err("a bounty contract can't require other quests");
         for (const auto& r : q.prerequisites)
             if (!find(r)) err("requires unknown quest '" + r + "'");
             else if (r == q.id) err("requires itself");
@@ -725,6 +729,19 @@ std::vector<std::string> QuestLog::runClock(u32 seconds)
     return failed;
 }
 
+bool QuestLog::contractDone(std::string_view id, u64 rotation) const
+{
+    auto it = contracts.find(id);
+    return it != contracts.end() && it->second == rotation;
+}
+
+void QuestLog::markContract(const std::string& id, u64 rotation)
+{
+    std::erase_if(contracts, [&](const auto& e)
+    { return e.second < rotation; });
+    contracts[id] = rotation;
+}
+
 void QuestLog::hear(const std::string& rumor)
 {
     if (!hasHeard(rumor)) heard.insert(std::upper_bound(heard.begin(), heard.end(), rumor), rumor);
@@ -745,6 +762,12 @@ std::string QuestLog::toJson() const
     j["active"] = std::move(act);
     j["done"] = done;
     if (!heard.empty()) j["heard"] = heard; // Stage 11
+    if (!contracts.empty())
+    { // Stage 11: bounty contracts done, by rotation
+        json k = json::object();
+        for (const auto& [id, rotation] : contracts) k[id] = rotation;
+        j["contracts"] = std::move(k);
+    }
     return j.dump();
 }
 
@@ -790,6 +813,9 @@ QuestLog QuestLog::fromJson(std::string_view text, const QuestDatabase& db)
             if (h.is_string() && !h.get<std::string>().empty() && h.get<std::string>().size() <= 64 && log.heard.size() < 1024) log.heard.push_back(h.get<std::string>());
         std::sort(log.heard.begin(), log.heard.end());
         log.heard.erase(std::unique(log.heard.begin(), log.heard.end()), log.heard.end());
+        if (const auto k = j.find("contracts"); k != j.end() && k->is_object()) // Stage 11: bounty contracts done
+            for (auto it = k->begin(); it != k->end(); ++it)
+                if (const QuestDef* q = db.find(it.key()); q && q->bounty && it.value().is_number_unsigned()) log.contracts[q->id] = it.value().get<u64>();
     }
     catch (const json::exception&)
     {

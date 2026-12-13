@@ -68,7 +68,7 @@ bool GameServer::questOfferInRange(const Player& p) const
     return false;
 }
 
-bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan, bool heals)
+bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan, bool heals, bool artificer)
 {
     const auto& o = p.quests.offer;
     const QuestDatabase& db = m_content.quests;
@@ -85,6 +85,7 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
     m.caravan = caravan;
     m.heals = heals;
     if (heals) m.healReadyIn = static_cast<u16>(std::clamp(std::ceil(p.priestReadyAt - m_now), 0.0, 65535.0));
+    m.artificer = artificer;
     auto add = [&](const QuestDef& q, net::QuestOfferState s)
     {
         for (const auto& e : m.entries)
@@ -97,7 +98,8 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
         for (const QuestDef* q : db.turnedInAt(o.source, o.id, o.org))
             if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &p.inv)) add(*q, net::QuestOfferState::TurnIn);
     for (const QuestDef* q : db.givenBy(o.source, o.id, o.org))
-        if (log.offerBlocker(*q, p.level).empty() && standingBlocker(p, q->requiresFaction, q->requiresTier).empty()) // Stage 11
+        if (log.offerBlocker(*q, p.level).empty() && standingBlocker(p, q->requiresFaction, q->requiresTier).empty() && // Stage 11
+            contractBlocker(p, *q).empty())
             add(*q, net::QuestOfferState::Offer);
     if (o.source != QuestSourceKind::Creature)
     {
@@ -107,7 +109,7 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
         for (const QuestDef* q : db.givenBy(o.source, o.id, o.org))
             if (log.find(q->id)) add(*q, net::QuestOfferState::InProgress);
     }
-    if (m.entries.empty() && !bind && !caravan && !heals) return false; // binders, Caravan Masters and priests always talk
+    if (m.entries.empty() && !bind && !caravan && !heals && !artificer) return false; // binders, Caravan Masters, priests and Artificers always talk
     m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
     return true;
 }
@@ -193,6 +195,16 @@ void GameServer::questVisits(Player& p)
                 questVisit(p, plan->site.def->id, (static_cast<u64>(static_cast<u32>(plan->site.regionX)) << 32) | static_cast<u32>(plan->site.regionZ));
 }
 
+void GameServer::questFailed(Player& p, const std::string& id, const std::string& why)
+{
+    const QuestDef* q = m_content.quests.find(id);
+    message(p, "Quest failed: " + (q ? q->name : id) + (why.empty() ? std::string() : " (" + why + ")"));
+    m_events.emit(GameEvent::OnQuestFailed, {{"player", static_cast<double>(p.id)}, {"quest", id}, {"why", why}});
+    BQ_LOG_INFO("server", "{} failed quest {} ({})", p.name, id, why);
+    p.quests.dirty = true;
+    saveCharacter(p, true);
+}
+
 void GameServer::acceptQuest(Player& p, const QuestDef& q)
 {
     p.quests.log.accept(q);
@@ -232,6 +244,7 @@ std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeIte
     if (reward.xp > 0) grantXp(p, reward.xp);
     for (const auto& [faction, delta] : reward.reputation) changeStanding(p, faction, delta, true); // Stage 11
     p.quests.log.complete(q);
+    if (q.bounty) p.quests.log.markContract(q.id, bountyRotation()); // Stage 11: once a rotation
     p.quests.dirty = true;
     saveCharacter(p, true);
     const std::string got = rewardText(reward, db);
@@ -265,6 +278,7 @@ std::optional<net::ActionResult> GameServer::useQuestBlock(Player& p, const net:
     if (sendQuestOffer(p, prettyId(def.name), false)) return done(a);
     o.open = false;
     if (def.loot) return std::nullopt; // a chest that's also a quest block: open it as usual
+    if (!postedContracts(def.name, cell).empty()) return done(a, "Nothing on the board for you now. New contracts are posted every day");
     return done(a);
 }
 
@@ -282,7 +296,7 @@ net::ActionResult GameServer::talkServices(Player& p, const net::PlayerAction& a
     offer.org = cr->def->org; // Stage 11: any on-duty member serves its organization's quests
     offer.at = m_now;
     offer.open = true;
-    if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, cr->def->heals)) return done(a);
+    if (sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, cr->def->heals, cr->def->artificer)) return done(a);
     offer.open = false;
     if (vendor)
     {
@@ -337,6 +351,7 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             if (!questOfferInRange(p) || !q->giver.reachedBy(offer.source, offer.id, offer.org)) return fail(a, "They're not offering that");
             if (const std::string why = p.quests.log.offerBlocker(*q, p.level); !why.empty()) return fail(a, why);
             if (const std::string why = standingBlocker(p, q->requiresFaction, q->requiresTier); !why.empty()) return fail(a, why);
+            if (const std::string why = contractBlocker(p, *q); !why.empty()) return fail(a, why); // Stage 11 bounty boards
             acceptQuest(p, *q);
             return done(a, "Quest accepted: " + q->name);
         }
@@ -401,15 +416,7 @@ void GameServer::tickQuests(double now)
         else if (now >= qs.clockAt)
         {
             qs.clockAt += 1.0;
-            for (const std::string& id : qs.log.runClock(1))
-            {
-                const QuestDef* q = qdb.find(id);
-                message(p, "Quest failed: " + (q ? q->name : id) + " (out of time)");
-                m_events.emit(GameEvent::OnQuestFailed, {{"player", static_cast<double>(p.id)}, {"quest", id}});
-                BQ_LOG_INFO("server", "{} ran out of time on quest {}", p.name, id);
-                qs.dirty = true;
-                saveCharacter(p, true);
-            }
+            for (const std::string& id : qs.log.runClock(1)) questFailed(p, id, "out of time");
         }
         if (qs.dirty)
         {
@@ -476,6 +483,16 @@ void GameServer::bindQuestApi()
         if (!p->quests.log.find(q.id)) return {false, "not on it"};
         if (std::string why = completeQuest(*p, q, false, static_cast<size_t>(pick) - (q.reward.chooseOne.empty() ? 0 : 1)); !why.empty()) return {false, why};
         return {true, ""};
+    });
+    // bq.quests.fail(player, quest [, why]) -> true if it was in the log: it leaves the log undone,
+    // with "Quest failed: Name (why)" and OnQuestFailed, as when a timed quest runs out.
+    quests.set_function("fail", [this, questOf, playerOf](double id, const std::string& quest, sol::optional<std::string> why) -> bool
+    {
+        const QuestDef& q = questOf("fail", quest);
+        Player* p = playerOf(id);
+        if (!p || !p->quests.log.abandon(q.id)) return false;
+        questFailed(*p, q.id, why.value_or("").substr(0, 80));
+        return true;
     });
     // bq.quests.abandon(player, quest) -> true if it was in the log (its progress is forgotten).
     quests.set_function("abandon", [this, questOf, playerOf](double id, const std::string& quest) -> bool

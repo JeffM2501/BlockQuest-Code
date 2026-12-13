@@ -39,6 +39,21 @@ TEST_CASE("Scripts run in private environments inside the sandbox")
     CHECK(host.runString("bq.require('../secret')").has_value()); // only scripts/ paths
 }
 
+TEST_CASE("Scripts that require the same module share one copy of it (Stage 11)")
+{
+    // Escort state in scripts/lib/quest_events is shared by a quest script and a creature's hooks.
+    auto fs = memVfs({{"scripts/lib/counter.lua", "return { n = 0 }"},
+        {"scripts/a.lua", "local c = bq.require('scripts/lib/counter'); c.n = c.n + 1"},
+        {"scripts/b.lua", "local c = bq.require('scripts/lib/counter'); c.n = c.n + 1"}});
+    ScriptHost host(*fs);
+    CHECK(host.loadScript("assets:/scripts/a.lua"));
+    CHECK(host.loadScript("assets:/scripts/b.lua"));
+    CHECK_FALSE(host.runString("assert(bq.require('scripts/lib/counter').n == 2)").has_value());
+    // Reloading a script that uses it keeps the module (a change to the module reloads everything).
+    CHECK(host.loadScript("assets:/scripts/a.lua"));
+    CHECK_FALSE(host.runString("assert(bq.require('scripts/lib/counter').n == 3)").has_value());
+}
+
 TEST_CASE("Runaway scripts hit the instruction limit; errors never escape")
 {
     auto fs = memVfs({});

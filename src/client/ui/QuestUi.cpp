@@ -121,6 +121,13 @@ void ClientApp::bindQuestUi()
             if (!m_game.questOffer) return;
             sendAction(net::ActionKind::PriestHeal, {static_cast<i32>(m_game.questOffer->entity)});
         };
+        // Stage 11: Artificers make rolled gear for a voucher (ui/ArtificerUi.cpp).
+        if (ui::Node* b = r->find("quest.commission")) b->onClick = [this]
+        {
+            if (!m_game.questOffer) return;
+            m_game.commission = GameplayState::Commission{m_game.questOffer->entity, m_game.questOffer->name, -1, {}};
+            m_game.questOffer.reset();
+        };
         // Stage 10: Caravan Masters take you to towns you've visited.
         if (ui::Node* b = r->find("quest.travel")) b->onClick = [this]
         {
@@ -277,6 +284,7 @@ void ClientApp::updateQuestUi()
             if (ui::Node* b = r->find("quest.trade")) b->visible = o.shop;
             if (ui::Node* b = r->find("quest.bind")) b->visible = o.bind;
             if (ui::Node* b = r->find("quest.travel")) b->visible = o.caravan;
+            if (ui::Node* b = r->find("quest.commission")) b->visible = o.artificer;
             if (ui::Node* b = r->find("quest.heal"))
             {
                 b->visible = o.heals;
@@ -347,6 +355,12 @@ void ClientApp::updateQuestUi()
                     auto where = uih::wrapped("Hand it in to: " + sourceName(*q->turnIn), 460.0f, "small");
                     where->color = kInkFaint;
                     body->add(std::move(where));
+                }
+                if (q->bounty && pick->state == net::QuestOfferState::Offer) // Stage 11 bounty boards
+                {
+                    auto t = uih::wrapped("Bounty contract: you can do each contract once a day; the board posts new ones every day.", 460.0f, "small");
+                    t->color = kInkFaint;
+                    body->add(std::move(t));
                 }
                 if (q->timeLimit > 0) // Stage 11
                 {

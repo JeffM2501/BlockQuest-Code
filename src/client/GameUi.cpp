@@ -241,12 +241,13 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateMinimap(t);
         updateWorldMap(t);
         updateTravelUi();
+        updateArtificerUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -275,6 +276,7 @@ void ClientApp::bindGameUi()
     bindMinimap();
     bindWorldMap();
     bindTravelUi();
+    bindArtificerUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -475,10 +477,12 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"quest", {"quest"}},
         {"priest", {"quest"}},
         {"quest_reward", {"quest"}},
+        {"bounty_board", {"quest"}},
         {"dialogue", {"dialogue"}},
         {"quests", {"quests"}},
         {"worldmap", {"worldmap"}},
         {"travel", {"travel"}},
+        {"artificer", {"artificer"}},
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -575,6 +579,16 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.questPick = "the_last_watch";
             m_game.questReward = 1;
         }
+        if (name == "bounty_board" && m_content.quests.find("bounty_road_bandits"))
+        { // Stage 11: a bounty board's contracts this rotation, one picked
+            net::QuestOffer o;
+            o.source = static_cast<u8>(QuestSourceKind::Block);
+            o.name = "Bounty Board";
+            o.entries = {{"bounty_cull_the_wolves", net::QuestOfferState::Offer}, {"bounty_road_bandits", net::QuestOfferState::Offer},
+                {"bounty_skeletons", net::QuestOfferState::Offer}, {"bounty_bone_mages", net::QuestOfferState::Offer}};
+            m_game.questOffer = o;
+            m_game.questPick = "bounty_road_bandits";
+        }
         if (name == "priest")
         { // Stage 11: a priest who binds and heals, with 23 seconds still to wait
             net::QuestOffer o;
@@ -601,6 +615,12 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         }
         m_game.showQuests = name == "quests";
         m_worldMap.shown = name == "worldmap";
+        m_game.commission.reset();
+        if (name == "artificer")
+        { // a level-1 character with two vouchers: a weapon, Might and Swift picked
+            m_game.commission = ClientApp::GameplayState::Commission{12, "Artificer", 0, {0, 3}};
+            m_game.inv.add(ItemStack{m_content.config.artificer.voucher, {}, 2}, m_content.items);
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -655,6 +675,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateMinimap(30.0 + pass);
             updateWorldMap(30.0 + pass);
             updateTravelUi();
+            updateArtificerUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);

@@ -108,6 +108,19 @@ struct GameConfig
         double cooldownSeconds = 180.0; // 0..3600
         double range = 8.0;             // 1..32 m
     } rumors;
+    // Bounty boards (game.json "bounties"; Stage 11, docs/QUESTS.md#bounty-contracts): each board
+    // posts min..max of its contracts, picked anew every rotation_minutes of real time.
+    struct BountyConfig
+    {
+        double rotationMinutes = 24.0; // 1..10080; default: one game day
+        int minPosted = 3, maxPosted = 5; // 1..12, min <= max
+    } bounties;
+    // The Artificer (game.json "artificer"; Stage 11, docs/ITEMS_AND_CRAFTING.md#rolled-gear): the
+    // item one commission costs.
+    struct ArtificerConfig
+    {
+        std::string voucher = "artificer_voucher"; // must be an item
+    } artificer;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the
     // evening at the tavern until tavern_until, then go home. A handover that takes longer than

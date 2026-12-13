@@ -709,6 +709,14 @@ void GameServer::bindCombatApi()
         t["x"] = c->position.x;
         t["y"] = c->position.y;
         t["z"] = c->position.z;
+        // Stage 11: a creature's id in the data, who spawned it (bq.spawnCreature's summoner, 0 =
+        // none) and who it's fighting (0 = nobody).
+        if (const Creature* cr = m_reg.try_get<Creature>(entityOf(c->id)))
+        {
+            t["creature"] = cr->def->id;
+            t["summoner"] = cr->summoner;
+            t["target"] = cr->target;
+        }
         return t;
     });
     // bq.damage(src, dst, amount [, "physical" | "magic"]) -> amount dealt (0 if not allowed)

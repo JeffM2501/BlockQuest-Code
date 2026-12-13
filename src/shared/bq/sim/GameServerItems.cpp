@@ -60,6 +60,7 @@ void GameServer::initGameplay()
     bindCombatApi();
     bindDungeonApi();
     bindQuestApi();
+    bindQuestEventApi();
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
@@ -263,6 +264,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::CaravanOpen:
         case net::ActionKind::PriestHeal:
         case net::ActionKind::DialogueChoose:
+        case net::ActionKind::Commission:
             if (const std::string why = serviceRefusal(p, static_cast<net::NetId>(a.intAt(0))); !why.empty()) return fail(a, why);
             break;
         default: break;
@@ -511,6 +513,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             return runBind(p, a);
         case net::ActionKind::PriestHeal:
             return runPriestHeal(p, a);
+        case net::ActionKind::Commission:
+            return runCommission(p, a);
         case net::ActionKind::DialogueChoose:
             return runDialogueChoose(p, a);
         case net::ActionKind::CaravanOpen:

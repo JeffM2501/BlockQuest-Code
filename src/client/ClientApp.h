@@ -249,6 +249,8 @@ private:
     void bindWorldMap();
     void bindTravelUi();
     void updateTravelUi();
+    void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
+    void updateArtificerUi();
     void updateWorldMap(double t);
     void toggleWorldMap();
     bool worldMapEvent(const SDL_Event& ev, float density); // true: the map used it
@@ -554,6 +556,14 @@ private:
         int vendorTab = 0;
         std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
         std::optional<net::CaravanState> caravan; // Stage 10: the open travel window (ui/TravelUi.cpp)
+        struct Commission                         // Stage 11: the open Artificer window (ui/ArtificerUi.cpp)
+        {
+            net::NetId artificer = 0;
+            std::string name;
+            int slot = -1;          // index into kRollSlots
+            std::vector<int> focus; // GearFocus values, at most 2
+        };
+        std::optional<Commission> commission;
         SkillSet skills;                    // Stage 10: gathering and crafting skills (docs/SKILLS.md)
         bool haveSkills = false;            // the full SkillState arrived
         std::set<std::string> recipes;      // Stage 10: recipes learned from scrolls (RecipeState); basic ones aren't listed

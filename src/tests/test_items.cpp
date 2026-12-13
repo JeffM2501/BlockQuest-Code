@@ -1,6 +1,7 @@
 ﻿#include <doctest.h>
 
 #include "bq/items/Crafting.h"
+#include "bq/items/GearRoller.h"
 #include "bq/items/Inventory.h"
 #include "bq/items/ItemData.h"
 #include "bq/schema/Definitions.h"
@@ -8,7 +9,9 @@
 #include "bq/vfs/AssetSystem.h"
 #include "bq/world/BlockRegistry.h"
 
+#include <algorithm>
 #include <memory>
+#include <set>
 
 using namespace bq;
 
@@ -78,7 +81,7 @@ TEST_CASE("items: shipped data loads and validates")
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");
-    CHECK(d.affixes().size() == 10); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing)
+    CHECK(d.affixes().size() == 16); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing); six stat affixes (Stage 11)
     CHECK(d.material("warden")->category == MaterialCategory::Relic);
     CHECK(d.material("steel")->tier == 3);
     CHECK(d.materialForItem("iron_ingot")->id == "iron");
@@ -391,4 +394,127 @@ TEST_CASE("items: affixes respect the limit, duplicates and slots")
     CHECK_FALSE(applyAffix(inv, d, sword, slotOf(inv, "rune_woodsman")).ok); // limit of 2
     CHECK(inv.count("rune_woodsman") == 1);
     CHECK(inv.gearAt(sword)->affixes == std::vector<std::string>{"glowing", "prospector"});
+}
+
+TEST_CASE("items: the gear roller makes ordinary gear for every slot, focus and level (Stage 11 milestone 13)")
+{
+    const ItemDatabase& d = db();
+    // Focus names and the stats they hold.
+    for (size_t i = 0; i < kGearFocusCount; ++i)
+        CHECK(gearFocusFromString(nameOf(static_cast<GearFocus>(i))) == static_cast<GearFocus>(i));
+    CHECK_FALSE(gearFocusFromString("luck"));
+    CHECK(focusOfStat("damage") == GearFocus::Might);
+    CHECK(focusOfStat("armor") == GearFocus::Guard);
+    CHECK(focusOfStat("spell_power") == GearFocus::Arcane);
+    CHECK(focusOfStat("move_speed") == GearFocus::Swift);
+    CHECK(focusOfStat("gather_speed") == GearFocus::Craft);
+    CHECK_FALSE(focusOfStat("damage_taken"));
+    CHECK(rollTierCap(1) == 1);
+    CHECK(rollTierCap(5) == 2);
+    CHECK(rollTierCap(14) == 3);
+    CHECK(rollTierCap(100) == 5);
+
+    // Every slot, focus pair and a spread of levels: valid gear, the same for the same seed.
+    std::set<std::string> templatesSeen, affixesSeen;
+    for (EquipSlot slot : kRollSlots)
+        for (size_t f1 = 0; f1 < kGearFocusCount; ++f1)
+            for (int f2 = -1; f2 < static_cast<int>(kGearFocusCount); ++f2)
+                for (int level : {1, 4, 9, 10, 17, 30, 100})
+                {
+                    if (f2 == static_cast<int>(f1)) continue;
+                    GearRoll r{slot, level, {static_cast<GearFocus>(f1)}, 1234u + static_cast<u64>(level) * 7u + f1 * 31u + static_cast<u64>(f2 + 1)};
+                    if (f2 >= 0) r.focus.push_back(static_cast<GearFocus>(f2));
+                    std::string why;
+                    const auto g = rollGear(d, r, &why);
+                    CAPTURE(static_cast<int>(slot));
+                    CAPTURE(level);
+                    REQUIRE_MESSAGE(g, why);
+                    CHECK(*g == *rollGear(d, r));
+                    const GearDef* gd = d.gear(g->gear);
+                    REQUIRE(gd);
+                    templatesSeen.insert(gd->id);
+                    CHECK(gd->slot == slot);
+                    CHECK(gd->tool != "pick");
+                    CHECK(g->uid == 0);
+                    CHECK(g->durability == kMaxDurability);
+                    CHECK(g->upgrade >= 0);
+                    CHECK(g->upgrade <= std::min(kMaxUpgrade, level / 6));
+                    for (const auto& s : gd->parts)
+                    {
+                        const auto it = std::find_if(g->parts.begin(), g->parts.end(), [&](const GearPartInstance& p)
+                        { return p.slot == s.name; });
+                        if (!s.optional) REQUIRE(it != g->parts.end());
+                        if (it == g->parts.end()) continue;
+                        CHECK(std::find(s.accepts.begin(), s.accepts.end(), it->part) != s.accepts.end());
+                        const PartDef* pd = d.part(it->part);
+                        const MaterialDef* m = d.material(it->material);
+                        REQUIRE(pd);
+                        REQUIRE(m);
+                        CHECK(pd->accepts(m->category));
+                        CHECK(m->category != MaterialCategory::Relic);
+                        if (m->tier > rollTierCap(level)) // only a part nothing under the cap makes
+                            for (const auto& o : d.materials())
+                                if (o.category != MaterialCategory::Relic && pd->accepts(o.category)) CHECK(o.tier >= m->tier);
+                    }
+                    CHECK(g->affixes.size() == (level >= 10 ? 2u : 1u));
+                    CHECK(std::set<std::string>(g->affixes.begin(), g->affixes.end()).size() == g->affixes.size());
+                    for (const auto& id : g->affixes)
+                    {
+                        const AffixDef* a = d.affix(id);
+                        REQUIRE(a);
+                        affixesSeen.insert(id);
+                        CHECK((a->slots.empty() || std::find(a->slots.begin(), a->slots.end(), slot) != a->slots.end()));
+                    }
+                    CHECK(!gearName(*g, d).empty());
+                }
+    CHECK(templatesSeen.contains("staff"));
+    CHECK(templatesSeen.contains("bow"));
+    CHECK_FALSE(templatesSeen.contains("pickaxe"));
+    CHECK_FALSE(templatesSeen.contains("wardens_edge")); // relic parts only
+    CHECK(affixesSeen.size() >= 10);
+
+    // The focus steers it: an Arcane weapon is a staff, Might weapons aren't, Craft rings pick a
+    // gem with a craft bonus, and the affixes touch the focus while there are any.
+    for (u64 seed = 1; seed <= 40; ++seed)
+    {
+        CAPTURE(seed);
+        CHECK(rollGear(d, {EquipSlot::Weapon, 12, {GearFocus::Arcane}, seed})->gear == "staff");
+        CHECK(rollGear(d, {EquipSlot::Weapon, 12, {GearFocus::Might}, seed})->gear != "staff");
+        const auto ring = rollGear(d, {EquipSlot::Ring, 15, {GearFocus::Craft}, seed});
+        const MaterialDef* gem = d.material(ring->parts.back().material);
+        CHECK(focusOfStat(gem->bonus.begin()->first) == GearFocus::Craft);
+        for (const auto& id : rollGear(d, {EquipSlot::Boots, 20, {GearFocus::Swift}, seed})->affixes)
+            CHECK(affixTouches(*d.affix(id), GearFocus::Swift));
+        for (const auto& id : rollGear(d, {EquipSlot::Weapon, 20, {GearFocus::Might}, seed})->affixes)
+            CHECK(affixTouches(*d.affix(id), GearFocus::Might));
+        // Higher levels use better materials.
+        const auto low = rollGear(d, {EquipSlot::Chest, 1, {GearFocus::Guard}, seed});
+        const auto high = rollGear(d, {EquipSlot::Chest, 40, {GearFocus::Guard}, seed});
+        CHECK(d.material(low->parts.front().material)->tier < d.material(high->parts.front().material)->tier);
+        CHECK(gearStats(*high, d).at("armor") > gearStats(*low, d).at("armor"));
+    }
+    // Different seeds give different pieces.
+    std::set<std::string> names;
+    for (u64 seed = 1; seed <= 30; ++seed) names.insert(gearName(*rollGear(d, {EquipSlot::Weapon, 25, {GearFocus::Might}, seed}), d));
+    CHECK(names.size() > 3);
+
+    // Refusals: no focus, the same focus twice, a slot with no gear.
+    std::string why;
+    CHECK_FALSE(rollGear(d, {EquipSlot::Weapon, 5, {}, 1}, &why));
+    CHECK(why == "Pick one or two different focuses");
+    CHECK_FALSE(rollGear(d, {EquipSlot::Weapon, 5, {GearFocus::Might, GearFocus::Might}, 1}));
+    CHECK_FALSE(rollGear(d, {EquipSlot::None, 5, {GearFocus::Might}, 1}, &why));
+    CHECK(why == "Nothing can be made for that slot");
+
+    // An affix's "focus" must name focuses; scripted affixes name theirs.
+    CHECK(d.affix("prospector")->focus == std::vector<std::string>{"craft"});
+    CHECK(affixTouches(*d.affix("lifedrinker"), GearFocus::Might));
+    CHECK(affixTouches(*d.affix("hale"), GearFocus::Guard));
+    CHECK_FALSE(affixTouches(*d.affix("hale"), GearFocus::Might));
+    ItemDatabase bad;
+    std::vector<std::string> errors;
+    bad.parse(R"({"affixes": [{"id": "lucky", "name": "Lucky", "focus": ["luck"]}]})", "t.json", errors);
+    bad.validate(nullptr, errors);
+    CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& e)
+    { return e.find("unknown focus 'luck'") != std::string::npos; }));
 }

@@ -7,6 +7,7 @@
 #include "bq/core/Sha256.h"
 #include "bq/persist/IoThread.h"
 #include "bq/items/Crafting.h"
+#include "bq/items/GearRoller.h"
 #include "bq/worldgen/TownPlanner.h"
 
 #include <glm/geometric.hpp>
@@ -333,9 +334,52 @@ net::ActionResult GameServer::runPriestHeal(Player& p, const net::PlayerAction& 
     {
         const auto vit = m_vendors.find(id);
         const VendorDef* vendor = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
-        sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, true);
+        sendQuestOffer(p, vendor ? vendor->name : cr->def->name, vendor != nullptr, cr->def->binds, cr->def->caravan, true, cr->def->artificer);
     }
     return done(a, cured ? std::format("{} heals you and lifts {} ailment{}", cr->def->name, cured, cured == 1 ? "" : "s") : cr->def->name + " heals you");
+}
+
+// Stage 11 (docs/ITEMS_AND_CRAFTING.md#rolled-gear): an Artificer takes one voucher and makes a
+// piece of gear for the slot and focuses the player picked, at the player's level.
+net::ActionResult GameServer::runCommission(Player& p, const net::PlayerAction& a)
+{
+    const auto id = static_cast<net::NetId>(a.intAt(0));
+    const entt::entity e = entityOf(id);
+    const Combatant* c = e != entt::null && m_reg.valid(e) ? m_reg.try_get<Combatant>(e) : nullptr;
+    const Creature* cr = c ? m_reg.try_get<Creature>(e) : nullptr;
+    if (!cr || !cr->def || !cr->def->artificer) return fail(a, "They don't make gear");
+    if (c->realm != p.realm || glm::length(c->position - p.sim.state.position) > kBindRange) return fail(a, "Too far away");
+    GearRoll roll;
+    roll.slot = static_cast<EquipSlot>(a.intAt(1));
+    if (std::find(kRollSlots.begin(), kRollSlots.end(), roll.slot) == kRollSlots.end() || a.intAt(1) < 0) return fail(a, "Pick what to make");
+    for (int i : {2, 3})
+    {
+        const i32 f = a.intAt(i, -1);
+        if (f < 0) continue;
+        if (f >= static_cast<i32>(kGearFocusCount)) return fail(a, "Pick one or two focuses");
+        roll.focus.push_back(static_cast<GearFocus>(f));
+    }
+    if (roll.focus.empty()) return fail(a, "Pick one or two focuses");
+    if (roll.focus.size() == 2 && roll.focus[0] == roll.focus[1]) roll.focus.pop_back();
+    const ItemDatabase& db = m_content.items;
+    const std::string& voucher = m_content.config.artificer.voucher;
+    if (p.inv.count(voucher) == 0) return fail(a, "You need " + db.displayName(voucher));
+    roll.level = p.level;
+    roll.seed = (static_cast<u64>(rollCount(0, 0xFFFFFFFEu)) << 32) | rollCount(0, 0xFFFFFFFEu); // (rollCount spans max - min + 1)
+    std::string why;
+    auto made = rollGear(db, roll, &why);
+    if (!made) return fail(a, why);
+    Inventory bag = p.inv;
+    if (!bag.take(voucher, {}, 1)) return fail(a, "You need " + db.displayName(voucher));
+    made->uid = m_nextGearUid;
+    const std::string name = gearName(*made, db);
+    if (!bag.addGear(std::move(*made))) return fail(a, "Make room in your bag first");
+    ++m_nextGearUid;
+    p.inv = std::move(bag);
+    saveCharacter(p, true);
+    m_events.emit(GameEvent::OnNpcInteracted, {{"player", static_cast<double>(p.id)}, {"npc", cr->def->id}});
+    BQ_LOG_INFO("server", "{} commissioned {} from {}", p.name, name, cr->def->name);
+    return done(a, cr->def->name + " makes you " + name);
 }
 
 void GameServer::saveCharacter(Player& p, bool now)

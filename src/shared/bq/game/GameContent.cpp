@@ -137,6 +137,9 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     // Caravans (game.json "travel"): the Caravan Master put in every town is a caravan npc.
     if (const CreatureDef* c = content.combat.creature(content.config.travel.master); !c || !c->npc || !c->caravan)
         return fail("game.json: travel.master '" + content.config.travel.master + "' must be a creature with npc and caravan");
+    // The Artificer's price (game.json "artificer").
+    if (!content.items.item(content.config.artificer.voucher))
+        return fail("game.json: artificer.voucher '" + content.config.artificer.voucher + "' names no item");
     // Townsfolk (docs/TOWNS.md): every creature a town type sends walking must be an npc.
     for (const auto& t : content.worldgen.towns.towns())
         for (const auto* list : {&t.folk.pedestrianCreatures, &t.folk.farmWorkerCreatures})

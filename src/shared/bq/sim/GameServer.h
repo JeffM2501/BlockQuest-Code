@@ -172,6 +172,9 @@ public:
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    // Stage 11 bounty boards: the current rotation, and moving to later ones (tests).
+    u64 bountyRotation() const;
+    void debugNextBountyRotation(u64 n = 1) { m_bountyShift += n; }
     // Stage 9 consumables: seconds left on a cooldown group (0 = ready), and a cast in progress.
     double itemCooldownLeft(net::NetId player, const std::string& group) const;
     bool usingItem(net::NetId player) const;
@@ -469,7 +472,7 @@ private:
     // `fought`: the killer and whoever fought it; `party`: members near them who didn't.
     void questKill(const std::vector<Player*>& fought, const std::vector<Player*>& party, Player* killer, const CreatureDef& def);
     // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
-    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false, bool heals = false);
+    bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false, bool heals = false, bool artificer = false);
     bool questOfferInRange(const Player& p) const;
     // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
     // "" or why it can't (bag full).
@@ -481,6 +484,7 @@ private:
     void acceptQuest(Player& p, const QuestDef& q);
     net::ActionResult runBind(Player& p, const net::PlayerAction& a); // Stage 10: bind at an innkeeper or priest
     net::ActionResult runPriestHeal(Player& p, const net::PlayerAction& a); // Stage 11: a priest heals and cures
+    net::ActionResult runCommission(Player& p, const net::PlayerAction& a); // Stage 11: an Artificer's rolled gear for a voucher
     std::string townNameAt(const glm::vec3& pos) const;               // "" outside every town square
     // Caravans (GameServerTravel.cpp; docs/WORLD_MAP_AND_TRAVEL.md#caravans).
     net::ActionResult runCaravanAction(Player& p, const net::PlayerAction& a);
@@ -526,6 +530,20 @@ private:
     u32 vendorPrice(const Player& p, const VendorDef& vendor, const VendorEntry& e) const;
     void tickReputation();
     void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
+    // Stage 11 bounty boards (GameServerBounties.cpp): the contracts the board `block` at `cell`
+    // posts this rotation, and why a player can't take a contract now ("" = they can).
+    std::vector<const QuestDef*> postedContracts(const std::string& block, const glm::ivec3& cell) const;
+    std::string contractBlocker(const Player& p, const QuestDef& q) const;
+    u64 m_bountyShift = 0;
+    // A quest already out of the log failed: the message, OnQuestFailed, saved (Stage 11).
+    void questFailed(Player& p, const std::string& id, const std::string& why);
+    // Stage 11 (docs/QUESTS.md#escort-and-defend): bq.moveTo, bq.attack, bq.despawn, bq.groundY,
+    // bq.places, in GameServerQuestEvents.cpp.
+    void bindQuestEventApi();
+    // Creatures leaving at the end of the tick: bq.despawn, and overworld script spawns whose
+    // summoner is gone (out of combat).
+    void despawnScripted(std::vector<net::NetId>& out);
+    std::vector<net::NetId> m_scriptDespawns;
     void tickQuests(double now);
     // Consumables (GameServerConsumables.cpp; Stage 9). Nullopt: the slot holds no consumable.
     std::optional<net::ActionResult> useConsumable(Player& p, const net::PlayerAction& a);

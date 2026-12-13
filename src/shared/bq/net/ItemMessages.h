@@ -98,6 +98,9 @@ enum class ActionKind : u8
     SetReputation = 124, // Dev: ints: standing; strs: faction id ("" = every faction with reputation)
     PriestHeal = 125,    // ints: priest entity id: full health and mana, harmful statuses gone; once per cooldown (v18)
     DialogueChoose = 126, // ints: npc entity id, choice index (DialogueState): say it (v18; docs/DIALOGUE.md)
+    // ints: Artificer entity id, EquipSlot, focus, second focus (-1 = none): one voucher for a piece
+    // of rolled gear (v18; docs/ITEMS_AND_CRAFTING.md#rolled-gear)
+    Commission = 127,
 };
 const char* nameOf(ActionKind k);
 

@@ -461,3 +461,115 @@ TEST_CASE("quests: choose_one rewards, time limits and chains (Stage 11 mileston
     CHECK(game.find("the_last_watch")->timeLimit == 900);
     CHECK(game.find("the_last_watch")->reward.chooseOne.size() == 3);
 }
+
+TEST_CASE("quests: the shipped escort and defend quests (Stage 11 milestone 11)")
+{
+    // The Pilgrim's Way: an escort, then a defence, each a script step that party members share.
+    const QuestDatabase& game = content().quests;
+    const QuestDef* road = game.find("the_pilgrims_road");
+    const QuestDef* vigil = game.find("vigil_at_the_shrine");
+    REQUIRE(road);
+    REQUIRE(vigil);
+    REQUIRE(road->objectives.size() == 1);
+    CHECK(road->objectives[0].kind == ObjectiveKind::Script);
+    CHECK(road->objectives[0].target == "escort_pilgrim");
+    CHECK(road->objectives[0].party);
+    REQUIRE(vigil->objectives.size() == 1);
+    CHECK(vigil->objectives[0].target == "shrine_vigil");
+    CHECK(vigil->prerequisites == std::vector<std::string>{"the_pilgrims_road"});
+    size_t chapter = 0;
+    REQUIRE(game.chainOf("vigil_at_the_shrine", &chapter));
+    CHECK(chapter == 2);
+    CHECK(game.chainOf("the_pilgrims_road")->id == "the_pilgrims_way");
+
+    // The pilgrim: passive (never fights, can be attacked), not an npc, with the ward's hooks.
+    const CreatureDef* pilgrim = content().combat.creature("pilgrim");
+    REQUIRE(pilgrim);
+    CHECK(pilgrim->passive);
+    CHECK_FALSE(pilgrim->npc);
+    CHECK(pilgrim->faction == "townsfolk");
+    CHECK(pilgrim->script == "assets:/scripts/creatures/quest_ward.lua");
+    for (const auto& c : content().combat.creatures())
+        if (c.passive) CHECK_FALSE(c.npc);
+}
+
+TEST_CASE("quests: bounty contracts, their checks, the log's record of them and the shipped board (Stage 11 milestone 12)")
+{
+    // A contract is repeatable, given by a block, and needs no other quest.
+    QuestDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({"quests": [
+        {"id": "wanted", "bounty": true, "giver": {"block": "bounty_board"}, "turn_in": {"org": "bounty_hunters_guild"},
+         "objectives": [{"kill": "wolf", "count": 2}]},
+        {"id": "plain", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}}]})",
+        "t.json", errors);
+    REQUIRE_MESSAGE(errors.empty(), (errors.empty() ? "" : errors.front()));
+    CHECK(db.find("wanted")->bounty);
+    CHECK(db.find("wanted")->repeatable);
+    CHECK_FALSE(db.find("plain")->bounty);
+    const std::string t = R"("turn_in": {"org": "bounty_hunters_guild"})";
+    CHECK(check(R"({"quests": [{"id": "b", "bounty": true, "giver": {"npc": "town_guard"}, )" + t + "}]}").find("given by a block") != std::string::npos);
+    CHECK(check(R"({"quests": [{"id": "a", "giver": {"npc": "town_guard"}, )" + t + R"(},
+        {"id": "b", "bounty": true, "giver": {"block": "bounty_board"}, "requires": ["a"], )" +
+              t + "}]}")
+              .find("can't require") != std::string::npos);
+    CHECK(check(R"({"quests": [{"id": "b", "bounty": true, "giver": {"block": "bounty_board"}, )" + t + "}]}") == "");
+
+    // The log keeps the rotation each contract was done in, forgets older ones, and saves them.
+    QuestLog log;
+    log.markContract("wanted", 100);
+    CHECK(log.contractDone("wanted", 100));
+    CHECK_FALSE(log.contractDone("wanted", 101));
+    log.markContract("other", 102); // 100 is older: forgotten
+    CHECK(log.contracts.size() == 1);
+    log.markContract("wanted", 102);
+    QuestDatabase both;
+    both.parse(R"({"quests": [{"id": "wanted", "bounty": true, "giver": {"block": "bounty_board"}, "turn_in": {"block": "bounty_board"}},
+        {"id": "other", "bounty": true, "giver": {"block": "bounty_board"}, "turn_in": {"block": "bounty_board"}},
+        {"id": "plain", "giver": {"npc": "town_guard"}, "turn_in": {"npc": "town_guard"}}]})",
+        "t.json", errors);
+    REQUIRE(errors.empty());
+    const QuestLog back = QuestLog::fromJson(log.toJson(), both);
+    CHECK(back.contracts == log.contracts);
+    // Junk: unknown ids, quests that aren't contracts, bad numbers.
+    const QuestLog junk = QuestLog::fromJson(R"({"active": [], "done": [], "contracts": {"nope": 5, "plain": 5, "other": -1, "wanted": 7}})", both);
+    CHECK(junk.contracts.size() == 1);
+    CHECK(junk.contracts.at("wanted") == 7);
+    CHECK(QuestLog::fromJson(R"({"active": [], "done": [], "contracts": [1, 2]})", both).contracts.empty());
+
+    // The shipped board: ten contracts from levels 1 to 7, each from the board, handed in to a
+    // Bounty Hunter, paying gold, Bounty Hunters Guild standing and a voucher.
+    const QuestDatabase& game = content().quests;
+    size_t contracts = 0;
+    for (const QuestDef* q : game.givenBy(QuestSourceKind::Block, "bounty_board"))
+    {
+        CAPTURE(q->id);
+        CHECK(q->bounty);
+        ++contracts;
+        REQUIRE(q->turnIn);
+        CHECK(q->turnIn->is(QuestSourceKind::Org, "bounty_hunters_guild"));
+        CHECK(q->reward.gold > 0);
+        CHECK(std::any_of(q->reward.reputation.begin(), q->reward.reputation.end(), [](const auto& r)
+        { return r.first == "bounty_hunters_guild"; }));
+        CHECK(std::any_of(q->reward.items.begin(), q->reward.items.end(), [](const auto& s)
+        { return s.item == "artificer_voucher"; }));
+    }
+    CHECK(contracts == 10);
+    CHECK(content().blockRegistry.find("bounty_board").has_value());
+    const CreatureDef* hunter = content().combat.creature("bounty_hunter");
+    REQUIRE(hunter);
+    CHECK(hunter->npc);
+    CHECK(hunter->org == "bounty_hunters_guild");
+    CHECK(content().config.bounties.minPosted == 3);
+    CHECK(content().config.bounties.maxPosted == 5);
+    CHECK(content().config.bounties.rotationMinutes == 24.0);
+    // Both guild halls have a board and a Bounty Hunter's post.
+    for (const char* hall : {"guild_adventurers", "hold_guildhall"})
+    {
+        CAPTURE(hall);
+        const CookedStamp* s = content().stamps.find(hall);
+        REQUIRE(s);
+        CHECK(std::any_of(s->meta.markers.begin(), s->meta.markers.end(), [](const auto& m)
+        { return m.tag == "bounty_hunter"; }));
+    }
+}

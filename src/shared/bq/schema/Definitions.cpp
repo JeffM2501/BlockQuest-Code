@@ -235,6 +235,19 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
         }
+        if (j.contains("bounties"))
+        {
+            auto& m = c.bounties;
+            m.rotationMinutes = j["bounties"].value("rotation_minutes", m.rotationMinutes);
+            m.minPosted = j["bounties"].value("min", m.minPosted);
+            m.maxPosted = j["bounties"].value("max", m.maxPosted);
+            if (!(m.rotationMinutes >= 1.0 && m.rotationMinutes <= 10080.0) || m.minPosted < 1 || m.maxPosted > 12 || m.minPosted > m.maxPosted)
+            {
+                if (error) *error = "game.json: bounties.rotation_minutes must be 1..10080, and 1 <= min <= max <= 12";
+                return std::nullopt;
+            }
+        }
+        if (j.contains("artificer")) c.artificer.voucher = j["artificer"].value("voucher", c.artificer.voucher);
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

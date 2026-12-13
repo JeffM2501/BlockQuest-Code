@@ -754,6 +754,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.commission) m_game.commission.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_game.caravan)
             {
                 sendAction(net::ActionKind::CaravanClose);

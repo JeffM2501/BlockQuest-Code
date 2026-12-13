@@ -316,6 +316,8 @@ void DialogueDatabase::validate(const CombatDatabase* combat, const QuestDatabas
                 {
                     const DialogueAction& a = c.actions[i];
                     if (a.kind == DialogueActionKind::AcceptQuest && quests && !quests->find(a.arg)) err(where + ": accept_quest: unknown quest '" + a.arg + "'");
+                    else if (a.kind == DialogueActionKind::AcceptQuest && quests && quests->find(a.arg)->bounty)
+                        err(where + ": accept_quest: '" + a.arg + "' is a bounty contract (taken from a board)");
                     if ((a.kind == DialogueActionKind::Services || a.kind == DialogueActionKind::Shop) && (i + 1 != c.actions.size() || !c.next.empty()))
                         err(where + ": \"" + std::string(nameOf(a.kind)) + "\" opens another window: it must be the last action, with no \"next\"");
                 }

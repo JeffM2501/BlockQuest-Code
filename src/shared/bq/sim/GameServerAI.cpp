@@ -274,7 +274,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         }
     }
     const Combatant* target = nullptr;
-    if (!cr.evading)
+    if (!cr.evading && !def.passive) // passive creatures (Stage 11 escorts) never pick a fight
     {
         if (const EntityRef taunter = c.statuses.taunter()) target = valid(static_cast<net::NetId>(taunter), leash + 10.0f);
         if (!target && cr.target) target = valid(cr.target, std::max(leash + 10.0f, aggro * 2.0f));
@@ -396,7 +396,8 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     in.yaw = c.yaw;
     bool moving = false;
     // Stage 11: shift staff (npcs that stand by default) walk to and from their posts at a stroll.
-    const double moveSpeed = def.moveSpeed > 0.0 ? def.moveSpeed : cr.folk ? kStaffWalkSpeed : 0.0;
+    const double moveSpeed = def.moveSpeed > 0.0 ? def.moveSpeed : cr.folk ? kStaffWalkSpeed :
+                                                                             0.0;
     const bool canMove = moveSpeed > 0.0 && !stunned && !rooted && !windingUp && !cr.cast.ability;
     if (target)
     {
