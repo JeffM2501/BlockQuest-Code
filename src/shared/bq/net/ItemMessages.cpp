@@ -193,6 +193,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::SetReputation: return "set_reputation";
         case ActionKind::PriestHeal: return "priest_heal";
         case ActionKind::DialogueChoose: return "dialogue_choose";
+        case ActionKind::Commission: return "commission";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

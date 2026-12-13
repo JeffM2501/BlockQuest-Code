@@ -102,7 +102,7 @@ lists the districts it requires:
 | `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`) |
 | `crafting` | `smithy`, `carpentry`, `tailor_shop`, `enchanter_tower`, `hold_forge` | craft trainers (`smith_trainer`, `carpenter_trainer`, `enchanter_trainer`) and their stations (forge, workbench, runeforge) |
 | `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `ranch_cows`, `ranch_sheep`, `ranch_horses`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground); [ranches](#ranches) with a herd |
-| `guild` | `guild_adventurers`, `guild_mages`, `hold_guildhall` | a guildmaster |
+| `guild` | `guild_adventurers`, `guild_mages`, `hold_guildhall` | a guildmaster; Stage 11: the adventurers' halls have a bounty board, a Bounty Hunter ([QUESTS.md](QUESTS.md#bounty-contracts)) and an Artificer ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
 | `guard` | `guard_tower`, `barracks`, `hold_gate`, `hold_barracks` | town guards |
 | `wall` | `wall_12`, `wall_6`, `wall_3`, `wall_1`, `wall_gate`, `wall_tower` | the protective wall, in pieces that step over hills |
 | `house` | `house_small`, `house_medium`, `house_long`, `house_tall`, `desert_house*`, `snow_longhouse`, `hold_dwellings` | homes |

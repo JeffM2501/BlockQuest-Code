@@ -601,6 +601,7 @@ void GameServer::tickCombat(double now, u32 tick)
         c.history.record(tick, c.position, c.yaw);
         if (!c.isPlayer && !c.alive() && c.diedAt >= 0.0 && now - c.diedAt > 3.0) despawn.push_back(c.id);
     }
+    despawnScripted(despawn); // Stage 11: bq.despawn, and script spawns left behind
     for (net::NetId id : despawn)
     {
         removeCombatant(id);

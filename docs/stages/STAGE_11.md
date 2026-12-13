@@ -12,7 +12,7 @@ which an Artificer turns into rolled gear of the type and stat focus the player 
 biome has a quest chain from the starting levels to the cap. Everything survives a server
 restart.
 
-> **In progress.** Milestones 1-10 are done; milestone 11 (escort and defend objectives) is next.
+> **In progress.** Milestones 1-13 are done; milestone 14 (the Editor's Quests tab for the new fields) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §3.5, §4.4.
 
@@ -59,9 +59,9 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 8 | Dialogue trees: `data/dialogue/`, conditions and actions, a dialogue window, NPCs that only talk | done |
 | 9 | Rumors: overheard lines near townsfolk, taverns and markets that add leads, no repeats | done |
 | 10 | Quest extensions: `choose_one` rewards, `time_limit_seconds`, chains with chapters in the log | done |
-| 11 | Escort and defend objectives (Lua events), with a showcase quest each | |
-| 12 | Bounty boards: `bounty_board` block, Bounty Hunters, rotating repeatable contracts | |
-| 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | |
+| 11 | Escort and defend objectives (Lua events), with a showcase quest each | done |
+| 12 | Bounty boards: `bounty_board` block, Bounty Hunters, rotating repeatable contracts | done |
+| 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | done |
 | 14 | Editor: the Quests tab edits the new quest fields; dialogue and factions checked in the self-test | |
 | 15 | Content: a quest chain per biome and dungeon lead-ins | |
 | 16 | Playtest and wrap-up (`STAGE_11_PLAYTEST.md`, docs) | |
@@ -216,6 +216,68 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   chains under way in the log, and clocks in the dialog, the log and the tracker.
   `quest_reward.png` and `quests.png` show them.
 - **Tests:** a case in `test_quests.cpp` and one over ENet in `test_factions.cpp` (port 27311).
+
+## Milestone 11: Escort and defend objectives
+
+> **Done.** How it works: [QUESTS.md](../QUESTS.md#escort-and-defend).
+
+- **Engine:** creatures can be `passive` (never fight, but their enemies can hurt them). New Lua
+  functions `bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places` and
+  `bq.quests.fail`; `bq.entity` tells a creature's id, summoner and target; `OnQuestFailed` gains
+  `why`; overworld yells (`bq.say`) reach players within 60 m; overworld script spawns leave once
+  their summoner is gone. Fixed: loading a script cleared every cached `bq.require` module, so
+  scripts loaded later got their own copy of a shared library.
+- **Lua:** `scripts/lib/quest_events.lua` runs escorts (legs of 20 m, waiting for the player,
+  ambushes) and defences (waves), advancing a `script` objective on success and failing the
+  quest when the ward dies or the player leaves; `scripts/creatures/quest_ward.lua` is the ward's
+  hook module.
+- **Data:** the Pilgrim (a passive townsperson; its model a copy of the villager's for the art
+  agent to replace) and The Pilgrim's Way chain: The Pilgrim's Road (escort to the nearest shrine
+  past two wolf ambushes) and Vigil at the Shrine (three waves of skeletons), from the Temple,
+  wired up in `scripts/quests/temple.lua`.
+- **Wire and save:** nothing changed (still protocol v18 and schema v7).
+- **Tests:** a case over ENet in `test_factions.cpp` (port 27312), the shipped content in
+  `test_quests.cpp`, and shared modules in `test_script.cpp`.
+
+## Milestone 12: Bounty boards
+
+> **Done.** How it works: [QUESTS.md](../QUESTS.md#bounty-contracts).
+
+- **Data:** quests gain `"bounty": true` (a contract: given by a block, done once a rotation);
+  `game.json` `bounties` (rotation 24 real minutes, 3..5 posted per board). New: the
+  `bounty_board` block (textures borrowed from the workbench for the art agent to replace), the
+  Bounty Hunter npc (Bounty Hunters Guild; its model a copy of the town guard's), the Artificer's
+  Voucher item, `data/quests/bounties.json` (ten contracts, levels 1-7, each paying gold, Bounty
+  Hunters Guild standing and a voucher), and a board and a Bounty Hunter's post in the
+  `guild_adventurers` and `hold_guildhall` town parts.
+- **Server:** `GameServerBounties.cpp`: the rotation (wall clock), the contracts a board posts
+  (one per level band, from the world seed, the rotation and the board's cell), and the checks
+  when offering and accepting; handing one in records the rotation in the quest log.
+- **Wire and save:** no message changed; the quest log's JSON gains `contracts` (still protocol
+  v18 and schema v7).
+- **Client:** the quest dialog marks contracts; `bounty_board.png`.
+- **Tests:** a case over ENet in `test_factions.cpp` (port 27313) and one in `test_quests.cpp`.
+
+## Milestone 13: Gear roller and Artificer vouchers
+
+> **Done.** How it works: [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#rolled-gear).
+
+- **Roller:** `bq/items/GearRoller` (pure, seeded): five stat focuses (Might, Guard, Arcane,
+  Swift, Craft); for a slot, a level and one or two focuses it picks a template, parts,
+  materials under a tier cap set by the level, an upgrade and affixes, preferring what touches
+  the focus. A rolled piece is ordinary gear, so no wire or save format changed for it.
+- **Data:** affixes gain an optional `focus` list (the scripted ones name theirs) and six new
+  stat affixes (Keen, Brutal, Stalwart, Hale, Sage's, Wellspring) so every focus has some;
+  creatures gain `artificer`; `game.json` `artificer.voucher`. New: the Artificer npc (Artificers
+  Guild; its model a copy of the smith's), standing in the `guild_adventurers` and
+  `hold_guildhall` town parts beside the bounty board.
+- **Server:** action `Commission` (127): range, voucher, focus and bag checks, then the roll at
+  the player's level, seeded from the server's random stream.
+- **Wire:** `QuestOffer` gains `artificer` (still protocol v18; schema v7 unchanged).
+- **Client:** the dialog's Commission button opens the commission window
+  (`ui/ArtificerUi.cpp`, `ui/screens/artificer.json`); `artificer.png`.
+- **Tests:** `test_items.cpp` (the roller over every slot, focus pair and many levels) and an ENet
+  case in `test_factions.cpp` (port 27314).
 
 ## Notes from planning
 

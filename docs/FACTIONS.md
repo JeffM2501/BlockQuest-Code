@@ -58,6 +58,10 @@ query ([SOCIAL.md](SOCIAL.md#duels), under "The hostility rule"):
 4. A player and any other creature: the creature's faction's `players` attitude.
 5. Two creatures (guards included): the faction matrix (`FactionDatabase::enemies`).
 
+A **passive** creature (Stage 11, `"passive": true`: the pilgrim of an escort) is not an npc, so
+these rules let its faction's enemies hurt it; it never picks a fight or fights back itself
+([QUESTS.md](QUESTS.md#escort-and-defend)).
+
 The client colours a target's name green when it leaves players alone (an npc, a faction neutral
 to players, or a guard while you aren't Hostile to its faction) and orange when it fights them.
 

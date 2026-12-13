@@ -643,12 +643,16 @@ void GameServer::bindDungeonApi()
         Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
         if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16);
     });
-    // bq.say(creature, text): a yell everyone in its realm sees.
+    // bq.say(creature, text): a yell everyone in its realm sees (a dungeon instance), or in the
+    // overworld those within 60 m (Stage 11: escorts talking to their players).
     bq.set_function("say", [this](double id, const std::string& text)
     {
         const Combatant* c = combatantOf(static_cast<net::NetId>(id));
         if (!c) return;
-        sendToRealm(c->realm, net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)}));
+        const net::Packet pk = net::encode(net::CreatureYell{c->id, text.substr(0, net::kMaxYellLength)});
+        if (c->realm != kOverworld) return sendToRealm(c->realm, pk);
+        for (const auto& [_, p] : m_players)
+            if (p.realm == kOverworld && glm::length(p.sim.state.position - c->position) <= 60.0f) m_host.send(p.clientId, net::Channel::Control, pk, true);
     });
     // bq.spawnCreature(id, x, y, z [, summoner]) -> entity id: an add in the summoner's realm (or
     // the overworld). Adds are removed if the encounter resets.

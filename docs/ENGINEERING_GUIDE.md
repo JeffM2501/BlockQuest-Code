@@ -152,7 +152,7 @@ does.
 | Path | Runs on | For |
 |---|---|---|
 | `assets/scripts/*.lua` | server, at start, in name order | event handlers (`bq.events.on`) |
-| `assets/scripts/abilities`, `affixes`, `bosses`, `dungeons`, `gear` | server, when data names them | hook modules (a `script` field) |
+| `assets/scripts/abilities`, `affixes`, `bosses`, `creatures`, `dungeons`, `gear` | server, when data names them | hook modules (a `script` field) |
 | `assets/scripts/client/` | client | UI-only hooks |
 | `assets/scripts/lib/` | wherever `bq.require` loads them | shared modules |
 
@@ -186,7 +186,7 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.hasAffix(id, affix)` | equipped pieces with it | |
 | `bq.message(id, text)` | — | a toast for that player |
 | `bq.item(id)` | `{id, name, category, max_stack}` or `nil` | |
-| `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z}` or `nil` | players and creatures |
+| `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z}` or `nil` | players and creatures; creatures also have `creature` (its data id), `summoner` and `target` (0 = none) |
 | `bq.damage(src, dst, amount [, "physical"\|"magic"])` | amount dealt | 0..100000; can't be blocked |
 | `bq.heal(src, dst, amount)` | amount healed | 0..100000 |
 | `bq.applyStatus(dst, status [, caster])` | `true` if applied | unknown status is an error |
@@ -197,15 +197,21 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.knockback(id, from, strength)` | — | creatures only; strength ≤ 12 |
 | `bq.now()` | server seconds | |
 | `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | phase 1..16 | the boss frame shows it |
-| `bq.say(creature, text)` | — | a yell to its realm, ≤ 160 characters |
+| `bq.say(creature, text)` | — | a yell to its realm (in the overworld, to players within 60 m), ≤ 160 characters |
 | `bq.spawnCreature(id, x, y, z [, summoner])` | entity id | an add in the summoner's realm and room; ≤ 400 creatures per realm |
 | `bq.summons(creature)` | `{ids}` | its living adds |
 | `bq.markers(entity, prefix)` | `{ {x, y, z, tag} }` | dungeon markers of its instance whose tag starts with `prefix` |
 | `bq.playersNear(entity, radius)` | `{ids}` | living players in its realm, radius ≤ 80 |
 | `bq.telegraph(caster, ability, x, y, z)` | `true` | a `ground_aoe` lands there after its delay; ≤ 60 m, 64 pending per realm |
+| `bq.moveTo(creature, x, y, z)` | `true` if it will walk there | moves its home, so it walks there when not fighting; ≤ 60 m away; not npcs, wanderers or dummies ([QUESTS.md](QUESTS.md#escort-and-defend)) |
+| `bq.attack(creature, target)` | `true` if it now fights the target | only a target it's hostile to; it keeps to it until one dies or it leashes; not passive creatures or dummies |
+| `bq.despawn(creature)` | `true` if it will leave | at the end of the tick: no loot, XP or `OnCreatureKilled`; not players. Overworld spawns also leave once their summoner is gone and they're out of a fight |
+| `bq.groundY(x, z)` | `y, wet` | where to stand at (x, z) in the overworld, and whether water covers it |
+| `bq.places(x, z, radius [, kind])` | `{ {kind, town, x, y, z, distance} }` | POIs and town parts (kind: the stamp id) and towns (`town = true`) within radius ≤ 1000 m, nearest first, at most 32 |
 | `bq.quests.give(player, quest)` | `true` or `false, why` | puts it in the log, skipping `level` and `requires`; not if it's there, done (unless repeatable) or the log is full |
 | `bq.quests.complete(player, quest)` | `true` or `false, why` | hands it in now, wherever they are and whatever the objectives: rewards given, nothing taken |
 | `bq.quests.abandon(player, quest)` | `true` if it was in the log | its progress is forgotten |
+| `bq.quests.fail(player, quest [, why])` | `true` if it was in the log | out of the log, undone: "Quest failed: Name (why)" and `OnQuestFailed` |
 | `bq.quests.status(player, quest)` | `"none"`, `"active"`, `"ready"` or `"done"` | ready: the objectives are met |
 | `bq.quests.progress(player, quest)` | `{count, ...}` per objective, or `nil` | collect: what the bag holds |
 | `bq.quests.setProgress(player, quest, objective, n)` | `true` if it changed | objective 1-based, any kind but collect; clamped to its count |
@@ -240,7 +246,7 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnReputationChanged` | `player, faction, standing, delta` | a kill, quest or dev command changed a standing ([FACTIONS.md](FACTIONS.md#reputation)) |
 | `OnDialogueAction` | `player, npc, creature, dialogue, node, key` | a player picked a dialogue answer with a `{"script": key}` action ([DIALOGUE.md](DIALOGUE.md)) |
 | `OnRumorHeard` | `player, rumor` | a player overheard a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
-| `OnQuestFailed` | `player, quest` | a timed quest ran out of time and left the log ([QUESTS.md](QUESTS.md#time-limits)) |
+| `OnQuestFailed` | `player, quest, why` | a timed quest ran out of time (`why` = `"out of time"`), or `bq.quests.fail`; it has left the log ([QUESTS.md](QUESTS.md#time-limits)) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -587,9 +593,11 @@ own folder makes a missing clip use the wolf's own stand-in instead ([ART_GUIDE.
 | `npc` | bool | `false` | townsfolk: no AI, can't be hurt (vendors) |
 | `heals` | bool | `false` | a priest: its dialog offers Heal (needs `npc`; Stage 11; [FACTIONS.md](FACTIONS.md#priests)) |
 | `guard` | bool | `false` | an `npc` that fights its faction's enemies and players Hostile to its faction (Stage 11; [FACTIONS.md](FACTIONS.md#guards)) |
+| `passive` | bool | `false` | never picks a fight or fights back, but its faction's enemies can attack it: escorted and defended creatures (not an `npc` or dummy; Stage 11; [QUESTS.md](QUESTS.md#escort-and-defend)) |
 | `faction` | faction id | `""` | who it fights (Stage 11, [FACTIONS.md](FACTIONS.md)); none: players, unless `npc` |
 | `binds` | bool | `false` | players bind their respawn point here (needs `npc`; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#bind-points)) |
 | `org` | faction id | `""` | the organization an `npc` works for: it gives and takes the org's quests (Stage 11; [QUESTS.md](QUESTS.md#organizations)) |
+| `artificer` | bool | `false` | Stage 11: an Artificer: the dialog offers Commission, rolled gear for a voucher (needs `npc`; [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
 | `caravan` | bool | `false` | a Caravan Master: the dialog offers Travel (needs `npc`; `game.json` `travel.master` must name one; [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 
 **AI kinds:**
@@ -1120,6 +1128,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `shifts` | | `day_start` 6, `night_start` 18, `tavern_until` 22 (hours 0–24), `handover_limit_seconds` 90 (5–600): day and night staff at service posts, townsfolk routines ([TOWNS.md](TOWNS.md#shifts-and-routines)) |
 | `rumors` | | `cooldown_seconds` 180 (0–3600), `range` 8 (1–32 m): how often and how near a player overhears a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
+| `artificer` | | `voucher` `artificer_voucher`: the item an Artificer takes for one piece of rolled gear ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
+| `bounties` | | `rotation_minutes` 24 (1–10080; real minutes per rotation, one game day), `min` 3, `max` 5 (1–12): how many contracts each bounty board posts each rotation ([QUESTS.md](QUESTS.md#bounty-contracts)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |
 | `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |
 | `player_stats` | below | base stats before gear and class |

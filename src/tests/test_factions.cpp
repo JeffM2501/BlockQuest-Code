@@ -7,13 +7,17 @@
 #include "bq/core/Clock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/GearRoller.h"
 #include "bq/net/FactionMessages.h"
 #include "bq/net/QuestMessages.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
+
+#include <sol/sol.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -189,15 +193,15 @@ TEST_CASE("Factions: the shipped factions and every creature's (milestone 1)")
     CHECK(f.enemies(f.index("townsfolk"), f.index("bandits")));
     CHECK(f.enemies(f.index("townsfolk"), f.index("wild_beasts")));
     CHECK(f.enemies(f.index("townsfolk"), f.index("undead")));
-    // Every creature names a faction: npcs a neutral one, the rest (monsters, dummies) one that
-    // fights players, so the Stage 6A rule still holds for the shipped creatures.
+    // Every creature names a faction: npcs (and, milestone 11, passive escorts) a neutral one, the
+    // rest (monsters, dummies) one that fights players, so the Stage 6A rule still holds.
     for (const auto& cr : c.combat.creatures())
     {
         CAPTURE(cr.id);
         REQUIRE_FALSE(cr.faction.empty());
         const auto i = f.index(cr.faction);
         REQUIRE(i != FactionDatabase::kNone);
-        CHECK(f.hostileToPlayers(i) == !cr.npc);
+        CHECK(f.hostileToPlayers(i) == !(cr.npc || cr.passive));
     }
     CHECK(c.combat.creature("wolf")->faction == "wild_beasts");
     CHECK(c.combat.creature("skeleton")->faction == "undead");
@@ -1133,6 +1137,475 @@ TEST_CASE("Quest extensions over the network: a reward to choose and a quest tha
         CHECK(std::find(a.questLog()->done.begin(), a.questLog()->done.end(), "in_a_hurry") == a.questLog()->done.end());
         CHECK(h.act(a, net::ActionKind::Talk, {static_cast<i32>(smith)}).ok);
         CHECK(h.act(a, net::ActionKind::QuestAccept, {}, {"in_a_hurry"}).ok);
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Escort and defend over the network: the Lua functions, an escort with an ambush, a failed escort, a defence (milestone 11)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_escort_defend";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27312, dir);
+        std::vector<std::string> errs;
+        h.content->quests.parse(R"({"quests": [
+            {"id": "test_escort", "name": "Test Escort", "giver": {"npc": "smith_npc"}, "turn_in": {"npc": "smith_npc"},
+             "objectives": [{"script": "test_escort"}]},
+            {"id": "test_escort2", "name": "Test Escort Two", "giver": {"npc": "smith_npc"}, "turn_in": {"npc": "smith_npc"},
+             "objectives": [{"script": "test_escort2"}]},
+            {"id": "test_fail", "name": "Test Fail", "giver": {"npc": "smith_npc"}, "objectives": [{"script": "never"}]},
+            {"id": "test_defend", "name": "Test Defend", "giver": {"npc": "smith_npc"}, "turn_in": {"npc": "smith_npc"},
+             "objectives": [{"script": "test_defend"}]}]})",
+            "test", errs);
+        REQUIRE(errs.empty());
+        auto& a = h.addBot("Escort", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.questLog() && a.self().maxHealth > 0; }));
+        h.pumpUntil(0.5, []
+        { return false; });
+        script::ScriptHost& lua = *h.server->scripts();
+        lua.lua()["me"] = static_cast<double>(a.entityId());
+        sol::table out = lua.lua().create_table();
+        lua.lua()["out"] = out;
+        auto run = [&](const std::string& src)
+        {
+            // Its globals land in `out`, and it reads them back from there first.
+            const auto err = lua.runString("local G, O = _ENV, out\nlocal _ENV = setmetatable({}, {__index = function(_, k) local v = O[k] "
+                                           "if v ~= nil then return v end return G[k] end, __newindex = O})\n" +
+                    src,
+                "test");
+            CHECK_MESSAGE(!err, src << ": " << err.value_or(""));
+        };
+        auto said = [&](const char* text)
+        { return std::any_of(a.messages().begin(), a.messages().end(), [&](const std::string& m)
+          { return m.find(text) != std::string::npos; }); };
+        auto active = [&](const char* id) -> const net::QuestLogState::Active*
+        {
+            if (!a.questLog()) return nullptr;
+            for (const auto& q : a.questLog()->active)
+                if (q.id == id) return &q;
+            return nullptr;
+        };
+        auto alive = [&](double id)
+        {
+            const sim::Combatant* c = h.server->combatantOf(static_cast<net::NetId>(id));
+            return c && c->alive();
+        };
+
+        // ---- the functions ----
+        // A pilgrim without its hooks here: with them, one no escort owns removes itself.
+        auto* pilgrim = const_cast<CreatureDef*>(h.content->combat.creature("pilgrim"));
+        REQUIRE(pilgrim);
+        const std::string hooks = pilgrim->script;
+        pilgrim->script.clear();
+        const net::NetId smith = h.server->spawnCreature("smith_npc", h.server->combatantOf(a.entityId())->position + glm::vec3(-3.0f, 0.0f, 0.0f));
+        REQUIRE(smith);
+        lua.lua()["smith"] = static_cast<double>(smith);
+        run(R"(
+            local p = bq.entity(me)
+            gy, wet = bq.groundY(p.x, p.z)
+            px, pz = p.x, p.z
+            w = bq.spawnCreature('pilgrim', p.x + 3, gy, p.z, me)
+            local e = bq.entity(w)
+            kind, summoner, target = e.creature, e.summoner, e.target
+            near = bq.moveTo(w, p.x + 9, gy, p.z)
+            far = bq.moveTo(w, p.x + 200, gy, p.z)
+            npcMove = bq.moveTo(smith, p.x, gy, p.z)
+            wolf = bq.spawnCreature('wolf', p.x + 3, gy, p.z + 6, w)
+            wolf2 = bq.spawnCreature('wolf', p.x - 6, gy, p.z + 6)
+            hits = bq.attack(wolf, w)
+            sameSide = bq.attack(wolf2, wolf)
+            bq.despawn(wolf2)
+            fightsBack = bq.attack(w, wolf)
+            follower = bq.spawnCreature('pilgrim', p.x + 2, gy, p.z - 4, w)
+            enemies = #bq.entitiesInRadius(me, 30, 'enemy')
+            local seen = false
+            for _, id in ipairs(bq.entitiesInRadius(me, 30, 'enemy')) do if id == w then seen = true end end
+            pilgrimIsEnemy = seen
+            local list = bq.places(p.x, p.z, 1000)
+            places = #list
+            sorted = true
+            for i = 2, #list do if list[i].distance < list[i - 1].distance then sorted = false end end
+            local shrines = bq.places(p.x, p.z, 1000, 'shrine')
+            onlyShrines = true
+            for _, s in ipairs(shrines) do if s.kind ~= 'shrine' or s.town then onlyShrines = false end end
+            none = #bq.places(p.x, p.z, -5)
+        )");
+        const double ward = out["w"].get<double>();
+        REQUIRE(ward > 0);
+        CHECK(std::abs(out["gy"].get<double>() - h.server->combatantOf(a.entityId())->position.y) < 3.0);
+        CHECK(out["kind"].get<std::string>() == "pilgrim");
+        CHECK(out["summoner"].get<double>() == static_cast<double>(a.entityId()));
+        CHECK(out["target"].get<double>() == 0);
+        CHECK(out["near"].get<bool>());
+        CHECK_FALSE(out["far"].get<bool>());    // more than 60 m in one leg
+        CHECK_FALSE(out["npcMove"].get<bool>()); // npcs keep their routines
+        CHECK(out["hits"].get<bool>());
+        CHECK_FALSE(out["sameSide"].get<bool>()); // wolves aren't each other's enemies
+        CHECK_FALSE(out["fightsBack"].get<bool>()); // a passive creature never fights
+        CHECK_FALSE(out["pilgrimIsEnemy"].get<bool>()); // nor can players hurt it
+        CHECK(out["sorted"].get<bool>());
+        CHECK(out["onlyShrines"].get<bool>());
+        CHECK(out["none"].get<double>() == 0);
+        MESSAGE("places within 1 km of spawn: " << out["places"].get<double>());
+
+        // The wolf goes for the pilgrim, which walks on to where it was sent and never fights.
+        const double maxHealth = h.server->combatantOf(static_cast<net::NetId>(ward))->vitals.maxHealth;
+        CHECK(h.pumpUntil(10.0, [&]
+        { return h.server->combatantOf(static_cast<net::NetId>(ward))->vitals.health < maxHealth; }));
+        const float sentX = static_cast<float>(out["px"].get<double>()) + 9.0f;
+        CHECK(h.pumpUntil(10.0, [&]
+        { return std::abs(h.server->combatantOf(static_cast<net::NetId>(ward))->position.x - sentX) < 1.5f; }));
+        run("local e = bq.entity(w); stillPassive = e.target == 0");
+        CHECK(out["stillPassive"].get<bool>());
+
+        // Despawned: gone at the end of the tick, and what it summoned leaves once out of a fight.
+        run("bq.despawn(wolf); gone = bq.despawn(w); notPlayer = bq.despawn(me)");
+        CHECK(out["gone"].get<bool>());
+        CHECK(h.pumpUntil(2.0, [&]
+        { return !h.server->combatantOf(static_cast<net::NetId>(ward)); }));
+        CHECK(h.server->combatantOf(a.entityId()) != nullptr); // players stay
+        CHECK(!h.server->combatantOf(static_cast<net::NetId>(out["wolf2"].get<double>())));
+        const double follower = out["follower"].get<double>();
+        CHECK(follower > 0);
+        CHECK(h.pumpUntil(3.0, [&]
+        { return !h.server->combatantOf(static_cast<net::NetId>(follower)); }));
+
+        // bq.quests.fail: out of the log with the reason, and OnQuestFailed.
+        run(R"(
+            bq.events.on('OnQuestFailed', function(e) if e.quest == 'test_fail' then out.failedWhy = e.why end end)
+            given = bq.quests.give(me, 'test_fail')
+            failed = bq.quests.fail(me, 'test_fail', 'the test said so')
+            again = bq.quests.fail(me, 'test_fail')
+        )");
+        CHECK(out["given"].get<bool>());
+        CHECK(out["failed"].get<bool>());
+        CHECK_FALSE(out["again"].get<bool>());
+        CHECK(h.pumpUntil(3.0, [&]
+        { return said("Quest failed: Test Fail (the test said so)"); }));
+        CHECK(out["failedWhy"].get<std::string>() == "the test said so");
+        CHECK_FALSE(active("test_fail"));
+
+        // ---- an escort: an ambush on the way, then the step advances on arrival ----
+        pilgrim->script = hooks;
+        // One that no escort owns (as after a script reload) removes itself.
+        run("local p = bq.entity(me); orphan = bq.spawnCreature('pilgrim', p.x + 2, p.y, p.z + 2, me)");
+        const double orphan = out["orphan"].get<double>();
+        CHECK(orphan > 0);
+        CHECK(h.pumpUntil(3.0, [&]
+        { return !h.server->combatantOf(static_cast<net::NetId>(orphan)); }));
+        run(R"(
+            local ev = bq.require('scripts/lib/quest_events')
+            bq.quests.give(me, 'test_escort')
+            local p = bq.entity(me)
+            local to = { x = p.x + 10, y = bq.groundY(p.x + 10, p.z), z = p.z }
+            okE, whyE = ev.escort{ player = me, quest = 'test_escort', key = 'test_escort', creature = 'pilgrim', to = to,
+              ambushes = { { at = 0.2, creatures = { 'wolf' } } }, lines = { start = 'Off we go.' } }
+            twice = ev.escort{ player = me, quest = 'test_escort', key = 'test_escort', creature = 'pilgrim', to = to }
+            escortWard = ev.ward(me, 'test_escort')
+        )");
+        CHECK_MESSAGE(out["okE"].get<bool>(), out["whyE"].get<sol::optional<std::string>>().value_or(""));
+        CHECK_FALSE(out["twice"].get<bool>());
+        const double escortWard = out["escortWard"].get<double>();
+        lua.lua()["escortWard"] = escortWard;
+        // The ambush comes; the pilgrim stops while it lives. Kill it and the walk goes on.
+        REQUIRE(h.pumpUntil(15.0, [&]
+        {
+            run("adds = #bq.summons(escortWard)");
+            return out["adds"].get<double>() > 0;
+        }));
+        run("for _, add in ipairs(bq.summons(escortWard)) do bq.damage(0, add, 5000) end");
+        CHECK(h.pumpUntil(20.0, [&]
+        { return active("test_escort") && active("test_escort")->progress == std::vector<u16>{1}; }));
+        CHECK(alive(escortWard)); // it stays a few seconds to say goodbye
+
+        // ---- a failed escort: the ward dies, the quest leaves the log with the reason ----
+        run(R"(
+            local ev = bq.require('scripts/lib/quest_events')
+            bq.quests.give(me, 'test_escort2')
+            local p = bq.entity(me)
+            local to = { x = p.x - 10, y = bq.groundY(p.x - 10, p.z), z = p.z }
+            ev.escort{ player = me, quest = 'test_escort2', key = 'test_escort2', creature = 'pilgrim', to = to,
+              lines = { killed = 'killed in the test' } }
+            ward2 = ev.ward(me, 'test_escort2')
+        )");
+        const double ward2 = out["ward2"].get<double>();
+        lua.lua()["ward2"] = ward2;
+        h.pumpUntil(1.0, []
+        { return false; });
+        run("bq.damage(0, ward2, 100000)");
+        CHECK(h.pumpUntil(5.0, [&]
+        { return said("Quest failed: Test Escort Two (killed in the test)"); }));
+        CHECK(h.pumpUntil(3.0, [&]
+        { return a.questLog() && !active("test_escort2"); }));
+        // Abandoned while under way: the ward leaves.
+        run(R"(
+            local ev = bq.require('scripts/lib/quest_events')
+            bq.quests.give(me, 'test_escort2')
+            local p = bq.entity(me)
+            ev.escort{ player = me, quest = 'test_escort2', key = 'test_escort2', creature = 'pilgrim',
+              to = { x = p.x - 10, y = bq.groundY(p.x - 10, p.z), z = p.z } }
+            ward3 = ev.ward(me, 'test_escort2')
+            bq.quests.abandon(me, 'test_escort2')
+        )");
+        const double ward3 = out["ward3"].get<double>();
+        CHECK(h.pumpUntil(3.0, [&]
+        { return !h.server->combatantOf(static_cast<net::NetId>(ward3)); }));
+
+        // ---- a defence: one wave, beaten ----
+        run(R"(
+            local ev = bq.require('scripts/lib/quest_events')
+            bq.quests.give(me, 'test_defend')
+            okD = ev.defend{ player = me, quest = 'test_defend', key = 'test_defend', creature = 'pilgrim', radius = 10,
+              waves = { { after = 0.5, creatures = { 'wolf', 'wolf' } } } }
+            defendWard = ev.ward(me, 'test_defend')
+        )");
+        CHECK(out["okD"].get<bool>());
+        lua.lua()["defendWard"] = out["defendWard"].get<double>();
+        REQUIRE(h.pumpUntil(10.0, [&]
+        {
+            run("adds = #bq.summons(defendWard)");
+            return out["adds"].get<double>() == 2;
+        }));
+        h.pumpUntil(1.0, []
+        { return false; });
+        CHECK(active("test_defend")->progress == std::vector<u16>{0}); // not while the wave lives
+        run("for _, add in ipairs(bq.summons(defendWard)) do bq.damage(0, add, 5000) end");
+        CHECK(h.pumpUntil(5.0, [&]
+        { return active("test_defend") && active("test_defend")->progress == std::vector<u16>{1}; }));
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Bounty boards over the network: posted contracts, once a rotation, kept over a restart, new ones next rotation (milestone 12)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_bounty_boards";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27313, dir);
+        // Six contracts on a test board (a hay bale), all level 1, handed in to any Bounty Hunter.
+        std::string file = R"({"quests": [)";
+        for (int i = 0; i < 6; ++i)
+            file += std::string(i ? "," : "") + R"({"id": "t_contract_)" + std::to_string(i) + R"(", "name": "Contract )" + std::to_string(i) +
+                R"(", "bounty": true, "giver": {"block": "hay_bale"}, "turn_in": {"org": "bounty_hunters_guild"},
+                    "rewards": {"gold": 5, "items": [{"item": "artificer_voucher", "count": 1}]}})";
+        file += "]}";
+        std::vector<std::string> errs;
+        h.content->quests.parse(file, "test", errs);
+        REQUIRE(errs.empty());
+        const auto bale = h.content->blockRegistry.find("hay_bale");
+        REQUIRE(bale);
+
+        sim::BotClient* a = &h.addBot("Contractor", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a->connected() && a->questLog() && a->self().maxHealth > 0; }));
+        h.pumpUntil(1.0, []
+        { return false; });
+        const glm::vec3 me = h.server->combatantOf(a->entityId())->position;
+        const glm::ivec3 board{static_cast<i32>(std::floor(me.x)) + 2, static_cast<i32>(std::floor(me.y + 0.5f)), static_cast<i32>(std::floor(me.z))};
+        const bool placed = h.server->debugSetVoxel(sim::GameServer::kOverworld, board, Voxel::make(*bale));
+        REQUIRE_MESSAGE(placed, "at " << board.x << " " << board.y << " " << board.z << " (player at " << me.x << " " << me.y << " " << me.z << ")");
+        const net::NetId hunter = h.server->spawnCreature("bounty_hunter", me + glm::vec3(-2.0f, 0.0f, 0.0f));
+        REQUIRE(hunter);
+
+        auto posted = [&]
+        {
+            std::vector<std::string> ids;
+            const auto used = h.act(*a, net::ActionKind::UseBlock, {board.x, board.y, board.z});
+            REQUIRE_MESSAGE(used.ok, used.message);
+            h.pumpUntil(2.0, [&]
+            { return a->questOffer().has_value(); });
+            if (a->questOffer())
+                for (const auto& e : a->questOffer()->entries)
+                    if (e.state == net::QuestOfferState::Offer) ids.push_back(e.quest);
+            std::sort(ids.begin(), ids.end());
+            return ids;
+        };
+        auto said = [&](const char* text)
+        { return std::any_of(a->messages().begin(), a->messages().end(), [&](const std::string& m)
+          { return m.find(text) != std::string::npos; }); };
+
+        // The board posts 3..5 of its six, the same ones each time this rotation.
+        const auto first = posted();
+        CHECK(first.size() >= 3);
+        CHECK(first.size() <= 5);
+        CHECK(std::adjacent_find(first.begin(), first.end()) == first.end());
+        CHECK(posted() == first);
+        std::string notPosted;
+        for (int i = 0; i < 6; ++i)
+            if (std::find(first.begin(), first.end(), "t_contract_" + std::to_string(i)) == first.end()) notPosted = "t_contract_" + std::to_string(i);
+        REQUIRE(!notPosted.empty());
+        auto r = h.act(*a, net::ActionKind::QuestAccept, {}, {notPosted});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "That contract isn't posted here now");
+
+        // Take one and hand it in to a Bounty Hunter: paid in gold and a voucher.
+        const std::string taken = first.front();
+        r = h.act(*a, net::ActionKind::QuestAccept, {}, {taken});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        REQUIRE(h.act(*a, net::ActionKind::Talk, {static_cast<i32>(hunter)}).ok);
+        r = h.act(*a, net::ActionKind::QuestComplete, {}, {taken});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        CHECK(h.server->inventoryOf(a->entityId())->count("artificer_voucher") == 1);
+
+        // Done this rotation: off the board for this player, and refused.
+        auto now = posted();
+        CHECK(std::find(now.begin(), now.end(), taken) == now.end());
+        CHECK(now.size() == first.size() - 1);
+        r = h.act(*a, net::ActionKind::QuestAccept, {}, {taken});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "You've done that contract. New ones are posted every day");
+
+        // Kept over a restart (same rotation, same board).
+        h.restart();
+        a = &h.addBot("Contractor", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a->connected() && a->questLog() && a->self().maxHealth > 0; }));
+        // The board: saved with the world, or placed again once the ground there is loaded.
+        h.pumpUntil(3.0, [&]
+        { return h.server->debugSetVoxel(sim::GameServer::kOverworld, board, Voxel::make(*bale)); });
+        now = posted();
+        CHECK(std::find(now.begin(), now.end(), taken) == now.end());
+        CHECK(now.size() == first.size() - 1);
+
+        // Later rotations post other picks, and the contract can be done again when it's up.
+        bool changed = false, again = false;
+        for (int i = 0; i < 40 && !(changed && again); ++i)
+        {
+            h.server->debugNextBountyRotation();
+            now = posted();
+            changed |= now != first;
+            if (!again && std::find(now.begin(), now.end(), taken) != now.end())
+            {
+                r = h.act(*a, net::ActionKind::QuestAccept, {}, {taken});
+                CHECK_MESSAGE(r.ok, r.message);
+                again = r.ok;
+            }
+        }
+        CHECK(changed);
+        CHECK(again);
+        CHECK_FALSE(said("Nothing on the board"));
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Artificers over the network: a voucher for rolled gear of the slot and focus picked (milestone 13)")
+{
+    // The dialog flag on the wire.
+    net::QuestOffer o;
+    o.entity = 9;
+    o.name = "Artificer";
+    o.artificer = true;
+    o.heals = true;
+    o.healReadyIn = 7;
+    const auto back = net::decodeQuestOffer(net::encode(o));
+    REQUIRE(back);
+    CHECK(back->artificer);
+    CHECK(back->healReadyIn == 7);
+    o.artificer = false;
+    CHECK_FALSE(net::decodeQuestOffer(net::encode(o))->artificer);
+    const CreatureDef* art = shipped().combat.creature("artificer");
+    REQUIRE(art);
+    CHECK(art->npc);
+    CHECK(art->artificer);
+    CHECK(art->org == "artificers_guild");
+    CHECK(shipped().config.artificer.voucher == "artificer_voucher");
+    for (const char* hall : {"guild_adventurers", "hold_guildhall"})
+    {
+        CAPTURE(hall);
+        const CookedStamp* s = shipped().stamps.find(hall);
+        REQUIRE(s);
+        CHECK(std::any_of(s->meta.markers.begin(), s->meta.markers.end(), [](const auto& m)
+        { return m.tag == "artificer"; }));
+    }
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_artificers";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27314, dir);
+        auto& a = h.addBot("Patron", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.haveReputation() && a.self().maxHealth > 0; }));
+        REQUIRE(h.act(a, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+        const auto lv = h.act(a, net::ActionKind::SetLevel, {12});
+        REQUIRE_MESSAGE(lv.ok, lv.message);
+        h.pumpUntil(1.0, []
+        { return false; });
+        const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
+        const net::NetId ar = h.server->spawnCreature("artificer", me + glm::vec3(2.0f, 0.0f, 0.0f));
+        const net::NetId guard = h.server->spawnCreature("town_guard", me + glm::vec3(-2.0f, 0.0f, 0.0f));
+        REQUIRE(ar);
+        REQUIRE(guard);
+        const i32 weapon = static_cast<i32>(EquipSlot::Weapon), arcane = static_cast<i32>(GearFocus::Arcane), guardF = static_cast<i32>(GearFocus::Guard);
+        auto gearCount = [&]
+        {
+            int n = 0;
+            for (int i = 0; i < kInventorySlots; ++i) n += std::holds_alternative<GearInstance>(a.inventory().at(i)) ? 1 : 0;
+            return n;
+        };
+
+        // Talking: the dialog offers Commission.
+        REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(ar)}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.questOffer().has_value() && a.questOffer()->artificer; }));
+
+        // No voucher, not an Artificer, no focus, no such slot.
+        auto r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, arcane, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "You need Artificer's Voucher");
+        h.server->inventoryOf(a.entityId())->add(ItemStack{"artificer_voucher", {}, 2}, shipped().items);
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(guard), weapon, arcane, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "They don't make gear");
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, -1, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Pick one or two focuses");
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), 0, arcane, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Pick what to make");
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, 9, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(h.server->inventoryOf(a.entityId())->count("artificer_voucher") == 2);
+
+        // An Arcane weapon: a staff, made for level 12 (two affixes), for one voucher.
+        const int before = gearCount();
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, arcane, guardF});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        CHECK(r.message.starts_with("Artificer makes you "));
+        CHECK(h.server->inventoryOf(a.entityId())->count("artificer_voucher") == 1);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return gearCount() == before + 1; }));
+        const GearInstance* made = nullptr;
+        for (int i = 0; i < kInventorySlots; ++i)
+            if (const auto* g = std::get_if<GearInstance>(&a.inventory().at(i)); g && g->gear == "staff") made = g;
+        REQUIRE(made);
+        CHECK(made->uid != 0);
+        CHECK(made->affixes.size() == 2);
+        CHECK(r.message.find(gearName(*made, shipped().items)) != std::string::npos);
+
+        // A full bag keeps the voucher (two in the stack, so taking one frees no slot).
+        Inventory* inv = h.server->inventoryOf(a.entityId());
+        inv->add(ItemStack{"artificer_voucher", {}, 1}, shipped().items);
+        for (int i = 0; i < kInventorySlots; ++i)
+            if (std::holds_alternative<std::monostate>(inv->at(i))) inv->addGear(GearInstance{0, "helm", {{"shell", "helm_shell", "iron"}}});
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, arcane, -1});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Make room in your bag first");
+        CHECK(inv->count("artificer_voucher") == 2);
+
+        // Too far away.
+        h.server->combatantOf(ar)->position += glm::vec3(30.0f, 0.0f, 0.0f);
+        r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, arcane, -1});
+        CHECK_FALSE(r.ok);
         h.bots.clear();
         h.server->shutdown();
     }

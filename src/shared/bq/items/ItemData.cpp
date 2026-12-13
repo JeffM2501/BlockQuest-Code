@@ -1,6 +1,7 @@
 #include "bq/items/ItemData.h"
 
 #include "bq/core/Hash.h"
+#include "bq/items/GearRoller.h"
 #include "bq/vfs/Vfs.h"
 #include "bq/world/BlockRegistry.h"
 
@@ -346,6 +347,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.percent = stats(a, "percent");
             if (a.contains("glow")) d.glow = color(a, "glow", 0xFFFFFFFF);
             d.script = a.value("script", std::string());
+            for (const auto& f : a.value("focus", json::array())) d.focus.push_back(f.get<std::string>());
             for (const auto& s : a.value("slots", json::array()))
             {
                 auto slot = equipSlotFromString(s.get<std::string>());
@@ -497,7 +499,11 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
     for (const auto& m : m_materials)
         if (!mats.insert(m.id).second) errors.push_back("material '" + m.id + "': duplicate id");
     for (const auto& a : m_affixes)
+    {
         if (!affixes.insert(a.id).second) errors.push_back("affix '" + a.id + "': duplicate id");
+        for (const auto& f : a.focus)
+            if (!gearFocusFromString(f)) errors.push_back("affix '" + a.id + "': unknown focus '" + f + "' (might, guard, arcane, swift or craft)");
+    }
     if (m_gearHash.size() != m_gear.size() || m_partHash.size() != m_parts.size() || m_materialHash.size() != m_materials.size())
         errors.push_back("two ids share a 32-bit hash: rename one");
 

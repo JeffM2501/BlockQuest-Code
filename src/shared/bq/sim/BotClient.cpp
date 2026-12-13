@@ -205,7 +205,7 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::QuestOffer:
             if (auto m = net::decodeQuestOffer(p))
             {
-                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan && !m->heals) m_questOffer.reset(); // an empty offer closes the dialog
+                if (m->entries.empty() && !m->shop && !m->bind && !m->caravan && !m->heals && !m->artificer) m_questOffer.reset(); // an empty offer closes the dialog
                 else m_questOffer = std::move(*m);
             }
             break;

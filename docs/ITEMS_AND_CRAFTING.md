@@ -25,7 +25,7 @@ An overview of the sections (full field tables in the guide):
 | `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon`, `model` and `socket` (Stage 7) |
 | `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script`, `icon` |
 | `items` | stackable items | `category` (material, refined, rune, prop, misc, consumable), `max_stack`, `color`, `affix` (runes), `place_block` (props), `consumable` (consumables, below), `value` (gold; Stage 6A, defaults by category), `icon` |
-| `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots` |
+| `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots`, `focus` (Stage 11: the [rolled-gear](#rolled-gear) focuses a scripted affix counts for) |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
 | `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
 | `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
@@ -219,6 +219,55 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
   beneath it; the ghost outline shows where, and picking the prop up restores the ground (or the
   plant it replaced).
 - Every world change goes out as a small `BlockUpdate` (ADR-0013).
+
+## Rolled gear
+
+Stage 11. `bq/items/GearRoller` makes one finished piece for a slot, a level and one or two
+**stat focuses**, out of the same templates, parts, materials, upgrades and affixes crafted gear
+uses: a rolled piece is ordinary gear (same wire and save format) and can be upgraded, repaired
+and given runes like any other. The same arguments and seed give the same piece. The
+**Artificer** uses it; loot and Stage 12's Artificers Guild can too.
+
+| Focus | Stats |
+|---|---|
+| Might | `damage`, `attack_speed`, `crit_chance` |
+| Guard | `armor`, `max_health`, `block_power`, `ward` |
+| Arcane | `spell_power`, `max_mana`, `mana_regen`, `healing_power` |
+| Swift | `move_speed`, `jump_power`, `max_stamina`, `stamina_regen`, `sprint_cost`, `climb_cost` |
+| Craft | `gather_speed`, `light_radius` |
+
+A part, material or affix **touches** a focus when it gives one of those stats (an affix with a
+`focus` list touches just those: the scripted Prospector's and Woodsman's are Craft, Lifedrinker
+is Might). The roll, for a slot among weapon, offhand, helm, chest, legs, boots, ring and amulet:
+
+- **Template:** one for the slot, never a pickaxe, whose required parts can all be made; those
+  with a part touching the focus are preferred (an Arcane weapon is a staff).
+- **Parts:** for each part slot, a part touching the focus if one fits; an optional slot is
+  filled when its part touches the focus, otherwise half the time.
+- **Material:** never a relic. The **tier cap** is 1 below level 5 and one more every 5 levels
+  (tier 2 at 5, 3 at 10, 4 at 15, 5 at 20). The material comes from the top two tiers under the
+  cap (the best there is below if none), preferring one whose bonus touches the focus. A part
+  nothing under the cap makes (a gem setting at level 1) takes the lowest tier that does.
+- **Upgrade:** 0 to level / 6 (at most +5).
+- **Affixes:** one, two from level 10, allowed in the slot; those touching the focus first.
+
+**The Artificer** (an npc with `"artificer": true`; the Artificers Guild's) stands in every
+adventurers' guild hall. Its dialog offers **Commission**, which opens a window: pick what to make
+and one or two focuses, then hand over an **Artificer's Voucher** (`game.json` `artificer.voucher`;
+bounty contracts pay them, [QUESTS.md](QUESTS.md#bounty-contracts)). The piece is made at the
+player's level and goes to the bag. Refusals: "You need Artificer's Voucher", "Pick what to make",
+"Pick one or two focuses", "Make room in your bag first", "Too far away". `artificer.png` shows the
+window ([GAME_UI.md](GAME_UI.md)).
+
+Stage 11 also added six stat affixes so every focus has some: **Keen** (+0.04 crit), **Brutal**
+(+3 damage), **Stalwart** (+3 armour), **Hale** (+20 health), **Sage's** (+4 spell power) and
+**Wellspring** (+25 % mana regen). No runes give them yet; only the roller does.
+
+Tests: `test_items.cpp` rolls every slot, focus pair and a spread of levels against the shipped
+items (valid parts and materials, the tier cap, upgrades, affix counts and slots, the same piece
+for the same seed) and checks that the focus steers the template, gem and affixes;
+`test_factions.cpp` commissions over ENet (port 27314): the dialog flag, each refusal, a staff
+for an Arcane weapon at level 12, a full bag, and range.
 
 ## Shipped content notes
 

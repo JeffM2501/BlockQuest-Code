@@ -53,6 +53,7 @@ struct QuestOffer
     bool caravan = false;   // v17: a Caravan Master: the dialog offers Travel
     bool heals = false;     // v18: a priest: the dialog offers Heal
     u16 healReadyIn = 0;    // v18, with heals: seconds until this player may be healed again (0 = now)
+    bool artificer = false; // v18: an Artificer: the dialog offers Commission (rolled gear for a voucher)
     struct Entry
     {
         std::string quest;

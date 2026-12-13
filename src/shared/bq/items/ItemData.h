@@ -144,6 +144,9 @@ struct AffixDef
     std::optional<u32> glow; // RGBA light colour if the affix makes the wearer glow
     std::string script;
     std::vector<EquipSlot> slots; // empty = any
+    // Stage 11: the gear roller's stat focuses it counts for ("might", ...; GearRoller.h). Empty:
+    // worked out from flat and percent. Scripted affixes name theirs.
+    std::vector<std::string> focus;
 };
 
 struct ItemAmount

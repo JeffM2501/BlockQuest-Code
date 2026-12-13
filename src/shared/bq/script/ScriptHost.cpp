@@ -234,7 +234,10 @@ void ScriptHost::unloadScript(const std::string& path)
     { return x.owner == path; }),
         h.end());
     m_impl->scripts.erase(path);
-    m_impl->modules.clear(); // modules may depend on anything; they are cheap to reload
+    // Only this file's own module, if something required it. Clearing them all would give scripts
+    // loaded after this one fresh copies of shared modules (scripts/lib), with state apart from
+    // the copies earlier scripts hold. A change under scripts/lib reloads everything (pollHotReload).
+    m_impl->modules.erase(path);
 }
 
 bool ScriptHost::loadScript(const std::string& path)

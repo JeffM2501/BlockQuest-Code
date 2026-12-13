@@ -9,6 +9,7 @@
 #include "bq/items/Inventory.h"
 
 #include <algorithm>
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -109,6 +110,10 @@ struct QuestDef
     // Stage 11: "time_limit_seconds" (1..86400; 0 = none): fails if not finished in time. The clock
     // runs while the player is online, from accepting it until it's handed in or completes.
     u32 timeLimit = 0;
+    // Stage 11: a bounty contract ("bounty": true; docs/QUESTS.md#bounty-contracts). Given only by
+    // a block (a bounty board), which posts a few of its contracts each rotation; each can be done
+    // once a rotation. Implies repeatable.
+    bool bounty = false;
     std::string source; // the file it came from ("assets:/data/quests/starter.json")
 };
 
@@ -192,6 +197,11 @@ public:
     std::vector<std::string> heard;
     bool hasHeard(std::string_view rumor) const { return std::binary_search(heard.begin(), heard.end(), rumor); }
     void hear(const std::string& rumor);
+    // Stage 11: bounty contracts handed in, each with the rotation it was done in (saved). Older
+    // rotations are forgotten as new ones are recorded.
+    std::map<std::string, u64, std::less<>> contracts;
+    bool contractDone(std::string_view id, u64 rotation) const;
+    void markContract(const std::string& id, u64 rotation);
 
     const ActiveQuest* find(std::string_view id) const;
     bool isDone(std::string_view id) const;

@@ -23,7 +23,9 @@ scripting layer works.
 - **Libraries:** `base` (without `dofile`, `loadfile`; `load` only takes text, never bytecode),
   `string`, `table`, `math`, `utf8`, `coroutine`. No `io`, `os`, `package`, `debug`, `require`.
 - **`bq.require("scripts/lib/x")`** loads through the VFS only, paths under `scripts/`, and caches
-  the module's value.
+  the module's value. Every script that requires a module gets the same copy, so a library can
+  keep state they share (Stage 11: escorts, [QUESTS.md](QUESTS.md#escort-and-defend)). Loading
+  a script drops only its own cached module.
 - **Instruction limit:** 1,000,000 per call, checked by a count hook every 1,000 instructions. A
   runaway handler is aborted with an error; the server keeps running.
 - **Memory limit:** 64 MB for the whole state, through a custom allocator.
@@ -32,7 +34,8 @@ scripting layer works.
 
 Loading: `GameServer::initGameplay` creates the host, registers the known event names, seeds
 `bq.random` from the world seed, binds the API (`bindScriptApi`, `bindCombatApi`,
-`bindDungeonApi` in `sim/GameServer{Items,Abilities,Dungeons}.cpp`), then runs every
+`bindDungeonApi` in `sim/GameServer{Items,Abilities,Dungeons}.cpp`, `bindQuestApi` and
+`bindQuestEventApi` in `sim/GameServerQuest{s,Events}.cpp`), then runs every
 `assets:/scripts/**.lua` except `client/` and `lib/`, in path order. A hook module is a script like any other: the table it returns is kept with it,
 and `callHook` looks the hook up there by the path the data names.
 
@@ -40,8 +43,8 @@ and `callHook` looks the hook up there by the path the data names.
 
 The server watches `assets:/scripts` (`--no-hot-reload` turns it off) and polls once a second, off
 the tick thread. When a file changes, that script's event handlers are removed and the file runs
-again in a fresh environment; the `bq.require` cache is cleared. A change under `scripts/lib/`
-reloads every script. Old globals are **not** kept. The client hot-reloads its UI scripts the same way.
+again in a fresh environment; its own `bq.require` module, if any, is dropped. A change under
+`scripts/lib/` clears the whole cache and reloads every script. Old globals are **not** kept. The client hot-reloads its UI scripts the same way.
 
 ## Events
 

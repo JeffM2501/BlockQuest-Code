@@ -51,6 +51,11 @@ is the top of a solid block with at least 1.8 m of free space above it.
 
 A melee swing lands on every enemy player in its arc and on its target if that's a creature.
 
+**Scripts (Stage 11):** `bq.attack(creature, target)` starts a fight with any target it's hostile
+to, and `bq.moveTo` moves its home so it walks somewhere and leashes from there. A `passive`
+creature never takes a target at all: it walks home (or where `bq.moveTo` sent it) whatever hits
+it ([QUESTS.md](QUESTS.md#escort-and-defend)).
+
 A group is a POI's whole camp, or one dungeon room. Every creature of the group that is idle comes
 too.
 
