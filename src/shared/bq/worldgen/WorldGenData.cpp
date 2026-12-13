@@ -59,6 +59,7 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
             p.towns.region = t.value("region", p.towns.region);
             p.towns.density = t.value("density", p.towns.density);
             p.towns.spawnClearance = t.value("spawn_clearance", p.towns.spawnClearance);
+            p.towns.minDistance = t.value("min_distance", p.towns.minDistance);
         }
         if (j.contains("roads"))
         {
@@ -125,7 +126,8 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
         else if (p.caves.minVolume < 1) bad = "caves.min_volume must be >= 1";
         else if (p.towns.region < 256 || p.towns.region > 4096 || p.towns.region % p.poiRegionSize != 0)
             bad = "towns.region must be 256..4096 and a multiple of poi_region_size";
-        else if (p.towns.density < 0 || p.towns.density > 1 || p.towns.spawnClearance < 0) bad = "towns.density must be 0..1 and towns.spawn_clearance >= 0";
+        else if (p.towns.density < 0 || p.towns.density > 1 || p.towns.spawnClearance < 0 || p.towns.minDistance < 0 || p.towns.minDistance > 4096)
+            bad = "towns.density must be 0..1, towns.spawn_clearance >= 0 and towns.min_distance 0..4096";
         else if (p.caves.spawnClearance < 0) bad = "caves.spawn_clearance must be >= 0";
         else if (p.caves.maxEntrances < 1 || p.caves.maxEntrances > 16) bad = "caves.max_entrances must be 1..16";
         else if (p.caves.minHeight < 2 || p.caves.minHeight > 8) bad = "caves.min_height must be 2..8";

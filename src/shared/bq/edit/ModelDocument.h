@@ -11,6 +11,15 @@ namespace bq::edit
 // "arm_l" <-> "arm_r", "left_x" <-> "right_x"; unchanged when the name has no side.
 std::string swapSideName(std::string_view name);
 
+// A copied node subtree with its attached sockets and referenced texture ids (portable across models).
+struct ModelClipboard
+{
+    std::vector<model::ModelNode> nodes; // parent is relative to `nodes`, or -1 for the copied root
+    std::vector<model::Socket> sockets;  // node is relative to `nodes`
+    std::vector<std::string> textures;   // texture ids referenced by `nodes[*].faceTexture`
+    bool empty() const { return nodes.empty(); }
+};
+
 class ModelDocument : public EditDocument<model::Model>
 {
 public:
@@ -23,6 +32,13 @@ public:
 
     // A name not used by any node: `base`, else base_2, base_3, ...
     std::string uniqueName(std::string_view base) const;
+    // A name not used by any socket: `base`, else base_2, base_3, ...
+    std::string uniqueSocketName(std::string_view base) const;
+
+    // Copies `index`'s subtree (children, sockets and texture ids) into a portable clipboard.
+    ModelClipboard copyNodes(i32 index) const;
+    // Pastes a copied subtree under `parent` (-1 = root) in one undo step; returns its root or -1.
+    i32 pasteNodes(const ModelClipboard& clip, i32 parent);
 
     // Returns the new node's index, or -1.
     i32 addNode(i32 parent, model::Primitive primitive, std::string_view name = {});

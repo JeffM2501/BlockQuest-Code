@@ -8,6 +8,10 @@ function bq_strict_warnings()
         disablewarnings {
             "4100", -- unreferenced formal parameter (common in interfaces/callbacks)
         }
+    -- GCC 13 flags designated initializers that leave members at their defaults
+    -- ({.height = HeightLevel::Half}); that's the point of them, and GCC 14+ stopped warning.
+    filter "toolset:gcc or toolset:clang"
+        disablewarnings { "missing-field-initializers" }
     filter {}
 end
 
@@ -61,5 +65,11 @@ function bq_use_imgui()
     externalincludedirs {
         path.join(BQ.ExtDir, "imgui"),
         path.join(BQ.ExtDir, "imgui/backends"),
+    }
+end
+
+function bq_use_imguizmo()
+    externalincludedirs {
+        path.join(BQ.ExtDir, "imguizmo"),
     }
 end

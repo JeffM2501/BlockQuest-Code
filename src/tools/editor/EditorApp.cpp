@@ -36,6 +36,14 @@ std::string lower(std::string s)
     return s;
 }
 
+// True when an ImGui panel, menu, popup, toolbar, or active widget owns the mouse (excluding
+// ImGuizmo's NoInputs overlay window, which requests WantCaptureMouse while hovering a handle).
+bool imguiOwnsMouse()
+{
+    return ImGui::IsWindowHovered(ImGuiHoveredFlags_AnyWindow | ImGuiHoveredFlags_AllowWhenBlockedByPopup) || ImGui::IsAnyItemActive() ||
+        ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopupId);
+}
+
 } // namespace
 
 // ---- lifetime ----------------------------------------------------------------------------------
@@ -56,6 +64,15 @@ int EditorApp::run()
     {
         openFile(*file);
         tool().applyOptions(m_cli);
+    }
+    if (auto g = m_cli.get("gizmo"))
+    {
+        const std::string mode = lower(*g);
+        if (mode == "select") m_gizmo.mode = GizmoMode::Select;
+        else if (mode == "translate" || mode == "move") m_gizmo.mode = GizmoMode::Move;
+        else if (mode == "rotate") m_gizmo.mode = GizmoMode::Rotate;
+        else if (mode == "scale") m_gizmo.mode = GizmoMode::Scale;
+        else if (mode == "bounds") m_gizmo.mode = GizmoMode::Bounds;
     }
     if (m_cli.has("new")) openNewDialog(); // for screenshots of the dialog
 
@@ -183,13 +200,13 @@ void EditorApp::handleEvent(const SDL_Event& ev)
         case SDL_EVENT_QUIT:
         case SDL_EVENT_WINDOW_CLOSE_REQUESTED: requestQuit(); break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (ev.button.button == SDL_BUTTON_LEFT && !io.WantCaptureMouse) m_mouseLeftClicked = true;
+            if (ev.button.button == SDL_BUTTON_LEFT && !imguiOwnsMouse()) m_mouseLeftClicked = true;
             break;
         case SDL_EVENT_MOUSE_WHEEL:
-            if (!io.WantCaptureMouse) m_camera.zoom(ev.wheel.y);
+            if (!imguiOwnsMouse()) m_camera.zoom(ev.wheel.y);
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (!io.WantCaptureMouse)
+            if (!imguiOwnsMouse() && !m_gizmo.dragging())
             {
                 const SDL_MouseButtonFlags b = ev.motion.state;
                 const float h = std::max(1.0f, io.DisplaySize.y);
@@ -214,9 +231,12 @@ void EditorApp::handleEvent(const SDL_Event& ev)
             }
             else if (!ctrl && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK))
             {
-                if (k == SDLK_W) m_gizmo.mode = GizmoMode::Move;
+                if (k == SDLK_Q) m_gizmo.mode = GizmoMode::Select;
+                else if (k == SDLK_W) m_gizmo.mode = GizmoMode::Move;
                 else if (k == SDLK_E) m_gizmo.mode = GizmoMode::Rotate;
                 else if (k == SDLK_R) m_gizmo.mode = GizmoMode::Scale;
+                else if (k == SDLK_B) m_gizmo.mode = GizmoMode::Bounds;
+                else if (k == SDLK_X) m_gizmo.localAxes = !m_gizmo.localAxes;
             }
             break;
         }
@@ -354,6 +374,7 @@ void EditorApp::frame(float dt)
     const ImGuiIO& io = ImGui::GetIO();
     const glm::vec2 size{io.DisplaySize.x, io.DisplaySize.y};
     client::FrameView view = buildFrameView(size);
+    m_gizmo.beginFrame();
 
     EditorContext ctx;
     ctx.content = &*m_content;
@@ -362,11 +383,12 @@ void EditorApp::frame(float dt)
     ctx.camera = &m_camera;
     ctx.gizmo = &m_gizmo;
     ctx.textures = &m_textures;
-    ctx.viewportMouse = !io.WantCaptureMouse;
+    ctx.viewportMouse = !imguiOwnsMouse();
     ctx.viewRect = m_viewRect;
     ctx.view.viewProj = view.viewProj;
     ctx.view.camera = m_camera;
     ctx.view.size = size;
+    ctx.view.rect = m_viewRect;
     ctx.view.mouse = {io.MousePos.x, io.MousePos.y};
     ctx.view.mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left) && (m_gizmo.dragging() || ctx.viewportMouse);
     ctx.view.mouseClicked = m_mouseLeftClicked;
@@ -377,6 +399,7 @@ void EditorApp::frame(float dt)
     drawMenu();
     if (m_sceneTool != m_active)
     { // another tab takes the 3D view: drop the old tab's chunk meshes
+        m_gizmo.cancel();
         m_renderer.clearMeshes();
         tool().sceneReset();
         if (m_sceneTool < m_tools.size() && m_tools[m_sceneTool]->frontView() != tool().frontView())
@@ -445,10 +468,14 @@ void EditorApp::drawMenu()
             glm::vec3 lo, hi;
             if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
         }
-        if (ImGui::MenuItem("Move gizmo", "W", m_gizmo.mode == GizmoMode::Move)) m_gizmo.mode = GizmoMode::Move;
+        if (ImGui::MenuItem("Select tool", "Q", m_gizmo.mode == GizmoMode::Select)) m_gizmo.mode = GizmoMode::Select;
+        if (ImGui::MenuItem("Translate gizmo", "W", m_gizmo.mode == GizmoMode::Move)) m_gizmo.mode = GizmoMode::Move;
         if (ImGui::MenuItem("Rotate gizmo", "E", m_gizmo.mode == GizmoMode::Rotate)) m_gizmo.mode = GizmoMode::Rotate;
         if (ImGui::MenuItem("Scale gizmo", "R", m_gizmo.mode == GizmoMode::Scale)) m_gizmo.mode = GizmoMode::Scale;
-        ImGui::MenuItem("Move along local axes", nullptr, &m_gizmo.localAxes);
+        if (ImGui::MenuItem("Bounds gizmo", "B", m_gizmo.mode == GizmoMode::Bounds)) m_gizmo.mode = GizmoMode::Bounds;
+        ImGui::Separator();
+        ImGui::MenuItem("Local axes", "X", &m_gizmo.localAxes);
+        ImGui::MenuItem("Snap gizmo", nullptr, &m_gizmo.snapEnabled);
         ImGui::EndMenu();
     }
     ImGui::Separator();
@@ -516,8 +543,8 @@ void EditorApp::drawStatus()
     if (ImGui::Begin("##status", nullptr, flags))
     {
         ImGui::TextUnformatted(m_status.c_str());
-        ImGui::SameLine(std::max(200.0f, vp->Size.x - 520.0f));
-        ImGui::TextDisabled("RMB orbit  MMB pan  wheel zoom  RMB+WASD fly  F frame  W/E/R gizmo");
+        ImGui::SameLine(std::max(200.0f, vp->Size.x - 540.0f));
+        ImGui::TextDisabled("RMB orbit  MMB pan  wheel zoom  RMB+WASD fly  F frame  Q/W/E/R/B tool");
     }
     ImGui::End();
     ImGui::PopStyleVar();
@@ -603,7 +630,8 @@ void EditorApp::drawModals()
         {
             std::error_code ec;
             const auto root = tool().folder(paths);
-            auto relName = [&](int i) { return std::filesystem::relative(m_newTemplates[static_cast<size_t>(i)], root, ec).generic_string(); };
+            auto relName = [&](int i)
+            { return std::filesystem::relative(m_newTemplates[static_cast<size_t>(i)], root, ec).generic_string(); };
             ImGui::SetNextItemWidth(420.0f);
             if (ImGui::BeginCombo("Start from", m_newFrom < 0 ? "(blank)" : relName(m_newFrom).c_str()))
             {
@@ -631,7 +659,8 @@ void EditorApp::drawModals()
         {
             ImGui::CloseCurrentPopup();
             const std::filesystem::path from = m_newFrom < 0 ? std::filesystem::path() : m_newTemplates[static_cast<size_t>(m_newFrom)];
-            auto action = [this, file, from] { createFile(file, from); };
+            auto action = [this, file, from]
+            { createFile(file, from); };
             if (tool().newKeepsDocument()) action();
             else guarded(std::move(action));
         }

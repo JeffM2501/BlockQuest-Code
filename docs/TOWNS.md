@@ -35,12 +35,13 @@ The parts are stamps of type `town_part` under `assets/stamps/towns/` (see [STAM
 The world switches towns on in `assets/data/worldgen/world.json`:
 
 ```json
-"towns": { "enabled": true, "region": 768, "density": 0.75, "spawn_clearance": 48 }
+"towns": { "enabled": true, "region": 768, "density": 0.75, "spawn_clearance": 48, "min_distance": 600 }
 ```
 
 - `region`: the side of a town region in metres. A region holds at most one town.
 - `density`: the chance a region has a town, times the centre biome's `town_density` (default 1).
 - `spawn_clearance`: no town square comes this close (metres) to the world spawn.
+- `min_distance`: minimum distance (metres, 0..4096) between town centres across regions.
 
 The shipped world has about one town per square kilometre (768 m regions, 3 in 4 with a town).
 `region` must be 256..4096 and a multiple of `poi_region_size` (128); a region too small for a
@@ -155,7 +156,9 @@ ramp onto a block with `allow_ramp: false`, a partial onto one with `allow_parti
 3. **The type is picked from the biome at the candidate centre**, weighted by `weight` and the
    biome's `town_weights`. A small biome such as snow still gets its own towns.
 4. **The site is checked:** the spawn clearance, the type's `relief` over a 9 × 9 grid across the
-   square, and room for the world's height.
+   square, room for the world's height, and `min_distance` from any higher-priority neighbouring
+   region's town centre (a deterministic per-region priority keeps the result independent of query
+   order).
 5. **The layout script runs** once, when something first touches the town. Ordinary POIs stay out
    of any POI region a town square overlaps.
 

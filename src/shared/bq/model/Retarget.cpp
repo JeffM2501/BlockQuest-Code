@@ -46,7 +46,7 @@ BoneName parseName(std::string_view raw)
     {
         if (t == "l" || t == "left") n.side = 'l';
         else if (t == "r" || t == "right") n.side = 'r';
-        else if (t == "mixamorig" || t == "bip01" || t == "bip" || t == "def" || t == "bone" && tokens.size() > 1) continue;
+        else if (t == "mixamorig" || t == "bip01" || t == "bip" || t == "def" || (t == "bone" && tokens.size() > 1)) continue;
         else n.core += t;
     }
     return n;

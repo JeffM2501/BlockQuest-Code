@@ -38,7 +38,8 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--hidden` | create the window hidden (smoke tests) |
 | `--quit-after N` | quit after N seconds (smoke tests) |
 | `--screenshot FILE.png` | also write the 20th frame to a PNG (works with `--hidden`) |
-| `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks (for screenshots) |
+| `--time T`, `--select NODE`, `--curves`, `--onion` | with `--open` on a clip: the playhead, a selected node and the views that otherwise need clicks; `--select NODE` also selects a node on a `.bqmodel` (for screenshots) |
+| `--gizmo select\|translate\|rotate\|scale\|bounds` | initial viewport gizmo tool (for screenshots) |
 | `--gltf FILE`, `--gltf-anim NAME` | with `--open` on a clip: open the glTF import window on a file and preview one of its animations by clip name (for screenshots) |
 | `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
 | `--seed N`, `--layout` | with `--open` on a town type: the world seed, and **Find a site** at once (for screenshots) |
@@ -78,8 +79,9 @@ panels leave free; the UI and Quests tabs draw their previews there instead.
 | Wheel | zoom |
 | Hold right + W A S D, Q E | fly (Shift: faster) |
 | F | frame the document |
-| W / E / R | Model and Animation tab gizmo: move / rotate / scale |
-| Left drag on a gizmo handle | Model tab: move, turn or scale the node; one undo step per drag |
+| Q / W / E / R / B | Model and Animation viewport tools: select / translate / rotate / scale / bounds (Model tab) |
+| X | Toggle World / Local axes for Translate and Rotate |
+| Left drag on a gizmo handle | Model tab: translate, rotate, scale or resize the node's bounding box; one undo step per drag |
 | Ctrl+N | new file (the **New** dialog) |
 | Ctrl+S, Ctrl+Shift+S | save, save as |
 | Ctrl+Z, Ctrl+Y (or Ctrl+Shift+Z) | undo, redo |
@@ -205,7 +207,7 @@ marker and the 1 m grid. Models face -Z, so the tab opens on a three-quarter fro
 
 | Panel | Has |
 |---|---|
-| Outliner | the node tree. Drag a node onto another to re-parent it (or onto "drop here" to make it a root); Add (any primitive or an empty node), Duplicate (with children), Mirror X, Delete |
+| Outliner | the node tree. Drag a node onto another to re-parent it (or onto "drop here" to make it a root); double-click or press F2 to rename inline; right-click any node, socket, or empty area for a context menu (Add Child / Sibling / Socket, Cut, Copy, Paste as Child / Sibling, Duplicate, Mirror X, Rename, Frame in View, Center Pivot on Shape, Reset Transform, Move Up a Level, Make Root, Delete) |
 | Node | name, pivot position, rotation (degrees), scale, primitive, size (W, D for planes), offset, segments, colour source; the Faces header has a colour and a texture per face (Front and Back for planes, with Back mirroring Front unless set), with rotation, flip and UV offset / scale |
 | Sockets | add a socket (standard names or any name) on the selected node, edit its offset and rotation, and preview a gear model from `assets/models` on it |
 | Node sets | make a set from a node and its children, add or remove the selected node, delete |
@@ -215,13 +217,25 @@ marker and the 1 m grid. Models face -Z, so the tab opens on a three-quarter fro
 
 ### Editing
 
+- **Viewport toolbar** (top of the 3D view): toggle between **Select** (`Q`), **Translate** (`W`),
+  **Rotate** (`E`), **Scale** (`R`) and **Bounds** (`B`), plus **World / Local** axes (`X`),
+  **Pivot** (`P`), and **Snap** (right-click **Snap** to pick grid steps).
 - **Select** a node in the Outliner, or click its shape in the 3D view.
-- **Gizmo** (W / E / R): moves, turns or scales the selected node. With a socket selected it moves
-  the socket. **P** toggles pivot mode: the gizmo moves the node's pivot and leaves its shape,
-  children and sockets where they are.
+- **ImGuizmo controls** (W / E / R / B): translate, rotate, scale or drag the bounding-box handles
+  of the selected node (with its children and sockets moving and scaling together). **Bounds** wraps
+  the selected node's subtree and updates its position and scale while keeping the opposite face
+  anchored. With a socket selected, Translate and Rotate move or turn the socket. **P** toggles
+  pivot mode: the gizmo moves the node's pivot and leaves its shape, children and sockets where they
+  are.
 - **Mirror X** copies the node and its children to the other side, renaming `_l` / `_r` and
   mirroring their sockets.
-- **Ctrl+D** duplicates, **Delete** deletes, **Esc** clears the selection.
+- **Context menus:** right-click a node or socket in the Outliner (or short right-click a shape or
+  empty space in the 3D view) to add child/sibling primitives or sockets, cut/copy/paste subtrees
+  (including children, sockets and face textures, even across models), duplicate, mirror, rename,
+  frame in view, center pivot on shape, reset transform, reparent, or delete.
+- **Ctrl+X / Ctrl+C / Ctrl+V** cuts, copies and pastes node subtrees, **Ctrl+D** duplicates,
+  **F2** renames inline in the Outliner, **Delete** deletes the selected node or socket, **Esc**
+  clears the selection.
 - Painting a texture updates the 3D view at once; the PNG is written when you press Save PNG.
 - Every change is one undo step; a gizmo drag or a colour drag is one step.
 

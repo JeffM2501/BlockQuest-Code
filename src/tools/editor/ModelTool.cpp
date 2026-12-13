@@ -2,6 +2,7 @@
 
 #include "EditorDraw.h"
 
+#include "bq/core/CommandLine.h"
 #include "bq/core/Log.h"
 #include "gpu/Renderer.h"
 
@@ -51,6 +52,43 @@ bool colorEdit(const char* label, u32& c, bool alpha = false)
 void breakWhenDone(edit::ModelDocument& doc)
 {
     if (ImGui::IsItemDeactivatedAfterEdit()) doc.breakMerge();
+}
+
+glm::vec3 nonZeroScale(const glm::vec3& s)
+{
+    auto clampAxis = [](float v)
+    { return std::abs(v) < 1e-3f ? (v < 0.0f ? -1e-3f : 1e-3f) : v; };
+    return {clampAxis(s.x), clampAxis(s.y), clampAxis(s.z)};
+}
+
+// Local-space AABB of all descendant primitives under `rootIdx` (empty nodes with children).
+bool subtreeLocalBounds(const model::Model& m, const std::vector<glm::mat4>& mats, i32 rootIdx, glm::vec3& lo, glm::vec3& hi)
+{
+    const glm::mat4& rootMat = mats[static_cast<size_t>(rootIdx)];
+    if (std::abs(glm::determinant(rootMat)) < 1e-8f) return false;
+    const glm::mat4 invRoot = glm::inverse(rootMat);
+    std::vector<bool> inSubtree(m.nodes.size(), false);
+    inSubtree[static_cast<size_t>(rootIdx)] = true;
+    bool any = false;
+    for (size_t i = static_cast<size_t>(rootIdx); i < m.nodes.size(); ++i)
+    {
+        const i32 p = m.nodes[i].parent;
+        if (i > static_cast<size_t>(rootIdx) && p >= 0 && inSubtree[static_cast<size_t>(p)]) inSubtree[i] = true;
+        if (!inSubtree[i] || m.nodes[i].primitive == model::Primitive::None) continue;
+        const glm::mat4 pm = invRoot * model::primitiveMatrix(m.nodes[i], mats[i]);
+        const bool flat = m.nodes[i].primitive == model::Primitive::Plane;
+        const int count = flat ? 4 : 8;
+        for (int c = 0; c < count; ++c)
+        {
+            const glm::vec3 corner = flat ? glm::vec3((c & 1) ? 0.5f : -0.5f, 0.0f, (c & 2) ? 0.5f : -0.5f) :
+                                            glm::vec3((c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f);
+            const glm::vec3 pt = glm::vec3(pm * glm::vec4(corner, 1.0f));
+            lo = any ? glm::min(lo, pt) : pt;
+            hi = any ? glm::max(hi, pt) : pt;
+            any = true;
+        }
+    }
+    return any;
 }
 
 } // namespace
@@ -106,7 +144,23 @@ void ModelTool::resetSelection()
     selectedSocket = -1;
     m_nameFor = -1;
     m_eulerFor = -1;
+    m_renamingNode = -1;
+    m_renameFocus = false;
+    m_openViewportCtx = false;
+    m_ctxNode = -1;
+    m_boundsDragging = false;
+    m_boundsValid = false;
+    m_boundsNode = -1;
     m_gear.clear();
+}
+
+void ModelTool::applyOptions(const CommandLine& cli)
+{
+    if (auto name = cli.get("select"))
+    {
+        selected = doc.state().findNode(*name);
+        selectedSocket = -1;
+    }
 }
 
 void ModelTool::newDocument()
@@ -187,21 +241,159 @@ void ModelTool::movePivot(const glm::vec3& d)
         if (k.node == selected) k.position -= d;
 }
 
-void ModelTool::shortcuts()
+void ModelTool::copyNode(EditorContext& ctx, i32 idx)
+{
+    auto clip = doc.copyNodes(idx);
+    if (clip.empty()) return;
+    const std::string name = clip.nodes.front().name;
+    const size_t count = clip.nodes.size();
+    m_clipboard = std::move(clip);
+    if (ctx.status) ctx.status(count == 1 ? std::format("Copied '{}'", name) : std::format("Copied '{}' ({} nodes)", name, count));
+}
+
+void ModelTool::cutNode(EditorContext& ctx, i32 idx)
+{
+    if (idx <= 0 || idx >= static_cast<i32>(doc.state().nodes.size())) return;
+    auto clip = doc.copyNodes(idx);
+    if (clip.empty()) return;
+    const std::string name = clip.nodes.front().name;
+    const size_t count = clip.nodes.size();
+    m_clipboard = std::move(clip);
+    deleteNode(idx);
+    if (ctx.status) ctx.status(count == 1 ? std::format("Cut '{}'", name) : std::format("Cut '{}' ({} nodes)", name, count));
+}
+
+void ModelTool::pasteNode(EditorContext& ctx, i32 parent)
+{
+    if (m_clipboard.empty()) return;
+    const i32 pasted = doc.pasteNodes(m_clipboard, parent);
+    if (pasted < 0)
+    {
+        if (ctx.status) ctx.status("Paste failed (model node limit reached)");
+        return;
+    }
+    selected = pasted;
+    selectedSocket = -1;
+    if (ctx.status)
+        ctx.status(m_clipboard.nodes.size() == 1 ? std::format("Pasted '{}'", doc.state().nodes[static_cast<size_t>(pasted)].name) :
+                                                   std::format("Pasted '{}' ({} nodes)", doc.state().nodes[static_cast<size_t>(pasted)].name, m_clipboard.nodes.size()));
+}
+
+void ModelTool::deleteNode(i32 idx)
+{
+    if (idx <= 0 || idx >= static_cast<i32>(doc.state().nodes.size())) return;
+    if (doc.removeNode(idx))
+    {
+        if (selected == idx || selected >= static_cast<i32>(doc.state().nodes.size())) selected = -1;
+        if (m_renamingNode == idx || m_renamingNode >= static_cast<i32>(doc.state().nodes.size())) m_renamingNode = -1;
+        selectedSocket = -1;
+    }
+}
+
+void ModelTool::deleteSocket(size_t si)
+{
+    if (si >= doc.state().sockets.size()) return;
+    m_gear.erase(doc.state().sockets[si].name);
+    doc.removeSocket(si);
+    selectedSocket = -1;
+}
+
+void ModelTool::startRename(i32 idx)
+{
+    if (idx < 0 || idx >= static_cast<i32>(doc.state().nodes.size())) return;
+    selected = idx;
+    selectedSocket = -1;
+    m_renamingNode = idx;
+    m_renameFocus = true;
+    std::snprintf(m_renameBuf, sizeof(m_renameBuf), "%s", doc.state().nodes[static_cast<size_t>(idx)].name.c_str());
+}
+
+void ModelTool::frameNode(EditorContext& ctx, i32 idx) const
+{
+    if (!ctx.camera) return;
+    const auto& m = doc.state();
+    if (idx < 0 || idx >= static_cast<i32>(m.nodes.size())) return;
+    std::vector<glm::mat4> mats;
+    model::evaluate(m, nullptr, mats);
+
+    bool any = false;
+    glm::vec3 lo(0.0f), hi(0.0f);
+    auto includePrim = [&](const model::ModelNode& n, const glm::mat4& nm)
+    {
+        if (n.primitive == model::Primitive::None) return;
+        const glm::mat4 pm = model::primitiveMatrix(n, nm);
+        const bool flat = n.primitive == model::Primitive::Plane;
+        const int count = flat ? 4 : 8;
+        for (int c = 0; c < count; ++c)
+        {
+            const glm::vec3 corner = flat ? glm::vec3((c & 1) ? 0.5f : -0.5f, 0.0f, (c & 2) ? 0.5f : -0.5f) :
+                                            glm::vec3((c & 1) ? 0.5f : -0.5f, (c & 2) ? 0.5f : -0.5f, (c & 4) ? 0.5f : -0.5f);
+            const glm::vec3 pt = glm::vec3(pm * glm::vec4(corner, 1.0f));
+            lo = any ? glm::min(lo, pt) : pt;
+            hi = any ? glm::max(hi, pt) : pt;
+            any = true;
+        }
+    };
+
+    if (m.nodes[static_cast<size_t>(idx)].primitive != model::Primitive::None)
+    {
+        includePrim(m.nodes[static_cast<size_t>(idx)], mats[static_cast<size_t>(idx)]);
+    }
+    else
+    {
+        std::vector<bool> inSub(m.nodes.size(), false);
+        inSub[static_cast<size_t>(idx)] = true;
+        for (size_t i = static_cast<size_t>(idx); i < m.nodes.size(); ++i)
+        {
+            const i32 p = m.nodes[i].parent;
+            if (i > static_cast<size_t>(idx) && p >= 0 && inSub[static_cast<size_t>(p)]) inSub[i] = true;
+            if (inSub[i]) includePrim(m.nodes[i], mats[i]);
+        }
+    }
+    if (!any)
+    {
+        const glm::vec3 p = glm::vec3(mats[static_cast<size_t>(idx)][3]);
+        lo = p - glm::vec3(0.25f);
+        hi = p + glm::vec3(0.25f);
+    }
+    ctx.camera->frame(lo, hi);
+}
+
+void ModelTool::shortcuts(EditorContext& ctx)
 {
     const ImGuiIO& io = ImGui::GetIO();
     if (io.WantTextInput) return;
-    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && selected >= 0) selected = doc.duplicate(selected);
-    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && selected > 0 && !io.WantCaptureKeyboard)
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_C, false) && selected >= 0) copyNode(ctx, selected);
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_X, false) && selected > 0) cutNode(ctx, selected);
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_V, false) && !m_clipboard.empty())
     {
-        doc.removeNode(selected);
-        selected = -1;
+        const i32 parent = selected >= 0 ? selected : (doc.state().nodes.empty() ? -1 : 0);
+        pasteNode(ctx, parent);
+    }
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && selected >= 0)
+    {
+        const i32 dup = doc.duplicate(selected);
+        if (dup >= 0)
+        {
+            selected = dup;
+            selectedSocket = -1;
+        }
+    }
+    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F2, false) && selected >= 0) startRename(selected);
+    if (ImGui::IsKeyPressed(ImGuiKey_Delete, false) && !io.WantCaptureKeyboard)
+    {
+        if (selectedSocket >= 0) deleteSocket(static_cast<size_t>(selectedSocket));
+        else if (selected > 0) deleteNode(selected);
     }
     if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_P, false)) pivotMode = !pivotMode;
     if (ImGui::IsKeyPressed(ImGuiKey_Escape, false))
     {
-        selected = -1;
-        selectedSocket = -1;
+        if (m_renamingNode >= 0) m_renamingNode = -1;
+        else
+        {
+            selected = -1;
+            selectedSocket = -1;
+        }
     }
 }
 
@@ -225,12 +417,164 @@ void ModelTool::buildScene(EditorContext& ctx, client::FrameView& view)
     view.models = &m_draw;
 }
 
+void ModelTool::drawViewportToolbar(EditorContext& ctx)
+{
+    if (!ctx.gizmo) return;
+    const glm::vec4 rect = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, ctx.view.size.x, ctx.view.size.y);
+    ImGui::SetNextWindowPos(ImVec2(rect.x + rect.z * 0.5f, rect.y + 10.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.86f);
+
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+
+    if (ImGui::Begin("##model_viewport_toolbar", nullptr, flags))
+    {
+        auto toolButton = [](const char* label, bool active, const char* tooltip)
+        {
+            if (active)
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.50f, 0.84f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.57f, 0.92f, 1.0f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.44f, 0.76f, 1.0f));
+            }
+            else
+            {
+                ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.90f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.30f, 0.36f, 0.96f));
+                ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.26f, 0.32f, 1.0f));
+            }
+            const bool pressed = ImGui::Button(label);
+            ImGui::PopStyleColor(3);
+            if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("%s", tooltip);
+            return pressed;
+        };
+
+        Gizmo& g = *ctx.gizmo;
+        if (toolButton("Select", g.mode == GizmoMode::Select, "Select tool (Q)\nPick shapes in the 3D view without a transform gizmo"))
+            g.mode = GizmoMode::Select;
+        ImGui::SameLine();
+        if (toolButton("Translate", g.mode == GizmoMode::Move, "Translate tool (W)\nMove the selected node or socket")) g.mode = GizmoMode::Move;
+        ImGui::SameLine();
+        if (toolButton("Rotate", g.mode == GizmoMode::Rotate, "Rotate tool (E)\nRotate the selected node or socket")) g.mode = GizmoMode::Rotate;
+        ImGui::SameLine();
+        if (toolButton("Scale", g.mode == GizmoMode::Scale, "Scale tool (R)\nScale the selected node around its pivot")) g.mode = GizmoMode::Scale;
+        ImGui::SameLine();
+        if (toolButton("Bounds", g.mode == GizmoMode::Bounds, "Bounding Box tool (B)\nDrag box faces or corners to resize the selected node and its children"))
+            g.mode = GizmoMode::Bounds;
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+
+        const bool spaceEditable = g.mode == GizmoMode::Move || g.mode == GizmoMode::Rotate;
+        ImGui::BeginDisabled(!spaceEditable);
+        const char* spaceLabel = (!spaceEditable && g.mode != GizmoMode::Select) ? "Local##space" : (g.localAxes ? "Local##space" : "World##space");
+        if (toolButton(spaceLabel, g.localAxes && spaceEditable, "Coordinate space: World / Local (X)\nApplies to Translate and Rotate (Scale and Bounds are always Local)"))
+            g.localAxes = !g.localAxes;
+        ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        if (toolButton("Pivot", pivotMode, "Pivot mode (P)\nMove the node's pivot without moving its shape, children, or sockets"))
+        {
+            pivotMode = !pivotMode;
+            if (pivotMode && (g.mode == GizmoMode::Select || g.mode == GizmoMode::Bounds)) g.mode = GizmoMode::Move;
+        }
+
+        ImGui::SameLine();
+        const std::string snapTip = std::format("Snap transforms (right-click for steps)\nMove / Bounds: {:.2f} m   Rotate: {:.0f} deg   Scale: {:.2f}",
+            g.moveSnap, g.rotateSnap, g.scaleSnap);
+        if (toolButton("Snap", g.snapEnabled, snapTip.c_str())) g.snapEnabled = !g.snapEnabled;
+        if (ImGui::BeginPopupContextItem("snap_steps"))
+        {
+            ImGui::TextDisabled("Snap steps");
+            ImGui::Separator();
+            constexpr std::array<float, 5> kMoveSteps = {0.01f, 0.05f, 0.10f, 0.25f, 0.50f};
+            if (ImGui::BeginMenu("Move / Bounds (m)"))
+            {
+                for (float s : kMoveSteps)
+                    if (ImGui::MenuItem(std::format("{:.2f} m", s).c_str(), nullptr, std::abs(g.moveSnap - s) < 1e-4f)) g.moveSnap = s;
+                ImGui::EndMenu();
+            }
+            constexpr std::array<float, 5> kRotSteps = {5.0f, 15.0f, 30.0f, 45.0f, 90.0f};
+            if (ImGui::BeginMenu("Rotate (deg)"))
+            {
+                for (float s : kRotSteps)
+                    if (ImGui::MenuItem(std::format("{:.0f} deg", s).c_str(), nullptr, std::abs(g.rotateSnap - s) < 1e-3f)) g.rotateSnap = s;
+                ImGui::EndMenu();
+            }
+            constexpr std::array<float, 4> kScaleSteps = {0.05f, 0.10f, 0.25f, 0.50f};
+            if (ImGui::BeginMenu("Scale"))
+            {
+                for (float s : kScaleSteps)
+                    if (ImGui::MenuItem(std::format("{:.2f}", s).c_str(), nullptr, std::abs(g.scaleSnap - s) < 1e-4f)) g.scaleSnap = s;
+                ImGui::EndMenu();
+            }
+            ImGui::EndPopup();
+        }
+
+        // Viewport right-click context popup (hosted by the toolbar window so it never spawns a debug window).
+        if (m_openViewportCtx)
+        {
+            ImGui::OpenPopup("##model_viewport_ctx");
+            m_openViewportCtx = false;
+        }
+        if (ImGui::BeginPopup("##model_viewport_ctx"))
+        {
+            if (m_ctxNode >= 0 && m_ctxNode < static_cast<i32>(doc.state().nodes.size())) drawNodeContextMenu(ctx, m_ctxNode);
+            else drawEmptyContextMenu(ctx);
+            ImGui::EndPopup();
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(5);
+}
+
 void ModelTool::drawViewport(EditorContext& ctx)
 {
-    shortcuts();
+    shortcuts(ctx);
+
+    // Short right-click (no orbit drag or WASD fly) in the 3D view opens the node or viewport context menu.
+    const ImGuiIO& io = ImGui::GetIO();
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ctx.viewportMouse && (!ctx.gizmo || !ctx.gizmo->dragging()))
+    {
+        m_rmbArmed = true;
+        m_rmbDownPos = {io.MousePos.x, io.MousePos.y};
+    }
+    if (m_rmbArmed)
+    {
+        const glm::vec2 cur{io.MousePos.x, io.MousePos.y};
+        if (glm::length(cur - m_rmbDownPos) > 4.0f || ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_S) ||
+            ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E))
+            m_rmbArmed = false;
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+    {
+        if (m_rmbArmed && ctx.viewportMouse && ctx.camera)
+        {
+            const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+            const i32 hit = pickNode(ray.origin, ray.dir);
+            if (hit >= 0)
+            {
+                selected = hit;
+                selectedSocket = -1;
+            }
+            m_ctxNode = hit;
+            m_openViewportCtx = true;
+        }
+        m_rmbArmed = false;
+    }
+
+    drawViewportToolbar(ctx);
     const auto& m = doc.state();
     if (selected >= static_cast<i32>(m.nodes.size())) selected = -1;
     if (selectedSocket >= static_cast<int>(m.sockets.size())) selectedSocket = -1;
+    if (m_renamingNode >= static_cast<i32>(m.nodes.size())) m_renamingNode = -1;
     std::vector<glm::mat4> mats;
     model::evaluate(m, nullptr, mats);
 
@@ -269,48 +613,107 @@ void ModelTool::drawViewport(EditorContext& ctx)
     }
 
     if (!ctx.gizmo) return;
+    const GizmoMode mode = ctx.gizmo->mode;
+    if (mode != GizmoMode::Bounds || selected < 0 || selected != m_boundsNode || selectedSocket >= 0 || pivotMode) m_boundsDragging = false;
+
     GizmoResult r;
-    if (selectedSocket >= 0)
+    if (mode == GizmoMode::Select)
     {
-        const auto& s = m.sockets[static_cast<size_t>(selectedSocket)];
-        glm::mat4 w = model::socketMatrix(s, mats);
-        r = ctx.gizmo->manipulate(ctx.view, w);
-        if (r.changed)
+        ctx.gizmo->cancel();
+    }
+    else if (selectedSocket >= 0)
+    {
+        if (mode == GizmoMode::Move || mode == GizmoMode::Rotate)
         {
-            const auto t = decompose(glm::inverse(mats[static_cast<size_t>(s.node)]) * w);
-            model::Socket ns = s;
-            ns.position = t.position;
-            ns.rotation = t.rotation;
-            doc.setSocket(static_cast<size_t>(selectedSocket), ns, kKeySocket + static_cast<u64>(selectedSocket));
+            const auto& s = m.sockets[static_cast<size_t>(selectedSocket)];
+            glm::mat4 w = model::socketMatrix(s, mats);
+            r = ctx.gizmo->manipulate(ctx.view, w, mode);
+            if (r.changed)
+            {
+                const auto t = decompose(glm::inverse(mats[static_cast<size_t>(s.node)]) * w);
+                model::Socket ns = s;
+                if (mode == GizmoMode::Move) ns.position = t.position;
+                else if (mode == GizmoMode::Rotate) ns.rotation = t.rotation;
+                doc.setSocket(static_cast<size_t>(selectedSocket), ns, kKeySocket + static_cast<u64>(selectedSocket));
+            }
         }
+        else ctx.gizmo->cancel();
     }
     else if (selected >= 0)
     {
-        glm::mat4 world = mats[static_cast<size_t>(selected)];
+        const auto& node = m.nodes[static_cast<size_t>(selected)];
+        const glm::mat4 nodeMat = mats[static_cast<size_t>(selected)];
         if (pivotMode)
         {
-            const GizmoMode keep = ctx.gizmo->mode;
-            ctx.gizmo->mode = GizmoMode::Move;
-            r = ctx.gizmo->manipulate(ctx.view, world);
-            ctx.gizmo->mode = keep;
-            if (r.changed) movePivot(glm::vec3(glm::inverse(mats[static_cast<size_t>(selected)]) * world[3]));
+            glm::mat4 world = nodeMat;
+            r = ctx.gizmo->manipulate(ctx.view, world, GizmoMode::Move);
+            if (r.changed && std::abs(glm::determinant(nodeMat)) > 1e-8f) movePivot(glm::vec3(glm::inverse(nodeMat) * world[3]));
+        }
+        else if (mode == GizmoMode::Bounds)
+        {
+            static constexpr float kUnitBounds[6] = {-0.5f, -0.5f, -0.5f, 0.5f, 0.5f, 0.5f};
+            if (std::abs(glm::determinant(nodeMat)) > 1e-8f)
+            {
+                if (!m_boundsDragging)
+                {
+                    glm::vec3 lo(0.0f), hi(0.0f);
+                    m_boundsValid = subtreeLocalBounds(m, mats, selected, lo, hi);
+                    m_boundsNode = selected;
+                    if (m_boundsValid)
+                    {
+                        const glm::vec3 rawExt = hi - lo;
+                        for (int a = 0; a < 3; ++a) m_boundsFlat[a] = rawExt[a] < 1e-4f;
+                        const glm::vec3 center = (lo + hi) * 0.5f;
+                        const glm::vec3 ext = glm::max(rawExt, glm::vec3(0.01f));
+                        m_boundsBase = glm::scale(glm::translate(glm::mat4(1.0f), center), ext);
+                        const glm::mat4 boxWorld0 = nodeMat * m_boundsBase;
+                        const glm::vec3 worldExt(std::max(1e-4f, glm::length(glm::vec3(boxWorld0[0]))), std::max(1e-4f, glm::length(glm::vec3(boxWorld0[1]))),
+                            std::max(1e-4f, glm::length(glm::vec3(boxWorld0[2]))));
+                        m_boundsSnapScale = {ctx.gizmo->moveSnap / worldExt.x, ctx.gizmo->moveSnap / worldExt.y, ctx.gizmo->moveSnap / worldExt.z};
+                    }
+                }
+                if (m_boundsValid)
+                {
+                    glm::mat4 boxWorld = nodeMat * m_boundsBase;
+                    r = ctx.gizmo->manipulateBounds(ctx.view, boxWorld, kUnitBounds, &m_boundsSnapScale.x);
+                    m_boundsDragging = r.active;
+                    if (r.changed)
+                    {
+                        const glm::mat4 newNodeWorld = boxWorld * glm::inverse(m_boundsBase);
+                        const i32 parent = node.parent;
+                        const glm::mat4 local = parent >= 0 ? glm::inverse(mats[static_cast<size_t>(parent)]) * newNodeWorld : newNodeWorld;
+                        const auto t = decompose(local);
+                        model::ModelNode updated = node;
+                        updated.position = t.position;
+                        updated.scale = nonZeroScale(t.scale);
+                        for (int a = 0; a < 3; ++a)
+                            if (m_boundsFlat[a]) updated.scale[a] = node.scale[a];
+                        doc.setNode(selected, updated, kKeyNode + static_cast<u64>(selected));
+                    }
+                }
+                else ctx.gizmo->cancel();
+            }
+            else ctx.gizmo->cancel();
         }
         else
         {
-            r = ctx.gizmo->manipulate(ctx.view, world);
+            glm::mat4 world = nodeMat;
+            r = ctx.gizmo->manipulate(ctx.view, world, mode);
             if (r.changed)
             {
-                const i32 parent = m.nodes[static_cast<size_t>(selected)].parent;
+                const i32 parent = node.parent;
                 const glm::mat4 local = parent >= 0 ? glm::inverse(mats[static_cast<size_t>(parent)]) * world : world;
                 const auto t = decompose(local);
-                model::ModelNode n = m.nodes[static_cast<size_t>(selected)];
-                n.position = t.position;
-                n.rotation = t.rotation;
-                n.scale = t.scale;
-                doc.setNode(selected, n, kKeyNode + static_cast<u64>(selected));
+                model::ModelNode updated = node;
+                if (mode == GizmoMode::Move) updated.position = t.position;
+                else if (mode == GizmoMode::Rotate) updated.rotation = t.rotation;
+                else if (mode == GizmoMode::Scale) updated.scale = nonZeroScale(t.scale);
+                doc.setNode(selected, updated, kKeyNode + static_cast<u64>(selected));
             }
         }
     }
+    else ctx.gizmo->cancel();
+
     if (r.released) doc.breakMerge();
 
     // Click a shape to select it.
@@ -339,110 +742,377 @@ void ModelTool::drawPanels(EditorContext& ctx)
     drawPainter(ctx);
 }
 
-void ModelTool::drawTreeNode(const std::vector<std::vector<i32>>& children, i32 i)
+bool ModelTool::drawAddPrimitiveItems(i32 parent)
 {
+    constexpr std::array<std::pair<const char*, model::Primitive>, 6> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
+        {"Cylinder", model::Primitive::Cylinder}, {"Sphere", model::Primitive::Sphere}, {"Plane", model::Primitive::Plane},
+        {"Empty (pivot only)", model::Primitive::None}}};
+    for (const auto& [label, p] : prims)
+        if (ImGui::MenuItem(label))
+        {
+            const i32 n = doc.addNode(parent, p, p == model::Primitive::None ? "node" : model::primitiveName(p));
+            if (n >= 0)
+            {
+                selected = n;
+                selectedSocket = -1;
+                return true;
+            }
+        }
+    return false;
+}
+
+void ModelTool::drawNodeContextMenu(EditorContext& ctx, i32 idx)
+{
+    const auto& m = doc.state();
+    if (idx < 0 || idx >= static_cast<i32>(m.nodes.size())) return;
+    const model::ModelNode n = m.nodes[static_cast<size_t>(idx)];
+    const bool canDelete = idx > 0;
+
+    ImGui::TextDisabled("%s", n.name.c_str());
+    ImGui::Separator();
+
+    if (ImGui::BeginMenu("Add Child"))
+    {
+        drawAddPrimitiveItems(idx);
+        ImGui::EndMenu();
+    }
+    if (ImGui::BeginMenu("Add Sibling"))
+    {
+        drawAddPrimitiveItems(n.parent);
+        ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem("Add Socket"))
+    {
+        const std::string sockName = doc.uniqueSocketName(m_newSocket[0] ? m_newSocket : "socket");
+        if (doc.addSocket({sockName, idx, glm::vec3(0.0f), glm::quat(1.0f, 0.0f, 0.0f, 0.0f)}))
+        {
+            selected = idx;
+            selectedSocket = static_cast<int>(doc.state().sockets.size()) - 1;
+        }
+    }
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Cut", "Ctrl+X", false, canDelete)) cutNode(ctx, idx);
+    if (ImGui::MenuItem("Copy", "Ctrl+C")) copyNode(ctx, idx);
+    if (ImGui::MenuItem("Paste as Child", "Ctrl+V", false, !m_clipboard.empty())) pasteNode(ctx, idx);
+    if (ImGui::MenuItem("Paste as Sibling", nullptr, false, !m_clipboard.empty())) pasteNode(ctx, n.parent);
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Duplicate", "Ctrl+D"))
+    {
+        const i32 dup = doc.duplicate(idx);
+        if (dup >= 0)
+        {
+            selected = dup;
+            selectedSocket = -1;
+        }
+    }
+    if (ImGui::MenuItem("Mirror X"))
+    {
+        const i32 mir = doc.mirror(idx);
+        if (mir >= 0)
+        {
+            selected = mir;
+            selectedSocket = -1;
+        }
+    }
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Rename", "F2")) startRename(idx);
+    if (ImGui::MenuItem("Frame in View", "F", false, ctx.camera != nullptr)) frameNode(ctx, idx);
+    const bool hasOffset = n.primitive != model::Primitive::None && glm::length(n.offset) > 1e-5f;
+    if (ImGui::MenuItem("Center Pivot on Shape", nullptr, false, hasOffset))
+    {
+        selected = idx;
+        selectedSocket = -1;
+        movePivot(n.offset);
+        doc.breakMerge();
+    }
+    const bool hasTransform = glm::length(n.position) > 1e-5f || std::abs(glm::dot(n.rotation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f))) < 0.99999f ||
+        glm::length(n.scale - glm::vec3(1.0f)) > 1e-5f;
+    if (ImGui::MenuItem("Reset Transform", nullptr, false, hasTransform))
+    {
+        model::ModelNode reset = n;
+        reset.position = glm::vec3(0.0f);
+        reset.rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        reset.scale = glm::vec3(1.0f);
+        doc.setNode(idx, reset);
+        m_eulerFor = -1;
+    }
+    if (n.parent >= 0 && m.nodes[static_cast<size_t>(n.parent)].parent >= 0)
+    {
+        const i32 grandParent = m.nodes[static_cast<size_t>(n.parent)].parent;
+        if (ImGui::MenuItem("Move Up a Level"))
+        {
+            const std::string moved = n.name;
+            if (doc.reparent(idx, grandParent)) selected = doc.state().findNode(moved);
+        }
+    }
+    if (ImGui::MenuItem("Make Root", nullptr, false, n.parent >= 0))
+    {
+        const std::string moved = n.name;
+        if (doc.reparent(idx, -1)) selected = doc.state().findNode(moved);
+    }
+
+    ImGui::Separator();
+    if (ImGui::MenuItem("Delete", "Del", false, canDelete)) deleteNode(idx);
+}
+
+void ModelTool::drawSocketContextMenu(EditorContext& ctx, size_t si)
+{
+    const auto& m = doc.state();
+    if (si >= m.sockets.size()) return;
+    const model::Socket s = m.sockets[si];
+    ImGui::TextDisabled("[socket] %s", s.name.c_str());
+    ImGui::Separator();
+    if (ImGui::MenuItem("Frame in View", nullptr, false, ctx.camera != nullptr))
+    {
+        std::vector<glm::mat4> mats;
+        model::evaluate(m, nullptr, mats);
+        const glm::vec3 o = glm::vec3(model::socketMatrix(s, mats)[3]);
+        ctx.camera->frame(o - glm::vec3(0.35f), o + glm::vec3(0.35f));
+    }
+    if (ImGui::MenuItem("Duplicate"))
+    {
+        model::Socket copy = s;
+        copy.name = doc.uniqueSocketName(s.name);
+        if (doc.addSocket(copy))
+        {
+            selected = copy.node;
+            selectedSocket = static_cast<int>(doc.state().sockets.size()) - 1;
+        }
+    }
+    const bool hasTransform = glm::length(s.position) > 1e-5f || std::abs(glm::dot(s.rotation, glm::quat(1.0f, 0.0f, 0.0f, 0.0f))) < 0.99999f;
+    if (ImGui::MenuItem("Reset Transform", nullptr, false, hasTransform))
+    {
+        model::Socket reset = s;
+        reset.position = glm::vec3(0.0f);
+        reset.rotation = glm::quat(1.0f, 0.0f, 0.0f, 0.0f);
+        doc.setSocket(si, reset);
+    }
+    ImGui::Separator();
+    if (ImGui::MenuItem("Delete Socket", "Del")) deleteSocket(si);
+}
+
+void ModelTool::drawEmptyContextMenu(EditorContext& ctx)
+{
+    const i32 targetParent = selected >= 0 ? selected : (doc.state().nodes.empty() ? -1 : 0);
+    if (ImGui::BeginMenu("Add Node"))
+    {
+        drawAddPrimitiveItems(targetParent);
+        ImGui::EndMenu();
+    }
+    if (ImGui::MenuItem("Paste", "Ctrl+V", false, !m_clipboard.empty())) pasteNode(ctx, targetParent);
+    if (selected >= 0 || selectedSocket >= 0)
+    {
+        ImGui::Separator();
+        if (ImGui::MenuItem("Deselect", "Esc"))
+        {
+            selected = -1;
+            selectedSocket = -1;
+        }
+    }
+    if (ctx.camera)
+    {
+        ImGui::Separator();
+        if (ImGui::MenuItem("Frame Model", "F"))
+        {
+            glm::vec3 lo, hi;
+            if (focusBounds(lo, hi)) ctx.camera->frame(lo, hi);
+        }
+    }
+}
+
+void ModelTool::drawTreeNode(EditorContext& ctx, const std::vector<std::vector<i32>>& children, i32 i, bool& mutated)
+{
+    if (mutated || i < 0 || i >= static_cast<i32>(doc.state().nodes.size())) return;
+    const u64 revBefore = doc.revision();
     const auto& n = doc.state().nodes[static_cast<size_t>(i)];
     ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_DefaultOpen | ImGuiTreeNodeFlags_SpanAvailWidth;
     const auto& sockets = doc.state().sockets;
-    const bool hasSockets = std::any_of(sockets.begin(), sockets.end(), [i](const model::Socket& s) { return s.node == i; });
+    const bool hasSockets = std::any_of(sockets.begin(), sockets.end(), [i](const model::Socket& s)
+    { return s.node == i; });
     if (children[static_cast<size_t>(i)].empty() && !hasSockets) flags |= ImGuiTreeNodeFlags_Leaf;
     if (i == selected && selectedSocket < 0) flags |= ImGuiTreeNodeFlags_Selected;
-    const std::string text = n.primitive == model::Primitive::None ? n.name : std::format("{}  ({})", n.name, model::primitiveName(n.primitive));
-    const bool open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i + 1)), flags, "%s", text.c_str());
-    if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+
+    bool open = false;
+    if (i == m_renamingNode)
     {
-        selected = i;
-        selectedSocket = -1;
-    }
-    if (ImGui::BeginDragDropSource())
-    {
-        ImGui::SetDragDropPayload("BQ_NODE", &i, sizeof(i));
-        ImGui::Text("Move %s", n.name.c_str());
-        ImGui::EndDragDropSource();
-    }
-    if (ImGui::BeginDragDropTarget())
-    {
-        if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("BQ_NODE"))
+        ImGui::PushID(i + 1);
+        ImGui::SetNextItemWidth(-1.0f);
+        if (m_renameFocus)
         {
-            const i32 src = *static_cast<const i32*>(p->Data);
-            const std::string moved = doc.state().nodes[static_cast<size_t>(src)].name;
-            if (doc.reparent(src, i)) selected = doc.state().findNode(moved);
+            ImGui::SetKeyboardFocusHere();
+            m_renameFocus = false;
         }
-        ImGui::EndDragDropTarget();
+        const bool enter = ImGui::InputText("##rename", m_renameBuf, sizeof(m_renameBuf), ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+        const bool deactivated = ImGui::IsItemDeactivatedAfterEdit();
+        const bool cancelled = ImGui::IsKeyPressed(ImGuiKey_Escape) || (!ImGui::IsItemActive() && ImGui::IsMouseClicked(ImGuiMouseButton_Left));
+        if (enter || deactivated)
+        {
+            if (m_renameBuf[0] && n.name != m_renameBuf && !doc.rename(i, m_renameBuf))
+                if (ctx.status) ctx.status(std::format("'{}' is taken or empty", m_renameBuf));
+            m_renamingNode = -1;
+        }
+        else if (cancelled) m_renamingNode = -1;
+        ImGui::PopID();
+        open = true;
+        // Indent children under the inline rename box so the tree doesn't jump during renaming.
+        ImGui::TreePush(reinterpret_cast<void*>(static_cast<intptr_t>(i + 1)));
     }
+    else
+    {
+        const std::string text = n.primitive == model::Primitive::None ? n.name : std::format("{}  ({})", n.name, model::primitiveName(n.primitive));
+        open = ImGui::TreeNodeEx(reinterpret_cast<void*>(static_cast<intptr_t>(i + 1)), flags, "%s", text.c_str());
+        if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+        {
+            selected = i;
+            selectedSocket = -1;
+        }
+        if (ImGui::IsItemHovered() && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left) && !ImGui::IsItemToggledOpen()) startRename(i);
+        if (ImGui::BeginDragDropSource())
+        {
+            ImGui::SetDragDropPayload("BQ_NODE", &i, sizeof(i));
+            ImGui::Text("Move %s", n.name.c_str());
+            ImGui::EndDragDropSource();
+        }
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("BQ_NODE"))
+            {
+                const i32 src = *static_cast<const i32*>(p->Data);
+                const std::string moved = doc.state().nodes[static_cast<size_t>(src)].name;
+                if (doc.reparent(src, i))
+                {
+                    selected = doc.state().findNode(moved);
+                    mutated = true;
+                }
+            }
+            ImGui::EndDragDropTarget();
+        }
+        if (ImGui::BeginPopupContextItem())
+        {
+            if (ImGui::IsWindowAppearing())
+            {
+                selected = i;
+                selectedSocket = -1;
+            }
+            drawNodeContextMenu(ctx, i);
+            ImGui::EndPopup();
+        }
+    }
+
+    if (doc.revision() != revBefore) mutated = true;
     if (open)
     {
-        // Sockets hang off their node so they can be picked and edited from the tree.
-        for (size_t si = 0; si < sockets.size(); ++si)
+        if (!mutated)
         {
-            if (sockets[si].node != i) continue;
-            ImGui::PushID(static_cast<int>(si) + 100000);
-            const std::string label = std::format("[socket] {}", sockets[si].name);
-            if (ImGui::TreeNodeEx("socket", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth |
-                                                (selectedSocket == static_cast<int>(si) ? ImGuiTreeNodeFlags_Selected : 0), "%s", label.c_str()))
+            // Sockets hang off their node so they can be picked and edited from the tree.
+            const auto& curSockets = doc.state().sockets;
+            for (size_t si = 0; si < curSockets.size(); ++si)
             {
+                if (curSockets[si].node != i) continue;
+                ImGui::PushID(static_cast<int>(si) + 100000);
+                const std::string label = std::format("[socket] {}", curSockets[si].name);
+                if (ImGui::TreeNodeEx("socket", ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth | (selectedSocket == static_cast<int>(si) ? ImGuiTreeNodeFlags_Selected : 0), "%s", label.c_str()))
+                {
+                }
+                if (ImGui::IsItemClicked())
+                {
+                    selectedSocket = static_cast<int>(si);
+                    selected = i;
+                }
+                if (ImGui::BeginPopupContextItem())
+                {
+                    if (ImGui::IsWindowAppearing())
+                    {
+                        selectedSocket = static_cast<int>(si);
+                        selected = i;
+                    }
+                    drawSocketContextMenu(ctx, si);
+                    ImGui::EndPopup();
+                }
+                ImGui::PopID();
+                if (doc.revision() != revBefore)
+                {
+                    mutated = true;
+                    break;
+                }
             }
-            if (ImGui::IsItemClicked())
-            {
-                selectedSocket = static_cast<int>(si);
-                selected = i;
-            }
-            ImGui::PopID();
         }
-        for (i32 c : children[static_cast<size_t>(i)]) drawTreeNode(children, c);
+        if (!mutated)
+            for (i32 c : children[static_cast<size_t>(i)])
+            {
+                drawTreeNode(ctx, children, c, mutated);
+                if (mutated) break;
+            }
         ImGui::TreePop();
     }
 }
 
-void ModelTool::drawOutliner(EditorContext&)
+void ModelTool::drawOutliner(EditorContext& ctx)
 {
     if (ImGui::Begin("Outliner"))
     {
-        const auto& m = doc.state();
         if (ImGui::Button("Add...")) ImGui::OpenPopup("add_node");
         if (ImGui::BeginPopup("add_node"))
         {
-            constexpr std::array<std::pair<const char*, model::Primitive>, 6> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
-                {"Cylinder", model::Primitive::Cylinder}, {"Sphere", model::Primitive::Sphere}, {"Plane", model::Primitive::Plane},
-                {"Empty (pivot only)", model::Primitive::None}}};
-            for (const auto& [label, p] : prims)
-                if (ImGui::MenuItem(label))
-                {
-                    const i32 n = doc.addNode(selected >= 0 ? selected : 0, p, p == model::Primitive::None ? "node" : model::primitiveName(p));
-                    if (n >= 0) selected = n;
-                }
+            drawAddPrimitiveItems(selected >= 0 ? selected : 0);
             ImGui::EndPopup();
         }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected < 0);
-        if (ImGui::Button("Duplicate")) selected = doc.duplicate(selected);
+        if (ImGui::Button("Duplicate"))
+        {
+            const i32 dup = doc.duplicate(selected);
+            if (dup >= 0)
+            {
+                selected = dup;
+                selectedSocket = -1;
+            }
+        }
         ImGui::SameLine();
-        if (ImGui::Button("Mirror X")) selected = doc.mirror(selected);
+        if (ImGui::Button("Mirror X"))
+        {
+            const i32 mir = doc.mirror(selected);
+            if (mir >= 0)
+            {
+                selected = mir;
+                selectedSocket = -1;
+            }
+        }
         ImGui::SameLine();
         ImGui::BeginDisabled(selected <= 0);
-        if (ImGui::Button("Delete"))
-        {
-            doc.removeNode(selected);
-            selected = -1;
-        }
+        if (ImGui::Button("Delete")) deleteNode(selected);
         ImGui::EndDisabled();
         ImGui::EndDisabled();
-        ImGui::TextDisabled("Drag a node onto another to re-parent it.");
+        ImGui::TextDisabled("Drag to re-parent; right-click for actions.");
         ImGui::Separator();
 
-        std::vector<std::vector<i32>> children(m.nodes.size());
+        const auto& cur = doc.state();
+        std::vector<std::vector<i32>> children(cur.nodes.size());
         std::vector<i32> roots;
-        for (size_t i = 0; i < m.nodes.size(); ++i)
+        for (size_t i = 0; i < cur.nodes.size(); ++i)
         {
-            if (m.nodes[i].parent >= 0) children[static_cast<size_t>(m.nodes[i].parent)].push_back(static_cast<i32>(i));
+            if (cur.nodes[i].parent >= 0) children[static_cast<size_t>(cur.nodes[i].parent)].push_back(static_cast<i32>(i));
             else roots.push_back(static_cast<i32>(i));
         }
-        for (i32 r : roots) drawTreeNode(children, r);
+        bool mutated = false;
+        for (i32 r : roots)
+        {
+            drawTreeNode(ctx, children, r, mutated);
+            if (mutated) break;
+        }
         ImGui::Selectable("(drop here: make a root)", false, ImGuiSelectableFlags_Disabled);
         if (ImGui::BeginDragDropTarget())
         {
             if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("BQ_NODE")) doc.reparent(*static_cast<const i32*>(p->Data), -1);
             ImGui::EndDragDropTarget();
+        }
+        if (ImGui::BeginPopupContextWindow("##outliner_bg_ctx", ImGuiPopupFlags_MouseButtonRight | ImGuiPopupFlags_NoOpenOverItems))
+        {
+            drawEmptyContextMenu(ctx);
+            ImGui::EndPopup();
         }
     }
     ImGui::End();

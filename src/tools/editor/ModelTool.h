@@ -29,6 +29,7 @@ public:
     void drawPanels(EditorContext& ctx) override;
     void drawViewport(EditorContext& ctx) override;
     void buildScene(EditorContext& ctx, client::FrameView& view) override;
+    void applyOptions(const CommandLine& cli) override;
     bool focusBounds(glm::vec3& lo, glm::vec3& hi) const override;
     bool frontView() const override { return true; }
 
@@ -40,8 +41,13 @@ public:
     bool pivotMode = false;  // the gizmo moves the node's pivot, leaving its shape in place
 
 private:
+    void drawViewportToolbar(EditorContext& ctx);
     void drawOutliner(EditorContext& ctx);
-    void drawTreeNode(const std::vector<std::vector<i32>>& children, i32 i);
+    void drawTreeNode(EditorContext& ctx, const std::vector<std::vector<i32>>& children, i32 i, bool& mutated);
+    bool drawAddPrimitiveItems(i32 parent);
+    void drawNodeContextMenu(EditorContext& ctx, i32 idx);
+    void drawSocketContextMenu(EditorContext& ctx, size_t si);
+    void drawEmptyContextMenu(EditorContext& ctx);
     void drawNode(EditorContext& ctx);
     void drawFaces(EditorContext& ctx, model::ModelNode& n);
     void drawSockets(EditorContext& ctx);
@@ -49,8 +55,15 @@ private:
     void drawModelPanel(EditorContext& ctx);
     void drawTextures(EditorContext& ctx);
     void drawPainter(EditorContext& ctx);
-    void shortcuts();
+    void shortcuts(EditorContext& ctx);
     void movePivot(const glm::vec3& localDelta);
+    void copyNode(EditorContext& ctx, i32 idx);
+    void cutNode(EditorContext& ctx, i32 idx);
+    void pasteNode(EditorContext& ctx, i32 parent);
+    void deleteNode(i32 idx);
+    void deleteSocket(size_t si);
+    void startRename(i32 idx);
+    void frameNode(EditorContext& ctx, i32 idx) const;
     void resetSelection();
     std::vector<std::string> modelFiles(const EditorContext& ctx) const;
 
@@ -69,6 +82,20 @@ private:
     char m_newSocket[32] = "hand_r";
     char m_newSet[32] = "upper_body";
     bool m_showHeight = true;
+    bool m_boundsDragging = false;
+    bool m_boundsValid = false;
+    i32 m_boundsNode = -1;
+    bool m_boundsFlat[3] = {false, false, false};
+    glm::vec3 m_boundsSnapScale{0.05f};
+    glm::mat4 m_boundsBase{1.0f};
+    edit::ModelClipboard m_clipboard;
+    i32 m_renamingNode = -1;
+    bool m_renameFocus = false;
+    char m_renameBuf[64] = {};
+    bool m_rmbArmed = false;
+    glm::vec2 m_rmbDownPos{0.0f};
+    bool m_openViewportCtx = false;
+    i32 m_ctxNode = -1;
 
     // Pixel painter.
     std::string m_paintId;

@@ -829,7 +829,11 @@ std::vector<std::shared_ptr<const Road>> RoadPlanner::roadsTouching(i32 minX, i3
     const float x1 = static_cast<float>(maxX + 1) + pad, z1 = static_cast<float>(maxZ + 1) + pad;
     for (i32 tz = floorDiv(static_cast<i32>(std::floor(z0)), kTile); tz <= floorDiv(static_cast<i32>(std::ceil(z1)), kTile); ++tz)
         for (i32 tx = floorDiv(static_cast<i32>(std::floor(x0)), kTile); tx <= floorDiv(static_cast<i32>(std::ceil(x1)), kTile); ++tx)
-            for (const auto& r : *tileRoads(tx, tz))
+        {
+            // Hold the list: iterating *tileRoads(...) directly destroys the returned shared_ptr before
+            // the loop body runs, and another worker may clear m_tileRoads (its only other owner).
+            const auto tileList = tileRoads(tx, tz);
+            for (const auto& r : *tileList)
             {
                 if (std::find(out.begin(), out.end(), r) != out.end()) continue;
                 for (const auto& sp : r->spans)
@@ -839,6 +843,7 @@ std::vector<std::shared_ptr<const Road>> RoadPlanner::roadsTouching(i32 minX, i3
                         break;
                     }
             }
+        }
     return out;
 }
 

@@ -212,11 +212,12 @@ project "Editor"
         path.join(BQ.SrcDir, "tools/editor"),
         path.join(BQ.CodeDir, "embedded"),
     }
-    links { "ClientCore", "Shared", "imgui" }
+    links { "ClientCore", "Shared", "imgui", "imguizmo" }
     bq_use_shared_deps()
     bq_link_shared_deps()
     bq_use_sdl3()
     bq_use_imgui()
+    bq_use_imguizmo()
     debugdir (BQ.CodeDir)
 
     filter "configurations:Debug or configurations:Dev"

@@ -96,6 +96,90 @@ std::string ModelDocument::uniqueName(std::string_view base) const
         if (auto n = std::format("{}_{}", b, i); state().findNode(n) < 0) return n;
 }
 
+std::string ModelDocument::uniqueSocketName(std::string_view base) const
+{
+    std::string b = base.empty() ? std::string("socket") : std::string(base);
+    if (!state().findSocket(b)) return b;
+    for (int i = 2;; ++i)
+        if (auto n = std::format("{}_{}", b, i); !state().findSocket(n)) return n;
+}
+
+ModelClipboard ModelDocument::copyNodes(i32 index) const
+{
+    ModelClipboard clip;
+    const auto& m = state();
+    if (index < 0 || index >= static_cast<i32>(m.nodes.size())) return clip;
+    const auto sub = subtree(m, index);
+    std::vector<i32> rel(m.nodes.size(), -1);
+    clip.nodes.reserve(sub.size());
+    for (size_t k = 0; k < sub.size(); ++k) rel[static_cast<size_t>(sub[k])] = static_cast<i32>(k);
+
+    auto mapTex = [&](i16 tex) -> i16
+    {
+        if (tex < 0 || static_cast<size_t>(tex) >= m.textures.size()) return -1;
+        const std::string& id = m.textures[static_cast<size_t>(tex)];
+        auto it = std::find(clip.textures.begin(), clip.textures.end(), id);
+        if (it == clip.textures.end()) it = clip.textures.insert(clip.textures.end(), id);
+        return static_cast<i16>(it - clip.textures.begin());
+    };
+
+    for (i32 old : sub)
+    {
+        ModelNode n = m.nodes[static_cast<size_t>(old)];
+        n.parent = (old == index) ? -1 : rel[static_cast<size_t>(n.parent)];
+        for (auto& ft : n.faceTexture) ft.texture = mapTex(ft.texture);
+        clip.nodes.push_back(std::move(n));
+    }
+    for (const auto& s : m.sockets)
+    {
+        if (s.node >= 0 && static_cast<size_t>(s.node) < rel.size() && rel[static_cast<size_t>(s.node)] >= 0)
+        {
+            Socket copy = s;
+            copy.node = rel[static_cast<size_t>(s.node)];
+            clip.sockets.push_back(std::move(copy));
+        }
+    }
+    return clip;
+}
+
+i32 ModelDocument::pasteNodes(const ModelClipboard& clip, i32 parent)
+{
+    if (clip.empty()) return -1;
+    const i32 count = static_cast<i32>(state().nodes.size());
+    if (parent < -1 || parent >= count || state().nodes.size() + clip.nodes.size() > kMaxModelNodes) return -1;
+
+    auto& m = edit("Paste node");
+    std::vector<i16> texMap(clip.textures.size(), -1);
+    for (size_t i = 0; i < clip.textures.size(); ++i)
+    {
+        const std::string& id = clip.textures[i];
+        if (id.empty()) continue;
+        auto it = std::find(m.textures.begin(), m.textures.end(), id);
+        if (it == m.textures.end()) it = m.textures.insert(m.textures.end(), id);
+        texMap[i] = static_cast<i16>(it - m.textures.begin());
+    }
+
+    const i32 first = static_cast<i32>(m.nodes.size());
+    for (const auto& src : clip.nodes)
+    {
+        ModelNode n = src;
+        n.name = uniqueName(n.name);
+        n.parent = (src.parent < 0) ? parent : first + src.parent;
+        for (auto& ft : n.faceTexture)
+            ft.texture = (ft.texture >= 0 && static_cast<size_t>(ft.texture) < texMap.size()) ? texMap[static_cast<size_t>(ft.texture)] : -1;
+        m.nodes.push_back(std::move(n));
+    }
+    for (const auto& src : clip.sockets)
+    {
+        if (src.node < 0 || static_cast<size_t>(src.node) >= clip.nodes.size()) continue;
+        Socket s = src;
+        s.name = uniqueSocketName(s.name);
+        s.node = first + src.node;
+        m.sockets.push_back(std::move(s));
+    }
+    return first;
+}
+
 i32 ModelDocument::addNode(i32 parent, Primitive primitive, std::string_view name)
 {
     if (parent < -1 || parent >= static_cast<i32>(state().nodes.size()) || state().nodes.size() >= kMaxModelNodes) return -1;

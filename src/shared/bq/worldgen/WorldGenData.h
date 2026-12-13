@@ -123,6 +123,7 @@ struct TownParams
     i32 region = 1024;        // metres per town region (256..4096, a multiple of poi_region_size)
     float density = 0.5f;     // chance a region tries to hold a town (times the biome's town_density)
     float spawnClearance = 0; // metres around world spawn (0, 0) a town's area may not cover
+    float minDistance = 0;    // minimum metres between town centres (0 = region margin only)
 };
 
 // Roads between towns, and from some POIs to the nearest road (world.json "roads"; docs/WORLDGEN.md#roads).

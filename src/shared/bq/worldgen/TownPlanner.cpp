@@ -427,7 +427,7 @@ std::optional<TownSite> TownPlanner::siteInRegion(i32 trx, i32 trz) const
     }
     auto site = computeSite(trx, trz); // identical if two threads race
     std::lock_guard lock(m_mutex);
-    if (m_sites.size() > 4096) m_sites.clear();
+    if (m_sites.size() > 16384) m_sites.clear();
     m_sites.emplace(key, site);
     return site;
 }
@@ -483,6 +483,63 @@ std::optional<TownSite> TownPlanner::computeSite(i32 trx, i32 trz) const
     const i32 margin = maxRadius + 16;
     const i32 span = R - 2 * margin;
     if (span <= 0) return std::nullopt;
+
+    // Minimum centre-to-centre spacing across nearby regions, ordered by a deterministic per-region
+    // priority so the result never depends on which region or chunk is queried first.
+    const double minDist = static_cast<double>(m_params.minDistance);
+    const double minDist2 = minDist * minDist;
+    const i32 neighborReach = minDist > static_cast<double>(2 * margin) ? 1 + static_cast<i32>(std::floor((minDist - static_cast<double>(2 * margin)) / static_cast<double>(R))) : 0;
+    struct Neighbor
+    {
+        u64 prio;
+        i32 rx, rz;
+        i32 boxMinX, boxMaxX, boxMinZ, boxMaxZ;
+        bool queried = false;
+        std::optional<TownSite> site;
+    };
+    std::vector<Neighbor> neighbors;
+    bool neighborsBuilt = false;
+    auto tooCloseToNeighbor = [&](i32 cx, i32 cz) -> bool
+    {
+        if (neighborReach <= 0) return false;
+        if (!neighborsBuilt)
+        {
+            neighborsBuilt = true;
+            const u64 prioSeed = gen::subSeed(m_seed, 0xD157ull);
+            const u64 myPrio = gen::hashCoords(prioSeed, trx, trz);
+            for (i32 dz = -neighborReach; dz <= neighborReach; ++dz)
+                for (i32 dx = -neighborReach; dx <= neighborReach; ++dx)
+                {
+                    if (dx == 0 && dz == 0) continue;
+                    const i32 nx = trx + dx, nz = trz + dz;
+                    const u64 np = gen::hashCoords(prioSeed, nx, nz);
+                    if (!(std::tie(np, nz, nx) > std::tie(myPrio, trz, trx))) continue;
+                    neighbors.push_back(
+                        {np, nx, nz, nx * R + margin, nx * R + margin + span - 1, nz * R + margin, nz * R + margin + span - 1, false, std::nullopt});
+                }
+            std::sort(neighbors.begin(), neighbors.end(), [](const Neighbor& a, const Neighbor& b)
+            { return std::tie(a.prio, a.rz, a.rx) > std::tie(b.prio, b.rz, b.rx); });
+        }
+        for (auto& n : neighbors)
+        {
+            const double bdx = static_cast<double>(cx - std::clamp(cx, n.boxMinX, n.boxMaxX));
+            const double bdz = static_cast<double>(cz - std::clamp(cz, n.boxMinZ, n.boxMaxZ));
+            if (bdx * bdx + bdz * bdz >= minDist2) continue;
+            if (!n.queried)
+            {
+                n.site = siteInRegion(n.rx, n.rz);
+                n.queried = true;
+            }
+            if (n.site)
+            {
+                const double sdx = static_cast<double>(cx - n.site->centerX);
+                const double sdz = static_cast<double>(cz - n.site->centerZ);
+                if (sdx * sdx + sdz * sdz < minDist2) return true;
+            }
+        }
+        return false;
+    };
+
     for (u64 attempt = 0; attempt < 8; ++attempt)
     {
         const u64 hc = gen::mix64(h ^ (32u + attempt));
@@ -514,6 +571,7 @@ std::optional<TownSite> TownPlanner::computeSite(i32 trx, i32 trz) const
         const float relief = hi - lo;
         if (relief < chosen->minRelief || relief > chosen->maxRelief) continue;
         if (lo < static_cast<float>(kWorldMinY + 24) || hi > static_cast<float>(kWorldMaxY - 40)) continue;
+        if (tooCloseToNeighbor(s.centerX, s.centerZ)) continue;
         s.seed = gen::mix64(hc ^ 0x5EEDull);
         s.theme = m_towns.themeFor(*chosen, biomes[static_cast<size_t>(s.biome)].name);
         s.name = m_towns.townName(*chosen, s.seed);

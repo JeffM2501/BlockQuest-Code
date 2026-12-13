@@ -64,6 +64,15 @@ project "imgui"
         path.join(dir, "backends/imgui_impl_sdlgpu3*"),
     }
     includedirs { dir, path.join(dir, "backends"), path.join(BQ.ExtDir, "SDL3/include") }
+
+project "imguizmo"
+    kind "StaticLib"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "imguizmo")
+    files {
+        path.join(dir, "ImGuizmo.cpp"), path.join(dir, "ImGuizmo.h"),
+    }
+    includedirs { dir, path.join(BQ.ExtDir, "imgui") }
 end
 
 group ""

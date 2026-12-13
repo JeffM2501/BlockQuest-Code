@@ -54,7 +54,7 @@ WorldGenerator height (POI- and town-levelled, town hills, town streets graded, 
 | `caves.min_height` | 3 | every cave space and entrance tunnel is at least this many blocks tall (2..8) |
 | `caves.spawn_clearance` | 64 | metres around world spawn (0, 0) with no caves |
 | `water.{...}` | see [WATER.md](WATER.md#world-generation) | lakes and streams: regions, chances, sizes, beds |
-| `towns.{enabled, region, density, spawn_clearance}` | on, 1024, 0.5, 0 | towns and cities: see [TOWNS.md](TOWNS.md#files) |
+| `towns.{enabled, region, density, spawn_clearance, min_distance}` | on, 1024, 0.5, 0, 0 | towns and cities: see [TOWNS.md](TOWNS.md#files) |
 | `roads.{...}` | see [Roads](#roads) | roads between towns and to POIs, and their bridges |
 
 **`biomes.json`**: `{ "biomes": [ ... ] }`

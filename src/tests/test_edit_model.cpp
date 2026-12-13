@@ -152,3 +152,57 @@ TEST_CASE("Model document: saving gives a file the runtime reader loads, with bo
     CHECK(reopened.state().nodes.size() == 2);
     CHECK(!reopened.open(std::vector<u8>{1, 2, 3}).empty());
 }
+
+TEST_CASE("Model document: copy, cut and paste subtrees with sockets and textures")
+{
+    ModelDocument src;
+    src.newModel();
+    const i32 torso = src.addNode(0, Primitive::Box, "torso");
+    const i32 arm = src.addNode(torso, Primitive::Box, "arm_r");
+    const i32 hand = src.addNode(arm, Primitive::Sphere, "hand_r");
+    const i32 tex = src.addTexture("cloth/sleeve");
+    ModelNode an = src.state().nodes[static_cast<size_t>(arm)];
+    an.position = {0.3f, 0.4f, 0.0f};
+    an.faceTexture[0] = {static_cast<i16>(tex), 1, {0.0f, 0.0f, 1.0f, 1.0f}};
+    src.setNode(arm, an);
+    CHECK(src.addSocket({"hand_r", hand, {0.0f, -0.1f, 0.0f}, glm::quat(1, 0, 0, 0)}));
+
+    // Copy and paste into the same model under root: unique names for nodes and sockets, one undo step.
+    const ModelClipboard clip = src.copyNodes(arm);
+    REQUIRE(clip.nodes.size() == 2);
+    REQUIRE(clip.sockets.size() == 1);
+    REQUIRE(clip.textures == std::vector<std::string>{"cloth/sleeve"});
+
+    const size_t undoBefore = src.undoCount();
+    const i32 pasted = src.pasteNodes(clip, 0);
+    REQUIRE(pasted >= 0);
+    CHECK(src.undoCount() == undoBefore + 1);
+    CHECK(src.state().nodes[static_cast<size_t>(pasted)].name == "arm_r_2");
+    CHECK(src.state().nodes[static_cast<size_t>(pasted)].parent == 0);
+    CHECK(src.state().nodes[static_cast<size_t>(pasted + 1)].name == "hand_r_2");
+    CHECK(src.state().nodes[static_cast<size_t>(pasted + 1)].parent == pasted);
+    REQUIRE(src.state().findSocket("hand_r_2") != nullptr);
+    CHECK(src.state().findSocket("hand_r_2")->node == pasted + 1);
+    CHECK(validate(src.state()).empty());
+
+    // Undo reverts the whole paste in one step.
+    src.undo();
+    CHECK(src.state().nodes.size() == 4);
+    CHECK(src.state().sockets.size() == 1);
+
+    // Paste the same clipboard into a separate model: textures are carried over and remapped.
+    ModelDocument dst;
+    dst.newModel();
+    dst.addTexture("wood/plank"); // offset index 0 so the pasted texture must remap to 1
+    const i32 dstArm = dst.pasteNodes(clip, 0);
+    REQUIRE(dstArm == 1);
+    CHECK(dst.state().nodes[1].name == "arm_r");
+    CHECK(dst.state().nodes[2].name == "hand_r");
+    CHECK(dst.state().nodes[2].parent == 1);
+    CHECK(dst.state().textures.size() == 2);
+    CHECK(dst.state().textures[1] == "cloth/sleeve");
+    CHECK(dst.state().nodes[1].faceTexture[0].texture == 1);
+    REQUIRE(dst.state().findSocket("hand_r") != nullptr);
+    CHECK(dst.state().findSocket("hand_r")->node == 2);
+    CHECK(validate(dst.state()).empty());
+}

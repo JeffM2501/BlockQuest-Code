@@ -64,6 +64,7 @@ bool GameServer::questOfferInRange(const Player& p) const
             const auto* st = Inventory::isBag(o.slot) ? std::get_if<ItemStack>(&p.inv.at(o.slot)) : nullptr;
             return st && st->item == o.id;
         }
+        case QuestSourceKind::Org: return false; // org quests are offered through their npcs (source Npc)
     }
     return false;
 }

@@ -1,31 +1,33 @@
 #pragma once
-// Move / rotate / scale handles drawn with ImGui over the 3D view (Stage 7 Editor). Works on a
-// world matrix: the caller turns the result back into its own transform.
+// ImGuizmo-backed transform and bounding-box handles over the 3D view (Stage 7 Editor). Works on a
+// world matrix: the caller turns the result back into its own transform or primitive bounds.
 #include "ViewCamera.h"
 
 #include <glm/gtc/quaternion.hpp>
+#include <glm/vec4.hpp>
 
 namespace bq::editor
 {
 
-enum class GizmoMode { Move, Rotate, Scale };
+enum class GizmoMode { Select, Move, Rotate, Scale, Bounds };
 
 struct GizmoView
 {
     glm::mat4 viewProj{1.0f};
     client::ViewCamera camera;
-    glm::vec2 size{1.0f};  // viewport pixels
+    glm::vec2 size{1.0f}; // window pixels
+    glm::vec4 rect{0.0f}; // 3D viewport rect (x, y, w, h)
     glm::vec2 mouse{0.0f};
-    bool mouseDown = false;   // left button held
+    bool mouseDown = false;    // left button held
     bool mouseClicked = false; // pressed this frame
-    bool allowHover = true;   // false when ImGui owns the mouse
+    bool allowHover = true;    // false when an ImGui window owns the mouse
 };
 
 struct GizmoResult
 {
-    bool hovered = false; // the mouse is over a handle (don't start a selection click)
-    bool active = false;  // dragging
-    bool changed = false; // `matrix` changed this frame
+    bool hovered = false;  // the mouse is over a handle (don't start a selection click)
+    bool active = false;   // dragging
+    bool changed = false;  // `matrix` changed this frame
     bool released = false; // a drag ended this frame (break undo merging)
 };
 
@@ -33,19 +35,24 @@ class Gizmo
 {
 public:
     GizmoMode mode = GizmoMode::Move;
-    bool localAxes = false; // move along the object's axes instead of the world's
-    float moveSnap = 0.0f;  // metres; 0 = free
-    float rotateSnap = 0.0f; // degrees
-    float scaleSnap = 0.0f;
+    bool localAxes = false;   // move / rotate along the object's axes instead of the world's
+    bool snapEnabled = false; // snap transforms to the steps below
+    float moveSnap = 0.05f;   // metres
+    float rotateSnap = 15.0f; // degrees
+    float scaleSnap = 0.1f;   // factor
 
+    void beginFrame();
     GizmoResult manipulate(const GizmoView& v, glm::mat4& matrix);
-    bool dragging() const { return m_axis >= 0; }
+    GizmoResult manipulate(const GizmoView& v, glm::mat4& matrix, GizmoMode overrideMode);
+    GizmoResult manipulateBounds(const GizmoView& v, glm::mat4& matrix, const float localBounds[6], const float* boundsSnap = nullptr);
+    void cancel();
+    bool dragging() const;
 
 private:
-    int m_axis = -1; // 0..2 while dragging
-    glm::mat4 m_start{1.0f};
-    glm::vec3 m_origin{0.0f}, m_dir{0.0f}, m_startVec{0.0f};
-    float m_startT = 0.0f, m_size = 1.0f;
+    GizmoResult run(const GizmoView& v, glm::mat4& matrix, int op, const float* localBounds, const float* boundsSnap);
+
+    bool m_wasUsing = false;
+    bool m_styleInit = false;
 };
 
 } // namespace bq::editor

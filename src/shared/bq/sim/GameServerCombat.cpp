@@ -26,12 +26,6 @@ double stat(const StatMap& s, const char* k, double def = 0.0)
     return it == s.end() ? def : it->second;
 }
 
-float flatDistance(const glm::vec3& a, const glm::vec3& b)
-{
-    const float dx = a.x - b.x, dz = a.z - b.z;
-    return std::sqrt(dx * dx + dz * dz);
-}
-
 float yawTowards(const glm::vec3& from, const glm::vec3& to) { return std::atan2(to.x - from.x, -(to.z - from.z)); }
 
 } // namespace

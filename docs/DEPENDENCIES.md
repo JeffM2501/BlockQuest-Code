@@ -13,6 +13,7 @@ docs, examples, and test suites are stripped.
 | glm | 1.0.3 | `external/glm` | header-only | MIT |
 | EnTT | 3.16.0 (single include) | `external/entt/include` | header-only | MIT |
 | Dear ImGui | 1.93.1-docking | `external/imgui` (+ `backends/imgui_impl_sdl3*`, `imgui_impl_sdlgpu3*`) | premake static lib | MIT |
+| ImGuizmo | 1.92.5 WIP (CedricGuillemet/ImGuizmo `master`, 2026-11-24; `5b473bc3`) | `external/imguizmo` (`ImGuizmo.h`, `ImGuizmo.cpp`) | premake static lib, Editor only | MIT |
 | doctest | 2.5.3 | `external/doctest` | single header, Tests only | MIT |
 | nlohmann/json | 3.12.0 | `external/nlohmann/include` | single header | MIT |
 | SQLite | 3.54.1 (`sqlite-amalgamation-3540100.zip`) | `external/sqlite` (`sqlite3.c`, `sqlite3.h`) | premake static lib (C), threadsafe, no extensions (Stage 6A, ADR-0022) | public domain |

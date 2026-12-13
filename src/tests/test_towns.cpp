@@ -296,6 +296,79 @@ TEST_CASE("towns: layouts are deterministic and independent of query order")
         if (p.stamp->meta.isTownPart()) CHECK(keys.insert(p.poiKey()).second);
 }
 
+TEST_CASE("towns: min_distance is validated, enforced between centres, and independent of query order")
+{
+    CHECK_FALSE(parseGenParams(R"({"towns":{"min_distance":-1}})").has_value());
+    CHECK_FALSE(parseGenParams(R"({"towns":{"min_distance":5000}})").has_value());
+    auto parsed = parseGenParams(R"({"towns":{"min_distance":600}})");
+    REQUIRE(parsed.has_value());
+    CHECK(parsed->towns.minDistance == doctest::Approx(600.0f));
+
+    const auto& c = content();
+    REQUIRE(c.worldgen.params.towns.minDistance >= 600.0f);
+
+    // Shipped world: every pair of town sites keeps at least min_distance between centres.
+    {
+        const WorldGenerator g(4242, c.worldgen, c.blockRegistry, c.stamps);
+        const auto& towns = g.placer().towns();
+        std::vector<TownSite> sites;
+        for (i32 rz = -5; rz <= 5; ++rz)
+            for (i32 rx = -5; rx <= 5; ++rx)
+                if (auto s = towns.siteInRegion(rx, rz)) sites.push_back(*s);
+        REQUIRE(sites.size() >= 20);
+        const double minDist = static_cast<double>(c.worldgen.params.towns.minDistance);
+        for (size_t i = 0; i < sites.size(); ++i)
+            for (size_t j = i + 1; j < sites.size(); ++j)
+            {
+                const double d = std::hypot(static_cast<double>(sites[i].centerX - sites[j].centerX),
+                    static_cast<double>(sites[i].centerZ - sites[j].centerZ));
+                CHECK_MESSAGE(d >= minDist,
+                    "(" << sites[i].centerX << "," << sites[i].centerZ << ") and (" << sites[j].centerX << "," << sites[j].centerZ << ") d=" << d);
+            }
+    }
+
+    // Large min_distance spanning beyond one region: still places towns, enforces spacing, and
+    // yields identical sites regardless of region query order.
+    {
+        WorldGenData data = c.worldgen;
+        data.params.towns.enabled = true;
+        data.params.towns.density = 1.0f;
+        data.params.towns.minDistance = 1200.0f;
+        for (auto& b : data.biomes) b.townDensity = 1.0f;
+
+        const WorldGenerator a(9001, data, c.blockRegistry, c.stamps), b(9001, data, c.blockRegistry, c.stamps);
+        const auto& ta = a.placer().towns();
+        const auto& tb = b.placer().towns();
+
+        // Query b in reverse order first so its cache fills from the opposite corner.
+        for (i32 rz = 5; rz >= -5; --rz)
+            for (i32 rx = 5; rx >= -5; --rx) (void)tb.siteInRegion(rx, rz);
+
+        std::vector<TownSite> sites;
+        for (i32 rz = -4; rz <= 4; ++rz)
+            for (i32 rx = -4; rx <= 4; ++rx)
+            {
+                const auto sa = ta.siteInRegion(rx, rz), sb = tb.siteInRegion(rx, rz);
+                REQUIRE(sa.has_value() == sb.has_value());
+                if (sa)
+                {
+                    CHECK(sa->centerX == sb->centerX);
+                    CHECK(sa->centerZ == sb->centerZ);
+                    CHECK(sa->def == sb->def);
+                    sites.push_back(*sa);
+                }
+            }
+        REQUIRE(sites.size() >= 8);
+        for (size_t i = 0; i < sites.size(); ++i)
+            for (size_t j = i + 1; j < sites.size(); ++j)
+            {
+                const double d = std::hypot(static_cast<double>(sites[i].centerX - sites[j].centerX),
+                    static_cast<double>(sites[i].centerZ - sites[j].centerZ));
+                CHECK(d >= 1200.0);
+            }
+    }
+}
+
 TEST_CASE("towns: parts never overlap, stay inside their square, and keep ordinary POIs out")
 {
     const auto& c = content();
@@ -612,7 +685,7 @@ TEST_CASE("towns: a walled town's rampart walk goes all the way round, with no s
             for (const auto& [c, piece] : cells)
             {
                 const auto [x, y, z] = c;
-                for (const auto [dx, dz] : {std::pair{1, 0}, std::pair{0, 1}})
+                for (const auto& [dx, dz] : {std::pair{1, 0}, std::pair{0, 1}})
                     for (i32 dy = -2; dy <= 2; ++dy)
                     {
                         auto n = cells.find({x + dx, y + dy, z + dz});
@@ -636,16 +709,15 @@ TEST_CASE("towns: a walled town's rampart walk goes all the way round, with no s
             };
             std::vector<size_t> group(ring.size());
             for (size_t i = 0; i < ring.size(); ++i) group[i] = i;
-            std::function<size_t(size_t)> root = [&](size_t i) { return group[i] == i ? i : group[i] = root(group[i]); };
+            std::function<size_t(size_t)> root = [&](size_t i)
+            { return group[i] == i ? i : group[i] = root(group[i]); };
             for (size_t i = 0; i < ring.size(); ++i)
                 for (size_t j = i + 1; j < ring.size(); ++j)
                     if (touch(*ring[i], *ring[j]))
                     {
                         group[root(i)] = root(j);
                         ++joins;
-                        CHECK_MESSAGE(crossed.contains({i, j}), ring[i]->stamp->meta.id << " at " << ring[i]->minX << "," << ring[i]->minZ << " (y " << ring[i]->groundY
-                                                                                        << ") to " << ring[j]->stamp->meta.id << " at " << ring[j]->minX << "," << ring[j]->minZ
-                                                                                        << " (y " << ring[j]->groundY << ")");
+                        CHECK_MESSAGE(crossed.contains({i, j}), ring[i]->stamp->meta.id << " at " << ring[i]->minX << "," << ring[i]->minZ << " (y " << ring[i]->groundY << ") to " << ring[j]->stamp->meta.id << " at " << ring[j]->minX << "," << ring[j]->minZ << " (y " << ring[j]->groundY << ")");
                     }
             // No breach: one walk from every piece to every other.
             bool whole = true;
@@ -654,7 +726,9 @@ TEST_CASE("towns: a walled town's rampart walk goes all the way round, with no s
             {
                 std::map<std::tuple<i32, i32, i32>, size_t> sizes;
                 for (const auto& [c, piece] : cells) ++sizes[find(c)];
-                const auto biggest = std::max_element(sizes.begin(), sizes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
+                const auto biggest = std::max_element(sizes.begin(), sizes.end(), [](const auto& a, const auto& b)
+                { return a.second < b.second; })
+                                         ->first;
                 std::set<size_t> reached;
                 for (const auto& [c, piece] : cells)
                     if (find(c) == biggest) reached.insert(piece);
