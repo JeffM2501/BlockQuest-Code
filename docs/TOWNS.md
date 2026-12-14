@@ -100,7 +100,7 @@ lists the districts it requires:
 | District | Shipped parts | What is inside |
 |---|---|---|
 | `temple` | `temple_small`, `temple_large`, `hold_temple` | a priest (`priest_npc`, who binds respawn points), an altar |
-| `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`) |
+| `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `stall_wardens`, `stall_scout`, `stall_trapper`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`); the biome chains' quest-givers ([QUESTS.md](QUESTS.md#biome-chains)): the Village Reeve, Forester and Hill Warden at `stall_wardens` (walled towns and cities), the Desert Scout at `stall_scout` (desert towns), the Trapper at `stall_trapper` (snow villages), the Thane in `hold_hall` |
 | `crafting` | `smithy`, `carpentry`, `tailor_shop`, `enchanter_tower`, `hold_forge` | craft trainers (`smith_trainer`, `carpenter_trainer`, `enchanter_trainer`) and their stations (forge, workbench, runeforge) |
 | `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `ranch_cows`, `ranch_sheep`, `ranch_horses`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground); [ranches](#ranches) with a herd |
 | `guild` | `guild_adventurers`, `guild_mages`, `hold_guildhall` | a guildmaster; Stage 11: the adventurers' halls have a bounty board, a Bounty Hunter ([QUESTS.md](QUESTS.md#bounty-contracts)) and an Artificer ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |

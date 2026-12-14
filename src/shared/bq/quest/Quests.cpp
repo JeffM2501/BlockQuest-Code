@@ -449,6 +449,22 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
     }
 }
 
+void QuestDatabase::validateFactions(const FactionDatabase& factions, std::vector<std::string>& errors) const
+{
+    for (const auto& q : m_quests)
+    {
+        if (!q.requiresFaction.empty())
+        {
+            if (const FactionDef* f = factions.find(q.requiresFaction); !f || !f->reputation)
+                errors.push_back("quest " + q.id + ": requires_standing names '" + q.requiresFaction + "', no faction with reputation");
+            if (factions.tierIndex(q.requiresTier) < 0) errors.push_back("quest " + q.id + ": requires_standing tier '" + q.requiresTier + "' is no standing tier");
+        }
+        for (const auto& [faction, delta] : q.reward.reputation)
+            if (const FactionDef* f = factions.find(faction); !f || !f->reputation)
+                errors.push_back("quest " + q.id + ": reputation reward names '" + faction + "', no faction with reputation");
+    }
+}
+
 bool QuestDatabase::load(const vfs::Vfs& vfs, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::string* error,
     const StampLibrary* stamps, const TownDatabase* towns)
 {

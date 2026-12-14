@@ -3,6 +3,7 @@
 // readers the game uses (docs/TOOLS_EDITOR.md).
 #include "EditorApp.h"
 
+#include "bq/combat/Factions.h"
 #include "bq/core/Log.h"
 #include "bq/model/Animation.h"
 #include "bq/model/ModelDraw.h"
@@ -457,7 +458,8 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         tool.doc.undo();
         {
             const auto places = tool.objectiveIds(ObjectiveKind::Visit);
-            auto has = [&](const char* id) { return std::find(places.begin(), places.end(), id) != places.end(); };
+            auto has = [&](const char* id)
+            { return std::find(places.begin(), places.end(), id) != places.end(); };
             c.check(has("crypt_entrance") && has("ranch_cows") && has("walled_town") && !has("crypt_hall"),
                 "visit offers POIs, town parts and towns, not dungeon rooms");
             tool.doc.set("selftest_scroll", "objectives",
@@ -468,9 +470,7 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
                     edit::QuestJson::array({edit::QuestJson{{"kill", "wolf"}, {"party", false}}, edit::QuestJson{{"script", "ring_bells"}, {"party", true}}}));
                 QuestDatabase partyDb;
                 std::vector<std::string> partyErrors;
-                const QuestDef* pq = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, partyErrors, &partyDb)
-                                         ? partyDb.find("selftest_scroll")
-                                         : nullptr;
+                const QuestDef* pq = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, partyErrors, &partyDb) ? partyDb.find("selftest_scroll") : nullptr;
                 c.check(pq && !pq->objectives[0].party && pq->objectives[1].party, "an objective's party setting overrides its kind's default");
                 tool.doc.undo();
             }
@@ -481,12 +481,11 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         }
         {
             tool.doc.set("selftest_scroll", "rewards",
-                edit::QuestJson{{"gear", edit::QuestJson::array({edit::QuestJson{{"gear", "sword"},
-                    {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:steel"}}}, {"affixes", {"glowing"}}, {"upgrade", 2}}})}});
+                edit::QuestJson{{"gear", edit::QuestJson::array({edit::QuestJson{{"gear", "sword"}, {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:steel"}}}, {"affixes", {"glowing"}}, {"upgrade", 2}}})}});
             QuestDatabase gearDb;
             std::vector<std::string> gearErrors;
             const bool ok = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, gearErrors, &gearDb) &&
-                            gearDb.find("selftest_scroll") && rewardText(gearDb.find("selftest_scroll")->reward, content.items) == "Glowing Steel Sword +2";
+                gearDb.find("selftest_scroll") && rewardText(gearDb.find("selftest_scroll")->reward, content.items) == "Glowing Steel Sword +2";
             c.check(ok, "a gear reward loads and is named as the bag names it" + (gearErrors.empty() ? "" : ": " + gearErrors.front()));
             tool.doc.set("selftest_scroll", "rewards",
                 edit::QuestJson{{"gear", edit::QuestJson::array({edit::QuestJson{{"gear", "sword"}, {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:oak"}}}}})}});
@@ -496,6 +495,114 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         }
         c.check(tool.problems().empty(), "undo makes it load again");
         c.check(tool.doc.addQuest("wolves_at_the_gate") && !tool.problems().empty(), "an id another quest file has is refused");
+    }
+
+    // Stage 11 quest fields in the Quests tab: standing, time limit, bounty, reputation and a
+    // choice of rewards load with the game's reader; unknown factions and tiers are refused; chains
+    // save and follow renames; renaming a quest a dialogue or rumor names is a problem.
+    {
+        QuestTool tool(content, paths);
+        const auto starter = paths.assetsRoot / "data" / "quests" / "starter.json";
+        c.check(tool.openFile(starter).empty() && tool.problems().empty() && tool.doc.chains().size() >= 2,
+            "starter.json opens with its chains" + (tool.problems().empty() ? "" : ": " + tool.problems().front()));
+        const std::string id = "wolves_at_the_gate";
+        tool.doc.set(id, "requires_standing", edit::QuestJson{{"faction", "townsfolk"}, {"tier", "friendly"}});
+        tool.doc.set(id, "time_limit_seconds", 900);
+        edit::QuestJson rewards = tool.doc.quest(id)->at("rewards");
+        rewards["reputation"] = edit::QuestJson{{"townsfolk", 150}, {"temple", -25}};
+        rewards["choose_one"] = edit::QuestJson::array({edit::QuestJson{{"item", "minor_healing_potion"}, {"count", 2}},
+            edit::QuestJson{{"gear", "sword"}, {"parts", {{"hilt", "hilt:oak"}, {"blade", "blade:steel"}}}}});
+        tool.doc.set(id, "rewards", rewards);
+        QuestDatabase db;
+        std::vector<std::string> errors;
+        const bool ok = tool.doc.validate(tool.otherQuests(), &content.items, &content.combat, &content.blockRegistry, errors, &db, &content.stamps,
+            &content.worldgen.towns, &content.factions);
+        const QuestDef* q = ok ? db.find(id) : nullptr;
+        c.check(q && q->requiresFaction == "townsfolk" && q->requiresTier == "friendly" && q->timeLimit == 900 && q->reward.reputation.size() == 2 &&
+                q->reward.chooseOne.size() == 2 && q->reward.chooseOne[1].gear.size() == 1 && tool.problems().empty(),
+            "standing, time limit, reputation and choose_one load with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+        const auto saved = dir / "quests" / "stage11.json";
+        c.check(tool.saveFile(saved).empty(), "the quest file with the new fields saves");
+        {
+            QuestTool again(content, paths);
+            c.check(again.openFile(saved).empty() && again.doc.state() == tool.doc.state(), "the new fields and chains survive save and reopen");
+        }
+        tool.doc.set(id, "requires_standing", edit::QuestJson{{"faction", "wild_beasts"}, {"tier", "friendly"}});
+        c.check(!tool.problems().empty(), "a standing with a faction that has no reputation is refused");
+        tool.doc.undo();
+        tool.doc.set(id, "requires_standing", edit::QuestJson{{"faction", "townsfolk"}, {"tier", "beloved"}});
+        c.check(!tool.problems().empty(), "an unknown standing tier is refused");
+        tool.doc.undo();
+        rewards["reputation"] = edit::QuestJson{{"no_such_faction", 50}};
+        tool.doc.set(id, "rewards", rewards);
+        c.check(!tool.problems().empty(), "a reputation reward for an unknown faction is refused");
+        tool.doc.undo();
+        tool.doc.set(id, "turn_in", edit::QuestJson());
+        c.check(!tool.problems().empty(), "choose_one without a turn-in is refused");
+        tool.doc.undo();
+        c.check(tool.problems().empty(), "undo makes it load again");
+
+        // Bounty contracts: given by a block, no prerequisites.
+        tool.doc.set("the_guilds_errand", "bounty", true);
+        c.check(!tool.problems().empty(), "a bounty contract given by an npc is refused");
+        tool.doc.undo();
+
+        // Chains: a rename follows into the chain; a chapter that doesn't require the one before is refused.
+        c.check(tool.doc.renameQuest("into_the_crypt", "selftest_crypt"), "a chained quest renames");
+        bool inChain = false;
+        for (const auto& ch : tool.doc.chains())
+            for (const auto& x : ch["quests"]) inChain |= x == "selftest_crypt";
+        c.check(inChain, "renaming a quest renames it in the file's chains");
+        tool.doc.undo();
+        edit::QuestJson chains = tool.doc.chains();
+        chains.push_back(edit::QuestJson{{"id", "selftest_chain"}, {"name", "Self-test"}, {"quests", {"the_guilds_errand", "the_bandits_orders"}}});
+        c.check(tool.doc.setChains(chains) && !tool.problems().empty(), "a chain whose chapters don't require each other is refused");
+        tool.doc.undo();
+        c.check(!tool.doc.setChains(tool.doc.chains()), "setting the same chains changes nothing");
+
+        // Dialogue and rumors name quests: renaming one they name is a problem.
+        c.check(tool.doc.renameQuest("the_guilds_errand", "selftest_errand") && !tool.problems().empty() &&
+                tool.problems().front().starts_with("dialogue or rumors:"),
+            "renaming a quest a dialogue offers is a problem" + (tool.problems().empty() ? "" : ": " + tool.problems().front()));
+        tool.doc.undo();
+        c.check(tool.doc.renameQuest("the_bandits_orders", "selftest_orders") && !tool.problems().empty(), "renaming a quest a rumor leads to is a problem");
+        tool.doc.undo();
+        c.check(tool.problems().empty(), "undo makes it load again");
+    }
+
+    // Dialogue and factions: the game's dialogue trees and rumors check out against what it loaded
+    // (npcs, quests, factions, items); every faction a creature, vendor or quest names exists; a
+    // creature that talks is an npc in one dialogue at most.
+    {
+        std::vector<std::string> errors;
+        content.dialogue.validate(&content.combat, &content.quests, &content.factions, &content.items, errors);
+        c.check(errors.empty() && !content.dialogue.empty(), std::format("the game's {} dialogue tree(s) check out{}", content.dialogue.dialogues().size(), errors.empty() ? "" : ": " + errors.front()));
+        errors.clear();
+        content.rumors.validate(&content.combat, &content.quests, &content.factions, &content.items, errors);
+        c.check(errors.empty() && !content.rumors.empty(), std::format("the game's {} rumor(s) check out{}", content.rumors.rumors().size(), errors.empty() ? "" : ": " + errors.front()));
+        errors.clear();
+        content.quests.validateFactions(content.factions, errors);
+        c.check(errors.empty(), "every faction and tier the quests name exists" + (errors.empty() ? "" : ": " + errors.front()));
+        std::string badCreature;
+        for (const auto& cr : content.combat.creatures())
+            if ((!cr.faction.empty() && !content.factions.find(cr.faction)) || (!cr.org.empty() && !content.factions.find(cr.org)))
+                badCreature = cr.id;
+        c.check(badCreature.empty() && !content.factions.empty(), "every creature's faction and org exists" + (badCreature.empty() ? "" : ": " + badCreature));
+        std::string talker;
+        for (const auto& d : content.dialogue.dialogues())
+            for (const auto& npc : d.npcs)
+                if (const CreatureDef* cr = content.combat.creature(npc); !cr || !cr->npc || content.dialogue.forNpc(npc) != &d) talker = npc;
+        c.check(talker.empty(), "each creature that talks is an npc with one dialogue" + (talker.empty() ? "" : ": " + talker));
+        // The matrix is symmetric, and players have a standing only with factions that keep one.
+        bool symmetric = true;
+        const size_t nf = content.factions.factions().size();
+        for (size_t a = 1; a <= nf; ++a)
+            for (size_t b = 1; b <= nf; ++b)
+                symmetric &= content.factions.enemies(static_cast<FactionDatabase::Index>(a), static_cast<FactionDatabase::Index>(b)) ==
+                    content.factions.enemies(static_cast<FactionDatabase::Index>(b), static_cast<FactionDatabase::Index>(a));
+        c.check(symmetric, "faction enmity is symmetric");
+        c.check(!content.factions.tracked().empty() && content.factions.tiers().size() >= 2 && content.factions.tierIndex("friendly") >= 0,
+            "factions have standings and tiers");
     }
 
     // New files (the Files panel's New button): each tab makes a blank file named after the new

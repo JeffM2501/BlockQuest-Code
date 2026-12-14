@@ -80,7 +80,13 @@ std::string QuestDocument::save() const
     for (const auto& [k, v] : j.items())
     {
         out += "  " + QuestJson(k).dump() + ": ";
-        if (k == "quests" && v.is_array() && !v.empty())
+        if (k == "chains" && v.is_array() && !v.empty())
+        { // one chain per line
+            out += "[\n";
+            for (size_t ci = 0; ci < v.size(); ++ci) out += "    " + vfxInline(v[ci]) + (ci + 1 < v.size() ? ",\n" : "\n");
+            out += "  ]";
+        }
+        else if (k == "quests" && v.is_array() && !v.empty())
         {
             out += "[\n";
             for (size_t qi = 0; qi < v.size(); ++qi)
@@ -167,6 +173,11 @@ bool QuestDocument::renameQuest(const std::string& from, const std::string& to)
         if (q.is_object() && q.contains("requires") && q["requires"].is_array())
             for (auto& r : q["requires"])
                 if (r == from) r = to;
+    if (j.contains("chains") && j["chains"].is_array())
+        for (auto& c : j["chains"])
+            if (c.is_object() && c.contains("quests") && c["quests"].is_array())
+                for (auto& qid : c["quests"])
+                    if (qid == from) qid = to;
     return true;
 }
 
@@ -212,8 +223,27 @@ bool QuestDocument::set(const std::string& id, const std::string& key, const Que
     return true;
 }
 
+QuestJson QuestDocument::chains() const
+{
+    const auto& j = state();
+    if (j.is_object() && j.contains("chains") && j["chains"].is_array()) return j["chains"];
+    return QuestJson::array();
+}
+
+bool QuestDocument::setChains(const QuestJson& chains, u64 mergeKey)
+{
+    const bool remove = !chains.is_array() || chains.empty();
+    const auto& j = state();
+    const bool has = j.contains("chains");
+    if (remove ? !has : (has && j["chains"] == chains)) return false;
+    auto& target = edit("Edit chains", mergeKey);
+    if (remove) target.erase("chains");
+    else target["chains"] = chains;
+    return true;
+}
+
 bool QuestDocument::validate(const std::vector<QuestDef>& others, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks,
-    std::vector<std::string>& errors, QuestDatabase* out, const StampLibrary* stamps, const TownDatabase* towns) const
+    std::vector<std::string>& errors, QuestDatabase* out, const StampLibrary* stamps, const TownDatabase* towns, const FactionDatabase* factions) const
 {
     QuestDatabase db;
     const size_t before = errors.size();
@@ -221,6 +251,7 @@ bool QuestDocument::validate(const std::vector<QuestDef>& others, const ItemData
     if (errors.size() > before) return false;
     for (const auto& q : others) db.add(q);
     db.validate(items, combat, blocks, errors, stamps, towns);
+    if (factions) db.validateFactions(*factions, errors);
     if (errors.size() > before) return false;
     if (items) db.orderGearParts(*items);
     if (out) *out = std::move(db);

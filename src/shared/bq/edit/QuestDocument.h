@@ -30,7 +30,7 @@ public:
     // Quests. False when the id is taken / missing.
     bool addQuest(const std::string& id);
     bool duplicateQuest(const std::string& from, const std::string& to);
-    // Also renames it where this file's other quests require it.
+    // Also renames it where this file's other quests require it and in this file's chains.
     bool renameQuest(const std::string& from, const std::string& to);
     bool removeQuest(const std::string& id);
     bool moveQuest(const std::string& id, int delta);
@@ -38,11 +38,17 @@ public:
     // non-zero mergeKey in a row (typing) are one undo step. False when nothing changed.
     bool set(const std::string& id, const std::string& key, const QuestJson& value, u64 mergeKey = 0);
 
+    // Stage 11: the file's "chains" ([{id, name, quests}], an empty array when it has none), and
+    // replacing them (an empty array removes the key). False when nothing changed.
+    QuestJson chains() const;
+    bool setChains(const QuestJson& chains, u64 mergeKey = 0);
+
     // Reads the state with the game's reader and checks it against the game's creatures, items
     // and blocks (and places, when given), alongside `others` (the game's quests from other files, for "requires" and
-    // duplicate ids). False with errors when the game would refuse it.
+    // duplicate ids). With factions, also the standings and reputation rewards. False with errors when the game would refuse it.
     bool validate(const std::vector<QuestDef>& others, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks,
-        std::vector<std::string>& errors, QuestDatabase* out = nullptr, const StampLibrary* stamps = nullptr, const TownDatabase* towns = nullptr) const;
+        std::vector<std::string>& errors, QuestDatabase* out = nullptr, const StampLibrary* stamps = nullptr, const TownDatabase* towns = nullptr,
+        const FactionDatabase* factions = nullptr) const;
 };
 
 // A new quest: an NPC's kill quest, ready to edit.

@@ -12,7 +12,7 @@ which an Artificer turns into rolled gear of the type and stat focus the player 
 biome has a quest chain from the starting levels to the cap. Everything survives a server
 restart.
 
-> **In progress.** Milestones 1-13 are done; milestone 14 (the Editor's Quests tab for the new fields) is next.
+> **In progress.** Milestones 1-15 are done; milestone 16 (playtest and wrap-up) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §3.5, §4.4.
 
@@ -62,8 +62,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 11 | Escort and defend objectives (Lua events), with a showcase quest each | done |
 | 12 | Bounty boards: `bounty_board` block, Bounty Hunters, rotating repeatable contracts | done |
 | 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | done |
-| 14 | Editor: the Quests tab edits the new quest fields; dialogue and factions checked in the self-test | |
-| 15 | Content: a quest chain per biome and dungeon lead-ins | |
+| 14 | Editor: the Quests tab edits the new quest fields; dialogue and factions checked in the self-test | done |
+| 15 | Content: a quest chain per biome and dungeon lead-ins | done |
 | 16 | Playtest and wrap-up (`STAGE_11_PLAYTEST.md`, docs) | |
 
 ## Milestone 1: factions
@@ -278,6 +278,46 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   (`ui/ArtificerUi.cpp`, `ui/screens/artificer.json`); `artificer.png`.
 - **Tests:** `test_items.cpp` (the roller over every slot, focus pair and many levels) and an ENet
   case in `test_factions.cpp` (port 27314).
+
+## Milestone 14: Editor: the new quest fields
+
+> **Done.** How it works: [TOOLS_EDITOR.md](../TOOLS_EDITOR.md#quests-tab).
+
+- **Quest panel:** Bounty contract; Conditions (time limit, Needs standing: a faction with
+  reputation and a tier); org givers and turn-ins; rewards gain **+ Standing** and **Choose one**
+  (item stacks or gear, built with the same part, material, affix and upgrade rows as gear rewards).
+- **Quest chains panel (new):** the file's chains, their names and chapters in order; renaming a
+  quest renames it in the file's chains too (`QuestDocument::chains` / `setChains`); chains save
+  one per line.
+- **Preview:** the contract mark, the standing needed, the chain and chapter, the time limit, and
+  rewards with faction names and the choice.
+- **Problems:** also checks the factions and tiers quests name (`QuestDatabase::validateFactions`,
+  now shared with `loadGameContent`) and whether the game's dialogue and rumors still find the
+  quests they name.
+- **Self-test:** 21 new checks: the new fields load, save and reopen; bad factions, tiers, choices,
+  contracts and chains are refused; renames follow into chains; renaming a quest a dialogue or
+  rumor names is a problem; the game's dialogue trees, rumors and factions check out.
+- **Wire and save:** nothing changed.
+
+## Milestone 15: Biome chains and dungeon lead-ins
+
+> **Done.** How it works: [QUESTS.md](../QUESTS.md#biome-chains).
+
+- **Chains:** `data/quests/biomes.json`, six chains of four quests (plains 1-4, forest 4-7, hills
+  7-10, desert 10-13, snow 13-16, mountains 16-19), each ending with a named foe and a choice of
+  three rewards. `data/quests/crypt_leads.json`: The Warden Below (Whispers of the Warden, The
+  Warden's Fall) leads into the crypt. Seven new rumors point at them.
+- **Givers:** six new npcs at new market stalls (copies of `stall_general` for the art agent to
+  restyle): `stall_wardens` (Village Reeve, Forester, Hill Warden) in walled towns and cities,
+  `stall_scout` in desert towns, `stall_trapper` in snow villages; the Thane at an anchor in
+  `hold_hall`.
+- **Creatures:** 18 new ones on existing models with their own appearance and scale (the modular
+  models made copies unnecessary): the six foes, the Dire Wolf, and four each for the desert,
+  snow and mountains, which now roam those biomes; their loot tables and three trophy items.
+- **Lua:** `scripts/quests/lairs.lua` summons each foe and its followers at the nearest place of
+  its kind when the quest is taken, and again from the giver.
+- **Wire and save:** nothing changed.
+- **Tests:** a content case in `test_quests.cpp` and an ENet case in `test_factions.cpp` (port 27315).
 
 ## Notes from planning
 

@@ -61,7 +61,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
   panel's dock (the VFX tab's Effects beside the Outliner, Effect beside Node, Emitter beside Key,
   Preview beside the Timeline; the Town tab's Town layout beside the Outliner, Town type beside
   Node, and its Town map in the middle; the Quests tab's Quest list beside the Outliner, Quest
-beside Node, Quest problems beside Layers and its Quest preview in the middle; the UI tab's UI screens beside Files, UI tree beside the
+beside Node, Quest problems and Quest chains beside Layers and its Quest preview in the middle; the UI tab's UI screens beside Files, UI tree beside the
 Outliner, UI node beside Node and UI theme beside Layers). The 3D view is centred in the space the
 panels leave free; the UI and Quests tabs draw their previews there instead.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
@@ -429,9 +429,10 @@ and what each is attached to. The Files window lists the quest files.
 | Panel | Has |
 |---|---|
 | Quest list | the file's quests by name, with their giver; **+ New**, **Duplicate**, **Delete**, move up and down, a filter |
-| Quest | id (renamed when you leave the box, and in every quest of the file that requires it), name, level, repeatable; the **giver**: npc, creature (a mob: offered when killed), block or item, then which one from the game's own lists (with a filter); **Hand in to**: none (completes by itself), an npc or a block; the offer, progress and hand-in texts; **Objectives**: kind (kill, gather, craft, collect, talk, use, visit, script; hover for what counts), target from the list that kind can name (visit: POIs, town parts and town types; script: a key you type), count (for visit: how many different places, 1..50), **party** (whether party members nearby share it; hover for the kind's default; not for collect), order, remove, and the log text; **Rewards**: XP, gold, items with counts, and gear (**+ Gear**: a template, then each part slot's part and material from what it accepts, up to two affixes that fit the slot, and an upgrade; picking another template refills its parts); **Requires**: the quests, in this file or others, that must be done first |
-| Quest preview | in the middle: how the giver's dialog reads (name, offer, objectives with `0 / N`, where to hand it in, rewards), and what the turn-in says before and when it's handed in |
-| Quest problems | what the game would refuse the file for, checked with the game's reader against its creatures, items, blocks and the quests in other files (duplicate ids, unknown requires) |
+| Quest | id (renamed when you leave the box, and in every quest of the file that requires it and in its chains), name, level, repeatable, **Bounty contract**; **Conditions**: a time limit in seconds (0: none) and **Needs standing** (a faction players have a standing with, and a tier); the **giver**: npc, org (an organization: any of its staff), creature (a mob: offered when killed), block or item, then which one from the game's own lists (with a filter); **Hand in to**: none (completes by itself), an npc, an org or a block; the offer, progress and hand-in texts; **Objectives**: kind (kill, gather, craft, collect, talk, use, visit, script; hover for what counts), target from the list that kind can name (visit: POIs, town parts and town types; script: a key you type), count (for visit: how many different places, 1..50), **party** (whether party members nearby share it; hover for the kind's default; not for collect), order, remove, and the log text; **Rewards**: XP, gold, items with counts, and gear (**+ Gear**: a template, then each part slot's part and material from what it accepts, up to two affixes that fit the slot, and an upgrade; picking another template refills its parts), **+ Standing** (a faction and an amount, negative to cost standing) and **Choose one** (2..6 options the player picks from when handing it in, each an item stack or a piece of gear; the first **+ Choice** adds two); **Requires**: the quests, in this file or others, that must be done first |
+| Quest preview | in the middle: how the giver's dialog reads (name, contract mark, standing needed, its chain and chapter, offer, time limit, objectives with `0 / N`, where to hand it in, rewards with faction names and the choice), and what the turn-in says before and when it's handed in |
+| Quest problems | what the game would refuse the file for, checked with the game's reader against its creatures, items, blocks, places, factions and the quests in other files (duplicate ids, unknown requires, unknown factions or tiers, chains whose chapters don't require each other), and whether the game's dialogue and rumors still find the quests they name (a quest renamed or removed here) |
+| Quest chains | the file's chains: id, name and chapters in order (pick a quest for each, move, remove); **+ Chapter** adds the selected quest; **+ Chain** starts one from the selected quest and the quest it requires |
 
 **Save** refuses a file the game would reject. The game reads quest files when it starts: restart
 the server and client to play an edit. `--open assets/data/quests/FILE.json --quest ID` opens on a
@@ -508,6 +509,15 @@ one step.
   visit offers POIs, town parts and towns but no dungeon rooms; visit and script objectives load, and a
   visit to an unknown place is refused; a gear reward loads and is named as the bag names it, and a
   wooden blade is refused; an objective's party setting overrides its kind's default;
+- the Quests tab's Stage 11 fields: standing, a time limit, reputation and a choice of rewards load
+  with the game's reader and survive save and reopen with the chains; a faction with no reputation,
+  an unknown tier or faction, a choice with no turn-in, a contract an npc gives and a chain whose
+  chapters don't require each other are refused; a rename follows into the chains; renaming a quest
+  a dialogue offers or a rumor leads to is a problem;
+- dialogue and factions: the game's dialogue trees and rumors check out against its npcs, quests,
+  factions and items; every faction and tier the quests name, and every creature's faction and org,
+  exists; each creature that talks is an npc with one dialogue; enmity is symmetric; factions have
+  standings and tiers;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
   quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.

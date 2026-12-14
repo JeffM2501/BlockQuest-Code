@@ -1,8 +1,10 @@
 #pragma once
 // The Quests tab (docs/QUESTS.md, docs/TOOLS_EDITOR.md): an assets/data/quests/*.json file's
-// quests, each with its giver (an NPC, a mob, a block or an item, picked from the game's own
-// lists), turn-in, texts, objectives and rewards; a preview of the dialog a player would see; and
-// the problems the game would refuse the file for, checked against the game's other quest files.
+// quests, each with its giver (an NPC, a mob, a block, an item or an organization, picked from
+// the game's own lists), turn-in, texts, objectives, rewards (with reputation and a choice of
+// rewards), conditions (standing, time limit, bounty contract) and the file's chains; a preview of
+// the dialog a player would see; and the problems the game would refuse the file for, checked
+// against the game's other quest files, factions, dialogue and rumors.
 #include "EditorTool.h"
 
 #include "bq/edit/QuestDocument.h"
@@ -43,6 +45,8 @@ public:
     // The ids a giver, turn-in or objective of this kind can name.
     std::vector<std::string> sourceIds(QuestSourceKind kind) const;
     std::vector<std::string> objectiveIds(ObjectiveKind kind) const;
+    // Stage 11: factions players have a standing with (reputation rewards, requires_standing).
+    std::vector<std::string> reputationFactions() const;
 
 private:
     void refresh();
@@ -53,6 +57,7 @@ private:
     void drawListPanel(EditorContext& ctx);
     void drawQuestPanel(EditorContext& ctx);
     void drawProblemsPanel();
+    void drawChainsPanel();
     void drawPreview();
 
     const GameContent* content;

@@ -3,7 +3,9 @@
 #include <doctest.h>
 
 #include "bq/game/GameContent.h"
+#include "bq/combat/CombatData.h"
 #include "bq/net/QuestMessages.h"
+#include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
 #include "bq/vfs/AssetSystem.h"
 
@@ -572,4 +574,138 @@ TEST_CASE("quests: bounty contracts, their checks, the log's record of them and 
         CHECK(std::any_of(s->meta.markers.begin(), s->meta.markers.end(), [](const auto& m)
         { return m.tag == "bounty_hunter"; }));
     }
+}
+
+TEST_CASE("quests: a chain per biome and the crypt's lead-ins (Stage 11 milestone 15)")
+{
+    const GameContent& c = content();
+    const QuestDatabase& game = c.quests;
+    // Each biome's chain: its giver, the town types it stands in, and the stall or room it stands at.
+    struct Biome
+    {
+        const char* biome;
+        const char* chain;
+        const char* giver;
+        const char* part;
+        std::vector<const char*> towns;
+    };
+    const std::vector<Biome> biomes = {
+        {"plains", "the_reeves_troubles", "village_reeve", "stall_wardens", {"walled_town", "city"}},
+        {"forest", "the_foresters_call", "forester", "stall_wardens", {"walled_town"}},
+        {"hills", "the_hill_wardens_watch", "hill_warden", "stall_wardens", {"walled_town", "city"}},
+        {"desert", "sands_of_the_sun", "desert_scout", "stall_scout", {"desert_town"}},
+        {"snow", "the_long_winter", "snow_trapper", "stall_trapper", {"snow_village"}},
+        {"mountains", "the_thanes_oath", "hold_thane", "hold_hall", {"mountain_hold"}},
+    };
+    // The lair script's table: quest -> foe and giver (scripts/quests/lairs.lua).
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    const auto lairs = assets.vfs.readText("assets:/scripts/quests/lairs.lua");
+    REQUIRE(lairs);
+    auto lairOf = [&](const std::string& quest) -> std::pair<std::string, std::string>
+    {
+        const size_t at = lairs->find("\n  " + quest + " = { foe = \"");
+        if (at == std::string::npos) return {};
+        const size_t f = lairs->find('"', at) + 1;
+        const std::string foe = lairs->substr(f, lairs->find('"', f) - f);
+        const size_t g = lairs->find("giver = \"", at) + 9;
+        return {foe, lairs->substr(g, lairs->find('"', g) - g)};
+    };
+
+    int lowest = 100, highest = 0;
+    for (const auto& b : biomes)
+    {
+        CAPTURE(b.chain);
+        const QuestChain* chain = nullptr;
+        for (const auto& ch : game.chains())
+            if (ch.id == b.chain) chain = &ch;
+        REQUIRE(chain);
+        CHECK(chain->source == "assets:/data/quests/biomes.json");
+        REQUIRE(chain->quests.size() == 4);
+        int previous = 0;
+        for (size_t i = 0; i < chain->quests.size(); ++i)
+        {
+            const QuestDef* q = game.find(chain->quests[i]);
+            REQUIRE(q);
+            CAPTURE(q->id);
+            CHECK(q->giver.is(QuestSourceKind::Npc, b.giver));
+            REQUIRE(q->turnIn);
+            CHECK(q->turnIn->is(QuestSourceKind::Npc, b.giver));
+            CHECK(q->level > previous);
+            previous = q->level;
+            CHECK(q->prerequisites == (i == 0 ? std::vector<std::string>{} : std::vector<std::string>{chain->quests[i - 1]}));
+            CHECK(!q->reward.reputation.empty());
+            for (const auto& o : q->objectives)
+                if (o.kind == ObjectiveKind::Kill) CHECK(c.combat.creature(o.target));
+        }
+        lowest = std::min(lowest, game.find(chain->quests.front())->level);
+        highest = std::max(highest, previous);
+
+        // The last chapter: kill the foe the lair script summons, then pick a reward.
+        const QuestDef* last = game.find(chain->quests.back());
+        REQUIRE(last->objectives.size() == 1);
+        CHECK(last->objectives[0].kind == ObjectiveKind::Kill);
+        CHECK(last->reward.chooseOne.size() == 3);
+        const auto [foe, lairGiver] = lairOf(last->id);
+        CHECK(foe == last->objectives[0].target);
+        CHECK(lairGiver == b.giver);
+        const CreatureDef* boss = c.combat.creature(foe);
+        REQUIRE(boss);
+        CHECK_FALSE(boss->npc);
+        CHECK(boss->respawnSeconds == 0); // only the script brings it
+
+        // The giver is an npc standing at an anchor in a part its biome's towns place.
+        const CreatureDef* giver = c.combat.creature(b.giver);
+        REQUIRE(giver);
+        CHECK(giver->npc);
+        const auto* part = c.stamps.find(b.part);
+        REQUIRE(part);
+        CHECK(std::any_of(part->meta.markers.begin(), part->meta.markers.end(), [&](const StampMarker& m)
+        { return m.type == StampMarkerType::NpcAnchor && m.tag == b.giver; }));
+        for (const char* t : b.towns)
+        {
+            const TownDef* town = nullptr;
+            for (const auto& td : c.worldgen.towns.towns())
+                if (td.id == t) town = &td;
+            REQUIRE(town);
+            CHECK(std::find(town->biomes.begin(), town->biomes.end(), b.biome) != town->biomes.end());
+            CHECK_MESSAGE(town->paramsJson.find("\"" + std::string(b.part) + "\"") != std::string::npos, t << " places " << b.part);
+        }
+
+        // Every creature a chapter asks to kill roams that biome, except the summoned foe.
+        const BiomeDef* biome = nullptr;
+        for (const auto& bd : c.worldgen.biomes)
+            if (bd.name == b.biome) biome = &bd;
+        REQUIRE(biome);
+        for (const auto& id : chain->quests)
+            for (const auto& o : game.find(id)->objectives)
+                if (o.kind == ObjectiveKind::Kill && o.target != foe)
+                    CHECK_MESSAGE(std::any_of(biome->surfaceMobs.begin(), biome->surfaceMobs.end(), [&](const BiomeMob& m)
+                    { return m.creature == o.target; }),
+                        o.target << " roams " << b.biome);
+    }
+    // From the starting levels to the cap.
+    CHECK(lowest == 1);
+    CHECK(highest >= 19);
+
+    // The crypt's lead-ins: the Mages Guild sends you down, the Temple sends you to the Warden.
+    const QuestDef* whispers = game.find("whispers_of_the_warden");
+    const QuestDef* fall = game.find("the_wardens_fall");
+    REQUIRE(whispers);
+    REQUIRE(fall);
+    CHECK(whispers->giver.is(QuestSourceKind::Org, "mages_guild"));
+    CHECK(std::any_of(whispers->objectives.begin(), whispers->objectives.end(), [](const QuestObjective& o)
+    { return o.kind == ObjectiveKind::Script && o.target == "enter_crypt"; }));
+    CHECK(fall->giver.is(QuestSourceKind::Org, "temple"));
+    CHECK(fall->objectives[0].target == "bone_warden");
+    size_t chapter = 0;
+    REQUIRE(game.chainOf("the_wardens_fall", &chapter));
+    CHECK(chapter == 2);
+
+    // A rumor leads to each chain and to the crypt.
+    for (const char* q : {"wolves_in_the_wheat", "tracks_in_the_moss", "archers_in_the_heather", "raiders_of_the_dunes", "frost_wolves",
+             "reavers_at_the_gate", "whispers_of_the_warden"})
+        CHECK_MESSAGE(std::any_of(c.rumors.rumors().begin(), c.rumors.rumors().end(), [&](const RumorDef& r)
+        { return r.leadQuest == q; }),
+            q);
 }

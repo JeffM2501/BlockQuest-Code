@@ -135,6 +135,9 @@ public:
     // checks; a visit target must be a stamp or a town type when either is given.
     void validate(const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::vector<std::string>& errors,
         const StampLibrary* stamps = nullptr, const TownDatabase* towns = nullptr) const;
+    // Stage 11: the factions quests name (requires_standing, reputation rewards) exist and have a
+    // reputation, and the tiers are standing tiers. loadGameContent and the Editor both use it.
+    void validateFactions(const FactionDatabase& factions, std::vector<std::string>& errors) const;
     // Every assets:/data/quests/*.json (none is fine). False with the first error.
     bool load(const vfs::Vfs& vfs, const ItemDatabase* items, const CombatDatabase* combat, const BlockRegistry* blocks, std::string* error,
         const StampLibrary* stamps = nullptr, const TownDatabase* towns = nullptr);

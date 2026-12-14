@@ -105,17 +105,11 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.item + " requires '" + e.needsTier + "', no standing tier");
             }
     }
-    for (const auto& q : content.quests.quests())
-        if (!q.requiresFaction.empty())
-        {
-            if (const FactionDef* f = content.factions.find(q.requiresFaction); !f || !f->reputation)
-                return fail("quest " + q.id + ": requires_standing names '" + q.requiresFaction + "', no faction with reputation");
-            if (content.factions.tierIndex(q.requiresTier) < 0) return fail("quest " + q.id + ": requires_standing tier '" + q.requiresTier + "' is no standing tier");
-        }
-    for (const auto& q : content.quests.quests())
-        for (const auto& [faction, delta] : q.reward.reputation)
-            if (const FactionDef* f = content.factions.find(faction); !f || !f->reputation)
-                return fail("quest " + q.id + ": reputation reward names '" + faction + "', no faction with reputation");
+    {
+        std::vector<std::string> errors;
+        content.quests.validateFactions(content.factions, errors);
+        if (!errors.empty()) return fail(errors.front());
+    }
     // NPC dialogue trees (docs/DIALOGUE.md).
     if (!content.dialogue.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);
     if (!content.rumors.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);

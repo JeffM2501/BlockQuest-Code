@@ -306,7 +306,7 @@ void EditorApp::dockNewWindows(unsigned dockspace)
 {
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
         {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
-        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Outfits", "Model"}};
+        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Quest chains", "Layers"}, {"Outfits", "Model"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -344,7 +344,7 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
-             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems"})
+             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }

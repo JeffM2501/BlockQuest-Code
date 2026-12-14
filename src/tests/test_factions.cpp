@@ -1611,3 +1611,124 @@ TEST_CASE("Artificers over the network: a voucher for rolled gear of the slot an
     }
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("Biome chain lairs over the network: the foe and its followers at the nearest place, again from the giver, and the kill (milestone 15)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_lairs";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27315, dir);
+        auto& a = h.addBot("Lair", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.questLog() && a.self().maxHealth > 0; }));
+        h.pumpUntil(0.5, []
+        { return false; });
+        script::ScriptHost& lua = *h.server->scripts();
+        lua.lua()["me"] = static_cast<double>(a.entityId());
+        sol::table out = lua.lua().create_table();
+        lua.lua()["out"] = out;
+        auto run = [&](const std::string& src)
+        {
+            const auto err = lua.runString("local G, O = _ENV, out\nlocal _ENV = setmetatable({}, {__index = function(_, k) local v = O[k] "
+                                           "if v ~= nil then return v end return G[k] end, __newindex = O})\n" +
+                    src,
+                "test");
+            CHECK_MESSAGE(!err, src << ": " << err.value_or(""));
+        };
+        auto said = [&](const char* text)
+        { return std::any_of(a.messages().begin(), a.messages().end(), [&](const std::string& m)
+          { return m.find(text) != std::string::npos; }); };
+        // How many living creatures of this id there are, and the first one (bq.entity tells the id).
+        auto findFoes = [&](const char* creature)
+        {
+            sol::table ids = lua.lua().create_table();
+            int i = 1;
+            for (net::NetId id : h.server->creatures()) ids[i++] = static_cast<double>(id);
+            lua.lua()["ids"] = ids;
+            lua.lua()["want"] = std::string(creature);
+            run("found, many = 0, 0 for _, id in ipairs(ids) do local e = bq.entity(id) if e and e.alive and e.creature == want then "
+                "many = many + 1 if found == 0 then found = id end end end");
+            return std::pair{static_cast<net::NetId>(out["found"].get<double>()), static_cast<size_t>(out["many"].get<double>())};
+        };
+        auto foeOf = [&](const char* creature)
+        { return findFoes(creature).first; };
+
+        // The first lair with a place of its kind near spawn (the world is the tests' fixed seed).
+        struct Lair
+        {
+            const char* quest;
+            const char* foe;
+            const char* giver;
+            std::vector<const char*> kinds;
+            size_t adds;
+        };
+        const std::vector<Lair> lairs = {{"the_ringleader", "bandit_ringleader", "village_reeve", {"camp_small"}, 2},
+            {"the_grey_mother", "grey_mother", "forester", {"wolf_den"}, 2}, {"the_hill_warlord", "hill_warlord", "hill_warden", {"outpost", "ruined_tower"}, 3},
+            {"the_sun_king", "sun_king", "desert_scout", {"shrine", "outpost"}, 3}, {"heart_of_winter", "winter_ogre", "snow_trapper", {"ruined_tower", "outpost"}, 3},
+            {"the_barrow_king", "barrow_king", "hold_thane", {"ruined_tower"}, 2}};
+        const Lair* lair = nullptr;
+        for (const auto& l : lairs)
+        {
+            for (const char* kind : l.kinds)
+            {
+                lua.lua()["kind"] = std::string(kind);
+                run("local p = bq.entity(me) n = 0 for _, pl in ipairs(bq.places(p.x, p.z, 1000, kind)) do if pl.distance >= 40 then n = n + 1 end end");
+                if (out["n"].get<double>() > 0) lair = &l;
+            }
+            if (lair) break;
+        }
+        REQUIRE_MESSAGE(lair, "no lair place within 1 km of spawn");
+        MESSAGE("lair quest near spawn: " << std::string(lair->quest));
+
+        // Taking the quest summons the foe, owned by the player, with its followers.
+        lua.lua()["Q"] = std::string(lair->quest);
+        run("given = bq.quests.give(me, Q)");
+        CHECK(out["given"].get<bool>());
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return foeOf(lair->foe) != 0; }));
+        CHECK(h.pumpUntil(3.0, [&]
+        { return said("the foe waits at"); }));
+        net::NetId foe = foeOf(lair->foe);
+        lua.lua()["foe"] = static_cast<double>(foe);
+        run("local e = bq.entity(foe) owner = e.summoner adds = #bq.summons(foe)");
+        CHECK(out["owner"].get<double>() == static_cast<double>(a.entityId()));
+        CHECK(out["adds"].get<double>() == static_cast<double>(lair->adds));
+        const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
+        const glm::vec3 at = h.server->combatantOf(foe)->position;
+        CHECK(std::hypot(at.x - me.x, at.z - me.z) >= 30.0f);
+
+        // Talking to the giver while it lives summons no second one.
+        const net::NetId giver = h.server->spawnCreature(lair->giver, me + glm::vec3(2.0f, 0.0f, 0.0f));
+        REQUIRE(giver);
+        REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(giver)}).ok);
+        h.pumpUntil(0.5, []
+        { return false; });
+        CHECK(findFoes(lair->foe).second == 1);
+
+        // Gone without the player: the giver brings it back.
+        run("bq.despawn(foe)");
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return foeOf(lair->foe) == 0; }));
+        REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(giver)}).ok);
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return foeOf(lair->foe) != 0; }));
+        foe = foeOf(lair->foe);
+
+        // The player's kill completes the objective (credit goes to those who fought it); the quest is then ready to hand in.
+        lua.lua()["foe"] = static_cast<double>(foe);
+        h.server->debugTeleport(a.entityId(), h.server->combatantOf(foe)->position + glm::vec3(3.0f, 1.0f, 0.0f));
+        h.pumpUntil(1.0, []
+        { return false; });
+        run("dealt = bq.damage(me, foe, 100000)");
+        CHECK(out["dealt"].get<double>() > 0);
+        CHECK(h.pumpUntil(5.0, [&]
+        {
+            run("status = bq.quests.status(me, Q)");
+            return out["status"].get<std::string>() == "ready";
+        }));
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}

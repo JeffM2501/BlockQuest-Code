@@ -106,7 +106,7 @@ pose the player's sockets sit where the Stage 3 attach points were (`head` at 1.
 | Models | In `assets/models/` |
 |---|---|
 | Player | `humanoid` |
-| Creatures | `bandit`, `bandit_archer`, `brute`, `skeleton`, `skeleton_archer`, `bone_mage`, `grave_acolyte`, `bone_warden` |
+| Creatures | `bandit`, `bandit_archer`, `brute`, `skeleton`, `skeleton_archer`, `bone_mage`, `grave_acolyte`, `bone_warden`; Stage 11's biome creatures (`dune_raider`, `sand_revenant`, `frost_ogre`, `barrow_king`, ...) reuse these models with their own appearance and `scale` |
 | NPCs | `trader_npc`, `keeper_npc`; town NPCs `merchant_npc`, `smith_npc`, `carpenter_npc`, `farmer_npc`, `enchanter_npc`, `priest_npc`, `guildmaster_npc`, `town_guard`; townsfolk `villager`, `villager_b` to `_d` (the `villager` builder, in four colourings) and `farmhand` (the `farmhand` builder: straw hat, apron) (from the `trader`, `keeper` and `town_guard` builders in `scripts/make_starter_models.py`, which take colours and optional apron, hat and pack) |
 | Stage 11 copies | `pilgrim` (a copy of `villager`), `bounty_hunter` (a copy of `town_guard`) and `artificer` (a copy of `smith_npc`), for the art agent to replace |
 | Dummies | `training_dummy`, `armored_dummy`, `warded_dummy`, `sparring_dummy` (own nodes: `base`, `post`, `torso`, `head`, `arm_l/r`) |

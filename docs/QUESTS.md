@@ -287,6 +287,49 @@ Bounty Hunter and pays gold, Bounty Hunters Guild standing (some also Townsfolk,
 Mages Guild) and an **Artificer's Voucher**, which an Artificer turns into a piece of gear
 ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)).
 
+### Biome chains
+
+Stage 11. Each biome has a chain of four quests (`assets/data/quests/biomes.json`), from the
+starting levels to the cap, given and handed in by a quest-giver who stands in that biome's
+towns. Each chapter requires the one before; all pay Townsfolk standing, some also Bounty Hunters
+Guild or Temple standing; the last asks you to kill a named foe and offers a choice of three
+rewards (gear for the level, the mountains' with a voucher too).
+
+| Biome | Chain | Giver (where) | Levels | Foe (where it waits) |
+|---|---|---|---|---|
+| plains | The Reeve's Troubles | Village Reeve (`stall_wardens`, walled towns and cities) | 1-4 | Rask the Ringleader (a bandit camp) |
+| forest | The Forester's Call | Forester (`stall_wardens`) | 4-7 | The Grey Mother (a wolf den) |
+| hills | The Hill Warden's Watch | Hill Warden (`stall_wardens`) | 7-10 | Gorm the Hill Warlord (an outpost or tower ruins) |
+| desert | Sands of the Sun | Desert Scout (`stall_scout`, desert towns) | 10-13 | The Sun King (a shrine or outpost) |
+| snow | The Long Winter | Trapper (`stall_trapper`, snow villages) | 13-16 | The Winter Ogre (tower ruins or an outpost) |
+| mountains | The Thane's Oath | Thane of the Hold (`hold_hall`, mountain holds) | 16-19 | The Barrow King (tower ruins) |
+
+The chapters before the last are kill, collect and visit objectives in the biome: its places
+(fields, shrines, dens, camps, outposts, tower ruins) and its creatures. The desert, snow and
+mountains got new ones for it, each on an existing model with its own look and level (Dune
+Raider and Archer, Sand Revenant, Sun Priest; Frost Wolf, Ice Revenant, Frost Ogre; Mountain
+Reaver and Archer, Crag Brute, Barrow Wight; and the Dire Wolf in the forest), roaming their
+biome (`biomes.json` `mobs`), with drops the chapters collect (Sun Sigil, Frost Pelt, Reaver's
+Token).
+
+**The foe:** `assets/scripts/quests/lairs.lua` summons it, with two or three followers, at the
+nearest place of its kind 40..1000 m from the player, when the quest is taken and again when the
+player talks to the giver while the quest is in the log and the foe isn't about (killed without
+them, a restart, or the player logged out: the foe is the player's summon and leaves with them).
+A message tells where: "The Ringleader: the foe waits at his camp, 340 m north-east of here." The
+objective is an ordinary kill of the foe's creature id, so a party shares it. With no such place
+near: "Nobody here knows where to look. Ask again in another town."
+
+A rumor in town points at each chain once the player is of its level.
+
+### Dungeon lead-ins
+
+The Warden Below (`assets/data/quests/crypt_leads.json`) leads into the crypt: **Whispers of the
+Warden** (level 6, the Mages Guild: find a crypt entrance, go down, lay two grave acolytes to
+rest), then **The Warden's Fall** (level 8, the Temple: destroy the Bone Warden in the deepest
+vault; a pick of a Lifedrinker rune, grave iron or rubies). A rumor leads to the first. The
+Guard's Watch (Into the Crypt) is the other way in.
+
 ## The rules
 
 - **Offered** when you are at least the quest's level, every quest it `requires` is done, it isn't
@@ -382,6 +425,6 @@ contracts came in Stage 11.
 
 | File | Covers |
 |---|---|
-| `test_factions.cpp` | Stage 11 milestone 12, over ENet: a board posts 3..5 of six contracts, the same each time; one not posted is refused; one handed in to a Bounty Hunter pays a voucher and leaves the board for that player until a later rotation, also after a restart; later rotations post others and the contract can be taken again. Milestone 11, over ENet: `bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places` and their refusals; a passive pilgrim is attacked, walks where it's sent and never fights; what a removed creature summoned leaves; `bq.quests.fail`; an unowned ward removes itself; an escort with an ambush advances on arrival; a killed ward fails the quest with the reason; abandoning removes the ward; a defence advances once its wave is beaten. Milestone 10: handing in without a pick or with a wrong one is refused and the pick arrives in the bag; a 2-second quest fails, leaves the log undone and can be taken again. Organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
-| `test_quests.cpp` | Stage 11: bounty contracts (repeatable, the two refusals, the log's record of rotations, saving and junk) and the shipped board, contracts, Bounty Hunter and guild halls; the shipped Pilgrim's Way (an escort and a defence, the chain, the passive pilgrim); `choose_one` (items and gear, the reward line, each refusal), time limits (the clock, failing, saved and loaded, the wire), chains (chapters, each refusal) and the shipped Guard's Watch. Before: the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
+| `test_factions.cpp` | Stage 11 milestone 15, over ENet: taking a biome chain's last quest summons its foe, owned by the player, with its followers, 30 m or more away at the nearest place of its kind; talking to the giver doesn't summon a second, and brings it back once it's gone; the player's kill makes the quest ready. Milestone 12, over ENet: a board posts 3..5 of six contracts, the same each time; one not posted is refused; one handed in to a Bounty Hunter pays a voucher and leaves the board for that player until a later rotation, also after a restart; later rotations post others and the contract can be taken again. Milestone 11, over ENet: `bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places` and their refusals; a passive pilgrim is attacked, walks where it's sent and never fights; what a removed creature summoned leaves; `bq.quests.fail`; an unowned ward removes itself; an escort with an ambush advances on arrival; a killed ward fails the quest with the reason; abandoning removes the ward; a defence advances once its wave is beaten. Milestone 10: handing in without a pick or with a wrong one is refused and the pick arrives in the bag; a 2-second quest fails, leaves the log undone and can be taken again. Organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
+| `test_quests.cpp` | Stage 11: the six biome chains (four chapters each, giver and turn-in, rising levels, each requiring the one before, standing in every reward, kill targets that roam the biome, a last chapter killing the foe the lair script names, three choices), each giver at an anchor in a part its biome's town types place, levels 1 to 19, the crypt's lead-ins and a rumor for each; bounty contracts (repeatable, the two refusals, the log's record of rotations, saving and junk) and the shipped board, contracts, Bounty Hunter and guild halls; the shipped Pilgrim's Way (an escort and a defence, the chain, the passive pilgrim); `choose_one` (items and gear, the reward line, each refusal), time limits (the clock, failing, saved and loaded, the wire), chains (chapters, each refusal) and the shipped Guard's Watch. Before: the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
 | `test_quest_loopback.cpp` | over ENet: talk to an NPC, accept, a `talk` objective, hand in for gold and items, not twice; read an item for a quest, abandon, take it again and deliver it; out of range and wrong-giver requests refused. Standing in a POI completes a visit to its kind and not another, and counts once toward a visit of two; every `bq.quests` function, and its errors; a gear reward arrives in the bag as built, with a uid. In a party of two with a third player beside them: a talk and a shared script step count for the partner, an unshared one and a `"party": false` talk don't, and the outsider gets nothing |
