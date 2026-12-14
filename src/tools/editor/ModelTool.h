@@ -9,6 +9,7 @@
 
 #include <map>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 namespace bq::editor
@@ -53,8 +54,13 @@ private:
     void drawSockets(EditorContext& ctx);
     void drawSets(EditorContext& ctx);
     void drawModelPanel(EditorContext& ctx);
+    void drawOutfits(EditorContext& ctx);
     void drawTextures(EditorContext& ctx);
     void drawPainter(EditorContext& ctx);
+    void rebuildOutfit(EditorContext& ctx);
+    void syncOutfitForModel(const EditorContext& ctx, const std::filesystem::path& file);
+    void loadRefBody(const EditorContext& ctx);
+    void evaluateEditedModel(const model::Model& m, std::vector<glm::mat4>& outMats) const;
     void shortcuts(EditorContext& ctx);
     void movePivot(const glm::vec3& localDelta);
     void copyNode(EditorContext& ctx, i32 idx);
@@ -72,8 +78,35 @@ private:
     {
         std::string file;
         model::Model model;
+        std::string socket;
+        u32 primaryOverride = 0;
+        u32 accentOverride = 0;
+        u32 materialOverride = 0;
     };
     std::map<std::string, GearPreview> m_gear; // socket name -> model shown on it
+    std::vector<GearPreview> m_wear;           // bone-bound / CLI wearable previews (--wear)
+    std::string m_pendingWear;
+
+    // Interactive outfit preview (hair, accessories, armor & equipment presets on the edited model).
+    bool m_showOutfit = false;
+    bool m_outfitDirty = true;
+    bool m_outfitInit = false;
+    bool m_outfitSyncPending = false;
+    model::CharacterLook m_outfitLook;
+    int m_outfitPreset = 0;
+    int m_outfitMob = -1;
+    u32 m_outfitSeed = 1;
+    std::vector<GearPreview> m_outfitWear;
+    std::unordered_map<std::string, model::Model> m_wearCache;
+
+    // Reference body preview (shown underneath when editing hair, accessories, or armor).
+    bool m_showRefBody = false;
+    bool m_refBodyDirty = false;
+    bool m_refBodyValid = false;
+    std::string m_refBodyFile = "humanoid.bqmodel";
+    std::string m_refSocket;
+    model::Model m_refBody;
+    std::vector<glm::mat4> m_refBodyMats;
     char m_nameBuf[64] = {};
     i32 m_nameFor = -1;
     glm::vec3 m_euler{0.0f};

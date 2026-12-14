@@ -169,6 +169,10 @@ void ClientApp::applyLocalLook(const model::CharacterLook& look)
             static_cast<i32>(clean.complexion), static_cast<i32>(clean.marking), static_cast<i32>(clean.eyes),
             static_cast<i32>(clean.brows), static_cast<i32>(clean.mouth), static_cast<i32>(clean.facialHair),
             static_cast<i32>(clean.hair), static_cast<i32>(clean.accessory), static_cast<i32>(clean.accessory2),
+            static_cast<i32>(clean.bodyType), static_cast<i32>(clean.primaryColor), static_cast<i32>(clean.secondaryColor),
+            static_cast<i32>(clean.headgear), static_cast<i32>(clean.top), static_cast<i32>(clean.hands),
+            static_cast<i32>(clean.waist), static_cast<i32>(clean.legs), static_cast<i32>(clean.feet),
+            static_cast<i32>(clean.back), static_cast<i32>(clean.mainHand), static_cast<i32>(clean.offHand),
         };
         sendAction(net::ActionKind::SetLook, ints, {});
     }
@@ -178,7 +182,7 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
     const net::EntityAppearance* look, u32 tint, std::span<const u8> only, const model::CharacterLook* charLook)
 {
     const model::Model& body = *ea.anim.model();
-    if (m_modelDraw.draws.size() + body.nodes.size() + 48 > kMaxModelInstances) return false;
+    if (m_modelDraw.draws.size() + body.nodes.size() + 128 > kMaxModelInstances) return false;
     const auto& mats = ea.anim.matrices();
     const model::ModelAtlas* atlas = m_modelAtlas ? &*m_modelAtlas : nullptr;
     std::span<const model::FaceOverride> overrides;
@@ -188,8 +192,52 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
         overrides = m_faceOverridesScratch;
     }
     model::appendModel(m_modelDraw, body, mats, world, slots, atlas, tint, only, overrides);
+
+    u32 equippedGearMask = 0;
+    if (look)
+        for (const auto& s : look->slots)
+            if (s.slot < 32 && !s.parts.empty()) equippedGearMask |= (1u << s.slot);
+
+    std::vector<glm::mat4> boundMats;
+    std::vector<u8> boundOnly;
+    auto drawAttachment = [&](const model::Model& pm, const std::string& socketName, const std::array<u32, model::kMaterialSlotCount>& colors)
+    {
+        if (m_modelDraw.draws.size() + pm.nodes.size() > kMaxModelInstances) return;
+        if (model::evaluateBound(pm, body, mats, boundMats, only, only.empty() ? nullptr : &boundOnly))
+        {
+            model::appendModel(m_modelDraw, pm, boundMats, world, colors, atlas, tint,
+                only.empty() ? std::span<const u8>{} : std::span<const u8>(boundOnly));
+            return;
+        }
+        if (socketName.empty()) return;
+        const model::Socket* socket = body.findSocket(socketName);
+        if (!socket) return;
+        if (!only.empty() && (socket->node < 0 || static_cast<size_t>(socket->node) >= only.size() || !only[static_cast<size_t>(socket->node)]))
+            return;
+        auto [pit, fresh] = m_partMats.try_emplace(&pm);
+        if (fresh) model::evaluate(pm, nullptr, pit->second);
+        model::appendModel(m_modelDraw, pm, pit->second, world * model::socketMatrix(*socket, mats), colors, atlas, tint);
+    };
+
+    if (charLook && !m_content.appearance.empty())
+    {
+        std::vector<model::ResolvedWearable> wearables;
+        m_content.appearance.resolveWearables(*charLook, equippedGearMask, wearables);
+        for (const auto& w : wearables)
+        {
+            const model::Model* wm = m_models->model(w.modelId);
+            if (!wm) continue;
+            auto colors = wm->slotColors;
+            if (w.skinColor) colors[static_cast<size_t>(model::MaterialSlot::Skin)] = w.skinColor;
+            if (w.primaryColor) colors[static_cast<size_t>(model::MaterialSlot::Primary)] = w.primaryColor;
+            if (w.accentColor) colors[static_cast<size_t>(model::MaterialSlot::Accent)] = w.accentColor;
+            if (w.materialColor) colors[static_cast<size_t>(model::MaterialSlot::Material)] = w.materialColor;
+            drawAttachment(*wm, w.socket, colors);
+        }
+    }
+
     if (!look) return true;
-    // Gear parts on the body's sockets, in the crafted material's colour.
+    // Gear parts on the body's bones or sockets, in the crafted material's colour.
     const ItemDatabase& db = m_content.items;
     for (const auto& slot : look->slots)
     {
@@ -200,15 +248,11 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
             const MaterialDef* mat = db.materialByHash(part.material);
             if (!pd || !mat || pd->model.empty()) continue;
             const model::Model* pm = m_models->model(pd->model);
-            const model::Socket* socket = pm ? body.findSocket(pd->socket) : nullptr;
-            if (!socket) continue;
-            if (!only.empty() && (socket->node >= only.size() || !only[socket->node])) continue;
-            auto [pit, fresh] = m_partMats.try_emplace(pm);
-            if (fresh) model::evaluate(*pm, nullptr, pit->second); // parts don't animate: their rest pose
-            const std::vector<glm::mat4>& partMats = pit->second;
+            if (!pm) continue;
             auto colors = pm->slotColors;
+            colors[static_cast<size_t>(model::MaterialSlot::Skin)] = slots[static_cast<size_t>(model::MaterialSlot::Skin)];
             colors[static_cast<size_t>(model::MaterialSlot::Material)] = scaleColor(mat->color, glow);
-            model::appendModel(m_modelDraw, *pm, partMats, world * model::socketMatrix(*socket, mats), colors, atlas, tint);
+            drawAttachment(*pm, pd->socket, colors);
         }
     }
     return true;
@@ -241,9 +285,17 @@ void ClientApp::appendFirstPerson(FrameView& view)
     const net::EntityAppearance* look = nullptr;
     if (m_online && m_net.welcome())
         if (auto a = m_game.appearances.find(m_net.welcome()->entityId); a != m_game.appearances.end()) look = &a->second;
+    const model::CharacterLook* selfLook = (look && look->look) ? &*look->look : (m_localLook ? &*m_localLook : nullptr);
     auto slots = body.slotColors;
-    slots[static_cast<size_t>(model::MaterialSlot::Primary)] = sim::playerColorFor(m_playerName);
-    appendModelAvatar(ea, w, slots, look, 0xFFFFFFFFu, m_firstPersonMask);
+    if (selfLook)
+    {
+        slots[static_cast<size_t>(model::MaterialSlot::Skin)] = selfLook->skinColor | 0xFFu;
+        slots[static_cast<size_t>(model::MaterialSlot::Primary)] = selfLook->primaryColor | 0xFFu;
+        slots[static_cast<size_t>(model::MaterialSlot::Accent)] = selfLook->secondaryColor | 0xFFu;
+    }
+    else
+        slots[static_cast<size_t>(model::MaterialSlot::Primary)] = sim::playerColorFor(m_playerName);
+    appendModelAvatar(ea, w, slots, look, 0xFFFFFFFFu, m_firstPersonMask, selfLook);
 }
 
 void ClientApp::animateCast(const net::CastEvent& e, const AbilityDef* a)
@@ -305,8 +357,11 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
     if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 2048);
     if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
-    const model::Model* body = m_models->model(m_content.config.playerModel);
+    const std::string bodyModelId = m_content.appearance.resolveBodyModel(look, m_content.config.playerModel);
+    const model::Model* body = m_models->model(bodyModelId);
     if (!body) return {};
+    std::vector<glm::mat4> bodyMats;
+    model::evaluate(*body, nullptr, bodyMats);
     // The head and whatever hangs from it.
     std::vector<u8> only(body->nodes.size(), 0);
     for (size_t i = 0; i < body->nodes.size(); ++i)
@@ -322,13 +377,59 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
     for (size_t i = 0; i < stacks.size(); ++i)
         if (model::compositeLayers(stacks[i].ops, m_layerLib, model::kCompositeTexSize, pixels[i]))
             faces.push_back({stacks[i].nodeName, stacks[i].face, pixels[i].data(), model::kCompositeTexSize});
-    model::IconPart part;
-    part.model = body;
-    part.slotColors = body->slotColors;
-    part.faceImages = faces;
-    part.only = only;
+
+    std::vector<model::ResolvedWearable> wearables;
+    m_content.appearance.resolveWearables(look, 0u, wearables);
+    std::vector<std::vector<glm::mat4>> wearMats(wearables.size());
+    std::vector<std::vector<u8>> wearMasks(wearables.size());
+
+    std::vector<model::IconPart> iconParts;
+    iconParts.reserve(1 + wearables.size());
+    model::IconPart basePart;
+    basePart.model = body;
+    basePart.slotColors = body->slotColors;
+    basePart.slotColors[static_cast<size_t>(model::MaterialSlot::Skin)] = look.skinColor | 0xFFu;
+    basePart.slotColors[static_cast<size_t>(model::MaterialSlot::Primary)] = look.primaryColor | 0xFFu;
+    basePart.slotColors[static_cast<size_t>(model::MaterialSlot::Accent)] = look.secondaryColor | 0xFFu;
+    basePart.faceImages = faces;
+    basePart.only = only;
+    basePart.matrices = bodyMats;
+    iconParts.push_back(basePart);
+
+    for (size_t i = 0; i < wearables.size(); ++i)
+    {
+        const auto& w = wearables[i];
+        const model::Model* wm = m_models->model(w.modelId);
+        if (!wm) continue;
+        model::IconPart wp;
+        wp.model = wm;
+        wp.slotColors = wm->slotColors;
+        if (w.skinColor) wp.slotColors[static_cast<size_t>(model::MaterialSlot::Skin)] = w.skinColor;
+        if (w.primaryColor) wp.slotColors[static_cast<size_t>(model::MaterialSlot::Primary)] = w.primaryColor;
+        if (w.accentColor) wp.slotColors[static_cast<size_t>(model::MaterialSlot::Accent)] = w.accentColor;
+        if (w.materialColor) wp.slotColors[static_cast<size_t>(model::MaterialSlot::Material)] = w.materialColor;
+        if (model::evaluateBound(*wm, *body, bodyMats, wearMats[i], only, &wearMasks[i]))
+        {
+            bool anyHead = false;
+            for (size_t ni = 0; ni < wm->nodes.size() && ni < wearMasks[i].size(); ++ni)
+                if (wearMasks[i][ni] && wm->nodes[ni].primitive != model::Primitive::None) anyHead = true;
+            if (!anyHead) continue;
+            wp.only = wearMasks[i];
+            wp.matrices = wearMats[i];
+            iconParts.push_back(wp);
+        }
+        else if (w.socket == "head")
+        {
+            if (const model::Socket* s = body->findSocket("head"))
+            {
+                wp.world = model::socketMatrix(*s, bodyMats);
+                iconParts.push_back(wp);
+            }
+        }
+    }
+
     constexpr i32 kPortraitSize = 128;
-    const auto image = model::renderModelIcon(std::span<const model::IconPart>(&part, 1), kPortraitSize, model::IconView::Portrait,
+    const auto image = model::renderModelIcon(iconParts, kPortraitSize, model::IconView::Portrait,
         m_modelAtlas ? &*m_modelAtlas : nullptr);
     if (image.empty() || !m_ui.setImagePixels("char_portrait", kPortraitSize, kPortraitSize, image.data())) return {};
     return "char_portrait";

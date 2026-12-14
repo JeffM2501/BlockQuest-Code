@@ -152,6 +152,7 @@ void ModelTool::resetSelection()
     m_boundsValid = false;
     m_boundsNode = -1;
     m_gear.clear();
+    m_wear.clear();
 }
 
 void ModelTool::applyOptions(const CommandLine& cli)
@@ -161,6 +162,7 @@ void ModelTool::applyOptions(const CommandLine& cli)
         selected = doc.state().findNode(*name);
         selectedSocket = -1;
     }
+    if (auto wear = cli.get("wear")) m_pendingWear = *wear;
 }
 
 void ModelTool::newDocument()
@@ -168,6 +170,16 @@ void ModelTool::newDocument()
     doc.newModel();
     path.clear();
     resetSelection();
+    m_showOutfit = false;
+    m_outfitWear.clear();
+    m_outfitDirty = true;
+    m_outfitSyncPending = false;
+    m_outfitPreset = 0;
+    m_outfitMob = -1;
+    m_showRefBody = false;
+    m_refBodyValid = false;
+    m_refBodyDirty = false;
+    m_refSocket.clear();
 }
 
 std::string ModelTool::openFile(const std::filesystem::path& file)
@@ -177,6 +189,9 @@ std::string ModelTool::openFile(const std::filesystem::path& file)
     if (auto err = doc.open(bytes); !err.empty()) return err;
     path = file;
     resetSelection();
+    m_outfitWear.clear();
+    m_outfitDirty = true;
+    m_outfitSyncPending = true;
     return {};
 }
 
@@ -191,10 +206,20 @@ std::string ModelTool::saveFile(const std::filesystem::path& file)
 
 bool ModelTool::focusBounds(glm::vec3& lo, glm::vec3& hi) const
 {
-    model::Model m = doc.state();
-    model::computeBounds(m);
-    lo = m.boundsMin;
-    hi = m.boundsMax;
+    if (m_showRefBody && m_refBodyValid)
+    {
+        model::Model rb = m_refBody;
+        model::computeBounds(rb);
+        lo = rb.boundsMin;
+        hi = rb.boundsMax;
+    }
+    else
+    {
+        model::Model m = doc.state();
+        model::computeBounds(m);
+        lo = m.boundsMin;
+        hi = m.boundsMax;
+    }
     if (glm::length(hi - lo) < 0.1f)
     {
         lo -= glm::vec3(0.5f);
@@ -220,7 +245,7 @@ std::vector<std::string> ModelTool::modelFiles(const EditorContext& ctx) const
 i32 ModelTool::pickNode(glm::vec3 origin, glm::vec3 dir) const
 {
     std::vector<glm::mat4> mats;
-    model::evaluate(doc.state(), nullptr, mats);
+    evaluateEditedModel(doc.state(), mats);
     return model::pickPrimitive(doc.state(), mats, origin, dir);
 }
 
@@ -314,7 +339,7 @@ void ModelTool::frameNode(EditorContext& ctx, i32 idx) const
     const auto& m = doc.state();
     if (idx < 0 || idx >= static_cast<i32>(m.nodes.size())) return;
     std::vector<glm::mat4> mats;
-    model::evaluate(m, nullptr, mats);
+    evaluateEditedModel(m, mats);
 
     bool any = false;
     glm::vec3 lo(0.0f), hi(0.0f);
@@ -401,19 +426,105 @@ void ModelTool::shortcuts(EditorContext& ctx)
 
 void ModelTool::buildScene(EditorContext& ctx, client::FrameView& view)
 {
+    if (!m_pendingWear.empty() && ctx.assets)
+    {
+        auto parseHex = [](std::string_view s) -> u32
+        {
+            if (!s.empty() && s.front() == '#') s.remove_prefix(1);
+            if (s.size() != 6) return 0u;
+            u32 v = 0;
+            for (char c : s)
+            {
+                v <<= 4;
+                if (c >= '0' && c <= '9') v |= static_cast<u32>(c - '0');
+                else if (c >= 'a' && c <= 'f') v |= static_cast<u32>(c - 'a' + 10);
+                else if (c >= 'A' && c <= 'F') v |= static_cast<u32>(c - 'A' + 10);
+                else return 0u;
+            }
+            return (v << 8) | 0xFFu;
+        };
+        const std::string spec = std::exchange(m_pendingWear, {});
+        size_t pos = 0;
+        while (pos < spec.size())
+        {
+            const size_t comma = spec.find(',', pos);
+            std::string item = spec.substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+            pos = comma == std::string::npos ? spec.size() : comma + 1;
+            if (item.empty()) continue;
+            GearPreview gp;
+            if (const auto colon = item.find(':'); colon != std::string::npos)
+            {
+                gp.socket = item.substr(0, colon);
+                item = item.substr(colon + 1);
+            }
+            if (const auto hash = item.find('#'); hash != std::string::npos)
+            {
+                const std::string colors = item.substr(hash + 1);
+                item = item.substr(0, hash);
+                if (const auto slash = colors.find('/'); slash != std::string::npos)
+                {
+                    gp.primaryOverride = parseHex(colors.substr(0, slash));
+                    gp.accentOverride = parseHex(colors.substr(slash + 1));
+                }
+                else
+                    gp.primaryOverride = parseHex(colors);
+            }
+            if (!item.ends_with(".bqmodel")) item += ".bqmodel";
+            std::vector<u8> bytes;
+            if (readFileBytes(ctx.assets->paths.assetsRoot / "models" / item, bytes))
+                if (auto r = model::readModel(bytes); r.model)
+                {
+                    gp.file = item;
+                    gp.model = std::move(*r.model);
+                    m_wear.push_back(std::move(gp));
+                }
+        }
+    }
+
+    if (m_outfitSyncPending && ctx.content)
+    {
+        syncOutfitForModel(ctx, path);
+        m_outfitSyncPending = false;
+    }
+    if (m_showRefBody && m_refBodyDirty) loadRefBody(ctx);
+
     const auto& m = doc.state();
     m_draw.clear();
     std::vector<glm::mat4> mats;
-    model::evaluate(m, nullptr, mats);
+    evaluateEditedModel(m, mats);
     const model::ModelAtlas* atlas = ctx.textures ? &ctx.textures->atlas : nullptr;
+    if (m_showRefBody && m_refBodyValid)
+        model::appendModel(m_draw, m_refBody, m_refBodyMats, glm::mat4(1.0f), m_refBody.slotColors, atlas);
     model::appendModel(m_draw, m, mats, glm::mat4(1.0f), m.slotColors, atlas);
-    for (const auto& [socketName, gear] : m_gear)
-        if (const auto* s = m.findSocket(socketName))
+
+    const model::Model& wearHost = (m_showRefBody && m_refBodyValid) ? m_refBody : m;
+    const std::vector<glm::mat4>& wearHostMats = (m_showRefBody && m_refBodyValid) ? m_refBodyMats : mats;
+    auto drawGear = [&](const model::Model& host, const std::vector<glm::mat4>& hostMats, const std::string& socketName, const GearPreview& gear)
+    {
+        auto colors = gear.model.slotColors;
+        colors[static_cast<size_t>(model::MaterialSlot::Skin)] = host.slotColors[static_cast<size_t>(model::MaterialSlot::Skin)];
+        if (gear.primaryOverride) colors[static_cast<size_t>(model::MaterialSlot::Primary)] = gear.primaryOverride;
+        if (gear.accentOverride) colors[static_cast<size_t>(model::MaterialSlot::Accent)] = gear.accentOverride;
+        if (gear.materialOverride) colors[static_cast<size_t>(model::MaterialSlot::Material)] = gear.materialOverride;
+        std::vector<glm::mat4> gm;
+        if (model::evaluateBound(gear.model, host, hostMats, gm))
         {
-            std::vector<glm::mat4> gm;
-            model::evaluate(gear.model, nullptr, gm);
-            model::appendModel(m_draw, gear.model, gm, model::socketMatrix(*s, mats), gear.model.slotColors, atlas);
+            model::appendModel(m_draw, gear.model, gm, glm::mat4(1.0f), colors, atlas);
+            return;
         }
+        if (const auto* s = socketName.empty() ? nullptr : host.findSocket(socketName))
+        {
+            model::evaluate(gear.model, nullptr, gm);
+            model::appendModel(m_draw, gear.model, gm, model::socketMatrix(*s, hostMats), colors, atlas);
+        }
+    };
+    if (m_showOutfit)
+    {
+        if (m_outfitDirty) rebuildOutfit(ctx);
+        for (const auto& gear : m_outfitWear) drawGear(wearHost, wearHostMats, gear.socket, gear);
+    }
+    for (const auto& [socketName, gear] : m_gear) drawGear(m, mats, socketName, gear);
+    for (const auto& gear : m_wear) drawGear(m, mats, gear.socket, gear);
     view.models = &m_draw;
 }
 
@@ -576,7 +687,7 @@ void ModelTool::drawViewport(EditorContext& ctx)
     if (selectedSocket >= static_cast<int>(m.sockets.size())) selectedSocket = -1;
     if (m_renamingNode >= static_cast<i32>(m.nodes.size())) m_renamingNode = -1;
     std::vector<glm::mat4> mats;
-    model::evaluate(m, nullptr, mats);
+    evaluateEditedModel(m, mats);
 
     if (m_showHeight)
     {
@@ -738,6 +849,7 @@ void ModelTool::drawPanels(EditorContext& ctx)
     drawSockets(ctx);
     drawSets(ctx);
     drawModelPanel(ctx);
+    drawOutfits(ctx);
     drawTextures(ctx);
     drawPainter(ctx);
 }
@@ -1483,6 +1595,477 @@ void ModelTool::drawModelPanel(EditorContext&)
         {
             ImGui::SeparatorText("Textures used");
             for (const auto& t : m.textures) ImGui::BulletText("%s", t.c_str());
+        }
+    }
+    ImGui::End();
+}
+
+void ModelTool::loadRefBody(const EditorContext& ctx)
+{
+    m_refBodyDirty = false;
+    m_refBodyValid = false;
+    m_refBodyMats.clear();
+    if (!m_showRefBody || m_refBodyFile.empty() || !ctx.assets) return;
+    std::vector<u8> bytes;
+    if (!readFileBytes(ctx.assets->paths.assetsRoot / "models" / m_refBodyFile, bytes)) return;
+    if (auto r = model::readModel(bytes); r.model)
+    {
+        m_refBody = std::move(*r.model);
+        model::evaluate(m_refBody, nullptr, m_refBodyMats);
+        m_refBodyValid = true;
+    }
+}
+
+void ModelTool::evaluateEditedModel(const model::Model& m, std::vector<glm::mat4>& outMats) const
+{
+    if (m_showRefBody && m_refBodyValid)
+    {
+        if (model::evaluateBound(m, m_refBody, m_refBodyMats, outMats)) return;
+        if (!m_refSocket.empty())
+        {
+            if (const auto* s = m_refBody.findSocket(m_refSocket))
+            {
+                model::evaluate(m, nullptr, outMats);
+                const glm::mat4 sm = model::socketMatrix(*s, m_refBodyMats);
+                for (auto& mat : outMats) mat = sm * mat;
+                return;
+            }
+        }
+    }
+    model::evaluate(m, nullptr, outMats);
+}
+
+void ModelTool::syncOutfitForModel(const EditorContext& ctx, const std::filesystem::path& file)
+{
+    if (!ctx.content || ctx.content->appearance.empty()) return;
+    const auto& cat = ctx.content->appearance;
+    if (!m_outfitInit)
+    {
+        m_outfitLook = cat.defaultLook("humanoid");
+        m_outfitInit = true;
+    }
+
+    // Detect if the opened file is a hair, accessory, or wearable item so we can show a body underneath.
+    m_showRefBody = false;
+    m_refBodyValid = false;
+    m_refBodyDirty = false;
+    m_refSocket.clear();
+    if (ctx.assets && !file.empty())
+    {
+        std::error_code ec;
+        const std::string rel = std::filesystem::relative(file, ctx.assets->paths.assetsRoot / "models", ec).generic_string();
+        std::string relNoExt = rel;
+        if (relNoExt.ends_with(".bqmodel")) relNoExt.resize(relNoExt.size() - 8);
+
+        std::string matchedSpecies;
+        bool matchedFemale = false;
+        std::string matchedSocket;
+        for (const auto& sp : cat.allSpecies())
+        {
+            auto checkList = [&](const std::vector<model::LayerPartDef>& list)
+            {
+                for (const auto& p : list)
+                {
+                    if (!p.model.empty() && p.model == relNoExt)
+                    {
+                        if (matchedSpecies.empty())
+                        {
+                            matchedSpecies = sp.id;
+                            matchedSocket = p.socket;
+                        }
+                        return true;
+                    }
+                    if (!p.femaleModel.empty() && p.femaleModel == relNoExt)
+                    {
+                        matchedSpecies = sp.id;
+                        matchedFemale = true;
+                        matchedSocket = p.socket;
+                        return true;
+                    }
+                }
+                return false;
+            };
+            for (const auto* list : {&sp.hair, &sp.facialHair, &sp.accessory, &sp.headgear, &sp.top, &sp.hands, &sp.waist, &sp.legs, &sp.feet, &sp.back,
+                     &sp.mainHand, &sp.offHand})
+            {
+                if (checkList(*list) && sp.id == "humanoid") break;
+            }
+        }
+
+        const bool inWearFolder = rel.starts_with("hair/") || rel.starts_with("wearables/");
+        if (!matchedSpecies.empty() || inWearFolder)
+        {
+            m_showRefBody = true;
+            m_refBodyDirty = true;
+            m_refSocket = matchedSocket;
+            const std::string stem = file.stem().string();
+            if (matchedFemale || stem.ends_with("_f")) m_refBodyFile = "humanoid_female.bqmodel";
+            else if (matchedSpecies == "skeleton" || (matchedSpecies.empty() && (stem.find("skeleton") != std::string::npos || stem.find("warden") != std::string::npos)))
+                m_refBodyFile = "skeleton.bqmodel";
+            else if (matchedSpecies == "brute") m_refBodyFile = "brute.bqmodel";
+            else m_refBodyFile = "humanoid.bqmodel";
+        }
+    }
+
+    const std::string stem = file.stem().string();
+    std::string targetSpecies;
+    std::string targetBody;
+    if (stem == "humanoid_female")
+    {
+        targetSpecies = "humanoid";
+        targetBody = "female";
+    }
+    else if (stem == "humanoid")
+    {
+        targetSpecies = "humanoid";
+        targetBody = "male";
+    }
+    else if (cat.species(stem) != nullptr)
+    {
+        targetSpecies = stem;
+    }
+
+    if (!targetSpecies.empty())
+    {
+        const u32 spHash = model::hashAppearanceId(targetSpecies);
+        if (m_outfitLook.species != spHash)
+        {
+            m_outfitLook = cat.defaultLook(targetSpecies);
+            m_outfitPreset = 0;
+            m_outfitMob = -1;
+        }
+        if (!targetBody.empty()) m_outfitLook.bodyType = model::hashAppearanceId(targetBody);
+        m_outfitLook = cat.sanitize(m_outfitLook);
+    }
+    m_outfitDirty = true;
+}
+
+void ModelTool::rebuildOutfit(EditorContext& ctx)
+{
+    m_outfitWear.clear();
+    m_outfitDirty = false;
+    if (!m_showOutfit || !ctx.content || !ctx.assets || ctx.content->appearance.empty()) return;
+
+    std::vector<model::ResolvedWearable> resolved;
+    ctx.content->appearance.resolveWearables(m_outfitLook, 0u, resolved);
+    for (const auto& w : resolved)
+    {
+        if (w.modelId.empty()) continue;
+        auto it = m_wearCache.find(w.modelId);
+        if (it == m_wearCache.end())
+        {
+            std::vector<u8> bytes;
+            const auto fullPath = ctx.assets->paths.assetsRoot / "models" / (w.modelId + ".bqmodel");
+            if (!readFileBytes(fullPath, bytes)) continue;
+            auto r = model::readModel(bytes);
+            if (!r.model) continue;
+            it = m_wearCache.emplace(w.modelId, std::move(*r.model)).first;
+        }
+        GearPreview gp;
+        gp.file = w.modelId + ".bqmodel";
+        gp.model = it->second;
+        gp.socket = w.socket;
+        gp.primaryOverride = w.primaryColor;
+        gp.accentOverride = w.accentColor;
+        gp.materialOverride = w.materialColor;
+        m_outfitWear.push_back(std::move(gp));
+    }
+}
+
+void ModelTool::drawOutfits(EditorContext& ctx)
+{
+    if (ImGui::Begin("Outfits"))
+    {
+        if (!ctx.content || ctx.content->appearance.empty())
+        {
+            ImGui::TextDisabled("Appearance catalog not loaded.");
+            ImGui::End();
+            return;
+        }
+        const auto& cat = ctx.content->appearance;
+        if (!m_outfitInit)
+        {
+            m_outfitLook = cat.defaultLook("humanoid");
+            m_outfitInit = true;
+        }
+        if (m_outfitSyncPending)
+        {
+            syncOutfitForModel(ctx, path);
+            m_outfitSyncPending = false;
+        }
+
+        ImGui::SeparatorText("Reference body (underneath)");
+        if (ImGui::Checkbox("Show reference body", &m_showRefBody)) m_refBodyDirty = true;
+        if (m_showRefBody)
+        {
+            if (m_refBodyDirty) loadRefBody(ctx);
+            if (ImGui::BeginCombo("Body model", m_refBodyFile.empty() ? "(none)" : m_refBodyFile.c_str()))
+            {
+                for (const auto& f : modelFiles(ctx))
+                {
+                    if (f.find('/') != std::string::npos) continue;
+                    if (ImGui::Selectable(f.c_str(), f == m_refBodyFile))
+                    {
+                        m_refBodyFile = f;
+                        m_refBodyDirty = true;
+                    }
+                }
+                ImGui::EndCombo();
+            }
+            std::vector<glm::mat4> tmpMats;
+            const bool isBound = m_refBodyValid && model::evaluateBound(doc.state(), m_refBody, m_refBodyMats, tmpMats);
+            if (isBound)
+            {
+                ImGui::TextDisabled("Attached to matching body bones.");
+            }
+            else if (m_refBodyValid)
+            {
+                if (ImGui::BeginCombo("Attach socket", m_refSocket.empty() ? "(none / origin)" : m_refSocket.c_str()))
+                {
+                    if (ImGui::Selectable("(none / origin)", m_refSocket.empty())) m_refSocket.clear();
+                    for (const auto& s : m_refBody.sockets)
+                        if (ImGui::Selectable(s.name.c_str(), s.name == m_refSocket)) m_refSocket = s.name;
+                    ImGui::EndCombo();
+                }
+            }
+        }
+
+        ImGui::SeparatorText("Wear on body");
+        if (ImGui::Checkbox("Show outfit", &m_showOutfit)) m_outfitDirty = true;
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Clear"))
+        {
+            const u32 sp = m_outfitLook.species;
+            const u32 bt = m_outfitLook.bodyType;
+            m_outfitLook = {};
+            m_outfitLook.species = sp;
+            m_outfitLook.bodyType = bt;
+            m_outfitLook = cat.sanitize(m_outfitLook);
+            m_outfitPreset = 0;
+            m_outfitMob = -1;
+            m_showOutfit = false;
+            m_outfitDirty = true;
+        }
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Randomize"))
+        {
+            ++m_outfitSeed;
+            const auto& creatures = ctx.content->combat.creatures();
+            if (m_outfitMob >= 0 && static_cast<size_t>(m_outfitMob) < creatures.size() && !creatures[static_cast<size_t>(m_outfitMob)].appearance.empty())
+                m_outfitLook = cat.resolveRule(creatures[static_cast<size_t>(m_outfitMob)].appearance, m_outfitSeed);
+            else if (const auto* sp = cat.speciesByHash(m_outfitLook.species))
+                m_outfitLook = cat.randomLook(sp->id, m_outfitSeed);
+            m_showOutfit = true;
+            m_outfitDirty = true;
+        }
+        ImGui::TextDisabled("Preview-only overlay; editing still modifies the base model.");
+
+        struct OutfitPreset
+        {
+            const char* name;
+            const char* species;
+            const char* hair;
+            const char* facialHair;
+            const char* accessory;
+            const char* headgear;
+            const char* top;
+            const char* hands;
+            const char* waist;
+            const char* legs;
+            const char* feet;
+            const char* back;
+            const char* mainHand;
+            const char* offHand;
+            u32 primary = 0;
+            u32 secondary = 0;
+            u32 accent = 0;
+        };
+        static constexpr OutfitPreset kPresets[] = {
+            {"Custom / None", nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr},
+            {"Townsfolk / Villager", "humanoid", "tousled", "none", "none", "none", "tunic_laced", "none", "belt_leather_pouch", "trousers_adventurer", "boots_simple", "none", "none", "none", 0x5B7A9EFFu, 0x6A503EFFu, 0xC8A252FFu},
+            {"Farmer", "humanoid", "ponytail", "none", "none", "hat_straw", "overalls_farmer", "work_gloves", "none", "trousers_adventurer", "boots_buckled_brown", "none", "prop_hoe", "none", 0x4E6888FFu, 0x8A6644FFu, 0xA84A3AFFu},
+            {"Trader", "humanoid", "scholar", "goatee", "none", "hat_trader", "vest_quilted", "fingerless_gloves", "belt_leather_pouch", "trousers_adventurer", "boots_buckled_brown", "pack_trader", "none", "none", 0x7A4C36FFu, 0x4E3E30FFu, 0xD4AE48FFu},
+            {"Town Guard", "humanoid", "spiky", "none", "none", "helm_guard", "armor_guard", "gauntlets_plate", "tabard_guard", "legs_chainmail", "boots_plate", "none", "prop_sword", "prop_shield", 0x3E6AA8FFu, 0x7E848EFFu, 0xD4AE48FFu},
+            {"Ranger / Archer", "humanoid", "side_braid", "none", "none", "hood_cloth", "tunic_ranger", "fingerless_gloves", "belt_leather_pouch", "trousers_adventurer", "boots_buckled_brown", "quiver_arrows", "none", "prop_bow", 0x2F5E3EFFu, 0x5A402EFFu, 0x8E6C42FFu},
+            {"Mage / Scholar", "humanoid", "scholar", "elder_beard", "none", "none", "robe_keeper", "wraps_and_gloves", "belt_sash", "trousers_adventurer", "boots_simple", "none", "prop_staff", "none", 0x445896FFu, 0x2C3454FFu, 0xD8B458FFu},
+            {"Healer / Cleric", "humanoid", "bob", "none", "none", "none", "robe_keeper", "wraps_and_gloves", "stole_liturgical", "trousers_adventurer", "boots_simple", "none", "prop_staff", "none", 0xD8D2C2FFu, 0x7A684CFFu, 0xD4AE48FFu},
+            {"Bandit", "humanoid", "mohawk", "stubble", "outlaw_mask_3d", "hood_cloth", "tunic_ranger", "bracer_and_gloves", "belt_leather_pouch", "trousers_adventurer", "boots_cuffed_grey", "none", "prop_sword", "none", 0x683E2EFFu, 0x362C26FFu, 0xA83C32FFu},
+            {"Skeleton Raider", "skeleton", "none", "none", "none", "helm_guard", "armor_skeleton_raider", "bracer_skeleton", "belt_skeleton_skull", "legs_chainmail", "boots_skeleton", "none", "prop_battleaxe_iron", "prop_shield", 0x5E626AFFu, 0x48443EFFu, 0x8C3A32FFu},
+            {"Skeleton Warden", "skeleton", "none", "none", "none", "crown_warden", "armor_warden", "gauntlets_plate", "stole_liturgical", "legs_chainmail", "boots_plate", "none", "prop_warhammer_iron", "none", 0x4A586EFFu, 0x383E4AFFu, 0x7AA8C8FFu},
+        };
+
+        auto applyHash = [](const char* id) -> u32
+        { return (id && id[0] && std::string_view(id) != "none") ? model::hashAppearanceId(id) : 0u; };
+
+        if (ImGui::BeginCombo("Configuration", kPresets[m_outfitPreset].name))
+        {
+            for (int i = 0; i < static_cast<int>(std::size(kPresets)); ++i)
+            {
+                if (ImGui::Selectable(kPresets[i].name, m_outfitPreset == i))
+                {
+                    m_outfitPreset = i;
+                    m_outfitMob = -1;
+                    if (i == 0)
+                    {
+                        m_showOutfit = false;
+                        m_outfitDirty = true;
+                    }
+                    else
+                    {
+                        const auto& p = kPresets[i];
+                        const u32 targetSp = model::hashAppearanceId(p.species);
+                        if (m_outfitLook.species != targetSp)
+                        {
+                            m_outfitLook = cat.defaultLook(p.species);
+                        }
+                        m_outfitLook.hair = applyHash(p.hair);
+                        m_outfitLook.facialHair = applyHash(p.facialHair);
+                        m_outfitLook.accessory = applyHash(p.accessory);
+                        m_outfitLook.accessory2 = 0;
+                        m_outfitLook.headgear = applyHash(p.headgear);
+                        m_outfitLook.top = applyHash(p.top);
+                        m_outfitLook.hands = applyHash(p.hands);
+                        m_outfitLook.waist = applyHash(p.waist);
+                        m_outfitLook.legs = applyHash(p.legs);
+                        m_outfitLook.feet = applyHash(p.feet);
+                        m_outfitLook.back = applyHash(p.back);
+                        m_outfitLook.mainHand = applyHash(p.mainHand);
+                        m_outfitLook.offHand = applyHash(p.offHand);
+                        if (p.primary) m_outfitLook.primaryColor = p.primary;
+                        if (p.secondary) m_outfitLook.secondaryColor = p.secondary;
+                        if (p.accent) m_outfitLook.accentColor = p.accent;
+                        m_outfitLook = cat.sanitize(m_outfitLook);
+                        m_showOutfit = true;
+                        m_outfitDirty = true;
+                    }
+                }
+            }
+            ImGui::EndCombo();
+        }
+
+        // Mob / Creature appearance presets from creatures.json
+        const auto& creatures = ctx.content->combat.creatures();
+        const char* mobLabel = "(none)";
+        if (m_outfitMob >= 0 && static_cast<size_t>(m_outfitMob) < creatures.size()) mobLabel = creatures[static_cast<size_t>(m_outfitMob)].name.c_str();
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x - 52.0f);
+        if (ImGui::BeginCombo("##mob_preset", mobLabel))
+        {
+            if (ImGui::Selectable("(none)", m_outfitMob < 0)) m_outfitMob = -1;
+            for (size_t i = 0; i < creatures.size(); ++i)
+            {
+                if (creatures[i].appearance.empty()) continue;
+                const std::string label = std::format("{} ({})", creatures[i].name, creatures[i].id);
+                if (ImGui::Selectable(label.c_str(), m_outfitMob == static_cast<int>(i)))
+                {
+                    m_outfitMob = static_cast<int>(i);
+                    m_outfitPreset = 0;
+                    m_outfitLook = cat.resolveRule(creatures[i].appearance, m_outfitSeed);
+                    m_showOutfit = true;
+                    m_outfitDirty = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::SameLine();
+        ImGui::BeginDisabled(m_outfitMob < 0);
+        if (ImGui::Button("Roll"))
+        {
+            ++m_outfitSeed;
+            m_outfitLook = cat.resolveRule(creatures[static_cast<size_t>(m_outfitMob)].appearance, m_outfitSeed);
+            m_showOutfit = true;
+            m_outfitDirty = true;
+        }
+        ImGui::EndDisabled();
+
+        const model::SpeciesAppearanceDef* sp = cat.speciesByHash(m_outfitLook.species);
+        if (ImGui::BeginCombo("Species", sp ? sp->id.c_str() : "(none)"))
+        {
+            for (const auto& s : cat.allSpecies())
+                if (ImGui::Selectable(s.id.c_str(), sp == &s))
+                {
+                    m_outfitLook = cat.defaultLook(s.id);
+                    m_outfitPreset = 0;
+                    m_outfitMob = -1;
+                    m_outfitDirty = true;
+                }
+            ImGui::EndCombo();
+        }
+        sp = cat.speciesByHash(m_outfitLook.species);
+        if (sp && !sp->bodyTypes.empty())
+        {
+            const char* btName = sp->bodyTypes.front().displayName.c_str();
+            for (const auto& bt : sp->bodyTypes)
+                if (bt.hash == m_outfitLook.bodyType) btName = bt.displayName.c_str();
+            if (ImGui::BeginCombo("Body variant", btName))
+            {
+                for (const auto& bt : sp->bodyTypes)
+                    if (ImGui::Selectable(bt.displayName.c_str(), bt.hash == m_outfitLook.bodyType))
+                    {
+                        m_outfitLook.bodyType = bt.hash;
+                        m_showOutfit = true;
+                        m_outfitDirty = true;
+                    }
+                ImGui::EndCombo();
+            }
+        }
+
+        if (sp && ImGui::CollapsingHeader("Equipment & hair slots", ImGuiTreeNodeFlags_DefaultOpen))
+        {
+            auto partCombo = [&](const char* label, const std::vector<model::LayerPartDef>& list, u32& field)
+            {
+                bool has3d = false;
+                const char* curName = "(none)";
+                for (const auto& p : list)
+                {
+                    if (!p.model.empty()) has3d = true;
+                    if (p.hash == field && !p.model.empty()) curName = p.displayName.c_str();
+                }
+                if (!has3d) return;
+                if (ImGui::BeginCombo(label, curName))
+                {
+                    if (ImGui::Selectable("(none)", field == 0))
+                    {
+                        field = 0;
+                        m_outfitPreset = 0;
+                        m_outfitMob = -1;
+                        m_outfitDirty = true;
+                    }
+                    for (const auto& p : list)
+                    {
+                        if (p.model.empty()) continue;
+                        if (ImGui::Selectable(p.displayName.c_str(), p.hash == field))
+                        {
+                            field = p.hash;
+                            m_outfitPreset = 0;
+                            m_outfitMob = -1;
+                            m_showOutfit = true;
+                            m_outfitDirty = true;
+                        }
+                    }
+                    ImGui::EndCombo();
+                }
+            };
+            partCombo("Hair", sp->hair, m_outfitLook.hair);
+            partCombo("Facial hair", sp->facialHair, m_outfitLook.facialHair);
+            partCombo("Accessory", sp->accessory, m_outfitLook.accessory);
+            partCombo("Accessory 2", sp->accessory, m_outfitLook.accessory2);
+            partCombo("Headgear", sp->headgear, m_outfitLook.headgear);
+            partCombo("Top / Armor", sp->top, m_outfitLook.top);
+            partCombo("Hands", sp->hands, m_outfitLook.hands);
+            partCombo("Waist", sp->waist, m_outfitLook.waist);
+            partCombo("Legs", sp->legs, m_outfitLook.legs);
+            partCombo("Feet", sp->feet, m_outfitLook.feet);
+            partCombo("Back", sp->back, m_outfitLook.back);
+            partCombo("Main hand", sp->mainHand, m_outfitLook.mainHand);
+            partCombo("Off hand", sp->offHand, m_outfitLook.offHand);
+        }
+
+        if (ImGui::CollapsingHeader("Outfit colours"))
+        {
+            if (colorEdit("Hair", m_outfitLook.hairColor)) m_outfitDirty = true;
+            if (colorEdit("Primary", m_outfitLook.primaryColor)) m_outfitDirty = true;
+            if (colorEdit("Secondary", m_outfitLook.secondaryColor)) m_outfitDirty = true;
+            if (colorEdit("Accent", m_outfitLook.accentColor)) m_outfitDirty = true;
         }
     }
     ImGui::End();

@@ -73,6 +73,17 @@ TEST_CASE("item messages: round trips")
         g.upgrade = 1;
         inv.set(kEquipBase + 2, g);
         auto a = appearanceOf(5, inv, 0x9FD3FFFFu, 6.0f);
+        model::CharacterLook cl;
+        cl.bodyType = model::hashAppearanceId("female");
+        cl.primaryColor = 0x88C08EFFu;
+        cl.secondaryColor = 0x6E432AFFu;
+        cl.hair = model::hashAppearanceId("side_braid");
+        cl.top = model::hashAppearanceId("tunic_scoop");
+        cl.hands = model::hashAppearanceId("wraps_and_gloves");
+        cl.waist = model::hashAppearanceId("belt_sash");
+        cl.legs = model::hashAppearanceId("trousers_adventurer");
+        cl.feet = model::hashAppearanceId("boots_cuffed_grey");
+        a.look = cl;
         REQUIRE(a.slots.size() == 1);
         CHECK(a.slots[0].slot == 2);
         CHECK(a.slots[0].gear == ItemDatabase::hashId("helm"));

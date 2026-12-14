@@ -114,6 +114,13 @@ glm::mat4 toMatrix(const NodeTransform& t);
 NodeTransform decompose(const glm::mat4& m);
 // Model-space matrix of every node for `pose` (rest pose when null). One pass: parents first.
 void evaluate(const Model& m, const Pose* pose, std::vector<glm::mat4>& out);
+// Multi-bone wearable evaluation: empty nodes (`Primitive::None`, except `"root"`) whose name
+// matches a node in `body` snap directly to `bodyMats[bodyIdx]`, and their children evaluate
+// relative to that bone. Returns true when `part` has at least one bound skeleton anchor (so it is
+// drawn in `body`'s model space rather than at a single socket). When `bodyOnly` and `outOnly` are
+// given, propagates the body's node visibility mask (first-person arms, head portraits) to `part`.
+bool evaluateBound(const Model& part, const Model& body, std::span<const glm::mat4> bodyMats, std::vector<glm::mat4>& out,
+    std::span<const u8> bodyOnly = {}, std::vector<u8>* outOnly = nullptr);
 // The unit primitive (centred, extent 1) to model space for node `i`.
 glm::mat4 primitiveMatrix(const ModelNode& n, const glm::mat4& nodeMatrix);
 glm::mat4 socketMatrix(const Socket& s, const std::vector<glm::mat4>& nodeMatrices);

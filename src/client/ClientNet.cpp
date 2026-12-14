@@ -242,10 +242,17 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         glm::mat4 m = glm::translate(glm::mat4(1.0f), pos) * glm::rotate(glm::mat4(1.0f), -yaw, glm::vec3(0.0f, 1.0f, 0.0f));
         return scale != 1.0f ? glm::scale(m, glm::vec3(scale)) : m;
     };
-    auto playerSlots = [](const model::Model& m, u32 color)
+    auto playerSlots = [](const model::Model& m, u32 color, const model::CharacterLook* look = nullptr)
     {
         auto slots = m.slotColors;
-        slots[static_cast<size_t>(model::MaterialSlot::Primary)] = color | 0xFFu;
+        if (look)
+        {
+            slots[static_cast<size_t>(model::MaterialSlot::Skin)] = look->skinColor | 0xFFu;
+            slots[static_cast<size_t>(model::MaterialSlot::Primary)] = look->primaryColor | 0xFFu;
+            slots[static_cast<size_t>(model::MaterialSlot::Accent)] = look->secondaryColor | 0xFFu;
+        }
+        else
+            slots[static_cast<size_t>(model::MaterialSlot::Primary)] = color | 0xFFu;
         return slots;
     };
     // Where effects attach to an entity this frame (docs/VFX.md): feet, height and the hand sockets.
@@ -310,15 +317,18 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         if (me)
             if (auto it = m_game.appearances.find(me); it != m_game.appearances.end()) look = &it->second;
         const model::CharacterLook* selfLook = (look && look->look) ? &*look->look : (m_localLook ? &*m_localLook : nullptr);
+        const std::string selfModel = (selfLook && !m_content.appearance.empty()) ?
+            m_content.appearance.resolveBodyModel(*selfLook, playerModel) :
+            playerModel;
         const glm::vec3 feet = eyePosition() - glm::vec3(0.0f, m_params.eyeHeight, 0.0f);
         const u32 color = sim::playerColorFor(m_playerName);
-        if (EntityAnim* ea = entityAnim(0, playerModel, kDefaultClips))
+        if (EntityAnim* ea = entityAnim(0, selfModel, kDefaultClips))
         {
             animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing);
             const float bodyYaw = m_player.climbing ? climbDirYaw(m_player.climbDir) : m_yaw; // climbers face the wall
             if (drawSelf)
             {
-                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color), look, 0xFFFFFFFFu, {}, selfLook);
+                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look, 0xFFFFFFFFu, {}, selfLook);
                 anchorModel(me, *ea, world(feet, bodyYaw, 1.0f), feet, bodyYaw, 1.8f);
                 if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
             }
@@ -343,16 +353,29 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         {
             // Creatures with a model: animated, red while winding up a swing (Stage 7).
             const CreatureDef* cdef = m_content.combat.creatureByHash(e.archetype);
-            if (EntityAnim* ea = cdef ? entityAnim(id, cdef->model, cdef->clips) : nullptr)
+            std::optional<model::CharacterLook> mobLook;
+            if (cdef && !cdef->appearance.empty() && !m_content.appearance.empty())
+                mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
+            const std::string mobModelId = !cdef ? std::string() :
+                (mobLook && cdef->appearance.species == "humanoid") ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
+                                                                      cdef->model;
+            if (EntityAnim* ea = cdef ? entityAnim(id, mobModelId, cdef->clips) : nullptr)
             {
                 animate(*ea, id, s.position, e.state, -1, static_cast<float>(cdef->windup), now, distance);
                 const u32 tint = hitNow ? 0xFF6050FFu : (e.state & net::kStateWindup) ? 0xFF9080FFu :
                                                                                         0xFFFFFFFFu;
                 const size_t first = m_modelDraw.draws.size();
-                std::optional<model::CharacterLook> mobLook;
-                if (!cdef->appearance.empty() && !m_content.appearance.empty())
-                    mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
-                if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), ea->anim.model()->slotColors, nullptr, tint, {},
+                auto mobSlots = ea->anim.model()->slotColors;
+                if (mobLook)
+                {
+                    mobSlots[static_cast<size_t>(model::MaterialSlot::Skin)] = mobLook->skinColor | 0xFFu;
+                    if (cdef->appearance.species == "humanoid")
+                    {
+                        mobSlots[static_cast<size_t>(model::MaterialSlot::Primary)] = mobLook->primaryColor | 0xFFu;
+                        mobSlots[static_cast<size_t>(model::MaterialSlot::Accent)] = mobLook->secondaryColor | 0xFFu;
+                    }
+                }
+                if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), mobSlots, nullptr, tint, {},
                         mobLook ? &*mobLook : nullptr))
                     break;
                 anchorModel(id, *ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), s.position, s.yaw,
@@ -402,18 +425,21 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         }
         const auto look = m_game.appearances.find(id);
         const net::EntityAppearance* lookPtr = look != m_game.appearances.end() ? &look->second : nullptr;
-        if (EntityAnim* ea = entityAnim(id, playerModel, kDefaultClips))
+        std::optional<model::CharacterLook> remoteLook;
+        if (lookPtr && lookPtr->look) remoteLook = lookPtr->look;
+        else if (!m_content.appearance.empty()) remoteLook = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(e.name));
+        const std::string remoteModel = (remoteLook && !m_content.appearance.empty()) ?
+            m_content.appearance.resolveBodyModel(*remoteLook, playerModel) :
+            playerModel;
+        if (EntityAnim* ea = entityAnim(id, remoteModel, kDefaultClips))
         {
             const bool climbing = s.flags & net::kEntityClimbing;
             const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) || climbing ? 1 : 0;
             animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing);
             // Climbers face their wall, whatever way they look.
             const float bodyYaw = climbing ? climbDirYaw(static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift)) : s.yaw;
-            std::optional<model::CharacterLook> remoteLook;
-            if (lookPtr && lookPtr->look) remoteLook = lookPtr->look;
-            else if (!m_content.appearance.empty()) remoteLook = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(e.name));
-            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color), lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu,
-                    {}, remoteLook ? &*remoteLook : nullptr))
+            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color, remoteLook ? &*remoteLook : nullptr),
+                    lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu, {}, remoteLook ? &*remoteLook : nullptr))
                 break;
             anchorModel(id, *ea, world(s.position, bodyYaw, 1.0f), s.position, bodyYaw, 1.8f);
             if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);

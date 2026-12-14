@@ -104,6 +104,43 @@ void evaluate(const Model& m, const Pose* pose, std::vector<glm::mat4>& out)
     }
 }
 
+bool evaluateBound(const Model& part, const Model& body, std::span<const glm::mat4> bodyMats, std::vector<glm::mat4>& out,
+    std::span<const u8> bodyOnly, std::vector<u8>* outOnly)
+{
+    bool hasBoundAnchor = false;
+    for (const ModelNode& n : part.nodes)
+    {
+        if (n.primitive == Primitive::None && n.name != "root" && body.findNode(n.name) >= 0)
+        {
+            hasBoundAnchor = true;
+            break;
+        }
+    }
+    if (!hasBoundAnchor) return false;
+
+    out.resize(part.nodes.size());
+    if (outOnly) outOnly->assign(part.nodes.size(), bodyOnly.empty() ? 1u : 0u);
+    for (size_t i = 0; i < part.nodes.size(); ++i)
+    {
+        const ModelNode& n = part.nodes[i];
+        const i32 bi = (n.primitive == Primitive::None && n.name != "root") ? body.findNode(n.name) : -1;
+        if (bi >= 0 && static_cast<size_t>(bi) < bodyMats.size())
+        {
+            out[i] = bodyMats[static_cast<size_t>(bi)];
+            if (outOnly && !bodyOnly.empty())
+                (*outOnly)[i] = static_cast<size_t>(bi) < bodyOnly.size() ? bodyOnly[static_cast<size_t>(bi)] : 0u;
+        }
+        else
+        {
+            const glm::mat4 local = toMatrix({n.position, n.rotation, n.scale});
+            out[i] = n.parent >= 0 ? out[static_cast<size_t>(n.parent)] * local : local;
+            if (outOnly && !bodyOnly.empty() && n.parent >= 0)
+                (*outOnly)[i] = (*outOnly)[static_cast<size_t>(n.parent)];
+        }
+    }
+    return true;
+}
+
 glm::mat4 primitiveMatrix(const ModelNode& n, const glm::mat4& nodeMatrix)
 {
     return glm::scale(glm::translate(nodeMatrix, n.offset), n.size);

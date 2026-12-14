@@ -58,11 +58,14 @@ LayerBlend parseBlend(std::string_view s)
 
 TintSource parseTint(std::string_view s, TintSource fallback)
 {
+    if (s.empty()) return fallback;
     if (s == "none") return TintSource::None;
     if (s == "skin") return TintSource::Skin;
     if (s == "hair") return TintSource::Hair;
     if (s == "eye" || s == "eyes") return TintSource::Eye;
     if (s == "accent") return TintSource::Accent;
+    if (s == "primary") return TintSource::Primary;
+    if (s == "secondary") return TintSource::Secondary;
     return fallback;
 }
 
@@ -76,7 +79,28 @@ std::vector<u32> parsePalette(const json& obj, const char* key, std::initializer
     return out;
 }
 
-std::vector<LayerPartDef> parseCategory(const json& sp, const char* key, TintSource defaultTint)
+std::vector<BodyTypeDef> parseBodyTypes(const json& sp)
+{
+    std::vector<BodyTypeDef> out;
+    auto it = sp.find("body_types");
+    if (it == sp.end() || !it->is_array()) return out;
+    for (const auto& entry : *it)
+    {
+        if (!entry.is_object()) continue;
+        BodyTypeDef b;
+        b.id = entry.value("id", std::string());
+        if (b.id.empty()) continue;
+        b.hash = hashAppearanceId(b.id);
+        b.displayName = entry.value("name", b.id);
+        b.model = entry.value("model", std::string("humanoid"));
+        b.female = entry.value("female", b.id == "female");
+        out.push_back(std::move(b));
+    }
+    return out;
+}
+
+std::vector<LayerPartDef> parseCategory(const json& sp, const char* key, TintSource defaultFaceTint,
+    TintSource defaultPrimaryTint = TintSource::None, TintSource defaultAccentTint = TintSource::None)
 {
     std::vector<LayerPartDef> out;
     auto it = sp.find(key);
@@ -89,8 +113,16 @@ std::vector<LayerPartDef> parseCategory(const json& sp, const char* key, TintSou
         if (p.id.empty()) continue;
         p.hash = hashAppearanceId(p.id);
         p.displayName = entry.value("name", p.id);
-        const TintSource partTint = parseTint(entry.value("tint", std::string()), defaultTint);
+        const TintSource partTint = parseTint(entry.value("tint", std::string()), defaultFaceTint);
         const LayerBlend partBlend = parseBlend(entry.value("blend", std::string()));
+        p.model = entry.value("model", std::string());
+        p.femaleModel = entry.value("female_model", std::string());
+        p.socket = entry.value("socket", std::string());
+        p.primaryTint = parseTint(entry.value("primary_tint", entry.value("model_tint", std::string())), defaultPrimaryTint);
+        p.accentTint = parseTint(entry.value("accent_tint", std::string()), defaultAccentTint);
+        p.materialTint = parseTint(entry.value("material_tint", std::string()), TintSource::None);
+        p.hidesHair = entry.value("hides_hair", false);
+        p.playerChoice = entry.value("player", true);
         if (auto fit = entry.find("faces"); fit != entry.end() && fit->is_object())
         {
             for (auto& [fk, fv] : fit->items())
@@ -127,12 +159,33 @@ const LayerPartDef* findPart(const std::vector<LayerPartDef>& list, u32 hash, bo
     return nullptr;
 }
 
+const LayerPartDef* firstPlayerPart(const std::vector<LayerPartDef>& list)
+{
+    for (const auto& p : list)
+        if (p.playerChoice) return &p;
+    return list.empty() ? nullptr : &list.front();
+}
+
+const BodyTypeDef* findBodyType(const std::vector<BodyTypeDef>& list, u32 hash)
+{
+    if (hash != 0u)
+        for (const auto& b : list)
+            if (b.hash == hash) return &b;
+    return list.empty() ? nullptr : &list.front();
+}
+
 std::string partIdByHash(const std::vector<LayerPartDef>& list, u32 hash)
 {
     if (hash == 0u) return "none";
     for (const auto& p : list)
         if (p.hash == hash) return p.id;
     return "none";
+}
+
+std::string bodyTypeIdByHash(const std::vector<BodyTypeDef>& list, u32 hash)
+{
+    if (const BodyTypeDef* b = findBodyType(list, hash)) return b->id;
+    return "male";
 }
 
 u32 nextRand(u32& state)
@@ -161,6 +214,16 @@ u32 pickWeighted(const std::vector<WeightedLayerId>& pool, u32& rng, u32 fallbac
         if (r < 0) return w.hash;
     }
     return pool.back().hash;
+}
+
+u32 pickPlayerPart(const std::vector<LayerPartDef>& list, u32& rng)
+{
+    std::vector<u32> choices;
+    choices.reserve(list.size());
+    for (const auto& p : list)
+        if (p.playerChoice) choices.push_back(p.hash);
+    if (choices.empty()) return 0u;
+    return choices[nextRand(rng) % choices.size()];
 }
 
 std::vector<WeightedLayerId> parseWeighted(const json& obj, const char* key)
@@ -193,8 +256,16 @@ u32 resolveTintColor(TintSource src, const CharacterLook& look)
         case TintSource::Hair: return look.hairColor;
         case TintSource::Eye: return look.eyeColor;
         case TintSource::Accent: return look.accentColor;
+        case TintSource::Primary: return look.primaryColor;
+        case TintSource::Secondary: return look.secondaryColor;
         default: return 0xFFFFFFFFu;
     }
+}
+
+u32 resolveWearableSlotColor(TintSource src, const CharacterLook& look)
+{
+    if (src == TintSource::None) return 0u;
+    return resolveTintColor(src, look) | 0xFFu;
 }
 
 } // namespace
@@ -250,7 +321,6 @@ bool AppearanceCatalog::parseJson(std::string_view text, std::string* error)
             m_targetFaces.push_back(std::move(d));
         }
     }
-    // Sensible defaults if omitted.
     if (m_targetFaces.empty())
     {
         const TargetFaceDef defaults[] = {
@@ -275,10 +345,13 @@ bool AppearanceCatalog::parseJson(std::string_view text, std::string* error)
             SpeciesAppearanceDef s;
             s.id = k;
             s.hash = hashAppearanceId(k);
-            s.skinPalette = parsePalette(v, "skin_palette", {0xE0B48CFFu});
-            s.hairPalette = parsePalette(v, "hair_palette", {0x5E3B22FFu});
-            s.eyePalette = parsePalette(v, "eye_palette", {0x4E392CFFu});
+            s.bodyTypes = parseBodyTypes(v);
+            s.skinPalette = parsePalette(v, "skin_palette", {0xEAC09EFFu});
+            s.hairPalette = parsePalette(v, "hair_palette", {0x6B4326FFu});
+            s.eyePalette = parsePalette(v, "eye_palette", {0x3E78B8FFu});
             s.accentPalette = parsePalette(v, "accent_palette", {0x3A3A48FFu});
+            s.primaryPalette = parsePalette(v, "primary_palette", {0x4E78ADFFu, 0x88C08EFFu});
+            s.secondaryPalette = parsePalette(v, "secondary_palette", {0x685040FFu, 0x3E404AFFu});
 
             s.baseSkin = parseCategory(v, "base_skin", TintSource::Skin);
             s.complexion = parseCategory(v, "complexion", TintSource::None);
@@ -286,9 +359,19 @@ bool AppearanceCatalog::parseJson(std::string_view text, std::string* error)
             s.eyes = parseCategory(v, "eyes", TintSource::Eye);
             s.brows = parseCategory(v, "brows", TintSource::Hair);
             s.mouth = parseCategory(v, "mouth", TintSource::None);
-            s.facialHair = parseCategory(v, "facial_hair", TintSource::Hair);
-            s.hair = parseCategory(v, "hair", TintSource::Hair);
-            s.accessory = parseCategory(v, "accessory", TintSource::Accent);
+            s.facialHair = parseCategory(v, "facial_hair", TintSource::Hair, TintSource::Hair, TintSource::Accent);
+            s.hair = parseCategory(v, "hair", TintSource::Hair, TintSource::Hair, TintSource::Accent);
+            s.accessory = parseCategory(v, "accessory", TintSource::Accent, TintSource::Accent, TintSource::None);
+
+            s.headgear = parseCategory(v, "headgear", TintSource::Primary, TintSource::Primary, TintSource::Accent);
+            s.top = parseCategory(v, "top", TintSource::Primary, TintSource::Primary, TintSource::Secondary);
+            s.hands = parseCategory(v, "hands", TintSource::None, TintSource::None, TintSource::None);
+            s.waist = parseCategory(v, "waist", TintSource::None, TintSource::Secondary, TintSource::Accent);
+            s.legs = parseCategory(v, "legs", TintSource::Secondary, TintSource::Secondary, TintSource::Primary);
+            s.feet = parseCategory(v, "feet", TintSource::None, TintSource::None, TintSource::None);
+            s.back = parseCategory(v, "back", TintSource::None, TintSource::None, TintSource::None);
+            s.mainHand = parseCategory(v, "main_hand", TintSource::None, TintSource::None, TintSource::None);
+            s.offHand = parseCategory(v, "off_hand", TintSource::None, TintSource::None, TintSource::None);
 
             m_speciesByHash[s.hash] = m_species.size();
             m_species.push_back(std::move(s));
@@ -315,15 +398,23 @@ CharacterLook AppearanceCatalog::defaultLook(std::string_view speciesId) const
     if (!sp && !m_species.empty()) sp = &m_species.front();
     if (!sp) return out;
     out.species = sp->hash;
+    if (!sp->bodyTypes.empty()) out.bodyType = sp->bodyTypes.front().hash;
     out.skinColor = sp->skinPalette.front();
     out.hairColor = sp->hairPalette.front();
     out.eyeColor = sp->eyePalette.front();
     out.accentColor = sp->accentPalette.front();
+    out.primaryColor = sp->primaryPalette.front();
+    out.secondaryColor = sp->secondaryPalette.front();
     if (!sp->baseSkin.empty()) out.baseSkin = sp->baseSkin.front().hash;
     if (!sp->eyes.empty()) out.eyes = sp->eyes.front().hash;
     if (!sp->brows.empty()) out.brows = sp->brows.front().hash;
     if (!sp->mouth.empty()) out.mouth = sp->mouth.front().hash;
-    if (!sp->hair.empty()) out.hair = sp->hair.front().hash;
+    if (const auto* p = firstPlayerPart(sp->hair)) out.hair = p->hash;
+    if (const auto* p = firstPlayerPart(sp->top)) out.top = p->hash;
+    if (const auto* p = firstPlayerPart(sp->hands)) out.hands = p->hash;
+    if (const auto* p = firstPlayerPart(sp->waist)) out.waist = p->hash;
+    if (const auto* p = firstPlayerPart(sp->legs)) out.legs = p->hash;
+    if (const auto* p = firstPlayerPart(sp->feet)) out.feet = p->hash;
     return out;
 }
 
@@ -334,23 +425,32 @@ CharacterLook AppearanceCatalog::randomLook(std::string_view speciesId, u32 seed
     if (!sp) return out;
     u32 rng = seed ? seed : 0x9E3779B9u;
     nextRand(rng);
+    if (!sp->bodyTypes.empty()) out.bodyType = sp->bodyTypes[nextRand(rng) % sp->bodyTypes.size()].hash;
+    const bool female = isFemaleBody(out);
     out.skinColor = pickColor(sp->skinPalette, rng, out.skinColor);
     out.hairColor = pickColor(sp->hairPalette, rng, out.hairColor);
     out.eyeColor = pickColor(sp->eyePalette, rng, out.eyeColor);
     out.accentColor = pickColor(sp->accentPalette, rng, out.accentColor);
-    auto pickFrom = [&](const std::vector<LayerPartDef>& list) -> u32
-    { return list.empty() ? 0u : list[nextRand(rng) % list.size()].hash; };
-    out.baseSkin = pickFrom(sp->baseSkin);
-    out.complexion = (nextRand(rng) % 3 == 0) ? pickFrom(sp->complexion) : 0u;
-    out.marking = (nextRand(rng) % 4 == 0) ? pickFrom(sp->marking) : 0u;
-    out.eyes = pickFrom(sp->eyes);
-    out.brows = pickFrom(sp->brows);
-    out.mouth = pickFrom(sp->mouth);
-    out.facialHair = (nextRand(rng) % 3 == 0) ? pickFrom(sp->facialHair) : 0u;
-    out.hair = pickFrom(sp->hair);
-    out.accessory = (nextRand(rng) % 3 == 0) ? pickFrom(sp->accessory) : 0u;
+    out.primaryColor = pickColor(sp->primaryPalette, rng, out.primaryColor);
+    out.secondaryColor = pickColor(sp->secondaryPalette, rng, out.secondaryColor);
+
+    out.baseSkin = pickPlayerPart(sp->baseSkin, rng);
+    out.complexion = (nextRand(rng) % 3 == 0) ? pickPlayerPart(sp->complexion, rng) : 0u;
+    out.marking = (nextRand(rng) % 4 == 0) ? pickPlayerPart(sp->marking, rng) : 0u;
+    out.eyes = pickPlayerPart(sp->eyes, rng);
+    out.brows = pickPlayerPart(sp->brows, rng);
+    out.mouth = pickPlayerPart(sp->mouth, rng);
+    out.facialHair = (!female && (nextRand(rng) % 3 == 0)) ? pickPlayerPart(sp->facialHair, rng) : 0u;
+    out.hair = pickPlayerPart(sp->hair, rng);
+    out.accessory = (nextRand(rng) % 3 == 0) ? pickPlayerPart(sp->accessory, rng) : 0u;
     out.accessory2 = 0u;
-    return out;
+
+    out.top = pickPlayerPart(sp->top, rng);
+    out.hands = pickPlayerPart(sp->hands, rng);
+    out.waist = pickPlayerPart(sp->waist, rng);
+    out.legs = pickPlayerPart(sp->legs, rng);
+    out.feet = pickPlayerPart(sp->feet, rng);
+    return sanitize(out);
 }
 
 CharacterLook AppearanceCatalog::resolveRule(const CreatureAppearanceRule& rule, u32 seed) const
@@ -361,10 +461,15 @@ CharacterLook AppearanceCatalog::resolveRule(const CreatureAppearanceRule& rule,
     if (!sp) return out;
     u32 rng = seed ? seed : 0xA5A55A5Au;
     nextRand(rng);
+    out.bodyType = pickWeighted(rule.bodyTypes, rng, out.bodyType);
+    const bool female = isFemaleBody(out);
+
     out.skinColor = pickColor(rule.skinColors.empty() ? sp->skinPalette : rule.skinColors, rng, out.skinColor);
     out.hairColor = pickColor(rule.hairColors.empty() ? sp->hairPalette : rule.hairColors, rng, out.hairColor);
     out.eyeColor = pickColor(rule.eyeColors.empty() ? sp->eyePalette : rule.eyeColors, rng, out.eyeColor);
     out.accentColor = pickColor(rule.accentColors.empty() ? sp->accentPalette : rule.accentColors, rng, out.accentColor);
+    out.primaryColor = pickColor(rule.primaryColors.empty() ? sp->primaryPalette : rule.primaryColors, rng, out.primaryColor);
+    out.secondaryColor = pickColor(rule.secondaryColors.empty() ? sp->secondaryPalette : rule.secondaryColors, rng, out.secondaryColor);
 
     out.baseSkin = pickWeighted(rule.baseSkin, rng, out.baseSkin);
     out.complexion = pickWeighted(rule.complexion, rng, 0u);
@@ -372,10 +477,20 @@ CharacterLook AppearanceCatalog::resolveRule(const CreatureAppearanceRule& rule,
     out.eyes = pickWeighted(rule.eyes, rng, out.eyes);
     out.brows = pickWeighted(rule.brows, rng, out.brows);
     out.mouth = pickWeighted(rule.mouth, rng, out.mouth);
-    out.facialHair = pickWeighted(rule.facialHair, rng, 0u);
+    out.facialHair = female ? 0u : pickWeighted(rule.facialHair, rng, 0u);
     out.hair = pickWeighted(rule.hair, rng, out.hair);
     out.accessory = pickWeighted(rule.accessory, rng, 0u);
     out.accessory2 = pickWeighted(rule.accessory2, rng, 0u);
+
+    out.headgear = pickWeighted(rule.headgear, rng, 0u);
+    out.top = pickWeighted(rule.top, rng, out.top);
+    out.hands = pickWeighted(rule.hands, rng, 0u);
+    out.waist = pickWeighted(rule.waist, rng, 0u);
+    out.legs = pickWeighted(rule.legs, rng, out.legs);
+    out.feet = pickWeighted(rule.feet, rng, out.feet);
+    out.back = pickWeighted(rule.back, rng, 0u);
+    out.mainHand = pickWeighted(rule.mainHand, rng, 0u);
+    out.offHand = pickWeighted(rule.offHand, rng, 0u);
     return sanitize(out);
 }
 
@@ -386,11 +501,20 @@ CharacterLook AppearanceCatalog::sanitize(const CharacterLook& in) const
     if (!sp) return in;
     CharacterLook out = in;
     out.species = sp->hash;
-    // Force opaque alpha on tint colors.
+    if (!sp->bodyTypes.empty())
+    {
+        if (const BodyTypeDef* bt = findBodyType(sp->bodyTypes, out.bodyType)) out.bodyType = bt->hash;
+    }
+    else
+        out.bodyType = 0u;
+
     out.skinColor |= 0xFFu;
     out.hairColor |= 0xFFu;
     out.eyeColor |= 0xFFu;
     out.accentColor |= 0xFFu;
+    out.primaryColor |= 0xFFu;
+    out.secondaryColor |= 0xFFu;
+
     auto checkReq = [&](const std::vector<LayerPartDef>& list, u32 h) -> u32
     {
         if (const LayerPartDef* p = findPart(list, h, true)) return p->hash;
@@ -402,6 +526,7 @@ CharacterLook AppearanceCatalog::sanitize(const CharacterLook& in) const
         if (const LayerPartDef* p = findPart(list, h, false)) return p->hash;
         return 0u;
     };
+
     out.baseSkin = checkReq(sp->baseSkin, out.baseSkin);
     out.complexion = checkOpt(sp->complexion, out.complexion);
     out.marking = checkOpt(sp->marking, out.marking);
@@ -413,7 +538,83 @@ CharacterLook AppearanceCatalog::sanitize(const CharacterLook& in) const
     out.accessory = checkOpt(sp->accessory, out.accessory);
     out.accessory2 = checkOpt(sp->accessory, out.accessory2);
     if (out.accessory2 == out.accessory) out.accessory2 = 0u;
+
+    out.headgear = checkOpt(sp->headgear, out.headgear);
+    out.top = checkOpt(sp->top, out.top);
+    out.hands = checkOpt(sp->hands, out.hands);
+    out.waist = checkOpt(sp->waist, out.waist);
+    out.legs = checkOpt(sp->legs, out.legs);
+    out.feet = checkOpt(sp->feet, out.feet);
+    out.back = checkOpt(sp->back, out.back);
+    out.mainHand = checkOpt(sp->mainHand, out.mainHand);
+    out.offHand = checkOpt(sp->offHand, out.offHand);
     return out;
+}
+
+std::string AppearanceCatalog::resolveBodyModel(const CharacterLook& look, std::string_view fallbackModel) const
+{
+    const SpeciesAppearanceDef* sp = speciesByHash(look.species);
+    if (!sp && !m_species.empty()) sp = &m_species.front();
+    if (sp && !sp->bodyTypes.empty())
+        if (const BodyTypeDef* bt = findBodyType(sp->bodyTypes, look.bodyType))
+            if (!bt->model.empty()) return bt->model;
+    return std::string(fallbackModel);
+}
+
+bool AppearanceCatalog::isFemaleBody(const CharacterLook& look) const
+{
+    const SpeciesAppearanceDef* sp = speciesByHash(look.species);
+    if (!sp && !m_species.empty()) sp = &m_species.front();
+    if (sp && !sp->bodyTypes.empty())
+        if (const BodyTypeDef* bt = findBodyType(sp->bodyTypes, look.bodyType)) return bt->female;
+    return false;
+}
+
+void AppearanceCatalog::resolveWearables(const CharacterLook& in, u32 equippedGearMask, std::vector<ResolvedWearable>& out) const
+{
+    out.clear();
+    const CharacterLook look = sanitize(in);
+    const SpeciesAppearanceDef* sp = speciesByHash(look.species);
+    if (!sp) return;
+    const bool female = isFemaleBody(look);
+
+    const bool helmEquipped = (equippedGearMask & kEquipBitHelm) != 0u;
+    const bool chestEquipped = (equippedGearMask & kEquipBitChest) != 0u;
+    const bool bootsEquipped = (equippedGearMask & kEquipBitBoots) != 0u;
+    const bool weaponEquipped = (equippedGearMask & kEquipBitWeapon) != 0u;
+    const bool offhandEquipped = (equippedGearMask & kEquipBitOffhand) != 0u;
+
+    const LayerPartDef* headgearPart = helmEquipped ? nullptr : findPart(sp->headgear, look.headgear, false);
+    const bool hideHair = helmEquipped || (headgearPart && headgearPart->hidesHair);
+
+    auto emit = [&](const LayerPartDef* p)
+    {
+        if (!p) return;
+        const std::string& mid = (female && !p->femaleModel.empty()) ? p->femaleModel : p->model;
+        if (mid.empty()) return;
+        ResolvedWearable w;
+        w.modelId = mid;
+        w.socket = p->socket;
+        w.skinColor = look.skinColor | 0xFFu;
+        w.primaryColor = resolveWearableSlotColor(p->primaryTint, look);
+        w.accentColor = resolveWearableSlotColor(p->accentTint, look);
+        w.materialColor = resolveWearableSlotColor(p->materialTint, look);
+        out.push_back(std::move(w));
+    };
+
+    if (!hideHair) emit(findPart(sp->hair, look.hair, false));
+    emit(findPart(sp->facialHair, look.facialHair, false));
+    emit(findPart(sp->accessory, look.accessory, false));
+    emit(findPart(sp->accessory, look.accessory2, false));
+    emit(headgearPart);
+    emit(findPart(sp->legs, look.legs, false));
+    if (!chestEquipped) emit(findPart(sp->top, look.top, false));
+    emit(findPart(sp->waist, look.waist, false));
+    emit(findPart(sp->hands, look.hands, false));
+    if (!bootsEquipped) emit(findPart(sp->feet, look.feet, false));
+    emit(findPart(sp->back, look.back, false));
+    if (!weaponEquipped) emit(findPart(sp->mainHand, look.mainHand, false));
+    if (!offhandEquipped) emit(findPart(sp->offHand, look.offHand, false));
 }
 
 std::string AppearanceCatalog::serializeLookJson(const CharacterLook& in) const
@@ -423,10 +624,13 @@ std::string AppearanceCatalog::serializeLookJson(const CharacterLook& in) const
     if (!sp) return {};
     json j;
     j["species"] = sp->id;
+    if (!sp->bodyTypes.empty()) j["body_type"] = bodyTypeIdByHash(sp->bodyTypes, look.bodyType);
     j["skin_color"] = formatHexRgb(look.skinColor);
     j["hair_color"] = formatHexRgb(look.hairColor);
     j["eye_color"] = formatHexRgb(look.eyeColor);
     j["accent_color"] = formatHexRgb(look.accentColor);
+    j["primary_color"] = formatHexRgb(look.primaryColor);
+    j["secondary_color"] = formatHexRgb(look.secondaryColor);
     j["base_skin"] = partIdByHash(sp->baseSkin, look.baseSkin);
     j["complexion"] = partIdByHash(sp->complexion, look.complexion);
     j["marking"] = partIdByHash(sp->marking, look.marking);
@@ -437,6 +641,15 @@ std::string AppearanceCatalog::serializeLookJson(const CharacterLook& in) const
     j["hair"] = partIdByHash(sp->hair, look.hair);
     j["accessory"] = partIdByHash(sp->accessory, look.accessory);
     j["accessory2"] = partIdByHash(sp->accessory, look.accessory2);
+    j["headgear"] = partIdByHash(sp->headgear, look.headgear);
+    j["top"] = partIdByHash(sp->top, look.top);
+    j["hands"] = partIdByHash(sp->hands, look.hands);
+    j["waist"] = partIdByHash(sp->waist, look.waist);
+    j["legs"] = partIdByHash(sp->legs, look.legs);
+    j["feet"] = partIdByHash(sp->feet, look.feet);
+    j["back"] = partIdByHash(sp->back, look.back);
+    j["main_hand"] = partIdByHash(sp->mainHand, look.mainHand);
+    j["off_hand"] = partIdByHash(sp->offHand, look.offHand);
     return j.dump();
 }
 
@@ -460,10 +673,13 @@ std::optional<CharacterLook> AppearanceCatalog::deserializeLookJson(std::string_
     if (j.contains("hair_color") && j["hair_color"].is_string()) out.hairColor = parseHexRgba(j["hair_color"].get<std::string>(), out.hairColor);
     if (j.contains("eye_color") && j["eye_color"].is_string()) out.eyeColor = parseHexRgba(j["eye_color"].get<std::string>(), out.eyeColor);
     if (j.contains("accent_color") && j["accent_color"].is_string()) out.accentColor = parseHexRgba(j["accent_color"].get<std::string>(), out.accentColor);
+    if (j.contains("primary_color") && j["primary_color"].is_string()) out.primaryColor = parseHexRgba(j["primary_color"].get<std::string>(), out.primaryColor);
+    if (j.contains("secondary_color") && j["secondary_color"].is_string()) out.secondaryColor = parseHexRgba(j["secondary_color"].get<std::string>(), out.secondaryColor);
     auto readId = [&](const char* k, u32& dst)
     {
         if (j.contains(k) && j[k].is_string()) dst = hashAppearanceId(j[k].get<std::string>());
     };
+    readId("body_type", out.bodyType);
     readId("base_skin", out.baseSkin);
     readId("complexion", out.complexion);
     readId("marking", out.marking);
@@ -474,6 +690,15 @@ std::optional<CharacterLook> AppearanceCatalog::deserializeLookJson(std::string_
     readId("hair", out.hair);
     readId("accessory", out.accessory);
     readId("accessory2", out.accessory2);
+    readId("headgear", out.headgear);
+    readId("top", out.top);
+    readId("hands", out.hands);
+    readId("waist", out.waist);
+    readId("legs", out.legs);
+    readId("feet", out.feet);
+    readId("back", out.back);
+    readId("main_hand", out.mainHand);
+    readId("off_hand", out.offHand);
     return sanitize(out);
 }
 
@@ -573,7 +798,10 @@ CreatureAppearanceRule parseCreatureAppearanceRule(std::string_view jsonObjText)
     r.hairColors = readColors("hair_colors");
     r.eyeColors = readColors("eye_colors");
     r.accentColors = readColors("accent_colors");
+    r.primaryColors = readColors("primary_colors");
+    r.secondaryColors = readColors("secondary_colors");
 
+    r.bodyTypes = parseWeighted(j, "body_types");
     r.baseSkin = parseWeighted(j, "base_skin");
     r.complexion = parseWeighted(j, "complexion");
     r.marking = parseWeighted(j, "marking");
@@ -584,6 +812,16 @@ CreatureAppearanceRule parseCreatureAppearanceRule(std::string_view jsonObjText)
     r.hair = parseWeighted(j, "hair");
     r.accessory = parseWeighted(j, "accessory");
     r.accessory2 = parseWeighted(j, "accessory2");
+
+    r.headgear = parseWeighted(j, "headgear");
+    r.top = parseWeighted(j, "top");
+    r.hands = parseWeighted(j, "hands");
+    r.waist = parseWeighted(j, "waist");
+    r.legs = parseWeighted(j, "legs");
+    r.feet = parseWeighted(j, "feet");
+    r.back = parseWeighted(j, "back");
+    r.mainHand = parseWeighted(j, "main_hand");
+    r.offHand = parseWeighted(j, "off_hand");
     return r;
 }
 

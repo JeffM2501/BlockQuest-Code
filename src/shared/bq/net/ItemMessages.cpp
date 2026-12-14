@@ -449,6 +449,18 @@ Packet encode(const EntityAppearance& m)
         w.u32v(l.hair);
         w.u32v(l.accessory);
         w.u32v(l.accessory2);
+        w.u32v(l.bodyType);
+        w.u32v(l.primaryColor);
+        w.u32v(l.secondaryColor);
+        w.u32v(l.headgear);
+        w.u32v(l.top);
+        w.u32v(l.hands);
+        w.u32v(l.waist);
+        w.u32v(l.legs);
+        w.u32v(l.feet);
+        w.u32v(l.back);
+        w.u32v(l.mainHand);
+        w.u32v(l.offHand);
     }
     return p;
 }
@@ -500,6 +512,18 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
         l.hair = r->u32v();
         l.accessory = r->u32v();
         l.accessory2 = r->u32v();
+        l.bodyType = r->u32v();
+        l.primaryColor = r->u32v();
+        l.secondaryColor = r->u32v();
+        l.headgear = r->u32v();
+        l.top = r->u32v();
+        l.hands = r->u32v();
+        l.waist = r->u32v();
+        l.legs = r->u32v();
+        l.feet = r->u32v();
+        l.back = r->u32v();
+        l.mainHand = r->u32v();
+        l.offHand = r->u32v();
         m.look = l;
     }
     if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius)) return std::nullopt;

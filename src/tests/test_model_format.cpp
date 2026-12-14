@@ -253,7 +253,8 @@ TEST_CASE("Real assets: every creature and gear part has a starter model; humano
     for (const auto& c : creatures["creatures"])
     {
         const std::string id = c["id"].get<std::string>();
-        CHECK_MESSAGE(load("assets:/models/" + id + ".bqmodel"), id);
+        const std::string modelId = c.value("model", id);
+        CHECK_MESSAGE(load("assets:/models/" + modelId + ".bqmodel"), id << " -> " << modelId);
     }
     const auto parts = json("assets:/data/items/parts.json");
     for (const auto& p : parts["parts"])
@@ -265,8 +266,7 @@ TEST_CASE("Real assets: every creature and gear part has a starter model; humano
     const char* kNodes[] = {"root", "hips", "torso", "head", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r",
         "upper_leg_l", "upper_leg_r", "lower_leg_l", "lower_leg_r", "foot_l", "foot_r"};
     const char* kSockets[] = {"hand_r", "hand_l", "head", "neck", "chest", "back", "legs", "feet", "finger"};
-    for (const char* id : {"humanoid", "bandit", "bandit_archer", "brute", "skeleton", "skeleton_archer", "bone_mage", "grave_acolyte", "bone_warden",
-             "trader_npc", "keeper_npc"})
+    for (const char* id : {"humanoid", "humanoid_female", "brute", "skeleton"})
     {
         INFO(id);
         auto m = load(std::string("assets:/models/") + id + ".bqmodel");
@@ -277,11 +277,75 @@ TEST_CASE("Real assets: every creature and gear part has a starter model; humano
     }
     // The player's sockets sit where the game's attach points put gear today.
     auto player = load("assets:/models/humanoid.bqmodel");
+    auto playerF = load("assets:/models/humanoid_female.bqmodel");
     REQUIRE(player);
-    std::vector<glm::mat4> mats;
+    REQUIRE(playerF);
+    std::vector<glm::mat4> mats, matsF;
     evaluate(*player, nullptr, mats);
+    evaluate(*playerF, nullptr, matsF);
     CHECK(near(glm::vec3(socketMatrix(*player->findSocket("head"), mats)[3]), {0.0f, 1.62f, 0.0f}, 0.02f));
     CHECK(near(glm::vec3(socketMatrix(*player->findSocket("hand_r"), mats)[3]), {0.38f, 0.72f, -0.14f}, 0.02f));
     CHECK(near(glm::vec3(socketMatrix(*player->findSocket("feet"), mats)[3]), {0.0f, 0.08f, 0.0f}, 0.02f));
     CHECK(player->boundsMax.y == doctest::Approx(1.8f).epsilon(0.02));
+
+    // Every 3D hair, accessory, prop and outfit wearable referenced in layers.json loads and binds
+    // cleanly onto both base humanoid bodies (either bone-bound or via a valid socket).
+    const auto layers = json("assets:/data/appearance/layers.json");
+    if (layers.contains("species") && layers["species"].contains("humanoid"))
+    {
+        const auto& hsp = layers["species"]["humanoid"];
+        for (const char* cat : {"hair", "facial_hair", "accessory", "headgear", "top", "hands", "waist", "legs", "feet", "back", "main_hand", "off_hand"})
+        {
+            if (!hsp.contains(cat) || !hsp[cat].is_array()) continue;
+            for (const auto& entry : hsp[cat])
+            {
+                const std::string sock = entry.value("socket", std::string());
+                for (const char* mkey : {"model", "female_model"})
+                {
+                    const std::string mid = entry.value(mkey, std::string());
+                    if (mid.empty()) continue;
+                    INFO(cat << ":" << entry.value("id", std::string()) << " -> " << mid);
+                    auto wm = load("assets:/models/" + mid + ".bqmodel");
+                    REQUIRE(wm);
+                    std::vector<glm::mat4> bm;
+                    const bool boundM = evaluateBound(*wm, *player, mats, bm);
+                    const bool boundF = evaluateBound(*wm, *playerF, matsF, bm);
+                    CHECK(boundM == boundF);
+                    if (!boundM)
+                    {
+                        CHECK_FALSE(sock.empty());
+                        CHECK(player->findSocket(sock) != nullptr);
+                        CHECK(playerF->findSocket(sock) != nullptr);
+                    }
+                }
+            }
+        }
+    }
+    if (layers.contains("species") && layers["species"].contains("skeleton"))
+    {
+        auto skel = load("assets:/models/skeleton.bqmodel");
+        REQUIRE(skel);
+        std::vector<glm::mat4> skelMats;
+        evaluate(*skel, nullptr, skelMats);
+        const auto& ssp = layers["species"]["skeleton"];
+        for (const char* cat : {"headgear", "top", "hands", "waist", "legs", "feet", "back", "main_hand", "off_hand"})
+        {
+            if (!ssp.contains(cat) || !ssp[cat].is_array()) continue;
+            for (const auto& entry : ssp[cat])
+            {
+                const std::string sock = entry.value("socket", std::string());
+                const std::string mid = entry.value("model", std::string());
+                if (mid.empty()) continue;
+                INFO("skeleton:" << cat << ":" << entry.value("id", std::string()) << " -> " << mid);
+                auto wm = load("assets:/models/" + mid + ".bqmodel");
+                REQUIRE(wm);
+                std::vector<glm::mat4> bm;
+                if (!evaluateBound(*wm, *skel, skelMats, bm))
+                {
+                    CHECK_FALSE(sock.empty());
+                    CHECK(skel->findSocket(sock) != nullptr);
+                }
+            }
+        }
+    }
 }

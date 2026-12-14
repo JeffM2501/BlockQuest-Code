@@ -1,8 +1,10 @@
 #include "bq/edit/ModelDocument.h"
 
 #include <glm/common.hpp>
+#include <glm/matrix.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <format>
 
 namespace bq::edit
@@ -332,8 +334,42 @@ bool ModelDocument::reparent(i32 index, i32 newParent)
         const auto sub = subtree(state(), index);
         if (std::find(sub.begin(), sub.end(), newParent) != sub.end()) return false; // under itself
     }
+
+    std::vector<glm::mat4> mats;
+    evaluate(state(), nullptr, mats);
+    const glm::mat4 world = mats[static_cast<size_t>(index)];
+    glm::mat4 local = world;
+    bool keepTransform = true;
+    if (newParent >= 0)
+    {
+        const glm::mat4& parentWorld = mats[static_cast<size_t>(newParent)];
+        if (std::abs(glm::determinant(parentWorld)) > 1e-12f)
+            local = glm::inverse(parentWorld) * world;
+        else
+            keepTransform = false;
+    }
+
+    NodeTransform t;
+    if (keepTransform)
+    {
+        t = decompose(local);
+        auto finiteVec = [](const glm::vec3& v)
+        { return std::isfinite(v.x) && std::isfinite(v.y) && std::isfinite(v.z); };
+        auto finiteQuat = [](const glm::quat& q)
+        { return std::isfinite(q.x) && std::isfinite(q.y) && std::isfinite(q.z) && std::isfinite(q.w); };
+        if (!finiteVec(t.position) || !finiteVec(t.scale) || !finiteQuat(t.rotation) || glm::length(t.rotation) < 1e-3f)
+            keepTransform = false;
+    }
+
     auto& m = edit("Re-parent node");
-    m.nodes[static_cast<size_t>(index)].parent = newParent;
+    ModelNode& node = m.nodes[static_cast<size_t>(index)];
+    node.parent = newParent;
+    if (keepTransform)
+    {
+        node.position = t.position;
+        node.rotation = t.rotation;
+        node.scale = t.scale;
+    }
     reorder(m);
     return true;
 }

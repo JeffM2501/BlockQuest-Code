@@ -48,7 +48,7 @@ public:
     i32 duplicate(i32 index);
     // Copies the subtree across the model's x = 0 plane, swapping _l / _r in names and sockets.
     i32 mirror(i32 index);
-    // Moves a node under another (-1 = root), keeping its local transform. Refuses cycles.
+    // Moves a node under another (-1 = root), preserving its worldspace transform. Refuses cycles.
     bool reparent(i32 index, i32 newParent);
     bool rename(i32 index, std::string_view name);
     // Replaces a node's properties (name and parent are kept; use rename / reparent).

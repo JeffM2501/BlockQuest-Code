@@ -212,6 +212,7 @@ marker and the 1 m grid. Models face -Z, so the tab opens on a three-quarter fro
 | Sockets | add a socket (standard names or any name) on the selected node, edit its offset and rotation, and preview a gear model from `assets/models` on it |
 | Node sets | make a set from a node and its children, add or remove the selected node, delete |
 | Model | the slot preview colours (skin, primary, accent, material) and the model's size |
+| Outfits | preview-only reference body underneath when editing hair, accessories or armor (auto-detected for `hair/` and `wearables/` models), plus hair, accessories, armor and weapons overlaid on the body with common equipment configurations, mob presets from `creatures.json`, per-slot overrides and outfit colours |
 | Textures | the face textures in `assets/textures/models` (with filter and reload); make a new 16×16 or 32×32 opaque or transparent one |
 | Pixel painter | edits the selected texture: pencil, flood fill, eraser (transparent cutout), clear transparent, right click to pick a colour, recent colours, undo a stroke, Apply to selected, Save texture |
 

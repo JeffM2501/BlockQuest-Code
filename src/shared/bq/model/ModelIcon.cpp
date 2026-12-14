@@ -71,7 +71,8 @@ std::vector<u8> renderModelIcon(std::span<const IconPart> parts, i32 size, IconV
     {
         if (!part.model) continue;
         const Model& m = *part.model;
-        evaluate(m, nullptr, mats);
+        if (part.matrices.size() == m.nodes.size()) mats.assign(part.matrices.begin(), part.matrices.end());
+        else evaluate(m, nullptr, mats);
         for (size_t i = 0; i < m.nodes.size(); ++i)
         {
             const ModelNode& n = m.nodes[i];

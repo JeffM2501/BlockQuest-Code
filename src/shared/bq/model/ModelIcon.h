@@ -31,6 +31,7 @@ struct IconPart
     std::array<u32, kMaterialSlotCount> slotColors{};
     std::span<const IconFaceImage> faceImages; // optional per-face images
     std::span<const u8> only;                  // optional: draw node i only when only[i] != 0
+    std::span<const glm::mat4> matrices;       // optional pre-evaluated node matrices (e.g. evaluateBound)
 };
 
 enum class IconView : u8

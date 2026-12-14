@@ -306,7 +306,7 @@ void EditorApp::dockNewWindows(unsigned dockspace)
 {
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
         {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
-        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}};
+        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Outfits", "Model"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -343,7 +343,7 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest"}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
-    for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Textures",
+    for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
              "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
@@ -478,6 +478,15 @@ void EditorApp::drawMenu()
         ImGui::MenuItem("Snap gizmo", nullptr, &m_gizmo.snapEnabled);
         ImGui::EndMenu();
     }
+#if defined(_DEBUG)
+    if (ImGui::BeginMenu("Programmer"))
+    {
+        if (ImGui::MenuItem("Item Picker"))
+            ImGui::DebugStartItemPicker();
+       
+        ImGui::EndMenu();
+    }
+    #endif // debug
     ImGui::Separator();
     if (ImGui::BeginTabBar("##tools"))
     {
@@ -508,25 +517,36 @@ void EditorApp::drawFiles()
         ImGui::End();
         return;
     }
-    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str())) openNewDialog();
+
+    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str())) 
+        openNewDialog();
     ImGui::SameLine();
     static char filter[64] = {};
     ImGui::SetNextItemWidth(-1.0f);
     ImGui::InputTextWithHint("##filter", "filter", filter, sizeof(filter));
-    const auto root = tool().folder(m_assets.paths);
-    const std::string ext = tool().extension();
-    std::error_code ec;
-    const auto files = listFiles(root, ext);
-    const std::string f = lower(filter);
-    for (const auto& p : files)
+
+    auto size = ImGui::GetContentRegionAvail();
+    size.y -= ImGui::GetFrameHeightWithSpacing() * 1.0f;
+
+    if (ImGui::BeginChild("FileFrame", size))
     {
-        const std::string rel = std::filesystem::relative(p, root, ec).generic_string();
-        if (!f.empty() && lower(rel).find(f) == std::string::npos) continue;
-        if (ImGui::Selectable(rel.c_str(), p == tool().path, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
-            guarded([this, p]
-            { openFile(p); });
+           const auto root = tool().folder(m_assets.paths);
+        const std::string ext = tool().extension();
+        std::error_code ec;
+        const auto files = listFiles(root, ext);
+        const std::string f = lower(filter);
+        for (const auto& p : files)
+        {
+            const std::string rel = std::filesystem::relative(p, root, ec).generic_string();
+            if (!f.empty() && lower(rel).find(f) == std::string::npos) continue;
+            if (ImGui::Selectable(rel.c_str(), p == tool().path, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
+                guarded([this, p]
+                { openFile(p); });
+        }
+        if (files.empty()) ImGui::TextDisabled("No %s files under %s", ext.c_str(), root.generic_string().c_str());
     }
-    if (files.empty()) ImGui::TextDisabled("No %s files under %s", ext.c_str(), root.generic_string().c_str());
+    ImGui::EndChild();
+
     ImGui::TextDisabled("Double-click to open.");
     ImGui::End();
 }

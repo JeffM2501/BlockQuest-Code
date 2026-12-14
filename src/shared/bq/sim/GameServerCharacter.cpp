@@ -569,6 +569,21 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             l.hair = static_cast<u32>(a.ints[12]);
             l.accessory = static_cast<u32>(a.ints[13]);
             l.accessory2 = static_cast<u32>(a.ints[14]);
+            if (a.ints.size() >= 27)
+            {
+                l.bodyType = static_cast<u32>(a.ints[15]);
+                l.primaryColor = static_cast<u32>(a.ints[16]);
+                l.secondaryColor = static_cast<u32>(a.ints[17]);
+                l.headgear = static_cast<u32>(a.ints[18]);
+                l.top = static_cast<u32>(a.ints[19]);
+                l.hands = static_cast<u32>(a.ints[20]);
+                l.waist = static_cast<u32>(a.ints[21]);
+                l.legs = static_cast<u32>(a.ints[22]);
+                l.feet = static_cast<u32>(a.ints[23]);
+                l.back = static_cast<u32>(a.ints[24]);
+                l.mainHand = static_cast<u32>(a.ints[25]);
+                l.offHand = static_cast<u32>(a.ints[26]);
+            }
             p.look = m_content.appearance.sanitize(l);
             p.statsDirty = true; // broadcasts updated EntityAppearance to self & nearby clients
             saveCharacter(p);

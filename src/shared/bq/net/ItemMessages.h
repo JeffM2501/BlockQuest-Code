@@ -108,7 +108,7 @@ const char* nameOf(ActionKind k);
 void writeSlotContent(BinaryWriter& w, const SlotContent& c);
 bool readSlotContent(BinaryReader& r, SlotContent& out);
 
-inline constexpr size_t kMaxActionInts = 24; // v9: room for a trade offer (gold + 8 slot, count pairs)
+inline constexpr size_t kMaxActionInts = 32; // room for trade offers and full SetLook payloads
 inline constexpr size_t kMaxActionStrings = 4;
 inline constexpr size_t kMaxIdLength = 64;
 

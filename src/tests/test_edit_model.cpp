@@ -67,6 +67,79 @@ TEST_CASE("Model document: re-parenting keeps parent-first order and refuses cyc
     CHECK(validate(d.state()).empty());
 }
 
+TEST_CASE("Model document: re-parenting preserves worldspace transform")
+{
+    ModelDocument d;
+    d.newModel();
+    const i32 p1 = d.addNode(0, Primitive::Box, "p1");
+    const i32 p2 = d.addNode(0, Primitive::Box, "p2");
+    const i32 child = d.addNode(p1, Primitive::Box, "child");
+    const i32 grand = d.addNode(child, Primitive::Sphere, "grand");
+
+    ModelNode n1 = d.state().nodes[static_cast<size_t>(p1)];
+    n1.position = {1.0f, 2.0f, -0.5f};
+    n1.rotation = glm::angleAxis(glm::radians(35.0f), glm::normalize(glm::vec3(0.0f, 1.0f, 0.2f)));
+    n1.scale = {1.5f, 1.5f, 1.5f};
+    REQUIRE(d.setNode(p1, n1));
+
+    ModelNode n2 = d.state().nodes[static_cast<size_t>(p2)];
+    n2.position = {-2.0f, 0.5f, 3.0f};
+    n2.rotation = glm::angleAxis(glm::radians(-50.0f), glm::normalize(glm::vec3(1.0f, 0.5f, 0.0f)));
+    n2.scale = {0.75f, 0.75f, 0.75f};
+    REQUIRE(d.setNode(p2, n2));
+
+    ModelNode nc = d.state().nodes[static_cast<size_t>(child)];
+    nc.position = {0.3f, -0.4f, 0.8f};
+    nc.rotation = glm::angleAxis(glm::radians(20.0f), glm::normalize(glm::vec3(0.0f, 0.0f, 1.0f)));
+    nc.scale = {1.2f, 0.8f, 1.0f};
+    REQUIRE(d.setNode(child, nc));
+
+    ModelNode ng = d.state().nodes[static_cast<size_t>(grand)];
+    ng.position = {0.0f, 0.5f, 0.0f};
+    REQUIRE(d.setNode(grand, ng));
+
+    auto expectMatNear = [](const glm::mat4& a, const glm::mat4& b)
+    {
+        for (int c = 0; c < 4; ++c)
+            for (int r = 0; r < 4; ++r) CHECK(a[c][r] == doctest::Approx(b[c][r]).epsilon(1e-4f));
+    };
+
+    std::vector<glm::mat4> matsBefore;
+    evaluate(d.state(), nullptr, matsBefore);
+    const glm::mat4 childWorld = matsBefore[static_cast<size_t>(child)];
+    const glm::mat4 grandWorld = matsBefore[static_cast<size_t>(grand)];
+
+    // Reparent child from p1 to p2.
+    REQUIRE(d.reparent(child, p2));
+    CHECK(validate(d.state()).empty());
+    std::vector<glm::mat4> matsAfter;
+    evaluate(d.state(), nullptr, matsAfter);
+    const i32 child2 = d.state().findNode("child");
+    const i32 grand2 = d.state().findNode("grand");
+    REQUIRE(child2 >= 0);
+    REQUIRE(grand2 >= 0);
+    expectMatNear(matsAfter[static_cast<size_t>(child2)], childWorld);
+    expectMatNear(matsAfter[static_cast<size_t>(grand2)], grandWorld);
+
+    // Reparent child to root (-1).
+    REQUIRE(d.reparent(child2, -1));
+    CHECK(validate(d.state()).empty());
+    std::vector<glm::mat4> matsRoot;
+    evaluate(d.state(), nullptr, matsRoot);
+    const i32 child3 = d.state().findNode("child");
+    const i32 grand3 = d.state().findNode("grand");
+    expectMatNear(matsRoot[static_cast<size_t>(child3)], childWorld);
+    expectMatNear(matsRoot[static_cast<size_t>(grand3)], grandWorld);
+
+    // Undo restores both parent and local transform.
+    d.undo();
+    d.undo();
+    CHECK(d.state().nodes[static_cast<size_t>(child)].parent == p1);
+    CHECK(d.state().nodes[static_cast<size_t>(child)].position.x == doctest::Approx(nc.position.x));
+    CHECK(d.state().nodes[static_cast<size_t>(child)].position.y == doctest::Approx(nc.position.y));
+    CHECK(d.state().nodes[static_cast<size_t>(child)].position.z == doctest::Approx(nc.position.z));
+}
+
 TEST_CASE("Model document: duplicate and mirror copy a whole subtree")
 {
     ModelDocument d;
