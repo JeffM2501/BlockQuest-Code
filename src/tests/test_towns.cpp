@@ -175,7 +175,10 @@ TEST_CASE("towns: market stalls sell, craft halls have trainers and stations, NP
             }
         }
         const std::string& d = s.meta.town->district;
-        if (s.meta.id.starts_with("stall_")) CHECK(vendors >= 1);
+        // A stall sells, except the quest-givers' stalls (Stage 11's biome chains), which hold npcs.
+        const auto& tags = s.meta.town->tags;
+        const bool givers = std::find(tags.begin(), tags.end(), "quest_givers") != tags.end();
+        if (s.meta.id.starts_with("stall_")) CHECK((givers ? npcs >= 1 && vendors == 0 : vendors >= 1));
         if (d == "crafting") CHECK((stations >= 1 && vendors >= 1));
         if (d == "temple" || d == "guild" || d == "guard") CHECK(npcs >= 1);
     }
