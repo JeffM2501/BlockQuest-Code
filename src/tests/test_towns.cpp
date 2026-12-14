@@ -149,6 +149,12 @@ TEST_CASE("towns: the shipped town types, themes, scripts and parts load")
         for (const auto& d : t.districts) CHECK_MESSAGE(parts[d] > 0, t.id << " requires " << d);
     for (const auto& t : towns.towns())
         for (const auto& [biome, theme] : t.themes) CHECK_MESSAGE(towns.theme(theme), t.id << ": " << theme);
+    // Every biome a town type is founded in exists (a misspelt one would just never match).
+    for (const auto& t : towns.towns())
+        for (const auto& b : t.biomes)
+            CHECK_MESSAGE(std::any_of(content().worldgen.biomes.begin(), content().worldgen.biomes.end(), [&](const auto& def)
+            { return def.name == b; }),
+                t.id << ": unknown biome " << b);
 }
 
 TEST_CASE("towns: market stalls sell, craft halls have trainers and stations, NPC anchors resolve")

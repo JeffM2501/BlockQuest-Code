@@ -591,7 +591,7 @@ TEST_CASE("quests: a chain per biome and the crypt's lead-ins (Stage 11 mileston
     };
     const std::vector<Biome> biomes = {
         {"plains", "the_reeves_troubles", "village_reeve", "stall_wardens", {"walled_town", "city"}},
-        {"forest", "the_foresters_call", "forester", "stall_wardens", {"walled_town"}},
+        {"forest", "the_foresters_call", "forester", "stall_wardens", {"walled_town", "city"}},
         {"hills", "the_hill_wardens_watch", "hill_warden", "stall_wardens", {"walled_town", "city"}},
         {"desert", "sands_of_the_sun", "desert_scout", "stall_scout", {"desert_town"}},
         {"snow", "the_long_winter", "snow_trapper", "stall_trapper", {"snow_village"}},

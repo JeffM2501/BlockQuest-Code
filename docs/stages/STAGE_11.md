@@ -345,8 +345,9 @@ draws, so the ranch test now samples two seeds instead of one.
 **`play_test.bat`:** its notes mention the Stage 11 places and Dev buttons. The server flags are
 unchanged.
 
-**Left for later:** `city.town.json` lists the biome `forrest`, so cities never found in forests;
-fixing the spelling changes where cities stand in existing worlds, so it waits for the owner.
+**Fixed after:** `city.town.json` listed the biome `forrest`, so cities were never founded in
+forests. It now says `forest`; worlds made before that may get cities in forests they hadn't
+generated yet. The town test now refuses a town type naming a biome that doesn't exist.
 
 ## Notes from planning
 

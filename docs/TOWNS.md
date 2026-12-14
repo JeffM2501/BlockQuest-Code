@@ -87,7 +87,7 @@ The shipped types:
 | Type | Biomes | Script | Notes |
 |---|---|---|---|
 | `walled_town` | plains, forest, hills | `walled_town` | market square, two ring roads, a wall with four gates, wells and ponds among the houses, farms outside |
-| `city` | plains, hills | `walled_town` | radius 158, four ring roads, two temples and two guilds, a fountain on the square, the `city` theme |
+| `city` | plains, hills, forest | `walled_town` | radius 158, four ring roads, two temples and two guilds, a fountain on the square, the `city` theme |
 | `desert_town` | desert | `walled_town` | sandstone theme, desert houses |
 | `snow_village` | snow | `walled_town` | one ring road, longhouses, a smaller wall |
 | `mountain_hold` | mountains, hills | `mountain_hold` | a gate on the downhill slope, set into a hill; tunnels lead down to a great hall and six halls in the rock |
