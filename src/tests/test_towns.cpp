@@ -436,6 +436,44 @@ TEST_CASE("towns: every town type builds all its required districts")
     }
 }
 
+TEST_CASE("towns: the biome chains' quest-givers find room in every town type that lists them (Stage 11)")
+{
+    // Each quest-giver npc (Stage 11 milestone 15) stands at an anchor in one part; a town type that lists the part
+    // must actually place it, or its biome's chain has nobody to start it.
+    const auto& c = content();
+    std::map<std::string, std::vector<std::string>> giversIn; // part id -> the npc creatures anchored in it
+    for (const auto& s : c.stamps.stamps())
+        for (const auto& m : s.meta.markers)
+            if (m.type == StampMarkerType::NpcAnchor && !c.items.vendor(m.tag) && c.combat.creature(m.tag) && (m.tag == "village_reeve" || m.tag == "desert_scout" || m.tag == "snow_trapper" || m.tag == "hold_thane"))
+                giversIn[s.meta.id].push_back(m.tag);
+    REQUIRE(giversIn.size() == 4); // stall_wardens, stall_scout, stall_trapper, hold_hall
+    for (const auto& def : c.worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        int towns = 0;
+        for (u64 seed : {11ull, 12ull, 13ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue;
+                std::set<std::string> placed;
+                for (const auto& p : plan->parts)
+                    if (p.stamp) placed.insert(p.stamp->meta.id);
+                bool lists = false;
+                for (const auto& [part, givers] : giversIn)
+                {
+                    const bool listed = def.paramsJson.find("\"" + part + "\"") != std::string::npos;
+                    lists = lists || listed;
+                    if (listed) CHECK_MESSAGE(placed.count(part), part << " not placed at " << plan->site.centerX << ", " << plan->site.centerZ);
+                }
+                towns += lists ? 1 : 0;
+            }
+        }
+        CHECK(towns >= 2); // every shipped town type has a giver
+    }
+}
+
 TEST_CASE("towns: signposts stand by the roads into every town")
 {
     // Walled towns put one by each main road near the edge; a mountain hold one by its gate road.
@@ -800,14 +838,17 @@ TEST_CASE("towns: ranches mix in with the farms, and each herd stays inside its 
         CAPTURE(type);
         std::map<std::string, int> ranches;
         int farms = 0;
-        OneTownWorld w(type, 11);
-        for (const auto& plan : w.nearest(2))
-            for (const auto& p : plan->parts)
-            {
-                if (!p.stamp->meta.town || p.stamp->meta.town->district != "farm") continue;
-                ++farms;
-                if (herd.count(p.stamp->meta.id)) ++ranches[p.stamp->meta.id];
-            }
+        for (u64 seed : {11ull, 12ull}) // two seeds: which kinds come up in one town is luck
+        {
+            OneTownWorld w(type, seed);
+            for (const auto& plan : w.nearest(2))
+                for (const auto& p : plan->parts)
+                {
+                    if (!p.stamp->meta.town || p.stamp->meta.town->district != "farm") continue;
+                    ++farms;
+                    if (herd.count(p.stamp->meta.id)) ++ranches[p.stamp->meta.id];
+                }
+        }
         CHECK(farms > 0);
         CHECK(ranches.size() >= 2);
     }

@@ -12,7 +12,8 @@ which an Artificer turns into rolled gear of the type and stat focus the player 
 biome has a quest chain from the starting levels to the cap. Everything survives a server
 restart.
 
-> **In progress.** Milestones 1-15 are done; milestone 16 (playtest and wrap-up) is next.
+> **Done** (code and tests). All sixteen milestones landed; the hand check of the Definition of
+> Done is [STAGE_11_PLAYTEST.md](STAGE_11_PLAYTEST.md), not yet played.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §3.5, §4.4.
 
@@ -64,7 +65,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 13 | Gear roller and Artificer vouchers: rolled gear by type, level and stat focus; redemption window | done |
 | 14 | Editor: the Quests tab edits the new quest fields; dialogue and factions checked in the self-test | done |
 | 15 | Content: a quest chain per biome and dungeon lead-ins | done |
-| 16 | Playtest and wrap-up (`STAGE_11_PLAYTEST.md`, docs) | |
+| 16 | Playtest and wrap-up (`STAGE_11_PLAYTEST.md`, docs) | done (play test to run) |
 
 ## Milestone 1: factions
 
@@ -318,6 +319,34 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   its kind when the quest is taken, and again from the giver.
 - **Wire and save:** nothing changed.
 - **Tests:** a content case in `test_quests.cpp` and an ENet case in `test_factions.cpp` (port 27315).
+
+## Milestone 16: wrap-up
+
+**Play test:** [STAGE_11_PLAYTEST.md](STAGE_11_PLAYTEST.md) checks the Definition of Done by hand:
+target colours and standing (with the Dev panel's Rep buttons), discounts and locked wares,
+guards against monsters and Hostile players, priest heals, shift handovers at 06:00 and 18:00 and
+townsfolk routines (with the World panel's Set on server), Temple quests from any member,
+dialogue, rumors, The Guard's Watch (timer, choice, chain), The Pilgrim's Way (escort, defence),
+bounty boards and the Artificer, the six biome chains and their foes, the crypt's lead-ins, a
+restart, an old save upgrading from schema v6, and the Editor. It uses a new character name, so
+standing and the quest log start empty.
+
+**Wire and save versions:** protocol v18 and schema v7 cover everything new in this stage, since
+neither was released in between. Old saves migrate; old clients are refused with
+`VersionMismatch`.
+
+**Found while wrapping up:** the quest-givers' stalls were listed with the market stalls, which
+fill the plaza's ring first, so in most towns they found no room ("overlaps another part" in the
+Editor's script log) and their chain had nobody to start it. They now stand in the guild quarter
+(`quarters.SE`) of each town type that has them, and a new test lays out every town type at
+three seeds and checks each giver's part is placed. The extra part shifts the town's random
+draws, so the ranch test now samples two seeds instead of one.
+
+**`play_test.bat`:** its notes mention the Stage 11 places and Dev buttons. The server flags are
+unchanged.
+
+**Left for later:** `city.town.json` lists the biome `forrest`, so cities never found in forests;
+fixing the spelling changes where cities stand in existing worlds, so it waits for the owner.
 
 ## Notes from planning
 
