@@ -40,6 +40,10 @@ enum class GameEvent : u8
     OnDialogueAction, // {player, npc, creature, dialogue, node, key}     (Stage 11; docs/DIALOGUE.md)
     OnRumorHeard,     // {player, rumor}                                  (Stage 11; docs/DIALOGUE.md#rumors)
     OnQuestFailed,    // {player, quest, why}: out of time, or bq.quests.fail (Stage 11; docs/QUESTS.md#time-limits)
+    // Stage 12 (docs/SOCIAL.md#scripting):
+    OnMailReceived,   // {player (0 = offline), to, from, subject, gold, items, returned, mail}
+    OnCompanyChanged, // {company, name, tag, change, member, by}
+    OnFriendOnline,   // {player, friend, name}: told that a friend came online
     Count,
 };
 

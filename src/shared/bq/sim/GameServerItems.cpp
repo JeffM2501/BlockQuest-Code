@@ -61,6 +61,7 @@ void GameServer::initGameplay()
     bindDungeonApi();
     bindQuestApi();
     bindQuestEventApi();
+    bindCommunityApi();
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());

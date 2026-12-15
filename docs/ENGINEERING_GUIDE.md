@@ -216,6 +216,10 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.quests.progress(player, quest)` | `{count, ...}` per objective, or `nil` | collect: what the bag holds |
 | `bq.quests.setProgress(player, quest, objective, n)` | `true` if it changed | objective 1-based, any kind but collect; clamped to its count |
 | `bq.quests.advance(player, key [, n])` | `true` if theirs moved | adds `n` (default 1) to every `{"script": key}` objective in their log, and nearby party members' where it has `"party": true` |
+| `bq.mail.send(to, subject, body [, {from, gold, items}])` | `true` or `false, why` | a system letter to an entity id or character name, online or not: no postage, can't be returned; `items` = `{ {item, count, variant} }`, ≤ 6 ([SOCIAL.md](SOCIAL.md#scripting)) |
+| `bq.company.of(player)` | `{id, name, tag, motd, gold, hall, leader, rank, members}` or `nil` | by entity id or name; `members` = `{ {name, rank, player} }` |
+| `bq.company.find(name or tag)` | the same, without `rank`, or `nil` | |
+| `bq.company.log(company, text)` | `true` if it exists | a line in its log, 1..120 bytes |
 | `bq.quests.info(quest)` | `{id, name, level, repeatable, objectives = { {kind, target, count, text} } }` or `nil` | |
 
 ### 4.3 Events (`bq.events.on`)
@@ -247,6 +251,9 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnDialogueAction` | `player, npc, creature, dialogue, node, key` | a player picked a dialogue answer with a `{"script": key}` action ([DIALOGUE.md](DIALOGUE.md)) |
 | `OnRumorHeard` | `player, rumor` | a player overheard a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `OnQuestFailed` | `player, quest, why` | a timed quest ran out of time (`why` = `"out of time"`), or `bq.quests.fail`; it has left the log ([QUESTS.md](QUESTS.md#time-limits)) |
+| `OnMailReceived` | `player` (0 = offline), `to, from, subject, gold, items, returned, mail` | a letter arrives: sent, returned or from `bq.mail.send` ([SOCIAL.md](SOCIAL.md#scripting)) |
+| `OnCompanyChanged` | `company, name, tag, change, member, by` | `chartered`, `joined`, `left`, `removed`, `disbanded`, `promoted`, `demoted`, `leader`, `motd`, `hall_leased`, `hall_released` or `hall_lapsed` |
+| `OnFriendOnline` | `player, friend, name` | `player` is told that `friend` (`name`) came online |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 

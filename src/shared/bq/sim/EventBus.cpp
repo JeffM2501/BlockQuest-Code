@@ -31,6 +31,9 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnDialogueAction: return "OnDialogueAction";
         case GameEvent::OnRumorHeard: return "OnRumorHeard";
         case GameEvent::OnQuestFailed: return "OnQuestFailed";
+        case GameEvent::OnMailReceived: return "OnMailReceived";
+        case GameEvent::OnCompanyChanged: return "OnCompanyChanged";
+        case GameEvent::OnFriendOnline: return "OnFriendOnline";
         case GameEvent::Count: break;
     }
     return "?";

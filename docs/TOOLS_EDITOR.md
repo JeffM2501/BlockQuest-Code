@@ -518,6 +518,11 @@ one step.
   factions and items; every faction and tier the quests name, and every creature's faction and org,
   exists; each creature that talks is an npc with one dialogue; enmity is symmetric; factions have
   standings and tiers;
+- Stage 12 community data: the `mailbox` and `company_vault` blocks; the `mailbox` part; the
+  `company_hall` part with a `hall_clerk` post and a vault; the clerk an npc whose dialogue opens
+  the ledger; the guildmaster charters and talks about the world guilds; the Leader may do
+  everything with no vault limit; the company settings in range; every world guild has people
+  and its halls are stamps; the Community windows' screens exist;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
   quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.

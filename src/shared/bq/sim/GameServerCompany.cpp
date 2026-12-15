@@ -86,10 +86,17 @@ void GameServer::saveCompany(const persist::CompanyRecord& c)
         if (Player* o = playerByName(mb.account)) o->companyDirty = true;
 }
 
-void GameServer::disbandCompany(i64 id, const std::string& why)
+void GameServer::companyChanged(const persist::CompanyRecord& c, const char* change, const std::string& member, const std::string& by)
+{
+    m_events.emit(GameEvent::OnCompanyChanged,
+        {{"company", static_cast<double>(c.id)}, {"name", c.name}, {"tag", c.tag}, {"change", std::string(change)}, {"member", member}, {"by", by}});
+}
+
+void GameServer::disbandCompany(i64 id, const std::string& why, const std::string& by)
 {
     const auto it = m_companies.find(id);
     if (it == m_companies.end()) return;
+    companyChanged(it->second, "disbanded", {}, by);
     for (const auto& mb : it->second.members)
     {
         m_companyOf.erase(mb.account);
@@ -131,6 +138,7 @@ void GameServer::removeFromCompany(persist::CompanyRecord& c, const std::string&
         }
         next->rank = rankOf(Rank::Leader);
         heir = next->name;
+        companyChanged(c, "leader", heir);
     }
     for (const auto& mb : c.members)
         if (Player* o = playerByName(mb.account))
@@ -275,6 +283,7 @@ void GameServer::sweepHallRent(i64 now)
                         systemChat(*o, std::format("<{}> The lease on {} has lapsed: the company purse couldn't pay the {} gold rent.", c.tag, name, rent));
                 BQ_LOG_INFO("server", "{} lost {}: rent unpaid", titled(c), name);
                 logCompany(c, std::format("The lease on {} lapsed: the purse couldn't pay the {} gold rent.", name, rent));
+                companyChanged(c, "hall_lapsed", {});
                 c.hall.clear();
                 c.hallLeased = c.hallPaidUntil = 0;
                 break;
@@ -344,6 +353,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             m_companyOf[p.account] = c.id;
             const std::string title = titled(c);
             saveCompany(c);
+            companyChanged(c, "chartered", p.name);
             m_companies[c.id] = std::move(c);
             flushCharacters(false); // the company and the gold it cost, in one transaction
             BQ_LOG_INFO("server", "{} chartered {}", p.name, title);
@@ -392,6 +402,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             c.members.push_back({p.account, p.name, rankOf(Rank::Initiate), unixNow()});
             m_companyOf[p.account] = c.id;
             p.registrar = 0;
+            companyChanged(c, "joined", p.name);
             saveCompany(c);
             flushCharacters(false);
             return done(rid, "You joined " + titled(c));
@@ -400,6 +411,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
         {
             if (!mine) return fail(rid, "You're not in a company");
             const std::string title = titled(*mine);
+            companyChanged(*mine, "left", p.name);
             removeFromCompany(*mine, p.account, p.name + " left the company.");
             return done(rid, "You left " + title);
         }
@@ -415,6 +427,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             if (it->rank <= mr) return fail(rid, "You can only remove a lower rank");
             if (!cfg.ranks[mr].kick) return fail(rid, "Your rank can't remove members");
             const std::string name = it->name, title = titled(*mine);
+            companyChanged(*mine, "removed", name, p.name);
             removeFromCompany(*mine, who, name + " was removed from the company.");
             if (Player* t = playerByName(who)) systemChat(*t, "You were removed from " + title + ".");
             return done(rid, "Removed " + name);
@@ -424,7 +437,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             if (!mine) return fail(rid, "You're not in a company");
             if (myRank() != rankOf(Rank::Leader)) return fail(rid, "Only the leader can disband the company");
             const std::string title = titled(*mine);
-            disbandCompany(mine->id, title + " was disbanded by " + p.name + ".");
+            disbandCompany(mine->id, title + " was disbanded by " + p.name + ".", p.name);
             return done(rid);
         }
         case net::ActionKind::CompanyMotd:
@@ -437,6 +450,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             const std::string motd = trimmed(net::sanitizeChat(raw));
             if (motd.size() > net::kCompanyMotdMax) return fail(rid, std::format("The message of the day is at most {} letters", net::kCompanyMotdMax));
             mine->motd = motd;
+            companyChanged(*mine, "motd", {}, p.name);
             for (const auto& mb : mine->members)
                 if (Player* o = playerByName(mb.account))
                 {
@@ -485,6 +499,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
                 it->rank = rankOf(Rank::Leader);
                 const std::string name = it->name;
                 tell(std::format("{} handed leadership to {}.", p.name, name));
+                companyChanged(*mine, "leader", name, p.name);
                 saveCompany(*mine);
                 flushCharacters(false);
                 return done(rid, name + " leads the company now");
@@ -497,6 +512,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             it->rank = static_cast<u8>(up ? it->rank - 1 : it->rank + 1);
             const std::string name = it->name, rank = net::nameOf(static_cast<Rank>(it->rank));
             tell(std::format("{} {} {} to {}.", p.name, up ? "promoted" : "demoted", name, rank));
+            companyChanged(*mine, up ? "promoted" : "demoted", name, p.name);
             saveCompany(*mine);
             flushCharacters(false);
             const bool an = rank.front() == 'O' || rank.front() == 'I'; // an Officer, an Initiate
@@ -539,6 +555,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
                 if (o.hallKey == mine->hall) o.companyDirty = true;
             BQ_LOG_INFO("server", "{} leased {} ({})", titled(*mine), name, mine->hall);
             logCompany(*mine, std::format("{} leased {} for {} gold.", p.name, name, cfg.hallDown));
+            companyChanged(*mine, "hall_leased", {}, p.name);
             saveCompany(*mine);
             flushCharacters(false);
             return done(rid, std::format("Leased {} for {} gold", name, cfg.hallDown));
@@ -556,6 +573,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             for (auto& [_, o] : m_players)
                 if (o.hallKey == key) o.companyDirty = true;
             logCompany(*mine, std::format("{} gave up {}.", p.name, name));
+            companyChanged(*mine, "hall_released", {}, p.name);
             saveCompany(*mine);
             flushCharacters(false);
             return done(rid, "Gave up " + name);

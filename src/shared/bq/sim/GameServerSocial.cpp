@@ -227,6 +227,7 @@ void GameServer::onSocialJoin(Player& p)
         {
             systemChat(o, p.name + " is online.");
             o.friendsDirty = true;
+            m_events.emit(GameEvent::OnFriendOnline, {{"player", static_cast<double>(o.id)}, {"friend", static_cast<double>(p.id)}, {"name", p.name}});
         }
     if (const persist::CompanyRecord* c = companyOf(p.account))
     {

@@ -301,6 +301,37 @@ Stage 12 milestone 10 (`GameServerVault.cpp`, `ui/VaultUi.cpp`, `vault.json`).
 
 `vault.png` shows a Member's view: two tabs, some stock, what's left today and the log.
 
+## Scripting
+
+Stage 12 milestone 12 (`GameServerCommunityApi.cpp`). The functions and events are listed with
+the rest in [ENGINEERING_GUIDE.md, section 4](ENGINEERING_GUIDE.md#4-lua-scripting-reference).
+
+- **`bq.mail.send(to, subject, body [, opts])`** puts a system letter in a player's mailbox:
+  `to` is an entity id or a character name, online or not. `opts`: `from` (the sender shown,
+  1..32 bytes; default "The Postmaster"), `gold` (0..100,000) and `items`
+  (`{ {item, count, variant}, ... }`, at most six stacks, each within its stack size). It costs no
+  postage, can't be returned, and its gold and items come from nowhere, so a quest can pay out by
+  mail. Bad arguments are errors; a player who doesn't exist or a full mailbox returns
+  `false, why`.
+- **`bq.company.of(player)`** and **`bq.company.find(name or tag)`** give a company as a table:
+  `id, name, tag, motd, gold, hall` (its name, or ""), `leader` and `members`
+  (`{name, rank, player}`, `player` 0 when offline); `of` adds the player's `rank`. `nil` when there's none.
+- **`bq.company.log(company, text)`** adds a line to the company's log (the vault window shows it).
+- **Events:** `OnMailReceived` when a letter arrives (sent, returned or from a script; `player` is
+  0 if the recipient is offline), `OnCompanyChanged` for each change (`chartered`, `joined`,
+  `left`, `removed`, `disbanded`, `promoted`, `demoted`, `leader`, `motd`, `hall_leased`,
+  `hall_released`, `hall_lapsed`) with the `member` it was about and `by` whom, and
+  `OnFriendOnline` to each player told that a friend came online.
+
+```lua
+-- assets/scripts/temple_thanks.lua: a reward by mail
+bq.events.on("OnQuestCompleted", function(e)
+  if e.quest == "rest_for_the_restless" then
+    bq.mail.send(e.player, "With our thanks", "The dead sleep easier.", {from = "The Temple", gold = 20})
+  end
+end)
+```
+
 ## Parties
 
 **Size and lifetime:**
@@ -474,6 +505,10 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 12: over ENet (port 27324) `bq.mail.send` by name and by id with gold and an item, its
+refusals, `OnMailReceived`; `OnCompanyChanged` for a charter, a join, a promotion, leaving and
+disbanding; `bq.company.of`, `find` and `log`; `OnFriendOnline` when a friend logs back in. The
+Editor self-test checks the Stage 12 data ([TOOLS_EDITOR.md](TOOLS_EDITOR.md)).
 Milestone 10: the `CompanyVault` codec (slots past the tabs refused), `vault_tabs` out of range
 refused; over ENet (port 27323) opening refused before the lease and to a stranger, a move
 before opening, putting the bag's logs in, a Member's five things a day and the sixth refused,

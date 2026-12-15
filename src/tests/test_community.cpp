@@ -9,11 +9,14 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/game/WorldGuilds.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
+
+#include <sol/sol.hpp>
 
 #include <algorithm>
 #include <cmath>
@@ -1642,4 +1645,139 @@ TEST_CASE("World guilds: the guild data, its checks, what each guild offers and 
         for (const auto& c : gm->node(start)->choices) reaches = reaches || c.next == "guilds";
         CHECK_MESSAGE(reaches, start);
     }
+}
+
+TEST_CASE("Community Lua: OnMailReceived, OnCompanyChanged, OnFriendOnline, bq.mail.send and bq.company (Stage 12 milestone 12)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_community_lua";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27324, dir);
+    auto* ann = &h.addBot("Scribe", {0.5f, 0.5f});
+    auto* bob = &h.addBot("Courier", {2.5f, 0.5f});
+    REQUIRE(h.ready(*ann));
+    REQUIRE(h.ready(*bob));
+    REQUIRE(h.server->scripts());
+    script::ScriptHost& lua = *h.server->scripts();
+    sol::table out = lua.lua().create_table();
+    lua.lua()["out"] = out;
+    lua.lua()["ann"] = static_cast<double>(ann->entityId());
+    auto run = [&](const std::string& src)
+    {
+        const auto err = lua.runString(src, "test");
+        CHECK_MESSAGE(!err, src << ": " << err.value_or(""));
+        return !err;
+    };
+    auto refused = [&](const std::string& src)
+    { return lua.runString(src, "test").has_value(); }; // a Lua error
+    REQUIRE(run(R"(
+        out.mail, out.company, out.friends = {}, {}, {}
+        bq.events.on('OnMailReceived', function(e) out.mail[#out.mail + 1] = e end)
+        bq.events.on('OnCompanyChanged', function(e) out.company[#out.company + 1] = e.change .. ':' .. e.member .. ':' .. e.by .. ':' .. e.tag end)
+        bq.events.on('OnFriendOnline', function(e) out.friends[#out.friends + 1] = e end)
+    )"));
+
+    // bq.mail.send: a system letter by name, with gold and an item, arrives at once.
+    REQUIRE(run(R"(out.ok, out.why = bq.mail.send('courier', 'Your reward', 'Well done.', {from = 'The Temple', gold = 25, items = { {item = 'oak_log', count = 3} }}))"));
+    CHECK(out.get<bool>("ok"));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob->mail().letters.size() == 1; }));
+    const auto& l = bob->mail().letters.front();
+    CHECK(l.from == "The Temple");
+    CHECK(l.subject == "Your reward");
+    CHECK(l.gold == 25);
+    CHECK(l.items.size() == 1);
+    CHECK(count(*bob, net::ChatChannel::System, "New mail from The Temple: Your reward") == 1);
+    h.settle(0.2);
+    REQUIRE(out.get<sol::table>("mail").size() == 1);
+    sol::table got = out.get<sol::table>("mail")[1];
+    CHECK(got.get<double>("player") == static_cast<double>(bob->entityId()));
+    CHECK(got.get<std::string>("to") == "Courier");
+    CHECK(got.get<std::string>("from") == "The Temple");
+    CHECK(got.get<double>("gold") == 25.0);
+    CHECK(got.get<double>("items") == 1.0);
+    CHECK_FALSE(got.get<bool>("returned"));
+    // By entity id; a stranger and bad arguments.
+    REQUIRE(run("out.ok = bq.mail.send(ann, 'Hello', '')"));
+    CHECK(out.get<bool>("ok"));
+    REQUIRE(run("out.ok, out.why = bq.mail.send('Nobody At All', 'Hello', '')"));
+    CHECK_FALSE(out.get<bool>("ok"));
+    CHECK(out.get<std::string>("why") == "no such player");
+    CHECK(refused("bq.mail.send(ann, 'x', '', {items = { {item = 'no_such_item'} }})"));
+    CHECK(refused("bq.mail.send(ann, 'x', '', {gold = 100001})"));
+    CHECK(refused("bq.mail.send(ann, '', '')"));
+    h.settle(0.2);
+    CHECK(out.get<sol::table>("mail").size() == 2);
+
+    // Companies: chartering, joining, a promotion, the hall-less release refused; bq.company.
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", h.server->combatantOf(ann->entityId())->position + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    REQUIRE(h.act(*ann, net::ActionKind::Talk, {gmi}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann->dialogue().has_value(); }));
+    REQUIRE(h.act(*ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    REQUIRE(h.act(*ann, net::ActionKind::DialogueChoose, {gmi, 0}).ok);
+    h.server->debugGiveGold(ann->entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann->gold() >= 100 && ann->company().registrar == gm; }));
+    REQUIRE(h.act(*ann, net::ActionKind::CompanyCharter, {gmi}, {"Quill Keepers", "INK"}).ok);
+    REQUIRE(h.act(*ann, net::ActionKind::CompanyInvite, {}, {"Courier"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(*bob, net::ActionKind::CompanyRespond, {1}).ok);
+    REQUIRE(h.act(*ann, net::ActionKind::CompanyPromote, {}, {"Courier"}).ok);
+    h.settle(0.3);
+    std::vector<std::string> changes;
+    for (const auto& [_, v] : out.get<sol::table>("company")) changes.push_back(v.as<std::string>());
+    CHECK(changes == std::vector<std::string>{"chartered:Scribe::INK", "joined:Courier::INK", "promoted:Courier:Scribe:INK"});
+    REQUIRE(run(R"(
+        local c = bq.company.of('courier')
+        out.cname, out.ctag, out.crank, out.cleader, out.cmembers = c.name, c.tag, c.rank, c.leader, #c.members
+        out.mrank, out.mplayer = c.members[2].rank, c.members[2].player
+        out.found = bq.company.find('INK') ~= nil and bq.company.find('quill keepers') ~= nil
+        out.none = bq.company.find('Nobody') == nil and bq.company.of(999999) == nil
+        out.logged = bq.company.log(c.id, 'The Temple sent a gift.')
+        out.unlogged = bq.company.log(424242, 'x')
+    )"));
+    CHECK(out.get<std::string>("cname") == "Quill Keepers");
+    CHECK(out.get<std::string>("ctag") == "INK");
+    CHECK(out.get<std::string>("crank") == "Member");
+    CHECK(out.get<std::string>("cleader") == "Scribe");
+    CHECK(out.get<double>("cmembers") == 2.0);
+    CHECK(out.get<std::string>("mrank") == "Member");
+    CHECK(out.get<double>("mplayer") == static_cast<double>(bob->entityId()));
+    CHECK(out.get<bool>("found"));
+    CHECK(out.get<bool>("none"));
+    CHECK(out.get<bool>("logged"));
+    CHECK_FALSE(out.get<bool>("unlogged"));
+    CHECK(refused("bq.company.log(1, '')"));
+    const persist::CompanyRecord* rec = nullptr;
+    for (const auto& [_, c] : h.server->companies())
+        if (c.tag == "INK") rec = &c;
+    REQUIRE(rec);
+    REQUIRE_FALSE(rec->log.empty());
+    CHECK(rec->log.back().text == "The Temple sent a gift.");
+
+    // Friends: Scribe watches Courier; Courier logs out and back in.
+    REQUIRE(h.act(*ann, net::ActionKind::FriendAdd, {}, {"Courier"}).ok);
+    h.drop(*bob);
+    h.settle(1.0);
+    bob = &h.addBot("Courier", {2.5f, 0.5f});
+    REQUIRE(h.ready(*bob));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return out.get<sol::table>("friends").size() == 1; }));
+    sol::table fr = out.get<sol::table>("friends")[1];
+    CHECK(fr.get<double>("player") == static_cast<double>(ann->entityId()));
+    CHECK(fr.get<double>("friend") == static_cast<double>(bob->entityId()));
+    CHECK(fr.get<std::string>("name") == "Courier");
+
+    // Leaving and disbanding.
+    REQUIRE(h.act(*bob, net::ActionKind::CompanyLeave).ok);
+    REQUIRE(h.act(*ann, net::ActionKind::CompanyDisband).ok);
+    h.settle(0.3);
+    changes.clear();
+    for (const auto& [_, v] : out.get<sol::table>("company")) changes.push_back(v.as<std::string>());
+    REQUIRE(changes.size() == 5);
+    CHECK(changes[3] == "left:Courier::INK");
+    CHECK(changes[4] == "disbanded::Scribe:INK");
 }

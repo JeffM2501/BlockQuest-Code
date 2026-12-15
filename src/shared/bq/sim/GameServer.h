@@ -178,6 +178,7 @@ public:
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    const std::map<i64, persist::CompanyRecord>& companies() const { return m_companies; } // tests (Stage 12)
     // Stage 12 milestone 9: company hall rent falls due (unix seconds; tests pass a later time). A
     // company whose purse can't pay loses its hall. The server runs it every minute.
     void sweepHallRent(i64 now);
@@ -480,7 +481,7 @@ private:
     persist::CompanyRecord* companyOf(std::string_view account);
     void saveCompany(const persist::CompanyRecord& c); // queues the write; every member's state is resent
     void removeFromCompany(persist::CompanyRecord& c, const std::string& account, const std::string& why); // leave or kick: succession, disbanding
-    void disbandCompany(i64 id, const std::string& why);
+    void disbandCompany(i64 id, const std::string& why, const std::string& by = {});
     void sendCompanyState(Player& p);
     std::string openCharter(Player& p, net::NetId registrar); // the dialogue's "charter" answer ("" = the form opens, else why not)
     bool registrarNear(const Player& p) const;                 // the registrar of the open charter form is still in reach
@@ -495,6 +496,10 @@ private:
     void closeVault(Player& p);
     void tickVaults();                                                 // walking away closes it
     void logCompany(persist::CompanyRecord& c, std::string text);     // a line in its log (the newest kCompanyLogKept)
+    // Stage 12 milestone 12: OnCompanyChanged (`change`: chartered, joined, left, removed, disbanded,
+    // promoted, demoted, leader, motd, hall_leased, hall_released, hall_lapsed).
+    void companyChanged(const persist::CompanyRecord& c, const char* change, const std::string& member, const std::string& by = {});
+    void mailArrived(const persist::MailRecord& m); // OnMailReceived for a letter just put in a mailbox
     void vaultChanged(const persist::CompanyRecord& c);               // everyone with it open sees it
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
@@ -606,6 +611,7 @@ private:
     // Stage 11 (docs/QUESTS.md#escort-and-defend): bq.moveTo, bq.attack, bq.despawn, bq.groundY,
     // bq.places, in GameServerQuestEvents.cpp.
     void bindQuestEventApi();
+    void bindCommunityApi(); // Stage 12 milestone 12: bq.mail.send, bq.company.* (GameServerCommunityApi.cpp)
     // Creatures leaving at the end of the tick: bq.despawn, and overworld script spawns whose
     // summoner is gone (out of combat).
     void despawnScripted(std::vector<net::NetId>& out);

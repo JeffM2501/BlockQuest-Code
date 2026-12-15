@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-11 are done; milestone 12 (Lua and the Editor) is next.
+> **In progress.** Milestones 1-12 are done; milestone 13 (scale) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -88,7 +88,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | done |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | done |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | done |
-| 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
+| 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | done |
 | 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | |
 | 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | |
 
@@ -318,6 +318,21 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   Woodsman's recipe scrolls. The Bounty Hunters and Artificers have no vendor, so the tab says
   nothing needs their standing yet.
 - **Screenshot:** `guilds.png`.
+
+## Milestone 12: Lua and the Editor
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#scripting).
+
+- **Events:** `OnMailReceived` (every arriving letter), `OnCompanyChanged` (twelve kinds of
+  change, with who it was about and who did it) and `OnFriendOnline` (to each player told).
+- **Functions (`GameServerCommunityApi.cpp`):** `bq.mail.send` (a system letter with gold and
+  items, by entity id or name, online or not), `bq.company.of`, `bq.company.find` and
+  `bq.company.log`.
+- **Editor self-test:** the Stage 12 blocks, parts, clerk and guildmaster dialogue, the rank
+  table and settings, the world guilds and the Community screens.
+- **Decided here:** script letters cost no postage and can't be returned; `bq.company` reads
+  and logs but doesn't change membership or gold, which stay with players.
+- **Tests:** `test_community.cpp` on port 27324; `test_guides` checks the new rows.
 
 ## Notes from planning
 

@@ -605,6 +605,58 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             "factions have standings and tiers");
     }
 
+    // Stage 12 (docs/SOCIAL.md): the mailbox and vault blocks, the company hall part with its clerk
+    // and vault, the clerk's and guildmaster's dialogue, the rank table, the world guilds and the
+    // Community windows.
+    {
+        c.check(blocks.find("mailbox").has_value() && blocks.find("company_vault").has_value(), "the mailbox and company_vault blocks exist");
+        const CookedStamp* mailbox = content.stamps.find("mailbox");
+        c.check(mailbox && mailbox->meta.isTownPart(), "the mailbox town part exists");
+        const CookedStamp* hall = content.stamps.find("company_hall");
+        bool clerkPost = false, vault = false;
+        if (hall)
+        {
+            for (const auto& m : hall->meta.markers) clerkPost |= m.type == StampMarkerType::NpcAnchor && m.tag == "hall_clerk";
+            const auto vaultId = blocks.find("company_vault");
+            for (const auto& v : hall->body.voxels) vault |= vaultId && v.material() == *vaultId;
+        }
+        c.check(hall && hall->meta.isTownPart() && clerkPost && vault, "the company_hall part has a hall_clerk post and a company_vault");
+        const CreatureDef* clerk = content.combat.creature("hall_clerk");
+        auto offers = [&](std::string_view creature, DialogueActionKind kind)
+        {
+            const DialogueDef* d = content.dialogue.forNpc(creature);
+            if (!d) return false;
+            for (const auto& n : d->nodes)
+                for (const auto& ch : n.choices)
+                    for (const auto& a : ch.actions)
+                        if (a.kind == kind) return true;
+            return false;
+        };
+        c.check(clerk && clerk->npc && offers("hall_clerk", DialogueActionKind::Hall), "the hall_clerk is an npc whose dialogue offers the ledger");
+        const DialogueDef* gm = content.dialogue.forNpc("guildmaster_npc");
+        c.check(offers("guildmaster_npc", DialogueActionKind::Charter) && gm && gm->node("guilds"),
+            "the guildmaster charters companies and talks about the world guilds");
+        const auto& cfg = content.config.companies;
+        const auto& leader = cfg.ranks[0];
+        c.check(leader.invite && leader.kick && leader.promote && leader.motd && leader.notes && leader.hall && leader.withdrawGold < 0 && leader.withdrawItems < 0,
+            "the company Leader can do everything, with no vault limit");
+        c.check(cfg.vaultTabs >= 1 && cfg.vaultTabs <= 4 && cfg.maxMembers >= 2, "the company settings are in range");
+        std::string emptyGuild;
+        for (const FactionDef* g : content.factions.guilds())
+        {
+            bool staffed = false;
+            for (const auto& cr : content.combat.creatures()) staffed |= cr.org == g->id;
+            bool halls = true;
+            for (const auto& h : g->guild->halls) halls &= content.stamps.find(h) != nullptr;
+            if (!staffed || !halls) emptyGuild = g->id;
+        }
+        c.check(content.factions.guilds().size() >= 4 && emptyGuild.empty(), "every world guild has people and its halls are stamps" + (emptyGuild.empty() ? "" : ": " + emptyGuild));
+        std::string missing;
+        for (const char* screen : {"social", "mail", "company", "company_charter", "company_invite", "company_hall", "vault"})
+            if (!std::filesystem::exists(paths.assetsRoot / "ui" / "screens" / (std::string(screen) + ".json"))) missing = screen;
+        c.check(missing.empty(), "the Community windows' screens exist" + (missing.empty() ? "" : ": " + missing));
+    }
+
     // New files (the Files panel's New button): each tab makes a blank file named after the new
     // name, and a copy of an existing one, without touching the original.
     {

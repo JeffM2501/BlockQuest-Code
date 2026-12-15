@@ -88,6 +88,13 @@ void GameServer::returnMail(persist::MailRecord& m, i64 now)
     m.sentAt = now;
     if (Player* s = playerByName(back)) systemChat(*s, std::format("Your letter \"{}\" came back from {}.", m.subject, m.fromName));
     putMail(m);
+    mailArrived(m);
+}
+
+void GameServer::mailArrived(const persist::MailRecord& m)
+{
+    const Player* o = playerByName(m.to);
+    m_events.emit(GameEvent::OnMailReceived, {{"player", static_cast<double>(o ? o->id : 0)}, {"to", displayNameOf(m.to)}, {"from", m.fromName}, {"subject", m.subject}, {"gold", static_cast<double>(m.gold)}, {"items", static_cast<double>(m.items.size())}, {"returned", m.returned}, {"mail", static_cast<double>(m.id)}});
 }
 
 void GameServer::handleMailSend(Player& p, const net::MailSend& m)
@@ -152,6 +159,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
     letter.sentAt = unixNow();
     const size_t nItems = letter.items.size();
     const std::string subject = letter.subject;
+    const persist::MailRecord sent = letter;
     p.inv = std::move(bag);
     p.gold -= m.gold + postage;
     p.characterSent = false;
@@ -159,6 +167,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
     putMail(std::move(letter));
     flushCharacters(false); // the letter and the sender's gold and bag, in one transaction
     if (Player* o = playerByName(to)) systemChat(*o, std::format("New mail from {}: {}", p.name, subject));
+    mailArrived(sent);
     BQ_LOG_INFO("server", "mail: {} -> {}: {} gold, {} item(s)", p.name, name, m.gold, nItems);
     const std::string what = carriedText(m.gold, nItems);
     return done(id, std::format("Sent to {}{} ({} gold postage)", name, what.empty() ? "" : " with " + what, postage));
