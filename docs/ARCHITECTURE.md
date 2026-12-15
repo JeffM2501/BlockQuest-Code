@@ -74,14 +74,14 @@ client/     main, ClientApp (SDL loop, player, overlay, bench), ClientNet (onlin
             player glow lights), ClientModels (Stage 7: animated models, gear on sockets,
             first-person arms, slot pictures, hot reload), ClientGameplay (inventory mirror, actions,
             interaction), ClientCombat, ClientDungeon, ClientSocial (their messages and the
-            world-space markers; the ImGui screens were removed in Stage 7),
+            world marks; the ImGui screens were removed in Stage 7),
             GameUi (the game UI: input, reload, scale, screenshots) + ui/ (HudUi, InventoryUi,
             CraftingUi, CharacterUi, DungeonScreens, SocialScreens, QuestUi, UiHelpers),
             world/ClientWorld (local or server-driven streaming), audio/AudioDevice + ClientAudio
             (the SDL audio output, the listener, music zones, sound hooks), ClientVfx (particle
             effects: game hooks, attached effects, block fires, quality, F3 panel)
 clientcore/ gpu/Renderer (device and frame, frame capture, RendererWorld: chunks and atlas,
-            RendererEntities, RendererModels: instanced primitive models, RendererParticles, RendererSigns: town signpost faces, RendererUi), EmbeddedAssets, ImGuiGlue, ViewCamera
+            RendererEntities, RendererModels: instanced primitive models, RendererParticles, RendererSigns: town signpost faces, RendererUi: the game UI and the world marks pass; WorldMarks: depth-tested quest marks and rings), EmbeddedAssets, ImGuiGlue, ViewCamera
             (Stage 7: shared with the Editor; a lens offset centres the view between docked panels)
 tools/cooker/ the asset cooker (Stage 6A)
 tools/editor/ the Editor (Stage 7): EditorApp (window, docking, menus, files, camera input),

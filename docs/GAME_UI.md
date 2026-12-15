@@ -5,8 +5,9 @@ Everything the player sees on screen is drawn by BlockQuest's own UI kit through
   merchant, bank (Stage 9), dungeon and duel screens.
 
 Dear ImGui stays for the developer tools: the F1 stats strip, the F3 Debug window (with the Dev
-commands, which left the Character screen), debug labels, the
-world-space rings and markers.
+commands, which left the Character screen) and name tags. The world marks (quest marks, target
+and telegraph rings, the debug labels over stations and lights) are drawn with ImGui's draw list but depth-tested against the
+world ([World marks](#world-marks)).
 
 **Layout:**
 - `bq/ui/` (Shared, no SDL or GPU): fonts and text, the edit model, the node tree, layout, input,
@@ -15,8 +16,8 @@ world-space rings and markers.
   `--ui-screenshot`.
 - `src/client/ui/*.cpp`: one file per group of screens (HUD, inventory, bank, crafting,
   character, dungeon, social) that binds the screens to the game state.
-- `src/client/gpu/Renderer.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload, scissored
-  draws.
+- `src/clientcore/gpu/RendererUi.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload,
+  scissored draws; the world marks pass (`mark.vert.hlsl`).
 - `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.
 - The Editor's **UI tab** edits the theme and the screens with a live preview
   ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#ui-tab)).
@@ -39,10 +40,11 @@ ui::Ui::layout() ▶ ui::Ui::draw() ──▶ DrawList (pixels, UVs, colours, sc
   2. the UI lays everything out;
   3. it produces a draw list of quads in physical pixels;
   4. the renderer uploads the changed atlas rows and the vertices, then draws them with one
-     pipeline and scissor rectangles. The draw order is: the world, ImGui's background layer (name
-     tags, target rings, telegraphs), the game UI, then ImGui's windows (dev tools). The game UI
-     is drawn by a callback added at the end of ImGui's background layer
-     (`Renderer::drawUiAfterImguiBackground`), so world markers never cover a game window.
+     pipeline and scissor rectangles. The draw order is: the world, the colour grade, the world
+     marks (depth-tested, see below), ImGui's background layer (name tags), the game
+     UI, then ImGui's windows (dev tools). The game UI is drawn by a callback added at the end of
+     ImGui's background layer (`Renderer::drawUiAfterImguiBackground`), so neither world marks
+     nor name tags ever cover a game window.
 - Lists that change (chat lines, bag contents, party members) are rebuilt only when their contents
   change (`uih::changed`), so hover and press state survive.
 - The UI drops any pointer to a node a binding removed (`Ui::layout`).
@@ -240,7 +242,40 @@ The yellow hover ring under a creature and the current target's ring and marker 
 
 The quest dialog (`screens/quest.json`), the quest log (J, `screens/quests.json`) and the
 tracker (`screens/quest_tracker.json`) are bound in `client/ui/QuestUi.cpp`. The ! and ? marks
-over NPCs are drawn with the nameplates. What each shows is in [QUESTS.md](QUESTS.md#in-the-game).
+over NPCs are world marks ([below](#world-marks)), added in `drawNameTags`. What each shows is in
+[QUESTS.md](QUESTS.md#in-the-game).
+
+## World marks
+
+Marks that point at something in the world keep a fixed size on screen but are hidden by whatever
+stands in front of them, like any object: a wall, a hill or a block in front of an NPC hides its
+quest mark. They are:
+
+| Mark | Drawn in | Depth taken from |
+|---|---|---|
+| ! and ? over NPCs | `drawNameTags` (ClientNet.cpp) | the point over the head, pulled 0.5 m towards the camera |
+| current target: ground ring and the arrow over its head | `drawCombatHud` (ClientCombat.cpp) | each ring point / the head point (0.5 m) |
+| thin yellow ring under what's hovered | `drawCombatHud` | each ring point, pulled 0.3 m |
+| telegraph rings (wind-ups, ground AoEs) | `drawCombatHud` | each ring point, pulled 0.3 m |
+| the duel ring | `drawSocialHud` (ClientSocial.cpp) | each segment's ends, pulled 0.3 m |
+| debug labels over stations and lights (F3, View) | `drawGameplayHud` (ClientGameplay.cpp) | the point over the block, pulled 0.5 m |
+
+**How it works:**
+- `WorldMarks` (`clientcore/gpu/WorldMarks.h`) holds an `ImDrawList` of its own (ImGui's font,
+  anti-aliased lines) and a depth for every vertex. `ClientApp::m_marks` is reset after
+  `ImGui::NewFrame()`; code draws into `m_marks.list()` with screen positions from
+  `WorldMarks::project`, then calls `fill(depth)` (the whole shape at one depth, e.g. a glyph) or
+  `fillNearest(points, n)` (each vertex takes the depth of the nearest projected point, e.g. a
+  ring polyline on uneven ground).
+- The depth is the reversed-Z depth of the world point the mark belongs to, **pulled a little
+  towards the camera** first (`project`'s `pull`, at most half the way). A ring just above the
+  ground and a mark just under an awning win the depth test against that surface instead of
+  flickering or vanishing; anything really in front still hides them.
+- `FrameView::marks` hands the list to the renderer. When there are marks the world pass keeps its
+  depth buffer, and after the colour grade one pass (`mark.vert.hlsl` with `ui.frag.hlsl`, the UI
+  blend) draws them into the window: depth test `GREATER_OR_EQUAL` against the world, no depth
+  write, straight alpha. Marks are never graded, and overlapping marks blend in the order drawn.
+- Name tags and the hover wire cube stay plain ImGui overlay: always on top.
 
 ## The minimap
 

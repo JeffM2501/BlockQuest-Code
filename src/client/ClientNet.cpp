@@ -555,8 +555,9 @@ void ClientApp::drawNameTags(const FrameView& view)
 {
     if (m_remotes.entities().empty()) return;
     const ImVec2 size = ImGui::GetIO().DisplaySize;
-    ImDrawList* marks = ImGui::GetBackgroundDrawList();
+    ImDrawList* marks = m_marks.list();
     // Quest marks over NPCs (docs/QUESTS.md): '!' has a quest for you, '?' take one back there.
+    // World marks: a wall or hill in front of the NPC hides its mark (docs/GAME_UI.md).
     for (const auto& [id, e] : m_remotes.entities())
     {
         if (e.kind != net::EntityKind::Creature) continue;
@@ -567,10 +568,11 @@ void ClientApp::drawNameTags(const FrameView& view)
         const glm::vec3 p = e.current.position + glm::vec3(0.0f, def->size.y + 0.95f, 0.0f);
         const float d = glm::length(p - view.cameraPos);
         if (d > 64.0f) continue;
-        const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
-        if (clip.w <= 0.1f) continue;
-        const float x = (clip.x / clip.w * 0.5f + 0.5f) * size.x;
-        const float y = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * size.y;
+        // Pulled half a metre towards the camera: a ceiling or awning just over the NPC's head
+        // doesn't swallow the mark, anything really in front still hides it.
+        const auto at0 = WorldMarks::project(view.viewProj, view.cameraPos, p, size, 0.5f);
+        if (!at0) continue;
+        const float x = at0->pos.x, y = at0->pos.y;
         const float px = std::clamp(34.0f - d * 0.3f, 18.0f, 34.0f);
         const char text[2] = {mark, 0};
         ImFont* font = ImGui::GetFont();
@@ -579,6 +581,7 @@ void ClientApp::drawNameTags(const FrameView& view)
         for (const ImVec2 o : {ImVec2(-2, 0), ImVec2(2, 0), ImVec2(0, -2), ImVec2(0, 2)})
             marks->AddText(font, px, {at.x + o.x, at.y + o.y}, IM_COL32(40, 25, 0, 220), text);
         marks->AddText(font, px, at, IM_COL32(255, 214, 60, 255), text);
+        m_marks.fill(at0->depth);
     }
     struct Tag { float d; ImVec2 pos; const std::string* name; const sim::RemoteEntity* e; };
     std::vector<Tag> tags;

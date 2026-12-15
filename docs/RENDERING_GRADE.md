@@ -8,7 +8,7 @@ drawn after that, so they are never graded. Why: [ADR-0029](decisions/ADR-0029-h
 world shaders (sky, voxel, models, avatars, water)  ->  HDR scene, linear light
 grade.frag:  exposure, white balance -> contrast, saturation -> tone curve
              -> lift / gamma / gain -> vignette -> 2.2 gamma        ->  window
-UI, ImGui                                                           ->  window
+world marks (depth-tested against the world), UI, ImGui             ->  window
 ```
 
 ## Settings: `assets/render/grading.json`

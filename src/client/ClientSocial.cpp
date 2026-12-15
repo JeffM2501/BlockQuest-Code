@@ -39,13 +39,6 @@ ImU32 channelColor(net::ChatChannel c)
     return IM_COL32_WHITE;
 }
 
-std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds)
-{
-    const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
-    if (clip.w <= 0.1f) return std::nullopt;
-    return ImVec2{(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
-}
-
 // "word rest of line" splitting for slash commands.
 std::pair<std::string, std::string> splitFirst(const std::string& s)
 {
@@ -388,19 +381,24 @@ void ClientApp::drawSocialHud(const FrameView& view)
 
     // Duels: the ring on the ground (the game UI shows the challenge and the timer).
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    ImDrawList* dl = m_marks.list(); // a world mark: hidden by what stands in front (docs/GAME_UI.md)
     const auto& d = g.duel;
     if (d.phase == net::DuelPhase::Countdown || d.phase == net::DuelPhase::Active)
     {
         // The ring: leaving it loses the duel.
         constexpr int kSegs = 64;
-        std::optional<ImVec2> prev;
+        std::optional<WorldMarks::Point> prev;
         for (int i = 0; i <= kSegs; ++i)
         {
             const float a = static_cast<float>(i) / kSegs * 6.2831853f;
             const glm::vec3 p = d.centre + glm::vec3(std::cos(a) * d.radius, 0.3f, std::sin(a) * d.radius);
-            const auto cur = project(view, p, ds);
-            if (prev && cur) dl->AddLine(*prev, *cur, IM_COL32(255, 120, 60, 200), 2.0f);
+            const auto cur = WorldMarks::project(view.viewProj, view.cameraPos, p, ds, 0.3f);
+            if (prev && cur)
+            {
+                dl->AddLine(prev->pos, cur->pos, IM_COL32(255, 120, 60, 200), 2.0f);
+                const WorldMarks::Point ends[2] = {*prev, *cur};
+                m_marks.fillNearest(ends, 2);
+            }
             prev = cur;
         }
     }

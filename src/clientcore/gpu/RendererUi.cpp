@@ -1,5 +1,6 @@
 #include "gpu/Renderer.h"
 #include "gpu/RendererInternal.h"
+#include "gpu/WorldMarks.h"
 
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
@@ -13,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstring>
 #include <utility>
 
@@ -131,6 +133,115 @@ void Renderer::drawUi(void* passPtr)
     SDL_Rect full{0, 0, static_cast<int>(m_width), static_cast<int>(m_height)};
     SDL_SetGPUScissor(pass, &full);
     m_uiFrameList = nullptr; // once per frame
+}
+
+// ---- World marks (WorldMarks.h) ----------------------------------------------------------------
+
+bool Renderer::uploadMarks(void* cmdPtr, const WorldMarks& marks)
+{
+    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
+    const ImDrawList* list = marks.list();
+    if (!m_markPipeline || !list || list->VtxBuffer.Size == 0 || list->IdxBuffer.Size == 0) return false;
+    const auto& depth = marks.depth();
+    const u32 vertexBytes = static_cast<u32>(list->VtxBuffer.Size) * static_cast<u32>(sizeof(MarkVertex));
+    const u32 indexBytes = static_cast<u32>(list->IdxBuffer.Size) * static_cast<u32>(sizeof(ImDrawIdx));
+    auto grow = [&](SDL_GPUBuffer*& buf, u32& cap, u32 need, SDL_GPUBufferUsageFlags usage)
+    {
+        if (buf && need <= cap) return true;
+        if (buf) SDL_ReleaseGPUBuffer(m_device, buf);
+        cap = std::max<u32>(need * 2, 16 * 1024);
+        SDL_GPUBufferCreateInfo bi{};
+        bi.usage = usage;
+        bi.size = cap;
+        buf = SDL_CreateGPUBuffer(m_device, &bi);
+        if (m_markUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_markUpload);
+        m_markUpload = nullptr;
+        return buf != nullptr;
+    };
+    if (!grow(m_markVertices, m_markVertexCapacity, vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
+        !grow(m_markIndices, m_markIndexCapacity, indexBytes, SDL_GPU_BUFFERUSAGE_INDEX))
+        return false;
+    if (!m_markUpload)
+    {
+        SDL_GPUTransferBufferCreateInfo tbi{};
+        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
+        tbi.size = m_markVertexCapacity + m_markIndexCapacity;
+        m_markUpload = SDL_CreateGPUTransferBuffer(m_device, &tbi);
+        if (!m_markUpload) return false;
+    }
+    u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_markUpload, true));
+    auto* v = reinterpret_cast<MarkVertex*>(dst);
+    for (int i = 0; i < list->VtxBuffer.Size; ++i)
+    {
+        const ImDrawVert& s = list->VtxBuffer[i];
+        // A vertex left without a depth (a mark that forgot fill()) draws as nearest: never lost.
+        v[i] = {{s.pos.x, s.pos.y, static_cast<size_t>(i) < depth.size() ? depth[static_cast<size_t>(i)] : 1.0f}, {s.uv.x, s.uv.y}, s.col};
+    }
+    std::memcpy(dst + m_markVertexCapacity, list->IdxBuffer.Data, indexBytes);
+    SDL_UnmapGPUTransferBuffer(m_device, m_markUpload);
+    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+    SDL_GPUTransferBufferLocation vs{m_markUpload, 0};
+    SDL_GPUBufferRegion vr{m_markVertices, 0, vertexBytes};
+    SDL_UploadToGPUBuffer(copy, &vs, &vr, true);
+    SDL_GPUTransferBufferLocation is{m_markUpload, m_markVertexCapacity};
+    SDL_GPUBufferRegion ir{m_markIndices, 0, indexBytes};
+    SDL_UploadToGPUBuffer(copy, &is, &ir, true);
+    SDL_EndGPUCopyPass(copy);
+    return true;
+}
+
+void Renderer::drawMarks(void* cmdPtr, SDL_GPUTexture* target, const WorldMarks& marks)
+{
+    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
+    const ImDrawList* list = marks.list();
+    if (!list) return;
+    SDL_GPUColorTargetInfo color{};
+    color.texture = target;
+    color.load_op = SDL_GPU_LOADOP_LOAD;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = m_depth; // the world's, kept from the world pass
+    depth.load_op = SDL_GPU_LOADOP_LOAD;
+    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+    SDL_BindGPUGraphicsPipeline(pass, m_markPipeline);
+    const float vp[4] = {2.0f / static_cast<float>(m_width), 2.0f / static_cast<float>(m_height), 0.0f, 0.0f};
+    SDL_PushGPUVertexUniformData(cmd, 0, vp, sizeof(vp));
+    SDL_GPUBufferBinding vb{m_markVertices, 0};
+    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
+    SDL_GPUBufferBinding ib{m_markIndices, 0};
+    SDL_BindGPUIndexBuffer(pass, &ib, sizeof(ImDrawIdx) == 2 ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    for (const ImDrawCmd& c : list->CmdBuffer)
+    {
+        if (c.UserCallback || c.ElemCount == 0) continue;
+        const ImTextureID tex = c.TexRef._TexData ? c.TexRef._TexData->TexID : c.TexRef._TexID;
+        if (tex == ImTextureID_Invalid) continue; // the font texture isn't on the GPU yet
+        const i32 x0 = std::clamp(static_cast<i32>(c.ClipRect.x), 0, static_cast<i32>(m_width));
+        const i32 y0 = std::clamp(static_cast<i32>(c.ClipRect.y), 0, static_cast<i32>(m_height));
+        const i32 x1 = std::clamp(static_cast<i32>(c.ClipRect.z), 0, static_cast<i32>(m_width));
+        const i32 y1 = std::clamp(static_cast<i32>(c.ClipRect.w), 0, static_cast<i32>(m_height));
+        if (x1 <= x0 || y1 <= y0) continue;
+        SDL_Rect sc{x0, y0, x1 - x0, y1 - y0};
+        SDL_SetGPUScissor(pass, &sc);
+        SDL_GPUTextureSamplerBinding tsb{reinterpret_cast<SDL_GPUTexture*>(static_cast<intptr_t>(tex)), m_uiSampler};
+        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+        SDL_DrawGPUIndexedPrimitives(pass, c.ElemCount, 1, c.IdxOffset, static_cast<i32>(c.VtxOffset), 0);
+    }
+    SDL_EndGPURenderPass(pass);
+}
+
+void Renderer::releaseMarkResources()
+{
+    if (m_markPipeline) SDL_ReleaseGPUGraphicsPipeline(m_device, m_markPipeline);
+    if (m_markVertices) SDL_ReleaseGPUBuffer(m_device, m_markVertices);
+    if (m_markIndices) SDL_ReleaseGPUBuffer(m_device, m_markIndices);
+    if (m_markUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_markUpload);
+    m_markPipeline = nullptr;
+    m_markVertices = m_markIndices = nullptr;
+    m_markUpload = nullptr;
+    m_markVertexCapacity = m_markIndexCapacity = 0;
 }
 
 void Renderer::imguiUiCallback(const ImDrawList*, const ImDrawCmd* c)

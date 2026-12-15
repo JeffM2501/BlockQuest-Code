@@ -30,13 +30,6 @@ ImU32 rgba(u32 c, float shade = 1.0f, u8 alpha = 255)
     return IM_COL32(ch(24), ch(16), ch(8), alpha);
 }
 
-std::optional<ImVec2> project(const FrameView& view, const glm::vec3& p, ImVec2 ds)
-{
-    const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
-    if (clip.w <= 0.1f) return std::nullopt;
-    return ImVec2{(clip.x / clip.w * 0.5f + 0.5f) * ds.x, (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y};
-}
-
 void bar(ImDrawList* dl, ImVec2 a, ImVec2 size, float frac, ImU32 fill, const char* text)
 {
     dl->AddRectFilled(a, {a.x + size.x, a.y + size.y}, IM_COL32(15, 15, 18, 210), 3.0f);
@@ -382,21 +375,31 @@ void ClientApp::drawCombatHud(const FrameView& view)
     if (!m_online || !m_game.haveSelf) return;
     const double now = m_frameTime;
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
-    ImDrawList* bg = ImGui::GetBackgroundDrawList();
+    // The rings and the target arrow are world marks: hidden by walls and hills in front of them
+    // (docs/GAME_UI.md, "World marks").
+    ImDrawList* bg = m_marks.list();
     const CombatDatabase& cdb = m_content.combat;
 
-    // Telegraph rings: creature wind-ups and ground AoEs about to land.
+    // Telegraph rings: creature wind-ups and ground AoEs about to land. Each point keeps its own
+    // depth, pulled a little towards the camera so the ring isn't lost in bumpy ground.
     auto ring = [&](const glm::vec3& c, float r, ImU32 col, float thick)
     {
-        ImVec2 pts[33];
+        WorldMarks::Point pts[33];
+        ImVec2 xy[33];
         int n = 0;
         for (int i = 0; i <= 32; ++i)
         {
             const float a = static_cast<float>(i) / 32.0f * 6.2831853f;
-            if (auto p = project(view, c + glm::vec3(std::sin(a) * r, 0.08f, std::cos(a) * r), ds)) pts[n++] = *p;
+            if (auto p = WorldMarks::project(view.viewProj, view.cameraPos, c + glm::vec3(std::sin(a) * r, 0.08f, std::cos(a) * r), ds, 0.3f))
+            {
+                pts[n] = *p;
+                xy[n++] = p->pos;
+            }
             else n = 0;
         }
-        if (n > 2) bg->AddPolyline(pts, n, col, 0, thick);
+        if (n <= 2) return;
+        bg->AddPolyline(xy, n, col, 0, thick);
+        m_marks.fillNearest(pts, n);
     };
     for (const auto& [id, e] : m_remotes.entities())
         if (e.kind == net::EntityKind::Creature && (e.state & net::kStateWindup))
@@ -434,14 +437,15 @@ void ClientApp::drawCombatHud(const FrameView& view)
         const float r = footprint(e);
         ring(e.current.position, r, col, 3.5f);
         ring(e.current.position, r + 0.12f + 0.12f * pulse, enemy ? IM_COL32(255, 120, 90, static_cast<int>(90 + 110 * pulse)) : IM_COL32(140, 255, 160, static_cast<int>(90 + 110 * pulse)), 2.0f);
-        if (auto p0 = project(view, headTop(e) + glm::vec3(0.0f, 0.35f, 0.0f), ds))
+        if (auto p0 = WorldMarks::project(view.viewProj, view.cameraPos, headTop(e) + glm::vec3(0.0f, 0.35f, 0.0f), ds, 0.5f))
         {
             // Above the nameplate (which sits at this point, with a health bar under the name).
-            const ImVec2 at{p0->x, p0->y - ImGui::GetFontSize() - 12.0f};
+            const ImVec2 at{p0->pos.x, p0->pos.y - ImGui::GetFontSize() - 12.0f};
             const ImVec2* p = &at;
             const float bob = 3.0f * pulse;
             bg->AddTriangleFilled({p->x - 10, p->y - 16 - bob}, {p->x + 10, p->y - 16 - bob}, {p->x, p->y - 3 - bob}, col);
             bg->AddTriangle({p->x - 10, p->y - 16 - bob}, {p->x + 10, p->y - 16 - bob}, {p->x, p->y - 3 - bob}, IM_COL32(0, 0, 0, 200), 1.5f);
+            m_marks.fill(p0->depth);
         }
     }
     if (m_game.softTarget != m_game.currentTarget)

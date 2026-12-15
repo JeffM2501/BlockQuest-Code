@@ -31,6 +31,7 @@
 #include "bq/ui/Ui.h"
 #include "gpu/Renderer.h"
 #include "gpu/VideoMemory.h"
+#include "gpu/WorldMarks.h"
 #include "world/ClientWorld.h"
 
 #include <array>
@@ -215,9 +216,13 @@ private:
     std::unordered_map<std::string, u32> m_signTextures; // town name -> Renderer::createSignTexture id
     std::vector<SignDraw> m_signDraws;                    // this frame's faces (FrameView::signs)
     void updateTownSigns(FrameView& view);
+    // Quest marks, target, telegraph and duel rings: screen-space, but hidden by the world in
+    // front of them (FrameView::marks; docs/GAME_UI.md, "World marks"). Rebuilt every frame.
+    WorldMarks m_marks;
     // Stage 6A social and economy (ClientSocial.cpp; docs/SOCIAL.md).
     // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions were removed
-    // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window and world-space markers.
+    // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window, name tags and the world marks
+    // (m_marks: drawn with ImGui's ImDrawList, depth-tested by the renderer).
     void initGameUi();
     void bindGameUi();                          // after every (re)load: hook buttons and lists
     void updateGameUi(const FrameView& view, double t);

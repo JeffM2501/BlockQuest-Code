@@ -586,15 +586,17 @@ void ClientApp::drawGameplayHud(const FrameView& view)
 
     const ImVec2 ds = ImGui::GetIO().DisplaySize;
     // Debug labels over stations (Debug window, View): green when close enough to craft with.
+    // World marks: hidden by what stands in front (docs/GAME_UI.md, "World marks").
     if (m_debugLabels)
     {
-        ImDrawList* bg = ImGui::GetBackgroundDrawList();
+        ImDrawList* bg = m_marks.list();
         for (const auto& s : m_game.stationCells)
         {
             const glm::vec3 p = glm::vec3(s.cell) + glm::vec3(0.5f, 1.35f, 0.5f);
-            const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
-            if (clip.w <= 0.1f) continue;
-            const float sx = (clip.x / clip.w * 0.5f + 0.5f) * ds.x, sy = (1.0f - (clip.y / clip.w * 0.5f + 0.5f)) * ds.y;
+            // Pulled half a metre towards the camera, like the quest marks.
+            const auto at = WorldMarks::project(view.viewProj, view.cameraPos, p, ds, 0.5f);
+            if (!at) continue;
+            const float sx = at->pos.x, sy = at->pos.y;
             if (sx < 0.0f || sy < 0.0f || sx > ds.x || sy > ds.y) continue;
             const BlockDef& def = m_content.blockRegistry.def(m_world->voxelAt(s.cell.x, s.cell.y, s.cell.z).material());
             std::string text = def.name + "  " + std::to_string(static_cast<int>(glm::length(p - view.cameraPos) + 0.5f)) + " m";
@@ -605,6 +607,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             bg->AddText({a.x + 4.0f, a.y + 2.0f}, s.inReach ? IM_COL32(140, 255, 150, 255) : s.station ? IM_COL32(255, 225, 140, 255) :
                                                                                                          IM_COL32(225, 230, 240, 255),
                 text.c_str());
+            m_marks.fill(at->depth);
         }
     }
     ImDrawList* dl = ImGui::GetForegroundDrawList();

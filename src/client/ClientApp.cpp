@@ -1584,6 +1584,8 @@ int ClientApp::run()
         updateVfx(view, t, dt);
 
         imguiNewFrame();
+        m_marks.begin();
+        view.marks = &m_marks;
         updateTownSigns(view); // signpost faces, drawn with the world (needs ImGui's font: after NewFrame)
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
@@ -1625,6 +1627,7 @@ void ClientApp::shutdown()
         m_net.disconnect(net::DisconnectReason::ClientQuit);
     m_world.reset(); // waits for its jobs
     m_jobs.reset();
+    m_marks.release(); // before ImGui's context goes: the list is registered with it
     imguiShutdown(m_renderer);
     m_imguiReady = false;
     m_renderer.shutdown();

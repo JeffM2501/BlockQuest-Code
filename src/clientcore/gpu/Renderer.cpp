@@ -1,5 +1,6 @@
 #include "gpu/Renderer.h"
 #include "gpu/RendererInternal.h"
+#include "gpu/WorldMarks.h"
 
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
@@ -335,6 +336,33 @@ bool Renderer::createPipelines(const vfs::Vfs& vfs)
         si.mipmap_mode = SDL_GPU_SAMPLERMIPMAPMODE_NEAREST;
         si.address_mode_u = si.address_mode_v = si.address_mode_w = SDL_GPU_SAMPLERADDRESSMODE_CLAMP_TO_EDGE;
         m_uiSampler = SDL_CreateGPUSampler(m_device, &si);
+
+        // World marks (WorldMarks.h): the same blend and fragment shader, but each vertex has a
+        // depth, tested against the world's depth buffer (reversed Z) and not written.
+        if (SDL_GPUShader* markVs = loadShader(vfs, "mark", true, 1, 0))
+        {
+            SDL_GPUVertexBufferDescription mb{};
+            mb.slot = 0;
+            mb.pitch = sizeof(MarkVertex);
+            mb.input_rate = SDL_GPU_VERTEXINPUTRATE_VERTEX;
+            SDL_GPUVertexAttribute ma[3]{};
+            ma[0] = {0, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT3, 0};
+            ma[1] = {1, 0, SDL_GPU_VERTEXELEMENTFORMAT_FLOAT2, 12};
+            ma[2] = {2, 0, SDL_GPU_VERTEXELEMENTFORMAT_UBYTE4_NORM, 20};
+            SDL_GPUGraphicsPipelineCreateInfo mi = ui;
+            mi.vertex_shader = markVs;
+            mi.vertex_input_state.vertex_buffer_descriptions = &mb;
+            mi.vertex_input_state.vertex_attributes = ma;
+            mi.depth_stencil_state.enable_depth_test = true;
+            mi.depth_stencil_state.enable_depth_write = false;
+            mi.depth_stencil_state.compare_op = SDL_GPU_COMPAREOP_GREATER_OR_EQUAL;
+            mi.target_info.has_depth_stencil_target = true;
+            mi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
+            m_markPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &mi);
+            if (!m_markPipeline) BQ_LOG_ERROR("gpu", "world mark pipeline creation failed: {}", SDL_GetError());
+            SDL_ReleaseGPUShader(m_device, markVs);
+        }
+        else BQ_LOG_WARN("gpu", "mark shader missing: quest marks and target rings are off (run scripts/compile_shaders.ps1)");
     }
     else
     {
@@ -419,6 +447,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     else m_modelGroups.clear();
     if (view.particles) uploadParticles(cmd, *view.particles);
     else m_particleAdd = m_particleAlpha = 0;
+    const bool haveMarks = view.marks && !view.marks->empty() && uploadMarks(cmd, *view.marks);
 
     SDL_GPUTexture* swapchain = nullptr;
     t0 = Clock::now();
@@ -477,7 +506,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     depth.texture = m_depth;
     depth.clear_depth = 0.0f; // reversed Z
     depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
+    depth.store_op = haveMarks ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE; // world marks test against it
     depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
     depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
     SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
@@ -637,7 +666,11 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         SDL_EndGPURenderPass(gradePass);
     }
 
-    // ---- Overlay pass (no depth): ImGui background (world markers), the game UI, ImGui windows
+    // ---- World marks (WorldMarks.h): quest marks, target rings - over the graded world, hidden
+    // by it where it is in front, under the game UI.
+    if (haveMarks) drawMarks(cmd, target, *view.marks);
+
+    // ---- Overlay pass (no depth): ImGui background (name tags), the game UI, ImGui windows
     if (drawImgui || haveUi)
     {
         SDL_GPUColorTargetInfo ui{};
@@ -745,6 +778,7 @@ void Renderer::shutdown()
     releaseModelResources();
     releaseParticleResources();
     releaseSignResources();
+    releaseMarkResources();
     for (auto& page : m_pages) SDL_ReleaseGPUBuffer(m_device, page.buffer);
     m_pages.clear();
     if (m_meshUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_meshUpload);

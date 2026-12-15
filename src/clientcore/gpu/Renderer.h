@@ -43,6 +43,8 @@ class Vfs;
 namespace bq::client
 {
 
+class WorldMarks;
+
 inline constexpr u32 kMaxPointLights = 64;
 inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
 inline constexpr u32 kMaxModelInstances = 16384; // primitives per frame (Stage 7 models)
@@ -113,6 +115,18 @@ struct FrameView
     const model::ModelDrawList* models = nullptr; // primitive models (Stage 7), drawn after the avatars
     const vfx::ParticleDrawList* particles = nullptr; // drawn last, after water (docs/VFX.md)
     const std::vector<SignDraw>* signs = nullptr;       // signpost faces, drawn with the opaque world
+    // Quest marks, target and telegraph rings (WorldMarks.h): drawn after the colour grade, under
+    // the overlay, depth-tested against the world.
+    const WorldMarks* marks = nullptr;
+};
+
+// One vertex of a world mark (shaders/mark.vert.hlsl): pixel position and depth, UV in ImGui's
+// font texture, IM_COL32 colour.
+struct MarkVertex
+{
+    float pos[3];
+    float uv[2];
+    u32 color;
 };
 
 struct RenderStats
@@ -240,6 +254,9 @@ private:
     bool createSignResources(const vfs::Vfs& vfs);
     void drawSigns(void* pass, void* cmd, const FrameView& view, u32 lightCount);
     void releaseSignResources();
+    bool uploadMarks(void* cmd, const WorldMarks& marks);
+    void drawMarks(void* cmd, SDL_GPUTexture* target, const WorldMarks& marks);
+    void releaseMarkResources();
     void ensureTargets(u32 w, u32 h); // depth + the HDR scene colour, at the window's size
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
@@ -267,6 +284,11 @@ private:
     void* m_uiFrameCmd = nullptr;
     bool m_uiQueuedInImgui = false;
     SDL_GPUGraphicsPipeline* m_uiPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_markPipeline = nullptr; // world marks (WorldMarks.h)
+    SDL_GPUBuffer* m_markVertices = nullptr;
+    SDL_GPUBuffer* m_markIndices = nullptr;
+    SDL_GPUTransferBuffer* m_markUpload = nullptr;
+    u32 m_markVertexCapacity = 0, m_markIndexCapacity = 0; // bytes
     SDL_GPUTexture* m_uiTexture = nullptr;
     SDL_GPUSampler* m_uiSampler = nullptr;
     SDL_GPUBuffer* m_uiVertices = nullptr;
