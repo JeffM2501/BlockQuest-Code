@@ -77,6 +77,23 @@ bool FactionDatabase::parse(std::string_view json, std::string* error)
             if (f.contains("enemies")) d.enemies = f["enemies"].get<std::vector<std::string>>();
             d.reputation = f.value("reputation", true);
             if (f.contains("kill_reputation")) d.killReputation = f["kill_reputation"].get<std::map<std::string, i32>>();
+            if (f.contains("guild"))
+            {
+                const auto& g = f["guild"];
+                FactionDef::Guild guild;
+                guild.where = g.value("where", std::string());
+                if (g.contains("halls")) guild.halls = g["halls"].get<std::vector<std::string>>();
+                if (!d.reputation) return fail("faction " + d.id + ": a guild needs reputation (standing is its membership)");
+                if (guild.where.empty() || guild.where.size() > 400) return fail("faction " + d.id + ": guild.where must be 1..400 characters");
+                if (guild.halls.size() > 16) return fail("faction " + d.id + ": guild.halls lists more than 16");
+                for (size_t i = 0; i < guild.halls.size(); ++i)
+                {
+                    if (guild.halls[i].empty()) return fail("faction " + d.id + ": guild.halls has an empty id");
+                    for (size_t k = 0; k < i; ++k)
+                        if (guild.halls[k] == guild.halls[i]) return fail("faction " + d.id + ": guild.halls lists " + guild.halls[i] + " twice");
+                }
+                d.guild = std::move(guild);
+            }
             db.m_factions.push_back(std::move(d));
             if (db.m_factions.size() > kMaxFactions) return fail("more than 256 factions");
         }
@@ -159,6 +176,14 @@ bool FactionDatabase::reaches(i32 standing, std::string_view tierId) const
 {
     const int t = tierIndex(tierId);
     return t >= 0 && standing >= m_tiers[static_cast<size_t>(t)].from;
+}
+
+std::vector<const FactionDef*> FactionDatabase::guilds() const
+{
+    std::vector<const FactionDef*> out;
+    for (const auto& f : m_factions)
+        if (f.guild) out.push_back(&f);
+    return out;
 }
 
 std::vector<const FactionDef*> FactionDatabase::tracked() const

@@ -8,6 +8,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/game/WorldGuilds.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/BotClient.h"
@@ -1526,4 +1527,103 @@ TEST_CASE("The company vault: opening it in the company's hall, putting in and t
     REQUIRE(h.pumpUntil(3.0, [&]
     { return !bob2.vault().open; }));
     CHECK(h.act(bob2, net::ActionKind::CompanyVaultOpen, {cell.x, cell.y, cell.z}).message == "Only a company that leases this hall can open its vault");
+}
+
+TEST_CASE("World guilds: the guild data, its checks, what each guild offers and the guildmaster's lines (Stage 12 milestone 11)")
+{
+    // Parsing: a guild needs reputation, a where line and distinct halls.
+    auto parse = [](const std::string& guild, bool reputation = true)
+    {
+        FactionDatabase db;
+        std::string err;
+        const std::string json = std::string(R"({ "factions": [ { "id": "g", "name": "G", "reputation": )") + (reputation ? "true" : "false") +
+            R"(, "guild": )" + guild + " } ] }";
+        const bool ok = db.parse(json, &err);
+        return std::make_pair(ok, err);
+    };
+    CHECK(parse(R"({ "halls": ["temple_small"], "where": "In towns." })").first);
+    CHECK(parse(R"({ "where": "Nowhere fixed." })").first);
+    CHECK(parse(R"({ "halls": ["a"], "where": "x" })", false).second.find("needs reputation") != std::string::npos);
+    CHECK(parse(R"({ "halls": ["a"] })").second.find("guild.where") != std::string::npos);
+    CHECK(parse(R"({ "halls": ["a", "a"], "where": "x" })").second.find("twice") != std::string::npos);
+    CHECK(parse(R"({ "halls": [""], "where": "x" })").second.find("empty") != std::string::npos);
+    {
+        FactionDatabase db;
+        std::string err;
+        REQUIRE(db.parse(R"({ "factions": [ { "id": "a" }, { "id": "b", "guild": { "where": "x" } } ] })", &err));
+        REQUIRE(db.guilds().size() == 1);
+        CHECK(db.guilds()[0]->id == "b");
+        CHECK_FALSE(db.find("a")->guild);
+    }
+
+    // The shipped four (the Thieves Guild waits for the rogue class).
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    std::vector<std::string> ids;
+    for (const FactionDef* g : content->factions.guilds())
+    {
+        ids.push_back(g->id);
+        CHECK_FALSE(g->guild->halls.empty());
+        for (const auto& h : g->guild->halls) CHECK_MESSAGE(content->stamps.find(h), h);
+    }
+    std::sort(ids.begin(), ids.end());
+    CHECK(ids == std::vector<std::string>{"artificers_guild", "bounty_hunters_guild", "mages_guild", "temple"});
+
+    auto has = [](const std::vector<std::string>& v, const std::string& s)
+    { return std::find(v.begin(), v.end(), s) != v.end(); };
+    const auto& tiers = content->factions.tiers();
+    {
+        const GuildSummary t = summarizeGuild(*content, *content->factions.find("temple"));
+        CHECK(has(t.staff, "Temple Priest"));
+        CHECK(has(t.staff, "Shrine Keeper"));
+        // Hostile: its people won't serve you. Its vendors' prices follow Townsfolk, so nothing else yet.
+        REQUIRE_FALSE(t.unlocks.empty());
+        CHECK(tiers[static_cast<size_t>(t.unlocks.front().tier)].id == "hostile");
+        CHECK(t.unlocks.front().penalty);
+        for (const auto& u : t.unlocks) CHECK(u.text.find(" off at ") == std::string::npos);
+        for (size_t i = 1; i < t.unlocks.size(); ++i) CHECK(t.unlocks[i - 1].tier <= t.unlocks[i].tier);
+    }
+    {
+        const GuildSummary m = summarizeGuild(*content, *content->factions.find("mages_guild"));
+        CHECK(has(m.staff, "Master Enchanter"));
+        bool crypt = false;
+        for (const QuestDef* q : m.quests) crypt = crypt || q->giver.is(QuestSourceKind::Org, "mages_guild");
+        CHECK(crypt);
+        CHECK(m.bounties == 0);
+    }
+    {
+        const GuildSummary b = summarizeGuild(*content, *content->factions.find("bounty_hunters_guild"));
+        int bounties = 0;
+        for (const auto& q : content->quests.quests()) bounties += q.bounty && q.turnIn && q.turnIn->is(QuestSourceKind::Org, "bounty_hunters_guild");
+        CHECK(bounties > 0);
+        CHECK(b.bounties == bounties);
+        CHECK(has(b.staff, "Bounty Hunter"));
+    }
+
+    // The guildmaster talks about them: a node per guild, each leading back.
+    const DialogueDef* gm = content->dialogue.find("guildmaster_talk");
+    REQUIRE(gm);
+    const DialogueNode* guilds = gm->node("guilds");
+    REQUIRE(guilds);
+    int named = 0;
+    for (const auto& c : guilds->choices)
+        if (!c.next.empty())
+        {
+            const DialogueNode* n = gm->node(c.next);
+            REQUIRE(n);
+            ++named;
+            bool back = false;
+            for (const auto& cc : n->choices) back = back || cc.next == "guilds";
+            CHECK(back);
+        }
+    CHECK(named == 4);
+    for (const char* start : {"greet", "seasoned"})
+    {
+        bool reaches = false;
+        for (const auto& c : gm->node(start)->choices) reaches = reaches || c.next == "guilds";
+        CHECK_MESSAGE(reaches, start);
+    }
 }

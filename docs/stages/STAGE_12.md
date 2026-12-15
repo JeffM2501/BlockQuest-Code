@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-10 are done; milestone 11 (world guilds) is next.
+> **In progress.** Milestones 1-11 are done; milestone 12 (Lua and the Editor) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -87,7 +87,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | done |
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | done |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | done |
-| 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
+| 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | done |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
 | 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | |
 | 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | |
@@ -299,6 +299,22 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   - A swap that sends something out counts as a take.
   - Vault tabs are set in `game.json`, not bought.
 - **Screenshot:** `vault.png` (a Member's view beside the bag).
+
+## Milestone 11: World guilds
+
+> **Done.** How it works: [FACTIONS.md](../FACTIONS.md#world-guilds).
+
+- **Data:** the four guilds' entries in `factions.json` gain `guild` (`halls`: stamp ids, checked
+  at load; `where`: a line for players). The Thieves Guild has none yet.
+- **Worked out, not written:** `summarizeGuild` (`game/WorldGuilds.cpp`) finds a guild's people
+  (creatures with its `org`), its work (its quests and bounty contracts) and what each tier opens
+  from the vendor and quest data, so the tab can't disagree with the game.
+- **Client:** the character window's World Guilds tab (`ui/GuildsUi.cpp`). No wire change: the
+  client has the content and the player's `RepState`.
+- **Dialogue:** the guildmaster's "Tell me about the world guilds." with a line on each.
+- **Found:** no vendor prices by a guild's standing (the Shrine Keeper and Master Enchanter use
+  Townsfolk), so the tiers open no wares yet; the tab says so rather than inventing unlocks.
+- **Screenshot:** `guilds.png`.
 
 ## Notes from planning
 

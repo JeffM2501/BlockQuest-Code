@@ -26,6 +26,7 @@ them (milestone 2), what reputation unlocks (milestone 3), the guards who keep t
 | `enemies` | `[]` | factions its members fight. Symmetric: listing B in A makes A an enemy of B too. A faction can't be its own enemy |
 | `reputation` | `true` | players have a standing with it ([Reputation](#reputation)); `false` for monsters |
 | `kill_reputation` | `{}` | `{faction: change}`: killing a member changes the player's standing with those factions (each -10000..10000, not 0; they must have reputation) |
+| `guild` | none | Stage 12: makes it a world guild ([World guilds](#world-guilds)): `{"halls": [stamp ids], "where": "..."}` |
 
 A creature names its faction with `"faction"` in `creatures.json`; the content check refuses a
 name that isn't in the file. Stage 11: an npc can also name an organization it works for with
@@ -42,9 +43,10 @@ players unless it is an `npc`.
 | `bandits` | hostile; a kill: Townsfolk +5, Bounty Hunters +3 | bandits, bandit archers, brutes |
 | `undead` | hostile; a kill: Townsfolk +5, Mages Guild +2, Temple +3 | skeletons, bone mages, grave acolytes, the Bone Warden |
 | `training` | hostile | training dummies (attackable; they never start a fight) |
-| `temple` | neutral; reputation | none: the organization (`org`) of Temple Priests and Shrine Keepers |
-| `mages_guild` | neutral; reputation | none: the organization of Master Enchanters |
-| `artificers_guild`, `bounty_hunters_guild`, `thieves_guild` | neutral; reputation | none yet: the organizations of later milestones |
+| `temple` | neutral; reputation; a world guild | none: the organization (`org`) of Temple Priests and Shrine Keepers |
+| `mages_guild` | neutral; reputation; a world guild | none: the organization of Master Enchanters |
+| `artificers_guild`, `bounty_hunters_guild` | neutral; reputation; world guilds | none: the organizations of the Artificer and the Bounty Hunter |
+| `thieves_guild` | neutral; reputation | none yet: it waits for the rogue class |
 
 ## The hostility rule
 
@@ -171,6 +173,43 @@ players Hostile with the priest's faction.
 - **Wire:** `QuestOffer` gains `heals` and, with it, `u16 healReadyIn` (seconds); action
   `PriestHeal` (125: the priest's entity) (v18).
 
+## World guilds
+
+Stage 12 milestone 11 (`game/WorldGuilds.cpp`, `ui/GuildsUi.cpp`). The Temple, the Mages Guild,
+the Bounty Hunters Guild and the Artificers Guild are world guilds: factions with a `guild`
+entry. Players don't join or own one; their standing is their place in it.
+
+```json
+{ "id": "temple", "name": "The Temple", "description": "...",
+  "guild": { "halls": ["temple_small", "temple_large", "hold_temple", "shrine"],
+    "where": "A temple in every town and village, ..." } }
+```
+
+| Field | Meaning |
+|---|---|
+| `halls` | the town parts and POIs its staff stand in, by stamp id (0..16, each once); loading refuses one that isn't a stamp |
+| `where` | 1..400 characters for players: where its halls are |
+
+A guild needs `reputation`. The rest isn't written in the guild entry; it's worked out from the
+data that already makes it true:
+
+- **Its people:** every creature whose `org` it is.
+- **Work:** quests it gives or takes as an `org`, or that its people give, by name, and how many
+  bounty contracts are handed in to it.
+- **What each tier opens:** wares locked behind a tier at vendors whose standing is the guild's
+  (`faction`, or their creature's), the discount of each tier at those vendors, and quests with
+  `requires_standing` on it. A tier with `service: false` shows what you lose there: its people
+  won't deal with you.
+
+The character window's **World Guilds** tab lists each with your standing (as on the Reputation
+tab), where its halls are, its people, its work and the tiers, bright once reached (a penalty
+only while you're down there). A guild nothing opens for yet says so. The shipped guilds' vendors
+(the Shrine Keeper, the Master Enchanter) still price by Townsfolk, so today the tiers open no
+wares; moving a vendor to its guild's standing is a one-line `faction` change in `vendors.json`.
+
+The guildmaster talks about them: "Tell me about the world guilds." leads to a line about each,
+and back. `guilds.png` shows the tab.
+
 ## Tests
 
 `test_factions.cpp`: parsing, the symmetric matrix, attitudes, every refusal; the shipped
@@ -186,4 +225,7 @@ Hostile, and walking back to its post when the player gets away. `test_townsfolk
 town's patrolling guards. Milestone 5: the `QuestOffer` heal fields; over ENet the dialog's Heal,
 "good health" using no cooldown, a wolf bite healed, the wait (sent with the dialog and refused),
 and refusals for a non-priest and a Hostile player. Milestone 7: organization quests (see
-[QUESTS.md](QUESTS.md#tests)).
+[QUESTS.md](QUESTS.md#tests)). Stage 12 milestone 11 (`test_community.cpp`): the `guild` entry and
+its refusals, `guilds()`, the shipped four and their halls, each one's people, work and bounties,
+the Hostile penalty, and the guildmaster's nodes; over ENet (the dialogue test) the guild talk
+there and back.

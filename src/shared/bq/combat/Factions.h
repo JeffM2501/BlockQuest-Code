@@ -8,6 +8,7 @@
 #include "bq/core/Types.h"
 
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -33,6 +34,14 @@ struct FactionDef
     std::vector<std::string> enemies; // as listed in the file (the matrix is symmetric)
     bool reputation = true;           // milestone 2: players have a standing with it (false: monsters)
     std::map<std::string, i32> killReputation; // killing a member changes these standings
+    // Stage 12 milestone 11: a world guild ("guild" in the file; docs/FACTIONS.md#world-guilds).
+    // Players don't join one: their standing is their place in it.
+    struct Guild
+    {
+        std::vector<std::string> halls; // the town parts and POIs its staff stand in (stamp ids)
+        std::string where;              // for players: where those halls are
+    };
+    std::optional<Guild> guild;
 };
 
 // A band of standing (milestone 2): from `from` up to the next tier's `from`.
@@ -81,6 +90,8 @@ public:
     int tierIndex(std::string_view id) const;
     // Factions players have a standing with.
     std::vector<const FactionDef*> tracked() const;
+    // Stage 12 milestone 11: the world guilds, in file order.
+    std::vector<const FactionDef*> guilds() const;
     // Milestone 3: whether `standing` reaches tier `tierId` (unknown tiers: false).
     bool reaches(i32 standing, std::string_view tierId) const;
 

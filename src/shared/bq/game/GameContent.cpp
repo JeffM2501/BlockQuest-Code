@@ -93,6 +93,10 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             return fail("creature " + c.id + ": faction '" + c.faction + "' names no faction (assets:/data/factions/factions.json)");
         else if (!c.org.empty() && (!content.factions.find(c.org) || !content.factions.find(c.org)->reputation))
             return fail("creature " + c.id + ": org '" + c.org + "' names no faction players have a standing with");
+    // Stage 12 milestone 11: a world guild's halls are stamps.
+    for (const FactionDef* g : content.factions.guilds())
+        for (const auto& h : g->guild->halls)
+            if (!content.stamps.find(h)) return fail("faction " + g->id + ": guild hall '" + h + "' is no stamp (assets:/stamps)");
     // What reputation unlocks (milestone 3): vendor factions, tier-locked wares, quests that need a tier.
     for (const auto& v : content.items.vendors())
     {

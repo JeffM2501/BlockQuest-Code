@@ -399,7 +399,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     for (const auto& [id, level, extra] : std::vector<std::tuple<std::string, int, u64>>{{"mining", 4, 40}, {"woodcutting", 2, 12}, {"smithing", 3, 70}, {"carpentry", 5, 3}, {"alchemy", 1, 30}})
         m_game.skills.set(id, sdb.xpForLevel(level) + extra);
     m_game.recipes = {"brew_mana"};
-    m_game.reputation = {{"townsfolk", 820}, {"bounty_hunters_guild", 1960}, {"thieves_guild", -1400}}; // Stage 11: the reputation shot
+    m_game.reputation = {{"townsfolk", 820}, {"bounty_hunters_guild", 1960}, {"thieves_guild", -1400}, {"temple", 640}, {"mages_guild", -300}}; // Stage 11: the reputation shot (Stage 12: guilds)
     // Gear worn and carried, so the slots show their model pictures (Stage 7).
     auto gear = [](const char* id, std::vector<GearPartInstance> parts)
     {
@@ -485,6 +485,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"character", {"character"}},
         {"skills", {"character"}},
         {"reputation", {"character"}},
+        {"guilds", {"character"}}, // Stage 12 milestone 11: the World Guilds tab
         {"crafting_parts", {"crafting"}},
         {"crafting_addins", {"crafting"}},
         {"actions", {"actions"}},
@@ -518,7 +519,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
         m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
-        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" :
+        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" : name == "guilds" ? "guilds" :
                                                                                  "character"; // Stage 10, 11
         m_uiCache.craftTab = name == "crafting_parts" ? "parts" : "refine";
         if (name == "crafting_addins") m_game.addIns["brew_healing"] = {"ruby"}; // one of two chosen
