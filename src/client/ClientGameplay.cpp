@@ -214,6 +214,12 @@ void ClientApp::onGameplayKey(int key)
         pickupTarget();
         return;
     }
+    if (key == SDLK_B) // the crafting menu: placeable stations
+    {
+        m_game.showBuild = !m_game.showBuild;
+        if (!m_game.showBuild) m_game.armedItem.clear();
+        return;
+    }
     if (key == SDLK_I)
     {
         m_game.showInventory = !m_game.showInventory;
@@ -280,13 +286,20 @@ void ClientApp::pickupTarget()
 
 void ClientApp::onGameplayMouse(int button)
 {
-    // A left click in the world places the placeable armed from the action bar against the
-    // targeted face. Shift keeps it armed for another one.
+    // WoW-style. Left click selects what's under the cursor (it never attacks), or places the
+    // prop armed from the crafting menu against the targeted face (shift keeps it armed). Right
+    // click on an enemy selects it and starts Auto Attack; on townsfolk it talks.
+    if (button == SDL_BUTTON_RIGHT)
+    {
+        if (!m_game.softTarget) return;
+        if (isHostile(m_game.softTarget)) startAutoAttack(m_game.softTarget);
+        else if (!interactWithNpc()) m_game.currentTarget = m_game.softTarget;
+        return;
+    }
     if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
     if (m_game.armedItem.empty())
     {
-        if (m_game.softTarget) m_game.currentTarget = m_game.softTarget; // clicking a mob selects it
-        if (const AbilityDef* basic = m_content.combat.ability(basicAttackFor(m_game.inv, m_content.items))) castAbility(*basic);
+        if (m_game.softTarget) m_game.currentTarget = m_game.softTarget;
         return;
     }
     if (!m_game.target)
@@ -392,6 +405,7 @@ void ClientApp::useBarSlot(int slot, int key)
         interact(key != 0);
         if (key != 0 && m_game.holdingUse) m_game.heldBarKey = key;
     }
+    else if (s.id == "attack") toggleAutoAttack();
     else if (s.id == "pickup") pickupTarget();
     else if (s.id == "inventory") onGameplayKey(SDLK_I);
     else if (s.id == "crafting") onGameplayKey(SDLK_C);
@@ -556,6 +570,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
     const double now = m_frameTime;
     updateInteraction(now);
     updateSoftTarget();
+    updateAutoAttack(now);
     updateHover();
     // Stations (client-side scan of streamed voxels; the server re-checks): the ones within reach
     // enable recipes, and every one within kStationLabelRange gets a debug label.

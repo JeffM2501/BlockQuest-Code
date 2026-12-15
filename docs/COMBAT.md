@@ -122,7 +122,8 @@ windows.
 
 Player frame (health, stamina, mana, level, XP), target frame (the current target, framed; else
 what's under the cursor: health, cast, statuses, your DPS on dummies), target ring, head marker and
-framed nameplate for the current target (Tab cycles, click selects, Esc clears), a thin yellow ring
+framed nameplate for the current target (Tab cycles, left click selects, right click an enemy
+selects it and starts Auto Attack, Esc clears), a thin yellow ring
 on what's under the cursor (creatures and townsfolk at full health show a nameplate only when
 under the cursor or targeted; players always do), cast/channel bar, cooldown curtains on bar buttons,
 status icons, floating numbers (yours and heals; crits bigger, damage to you red), red hit

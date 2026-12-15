@@ -722,6 +722,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             } // the cursor returns here
             if (ev.button.button == SDL_BUTTON_RIGHT)
             {
+                if (!m_lmbLook) m_lookTravel = 0.0f;
                 m_rmbLook = true;
                 m_yaw = cameraYaw(); // the character turns to face where the camera looks
                 m_camYawOffset = 0.0f;
@@ -736,12 +737,15 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP:
         {
-            // A left press that barely moved is a click: place the selected prop.
+            // A press that barely moved is a click: left selects (or places the armed prop), right
+            // attacks an enemy or talks to townsfolk (WoW-style).
             const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
+            const bool rclick = ev.button.button == SDL_BUTTON_RIGHT && m_rmbLook && !m_lmbLook && m_lookTravel < 6.0f;
             if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
             if (ev.button.button == SDL_BUTTON_LEFT) m_lmbLook = false;
             if (m_mouseLook && !m_lmbLook && !m_rmbLook) setMouseLook(false);
             if (click) onGameplayMouse(SDL_BUTTON_LEFT);
+            if (rclick) onGameplayMouse(SDL_BUTTON_RIGHT);
             break;
         }
         case SDL_EVENT_KEY_UP:

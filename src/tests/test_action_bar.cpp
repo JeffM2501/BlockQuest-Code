@@ -41,7 +41,8 @@ TEST_CASE("Action bar: validation, defaults and the save format")
 
     CHECK(validateBarSlot({}, db).empty());
     CHECK(validateBarSlot({BarKind::Action, "interact"}, db).empty());
-    CHECK(validateBarSlot({BarKind::Item, "workbench"}, db).empty());
+    CHECK(validateBarSlot({BarKind::Action, "attack"}, db).empty());
+    CHECK(validateBarSlot({BarKind::Item, "workbench"}, db).find("crafting menu") != std::string::npos); // placed from the crafting menu
     CHECK_FALSE(validateBarSlot({BarKind::Action, "fireball"}, db).empty()); // not an action (yet)
     CHECK_FALSE(validateBarSlot({BarKind::Item, "oak_log"}, db).empty());    // not placeable
     CHECK(validateBarSlot({BarKind::Item, "minor_healing_potion"}, db).empty()); // consumables too (Stage 9)
@@ -49,20 +50,24 @@ TEST_CASE("Action bar: validation, defaults and the save format")
     CHECK_FALSE(validateBarSlot({BarKind::Empty, "interact"}, db).empty());
     for (const ActionDef& a : actionDefs()) CHECK(findAction(a.id) == &a);
 
-    // Default: the basic actions, then one shortcut per placeable carried (no duplicates).
+    // Default: Auto Attack, then Interact; placeables carried stay off it (the crafting menu has them).
     Inventory inv;
     inv.add({"oak_log", {}, 5}, db);
     inv.add({"forge", {}, 1}, db);
     inv.add({"lantern_kit", {}, 2}, db);
-    inv.set(20, ItemStack{"forge", {}, 1});
     const ActionBar bar = defaultActionBar(inv, db);
-    CHECK(bar[0] == BarSlot{BarKind::Action, "interact"});
-    CHECK(bar[1] == BarSlot{BarKind::Action, "pickup"});
-    CHECK(bar[2] == BarSlot{BarKind::Action, "inventory"});
-    CHECK(bar[3] == BarSlot{BarKind::Action, "crafting"});
-    CHECK(bar[4] == BarSlot{BarKind::Item, "forge"});
-    CHECK(bar[5] == BarSlot{BarKind::Item, "lantern_kit"});
-    CHECK(bar[6].kind == BarKind::Empty);
+    CHECK(bar[0] == BarSlot{BarKind::Action, "attack"});
+    CHECK(bar[1] == BarSlot{BarKind::Action, "interact"});
+    for (size_t i = 2; i < bar.size(); ++i) CHECK(bar[i].kind == BarKind::Empty);
+    // Bars saved before Auto Attack get it: the first slot if free, else the first free one.
+    ActionBar old;
+    old[0] = {BarKind::Action, "interact"};
+    CHECK(ensureAutoAttack(old));
+    CHECK(old[1] == BarSlot{BarKind::Action, "attack"});
+    CHECK_FALSE(ensureAutoAttack(old));
+    ActionBar full;
+    for (auto& s : full) s = {BarKind::Action, "camera"};
+    CHECK_FALSE(ensureAutoAttack(full));
 
     // Round trip, and stale or malformed entries load as empty slots.
     ActionBar b2 = bar;
@@ -75,7 +80,7 @@ TEST_CASE("Action bar: validation, defaults and the save format")
     REQUIRE(stale);
     CHECK((*stale)[0].kind == BarKind::Empty);
     CHECK((*stale)[1].kind == BarKind::Empty);
-    CHECK((*stale)[2] == BarSlot{BarKind::Item, "forge"});
+    CHECK((*stale)[2].kind == BarKind::Empty); // placeables left the bar for the crafting menu
     CHECK((*stale)[3].kind == BarKind::Empty);
     CHECK((*stale)[6] == BarSlot{BarKind::Action, "fly"});
     CHECK_FALSE(actionBarFromJson("not json", db));
@@ -194,11 +199,10 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     bots = {a.get()};
     REQUIRE(pumpUntil(10.0, [&]
     { return a->actionBar().has_value(); }));
-    // A new character's bar: the basic attack, actions, then the starter kit's placeables in kit order.
-    CHECK((*a->actionBar())[0] == BarSlot{BarKind::Ability, "strike"});
+    // A new character's bar: Auto Attack and Interact; the starter kit's placeables stay off it.
+    CHECK((*a->actionBar())[0] == BarSlot{BarKind::Action, "attack"});
     CHECK((*a->actionBar())[1] == BarSlot{BarKind::Action, "interact"});
-    CHECK((*a->actionBar())[5] == BarSlot{BarKind::Item, "workbench"});
-    CHECK((*a->actionBar())[9] == BarSlot{BarKind::Item, "lantern_kit"});
+    for (size_t i = 2; i < kActionBarSlots; ++i) CHECK((*a->actionBar())[i].kind == BarKind::Empty);
 
     auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
     {
@@ -211,6 +215,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     };
     CHECK(act(net::ActionKind::SetBarSlot, {11}, {"action", "camera"}).ok);
     CHECK_FALSE(act(net::ActionKind::SetBarSlot, {10}, {"item", "oak_log"}).ok);
+    CHECK_FALSE(act(net::ActionKind::SetBarSlot, {10}, {"item", "workbench"}).ok); // the crafting menu places it
     CHECK_FALSE(act(net::ActionKind::SetBarSlot, {10}, {"action", "fireball"}).ok);
     CHECK_FALSE(act(net::ActionKind::SetBarSlot, {12}, {"action", "fly"}).ok);
     CHECK_FALSE(act(net::ActionKind::SetBarSlot, {3}, {"bogus", "fly"}).ok);
@@ -218,7 +223,7 @@ TEST_CASE("Loopback: the server keeps each character's action bar")
     CHECK(act(net::ActionKind::SetBarSlot, {4}, {"", ""}).ok);
     ActionBar expected = *server->actionBarOf(a->entityId());
     CHECK(expected[0] == BarSlot{BarKind::Action, "camera"});
-    CHECK(expected[11] == BarSlot{BarKind::Ability, "strike"});
+    CHECK(expected[11] == BarSlot{BarKind::Action, "attack"});
     CHECK(expected[4].kind == BarKind::Empty);
     CHECK(*a->actionBar() == expected);
     CHECK(std::filesystem::exists(dir / "game.db"));

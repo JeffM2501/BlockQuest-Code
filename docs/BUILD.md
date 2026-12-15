@@ -94,8 +94,8 @@ P opens the Character window), F1 stats strip, F3 Debug window. The cursor stays
 | Left-drag | orbit the camera around the character (it keeps facing its way; the camera swings back behind once you move) |
 | Right-drag | steer: the character turns to face the camera and turns with the mouse |
 | Both buttons | run forward |
-| Left click | with a placeable armed: place it (shift: keep it armed); otherwise your weapon's basic attack (Strike, Shoot with a bow, Bolt with a staff) at the cursor |
-| Right click | while placing: cancel (Esc too) |
+| Left click | select what's under the cursor as your target (it never attacks); with a station armed from the crafting menu: place it (shift: keep it armed) |
+| Right click | an enemy: select it and start **Auto Attack**; townsfolk: talk (as E); while placing: cancel (Esc too) |
 | Wheel | zoom 1.5–15 m; forward past the closest distance into first person, back out of it |
 
 The cursor hides while a button is held and comes back where it was pressed. V or F5 also toggles
@@ -106,13 +106,16 @@ under the cursor glows too (GAME_UI.md, Hover highlight). Keys drive the player 
 has focus.
 
 **Combat (connected, Stage 4):** pick a class when you first join (or later from the Character
-window, P). Your class abilities are on the action bar; press a key or click to cast where the cursor
-points (in third person) or at the crosshair (first person). The yellow marker over an enemy (or
+window, P). The action bar starts with **Auto Attack** (key 1), then your class
+abilities. Auto Attack swings your weapon's basic attack (Strike; Shoot with a bow; Bolt with a
+staff) at your target whenever it's ready and in range, until you press it again, change target
+or the target dies; its button pulses while it's on. Right click an enemy to select it and start
+it. Abilities press a key or click; they go to your current target if it's the right kind and in
+range, else where the cursor points (in third person) or at the crosshair (first person). The yellow marker over an enemy (or
 ally) under the cursor is what you're hovering. Your **current target** has a pulsing ring
 under it (red enemy, green ally), a marker over its head and a framed nameplate: click a mob or
 press **Tab** (next enemy in front, nearest first) to pick one, Esc to clear; the first thing you
-hit becomes it if you have none. Abilities go to what's under the cursor, else to your target if
-it's in range. At level 10
+hit becomes it if you have none. At level 10
 choose a specialization in the Character window. See COMBAT.md and CLASSES_AND_ABILITIES.md.
 `play_test.bat` starts the server with the combat arena and Dev commands on (F3 Debug window).
 
@@ -128,10 +131,12 @@ DUNGEONS.md.
 
 **Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, hold E to gather a node or
 press E to open a chest, X to pick up your prop. **Action bar** (bottom, keys 1–9, 0, -, =):
-buttons hold actions (Interact, Pick Up, Inventory, Crafting, Fly, Camera) or placeables. Click a
-button or press its key; a placeable arms it (ghost outline at the cursor, left click places).
-Drag actions from the Actions window (K) and placeables from the inventory onto it, drag buttons
-to swap them, right-click one to clear it. The server keeps each character's bar
+buttons hold actions (Auto Attack, Interact, Pick Up, Inventory, Crafting, Fly, Camera), abilities
+and consumables. Click a button or press its key. Drag actions and abilities from the Actions
+window (K) and consumables from the inventory onto it, drag buttons to swap them, right-click one
+to clear it. **Crafting menu** (the hammer on the right, or B): the stations you carry (workbench,
+forge, runeforge, campfire, lantern, alchemy table) and Pick Up; click one to arm it (ghost
+outline at the cursor, left click places). The server keeps each character's bar
 (`cache/server/characters/<name>.json`, with class and level), so it comes back next time you join with that name.
 In the inventory: drag to move, shift-drag to split, right-click for a menu (add to action bar or
 place, for placeables; equip/unequip; split stack).

@@ -188,6 +188,12 @@ private:
     // Stage 4 combat (ClientCombat.cpp).
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
     void castAbility(const AbilityDef& a);
+    // Auto attack (WoW-style): the weapon's basic attack at the current target, again whenever it's
+    // ready and in range, until toggled off, the target changes or dies.
+    void toggleAutoAttack();
+    void startAutoAttack(net::NetId target);
+    void updateAutoAttack(double now);
+    bool isHostile(net::NetId id) const; // a living creature that isn't townsfolk
     void updateSoftTarget();
     void updateHover();
     void cycleTarget();               // Tab: next enemy in front of you, nearest first
@@ -496,7 +502,11 @@ private:
         bool holdingUse = false;          // E (or a bar key bound to Interact) held
         int heldBarKey = 0;               // that bar key, released = stop gathering
         std::optional<ActionBar> bar;     // from the server (ActionBarState)
-        std::string armedItem;            // placeable armed from the bar: left click places, right click / Esc cancels
+        std::string armedItem;            // placeable armed from the crafting menu: left click places, right click / Esc cancels
+        bool showBuild = false;           // the crafting menu on the right is open
+        bool autoAttack = false;          // Auto Attack is on (against autoAttackTarget)
+        net::NetId autoAttackTarget = 0;
+        double autoAttackNext = 0.0;      // earliest next swing request (throttle)
         bool showActions = false;         // Actions window (K)
         // Crafting selections.
         std::string partId, materialId, gearId;
@@ -532,7 +542,7 @@ private:
         // cursor glows, a loot block glows, a harvestable block gets the wire cube. At most one.
         net::NetId hoverMob = 0;
         std::optional<glm::ivec3> hoverLoot, hoverHarvest;
-        net::NetId currentTarget = 0;  // selected: click, Tab, or the first thing you hit (Esc clears)
+        net::NetId currentTarget = 0;  // selected: left click, Tab, or right click an enemy (Esc clears)
         struct Dps { double start = 0.0, last = 0.0, total = 0.0; };
         std::unordered_map<net::NetId, Dps> dps; // your damage per target (training dummies)
         bool showCharacter = false;

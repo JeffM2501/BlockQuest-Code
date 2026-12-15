@@ -421,7 +421,14 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     m_game.inv.addGear(gear("staff", {{"shaft", "staff_shaft", "oak"}, {"focus", "focus_gem", "amethyst"}}));
     m_game.inv.addGear(gear("axe", {{"head", "axe_head", "iron"}, {"haft", "haft", "oak"}}));
     m_game.inv.addGear(gear("pickaxe", {{"head", "pick_head", "steel"}, {"haft", "haft", "oak"}}));
-    m_game.bar = defaultActionBar(m_game.inv, m_content.items, {});
+    {
+        // Auto Attack, a few skills, Interact; the crafting menu open with the starter kit's stations.
+        std::vector<const AbilityDef*> skills;
+        for (const char* id : {"charge", "riposte", "taunt"})
+            if (const AbilityDef* a = m_content.combat.ability(id)) skills.push_back(a);
+        m_game.bar = defaultActionBar(m_game.inv, m_content.items, skills);
+        m_game.showBuild = true;
+    }
     // A potion on the bar, part way through its cooldown (Stage 9: count and sweep).
     for (auto& b : *m_game.bar)
         if (b.kind == BarKind::Empty)
