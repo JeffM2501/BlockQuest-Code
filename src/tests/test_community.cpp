@@ -1,4 +1,6 @@
 // Stage 12 (docs/stages/STAGE_12.md): community. Milestone 1: friends and ignore lists
+// (milestone 2: /who; milestones 3-4: mail and mailboxes, docs/SOCIAL.md#mail; milestone 5:
+// companies, docs/SOCIAL.md#companies)
 // (docs/SOCIAL.md#friends-and-ignore): the message, the save (schema v8), and over real ENet the
 // commands, login and logout notices, ignore filtering on every channel and invite, and a restart.
 #include <doctest.h>
@@ -13,6 +15,7 @@
 #include "bq/vfs/AssetSystem.h"
 
 #include <algorithm>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -65,6 +68,7 @@ struct Harness
         cfg.devCommands = true;
         cfg.vfs = &assets.vfs;
         cfg.dataDir = dataDir;
+        cfg.starterKit = {ItemStack{"oak_log", "", 20}}; // something to mail
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
@@ -177,8 +181,7 @@ TEST_CASE("Friends and ignore: FriendsState round trips and garbage, the schema 
     persist::Database db;
     REQUIRE(db.open(":memory:"));
     REQUIRE(persist::store::migrate(db));
-    CHECK(db.userVersion() == 8);
-    CHECK(persist::kGameSchemaVersion == 8);
+    CHECK(db.userVersion() == persist::kGameSchemaVersion);
     REQUIRE(persist::store::upsertAccount(db, {"hero", "Hero", "", "", 0, 0}));
     persist::CharacterRecord rec;
     rec.friends = {"zed", "amy", "bob"}; // not alphabetical: order kept
@@ -203,7 +206,7 @@ TEST_CASE("Friends and ignore: FriendsState round trips and garbage, the schema 
     REQUIRE(old.exec("DROP TABLE friends; DROP TABLE ignores;"));
     REQUIRE(old.setUserVersion(7));
     REQUIRE(persist::store::migrate(old));
-    CHECK(old.userVersion() == 8);
+    CHECK(old.userVersion() == persist::kGameSchemaVersion);
     REQUIRE(persist::store::upsertAccount(old, {"hero", "Hero", "", "", 0, 0}));
     REQUIRE(persist::store::saveCharacters(old, std::span(&row, 1)));
     CHECK(persist::store::loadCharacter(old, "hero")->friends == std::vector<std::string>{"amy"});
@@ -438,5 +441,497 @@ TEST_CASE("Who: WhoList round trips and garbage, and over the network the filter
         REQUIRE(h.act(ann, net::ActionKind::WhoQuery, {0, 0}, {"", "", ""}).ok);
         CHECK_FALSE(h.act(ann, net::ActionKind::WhoQuery, {0, 0}, {"", "", ""}).ok);
     }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Mail: MailSend and MailState round trips and garbage, and the schema v9 save (Stage 12 milestone 3)")
+{
+    net::MailSend s;
+    s.requestId = 7;
+    s.to = "Bob";
+    s.subject = "Logs";
+    s.body = std::string(net::kMailBodyMax, 'x');
+    s.gold = 250;
+    s.items = {{3, 0}, {5, 12}};
+    auto sd = net::decodeMailSend(net::encode(s));
+    REQUIRE(sd);
+    CHECK(sd->requestId == 7);
+    CHECK(sd->to == "Bob");
+    CHECK(sd->body.size() == net::kMailBodyMax);
+    CHECK(sd->gold == 250);
+    REQUIRE(sd->items.size() == 2);
+    CHECK(sd->items[1] == std::pair<u8, u32>{5, 12});
+    auto cut = net::encode(s);
+    cut.pop_back();
+    CHECK_FALSE(net::decodeMailSend(cut));
+
+    net::MailState st;
+    GearInstance g;
+    g.uid = 424242;
+    g.gear = "sword";
+    g.durability = 60;
+    st.letters.push_back({9, "Alice", "Hi", "Body", 100, {ItemStack{"oak_log", "", 5}, g}, net::MailState::kRead, 3600});
+    st.letters.push_back({8, "", "From the post", "", 0, {}, net::MailState::kReturned, 0});
+    auto md = net::decodeMailState(net::encode(st));
+    REQUIRE(md);
+    REQUIRE(md->letters.size() == 2);
+    CHECK(md->letters[0].items.size() == 2);
+    CHECK(std::get<GearInstance>(md->letters[0].items[1]).uid == 424242);
+    CHECK(md->letters[0].expiresIn == 3600);
+    CHECK(md->letters[1].flags == net::MailState::kReturned);
+    auto badFlags = net::encode(st);
+    badFlags[badFlags.size() - 5] = 7; // the last letter's flags
+    CHECK_FALSE(net::decodeMailState(badFlags));
+    st.letters[1].gold = net::kMailGoldMax + 1;
+    CHECK_FALSE(net::decodeMailState(net::encode(st)));
+
+    // The save: letters and what they carry, in one transaction with the characters; gear in
+    // the mail counts for the next gear uid; an erase removes the items too.
+    persist::Database db;
+    REQUIRE(db.open(":memory:"));
+    REQUIRE(persist::store::migrate(db));
+    CHECK(persist::kGameSchemaVersion >= 9);
+    persist::MailRecord m;
+    m.id = 3;
+    m.to = "bob";
+    m.from = "alice";
+    m.fromName = "Alice";
+    m.subject = "Logs";
+    m.body = "For the fire";
+    m.gold = 99;
+    m.items = {ItemStack{"oak_log", "", 5}, g};
+    m.sentAt = 1700000000;
+    persist::MailOp op{false, m};
+    REQUIRE(persist::store::saveCharacters(db, {}, std::span(&op, 1)));
+    auto back = persist::store::loadMail(db);
+    REQUIRE(back.size() == 1);
+    CHECK(back[0].to == "bob");
+    CHECK(back[0].fromName == "Alice");
+    CHECK(back[0].gold == 99);
+    CHECK(back[0].sentAt == 1700000000);
+    REQUIRE(back[0].items.size() == 2);
+    CHECK(std::get<ItemStack>(back[0].items[0]).count == 5);
+    CHECK(std::get<GearInstance>(back[0].items[1]).durability == 60);
+    CHECK(persist::store::maxGearUid(db) == 424242);
+    op.rec.items.clear(); // taken
+    op.rec.read = true;
+    REQUIRE(persist::store::saveCharacters(db, {}, std::span(&op, 1)));
+    back = persist::store::loadMail(db);
+    REQUIRE(back.size() == 1);
+    CHECK(back[0].items.empty());
+    CHECK(back[0].read);
+    op.erase = true;
+    REQUIRE(persist::store::saveCharacters(db, {}, std::span(&op, 1)));
+    CHECK(persist::store::loadMail(db).empty());
+}
+
+TEST_CASE("Mail over the network: the mailbox, postage, attachments, taking, returning, expiry, offline delivery and a restart (Stage 12 milestones 3-4)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_mail";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27318, dir);
+    auto& ann = h.addBot("Mailer", {0.5f, 0.5f});
+    auto& bob = h.addBot("Postie", {2.5f, 0.5f});
+    REQUIRE(h.ready(ann));
+    REQUIRE(h.ready(bob));
+    auto send = [&](sim::BotClient& b, net::MailSend m)
+    {
+        const u32 id = b.sendMail(std::move(m));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return b.result(id).has_value(); }));
+        h.settle(0.2);
+        return *b.result(id);
+    };
+    auto letter = [](const char* to, const char* subject, u32 gold = 0, std::vector<std::pair<u8, u32>> items = {})
+    {
+        net::MailSend m;
+        m.to = to;
+        m.subject = subject;
+        m.body = "Dear friend,\nhello.";
+        m.gold = gold;
+        m.items = std::move(items);
+        return m;
+    };
+
+    // No mailbox near: nothing can be sent (milestone 4). Then one between the two of them.
+    CHECK(send(ann, letter("Postie", "Hi")).message == "Find a mailbox: every town has one");
+    const auto box = h.content->blockRegistry.find("mailbox");
+    REQUIRE(box);
+    const glm::vec3 me = h.server->combatantOf(ann.entityId())->position;
+    const glm::ivec3 boxAt{static_cast<i32>(std::floor(me.x)) + 1, static_cast<i32>(std::floor(me.y + 0.5f)), static_cast<i32>(std::floor(me.z)) + 2};
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return h.server->debugSetVoxel(sim::GameServer::kOverworld, boxAt, Voxel::make(*box)); }));
+
+    // Refusals before anything moves: postage, nobody, yourself, too much gold, a bad slot.
+    CHECK(ann.gold() == 0);
+    CHECK(send(ann, letter("Postie", "Hi")).message.find("Postage is 2 gold") != std::string::npos);
+    h.server->debugGiveGold(ann.entityId(), 1000);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 1000; }));
+    CHECK_FALSE(send(ann, letter("Nobody", "Hi")).ok);
+    CHECK_FALSE(send(ann, letter("mailer", "Hi")).ok);
+    CHECK_FALSE(send(ann, letter("Postie", "Hi", net::kMailGoldMax + 1)).ok);
+    CHECK_FALSE(send(ann, letter("Postie", "Hi", 0, {{35, 0}})).ok); // an empty slot
+    CHECK_FALSE(send(ann, letter("Postie", "Hi", 0, {{0, 0}, {0, 0}})).ok);
+    CHECK_FALSE(send(ann, letter("Postie", "Hi", 2000)).ok);
+    CHECK(ann.gold() == 1000);
+
+    // A letter with gold and part of a stack: postage 2 + 1, both arrive at once.
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.inventory().count("oak_log") >= 3; })); // the harness's starter kit
+    const std::string what = "oak_log";
+    int logs = -1;
+    for (int i = 0; i < kInventorySlots && logs < 0; ++i)
+        if (auto* s = std::get_if<ItemStack>(&ann.inventory().at(i)); s && s->item == what && s->count >= 3) logs = i;
+    REQUIRE(logs >= 0);
+    const u32 logsBefore = ann.inventory().count(what);
+    const int bobStates = bob.mailStates();
+    auto r = send(ann, letter("Postie", "Firewood", 100, {{static_cast<u8>(logs), 2}}));
+    REQUIRE(r.ok);
+    CHECK(r.message.find("3 gold postage") != std::string::npos);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 1000 - 103 && bob.mailStates() > bobStates; }));
+    CHECK(ann.inventory().count(what) == logsBefore - 2);
+    REQUIRE(bob.mail().letters.size() == 1);
+    const auto first = bob.mail().letters[0];
+    CHECK(first.from == "Mailer");
+    CHECK(first.subject == "Firewood");
+    CHECK(first.body == "Dear friend,\nhello.");
+    CHECK(first.gold == 100);
+    REQUIRE(first.items.size() == 1);
+    CHECK(std::get<ItemStack>(first.items[0]).count == 2);
+    CHECK(first.flags == 0);
+    CHECK(first.expiresIn > 29u * 86400);
+    CHECK(count(bob, net::ChatChannel::System, "New mail from Mailer: Firewood") == 1);
+
+    // Reading, deleting (not while it carries anything), taking it all. Reading needs no mailbox;
+    // taking does.
+    REQUIRE(h.server->debugSetVoxel(sim::GameServer::kOverworld, boxAt, Voxel::air()));
+    CHECK(h.act(bob, net::ActionKind::MailRead, {static_cast<i32>(first.id)}).ok);
+    CHECK(h.act(bob, net::ActionKind::MailTake, {static_cast<i32>(first.id)}).message == "Find a mailbox: every town has one");
+    REQUIRE(h.server->debugSetVoxel(sim::GameServer::kOverworld, boxAt, Voxel::make(*box)));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return !bob.mail().letters.empty() && (bob.mail().letters[0].flags & net::MailState::kRead); }));
+    CHECK_FALSE(h.act(bob, net::ActionKind::MailDelete, {static_cast<i32>(first.id)}).ok);
+    CHECK_FALSE(h.act(ann, net::ActionKind::MailTake, {static_cast<i32>(first.id)}).ok); // not hers
+    const u64 bobGold = bob.gold();
+    const u32 bobLogs = bob.inventory().count(what);
+    r = h.act(bob, net::ActionKind::MailTake, {static_cast<i32>(first.id)});
+    REQUIRE(r.ok);
+    CHECK(r.message == "Took 100 gold and 1 item");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.gold() == bobGold + 100 && bob.inventory().count(what) == bobLogs + 2; }));
+    CHECK_FALSE(h.act(bob, net::ActionKind::MailTake, {static_cast<i32>(first.id)}).ok);
+    CHECK(h.act(bob, net::ActionKind::MailDelete, {static_cast<i32>(first.id)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.mail().letters.empty(); }));
+
+    // Returning: it goes back unread, marked returned, and can't go back again.
+    r = send(ann, letter("Postie", "Gift", 50));
+    REQUIRE(r.ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.mail().letters.size() == 1; }));
+    const u32 gift = bob.mail().letters[0].id;
+    CHECK(h.act(bob, net::ActionKind::MailReturn, {static_cast<i32>(gift)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.mail().letters.empty() && ann.mail().letters.size() == 1; }));
+    CHECK(ann.mail().letters[0].flags == net::MailState::kReturned);
+    CHECK(ann.mail().letters[0].from == "Postie");
+    CHECK(ann.mail().letters[0].gold == 50);
+    CHECK_FALSE(h.act(ann, net::ActionKind::MailReturn, {static_cast<i32>(gift)}).ok);
+
+    // Ignored senders can't mail; to someone offline it waits for their login.
+    CHECK(h.act(bob, net::ActionKind::IgnoreAdd, {}, {"Mailer"}).ok);
+    CHECK_FALSE(send(ann, letter("Postie", "Hello?")).ok);
+    CHECK(h.act(bob, net::ActionKind::IgnoreRemove, {}, {"Mailer"}).ok);
+    h.drop(bob);
+    h.settle(0.5);
+    r = send(ann, letter("Postie", "While you were out", 10));
+    REQUIRE(r.ok);
+    const u64 annGold = ann.gold();
+
+    // A restart keeps every letter and what it carries; the login notice counts unread ones.
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Mailer", {0.5f, 0.5f});
+    auto& bob2 = h.addBot("Postie", {2.5f, 0.5f});
+    REQUIRE(h.ready(ann2));
+    REQUIRE(h.ready(bob2));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return bob2.mailStates() > 0 && ann2.mailStates() > 0; }));
+    CHECK(ann2.gold() == annGold);
+    REQUIRE(bob2.mail().letters.size() == 1);
+    CHECK(bob2.mail().letters[0].subject == "While you were out");
+    CHECK(bob2.mail().letters[0].gold == 10);
+    REQUIRE(ann2.mail().letters.size() == 1);
+    CHECK(ann2.mail().letters[0].gold == 50);
+    CHECK(count(bob2, net::ChatChannel::System, "You have 1 unread letter at the mailbox.") == 1);
+    CHECK(count(ann2, net::ChatChannel::System, "1 letter came back to you unclaimed.") == 1);
+
+    // 30 days on: Postie's unclaimed letter goes back to Mailer; Mailer's returned one is deleted.
+    h.server->ageMail(30LL * 24 * 3600);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob2.mail().letters.empty() && ann2.mail().letters.size() == 1 && ann2.mail().letters[0].gold == 10; }));
+    CHECK(ann2.mail().letters[0].flags == net::MailState::kReturned);
+    h.server->ageMail(30LL * 24 * 3600);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.mail().letters.empty(); }));
+    h.bots.clear();
+    h.server->shutdown();
+    h.server.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Companies: CompanyState and CompanyInvite round trips and garbage, name and tag rules, the schema v10 save (Stage 12 milestone 5)")
+{
+    net::CompanyState s;
+    s.id = 4;
+    s.name = "Iron Lanterns";
+    s.tag = "LAMP";
+    s.rank = net::CompanyRank::Officer;
+    s.members = {{"Founder", net::CompanyRank::Leader, true, 12, 30}, {"Joiner", net::CompanyRank::Initiate, false, 0, 0}};
+    auto d = net::decodeCompanyState(net::encode(s));
+    REQUIRE(d);
+    CHECK(d->id == 4);
+    CHECK(d->tag == "LAMP");
+    CHECK(d->rank == net::CompanyRank::Officer);
+    REQUIRE(d->members.size() == 2);
+    CHECK(d->members[0].online);
+    CHECK(d->members[0].level == 12);
+    CHECK(d->members[0].days == 30);
+    CHECK(d->members[1].rank == net::CompanyRank::Initiate);
+    auto cut = net::encode(s);
+    cut.pop_back();
+    CHECK_FALSE(net::decodeCompanyState(cut));
+    net::CompanyState none; // a charter form: no company, a registrar and the price
+    none.registrar = 9;
+    none.charterCost = 100;
+    d = net::decodeCompanyState(net::encode(none));
+    REQUIRE(d);
+    CHECK(d->id == 0);
+    CHECK(d->registrar == 9);
+    CHECK(d->charterCost == 100);
+    none.members = s.members; // members without a company: garbage
+    CHECK_FALSE(net::decodeCompanyState(net::encode(none)));
+    s.members[1].rank = static_cast<net::CompanyRank>(9); // no such rank
+    CHECK_FALSE(net::decodeCompanyState(net::encode(s)));
+
+    const net::CompanyInvite inv{"Founder", "Iron Lanterns", "LAMP"};
+    auto id = net::decodeCompanyInvite(net::encode(inv));
+    REQUIRE(id);
+    CHECK(id->company == "Iron Lanterns");
+    CHECK_FALSE(net::decodeCompanyInvite(net::encode(net::CompanyInvite{"", "X", "Y"})));
+
+    CHECK(net::companyNameProblem("Iron Lanterns").empty());
+    CHECK(net::companyNameProblem("Smith's Hammer").empty());
+    CHECK_FALSE(net::companyNameProblem("Ab").empty());
+    CHECK_FALSE(net::companyNameProblem(std::string(25, 'a')).empty());
+    CHECK_FALSE(net::companyNameProblem("Iron  Lanterns").empty());
+    CHECK_FALSE(net::companyNameProblem(" Iron").empty());
+    CHECK_FALSE(net::companyNameProblem("Iron Lanterns 2").empty());
+    CHECK_FALSE(net::companyNameProblem("'Tis").empty());
+    CHECK(net::companyTagProblem("LAMP").empty());
+    CHECK(net::companyTagProblem("ab").empty());
+    CHECK_FALSE(net::companyTagProblem("A").empty());
+    CHECK_FALSE(net::companyTagProblem("LAMPS").empty());
+    CHECK_FALSE(net::companyTagProblem("L4").empty());
+
+    // The save: a company and its members in join order; a change replaces the members; an
+    // erase removes both.
+    persist::Database db;
+    REQUIRE(db.open(":memory:"));
+    REQUIRE(persist::store::migrate(db));
+    CHECK(persist::kGameSchemaVersion == 10);
+    persist::CompanyRecord c;
+    c.id = 2;
+    c.name = "Iron Lanterns";
+    c.tag = "LAMP";
+    c.founded = 1700000000;
+    c.members = {{"founder", "Founder", 0, 1700000000}, {"joiner", "Joiner", 3, 1700000500}};
+    persist::CompanyOp op{false, c};
+    REQUIRE(persist::store::saveCharacters(db, {}, {}, std::span(&op, 1)));
+    auto back = persist::store::loadCompanies(db);
+    REQUIRE(back.size() == 1);
+    CHECK(back[0].name == "Iron Lanterns");
+    CHECK(back[0].founded == 1700000000);
+    REQUIRE(back[0].members.size() == 2);
+    CHECK(back[0].members[1].account == "joiner");
+    CHECK(back[0].members[1].rank == 3);
+    CHECK(back[0].members[1].joined == 1700000500);
+    op.rec.members.erase(op.rec.members.begin()); // the founder left; the joiner leads
+    op.rec.members[0].rank = 0;
+    REQUIRE(persist::store::saveCharacters(db, {}, {}, std::span(&op, 1)));
+    back = persist::store::loadCompanies(db);
+    REQUIRE(back.size() == 1);
+    REQUIRE(back[0].members.size() == 1);
+    CHECK(back[0].members[0].rank == 0);
+    op.erase = true;
+    REQUIRE(persist::store::saveCharacters(db, {}, {}, std::span(&op, 1)));
+    CHECK(persist::store::loadCompanies(db).empty());
+}
+
+TEST_CASE("Companies over the network: a charter at the guildmaster, invites, ranks, kicking, a restart, succession and disbanding (Stage 12 milestone 5)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_companies";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27319, dir);
+    auto& ann = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat = h.addBot("Rival", {4.5f, 0.5f});
+    for (auto* b : {&ann, &bob, &cat})
+    {
+        REQUIRE(h.ready(*b));
+        REQUIRE(h.act(*b, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    }
+    h.settle(0.5);
+    const glm::vec3 me = h.server->combatantOf(ann.entityId())->position;
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", me + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    auto openCharter = [&](sim::BotClient& b)
+    {
+        REQUIRE(h.act(b, net::ActionKind::Talk, {gmi}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.dialogue().has_value() && b.dialogue()->text.find("Prove yourself") != std::string::npos; }));
+        REQUIRE(h.act(b, net::ActionKind::DialogueChoose, {gmi, 1}).ok); // "I'd like to charter a company."
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.dialogue().has_value() && b.dialogue()->text.find("keeps the register") != std::string::npos; }));
+        auto r = h.act(b, net::ActionKind::DialogueChoose, {gmi, 0}); // "Let me fill in the charter."
+        REQUIRE_MESSAGE(r.ok, r.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.company().registrar == gm; }));
+    };
+    auto charter = [&](sim::BotClient& b, const char* name, const char* tag)
+    { return h.act(b, net::ActionKind::CompanyCharter, {gmi}, {name, tag}); };
+
+    // A charter needs the registrar's form, good names, and the fee.
+    CHECK(charter(ann, "Iron Lanterns", "LAMP").message == "Ask a registrar to charter a company");
+    openCharter(ann);
+    CHECK(ann.company().id == 0);
+    CHECK(ann.company().charterCost == 100);
+    CHECK_FALSE(charter(ann, "Ir", "LAMP").ok);
+    CHECK_FALSE(charter(ann, "Iron Lanterns", "L4").ok);
+    CHECK(charter(ann, "Iron Lanterns", "lamp").message == "A charter costs 100 gold");
+    h.server->debugGiveGold(ann.entityId(), 500);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 500; }));
+    auto r = charter(ann, "Iron Lanterns", "lamp");
+    REQUIRE_MESSAGE(r.ok, r.message);
+    CHECK(r.message == "You founded Iron Lanterns <LAMP> for 100 gold");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 400 && ann.company().id != 0; }));
+    CHECK(ann.company().name == "Iron Lanterns");
+    CHECK(ann.company().tag == "LAMP");
+    CHECK(ann.company().rank == net::CompanyRank::Leader);
+    CHECK(ann.company().registrar == 0);
+    REQUIRE(ann.company().members.size() == 1);
+    CHECK(ann.company().members[0].online);
+    CHECK(h.server->companyNameOf(ann.entityId()) == "Iron Lanterns");
+    CHECK(h.act(ann, net::ActionKind::Talk, {gmi}).ok); // the charter answer is refused now
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value(); }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    CHECK(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 0}).message == "You already belong to Iron Lanterns");
+
+    // Names and tags are taken without regard to case.
+    openCharter(cat);
+    h.server->debugGiveGold(cat.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return cat.gold() == 100; }));
+    CHECK(charter(cat, "iron lanterns", "OWL").message == "There is already a company called Iron Lanterns");
+    CHECK(charter(cat, "Night Owls", "Lamp").message == "Iron Lanterns already uses the tag LAMP");
+    REQUIRE(charter(cat, "Night Owls", "OWL").ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return cat.company().tag == "OWL" && cat.gold() == 0; }));
+
+    // Invites: from an officer or the leader, to someone online with no company.
+    CHECK(h.act(bob, net::ActionKind::CompanyInvite, {}, {"Rival"}).message == "You're not in a company");
+    CHECK_FALSE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Nobody"}).ok);
+    CHECK(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Rival"}).message == "Rival already belongs to Night Owls");
+    CHECK(h.act(bob, net::ActionKind::CompanyRespond, {1}).message == "No company invite to answer");
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.companyInvite().has_value(); }));
+    CHECK(bob.companyInvite()->from == "Founder");
+    CHECK(bob.companyInvite()->tag == "LAMP");
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return count(ann, net::ChatChannel::System, "Joiner declined your invite.") == 1; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"joiner"}).ok);
+    h.settle(0.3);
+    r = h.act(bob, net::ActionKind::CompanyRespond, {1});
+    REQUIRE_MESSAGE(r.ok, r.message);
+    CHECK(r.message == "You joined Iron Lanterns <LAMP>");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().members.size() == 2 && ann.company().members.size() == 2; }));
+    CHECK(bob.company().rank == net::CompanyRank::Initiate);
+    CHECK(bob.company().members[1].name == "Joiner");
+    CHECK(count(ann, net::ChatChannel::System, "Joiner joined the company.") == 1);
+
+    // An Initiate can't invite or remove anyone; the leader removes a lower rank.
+    CHECK(h.act(bob, net::ActionKind::CompanyInvite, {}, {"Rival"}).message == "Only officers and the leader can invite");
+    CHECK(h.act(bob, net::ActionKind::CompanyKick, {}, {"Founder"}).message == "You can only remove a lower rank");
+    CHECK(h.act(ann, net::ActionKind::CompanyKick, {}, {"Founder"}).message == "To go, leave the company");
+    CHECK(h.act(bob, net::ActionKind::CompanyDisband).message == "Only the leader can disband the company");
+    REQUIRE(h.act(ann, net::ActionKind::CompanyKick, {}, {"Joiner"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().id == 0 && ann.company().members.size() == 1; }));
+    CHECK(count(bob, net::ChatChannel::System, "You were removed from Iron Lanterns <LAMP>.") == 1);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {1}).ok);
+
+    // A restart keeps both companies, their members and the founder's gold.
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().members.size() == 2; }));
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob2 = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat2 = h.addBot("Rival", {4.5f, 0.5f});
+    for (auto* b : {&ann2, &bob2, &cat2}) REQUIRE(h.ready(*b));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return ann2.company().members.size() == 2 && bob2.company().id != 0 && cat2.company().id != 0; }));
+    CHECK(ann2.gold() == 400);
+    CHECK(ann2.company().rank == net::CompanyRank::Leader);
+    CHECK(bob2.company().rank == net::CompanyRank::Initiate);
+    CHECK(cat2.company().name == "Night Owls");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().members[1].online; }));
+
+    // The leader leaves: the longest-serving member (no officers yet) leads; the last one out
+    // ends the company; a leader can disband theirs.
+    REQUIRE(h.act(ann2, net::ActionKind::CompanyLeave).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().id == 0 && bob2.company().rank == net::CompanyRank::Leader; }));
+    CHECK(count(bob2, net::ChatChannel::System, "Joiner now leads the company.") == 1);
+    REQUIRE(h.act(bob2, net::ActionKind::CompanyLeave).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob2.company().id == 0; }));
+    CHECK(h.server->companyNameOf(bob2.entityId()).empty());
+    REQUIRE(h.act(cat2, net::ActionKind::CompanyDisband).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return cat2.company().id == 0; }));
+    CHECK(count(cat2, net::ChatChannel::System, "Night Owls <OWL> was disbanded by Rival.") == 1);
+
+    // Walking away from the registrar closes the charter form.
+    const net::NetId gm2 = h.server->spawnCreature("guildmaster_npc", h.server->combatantOf(ann2.entityId())->position + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm2);
+    REQUIRE(h.act(ann2, net::ActionKind::Talk, {static_cast<i32>(gm2)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.dialogue().has_value(); }));
+    REQUIRE(h.act(ann2, net::ActionKind::DialogueChoose, {static_cast<i32>(gm2), 1}).ok);
+    REQUIRE(h.act(ann2, net::ActionKind::DialogueChoose, {static_cast<i32>(gm2), 0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().registrar == gm2; }));
+    h.server->debugTeleport(ann2.entityId(), h.server->combatantOf(ann2.entityId())->position + glm::vec3(20.0f, 0.0f, 0.0f));
+    CHECK(h.pumpUntil(3.0, [&]
+    { return ann2.company().registrar == 0; }));
+
+    h.bots.clear();
+    h.server->shutdown();
+    h.server.reset();
     std::filesystem::remove_all(dir, ec);
 }

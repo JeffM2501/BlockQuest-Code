@@ -159,6 +159,12 @@ net::ActionResult GameServer::runDialogueChoose(Player& p, const net::PlayerActi
                 said = "Quest accepted: " + q->name;
                 break;
             }
+            case DialogueActionKind::Charter: // Stage 12: the company charter form
+            {
+                closeDialogue(p);
+                const std::string why = openCharter(p, npc);
+                return why.empty() ? done(a) : fail(a, why);
+            }
             case DialogueActionKind::Script:
                 m_events.emit(GameEvent::OnDialogueAction, {{"player", static_cast<double>(p.id)}, {"npc", static_cast<double>(npc)}, {"creature", creature}, {"dialogue", dialogueId}, {"node", nodeId}, {"key", act.arg}});
                 break;

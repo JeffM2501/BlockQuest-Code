@@ -155,6 +155,23 @@ void BotClient::handle(const net::Packet& p)
                 m_recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             break;
+        case net::MessageType::CompanyState: // Stage 12
+            if (auto m = net::decodeCompanyState(p))
+            {
+                m_company = std::move(*m);
+                ++m_companyStates;
+            }
+            break;
+        case net::MessageType::CompanyInvite:
+            if (auto m = net::decodeCompanyInvite(p)) m_companyInvite = std::move(*m);
+            break;
+        case net::MessageType::MailState: // Stage 12
+            if (auto m = net::decodeMailState(p))
+            {
+                m_mail = std::move(*m);
+                ++m_mailStates;
+            }
+            break;
         case net::MessageType::WhoList: // Stage 12
             if (auto m = net::decodeWhoList(p))
             {
@@ -560,6 +577,13 @@ u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vect
     a.strs = std::move(strs);
     m_conn.send(net::Channel::Control, net::encode(a), true);
     return a.requestId;
+}
+
+u32 BotClient::sendMail(net::MailSend m)
+{
+    m.requestId = m_nextRequest++;
+    m_conn.send(net::Channel::Control, net::encode(m), true);
+    return m.requestId;
 }
 
 std::optional<net::ActionResult> BotClient::result(u32 requestId) const

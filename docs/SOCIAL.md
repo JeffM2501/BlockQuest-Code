@@ -96,6 +96,94 @@ tabs (`screens/social.json`, `ui/SocialUi.cpp`):
 Esc or the close button closes it. `social_who.png` and `social_friends.png` show it
 ([GAME_UI.md](GAME_UI.md)).
 
+## Mail
+
+Stage 12 (milestone 3: the server; milestone 4: mailboxes and the mail window). A letter goes
+to any player, online or not, by name.
+
+- **Mailboxes:** the `mailbox` block, on a post beside where visitors arrive in every town: by
+  the market square's centrepiece in walled towns and cities, by the gate road in a mountain
+  hold ([TOWNS.md](TOWNS.md#mailboxes)). Dev servers with `--spawn-stations` put one at spawn.
+  Sending, taking and returning need one within 6 blocks ("Find a mailbox: every town has
+  one"); reading and deleting work anywhere.
+
+- **A letter:** a subject (60 bytes; empty becomes "(no subject)"), a body (500 bytes), up to
+  100 000 gold and up to 6 attachments: whole bag slots, or part of a stack.
+- **Postage:** 2 gold a letter plus 1 per attachment, paid by the sender (a gold sink).
+- **Refused, with nothing taken:** nobody by that name, yourself, more gold than allowed or
+  than you have with postage, an empty or repeated slot, more than a stack holds, a full
+  mailbox (50 letters), and a recipient who ignores you ("X isn't accepting your mail").
+- **Arrival:** at once. Online, the recipient hears "New mail from X: subject"; at login,
+  "You have N unread letters at the mailbox" and "N letters came back to you unclaimed".
+- **Taking:** everything a letter carries at once (gold and items), or nothing if the bag can't
+  hold it all ("Make room in your bag first"). A letter is deleted only once it carries nothing.
+- **Returning:** the recipient can send a letter back to its sender, unread and marked
+  returned, with what it carries. A returned letter can't go back again; system letters (no
+  sender) can't be returned.
+- **Expiry:** 30 real days after it arrives, a letter that still carries something goes back
+  to its sender; one that carries nothing is deleted. A returned letter is deleted 30 days
+  after it came back, with what it carries. The server checks once a minute.
+- **One transaction:** sending (the letter, the sender's gold and bag) and taking (the letter,
+  the claimer's gold and bag) are each written in one SQLite transaction, with the character
+  rows ([PERSISTENCE.md](PERSISTENCE.md)). Gear in the mail keeps its uid.
+- **The wire:** `MailSend` (81, C->S, answered by an `ActionResult`), `MailState` (82, the
+  whole mailbox, newest first, sent at login and on each change), and actions `MailTake`,
+  `MailRead`, `MailDelete`, `MailReturn` (133-136; ints: the letter's id).
+- **Client:** `/mail` lists the mailbox in chat (unread ones starred); the mail window below.
+
+### The mail window
+
+**E** on a mailbox opens it ("E: open mailbox"); walking more than 6 blocks away, or the
+mailbox going, closes it, as do Esc and the close button (`screens/mail.json`,
+`ui/MailUi.cpp`). Two tabs:
+
+- **Inbox:** letters newest first, unread ones starred and in bold, a `+` on those carrying
+  something. The open one is shown on parchment: subject, sender (or "Came back from X,
+  unclaimed"), the message, its gold and items, and when it will be returned or deleted.
+  Opening an unread letter marks it read. **Take all**, **Return** (once, and not system
+  letters) and **Delete** (only when it carries nothing).
+- **Send:** To, Subject, Message (one line, 500 bytes) and Gold, and up to 6 attachments: click a
+  bag item to attach the whole slot, right click for 1, half or all of a stack; `x` takes one
+  off. Postage and the total show under the bag, in red when you can't pay. A sent letter
+  clears the form (the To box stays, for another letter to the same player).
+
+`mail_inbox.png` and `mail_send.png` show it ([GAME_UI.md](GAME_UI.md)).
+
+## Companies
+
+Stage 12 (milestone 5: chartering, invites, leaving, removing and disbanding; ranks and their
+permissions, company chat, tags, the company window, halls and the vault follow in milestones
+6-10). A company is a lasting player organisation (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`).
+
+- **Chartering:** at a registrar: a guildmaster (adventurers' guilds and hold halls). "I'd like
+  to charter a company", then "Let me fill in the charter" (the dialogue's `charter` action,
+  [DIALOGUE.md](DIALOGUE.md)) opens the **charter form**: a name, a tag and the fee
+  (`game.json` `companies.charter_cost`, 100 gold). It closes when you walk more than 8 m from the
+  registrar, or with Esc or its close button.
+- **Names and tags:** a name is 3-24 letters, single spaces and apostrophes, starting and ending
+  with a letter ("Smith's Hammer"); a tag is 2-4 letters, kept in capitals. Both are unique
+  without regard to case ("There is already a company called ...", "... already uses the tag
+  ...").
+- **Membership:** one company per account, up to `companies.max_members` (100). The founder is its
+  **Leader**; newcomers join as **Initiates** (above them: Members and Officers, milestone 6).
+- **Invites:** Officers and the Leader invite someone online with no company (`/company invite
+  name`); the invite prompt (Join / Decline, or `/company accept`, `/company decline`) lasts 60
+  seconds. Someone who ignores you declines at once, as for parties. Members hear "X joined the
+  company."
+- **Leaving and removing:** anyone may `/company leave`; Officers and the Leader remove a lower
+  rank (`/company kick name`; they hear "You were removed from ..."). When the Leader leaves,
+  the longest-serving Officer leads, else the longest-serving member; the last one out ends the
+  company, and its name and tag are free again.
+- **Disbanding:** the Leader's `/company disband` (asks first) ends it for everyone.
+- **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online.
+- **The wire:** `CompanyState` (83: your company and roster, or the charter form), `CompanyInvite`
+  (84), actions `CompanyCharter` .. `CompanyDisband` (137-142)
+  ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). Saved in `companies` and `company_members`
+  (schema v10) with the character rows in one transaction, so a charter and its fee go together.
+
+`company_charter.png` and `company_invite.png` show the form and the prompt
+([GAME_UI.md](GAME_UI.md)).
+
 ## Parties
 
 **Size and lifetime:**
@@ -260,6 +348,17 @@ filtering of say, world, whispers and party chat, party, duel and trade invites 
 declined, the lists excluding each other, adding an offline player, and a restart. Milestone
 2: `WhoList` round trips, garbage and the 50-row cap; over ENet (port 27317) everyone by name
 with level and place, filters by part of a name, level, range and class, and the rate limit.
+Milestone 3: `MailSend` and `MailState` round trips and garbage; the `mail` tables (stacks and
+gear, the gear uid, taking and erasing); over ENet (port 27318) every refusal, postage, part of a
+stack, arrival and its notice, reading, taking, deleting, returning, ignored senders, a letter
+waiting for an offline player, a restart with the login notices, and both 30-day expiries.
+Milestone 5: `CompanyState` and `CompanyInvite` round trips and garbage, the name and tag rules,
+the `companies` tables; over ENet (port 27319) a charter through the guildmaster's dialogue and
+its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
+rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
+closing when you walk off.
+Milestone 4: sending refused with no mailbox near, taking refused when it's gone (reading still
+works); `test_towns.cpp` finds one mailbox near the arrival spot in every town type.
 
 `test_social_loopback.cpp`:
 - **Messages:** chat cleaning; v8 round trips and truncated packets.

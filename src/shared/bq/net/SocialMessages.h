@@ -25,6 +25,14 @@ inline constexpr size_t kMaxBuyback = 10;
 inline constexpr size_t kMaxFriends = 100; // Stage 12: per account, each list
 inline constexpr size_t kMaxIgnores = 100;
 inline constexpr size_t kMaxWhoRows = 50; // a WhoList shows at most this many (and says how many matched)
+// Stage 12 mail (docs/SOCIAL.md#mail).
+inline constexpr size_t kMailSubjectMax = 60;  // bytes
+inline constexpr size_t kMailBodyMax = 500;    // bytes
+inline constexpr u32 kMailGoldMax = 100000;    // a letter carries at most this much gold
+inline constexpr size_t kMailItemsMax = 6;     // and this many attachments (stacks or gear)
+inline constexpr size_t kInboxMax = 50;        // letters in one mailbox
+inline constexpr u32 kMailPostage = 2;         // gold a letter ...
+inline constexpr u32 kMailPostagePerItem = 1;  // ... plus this per attachment
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4 };
 const char* nameOf(ChatChannel c);
@@ -100,6 +108,76 @@ struct WhoList
     std::vector<Row> rows;
 };
 
+// C->S (reliable, v19): send a letter. Answered by an ActionResult with this requestId. Each
+// attachment is a bag slot and how many of its stack (0 = all of it).
+struct MailSend
+{
+    u32 requestId = 0;
+    std::string to; // a player's name, online or not
+    std::string subject, body;
+    u32 gold = 0;
+    std::vector<std::pair<u8, u32>> items; // bag slot, count
+};
+
+// S->C (reliable, v19): your mailbox, newest first. Sent at login and whenever it changes.
+struct MailState
+{
+    enum : u8
+    {
+        kRead = 1,
+        kReturned = 2
+    }; // flags; returned: it came back to you
+    struct Letter
+    {
+        u32 id = 0;
+        std::string from; // the sender's name ("" for a system letter)
+        std::string subject, body;
+        u32 gold = 0;
+        std::vector<SlotContent> items; // <= kMailItemsMax
+        u8 flags = 0;
+        u32 expiresIn = 0; // seconds until it goes back (or, returned, is deleted)
+    };
+    std::vector<Letter> letters; // <= kInboxMax
+};
+
+// Companies (Stage 12, v19; docs/SOCIAL.md#companies). Ranks, highest first.
+enum class CompanyRank : u8 { Leader = 0, Officer = 1, Member = 2, Initiate = 3 };
+const char* nameOf(CompanyRank r); // "Leader", ...
+inline constexpr size_t kCompanyNameMin = 3, kCompanyNameMax = 24; // letters, spaces and apostrophes
+inline constexpr size_t kCompanyTagMin = 2, kCompanyTagMax = 4;    // letters
+inline constexpr size_t kCompanyMembersMax = 500;                  // the most game.json allows
+// The rules a name and a tag must follow ("" = fine, else why not). The server checks again,
+// and that no other company has them.
+std::string companyNameProblem(std::string_view name);
+std::string companyTagProblem(std::string_view tag);
+
+// S->C (reliable): your company, whole, at login and after any change (a member joining,
+// leaving, changing rank, logging in or out). id 0: you have none. `registrar` is set while a
+// registrar's charter form is open for you (the dialogue's "charter" answer).
+struct CompanyState
+{
+    struct Member
+    {
+        std::string name;
+        CompanyRank rank = CompanyRank::Initiate;
+        bool online = false;
+        u8 level = 0;  // 0 while offline
+        u32 days = 0;  // days since they joined
+    };
+    u32 id = 0;
+    std::string name, tag;
+    CompanyRank rank = CompanyRank::Initiate; // yours
+    std::vector<Member> members;              // in join order
+    NetId registrar = 0;
+    u32 charterCost = 0; // with the form: what a charter costs
+};
+
+// S->C (reliable): someone invites you into their company.
+struct CompanyInvite
+{
+    std::string from, company, tag;
+};
+
 // S->C (reliable): the trade window. Each side offers gold and whole bag slots.
 enum class TradePhase : u8 { Closed = 0, Incoming = 1, Outgoing = 2, Open = 3 };
 struct TradeSide
@@ -172,6 +250,10 @@ Packet encode(const DuelState& m);
 Packet encode(const WorldTime& m);
 Packet encode(const FriendsState& m);
 Packet encode(const WhoList& m);
+Packet encode(const MailSend& m);
+Packet encode(const MailState& m);
+Packet encode(const CompanyState& m);
+Packet encode(const CompanyInvite& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -183,6 +265,10 @@ std::optional<DuelState> decodeDuelState(std::span<const u8> p);
 std::optional<WorldTime> decodeWorldTime(std::span<const u8> p);
 std::optional<FriendsState> decodeFriendsState(std::span<const u8> p);
 std::optional<WhoList> decodeWhoList(std::span<const u8> p);
+std::optional<MailSend> decodeMailSend(std::span<const u8> p);
+std::optional<MailState> decodeMailState(std::span<const u8> p);
+std::optional<CompanyState> decodeCompanyState(std::span<const u8> p);
+std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

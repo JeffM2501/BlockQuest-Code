@@ -109,6 +109,18 @@ enum class ActionKind : u8
     // strs: part of a name, a class id ("" = any), a company tag ("" = any); ints: lowest and
     // highest level (0 = any). The answer is a WhoList (v19; docs/SOCIAL.md#who).
     WhoQuery = 132,
+    // Stage 12 (v19; docs/SOCIAL.md#mail). ints: a letter's id. Sending is its own message (MailSend).
+    MailTake = 133,   // take everything a letter carries (gold and items), or nothing if it doesn't fit
+    MailRead = 134,   // mark it read
+    MailDelete = 135, // delete it (only once it carries nothing)
+    MailReturn = 136, // send it back to whoever sent it, unread
+    // Stage 12 companies (v19; docs/SOCIAL.md#companies).
+    CompanyCharter = 137, // ints: the registrar's entity; strs: name, tag (costs game.json companies.charter_cost)
+    CompanyInvite = 138,  // strs: player name (Officer and up)
+    CompanyRespond = 139, // ints: 1 join / 0 decline (the newest invite)
+    CompanyLeave = 140,
+    CompanyKick = 141,    // strs: player name (Officer and up; a lower rank only)
+    CompanyDisband = 142, // the Leader
 };
 const char* nameOf(ActionKind k);
 

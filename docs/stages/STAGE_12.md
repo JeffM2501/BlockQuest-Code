@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-2 are done; milestone 3 (mail on the server) is next.
+> **In progress.** Milestones 1-5 are done; milestone 6 (ranks and permissions) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -69,7 +69,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   set in Stage 11 data, now listed). A **World Guilds** tab in the character window shows them.
   Players don't own or join them; standing is membership. A Thieves Guild waits for the rogue
   class (Classes and Content).
-- **Versions:** protocol v19 and schema v8 for the whole stage, as v18 and v7 did for Stage 11.
+- **Versions:** protocol v19 for the whole stage, as v18 was for Stage 11. The schema steps once
+  per milestone that adds tables: v8 friends and ignores, v9 mail, v10 companies.
 
 ## Milestones
 
@@ -77,9 +78,9 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 |---|---|---|
 | 1 | Friends and ignore: schema v8 `friends` and `ignores`, `/friend`, `/unfriend`, `/ignore`, `/unignore`, login and logout notices, ignore filtering on every channel and invite | done |
 | 2 | `/who` and a new Social window: Who, Friends and Ignore tabs, filters, whisper and invite from a row | done |
-| 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | |
-| 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | |
-| 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | |
+| 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | done |
+| 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | done |
+| 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | done |
 | 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | |
 | 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | |
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
@@ -118,6 +119,66 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   Ignore tabs, Whisper, Invite, Remove and Unignore on the rows; `social_who.png` and
   `social_friends.png`. O stays the Dev "previous POI" key offline.
 - **Tests:** a second case in `test_community.cpp` (port 27317).
+
+## Milestone 3: Mail on the server
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#mail).
+
+- **Save:** schema v9 adds `mail` and `mail_items`. Mail changes ride in the same transaction
+  as the character rows (`saveCharacters` takes them), so sending and taking are atomic.
+- **Wire:** `MailSend` (81) is its own message, since action strings stop at 64 bytes and a body
+  holds 500; `MailState` (82); actions 133-136. Still protocol v19.
+- **Server:** `GameServerMail.cpp`: postage, refusals before anything moves, part of a stack,
+  take all or nothing, delete when empty, return once, the 30-day sweep (a minute apart), the
+  login and arrival notices, ignored senders refused.
+- **Client:** keeps the mailbox; `/mail` lists it. The window came with milestone 4.
+- **Decided here:** a plain letter (nothing attached) is deleted at 30 days rather than
+  returned; returned letters may push a mailbox past 50 so nothing is lost; mail works anywhere
+  until milestone 4 adds the mailbox check.
+- **Tests:** two cases in `test_community.cpp` (port 27318); the harness gives a starter kit of
+  20 oak logs.
+
+## Milestone 4: Mailboxes and the mail window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-mail-window),
+> [TOWNS.md](../TOWNS.md#mailboxes).
+
+- **Block and part:** `mailbox` (block 89; red cloth and pine textures for now, for the art
+  agent to replace) on a post, the `mailbox` town part (`civic`).
+- **Towns:** `walled_town.lua` puts it beside the arrival spot by the centrepiece (every walled
+  town and city); `mountain_hold.lua` beside the gate road. `--spawn-stations` adds one at spawn.
+- **Server:** sending, taking and returning need a mailbox within 6 blocks (`nearStation` takes a
+  reach); reading and deleting don't, so `/mail` and the login notices still work anywhere.
+- **Client:** `screens/mail.json` and `ui/MailUi.cpp`: E on a mailbox opens it, walking away
+  closes it; Inbox (list and the open letter on parchment, Take all, Return, Delete) and Send
+  (to, subject, message, gold, attachments from the bag, postage). `mail_inbox.png` and
+  `mail_send.png`.
+- **Decided here:** the message is one line (the UI has no multi-line input); reading needs no
+  mailbox; the client checks the same 6-block reach so the window never offers what the server
+  would refuse.
+- **Tests:** the mail network test checks both refusals; `test_towns.cpp` checks every town type
+  plans one mailbox near its arrival spot.
+
+## Milestone 5: Companies
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#companies).
+
+- **Save:** schema v10 adds `companies` and `company_members`; company changes ride in the
+  character rows' transaction (`saveCharacters` takes them), like mail.
+- **Wire:** `CompanyState` (83), `CompanyInvite` (84), actions 137-142. Still protocol v19.
+- **Data:** `game.json` `companies` (`charter_cost` 100, `max_members` 100); the dialogue action
+  `charter`; the guildmaster's dialogue gains "I'd like to charter a company".
+- **Server:** `GameServerCompany.cpp`: the charter (the registrar's form, within 8 m), unique
+  names and tags, invites (60 s, ignored players decline), leaving with succession, removing a
+  lower rank, disbanding, rosters resent on every change and when members log in or out.
+- **Client:** the charter form and invite prompt (`company_charter.json`, `company_invite.json`,
+  `ui/CompanyUi.cpp`); `/company` and `/co`. `company_charter.png`, `company_invite.png`.
+- **Decided here:** ranks exist from the start (Leader, Initiate on joining) so milestone 6 only
+  adds the permission table and promotion; the charter text quotes 100 gold, so a changed fee
+  means changing the guildmaster's line too; the vault's contents going to the last leader by
+  mail waits for the vault (milestone 10).
+- **Tests:** two cases in `test_community.cpp` (port 27319); the guildmaster dialogue test in
+  `test_factions.cpp` counts the new answer.
 
 ## Notes from planning
 

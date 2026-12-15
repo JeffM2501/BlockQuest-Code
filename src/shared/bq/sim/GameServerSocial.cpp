@@ -194,6 +194,16 @@ void GameServer::onSocialJoin(Player& p)
 {
     // Stage 12: whoever has this player as a friend hears they're online, and their list updates.
     p.friendsDirty = true;
+    p.mailDirty = true;
+    p.companyDirty = true;
+    if (const persist::CompanyRecord* c = companyOf(p.account)) // their roster shows them online
+        for (const auto& mb : c->members)
+            if (Player* o = playerByName(mb.account)) o->companyDirty = true;
+    size_t unread = 0, returned = 0;
+    for (const auto& [_, m] : m_mail)
+        if (m.to == p.account && !m.read) (m.returned ? returned : unread)++;
+    if (unread) systemChat(p, std::format("You have {} unread letter{} at the mailbox.", unread, unread == 1 ? "" : "s"));
+    if (returned) systemChat(p, std::format("{} letter{} came back to you unclaimed.", returned, returned == 1 ? "" : "s"));
     for (auto& [_, o] : m_players)
         if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
         {
@@ -216,6 +226,9 @@ void GameServer::onSocialJoin(Player& p)
 
 void GameServer::onSocialLeave(Player& p)
 {
+    if (const persist::CompanyRecord* c = companyOf(p.account)) // sent from tickSocial, once they're gone
+        for (const auto& mb : c->members)
+            if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId) o->companyDirty = true;
     for (auto& [_, o] : m_players)
         if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
         {
@@ -513,7 +526,22 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
 void GameServer::tickSocial(double now)
 {
     for (auto& [_, p] : m_players)
+    {
         if (p.friendsDirty) sendFriendsState(p);
+        if (p.mailDirty) sendMailState(p);
+        if (p.registrar && !registrarNear(p)) // walked away from the charter form
+        {
+            p.registrar = 0;
+            p.companyDirty = true;
+        }
+        if (p.companyDirty) sendCompanyState(p);
+        if (p.companyInvite && now - p.companyInviteAt > 60.0) p.companyInvite = 0;
+    }
+    if (now >= m_mailSweepAt) // Stage 12: letters past their time go back, or away
+    {
+        m_mailSweepAt = now + 60.0;
+        sweepMail();
+    }
     // Invites and duel challenges expire.
     for (auto& [_, p] : m_players)
     {

@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 8; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores
+inline constexpr int kGameSchemaVersion = 10; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies
 
 struct AccountRecord
 {
@@ -68,6 +68,50 @@ std::string hashAccountKey(std::string_view saltHex, std::span<const u8> key);
 struct SavedTimer { i32 x = 0, y = 0, z = 0; u32 from = 0, to = 0; double remaining = 0.0; }; // regrow / refill
 struct SavedProp { i32 x = 0, y = 0, z = 0; std::string owner, item; u32 replaced = 0; };   // placed props
 
+// A letter (Stage 12, v9; docs/SOCIAL.md#mail). Keyed by the recipient's folded account name.
+struct MailRecord
+{
+    i64 id = 0;
+    std::string to;       // the recipient's account (folded)
+    std::string from;     // the sender's account ("" = a system letter: it can't be returned)
+    std::string fromName; // as shown ("Alice", "The Postmaster")
+    std::string subject, body;
+    u64 gold = 0;
+    std::vector<SlotContent> items; // stacks and gear, in order
+    i64 sentAt = 0;                 // unix seconds; reset when it is returned
+    bool read = false;
+    bool returned = false; // it came back to its sender
+};
+// A change to the mail tables, written in the same transaction as the character rows.
+struct MailOp
+{
+    bool erase = false; // true: delete rec.id; false: insert or replace rec (and its items)
+    MailRecord rec;
+};
+
+// A company (Stage 12, v10; docs/SOCIAL.md#companies). Members are keyed by folded account name;
+// rank 0 is the Leader (CompanyRank in net/SocialMessages.h).
+struct CompanyMemberRecord
+{
+    std::string account, name; // folded account, display name
+    u8 rank = 3;
+    i64 joined = 0; // unix seconds (succession: the longest-serving goes first)
+};
+struct CompanyRecord
+{
+    i64 id = 0;
+    std::string name, tag;
+    i64 founded = 0;
+    std::string motd;
+    std::vector<CompanyMemberRecord> members; // in join order
+};
+// A change to the company tables, written in the same transaction as the character rows.
+struct CompanyOp
+{
+    bool erase = false; // true: delete rec.id and its members; false: insert or replace it whole
+    CompanyRecord rec;
+};
+
 // A party as saved (Stage 6B): its members' accounts and display names, in join order.
 struct SavedParty
 {
@@ -96,7 +140,14 @@ struct SaveRow
 };
 // Writes every row in one transaction (all or nothing). Rows for an account that doesn't exist
 // yet are refused by the foreign key, so post the account first.
-bool saveCharacters(Database& db, std::span<const SaveRow> rows);
+// Mail changes go in the same transaction, so a letter and the gold and items it moved are
+// saved together or not at all.
+// Company changes too (a charter and the gold it cost).
+bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail = {}, std::span<const CompanyOp> companies = {});
+// Every letter, oldest first.
+std::vector<MailRecord> loadMail(Database& db);
+// Every company with its members, by id.
+std::vector<CompanyRecord> loadCompanies(Database& db);
 
 std::optional<std::string> meta(Database& db, std::string_view key);
 bool setMeta(Database& db, std::string_view key, std::string_view value);

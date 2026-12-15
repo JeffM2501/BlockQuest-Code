@@ -859,20 +859,21 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         auto says = [&](const char* text)
         { return a.dialogue().has_value() && a.dialogue()->text.find(text) != std::string::npos; };
 
-        // A newcomer: the guildmaster's first words, with the player's name, and two answers.
+        // A newcomer: the guildmaster's first words, with the player's name, and three answers
+        // (work, a company charter (Stage 12), goodbye).
         REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(gm)}).ok);
         REQUIRE(h.pumpUntil(3.0, [&]
         { return says("Prove yourself"); }));
         CHECK(a.dialogue()->entity == gm);
         CHECK(a.dialogue()->speaker == "Guildmaster");
         CHECK(a.dialogue()->text.find("Wanderer") != std::string::npos);
-        CHECK(a.dialogue()->choices.size() == 2);
+        CHECK(a.dialogue()->choices.size() == 3);
         auto r = h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 7});
         CHECK_FALSE(r.ok);
         CHECK(r.message == "You can't say that");
         CHECK_FALSE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(smith), 0}).ok); // not talking to them
         // Goodbye: the window closes.
-        REQUIRE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 1}).ok);
+        REQUIRE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 2}).ok);
         CHECK(h.pumpUntil(2.0, [&]
         { return !a.dialogue().has_value(); }));
 
@@ -881,7 +882,7 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(gm)}).ok);
         REQUIRE(h.pumpUntil(3.0, [&]
         { return says("made a name"); }));
-        REQUIRE(a.dialogue()->choices.size() == 3);
+        REQUIRE(a.dialogue()->choices.size() == 4);
         r = h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 0});
         CHECK_MESSAGE(r.ok, r.message);
         CHECK(r.message == "Quest accepted: The Guild's Errand");
@@ -891,7 +892,7 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(gm)}).ok);
         REQUIRE(h.pumpUntil(3.0, [&]
         { return says("made a name"); }));
-        CHECK(a.dialogue()->choices.size() == 2);
+        CHECK(a.dialogue()->choices.size() == 3);
         CHECK(a.dialogue()->choices[0].index == 1);
         CHECK_FALSE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 0}).ok); // hidden now: refused
 

@@ -15,7 +15,7 @@ world ([World marks](#world-marks)).
 - `src/client/GameUi.cpp`: SDL input in, hot reload, scaling, remembered window positions,
   `--ui-screenshot`.
 - `src/client/ui/*.cpp`: one file per group of screens (HUD, inventory, bank, crafting,
-  character, dungeon, social) that binds the screens to the game state.
+  character, dungeon, social, mail) that binds the screens to the game state.
 - `src/clientcore/gpu/RendererUi.cpp`: the UI pipeline (`ui.vert/frag.hlsl`), atlas upload,
   scissored draws; the world marks pass (`mark.vert.hlsl`).
 - `assets/ui/`: `theme.json`, `screens/*.json`, `images/*.png`. The fonts live in `assets/fonts/`.
@@ -319,7 +319,7 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 - uses the same layout and draw list, rasterized in software (`ui::rasterize`);
 - writes `hud.png`, `inventory.png`, `crafting.png`, `crafting_parts.png`,
   `crafting_addins.png` (the refine list scrolled to the healing potion), `character.png`,
-  `skills.png` (the character window's Skills tab), `reputation.png` (its Reputation tab), `actions.png`, `social.png`, `bank.png`, `quest.png`, `priest.png` (a priest's dialog: Bind here and a Heal still counting down), `dialogue.png` (an innkeeper's dialogue with three numbered answers), `quest_reward.png` (handing in a quest with a reward to choose, the second picked), `bounty_board.png` (a bounty board's four contracts this rotation, one picked), `artificer.png` (an Artificer's commission window: a weapon with Might and Swift picked), `social_who.png` and `social_friends.png` (Stage 12: the Social window's Who and Friends tabs), `quests.png` (a timed chapter of a chain, the chains under way and two leads from rumors), `worldmap.png` and `travel.png` (explored ground around
+  `skills.png` (the character window's Skills tab), `reputation.png` (its Reputation tab), `actions.png`, `social.png`, `bank.png`, `quest.png`, `priest.png` (a priest's dialog: Bind here and a Heal still counting down), `dialogue.png` (an innkeeper's dialogue with three numbered answers), `quest_reward.png` (handing in a quest with a reward to choose, the second picked), `bounty_board.png` (a bounty board's four contracts this rotation, one picked), `artificer.png` (an Artificer's commission window: a weapon with Might and Swift picked), `social_who.png` and `social_friends.png` (Stage 12: the Social window's Who and Friends tabs), `mail_inbox.png` (Stage 12: the mail window, an unread letter with gold and two items open) and `mail_send.png` (writing a letter with gold and two attachments), `company_charter.png` (a registrar's charter form, filled in) and `company_invite.png` (an invite into a company), `quests.png` (a timed chapter of a chain, the chains under way and two leads from rumors), `worldmap.png` and `travel.png` (explored ground around
   the origin and the nearest town, a bind point, two pins and the crypts a quest wants).
 
 It's useful for checking a theme or screen change without running the game.

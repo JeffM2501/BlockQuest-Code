@@ -59,10 +59,11 @@ the game from loading, with the dialogue's id in the message. No files is fine.
 |---|---|
 | `"services"` | ends the conversation and opens the NPC's usual window: its quests, Trade, Bind here, Heal, Travel ([QUESTS.md](QUESTS.md#in-the-game)) |
 | `"shop"` | ends the conversation and opens its shop ("They have nothing to sell" if it isn't a vendor) |
+| `"charter"` | Stage 12: ends the conversation and opens the company charter form; refused ("You already belong to ...") for a member of a company ([SOCIAL.md](SOCIAL.md#companies)) |
 | `{"accept_quest": id}` | gives the player the quest, with the usual checks (level, prerequisites, standing, the log's limit); refused, the player stays on the node and hears why |
 | `{"script": key}` | fires `OnDialogueAction {player, npc, creature, dialogue, node, key}` for Lua ([SCRIPTING.md](SCRIPTING.md#events)) |
 
-`services` and `shop` open another window, so each must be the last action of its choice, with no
+`services`, `shop` and `charter` open another window, so each must be the last action of its choice, with no
 `next`.
 
 ## In the game
@@ -83,7 +84,8 @@ condition no longer holds, is refused with "You can't say that".
 - **Innkeepers** greet you by name, share the news (pointing you at the Temple while Ashes to
   Ashes is available), and "I'd like a room" opens their usual window (Trade and Bind here).
 - **Farmers** talk about the harvest; "Need a hand?" opens their quests.
-- **Guildmasters** turn newcomers away; from level 7 they offer to put your name forward to the
+- **Guildmasters** keep the company register: "I'd like to charter a company" explains the fee
+  and opens the charter form. They turn newcomers away for work; from level 7 they offer to put your name forward to the
   Mages Guild, which gives The Guild's Errand straight from the conversation.
 
 ## Rumors

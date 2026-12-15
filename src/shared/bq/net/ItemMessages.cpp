@@ -199,6 +199,16 @@ const char* nameOf(ActionKind k)
         case ActionKind::IgnoreAdd: return "ignore_add";
         case ActionKind::IgnoreRemove: return "ignore_remove";
         case ActionKind::WhoQuery: return "who_query";
+        case ActionKind::MailTake: return "mail_take";
+        case ActionKind::MailRead: return "mail_read";
+        case ActionKind::MailDelete: return "mail_delete";
+        case ActionKind::MailReturn: return "mail_return";
+        case ActionKind::CompanyCharter: return "company_charter";
+        case ActionKind::CompanyInvite: return "company_invite";
+        case ActionKind::CompanyRespond: return "company_respond";
+        case ActionKind::CompanyLeave: return "company_leave";
+        case ActionKind::CompanyKick: return "company_kick";
+        case ActionKind::CompanyDisband: return "company_disband";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

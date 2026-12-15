@@ -95,6 +95,19 @@ void GameServer::openDatabase()
         m_parties[party.id] = std::move(party);
     }
     if (!m_parties.empty()) BQ_LOG_INFO("server", "{} saved part{} restored", m_parties.size(), m_parties.size() == 1 ? "y" : "ies");
+    for (auto& m : persist::store::loadMail(*m_dbRead)) // Stage 12
+    {
+        m_nextMailId = std::max(m_nextMailId, m.id + 1);
+        m_mail[m.id] = std::move(m);
+    }
+    for (auto& c : persist::store::loadCompanies(*m_dbRead)) // Stage 12
+    {
+        m_nextCompanyId = std::max(m_nextCompanyId, c.id + 1);
+        if (c.members.empty()) continue; // nobody left: it is gone (the next change to it erases it)
+        for (const auto& mb : c.members) m_companyOf[mb.account] = c.id;
+        m_companies[c.id] = std::move(c);
+    }
+    if (!m_companies.empty()) BQ_LOG_INFO("server", "{} compan{} restored", m_companies.size(), m_companies.size() == 1 ? "y" : "ies");
     u64 next = persist::store::maxGearUid(*m_dbRead) + 1;
     if (auto m = persist::store::meta(*m_dbRead, "next_gear_uid")) next = std::max<u64>(next, std::strtoull(m->c_str(), nullptr, 10));
     m_nextGearUid = std::max(m_nextGearUid, next);
@@ -407,13 +420,18 @@ void GameServer::flushCharacters(bool all)
         if (m_io) rows.push_back(std::move(row));
     }
     m_lastFlush = m_now;
+    std::vector<persist::MailOp> mail = std::move(m_mailOps); // Stage 12: in the same transaction
+    m_mailOps.clear();
+    std::vector<persist::CompanyOp> companies = std::move(m_companyOps); // and company changes
+    m_companyOps.clear();
     if (!m_io) return;
     const u64 uid = m_nextGearUid;
-    if (rows.empty() && uid == m_gearUidSaved) return;
+    if (rows.empty() && mail.empty() && companies.empty() && uid == m_gearUidSaved) return;
     m_gearUidSaved = uid;
-    m_io->post([rows = std::move(rows), uid](persist::Database& db)
+    m_io->post([rows = std::move(rows), mail = std::move(mail), companies = std::move(companies), uid](persist::Database& db)
     {
-        if (!persist::store::saveCharacters(db, rows)) BQ_LOG_ERROR("db", "saving {} character(s) failed; will retry on the next change", rows.size());
+        if (!persist::store::saveCharacters(db, rows, mail, companies))
+            BQ_LOG_ERROR("db", "saving {} character(s), {} mail and {} company change(s) failed", rows.size(), mail.size(), companies.size());
         persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
     });
 }

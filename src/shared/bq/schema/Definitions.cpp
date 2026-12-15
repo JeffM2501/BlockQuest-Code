@@ -248,6 +248,18 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             }
         }
         if (j.contains("artificer")) c.artificer.voucher = j["artificer"].value("voucher", c.artificer.voucher);
+        if (j.contains("companies"))
+        {
+            auto& m = c.companies;
+            const long long cost = j["companies"].value("charter_cost", static_cast<long long>(m.charterCost));
+            m.maxMembers = j["companies"].value("max_members", m.maxMembers);
+            if (cost < 0 || cost > 1000000 || m.maxMembers < 2 || m.maxMembers > 500)
+            {
+                if (error) *error = "game.json: companies.charter_cost must be 0..1000000 and companies.max_members 2..500";
+                return std::nullopt;
+            }
+            m.charterCost = static_cast<u64>(cost);
+        }
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

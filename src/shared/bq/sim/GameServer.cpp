@@ -255,6 +255,10 @@ void GameServer::handleMessages(double now)
                 if (auto c = net::decodeChatSend(m.data)) handleChat(it->second, *c);
                 else BQ_LOG_DEBUG("server", "client {}: malformed ChatSend", m.clientId);
                 break;
+            case net::MessageType::MailSend: // Stage 12
+                if (auto s = net::decodeMailSend(m.data)) handleMailSend(it->second, *s);
+                else BQ_LOG_DEBUG("server", "client {}: malformed MailSend", m.clientId);
+                break;
             case net::MessageType::ChunkRequest:
                 if (auto r = net::decodeChunkRequest(m.data)) realmOf(it->second).streamer->onChunkRequest(m.clientId, *r);
                 break;

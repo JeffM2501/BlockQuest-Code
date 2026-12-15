@@ -520,6 +520,36 @@ TEST_CASE("towns: signposts stand by the roads into every town")
     }
 }
 
+TEST_CASE("towns: a mailbox stands near where visitors arrive in every town (Stage 12 milestone 4)")
+{
+    for (const auto& def : content().worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        int towns = 0, boxes = 0;
+        for (u64 seed : {11ull, 12ull, 13ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue;
+                ++towns;
+                int here = 0;
+                for (const auto& part : plan->parts)
+                {
+                    if (part.stamp->meta.id != "mailbox") continue;
+                    ++here;
+                    const float d = std::hypot(static_cast<float>(part.minX - plan->spawnX), static_cast<float>(part.minZ - plan->spawnZ));
+                    CHECK_MESSAGE(d < 24.0f, "the mailbox is " << d << " m from the arrival spot");
+                }
+                CHECK(here <= 1);
+                boxes += here;
+            }
+        }
+        REQUIRE(towns > 0);
+        CHECK(boxes == towns);
+    }
+}
+
 TEST_CASE("towns: part voxels reach generated chunks on levelled ground")
 {
     OneTownWorld w("walled_town", 31);

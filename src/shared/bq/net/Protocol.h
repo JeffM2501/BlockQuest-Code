@@ -107,6 +107,10 @@ enum class MessageType : u8
     DialogueState = 78, // Stage 11: a node of an npc's dialogue tree (QuestMessages.h)
     FriendsState = 79,  // Stage 12 (v19): your friends (online or not) and ignore list (SocialMessages.h)
     WhoList = 80,       // Stage 12 (v19): the answer to WhoQuery: who is online (SocialMessages.h)
+    MailSend = 81,      // Stage 12 (v19): C->S: send a letter (SocialMessages.h; answered by an ActionResult)
+    MailState = 82,     // Stage 12 (v19): S->C: your mailbox
+    CompanyState = 83,  // Stage 12 (v19): S->C: your company and its roster, or the charter form (SocialMessages.h)
+    CompanyInvite = 84, // Stage 12 (v19): S->C: someone invites you to their company (answer with CompanyRespond)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

@@ -142,6 +142,14 @@ public:
     const net::FriendsState& friends() const { return m_friends; } // Stage 12: friends and ignore list
     int friendsStates() const { return m_friendsStates; }
     const net::WhoList& who() const { return m_who; } // the last WhoList
+    // Stage 12 mail: send a letter (the answer is result(requestId)), and the last MailState.
+    u32 sendMail(net::MailSend m);
+    const net::MailState& mail() const { return m_mail; }
+    int mailStates() const { return m_mailStates; }
+    // Stage 12 companies: the last CompanyState and invite.
+    const net::CompanyState& company() const { return m_company; }
+    int companyStates() const { return m_companyStates; }
+    const std::optional<net::CompanyInvite>& companyInvite() const { return m_companyInvite; }
     int whoLists() const { return m_whoLists; }
     const net::MapView& map() const { return m_map; }                   // Stage 10: explored cells, visited towns, bind point
     const net::DuelState& duel() const { return m_duel; }
@@ -230,6 +238,11 @@ private:
     net::FriendsState m_friends; // Stage 12: the latest FriendsState
     int m_friendsStates = 0;     // how many arrived
     net::WhoList m_who;
+    net::MailState m_mail;
+    int m_mailStates = 0;
+    net::CompanyState m_company;
+    int m_companyStates = 0;
+    std::optional<net::CompanyInvite> m_companyInvite;
     int m_whoLists = 0;
     bool m_haveReputation = false;
     net::MapView m_map;

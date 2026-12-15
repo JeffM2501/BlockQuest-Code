@@ -33,6 +33,7 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <map>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -137,6 +138,10 @@ public:
     // Writes every online character and world edit and waits for the disk (shutdown, tests).
     void flushPersistence();
     bool persistent() const { return m_io != nullptr; }
+    // Stage 12 mail (tests): every letter is this much older; then the expiry sweep runs.
+    void ageMail(i64 seconds);
+    // Stage 12 companies (tests): a player's company name ("" = none).
+    std::string companyNameOf(net::NetId player) const;
 
     size_t playerCount() const { return m_players.size(); }
     const net::ServerHost& host() const { return m_host; }
@@ -304,6 +309,12 @@ private:
         std::vector<std::string> friends, ignores;
         bool friendsDirty = true;     // FriendsState to send (at join, after a change, a friend logging in or out)
         double whoAt = -1e9;          // the last WhoQuery answered (one a second)
+        bool mailDirty = true;        // Stage 12: MailState to send (at join, when a letter arrives or changes)
+        bool companyDirty = true;     // Stage 12: CompanyState to send
+        net::NetId registrar = 0;     // the registrar whose charter form is open (0: none)
+        i64 companyInvite = 0;        // the company of the newest pending invite
+        std::string companyInviteFrom; // and who sent it (account)
+        double companyInviteAt = -1.0;
         std::vector<double> chatTimes; // recent messages (rate limit)
         double mutedUntil = 0.0;
         struct Trade
@@ -442,6 +453,26 @@ private:
     void sendFriendsState(Player& p);
     net::ActionResult runWhoQuery(Player& p, const net::PlayerAction& a);
     std::string whereIs(const Player& p) const; // a dungeon's name, the town they're in, or the biome
+    // Stage 12 mail (GameServerMail.cpp; docs/SOCIAL.md#mail).
+    void handleMailSend(Player& p, const net::MailSend& m);
+    net::ActionResult runMailSend(Player& p, const net::MailSend& m);
+    net::ActionResult runMailAction(Player& p, const net::PlayerAction& a);
+    void sendMailState(Player& p);
+    void putMail(persist::MailRecord m); // stores it, queues the write, marks the mailbox
+    void eraseMail(i64 id);
+    void returnMail(persist::MailRecord& m, i64 now); // back to its sender, unread
+    size_t inboxSize(std::string_view account) const;
+    bool ignoresAccount(const std::string& account, const std::string& other); // online or not
+    void sweepMail(); // unclaimed letters go back after 30 days; returned ones are deleted
+    // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
+    net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
+    persist::CompanyRecord* companyOf(std::string_view account);
+    void saveCompany(const persist::CompanyRecord& c); // queues the write; every member's state is resent
+    void removeFromCompany(persist::CompanyRecord& c, const std::string& account, const std::string& why); // leave or kick: succession, disbanding
+    void disbandCompany(i64 id, const std::string& why);
+    void sendCompanyState(Player& p);
+    std::string openCharter(Player& p, net::NetId registrar); // the dialogue's "charter" answer ("" = the form opens, else why not)
+    bool registrarNear(const Player& p) const;                 // the registrar of the open charter form is still in reach
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);
@@ -609,7 +640,7 @@ private:
     net::ActionResult runAction(Player& p, const net::PlayerAction& a);
     net::ActionResult runWorldAction(Player& p, const net::PlayerAction& a); // gather, chests, props (GameServerWorld.cpp)
     void syncPlayerItems(Player& p);
-    bool nearStation(const Player& p, const std::string& block) const;
+    bool nearStation(const Player& p, const std::string& block, i32 reach = 0) const; // reach 0: a crafting station's
     Player* playerByEntity(net::NetId id);
     // World interaction (GameServerWorld.cpp).
     bool editVoxel(Realm& r, const glm::ivec3& cell, Voxel v); // setVoxel + BlockUpdate to clients with the column
@@ -780,6 +811,17 @@ private:
     std::unique_ptr<script::ScriptHost> m_scripts;
     EventBus m_events;
     u64 m_nextGearUid = 1;
+    // Stage 12 mail: every letter by id, and changes waiting for the next character flush (which
+    // writes both in one transaction).
+    std::map<i64, persist::MailRecord> m_mail;
+    std::vector<persist::MailOp> m_mailOps;
+    i64 m_nextMailId = 1;
+    // Stage 12 companies (GameServerCompany.cpp): by id, and each member account's company.
+    std::map<i64, persist::CompanyRecord> m_companies;
+    std::unordered_map<std::string, i64> m_companyOf;
+    std::vector<persist::CompanyOp> m_companyOps;
+    i64 m_nextCompanyId = 1;
+    double m_mailSweepAt = 0.0;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

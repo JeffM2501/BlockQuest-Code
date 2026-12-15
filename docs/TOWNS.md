@@ -107,7 +107,7 @@ lists the districts it requires:
 | `guard` | `guard_tower`, `barracks`, `hold_gate`, `hold_barracks` | town guards |
 | `wall` | `wall_12`, `wall_6`, `wall_3`, `wall_1`, `wall_gate`, `wall_tower` | the protective wall, in pieces that step over hills |
 | `house` | `house_small`, `house_medium`, `house_long`, `house_tall`, `desert_house*`, `snow_longhouse`, `hold_dwellings` | homes |
-| `civic` | `inn`, `town_sign` | buildings for everyone (the inn's Innkeeper sells food and binds respawn points); the [signposts](#signposts) by the roads in |
+| `civic` | `inn`, `town_sign`, `mailbox` | buildings for everyone (the inn's Innkeeper sells food and binds respawn points); the [signposts](#signposts) by the roads in |
 | `connector` | `hold_tunnel_6`, `hold_corridor_8` | passages that only join other parts |
 | `water` | `well`, `garden_pond`, `fountain` | water features among the houses; the fountain is a `centerpiece` |
 
@@ -362,6 +362,15 @@ from shrines, outposts, ruins and crypts join the network. See [WORLDGEN.md](WOR
 
 **Markers** work as on any POI: vendors and NPCs stand at `npc_anchor`, chests fill, spawners
 spawn. Each part has a unique POI key (`PlacedStamp::key`), so two stalls never share a vendor.
+
+## Mailboxes
+
+Every town has one `mailbox` ([SOCIAL.md](SOCIAL.md#mail)) near where visitors arrive: walled
+towns try 3 m east or west of the arrival spot by the centrepiece, then a little further; a
+mountain hold puts it beside the gate road, on the left of a traveller walking up. The part
+(`stamps/towns/mailbox`) is a post with the `mailbox` block on top; the block borrows red cloth
+and pine textures until the art agent draws its own. A town type gets none if the part is
+missing.
 
 ## Signposts
 

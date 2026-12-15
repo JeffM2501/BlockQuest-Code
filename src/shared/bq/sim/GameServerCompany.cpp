@@ -1,0 +1,316 @@
+// Stage 12 companies (docs/SOCIAL.md#companies): player organisations chartered at a registrar
+// (a dialogue's "charter" answer) for game.json companies.charter_cost gold. One company per
+// account; names and tags unique without regard to case. Ranks: Leader, Officer, Member,
+// Initiate. Officers and the Leader invite and remove lower ranks; anyone may leave; the Leader
+// may disband. When the Leader leaves, the longest-serving Officer takes over, else the
+// longest-serving member; a company nobody is left in is gone. Every change is written with the
+// character rows in one transaction (flushCharacters: m_companyOps rides along), so a charter and
+// the gold it cost are saved together.
+#include "bq/sim/GameServer.h"
+
+#include "bq/core/Log.h"
+
+#include <glm/geometric.hpp>
+
+#include <algorithm>
+#include <cctype>
+#include <ctime>
+#include <format>
+
+namespace bq::sim
+{
+
+namespace
+{
+
+net::ActionResult fail(u32 requestId, std::string msg) { return {requestId, false, std::move(msg)}; }
+net::ActionResult done(u32 requestId, std::string msg = {}) { return {requestId, true, std::move(msg)}; }
+
+i64 unixNow() { return static_cast<i64>(std::time(nullptr)); }
+
+using Rank = net::CompanyRank;
+constexpr u8 rankOf(Rank r) { return static_cast<u8>(r); }
+
+constexpr double kCompanyInviteTimeout = 60.0; // seconds an invite can be answered
+constexpr float kRegistrarKeep = 8.0f;         // metres: the charter form closes past this
+
+std::string trimmed(std::string_view s)
+{
+    const auto a = s.find_first_not_of(' ');
+    if (a == std::string_view::npos) return {};
+    return std::string(s.substr(a, s.find_last_not_of(' ') - a + 1));
+}
+
+std::string upper(std::string s)
+{
+    for (char& c : s) c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
+    return s;
+}
+
+std::string titled(const persist::CompanyRecord& c) { return std::format("{} <{}>", c.name, c.tag); }
+
+} // namespace
+
+persist::CompanyRecord* GameServer::companyOf(std::string_view account)
+{
+    const auto it = m_companyOf.find(std::string(account));
+    if (it == m_companyOf.end()) return nullptr;
+    const auto c = m_companies.find(it->second);
+    return c == m_companies.end() ? nullptr : &c->second;
+}
+
+std::string GameServer::companyNameOf(net::NetId player) const
+{
+    const auto e = m_byEntity.find(player);
+    if (e == m_byEntity.end()) return {};
+    const auto p = m_players.find(e->second);
+    if (p == m_players.end()) return {};
+    const auto it = m_companyOf.find(p->second.account);
+    if (it == m_companyOf.end()) return {};
+    const auto c = m_companies.find(it->second);
+    return c == m_companies.end() ? std::string() : c->second.name;
+}
+
+void GameServer::saveCompany(const persist::CompanyRecord& c)
+{
+    m_companyOps.push_back({false, c});
+    for (const auto& mb : c.members)
+        if (Player* o = playerByName(mb.account)) o->companyDirty = true;
+}
+
+void GameServer::disbandCompany(i64 id, const std::string& why)
+{
+    const auto it = m_companies.find(id);
+    if (it == m_companies.end()) return;
+    for (const auto& mb : it->second.members)
+    {
+        m_companyOf.erase(mb.account);
+        if (Player* o = playerByName(mb.account))
+        {
+            o->companyDirty = true;
+            if (!why.empty()) systemChat(*o, why);
+        }
+    }
+    BQ_LOG_INFO("server", "company {} disbanded", titled(it->second));
+    m_companyOps.push_back({true, std::move(it->second)});
+    m_companies.erase(it);
+    flushCharacters(false);
+}
+
+void GameServer::removeFromCompany(persist::CompanyRecord& c, const std::string& account, const std::string& why)
+{
+    const auto it = std::find_if(c.members.begin(), c.members.end(), [&](const auto& m)
+    { return m.account == account; });
+    if (it == c.members.end()) return;
+    const bool wasLeader = it->rank == rankOf(Rank::Leader);
+    c.members.erase(it);
+    m_companyOf.erase(account);
+    if (Player* gone = playerByName(account)) gone->companyDirty = true;
+    if (c.members.empty())
+    {
+        disbandCompany(c.id, {}); // the last one out
+        return;
+    }
+    std::string heir;
+    if (wasLeader)
+    { // the longest-serving Officer, else the longest-serving member (ties: who joined first)
+        auto next = c.members.end();
+        for (auto m = c.members.begin(); m != c.members.end(); ++m)
+        {
+            const bool officer = m->rank == rankOf(Rank::Officer);
+            const bool bestOfficer = next != c.members.end() && next->rank == rankOf(Rank::Officer);
+            if (next == c.members.end() || (officer && !bestOfficer) || (officer == bestOfficer && m->joined < next->joined)) next = m;
+        }
+        next->rank = rankOf(Rank::Leader);
+        heir = next->name;
+    }
+    for (const auto& mb : c.members)
+        if (Player* o = playerByName(mb.account))
+        {
+            if (!why.empty()) systemChat(*o, why);
+            if (!heir.empty()) systemChat(*o, heir + " now leads the company.");
+        }
+    saveCompany(c);
+    flushCharacters(false);
+}
+
+void GameServer::sendCompanyState(Player& p)
+{
+    p.companyDirty = false;
+    net::CompanyState s;
+    if (const persist::CompanyRecord* c = companyOf(p.account))
+    {
+        const i64 now = unixNow();
+        s.id = static_cast<u32>(c->id);
+        s.name = c->name;
+        s.tag = c->tag;
+        for (const auto& mb : c->members)
+        {
+            net::CompanyState::Member m;
+            m.name = mb.name;
+            m.rank = static_cast<Rank>(std::min<u8>(mb.rank, 3));
+            if (const Player* o = playerByName(mb.account))
+            {
+                m.online = true;
+                m.level = static_cast<u8>(std::clamp(o->level, 1, 255));
+            }
+            m.days = static_cast<u32>(std::max<i64>(0, now - mb.joined) / 86400);
+            if (mb.account == p.account) s.rank = m.rank;
+            s.members.push_back(std::move(m));
+        }
+    }
+    else if (p.registrar)
+    {
+        s.registrar = p.registrar;
+        s.charterCost = static_cast<u32>(std::min<u64>(m_content.config.companies.charterCost, 0xFFFFFFFFu));
+    }
+    m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
+}
+
+std::string GameServer::openCharter(Player& p, net::NetId registrar)
+{
+    if (p.account.empty()) return "A company needs a saved character";
+    if (const persist::CompanyRecord* c = companyOf(p.account)) return "You already belong to " + c->name;
+    p.registrar = registrar;
+    p.companyDirty = true;
+    return {};
+}
+
+bool GameServer::registrarNear(const Player& p) const
+{
+    if (!p.registrar) return false;
+    const entt::entity e = entityOf(p.registrar);
+    if (e == entt::null || !m_reg.valid(e)) return false;
+    const Combatant* c = m_reg.try_get<Combatant>(e);
+    return c && c->alive() && c->realm == p.realm && glm::length(c->position - p.sim.state.position) <= kRegistrarKeep;
+}
+
+net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerAction& a)
+{
+    const u32 rid = a.requestId;
+    if (p.account.empty()) return fail(rid, "A company needs a saved character");
+    const auto& cfg = m_content.config.companies;
+    persist::CompanyRecord* mine = companyOf(p.account);
+    auto myRank = [&]
+    {
+        for (const auto& mb : mine->members)
+            if (mb.account == p.account) return mb.rank;
+        return rankOf(Rank::Initiate);
+    };
+    switch (a.kind)
+    {
+        case net::ActionKind::CompanyCharter:
+        {
+            if (mine) return fail(rid, "You already belong to " + mine->name);
+            if (!p.registrar || p.registrar != static_cast<net::NetId>(a.intAt(0)) || !registrarNear(p)) return fail(rid, "Ask a registrar to charter a company");
+            const std::string name = trimmed(a.strAt(0));
+            const std::string tag = upper(trimmed(a.strAt(1)));
+            if (auto why = net::companyNameProblem(name); !why.empty()) return fail(rid, why);
+            if (auto why = net::companyTagProblem(tag); !why.empty()) return fail(rid, why);
+            const std::string nameKey = persist::foldName(name);
+            for (const auto& [_, c] : m_companies)
+            {
+                if (persist::foldName(c.name) == nameKey) return fail(rid, "There is already a company called " + c.name);
+                if (c.tag == tag) return fail(rid, std::format("{} already uses the tag {}", c.name, tag));
+            }
+            if (p.gold < cfg.charterCost) return fail(rid, std::format("A charter costs {} gold", cfg.charterCost));
+            persist::CompanyRecord c;
+            c.id = m_nextCompanyId++;
+            c.name = name;
+            c.tag = tag;
+            c.founded = unixNow();
+            c.members.push_back({p.account, p.name, rankOf(Rank::Leader), c.founded});
+            p.gold -= cfg.charterCost;
+            p.characterSent = false;
+            p.saveDirty = true;
+            p.registrar = 0;
+            m_companyOf[p.account] = c.id;
+            const std::string title = titled(c);
+            saveCompany(c);
+            m_companies[c.id] = std::move(c);
+            flushCharacters(false); // the company and the gold it cost, in one transaction
+            BQ_LOG_INFO("server", "{} chartered {}", p.name, title);
+            return done(rid, std::format("You founded {} for {} gold", title, cfg.charterCost));
+        }
+        case net::ActionKind::CompanyInvite:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            if (myRank() > rankOf(Rank::Officer)) return fail(rid, "Only officers and the leader can invite");
+            Player* t = playerByName(a.strAt(0));
+            if (!t) return fail(rid, a.strAt(0) + " is not online");
+            if (t == &p) return fail(rid, "You're already in it");
+            if (t->account.empty()) return fail(rid, t->name + " can't join a company");
+            if (const persist::CompanyRecord* theirs = companyOf(t->account)) return fail(rid, t->name + " already belongs to " + theirs->name);
+            if (static_cast<int>(mine->members.size()) >= cfg.maxMembers) return fail(rid, "Your company is full");
+            if (ignoring(*t, p.account)) // as if declined (docs/SOCIAL.md#friends-and-ignore)
+            {
+                systemChat(p, t->name + " declined your invite.");
+                return done(rid, "Invited " + t->name);
+            }
+            t->companyInvite = mine->id;
+            t->companyInviteFrom = p.account;
+            t->companyInviteAt = m_now;
+            m_host.send(t->clientId, net::Channel::Control, net::encode(net::CompanyInvite{p.name, mine->name, mine->tag}), true);
+            return done(rid, "Invited " + t->name);
+        }
+        case net::ActionKind::CompanyRespond:
+        {
+            if (!p.companyInvite || m_now - p.companyInviteAt > kCompanyInviteTimeout) return fail(rid, "No company invite to answer");
+            const i64 id = p.companyInvite;
+            Player* inviter = playerByName(p.companyInviteFrom);
+            p.companyInvite = 0;
+            p.companyInviteFrom.clear();
+            const auto it = m_companies.find(id);
+            if (it == m_companies.end()) return fail(rid, "That company is gone");
+            persist::CompanyRecord& c = it->second;
+            if (a.intAt(0) == 0)
+            {
+                if (inviter) systemChat(*inviter, p.name + " declined your invite.");
+                return done(rid);
+            }
+            if (mine) return fail(rid, "You already belong to " + mine->name);
+            if (static_cast<int>(c.members.size()) >= cfg.maxMembers) return fail(rid, "Their company is full");
+            for (const auto& mb : c.members)
+                if (Player* o = playerByName(mb.account)) systemChat(*o, p.name + " joined the company.");
+            c.members.push_back({p.account, p.name, rankOf(Rank::Initiate), unixNow()});
+            m_companyOf[p.account] = c.id;
+            p.registrar = 0;
+            saveCompany(c);
+            flushCharacters(false);
+            return done(rid, "You joined " + titled(c));
+        }
+        case net::ActionKind::CompanyLeave:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            const std::string title = titled(*mine);
+            removeFromCompany(*mine, p.account, p.name + " left the company.");
+            return done(rid, "You left " + title);
+        }
+        case net::ActionKind::CompanyKick:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            const std::string who = persist::foldName(a.strAt(0));
+            const auto it = std::find_if(mine->members.begin(), mine->members.end(), [&](const auto& m)
+            { return m.account == who; });
+            if (it == mine->members.end()) return fail(rid, a.strAt(0) + " isn't in your company");
+            if (who == p.account) return fail(rid, "To go, leave the company");
+            const u8 mr = myRank();
+            if (mr > rankOf(Rank::Officer) || it->rank <= mr) return fail(rid, "You can only remove a lower rank");
+            const std::string name = it->name, title = titled(*mine);
+            removeFromCompany(*mine, who, name + " was removed from the company.");
+            if (Player* t = playerByName(who)) systemChat(*t, "You were removed from " + title + ".");
+            return done(rid, "Removed " + name);
+        }
+        case net::ActionKind::CompanyDisband:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            if (myRank() != rankOf(Rank::Leader)) return fail(rid, "Only the leader can disband the company");
+            const std::string title = titled(*mine);
+            disbandCompany(mine->id, title + " was disbanded by " + p.name + ".");
+            return done(rid);
+        }
+        default: return fail(rid, "Not a company action");
+    }
+}
+
+} // namespace bq::sim

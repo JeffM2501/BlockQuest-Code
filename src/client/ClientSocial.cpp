@@ -94,6 +94,22 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 else g.party = std::move(*m);
             }
             return true;
+        case net::MessageType::CompanyState: // Stage 12 (docs/SOCIAL.md#companies)
+            if (auto m = net::decodeCompanyState(p))
+            {
+                if (m->registrar != g.company.registrar) g.charterHidden = 0; // a new form opens
+                g.company = std::move(*m);
+            }
+            return true;
+        case net::MessageType::CompanyInvite:
+            if (auto m = net::decodeCompanyInvite(p))
+            {
+                addChatLine(net::ChatChannel::System, {}, {}, std::format("{} invites you to join {} <{}>.", m->from, m->company, m->tag));
+                g.companyInvite = std::move(*m);
+                g.companyInviteAt = m_frameTime;
+                sfx("ui.notify");
+            }
+            return true;
         case net::MessageType::PartyInvite:
             if (auto m = net::decodePartyInvite(p))
             {
@@ -149,6 +165,9 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 if (m->full) g.recipes.clear();
                 g.recipes.insert(m->recipes.begin(), m->recipes.end());
             }
+            return true;
+        case net::MessageType::MailState: // Stage 12 (docs/SOCIAL.md#mail)
+            if (auto m = net::decodeMailState(p)) g.mail = std::move(*m);
             return true;
         case net::MessageType::WhoList: // Stage 12: /who and the Social window (docs/SOCIAL.md#who)
             if (auto m = net::decodeWhoList(p))
@@ -349,6 +368,18 @@ void ClientApp::runChatLine(const std::string& raw)
     else if (cmd == "join") sendAction(net::ActionKind::JoinInstance, {}, {arg});
     // Stage 12: friends and ignore (docs/SOCIAL.md#friends-and-ignore).
     else if (cmd == "who") sendWhoQuery(rest, true);
+    else if (cmd == "mail") // Stage 12: the mailbox in chat (the mail window opens at a mailbox)
+    {
+        if (m_game.mail.letters.empty()) addChatLine(net::ChatChannel::System, {}, {}, "Your mailbox is empty.");
+        for (const auto& l : m_game.mail.letters)
+        {
+            std::string carried;
+            if (l.gold) carried = std::format("{} gold", l.gold);
+            if (!l.items.empty()) carried += std::format("{}{} item{}", carried.empty() ? "" : ", ", l.items.size(), l.items.size() == 1 ? "" : "s");
+            addChatLine(net::ChatChannel::System, {}, {}, std::format("{}{} from {}: {}{}  ({} days left)", (l.flags & net::MailState::kRead) ? "" : "* ", (l.flags & net::MailState::kReturned) ? "Returned" : "Letter", l.from.empty() ? std::string("the post") : l.from, l.subject, carried.empty() ? "" : "  [" + carried + "]", (l.expiresIn + 86399) / 86400));
+        }
+    }
+    else if (cmd == "company" || cmd == "co") companyCommand(rest); // Stage 12
     else if (cmd == "friend") sendAction(net::ActionKind::FriendAdd, {}, {arg});
     else if (cmd == "unfriend") sendAction(net::ActionKind::FriendRemove, {}, {arg});
     else if (cmd == "ignore") sendAction(net::ActionKind::IgnoreAdd, {}, {arg});
@@ -382,7 +413,8 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
                  "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
-                 "/who [name part] [class] [level or 10-15]   O: the Social window"})
+                 "/who [name part] [class] [level or 10-15]   O: the Social window   /mail: your mailbox",
+                 "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

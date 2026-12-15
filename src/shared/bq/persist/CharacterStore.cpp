@@ -88,6 +88,58 @@ CREATE TABLE IF NOT EXISTS ignores (
 );
 )SQL";
 
+constexpr const char* kSchemaV9 = R"SQL(
+CREATE TABLE IF NOT EXISTS mail (
+    id          INTEGER PRIMARY KEY,
+    recipient   TEXT NOT NULL,
+    sender      TEXT NOT NULL,
+    sender_name TEXT NOT NULL,
+    subject     TEXT NOT NULL,
+    body        TEXT NOT NULL,
+    gold        INTEGER NOT NULL DEFAULT 0,
+    sent_at     INTEGER NOT NULL,
+    read        INTEGER NOT NULL DEFAULT 0,
+    returned    INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS mail_recipient ON mail(recipient);
+CREATE TABLE IF NOT EXISTS mail_items (
+    mail       INTEGER NOT NULL REFERENCES mail(id) ON DELETE CASCADE,
+    seq        INTEGER NOT NULL,
+    item       TEXT NOT NULL,
+    variant    TEXT NOT NULL,
+    count      INTEGER NOT NULL,
+    gear_uid   INTEGER,
+    gear       TEXT,
+    parts      TEXT,
+    affixes    TEXT,
+    upgrade    INTEGER NOT NULL DEFAULT 0,
+    durability INTEGER NOT NULL DEFAULT 100,
+    PRIMARY KEY (mail, seq)
+);
+CREATE INDEX IF NOT EXISTS mail_items_gear_uid ON mail_items(gear_uid);
+)SQL";
+
+// Stage 12: companies and their members (docs/SOCIAL.md#companies). The server keeps names and
+// tags unique (case-insensitive); an account belongs to one company at most.
+constexpr const char* kSchemaV10 = R"SQL(
+CREATE TABLE IF NOT EXISTS companies (
+    id      INTEGER PRIMARY KEY,
+    name    TEXT NOT NULL,
+    tag     TEXT NOT NULL,
+    founded INTEGER NOT NULL,
+    motd    TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS company_members (
+    account TEXT PRIMARY KEY,
+    company INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    name    TEXT NOT NULL,
+    rank    INTEGER NOT NULL,
+    joined  INTEGER NOT NULL,
+    seq     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS company_members_company ON company_members(company);
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -234,6 +286,8 @@ bool migrate(Database& db)
     if (!db.exec(kSkillsTable)) return false;       // ... and skills and learned recipes (v6)
     if (v < 7 && !db.exec(kSchemaV7)) return false; // Stage 11: reputation
     if (v < 8 && !db.exec(kSchemaV8)) return false; // Stage 12: friends and ignores
+    if (v < 9 && !db.exec(kSchemaV9)) return false; // Stage 12: mail
+    if (v < 10 && !db.exec(kSchemaV10)) return false; // Stage 12: companies
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -341,9 +395,9 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     return c;
 }
 
-bool saveCharacters(Database& db, std::span<const SaveRow> rows)
+bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail, std::span<const CompanyOp> companies)
 {
-    if (rows.empty()) return true;
+    if (rows.empty() && mail.empty() && companies.empty()) return true;
     Transaction t(db);
     if (!t.active()) return false;
     auto up = db.prepare(
@@ -455,7 +509,158 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
             if (!add.run()) return false;
         }
     }
+    if (!mail.empty())
+    {
+        auto delItems = db.prepare("DELETE FROM mail_items WHERE mail = ?1;");
+        auto delMail = db.prepare("DELETE FROM mail WHERE id = ?1;");
+        auto putMail = db.prepare(
+            "INSERT OR REPLACE INTO mail (id, recipient, sender, sender_name, subject, body, gold, sent_at, read, returned) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);");
+        auto putItem = db.prepare(
+            "INSERT INTO mail_items (mail, seq, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
+        for (const MailOp& op : mail)
+        {
+            const MailRecord& m = op.rec;
+            delItems.reset();
+            delItems.bind(1, m.id);
+            if (!delItems.run()) return false;
+            if (op.erase)
+            {
+                delMail.reset();
+                delMail.bind(1, m.id);
+                if (!delMail.run()) return false;
+                continue;
+            }
+            putMail.reset();
+            putMail.bind(1, m.id).bind(2, m.to).bind(3, m.from).bind(4, m.fromName).bind(5, m.subject).bind(6, m.body);
+            putMail.bind(7, static_cast<i64>(m.gold)).bind(8, m.sentAt).bind(9, static_cast<i64>(m.read ? 1 : 0)).bind(10, static_cast<i64>(m.returned ? 1 : 0));
+            if (!putMail.run()) return false;
+            for (size_t i = 0; i < m.items.size(); ++i)
+            {
+                putItem.reset();
+                putItem.bind(1, m.id).bind(2, static_cast<i64>(i));
+                if (const auto* st = std::get_if<ItemStack>(&m.items[i]))
+                {
+                    putItem.bind(3, st->item).bind(4, st->variant).bind(5, static_cast<i64>(st->count));
+                    putItem.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0}).bind(11, static_cast<i64>(kMaxDurability));
+                }
+                else if (const auto* g = std::get_if<GearInstance>(&m.items[i]))
+                {
+                    putItem.bind(3, std::string_view()).bind(4, std::string_view()).bind(5, i64{1});
+                    putItem.bind(6, static_cast<i64>(g->uid)).bind(7, g->gear).bind(8, partsToJson(g->parts));
+                    putItem.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade)).bind(11, static_cast<i64>(g->durability));
+                }
+                else continue;
+                if (!putItem.run()) return false;
+            }
+        }
+    }
+    if (!companies.empty())
+    {
+        auto delMembers = db.prepare("DELETE FROM company_members WHERE company = ?1;");
+        auto delCompany = db.prepare("DELETE FROM companies WHERE id = ?1;");
+        auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd) VALUES (?1, ?2, ?3, ?4, ?5) "
+                                     "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5;");
+        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+        for (const CompanyOp& op : companies)
+        {
+            const CompanyRecord& c = op.rec;
+            delMembers.reset();
+            delMembers.bind(1, c.id);
+            if (!delMembers.run()) return false;
+            if (op.erase)
+            {
+                delCompany.reset();
+                delCompany.bind(1, c.id);
+                if (!delCompany.run()) return false;
+                continue;
+            }
+            putCompany.reset();
+            putCompany.bind(1, c.id).bind(2, c.name).bind(3, c.tag).bind(4, c.founded).bind(5, c.motd);
+            if (!putCompany.run()) return false;
+            for (size_t i = 0; i < c.members.size(); ++i)
+            {
+                const auto& m = c.members[i];
+                putMember.reset();
+                putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i));
+                if (!putMember.run()) return false;
+            }
+        }
+    }
     return t.commit();
+}
+
+std::vector<CompanyRecord> loadCompanies(Database& db)
+{
+    std::vector<CompanyRecord> out;
+    auto s = db.prepare("SELECT id, name, tag, founded, motd FROM companies ORDER BY id;");
+    while (s.step())
+    {
+        CompanyRecord c;
+        c.id = s.getInt(0);
+        c.name = s.getText(1);
+        c.tag = s.getText(2);
+        c.founded = s.getInt(3);
+        c.motd = s.getText(4);
+        out.push_back(std::move(c));
+    }
+    auto m = db.prepare("SELECT company, account, name, rank, joined FROM company_members ORDER BY company, seq;");
+    size_t at = 0;
+    while (m.step())
+    {
+        const i64 id = m.getInt(0);
+        while (at < out.size() && out[at].id < id) ++at;
+        if (at == out.size() || out[at].id != id) continue; // an orphan row
+        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4)});
+    }
+    return out;
+}
+
+std::vector<MailRecord> loadMail(Database& db)
+{
+    std::vector<MailRecord> out;
+    auto s = db.prepare("SELECT id, recipient, sender, sender_name, subject, body, gold, sent_at, read, returned FROM mail ORDER BY id;");
+    while (s.step())
+    {
+        MailRecord m;
+        m.id = s.getInt(0);
+        m.to = s.getText(1);
+        m.from = s.getText(2);
+        m.fromName = s.getText(3);
+        m.subject = s.getText(4);
+        m.body = s.getText(5);
+        m.gold = static_cast<u64>(std::max<i64>(0, s.getInt(6)));
+        m.sentAt = s.getInt(7);
+        m.read = s.getInt(8) != 0;
+        m.returned = s.getInt(9) != 0;
+        out.push_back(std::move(m));
+    }
+    auto it = db.prepare("SELECT mail, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM mail_items ORDER BY mail, seq;");
+    size_t at = 0;
+    while (it.step())
+    {
+        const i64 id = it.getInt(0);
+        while (at < out.size() && out[at].id < id) ++at;
+        if (at == out.size() || out[at].id != id) continue; // an orphan row
+        if (!it.isNull(5))
+        {
+            GearInstance g;
+            g.uid = static_cast<u64>(it.getInt(4));
+            g.gear = it.getText(5);
+            g.parts = partsFromJson(it.getText(6));
+            g.affixes = affixesFromJson(it.getText(7));
+            g.upgrade = static_cast<i32>(it.getInt(8));
+            g.durability = static_cast<i32>(std::clamp<i64>(it.getInt(9), 0, kMaxDurability));
+            out[at].items.emplace_back(std::move(g));
+        }
+        else
+        {
+            ItemStack st{it.getText(1), it.getText(2), static_cast<u32>(std::max<i64>(0, it.getInt(3)))};
+            if (st.count > 0) out[at].items.emplace_back(std::move(st));
+        }
+    }
+    return out;
 }
 
 std::optional<std::string> meta(Database& db, std::string_view key)
@@ -475,8 +680,13 @@ bool setMeta(Database& db, std::string_view key, std::string_view value)
 
 u64 maxGearUid(Database& db)
 {
-    auto s = db.prepare("SELECT MAX(gear_uid) FROM inventory;");
-    return s.step() && !s.isNull(0) ? static_cast<u64>(s.getInt(0)) : 0;
+    u64 most = 0;
+    for (const char* sql : {"SELECT MAX(gear_uid) FROM inventory;", "SELECT MAX(gear_uid) FROM mail_items;"}) // gear in the mail too (v9)
+    {
+        auto s = db.prepare(sql);
+        if (s.step() && !s.isNull(0)) most = std::max(most, static_cast<u64>(s.getInt(0)));
+    }
+    return most;
 }
 
 bool saveParties(Database& db, std::span<const SavedParty> parties)

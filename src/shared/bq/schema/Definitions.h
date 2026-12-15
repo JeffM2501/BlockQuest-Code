@@ -121,6 +121,13 @@ struct GameConfig
     {
         std::string voucher = "artificer_voucher"; // must be an item
     } artificer;
+    // Companies (game.json "companies"; Stage 12, docs/SOCIAL.md#companies): chartered at a
+    // registrar (a dialogue's "charter" answer) for charter_cost gold, up to max_members each.
+    struct CompanyConfig
+    {
+        u64 charterCost = 100;  // 0..1000000 gold
+        int maxMembers = 100;   // 2..500
+    } companies;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the
     // evening at the tavern until tavern_until, then go home. A handover that takes longer than

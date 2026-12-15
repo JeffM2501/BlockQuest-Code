@@ -257,6 +257,14 @@ private:
     void bindSocialWindow();   // Stage 12: the Social window (O): Who, Friends, Ignore (ui/SocialUi.cpp)
     void updateSocialWindow();
     void sendWhoQuery(const std::string& filter, bool toChat); // "/who" words: a name part, a class, a level or a range like 10-15
+    void bindMailWindow(); // Stage 12: the mail window at a mailbox (ui/MailUi.cpp)
+    void updateMailWindow();
+    void openMailbox(const glm::ivec3& cell);
+    void closeMailWindow();
+    void onMailSent(); // the MailSend went through: clear the form
+    void bindCompanyUi(); // Stage 12: the charter form and company invites (ui/CompanyUi.cpp)
+    void updateCompanyUi();
+    void companyCommand(const std::string& args); // "/company ..."
     void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
     void updateArtificerUi();
     void updateWorldMap(double t);
@@ -594,6 +602,18 @@ private:
         std::string socialTab = "who";    // who, friends, ignore
         std::optional<net::WhoList> who;  // the last WhoList
         bool whoToChat = false;           // the last query came from /who: print the answer in chat
+        net::MailState mail;              // Stage 12: your mailbox (newest first)
+        bool showMail = false;            // Stage 12: the mail window (opened at a mailbox)
+        std::optional<glm::ivec3> mailboxAt; // the mailbox it was opened at (walking away closes it)
+        bool mailSending = false;         // its Send tab (false: the Inbox)
+        u32 mailOpen = 0;                 // the letter the Inbox shows
+        std::vector<int> mailSlots;       // Send: bag slots attached
+        std::vector<u32> mailCounts;      // and how many of each (0: the whole slot)
+        u32 mailSendRequest = 0;          // the MailSend waiting for its answer
+        net::CompanyState company;        // Stage 12: your company (id 0: none), or a registrar's charter form
+        net::NetId charterHidden = 0;     // the registrar whose charter form was closed (it stays shut)
+        std::optional<net::CompanyInvite> companyInvite; // waiting for an answer
+        double companyInviteAt = 0.0;
         std::string questSel;             // selected in the log
     } m_game;
 

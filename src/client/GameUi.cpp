@@ -243,12 +243,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateTravelUi();
         updateArtificerUi();
         updateSocialWindow();
+        updateMailWindow();
+        updateCompanyUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -279,6 +281,8 @@ void ClientApp::bindGameUi()
     bindTravelUi();
     bindArtificerUi();
     bindSocialWindow();
+    bindMailWindow();
+    bindCompanyUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -487,6 +491,10 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"artificer", {"artificer"}},
         {"social_who", {"social"}},     // Stage 12: the Social window's Who tab
         {"social_friends", {"social"}}, // and its Friends tab
+        {"mail_inbox", {"mail"}},       // Stage 12: the mail window, a letter open
+        {"mail_send", {"mail"}},        // and writing one with gold and two items
+        {"company_charter", {"company_charter"}}, // Stage 12: a registrar's charter form, filled in
+        {"company_invite", {"company_invite"}},   // and an invite into a company
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -637,6 +645,59 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.friends.friends = {{"Ilsa", true, 15}, {"Corwen", false, 0}, {"Brannoc", true, 7}};
             m_game.friends.ignores = {"Grimsby"};
         }
+        m_game.company = {};
+        m_game.charterHidden = 0;
+        m_game.companyInvite.reset();
+        if (name == "company_charter")
+        { // Stage 12: the form filled in
+            m_game.company.registrar = 9;
+            m_game.company.charterCost = 100;
+            if (ui::Node* r = m_ui.screen("company_charter"))
+            {
+                if (ui::Node* n = r->find("charter.name")) n->edit.setText("The Iron Lanterns");
+                if (ui::Node* n = r->find("charter.tag")) n->edit.setText("lamp");
+            }
+        }
+        if (name == "company_invite")
+        {
+            m_game.companyInvite = net::CompanyInvite{"Aldric", "Order of the Ember", "EMB"};
+            m_game.companyInviteAt = m_frameTime;
+        }
+        m_game.showMail = name.starts_with("mail_"); // no mailboxAt: nothing to walk away from
+        m_game.mailboxAt.reset();
+        m_game.mailSending = name == "mail_send";
+        m_game.mail = {};
+        m_game.mailSlots.clear();
+        m_game.mailCounts.clear();
+        if (m_game.showMail)
+        { // Stage 12: four letters (one unread with gold and items, one returned), the first open
+            using L = net::MailState::Letter;
+            m_game.mail.letters = {
+                L{4, "Ilsa", "Wolf pelts for the cloak", "Here are the pelts I promised, and a little for the tailor. Mind the stitching on the hood; she charges extra for that.", 250,
+                    {ItemStack{"leather", "", 8}, ItemStack{"minor_healing_potion", "", 3}}, 0, 29u * 86400 + 5000},
+                L{3, "Brannoc", "Crypt run on Sunday?", "We need a healer. Bring torches.", 0, {}, net::MailState::kRead, 26u * 86400},
+                L{2, "Corwen", "Your iron", "You never came for it, so back it comes.", 0, {ItemStack{"iron_ingot", "", 20}}, net::MailState::kReturned | net::MailState::kRead, 12u * 86400},
+                L{1, "Maren", "Thanks!", "The potions saved us in the marsh.", 0, {}, net::MailState::kRead, 3u * 86400}};
+            m_game.mailOpen = 4;
+            if (m_game.mailSending)
+            {
+                if (ui::Node* r = m_ui.screen("mail"))
+                {
+                    const std::pair<const char*, const char*> fields[] = {{"mail.to", "Aldric"}, {"mail.subject", "Ore for the forge"},
+                        {"mail.body", "As promised: coal and ingots. Pay me back in arrows."}, {"mail.gold", "120"}};
+                    for (const auto& [id, text] : fields)
+                        if (ui::Node* n = r->find(id)) n->edit.setText(text);
+                }
+                m_game.inv.add(ItemStack{"coal", "", 30}, m_content.items);
+                m_game.inv.add(ItemStack{"iron_ingot", "", 12}, m_content.items);
+                for (int i = 0; i < kInventorySlots; ++i)
+                    if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && (st->item == "coal" || st->item == "iron_ingot"))
+                    {
+                        m_game.mailSlots.push_back(i);
+                        m_game.mailCounts.push_back(st->item == "coal" ? 20u : 0u);
+                    }
+            }
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -693,6 +754,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateTravelUi();
             updateArtificerUi();
             updateSocialWindow();
+            updateMailWindow();
+            updateCompanyUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);

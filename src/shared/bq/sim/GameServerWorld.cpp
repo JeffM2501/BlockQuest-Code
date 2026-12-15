@@ -215,15 +215,15 @@ bool GameServer::sinkableTerrain(const Realm& r, const glm::ivec3& cell) const
     return !below.isEmpty() && below.shape() == VoxelShape::Full && blocks.opaqueCube(below.material());
 }
 
-// Dev play tests (--spawn-stations): a workbench, forge, runeforge, campfire and alchemy table 3 m
-// north of the player
+// Dev play tests (--spawn-stations): a workbench, forge, runeforge, campfire, alchemy table and
+// mailbox 3 m north of the player
 // (the way a new client faces). World blocks, not props: nobody owns or can pick them up.
 void GameServer::placeStarterStations(Player& p)
 {
     const BlockRegistry& blocks = m_content.blockRegistry;
     const glm::vec3 pos = p.sim.state.position;
     Realm& realm = realmOf(p);
-    static const char* kStations[] = {"workbench", "forge", "runeforge", "campfire", "alchemy_table"};
+    static const char* kStations[] = {"workbench", "forge", "runeforge", "campfire", "alchemy_table", "mailbox"};
     u32 placed = 0;
     for (int i = 0; i < static_cast<int>(std::size(kStations)); ++i)
     {
@@ -242,7 +242,7 @@ void GameServer::placeStarterStations(Player& p)
     }
     if (placed > 0)
     {
-        message(p, "Play test: a workbench, forge, runeforge, campfire and alchemy table are just ahead of you");
+        message(p, "Play test: a workbench, forge, runeforge, campfire, alchemy table and mailbox are just ahead of you");
         BQ_LOG_INFO("server", "{}: placed {} play-test stations", p.name, placed);
     }
 }

@@ -116,6 +116,11 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
         case net::MessageType::ActionResult:
             if (auto r = net::decodeActionResult(p))
             {
+                if (r->requestId != 0 && r->requestId == m_game.mailSendRequest)
+                {
+                    if (r->ok) onMailSent();
+                    else m_game.mailSendRequest = 0;
+                }
                 if (!r->ok) toast(r->message.empty() ? "Can't do that" : r->message, true);
                 else if (!r->message.empty()) toast(r->message);
             }
@@ -258,6 +263,7 @@ void ClientApp::interact(bool hold)
     const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
+    if (def.name == "mailbox") return openMailbox(t->cell); // Stage 12: the mail window
     if (def.loot || def.toggle || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
     else if (def.gather)
     {
@@ -541,7 +547,7 @@ void ClientApp::updateHover()
         }
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
-    if (def.loot || def.toggle) m_game.hoverLoot = t->cell;
+    if (def.loot || def.toggle || def.name == "mailbox") m_game.hoverLoot = t->cell; // "E: open mailbox"
     else if (def.gather) m_game.hoverHarvest = t->cell;
 }
 

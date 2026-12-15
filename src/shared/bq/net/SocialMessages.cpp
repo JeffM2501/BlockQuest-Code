@@ -3,6 +3,7 @@
 #include "bq/core/BinaryIO.h"
 
 #include <cmath>
+#include <format>
 
 namespace bq::net
 {
@@ -503,6 +504,216 @@ std::optional<WhoList> decodeWhoList(std::span<const u8> p)
         row.tag = r->str();
         if (!r->ok() || row.name.empty() || !nameOk(row.name) || row.level == 0 || row.cls.size() > 32 || row.where.size() > 64 || row.tag.size() > 4)
             return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const MailSend& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::MailSend);
+    w.u32v(m.requestId);
+    w.str(m.to.substr(0, kMaxPlayerNameLength));
+    w.str(m.subject.substr(0, kMailSubjectMax));
+    w.str(m.body.substr(0, kMailBodyMax));
+    w.u32v(m.gold);
+    const size_t n = std::min(m.items.size(), kMailItemsMax);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u8v(m.items[i].first);
+        w.u32v(m.items[i].second);
+    }
+    return p;
+}
+
+std::optional<MailSend> decodeMailSend(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::MailSend);
+    if (!r) return std::nullopt;
+    MailSend m;
+    m.requestId = r->u32v();
+    m.to = r->str();
+    m.subject = r->str();
+    m.body = r->str();
+    m.gold = r->u32v();
+    const u8 n = r->u8v();
+    if (!r->ok() || m.to.size() > kMaxPlayerNameLength || m.subject.size() > kMailSubjectMax || m.body.size() > kMailBodyMax || n > kMailItemsMax)
+        return std::nullopt;
+    for (u8 i = 0; i < n; ++i)
+    {
+        const u8 slot = r->u8v();
+        const u32 count = r->u32v();
+        m.items.emplace_back(slot, count);
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const MailState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::MailState);
+    const size_t n = std::min(m.letters.size(), kInboxMax);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& l = m.letters[i];
+        w.u32v(l.id);
+        w.str(l.from.substr(0, kMaxPlayerNameLength));
+        w.str(l.subject.substr(0, kMailSubjectMax));
+        w.str(l.body.substr(0, kMailBodyMax));
+        w.u32v(l.gold);
+        const size_t ni = std::min(l.items.size(), kMailItemsMax);
+        w.u8v(static_cast<u8>(ni));
+        for (size_t k = 0; k < ni; ++k) writeSlotContent(w, l.items[k]);
+        w.u8v(l.flags);
+        w.u32v(l.expiresIn);
+    }
+    return p;
+}
+
+const char* nameOf(CompanyRank r)
+{
+    switch (r)
+    {
+        case CompanyRank::Leader: return "Leader";
+        case CompanyRank::Officer: return "Officer";
+        case CompanyRank::Member: return "Member";
+        case CompanyRank::Initiate: return "Initiate";
+    }
+    return "?";
+}
+
+namespace
+{
+bool letter(char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z'); }
+} // namespace
+
+std::string companyNameProblem(std::string_view name)
+{
+    if (name.size() < kCompanyNameMin || name.size() > kCompanyNameMax)
+        return std::format("A company's name is {} to {} letters long", kCompanyNameMin, kCompanyNameMax);
+    for (char c : name)
+        if (!letter(c) && c != ' ' && c != '\'') return "A company's name has only letters, spaces and apostrophes";
+    if (!letter(name.front()) || !letter(name.back())) return "A company's name starts and ends with a letter";
+    if (name.find("  ") != std::string_view::npos || name.find("''") != std::string_view::npos) return "One space or apostrophe at a time";
+    return {};
+}
+
+std::string companyTagProblem(std::string_view tag)
+{
+    if (tag.size() < kCompanyTagMin || tag.size() > kCompanyTagMax) return std::format("A tag is {} to {} letters", kCompanyTagMin, kCompanyTagMax);
+    for (char c : tag)
+        if (!letter(c)) return "A tag has only letters";
+    return {};
+}
+
+Packet encode(const CompanyState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CompanyState);
+    w.u32v(m.id);
+    w.str(m.name.substr(0, kCompanyNameMax));
+    w.str(m.tag.substr(0, kCompanyTagMax));
+    w.u8v(static_cast<u8>(m.rank));
+    const size_t n = std::min(m.members.size(), kCompanyMembersMax);
+    w.u16v(static_cast<u16>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& mb = m.members[i];
+        w.str(mb.name.substr(0, kMaxPlayerNameLength));
+        w.u8v(static_cast<u8>(mb.rank));
+        w.u8v(mb.online ? 1 : 0);
+        w.u8v(mb.online ? mb.level : 0);
+        w.u32v(mb.days);
+    }
+    w.u16v(m.registrar);
+    w.u32v(m.charterCost);
+    return p;
+}
+
+std::optional<CompanyState> decodeCompanyState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::CompanyState);
+    if (!r) return std::nullopt;
+    CompanyState m;
+    m.id = r->u32v();
+    m.name = r->str();
+    m.tag = r->str();
+    const u8 rank = r->u8v();
+    const u16 n = r->u16v();
+    if (!r->ok() || m.name.size() > kCompanyNameMax || m.tag.size() > kCompanyTagMax || rank > 3 || n > kCompanyMembersMax) return std::nullopt;
+    if (m.id == 0 && (n > 0 || !m.name.empty())) return std::nullopt;
+    m.rank = static_cast<CompanyRank>(rank);
+    m.members.resize(n);
+    for (auto& mb : m.members)
+    {
+        mb.name = r->str();
+        const u8 mr = r->u8v();
+        const u8 online = r->u8v();
+        mb.level = r->u8v();
+        mb.days = r->u32v();
+        if (!r->ok() || mb.name.empty() || mb.name.size() > kMaxPlayerNameLength || mr > 3 || online > 1) return std::nullopt;
+        mb.rank = static_cast<CompanyRank>(mr);
+        mb.online = online == 1;
+    }
+    m.registrar = r->u16v();
+    m.charterCost = r->u32v();
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const CompanyInvite& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CompanyInvite);
+    w.str(m.from.substr(0, kMaxPlayerNameLength));
+    w.str(m.company.substr(0, kCompanyNameMax));
+    w.str(m.tag.substr(0, kCompanyTagMax));
+    return p;
+}
+
+std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::CompanyInvite);
+    if (!r) return std::nullopt;
+    CompanyInvite m;
+    m.from = r->str();
+    m.company = r->str();
+    m.tag = r->str();
+    if (!finished(*r) || m.from.empty() || m.from.size() > kMaxPlayerNameLength || m.company.empty() || m.company.size() > kCompanyNameMax ||
+        m.tag.size() > kCompanyTagMax)
+        return std::nullopt;
+    return m;
+}
+
+std::optional<MailState> decodeMailState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::MailState);
+    if (!r) return std::nullopt;
+    MailState m;
+    const u8 n = r->u8v();
+    if (n > kInboxMax) return std::nullopt;
+    m.letters.resize(n);
+    for (auto& l : m.letters)
+    {
+        l.id = r->u32v();
+        l.from = r->str();
+        l.subject = r->str();
+        l.body = r->str();
+        l.gold = r->u32v();
+        const u8 ni = r->u8v();
+        if (!r->ok() || l.id == 0 || l.from.size() > kMaxPlayerNameLength || l.subject.size() > kMailSubjectMax || l.body.size() > kMailBodyMax ||
+            l.gold > kMailGoldMax || ni > kMailItemsMax)
+            return std::nullopt;
+        l.items.resize(ni);
+        for (auto& c : l.items)
+            if (!readSlotContent(*r, c) || std::holds_alternative<std::monostate>(c)) return std::nullopt;
+        l.flags = r->u8v();
+        l.expiresIn = r->u32v();
+        if (!r->ok() || l.flags > (MailState::kRead | MailState::kReturned)) return std::nullopt;
     }
     if (!finished(*r)) return std::nullopt;
     return m;

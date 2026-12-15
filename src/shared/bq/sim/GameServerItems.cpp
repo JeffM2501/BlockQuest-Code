@@ -212,16 +212,17 @@ void GameServer::initPlayerItems(Player& p)
     loadCharacter(p); // after the starter kit: a new character's bar lists the props it carries
 }
 
-bool GameServer::nearStation(const Player& p, const std::string& block) const
+bool GameServer::nearStation(const Player& p, const std::string& block, i32 reach) const
 {
+    if (reach <= 0) reach = kStationReach;
     if (block.empty()) return true;
     const auto id = m_content.blockRegistry.find(block);
     if (!id) return false;
     const glm::vec3 c = p.sim.state.position + glm::vec3(0.0f, 1.0f, 0.0f);
     const i32 cx = floorToInt(c.x), cy = floorToInt(c.y), cz = floorToInt(c.z);
-    for (i32 y = cy - kStationReach; y <= cy + kStationReach; ++y)
-        for (i32 z = cz - kStationReach; z <= cz + kStationReach; ++z)
-            for (i32 x = cx - kStationReach; x <= cx + kStationReach; ++x)
+    for (i32 y = cy - reach; y <= cy + reach; ++y)
+        for (i32 z = cz - reach; z <= cz + reach; ++z)
+            for (i32 x = cx - reach; x <= cx + reach; ++x)
                 if (realmOf(p).world->voxelAt(x, y, z).material() == *id) return true;
     return false;
 }
@@ -495,6 +496,18 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             return runFriendAction(p, a);
         case net::ActionKind::WhoQuery:
             return runWhoQuery(p, a);
+        case net::ActionKind::MailTake:
+        case net::ActionKind::MailRead:
+        case net::ActionKind::MailDelete:
+        case net::ActionKind::MailReturn:
+            return runMailAction(p, a);
+        case net::ActionKind::CompanyCharter:
+        case net::ActionKind::CompanyInvite:
+        case net::ActionKind::CompanyRespond:
+        case net::ActionKind::CompanyLeave:
+        case net::ActionKind::CompanyKick:
+        case net::ActionKind::CompanyDisband:
+            return runCompanyAction(p, a);
         case net::ActionKind::TradeRequest:
         case net::ActionKind::TradeRespond:
         case net::ActionKind::TradeOffer:
