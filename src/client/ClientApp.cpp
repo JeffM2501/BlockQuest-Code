@@ -760,6 +760,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
             else if (ev.key.key == SDLK_ESCAPE && m_game.commission) m_game.commission.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_game.showSocial) m_game.showSocial = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showCompany) m_game.showCompany = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showMail) closeMailWindow();
             else if (ev.key.key == SDLK_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
                 m_game.charterHidden = m_game.company.registrar;
@@ -777,7 +778,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
             else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
-            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || (ev.key.key == SDLK_O && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
+            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
             {
                 m_map.shown = !m_map.shown; // Shift+M: the minimap

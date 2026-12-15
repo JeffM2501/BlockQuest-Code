@@ -240,6 +240,11 @@ void ClientApp::onGameplayKey(int key)
         m_game.showQuests = !m_game.showQuests;
         if (m_game.showQuests) setMouseLook(false);
     }
+    else if (key == SDLK_G) // Stage 12: the company window
+    {
+        m_game.showCompany = !m_game.showCompany;
+        if (m_game.showCompany) setMouseLook(false);
+    }
     else if (key == SDLK_O) // Stage 12: the Social window; it asks who is online when it opens
     {
         m_game.showSocial = !m_game.showSocial;

@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-7 are done; milestone 8 (the company window) is next.
+> **In progress.** Milestones 1-8 are done; milestone 9 (company halls) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -84,7 +84,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | done |
 | 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | done |
 | 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | done |
-| 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
+| 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | done |
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
@@ -194,7 +194,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 - **Server:** invite and kick read the table; promote and demote one rank, for a lower rank,
   never to your own; the Leader hands on leadership and becomes an Officer; notes.
 - **Client:** `/company promote`, `demote`, `lead` (asks first), `note`, `setnote`; notes in the
-  roster. Buttons for these come with the company window (milestone 8).
+  roster. The company window (milestone 8) has buttons for them.
 - **Decided here:** the Leader's permissions aren't configurable (a company always has someone
   who can do everything); Officer is the highest promotion, leadership is handed on instead;
   anyone may write their own note.
@@ -219,6 +219,20 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   so it travels in up to four pieces; tags go in the appearance rather than the spawn so they
   change without a respawn; a member who is also a friend hears one login notice, not two.
 - **Tests:** two cases in `test_community.cpp` (codecs; over ENet on port 27321).
+
+## Milestone 8: The company window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-company-window).
+
+- **Client only:** `company.json` and `updateCompanyWindow` in `ui/CompanyUi.cpp`, over the
+  actions of milestones 5-7; G toggles it, Esc closes it. No wire, schema or server change.
+- **Roster:** online first, then rank, then time served; Show offline; a Manage menu per member
+  built from `game.json`'s rank table (Whisper, Invite to party, Promote, Demote, Set note, Make
+  leader, Remove).
+- **One text box** for inviting, notes and the message of the day.
+- **Decided here:** per-member actions sit in a menu rather than a row of buttons, so a row stays
+  readable with a note on it; the window opens where the Social window does (they're alternatives).
+- **Screenshot:** `company.png` (an Officer's view of five members, two offline).
 
 ## Notes from planning
 

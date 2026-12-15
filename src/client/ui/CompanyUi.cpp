@@ -1,6 +1,8 @@
 // Companies on the client (Stage 12; docs/SOCIAL.md#companies): the charter form a registrar
-// opens (the dialogue's "charter" answer), the invite prompt, and /company in chat. The company
-// window (G) comes with milestone 8.
+// opens (the dialogue's "charter" answer), the invite prompt, /company in chat, and the company
+// window (G, milestone 8): the roster (online first), ranks, notes, the message of the day, and
+// inviting and managing members from it. What it offers follows game.json's rank table; the
+// server checks everything again.
 #include "ClientApp.h"
 
 #include "ui/UiHelpers.h"
@@ -30,6 +32,53 @@ std::string trimmed(const std::string& s)
 
 void ClientApp::bindCompanyUi()
 {
+    if (ui::Node* r = m_ui.screen("company"))
+    {
+        if (ui::Node* b = r->find("co.close")) b->onClick = [this]
+        { m_game.showCompany = false; };
+        auto submit = [this, r]
+        {
+            ui::Node* in = r->find("co.input");
+            if (!in) return;
+            const std::string text = trimmed(in->edit.text());
+            const std::string& mode = m_game.companyEdit;
+            if (mode == "motd") companyCommand("motd " + text);
+            else if (mode.starts_with("note:"))
+                sendAction(net::ActionKind::CompanyNote, {}, {mode.substr(5), text});
+            else if (!text.empty()) sendAction(net::ActionKind::CompanyInvite, {}, {text});
+            else return;
+            in->edit.setText("");
+            m_game.companyEdit.clear();
+            m_ui.setFocus(nullptr);
+        };
+        if (ui::Node* in = r->find("co.input")) in->onSubmit = [submit](const std::string&)
+        { submit(); };
+        if (ui::Node* b = r->find("co.go")) b->onClick = submit;
+        if (ui::Node* b = r->find("co.cancel")) b->onClick = [this, r]
+        {
+            m_game.companyEdit.clear();
+            if (ui::Node* in = r->find("co.input")) in->edit.setText("");
+            m_ui.setFocus(nullptr);
+        };
+        if (ui::Node* b = r->find("co.motd.set")) b->onClick = [this, r]
+        {
+            m_game.companyEdit = "motd";
+            if (ui::Node* in = r->find("co.input"))
+            {
+                in->edit.setText(m_game.company.motd);
+                m_ui.setFocus(in);
+            }
+        };
+        if (ui::Node* b = r->find("co.leave")) b->onClick = [this]
+        {
+            openMenu(std::format("Leave {} <{}>?", m_game.company.name, m_game.company.tag), {{"Leave", [this]
+            { sendAction(net::ActionKind::CompanyLeave); }},
+                                                                                                 {"Stay", [] {}}});
+        };
+        if (ui::Node* b = r->find("co.disband")) b->onClick = [this]
+        { companyCommand("disband"); };
+        if (ui::Node* n = r->find("co.list")) n->userText.clear();
+    }
     if (ui::Node* r = m_ui.screen("company_charter"))
     {
         if (ui::Node* b = r->find("charter.close")) b->onClick = [this]
@@ -67,6 +116,153 @@ void ClientApp::bindCompanyUi()
     }
 }
 
+void ClientApp::updateCompanyWindow()
+{
+    auto& g = m_game;
+    m_ui.show("company", g.showCompany);
+    ui::Node* r = m_ui.screen("company");
+    if (!r || !g.showCompany) return;
+    const net::CompanyState& c = g.company;
+    const bool member = c.id != 0;
+    const u8 myRank = static_cast<u8>(c.rank);
+    const auto& perms = m_content.config.companies.ranks[std::min<size_t>(myRank, 3)];
+    auto set = [&](const char* id, auto fn)
+    {
+        if (ui::Node* n = r->find(id)) fn(*n);
+    };
+    set("co.title", [&](ui::Node& n)
+    { n.text = member ? std::format("{} <{}>", c.name, c.tag) : std::string("Company"); });
+    set("co.motd.box", [&](ui::Node& n)
+    { n.visible = member; });
+    set("co.motd", [&](ui::Node& n)
+    { n.text = c.motd.empty() ? std::string("(none set)") : c.motd; });
+    set("co.offline", [&](ui::Node& n)
+    { n.visible = member; });
+    set("co.edit", [&](ui::Node& n)
+    { n.visible = member && (perms.invite || !g.companyEdit.empty() || perms.motd); });
+    // The text box: invite (if the rank may), a member's note, or the message of the day.
+    const bool noting = g.companyEdit.starts_with("note:"), motd = g.companyEdit == "motd";
+    set("co.input", [&](ui::Node& n)
+    {
+        n.text = motd ? std::format("Message of the day (up to {} letters; empty clears it)", net::kCompanyMotdMax) :
+            noting    ? std::format("A note for {} (up to {} letters)", g.companyEdit.substr(5), net::kCompanyNoteMax) :
+                        std::string("A player's name to invite");
+        n.visible = perms.invite || noting || motd;
+        n.edit.maxBytes = static_cast<u32>(motd ? net::kCompanyMotdMax : noting ? net::kCompanyNoteMax :
+                                                                                  24);
+    });
+    set("co.go", [&](ui::Node& n)
+    {
+        n.text = motd ? "Set message" : noting ? "Save note" :
+                                                 "Invite";
+        n.visible = perms.invite || noting || motd;
+    });
+    set("co.cancel", [&](ui::Node& n)
+    { n.visible = noting || motd; });
+    set("co.motd.set", [&](ui::Node& n)
+    { n.visible = perms.motd && !motd && !noting; });
+    set("co.leave", [&](ui::Node& n)
+    { n.visible = member; });
+    set("co.disband", [&](ui::Node& n)
+    { n.visible = member && c.rank == net::CompanyRank::Leader; });
+
+    std::vector<const net::CompanyState::Member*> ms;
+    for (const auto& m : c.members) ms.push_back(&m);
+    const ui::Node* off = r->find("co.offline");
+    const bool showOffline = off && off->checked;
+    // Online first, then by rank, then longest-serving.
+    std::stable_sort(ms.begin(), ms.end(), [](const auto* a, const auto* b)
+    {
+        if (a->online != b->online) return a->online;
+        if (a->rank != b->rank) return a->rank < b->rank;
+        return a->days > b->days;
+    });
+    const auto online = std::count_if(ms.begin(), ms.end(), [](const auto* m)
+    { return m->online; });
+    set("co.summary", [&](ui::Node& n)
+    {
+        n.text = member ? std::format("{} member{}, {} online. You are {}.", ms.size(), ms.size() == 1 ? "" : "s", online, net::nameOf(c.rank)) : std::string();
+    });
+    set("co.hint", [&](ui::Node& n)
+    {
+        n.text = member ? "Right click or Manage: whisper, promote, notes..." :
+                          std::format("You're not in a company. A guildmaster charters one for {} gold, or accept an invite.", m_content.config.companies.charterCost);
+    });
+
+    ui::Node* list = r->find("co.list");
+    if (!list) return;
+    std::string key = std::format("{}|{}|{}|{}", c.id, myRank, showOffline, g.companyEdit);
+    for (const auto* m : ms) key += std::format("|{}{}{}{}{}{}", m->name, static_cast<int>(m->rank), m->online, m->level, m->days, m->note);
+    if (!uih::changed(*list, key)) return;
+    for (const auto* m : ms)
+    {
+        if (!m->online && !showOffline) continue;
+        const std::string name = m->name;
+        const bool self = name == m_playerName;
+        const u8 rank = static_cast<u8>(m->rank);
+        auto row = uih::row(8);
+        auto who = uih::label(name, "bold", m->online ? 0u : 0x9A9488FFu);
+        who->size.x = 120;
+        row->add(std::move(who));
+        auto rk = uih::label(net::nameOf(m->rank), "small", m->rank == net::CompanyRank::Leader ? 0xD4AF37FFu : 0xC8C0A8FFu);
+        rk->size.x = 60;
+        row->add(std::move(rk));
+        auto state = uih::label(m->online ? std::format("level {}", m->level) : "offline", "small", m->online ? 0x8CD47EFFu : 0x9A9488FFu);
+        state->size.x = 56;
+        row->add(std::move(state));
+        auto days = uih::label(m->days == 0 ? std::string("new") : std::format("{} d", m->days), "small", 0x9A9488FFu);
+        days->size.x = 34;
+        days->tooltip = "Days since they joined";
+        row->add(std::move(days));
+        auto note = uih::label(m->note, "small", 0xC8C0A8FFu);
+        note->size.x = 190;
+        row->add(std::move(note));
+        // What I may do to them: only ever to a lower rank (the table says which), plus my own note.
+        MenuItems items;
+        if (!self && m->online)
+        {
+            items.push_back({"Whisper", [this, name]
+            { openChat("/w " + name + " "); }});
+            items.push_back({"Invite to party", [this, name]
+            { sendAction(net::ActionKind::PartyInvite, {}, {name}); }});
+        }
+        const bool lower = rank > myRank;
+        if (lower && perms.promote && rank - 1 > myRank)
+            items.push_back({"Promote", [this, name]
+            { sendAction(net::ActionKind::CompanyPromote, {}, {name}); }});
+        if (lower && perms.promote && rank < 3)
+            items.push_back({"Demote", [this, name]
+            { sendAction(net::ActionKind::CompanyDemote, {}, {name}); }});
+        if (self || (lower && perms.notes))
+            items.push_back({self ? "Set my note" : "Set note", [this, name, r]
+            {
+                m_game.companyEdit = "note:" + name;
+                if (ui::Node* in = r->find("co.input")) m_ui.setFocus(in);
+            }});
+        if (!self && c.rank == net::CompanyRank::Leader)
+            items.push_back({"Make leader", [this, name]
+            { companyCommand("lead " + name); }});
+        if (lower && perms.kick)
+            items.push_back({"Remove", [this, name]
+            {
+                openMenu("Remove " + name + " from the company?", {{"Remove", [this, name]
+                { sendAction(net::ActionKind::CompanyKick, {}, {name}); }},
+                                                                      {"Keep", [] {}}});
+            }});
+        if (!items.empty())
+        {
+            auto open = [this, name, items]
+            { openMenu(name, items); };
+            auto b = uih::button("Manage", open);
+            b->size.x = 70;
+            row->add(std::move(b));
+            row->onRightClick = open;
+        }
+        list->add(std::move(row));
+    }
+    if (member && online <= 1 && ms.size() > 1 && !showOffline) list->add(uih::label("Nobody else is online. Tick Show offline to see everyone.", "small"));
+}
+
 void ClientApp::updateCompanyUi()
 {
     auto& g = m_game;
@@ -92,6 +288,7 @@ void ClientApp::updateCompanyUi()
         }
         if (ui::Node* b = r->find("charter.go")) b->enabled = !name.empty() && !tag.empty() && why.empty() && have >= g.company.charterCost;
     }
+    updateCompanyWindow();
     if (g.companyInvite && m_frameTime - g.companyInviteAt > 60.0) g.companyInvite.reset();
     m_ui.show("company_invite", g.companyInvite.has_value());
     if (ui::Node* r = m_ui.screen("company_invite"); r && g.companyInvite)

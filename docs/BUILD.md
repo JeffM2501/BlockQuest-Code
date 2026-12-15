@@ -129,7 +129,7 @@ during the 10 s countdown comes with you. Inside:
 Leave through the entrance portal, the button, or the portal that opens where the boss fell. See
 DUNGEONS.md.
 
-**Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, hold E to gather a node or
+**Gameplay (connected, Stage 3):** I inventory, C crafting, K actions, O social, G company, hold E to gather a node or
 press E to open a chest, X to pick up your prop. **Action bar** (bottom, keys 1–9, 0, -, =):
 buttons hold actions (Auto Attack, Interact, Pick Up, Inventory, Crafting, Fly, Camera), abilities
 and consumables. Click a button or press its key. Drag actions and abilities from the Actions

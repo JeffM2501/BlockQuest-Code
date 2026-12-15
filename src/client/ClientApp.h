@@ -268,7 +268,8 @@ private:
     void openMailbox(const glm::ivec3& cell);
     void closeMailWindow();
     void onMailSent(); // the MailSend went through: clear the form
-    void bindCompanyUi(); // Stage 12: the charter form and company invites (ui/CompanyUi.cpp)
+    void bindCompanyUi();
+    void updateCompanyWindow(); // milestone 8: the company window (G) // Stage 12: the charter form and company invites (ui/CompanyUi.cpp)
     void updateCompanyUi();
     void companyCommand(const std::string& args); // "/company ..."
     void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
@@ -624,6 +625,9 @@ private:
         net::NetId charterHidden = 0;     // the registrar whose charter form was closed (it stays shut)
         std::optional<net::CompanyInvite> companyInvite; // waiting for an answer
         double companyInviteAt = 0.0;
+        bool showCompany = false;         // milestone 8: the company window (G)
+        // Its text box: invite a name (empty), or a note for this member ("note:Name"), or the message of the day ("motd").
+        std::string companyEdit;
         std::string questSel;             // selected in the log
     } m_game;
 

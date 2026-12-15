@@ -250,7 +250,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -503,6 +503,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"mail_send", {"mail"}},        // and writing one with gold and two items
         {"company_charter", {"company_charter"}}, // Stage 12: a registrar's charter form, filled in
         {"company_invite", {"company_invite"}},   // and an invite into a company
+        {"company", {"company"}},                 // milestone 8: the company window, offline members shown
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -665,6 +666,22 @@ int ClientApp::runUiScreenshots(const std::string& dir)
                 if (ui::Node* n = r->find("charter.name")) n->edit.setText("The Iron Lanterns");
                 if (ui::Node* n = r->find("charter.tag")) n->edit.setText("lamp");
             }
+        }
+        m_game.showCompany = name == "company";
+        m_game.companyEdit.clear();
+        if (name == "company")
+        { // Stage 12: an Officer's view of a five-member company, offline members ticked on
+            using M = net::CompanyState::Member;
+            m_game.company.id = 3;
+            m_game.company.name = "The Iron Lanterns";
+            m_game.company.tag = "LAMP";
+            m_game.company.rank = net::CompanyRank::Officer;
+            m_game.company.motd = "Barrow raid Friday at dusk. Bring torches and anything that cuts wights.";
+            m_game.company.members = {M{"Aldric", net::CompanyRank::Leader, true, 12, 41, "Founder. Keeps the lamps lit"}, M{"Tester", net::CompanyRank::Officer, true, 7, 30, "Quartermaster"},
+                M{"Ilsa", net::CompanyRank::Member, true, 15, 12, "Healer, ask before pulling"}, M{"Corwen", net::CompanyRank::Member, false, 0, 20, "Away until spring"},
+                M{"Brannoc", net::CompanyRank::Initiate, false, 0, 0, ""}};
+            if (ui::Node* r = m_ui.screen("company"))
+                if (ui::Node* off = r->find("co.offline")) off->checked = true;
         }
         if (name == "company_invite")
         {

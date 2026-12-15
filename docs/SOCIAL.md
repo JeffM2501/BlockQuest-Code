@@ -219,8 +219,28 @@ Members and Initiates may do; the Leader may do everything (its row is refused):
   ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). Saved in `companies` and `company_members`
   (schema v10) with the character rows in one transaction, so a charter and its fee go together.
 
-`company_charter.png` and `company_invite.png` show the form and the prompt
-([GAME_UI.md](GAME_UI.md)).
+### The company window
+
+Stage 12 milestone 8 (`company.json`, `ui/CompanyUi.cpp`). **G** opens it (Esc or its close button
+shuts it).
+
+- **Top:** the company's name and tag, and the message of the day on parchment.
+- **Roster:** online members first, then by rank and time served: name (grey offline), rank (the
+  Leader in gold), level or "offline", days since joining ("new" on the first day), note. **Show
+  offline** lists those offline too.
+- **Manage** (or right click a row) opens a menu of what you may do to that member, from the rank
+  table: Whisper and Invite to party (online), Promote and Demote (a lower rank, with `promote`),
+  Set note (yours always; a lower rank's with `notes`), Make leader (the Leader; asks first) and
+  Remove (a lower rank, with `kick`; asks first).
+- **The text box** invites a name (with `invite`). Set note and **Set message** (with `motd`)
+  reuse it: the button becomes Save note or Set message, with Cancel; an empty message clears it.
+- **Leave** (asks first) and **Disband** (the Leader; asks first).
+- Outside a company it says how to get into one: a guildmaster's charter, or an invite.
+
+The client only offers what the rank table allows; the server checks every action again.
+
+`company_charter.png`, `company_invite.png` and `company.png` show the form, the prompt and the
+window ([GAME_UI.md](GAME_UI.md)).
 
 ## Parties
 
@@ -395,6 +415,8 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 8: the window is client UI over milestones 5-7's actions (no new wire or server
+code); `company.png` shows it, and the screen tests load `company.json`.
 Milestone 7: the `Company` channel, the tag in `ChatMessage`, `EntityAppearance` and
 `CompanyState`'s message of the day (round trips, a client refused on System); over ENet (port
 27321) company chat reaching members only, the refusal outside a company, tags in say, on
