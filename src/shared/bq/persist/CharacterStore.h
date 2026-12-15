@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 10; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies
+inline constexpr int kGameSchemaVersion = 12; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall
 
 struct AccountRecord
 {
@@ -96,6 +96,7 @@ struct CompanyMemberRecord
     std::string account, name; // folded account, display name
     u8 rank = 3;
     i64 joined = 0; // unix seconds (succession: the longest-serving goes first)
+    std::string note; // v11: a line about them (their own, or set by a higher rank)
 };
 struct CompanyRecord
 {
@@ -104,6 +105,12 @@ struct CompanyRecord
     i64 founded = 0;
     std::string motd;
     std::vector<CompanyMemberRecord> members; // in join order
+    // v12 (Stage 12 milestone 9): the company purse, and the hall it leases ("" = none; else the
+    // Hall Clerk's post as "x,y,z", which names the hall), when the lease began and until when
+    // its rent is paid (unix seconds).
+    u64 gold = 0;
+    std::string hall;
+    i64 hallLeased = 0, hallPaidUntil = 0;
 };
 // A change to the company tables, written in the same transaction as the character rows.
 struct CompanyOp

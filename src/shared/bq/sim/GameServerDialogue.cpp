@@ -165,6 +165,12 @@ net::ActionResult GameServer::runDialogueChoose(Player& p, const net::PlayerActi
                 const std::string why = openCharter(p, npc);
                 return why.empty() ? done(a) : fail(a, why);
             }
+            case DialogueActionKind::Hall: // Stage 12 milestone 9: the Hall Clerk's ledger
+            {
+                closeDialogue(p);
+                const std::string why = openHall(p, npc);
+                return why.empty() ? done(a) : fail(a, why);
+            }
             case DialogueActionKind::Script:
                 m_events.emit(GameEvent::OnDialogueAction, {{"player", static_cast<double>(p.id)}, {"npc", static_cast<double>(npc)}, {"creature", creature}, {"dialogue", dialogueId}, {"node", nodeId}, {"key", act.arg}});
                 break;

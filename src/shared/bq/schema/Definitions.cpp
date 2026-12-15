@@ -259,6 +259,50 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
             m.charterCost = static_cast<u64>(cost);
+            const long long down = j["companies"].value("hall_down", static_cast<long long>(m.hallDown));
+            const long long rent = j["companies"].value("hall_rent", static_cast<long long>(m.hallRent));
+            m.rentDays = j["companies"].value("rent_days", m.rentDays);
+            if (down < 0 || down > 1000000 || rent < 0 || rent > 1000000 || m.rentDays < 1 || m.rentDays > 90)
+            {
+                if (error) *error = "game.json: companies.hall_down and hall_rent must be 0..1000000 gold, rent_days 1..90";
+                return std::nullopt;
+            }
+            m.hallDown = static_cast<u64>(down);
+            m.hallRent = static_cast<u64>(rent);
+            if (j["companies"].contains("ranks"))
+            {
+                const auto& rj = j["companies"]["ranks"];
+                if (!rj.is_object())
+                {
+                    if (error) *error = "game.json: companies.ranks must be an object";
+                    return std::nullopt;
+                }
+                static const char* kRankKeys[] = {"officer", "member", "initiate"};
+                for (const auto& [key, v] : rj.items())
+                {
+                    const auto at = std::find_if(std::begin(kRankKeys), std::end(kRankKeys), [&](const char* k)
+                    { return key == k; });
+                    if (at == std::end(kRankKeys) || !v.is_object())
+                    {
+                        if (error) *error = "game.json: companies.ranks: '" + key + "' isn't officer, member or initiate (the leader may do everything)";
+                        return std::nullopt;
+                    }
+                    auto& r = m.ranks[static_cast<size_t>(at - std::begin(kRankKeys)) + 1];
+                    r.invite = v.value("invite", r.invite);
+                    r.kick = v.value("kick", r.kick);
+                    r.promote = v.value("promote", r.promote);
+                    r.motd = v.value("motd", r.motd);
+                    r.notes = v.value("notes", r.notes);
+                    r.hall = v.value("hall", r.hall);
+                    r.withdrawGold = v.value("withdraw_gold", r.withdrawGold);
+                    r.withdrawItems = v.value("withdraw_items", r.withdrawItems);
+                    if (r.withdrawGold < -1 || r.withdrawItems < -1)
+                    {
+                        if (error) *error = "game.json: companies.ranks." + key + ": withdraw_gold and withdraw_items are -1 (no limit) or more";
+                        return std::nullopt;
+                    }
+                }
+            }
         }
         if (j.contains("gathering"))
         {

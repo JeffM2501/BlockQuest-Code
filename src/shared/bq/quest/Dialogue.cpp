@@ -41,6 +41,7 @@ const char* nameOf(DialogueActionKind k)
         case DialogueActionKind::AcceptQuest: return "accept_quest";
         case DialogueActionKind::Script: return "script";
         case DialogueActionKind::Charter: return "charter";
+        case DialogueActionKind::Hall: return "hall";
     }
     return "?";
 }
@@ -182,6 +183,7 @@ std::optional<DialogueAction> actionOf(const json& j, std::string& why)
         if (s == "services") return DialogueAction{DialogueActionKind::Services, {}};
         if (s == "shop") return DialogueAction{DialogueActionKind::Shop, {}};
         if (s == "charter") return DialogueAction{DialogueActionKind::Charter, {}};
+        if (s == "hall") return DialogueAction{DialogueActionKind::Hall, {}};
         why = "unknown action '" + s + "'";
         return std::nullopt;
     }
@@ -320,7 +322,7 @@ void DialogueDatabase::validate(const CombatDatabase* combat, const QuestDatabas
                     if (a.kind == DialogueActionKind::AcceptQuest && quests && !quests->find(a.arg)) err(where + ": accept_quest: unknown quest '" + a.arg + "'");
                     else if (a.kind == DialogueActionKind::AcceptQuest && quests && quests->find(a.arg)->bounty)
                         err(where + ": accept_quest: '" + a.arg + "' is a bounty contract (taken from a board)");
-                    if ((a.kind == DialogueActionKind::Services || a.kind == DialogueActionKind::Shop || a.kind == DialogueActionKind::Charter) &&
+                    if ((a.kind == DialogueActionKind::Services || a.kind == DialogueActionKind::Shop || a.kind == DialogueActionKind::Charter || a.kind == DialogueActionKind::Hall) &&
                         (i + 1 != c.actions.size() || !c.next.empty()))
                         err(where + ": \"" + std::string(nameOf(a.kind)) + "\" opens another window: it must be the last action, with no \"next\"");
                 }

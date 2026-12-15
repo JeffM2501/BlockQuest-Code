@@ -356,7 +356,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             std::optional<model::CharacterLook> mobLook;
             if (cdef && !cdef->appearance.empty() && !m_content.appearance.empty())
                 mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
-            const std::string mobModelId = !cdef ? std::string() :
+            (mobLook && cdef->appearance.species == "humanoid") ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
                 mobLook ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
                           cdef->model;
             if (EntityAnim* ea = cdef ? entityAnim(id, mobModelId, cdef->clips) : nullptr)
@@ -614,7 +614,9 @@ void ClientApp::drawNameTags(const FrameView& view)
     { // far first, near on top
         const sim::RemoteEntity& e = *it->e;
         const bool creature = e.kind == net::EntityKind::Creature;
-        const std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + ")" : *it->name;
+        std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + ")" : *it->name;
+        if (!creature) // Stage 12: a player's company tag before their name
+            if (auto a = m_game.appearances.find(e.id); a != m_game.appearances.end() && !a->second.tag.empty()) label = "<" + a->second.tag + "> " + label;
         const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
         // Health bar under the name: always for creatures, for players once they're hurt.
         const bool bar = creature || e.health < 255;

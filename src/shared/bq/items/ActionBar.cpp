@@ -15,6 +15,7 @@ namespace
 {
 
 constexpr ActionDef kActions[] = {
+    {"attack", "Auto Attack", "Keep attacking your target with your weapon's basic attack until you press it again, change target or it dies. Right click an enemy to start.", 0xB03A2EFF, "broadsword"},
     {"interact", "Interact", "Gather the targeted node or open the targeted chest (same as E).", 0x4F9A5AFF, "hand"},
     {"pickup", "Pick Up", "Pick up the targeted prop you placed (same as X).", 0xB07A3CFF, "grappling-hook"},
     {"inventory", "Inventory", "Open or close the inventory (same as I).", 0x7A6A55FF, "ammo-bag"},
@@ -67,8 +68,8 @@ std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db, const Comb
         {
             const StackItemDef* d = db.item(s.id);
             if (!d) return "unknown item '" + s.id + "'";
-            if (d->category != ItemCategory::Prop && d->category != ItemCategory::Consumable)
-                return d->name + " can't go on the action bar (only placeable items and consumables)";
+            if (d->category == ItemCategory::Prop) return d->name + " is placed from the crafting menu on the right, not the action bar";
+            if (d->category != ItemCategory::Consumable) return d->name + " can't go on the action bar (only consumables)";
             return {};
         }
         case BarKind::Ability:
@@ -98,21 +99,26 @@ int addAbilitiesToBar(ActionBar& bar, const std::vector<const AbilityDef*>& abil
 
 ActionBar defaultActionBar(const Inventory& inv, const ItemDatabase& db, const std::vector<const AbilityDef*>& abilities)
 {
+    (void)inv; // placeables live in the crafting menu, not on the bar
+    (void)db;
     ActionBar bar;
     size_t n = 0;
+    bar[n++] = {BarKind::Action, "attack"};
     for (const AbilityDef* a : abilities)
         if (n < bar.size()) bar[n++] = {BarKind::Ability, a->id};
-    for (const char* id : {"interact", "pickup", "inventory", "crafting"})
-        if (n < bar.size()) bar[n++] = {BarKind::Action, id};
-    for (int i = 0; i < kInventorySlots && n < bar.size(); ++i)
-    {
-        const auto* st = std::get_if<ItemStack>(&inv.at(i));
-        const StackItemDef* d = st ? db.item(st->item) : nullptr;
-        if (!d || d->category != ItemCategory::Prop) continue;
-        const BarSlot s{BarKind::Item, d->id};
-        if (std::find(bar.begin(), bar.end(), s) == bar.end()) bar[n++] = s;
-    }
+    if (n < bar.size()) bar[n++] = {BarKind::Action, "interact"};
     return bar;
+}
+
+bool ensureAutoAttack(ActionBar& bar)
+{
+    const BarSlot attack{BarKind::Action, "attack"};
+    if (std::find(bar.begin(), bar.end(), attack) != bar.end()) return false;
+    auto free = bar[0].kind == BarKind::Empty ? bar.begin() : std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
+    { return b.kind == BarKind::Empty; });
+    if (free == bar.end()) return false;
+    *free = attack;
+    return true;
 }
 
 std::string actionBarToJson(const ActionBar& bar)

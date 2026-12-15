@@ -211,8 +211,8 @@ gear as id hashes plus glow) to everyone who can see the player (`EntityAppearan
   looking away or the node changing cancels.
 - **Chests** are blocks with `loot`. **E** rolls the table into the bag, the block becomes the
   `opened` block, and it refills later.
-- **Props** (workbench, forge, runeforge, campfire, lantern): press its action bar button to arm
-  it, then left-click to place against the face under the cursor (crosshair in first person), **X** to pick it back up. Placement needs air,
+- **Props** (workbench, forge, runeforge, campfire, lantern): click it in the crafting menu (the
+  hammer on the right of the HUD, or B) to arm it, then left-click to place against the face under the cursor (crosshair in first person), **X** to pick it back up. Placement needs air,
   flat solid ground, reach, nobody standing there, at most 8 props per player, and at least 2 m
   outside every POI footprint. Only the owner can pick a prop up. On partial-height or ramp
   terrain (most gentle ground) the prop takes the partial's place, standing on the full block
@@ -299,8 +299,11 @@ are game UI screens since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is onl
 windows. Crafting previews use the same shared calculator as the server, and the server checks
 every request again.
 
-- **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions, abilities, placeables and
-  consumables (Stage 9), kept per character by the server. A consumable button shows how many are
+- **Action bar** (ADR-0015): 12 buttons (1–9, 0, -, =) for actions, abilities and consumables
+  (Stage 9), kept per character by the server. A new bar is Auto Attack, the class's abilities and
+  Interact; a saved bar without Auto Attack gets it at load. Placeables don't go on it: the
+  **crafting menu** (hammer, right of the HUD, B) lists the ones in the bag with counts, arms one
+  on a click, and has Pick Up. A consumable button shows how many are
   in the bag and its group's cooldown sweep, and uses one from the smallest stack.
 - Debug (station labels in the F3 Debug window, on by default): labels over stations, campfires
   and lanterns within 16 m; stations are green when in crafting reach. The client counts as a
@@ -308,8 +311,8 @@ every request again.
 
 ## Testing aids (Dev servers)
 
-- `--starter-kit`: every player joins with materials, stations and two runes (a new character's
-  default action bar then lists the six placeables), cooking and brewing ingredients and a few
+- `--starter-kit`: every player joins with materials, stations and two runes (the crafting menu
+  then lists the six placeables), cooking and brewing ingredients and a few
   consumables. `--spawn-stations` puts a workbench, forge, runeforge, campfire and alchemy table
   just ahead of the player.
 - `--demo-gear`: every player joins wearing a full set in one of three material schemes (visual

@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-5 are done; milestone 6 (ranks and permissions) is next.
+> **In progress.** Milestones 1-9 are done; milestone 10 (the company vault) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -70,7 +70,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   Players don't own or join them; standing is membership. A Thieves Guild waits for the rogue
   class (Classes and Content).
 - **Versions:** protocol v19 for the whole stage, as v18 was for Stage 11. The schema steps once
-  per milestone that adds tables: v8 friends and ignores, v9 mail, v10 companies.
+  per milestone that adds tables: v8 friends and ignores, v9 mail, v10 companies, v11 member
+  notes.
 
 ## Milestones
 
@@ -81,10 +82,10 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | done |
 | 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | done |
 | 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | done |
-| 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | |
-| 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | |
-| 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
-| 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
+| 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | done |
+| 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | done |
+| 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | done |
+| 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | done |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
@@ -179,6 +180,95 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   mail waits for the vault (milestone 10).
 - **Tests:** two cases in `test_community.cpp` (port 27319); the guildmaster dialogue test in
   `test_factions.cpp` counts the new answer.
+
+## Milestone 6: Ranks and permissions
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#ranks-and-permissions).
+
+- **Data:** `game.json` `companies.ranks` (officer, member, initiate: `invite`, `kick`,
+  `promote`, `motd`, `notes`, `hall`, `withdraw_gold`, `withdraw_items`); `motd`, `hall` and the
+  withdrawals wait for milestones 7, 9 and 10.
+- **Save:** schema v11 adds `company_members.note`.
+- **Wire:** members carry their note; actions `CompanyPromote`, `CompanyDemote`, `CompanyLead`,
+  `CompanyNote` (143-146). Still protocol v19.
+- **Server:** invite and kick read the table; promote and demote one rank, for a lower rank,
+  never to your own; the Leader hands on leadership and becomes an Officer; notes.
+- **Client:** `/company promote`, `demote`, `lead` (asks first), `note`, `setnote`; notes in the
+  roster. The company window (milestone 8) has buttons for them.
+- **Decided here:** the Leader's permissions aren't configurable (a company always has someone
+  who can do everything); Officer is the highest promotion, leadership is handed on instead;
+  anyone may write their own note.
+- **Tests:** a third case in `test_community.cpp` (port 27320); the milestone 5 test's
+  Initiate-can't-invite message changed with the table.
+
+## Milestone 7: Company chat, tags and the message of the day
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#companies).
+
+- **Wire:** the `Company` chat channel (5); `ChatMessage`, `EntityAppearance` and `CompanyState`
+  gain a tag, a tag and the message of the day; action `CompanyMotd` (147). Still protocol v19;
+  no schema change (`companies.motd` was there from milestone 5).
+- **Server:** company chat to members online; every player's chat line carries their tag; the
+  tag joins the appearance, so a membership change resends it to everyone nearby; `/who` rows
+  carry tags and filter by one; the message of the day (rank table `motd`) heard on change and
+  at login; members hear a member's login in company chat.
+- **Client:** `/c`, Company in the chat box's channel button (green), `<TAG>` before names in
+  chat and on nameplates, `/who <tag>`, `/company motd`, the message in the roster.
+  `hud.png` now shows a tagged say and a company line.
+- **Decided here:** the message of the day is 200 bytes, more than an action string holds (64),
+  so it travels in up to four pieces; tags go in the appearance rather than the spawn so they
+  change without a respawn; a member who is also a friend hears one login notice, not two.
+- **Tests:** two cases in `test_community.cpp` (codecs; over ENet on port 27321).
+
+## Milestone 8: The company window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-company-window).
+
+- **Client only:** `company.json` and `updateCompanyWindow` in `ui/CompanyUi.cpp`, over the
+  actions of milestones 5-7; G toggles it, Esc closes it. No wire, schema or server change.
+- **Roster:** online first, then rank, then time served; Show offline; a Manage menu per member
+  built from `game.json`'s rank table (Whisper, Invite to party, Promote, Demote, Set note, Make
+  leader, Remove).
+- **One text box** for inviting, notes and the message of the day.
+- **Decided here:** per-member actions sit in a menu rather than a row of buttons, so a row stays
+  readable with a note on it; the window opens where the Social window does (they're alternatives).
+- **Screenshot:** `company.png` (an Officer's view of five members, two offline).
+
+## Milestone 9: Company halls
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#company-halls).
+
+- **Data:**
+  - The `company_hall` town part (`town_parts.py`), in the guild quarter: one in walled towns
+    and two in cities.
+  - The `hall_clerk` npc (a copy of the guildmaster) and its dialogue.
+  - The `company_vault` block (id 90; it opens in milestone 10).
+  - `game.json` `companies.hall_down`, `hall_rent` and `rent_days`.
+  - The dialogue answer `hall`.
+- **Schema v12:** `companies.gold`, `hall`, `hall_leased`, `hall_paid_until`.
+- **Wire (still v19):**
+  - `CompanyState` gains the purse, the hall and a clerk's ledger.
+  - New actions `CompanyDeposit`, `CompanyLease` and `CompanyRelease` (148-150).
+- **Server:**
+  - A hall is named by its clerk's post, so both shifts let the same hall.
+  - `sweepHallRent` runs every minute and catches up on missed periods. A purse that can't pay
+    loses the hall.
+- **Client:**
+  - The ledger window (`company_hall.json`).
+  - In the company window: the purse and hall row, Pay in and Give up hall.
+  - `/company deposit` and `/company release`.
+- **Decided here:**
+  - The purse arrives now, with deposits only: rent needs it, and withdrawals belong to the
+    vault's rank limits (milestone 10).
+  - In the shipped rank table only the Leader may lease or give up a hall.
+  - Nothing is refunded on giving a hall up.
+- **Not yet:**
+  - The hall is open to anyone; milestone 10 makes the vault the company's.
+  - No tag or banner over the door.
+  - The art agent can restyle the hall part, the clerk and the vault block (they are copies of
+    existing art).
+- **Screenshots:** `company_hall.png` (the ledger at a hall to let), and `company.png` now
+  shows the purse row.
 
 ## Notes from planning
 

@@ -17,8 +17,11 @@ the Social window (Stage 12).
 | Party | your party | `/p text` |
 | Whisper | one player, by name (the sender gets an echo) | `/w name text`, `/r text` replies to the last whisper |
 | World | everyone on the server | `/y text` |
+| Company | your company's members online (Stage 12; members' login notices too) | `/c text`, or Company picked (`/g` stays free for Stage 13) |
 | System | from the server: joins, invites, duel results | — |
 
+- **Company tags:** a player in a company shows as `<TAG> Name` in every channel (the server sends
+  the tag with each line), on their nameplate and in `/who`.
 - **Opening chat:** Enter opens the box, `/` opens it with a slash. `/help` lists the commands.
   While you type, game keys are off.
 - **Cleaning.** The server cleans every message (`sanitizeChat`):
@@ -72,11 +75,11 @@ an ignore list, up to 100 names each (`kMaxFriends`, `kMaxIgnores`), saved in th
 
 Stage 12 (milestone 2). `/who` lists the players online, by name, at most 50 lines (and how many
 matched): name, level, class and **where** they are: a dungeon's name, the town they're in
-(within 64 m of its centre), or else the biome. A company tag will show before the name
-(milestone 7).
+(within 64 m of its centre), or else the biome. A company tag shows before the name.
 
 - **Filters:** each word of `/who` is a level (`12`), a level range (`10-15`), a class (its id or
-  name: `mage`, `Guardian`) or else part of a name (any case). `/who` alone lists everyone.
+  name: `mage`, `Guardian`), a company tag in angle brackets (`<lamp>`, any case) or else part
+  of a name (any case). `/who` alone lists everyone.
 - **The wire:** action `WhoQuery` (132; strs: name part, class id, company tag; ints: lowest and
   highest level, 0 = any) and the answer `WhoList` (80).
 - **Rate limit:** one query a second per player; sooner is refused ("Wait a moment before asking
@@ -151,9 +154,9 @@ mailbox going, closes it, as do Esc and the close button (`screens/mail.json`,
 
 ## Companies
 
-Stage 12 (milestone 5: chartering, invites, leaving, removing and disbanding; ranks and their
-permissions, company chat, tags, the company window, halls and the vault follow in milestones
-6-10). A company is a lasting player organisation (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`).
+Stage 12 (milestone 5: chartering, invites, leaving, removing and disbanding; milestone 6: ranks
+and their permissions, promotion, leadership and notes; milestone 7: company chat, tags and the
+message of the day; the company window, halls and the vault follow in milestones 8-10). A company is a lasting player organisation (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`).
 
 - **Chartering:** at a registrar: a guildmaster (adventurers' guilds and hold halls). "I'd like
   to charter a company", then "Let me fill in the charter" (the dialogue's `charter` action,
@@ -165,24 +168,110 @@ permissions, company chat, tags, the company window, halls and the vault follow 
   without regard to case ("There is already a company called ...", "... already uses the tag
   ...").
 - **Membership:** one company per account, up to `companies.max_members` (100). The founder is its
-  **Leader**; newcomers join as **Initiates** (above them: Members and Officers, milestone 6).
-- **Invites:** Officers and the Leader invite someone online with no company (`/company invite
-  name`); the invite prompt (Join / Decline, or `/company accept`, `/company decline`) lasts 60
+  **Leader**; newcomers join as **Initiates**.
+- **Invites:** a rank with `invite` (Officers and the Leader) invites someone online with no
+  company (`/company invite name`); the invite prompt (Join / Decline, or `/company accept`, `/company decline`) lasts 60
   seconds. Someone who ignores you declines at once, as for parties. Members hear "X joined the
   company."
-- **Leaving and removing:** anyone may `/company leave`; Officers and the Leader remove a lower
+- **Leaving and removing:** anyone may `/company leave`; a rank with `kick` removes a lower
   rank (`/company kick name`; they hear "You were removed from ..."). When the Leader leaves,
   the longest-serving Officer leads, else the longest-serving member; the last one out ends the
   company, and its name and tag are free again.
 - **Disbanding:** the Leader's `/company disband` (asks first) ends it for everyone.
-- **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online.
+- **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online, notes.
+- **Company chat:** `/c text` reaches the members online (those who ignore you excepted), in
+  green with `[Company]`. When a member logs in, the others online hear "X is online." there
+  (friends already heard it as a friend).
+- **Tags:** `<TAG>` before the name in chat, on nameplates (it rides on the player's appearance,
+  resent to everyone nearby when they join or leave a company) and in `/who`.
+- **The message of the day:** up to 200 bytes, set by a rank with `motd` (`/company motd text`;
+  no text clears it). Members online hear it when it changes ("<TAG> Message of the day (X):
+  ..."), everyone hears it at login, and the roster shows it. It is saved with the company.
+  An action's strings hold 64 bytes, so the client sends it in up to four pieces, joined in
+  order by the server.
+
+### Ranks and permissions
+
+Leader, Officer, Member, Initiate, highest first. `game.json` `companies.ranks` says what Officers,
+Members and Initiates may do; the Leader may do everything (its row is refused):
+
+| Permission | Officer | Member | Initiate | Means |
+|---|---|---|---|---|
+| `invite` | yes | | | invite players in |
+| `kick` | yes | | | remove a lower rank |
+| `promote` | yes | | | promote or demote a lower rank, never to your own rank |
+| `motd` | yes | | | set the message of the day (milestone 7) |
+| `notes` | yes | | | set a lower rank's note |
+| `hall` | | | | lease or give up the hall (milestone 9; the Leader only, by default) |
+| `withdraw_gold`, `withdraw_items` | -1 | 200, 5 | 0, 0 | from the vault, per real day; -1 = no limit (milestone 10) |
+
+- **Promoting and demoting:** one rank at a time (`/company promote name`, `/company demote
+  name`), only for a lower rank than yours, and never up to your own. Officer is as high as a
+  promotion goes. Everyone online hears "X promoted Y to Member."
+- **Handing on leadership:** the Leader's `/company lead name` (asks first) makes them the
+  Leader; the old one becomes an Officer.
+- **Succession:** when the Leader leaves, the longest-serving Officer leads, else the
+  longest-serving member.
+- **Notes:** a line (60 bytes) on each member: your own (`/company note text`; empty clears it),
+  or a lower rank's with `notes` (`/company setnote name text`). Shown in the roster.
 - **The wire:** `CompanyState` (83: your company and roster, or the charter form), `CompanyInvite`
-  (84), actions `CompanyCharter` .. `CompanyDisband` (137-142)
+  (84), actions `CompanyCharter` .. `CompanyMotd` (137-147)
   ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). Saved in `companies` and `company_members`
   (schema v10) with the character rows in one transaction, so a charter and its fee go together.
 
-`company_charter.png` and `company_invite.png` show the form and the prompt
-([GAME_UI.md](GAME_UI.md)).
+### The company window
+
+Stage 12 milestone 8 (`company.json`, `ui/CompanyUi.cpp`). **G** opens it (Esc or its close button
+shuts it).
+
+- **Top:** the company's name and tag, and the message of the day on parchment.
+- **Roster:** online members first, then by rank and time served: name (grey offline), rank (the
+  Leader in gold), level or "offline", days since joining ("new" on the first day), note. **Show
+  offline** lists those offline too.
+- **Manage** (or right click a row) opens a menu of what you may do to that member, from the rank
+  table: Whisper and Invite to party (online), Promote and Demote (a lower rank, with `promote`),
+  Set note (yours always; a lower rank's with `notes`), Make leader (the Leader; asks first) and
+  Remove (a lower rank, with `kick`; asks first).
+- **The text box** invites a name (with `invite`). Set note and **Set message** (with `motd`)
+  reuse it: the button becomes Save note or Set message, with Cancel; an empty message clears it.
+- **Leave** (asks first) and **Disband** (the Leader; asks first).
+- Outside a company it says how to get into one: a guildmaster's charter, or an invite.
+
+The client only offers what the rank table allows; the server checks every action again.
+
+`company_charter.png`, `company_invite.png` and `company.png` show the form, the prompt and the
+window ([GAME_UI.md](GAME_UI.md)).
+
+### Company halls
+
+Stage 12 milestone 9 (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`, `company_hall.json`).
+
+- **The purse.** Every company has one. Any member pays gold in: **Pay in** in the company
+  window, or `/company deposit 250`. It comes out of their own gold in the same save. Taking
+  gold out comes with the vault (milestone 10). A purse holds up to 2,000,000,000 gold.
+- **Halls.** A `company_hall` town part stands in the guild quarter: one in every walled town,
+  two in every city. Inside are a **Hall Clerk** (`hall_clerk`), the long table and the
+  `company_vault` block that milestone 10 opens. A hall is named by its clerk's post, so the
+  day and night clerks let the same hall. It shows as "Company hall, <town>".
+- **The ledger.** Ask the clerk to "Show me the ledger" (the dialogue's `hall` answer). Its
+  window shows the hall's name, whether it is to let, yours, or let to another company, the
+  terms, your company's purse, and **Lease it** with what stops you if anything does. Walk more
+  than 8 m away, or press Esc, to close it.
+- **Leasing.** A rank with `hall` in the rank table leases a free hall. In the shipped table that
+  is only the Leader. One hall per company. `game.json` `companies.hall_down` (500 gold) comes out of the
+  purse and pays the first `rent_days` (7 real days).
+- **Rent.** Then `hall_rent` (100 gold) comes out of the purse every `rent_days`. The server
+  checks once a minute and catches up on any periods it missed while down, and members online
+  hear about each payment. When the purse can't pay, the lease lapses: the hall is free again
+  and members are told. A rank with `hall` can also **Give up hall** (or `/company release`);
+  nothing is refunded.
+- **The company window** shows the purse, the hall and when rent is next due. `/company` lists
+  them too.
+
+The hall is not yet a private place: anyone can walk in. Milestone 10 makes the vault in it the
+company's.
+
+`company_hall.png` shows the ledger at a hall to let, and `company.png` the purse and hall row.
 
 ## Parties
 
@@ -357,6 +446,25 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 9: `CompanyState`'s purse, hall and ledger fields (a round trip; a purse or hall
+without a company refused), `rent_days` out of range refused; over ENet (port 27322) the clerk's
+ledger and its terms, paying in (none, too much, outside a company), the rank table refusing an
+Initiate, leasing (an empty purse, a second hall, a stranger seeing whose it is), a restart
+keeping the purse and lease, rent paid and then a lapse when the purse is short, and giving a
+hall up. `test_towns` checks for a hall in every walled town and two in every city, each with
+its clerk, and that the vault block exists.
+Milestone 8: the window is client UI over milestones 5-7's actions (no new wire or server
+code); `company.png` shows it, and the screen tests load `company.json`.
+Milestone 7: the `Company` channel, the tag in `ChatMessage`, `EntityAppearance` and
+`CompanyState`'s message of the day (round trips, a client refused on System); over ENet (port
+27321) company chat reaching members only, the refusal outside a company, tags in say, on
+nameplates (and off again after leaving) and in `/who` filtered by tag, the message of the day
+(the rank table, too long, one in pieces, heard by members), and after a restart the message at
+login and a member's login notice.
+Milestone 6: the rank table from `game.json` (defaults, a change, a refused leader row and limit);
+over ENet (port 27320) promoting and demoting within the rules, the table refusing an Initiate,
+notes (own, a lower rank's, too long), handing on leadership, a restart keeping ranks and notes,
+and an Officer succeeding ahead of an Initiate.
 Milestone 4: sending refused with no mailbox near, taking refused when it's gone (reading still
 works); `test_towns.cpp` finds one mailbox near the arrival spot in every town type.
 

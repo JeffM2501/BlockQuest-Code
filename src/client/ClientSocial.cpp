@@ -35,6 +35,7 @@ ImU32 channelColor(net::ChatChannel c)
         case net::ChatChannel::Whisper: return IM_COL32(240, 140, 230, 255);
         case net::ChatChannel::World: return IM_COL32(255, 200, 120, 255);
         case net::ChatChannel::System: return IM_COL32(255, 235, 110, 255);
+        case net::ChatChannel::Company: return IM_COL32(130, 220, 140, 255);
     }
     return IM_COL32_WHITE;
 }
@@ -56,9 +57,9 @@ std::string goldText(u64 g) { return std::to_string(g) + " g"; }
 
 // ---- messages ---------------------------------------------------------------------------------
 
-void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text)
+void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag)
 {
-    m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text)});
+    m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text), std::move(tag)});
     while (m_game.chat.size() > kChatHistory) m_game.chat.pop_front();
     m_game.chatScroll = true;
     m_game.chatActiveAt = m_frameTime; // a new line opens the chat again
@@ -84,7 +85,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     g.yells.push_back({m->fromEntity, m->text, m_frameTime + 6.0});
                     while (g.yells.size() > 6) g.yells.pop_front();
                 }
-                addChatLine(m->channel, m->from, m->to, m->text);
+                addChatLine(m->channel, m->from, m->to, m->text, m->tag);
             }
             return true;
         case net::MessageType::PartyState:
@@ -98,6 +99,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             if (auto m = net::decodeCompanyState(p))
             {
                 if (m->registrar != g.company.registrar) g.charterHidden = 0; // a new form opens
+                if (m->clerk != g.company.clerk) g.hallHidden = 0;            // a new hall ledger
                 g.company = std::move(*m);
             }
             return true;
@@ -334,8 +336,8 @@ void ClientApp::runChatLine(const std::string& raw)
     };
     if (line[0] != '/')
     {
-        static constexpr net::ChatChannel kDefault[] = {net::ChatChannel::Say, net::ChatChannel::Party, net::ChatChannel::World};
-        say(kDefault[std::clamp(m_game.chatChannel, 0, 2)], line);
+        static constexpr net::ChatChannel kDefault[] = {net::ChatChannel::Say, net::ChatChannel::Party, net::ChatChannel::World, net::ChatChannel::Company};
+        say(kDefault[std::clamp(m_game.chatChannel, 0, 3)], line);
         return;
     }
     auto [cmd, rest] = splitFirst(line.substr(1));
@@ -346,6 +348,7 @@ void ClientApp::runChatLine(const std::string& raw)
     const auto [arg, tail] = splitFirst(rest);
     if (cmd == "s" || cmd == "say") say(net::ChatChannel::Say, rest);
     else if (cmd == "p" || cmd == "party") say(net::ChatChannel::Party, rest);
+    else if (cmd == "c") say(net::ChatChannel::Company, rest); // Stage 12 (/g waits for Stage 13)
     else if (cmd == "y" || cmd == "world") say(net::ChatChannel::World, rest);
     else if (cmd == "w" || cmd == "whisper" || cmd == "tell") say(net::ChatChannel::Whisper, tail, arg);
     else if (cmd == "r" || cmd == "reply")
@@ -409,12 +412,14 @@ void ClientApp::runChatLine(const std::string& raw)
     else if (cmd == "help" || cmd == "?")
     {
         for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
-                 "/s say (30 m)   /p party   /y world   /w name text   /r reply",
+                 "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
                  "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
                  "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
-                 "/who [name part] [class] [level or 10-15]   O: the Social window   /mail: your mailbox",
-                 "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband"})
+                 "/who [name part] [class] [level or 10-15] [<TAG>]   O: the Social window   /mail: your mailbox",
+                 "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband",
+                 "/company promote name   /company demote name   /company lead name   /company note text   /company setnote name text",
+                 "/company motd text (the message of the day; no text clears it)"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

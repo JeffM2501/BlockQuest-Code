@@ -262,8 +262,10 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     const auto& known = f.character()->abilities;
     CHECK(std::find(known.begin(), known.end(), ItemDatabase::hashId("cleave")) != known.end());
     CHECK(std::find(known.begin(), known.end(), ItemDatabase::hashId("strike")) != known.end());
-    CHECK((*f.actionBar())[0] == BarSlot{BarKind::Ability, "strike"});
+    // Auto Attack first (it does the basic attacks, which get no button of their own), then skills.
+    CHECK((*f.actionBar())[0] == BarSlot{BarKind::Action, "attack"});
     CHECK((*f.actionBar())[1] == BarSlot{BarKind::Ability, "cleave"});
+    CHECK(std::find(f.actionBar()->begin(), f.actionBar()->end(), BarSlot{BarKind::Ability, "strike"}) == f.actionBar()->end());
 
     // A training dummy in front of the fighter.
     const net::NetId dummy = h.server->spawnCreature("training_dummy", f.position() + glm::vec3(0.0f, 0.3f, -2.0f), 3.14159f);

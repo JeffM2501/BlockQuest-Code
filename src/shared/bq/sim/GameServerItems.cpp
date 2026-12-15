@@ -508,6 +508,14 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::CompanyLeave:
         case net::ActionKind::CompanyKick:
         case net::ActionKind::CompanyDisband:
+        case net::ActionKind::CompanyPromote:
+        case net::ActionKind::CompanyDemote:
+        case net::ActionKind::CompanyLead:
+        case net::ActionKind::CompanyNote:
+        case net::ActionKind::CompanyMotd:
+        case net::ActionKind::CompanyDeposit:
+        case net::ActionKind::CompanyLease:
+        case net::ActionKind::CompanyRelease:
             return runCompanyAction(p, a);
         case net::ActionKind::TradeRequest:
         case net::ActionKind::TradeRespond:
@@ -613,6 +621,7 @@ void GameServer::syncPlayerItems(Player& p)
 
         auto look = net::appearanceOf(p.id, p.inv, playerGlow(p.inv, db), static_cast<f32>(p.stats["light_radius"]));
         look.look = p.look;
+        if (const persist::CompanyRecord* c = companyOf(p.account)) look.tag = c->tag; // Stage 12: on the nameplate
         if (look != p.appearanceData || p.appearance.empty())
         {
             p.appearanceData = std::move(look);

@@ -188,6 +188,12 @@ private:
     // Stage 4 combat (ClientCombat.cpp).
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
     void castAbility(const AbilityDef& a);
+    // Auto attack (WoW-style): the weapon's basic attack at the current target, again whenever it's
+    // ready and in range, until toggled off, the target changes or dies.
+    void toggleAutoAttack();
+    void startAutoAttack(net::NetId target);
+    void updateAutoAttack(double now);
+    bool isHostile(net::NetId id) const; // a living creature that isn't townsfolk
     void updateSoftTarget();
     void updateHover();
     void cycleTarget();               // Tab: next enemy in front of you, nearest first
@@ -262,7 +268,8 @@ private:
     void openMailbox(const glm::ivec3& cell);
     void closeMailWindow();
     void onMailSent(); // the MailSend went through: clear the form
-    void bindCompanyUi(); // Stage 12: the charter form and company invites (ui/CompanyUi.cpp)
+    void bindCompanyUi();
+    void updateCompanyWindow(); // milestone 8: the company window (G) // Stage 12: the charter form and company invites (ui/CompanyUi.cpp)
     void updateCompanyUi();
     void companyCommand(const std::string& args); // "/company ..."
     void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
@@ -297,7 +304,7 @@ private:
     void sendTradeOffer();
     void runChatLine(const std::string& line);
     bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
-    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
+    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {});
     // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
     void initAudio();
     void shutdownAudio();
@@ -496,7 +503,11 @@ private:
         bool holdingUse = false;          // E (or a bar key bound to Interact) held
         int heldBarKey = 0;               // that bar key, released = stop gathering
         std::optional<ActionBar> bar;     // from the server (ActionBarState)
-        std::string armedItem;            // placeable armed from the bar: left click places, right click / Esc cancels
+        std::string armedItem;            // placeable armed from the crafting menu: left click places, right click / Esc cancels
+        bool showBuild = false;           // the crafting menu on the right is open
+        bool autoAttack = false;          // Auto Attack is on (against autoAttackTarget)
+        net::NetId autoAttackTarget = 0;
+        double autoAttackNext = 0.0;      // earliest next swing request (throttle)
         bool showActions = false;         // Actions window (K)
         // Crafting selections.
         std::string partId, materialId, gearId;
@@ -532,7 +543,7 @@ private:
         // cursor glows, a loot block glows, a harvestable block gets the wire cube. At most one.
         net::NetId hoverMob = 0;
         std::optional<glm::ivec3> hoverLoot, hoverHarvest;
-        net::NetId currentTarget = 0;  // selected: click, Tab, or the first thing you hit (Esc clears)
+        net::NetId currentTarget = 0;  // selected: left click, Tab, or right click an enemy (Esc clears)
         struct Dps { double start = 0.0, last = 0.0, total = 0.0; };
         std::unordered_map<net::NetId, Dps> dps; // your damage per target (training dummies)
         bool showCharacter = false;
@@ -555,11 +566,11 @@ private:
         struct PathView { std::vector<glm::vec3> points; double until = 0.0; };
         std::unordered_map<net::NetId, PathView> debugPaths;
         // Stage 6A social and economy.
-        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text; };
+        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text, tag; }; // tag: the sender's company (Stage 12)
         std::deque<ChatLine> chat;
         bool chatScroll = false;          // a new line arrived: the chat list scrolls to the end
         double chatActiveAt = 0.0;        // last new line, typing or hover: the chat collapses some time after
-        int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world
+        int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world, 3 company
         std::string replyTo;              // last whisper from (/r)
         std::optional<net::PartyState> party;
         std::string partyInvite;          // inviter, empty = none
@@ -612,8 +623,12 @@ private:
         u32 mailSendRequest = 0;          // the MailSend waiting for its answer
         net::CompanyState company;        // Stage 12: your company (id 0: none), or a registrar's charter form
         net::NetId charterHidden = 0;     // the registrar whose charter form was closed (it stays shut)
+        net::NetId hallHidden = 0;        // milestone 9: likewise the Hall Clerk whose ledger was closed
         std::optional<net::CompanyInvite> companyInvite; // waiting for an answer
         double companyInviteAt = 0.0;
+        bool showCompany = false;         // milestone 8: the company window (G)
+        // Its text box: invite a name (empty), or a note for this member ("note:Name"), or the message of the day ("motd").
+        std::string companyEdit;
         std::string questSel;             // selected in the log
     } m_game;
 

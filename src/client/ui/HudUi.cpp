@@ -53,6 +53,11 @@ void ClientApp::bindHud()
         if (ui::Node* b = root->find("menu.crafting")) b->onClick = toggle(m_game.showCrafting);
         if (ui::Node* b = root->find("menu.character")) b->onClick = toggle(m_game.showCharacter);
         if (ui::Node* b = root->find("menu.actions")) b->onClick = toggle(m_game.showActions);
+        if (ui::Node* b = root->find("build.toggle")) b->onClick = [this]
+        {
+            m_game.showBuild = !m_game.showBuild;
+            if (!m_game.showBuild) m_game.armedItem.clear();
+        };
         if (ui::Node* bar = root->find("actionbar"))
         {
             bar->userText.clear();
@@ -84,8 +89,9 @@ void ClientApp::bindHud()
                     {
                         const auto* st = std::get_if<ItemStack>(&m_game.inv.at(std::stoi(what)));
                         const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
-                        if (d && (d->category == ItemCategory::Prop || d->consumable)) setBarSlot(i, BarKind::Item, d->id);
-                        else toast("Only placeable items and consumables go on the action bar", true);
+                        if (d && d->consumable) setBarSlot(i, BarKind::Item, d->id);
+                        else if (d && d->category == ItemCategory::Prop) toast("Place stations from the crafting menu on the right (B)", true);
+                        else toast("Only consumables go on the action bar", true);
                     }
                 };
                 bar->add(std::move(s));
@@ -330,6 +336,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
                     usable = def && (def->gather || def->loot);
                 }
                 else if (slot.id == "pickup") usable = tg.has_value();
+                else if (slot.id == "attack") usable = isHostile(m_game.currentTarget) || isHostile(m_game.softTarget);
                 else if (slot.id == "fly") usable = m_net.welcome() && m_net.welcome()->allowFly;
             }
             else if (slot.kind == BarKind::Item)
@@ -389,7 +396,8 @@ void ClientApp::updateHud(const FrameView& view, double t)
             sn.badge = kBarKeys[i];
             sn.corner = corner;
             sn.cooldown = cd;
-            sn.checked = slot.kind == BarKind::Item && m_game.armedItem == slot.id;
+            sn.checked = (slot.kind == BarKind::Item && m_game.armedItem == slot.id) ||
+                (slot.kind == BarKind::Action && slot.id == "attack" && m_game.autoAttack && std::fmod(now, 0.8) < 0.55); // pulses while on
             sn.tooltipLines = name.empty() ? std::function<std::vector<std::string>()>{} : [name, desc]
             {
                 std::vector<std::string> l{name};
@@ -405,6 +413,57 @@ void ClientApp::updateHud(const FrameView& view, double t)
                 return l;
             };
         }
+
+    // ---- crafting menu (right): the placeable stations you carry, and Pick Up ----
+    if (ui::Node* list = root->find("build.list"))
+    {
+        list->visible = m_game.showBuild && m_game.haveInventory;
+        if (ui::Node* tb = root->find("build.toggle")) tb->checked = m_game.showBuild;
+        if (list->visible)
+        {
+            std::vector<std::pair<const StackItemDef*, u32>> props;
+            for (int i = 0; i < kInventorySlots; ++i)
+                if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)))
+                    if (const StackItemDef* d = m_content.items.item(st->item); d && d->category == ItemCategory::Prop)
+                    {
+                        auto it = std::find_if(props.begin(), props.end(), [&](const auto& pr)
+                        { return pr.first == d; });
+                        if (it == props.end()) props.emplace_back(d, st->count);
+                        else it->second += st->count;
+                    }
+            std::string key = m_game.armedItem + "|";
+            for (const auto& [d, n] : props) key += d->id + ":" + std::to_string(n) + ",";
+            if (uih::changed(*list, key))
+            {
+                for (const auto& [d, n] : props)
+                {
+                    auto ps = uih::node(ui::NodeType::Slot, "slot");
+                    ps->size = {44, 44};
+                    ps->icon = d->icon;
+                    ps->image = itemIcon(d->id);
+                    ps->color = opaque(d->color);
+                    ps->corner = std::to_string(n);
+                    ps->checked = m_game.armedItem == d->id;
+                    const std::string id = d->id, name = d->name;
+                    ps->tooltipLines = [name]
+                    { return std::vector<std::string>{name, "Click, then left click the ground to place it (shift: keep placing).", "Right click or Esc cancels."}; };
+                    ps->onClick = [this, id]
+                    { m_game.armedItem = m_game.armedItem == id ? std::string() : id; };
+                    list->add(std::move(ps));
+                }
+                if (props.empty()) list->add(uih::label("No stations: craft a workbench, forge or campfire", "small"));
+                auto pick = uih::node(ui::NodeType::Slot, "slot");
+                pick->size = {44, 44};
+                pick->icon = "grappling-hook";
+                pick->color = 0xB07A3CFF;
+                pick->tooltipLines = []
+                { return std::vector<std::string>{"Pick Up", "Pick up the targeted station you placed (X)."}; };
+                pick->onClick = [this]
+                { pickupTarget(); };
+                list->add(std::move(pick));
+            }
+        }
+    }
 
     // ---- death ----
     m_ui.show("respawn", m_game.haveSelf && (s.state & net::kStateDead));

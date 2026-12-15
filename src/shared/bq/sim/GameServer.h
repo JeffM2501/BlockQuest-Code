@@ -178,6 +178,9 @@ public:
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    // Stage 12 milestone 9: company hall rent falls due (unix seconds; tests pass a later time). A
+    // company whose purse can't pay loses its hall. The server runs it every minute.
+    void sweepHallRent(i64 now);
     // Stage 11 bounty boards: the current rotation, and moving to later ones (tests).
     u64 bountyRotation() const;
     void debugNextBountyRotation(u64 n = 1) { m_bountyShift += n; }
@@ -315,6 +318,8 @@ private:
         bool mailDirty = true;        // Stage 12: MailState to send (at join, when a letter arrives or changes)
         bool companyDirty = true;     // Stage 12: CompanyState to send
         net::NetId registrar = 0;     // the registrar whose charter form is open (0: none)
+        net::NetId hallClerk = 0;     // milestone 9: the Hall Clerk whose ledger is open (0: none)
+        std::string hallKey;          // and the hall it is for (the clerk's post, "x,y,z")
         i64 companyInvite = 0;        // the company of the newest pending invite
         std::string companyInviteFrom; // and who sent it (account)
         double companyInviteAt = -1.0;
@@ -476,6 +481,11 @@ private:
     void sendCompanyState(Player& p);
     std::string openCharter(Player& p, net::NetId registrar); // the dialogue's "charter" answer ("" = the form opens, else why not)
     bool registrarNear(const Player& p) const;                 // the registrar of the open charter form is still in reach
+    // Milestone 9: company halls (docs/SOCIAL.md#company-halls).
+    std::string openHall(Player& p, net::NetId clerk); // the dialogue's "hall" answer ("" = the ledger opens, else why not)
+    bool hallClerkNear(const Player& p) const;
+    std::string hallKeyOf(net::NetId npc) const;         // a clerk's hall: its post ("x,y,z"), where both shifts stand
+    std::string hallName(const std::string& key) const;  // "Company hall, <town>"
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);
@@ -826,6 +836,7 @@ private:
     std::vector<persist::CompanyOp> m_companyOps;
     i64 m_nextCompanyId = 1;
     double m_mailSweepAt = 0.0;
+    double m_rentSweepAt = 0.0;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

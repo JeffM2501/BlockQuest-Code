@@ -44,7 +44,11 @@ static std::vector<const AbilityDef*> barAbilities(const std::vector<const Abili
     for (const AbilityDef* a : known)
     {
         if (!a->effect.empty()) continue; // Stage 10: recall stays in the ability list (K) until the player drags it to the bar
-        if ((a->id != "shoot" && a->id != "bolt") || hasWeaponFor(inv, items, a->weapon)) out.push_back(a);
+        // The basic attacks (strike, shoot, bolt) are what Auto Attack does: no buttons of their own.
+        if (a->id == "strike" || a->id == "shoot" || a->id == "bolt") continue;
+        (void)inv;
+        (void)items;
+        out.push_back(a);
     }
     return out;
 }
@@ -240,6 +244,7 @@ void GameServer::loadCharacter(Player& p)
     p.level = std::clamp(p.level, 1, cdb.progression().levelCap);
     recomputeKnown(p);
     p.bar = bar ? *bar : defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
+    ensureAutoAttack(p.bar); // bars saved before Auto Attack existed get it (placeables on them loaded as empty)
     p.inv.markAllDirty();
     if (!p.look && !m_content.appearance.empty())
         p.look = m_content.appearance.randomLook("humanoid", model::hashAppearanceId(p.account));

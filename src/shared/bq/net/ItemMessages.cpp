@@ -210,6 +210,14 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyLeave: return "company_leave";
         case ActionKind::CompanyKick: return "company_kick";
         case ActionKind::CompanyDisband: return "company_disband";
+        case ActionKind::CompanyPromote: return "company_promote";
+        case ActionKind::CompanyDemote: return "company_demote";
+        case ActionKind::CompanyLead: return "company_lead";
+        case ActionKind::CompanyNote: return "company_note";
+        case ActionKind::CompanyMotd: return "company_motd";
+        case ActionKind::CompanyDeposit: return "company_deposit";
+        case ActionKind::CompanyLease: return "company_lease";
+        case ActionKind::CompanyRelease: return "company_release";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";
@@ -478,6 +486,7 @@ Packet encode(const EntityAppearance& m)
         w.u32v(l.mainHand);
         w.u32v(l.offHand);
     }
+    w.str(m.tag.substr(0, 4));
     return p;
 }
 
@@ -542,7 +551,8 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
         l.offHand = r->u32v();
         m.look = l;
     }
-    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius)) return std::nullopt;
+    m.tag = r->str();
+    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4) return std::nullopt;
     return m;
 }
 

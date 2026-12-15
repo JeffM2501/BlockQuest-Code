@@ -140,6 +140,19 @@ CREATE TABLE IF NOT EXISTS company_members (
 CREATE INDEX IF NOT EXISTS company_members_company ON company_members(company);
 )SQL";
 
+// Stage 12 milestone 9: the company purse and its leased hall.
+constexpr const char* kSchemaV12 = R"SQL(
+ALTER TABLE companies ADD COLUMN gold INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE companies ADD COLUMN hall TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN hall_leased INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE companies ADD COLUMN hall_paid_until INTEGER NOT NULL DEFAULT 0;
+)SQL";
+
+// Stage 12 milestone 6: a note on each member.
+constexpr const char* kSchemaV11 = R"SQL(
+ALTER TABLE company_members ADD COLUMN note TEXT NOT NULL DEFAULT '';
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -288,6 +301,22 @@ bool migrate(Database& db)
     if (v < 8 && !db.exec(kSchemaV8)) return false; // Stage 12: friends and ignores
     if (v < 9 && !db.exec(kSchemaV9)) return false; // Stage 12: mail
     if (v < 10 && !db.exec(kSchemaV10)) return false; // Stage 12: companies
+    if (v < 11) // Stage 12: member notes (only if missing: a file stepped back by hand may have it)
+    {
+        bool hasNote = false;
+        auto cols = db.prepare("PRAGMA table_info(company_members);");
+        while (cols.step())
+            if (cols.getText(1) == "note") hasNote = true;
+        if (!hasNote && !db.exec(kSchemaV11)) return false;
+    }
+    if (v < 12) // Stage 12: the company purse and hall (only if missing, as for v11)
+    {
+        bool hasGold = false;
+        auto cols = db.prepare("PRAGMA table_info(companies);");
+        while (cols.step())
+            if (cols.getText(1) == "gold") hasGold = true;
+        if (!hasGold && !db.exec(kSchemaV12)) return false;
+    }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -560,9 +589,9 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     {
         auto delMembers = db.prepare("DELETE FROM company_members WHERE company = ?1;");
         auto delCompany = db.prepare("DELETE FROM companies WHERE id = ?1;");
-        auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd) VALUES (?1, ?2, ?3, ?4, ?5) "
-                                     "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5;");
-        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+        auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd, gold, hall, hall_leased, hall_paid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
+                                     "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5, gold = ?6, hall = ?7, hall_leased = ?8, hall_paid_until = ?9;");
+        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
         for (const CompanyOp& op : companies)
         {
             const CompanyRecord& c = op.rec;
@@ -577,13 +606,13 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
                 continue;
             }
             putCompany.reset();
-            putCompany.bind(1, c.id).bind(2, c.name).bind(3, c.tag).bind(4, c.founded).bind(5, c.motd);
+            putCompany.bind(1, c.id).bind(2, c.name).bind(3, c.tag).bind(4, c.founded).bind(5, c.motd).bind(6, static_cast<i64>(c.gold)).bind(7, c.hall).bind(8, c.hallLeased).bind(9, c.hallPaidUntil);
             if (!putCompany.run()) return false;
             for (size_t i = 0; i < c.members.size(); ++i)
             {
                 const auto& m = c.members[i];
                 putMember.reset();
-                putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i));
+                putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i)).bind(7, m.note);
                 if (!putMember.run()) return false;
             }
         }
@@ -594,7 +623,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
 std::vector<CompanyRecord> loadCompanies(Database& db)
 {
     std::vector<CompanyRecord> out;
-    auto s = db.prepare("SELECT id, name, tag, founded, motd FROM companies ORDER BY id;");
+    auto s = db.prepare("SELECT id, name, tag, founded, motd, gold, hall, hall_leased, hall_paid_until FROM companies ORDER BY id;");
     while (s.step())
     {
         CompanyRecord c;
@@ -603,16 +632,20 @@ std::vector<CompanyRecord> loadCompanies(Database& db)
         c.tag = s.getText(2);
         c.founded = s.getInt(3);
         c.motd = s.getText(4);
+        c.gold = static_cast<u64>(std::max<i64>(0, s.getInt(5)));
+        c.hall = s.getText(6);
+        c.hallLeased = s.getInt(7);
+        c.hallPaidUntil = s.getInt(8);
         out.push_back(std::move(c));
     }
-    auto m = db.prepare("SELECT company, account, name, rank, joined FROM company_members ORDER BY company, seq;");
+    auto m = db.prepare("SELECT company, account, name, rank, joined, note FROM company_members ORDER BY company, seq;");
     size_t at = 0;
     while (m.step())
     {
         const i64 id = m.getInt(0);
         while (at < out.size() && out[at].id < id) ++at;
         if (at == out.size() || out[at].id != id) continue; // an orphan row
-        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4)});
+        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4), m.getText(5)});
     }
     return out;
 }

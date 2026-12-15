@@ -243,9 +243,9 @@ void ClientApp::castAbility(const AbilityDef& a)
     r.viewTick = viewTick();
     r.origin = cameraPosition();
     r.dir = aimDirection();
-    // Soft lock: the entity under the cursor if it's the right kind for this ability, else the
-    // current target - then aim at it, so the server's cone check passes even though the cursor is
-    // elsewhere (range and line of sight are still the server's call).
+    // WoW-style: the current target if it's the right kind for this ability and in range - aimed
+    // at, so the server's cone check passes wherever the cursor is - else the entity under the
+    // cursor (selected, when nothing suitable is). Range and line of sight are the server's call.
     const bool wantEnemy = a.targets == TargetFilter::Enemy;
     auto fits = [&](net::NetId id) -> const sim::RemoteEntity*
     {
@@ -253,21 +253,79 @@ void ClientApp::castAbility(const AbilityDef& a)
         if (it == m_remotes.entities().end() || (it->second.state & net::kStateDead)) return nullptr;
         return (it->second.kind == net::EntityKind::Creature) == wantEnemy ? &it->second : nullptr;
     };
-    if (fits(m_game.softTarget))
+    const sim::RemoteEntity* current = fits(m_game.currentTarget);
+    if (current && glm::length(entityCentre(*current) - eyePosition()) <= static_cast<float>(a.range) + 2.0f)
+    {
+        r.hint = m_game.currentTarget;
+        if (a.kind != AbilityKind::GroundAoe && a.kind != AbilityKind::Dash) r.dir = glm::normalize(entityCentre(*current) - r.origin);
+    }
+    else if (fits(m_game.softTarget))
     {
         r.hint = m_game.softTarget;
-        if (wantEnemy) m_game.currentTarget = m_game.softTarget;
-    }
-    else if (const sim::RemoteEntity* t = fits(m_game.currentTarget))
-    {
-        const glm::vec3 c = entityCentre(*t);
-        if (glm::length(c - eyePosition()) <= static_cast<float>(a.range) + 2.0f)
-        {
-            r.hint = m_game.currentTarget;
-            if (a.kind != AbilityKind::GroundAoe && a.kind != AbilityKind::Dash) r.dir = glm::normalize(c - r.origin);
-        }
+        if (wantEnemy && !current) m_game.currentTarget = m_game.softTarget;
     }
     m_net.send(net::Channel::Control, net::encode(r), true);
+}
+
+bool ClientApp::isHostile(net::NetId id) const
+{
+    const auto it = m_remotes.entities().find(id);
+    if (!id || it == m_remotes.entities().end() || it->second.kind != net::EntityKind::Creature || (it->second.state & net::kStateDead)) return false;
+    const CreatureDef* d = m_content.combat.creatureByHash(it->second.archetype);
+    return d && !d->npc;
+}
+
+void ClientApp::startAutoAttack(net::NetId target)
+{
+    m_game.currentTarget = target;
+    m_game.autoAttack = true;
+    m_game.autoAttackTarget = target;
+}
+
+void ClientApp::toggleAutoAttack()
+{
+    if (m_game.autoAttack)
+    {
+        m_game.autoAttack = false;
+        return;
+    }
+    // No enemy selected: the one under the cursor, else the nearest in front (as Tab).
+    if (!isHostile(m_game.currentTarget))
+    {
+        if (isHostile(m_game.softTarget)) m_game.currentTarget = m_game.softTarget;
+        else cycleTarget();
+    }
+    if (!isHostile(m_game.currentTarget))
+    {
+        toast("No enemy to attack", true);
+        return;
+    }
+    startAutoAttack(m_game.currentTarget);
+}
+
+void ClientApp::updateAutoAttack(double now)
+{
+    auto& g = m_game;
+    if (!g.autoAttack) return;
+    // It stops when the target changes, dies or goes, or when you die.
+    if (g.currentTarget != g.autoAttackTarget || !isHostile(g.autoAttackTarget) || (g.self.state & net::kStateDead) || !m_online)
+    {
+        g.autoAttack = false;
+        return;
+    }
+    if (now < g.autoAttackNext || g.cast) return;
+    const AbilityDef* basic = m_content.combat.ability(basicAttackFor(g.inv, m_content.items));
+    if (!basic || abilityCooldownLeft(*basic) > 0.0) return;
+    const sim::RemoteEntity& t = m_remotes.entities().at(g.autoAttackTarget);
+    if (glm::length(entityCentre(t) - eyePosition()) > static_cast<float>(basic->range) + 1.5f) return; // out of range: wait
+    if (basic->cost > 0.0)
+    {
+        const double have = basic->resource == ResourceKind::Mana ? g.self.mana : basic->resource == ResourceKind::Stamina ? g.self.stamina :
+                                                                                                                             1e9;
+        if (have + 1e-6 < basic->cost) return; // wait for the resource rather than spam refusals
+    }
+    castAbility(*basic);
+    g.autoAttackNext = now + 0.25; // the server's cooldown answer arrives before the next try
 }
 
 glm::vec3 ClientApp::entityCentre(const sim::RemoteEntity& e) const

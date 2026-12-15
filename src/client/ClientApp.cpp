@@ -722,6 +722,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             } // the cursor returns here
             if (ev.button.button == SDL_BUTTON_RIGHT)
             {
+                if (!m_lmbLook) m_lookTravel = 0.0f;
                 m_rmbLook = true;
                 m_yaw = cameraYaw(); // the character turns to face where the camera looks
                 m_camYawOffset = 0.0f;
@@ -736,12 +737,15 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         case SDL_EVENT_MOUSE_BUTTON_UP:
         {
-            // A left press that barely moved is a click: place the selected prop.
+            // A press that barely moved is a click: left selects (or places the armed prop), right
+            // attacks an enemy or talks to townsfolk (WoW-style).
             const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
+            const bool rclick = ev.button.button == SDL_BUTTON_RIGHT && m_rmbLook && !m_lmbLook && m_lookTravel < 6.0f;
             if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
             if (ev.button.button == SDL_BUTTON_LEFT) m_lmbLook = false;
             if (m_mouseLook && !m_lmbLook && !m_rmbLook) setMouseLook(false);
             if (click) onGameplayMouse(SDL_BUTTON_LEFT);
+            if (rclick) onGameplayMouse(SDL_BUTTON_RIGHT);
             break;
         }
         case SDL_EVENT_KEY_UP:
@@ -756,7 +760,10 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
             else if (ev.key.key == SDLK_ESCAPE && m_game.commission) m_game.commission.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_game.showSocial) m_game.showSocial = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showCompany) m_game.showCompany = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showMail) closeMailWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.company.clerk && m_game.company.clerk != m_game.hallHidden)
+                m_game.hallHidden = m_game.company.clerk;
             else if (ev.key.key == SDLK_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
                 m_game.charterHidden = m_game.company.registrar;
             else if (ev.key.key == SDLK_ESCAPE && m_game.caravan)
@@ -773,7 +780,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
             else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
-            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || (ev.key.key == SDLK_O && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
+            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
             {
                 m_map.shown = !m_map.shown; // Shift+M: the minimap
