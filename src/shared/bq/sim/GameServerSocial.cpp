@@ -677,6 +677,7 @@ net::ActionResult GameServer::runFriendAction(Player& p, const net::PlayerAction
         const std::string name = displayNameOf(key);
         list.erase(it);
         p.friendsDirty = true;
+        p.saveDirty = true;
         return done(a, friends ? name + " is no longer on your friends list" : "You are no longer ignoring " + name);
     }
     if (key == p.account) return fail(a, friends ? "You can't add yourself" : "You can't ignore yourself");
@@ -688,6 +689,7 @@ net::ActionResult GameServer::runFriendAction(Player& p, const net::PlayerAction
     list.push_back(key);
     std::erase(friends ? p.ignores : p.friends, key); // a friend isn't ignored, and the other way round
     p.friendsDirty = true;
+    p.saveDirty = true; // written at the next flush, not only at logout
     if (!friends) return done(a, "You are now ignoring " + name);
     const Player* o = playerByName(key);
     return done(a, name + " is now your friend" + (o ? " (online)" : ""));
