@@ -34,7 +34,7 @@ inline constexpr size_t kInboxMax = 50;        // letters in one mailbox
 inline constexpr u32 kMailPostage = 2;         // gold a letter ...
 inline constexpr u32 kMailPostagePerItem = 1;  // ... plus this per attachment
 
-enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4 };
+enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */ };
 const char* nameOf(ChatChannel c);
 
 // C->S (reliable).
@@ -53,6 +53,7 @@ struct ChatMessage
     std::string to;     // whisper recipient
     NetId fromEntity = 0;
     std::string text;
+    std::string tag;    // Stage 12: the sender's company tag ("" = none), <= 4
 };
 
 // S->C (reliable): your party, after every change (no members = not in a party).
@@ -147,6 +148,7 @@ inline constexpr size_t kCompanyNameMin = 3, kCompanyNameMax = 24; // letters, s
 inline constexpr size_t kCompanyTagMin = 2, kCompanyTagMax = 4;    // letters
 inline constexpr size_t kCompanyMembersMax = 500;                  // the most game.json allows
 inline constexpr size_t kCompanyNoteMax = 60;                      // a member's note, bytes
+inline constexpr size_t kCompanyMotdMax = 200;                     // the message of the day, bytes
 // The rules a name and a tag must follow ("" = fine, else why not). The server checks again,
 // and that no other company has them.
 std::string companyNameProblem(std::string_view name);
@@ -172,6 +174,7 @@ struct CompanyState
     std::vector<Member> members;              // in join order
     NetId registrar = 0;
     u32 charterCost = 0; // with the form: what a charter costs
+    std::string motd;    // milestone 7: the message of the day (<= kCompanyMotdMax)
 };
 
 // S->C (reliable): someone invites you into their company.

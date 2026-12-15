@@ -297,7 +297,7 @@ private:
     void sendTradeOffer();
     void runChatLine(const std::string& line);
     bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
-    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text);
+    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {});
     // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
     void initAudio();
     void shutdownAudio();
@@ -555,11 +555,11 @@ private:
         struct PathView { std::vector<glm::vec3> points; double until = 0.0; };
         std::unordered_map<net::NetId, PathView> debugPaths;
         // Stage 6A social and economy.
-        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text; };
+        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text, tag; }; // tag: the sender's company (Stage 12)
         std::deque<ChatLine> chat;
         bool chatScroll = false;          // a new line arrived: the chat list scrolls to the end
         double chatActiveAt = 0.0;        // last new line, typing or hover: the chat collapses some time after
-        int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world
+        int chatChannel = 0;              // default channel for plain lines: 0 say, 1 party, 2 world, 3 company
         std::string replyTo;              // last whisper from (/r)
         std::optional<net::PartyState> party;
         std::string partyInvite;          // inviter, empty = none

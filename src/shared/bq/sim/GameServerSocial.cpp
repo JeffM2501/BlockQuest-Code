@@ -106,7 +106,12 @@ std::vector<GameServer::Player*> GameServer::partyMembersNear(const Player& p, f
 void GameServer::sendChat(Player& to, net::ChatChannel ch, const std::string& from, const std::string& text, net::NetId fromEntity,
     const std::string& whisperTo)
 {
-    m_host.send(to.clientId, net::Channel::Control, net::encode(net::ChatMessage{ch, from, whisperTo, fromEntity, text}), true);
+    // Stage 12: a player's company tag rides along (fromEntity names them; system lines have none).
+    std::string tag;
+    if (fromEntity)
+        if (const Player* sender = playerByEntity(fromEntity))
+            if (const persist::CompanyRecord* c = companyOf(sender->account)) tag = c->tag;
+    m_host.send(to.clientId, net::Channel::Control, net::encode(net::ChatMessage{ch, from, whisperTo, fromEntity, text, tag}), true);
 }
 
 void GameServer::handleChat(Player& p, const net::ChatSend& m)
@@ -160,6 +165,18 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
                 if (o.party == p.party && !ignoring(o, p.account)) sendChat(o, net::ChatChannel::Party, p.name, text, p.id);
             break;
         }
+        case net::ChatChannel::Company:
+        {
+            const persist::CompanyRecord* c = companyOf(p.account);
+            if (!c)
+            {
+                systemChat(p, "You're not in a company.");
+                return;
+            }
+            for (const auto& mb : c->members)
+                if (Player* o = playerByName(mb.account); o && !ignoring(*o, p.account)) sendChat(*o, net::ChatChannel::Company, p.name, text, p.id);
+            break;
+        }
         case net::ChatChannel::Whisper:
         {
             Player* to = playerByName(m.target);
@@ -210,6 +227,14 @@ void GameServer::onSocialJoin(Player& p)
             systemChat(o, p.name + " is online.");
             o.friendsDirty = true;
         }
+    if (const persist::CompanyRecord* c = companyOf(p.account))
+    {
+        // Stage 12: the message of the day, and a notice for members (friends heard it already).
+        if (!c->motd.empty()) systemChat(p, std::format("<{}> Message of the day: {}", c->tag, c->motd));
+        for (const auto& mb : c->members)
+            if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId && std::find(o->friends.begin(), o->friends.end(), p.account) == o->friends.end())
+                sendChat(*o, net::ChatChannel::Company, {}, p.name + " is online.");
+    }
     for (auto& [id, party] : m_parties)
         if (std::find(party.members.begin(), party.members.end(), p.account) != party.members.end())
         {
@@ -764,6 +789,7 @@ net::ActionResult GameServer::runWhoQuery(Player& p, const net::PlayerAction& a)
     p.whoAt = m_now;
     const std::string name = persist::foldName(a.strAt(0));
     const std::string cls = persist::foldName(a.strAt(1));
+    const std::string tag = persist::foldName(a.strAt(2)); // Stage 12: a company tag
     const i32 lo = std::max(0, a.intAt(0)), hi = a.intAt(1) > 0 ? a.intAt(1) : 1000;
     std::vector<const Player*> found;
     for (const auto& [_, o] : m_players)
@@ -775,6 +801,11 @@ net::ActionResult GameServer::runWhoQuery(Player& p, const net::PlayerAction& a)
             if (!def || persist::foldName(def->name) != cls) continue;
         }
         if (o.level < lo || o.level > hi) continue;
+        if (!tag.empty())
+        {
+            const persist::CompanyRecord* c = companyOf(o.account);
+            if (!c || persist::foldName(c->tag) != tag) continue;
+        }
         found.push_back(&o);
     }
     std::sort(found.begin(), found.end(), [](const Player* x, const Player* y)
@@ -784,7 +815,8 @@ net::ActionResult GameServer::runWhoQuery(Player& p, const net::PlayerAction& a)
     for (const Player* o : found)
     {
         if (m.rows.size() >= net::kMaxWhoRows) break;
-        m.rows.push_back({o->name, static_cast<u8>(std::clamp(o->level, 1, 255)), o->cls, whereIs(*o), {}});
+        const persist::CompanyRecord* c = companyOf(o->account);
+        m.rows.push_back({o->name, static_cast<u8>(std::clamp(o->level, 1, 255)), o->cls, whereIs(*o), c ? c->tag : std::string()});
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
     return done(a);

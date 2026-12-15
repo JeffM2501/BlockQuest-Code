@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-6 are done; milestone 7 (company chat, tags and the message of the day) is next.
+> **In progress.** Milestones 1-7 are done; milestone 8 (the company window) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -83,7 +83,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | done |
 | 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | done |
 | 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | done |
-| 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | |
+| 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | done |
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
@@ -200,6 +200,25 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   anyone may write their own note.
 - **Tests:** a third case in `test_community.cpp` (port 27320); the milestone 5 test's
   Initiate-can't-invite message changed with the table.
+
+## Milestone 7: Company chat, tags and the message of the day
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#companies).
+
+- **Wire:** the `Company` chat channel (5); `ChatMessage`, `EntityAppearance` and `CompanyState`
+  gain a tag, a tag and the message of the day; action `CompanyMotd` (147). Still protocol v19;
+  no schema change (`companies.motd` was there from milestone 5).
+- **Server:** company chat to members online; every player's chat line carries their tag; the
+  tag joins the appearance, so a membership change resends it to everyone nearby; `/who` rows
+  carry tags and filter by one; the message of the day (rank table `motd`) heard on change and
+  at login; members hear a member's login in company chat.
+- **Client:** `/c`, Company in the chat box's channel button (green), `<TAG>` before names in
+  chat and on nameplates, `/who <tag>`, `/company motd`, the message in the roster.
+  `hud.png` now shows a tagged say and a company line.
+- **Decided here:** the message of the day is 200 bytes, more than an action string holds (64),
+  so it travels in up to four pieces; tags go in the appearance rather than the spawn so they
+  change without a respawn; a member who is also a friend hears one login notice, not two.
+- **Tests:** two cases in `test_community.cpp` (codecs; over ENet on port 27321).
 
 ## Notes from planning
 

@@ -431,8 +431,9 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             break;
         }
     m_game.chat.push_back({net::ChatChannel::System, "", "", "Welcome to BlockQuest."});
-    m_game.chat.push_back({net::ChatChannel::Say, "Watcher", "", "Hello there!"});
+    m_game.chat.push_back({net::ChatChannel::Say, "Watcher", "", "Hello there!", "LAMP"});
     m_game.chat.push_back({net::ChatChannel::Party, "Tester", "", "Ready for the crypt?"});
+    m_game.chat.push_back({net::ChatChannel::Company, "Watcher", "", "Lamps lit at the hall tonight.", "LAMP"});
     m_game.chat.push_back({net::ChatChannel::Whisper, "Watcher", "Tester", "psst"});
     net::PartyState party;
     party.partyId = 1;

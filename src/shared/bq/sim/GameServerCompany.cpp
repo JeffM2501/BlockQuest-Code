@@ -139,12 +139,16 @@ void GameServer::sendCompanyState(Player& p)
 {
     p.companyDirty = false;
     net::CompanyState s;
-    if (const persist::CompanyRecord* c = companyOf(p.account))
+    const persist::CompanyRecord* mineNow = companyOf(p.account);
+    // The tag on their nameplate goes with the appearance, rebuilt when stats are (GameServerItems).
+    if (p.appearanceData.tag != (mineNow ? mineNow->tag : std::string())) p.statsDirty = true;
+    if (const persist::CompanyRecord* c = mineNow)
     {
         const i64 now = unixNow();
         s.id = static_cast<u32>(c->id);
         s.name = c->name;
         s.tag = c->tag;
+        s.motd = c->motd;
         for (const auto& mb : c->members)
         {
             net::CompanyState::Member m;
@@ -311,6 +315,26 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             const std::string title = titled(*mine);
             disbandCompany(mine->id, title + " was disbanded by " + p.name + ".");
             return done(rid);
+        }
+        case net::ActionKind::CompanyMotd:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            if (!cfg.ranks[myRank()].motd) return fail(rid, "Your rank can't set the message of the day");
+            // Up to 200 bytes in an action's 64-byte strings: the client splits it, in order.
+            const std::string raw = a.strAt(0) + a.strAt(1) + a.strAt(2) + a.strAt(3);
+            if (raw.size() > net::kCompanyMotdMax) return fail(rid, std::format("The message of the day is at most {} letters", net::kCompanyMotdMax));
+            const std::string motd = trimmed(net::sanitizeChat(raw));
+            if (motd.size() > net::kCompanyMotdMax) return fail(rid, std::format("The message of the day is at most {} letters", net::kCompanyMotdMax));
+            mine->motd = motd;
+            for (const auto& mb : mine->members)
+                if (Player* o = playerByName(mb.account))
+                {
+                    o->companyDirty = true;
+                    if (!motd.empty()) systemChat(*o, std::format("<{}> Message of the day ({}): {}", mine->tag, p.name, motd));
+                }
+            saveCompany(*mine);
+            flushCharacters(false);
+            return done(rid, motd.empty() ? "Message of the day cleared" : "Message of the day set");
         }
         case net::ActionKind::CompanyPromote:
         case net::ActionKind::CompanyDemote:

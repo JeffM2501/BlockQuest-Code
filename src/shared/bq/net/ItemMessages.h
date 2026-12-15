@@ -125,6 +125,7 @@ enum class ActionKind : u8
     CompanyDemote = 144,  // strs: player name: one rank down (a lower rank than yours; "promote")
     CompanyLead = 145,    // strs: player name: the Leader hands on leadership and becomes an Officer
     CompanyNote = 146,    // strs: player name, note (<= 60 bytes; yours, or a lower rank's with "notes")
+    CompanyMotd = 147,    // strs: the message of the day in up to four 64-byte pieces, joined in order (<= 200 bytes, "" clears; ranks' "motd")
 };
 const char* nameOf(ActionKind k);
 
@@ -211,6 +212,7 @@ struct EntityAppearance
     f32 lightRadius = 0.0f;
     std::vector<AppearanceSlot> slots;
     std::optional<model::CharacterLook> look; // v14: player layered face/hair/accessory look
+    std::string tag; // Stage 12: a player's company tag ("" = none, <= 4), shown before the name on nameplates
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };
 

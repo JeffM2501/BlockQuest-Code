@@ -17,7 +17,7 @@ namespace bq::client
 
 namespace
 {
-const char* const kChannels[] = {"Say", "Party", "World"};
+const char* const kChannels[] = {"Say", "Party", "World", "Company"};
 
 ui::Color channelColor(net::ChatChannel c)
 {
@@ -28,6 +28,7 @@ ui::Color channelColor(net::ChatChannel c)
         case net::ChatChannel::Whisper: return 0xF08CE6FF;
         case net::ChatChannel::World: return 0xFFC878FF;
         case net::ChatChannel::System: return 0xFFEB6EFF;
+        case net::ChatChannel::Company: return 0x82DC8CFF;
     }
     return 0xFFFFFFFF;
 }
@@ -58,7 +59,7 @@ void ClientApp::bindSocialUi()
                 m_ui.setFocus(nullptr);
             };
         if (ui::Node* ch = r->find("chat.channel")) ch->onClick = [this]
-        { m_game.chatChannel = (m_game.chatChannel + 1) % 3; };
+        { m_game.chatChannel = (m_game.chatChannel + 1) % 4; };
         if (ui::Node* lines = r->find("chat.lines"))
         {
             lines->userText.clear();
@@ -150,7 +151,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
     // ---- chat ----
     if (ui::Node* r = m_ui.screen("chat"))
     {
-        if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 2)];
+        if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 3)];
         // Idle chat collapses to its input row: no new line, no typing and no cursor over it for
         // kChatIdleSeconds. Any of those opens it again.
         bool busy = m_ui.focus() && m_ui.focus()->id == "chat.input";
@@ -175,13 +176,15 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             for (const auto& l : g.chat)
             {
                 std::string text;
+                const std::string who = (l.tag.empty() ? "" : "<" + l.tag + "> ") + l.from; // Stage 12: company tags
                 switch (l.ch)
                 {
-                    case net::ChatChannel::Say: text = l.from + ": " + l.text; break;
-                    case net::ChatChannel::Party: text = "[Party] " + l.from + ": " + l.text; break;
-                    case net::ChatChannel::World: text = "[World] " + l.from + ": " + l.text; break;
-                    case net::ChatChannel::Whisper: text = (l.from == m_playerName ? "To " + l.to : l.from + " whispers") + ": " + l.text; break;
+                    case net::ChatChannel::Say: text = who + ": " + l.text; break;
+                    case net::ChatChannel::Party: text = "[Party] " + who + ": " + l.text; break;
+                    case net::ChatChannel::World: text = "[World] " + who + ": " + l.text; break;
+                    case net::ChatChannel::Whisper: text = (l.from == m_playerName ? "To " + l.to : who + " whispers") + ": " + l.text; break;
                     case net::ChatChannel::System: text = l.text; break;
+                    case net::ChatChannel::Company: text = "[Company] " + (l.from.empty() ? l.text : who + ": " + l.text); break;
                 }
                 auto line = uih::wrapped(text, 402, "small");
                 line->color = channelColor(l.ch);

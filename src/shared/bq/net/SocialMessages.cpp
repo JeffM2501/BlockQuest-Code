@@ -80,6 +80,7 @@ const char* nameOf(ChatChannel c)
         case ChatChannel::Whisper: return "whisper";
         case ChatChannel::World: return "world";
         case ChatChannel::System: return "system";
+        case ChatChannel::Company: return "company";
     }
     return "unknown";
 }
@@ -154,7 +155,7 @@ std::optional<ChatSend> decodeChatSend(std::span<const u8> p)
     m.target = r->str();
     m.text = r->str();
     // Clients can't speak on System; text is sanitized by the server, so allow some slack here.
-    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::World) || !nameOk(m.target) || m.text.size() > kMaxChatLength * 2) return std::nullopt;
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Company) || ch == static_cast<u8>(ChatChannel::System) || !nameOk(m.target) || m.text.size() > kMaxChatLength * 2) return std::nullopt;
     m.channel = static_cast<ChatChannel>(ch);
     return m;
 }
@@ -168,6 +169,7 @@ Packet encode(const ChatMessage& m)
     w.str(m.to.substr(0, kMaxPlayerNameLength));
     w.u16v(m.fromEntity);
     w.str(m.text.substr(0, 512));
+    w.str(m.tag.substr(0, kCompanyTagMax));
     return p;
 }
 
@@ -181,8 +183,9 @@ std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p)
     m.to = r->str();
     m.fromEntity = r->u16v();
     m.text = r->str();
-    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::System) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
-        m.text.size() > 512)
+    m.tag = r->str();
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Company) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
+        m.text.size() > 512 || m.tag.size() > kCompanyTagMax)
         return std::nullopt;
     m.channel = static_cast<ChatChannel>(ch);
     return m;
@@ -632,6 +635,7 @@ Packet encode(const CompanyState& m)
     }
     w.u16v(m.registrar);
     w.u32v(m.charterCost);
+    w.str(m.motd.substr(0, kCompanyMotdMax));
     return p;
 }
 
@@ -663,7 +667,8 @@ std::optional<CompanyState> decodeCompanyState(std::span<const u8> p)
     }
     m.registrar = r->u16v();
     m.charterCost = r->u32v();
-    if (!finished(*r)) return std::nullopt;
+    m.motd = r->str();
+    if (!finished(*r) || m.motd.size() > kCompanyMotdMax || (m.id == 0 && !m.motd.empty())) return std::nullopt;
     return m;
 }
 

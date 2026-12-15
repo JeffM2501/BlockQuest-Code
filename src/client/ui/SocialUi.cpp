@@ -19,8 +19,8 @@ namespace bq::client
 void ClientApp::sendWhoQuery(const std::string& filter, bool toChat)
 {
     // Words: "12" is a level, "10-15" a range, a class's id or name filters by class, anything
-    // else is part of a name.
-    std::string name, cls;
+    // else is part of a name; "<TAG>" (Stage 12) a company's tag.
+    std::string name, cls, tag;
     i32 lo = 0, hi = 0;
     std::istringstream in(filter);
     for (std::string w; in >> w;)
@@ -32,6 +32,11 @@ void ClientApp::sendWhoQuery(const std::string& filter, bool toChat)
         auto number = [](std::string_view s, i32& out)
         { return !s.empty() && std::from_chars(s.data(), s.data() + s.size(), out).ec == std::errc{}; };
         i32 a = 0, b = 0;
+        if (lower.size() >= 3 && lower.front() == '<' && lower.back() == '>')
+        {
+            tag = lower.substr(1, lower.size() - 2);
+            continue;
+        }
         if (dash != std::string::npos && number(std::string_view(lower).substr(0, dash), a) && number(std::string_view(lower).substr(dash + 1), b))
         {
             lo = std::min(a, b);
@@ -58,7 +63,7 @@ void ClientApp::sendWhoQuery(const std::string& filter, bool toChat)
         if (!isClass) name = w;
     }
     m_game.whoToChat = toChat;
-    sendAction(net::ActionKind::WhoQuery, {lo, hi}, {name, cls, ""});
+    sendAction(net::ActionKind::WhoQuery, {lo, hi}, {name, cls, tag});
 }
 
 void ClientApp::bindSocialWindow()

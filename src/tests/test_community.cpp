@@ -1057,3 +1057,163 @@ TEST_CASE("Company ranks: the permission table, promoting, demoting, notes, hand
     h.server.reset();
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("Company chat, tags and the message of the day: codecs (Stage 12 milestone 7)")
+{
+    net::ChatMessage m{net::ChatChannel::Company, "Founder", "", 7, "Lamps lit tonight", "LAMP"};
+    auto d = net::decodeChatMessage(net::encode(m));
+    REQUIRE(d);
+    CHECK(d->channel == net::ChatChannel::Company);
+    CHECK(d->tag == "LAMP");
+    CHECK(net::decodeChatSend(net::encode(net::ChatSend{net::ChatChannel::Company, "", "hi"}))->channel == net::ChatChannel::Company);
+    CHECK_FALSE(net::decodeChatSend(net::encode(net::ChatSend{net::ChatChannel::System, "", "hi"})));
+
+    net::EntityAppearance a;
+    a.id = 3;
+    a.tag = "LAMP";
+    auto da = net::decodeEntityAppearance(net::encode(a));
+    REQUIRE(da);
+    CHECK(da->tag == "LAMP");
+    auto bad = net::encode(a);
+    bad.back() = 'X'; // still four letters: fine
+    CHECK(net::decodeEntityAppearance(bad));
+    bad.pop_back(); // cut short
+    CHECK_FALSE(net::decodeEntityAppearance(bad));
+
+    net::CompanyState s;
+    s.id = 2;
+    s.name = "Iron Lanterns";
+    s.tag = "LAMP";
+    s.motd = "Meet at the hall";
+    s.members = {{"Founder", net::CompanyRank::Leader, true, 5, 0, ""}};
+    auto ds = net::decodeCompanyState(net::encode(s));
+    REQUIRE(ds);
+    CHECK(ds->motd == "Meet at the hall");
+    net::CompanyState none;
+    none.motd = "no company, no message";
+    CHECK_FALSE(net::decodeCompanyState(net::encode(none)));
+}
+
+TEST_CASE("Company chat, tags and the message of the day over the network: /c, tags in chat, on nameplates and in /who, the MOTD and login notices (Stage 12 milestone 7)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_company_chat";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27321, dir);
+    auto& ann = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& out = h.addBot("Outsider", {4.5f, 0.5f});
+    for (auto* b : {&ann, &bob, &out}) REQUIRE(h.ready(*b));
+    REQUIRE(h.act(ann, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    h.settle(0.5);
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", h.server->combatantOf(ann.entityId())->position + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    REQUIRE(h.act(ann, net::ActionKind::Talk, {gmi}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value(); }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 0}).ok);
+    h.server->debugGiveGold(ann.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 100 && ann.company().registrar == gm; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyCharter, {gmi}, {"Iron Lanterns", "LAMP"}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().members.size() == 2; }));
+
+    auto heard = [](const sim::BotClient& b, net::ChatChannel ch, const std::string& text) -> const net::ChatMessage*
+    {
+        for (const auto& m : b.chat())
+            if (m.channel == ch && m.text == text) return &m;
+        return nullptr;
+    };
+    auto say = [&](sim::BotClient& b, net::ChatChannel ch, const std::string& text)
+    { b.sendChat(ch, text); };
+
+    // Company chat reaches members only, with the tag; outsiders are told they have no company.
+    say(bob, net::ChatChannel::Company, "Lamps lit tonight");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return heard(ann, net::ChatChannel::Company, "Lamps lit tonight") != nullptr; }));
+    CHECK(heard(ann, net::ChatChannel::Company, "Lamps lit tonight")->tag == "LAMP");
+    CHECK(heard(ann, net::ChatChannel::Company, "Lamps lit tonight")->from == "Joiner");
+    say(out, net::ChatChannel::Company, "let me in");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return count(out, net::ChatChannel::System, "You're not in a company.") == 1; }));
+    CHECK_FALSE(heard(out, net::ChatChannel::Company, "Lamps lit tonight"));
+    CHECK_FALSE(heard(ann, net::ChatChannel::Company, "let me in"));
+    // Tags in other chat too: the outsider hears the founder's say with the tag, and its own without.
+    say(ann, net::ChatChannel::Say, "Evening");
+    say(out, net::ChatChannel::Say, "Hello");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return heard(out, net::ChatChannel::Say, "Evening") && heard(ann, net::ChatChannel::Say, "Hello"); }));
+    CHECK(heard(out, net::ChatChannel::Say, "Evening")->tag == "LAMP");
+    CHECK(heard(ann, net::ChatChannel::Say, "Hello")->tag.empty());
+
+    // Nameplates: the tag rides on the appearance, for everyone nearby.
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto* a = out.appearanceOf(ann.entityId());
+        const auto* b = out.appearanceOf(bob.entityId());
+        return a && b && a->tag == "LAMP" && b->tag == "LAMP";
+    }));
+    REQUIRE(out.appearanceOf(out.entityId()));
+    CHECK(out.appearanceOf(out.entityId())->tag.empty());
+
+    // /who: the tag in each row, and filtering by it.
+    REQUIRE(h.act(out, net::ActionKind::WhoQuery, {0, 0}, {"", "", "lamp"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return out.whoLists() >= 1; }));
+    REQUIRE(out.who().rows.size() == 2);
+    CHECK(out.who().rows[0].tag == "LAMP");
+
+    // The message of the day: the table's "motd" (an Initiate can't), heard by members, too long refused.
+    CHECK(h.act(bob, net::ActionKind::CompanyMotd, {}, {"Joiner rules"}).message == "Your rank can't set the message of the day");
+    // Longer than one action string: sent in 64-byte pieces and joined (as the client does).
+    auto pieces = [](const std::string& t)
+    {
+        std::vector<std::string> out;
+        for (size_t at = 0; at < t.size(); at += net::kMaxIdLength) out.push_back(t.substr(at, net::kMaxIdLength));
+        return out;
+    };
+    CHECK_FALSE(h.act(ann, net::ActionKind::CompanyMotd, {}, pieces(std::string(201, 'x'))).ok);
+    const std::string longMotd = "Raid on the barrow at dusk. " + std::string(150, 'z');
+    REQUIRE(h.act(ann, net::ActionKind::CompanyMotd, {}, pieces(longMotd)).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().motd == longMotd; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyMotd, {}, {"Meet at the hall"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().motd == "Meet at the hall" && count(bob, net::ChatChannel::System, "<LAMP> Message of the day (Founder): Meet at the hall") == 1; }));
+
+    // Leaving takes the tag off the nameplate.
+    REQUIRE(h.act(bob, net::ActionKind::CompanyLeave).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto* b = out.appearanceOf(bob.entityId());
+        return b && b->tag.empty();
+    }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {1}).ok);
+    h.settle(0.3);
+
+    // A restart: the founder hears the MOTD at login, then that the joiner came online.
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Founder", {0.5f, 0.5f});
+    REQUIRE(h.ready(ann2));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return count(ann2, net::ChatChannel::System, "<LAMP> Message of the day: Meet at the hall") == 1; }));
+    auto& bob2 = h.addBot("Joiner", {2.5f, 0.5f});
+    REQUIRE(h.ready(bob2));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return heard(ann2, net::ChatChannel::Company, "Joiner is online.") != nullptr; }));
+    CHECK(heard(ann2, net::ChatChannel::Company, "Joiner is online.")->from.empty());
+
+    h.bots.clear();
+    h.server->shutdown();
+    h.server.reset();
+    std::filesystem::remove_all(dir, ec);
+}

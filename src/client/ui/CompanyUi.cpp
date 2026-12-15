@@ -120,6 +120,13 @@ void ClientApp::companyCommand(const std::string& args)
         { sendAction(net::ActionKind::CompanyLead, {}, {arg}); }},
                                                                                                {"Not now", [] {}}});
     }
+    else if (sub == "motd") // no text clears it; sent in 64-byte pieces (an action's strings), joined by the server
+    {
+        if (arg.size() > net::kCompanyMotdMax) return line(std::format("The message of the day is at most {} letters", net::kCompanyMotdMax));
+        std::vector<std::string> parts;
+        for (size_t at = 0; at < arg.size(); at += net::kMaxIdLength) parts.push_back(arg.substr(at, net::kMaxIdLength));
+        sendAction(net::ActionKind::CompanyMotd, {}, parts);
+    }
     else if (sub == "note") sendAction(net::ActionKind::CompanyNote, {}, {m_playerName, arg}); // your own
     else if (sub == "setnote")
     {
@@ -150,12 +157,13 @@ void ClientApp::companyCommand(const std::string& args)
         { return m.online; });
         line(std::format("{} <{}>: {} member{}, {} online. You are {}.", c.name, c.tag, c.members.size(), c.members.size() == 1 ? "" : "s", online,
             net::nameOf(c.rank)));
+        if (!c.motd.empty()) line("Message of the day: " + c.motd);
         for (const auto& m : c.members)
             line(std::format("  {} ({}){}{}", m.name, net::nameOf(m.rank), m.online ? std::format(", level {}", m.level) : std::string(", offline"),
                 m.note.empty() ? std::string() : ": " + m.note));
     }
     else
-        line("/company [invite name | kick name | promote name | demote name | lead name | note text | setnote name text | leave | disband | accept | decline]");
+        line("/company [invite name | kick name | promote name | demote name | lead name | note text | setnote name text | motd text | leave | disband | accept | decline]");
 }
 
 } // namespace bq::client
