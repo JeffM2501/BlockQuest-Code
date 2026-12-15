@@ -359,6 +359,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickEconomy(now);
     tickShifts(now); // Stage 11: service posts change shifts
     tickBank();
+    tickVaults();
     tickCaravans();
     tickSkills();
     tickReputation();

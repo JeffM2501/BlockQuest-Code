@@ -275,6 +275,11 @@ void ClientApp::interact(bool hold)
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
     if (def.name == "mailbox") return openMailbox(t->cell); // Stage 12: the mail window
+    if (def.name == "company_vault") // milestone 10: the company vault window
+    {
+        sendAction(net::ActionKind::CompanyVaultOpen, {t->cell.x, t->cell.y, t->cell.z});
+        return;
+    }
     if (def.loot || def.toggle || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
     else if (def.gather)
     {
@@ -566,7 +571,7 @@ void ClientApp::updateHover()
         }
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
-    if (def.loot || def.toggle || def.name == "mailbox") m_game.hoverLoot = t->cell; // "E: open mailbox"
+    if (def.loot || def.toggle || def.name == "mailbox" || def.name == "company_vault") m_game.hoverLoot = t->cell; // "E: open mailbox"
     else if (def.gather) m_game.hoverHarvest = t->cell;
 }
 
@@ -683,7 +688,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             outline(at, IM_COL32(120, 255, 140, 200));
         }
         std::string hint;
-        if (m_game.hoverLoot) hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + def.name;
+        if (m_game.hoverLoot) hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + (def.name == "company_vault" ? std::string("the company vault") : def.name);
         else if (m_game.hoverHarvest)
             hint = "Hold E: gather " + def.name +
                 (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");

@@ -218,6 +218,10 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyDeposit: return "company_deposit";
         case ActionKind::CompanyLease: return "company_lease";
         case ActionKind::CompanyRelease: return "company_release";
+        case ActionKind::CompanyVaultOpen: return "company_vault_open";
+        case ActionKind::CompanyVaultMove: return "company_vault_move";
+        case ActionKind::CompanyWithdraw: return "company_withdraw";
+        case ActionKind::CompanyVaultClose: return "company_vault_close";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

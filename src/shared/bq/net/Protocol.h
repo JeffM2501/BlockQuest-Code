@@ -111,6 +111,7 @@ enum class MessageType : u8
     MailState = 82,     // Stage 12 (v19): S->C: your mailbox
     CompanyState = 83,  // Stage 12 (v19): S->C: your company and its roster, or the charter form (SocialMessages.h)
     CompanyInvite = 84, // Stage 12 (v19): S->C: someone invites you to their company (answer with CompanyRespond)
+    CompanyVault = 85,  // Stage 12 (v19): S->C: the company vault you have open, its purse, your limits and its log
 };
 
 inline constexpr size_t kAccountKeySize = 32;

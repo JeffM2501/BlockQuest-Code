@@ -28,7 +28,7 @@ int ClientApp::inventoryRefOf(const ui::Node& n)
     const auto dot = n.id.find('.');
     if (dot == std::string::npos) return -1;
     const std::string kind = n.id.substr(0, dot);
-    return kind == "bag" || kind == "equip" || kind == "bank" ? std::stoi(n.id.substr(dot + 1)) : -1;
+    return kind == "bag" || kind == "equip" || kind == "bank" || kind == "vault" ? std::stoi(n.id.substr(dot + 1)) : -1;
 }
 
 void ClientApp::bindInventoryUi()
@@ -49,7 +49,15 @@ void ClientApp::bindInventoryUi()
         {
             const int src = inventoryRefOf(from);
             if (src < 0 || src == ref) return;
-            if (Bank::isBankRef(src))
+            if (isVaultRef(src))
+            { // out of the open company vault (Stage 12 milestone 10)
+                if (!Inventory::isBag(ref)) return;
+                u32 n = 0;
+                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                    if (const auto* st = std::get_if<ItemStack>(&vaultAt(src))) n = std::max<u32>(1, st->count / 2);
+                sendAction(net::ActionKind::CompanyVaultMove, {src, ref, static_cast<i32>(n)});
+            }
+            else if (Bank::isBankRef(src))
             { // out of the open bank (Stage 9)
                 if (!Inventory::isBag(ref)) return;
                 u32 n = 0;
@@ -69,6 +77,15 @@ void ClientApp::bindInventoryUi()
         };
         s->onDoubleClick = [this, ref]
         {
+            if (m_game.vault && Inventory::isBag(ref))
+            { // the company vault is open: double click puts it in (milestone 10)
+                const SlotContent& c = m_game.inv.at(ref);
+                if (std::holds_alternative<std::monostate>(c)) return;
+                const int to = vaultSlotFor(c);
+                if (to < 0) return toast("The vault is full", true);
+                sendAction(net::ActionKind::CompanyVaultMove, {ref, to, 0});
+                return;
+            }
             if (m_game.bank && Inventory::isBag(ref))
             { // the bank is open: double click deposits (Stage 9)
                 if (!std::holds_alternative<std::monostate>(m_game.inv.at(ref))) sendAction(net::ActionKind::BankDeposit, {ref});
@@ -142,6 +159,9 @@ void ClientApp::bindInventoryUi()
                     {
                         if (m_game.vendor) sendAction(net::ActionKind::VendorRepair, {static_cast<i32>(m_game.vendor->vendor), ref});
                     });
+                if (m_game.vault)
+                    if (const int to = vaultSlotFor(c); to >= 0) items.emplace_back("Put in the company vault", [this, ref, to]
+                    { sendAction(net::ActionKind::CompanyVaultMove, {ref, to, 0}); });
                 if (m_game.bank) items.emplace_back("Deposit in bank", [this, ref]
                 {
                     sendAction(net::ActionKind::BankDeposit, {ref});

@@ -130,6 +130,9 @@ private:
     // looks its network up by key, so it never waits for itself.
     std::shared_ptr<const std::vector<std::shared_ptr<const Road>>> tileRoads(i32 tx, i32 tz) const;
     std::shared_ptr<const Road> road(const Key& key) const;
+    // Plans these roads at once on helper threads, so a caller that needs them all waits for the
+    // slowest rather than the sum. The roads themselves are the same either way.
+    void warm(const std::vector<Key>& keys) const;
     std::shared_ptr<const Road> computeTownRoad(const Key& key) const;
     std::shared_ptr<const Road> computeSpur(const Key& key) const;
     Window townWindow(float ax, float az, float bx, float bz, float radius) const;

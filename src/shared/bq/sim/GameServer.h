@@ -320,6 +320,9 @@ private:
         net::NetId registrar = 0;     // the registrar whose charter form is open (0: none)
         net::NetId hallClerk = 0;     // milestone 9: the Hall Clerk whose ledger is open (0: none)
         std::string hallKey;          // and the hall it is for (the clerk's post, "x,y,z")
+        i64 vaultCompany = 0;         // milestone 10: the company whose vault is open (0: none)
+        glm::ivec3 vaultAt{0};        // its block
+        bool vaultDirty = false;      // CompanyVault to send
         i64 companyInvite = 0;        // the company of the newest pending invite
         std::string companyInviteFrom; // and who sent it (account)
         double companyInviteAt = -1.0;
@@ -486,6 +489,13 @@ private:
     bool hallClerkNear(const Player& p) const;
     std::string hallKeyOf(net::NetId npc) const;         // a clerk's hall: its post ("x,y,z"), where both shifts stand
     std::string hallName(const std::string& key) const;  // "Company hall, <town>"
+    // Milestone 10: the company vault (GameServerVault.cpp; docs/SOCIAL.md#the-company-vault).
+    net::ActionResult runVaultAction(Player& p, const net::PlayerAction& a);
+    void sendCompanyVault(Player& p);
+    void closeVault(Player& p);
+    void tickVaults();                                                 // walking away closes it
+    void logCompany(persist::CompanyRecord& c, std::string text);     // a line in its log (the newest kCompanyLogKept)
+    void vaultChanged(const persist::CompanyRecord& c);               // everyone with it open sees it
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);

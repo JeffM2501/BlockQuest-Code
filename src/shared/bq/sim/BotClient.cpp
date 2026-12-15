@@ -165,6 +165,9 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::CompanyInvite:
             if (auto m = net::decodeCompanyInvite(p)) m_companyInvite = std::move(*m);
             break;
+        case net::MessageType::CompanyVault: // milestone 10
+            if (auto m = net::decodeCompanyVault(p)) m_vault = std::move(*m);
+            break;
         case net::MessageType::MailState: // Stage 12
             if (auto m = net::decodeMailState(p))
             {

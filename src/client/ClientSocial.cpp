@@ -103,6 +103,18 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 g.company = std::move(*m);
             }
             return true;
+        case net::MessageType::CompanyVault: // milestone 10 (ui/VaultUi.cpp)
+            if (auto m = net::decodeCompanyVault(p))
+            {
+                if (m->open)
+                {
+                    if (!g.vault) g.vaultTab = 0;
+                    g.vault = std::move(*m);
+                }
+                else
+                    g.vault.reset();
+            }
+            return true;
         case net::MessageType::CompanyInvite:
             if (auto m = net::decodeCompanyInvite(p))
             {

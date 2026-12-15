@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-9 are done; milestone 10 (the company vault) is next.
+> **In progress.** Milestones 1-10 are done; milestone 11 (world guilds) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -86,7 +86,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | done |
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | done |
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | done |
-| 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
+| 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | done |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
 | 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | |
@@ -269,6 +269,36 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
     existing art).
 - **Screenshots:** `company_hall.png` (the ledger at a hall to let), and `company.png` now
   shows the purse row.
+
+## Milestone 10: The company vault
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-company-vault).
+
+- **Schema v13:**
+  - `company_bank`: the vault's slots, stored like `inventory`.
+  - `company_log`: the newest 100 lines.
+  - `company_members` gains `out_day`, `gold_out` and `items_out`.
+- **Wire (still v19):** the `CompanyVault` message (85) and actions `CompanyVaultOpen`,
+  `CompanyVaultMove`, `CompanyWithdraw` and `CompanyVaultClose` (152-155). 151 was already
+  taken by the Dev `SetNoAggro`.
+- **Server (`GameServerVault.cpp`):**
+  - E at the vault block in your company's hall opens it: within 16 m of the clerk's post, members
+    only. Walking away or losing the hall closes it.
+  - Tabs come from `game.json` `companies.vault_tabs`.
+  - Daily rank limits from the rank table, which already had `withdraw_gold` and
+    `withdraw_items` from milestone 6.
+  - Each move writes the bag and the vault in one transaction.
+  - The log also records deposits, leases, rent, lapses and giving a hall up.
+- **Client:**
+  - The vault window (`vault.json`, `ui/VaultUi.cpp`): tabs, drag and double click as with the
+    bank, the purse with Take and Pay in, what's left today, and the log.
+  - In the bag: "Put in the company vault".
+- **Decided here:**
+  - A take counts one thing per move, whatever the count.
+  - Days are UTC real days.
+  - A swap that sends something out counts as a take.
+  - Vault tabs are set in `game.json`, not bought.
+- **Screenshot:** `vault.png` (a Member's view beside the bag).
 
 ## Notes from planning
 

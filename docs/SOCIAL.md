@@ -247,8 +247,8 @@ window ([GAME_UI.md](GAME_UI.md)).
 Stage 12 milestone 9 (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`, `company_hall.json`).
 
 - **The purse.** Every company has one. Any member pays gold in: **Pay in** in the company
-  window, or `/company deposit 250`. It comes out of their own gold in the same save. Taking
-  gold out comes with the vault (milestone 10). A purse holds up to 2,000,000,000 gold.
+  window, or `/company deposit 250`. It comes out of their own gold in the same save. Gold is
+  taken out at the vault, within the rank's daily limit ([the company vault](#the-company-vault)). A purse holds up to 2,000,000,000 gold.
 - **Halls.** A `company_hall` town part stands in the guild quarter: one in every walled town,
   two in every city. Inside are a **Hall Clerk** (`hall_clerk`), the long table and the
   `company_vault` block that milestone 10 opens. A hall is named by its clerk's post, so the
@@ -268,10 +268,38 @@ Stage 12 milestone 9 (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`, `company_hall
 - **The company window** shows the purse, the hall and when rent is next due. `/company` lists
   them too.
 
-The hall is not yet a private place: anyone can walk in. Milestone 10 makes the vault in it the
-company's.
+Anyone can walk into a hall, but only its company can open the vault in it.
 
 `company_hall.png` shows the ledger at a hall to let, and `company.png` the purse and hall row.
+
+### The company vault
+
+Stage 12 milestone 10 (`GameServerVault.cpp`, `ui/VaultUi.cpp`, `vault.json`).
+
+- **Opening it.** Press **E** at the `company_vault` block in your company's hall. A vault belongs
+  to the hall whose clerk's post is within 16 m of it. Anyone else is told whose it is, or that
+  only the hall's company can open it. It closes when you walk more than 7 m away or press Esc,
+  and it also closes if you leave the company or the hall is lost.
+- **Storage.** Tabs of 36 slots (`game.json` `companies.vault_tabs`, 2 by default, at most 4),
+  shared by the whole company. It works like the personal bank: drag between vault and bag (shift
+  for half a stack), double click to move a slot across, or right click for Take and Take one.
+  Right click a bag slot for "Put in the company vault". Everyone with the vault open sees each
+  change.
+- **The purse.** Shown with **Take** and **Pay in** and a box for the amount. Paying in works
+  from the company window too.
+- **Rank limits, per real day:** the rank table's `withdraw_items` (things taken out: one per move
+  out, whatever the count) and `withdraw_gold`. -1 means no limit, and the Leader has none. The
+  shipped table: Officers have no limit, Members may take 200 gold and 5 things, Initiates
+  nothing. Putting things in is never limited. A swap that sends something back out of the vault
+  counts as taking it. The window shows what you may still take today, and the counts start
+  again each day (UTC).
+- **The log.** It records what was put in and taken out, gold paid in and taken out, leases, rent
+  paid, a lapsed lease and giving a hall up. The newest 100 lines are kept, and the window shows
+  the newest 50 with how long ago each happened.
+- **Saving.** Every move writes the bag (or your gold) and the vault in one transaction with the
+  character rows, so nothing can be duplicated or lost between them.
+
+`vault.png` shows a Member's view: two tabs, some stock, what's left today and the log.
 
 ## Parties
 
@@ -446,6 +474,12 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 10: the `CompanyVault` codec (slots past the tabs refused), `vault_tabs` out of range
+refused; over ENet (port 27323) opening refused before the lease and to a stranger, a move
+before opening, putting the bag's logs in, a Member's five things a day and the sixth refused,
+another member's open window seeing it, putting back and moving within the vault (neither
+limited), the 200 gold a day, a restart keeping the vault, the log and the day's counts, and
+giving up the hall closing the vault.
 Milestone 9: `CompanyState`'s purse, hall and ledger fields (a round trip; a purse or hall
 without a company refused), `rent_days` out of range refused; over ENet (port 27322) the clerk's
 ledger and its terms, paying in (none, too much, outside a company), the rank table refusing an

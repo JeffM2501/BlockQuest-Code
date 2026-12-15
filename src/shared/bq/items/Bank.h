@@ -18,6 +18,12 @@ inline constexpr int kBankStartTabs = 2;
 inline constexpr int kBankMaxTabs = 4;
 inline constexpr int kBankBase = 1000;
 inline constexpr int kBankSlots = kBankTabSlots * kBankMaxTabs; // storage for every tab
+// Stage 12 milestone 10: a company vault has tabs of 36 too (game.json companies.vault_tabs, 1-4).
+// Its slot refs in actions: kVaultBase + index, so one move names a bag slot or a vault slot.
+inline constexpr int kVaultBase = 3000;
+inline constexpr int kVaultMaxTabs = 4;
+inline constexpr int kVaultMaxSlots = kBankTabSlots * kVaultMaxTabs;
+inline bool isVaultRef(int ref) { return ref >= kVaultBase && ref < kVaultBase + kVaultMaxSlots; }
 
 class Bank
 {

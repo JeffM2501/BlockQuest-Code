@@ -189,6 +189,26 @@ struct CompanyState
     u16 rentPeriod = 0;  // days
 };
 
+// S->C (reliable, milestone 10): the company vault while you have it open (open = false closes
+// the window). Slots are the non-empty ones, ref = kVaultBase + index.
+inline constexpr size_t kCompanyLogSent = 50;   // the newest log lines sent
+inline constexpr size_t kCompanyLogTextMax = 120;
+struct CompanyVault
+{
+    struct Line
+    {
+        u32 ago = 0; // seconds
+        std::string text;
+    };
+    bool open = false;
+    u8 tabs = 0;
+    std::vector<InventorySlotUpdate> slots;
+    u32 gold = 0;          // the purse
+    i32 goldLeft = -1;     // what you may still take out today (-1: no limit)
+    i32 itemsLeft = -1;    // stacks or pieces you may still take out today (-1: no limit)
+    std::vector<Line> log; // newest first
+};
+
 // S->C (reliable): someone invites you into their company.
 struct CompanyInvite
 {
@@ -271,6 +291,7 @@ Packet encode(const MailSend& m);
 Packet encode(const MailState& m);
 Packet encode(const CompanyState& m);
 Packet encode(const CompanyInvite& m);
+Packet encode(const CompanyVault& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -286,6 +307,7 @@ std::optional<MailSend> decodeMailSend(std::span<const u8> p);
 std::optional<MailState> decodeMailState(std::span<const u8> p);
 std::optional<CompanyState> decodeCompanyState(std::span<const u8> p);
 std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
+std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

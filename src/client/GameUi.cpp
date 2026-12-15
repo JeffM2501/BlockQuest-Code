@@ -233,6 +233,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateHud(view, t);
         updateInventoryUi();
         updateBankUi();
+        updateVaultUi();
         updateCraftingUi();
         updateCharacterUi();
         updateDungeonUi(view, t);
@@ -250,7 +251,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -271,6 +272,7 @@ void ClientApp::bindGameUi()
     bindHud();
     bindInventoryUi();
     bindBankUi();
+    bindVaultUi();
     bindCraftingUi();
     bindCharacterUi();
     bindDungeonUi();
@@ -505,6 +507,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"company_invite", {"company_invite"}},   // and an invite into a company
         {"company", {"company"}},                 // milestone 8: the company window, offline members shown
         {"company_hall", {"company_hall"}},       // milestone 9: a Hall Clerk's ledger, a hall to let
+        {"vault", {"vault", "inventory"}},        // milestone 10: the company vault, a Member's view with its limits and log
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -551,6 +554,24 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.vendor.reset();
         }
         m_game.bank.reset();
+        m_game.vault.reset();
+        if (name == "vault")
+        { // milestone 10: a Member's view: two tabs, some stock, a day's limits partly used, the log
+            net::CompanyVault v;
+            v.open = true;
+            v.tabs = 2;
+            v.slots = {{kVaultBase + 0, ItemStack{"iron_ingot", "", 40}}, {kVaultBase + 1, ItemStack{"coal", "", 64}},
+                {kVaultBase + 2, ItemStack{"minor_healing_potion", "", 20}}, {kVaultBase + 3, ItemStack{"leather", "", 16}},
+                {kVaultBase + 9, ItemStack{"amethyst_shard", "", 5}}, {kVaultBase + 10, ItemStack{"rune_swift", "", 2}}};
+            v.gold = 1240;
+            v.goldLeft = 50;
+            v.itemsLeft = 3;
+            v.log = {{120, "Tester took 150 gold from the purse."}, {300, "Tester took 4 Minor Healing Potion from the vault."},
+                {2400, "Ilsa put 16 Leather in the vault."}, {7200, "Aldric paid 600 gold into the purse."},
+                {90000, "100 gold rent paid from the purse."}, {600000, "Aldric leased Company hall, Ashford for 500 gold."}};
+            m_game.vault = v;
+            m_game.vaultTab = 0;
+        }
         if (name == "bank")
         { // three tabs of four, a few things on the first, the next tab for 2500
             net::BankState b;
@@ -656,6 +677,12 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.friends.ignores = {"Grimsby"};
         }
         m_game.company = {};
+        if (name == "vault") // its title shows the tag
+        {
+            m_game.company.id = 3;
+            m_game.company.name = "The Iron Lanterns";
+            m_game.company.tag = "LAMP";
+        }
         m_game.charterHidden = 0;
         m_game.hallHidden = 0;
         m_game.companyInvite.reset();
@@ -788,6 +815,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateHud(view, 1.0);
             updateInventoryUi();
             updateBankUi();
+            updateVaultUi();
             updateCraftingUi();
             updateCharacterUi();
             updateDungeonUi(view, 1.0);

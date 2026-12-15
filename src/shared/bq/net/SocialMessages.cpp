@@ -750,4 +750,64 @@ std::optional<MailState> decodeMailState(std::span<const u8> p)
     return m;
 }
 
+// ---- CompanyVault (milestone 10) ------------------------------------------------------------
+Packet encode(const CompanyVault& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CompanyVault);
+    w.u8v(m.open ? 1 : 0);
+    w.u8v(m.open ? std::min<u8>(m.tabs, kVaultMaxTabs) : 0);
+    const size_t n = m.open ? std::min<size_t>(m.slots.size(), kVaultMaxSlots) : 0;
+    w.u16v(static_cast<u16>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u16v(static_cast<u16>(m.slots[i].ref - kVaultBase));
+        writeSlotContent(w, m.slots[i].content);
+    }
+    w.u32v(m.gold);
+    w.i32v(m.goldLeft);
+    w.i32v(m.itemsLeft);
+    const size_t lines = m.open ? std::min(m.log.size(), kCompanyLogSent) : 0;
+    w.u8v(static_cast<u8>(lines));
+    for (size_t i = 0; i < lines; ++i)
+    {
+        w.u32v(m.log[i].ago);
+        w.str(m.log[i].text.substr(0, kCompanyLogTextMax));
+    }
+    return p;
+}
+
+std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::CompanyVault);
+    if (!r) return std::nullopt;
+    CompanyVault m;
+    const u8 open = r->u8v();
+    m.tabs = r->u8v();
+    const u16 n = r->u16v();
+    if (!r->ok() || open > 1 || m.tabs > kVaultMaxTabs || (open == 0 && (m.tabs || n)) || (open && m.tabs == 0) || n > m.tabs * kBankTabSlots) return std::nullopt;
+    m.open = open == 1;
+    m.slots.resize(n);
+    for (auto& s : m.slots)
+    {
+        const u16 index = r->u16v();
+        if (index >= m.tabs * kBankTabSlots || !readSlotContent(*r, s.content) || std::holds_alternative<std::monostate>(s.content)) return std::nullopt;
+        s.ref = kVaultBase + index;
+    }
+    m.gold = r->u32v();
+    m.goldLeft = r->i32v();
+    m.itemsLeft = r->i32v();
+    const u8 lines = r->u8v();
+    if (!r->ok() || m.goldLeft < -1 || m.itemsLeft < -1 || lines > kCompanyLogSent || (!m.open && lines)) return std::nullopt;
+    m.log.resize(lines);
+    for (auto& l : m.log)
+    {
+        l.ago = r->u32v();
+        l.text = r->str();
+        if (!r->ok() || l.text.size() > kCompanyLogTextMax) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

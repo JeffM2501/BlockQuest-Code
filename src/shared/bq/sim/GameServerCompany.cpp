@@ -274,6 +274,7 @@ void GameServer::sweepHallRent(i64 now)
                     if (Player* o = playerByName(mb.account))
                         systemChat(*o, std::format("<{}> The lease on {} has lapsed: the company purse couldn't pay the {} gold rent.", c.tag, name, rent));
                 BQ_LOG_INFO("server", "{} lost {}: rent unpaid", titled(c), name);
+                logCompany(c, std::format("The lease on {} lapsed: the purse couldn't pay the {} gold rent.", name, rent));
                 c.hall.clear();
                 c.hallLeased = c.hallPaidUntil = 0;
                 break;
@@ -282,6 +283,7 @@ void GameServer::sweepHallRent(i64 now)
             paid += rent;
             c.hallPaidUntil += period;
         }
+        if (paid) logCompany(c, std::format("{} gold rent paid from the purse.", paid));
         if (paid)
             for (const auto& mb : c.members)
                 if (Player* o = playerByName(mb.account)) systemChat(*o, std::format("<{}> {} gold rent paid from the company purse.", c.tag, paid));
@@ -511,6 +513,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             p.characterSent = false;
             p.saveDirty = true;
             mine->gold += static_cast<u64>(amount);
+            logCompany(*mine, std::format("{} paid {} gold into the purse.", p.name, amount));
             saveCompany(*mine);
             flushCharacters(false); // your gold and the purse, in one transaction
             return done(rid, std::format("Put {} gold in the company purse", amount));
@@ -535,6 +538,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             for (auto& [_, o] : m_players) // everyone with this ledger open sees it taken
                 if (o.hallKey == mine->hall) o.companyDirty = true;
             BQ_LOG_INFO("server", "{} leased {} ({})", titled(*mine), name, mine->hall);
+            logCompany(*mine, std::format("{} leased {} for {} gold.", p.name, name, cfg.hallDown));
             saveCompany(*mine);
             flushCharacters(false);
             return done(rid, std::format("Leased {} for {} gold", name, cfg.hallDown));
@@ -551,6 +555,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
                 if (Player* o = playerByName(mb.account)) systemChat(*o, std::format("<{}> {} gave up {}.", mine->tag, p.name, name));
             for (auto& [_, o] : m_players)
                 if (o.hallKey == key) o.companyDirty = true;
+            logCompany(*mine, std::format("{} gave up {}.", p.name, name));
             saveCompany(*mine);
             flushCharacters(false);
             return done(rid, "Gave up " + name);

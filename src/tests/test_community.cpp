@@ -1367,3 +1367,163 @@ TEST_CASE("Company halls: the purse, a Hall Clerk's ledger, leasing, rent, a lap
     REQUIRE(h.pumpUntil(3.0, [&]
     { return ann2.company().hall.empty() && ann2.company().hallStatus == 0; }));
 }
+
+TEST_CASE("The company vault: opening it in the company's hall, putting in and taking out, rank limits a day, the purse, the log and a restart (Stage 12 milestone 10)")
+{
+    // The codec: slots, limits and log lines; a closed vault carries nothing.
+    net::CompanyVault v;
+    v.open = true;
+    v.tabs = 2;
+    v.slots = {{kVaultBase + 40, ItemStack{"oak_log", "", 12}}};
+    v.gold = 900;
+    v.goldLeft = 150;
+    v.itemsLeft = -1;
+    v.log = {{30, "Founder put 12 Oak Log in the vault."}};
+    auto d = net::decodeCompanyVault(net::encode(v));
+    REQUIRE(d);
+    CHECK(d->open);
+    REQUIRE(d->slots.size() == 1);
+    CHECK(d->slots[0].ref == kVaultBase + 40);
+    CHECK(d->goldLeft == 150);
+    CHECK(d->itemsLeft == -1);
+    REQUIRE(d->log.size() == 1);
+    CHECK(d->log[0].text == "Founder put 12 Oak Log in the vault.");
+    v.tabs = 1; // slot 40 is past one tab
+    CHECK_FALSE(net::decodeCompanyVault(net::encode(v)));
+    CHECK(net::decodeCompanyVault(net::encode(net::CompanyVault{})));
+    CHECK_FALSE(parseGameConfig(R"({"companies": {"vault_tabs": 5}})"));
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_company_vault";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27323, dir);
+    auto& ann = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat = h.addBot("Stranger", {4.5f, 0.5f});
+    for (auto* b : {&ann, &bob, &cat}) REQUIRE(h.ready(*b));
+    REQUIRE(h.act(ann, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    h.settle(0.5);
+    const glm::vec3 at = h.server->combatantOf(ann.entityId())->position;
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", at + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    REQUIRE(h.act(ann, net::ActionKind::Talk, {gmi}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value(); }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 0}).ok);
+    h.server->debugGiveGold(ann.entityId(), 2000);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 2000 && ann.company().registrar == gm; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyCharter, {gmi}, {"Iron Lanterns", "LAMP"}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().members.size() == 2; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyPromote, {}, {"Joiner"}).ok); // a Member: 200 gold and 5 things a day
+
+    // The vault block, in reach of all three; no company has the hall yet.
+    const auto vaultId = h.content->blockRegistry.find("company_vault");
+    REQUIRE(vaultId);
+    const glm::ivec3 cell{static_cast<i32>(std::floor(at.x)) + 2, static_cast<i32>(std::floor(at.y + 0.5f)), static_cast<i32>(std::floor(at.z)) + 1};
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return h.server->debugSetVoxel(sim::GameServer::kOverworld, cell, Voxel::make(*vaultId)); }));
+    auto open = [&](sim::BotClient& b)
+    { return h.act(b, net::ActionKind::CompanyVaultOpen, {cell.x, cell.y, cell.z}); };
+    CHECK(open(ann).message == "Only a company that leases this hall can open its vault");
+
+    const net::NetId clerk = h.server->spawnCreature("hall_clerk", at + glm::vec3(2.0f, 0.0f, -2.0f));
+    REQUIRE(clerk);
+    REQUIRE(h.act(ann, net::ActionKind::Talk, {static_cast<i32>(clerk)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value() && ann.dialogue()->text.find("let by the week") != std::string::npos; }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {static_cast<i32>(clerk), 0}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyDeposit, {1500}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyLease, {static_cast<i32>(clerk)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return !ann.company().hall.empty() && ann.company().gold == 1000; }));
+
+    // Opening: members only.
+    CHECK(open(cat).message == "This vault belongs to Iron Lanterns");
+    CHECK(h.act(ann, net::ActionKind::CompanyVaultMove, {0, kVaultBase, 0}).message == "Open your company's vault first");
+    auto r = open(ann);
+    REQUIRE_MESSAGE(r.ok, r.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.vault().open; }));
+    CHECK(ann.vault().tabs == 2);
+    CHECK(ann.vault().gold == 1000);
+    CHECK(ann.vault().goldLeft == -1); // the Leader: no limit
+    REQUIRE_FALSE(ann.vault().log.empty());
+    CHECK(ann.vault().log.front().text.starts_with("Founder leased Company hall"));
+
+    // Putting in: the bag's oak logs into the vault, in one move.
+    int logs = -1;
+    for (int i = 0; i < kInventorySlots && logs < 0; ++i)
+        if (const auto* st = std::get_if<ItemStack>(&ann.inventory().at(i)); st && st->item == "oak_log") logs = i;
+    REQUIRE(logs >= 0);
+    CHECK(h.act(ann, net::ActionKind::CompanyVaultMove, {logs, kVaultBase + 72, 0}).message == "Pick a bag or vault slot"); // past two tabs
+    REQUIRE(h.act(ann, net::ActionKind::CompanyVaultMove, {logs, kVaultBase + 3, 0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.vault().slots.size() == 1 && std::holds_alternative<std::monostate>(ann.inventory().at(logs)); }));
+    CHECK(ann.vault().log.front().text == "Founder put 20 Oak Log in the vault.");
+
+    // Taking out: a Member may take five things a day, one at a time here.
+    REQUIRE(open(bob).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.vault().open && bob.vault().itemsLeft == 5 && bob.vault().goldLeft == 200; }));
+    int empty = -1;
+    for (int i = kInventorySlots - 1; i >= 0 && empty < 0; --i)
+        if (std::holds_alternative<std::monostate>(bob.inventory().at(i))) empty = i;
+    REQUIRE(empty >= 0);
+    for (int i = 0; i < 5; ++i)
+    {
+        auto t = h.act(bob, net::ActionKind::CompanyVaultMove, {kVaultBase + 3, empty, 1});
+        REQUIRE_MESSAGE(t.ok, t.message);
+    }
+    CHECK(h.act(bob, net::ActionKind::CompanyVaultMove, {kVaultBase + 3, empty, 1}).message == "Your rank may take 5 things a day from the vault");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto* st = std::get_if<ItemStack>(&bob.inventory().at(empty));
+        return st && st->count == 5 && bob.vault().itemsLeft == 0;
+    }));
+    CHECK(ann.vault().log.front().text == "Joiner took 1 Oak Log from the vault."); // ann's open window sees it too
+    // Putting back is never limited, and moving within the vault isn't taking.
+    REQUIRE(h.act(bob, net::ActionKind::CompanyVaultMove, {empty, kVaultBase + 3, 2}).ok);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyVaultMove, {kVaultBase + 3, kVaultBase + 40, 0}).ok);
+
+    // The purse: a Member's 200 gold a day.
+    CHECK(h.act(bob, net::ActionKind::CompanyWithdraw, {250}).message == "Your rank may take 200 gold a day from the purse (200 left today)");
+    REQUIRE(h.act(bob, net::ActionKind::CompanyWithdraw, {150}).ok);
+    CHECK(h.act(bob, net::ActionKind::CompanyWithdraw, {60}).message == "Your rank may take 200 gold a day from the purse (50 left today)");
+    CHECK(h.act(ann, net::ActionKind::CompanyWithdraw, {5000}).message == "The purse holds 850 gold");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.gold() == 150 && bob.vault().gold == 850 && bob.vault().goldLeft == 50; }));
+
+    // A restart keeps the vault, the log and what each took today.
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob2 = h.addBot("Joiner", {2.5f, 0.5f});
+    for (auto* b : {&ann2, &bob2}) REQUIRE(h.ready(*b));
+    h.settle(0.5);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return h.server->debugSetVoxel(sim::GameServer::kOverworld, cell, Voxel::make(*vaultId)); }));
+    REQUIRE(h.act(bob2, net::ActionKind::CompanyVaultOpen, {cell.x, cell.y, cell.z}).ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return bob2.vault().open; }));
+    CHECK(bob2.vault().itemsLeft == 0);
+    CHECK(bob2.vault().goldLeft == 50);
+    CHECK(bob2.vault().gold == 850);
+    REQUIRE(bob2.vault().slots.size() == 1);
+    CHECK(bob2.vault().slots[0].ref == kVaultBase + 40);
+    CHECK(std::get<ItemStack>(bob2.vault().slots[0].content).count == 17);
+    CHECK(bob2.vault().log.front().text == "Joiner took 150 gold from the purse.");
+    CHECK(bob2.gold() == 150);
+
+    // Giving up the hall closes the vault.
+    REQUIRE(h.act(ann2, net::ActionKind::CompanyRelease, {}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return !bob2.vault().open; }));
+    CHECK(h.act(bob2, net::ActionKind::CompanyVaultOpen, {cell.x, cell.y, cell.z}).message == "Only a company that leases this hall can open its vault");
+}

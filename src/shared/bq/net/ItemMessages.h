@@ -129,6 +129,10 @@ enum class ActionKind : u8
     CompanyDeposit = 148, // ints: gold: from your purse into the company's (any member)
     CompanyLease = 149,   // ints: the Hall Clerk: lease its hall for companies.hall_down from the company purse (ranks' "hall")
     CompanyRelease = 150, // give up the company's hall (ranks' "hall")
+    CompanyVaultOpen = 152,  // ints: x, y, z: a company_vault block in your company's hall
+    CompanyVaultMove = 153,  // ints: from ref, to ref, count (0 = all): bag <-> vault (kVaultBase + index) or within it; out of it counts against ranks' "withdraw_items"
+    CompanyWithdraw = 154,   // ints: gold: from the purse, at the open vault (ranks' "withdraw_gold" a day)
+    CompanyVaultClose = 155,
     SetNoAggro = 151,     // Dev: ints: 1 on / 0 off (omit to toggle): hostile mobs ignore players
 };
 const char* nameOf(ActionKind k);

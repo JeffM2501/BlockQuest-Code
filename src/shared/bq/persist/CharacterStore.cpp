@@ -140,6 +140,38 @@ CREATE TABLE IF NOT EXISTS company_members (
 CREATE INDEX IF NOT EXISTS company_members_company ON company_members(company);
 )SQL";
 
+// Stage 12 milestone 10: the company vault (its slots, as in `inventory`), its log, and what each
+// member took out today.
+constexpr const char* kSchemaV13 = R"SQL(
+CREATE TABLE IF NOT EXISTS company_bank (
+    company    INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    slot       INTEGER NOT NULL,
+    item       TEXT NOT NULL,
+    variant    TEXT NOT NULL,
+    count      INTEGER NOT NULL,
+    gear_uid   INTEGER,
+    gear       TEXT,
+    parts      TEXT,
+    affixes    TEXT,
+    upgrade    INTEGER NOT NULL DEFAULT 0,
+    durability INTEGER NOT NULL DEFAULT 100,
+    PRIMARY KEY (company, slot)
+);
+CREATE INDEX IF NOT EXISTS company_bank_gear_uid ON company_bank(gear_uid);
+CREATE TABLE IF NOT EXISTS company_log (
+    company INTEGER NOT NULL REFERENCES companies(id) ON DELETE CASCADE,
+    seq     INTEGER NOT NULL,
+    at      INTEGER NOT NULL,
+    text    TEXT NOT NULL,
+    PRIMARY KEY (company, seq)
+);
+)SQL";
+constexpr const char* kSchemaV13Members = R"SQL(
+ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE company_members ADD COLUMN items_out INTEGER NOT NULL DEFAULT 0;
+)SQL";
+
 // Stage 12 milestone 9: the company purse and its leased hall.
 constexpr const char* kSchemaV12 = R"SQL(
 ALTER TABLE companies ADD COLUMN gold INTEGER NOT NULL DEFAULT 0;
@@ -316,6 +348,15 @@ bool migrate(Database& db)
         while (cols.step())
             if (cols.getText(1) == "gold") hasGold = true;
         if (!hasGold && !db.exec(kSchemaV12)) return false;
+    }
+    if (v < 13) // Stage 12: the company vault and log; withdrawal counts (columns only if missing)
+    {
+        if (!db.exec(kSchemaV13)) return false;
+        bool hasOut = false;
+        auto cols = db.prepare("PRAGMA table_info(company_members);");
+        while (cols.step())
+            if (cols.getText(1) == "out_day") hasOut = true;
+        if (!hasOut && !db.exec(kSchemaV13Members)) return false;
     }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
@@ -588,16 +629,29 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     if (!companies.empty())
     {
         auto delMembers = db.prepare("DELETE FROM company_members WHERE company = ?1;");
+        auto delBank = db.prepare("DELETE FROM company_bank WHERE company = ?1;");
+        auto delLog = db.prepare("DELETE FROM company_log WHERE company = ?1;");
+        auto putSlot = db.prepare(
+            "INSERT INTO company_bank (company, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
+        auto putLog = db.prepare("INSERT INTO company_log (company, seq, at, text) VALUES (?1, ?2, ?3, ?4);");
         auto delCompany = db.prepare("DELETE FROM companies WHERE id = ?1;");
         auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd, gold, hall, hall_leased, hall_paid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
                                      "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5, gold = ?6, hall = ?7, hall_leased = ?8, hall_paid_until = ?9;");
-        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
+        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq, note, out_day, gold_out, items_out) "
+                                    "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10);");
         for (const CompanyOp& op : companies)
         {
             const CompanyRecord& c = op.rec;
             delMembers.reset();
             delMembers.bind(1, c.id);
             if (!delMembers.run()) return false;
+            for (auto* del : {&delBank, &delLog})
+            {
+                del->reset();
+                del->bind(1, c.id);
+                if (!del->run()) return false;
+            }
             if (op.erase)
             {
                 delCompany.reset();
@@ -613,7 +667,34 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
                 const auto& m = c.members[i];
                 putMember.reset();
                 putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i)).bind(7, m.note);
+                putMember.bind(8, m.outDay).bind(9, static_cast<i64>(m.goldOut)).bind(10, static_cast<i64>(m.itemsOut));
                 if (!putMember.run()) return false;
+            }
+            for (size_t i = 0; i < c.vault.size(); ++i)
+            {
+                const SlotContent& content = c.vault[i];
+                putSlot.reset();
+                putSlot.bind(1, c.id).bind(2, static_cast<i64>(i));
+                if (const auto* st = std::get_if<ItemStack>(&content))
+                {
+                    putSlot.bind(3, st->item).bind(4, st->variant).bind(5, static_cast<i64>(st->count));
+                    putSlot.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0}).bind(11, static_cast<i64>(kMaxDurability));
+                }
+                else if (const auto* g = std::get_if<GearInstance>(&content))
+                {
+                    putSlot.bind(3, std::string_view()).bind(4, std::string_view()).bind(5, i64{1});
+                    putSlot.bind(6, static_cast<i64>(g->uid)).bind(7, g->gear).bind(8, partsToJson(g->parts));
+                    putSlot.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade)).bind(11, static_cast<i64>(g->durability));
+                }
+                else
+                    continue;
+                if (!putSlot.run()) return false;
+            }
+            for (size_t i = 0; i < c.log.size(); ++i)
+            {
+                putLog.reset();
+                putLog.bind(1, c.id).bind(2, static_cast<i64>(i)).bind(3, c.log[i].at).bind(4, c.log[i].text);
+                if (!putLog.run()) return false;
             }
         }
     }
@@ -638,14 +719,59 @@ std::vector<CompanyRecord> loadCompanies(Database& db)
         c.hallPaidUntil = s.getInt(8);
         out.push_back(std::move(c));
     }
-    auto m = db.prepare("SELECT company, account, name, rank, joined, note FROM company_members ORDER BY company, seq;");
+    auto m = db.prepare("SELECT company, account, name, rank, joined, note, out_day, gold_out, items_out FROM company_members ORDER BY company, seq;");
     size_t at = 0;
     while (m.step())
     {
         const i64 id = m.getInt(0);
         while (at < out.size() && out[at].id < id) ++at;
         if (at == out.size() || out[at].id != id) continue; // an orphan row
-        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4), m.getText(5)});
+        CompanyMemberRecord mb{m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4), m.getText(5)};
+        mb.outDay = m.getInt(6);
+        mb.goldOut = static_cast<u64>(std::max<i64>(0, m.getInt(7)));
+        mb.itemsOut = static_cast<u32>(std::clamp<i64>(m.getInt(8), 0, 0x7FFFFFFF));
+        out[at].members.push_back(std::move(mb));
+    }
+    // The vault (v13): slot rows; the vector grows to the highest slot used.
+    auto b = db.prepare("SELECT company, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM company_bank ORDER BY company, slot;");
+    at = 0;
+    while (b.step())
+    {
+        const i64 id = b.getInt(0);
+        while (at < out.size() && out[at].id < id) ++at;
+        if (at == out.size() || out[at].id != id) continue;
+        const i64 slot = b.getInt(1);
+        if (slot < 0 || slot >= kVaultMaxSlots) continue;
+        SlotContent content;
+        if (!b.isNull(6))
+        {
+            GearInstance g;
+            g.uid = static_cast<u64>(b.getInt(5));
+            g.gear = b.getText(6);
+            g.parts = partsFromJson(b.getText(7));
+            g.affixes = affixesFromJson(b.getText(8));
+            g.upgrade = static_cast<i32>(b.getInt(9));
+            g.durability = static_cast<i32>(std::clamp<i64>(b.getInt(10), 0, kMaxDurability));
+            content = std::move(g);
+        }
+        else
+        {
+            ItemStack st{b.getText(2), b.getText(3), static_cast<u32>(std::max<i64>(0, b.getInt(4)))};
+            if (st.count == 0) continue;
+            content = std::move(st);
+        }
+        auto& v = out[at].vault;
+        if (v.size() <= static_cast<size_t>(slot)) v.resize(static_cast<size_t>(slot) + 1);
+        v[static_cast<size_t>(slot)] = std::move(content);
+    }
+    auto l = db.prepare("SELECT company, at, text FROM company_log ORDER BY company, seq;");
+    at = 0;
+    while (l.step())
+    {
+        const i64 id = l.getInt(0);
+        while (at < out.size() && out[at].id < id) ++at;
+        if (at == out.size() || out[at].id != id) continue;
+        out[at].log.push_back({l.getInt(1), l.getText(2)});
     }
     return out;
 }
@@ -714,7 +840,8 @@ bool setMeta(Database& db, std::string_view key, std::string_view value)
 u64 maxGearUid(Database& db)
 {
     u64 most = 0;
-    for (const char* sql : {"SELECT MAX(gear_uid) FROM inventory;", "SELECT MAX(gear_uid) FROM mail_items;"}) // gear in the mail too (v9)
+    for (const char* sql : {"SELECT MAX(gear_uid) FROM inventory;", "SELECT MAX(gear_uid) FROM mail_items;", // gear in the mail too (v9)
+             "SELECT MAX(gear_uid) FROM company_bank;"})                                                 // and in company vaults (v13)
     {
         auto s = db.prepare(sql);
         if (s.step() && !s.isNull(0)) most = std::max(most, static_cast<u64>(s.getInt(0)));

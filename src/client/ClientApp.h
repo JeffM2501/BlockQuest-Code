@@ -288,6 +288,12 @@ private:
     u32 repairAllCost(double rate) const; // Stage 9: gold to repair every worn and carried piece (0: nothing to do)
     const SlotContent& bankAt(int ref) const;     // the open bank's slot (empty if none)
     int bagSlotFor(const SlotContent& c) const;    // where a withdrawal goes (-1: bag full)
+    // Stage 12 milestone 10: the company vault window (ui/VaultUi.cpp).
+    void bindVaultUi();
+    void updateVaultUi();
+    void closeVaultWindow();
+    const SlotContent& vaultAt(int ref) const;     // the open vault's slot (empty if none)
+    int vaultSlotFor(const SlotContent& c) const;  // where a bag slot goes in the vault (-1: full)
     static int inventoryRefOf(const ui::Node& n); // the ref of a bag, equipment or bank slot node (-1: none)
     // Quests (ui/QuestUi.cpp): the giver's dialog, the log (J) and the tracker.
     void bindQuestUi();
@@ -598,6 +604,8 @@ private:
         net::FriendsState friends;             // Stage 12: friends and ignore list (FriendsState; docs/SOCIAL.md#friends-and-ignore)
         net::MapView worldMap;            // Stage 10: explored cells, visited towns, bind point (the world map)
         int bankTab = 0;
+        std::optional<net::CompanyVault> vault; // Stage 12 milestone 10: the open company vault
+        int vaultTab = 0;
         net::DuelState duel;
         double duelAt = 0.0;              // when the DuelState arrived (counts timeLeft down)
         // Quests (QuestUi.cpp; docs/QUESTS.md).

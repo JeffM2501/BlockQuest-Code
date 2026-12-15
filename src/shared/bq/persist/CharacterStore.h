@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 12; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall
+inline constexpr int kGameSchemaVersion = 13; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts
 
 struct AccountRecord
 {
@@ -97,6 +97,15 @@ struct CompanyMemberRecord
     u8 rank = 3;
     i64 joined = 0; // unix seconds (succession: the longest-serving goes first)
     std::string note; // v11: a line about them (their own, or set by a higher rank)
+    // v13: what they took out of the vault on real day `outDay` (unix seconds / 86400).
+    i64 outDay = 0;
+    u64 goldOut = 0;
+    u32 itemsOut = 0;
+};
+struct CompanyLogEntry // v13: the vault log, oldest first
+{
+    i64 at = 0; // unix seconds
+    std::string text;
 };
 struct CompanyRecord
 {
@@ -111,6 +120,10 @@ struct CompanyRecord
     u64 gold = 0;
     std::string hall;
     i64 hallLeased = 0, hallPaidUntil = 0;
+    // v13 (milestone 10): the vault, by slot index (empty slots are monostate; may be shorter than
+    // the tabs allow), and its log (the newest kept; the server trims it).
+    std::vector<SlotContent> vault;
+    std::vector<CompanyLogEntry> log;
 };
 // A change to the company tables, written in the same transaction as the character rows.
 struct CompanyOp

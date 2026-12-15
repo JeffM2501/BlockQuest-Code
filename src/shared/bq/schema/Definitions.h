@@ -138,6 +138,7 @@ struct GameConfig
         u64 hallDown = 500;     // 0..1000000 gold
         u64 hallRent = 100;     // 0..1000000 gold, every rentDays
         int rentDays = 7;       // 1..90 real days
+        int vaultTabs = 2;      // milestone 10: the company vault's tabs of 36 (1..4)
         // By rank, Leader first (net::CompanyRank). kick, promote and notes reach lower ranks only.
         std::array<CompanyRankPerms, 4> ranks{CompanyRankPerms{true, true, true, true, true, true, -1, -1},
             CompanyRankPerms{true, true, true, true, true, false, -1, -1}, CompanyRankPerms{false, false, false, false, false, false, 200, 5},

@@ -150,6 +150,7 @@ public:
     const net::CompanyState& company() const { return m_company; }
     int companyStates() const { return m_companyStates; }
     const std::optional<net::CompanyInvite>& companyInvite() const { return m_companyInvite; }
+    const net::CompanyVault& vault() const { return m_vault; } // milestone 10: the open vault (open = false: none)
     int whoLists() const { return m_whoLists; }
     const net::MapView& map() const { return m_map; }                   // Stage 10: explored cells, visited towns, bind point
     const net::DuelState& duel() const { return m_duel; }
@@ -243,6 +244,7 @@ private:
     net::CompanyState m_company;
     int m_companyStates = 0;
     std::optional<net::CompanyInvite> m_companyInvite;
+    net::CompanyVault m_vault;
     int m_whoLists = 0;
     bool m_haveReputation = false;
     net::MapView m_map;

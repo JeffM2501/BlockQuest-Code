@@ -5,12 +5,14 @@
 #include "bq/worldgen/TownPlanner.h"
 
 #include <algorithm>
+#include <atomic>
 #include <climits>
 #include <cmath>
 #include <format>
 #include <functional>
 #include <limits>
 #include <queue>
+#include <thread>
 
 namespace bq
 {
@@ -291,7 +293,9 @@ std::shared_ptr<const std::vector<std::shared_ptr<const Road>>> RoadPlanner::til
         if (auto it = m_tileRoads.find({tx, tz}); it != m_tileRoads.end()) return it->second;
     }
     auto roads = std::make_shared<std::vector<std::shared_ptr<const Road>>>();
-    for (const Key& k : tile(tx, tz))
+    const std::vector<Key> keys = tile(tx, tz);
+    warm(keys);
+    for (const Key& k : keys)
         if (auto r = road(k); !r->points.empty()) roads->push_back(std::move(r));
     std::lock_guard lock(m_mutex);
     if (m_tileRoads.size() > 4096) m_tileRoads.clear();
@@ -339,6 +343,46 @@ std::shared_ptr<const Road> RoadPlanner::road(const Key& key) const
         promise.set_value(r);
     }
     return future.get();
+}
+
+void RoadPlanner::warm(const std::vector<Key>& keys) const
+{
+    // Planning a road plans the lower-tier roads it may merge onto first, so the first request near
+    // a spot can need dozens. Helpers are capped across all callers; past the cap, roads are planned
+    // on the calling thread. Two threads asking for one road share its future (road()).
+    static std::atomic<i32> helpers{0};
+    const i32 cap = static_cast<i32>(std::max(2u, std::thread::hardware_concurrency()));
+    std::atomic<size_t> next{0};
+    auto work = [&]
+    {
+        for (size_t i; (i = next++) < keys.size();)
+        {
+            try
+            {
+                road(keys[i]);
+            }
+            catch (...)
+            {
+                // The caller asks for the road again and gets the error then.
+            }
+        }
+    };
+    std::vector<std::thread> threads;
+    while (threads.size() + 1 < keys.size())
+    {
+        if (helpers.fetch_add(1) >= cap)
+        {
+            --helpers;
+            break;
+        }
+        threads.emplace_back([&]
+        {
+            work();
+            --helpers;
+        });
+    }
+    work();
+    for (auto& t : threads) t.join();
 }
 
 std::pair<float, float> RoadPlanner::gate(const TownPlan& plan, float towardX, float towardZ)
@@ -406,6 +450,7 @@ std::shared_ptr<const Road> RoadPlanner::computeTownRoad(const Key& key) const
     std::vector<std::shared_ptr<const Road>> existing;
     if (myTier > 0)
     {
+        std::vector<Key> lower;
         for (i32 tz = floorDiv(static_cast<i32>(std::floor(w.minZ)), kTile); tz <= floorDiv(static_cast<i32>(std::ceil(w.maxZ)), kTile); ++tz)
             for (i32 tx = floorDiv(static_cast<i32>(std::floor(w.minX)), kTile); tx <= floorDiv(static_cast<i32>(std::ceil(w.maxX)), kTile); ++tx)
                 for (const Key& k : tile(tx, tz))
@@ -418,8 +463,11 @@ std::shared_ptr<const Road> RoadPlanner::computeTownRoad(const Key& key) const
                     const Window kw = townWindow(static_cast<float>(ka->centerX), static_cast<float>(ka->centerZ), static_cast<float>(kb->centerX),
                         static_cast<float>(kb->centerZ), static_cast<float>(std::max(ka->radius, kb->radius)));
                     if (!kw.touches(w.minX, w.minZ, w.maxX, w.maxZ)) continue;
-                    if (auto er = road(k); er && !er->points.empty()) existing.push_back(std::move(er));
+                    lower.push_back(k);
                 }
+        warm(lower);
+        for (const Key& k : lower)
+            if (auto er = road(k); er && !er->points.empty()) existing.push_back(std::move(er));
     }
 
     auto r = build(ax, az, bx, bz, kNoY, w, 8.0f, existing);
@@ -443,6 +491,7 @@ std::shared_ptr<const Road> RoadPlanner::computeSpur(const Key& key) const
     std::vector<Key> seen;
     std::vector<std::shared_ptr<const Road>> existing;
     const i32 mySpurTier = spurTier(key);
+    std::vector<Key> near; // the roads to join, in the order they're considered
     for (i32 kz = static_cast<i32>(std::floor((cz - reach) / kTile)); kz <= static_cast<i32>(std::floor((cz + reach) / kTile)); ++kz)
         for (i32 kx = static_cast<i32>(std::floor((cx - reach) / kTile)); kx <= static_cast<i32>(std::floor((cx + reach) / kTile)); ++kx)
             for (const Key& k : tile(kx, kz))
@@ -458,25 +507,30 @@ std::shared_ptr<const Road> RoadPlanner::computeSpur(const Key& key) const
                         if (dist(ocx, ocz, cx, cz) > 2.0f * reach) continue;
                     }
                 }
-                const auto r = road(k);
-                if (!r || r->points.empty()) continue;
-                existing.push_back(r);
-                for (const auto& pt : r->points)
-                {
-                    const float d = dist(pt.x, pt.z, cx, cz);
-                    if (d >= best) continue;
-                    bool onBridge = false;
-                    for (const auto& br : r->bridges)
-                        onBridge = onBridge || (pt.x >= std::min(br.ax, br.bx) - 6.0f && pt.x <= std::max(br.ax, br.bx) + 6.0f && pt.z >= std::min(br.az, br.bz) - 6.0f && pt.z <= std::max(br.az, br.bz) + 6.0f);
-                    if (onBridge) continue;
-                    found = true;
-                    best = d;
-                    tx = pt.x;
-                    tz = pt.z;
-                    ty = pt.y;
-                    to = r->spur ? r->from : (r->from + " - " + r->to);
-                }
+                near.push_back(k);
             }
+    warm(near);
+    for (const Key& k : near)
+    {
+        const auto r = road(k);
+        if (!r || r->points.empty()) continue;
+        existing.push_back(r);
+        for (const auto& pt : r->points)
+        {
+            const float d = dist(pt.x, pt.z, cx, cz);
+            if (d >= best) continue;
+            bool onBridge = false;
+            for (const auto& br : r->bridges)
+                onBridge = onBridge || (pt.x >= std::min(br.ax, br.bx) - 6.0f && pt.x <= std::max(br.ax, br.bx) + 6.0f && pt.z >= std::min(br.az, br.bz) - 6.0f && pt.z <= std::max(br.az, br.bz) + 6.0f);
+            if (onBridge) continue;
+            found = true;
+            best = d;
+            tx = pt.x;
+            tz = pt.z;
+            ty = pt.y;
+            to = r->spur ? r->from : (r->from + " - " + r->to);
+        }
+    }
     const auto& towns = m_placer.towns();
     if (towns.enabled())
     {

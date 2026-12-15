@@ -534,6 +534,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::BankClose:
         case net::ActionKind::BankDeposit:
             return runBankAction(p, a);
+        case net::ActionKind::CompanyVaultOpen:
+        case net::ActionKind::CompanyVaultMove:
+        case net::ActionKind::CompanyWithdraw:
+        case net::ActionKind::CompanyVaultClose:
+            return runVaultAction(p, a);
         case net::ActionKind::UseItem:
             if (auto r = useRecipeScroll(p, a)) return *r;
             if (auto r = useConsumable(p, a)) return *r;
