@@ -71,6 +71,23 @@ CREATE TABLE IF NOT EXISTS character_reputation (
 );
 )SQL";
 
+// Stage 12: friends and ignore lists, per account (docs/SOCIAL.md#friends-and-ignore). `seq`
+// keeps the order they were added.
+constexpr const char* kSchemaV8 = R"SQL(
+CREATE TABLE IF NOT EXISTS friends (
+    account TEXT NOT NULL,
+    friend  TEXT NOT NULL,
+    seq     INTEGER NOT NULL,
+    PRIMARY KEY (account, friend)
+);
+CREATE TABLE IF NOT EXISTS ignores (
+    account TEXT NOT NULL,
+    ignored TEXT NOT NULL,
+    seq     INTEGER NOT NULL,
+    PRIMARY KEY (account, ignored)
+);
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -216,6 +233,7 @@ bool migrate(Database& db)
     if (v < 6 && !db.exec(kSchemaV6)) return false; // Stage 10: bind point, recall, exploration
     if (!db.exec(kSkillsTable)) return false;       // ... and skills and learned recipes (v6)
     if (v < 7 && !db.exec(kSchemaV7)) return false; // Stage 11: reputation
+    if (v < 8 && !db.exec(kSchemaV8)) return false; // Stage 12: friends and ignores
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -314,6 +332,12 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     rp.bind(1, accountKey);
     while (rp.step())
         if (const i64 st = rp.getInt(1); st != 0) c.reputation.emplace_back(rp.getText(0), static_cast<i32>(std::clamp<i64>(st, -1000000, 1000000)));
+    auto fr = db.prepare("SELECT friend FROM friends WHERE account = ?1 ORDER BY seq;");
+    fr.bind(1, accountKey);
+    while (fr.step()) c.friends.push_back(fr.getText(0));
+    auto ig = db.prepare("SELECT ignored FROM ignores WHERE account = ?1 ORDER BY seq;");
+    ig.bind(1, accountKey);
+    while (ig.step()) c.ignores.push_back(ig.getText(0));
     return c;
 }
 
@@ -336,6 +360,10 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
     auto addRecipe = db.prepare("INSERT OR IGNORE INTO character_recipes (account, recipe) VALUES (?1, ?2);");
     auto clearRep = db.prepare("DELETE FROM character_reputation WHERE account = ?1;");
     auto addRep = db.prepare("INSERT OR REPLACE INTO character_reputation (account, faction, standing) VALUES (?1, ?2, ?3);");
+    auto clearFriends = db.prepare("DELETE FROM friends WHERE account = ?1;");
+    auto addFriend = db.prepare("INSERT OR IGNORE INTO friends (account, friend, seq) VALUES (?1, ?2, ?3);");
+    auto clearIgnores = db.prepare("DELETE FROM ignores WHERE account = ?1;");
+    auto addIgnore = db.prepare("INSERT OR IGNORE INTO ignores (account, ignored, seq) VALUES (?1, ?2, ?3);");
     auto add = db.prepare(
         "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
         "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11);");
@@ -382,6 +410,24 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows)
             addRep.reset();
             addRep.bind(1, key).bind(2, faction).bind(3, static_cast<i64>(standing));
             if (!addRep.run()) return false;
+        }
+        clearFriends.reset();
+        clearFriends.bind(1, key);
+        if (!clearFriends.run()) return false;
+        for (size_t i = 0; i < c.friends.size(); ++i)
+        {
+            addFriend.reset();
+            addFriend.bind(1, key).bind(2, c.friends[i]).bind(3, static_cast<i64>(i));
+            if (!addFriend.run()) return false;
+        }
+        clearIgnores.reset();
+        clearIgnores.bind(1, key);
+        if (!clearIgnores.run()) return false;
+        for (size_t i = 0; i < c.ignores.size(); ++i)
+        {
+            addIgnore.reset();
+            addIgnore.bind(1, key).bind(2, c.ignores[i]).bind(3, static_cast<i64>(i));
+            if (!addIgnore.run()) return false;
         }
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();

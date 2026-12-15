@@ -214,6 +214,11 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             if (p.trade.partner || t->trade.partner) return fail(a, "One of you is already trading");
             const Combatant* me = combatantOf(p.id);
             if (!me || !me->alive() || me->inCombat(m_now)) return fail(a, "Not now");
+            if (ignoring(*t, p.account)) // Stage 12: as if declined (docs/SOCIAL.md#friends-and-ignore)
+            {
+                systemChat(p, t->name + " declined.");
+                return done(a);
+            }
             p.trade = {};
             p.trade.partner = t->clientId;
             p.trade.requestedAt = m_now;

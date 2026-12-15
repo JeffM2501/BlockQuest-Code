@@ -420,4 +420,50 @@ std::optional<WorldTime> decodeWorldTime(std::span<const u8> p)
     return m;
 }
 
+Packet encode(const FriendsState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::FriendsState);
+    const size_t nf = std::min(m.friends.size(), kMaxFriends);
+    w.u8v(static_cast<u8>(nf));
+    for (size_t i = 0; i < nf; ++i)
+    {
+        w.str(m.friends[i].name.substr(0, kMaxPlayerNameLength));
+        w.u8v(m.friends[i].online ? 1 : 0);
+        w.u8v(m.friends[i].online ? m.friends[i].level : 0);
+    }
+    const size_t ni = std::min(m.ignores.size(), kMaxIgnores);
+    w.u8v(static_cast<u8>(ni));
+    for (size_t i = 0; i < ni; ++i) w.str(m.ignores[i].substr(0, kMaxPlayerNameLength));
+    return p;
+}
+
+std::optional<FriendsState> decodeFriendsState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::FriendsState);
+    if (!r) return std::nullopt;
+    FriendsState m;
+    const u8 nf = r->u8v();
+    if (nf > kMaxFriends) return std::nullopt;
+    m.friends.resize(nf);
+    for (auto& f : m.friends)
+    {
+        f.name = r->str();
+        const u8 online = r->u8v();
+        f.level = r->u8v();
+        if (!r->ok() || online > 1 || f.name.empty() || !nameOk(f.name) || (online == 0) != (f.level == 0)) return std::nullopt;
+        f.online = online == 1;
+    }
+    const u8 ni = r->u8v();
+    if (ni > kMaxIgnores) return std::nullopt;
+    m.ignores.resize(ni);
+    for (auto& n : m.ignores)
+    {
+        n = r->str();
+        if (!r->ok() || n.empty() || !nameOk(n)) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

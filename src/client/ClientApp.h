@@ -573,6 +573,7 @@ private:
         bool haveSkills = false;            // the full SkillState arrived
         std::set<std::string> recipes;      // Stage 10: recipes learned from scrolls (RecipeState); basic ones aren't listed
         std::map<std::string, i32> reputation; // Stage 11: standing per faction (RepState); missing = 0
+        net::FriendsState friends;             // Stage 12: friends and ignore list (FriendsState; docs/SOCIAL.md#friends-and-ignore)
         net::MapView worldMap;            // Stage 10: explored cells, visited towns, bind point (the world map)
         int bankTab = 0;
         net::DuelState duel;

@@ -150,6 +150,9 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 g.recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             return true;
+        case net::MessageType::FriendsState: // Stage 12: friends and ignore list (docs/SOCIAL.md#friends-and-ignore)
+            if (auto m = net::decodeFriendsState(p)) g.friends = std::move(*m);
+            return true;
         case net::MessageType::RepState: // Stage 11: standing with factions (docs/FACTIONS.md#reputation)
             if (auto m = net::decodeRepState(p))
             {
@@ -328,12 +331,40 @@ void ClientApp::runChatLine(const std::string& raw)
     else if (cmd == "duel") sendAction(net::ActionKind::DuelRequest, {}, {arg});
     else if (cmd == "forfeit" || cmd == "yield") sendAction(net::ActionKind::DuelForfeit);
     else if (cmd == "join") sendAction(net::ActionKind::JoinInstance, {}, {arg});
+    // Stage 12: friends and ignore (docs/SOCIAL.md#friends-and-ignore).
+    else if (cmd == "friend") sendAction(net::ActionKind::FriendAdd, {}, {arg});
+    else if (cmd == "unfriend") sendAction(net::ActionKind::FriendRemove, {}, {arg});
+    else if (cmd == "ignore") sendAction(net::ActionKind::IgnoreAdd, {}, {arg});
+    else if (cmd == "unignore") sendAction(net::ActionKind::IgnoreRemove, {}, {arg});
+    else if (cmd == "friends")
+    {
+        const auto& fs = m_game.friends.friends;
+        if (fs.empty()) addChatLine(net::ChatChannel::System, {}, {}, "No friends yet: /friend name adds one.");
+        else
+        {
+            std::string online, offline;
+            for (const auto& f : fs)
+            {
+                std::string& to = f.online ? online : offline;
+                to += (to.empty() ? "" : ", ") + f.name + (f.online ? std::format(" ({})", f.level) : "");
+            }
+            addChatLine(net::ChatChannel::System, {}, {}, std::format("Friends online: {}", online.empty() ? "none" : online));
+            if (!offline.empty()) addChatLine(net::ChatChannel::System, {}, {}, "Offline: " + offline);
+        }
+    }
+    else if (cmd == "ignores" || cmd == "ignored")
+    {
+        std::string list;
+        for (const auto& n : m_game.friends.ignores) list += (list.empty() ? "" : ", ") + n;
+        addChatLine(net::ChatChannel::System, {}, {}, list.empty() ? "You aren't ignoring anyone." : "Ignoring: " + list);
+    }
     else if (cmd == "help" || cmd == "?")
     {
         for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
                  "/s say (30 m)   /p party   /y world   /w name text   /r reply",
                  "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
-                 "/trade name (within 5 m)   /duel name   /forfeit"})
+                 "/trade name (within 5 m)   /duel name   /forfeit",
+                 "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

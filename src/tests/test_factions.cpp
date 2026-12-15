@@ -284,7 +284,7 @@ TEST_CASE("Reputation: tiers, kill reputation, RepState and the save (milestone 
     persist::Database pdb;
     REQUIRE(pdb.open(":memory:"));
     REQUIRE(persist::store::migrate(pdb));
-    CHECK(pdb.userVersion() == 7);
+    CHECK(pdb.userVersion() == persist::kGameSchemaVersion);
     REQUIRE(persist::store::upsertAccount(pdb, {"hero", "Hero", "", "", 0, 0}));
     persist::CharacterRecord rec;
     rec.reputation = {{"thieves_guild", -1400}, {"townsfolk", 820}};

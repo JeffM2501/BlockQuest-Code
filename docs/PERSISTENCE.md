@@ -37,6 +37,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `world_props` | placed props: cell, owner, item, the voxel they replaced |
 | `meta` | `next_gear_uid`, `imported_stage4` |
 | `parties`, `party_members` | Stage 6B (schema v2): each party's leader, and its members' accounts and names in join order |
+| `friends`, `ignores` | per account (schema v8, Stage 12): the friends and ignored accounts (folded names) and `seq`, the order they were added ([SOCIAL.md](SOCIAL.md#friends-and-ignore)). Saved with the character |
 
 **Who touches it:**
 - **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The

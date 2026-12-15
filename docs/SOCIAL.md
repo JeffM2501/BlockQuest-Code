@@ -1,6 +1,6 @@
 # Social and economy (Stage 6A)
 
-Chat, parties, gold, trades, merchants and opt-in duels.
+Chat, parties, gold, trades, merchants and opt-in duels; friends and ignore lists (Stage 12).
 
 **Code:**
 - server: `GameServerSocial.cpp` (chat, parties, duels, the hostility rule) and
@@ -34,6 +34,38 @@ Chat, parties, gold, trades, merchants and opt-in duels.
       if e.text:find("spoiler") then e.drop = true end
   end)
   ```
+
+## Friends and ignore
+
+Stage 12 ([STAGE_12.md](stages/STAGE_12.md), milestone 1). Each account keeps a friends list and
+an ignore list, up to 100 names each (`kMaxFriends`, `kMaxIgnores`), saved in the `friends` and
+`ignores` tables (schema v8, [PERSISTENCE.md](PERSISTENCE.md)).
+
+| Command | Does |
+|---|---|
+| `/friend name` | adds a player (online or not; any case) to your friends |
+| `/unfriend name` | takes them off |
+| `/friends` | lists your friends, online ones with their level |
+| `/ignore name` | ignores a player |
+| `/unignore name` | stops ignoring them |
+| `/ignores` | lists who you ignore |
+
+- **Friends are a watch list.** Adding someone doesn't ask them or change their list. You hear
+  "Bob is online." and "Bob has gone offline." when a friend logs in or out.
+- **Ignoring someone** (refused for yourself and for a name nobody has played as):
+  - their say, world and party lines don't reach you (the rest of the party still hears them);
+  - their whispers are refused, and they're told "Alice isn't accepting whispers.";
+  - their party invites, duel challenges and trade requests are refused as if you'd declined
+    ("Alice declined your invite.", "Alice declined the duel.", "Alice declined."). You see
+    nothing.
+  - It works one way: you can still whisper them.
+- **One list or the other:** friending someone you ignore stops ignoring them, and the other way
+  round.
+- **The lists on the wire:** `FriendsState` (protocol v19) carries both lists, with each friend's
+  display name, online flag and level, at login and after any change, including a friend logging
+  in or out ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). The actions are `FriendAdd`,
+  `FriendRemove`, `IgnoreAdd` and `IgnoreRemove` (128-131).
+- A name whose account is gone (a fresh database) drops off the lists at the next login.
 
 ## Parties
 
@@ -191,6 +223,12 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_community.cpp` (Stage 12): `FriendsState` round trips and garbage; the `friends` and
+`ignores` tables (order kept, rewritten, a v7 file upgraded); over ENet (port 27316): every
+refusal, adding by any case, the online list with levels, logout and login notices, ignore
+filtering of say, world, whispers and party chat, party, duel and trade invites refused as if
+declined, the lists excluding each other, adding an offline player, and a restart.
 
 `test_social_loopback.cpp`:
 - **Messages:** chat cleaning; v8 round trips and truncated packets.

@@ -1,0 +1,148 @@
+# Stage 12: Community
+
+**Definition of Done:** players keep friends and ignore lists: friends hear when each other log in
+and out, and an ignored player's chat, whispers and invites never arrive. `/who` and the Social
+window list who is online, where, and in which company. Mailboxes in every town send notes, gold
+and items to any character, online or not; unclaimed mail goes back to the sender. Players found
+companies at a town registrar, with a name, a tag on their nameplates, ranks with permissions,
+a company chat channel, a message of the day and a company window (G). A company can lease a hall
+in a walled town or city; its vault holds the company's shared bank and gold, limited by rank and
+logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
+where they stand, and what each standing tier opens. Everything survives a server restart.
+
+> **In progress.** Milestone 1 is done; milestone 2 (`/who` and the Social window) is next.
+
+Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
+(companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
+
+**Decisions with the project owner:**
+- **Split from the economy:** the plan's Stage 12 is split. This stage is community (§4.1, §4.3).
+  The layered economy (§4.2) becomes **Stage 13**, and the plan's later stages move down one
+  (Classes and Content becomes 14, Online Readiness 15). See [Notes for Stage 13](#notes-for-stage-13).
+- **Company halls:** a company's shared bank lives in a vault in a **company hall** it leases in a
+  town, not at every banker. That needs new town parts, a lease and rent.
+- **For Stage 13** (recorded here so they're not lost): player selling through all three channels
+  the plan names (Broker, rented Bazaar stalls and consignment), and NPC buyers and sellers on the
+  market within server-set price and volume limits.
+
+**Proposed defaults (change in `game.json` or the data files):**
+- **Friends and ignore:** 100 friends and 100 ignored per account. A friend is told when you log
+  in or out; adding someone as a friend doesn't need their consent (it's a watch list, as in
+  most MMOs). Ignore works per account, so a player's other characters are ignored too, and the
+  ignored player isn't told.
+- **What ignore drops:** say, world and party chat from them (party chat still reaches the rest of
+  the party), whispers (the sender sees "<name> isn't accepting whispers"), and invites to a
+  party, trade, duel or company (refused as if declined).
+- **`/who`:** name, level, class, where (biome, town or dungeon) and company tag; filter by part of
+  a name, a level range, a class or a company tag; at most 50 lines a request.
+- **Mail:** a **mailbox** block stands in every town plaza and at spawn on Dev servers. A letter
+  has a subject (60 bytes), a body (500 bytes), up to 100 000 gold and up to 6 attachments (stacks
+  or gear). Postage is 2 gold a letter plus 1 per attachment (a gold sink). Mail to an online
+  player arrives at once; to an offline one, at their next login. The inbox holds 50 letters.
+  Unclaimed mail goes back to the sender after 30 real days (returned mail stays 30 more, then
+  is deleted with what it carries). Sending, claiming and returning are single transactions.
+- **Companies:** chartered at a **registrar** (the guildmaster in each adventurers' guild and
+  hold hall) for 100 gold. Names are 3-24 characters (letters, spaces, apostrophes), tags 2-4
+  letters, both unique (case-insensitive). One company per character. Up to 100 members.
+- **Ranks:** Leader, Officer, Member, Initiate. A table in `game.json` says what each may do:
+  invite (Officer+), kick a lower rank (Officer+), promote or demote below their own rank
+  (Officer+), set the message of the day (Officer+), deposit (all), withdraw (Officer: any;
+  Member: 200 gold and 5 items a day; Initiate: none), lease or give up the hall (Leader). The
+  Leader hands leadership on; if they leave, the longest-serving Officer takes over, else the
+  longest-serving member. A company with no members is disbanded; its vault goes to the last
+  leader by mail.
+- **Company chat:** `/c text` (and a Company channel in the chat box). `/g` stays free for
+  Stage 13's world guilds or groups.
+- **Tags:** `<TAG>` before the name on nameplates, in `/who` and in chat.
+- **Company halls:** each walled town has 1 and each city 2 `company_hall` parts in the guild
+  quarter (copies of an existing hall for the art agent to restyle), with a **hall clerk** npc
+  and a **company vault** block inside. The Leader leases a free hall from its clerk: 500 gold
+  down and 100 gold a week (7 real days), paid from the company's gold. One hall per company. If
+  rent can't be paid, the lease ends: the hall is free for others, and the vault's contents wait
+  (they are the company's, not the hall's) until the company leases a hall again.
+- **The vault:** company gold and items, two tabs of 36 slots to start (more tabs bought from
+  company gold: 1000 and 5000). Only members use it, within their rank's limits. A log keeps
+  the last 100 deposits and withdrawals (who, what, when).
+- **World guilds:** the four existing organization factions (Temple, Mages Guild, Bounty Hunters
+  Guild, Artificers Guild) gain data: a description, where they hold halls (the town parts their
+  staff stand in), and what each standing tier opens (vendor wares, quests, services, already
+  set in Stage 11 data, now listed). A **World Guilds** tab in the character window shows them.
+  Players don't own or join them; standing is membership. A Thieves Guild waits for the rogue
+  class (Classes and Content).
+- **Versions:** protocol v19 and schema v8 for the whole stage, as v18 and v7 did for Stage 11.
+
+## Milestones
+
+| # | Milestone | State |
+|---|---|---|
+| 1 | Friends and ignore: schema v8 `friends` and `ignores`, `/friend`, `/unfriend`, `/ignore`, `/unignore`, login and logout notices, ignore filtering on every channel and invite | done |
+| 2 | `/who` and a new Social window: Who, Friends and Ignore tabs, filters, whisper and invite from a row | |
+| 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | |
+| 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | |
+| 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | |
+| 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | |
+| 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | |
+| 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
+| 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
+| 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
+| 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
+| 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
+| 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | |
+| 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | |
+
+## Milestone 1: Friends and ignore
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#friends-and-ignore).
+
+- **Save:** schema v8 adds `friends` and `ignores` (per account, in the order added), saved with
+  the character.
+- **Wire:** protocol v19: `FriendsState` (79) and actions `FriendAdd`, `FriendRemove`,
+  `IgnoreAdd`, `IgnoreRemove` (128-131).
+- **Server** (`GameServerSocial.cpp`): the commands and their refusals; login and logout notices
+  to whoever has the player as a friend; ignore drops say, world and party lines, refuses
+  whispers (the sender is told), and refuses party, duel and trade invites as if declined. A
+  friend is never also ignored.
+- **Client:** `/friend`, `/unfriend`, `/friends`, `/ignore`, `/unignore`, `/ignores` (and in
+  `/help`); the lists are kept for the Social window (milestone 2).
+- **Tests:** `test_community.cpp` (new): the message and the save, and an ENet case (port 27316)
+  with a restart.
+
+## Notes from planning
+
+- **Builds on:** chat channels, parties and trades in `GameServerSocial.cpp` and
+  `GameServerEconomy.cpp` ([SOCIAL.md](../SOCIAL.md)); the personal bank (`items/Bank.h`,
+  `GameServerBank.cpp`, `BankState`, the bank window) for the vault; the `parties` tables'
+  pattern in [PERSISTENCE.md](../PERSISTENCE.md); town parts, `npc_anchor` posts and shifts
+  ([TOWNS.md](../TOWNS.md)) for halls, clerks and registrars; organization factions and
+  reputation ([FACTIONS.md](../FACTIONS.md)) for world guilds; the dialogue trees
+  ([DIALOGUE.md](../DIALOGUE.md)) for the registrar and guildmaster.
+- **What exists:** there is no Social window yet, only the Player panel for a targeted player
+  (party, trade, duel). G is free; O is the Dev "previous POI" key today, so milestone 2 either
+  moves that or gives the Social window another key. Chat commands today are `/s`, `/p`,
+  `/w`, `/r`, `/y`, `/trade`, `/invite` and `/help`; `/c` is free. Guildmasters stand in the
+  adventurers' guilds and hold halls. The organization factions are the Temple, Mages Guild,
+  Bounty Hunters Guild and Artificers Guild.
+- **Accounts and characters:** today one account has one character, so "per account" and "per
+  character" are the same. Friends, ignores, mail and membership are keyed by account; when
+  multi-character select comes (Online Readiness), friends and ignore stay per account and mail
+  and membership move to the character.
+- **Atomicity:** mail claims, vault moves and rent all change gold or items in two places; each
+  is one SQLite transaction, checked again on the server, as trades already are.
+- **New art (copies for the art agent):** the mailbox block, the company vault block, the
+  company hall town part, and the hall clerk npc (a copy of an existing npc model, or a
+  modular humanoid appearance).
+
+## Notes for Stage 13
+
+**Stage 13: Economy** (the plan's §4.2), with the owner's decisions:
+- **NPC vendor channels:** a pawn shop (buys anything, low rates), specialty stores (pay more for
+  their kind: smiths for weapons and armour, alchemists for herbs, tailors for cloth), a
+  wholesaler (bulk raw materials and stacks), and the Artificers Guild as the magic merchant.
+- **Player selling, all three channels:** Brokers in every town (list for a fee, a cut on sale;
+  search by category, tier, slot, level and name; server-wide), rented **Bazaar stalls** in the
+  market district that show a player's priced goods in-world, and **consignment** with a Bazaar
+  npc for a cut. One `market_listings` store behind all three.
+- **NPC market participation, bounded:** a periodic tick posts and buys goods within price and
+  volume limits in `game.json`, so a small server has prices and stock; a server flag turns it
+  off.
+- **Mail carries it:** sale proceeds and expired listings arrive by mail (milestone 3 here).

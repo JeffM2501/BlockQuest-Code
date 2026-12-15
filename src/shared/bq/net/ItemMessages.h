@@ -101,6 +101,11 @@ enum class ActionKind : u8
     // ints: Artificer entity id, EquipSlot, focus, second focus (-1 = none): one voucher for a piece
     // of rolled gear (v18; docs/ITEMS_AND_CRAFTING.md#rolled-gear)
     Commission = 127,
+    // Stage 12 (v19; docs/SOCIAL.md#friends-and-ignore). strs: a player's name (online or not).
+    FriendAdd = 128,
+    FriendRemove = 129,
+    IgnoreAdd = 130,
+    IgnoreRemove = 131,
 };
 const char* nameOf(ActionKind k);
 

@@ -161,6 +161,11 @@ void GameServer::loadCharacter(Player& p)
         for (const auto& [faction, s] : rec->reputation) // factions the data dropped (or no longer tracks) are forgotten
             if (const FactionDef* f = m_content.factions.find(faction); f && f->reputation && s != 0)
                 p.reputation.standing[faction] = m_content.factions.clampStanding(s);
+        // Stage 12: accounts that no longer exist (a fresh database) drop out of the lists.
+        for (const auto& acc : rec->friends)
+            if (m_accounts.contains(acc) && acc != p.account && p.friends.size() < net::kMaxFriends) p.friends.push_back(acc);
+        for (const auto& acc : rec->ignores)
+            if (m_accounts.contains(acc) && acc != p.account && p.ignores.size() < net::kMaxIgnores) p.ignores.push_back(acc);
         for (const auto& id : rec->recipes) // recipes the data dropped, or made basic since, are forgotten
             if (const RecipeDef* r = m_content.items.recipe(id); r && !r->basic) p.recipes.learned.insert(id);
         // Stage 10: the recall cooldown keeps running while you're away (saved as a wall-clock time).
@@ -269,6 +274,8 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     for (const auto& [skill, xp] : p.skills.set.all()) r.skills.emplace_back(skill, xp);
     r.recipes.assign(p.recipes.learned.begin(), p.recipes.learned.end());
     r.reputation.assign(p.reputation.standing.begin(), p.reputation.standing.end());
+    r.friends = p.friends;
+    r.ignores = p.ignores;
     for (int i = 0; i < p.bank.slots(); ++i)
         if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;

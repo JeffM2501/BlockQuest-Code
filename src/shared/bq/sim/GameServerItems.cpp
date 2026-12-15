@@ -488,6 +488,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::DuelRespond:
         case net::ActionKind::DuelForfeit:
             return runSocialAction(p, a);
+        case net::ActionKind::FriendAdd:
+        case net::ActionKind::FriendRemove:
+        case net::ActionKind::IgnoreAdd:
+        case net::ActionKind::IgnoreRemove:
+            return runFriendAction(p, a);
         case net::ActionKind::TradeRequest:
         case net::ActionKind::TradeRespond:
         case net::ActionKind::TradeOffer:

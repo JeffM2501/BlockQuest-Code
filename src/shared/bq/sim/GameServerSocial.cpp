@@ -143,7 +143,7 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
     {
         case net::ChatChannel::Say:
             for (auto& [_, o] : m_players)
-                if (o.realm == p.realm && glm::length(o.sim.state.position - p.sim.state.position) <= kSayRange)
+                if (o.realm == p.realm && glm::length(o.sim.state.position - p.sim.state.position) <= kSayRange && !ignoring(o, p.account))
                     sendChat(o, net::ChatChannel::Say, p.name, text, p.id);
             break;
         case net::ChatChannel::Party:
@@ -154,7 +154,7 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
                 return;
             }
             for (auto& [_, o] : m_players)
-                if (o.party == p.party) sendChat(o, net::ChatChannel::Party, p.name, text, p.id);
+                if (o.party == p.party && !ignoring(o, p.account)) sendChat(o, net::ChatChannel::Party, p.name, text, p.id);
             break;
         }
         case net::ChatChannel::Whisper:
@@ -165,13 +165,19 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
                 systemChat(p, m.target.empty() ? "Whisper to whom?" : m.target + " is not online.");
                 return;
             }
+            if (ignoring(*to, p.account))
+            {
+                systemChat(p, to->name + " isn't accepting whispers.");
+                return;
+            }
             sendChat(*to, net::ChatChannel::Whisper, p.name, text, p.id, to->name);
             if (to != &p) sendChat(p, net::ChatChannel::Whisper, p.name, text, p.id, to->name);
             to->lastWhisperFrom = p.name;
             break;
         }
         case net::ChatChannel::World:
-            for (auto& [_, o] : m_players) sendChat(o, net::ChatChannel::World, p.name, text, p.id);
+            for (auto& [_, o] : m_players)
+                if (!ignoring(o, p.account)) sendChat(o, net::ChatChannel::World, p.name, text, p.id);
             break;
         case net::ChatChannel::System:
             return; // clients can't send these (the decoder refuses them too)
@@ -183,6 +189,14 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
 
 void GameServer::onSocialJoin(Player& p)
 {
+    // Stage 12: whoever has this player as a friend hears they're online, and their list updates.
+    p.friendsDirty = true;
+    for (auto& [_, o] : m_players)
+        if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
+        {
+            systemChat(o, p.name + " is online.");
+            o.friendsDirty = true;
+        }
     for (auto& [id, party] : m_parties)
         if (std::find(party.members.begin(), party.members.end(), p.account) != party.members.end())
         {
@@ -199,6 +213,12 @@ void GameServer::onSocialJoin(Player& p)
 
 void GameServer::onSocialLeave(Player& p)
 {
+    for (auto& [_, o] : m_players)
+        if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
+        {
+            systemChat(o, p.name + " has gone offline.");
+            o.friendsDirty = true; // sent from tickSocial, once they're gone from m_players
+        }
     if (p.trade.partner) closeTrade(p, p.name + " left");
     if (p.duel.phase != net::DuelPhase::None)
     {
@@ -327,6 +347,11 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             if (!t) return fail(a, a.strAt(0) + " is not online");
             if (t == &p) return fail(a, "You can't invite yourself");
             if (t->party) return fail(a, t->name + " is already in a party");
+            if (ignoring(*t, p.account)) // Stage 12: as if declined
+            {
+                systemChat(p, t->name + " declined your invite.");
+                return done(a, "Invited " + t->name);
+            }
             if (const Party* party = partyOf(p))
             {
                 if (party->leader != p.account) return fail(a, "Only the party leader can invite");
@@ -422,6 +447,11 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
             const Combatant* me = combatantOf(p.id);
             const Combatant* them = combatantOf(t->id);
             if (!me || !them || !me->alive() || !them->alive()) return fail(a, "Not while dead");
+            if (ignoring(*t, p.account)) // Stage 12: as if declined
+            {
+                systemChat(p, t->name + " declined the duel.");
+                return done(a, "Challenged " + t->name);
+            }
             p.duel = {t->clientId, net::DuelPhase::Outgoing, m_now, 0.0, 0.0, {}, true};
             t->duel = {p.clientId, net::DuelPhase::Incoming, m_now, 0.0, 0.0, {}, true};
             systemChat(*t, p.name + " challenges you to a duel.");
@@ -479,6 +509,8 @@ net::ActionResult GameServer::runSocialAction(Player& p, const net::PlayerAction
 
 void GameServer::tickSocial(double now)
 {
+    for (auto& [_, p] : m_players)
+        if (p.friendsDirty) sendFriendsState(p);
     // Invites and duel challenges expire.
     for (auto& [_, p] : m_players)
     {
@@ -601,6 +633,64 @@ void GameServer::tickSocial(double now)
             });
         }
     }
+}
+
+// ---- friends and ignore (Stage 12) ---------------------------------------------------------------
+
+bool GameServer::ignoring(const Player& who, std::string_view account)
+{
+    return std::find(who.ignores.begin(), who.ignores.end(), account) != who.ignores.end();
+}
+
+std::string GameServer::displayNameOf(std::string_view account) const
+{
+    if (auto it = m_accounts.find(std::string(account)); it != m_accounts.end() && !it->second.display.empty()) return it->second.display;
+    return std::string(account);
+}
+
+void GameServer::sendFriendsState(Player& p)
+{
+    net::FriendsState m;
+    for (const auto& acc : p.friends)
+    {
+        const Player* o = nullptr;
+        for (const auto& [_, q] : m_players)
+            if (q.account == acc) o = &q;
+        m.friends.push_back({displayNameOf(acc), o != nullptr, o ? static_cast<u8>(std::clamp(o->level, 1, 255)) : u8{0}});
+    }
+    for (const auto& acc : p.ignores) m.ignores.push_back(displayNameOf(acc));
+    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+    p.friendsDirty = false;
+}
+
+net::ActionResult GameServer::runFriendAction(Player& p, const net::PlayerAction& a)
+{
+    const bool friends = a.kind == net::ActionKind::FriendAdd || a.kind == net::ActionKind::FriendRemove;
+    const bool add = a.kind == net::ActionKind::FriendAdd || a.kind == net::ActionKind::IgnoreAdd;
+    auto& list = friends ? p.friends : p.ignores;
+    const std::string key = persist::foldName(a.strAt(0));
+    if (key.empty()) return fail(a, "Whose name?");
+    auto it = std::find(list.begin(), list.end(), key);
+    if (!add)
+    {
+        if (it == list.end()) return fail(a, a.strAt(0) + (friends ? " isn't on your friends list" : " isn't ignored"));
+        const std::string name = displayNameOf(key);
+        list.erase(it);
+        p.friendsDirty = true;
+        return done(a, friends ? name + " is no longer on your friends list" : "You are no longer ignoring " + name);
+    }
+    if (key == p.account) return fail(a, friends ? "You can't add yourself" : "You can't ignore yourself");
+    if (!m_accounts.contains(key)) return fail(a, "Nobody called " + a.strAt(0) + " plays here");
+    const std::string name = displayNameOf(key);
+    if (it != list.end()) return fail(a, name + (friends ? " is already your friend" : " is already ignored"));
+    if (list.size() >= (friends ? net::kMaxFriends : net::kMaxIgnores))
+        return fail(a, std::format("Your {} list is full ({})", friends ? "friends" : "ignore", friends ? net::kMaxFriends : net::kMaxIgnores));
+    list.push_back(key);
+    std::erase(friends ? p.ignores : p.friends, key); // a friend isn't ignored, and the other way round
+    p.friendsDirty = true;
+    if (!friends) return done(a, "You are now ignoring " + name);
+    const Player* o = playerByName(key);
+    return done(a, name + " is now your friend" + (o ? " (online)" : ""));
 }
 
 } // namespace bq::sim

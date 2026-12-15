@@ -300,6 +300,9 @@ private:
         double partyInviteAt = -1.0;
         u32 partySent = ~0u;          // party version last sent
         std::string lastWhisperFrom;  // for /r
+        // Stage 12: friends and ignore lists (folded account names, in the order added; docs/SOCIAL.md#friends-and-ignore).
+        std::vector<std::string> friends, ignores;
+        bool friendsDirty = true;     // FriendsState to send (at join, after a change, a friend logging in or out)
         std::vector<double> chatTimes; // recent messages (rate limit)
         double mutedUntil = 0.0;
         struct Trade
@@ -431,6 +434,11 @@ private:
     void systemChat(Player& to, const std::string& text) { sendChat(to, net::ChatChannel::System, {}, text); }
     net::ActionResult runSocialAction(Player& p, const net::PlayerAction& a);
     Player* playerByName(std::string_view name);
+    // Stage 12: does `who` ignore this account? (docs/SOCIAL.md#friends-and-ignore)
+    static bool ignoring(const Player& who, std::string_view account);
+    std::string displayNameOf(std::string_view account) const; // an account's name as first typed
+    net::ActionResult runFriendAction(Player& p, const net::PlayerAction& a);
+    void sendFriendsState(Player& p);
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);

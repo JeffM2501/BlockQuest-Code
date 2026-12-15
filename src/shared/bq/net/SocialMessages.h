@@ -22,6 +22,8 @@ inline constexpr size_t kMaxPartySize = 5;
 inline constexpr size_t kMaxTradeSlots = 8;
 inline constexpr size_t kMaxVendorItems = 48;
 inline constexpr size_t kMaxBuyback = 10;
+inline constexpr size_t kMaxFriends = 100; // Stage 12: per account, each list
+inline constexpr size_t kMaxIgnores = 100;
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4 };
 const char* nameOf(ChatChannel c);
@@ -66,6 +68,20 @@ struct PartyState
 struct PartyInvite
 {
     std::string from;
+};
+
+// S->C (reliable, v19): your friends and ignore list, whole, at join and after any change (yours,
+// or a friend logging in or out). Names are display names, in the order added.
+struct FriendsState
+{
+    struct Friend
+    {
+        std::string name;
+        bool online = false;
+        u8 level = 0; // 0 while offline
+    };
+    std::vector<Friend> friends;
+    std::vector<std::string> ignores;
 };
 
 // S->C (reliable): the trade window. Each side offers gold and whole bag slots.
@@ -138,6 +154,7 @@ Packet encode(const TradeState& m);
 Packet encode(const VendorStock& m);
 Packet encode(const DuelState& m);
 Packet encode(const WorldTime& m);
+Packet encode(const FriendsState& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -147,6 +164,7 @@ std::optional<TradeState> decodeTradeState(std::span<const u8> p);
 std::optional<VendorStock> decodeVendorStock(std::span<const u8> p);
 std::optional<DuelState> decodeDuelState(std::span<const u8> p);
 std::optional<WorldTime> decodeWorldTime(std::span<const u8> p);
+std::optional<FriendsState> decodeFriendsState(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).
