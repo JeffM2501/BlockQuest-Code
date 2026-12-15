@@ -297,7 +297,7 @@ TEST_CASE("Real assets: starter clips retarget onto every humanoid and carry the
         CHECK(c->name == name);
         clips.push_back(*c);
     }
-    for (const char* id : {"humanoid", "humanoid_female", "brute", "skeleton"})
+    for (const char* id : {"humanoid", "humanoid_female", "ork", "ork_female", "skeleton"})
     {
         auto bytes = assets.vfs.read(std::string("assets:/models/") + id + ".bqmodel");
         REQUIRE(bytes);

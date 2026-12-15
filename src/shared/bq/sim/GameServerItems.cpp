@@ -455,6 +455,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ChooseClass:
         case net::ActionKind::ChooseSpec:
         case net::ActionKind::SetLevel:
+        case net::ActionKind::SetNoAggro:
         case net::ActionKind::SetSkill:
         case net::ActionKind::SetReputation:
         case net::ActionKind::ResetClass:

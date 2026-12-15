@@ -89,6 +89,7 @@ bool ServerApp::init()
     gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
 #if !defined(BQ_SHIPPING)
     gc.devCommands = m_cli.has("dev-commands");
+    gc.noAggro = m_cli.has("no-aggro");
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.debugPaths = m_cli.has("debug-paths");
     gc.devVendors = m_cli.has("dev-vendors");

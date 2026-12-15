@@ -167,6 +167,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     Combatant* src = srcId ? combatantOf(srcId) : nullptr;
     if (src && src->realm != dst->realm) return std::nullopt; // realms never touch
     if (src && srcId != dstId && (hostile(*src, *dst) == spec.heal)) return std::nullopt; // heal allies, hurt enemies
+    if (m_noAggro && src && !src->isPlayer && dst->isPlayer && !spec.heal) return std::nullopt;
     Creature* dstCreature = m_reg.try_get<Creature>(entityOf(dstId));
     if (dstCreature && dstCreature->evading && !spec.heal)
     {

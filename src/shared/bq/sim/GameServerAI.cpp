@@ -55,9 +55,42 @@ void GameServer::creatureHook(const Combatant& c, const Creature& cr, const char
     m_scripts->callHook(cr.def->script, hook, ctx, out);
 }
 
+void GameServer::setNoAggro(bool on)
+{
+    m_noAggro = on;
+    if (on)
+    {
+        for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
+        {
+            for (auto it = cr.threat.begin(); it != cr.threat.end();)
+            {
+                const Combatant* t = combatantOf(it->first);
+                it = (!t || t->isPlayer) ? cr.threat.erase(it) : std::next(it);
+            }
+            if (const Combatant* t = cr.target ? combatantOf(cr.target) : nullptr; t && t->isPlayer)
+            {
+                cr.target = 0;
+                cr.windupUntil = -1.0;
+                cr.path.clear();
+                if (cr.cast.ability)
+                {
+                    Caster cs = casterFor(c, cr);
+                    interruptCast(cs, "");
+                }
+                if (cr.state == AiState::Combat) cr.state = AiState::Idle;
+            }
+        }
+    }
+    for (auto& [_, p] : m_players) sendCharacterState(p);
+}
+
 void GameServer::creatureAggro(Combatant& c, Creature& cr, net::NetId target)
 {
     if (cr.state == AiState::Combat || cr.evading) return;
+    if (m_noAggro)
+    {
+        if (const Combatant* t = combatantOf(target); t && t->isPlayer) return;
+    }
     cr.state = AiState::Combat;
     cr.target = target;
     cr.threat[target] += 1.0;
@@ -248,6 +281,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         const Combatant* t = combatantOf(id);
         // Players, and (Stage 11) creatures it's hostile to: guards and the monsters they fight. npcs pick no fights.
         if (!t || t->id == c.id || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr;
+        if (m_noAggro && t->isPlayer) return nullptr;
         if (glm::length(t->position - c.position) > maxDist) return nullptr;
         return t;
     };
@@ -368,6 +402,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         {
             Combatant* victim = combatantOf(vid);
             if (!victim || !victim->alive() || victim->realm != c.realm || !hostile(c, *victim)) continue;
+            if (m_noAggro && victim->isPlayer) continue;
             if (std::abs(victim->position.y - c.position.y) > 2.5f) continue;
             if (!insideArc(c.position, cr.windupYaw, victim->position, static_cast<float>(def.attackRange + 0.4), static_cast<float>(def.attackArc))) continue;
             HitSpec h;

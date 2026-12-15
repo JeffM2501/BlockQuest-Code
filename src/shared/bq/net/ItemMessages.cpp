@@ -157,6 +157,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::JoinInstance: return "join_instance";
         case ActionKind::ReturnToSpawn: return "return_to_spawn";
         case ActionKind::SetTimeOfDay: return "set_time_of_day";
+        case ActionKind::SetNoAggro: return "set_no_aggro";
         case ActionKind::PartyInvite: return "party_invite";
         case ActionKind::PartyRespond: return "party_respond";
         case ActionKind::PartyLeave: return "party_leave";

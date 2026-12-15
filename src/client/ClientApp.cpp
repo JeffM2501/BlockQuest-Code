@@ -1213,6 +1213,9 @@ void ClientApp::drawDebugWindow(float frameMs)
             sendAction(net::ActionKind::ResetClass);
             m_game.classPickerDismissed = false;
         }
+        bool noAggro = (ch.flags & net::kCharNoAggro) != 0;
+        if (ImGui::Checkbox("Mobs ignore players (--no-aggro)", &noAggro))
+            sendAction(net::ActionKind::SetNoAggro, {noAggro ? 1 : 0});
         ImGui::TextUnformatted("Spawn in front of you:");
         float x = 0.0f;
         const float right = ImGui::GetContentRegionAvail().x;

@@ -387,3 +387,43 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     h.server->shutdown();
     std::filesystem::remove_all(dir, ec);
 }
+
+TEST_CASE("Debug no-aggro prevents hostile mobs from attacking the player")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_no_aggro_test";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27231, true, dir);
+        h.server->setNoAggro(true);
+        auto& p = h.addBot("Tester", 27231, {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return p.character().has_value(); }));
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return h.server->world().columnReadyAt(p.position().x, p.position().z); }));
+        REQUIRE((p.character()->flags & net::kCharNoAggro) != 0);
+
+        const net::NetId brute = h.server->spawnCreature("brute", p.position() + glm::vec3(1.5f, 0.0f, 0.0f));
+        REQUIRE(brute);
+        const double hpBefore = h.server->combatantOf(p.entityId())->vitals.health;
+        h.pumpUntil(2.5, []
+        { return false; });
+        CHECK(h.server->combatantOf(p.entityId())->vitals.health == doctest::Approx(hpBefore));
+
+        // Toggling no-aggro off via dev action lets the brute aggro and attack.
+        const u32 aid = p.sendAction(net::ActionKind::SetNoAggro, {0});
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return p.result(aid).has_value(); }));
+        CHECK(p.result(aid)->ok);
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return (p.character()->flags & net::kCharNoAggro) == 0; }));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return h.server->combatantOf(p.entityId())->vitals.health < hpBefore; }));
+
+        for (auto& b : h.bots) b->stop();
+        h.pumpUntil(0.2, []
+        { return false; });
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}

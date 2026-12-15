@@ -357,8 +357,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             if (cdef && !cdef->appearance.empty() && !m_content.appearance.empty())
                 mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
             const std::string mobModelId = !cdef ? std::string() :
-                (mobLook && cdef->appearance.species == "humanoid") ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
-                                                                      cdef->model;
+                mobLook ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
+                          cdef->model;
             if (EntityAnim* ea = cdef ? entityAnim(id, mobModelId, cdef->clips) : nullptr)
             {
                 animate(*ea, id, s.position, e.state, -1, static_cast<float>(cdef->windup), now, distance);
@@ -369,11 +369,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
                 if (mobLook)
                 {
                     mobSlots[static_cast<size_t>(model::MaterialSlot::Skin)] = mobLook->skinColor | 0xFFu;
-                    if (cdef->appearance.species == "humanoid")
-                    {
-                        mobSlots[static_cast<size_t>(model::MaterialSlot::Primary)] = mobLook->primaryColor | 0xFFu;
-                        mobSlots[static_cast<size_t>(model::MaterialSlot::Accent)] = mobLook->secondaryColor | 0xFFu;
-                    }
+                    mobSlots[static_cast<size_t>(model::MaterialSlot::Primary)] = mobLook->primaryColor | 0xFFu;
+                    mobSlots[static_cast<size_t>(model::MaterialSlot::Accent)] = mobLook->secondaryColor | 0xFFu;
                 }
                 if (!appendModelAvatar(*ea, world(s.position, s.yaw, static_cast<float>(cdef->scale)), mobSlots, nullptr, tint, {},
                         mobLook ? &*mobLook : nullptr))

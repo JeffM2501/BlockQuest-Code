@@ -239,3 +239,71 @@ TEST_CASE("roads: they are paved in generated chunks, and wide streams are bridg
     // The road meets the deck: its surface at the bridge ends is the deck's top.
     CHECK(std::abs(g.landHeight(static_cast<i32>(std::floor(b.ax)), static_cast<i32>(std::floor(b.az))) - static_cast<float>(b.deckY + 1)) < 0.75f);
 }
+
+TEST_CASE("roads: parallel roads near each other are combined")
+{
+    const auto& c = content();
+    const WorldGenerator g(kSeed, c.worldgen, c.blockRegistry, c.stamps);
+    const auto roads = g.roads().roadsTouching(-2048, -2048, 2047, 2047);
+    REQUIRE(roads.size() > 20);
+
+    size_t combinedPoints = 0;
+    float maxParallelRun = 0.0f;
+    std::string worstPair;
+
+    for (size_t i = 0; i < roads.size(); ++i)
+    {
+        const Road& ra = *roads[i];
+        if (ra.points.size() < 4) continue;
+        const auto& sa = ra.points.front();
+        const auto& ea = ra.points.back();
+        for (size_t j = i + 1; j < roads.size(); ++j)
+        {
+            const Road& rb = *roads[j];
+            if (rb.points.size() < 4) continue;
+            float runLen = 0.0f;
+            for (size_t k = 0; k < ra.points.size(); ++k)
+            {
+                const auto& p = ra.points[k];
+                // Ignore the immediate town gate / junction approach where roads naturally fan out.
+                if (std::hypot(p.x - sa.x, p.z - sa.z) < 24.0f || std::hypot(p.x - ea.x, p.z - ea.z) < 24.0f)
+                {
+                    runLen = 0.0f;
+                    continue;
+                }
+                float bestD2 = 1e9f;
+                for (const auto& sp : rb.spans)
+                {
+                    if (p.x < sp.minX - 34.0f || p.x > sp.maxX + 34.0f || p.z < sp.minZ - 34.0f || p.z > sp.maxZ + 34.0f) continue;
+                    for (u32 q = sp.first; q <= sp.last; ++q)
+                    {
+                        const float dx = rb.points[q].x - p.x, dz = rb.points[q].z - p.z;
+                        bestD2 = std::min(bestD2, dx * dx + dz * dz);
+                    }
+                }
+                const float d = std::sqrt(bestD2);
+                if (d < 1.0f)
+                {
+                    ++combinedPoints;
+                    runLen = 0.0f;
+                }
+                else if (d >= 8.0f && d <= 32.0f)
+                {
+                    if (k > 0) runLen += std::hypot(p.x - ra.points[k - 1].x, p.z - ra.points[k - 1].z);
+                    if (runLen > maxParallelRun)
+                    {
+                        maxParallelRun = runLen;
+                        worstPair = ra.from + "->" + ra.to + " vs " + rb.from + "->" + rb.to;
+                    }
+                }
+                else
+                {
+                    runLen = 0.0f;
+                }
+            }
+        }
+    }
+    INFO("combinedPoints=" << combinedPoints << ", maxParallelRun=" << maxParallelRun << " (" << worstPair << ")");
+    CHECK(combinedPoints > 10);
+    CHECK(maxParallelRun < 60.0f);
+}

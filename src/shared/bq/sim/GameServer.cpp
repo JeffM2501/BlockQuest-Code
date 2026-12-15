@@ -74,6 +74,7 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     m_repl.budgetBytes = n.snapshotBudgetBytes;
     m_simCfg.tickSeconds = 1.0f / static_cast<float>(std::max(1u, m_cfg.host.tickRate));
     m_simCfg.allowFly = m_cfg.allowFly;
+    m_noAggro = m_cfg.noAggro;
     m_cfg.host.worldSeed = seed;
 
     m_host.onPrepareWelcome = [this](const net::ConnectedClient& c, net::ServerWelcome& w)

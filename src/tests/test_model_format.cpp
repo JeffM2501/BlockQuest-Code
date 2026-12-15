@@ -266,7 +266,7 @@ TEST_CASE("Real assets: every creature and gear part has a starter model; humano
     const char* kNodes[] = {"root", "hips", "torso", "head", "upper_arm_l", "upper_arm_r", "lower_arm_l", "lower_arm_r", "hand_l", "hand_r",
         "upper_leg_l", "upper_leg_r", "lower_leg_l", "lower_leg_r", "foot_l", "foot_r"};
     const char* kSockets[] = {"hand_r", "hand_l", "head", "neck", "chest", "back", "legs", "feet", "finger"};
-    for (const char* id : {"humanoid", "humanoid_female", "brute", "skeleton"})
+    for (const char* id : {"humanoid", "humanoid_female", "ork", "ork_female", "skeleton"})
     {
         INFO(id);
         auto m = load(std::string("assets:/models/") + id + ".bqmodel");

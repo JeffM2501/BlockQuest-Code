@@ -2,6 +2,7 @@
 
 #include "bq/model/AppearanceCatalog.h"
 #include "bq/model/TextureCompositor.h"
+#include "bq/vfs/AssetSystem.h"
 
 using namespace bq;
 using namespace bq::model;
@@ -180,4 +181,41 @@ TEST_CASE("CompositeAtlasCache caches by hash, respects frame budget, evicts LRU
     CHECK(last.rgba[0] == 200);
     CHECK(last.rgba[1] == 50);
     CHECK(last.rgba[2] == 200);
+}
+
+TEST_CASE("AppearanceCatalog: female ork resolves female body model and female equipment")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    AppearanceCatalog cat;
+    std::string err;
+    REQUIRE_MESSAGE(cat.load(assets.vfs, &err), err);
+
+    CharacterLook look = cat.defaultLook("ork");
+    look.bodyType = hashAppearanceId("female");
+    look.top = hashAppearanceId("ork_raider_top");
+    look.hands = hashAppearanceId("ork_bracers");
+    look.waist = hashAppearanceId("ork_war_belt");
+    look.legs = hashAppearanceId("ork_war_skirt");
+    look.feet = hashAppearanceId("ork_boots");
+    look.accessory = hashAppearanceId("orc_hoop_earrings");
+    look = cat.sanitize(look);
+
+    CHECK(cat.isFemaleBody(look));
+    CHECK(cat.resolveBodyModel(look, "ork") == "ork_female");
+
+    std::vector<ResolvedWearable> wearables;
+    cat.resolveWearables(look, 0u, wearables);
+    auto hasModel = [&](const std::string& id)
+    {
+        for (const auto& w : wearables)
+            if (w.modelId == id) return true;
+        return false;
+    };
+    CHECK(hasModel("wearables/ork_raider_top_f"));
+    CHECK(hasModel("wearables/ork_bracers_f"));
+    CHECK(hasModel("wearables/ork_war_belt_f"));
+    CHECK(hasModel("wearables/ork_war_skirt_f"));
+    CHECK(hasModel("wearables/ork_boots_f"));
+    CHECK(hasModel("wearables/ork_hoop_earrings_f"));
 }

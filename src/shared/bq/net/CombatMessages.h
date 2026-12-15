@@ -85,7 +85,7 @@ struct CooldownEntry
     u32 ability = 0;
     f32 remaining = 0.0f, total = 0.0f;
 };
-enum CharacterFlag : u8 { kCharNeedsClass = 1 << 0, kCharCanSpecialize = 1 << 1, kCharDevCommands = 1 << 2 };
+enum CharacterFlag : u8 { kCharNeedsClass = 1 << 0, kCharCanSpecialize = 1 << 1, kCharDevCommands = 1 << 2, kCharNoAggro = 1 << 3 };
 struct CharacterState
 {
     u32 cls = 0, spec = 0;  // class hashes (0 = none yet)

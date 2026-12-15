@@ -121,6 +121,7 @@ enum class ActionKind : u8
     CompanyLeave = 140,
     CompanyKick = 141,    // strs: player name (Officer and up; a lower rank only)
     CompanyDisband = 142, // the Leader
+    SetNoAggro = 143,     // Dev: ints: 1 on / 0 off (omit to toggle): hostile mobs ignore players
 };
 const char* nameOf(ActionKind k);
 

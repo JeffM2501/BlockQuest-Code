@@ -518,6 +518,7 @@ void GameServer::sendCharacterState(Player& p)
     if (p.cls.empty()) s.flags |= net::kCharNeedsClass;
     if (!p.cls.empty() && p.spec.empty() && p.level >= prog.specLevel && !m_content.combat.specializations(p.cls).empty()) s.flags |= net::kCharCanSpecialize;
     if (m_cfg.devCommands) s.flags |= net::kCharDevCommands;
+    if (m_noAggro) s.flags |= net::kCharNoAggro;
     for (const AbilityDef* a : p.known) s.abilities.push_back(ItemDatabase::hashId(a->id));
     for (const auto& [a, until] : p.cooldownUntil)
         if (until > m_now) s.cooldowns.push_back({ItemDatabase::hashId(a->id), static_cast<f32>(until - m_now), static_cast<f32>(a->cooldown)});
@@ -621,6 +622,13 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             setLevel(p, a.intAt(0, p.level));
             if (Combatant* c = combatantOf(p.id)) c->vitals.health = c->vitals.maxHealth;
             return done(a, "Level " + std::to_string(p.level));
+        }
+        case net::ActionKind::SetNoAggro:
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const bool next = a.ints.empty() ? !m_noAggro : (a.intAt(0) != 0);
+            setNoAggro(next);
+            return done(a, next ? "Mobs now ignore players" : "Mobs now aggro players");
         }
         case net::ActionKind::SetSkill: // Stage 10 (docs/SKILLS.md)
         {

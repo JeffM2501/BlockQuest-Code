@@ -137,8 +137,10 @@ private:
     // A town's gate towards a point: the end of its own roads pointing most that way.
     static std::pair<float, float> gate(const TownPlan& plan, float towardX, float towardZ);
     // Route, smooth, bridge and grade a road between two points inside a window. `endY` pins the
-    // end's height (a junction with another road); NaN = the land there.
-    std::shared_ptr<Road> build(float sx, float sz, float ex, float ez, float endY, const Window& window, float cell) const;
+    // end's height (a junction with another road); NaN = the land there. `existingRoads` are already
+    // planned roads in the window that this road may merge onto and share.
+    std::shared_ptr<Road> build(float sx, float sz, float ex, float ez, float endY, const Window& window, float cell,
+        const std::vector<std::shared_ptr<const Road>>& existingRoads) const;
     float landAt(float x, float z) const; // POI-levelled terrain height at a point
 
     const RoadParams& m_params;

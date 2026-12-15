@@ -84,7 +84,8 @@ struct GameServerConfig
     // Stage 4 combat.
     bool combatArena = false;   // Dev: training dummies and brute spawners near world spawn
     int arenaCreatures = 0;     // load tests: this many more dummy / brute spawners in a ring around spawn
-    bool devCommands = false;   // Dev: SpawnCreature / SetLevel / SetClass actions
+    bool devCommands = false;   // Dev: SpawnCreature / SetLevel / SetClass / SetNoAggro actions
+    bool noAggro = false;       // Dev: hostile mobs ignore players (no aggro or attacks)
     int startLevel = 1;         // Dev: new characters start at this level
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
@@ -180,6 +181,8 @@ public:
     // Stage 11 bounty boards: the current rotation, and moving to later ones (tests).
     u64 bountyRotation() const;
     void debugNextBountyRotation(u64 n = 1) { m_bountyShift += n; }
+    bool noAggro() const { return m_noAggro; }
+    void setNoAggro(bool on);
     // Stage 9 consumables: seconds left on a cooldown group (0 = ready), and a cast in progress.
     double itemCooldownLeft(net::NetId player, const std::string& group) const;
     bool usingItem(net::NetId player) const;
@@ -577,6 +580,7 @@ private:
     std::vector<const QuestDef*> postedContracts(const std::string& block, const glm::ivec3& cell) const;
     std::string contractBlocker(const Player& p, const QuestDef& q) const;
     u64 m_bountyShift = 0;
+    bool m_noAggro = false;
     // A quest already out of the log failed: the message, OnQuestFailed, saved (Stage 11).
     void questFailed(Player& p, const std::string& id, const std::string& why);
     // Stage 11 (docs/QUESTS.md#escort-and-defend): bq.moveTo, bq.attack, bq.despawn, bq.groundY,

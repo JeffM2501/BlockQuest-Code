@@ -127,7 +127,7 @@ Bridge::Cells Bridge::cells() const
 // The search grid of one route: a cell per `cell` metres over its window.
 struct RoadPlanner::Grid
 {
-    static constexpr u8 kBlocked = 1, kStream = 2, kTownRoad = 4;
+    static constexpr u8 kBlocked = 1, kStream = 2, kTownRoad = 4, kExistingRoad = 8;
     float x0 = 0.0f, z0 = 0.0f, cell = 8.0f;
     i32 nx = 0, nz = 0;
     std::vector<u8> flags;
@@ -309,7 +309,7 @@ std::shared_ptr<const Road> RoadPlanner::road(const Key& key) const
         if (auto it = m_roads.find(key); it != m_roads.end()) future = it->second;
         else
         {
-            if (m_roads.size() > 1024) m_roads.clear(); // holders keep their roads alive
+            if (m_roads.size() > 4096) m_roads.clear(); // holders keep their roads alive
             future = promise.get_future().share();
             m_roads.emplace(key, future);
             mine = true;
@@ -377,6 +377,17 @@ std::pair<float, float> RoadPlanner::gate(const TownPlan& plan, float towardX, f
     return {bx, bz};
 }
 
+static i32 townRoadTier(const TownSite& a, const TownSite& b, const std::array<i32, 5>& key)
+{
+    const double dx = static_cast<double>(b.centerX) - static_cast<double>(a.centerX);
+    const double dz = static_cast<double>(b.centerZ) - static_cast<double>(a.centerZ);
+    const i32 bucket = std::sqrt(dx * dx + dz * dz) < 900.0 ? 0 : 1;
+    const u32 h = static_cast<u32>(key[1] * 73856093 ^ key[2] * 19349663 ^ key[3] * 83492791 ^ key[4] * 2971215073u);
+    return bucket * 4 + static_cast<i32>(h & 3u);
+}
+
+static i32 spurTier(const std::array<i32, 5>& key) { return ((key[1] & 1) << 1) | (key[2] & 1); }
+
 std::shared_ptr<const Road> RoadPlanner::computeTownRoad(const Key& key) const
 {
     const auto& towns = m_placer.towns();
@@ -387,7 +398,31 @@ std::shared_ptr<const Road> RoadPlanner::computeTownRoad(const Key& key) const
     const auto [bx, bz] = gate(*pb, static_cast<float>(a->centerX), static_cast<float>(a->centerZ));
     const Window w = townWindow(static_cast<float>(a->centerX), static_cast<float>(a->centerZ), static_cast<float>(b->centerX),
         static_cast<float>(b->centerZ), static_cast<float>(std::max(a->radius, b->radius)));
-    auto r = build(ax, az, bx, bz, kNoY, w, 8.0f);
+
+    // Shorter-tier town-to-town roads are planned first (bounded 0..15) so longer or parallel
+    // roads can merge onto them without unbounded recursion across the world.
+    const i32 myTier = townRoadTier(*a, *b, key);
+    std::vector<Key> seen;
+    std::vector<std::shared_ptr<const Road>> existing;
+    if (myTier > 0)
+    {
+        for (i32 tz = floorDiv(static_cast<i32>(std::floor(w.minZ)), kTile); tz <= floorDiv(static_cast<i32>(std::ceil(w.maxZ)), kTile); ++tz)
+            for (i32 tx = floorDiv(static_cast<i32>(std::floor(w.minX)), kTile); tx <= floorDiv(static_cast<i32>(std::ceil(w.maxX)), kTile); ++tx)
+                for (const Key& k : tile(tx, tz))
+                {
+                    if (k[0] != 0 || k == key || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
+                    seen.push_back(k);
+                    auto ka = towns.siteInRegion(k[1], k[2]), kb = towns.siteInRegion(k[3], k[4]);
+                    if (!ka || !kb) continue;
+                    if (townRoadTier(*ka, *kb, k) >= myTier) continue;
+                    const Window kw = townWindow(static_cast<float>(ka->centerX), static_cast<float>(ka->centerZ), static_cast<float>(kb->centerX),
+                        static_cast<float>(kb->centerZ), static_cast<float>(std::max(ka->radius, kb->radius)));
+                    if (!kw.touches(w.minX, w.minZ, w.maxX, w.maxZ)) continue;
+                    if (auto er = road(k); er && !er->points.empty()) existing.push_back(std::move(er));
+                }
+    }
+
+    auto r = build(ax, az, bx, bz, kNoY, w, 8.0f, existing);
     r->from = a->name;
     r->to = b->name;
     return r;
@@ -401,18 +436,31 @@ std::shared_ptr<const Road> RoadPlanner::computeSpur(const Key& key) const
     const float cz = static_cast<float>(p->minZ) + static_cast<float>(p->sizeZ) * 0.5f;
     const float reach = m_params.poiReach;
 
-    // The nearest point of a town-to-town road (off its bridges), or of a town's gate, within reach.
+    // The nearest point of a town-to-town road (or earlier spur, off bridges), or of a town's gate, within reach.
     bool found = false;
     float best = reach, tx = 0.0f, tz = 0.0f, ty = kNoY;
     std::string to;
     std::vector<Key> seen;
+    std::vector<std::shared_ptr<const Road>> existing;
+    const i32 mySpurTier = spurTier(key);
     for (i32 kz = static_cast<i32>(std::floor((cz - reach) / kTile)); kz <= static_cast<i32>(std::floor((cz + reach) / kTile)); ++kz)
         for (i32 kx = static_cast<i32>(std::floor((cx - reach) / kTile)); kx <= static_cast<i32>(std::floor((cx + reach) / kTile)); ++kx)
             for (const Key& k : tile(kx, kz))
             {
-                if (k[0] != 0 || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
+                if ((k[0] != 0 && !(k[0] == 1 && spurTier(k) < mySpurTier)) || std::find(seen.begin(), seen.end(), k) != seen.end()) continue;
                 seen.push_back(k);
+                if (k[0] == 1)
+                {
+                    if (auto op = m_placer.placementInRegion(k[1], k[2]))
+                    {
+                        const float ocx = static_cast<float>(op->minX) + static_cast<float>(op->sizeX) * 0.5f;
+                        const float ocz = static_cast<float>(op->minZ) + static_cast<float>(op->sizeZ) * 0.5f;
+                        if (dist(ocx, ocz, cx, cz) > 2.0f * reach) continue;
+                    }
+                }
                 const auto r = road(k);
+                if (!r || r->points.empty()) continue;
+                existing.push_back(r);
                 for (const auto& pt : r->points)
                 {
                     const float d = dist(pt.x, pt.z, cx, cz);
@@ -426,7 +474,7 @@ std::shared_ptr<const Road> RoadPlanner::computeSpur(const Key& key) const
                     tx = pt.x;
                     tz = pt.z;
                     ty = pt.y;
-                    to = r->from + " - " + r->to;
+                    to = r->spur ? r->from : (r->from + " - " + r->to);
                 }
             }
     const auto& towns = m_placer.towns();
@@ -463,14 +511,15 @@ std::shared_ptr<const Road> RoadPlanner::computeSpur(const Key& key) const
     const Window ext = spurExtent(cx, cz);
     const Window w{std::max(ext.minX, std::min(sx, tx) - m), std::max(ext.minZ, std::min(sz, tz) - m), std::min(ext.maxX, std::max(sx, tx) + m),
         std::min(ext.maxZ, std::max(sz, tz) + m)};
-    auto r = build(sx, sz, tx, tz, ty, w, 4.0f);
+    auto r = build(sx, sz, tx, tz, ty, w, 4.0f, existing);
     r->spur = true;
     r->from = p->stamp->meta.id + std::format(" at {}, {}", static_cast<i32>(cx), static_cast<i32>(cz));
     r->to = to;
     return r;
 }
 
-std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez, float endY, const Window& w, float cell) const
+std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez, float endY, const Window& w, float cell,
+    const std::vector<std::shared_ptr<const Road>>& existingRoads) const
 {
     auto road = std::make_shared<Road>();
     road->halfWidth = m_params.halfWidth;
@@ -539,6 +588,31 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
             g.markPoint(x1 + (x2 - x1) * t, z1 + (z2 - z1) * t, Grid::kTownRoad, Grid::kBlocked);
         }
     }
+    for (const auto& er : existingRoads)
+    {
+        for (const auto& sp : er->spans)
+        {
+            if (!w.touches(sp.minX - cell, sp.minZ - cell, sp.maxX + cell, sp.maxZ + cell)) continue;
+            for (u32 k = sp.first; k < sp.last; ++k)
+            {
+                const auto& a = er->points[k];
+                const auto& b = er->points[k + 1];
+                const float len = dist(a.x, a.z, b.x, b.z);
+                const i32 steps = std::max(1, static_cast<i32>(std::ceil(len / (cell * 0.25f))));
+                for (i32 q = 0; q <= steps; ++q)
+                {
+                    const float t = static_cast<float>(q) / static_cast<float>(steps);
+                    g.markPoint(a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t, Grid::kExistingRoad, 0);
+                }
+            }
+        }
+        for (const auto& br : er->bridges)
+        {
+            if (!w.touches(std::min(br.ax, br.bx) - cell, std::min(br.az, br.bz) - cell, std::max(br.ax, br.bx) + cell, std::max(br.az, br.bz) + cell)) continue;
+            g.mark(std::min(br.ax, br.bx) - 1.0f, std::min(br.az, br.bz) - 1.0f, std::max(br.ax, br.bx) + 1.0f, std::max(br.az, br.bz) + 1.0f,
+                Grid::kExistingRoad, Grid::kStream);
+        }
+    }
     const i32 sx0 = g.cx(sx), sz0 = g.cz(sz), ex0 = g.cx(ex), ez0 = g.cz(ez);
     if (!g.in(sx0, sz0) || !g.in(ex0, ez0)) return road;
     const u32 S = static_cast<u32>(g.at(sx0, sz0)), E = static_cast<u32>(g.at(ex0, ez0));
@@ -584,7 +658,8 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
             float c = len * (1.0f + 2.0f * grade + 30.0f * grade * grade);
             if (grade > 0.8f) c *= 6.0f;
             if (g.flags[j] & Grid::kStream) c += 40.0f;
-            if (g.flags[j] & Grid::kTownRoad) c *= 0.5f;
+            if (g.flags[j] & Grid::kExistingRoad) c *= 0.25f;
+            else if (g.flags[j] & Grid::kTownRoad) c *= 0.5f;
             const float nc = cost[i] + c;
             if (nc < cost[j])
             {
@@ -605,6 +680,136 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
     std::vector<float> arc;
     std::vector<Pt> pts = resample(chaikin(std::move(path), 3), kPointStep, arc);
     if (pts.size() < 2) return road;
+
+    // ---- Combine with existing roads: snap shared runs to the existing road's exact centre & height -
+    std::vector<float> snappedY(pts.size(), kNoY);
+    std::vector<u8> snappedShared(pts.size(), 0);
+    if (!existingRoads.empty())
+    {
+        const float snapR = std::max(8.0f, cell + 1.5f);
+        const float snapR2 = snapR * snapR;
+        auto onBridgeOf = [](const Road& r, float x, float z)
+        {
+            for (const auto& br : r.bridges)
+                if (x >= std::min(br.ax, br.bx) - 4.0f && x <= std::max(br.ax, br.bx) + 4.0f &&
+                    z >= std::min(br.az, br.bz) - 4.0f && z <= std::max(br.az, br.bz) + 4.0f)
+                    return true;
+            return false;
+        };
+        std::vector<i32> matchRoad(pts.size(), -1);
+        std::vector<u32> matchPt(pts.size(), 0);
+        for (size_t i = 0; i < pts.size(); ++i)
+        {
+            float bestD2 = snapR2;
+            const float px = pts[i].x, pz = pts[i].z;
+            for (size_t ri = 0; ri < existingRoads.size(); ++ri)
+            {
+                const Road& er = *existingRoads[ri];
+                for (const auto& sp : er.spans)
+                {
+                    if (px < sp.minX - snapR || px > sp.maxX + snapR || pz < sp.minZ - snapR || pz > sp.maxZ + snapR) continue;
+                    for (u32 k = sp.first; k <= sp.last; ++k)
+                    {
+                        const float dx = er.points[k].x - px, dz = er.points[k].z - pz;
+                        const float d2 = dx * dx + dz * dz;
+                        if (d2 < bestD2)
+                        {
+                            bestD2 = d2;
+                            matchRoad[i] = static_cast<i32>(ri);
+                            matchPt[i] = k;
+                        }
+                    }
+                }
+            }
+        }
+        std::vector<Pt> newPts;
+        std::vector<float> newY;
+        std::vector<u8> newShared;
+        newPts.reserve(pts.size());
+        newY.reserve(pts.size());
+        newShared.reserve(pts.size());
+        auto appendSubdiv = [&](Pt a, Pt b, bool skipFirst, bool skipLast)
+        {
+            const float len = dist(a.x, a.z, b.x, b.z);
+            const i32 steps = std::max(1, static_cast<i32>(std::ceil(len / kPointStep)));
+            const i32 q0 = skipFirst ? 1 : 0;
+            const i32 q1 = skipLast ? steps - 1 : steps;
+            for (i32 q = q0; q <= q1; ++q)
+            {
+                const float t = static_cast<float>(q) / static_cast<float>(steps);
+                newPts.push_back({a.x + (b.x - a.x) * t, a.z + (b.z - a.z) * t});
+                newY.push_back(kNoY);
+                newShared.push_back(0);
+            }
+        };
+        size_t i = 0;
+        while (i < pts.size())
+        {
+            if (matchRoad[i] < 0)
+            {
+                newPts.push_back(pts[i]);
+                newY.push_back(kNoY);
+                newShared.push_back(0);
+                ++i;
+                continue;
+            }
+            const i32 ri = matchRoad[i];
+            size_t j = i;
+            while (j + 1 < pts.size() && matchRoad[j + 1] == ri) ++j;
+            const Road& er = *existingRoads[static_cast<size_t>(ri)];
+            // Avoid T-junctioning onto the middle of an existing bridge.
+            size_t i0 = i, i1 = j;
+            while (i0 < i1 && onBridgeOf(er, er.points[matchPt[i0]].x, er.points[matchPt[i0]].z)) ++i0;
+            while (i1 > i0 && onBridgeOf(er, er.points[matchPt[i1]].x, er.points[matchPt[i1]].z)) --i1;
+            const u32 k0 = matchPt[i0], k1 = matchPt[i1];
+            const u32 kSpan = k0 <= k1 ? k1 - k0 : k0 - k1;
+            if (i1 > i0 && arc[i1] - arc[i0] >= 12.0f && kSpan >= 4)
+            {
+                for (size_t q = i; q < i0; ++q)
+                {
+                    newPts.push_back(pts[q]);
+                    newY.push_back(kNoY);
+                    newShared.push_back(0);
+                }
+                if (!newPts.empty())
+                    appendSubdiv(newPts.back(), {er.points[k0].x, er.points[k0].z}, true, true);
+                const i32 step = k0 <= k1 ? 1 : -1;
+                for (i32 k = static_cast<i32>(k0);; k += step)
+                {
+                    const auto& ep = er.points[static_cast<size_t>(k)];
+                    newPts.push_back({ep.x, ep.z});
+                    newY.push_back(ep.y);
+                    newShared.push_back(1);
+                    if (k == static_cast<i32>(k1)) break;
+                }
+                if (i1 + 1 < pts.size())
+                    appendSubdiv({er.points[k1].x, er.points[k1].z}, pts[i1 + 1], true, true);
+                for (size_t q = i1 + 1; q <= j; ++q)
+                {
+                    newPts.push_back(pts[q]);
+                    newY.push_back(kNoY);
+                    newShared.push_back(0);
+                }
+            }
+            else
+            {
+                for (size_t q = i; q <= j; ++q)
+                {
+                    newPts.push_back(pts[q]);
+                    newY.push_back(kNoY);
+                    newShared.push_back(0);
+                }
+            }
+            i = j + 1;
+        }
+        pts = std::move(newPts);
+        snappedY = std::move(newY);
+        snappedShared = std::move(newShared);
+        arc.resize(pts.size());
+        arc[0] = 0.0f;
+        for (size_t k = 1; k < pts.size(); ++k)
+            arc[k] = arc[k - 1] + dist(pts[k - 1].x, pts[k - 1].z, pts[k].x, pts[k].z);
+    }
 
     // ---- Crossings: wide enough water gets a bridge; the route is straightened over it ------------
     auto wetAt = [&](float x, float z, i32* level, WaterKind* kind)
@@ -658,6 +863,11 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
     {
         const float sMid = (run.s0 + run.s1) * 0.5f;
         const Pt c = pointAt(sMid);
+        {
+            size_t k = 0;
+            while (k + 2 < pts.size() && arc[k + 1] < sMid) ++k;
+            if (snappedShared[k] || (k + 1 < pts.size() && snappedShared[k + 1])) continue;
+        }
         if (!run.lake)
         {
             // The stream's own width: narrow ones are forded.
@@ -731,7 +941,7 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
 
     // Splice the bridges in: the points over a crossing give way to the straight deck.
     std::vector<Pt> spliced;
-    std::vector<i32> pinned; // deck top for bridge ends, INT_MIN elsewhere
+    std::vector<float> pinnedY; // deck top or snapped road height, NaN elsewhere
     size_t next = 0;
     for (size_t k = 0; k < pts.size(); ++k)
     {
@@ -742,15 +952,15 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
             const bool aFirst = dist(last.x, last.z, b.ax, b.az) <= dist(last.x, last.z, b.bx, b.bz);
             spliced.push_back(aFirst ? Pt{b.ax, b.az} : Pt{b.bx, b.bz});
             spliced.push_back(aFirst ? Pt{b.bx, b.bz} : Pt{b.ax, b.az});
-            pinned.push_back(b.deckY + 1);
-            pinned.push_back(b.deckY + 1);
+            pinnedY.push_back(static_cast<float>(b.deckY + 1));
+            pinnedY.push_back(static_cast<float>(b.deckY + 1));
             road->bridges.push_back(b);
             while (k + 1 < pts.size() && arc[k + 1] <= spans[next].sB) ++k;
             ++next;
             continue;
         }
         spliced.push_back(pts[k]);
-        pinned.push_back(INT_MIN);
+        pinnedY.push_back(snappedY[k]);
     }
 
     // ---- Height: the land, averaged, then held to max_grade from the pinned ends and decks ----------
@@ -762,7 +972,7 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
         float sum = 0.0f;
         int used = 0;
         for (size_t q = k >= 4 ? k - 4 : 0; q <= std::min(count - 1, k + 4); ++q)
-            if (pinned[q] == INT_MIN)
+            if (std::isnan(pinnedY[q]))
             {
                 sum += land[q];
                 ++used;
@@ -771,13 +981,14 @@ std::shared_ptr<Road> RoadPlanner::build(float sx, float sz, float ex, float ez,
     }
     std::vector<u8> fixed(count, 0);
     for (size_t k = 0; k < count; ++k)
-        if (pinned[k] != INT_MIN)
+        if (!std::isnan(pinnedY[k]))
         {
-            y[k] = static_cast<float>(pinned[k]);
+            y[k] = pinnedY[k];
             fixed[k] = 1;
         }
-    y.front() = land.front();
-    y.back() = std::isnan(endY) ? land.back() : endY;
+    if (!fixed.front()) y.front() = land.front();
+    if (!std::isnan(endY)) y.back() = endY;
+    else if (!fixed.back()) y.back() = land.back();
     fixed.front() = fixed.back() = 1;
     for (int pass = 0; pass < 2; ++pass)
     {
