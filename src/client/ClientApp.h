@@ -623,6 +623,7 @@ private:
         u32 mailSendRequest = 0;          // the MailSend waiting for its answer
         net::CompanyState company;        // Stage 12: your company (id 0: none), or a registrar's charter form
         net::NetId charterHidden = 0;     // the registrar whose charter form was closed (it stays shut)
+        net::NetId hallHidden = 0;        // milestone 9: likewise the Hall Clerk whose ledger was closed
         std::optional<net::CompanyInvite> companyInvite; // waiting for an answer
         double companyInviteAt = 0.0;
         bool showCompany = false;         // milestone 8: the company window (G)

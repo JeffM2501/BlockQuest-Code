@@ -10,6 +10,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <ctime>
 #include <format>
 
 namespace bq::sim
@@ -559,6 +560,12 @@ void GameServer::tickSocial(double now)
             p.registrar = 0;
             p.companyDirty = true;
         }
+        if (p.hallClerk && !hallClerkNear(p)) // walked away from the hall ledger
+        {
+            p.hallClerk = 0;
+            p.hallKey.clear();
+            p.companyDirty = true;
+        }
         if (p.companyDirty) sendCompanyState(p);
         if (p.companyInvite && now - p.companyInviteAt > 60.0) p.companyInvite = 0;
     }
@@ -566,6 +573,11 @@ void GameServer::tickSocial(double now)
     {
         m_mailSweepAt = now + 60.0;
         sweepMail();
+    }
+    if (now >= m_rentSweepAt) // Stage 12: company hall rent
+    {
+        m_rentSweepAt = now + 60.0;
+        sweepHallRent(static_cast<i64>(std::time(nullptr)));
     }
     // Invites and duel challenges expire.
     for (auto& [_, p] : m_players)

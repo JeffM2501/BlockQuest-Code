@@ -242,6 +242,37 @@ The client only offers what the rank table allows; the server checks every actio
 `company_charter.png`, `company_invite.png` and `company.png` show the form, the prompt and the
 window ([GAME_UI.md](GAME_UI.md)).
 
+### Company halls
+
+Stage 12 milestone 9 (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`, `company_hall.json`).
+
+- **The purse.** Every company has one. Any member pays gold in: **Pay in** in the company
+  window, or `/company deposit 250`. It comes out of their own gold in the same save. Taking
+  gold out comes with the vault (milestone 10). A purse holds up to 2,000,000,000 gold.
+- **Halls.** A `company_hall` town part stands in the guild quarter: one in every walled town,
+  two in every city. Inside are a **Hall Clerk** (`hall_clerk`), the long table and the
+  `company_vault` block that milestone 10 opens. A hall is named by its clerk's post, so the
+  day and night clerks let the same hall. It shows as "Company hall, <town>".
+- **The ledger.** Ask the clerk to "Show me the ledger" (the dialogue's `hall` answer). Its
+  window shows the hall's name, whether it is to let, yours, or let to another company, the
+  terms, your company's purse, and **Lease it** with what stops you if anything does. Walk more
+  than 8 m away, or press Esc, to close it.
+- **Leasing.** A rank with `hall` in the rank table leases a free hall. In the shipped table that
+  is only the Leader. One hall per company. `game.json` `companies.hall_down` (500 gold) comes out of the
+  purse and pays the first `rent_days` (7 real days).
+- **Rent.** Then `hall_rent` (100 gold) comes out of the purse every `rent_days`. The server
+  checks once a minute and catches up on any periods it missed while down, and members online
+  hear about each payment. When the purse can't pay, the lease lapses: the hall is free again
+  and members are told. A rank with `hall` can also **Give up hall** (or `/company release`);
+  nothing is refunded.
+- **The company window** shows the purse, the hall and when rent is next due. `/company` lists
+  them too.
+
+The hall is not yet a private place: anyone can walk in. Milestone 10 makes the vault in it the
+company's.
+
+`company_hall.png` shows the ledger at a hall to let, and `company.png` the purse and hall row.
+
 ## Parties
 
 **Size and lifetime:**
@@ -415,6 +446,13 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 9: `CompanyState`'s purse, hall and ledger fields (a round trip; a purse or hall
+without a company refused), `rent_days` out of range refused; over ENet (port 27322) the clerk's
+ledger and its terms, paying in (none, too much, outside a company), the rank table refusing an
+Initiate, leasing (an empty purse, a second hall, a stranger seeing whose it is), a restart
+keeping the purse and lease, rent paid and then a lapse when the purse is short, and giving a
+hall up. `test_towns` checks for a hall in every walled town and two in every city, each with
+its clerk, and that the vault block exists.
 Milestone 8: the window is client UI over milestones 5-7's actions (no new wire or server
 code); `company.png` shows it, and the screen tests load `company.json`.
 Milestone 7: the `Company` channel, the tag in `ChatMessage`, `EntityAppearance` and

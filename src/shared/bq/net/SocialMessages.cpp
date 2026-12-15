@@ -636,6 +636,17 @@ Packet encode(const CompanyState& m)
     w.u16v(m.registrar);
     w.u32v(m.charterCost);
     w.str(m.motd.substr(0, kCompanyMotdMax));
+    w.u32v(m.gold);
+    w.str(m.hall.substr(0, kCompanyHallNameMax));
+    w.u16v(m.rentDays);
+    w.u32v(m.rentDue);
+    w.u16v(m.clerk);
+    w.u8v(m.hallStatus);
+    w.str(m.hallName.substr(0, kCompanyHallNameMax));
+    w.str(m.hallTenant.substr(0, kCompanyNameMax));
+    w.u32v(m.hallDown);
+    w.u32v(m.hallRent);
+    w.u16v(m.rentPeriod);
     return p;
 }
 
@@ -668,7 +679,20 @@ std::optional<CompanyState> decodeCompanyState(std::span<const u8> p)
     m.registrar = r->u16v();
     m.charterCost = r->u32v();
     m.motd = r->str();
+    m.gold = r->u32v();
+    m.hall = r->str();
+    m.rentDays = r->u16v();
+    m.rentDue = r->u32v();
+    m.clerk = r->u16v();
+    m.hallStatus = r->u8v();
+    m.hallName = r->str();
+    m.hallTenant = r->str();
+    m.hallDown = r->u32v();
+    m.hallRent = r->u32v();
+    m.rentPeriod = r->u16v();
     if (!finished(*r) || m.motd.size() > kCompanyMotdMax || (m.id == 0 && !m.motd.empty())) return std::nullopt;
+    if (m.hall.size() > kCompanyHallNameMax || m.hallName.size() > kCompanyHallNameMax || m.hallTenant.size() > kCompanyNameMax || m.hallStatus > 2) return std::nullopt;
+    if (m.id == 0 && (m.gold || !m.hall.empty() || m.hallStatus == 1)) return std::nullopt;
     return m;
 }
 

@@ -7,6 +7,11 @@
 // longest-serving member; a company nobody is left in is gone. Every change is written with the
 // character rows in one transaction (flushCharacters: m_companyOps rides along), so a charter and
 // the gold it cost are saved together.
+//
+// Milestone 9, halls: every member may put gold in the company purse. A Hall Clerk lets the hall
+// they stand in (named by their post, so both shifts let the same hall): a rank with "hall" leases
+// it for companies.hall_down from the purse, which pays the first rent_days; then hall_rent comes
+// out of the purse every rent_days. A purse that can't pay loses the hall (the lease lapses).
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
@@ -16,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <ctime>
+#include <cstdio>
 #include <format>
 
 namespace bq::sim
@@ -33,7 +39,8 @@ using Rank = net::CompanyRank;
 constexpr u8 rankOf(Rank r) { return static_cast<u8>(r); }
 
 constexpr double kCompanyInviteTimeout = 60.0; // seconds an invite can be answered
-constexpr float kRegistrarKeep = 8.0f;         // metres: the charter form closes past this
+constexpr float kRegistrarKeep = 8.0f;         // metres: the charter form (and a hall ledger) closes past this
+constexpr u64 kPurseMax = 2000000000;          // the most a company purse holds
 
 std::string trimmed(std::string_view s)
 {
@@ -170,6 +177,33 @@ void GameServer::sendCompanyState(Player& p)
         s.registrar = p.registrar;
         s.charterCost = static_cast<u32>(std::min<u64>(m_content.config.companies.charterCost, 0xFFFFFFFFu));
     }
+    const auto& cfg = m_content.config.companies;
+    auto gold32 = [](u64 g)
+    { return static_cast<u32>(std::min<u64>(g, 0xFFFFFFFFu)); };
+    if (mineNow)
+    {
+        s.gold = gold32(mineNow->gold);
+        if (!mineNow->hall.empty())
+        {
+            s.hall = hallName(mineNow->hall);
+            s.rentDays = static_cast<u16>(std::clamp<i64>((mineNow->hallPaidUntil - unixNow()) / 86400, 0, 0xFFFF));
+            s.rentDue = gold32(cfg.hallRent);
+        }
+    }
+    if (p.hallClerk)
+    {
+        s.clerk = p.hallClerk;
+        s.hallName = hallName(p.hallKey);
+        s.hallDown = gold32(cfg.hallDown);
+        s.hallRent = gold32(cfg.hallRent);
+        s.rentPeriod = static_cast<u16>(cfg.rentDays);
+        for (const auto& [_, c] : m_companies)
+            if (c.hall == p.hallKey)
+            {
+                s.hallStatus = &c == mineNow ? 1 : 2;
+                if (s.hallStatus == 2) s.hallTenant = c.name;
+            }
+    }
     m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
 }
 
@@ -180,6 +214,81 @@ std::string GameServer::openCharter(Player& p, net::NetId registrar)
     p.registrar = registrar;
     p.companyDirty = true;
     return {};
+}
+
+std::string GameServer::hallKeyOf(net::NetId npc) const
+{
+    glm::vec3 at{0.0f};
+    if (const auto it = m_staffPost.find(npc); it != m_staffPost.end())
+        at = m_posts[static_cast<size_t>(it->second)].pos;
+    else if (const Combatant* c = combatantOf(npc))
+        at = c->position;
+    else
+        return {};
+    return std::format("{},{},{}", floorToInt(at.x), floorToInt(at.y), floorToInt(at.z));
+}
+
+std::string GameServer::hallName(const std::string& key) const
+{
+    int x = 0, y = 0, z = 0;
+    std::string town;
+    if (std::sscanf(key.c_str(), "%d,%d,%d", &x, &y, &z) == 3)
+        town = townNameAt(glm::vec3(static_cast<float>(x), static_cast<float>(y), static_cast<float>(z)) + glm::vec3(0.5f));
+    return town.empty() ? std::string("Company hall") : "Company hall, " + town;
+}
+
+std::string GameServer::openHall(Player& p, net::NetId clerk)
+{
+    const std::string key = hallKeyOf(clerk);
+    if (key.empty()) return "They have no hall to let";
+    p.hallClerk = clerk;
+    p.hallKey = key;
+    p.companyDirty = true;
+    return {};
+}
+
+bool GameServer::hallClerkNear(const Player& p) const
+{
+    if (!p.hallClerk) return false;
+    const entt::entity e = entityOf(p.hallClerk);
+    if (e == entt::null || !m_reg.valid(e)) return false;
+    const Combatant* c = m_reg.try_get<Combatant>(e);
+    return c && c->alive() && c->realm == p.realm && glm::length(c->position - p.sim.state.position) <= kRegistrarKeep;
+}
+
+void GameServer::sweepHallRent(i64 now)
+{
+    const u64 rent = m_content.config.companies.hallRent;
+    const i64 period = static_cast<i64>(m_content.config.companies.rentDays) * 86400;
+    bool any = false;
+    for (auto& [_, c] : m_companies)
+    {
+        if (c.hall.empty() || c.hallPaidUntil > now) continue;
+        u64 paid = 0;
+        while (!c.hall.empty() && c.hallPaidUntil <= now)
+        {
+            if (c.gold < rent)
+            {
+                const std::string name = hallName(c.hall);
+                for (const auto& mb : c.members)
+                    if (Player* o = playerByName(mb.account))
+                        systemChat(*o, std::format("<{}> The lease on {} has lapsed: the company purse couldn't pay the {} gold rent.", c.tag, name, rent));
+                BQ_LOG_INFO("server", "{} lost {}: rent unpaid", titled(c), name);
+                c.hall.clear();
+                c.hallLeased = c.hallPaidUntil = 0;
+                break;
+            }
+            c.gold -= rent;
+            paid += rent;
+            c.hallPaidUntil += period;
+        }
+        if (paid)
+            for (const auto& mb : c.members)
+                if (Player* o = playerByName(mb.account)) systemChat(*o, std::format("<{}> {} gold rent paid from the company purse.", c.tag, paid));
+        saveCompany(c);
+        any = true;
+    }
+    if (any) flushCharacters(false);
 }
 
 bool GameServer::registrarNear(const Player& p) const
@@ -390,6 +499,61 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             flushCharacters(false);
             const bool an = rank.front() == 'O' || rank.front() == 'I'; // an Officer, an Initiate
             return done(rid, std::format("{} is {} {} now", name, an ? "an" : "a", rank));
+        }
+        case net::ActionKind::CompanyDeposit:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            const i64 amount = a.intAt(0);
+            if (amount <= 0) return fail(rid, "How much gold?");
+            if (static_cast<u64>(amount) > p.gold) return fail(rid, "You don't have that much gold");
+            if (mine->gold + static_cast<u64>(amount) > kPurseMax) return fail(rid, "The company purse can't hold that much");
+            p.gold -= static_cast<u64>(amount);
+            p.characterSent = false;
+            p.saveDirty = true;
+            mine->gold += static_cast<u64>(amount);
+            saveCompany(*mine);
+            flushCharacters(false); // your gold and the purse, in one transaction
+            return done(rid, std::format("Put {} gold in the company purse", amount));
+        }
+        case net::ActionKind::CompanyLease:
+        {
+            if (!mine) return fail(rid, "Only a company can lease a hall");
+            if (!p.hallClerk || p.hallClerk != static_cast<net::NetId>(a.intAt(0)) || !hallClerkNear(p)) return fail(rid, "Ask a Hall Clerk to lease a hall");
+            if (!cfg.ranks[myRank()].hall) return fail(rid, "Your rank can't lease a hall");
+            if (!mine->hall.empty()) return fail(rid, "Your company already leases " + hallName(mine->hall));
+            for (const auto& [_, c] : m_companies)
+                if (c.hall == p.hallKey) return fail(rid, c.name + " leases this hall");
+            if (mine->gold < cfg.hallDown)
+                return fail(rid, std::format("The lease takes {} gold from the company purse, which holds {}", cfg.hallDown, mine->gold));
+            mine->gold -= cfg.hallDown;
+            mine->hall = p.hallKey;
+            mine->hallLeased = unixNow();
+            mine->hallPaidUntil = mine->hallLeased + static_cast<i64>(cfg.rentDays) * 86400;
+            const std::string name = hallName(mine->hall);
+            for (const auto& mb : mine->members)
+                if (Player* o = playerByName(mb.account)) systemChat(*o, std::format("<{}> {} leased {}.", mine->tag, p.name, name));
+            for (auto& [_, o] : m_players) // everyone with this ledger open sees it taken
+                if (o.hallKey == mine->hall) o.companyDirty = true;
+            BQ_LOG_INFO("server", "{} leased {} ({})", titled(*mine), name, mine->hall);
+            saveCompany(*mine);
+            flushCharacters(false);
+            return done(rid, std::format("Leased {} for {} gold", name, cfg.hallDown));
+        }
+        case net::ActionKind::CompanyRelease:
+        {
+            if (!mine) return fail(rid, "You're not in a company");
+            if (mine->hall.empty()) return fail(rid, "Your company has no hall");
+            if (!cfg.ranks[myRank()].hall) return fail(rid, "Your rank can't give up the hall");
+            const std::string key = mine->hall, name = hallName(key);
+            mine->hall.clear();
+            mine->hallLeased = mine->hallPaidUntil = 0;
+            for (const auto& mb : mine->members)
+                if (Player* o = playerByName(mb.account)) systemChat(*o, std::format("<{}> {} gave up {}.", mine->tag, p.name, name));
+            for (auto& [_, o] : m_players)
+                if (o.hallKey == key) o.companyDirty = true;
+            saveCompany(*mine);
+            flushCharacters(false);
+            return done(rid, "Gave up " + name);
         }
         default: return fail(rid, "Not a company action");
     }

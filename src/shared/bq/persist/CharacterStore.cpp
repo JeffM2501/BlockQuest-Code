@@ -140,6 +140,14 @@ CREATE TABLE IF NOT EXISTS company_members (
 CREATE INDEX IF NOT EXISTS company_members_company ON company_members(company);
 )SQL";
 
+// Stage 12 milestone 9: the company purse and its leased hall.
+constexpr const char* kSchemaV12 = R"SQL(
+ALTER TABLE companies ADD COLUMN gold INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE companies ADD COLUMN hall TEXT NOT NULL DEFAULT '';
+ALTER TABLE companies ADD COLUMN hall_leased INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE companies ADD COLUMN hall_paid_until INTEGER NOT NULL DEFAULT 0;
+)SQL";
+
 // Stage 12 milestone 6: a note on each member.
 constexpr const char* kSchemaV11 = R"SQL(
 ALTER TABLE company_members ADD COLUMN note TEXT NOT NULL DEFAULT '';
@@ -300,6 +308,14 @@ bool migrate(Database& db)
         while (cols.step())
             if (cols.getText(1) == "note") hasNote = true;
         if (!hasNote && !db.exec(kSchemaV11)) return false;
+    }
+    if (v < 12) // Stage 12: the company purse and hall (only if missing, as for v11)
+    {
+        bool hasGold = false;
+        auto cols = db.prepare("PRAGMA table_info(companies);");
+        while (cols.step())
+            if (cols.getText(1) == "gold") hasGold = true;
+        if (!hasGold && !db.exec(kSchemaV12)) return false;
     }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
@@ -573,8 +589,8 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     {
         auto delMembers = db.prepare("DELETE FROM company_members WHERE company = ?1;");
         auto delCompany = db.prepare("DELETE FROM companies WHERE id = ?1;");
-        auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd) VALUES (?1, ?2, ?3, ?4, ?5) "
-                                     "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5;");
+        auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd, gold, hall, hall_leased, hall_paid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9) "
+                                     "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5, gold = ?6, hall = ?7, hall_leased = ?8, hall_paid_until = ?9;");
         auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
         for (const CompanyOp& op : companies)
         {
@@ -590,7 +606,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
                 continue;
             }
             putCompany.reset();
-            putCompany.bind(1, c.id).bind(2, c.name).bind(3, c.tag).bind(4, c.founded).bind(5, c.motd);
+            putCompany.bind(1, c.id).bind(2, c.name).bind(3, c.tag).bind(4, c.founded).bind(5, c.motd).bind(6, static_cast<i64>(c.gold)).bind(7, c.hall).bind(8, c.hallLeased).bind(9, c.hallPaidUntil);
             if (!putCompany.run()) return false;
             for (size_t i = 0; i < c.members.size(); ++i)
             {
@@ -607,7 +623,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
 std::vector<CompanyRecord> loadCompanies(Database& db)
 {
     std::vector<CompanyRecord> out;
-    auto s = db.prepare("SELECT id, name, tag, founded, motd FROM companies ORDER BY id;");
+    auto s = db.prepare("SELECT id, name, tag, founded, motd, gold, hall, hall_leased, hall_paid_until FROM companies ORDER BY id;");
     while (s.step())
     {
         CompanyRecord c;
@@ -616,6 +632,10 @@ std::vector<CompanyRecord> loadCompanies(Database& db)
         c.tag = s.getText(2);
         c.founded = s.getInt(3);
         c.motd = s.getText(4);
+        c.gold = static_cast<u64>(std::max<i64>(0, s.getInt(5)));
+        c.hall = s.getText(6);
+        c.hallLeased = s.getInt(7);
+        c.hallPaidUntil = s.getInt(8);
         out.push_back(std::move(c));
     }
     auto m = db.prepare("SELECT company, account, name, rank, joined, note FROM company_members ORDER BY company, seq;");

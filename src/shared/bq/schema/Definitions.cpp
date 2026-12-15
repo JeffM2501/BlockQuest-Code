@@ -259,6 +259,16 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 return std::nullopt;
             }
             m.charterCost = static_cast<u64>(cost);
+            const long long down = j["companies"].value("hall_down", static_cast<long long>(m.hallDown));
+            const long long rent = j["companies"].value("hall_rent", static_cast<long long>(m.hallRent));
+            m.rentDays = j["companies"].value("rent_days", m.rentDays);
+            if (down < 0 || down > 1000000 || rent < 0 || rent > 1000000 || m.rentDays < 1 || m.rentDays > 90)
+            {
+                if (error) *error = "game.json: companies.hall_down and hall_rent must be 0..1000000 gold, rent_days 1..90";
+                return std::nullopt;
+            }
+            m.hallDown = static_cast<u64>(down);
+            m.hallRent = static_cast<u64>(rent);
             if (j["companies"].contains("ranks"))
             {
                 const auto& rj = j["companies"]["ranks"];

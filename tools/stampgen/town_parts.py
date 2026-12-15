@@ -701,6 +701,28 @@ def guild_hall(pid, tags, banner, npc, station=None, w=13, d=11):
                  npc=npc, light="lantern", extras=extras)
 
 
+def company_hall(pid="company_hall", w=11, d=9):
+    """Stage 12: a hall a player company leases from the Hall Clerk who stands inside. A copy of the
+    guild hall's look for the art agent to restyle: green banners, a long table, the company vault
+    block in the back corner (milestone 10 opens it) and no loot."""
+    def extras(p, x0, z0, x1, z1):
+        cx = (x0 + x1) // 2
+        for y in (1, 2, 3):
+            p.set(cx - 1, y, z1, AIR)
+            p.set(cx + 1, y, z1, AIR)
+            p.set(cx, 3, z1, AIR)
+        for x in (cx - 3, cx + 3):
+            p.set(x, 3, z1 + 1, "cloth_green")
+            p.set(x, 2, z1 + 1, "cloth_green")
+        for z in range(z0 + 4, z1 - 1):
+            p.set(cx, 1, z, slab("wood_planks", 3))
+        p.set(x1 - 1, 1, z0 + 1, "company_vault")
+        p.set(x0 + 1, 1, z1 - 1, "lantern")
+        p.set(x1 - 1, 1, z1 - 1, "lantern")
+    return house(pid, w, d, wall_h=4, roof="slate_tiles", wall="stone_bricks", post="stone_bricks", district="guild",
+                 tags=("company_hall",), npc="hall_clerk", light="lantern", extras=extras)
+
+
 def inn():
     def extras(p, x0, z0, x1, z1):
         p.set((x0 + x1) // 2, 1, z0 + 1, "campfire")
@@ -1050,6 +1072,7 @@ def all_parts():
         ranch("horses"),
         guild_hall("guild_adventurers", ("guild", "adventurers"), "cloth_red", "guildmaster_npc"),
         guild_hall("guild_mages", ("guild", "mages"), "cloth_blue", "guildmaster_npc", station="runeforge", w=11, d=11),
+        company_hall(),
         guard_tower(),
         barracks(),
         wall_segment(12),

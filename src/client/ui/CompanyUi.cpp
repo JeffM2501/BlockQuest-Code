@@ -1,8 +1,9 @@
 // Companies on the client (Stage 12; docs/SOCIAL.md#companies): the charter form a registrar
 // opens (the dialogue's "charter" answer), the invite prompt, /company in chat, and the company
 // window (G, milestone 8): the roster (online first), ranks, notes, the message of the day, and
-// inviting and managing members from it. What it offers follows game.json's rank table; the
-// server checks everything again.
+// inviting and managing members from it; milestone 9: the company purse, its hall, and a Hall
+// Clerk's ledger (the dialogue's "hall" answer) for leasing one. What it offers follows
+// game.json's rank table; the server checks everything again.
 #include "ClientApp.h"
 
 #include "ui/UiHelpers.h"
@@ -43,6 +44,13 @@ void ClientApp::bindCompanyUi()
             const std::string text = trimmed(in->edit.text());
             const std::string& mode = m_game.companyEdit;
             if (mode == "motd") companyCommand("motd " + text);
+            else if (mode == "deposit")
+            {
+                if (text.empty() || text.size() > 10 || !std::all_of(text.begin(), text.end(), [](char ch)
+                { return ch >= '0' && ch <= '9'; }))
+                    return toast("How much gold? A whole number", true);
+                sendAction(net::ActionKind::CompanyDeposit, {static_cast<i32>(std::min<long long>(std::stoll(text), 0x7FFFFFFF))});
+            }
             else if (mode.starts_with("note:"))
                 sendAction(net::ActionKind::CompanyNote, {}, {mode.substr(5), text});
             else if (!text.empty()) sendAction(net::ActionKind::CompanyInvite, {}, {text});
@@ -69,6 +77,17 @@ void ClientApp::bindCompanyUi()
                 m_ui.setFocus(in);
             }
         };
+        if (ui::Node* b = r->find("co.deposit")) b->onClick = [this, r]
+        {
+            m_game.companyEdit = "deposit";
+            if (ui::Node* in = r->find("co.input"))
+            {
+                in->edit.setText("");
+                m_ui.setFocus(in);
+            }
+        };
+        if (ui::Node* b = r->find("co.release")) b->onClick = [this]
+        { companyCommand("release"); };
         if (ui::Node* b = r->find("co.leave")) b->onClick = [this]
         {
             openMenu(std::format("Leave {} <{}>?", m_game.company.name, m_game.company.tag), {{"Leave", [this]
@@ -100,6 +119,13 @@ void ClientApp::bindCompanyUi()
         if (ui::Node* b = r->find("charter.go")) b->onClick = submit;
         if (ui::Node* t = r->find("charter.tag")) t->onSubmit = [submit](const std::string&)
         { submit(); };
+    }
+    if (ui::Node* r = m_ui.screen("company_hall"))
+    {
+        if (ui::Node* b = r->find("hall.close")) b->onClick = [this]
+        { m_game.hallHidden = m_game.company.clerk; };
+        if (ui::Node* b = r->find("hall.go")) b->onClick = [this]
+        { sendAction(net::ActionKind::CompanyLease, {static_cast<i32>(m_game.company.clerk)}); };
     }
     if (ui::Node* r = m_ui.screen("company_invite"))
     {
@@ -140,27 +166,43 @@ void ClientApp::updateCompanyWindow()
     { n.visible = member; });
     set("co.edit", [&](ui::Node& n)
     { n.visible = member && (perms.invite || !g.companyEdit.empty() || perms.motd); });
-    // The text box: invite (if the rank may), a member's note, or the message of the day.
-    const bool noting = g.companyEdit.starts_with("note:"), motd = g.companyEdit == "motd";
+    // The text box: invite (if the rank may), a member's note, the message of the day, or gold to pay in.
+    const bool noting = g.companyEdit.starts_with("note:"), motd = g.companyEdit == "motd", deposit = g.companyEdit == "deposit";
+    const bool editing = noting || motd || deposit;
     set("co.input", [&](ui::Node& n)
     {
         n.text = motd ? std::format("Message of the day (up to {} letters; empty clears it)", net::kCompanyMotdMax) :
             noting    ? std::format("A note for {} (up to {} letters)", g.companyEdit.substr(5), net::kCompanyNoteMax) :
+            deposit   ? std::format("Gold to pay in (you have {})", g.character ? g.character->gold : 0) :
                         std::string("A player's name to invite");
-        n.visible = perms.invite || noting || motd;
+        n.visible = perms.invite || editing;
         n.edit.maxBytes = static_cast<u32>(motd ? net::kCompanyMotdMax : noting ? net::kCompanyNoteMax :
+                deposit                                                         ? 10 :
                                                                                   24);
     });
     set("co.go", [&](ui::Node& n)
     {
         n.text = motd ? "Set message" : noting ? "Save note" :
+            deposit                            ? "Pay in" :
                                                  "Invite";
-        n.visible = perms.invite || noting || motd;
+        n.visible = perms.invite || editing;
     });
     set("co.cancel", [&](ui::Node& n)
-    { n.visible = noting || motd; });
+    { n.visible = editing; });
     set("co.motd.set", [&](ui::Node& n)
-    { n.visible = perms.motd && !motd && !noting; });
+    { n.visible = perms.motd && !editing; });
+    // The purse and the hall.
+    set("co.purse.row", [&](ui::Node& n)
+    { n.visible = member; });
+    set("co.purse", [&](ui::Node& n)
+    {
+        n.text = c.hall.empty() ? std::format("Purse: {} gold. No hall: a Hall Clerk lets them.", c.gold) :
+                                  std::format("Purse: {} gold. {}: {} gold rent due in {} day{}.", c.gold, c.hall, c.rentDue, c.rentDays, c.rentDays == 1 ? "" : "s");
+    });
+    set("co.deposit", [&](ui::Node& n)
+    { n.visible = member && !editing; });
+    set("co.release", [&](ui::Node& n)
+    { n.visible = member && perms.hall && !c.hall.empty(); });
     set("co.leave", [&](ui::Node& n)
     { n.visible = member; });
     set("co.disband", [&](ui::Node& n)
@@ -266,6 +308,50 @@ void ClientApp::updateCompanyWindow()
 void ClientApp::updateCompanyUi()
 {
     auto& g = m_game;
+    // A Hall Clerk's ledger: this hall, its terms, and whether you can lease it.
+    const bool ledger = g.company.clerk != 0 && g.company.clerk != g.hallHidden;
+    m_ui.show("company_hall", ledger);
+    if (ui::Node* r = m_ui.screen("company_hall"); r && ledger)
+    {
+        const net::CompanyState& c = g.company;
+        const bool member = c.id != 0;
+        const auto& perms = m_content.config.companies.ranks[std::min<size_t>(static_cast<size_t>(c.rank), 3)];
+        auto set = [&](const char* id, auto fn)
+        {
+            if (ui::Node* n = r->find(id)) fn(*n);
+        };
+        set("hall.title", [&](ui::Node& n)
+        { n.text = c.hallName; });
+        set("hall.status", [&](ui::Node& n)
+        {
+            n.text = c.hallStatus == 1 ? std::format("Your company's hall. Rent: {} gold in {} day{}.", c.rentDue, c.rentDays, c.rentDays == 1 ? "" : "s") :
+                c.hallStatus == 2      ? std::format("Let to {}.", c.hallTenant) :
+                                         std::string("To let.");
+        });
+        set("hall.terms", [&](ui::Node& n)
+        {
+            n.text = std::format("{} gold down from the company purse, which pays the first {} days; then {} gold every {} days. "
+                                 "If the purse can't pay, the hall goes back on the books.",
+                c.hallDown, c.rentPeriod, c.hallRent, c.rentPeriod);
+        });
+        std::string why;
+        if (c.hallStatus == 0)
+        {
+            if (!member) why = "Only a company can lease a hall. A guildmaster charters one.";
+            else if (!perms.hall) why = "Your rank can't lease a hall.";
+            else if (!c.hall.empty()) why = "Your company already leases " + c.hall + ".";
+            else if (c.gold < c.hallDown) why = std::format("The purse needs {} more gold: members pay in from the company window (G).", c.hallDown - c.gold);
+        }
+        set("hall.problem", [&](ui::Node& n)
+        { n.text = why; });
+        set("hall.purse", [&](ui::Node& n)
+        { n.text = member ? std::format("Company purse: {} gold", c.gold) : std::string(); });
+        set("hall.go", [&](ui::Node& n)
+        {
+            n.visible = c.hallStatus == 0;
+            n.enabled = why.empty();
+        });
+    }
     const bool charter = g.company.id == 0 && g.company.registrar != 0 && g.company.registrar != g.charterHidden;
     m_ui.show("company_charter", charter);
     if (ui::Node* r = m_ui.screen("company_charter"); r && charter)
@@ -334,6 +420,20 @@ void ClientApp::companyCommand(const std::string& args)
         openMenu("Disband your company for good?", {{"Disband it", [this]
         { sendAction(net::ActionKind::CompanyDisband); }},
                                                        {"Keep it", [] {}}});
+    else if (sub == "deposit" || sub == "pay")
+    {
+        if (arg.empty() || arg.size() > 10 || !std::all_of(arg.begin(), arg.end(), [](char ch)
+        { return ch >= '0' && ch <= '9'; }))
+            return line("/company deposit gold: put some of your gold in the company purse");
+        sendAction(net::ActionKind::CompanyDeposit, {static_cast<i32>(std::min<long long>(std::stoll(arg), 0x7FFFFFFF))});
+    }
+    else if (sub == "release")
+    {
+        if (m_game.company.hall.empty()) return line("Your company has no hall.");
+        openMenu(std::format("Give up {}? The down payment and rent paid aren't returned.", m_game.company.hall), {{"Give it up", [this]
+        { sendAction(net::ActionKind::CompanyRelease); }},
+                                                                                                                      {"Keep it", [] {}}});
+    }
     else if (sub == "accept" || sub == "join")
     {
         if (!m_game.companyInvite) return line("No company invite to answer.");
@@ -355,12 +455,14 @@ void ClientApp::companyCommand(const std::string& args)
         line(std::format("{} <{}>: {} member{}, {} online. You are {}.", c.name, c.tag, c.members.size(), c.members.size() == 1 ? "" : "s", online,
             net::nameOf(c.rank)));
         if (!c.motd.empty()) line("Message of the day: " + c.motd);
+        line(c.hall.empty() ? std::format("Purse: {} gold. No hall.", c.gold) :
+                              std::format("Purse: {} gold. {}: {} gold rent due in {} days.", c.gold, c.hall, c.rentDue, c.rentDays));
         for (const auto& m : c.members)
             line(std::format("  {} ({}){}{}", m.name, net::nameOf(m.rank), m.online ? std::format(", level {}", m.level) : std::string(", offline"),
                 m.note.empty() ? std::string() : ": " + m.note));
     }
     else
-        line("/company [invite name | kick name | promote name | demote name | lead name | note text | setnote name text | motd text | leave | disband | accept | decline]");
+        line("/company [invite name | kick name | promote name | demote name | lead name | note text | setnote name text | motd text | deposit gold | release | leave | disband | accept | decline]");
 }
 
 } // namespace bq::client

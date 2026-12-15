@@ -889,3 +889,39 @@ TEST_CASE("towns: ranches mix in with the farms, and each herd stays inside its 
         CHECK(ranches.size() >= 2);
     }
 }
+
+TEST_CASE("towns: walled towns have a company hall and cities two, each with a Hall Clerk and the vault (Stage 12 milestone 9)")
+{
+    const std::map<std::string, int> want{{"walled_town", 1}, {"city", 2}};
+    const CookedStamp* hall = nullptr;
+    for (const auto& def : content().worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        const int expected = want.contains(def.id) ? want.at(def.id) : 0;
+        int towns = 0;
+        for (u64 seed : {11ull, 12ull, 13ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue;
+                ++towns;
+                int here = 0;
+                for (const auto& part : plan->parts)
+                    if (part.stamp->meta.id == "company_hall")
+                    {
+                        ++here;
+                        hall = part.stamp;
+                    }
+                CHECK(here == expected);
+            }
+        }
+        CHECK(towns > 0);
+    }
+    REQUIRE(hall);
+    int clerks = 0;
+    for (const auto& m : hall->meta.markers)
+        if (m.type == StampMarkerType::NpcAnchor && m.tag == "hall_clerk") ++clerks;
+    CHECK(clerks == 1);
+    CHECK(content().blockRegistry.find("company_vault").has_value());
+}

@@ -16,6 +16,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <functional>
@@ -1216,4 +1217,153 @@ TEST_CASE("Company chat, tags and the message of the day over the network: /c, t
     h.server->shutdown();
     h.server.reset();
     std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Company halls: the purse, a Hall Clerk's ledger, leasing, rent, a lapsed lease, giving it up and a restart (Stage 12 milestone 9)")
+{
+    // The codec carries the purse, the hall and a ledger; a non-member has no purse or hall.
+    net::CompanyState s;
+    s.id = 3;
+    s.name = "Iron Lanterns";
+    s.tag = "LAMP";
+    s.gold = 1234;
+    s.hall = "Company hall, Ashford";
+    s.rentDays = 5;
+    s.rentDue = 100;
+    s.clerk = 42;
+    s.hallStatus = 1;
+    s.hallName = s.hall;
+    s.hallDown = 500;
+    s.hallRent = 100;
+    s.rentPeriod = 7;
+    auto d = net::decodeCompanyState(net::encode(s));
+    REQUIRE(d);
+    CHECK(d->gold == 1234);
+    CHECK(d->hall == "Company hall, Ashford");
+    CHECK(d->rentDays == 5);
+    CHECK(d->clerk == 42);
+    CHECK(d->hallStatus == 1);
+    CHECK(d->rentPeriod == 7);
+    net::CompanyState none;
+    none.gold = 5;
+    CHECK_FALSE(net::decodeCompanyState(net::encode(none)));
+    std::string err;
+    CHECK_FALSE(parseGameConfig(R"({"companies": {"rent_days": 0}})", &err));
+    CHECK(err.find("rent_days") != std::string::npos);
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_company_halls";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27322, dir);
+    CHECK(h.content->config.companies.hallDown == 500);
+    auto& ann = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat = h.addBot("Stranger", {4.5f, 0.5f});
+    for (auto* b : {&ann, &bob, &cat}) REQUIRE(h.ready(*b));
+    REQUIRE(h.act(ann, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    h.settle(0.5);
+    const glm::vec3 at = h.server->combatantOf(ann.entityId())->position;
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", at + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    REQUIRE(h.act(ann, net::ActionKind::Talk, {gmi}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value(); }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 0}).ok);
+    h.server->debugGiveGold(ann.entityId(), 1100);
+    h.server->debugGiveGold(bob.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 1100 && ann.company().registrar == gm; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyCharter, {gmi}, {"Iron Lanterns", "LAMP"}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {"Joiner"}).ok);
+    h.settle(0.3);
+    REQUIRE(h.act(bob, net::ActionKind::CompanyRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().members.size() == 2 && ann.gold() == 1000; }));
+
+    // The clerk's ledger: what a hall costs, and whose it is.
+    const net::NetId clerk = h.server->spawnCreature("hall_clerk", at + glm::vec3(2.0f, 0.0f, -2.0f)); // in reach of all three
+    REQUIRE(clerk);
+    const i32 ci = static_cast<i32>(clerk);
+    auto ledger = [&](sim::BotClient& b, net::NetId c)
+    {
+        const auto talk = h.act(b, net::ActionKind::Talk, {static_cast<i32>(c)});
+        REQUIRE_MESSAGE(talk.ok, talk.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.dialogue().has_value() && b.dialogue()->text.find("let by the week") != std::string::npos; }));
+        auto r = h.act(b, net::ActionKind::DialogueChoose, {static_cast<i32>(c), 0}); // "Show me the ledger for this hall."
+        REQUIRE_MESSAGE(r.ok, r.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.company().clerk == c; }));
+    };
+    CHECK(h.act(ann, net::ActionKind::CompanyLease, {ci}).message == "Ask a Hall Clerk to lease a hall");
+    ledger(ann, clerk);
+    CHECK(ann.company().hallStatus == 0);
+    CHECK(ann.company().hallName.starts_with("Company hall"));
+    CHECK(ann.company().hallDown == 500);
+    CHECK(ann.company().hallRent == 100);
+    CHECK(ann.company().rentPeriod == 7);
+    CHECK(h.act(ann, net::ActionKind::CompanyLease, {ci}).message == "The lease takes 500 gold from the company purse, which holds 0");
+
+    // The purse: every member pays in; it comes out of their own gold.
+    CHECK(h.act(ann, net::ActionKind::CompanyDeposit, {0}).message == "How much gold?");
+    CHECK(h.act(ann, net::ActionKind::CompanyDeposit, {5000}).message == "You don't have that much gold");
+    CHECK(h.act(cat, net::ActionKind::CompanyDeposit, {5}).message == "You're not in a company");
+    CHECK(h.act(ann, net::ActionKind::CompanyDeposit, {550}).message == "Put 550 gold in the company purse");
+    REQUIRE(h.act(bob, net::ActionKind::CompanyDeposit, {100}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().gold == 650 && bob.company().gold == 650 && ann.gold() == 450 && bob.gold() == 0; }));
+
+    // Only a rank with "hall" leases; a stranger sees whose it is.
+    ledger(bob, clerk);
+    CHECK(h.act(bob, net::ActionKind::CompanyLease, {ci}).message == "Your rank can't lease a hall");
+    auto r = h.act(ann, net::ActionKind::CompanyLease, {ci});
+    REQUIRE_MESSAGE(r.ok, r.message);
+    CHECK(r.message.starts_with("Leased Company hall"));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().gold == 150 && !bob.company().hall.empty() && ann.company().hallStatus == 1; }));
+    CHECK(ann.company().rentDays >= 6);
+    CHECK(ann.company().rentDays <= 7);
+    CHECK(ann.company().rentDue == 100);
+    CHECK(h.act(ann, net::ActionKind::CompanyLease, {ci}).message.starts_with("Your company already leases"));
+    ledger(cat, clerk);
+    CHECK(cat.company().hallStatus == 2);
+    CHECK(cat.company().hallTenant == "Iron Lanterns");
+    CHECK(h.act(cat, net::ActionKind::CompanyLease, {ci}).message == "Only a company can lease a hall");
+
+    // A restart keeps the purse and the lease.
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob2 = h.addBot("Joiner", {2.5f, 0.5f});
+    for (auto* b : {&ann2, &bob2}) REQUIRE(h.ready(*b));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return ann2.company().gold == 150 && !ann2.company().hall.empty(); }));
+    CHECK(ann2.gold() == 450);
+
+    // Rent comes out of the purse each period; when the purse can't pay, the lease lapses.
+    const i64 now = static_cast<i64>(std::time(nullptr));
+    h.server->sweepHallRent(now + 8 * 86400);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().gold == 50 && !ann2.company().hall.empty(); }));
+    h.server->sweepHallRent(now + 15 * 86400);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().hall.empty() && bob2.company().hall.empty(); }));
+    CHECK(ann2.company().gold == 50);
+    CHECK(h.act(ann2, net::ActionKind::CompanyRelease, {}).message == "Your company has no hall");
+
+    // Lease again, then give it up.
+    const net::NetId clerk2 = h.server->spawnCreature("hall_clerk", h.server->combatantOf(ann2.entityId())->position + glm::vec3(-2.0f, 0.0f, 2.0f));
+    REQUIRE(clerk2);
+    ledger(ann2, clerk2);
+    CHECK(ann2.company().hallStatus == 0); // a free hall
+    REQUIRE(h.act(ann2, net::ActionKind::CompanyDeposit, {450}).ok);
+    REQUIRE(h.act(ann2, net::ActionKind::CompanyLease, {static_cast<i32>(clerk2)}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().gold == 0 && !ann2.company().hall.empty(); }));
+    CHECK(h.act(bob2, net::ActionKind::CompanyRelease, {}).message == "Your rank can't give up the hall");
+    CHECK(h.act(ann2, net::ActionKind::CompanyRelease, {}).message.starts_with("Gave up Company hall"));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().hall.empty() && ann2.company().hallStatus == 0; }));
 }

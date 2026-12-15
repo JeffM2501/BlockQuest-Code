@@ -76,6 +76,7 @@ enum class DialogueActionKind : u8
     AcceptQuest, // {"accept_quest": id}: take the quest (the usual checks)
     Script,      // {"script": key}: OnDialogueAction for Lua
     Charter,     // "charter" (Stage 12): ends the conversation and opens the company charter form
+    Hall,        // "hall" (Stage 12): ends the conversation and opens this clerk's company hall ledger
 };
 const char* nameOf(DialogueActionKind k);
 

@@ -126,6 +126,9 @@ enum class ActionKind : u8
     CompanyLead = 145,    // strs: player name: the Leader hands on leadership and becomes an Officer
     CompanyNote = 146,    // strs: player name, note (<= 60 bytes; yours, or a lower rank's with "notes")
     CompanyMotd = 147,    // strs: the message of the day in up to four 64-byte pieces, joined in order (<= 200 bytes, "" clears; ranks' "motd")
+    CompanyDeposit = 148, // ints: gold: from your purse into the company's (any member)
+    CompanyLease = 149,   // ints: the Hall Clerk: lease its hall for companies.hall_down from the company purse (ranks' "hall")
+    CompanyRelease = 150, // give up the company's hall (ranks' "hall")
 };
 const char* nameOf(ActionKind k);
 

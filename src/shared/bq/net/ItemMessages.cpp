@@ -214,6 +214,9 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyLead: return "company_lead";
         case ActionKind::CompanyNote: return "company_note";
         case ActionKind::CompanyMotd: return "company_motd";
+        case ActionKind::CompanyDeposit: return "company_deposit";
+        case ActionKind::CompanyLease: return "company_lease";
+        case ActionKind::CompanyRelease: return "company_release";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

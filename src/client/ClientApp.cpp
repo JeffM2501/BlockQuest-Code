@@ -762,6 +762,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_game.showSocial) m_game.showSocial = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showCompany) m_game.showCompany = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showMail) closeMailWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.company.clerk && m_game.company.clerk != m_game.hallHidden)
+                m_game.hallHidden = m_game.company.clerk;
             else if (ev.key.key == SDLK_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
                 m_game.charterHidden = m_game.company.registrar;
             else if (ev.key.key == SDLK_ESCAPE && m_game.caravan)

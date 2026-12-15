@@ -99,6 +99,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             if (auto m = net::decodeCompanyState(p))
             {
                 if (m->registrar != g.company.registrar) g.charterHidden = 0; // a new form opens
+                if (m->clerk != g.company.clerk) g.hallHidden = 0;            // a new hall ledger
                 g.company = std::move(*m);
             }
             return true;

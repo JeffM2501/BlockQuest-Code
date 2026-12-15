@@ -149,6 +149,7 @@ inline constexpr size_t kCompanyTagMin = 2, kCompanyTagMax = 4;    // letters
 inline constexpr size_t kCompanyMembersMax = 500;                  // the most game.json allows
 inline constexpr size_t kCompanyNoteMax = 60;                      // a member's note, bytes
 inline constexpr size_t kCompanyMotdMax = 200;                     // the message of the day, bytes
+inline constexpr size_t kCompanyHallNameMax = 80;                  // "Company hall, <town>"
 // The rules a name and a tag must follow ("" = fine, else why not). The server checks again,
 // and that no other company has them.
 std::string companyNameProblem(std::string_view name);
@@ -175,6 +176,17 @@ struct CompanyState
     NetId registrar = 0;
     u32 charterCost = 0; // with the form: what a charter costs
     std::string motd;    // milestone 7: the message of the day (<= kCompanyMotdMax)
+    // Milestone 9: the company purse and hall (members only).
+    u32 gold = 0;
+    std::string hall;    // "" = none, else its name ("Company hall, Ashford")
+    u16 rentDays = 0;    // whole days until rent is next due
+    u32 rentDue = 0;     // what it will be
+    // With a Hall Clerk's ledger open (to anyone): this clerk's hall and its terms.
+    NetId clerk = 0;
+    u8 hallStatus = 0;   // 0 free, 1 yours, 2 another company's
+    std::string hallName, hallTenant; // its name; who holds it (status 2)
+    u32 hallDown = 0, hallRent = 0;
+    u16 rentPeriod = 0;  // days
 };
 
 // S->C (reliable): someone invites you into their company.

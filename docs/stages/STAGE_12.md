@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-8 are done; milestone 9 (company halls) is next.
+> **In progress.** Milestones 1-9 are done; milestone 10 (the company vault) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -85,7 +85,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | done |
 | 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | done |
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | done |
-| 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
+| 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | done |
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | |
@@ -233,6 +233,42 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 - **Decided here:** per-member actions sit in a menu rather than a row of buttons, so a row stays
   readable with a note on it; the window opens where the Social window does (they're alternatives).
 - **Screenshot:** `company.png` (an Officer's view of five members, two offline).
+
+## Milestone 9: Company halls
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#company-halls).
+
+- **Data:**
+  - The `company_hall` town part (`town_parts.py`), in the guild quarter: one in walled towns
+    and two in cities.
+  - The `hall_clerk` npc (a copy of the guildmaster) and its dialogue.
+  - The `company_vault` block (id 90; it opens in milestone 10).
+  - `game.json` `companies.hall_down`, `hall_rent` and `rent_days`.
+  - The dialogue answer `hall`.
+- **Schema v12:** `companies.gold`, `hall`, `hall_leased`, `hall_paid_until`.
+- **Wire (still v19):**
+  - `CompanyState` gains the purse, the hall and a clerk's ledger.
+  - New actions `CompanyDeposit`, `CompanyLease` and `CompanyRelease` (148-150).
+- **Server:**
+  - A hall is named by its clerk's post, so both shifts let the same hall.
+  - `sweepHallRent` runs every minute and catches up on missed periods. A purse that can't pay
+    loses the hall.
+- **Client:**
+  - The ledger window (`company_hall.json`).
+  - In the company window: the purse and hall row, Pay in and Give up hall.
+  - `/company deposit` and `/company release`.
+- **Decided here:**
+  - The purse arrives now, with deposits only: rent needs it, and withdrawals belong to the
+    vault's rank limits (milestone 10).
+  - In the shipped rank table only the Leader may lease or give up a hall.
+  - Nothing is refunded on giving a hall up.
+- **Not yet:**
+  - The hall is open to anyone; milestone 10 makes the vault the company's.
+  - No tag or banner over the door.
+  - The art agent can restyle the hall part, the clerk and the vault block (they are copies of
+    existing art).
+- **Screenshots:** `company_hall.png` (the ledger at a hall to let), and `company.png` now
+  shows the purse row.
 
 ## Notes from planning
 
