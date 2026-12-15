@@ -123,8 +123,10 @@ name another with `faction`); factions without reputation unlock nothing.
   percent, which the Buy tab shows ("Your standing: 5% off"). Selling and repairs are not affected.
 - **Locked wares:** a vendor entry with `"requires": "friendly"` can't be bought below that tier
   with the vendor's faction ("Requires Friendly with Townsfolk"); the Buy tab shows it in red with
-  Buy greyed out. The shipped trainers lock their rarer recipe scrolls (Gravesteel Ingot,
-  Prospector's and Woodsman's add-ins) behind Friendly with Townsfolk.
+  Buy greyed out. The shipped trainers lock their rarer recipe scrolls behind Friendly: the
+  Master Smith's Gravesteel Ingot with Townsfolk, and the Master Enchanter's Prospector's and
+  Woodsman's add-ins with the Mages Guild (Stage 12: the guilds' own vendors, the Master
+  Enchanter and the Shrine Keeper, name their guild as `faction`).
 - **Quests:** `"requires_standing": {"faction": "townsfolk", "tier": "friendly"}` keeps a quest
   off the dialog (and its "!" off the npc) until the player reaches the tier; `QuestAccept` refuses
   it the same way. The town guard's **The Guard's Trust** (level 3: six bandits) needs Friendly
@@ -203,9 +205,10 @@ data that already makes it true:
 
 The character window's **World Guilds** tab lists each with your standing (as on the Reputation
 tab), where its halls are, its people, its work and the tiers, bright once reached (a penalty
-only while you're down there). A guild nothing opens for yet says so. The shipped guilds' vendors
-(the Shrine Keeper, the Master Enchanter) still price by Townsfolk, so today the tiers open no
-wares; moving a vendor to its guild's standing is a one-line `faction` change in `vendors.json`.
+only while you're down there). A guild nothing opens for yet says so. Shipped: the Temple's tiers bring
+the Shrine Keeper's discounts and the Mages Guild's the Master Enchanter's (Friendly also opens
+its two recipe scrolls); the Bounty Hunters and Artificers have no vendor yet, so theirs open
+nothing.
 
 The guildmaster talks about them: "Tell me about the world guilds." leads to a line about each,
 and back. `guilds.png` shows the tab.

@@ -312,8 +312,11 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 - **Client:** the character window's World Guilds tab (`ui/GuildsUi.cpp`). No wire change: the
   client has the content and the player's `RepState`.
 - **Dialogue:** the guildmaster's "Tell me about the world guilds." with a line on each.
-- **Found:** no vendor prices by a guild's standing (the Shrine Keeper and Master Enchanter use
-  Townsfolk), so the tiers open no wares yet; the tab says so rather than inventing unlocks.
+- **Vendors (the owner's call):** the Shrine Keeper and the Master Enchanter now price and lock by
+  their guild (`faction` in `vendors.json`) rather than Townsfolk, so Temple and Mages Guild
+  standing bring discounts, and Friendly with the Mages Guild opens the Prospector's and
+  Woodsman's recipe scrolls. The Bounty Hunters and Artificers have no vendor, so the tab says
+  nothing needs their standing yet.
 - **Screenshot:** `guilds.png`.
 
 ## Notes from planning

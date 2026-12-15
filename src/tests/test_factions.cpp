@@ -383,6 +383,14 @@ TEST_CASE("Reputation unlocks: discounts, service, tier locks and their checks (
     { return e.item == "recipe_gravesteel"; });
     REQUIRE(it != smith->sells.end());
     CHECK(it->needsTier == "friendly");
+    // Stage 12 milestone 11: the guilds' own vendors price and lock by the guild.
+    REQUIRE(c.items.vendor("shrine_keeper"));
+    CHECK(vendorFaction(c, *c.items.vendor("shrine_keeper")) == "temple");
+    const VendorDef* enchanter = c.items.vendor("enchanter_trainer");
+    REQUIRE(enchanter);
+    CHECK(vendorFaction(c, *enchanter) == "mages_guild");
+    CHECK(std::any_of(enchanter->sells.begin(), enchanter->sells.end(), [](const VendorEntry& e)
+    { return e.item == "recipe_woodsman" && e.needsTier == "friendly"; }));
     const QuestDef* trust = c.quests.find("the_guards_trust");
     REQUIRE(trust);
     CHECK(trust->requiresFaction == "townsfolk");

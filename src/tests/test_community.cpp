@@ -1579,16 +1579,32 @@ TEST_CASE("World guilds: the guild data, its checks, what each guild offers and 
         const GuildSummary t = summarizeGuild(*content, *content->factions.find("temple"));
         CHECK(has(t.staff, "Temple Priest"));
         CHECK(has(t.staff, "Shrine Keeper"));
-        // Hostile: its people won't serve you. Its vendors' prices follow Townsfolk, so nothing else yet.
+        // Hostile: its people won't serve you; from Friendly up, the Shrine Keeper's discounts.
         REQUIRE_FALSE(t.unlocks.empty());
         CHECK(tiers[static_cast<size_t>(t.unlocks.front().tier)].id == "hostile");
         CHECK(t.unlocks.front().penalty);
-        for (const auto& u : t.unlocks) CHECK(u.text.find(" off at ") == std::string::npos);
+        int discounts = 0;
+        for (const auto& u : t.unlocks)
+            if (u.text.find("% off at the Shrine Keeper") != std::string::npos)
+            {
+                ++discounts;
+                CHECK(tiers[static_cast<size_t>(u.tier)].discount > 0.0);
+            }
+        CHECK(discounts == 3);
         for (size_t i = 1; i < t.unlocks.size(); ++i) CHECK(t.unlocks[i - 1].tier <= t.unlocks[i].tier);
     }
     {
         const GuildSummary m = summarizeGuild(*content, *content->factions.find("mages_guild"));
         CHECK(has(m.staff, "Master Enchanter"));
+        // Friendly opens the Master Enchanter's two locked recipe scrolls.
+        int recipes = 0;
+        for (const auto& u : m.unlocks)
+            if (u.text.find("from the Master Enchanter") != std::string::npos)
+            {
+                ++recipes;
+                CHECK(tiers[static_cast<size_t>(u.tier)].id == "friendly");
+            }
+        CHECK(recipes == 2);
         bool crypt = false;
         for (const QuestDef* q : m.quests) crypt = crypt || q->giver.is(QuestSourceKind::Org, "mages_guild");
         CHECK(crypt);
