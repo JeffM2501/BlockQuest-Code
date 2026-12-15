@@ -141,6 +141,8 @@ public:
     bool haveReputation() const { return m_haveReputation; }
     const net::FriendsState& friends() const { return m_friends; } // Stage 12: friends and ignore list
     int friendsStates() const { return m_friendsStates; }
+    const net::WhoList& who() const { return m_who; } // the last WhoList
+    int whoLists() const { return m_whoLists; }
     const net::MapView& map() const { return m_map; }                   // Stage 10: explored cells, visited towns, bind point
     const net::DuelState& duel() const { return m_duel; }
     const std::optional<net::WorldTime>& worldTime() const { return m_worldTime; } // the last clock the server sent
@@ -227,6 +229,8 @@ private:
     std::map<std::string, i32> m_reputation;
     net::FriendsState m_friends; // Stage 12: the latest FriendsState
     int m_friendsStates = 0;     // how many arrived
+    net::WhoList m_who;
+    int m_whoLists = 0;
     bool m_haveReputation = false;
     net::MapView m_map;
     net::DuelState m_duel;

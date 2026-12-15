@@ -466,4 +466,46 @@ std::optional<FriendsState> decodeFriendsState(std::span<const u8> p)
     return m;
 }
 
+Packet encode(const WhoList& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::WhoList);
+    const size_t n = std::min(m.rows.size(), kMaxWhoRows);
+    w.u16v(std::max<u16>(m.total, static_cast<u16>(n)));
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& r = m.rows[i];
+        w.str(r.name.substr(0, kMaxPlayerNameLength));
+        w.u8v(std::max<u8>(r.level, 1));
+        w.str(r.cls.substr(0, 32));
+        w.str(r.where.substr(0, 64));
+        w.str(r.tag.substr(0, 4));
+    }
+    return p;
+}
+
+std::optional<WhoList> decodeWhoList(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::WhoList);
+    if (!r) return std::nullopt;
+    WhoList m;
+    m.total = r->u16v();
+    const u8 n = r->u8v();
+    if (n > kMaxWhoRows || m.total < n) return std::nullopt;
+    m.rows.resize(n);
+    for (auto& row : m.rows)
+    {
+        row.name = r->str();
+        row.level = r->u8v();
+        row.cls = r->str();
+        row.where = r->str();
+        row.tag = r->str();
+        if (!r->ok() || row.name.empty() || !nameOk(row.name) || row.level == 0 || row.cls.size() > 32 || row.where.size() > 64 || row.tag.size() > 4)
+            return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

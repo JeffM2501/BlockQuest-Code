@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -354,6 +355,88 @@ TEST_CASE("Friends and ignore over the network: notices, filtering every channel
         h.settle(1.0);
         CHECK(count(*alice, net::ChatChannel::World, "still ignored") == 0);
         CHECK(count(*alice, net::ChatChannel::System, "Troll is online.") == 0); // not a friend
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Who: WhoList round trips and garbage, and over the network the filters and the rate limit (Stage 12 milestone 2)")
+{
+    net::WhoList m;
+    m.total = 70;
+    m.rows = {{"Alice", 12, "mage", "Heatherworth", "OAK"}, {"Bob", 1, "", "Plains", ""}};
+    auto d = net::decodeWhoList(net::encode(m));
+    REQUIRE(d);
+    CHECK(d->total == 70);
+    REQUIRE(d->rows.size() == 2);
+    CHECK(d->rows[0].tag == "OAK");
+    CHECK(d->rows[0].where == "Heatherworth");
+    CHECK(d->rows[1].cls.empty());
+    auto cut = net::encode(m);
+    cut.pop_back();
+    CHECK_FALSE(net::decodeWhoList(cut));
+    net::WhoList few; // a total below the rows sent is refused; the encoder raises it
+    few.rows = {{"Alice", 3, "", "", ""}};
+    auto raised = net::decodeWhoList(net::encode(few));
+    REQUIRE(raised);
+    CHECK(raised->total == 1);
+    auto bad = net::encode(few);
+    bad[1] = 0; // total 0 with one row
+    bad[2] = 0;
+    CHECK_FALSE(net::decodeWhoList(bad));
+    net::WhoList many;
+    many.total = 60;
+    for (int i = 0; i < 60; ++i) many.rows.push_back({std::format("P{}", i), 1, "", "", ""});
+    auto capped = net::decodeWhoList(net::encode(many));
+    REQUIRE(capped);
+    CHECK(capped->rows.size() == net::kMaxWhoRows);
+    CHECK(capped->total == 60);
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_who";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27317, dir);
+        auto& ann = h.addBot("Annika", {0.5f, 0.5f});
+        auto& ben = h.addBot("Benedikt", {2.5f, 0.5f});
+        auto& anton = h.addBot("Anton", {4.5f, 0.5f});
+        REQUIRE(h.ready(ann));
+        REQUIRE(h.ready(ben));
+        REQUIRE(h.ready(anton));
+        REQUIRE(h.act(ben, net::ActionKind::ChooseClass, {}, {"mage"}).ok);
+        REQUIRE(h.act(ben, net::ActionKind::SetLevel, {10}).ok);
+
+        auto ask = [&](std::vector<i32> levels, std::vector<std::string> strs)
+        {
+            h.settle(1.05); // one query a second
+            const int before = ann.whoLists();
+            auto r = h.act(ann, net::ActionKind::WhoQuery, std::move(levels), std::move(strs));
+            REQUIRE(r.ok);
+            REQUIRE(h.pumpUntil(5.0, [&]
+            { return ann.whoLists() > before; }));
+            std::vector<std::string> names;
+            for (const auto& row : ann.who().rows) names.push_back(row.name);
+            return names;
+        };
+        // Everyone, by name; each row says where they are and their level.
+        CHECK(ask({0, 0}, {"", "", ""}) == std::vector<std::string>{"Annika", "Anton", "Benedikt"});
+        CHECK(ann.who().total == 3);
+        for (const auto& row : ann.who().rows)
+        {
+            CHECK_FALSE(row.where.empty());
+            CHECK(row.level == (row.name == "Benedikt" ? 10 : 1));
+        }
+        // Part of a name, any case; a level; a range; a class nobody has.
+        CHECK(ask({0, 0}, {"AN", "", ""}) == std::vector<std::string>{"Annika", "Anton"});
+        CHECK(ask({10, 10}, {"", "", ""}) == std::vector<std::string>{"Benedikt"});
+        CHECK(ask({2, 20}, {"", "", ""}) == std::vector<std::string>{"Benedikt"});
+        CHECK(ask({0, 0}, {"", "MAGE", ""}) == std::vector<std::string>{"Benedikt"}); // a class, any case
+        CHECK(ann.who().rows[0].cls == "mage");
+        CHECK(ask({0, 0}, {"", "healer", ""}).empty());
+        CHECK(ann.who().total == 0);
+        // Asking again at once is refused.
+        h.settle(1.05);
+        REQUIRE(h.act(ann, net::ActionKind::WhoQuery, {0, 0}, {"", "", ""}).ok);
+        CHECK_FALSE(h.act(ann, net::ActionKind::WhoQuery, {0, 0}, {"", "", ""}).ok);
     }
     std::filesystem::remove_all(dir, ec);
 }

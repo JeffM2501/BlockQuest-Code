@@ -254,6 +254,9 @@ private:
     void bindWorldMap();
     void bindTravelUi();
     void updateTravelUi();
+    void bindSocialWindow();   // Stage 12: the Social window (O): Who, Friends, Ignore (ui/SocialUi.cpp)
+    void updateSocialWindow();
+    void sendWhoQuery(const std::string& filter, bool toChat); // "/who" words: a name part, a class, a level or a range like 10-15
     void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
     void updateArtificerUi();
     void updateWorldMap(double t);
@@ -587,6 +590,10 @@ private:
         double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)
         std::string questPick;            // the quest the dialog shows
         bool showQuests = false;          // the quest log (J)
+        bool showSocial = false;          // Stage 12: the Social window (O)
+        std::string socialTab = "who";    // who, friends, ignore
+        std::optional<net::WhoList> who;  // the last WhoList
+        bool whoToChat = false;           // the last query came from /who: print the answer in chat
         std::string questSel;             // selected in the log
     } m_game;
 

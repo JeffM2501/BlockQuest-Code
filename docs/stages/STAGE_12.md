@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestone 1 is done; milestone 2 (`/who` and the Social window) is next.
+> **In progress.** Milestones 1-2 are done; milestone 3 (mail on the server) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -76,7 +76,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | # | Milestone | State |
 |---|---|---|
 | 1 | Friends and ignore: schema v8 `friends` and `ignores`, `/friend`, `/unfriend`, `/ignore`, `/unignore`, login and logout notices, ignore filtering on every channel and invite | done |
-| 2 | `/who` and a new Social window: Who, Friends and Ignore tabs, filters, whisper and invite from a row | |
+| 2 | `/who` and a new Social window: Who, Friends and Ignore tabs, filters, whisper and invite from a row | done |
 | 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | |
 | 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | |
 | 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | |
@@ -106,6 +106,18 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   `/help`); the lists are kept for the Social window (milestone 2).
 - **Tests:** `test_community.cpp` (new): the message and the save, and an ENet case (port 27316)
   with a restart.
+
+## Milestone 2: `/who` and the Social window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#who).
+
+- **Wire:** `WhoList` (80) and action `WhoQuery` (132), still protocol v19.
+- **Server:** filters by part of a name, class, level and range; where each player is (dungeon,
+  town or biome); one query a second.
+- **Client:** `/who` with words for each filter; the Social window (O) with Who, Friends and
+  Ignore tabs, Whisper, Invite, Remove and Unignore on the rows; `social_who.png` and
+  `social_friends.png`. O stays the Dev "previous POI" key offline.
+- **Tests:** a second case in `test_community.cpp` (port 27317).
 
 ## Notes from planning
 

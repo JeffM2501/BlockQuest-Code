@@ -5,6 +5,7 @@
 #include "bq/core/Log.h"
 #include "bq/persist/IoThread.h"
 #include "bq/script/ScriptHost.h"
+#include "bq/worldgen/TownPlanner.h"
 
 #include <glm/geometric.hpp>
 
@@ -22,6 +23,8 @@ constexpr size_t kChatBurst = 5;        // messages per window
 constexpr double kChatMute = 10.0;      // seconds muted after spamming
 constexpr float kSayRange = 30.0f;      // metres
 constexpr double kInviteTimeout = 60.0;
+constexpr double kWhoInterval = 1.0;  // Stage 12: one /who a second per player
+constexpr float kWhoTownRange = 64.0f; // /who says a town within this of its centre (as visiting it does)
 constexpr float kPartyXpRange = 40.0f;
 constexpr double kDuelCountdown = 3.0;
 constexpr float kDuelRadius = 40.0f;
@@ -693,6 +696,70 @@ net::ActionResult GameServer::runFriendAction(Player& p, const net::PlayerAction
     if (!friends) return done(a, "You are now ignoring " + name);
     const Player* o = playerByName(key);
     return done(a, name + " is now your friend" + (o ? " (online)" : ""));
+}
+
+// ---- who (Stage 12) ------------------------------------------------------------------------------
+
+std::string GameServer::whereIs(const Player& p) const
+{
+    if (p.realm != kOverworld)
+    {
+        if (auto it = m_realms.find(p.realm); it != m_realms.end())
+            if (const DungeonDef* d = m_content.dungeons.find(it->second->dungeonId)) return d->name;
+        return "a dungeon";
+    }
+    const glm::vec3 pos = p.sim.state.position;
+    if (m_generator)
+    {
+        if (m_generator->placer().towns().enabled())
+        {
+            const i32 x = floorToInt(pos.x), z = floorToInt(pos.z);
+            const i32 r = static_cast<i32>(kWhoTownRange);
+            for (const auto& plan : m_generator->placer().towns().plansTouching(x - r, z - r, x + r, z + r))
+                if (plan && plan->ok() && glm::length(glm::vec2{pos.x - static_cast<float>(plan->site.centerX), pos.z - static_cast<float>(plan->site.centerZ)}) <= kWhoTownRange)
+                    return plan->site.name;
+        }
+        const int b = m_generator->biomeAt(floorToInt(pos.x), floorToInt(pos.z));
+        if (b >= 0 && static_cast<size_t>(b) < m_content.worldgen.biomes.size())
+        {
+            std::string name = m_content.worldgen.biomes[static_cast<size_t>(b)].name;
+            if (!name.empty()) name[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(name[0])));
+            return name;
+        }
+    }
+    return "the wilds";
+}
+
+net::ActionResult GameServer::runWhoQuery(Player& p, const net::PlayerAction& a)
+{
+    if (m_now - p.whoAt < kWhoInterval) return fail(a, "Wait a moment before asking again");
+    p.whoAt = m_now;
+    const std::string name = persist::foldName(a.strAt(0));
+    const std::string cls = persist::foldName(a.strAt(1));
+    const i32 lo = std::max(0, a.intAt(0)), hi = a.intAt(1) > 0 ? a.intAt(1) : 1000;
+    std::vector<const Player*> found;
+    for (const auto& [_, o] : m_players)
+    {
+        if (!name.empty() && o.account.find(name) == std::string::npos) continue;
+        if (!cls.empty() && persist::foldName(o.cls) != cls)
+        {
+            const ClassDef* def = m_content.combat.cls(o.cls);
+            if (!def || persist::foldName(def->name) != cls) continue;
+        }
+        if (o.level < lo || o.level > hi) continue;
+        found.push_back(&o);
+    }
+    std::sort(found.begin(), found.end(), [](const Player* x, const Player* y)
+    { return x->account < y->account; });
+    net::WhoList m;
+    m.total = static_cast<u16>(std::min<size_t>(found.size(), 65535));
+    for (const Player* o : found)
+    {
+        if (m.rows.size() >= net::kMaxWhoRows) break;
+        m.rows.push_back({o->name, static_cast<u8>(std::clamp(o->level, 1, 255)), o->cls, whereIs(*o), {}});
+    }
+    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+    return done(a);
 }
 
 } // namespace bq::sim

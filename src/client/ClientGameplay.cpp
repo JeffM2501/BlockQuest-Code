@@ -229,6 +229,15 @@ void ClientApp::onGameplayKey(int key)
         m_game.showQuests = !m_game.showQuests;
         if (m_game.showQuests) setMouseLook(false);
     }
+    else if (key == SDLK_O) // Stage 12: the Social window; it asks who is online when it opens
+    {
+        m_game.showSocial = !m_game.showSocial;
+        if (m_game.showSocial)
+        {
+            setMouseLook(false);
+            if (m_game.socialTab == "who") sendWhoQuery({}, false);
+        }
+    }
 }
 
 void ClientApp::onGameplayKeyUp(int key)

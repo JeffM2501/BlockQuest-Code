@@ -198,6 +198,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::FriendRemove: return "friend_remove";
         case ActionKind::IgnoreAdd: return "ignore_add";
         case ActionKind::IgnoreRemove: return "ignore_remove";
+        case ActionKind::WhoQuery: return "who_query";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

@@ -242,12 +242,13 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateWorldMap(t);
         updateTravelUi();
         updateArtificerUi();
+        updateSocialWindow();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -277,6 +278,7 @@ void ClientApp::bindGameUi()
     bindWorldMap();
     bindTravelUi();
     bindArtificerUi();
+    bindSocialWindow();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -483,6 +485,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"worldmap", {"worldmap"}},
         {"travel", {"travel"}},
         {"artificer", {"artificer"}},
+        {"social_who", {"social"}},     // Stage 12: the Social window's Who tab
+        {"social_friends", {"social"}}, // and its Friends tab
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -621,6 +625,18 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.commission = ClientApp::GameplayState::Commission{12, "Artificer", 0, {0, 3}};
             m_game.inv.add(ItemStack{m_content.config.artificer.voucher, {}, 2}, m_content.items);
         }
+        m_game.showSocial = name.starts_with("social_");
+        m_game.socialTab = name == "social_friends" ? "friends" : "who";
+        if (m_game.showSocial)
+        { // Stage 12: five online, two friends online and one off, one ignored
+            net::WhoList who;
+            who.total = 5;
+            who.rows = {{"Aldric", 12, "guardian", "Heatherworth", ""}, {"Brannoc", 7, "fighter", "Forest", ""}, {"Ilsa", 15, "mage", "Sunken Crypt", ""},
+                {"Maren", 3, "healer", "Plains", ""}, {"Tobin", 19, "duelist", "Stonereach Hold", ""}};
+            m_game.who = who;
+            m_game.friends.friends = {{"Ilsa", true, 15}, {"Corwen", false, 0}, {"Brannoc", true, 7}};
+            m_game.friends.ignores = {"Grimsby"};
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -676,6 +692,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateWorldMap(30.0 + pass);
             updateTravelUi();
             updateArtificerUi();
+            updateSocialWindow();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);

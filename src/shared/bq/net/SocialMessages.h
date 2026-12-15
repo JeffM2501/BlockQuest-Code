@@ -24,6 +24,7 @@ inline constexpr size_t kMaxVendorItems = 48;
 inline constexpr size_t kMaxBuyback = 10;
 inline constexpr size_t kMaxFriends = 100; // Stage 12: per account, each list
 inline constexpr size_t kMaxIgnores = 100;
+inline constexpr size_t kMaxWhoRows = 50; // a WhoList shows at most this many (and says how many matched)
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4 };
 const char* nameOf(ChatChannel c);
@@ -82,6 +83,21 @@ struct FriendsState
     };
     std::vector<Friend> friends;
     std::vector<std::string> ignores;
+};
+
+// S->C (reliable, v19): the answer to a WhoQuery: online players matching it, by name.
+struct WhoList
+{
+    struct Row
+    {
+        std::string name;
+        u8 level = 1;
+        std::string cls;   // class id ("" = not chosen yet), <= 32
+        std::string where; // a town, a biome or a dungeon, <= 64
+        std::string tag;   // company tag ("" = none), <= 4
+    };
+    u16 total = 0;         // how many matched (rows holds the first kMaxWhoRows)
+    std::vector<Row> rows;
 };
 
 // S->C (reliable): the trade window. Each side offers gold and whole bag slots.
@@ -155,6 +171,7 @@ Packet encode(const VendorStock& m);
 Packet encode(const DuelState& m);
 Packet encode(const WorldTime& m);
 Packet encode(const FriendsState& m);
+Packet encode(const WhoList& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -165,6 +182,7 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p);
 std::optional<DuelState> decodeDuelState(std::span<const u8> p);
 std::optional<WorldTime> decodeWorldTime(std::span<const u8> p);
 std::optional<FriendsState> decodeFriendsState(std::span<const u8> p);
+std::optional<WhoList> decodeWhoList(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

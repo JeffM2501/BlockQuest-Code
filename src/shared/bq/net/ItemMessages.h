@@ -106,6 +106,9 @@ enum class ActionKind : u8
     FriendRemove = 129,
     IgnoreAdd = 130,
     IgnoreRemove = 131,
+    // strs: part of a name, a class id ("" = any), a company tag ("" = any); ints: lowest and
+    // highest level (0 = any). The answer is a WhoList (v19; docs/SOCIAL.md#who).
+    WhoQuery = 132,
 };
 const char* nameOf(ActionKind k);
 

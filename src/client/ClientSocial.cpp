@@ -150,6 +150,22 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 g.recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             return true;
+        case net::MessageType::WhoList: // Stage 12: /who and the Social window (docs/SOCIAL.md#who)
+            if (auto m = net::decodeWhoList(p))
+            {
+                if (g.whoToChat)
+                {
+                    for (const auto& r : m->rows)
+                    {
+                        const ClassDef* c = m_content.combat.cls(r.cls);
+                        addChatLine(net::ChatChannel::System, {}, {}, std::format("{}{}  level {} {}  {}", r.tag.empty() ? "" : "<" + r.tag + "> ", r.name, r.level, c ? c->name : std::string("adventurer"), r.where));
+                    }
+                    addChatLine(net::ChatChannel::System, {}, {}, m->total > m->rows.size() ? std::format("{} players found (showing {}).", m->total, m->rows.size()) : std::format("{} player{} found.", m->total, m->total == 1 ? "" : "s"));
+                }
+                g.who = std::move(*m);
+                g.whoToChat = false;
+            }
+            return true;
         case net::MessageType::FriendsState: // Stage 12: friends and ignore list (docs/SOCIAL.md#friends-and-ignore)
             if (auto m = net::decodeFriendsState(p)) g.friends = std::move(*m);
             return true;
@@ -332,6 +348,7 @@ void ClientApp::runChatLine(const std::string& raw)
     else if (cmd == "forfeit" || cmd == "yield") sendAction(net::ActionKind::DuelForfeit);
     else if (cmd == "join") sendAction(net::ActionKind::JoinInstance, {}, {arg});
     // Stage 12: friends and ignore (docs/SOCIAL.md#friends-and-ignore).
+    else if (cmd == "who") sendWhoQuery(rest, true);
     else if (cmd == "friend") sendAction(net::ActionKind::FriendAdd, {}, {arg});
     else if (cmd == "unfriend") sendAction(net::ActionKind::FriendRemove, {}, {arg});
     else if (cmd == "ignore") sendAction(net::ActionKind::IgnoreAdd, {}, {arg});
@@ -364,7 +381,8 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/s say (30 m)   /p party   /y world   /w name text   /r reply",
                  "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
-                 "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores"})
+                 "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
+                 "/who [name part] [class] [level or 10-15]   O: the Social window"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

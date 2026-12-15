@@ -155,6 +155,13 @@ void BotClient::handle(const net::Packet& p)
                 m_recipes.insert(m->recipes.begin(), m->recipes.end());
             }
             break;
+        case net::MessageType::WhoList: // Stage 12
+            if (auto m = net::decodeWhoList(p))
+            {
+                m_who = std::move(*m);
+                ++m_whoLists;
+            }
+            break;
         case net::MessageType::FriendsState: // Stage 12
             if (auto m = net::decodeFriendsState(p))
             {

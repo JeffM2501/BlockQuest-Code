@@ -303,6 +303,7 @@ private:
         // Stage 12: friends and ignore lists (folded account names, in the order added; docs/SOCIAL.md#friends-and-ignore).
         std::vector<std::string> friends, ignores;
         bool friendsDirty = true;     // FriendsState to send (at join, after a change, a friend logging in or out)
+        double whoAt = -1e9;          // the last WhoQuery answered (one a second)
         std::vector<double> chatTimes; // recent messages (rate limit)
         double mutedUntil = 0.0;
         struct Trade
@@ -439,6 +440,8 @@ private:
     std::string displayNameOf(std::string_view account) const; // an account's name as first typed
     net::ActionResult runFriendAction(Player& p, const net::PlayerAction& a);
     void sendFriendsState(Player& p);
+    net::ActionResult runWhoQuery(Player& p, const net::PlayerAction& a);
+    std::string whereIs(const Player& p) const; // a dungeon's name, the town they're in, or the biome
     Party* partyOf(const Player& p);
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);

@@ -1,6 +1,7 @@
 # Social and economy (Stage 6A)
 
-Chat, parties, gold, trades, merchants and opt-in duels; friends and ignore lists (Stage 12).
+Chat, parties, gold, trades, merchants and opt-in duels; friends and ignore lists, `/who` and
+the Social window (Stage 12).
 
 **Code:**
 - server: `GameServerSocial.cpp` (chat, parties, duels, the hostility rule) and
@@ -66,6 +67,34 @@ an ignore list, up to 100 names each (`kMaxFriends`, `kMaxIgnores`), saved in th
   in or out ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). The actions are `FriendAdd`,
   `FriendRemove`, `IgnoreAdd` and `IgnoreRemove` (128-131).
 - A name whose account is gone (a fresh database) drops off the lists at the next login.
+
+## Who
+
+Stage 12 (milestone 2). `/who` lists the players online, by name, at most 50 lines (and how many
+matched): name, level, class and **where** they are: a dungeon's name, the town they're in
+(within 64 m of its centre), or else the biome. A company tag will show before the name
+(milestone 7).
+
+- **Filters:** each word of `/who` is a level (`12`), a level range (`10-15`), a class (its id or
+  name: `mage`, `Guardian`) or else part of a name (any case). `/who` alone lists everyone.
+- **The wire:** action `WhoQuery` (132; strs: name part, class id, company tag; ints: lowest and
+  highest level, 0 = any) and the answer `WhoList` (80).
+- **Rate limit:** one query a second per player; sooner is refused ("Wait a moment before asking
+  again").
+
+## The Social window
+
+**O** opens it (O is still the Dev "previous POI" key when the client isn't connected). Three
+tabs (`screens/social.json`, `ui/SocialUi.cpp`):
+
+- **Who:** asks who is online when the tab opens; the box filters like `/who` (Search). Each row
+  has **Whisper** (opens chat with `/w name `) and **Invite** (to your party).
+- **Friends:** online first, with their level, and where they are when the last Who list had
+  them; Whisper, Invite and **Remove**. The box adds a friend.
+- **Ignore:** **Unignore** on each; the box ignores a name.
+
+Esc or the close button closes it. `social_who.png` and `social_friends.png` show it
+([GAME_UI.md](GAME_UI.md)).
 
 ## Parties
 
@@ -228,7 +257,9 @@ Bystanders can still heal duellists.
 `ignores` tables (order kept, rewritten, a v7 file upgraded); over ENet (port 27316): every
 refusal, adding by any case, the online list with levels, logout and login notices, ignore
 filtering of say, world, whispers and party chat, party, duel and trade invites refused as if
-declined, the lists excluding each other, adding an offline player, and a restart.
+declined, the lists excluding each other, adding an offline player, and a restart. Milestone
+2: `WhoList` round trips, garbage and the 50-row cap; over ENet (port 27317) everyone by name
+with level and place, filters by part of a name, level, range and class, and the rate limit.
 
 `test_social_loopback.cpp`:
 - **Messages:** chat cleaning; v8 round trips and truncated packets.
