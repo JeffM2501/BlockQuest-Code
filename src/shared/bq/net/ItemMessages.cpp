@@ -209,6 +209,10 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyLeave: return "company_leave";
         case ActionKind::CompanyKick: return "company_kick";
         case ActionKind::CompanyDisband: return "company_disband";
+        case ActionKind::CompanyPromote: return "company_promote";
+        case ActionKind::CompanyDemote: return "company_demote";
+        case ActionKind::CompanyLead: return "company_lead";
+        case ActionKind::CompanyNote: return "company_note";
         case ActionKind::BankDeposit: return "bank_deposit";
     }
     return "unknown";

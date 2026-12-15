@@ -414,7 +414,8 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/trade name (within 5 m)   /duel name   /forfeit",
                  "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
                  "/who [name part] [class] [level or 10-15]   O: the Social window   /mail: your mailbox",
-                 "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband"})
+                 "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband",
+                 "/company promote name   /company demote name   /company lead name   /company note text   /company setnote name text"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

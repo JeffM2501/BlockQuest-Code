@@ -146,6 +146,7 @@ const char* nameOf(CompanyRank r); // "Leader", ...
 inline constexpr size_t kCompanyNameMin = 3, kCompanyNameMax = 24; // letters, spaces and apostrophes
 inline constexpr size_t kCompanyTagMin = 2, kCompanyTagMax = 4;    // letters
 inline constexpr size_t kCompanyMembersMax = 500;                  // the most game.json allows
+inline constexpr size_t kCompanyNoteMax = 60;                      // a member's note, bytes
 // The rules a name and a tag must follow ("" = fine, else why not). The server checks again,
 // and that no other company has them.
 std::string companyNameProblem(std::string_view name);
@@ -163,6 +164,7 @@ struct CompanyState
         bool online = false;
         u8 level = 0;  // 0 while offline
         u32 days = 0;  // days since they joined
+        std::string note; // milestone 6 (<= kCompanyNoteMax)
     };
     u32 id = 0;
     std::string name, tag;

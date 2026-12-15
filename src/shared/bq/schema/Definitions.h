@@ -123,10 +123,21 @@ struct GameConfig
     } artificer;
     // Companies (game.json "companies"; Stage 12, docs/SOCIAL.md#companies): chartered at a
     // registrar (a dialogue's "charter" answer) for charter_cost gold, up to max_members each.
+    // What each rank may do (game.json "companies.ranks", keyed officer / member / initiate; the
+    // Leader may do everything). Withdrawals are per real day, -1 = no limit (milestone 10).
+    struct CompanyRankPerms
+    {
+        bool invite = false, kick = false, promote = false, motd = false, notes = false, hall = false;
+        i64 withdrawGold = 0, withdrawItems = 0;
+    };
     struct CompanyConfig
     {
         u64 charterCost = 100;  // 0..1000000 gold
         int maxMembers = 100;   // 2..500
+        // By rank, Leader first (net::CompanyRank). kick, promote and notes reach lower ranks only.
+        std::array<CompanyRankPerms, 4> ranks{CompanyRankPerms{true, true, true, true, true, true, -1, -1},
+            CompanyRankPerms{true, true, true, true, true, false, -1, -1}, CompanyRankPerms{false, false, false, false, false, false, 200, 5},
+            CompanyRankPerms{}};
     } companies;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the

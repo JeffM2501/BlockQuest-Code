@@ -111,6 +111,21 @@ void ClientApp::companyCommand(const std::string& args)
     if (sub == "invite") sendAction(net::ActionKind::CompanyInvite, {}, {arg});
     else if (sub == "kick" || sub == "remove") sendAction(net::ActionKind::CompanyKick, {}, {arg});
     else if (sub == "leave") sendAction(net::ActionKind::CompanyLeave);
+    else if (sub == "promote") sendAction(net::ActionKind::CompanyPromote, {}, {arg});
+    else if (sub == "demote") sendAction(net::ActionKind::CompanyDemote, {}, {arg});
+    else if (sub == "lead")
+    {
+        if (arg.empty()) return line("/company lead name: hand on leadership (you become an Officer)");
+        openMenu(std::format("Make {} the company's leader? You become an Officer.", arg), {{"Hand it on", [this, arg]
+        { sendAction(net::ActionKind::CompanyLead, {}, {arg}); }},
+                                                                                               {"Not now", [] {}}});
+    }
+    else if (sub == "note") sendAction(net::ActionKind::CompanyNote, {}, {m_playerName, arg}); // your own
+    else if (sub == "setnote")
+    {
+        const auto at = arg.find(' ');
+        sendAction(net::ActionKind::CompanyNote, {}, {arg.substr(0, at), at == std::string::npos ? std::string() : trimmed(arg.substr(at + 1))});
+    }
     else if (sub == "disband")
         openMenu("Disband your company for good?", {{"Disband it", [this]
         { sendAction(net::ActionKind::CompanyDisband); }},
@@ -136,9 +151,11 @@ void ClientApp::companyCommand(const std::string& args)
         line(std::format("{} <{}>: {} member{}, {} online. You are {}.", c.name, c.tag, c.members.size(), c.members.size() == 1 ? "" : "s", online,
             net::nameOf(c.rank)));
         for (const auto& m : c.members)
-            line(std::format("  {} ({}){}", m.name, net::nameOf(m.rank), m.online ? std::format(", level {}", m.level) : std::string(", offline")));
+            line(std::format("  {} ({}){}{}", m.name, net::nameOf(m.rank), m.online ? std::format(", level {}", m.level) : std::string(", offline"),
+                m.note.empty() ? std::string() : ": " + m.note));
     }
-    else line("/company [invite name | kick name | leave | disband | accept | decline]");
+    else
+        line("/company [invite name | kick name | promote name | demote name | lead name | note text | setnote name text | leave | disband | accept | decline]");
 }
 
 } // namespace bq::client

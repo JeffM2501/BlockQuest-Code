@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-5 are done; milestone 6 (ranks and permissions) is next.
+> **In progress.** Milestones 1-6 are done; milestone 7 (company chat, tags and the message of the day) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -70,7 +70,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   Players don't own or join them; standing is membership. A Thieves Guild waits for the rogue
   class (Classes and Content).
 - **Versions:** protocol v19 for the whole stage, as v18 was for Stage 11. The schema steps once
-  per milestone that adds tables: v8 friends and ignores, v9 mail, v10 companies.
+  per milestone that adds tables: v8 friends and ignores, v9 mail, v10 companies, v11 member
+  notes.
 
 ## Milestones
 
@@ -81,7 +82,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 3 | Mail on the server: `mail` and `mail_items` tables, send, claim, delete, return to sender, expiry, postage, single transactions, a notice on login | done |
 | 4 | Mailboxes and the mail window: the `mailbox` block in every town plaza, inbox, reading, claiming, composing with gold and attachments | done |
 | 5 | Companies: `companies` and `company_members`, chartering at a registrar, name and tag rules, invite, accept, leave, kick, disband | done |
-| 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | |
+| 6 | Ranks and permissions: the rank table, promote, demote, handing on leadership, succession, member notes | done |
 | 7 | Company chat, tags and the message of the day: `/c`, tags on nameplates, chat and `/who`, the MOTD at login, members' login notices | |
 | 8 | The company window (G): roster (online first), ranks, notes, MOTD, invite and manage from it | |
 | 9 | Company halls: the `company_hall` town part, hall clerks, leasing, weekly rent from company gold, a lapsed lease | |
@@ -179,6 +180,26 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   mail waits for the vault (milestone 10).
 - **Tests:** two cases in `test_community.cpp` (port 27319); the guildmaster dialogue test in
   `test_factions.cpp` counts the new answer.
+
+## Milestone 6: Ranks and permissions
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#ranks-and-permissions).
+
+- **Data:** `game.json` `companies.ranks` (officer, member, initiate: `invite`, `kick`,
+  `promote`, `motd`, `notes`, `hall`, `withdraw_gold`, `withdraw_items`); `motd`, `hall` and the
+  withdrawals wait for milestones 7, 9 and 10.
+- **Save:** schema v11 adds `company_members.note`.
+- **Wire:** members carry their note; actions `CompanyPromote`, `CompanyDemote`, `CompanyLead`,
+  `CompanyNote` (143-146). Still protocol v19.
+- **Server:** invite and kick read the table; promote and demote one rank, for a lower rank,
+  never to your own; the Leader hands on leadership and becomes an Officer; notes.
+- **Client:** `/company promote`, `demote`, `lead` (asks first), `note`, `setnote`; notes in the
+  roster. Buttons for these come with the company window (milestone 8).
+- **Decided here:** the Leader's permissions aren't configurable (a company always has someone
+  who can do everything); Officer is the highest promotion, leadership is handed on instead;
+  anyone may write their own note.
+- **Tests:** a third case in `test_community.cpp` (port 27320); the milestone 5 test's
+  Initiate-can't-invite message changed with the table.
 
 ## Notes from planning
 

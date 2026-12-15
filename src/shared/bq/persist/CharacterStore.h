@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 10; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies
+inline constexpr int kGameSchemaVersion = 11; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes
 
 struct AccountRecord
 {
@@ -96,6 +96,7 @@ struct CompanyMemberRecord
     std::string account, name; // folded account, display name
     u8 rank = 3;
     i64 joined = 0; // unix seconds (succession: the longest-serving goes first)
+    std::string note; // v11: a line about them (their own, or set by a higher rank)
 };
 struct CompanyRecord
 {

@@ -628,6 +628,7 @@ Packet encode(const CompanyState& m)
         w.u8v(mb.online ? 1 : 0);
         w.u8v(mb.online ? mb.level : 0);
         w.u32v(mb.days);
+        w.str(mb.note.substr(0, kCompanyNoteMax));
     }
     w.u16v(m.registrar);
     w.u32v(m.charterCost);
@@ -655,7 +656,8 @@ std::optional<CompanyState> decodeCompanyState(std::span<const u8> p)
         const u8 online = r->u8v();
         mb.level = r->u8v();
         mb.days = r->u32v();
-        if (!r->ok() || mb.name.empty() || mb.name.size() > kMaxPlayerNameLength || mr > 3 || online > 1) return std::nullopt;
+        mb.note = r->str();
+        if (!r->ok() || mb.name.empty() || mb.name.size() > kMaxPlayerNameLength || mr > 3 || online > 1 || mb.note.size() > kCompanyNoteMax) return std::nullopt;
         mb.rank = static_cast<CompanyRank>(mr);
         mb.online = online == 1;
     }

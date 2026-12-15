@@ -121,6 +121,10 @@ enum class ActionKind : u8
     CompanyLeave = 140,
     CompanyKick = 141,    // strs: player name (Officer and up; a lower rank only)
     CompanyDisband = 142, // the Leader
+    CompanyPromote = 143, // strs: player name: one rank up, still below yours (game.json ranks' "promote")
+    CompanyDemote = 144,  // strs: player name: one rank down (a lower rank than yours; "promote")
+    CompanyLead = 145,    // strs: player name: the Leader hands on leadership and becomes an Officer
+    CompanyNote = 146,    // strs: player name, note (<= 60 bytes; yours, or a lower rank's with "notes")
 };
 const char* nameOf(ActionKind k);
 

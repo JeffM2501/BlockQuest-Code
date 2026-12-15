@@ -151,9 +151,9 @@ mailbox going, closes it, as do Esc and the close button (`screens/mail.json`,
 
 ## Companies
 
-Stage 12 (milestone 5: chartering, invites, leaving, removing and disbanding; ranks and their
-permissions, company chat, tags, the company window, halls and the vault follow in milestones
-6-10). A company is a lasting player organisation (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`).
+Stage 12 (milestone 5: chartering, invites, leaving, removing and disbanding; milestone 6: ranks
+and their permissions, promotion, leadership and notes; company chat, tags, the company window,
+halls and the vault follow in milestones 7-10). A company is a lasting player organisation (`GameServerCompany.cpp`, `ui/CompanyUi.cpp`).
 
 - **Chartering:** at a registrar: a guildmaster (adventurers' guilds and hold halls). "I'd like
   to charter a company", then "Let me fill in the charter" (the dialogue's `charter` action,
@@ -165,19 +165,44 @@ permissions, company chat, tags, the company window, halls and the vault follow 
   without regard to case ("There is already a company called ...", "... already uses the tag
   ...").
 - **Membership:** one company per account, up to `companies.max_members` (100). The founder is its
-  **Leader**; newcomers join as **Initiates** (above them: Members and Officers, milestone 6).
-- **Invites:** Officers and the Leader invite someone online with no company (`/company invite
-  name`); the invite prompt (Join / Decline, or `/company accept`, `/company decline`) lasts 60
+  **Leader**; newcomers join as **Initiates**.
+- **Invites:** a rank with `invite` (Officers and the Leader) invites someone online with no
+  company (`/company invite name`); the invite prompt (Join / Decline, or `/company accept`, `/company decline`) lasts 60
   seconds. Someone who ignores you declines at once, as for parties. Members hear "X joined the
   company."
-- **Leaving and removing:** anyone may `/company leave`; Officers and the Leader remove a lower
+- **Leaving and removing:** anyone may `/company leave`; a rank with `kick` removes a lower
   rank (`/company kick name`; they hear "You were removed from ..."). When the Leader leaves,
   the longest-serving Officer leads, else the longest-serving member; the last one out ends the
   company, and its name and tag are free again.
 - **Disbanding:** the Leader's `/company disband` (asks first) ends it for everyone.
-- **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online.
+- **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online, notes.
+
+### Ranks and permissions
+
+Leader, Officer, Member, Initiate, highest first. `game.json` `companies.ranks` says what Officers,
+Members and Initiates may do; the Leader may do everything (its row is refused):
+
+| Permission | Officer | Member | Initiate | Means |
+|---|---|---|---|---|
+| `invite` | yes | | | invite players in |
+| `kick` | yes | | | remove a lower rank |
+| `promote` | yes | | | promote or demote a lower rank, never to your own rank |
+| `motd` | yes | | | set the message of the day (milestone 7) |
+| `notes` | yes | | | set a lower rank's note |
+| `hall` | | | | lease or give up the hall (milestone 9; the Leader only, by default) |
+| `withdraw_gold`, `withdraw_items` | -1 | 200, 5 | 0, 0 | from the vault, per real day; -1 = no limit (milestone 10) |
+
+- **Promoting and demoting:** one rank at a time (`/company promote name`, `/company demote
+  name`), only for a lower rank than yours, and never up to your own. Officer is as high as a
+  promotion goes. Everyone online hears "X promoted Y to Member."
+- **Handing on leadership:** the Leader's `/company lead name` (asks first) makes them the
+  Leader; the old one becomes an Officer.
+- **Succession:** when the Leader leaves, the longest-serving Officer leads, else the
+  longest-serving member.
+- **Notes:** a line (60 bytes) on each member: your own (`/company note text`; empty clears it),
+  or a lower rank's with `notes` (`/company setnote name text`). Shown in the roster.
 - **The wire:** `CompanyState` (83: your company and roster, or the charter form), `CompanyInvite`
-  (84), actions `CompanyCharter` .. `CompanyDisband` (137-142)
+  (84), actions `CompanyCharter` .. `CompanyNote` (137-146)
   ([NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md)). Saved in `companies` and `company_members`
   (schema v10) with the character rows in one transaction, so a charter and its fee go together.
 
@@ -357,6 +382,10 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 6: the rank table from `game.json` (defaults, a change, a refused leader row and limit);
+over ENet (port 27320) promoting and demoting within the rules, the table refusing an Initiate,
+notes (own, a lower rank's, too long), handing on leadership, a restart keeping ranks and notes,
+and an Officer succeeding ahead of an Initiate.
 Milestone 4: sending refused with no mailbox near, taking refused when it's gone (reading still
 works); `test_towns.cpp` finds one mailbox near the arrival spot in every town type.
 

@@ -690,7 +690,7 @@ TEST_CASE("Companies: CompanyState and CompanyInvite round trips and garbage, na
     s.name = "Iron Lanterns";
     s.tag = "LAMP";
     s.rank = net::CompanyRank::Officer;
-    s.members = {{"Founder", net::CompanyRank::Leader, true, 12, 30}, {"Joiner", net::CompanyRank::Initiate, false, 0, 0}};
+    s.members = {{"Founder", net::CompanyRank::Leader, true, 12, 30, "Keeps the lamps lit"}, {"Joiner", net::CompanyRank::Initiate, false, 0, 0, ""}};
     auto d = net::decodeCompanyState(net::encode(s));
     REQUIRE(d);
     CHECK(d->id == 4);
@@ -700,6 +700,7 @@ TEST_CASE("Companies: CompanyState and CompanyInvite round trips and garbage, na
     CHECK(d->members[0].online);
     CHECK(d->members[0].level == 12);
     CHECK(d->members[0].days == 30);
+    CHECK(d->members[0].note == "Keeps the lamps lit");
     CHECK(d->members[1].rank == net::CompanyRank::Initiate);
     auto cut = net::encode(s);
     cut.pop_back();
@@ -742,7 +743,7 @@ TEST_CASE("Companies: CompanyState and CompanyInvite round trips and garbage, na
     persist::Database db;
     REQUIRE(db.open(":memory:"));
     REQUIRE(persist::store::migrate(db));
-    CHECK(persist::kGameSchemaVersion == 10);
+    CHECK(persist::kGameSchemaVersion >= 10);
     persist::CompanyRecord c;
     c.id = 2;
     c.name = "Iron Lanterns";
@@ -871,7 +872,7 @@ TEST_CASE("Companies over the network: a charter at the guildmaster, invites, ra
     CHECK(count(ann, net::ChatChannel::System, "Joiner joined the company.") == 1);
 
     // An Initiate can't invite or remove anyone; the leader removes a lower rank.
-    CHECK(h.act(bob, net::ActionKind::CompanyInvite, {}, {"Rival"}).message == "Only officers and the leader can invite");
+    CHECK(h.act(bob, net::ActionKind::CompanyInvite, {}, {"Rival"}).message == "Your rank can't invite");
     CHECK(h.act(bob, net::ActionKind::CompanyKick, {}, {"Founder"}).message == "You can only remove a lower rank");
     CHECK(h.act(ann, net::ActionKind::CompanyKick, {}, {"Founder"}).message == "To go, leave the company");
     CHECK(h.act(bob, net::ActionKind::CompanyDisband).message == "Only the leader can disband the company");
@@ -929,6 +930,127 @@ TEST_CASE("Companies over the network: a charter at the guildmaster, invites, ra
     h.server->debugTeleport(ann2.entityId(), h.server->combatantOf(ann2.entityId())->position + glm::vec3(20.0f, 0.0f, 0.0f));
     CHECK(h.pumpUntil(3.0, [&]
     { return ann2.company().registrar == 0; }));
+
+    h.bots.clear();
+    h.server->shutdown();
+    h.server.reset();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Company ranks: the permission table, promoting, demoting, notes, handing on leadership, succession and a restart (Stage 12 milestone 6)")
+{
+    // The table in game.json: the shipped defaults, a change, and a bad key.
+    const auto cfg = parseGameConfig(R"({"companies": {"ranks": {"member": {"invite": true, "withdraw_gold": 50}}}})");
+    REQUIRE(cfg);
+    CHECK(cfg->companies.ranks[2].invite);
+    CHECK(cfg->companies.ranks[2].withdrawGold == 50);
+    CHECK(cfg->companies.ranks[1].kick);        // officers keep their defaults
+    CHECK(cfg->companies.ranks[0].hall);        // the leader may do everything
+    CHECK_FALSE(cfg->companies.ranks[3].invite);
+    std::string err;
+    CHECK_FALSE(parseGameConfig(R"({"companies": {"ranks": {"leader": {}}}})", &err));
+    CHECK(err.find("leader may do everything") != std::string::npos);
+    CHECK_FALSE(parseGameConfig(R"({"companies": {"ranks": {"member": {"withdraw_gold": -2}}}})"));
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_company_ranks";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27320, dir);
+    CHECK(h.content->config.companies.ranks[2].withdrawGold == 200); // the shipped table
+    auto& ann = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat = h.addBot("Recruit", {4.5f, 0.5f});
+    for (auto* b : {&ann, &bob, &cat}) REQUIRE(h.ready(*b));
+    REQUIRE(h.act(ann, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    h.settle(0.5);
+    const net::NetId gm = h.server->spawnCreature("guildmaster_npc", h.server->combatantOf(ann.entityId())->position + glm::vec3(2.0f, 0.0f, 2.0f));
+    REQUIRE(gm);
+    const i32 gmi = static_cast<i32>(gm);
+    REQUIRE(h.act(ann, net::ActionKind::Talk, {gmi}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.dialogue().has_value(); }));
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 1}).ok);
+    REQUIRE(h.act(ann, net::ActionKind::DialogueChoose, {gmi, 0}).ok);
+    h.server->debugGiveGold(ann.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.gold() == 100 && ann.company().registrar == gm; }));
+    REQUIRE(h.act(ann, net::ActionKind::CompanyCharter, {gmi}, {"Iron Lanterns", "LAMP"}).ok);
+    for (auto [b, name] : {std::pair{&bob, "Joiner"}, std::pair{&cat, "Recruit"}})
+    {
+        REQUIRE(h.act(ann, net::ActionKind::CompanyInvite, {}, {name}).ok);
+        h.settle(0.3);
+        REQUIRE(h.act(*b, net::ActionKind::CompanyRespond, {1}).ok);
+    }
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann.company().members.size() == 3; }));
+    auto rankOf = [](const sim::BotClient& b, const char* name)
+    {
+        for (const auto& m : b.company().members)
+            if (m.name == name) return m.rank;
+        return net::CompanyRank::Initiate;
+    };
+    auto act = [&](sim::BotClient& b, net::ActionKind k, std::vector<std::string> strs)
+    { return h.act(b, k, {}, std::move(strs)); };
+
+    // Promoting: one rank at a time, never to your own rank; Officer is as far as it goes.
+    CHECK(act(bob, net::ActionKind::CompanyPromote, {"Recruit"}).message == "Only for a lower rank than yours");
+    auto r = act(ann, net::ActionKind::CompanyPromote, {"Joiner"});
+    CHECK(r.message == "Joiner is a Member now");
+    REQUIRE(act(ann, net::ActionKind::CompanyPromote, {"Joiner"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().rank == net::CompanyRank::Officer; }));
+    CHECK(count(cat, net::ChatChannel::System, "Founder promoted Joiner to Officer.") == 1);
+    CHECK(act(ann, net::ActionKind::CompanyPromote, {"Joiner"}).message.find("/company lead") != std::string::npos);
+    CHECK(act(ann, net::ActionKind::CompanyPromote, {"Founder"}).message == "Not yourself");
+    // An Officer promotes and demotes below their own rank.
+    REQUIRE(act(bob, net::ActionKind::CompanyPromote, {"Recruit"}).ok);
+    CHECK(act(bob, net::ActionKind::CompanyPromote, {"Recruit"}).message == "Only to a rank below yours");
+    REQUIRE(act(bob, net::ActionKind::CompanyDemote, {"Recruit"}).ok);
+    CHECK(act(bob, net::ActionKind::CompanyDemote, {"Recruit"}).message == "Recruit is already an Initiate");
+    CHECK(act(bob, net::ActionKind::CompanyDemote, {"Founder"}).message == "Only for a lower rank than yours");
+    // The table: an Initiate can't invite or remove anyone; an Officer can.
+    CHECK(act(cat, net::ActionKind::CompanyInvite, {"Nobody"}).message == "Your rank can't invite");
+    CHECK(act(cat, net::ActionKind::CompanyKick, {"Joiner"}).message == "You can only remove a lower rank");
+
+    // Notes: your own, or a lower rank's with the "notes" permission.
+    CHECK(act(cat, net::ActionKind::CompanyNote, {"Recruit", "Fishing, mostly"}).message == "Note set");
+    CHECK(act(cat, net::ActionKind::CompanyNote, {"Joiner", "Lazy"}).message == "You can only set your own note, or a lower rank's");
+    CHECK(act(bob, net::ActionKind::CompanyNote, {"Recruit", "Promising angler"}).ok);
+    CHECK_FALSE(act(bob, net::ActionKind::CompanyNote, {"Joiner", std::string(61, 'x')}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        for (const auto& m : ann.company().members)
+            if (m.name == "Recruit") return m.note == "Promising angler";
+        return false;
+    }));
+
+    // Handing on leadership: the old leader becomes an Officer.
+    CHECK(act(bob, net::ActionKind::CompanyLead, {"Recruit"}).message == "Only the leader can hand on leadership");
+    r = act(ann, net::ActionKind::CompanyLead, {"Joiner"});
+    REQUIRE_MESSAGE(r.ok, r.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return bob.company().rank == net::CompanyRank::Leader && ann.company().rank == net::CompanyRank::Officer; }));
+    CHECK(count(cat, net::ChatChannel::System, "Founder handed leadership to Joiner.") == 1);
+
+    // A restart keeps ranks and notes.
+    h.server->flushPersistence();
+    h.restart();
+    auto& ann2 = h.addBot("Founder", {0.5f, 0.5f});
+    auto& bob2 = h.addBot("Joiner", {2.5f, 0.5f});
+    auto& cat2 = h.addBot("Recruit", {4.5f, 0.5f});
+    for (auto* b : {&ann2, &bob2, &cat2}) REQUIRE(h.ready(*b));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return cat2.company().members.size() == 3; }));
+    CHECK(rankOf(cat2, "Joiner") == net::CompanyRank::Leader);
+    CHECK(rankOf(cat2, "Founder") == net::CompanyRank::Officer);
+    CHECK(rankOf(cat2, "Recruit") == net::CompanyRank::Initiate);
+    CHECK(cat2.company().members[2].note == "Promising angler");
+
+    // Succession: the leader leaves; the Officer (the founder) leads, not the Initiate.
+    REQUIRE(h.act(bob2, net::ActionKind::CompanyLeave).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann2.company().rank == net::CompanyRank::Leader && cat2.company().members.size() == 2; }));
+    CHECK(count(cat2, net::ChatChannel::System, "Founder now leads the company.") == 1);
 
     h.bots.clear();
     h.server->shutdown();

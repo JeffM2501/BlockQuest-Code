@@ -140,6 +140,11 @@ CREATE TABLE IF NOT EXISTS company_members (
 CREATE INDEX IF NOT EXISTS company_members_company ON company_members(company);
 )SQL";
 
+// Stage 12 milestone 6: a note on each member.
+constexpr const char* kSchemaV11 = R"SQL(
+ALTER TABLE company_members ADD COLUMN note TEXT NOT NULL DEFAULT '';
+)SQL";
+
 constexpr const char* kSchemaV5 = R"SQL(
 ALTER TABLE characters ADD COLUMN bank_tabs INTEGER NOT NULL DEFAULT 2;
 ALTER TABLE inventory ADD COLUMN durability INTEGER NOT NULL DEFAULT 100;
@@ -288,6 +293,14 @@ bool migrate(Database& db)
     if (v < 8 && !db.exec(kSchemaV8)) return false; // Stage 12: friends and ignores
     if (v < 9 && !db.exec(kSchemaV9)) return false; // Stage 12: mail
     if (v < 10 && !db.exec(kSchemaV10)) return false; // Stage 12: companies
+    if (v < 11) // Stage 12: member notes (only if missing: a file stepped back by hand may have it)
+    {
+        bool hasNote = false;
+        auto cols = db.prepare("PRAGMA table_info(company_members);");
+        while (cols.step())
+            if (cols.getText(1) == "note") hasNote = true;
+        if (!hasNote && !db.exec(kSchemaV11)) return false;
+    }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -562,7 +575,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
         auto delCompany = db.prepare("DELETE FROM companies WHERE id = ?1;");
         auto putCompany = db.prepare("INSERT INTO companies (id, name, tag, founded, motd) VALUES (?1, ?2, ?3, ?4, ?5) "
                                      "ON CONFLICT(id) DO UPDATE SET name = ?2, tag = ?3, founded = ?4, motd = ?5;");
-        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq) VALUES (?1, ?2, ?3, ?4, ?5, ?6);");
+        auto putMember = db.prepare("INSERT OR REPLACE INTO company_members (account, company, name, rank, joined, seq, note) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
         for (const CompanyOp& op : companies)
         {
             const CompanyRecord& c = op.rec;
@@ -583,7 +596,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             {
                 const auto& m = c.members[i];
                 putMember.reset();
-                putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i));
+                putMember.bind(1, m.account).bind(2, c.id).bind(3, m.name).bind(4, static_cast<i64>(m.rank)).bind(5, m.joined).bind(6, static_cast<i64>(i)).bind(7, m.note);
                 if (!putMember.run()) return false;
             }
         }
@@ -605,14 +618,14 @@ std::vector<CompanyRecord> loadCompanies(Database& db)
         c.motd = s.getText(4);
         out.push_back(std::move(c));
     }
-    auto m = db.prepare("SELECT company, account, name, rank, joined FROM company_members ORDER BY company, seq;");
+    auto m = db.prepare("SELECT company, account, name, rank, joined, note FROM company_members ORDER BY company, seq;");
     size_t at = 0;
     while (m.step())
     {
         const i64 id = m.getInt(0);
         while (at < out.size() && out[at].id < id) ++at;
         if (at == out.size() || out[at].id != id) continue; // an orphan row
-        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4)});
+        out[at].members.push_back({m.getText(1), m.getText(2), static_cast<u8>(std::clamp<i64>(m.getInt(3), 0, 3)), m.getInt(4), m.getText(5)});
     }
     return out;
 }

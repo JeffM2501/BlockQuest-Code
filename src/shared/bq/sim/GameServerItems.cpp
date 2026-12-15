@@ -507,6 +507,10 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::CompanyLeave:
         case net::ActionKind::CompanyKick:
         case net::ActionKind::CompanyDisband:
+        case net::ActionKind::CompanyPromote:
+        case net::ActionKind::CompanyDemote:
+        case net::ActionKind::CompanyLead:
+        case net::ActionKind::CompanyNote:
             return runCompanyAction(p, a);
         case net::ActionKind::TradeRequest:
         case net::ActionKind::TradeRespond:
