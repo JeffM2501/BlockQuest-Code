@@ -1660,6 +1660,11 @@ TEST_CASE("Community Lua: OnMailReceived, OnCompanyChanged, OnFriendOnline, bq.m
     auto* bob = &h.addBot("Courier", {2.5f, 0.5f});
     REQUIRE(h.ready(*ann));
     REQUIRE(h.ready(*bob));
+    // The Dev panel's +1000 gold (milestone 14, for the play test).
+    REQUIRE(h.act(*ann, net::ActionKind::DevGold, {1000}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann->gold() == 1000; }));
+    CHECK_FALSE(h.act(*ann, net::ActionKind::DevGold, {0}).ok);
     REQUIRE(h.server->scripts());
     script::ScriptHost& lua = *h.server->scripts();
     sol::table out = lua.lua().create_table();
@@ -1774,9 +1779,16 @@ TEST_CASE("Community Lua: OnMailReceived, OnCompanyChanged, OnFriendOnline, bq.m
     CHECK(fr.get<double>("friend") == static_cast<double>(bob->entityId()));
     CHECK(fr.get<std::string>("name") == "Courier");
 
-    // Leaving and disbanding.
+    // Leaving and disbanding: the purse goes to the last leader by mail (milestone 14).
+    REQUIRE(h.act(*ann, net::ActionKind::CompanyDeposit, {50}).ok);
+    const size_t lettersBefore = ann->mail().letters.size();
     REQUIRE(h.act(*bob, net::ActionKind::CompanyLeave).ok);
     REQUIRE(h.act(*ann, net::ActionKind::CompanyDisband).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return ann->mail().letters.size() == lettersBefore + 1; }));
+    CHECK(ann->mail().letters.front().from == "Quill Keepers");
+    CHECK(ann->mail().letters.front().gold == 50);
+    CHECK(count(*ann, net::ChatChannel::System, "The purse and vault of Quill Keepers wait at the mailbox: 1 letter.") == 1);
     h.settle(0.3);
     changes.clear();
     for (const auto& [_, v] : out.get<sol::table>("company")) changes.push_back(v.as<std::string>());

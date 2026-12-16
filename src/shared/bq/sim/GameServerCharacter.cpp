@@ -651,6 +651,14 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             p.saveDirty = true;
             return done(a, (id.empty() ? std::string("Every skill") : sdb.find(id)->name) + " at level " + std::to_string(level));
         }
+        case net::ActionKind::DevGold: // Stage 12 play test
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            const i32 amount = a.intAt(0, 0);
+            if (amount <= 0 || amount > 1000000) return fail(a, "1 to 1,000,000 gold");
+            giveGold(p, static_cast<u64>(amount));
+            return done(a, std::format("+{} gold", amount));
+        }
         case net::ActionKind::SetReputation: // Stage 11 (docs/FACTIONS.md#reputation)
         {
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");

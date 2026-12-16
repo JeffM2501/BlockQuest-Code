@@ -15,6 +15,9 @@ rem   F3 Dev panel: Skills 1/10/50. Towns have Caravan Masters (docs\stages\STAG
 rem Stage 11: F3 Dev panel: Rep Hostile..Exalted; World panel: Time of day + Set on server (shifts).
 rem   Towns: guards, bounty boards and the Artificer in the adventurers' guild, the biome chains'
 rem   quest-givers at the green, yellow and blue stalls (docs\stages\STAGE_11_PLAYTEST.md).
+rem Stage 12: a mailbox stands with the stations; O: Social window, G: company window. F3 Dev panel:
+rem   +1000 gold. Charter a company at a town's Guildmaster; lease a hall from its Hall Clerk
+rem   (docs\stages\STAGE_12_PLAYTEST.md).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself

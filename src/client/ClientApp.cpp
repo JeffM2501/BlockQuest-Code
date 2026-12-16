@@ -1211,6 +1211,8 @@ void ClientApp::drawDebugWindow(float frameMs)
         if (ImGui::Button("Level 10")) sendAction(net::ActionKind::SetLevel, {10});
         ImGui::SameLine();
         if (ImGui::Button("Level 20")) sendAction(net::ActionKind::SetLevel, {20});
+        ImGui::SameLine();
+        if (ImGui::Button("+1000 gold")) sendAction(net::ActionKind::DevGold, {1000}); // Stage 12: charters, halls, postage
         if (ImGui::Button("Skills 1")) sendAction(net::ActionKind::SetSkill, {1}, {""}); // Stage 10 (docs/SKILLS.md)
         ImGui::SameLine();
         if (ImGui::Button("Skills 10")) sendAction(net::ActionKind::SetSkill, {10}, {""});

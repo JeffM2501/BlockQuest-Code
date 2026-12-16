@@ -223,6 +223,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyWithdraw: return "company_withdraw";
         case ActionKind::CompanyVaultClose: return "company_vault_close";
         case ActionKind::BankDeposit: return "bank_deposit";
+        case ActionKind::DevGold: return "dev_gold";
     }
     return "unknown";
 }

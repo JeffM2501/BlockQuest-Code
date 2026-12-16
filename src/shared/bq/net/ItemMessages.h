@@ -134,6 +134,7 @@ enum class ActionKind : u8
     CompanyWithdraw = 154,   // ints: gold: from the purse, at the open vault (ranks' "withdraw_gold" a day)
     CompanyVaultClose = 155,
     SetNoAggro = 151,     // Dev: ints: 1 on / 0 off (omit to toggle): hostile mobs ignore players
+    DevGold = 156,        // Dev: ints: gold to add to your purse (Stage 12 play test: charters, halls, postage)
 };
 const char* nameOf(ActionKind k);
 

@@ -92,11 +92,43 @@ void GameServer::companyChanged(const persist::CompanyRecord& c, const char* cha
         {{"company", static_cast<double>(c.id)}, {"name", c.name}, {"tag", c.tag}, {"change", std::string(change)}, {"member", member}, {"by", by}});
 }
 
-void GameServer::disbandCompany(i64 id, const std::string& why, const std::string& by)
+void GameServer::disbandCompany(i64 id, const std::string& why, const std::string& by, const std::string& heir)
 {
     const auto it = m_companies.find(id);
     if (it == m_companies.end()) return;
     companyChanged(it->second, "disbanded", {}, by);
+    if (!heir.empty())
+    {
+        // The estate: the purse and the vault go to the last leader by mail, six things and up to
+        // kMailGoldMax gold a letter. It goes past the inbox's limit: nothing is lost.
+        const persist::CompanyRecord& c = it->second;
+        std::vector<SlotContent> things;
+        for (const auto& s : c.vault)
+            if (!std::holds_alternative<std::monostate>(s)) things.push_back(s);
+        u64 gold = c.gold;
+        size_t next = 0;
+        int letters = 0;
+        while (gold > 0 || next < things.size())
+        {
+            persist::MailRecord m;
+            m.id = m_nextMailId++;
+            m.to = heir;
+            m.fromName = c.name;
+            m.subject = "The company's estate";
+            m.body = std::format("{} was disbanded. What its purse and vault held comes to you, its last leader.", titled(c));
+            m.sentAt = static_cast<i64>(std::time(nullptr));
+            m.gold = std::min<u64>(gold, net::kMailGoldMax);
+            gold -= m.gold;
+            while (next < things.size() && m.items.size() < net::kMailItemsMax) m.items.push_back(things[next++]);
+            const persist::MailRecord sent = m;
+            putMail(std::move(m));
+            mailArrived(sent);
+            ++letters;
+        }
+        if (letters)
+            if (Player* o = playerByName(heir))
+                systemChat(*o, std::format("The purse and vault of {} wait at the mailbox: {} letter{}.", c.name, letters, letters == 1 ? "" : "s"));
+    }
     for (const auto& mb : it->second.members)
     {
         m_companyOf.erase(mb.account);
@@ -123,7 +155,7 @@ void GameServer::removeFromCompany(persist::CompanyRecord& c, const std::string&
     if (Player* gone = playerByName(account)) gone->companyDirty = true;
     if (c.members.empty())
     {
-        disbandCompany(c.id, {}); // the last one out
+        disbandCompany(c.id, {}, {}, account); // the last one out
         return;
     }
     std::string heir;
@@ -464,7 +496,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             if (!mine) return fail(rid, "You're not in a company");
             if (myRank() != rankOf(Rank::Leader)) return fail(rid, "Only the leader can disband the company");
             const std::string title = titled(*mine);
-            disbandCompany(mine->id, title + " was disbanded by " + p.name + ".", p.name);
+            disbandCompany(mine->id, title + " was disbanded by " + p.name + ".", p.name, p.account);
             return done(rid);
         }
         case net::ActionKind::CompanyMotd:

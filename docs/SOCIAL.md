@@ -177,7 +177,10 @@ message of the day; the company window, halls and the vault follow in milestones
   rank (`/company kick name`; they hear "You were removed from ..."). When the Leader leaves,
   the longest-serving Officer leads, else the longest-serving member; the last one out ends the
   company, and its name and tag are free again.
-- **Disbanding:** the Leader's `/company disband` (asks first) ends it for everyone.
+- **Disbanding:** the Leader's `/company disband` (asks first) ends it for everyone. The last
+  member leaving disbands it too. Either way the purse and the vault go to that last leader by
+  mail, from the company's name: six things and up to 100,000 gold a letter, past the inbox's
+  limit, so nothing is lost.
 - **In chat:** `/company` (or `/co`) lists the roster: rank, level for those online, notes.
 - **Company chat:** `/c text` reaches the members online (those who ignore you excepted), in
   green with `[Company]`. When a member logs in, the others online hear "X is online." there
@@ -401,6 +404,9 @@ default kills, visits, talks and uses; [QUESTS.md](QUESTS.md#party-progress)).
     Bone Warden's spoils.
   - Selling to merchants.
   - Trades.
+  - Letters (Stage 12), and the company vault for its members.
+  - **Dev servers:** the F3 Debug window's **+1000 gold** (`DevGold`, refused without
+    `--dev-commands`), for play tests of charters, halls and postage.
 
 ## Trades
 

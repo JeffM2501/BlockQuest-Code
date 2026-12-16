@@ -10,7 +10,8 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-13 are done; milestone 14 (playtest and wrap-up) is next.
+> **Done** (code and tests). All fourteen milestones landed; the hand check of the Definition of
+> Done is [STAGE_12_PLAYTEST.md](STAGE_12_PLAYTEST.md), not yet played.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -90,7 +91,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | done |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | done |
 | 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | done |
-| 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | |
+| 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | done |
 
 ## Milestone 1: Friends and ignore
 
@@ -366,6 +367,32 @@ was Stage 8 (5.88 ms average); the simulation step is now 6.5 ms of the 12.3. Th
 came before this stage and is not fixed here.
 
 - **Tests:** `test_community.cpp` on port 27325 (32 players).
+
+## Milestone 14: wrap-up
+
+**Play test:** [STAGE_12_PLAYTEST.md](STAGE_12_PLAYTEST.md) checks the Definition of Done by hand
+with two new characters: friends and ignore, `/who` and the Social window, letters online and
+offline (returned, and the allowance), chartering, ranks, notes, the MOTD and company chat, the
+company window, leasing a hall, the vault and its limits, leaving and disbanding, the world
+guilds, a script that pays by mail, a restart, an old save upgrading, and the Editor.
+
+**Wire and save versions:** protocol v19 covers the whole stage. The schema went to v13, not v11
+as planned: the purse and hall (v12) and the vault, log and withdrawal counts (v13) needed their
+own steps. Old saves migrate; old clients are refused with `VersionMismatch`.
+
+**Found while wrapping up:**
+- **Disbanding lost the vault.** The plan said a disbanded company's vault goes to its last leader
+  by mail; it was deleted with the company. Now the purse and the vault go to that leader as
+  letters from the company (six things and up to 100,000 gold each, past the inbox's limit), for
+  `/company disband` and for the last member leaving. `test_community` checks it.
+- **No gold for the play test.** Charters, the hall and postage cost about 800 gold, and nothing
+  paid that quickly. The F3 Dev panel has **+1000 gold** (`DevGold`, Dev commands only).
+
+**`play_test.bat`:** its notes mention the mailbox by spawn, the Dev gold button and where the
+registrar and halls are. The server flags are unchanged.
+
+**Not fixed here:** the server tick is about twice as slow as at Stage 8 in the 128-bot load test,
+with or without the community load ([milestone 13](#milestone-13-scale)). It needs its own look.
 
 ## Notes from planning
 

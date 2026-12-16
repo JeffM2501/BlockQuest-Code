@@ -497,7 +497,8 @@ private:
     persist::CompanyRecord* companyOf(std::string_view account);
     void saveCompany(const persist::CompanyRecord& c); // queues the write; every member's state is resent
     void removeFromCompany(persist::CompanyRecord& c, const std::string& account, const std::string& why); // leave or kick: succession, disbanding
-    void disbandCompany(i64 id, const std::string& why, const std::string& by = {});
+    // heir: the last leader's account, who gets the purse and the vault by mail (milestone 14).
+    void disbandCompany(i64 id, const std::string& why, const std::string& by = {}, const std::string& heir = {});
     void sendCompanyState(Player& p);
     std::string openCharter(Player& p, net::NetId registrar); // the dialogue's "charter" answer ("" = the form opens, else why not)
     bool registrarNear(const Player& p) const;                 // the registrar of the open charter form is still in reach
