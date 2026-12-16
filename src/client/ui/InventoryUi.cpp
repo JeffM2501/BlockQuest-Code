@@ -169,8 +169,8 @@ void ClientApp::bindInventoryUi()
                 // While a merchant's window is open, selling is one click away.
                 if (m_game.vendor)
                 {
-                    const std::string cat = tradeCategory(db, c);
-                    if (std::find(m_game.vendor->buys.begin(), m_game.vendor->buys.end(), cat) != m_game.vendor->buys.end())
+                    const auto& v = *m_game.vendor;
+                    if (merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate)) // Stage 13: its own kinds too
                         items.emplace_back("Sell", [this, ref]
                         {
                             sendAction(net::ActionKind::VendorSell, {static_cast<i32>(m_game.vendor ? m_game.vendor->vendor : 0), ref, 0});

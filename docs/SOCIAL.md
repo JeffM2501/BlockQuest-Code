@@ -455,7 +455,8 @@ hold hall ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#bank)).
 tabs:
 - **Buy:** price per purchase, stock (`-1` = unlimited; restocks every `restock_seconds`).
 - **Sell:** the categories it `buys` (material, refined, rune, prop, misc, part, gear), at
-  `value × sell_rate`.
+  `value × sell_rate`, and its own kinds of goods (`prefers`) at `value × prefer_rate`. Under an
+  item's name the tab says which merchant would pay more for it ("Tailor and Tanner pays 14 g").
 - **Buy back:** your last 10 sales, for what you were paid.
 
 Walking more than 7 m away closes the window.
@@ -466,6 +467,29 @@ Walking more than 7 m away closes the window.
 - **A part:** its material units at the material's item value, plus 5.
 - **Gear:** 10, plus its parts, plus 25 per upgrade and 40 per affix.
 - **Buy prices** are `price`, or `value × count × markup`.
+
+**Specialty stores** (Stage 13). A merchant pays more for its own kind of goods. An item's
+**trade kinds** (`tradeKinds`) are its trade category, then:
+- **gear:** its slot kind (`weapon`; `armour` for head, chest, legs, feet and shields; `tool` for
+  picks and axes; `jewellery` for rings and amulets) and the material category most of it is made
+  of, by part cost (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`; the first part wins a tie);
+- **a part:** its material's category;
+- **a stack:** the category of the material it supplies (iron ingot: `metal`) and its `tags`
+  (`herb`, `food`, `potion`, `alchemy`; ores carry `metal`, logs `wood`, pelts `hide`).
+
+A merchant buys anything whose category is in `buys` at `sell_rate`, and anything with a kind in
+`prefers` at `prefer_rate`, even outside `buys`: the tailor buys leather boots, though not gear.
+
+| Merchant | Prefers | Pays for those | Pays for the rest it buys |
+|---|---|---|---|
+| Master Smith | weapons, tools, metal (so metal armour) | 0.5 | 0.35 |
+| Ore and Ingots | metal | 0.45 | 0.35 |
+| Tailor and Tanner | cloth, hide (so leather and cloth armour) | 0.5 | 0.35 |
+| Jeweler | gems, jewellery | 0.5 | 0.4 |
+| Master Carpenter | wood | 0.5 | 0.35 |
+| Master Enchanter | runes | 0.5 | 0.4 |
+| Innkeeper | food | 0.45 | 0.3 |
+| General Goods, Outpost Trader, Shrine Keeper | | | 0.35, 0.3, 0.4 |
 
 `assets/data/vendors/<file>.json`:
 
@@ -480,6 +504,8 @@ Walking more than 7 m away closes the window.
 ```
 
 Loading checks that the items and categories exist, and that the creature exists with `npc: true`.
+A specialty store adds `"prefers": ["cloth", "hide"], "prefer_rate": 0.5`; loading checks that each
+kind is a category, a gear slot kind, a material category or some item's tag.
 
 ## Duels
 
@@ -588,3 +614,7 @@ works); `test_towns.cpp` finds one mailbox near the arrival spot in every town t
   - ending at 1 health;
   - forfeit;
   - leaving the ring.
+
+`test_economy.cpp` (Stage 13): milestone 1, the trade kinds of gear, parts and stacks with the
+shipped data; each specialty store's rate for its own kinds and the rest; who pays most (the
+Sell tab's hint); `prefers` and `tags` checked at load; `VendorStock` carrying `prefers`.

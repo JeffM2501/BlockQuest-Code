@@ -745,7 +745,7 @@ prop (an item)  ──places──▶    block (a station, campfire, lantern)
 
 <!-- example: assets:/data/items/items.json#wolf_pelt -->
 ```json
-{ "id": "wolf_pelt", "icon": "pawprint", "name": "Wolf Pelt", "category": "material", "color": "#7B7F86" }
+{ "id": "wolf_pelt", "icon": "pawprint", "name": "Wolf Pelt", "category": "material", "tags": ["hide"], "color": "#7B7F86" }
 ```
 
 <!-- example: assets:/data/items/items.json#wolf_leather -->
@@ -780,6 +780,7 @@ refers to its slots by name. Adding parts to `accepts` is safe.
 | `color` | colour | | the slot colour |
 | `icon` | RPG Awesome name | `""` | without `ra-`; the list is `assets/ui/icons.json`; `test_ui` fails on a name the font lacks |
 | `value` | gold | by category | vendors' price base |
+| `tags` | words (lowercase, `_`) | | Stage 13: trade kinds a merchant's `prefers` can name (`herb`, `food`, `potion`, `metal`; [SOCIAL.md](SOCIAL.md#merchants)) |
 | `affix` | affix id | | runes |
 | `place_block` | block name | | props |
 | `variants` | object | | consumables (Stage 10): what recipe add-ins make of it ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#add-ins)) |
@@ -966,6 +967,10 @@ other statuses:
 - `faction` (Stage 11): whose standing sets its discount and locks; default its creature's.
 - `buys`: item categories, from `material`, `refined`, `rune`, `prop`, `misc`, `part`, `gear`.
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
+- `prefers` (Stage 13): trade kinds it pays `prefer_rate` (0..1, default `sell_rate`) for, even
+  outside `buys`: a category, `weapon`, `armour`, `tool`, `jewellery`, a material category
+  (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`) or an item tag; at most 16
+  ([SOCIAL.md](SOCIAL.md#merchants)).
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.

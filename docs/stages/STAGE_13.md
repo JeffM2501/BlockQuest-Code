@@ -1,0 +1,185 @@
+# Stage 13: Economy
+
+**Definition of Done:** selling loot depends on where it's sold. A pawn shop in every town buys
+anything, cheaply. Specialty stores pay more for their own kind of goods: smiths for weapons and
+armour, the alchemist for herbs and potions, the tailor for cloth and hides. A wholesaler pays
+more for full stacks of raw goods. The Artificers Guild buys and sells magical goods. Players
+sell to each other three ways. A **Broker** in every town lists goods server-wide for a fee and
+a cut. A rented **Bazaar stall** shows a player's priced goods on its counter in the market
+square. A **consigner** takes goods to sell for a cut. All three are one market, searchable at
+any Broker, and NPC buyers and sellers keep it stocked and priced within limits the server sets.
+Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
+gets an item. Everything survives a server restart.
+
+> **In progress.** The plan was approved on 2026-12-16. Milestone 1 is done.
+
+Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
+(layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
+community became Stage 12, and this is the economy. Classes and Content becomes 14, Online
+Readiness 15.
+
+**Decisions with the project owner** (recorded in Stage 12):
+- **NPC vendor channels:** a pawn shop (buys anything, low rates), specialty stores (pay more for
+  their kind: smiths for weapons and armour, alchemists for herbs, tailors for cloth), a
+  wholesaler (bulk raw materials and stacks), and the Artificers Guild as the magic merchant.
+- **Player selling, all three channels:** Brokers in every town (list for a fee, a cut on sale;
+  search by category, tier, slot, level and name; server-wide), rented Bazaar stalls in the
+  market district that show a player's priced goods in-world, and consignment with a Bazaar npc
+  for a cut. One `market_listings` store behind all three.
+- **NPC market participation, bounded:** a periodic tick posts and buys goods within price and
+  volume limits in `game.json`, so a small server has prices and stock; a server flag turns it
+  off.
+- **Mail carries it:** sale proceeds and expired listings arrive by mail (Stage 12 milestone 3).
+
+## What's there now
+
+- **Merchants** ([SOCIAL.md](../SOCIAL.md#merchants)): eleven vendors in
+  `assets/data/vendors/vendors.json`. Each `buys` whole categories (material, refined, rune,
+  prop, misc, part, gear) at one `sell_rate` (0.3-0.4). The general store and the outpost trader
+  buy nearly everything at 0.3-0.35, so where loot is sold doesn't matter.
+- **Values** (`itemValue`): item `value` (defaults by category), parts from their material, gear
+  from its parts, upgrades and affixes.
+- **Trade categories** (`tradeCategory`): gear, part, or the item's category. Nothing finer: an
+  iron sword and a leather cap are both `gear`, flax and copper ore both `material`.
+- **Mail** delivers system letters with gold and items (`bq.mail.send`, the company estate), so
+  proceeds and returns need no new delivery path.
+- **Town markets** (`market` district): the general, metal, tailor and jeweler stalls and the
+  biome chains' quest stalls round a square ([TOWNS.md](../TOWNS.md#districts-and-parts)).
+- **Versions:** protocol v19, save schema v13.
+
+## Proposed defaults (change in `game.json` or the data files)
+
+**Trade kinds.** A finer label than the category, so a store can prefer some goods:
+- **Gear** by slot: `weapon` (main and off hand, bows, staves), `armour` (head, chest, legs,
+  hands, feet, shields), `tool` (picks, axes), `jewellery` (rings, neck).
+- **Stacks** by the material's category (`metal`, `wood`, `hide`, `cloth`, `gem`), plus item
+  `tags` in the data: `herb` (wildflower, glowcap and any later herbs), `potion`, `food`,
+  `magic` (runes, gems, cores, bone dust, vouchers).
+- Every item still has its category, so a vendor's `buys` keeps working unchanged.
+
+**NPC vendor channels.** Vendors gain `prefers` (kinds) and `prefer_rate`; what they buy but
+don't prefer stays at `sell_rate`:
+
+| Channel | Where | Buys | Pays | Sells |
+|---|---|---|---|---|
+| **Pawn shop** (new, `pawnbroker`) | `pawn_shop` part, every town's market | everything | 0.20 | a few odds and ends, and what players sold it (resold at 2× after an hour, for 24 h) |
+| **General store** | market stall (exists) | consumables, props, misc | 0.30 | supplies, as now |
+| **Smith** (`smith_trainer`) | smithy (exists) | metal, weapons, armour, tools | 0.50 preferred, 0.35 other | as now, plus repairs |
+| **Metal merchant** | market stall (exists) | ore, ingots | 0.45 preferred | as now |
+| **Tailor** | market stall (exists) | cloth, hide, cloth and leather armour | 0.50 preferred | as now |
+| **Alchemist** (new, `alchemist`) | `stall_alchemist` part, walled towns and cities | herbs, potions, vials | 0.50 preferred | potions, vials, recipe scrolls |
+| **Jeweler** | market stall (exists) | gems, jewellery | 0.50 preferred | as now |
+| **Wholesaler** (new, `wholesaler`) | `warehouse` part, cities and walled towns | raw and refined materials only | 0.30, rising to 0.45 for a full stack | materials in bulk (20-100), 10% off per 20 |
+| **Artificer** (Stage 11, gains a Trade tab) | adventurers' halls | runes, gems, cores, gear with affixes | 0.55, plus the Artificers' standing discount | runes and magical materials, some only at Honored and up |
+| **Outpost trader** | the outpost | everything | 0.30 | unchanged: there is no town nearby |
+
+The general store stops buying gear and materials, so the pawn shop is the buy-anything
+channel. The sell window says where a thing would fetch more ("The tailor pays more for this").
+
+**Player selling.** One market (`market_listings`), three channels:
+
+| | **Broker** | **Bazaar stall** | **Consignment** |
+|---|---|---|---|
+| Where | a Broker in every town (`broker_office`, market district) | a rented stall in a walled town's or city's market | the Consigner at the Bazaar |
+| Who can buy | anyone at any Broker | anyone at that stall | anyone at that Consigner |
+| Up front | 1% of the price a day (at least 1 gold), not refunded | rent: 40 gold a day, 1 to 7 days ahead | nothing |
+| On sale | 5% | 2% | 15% |
+| Lasts | 1, 3 or 7 days (default 3) | while the rent is paid | 7 days |
+| Limit | 20 listings per character | 12 slots per stall, one stall per character | 10 items per character per town |
+
+- **Search** (at any Broker): name, category, kind, tier, slot, level range, price range;
+  sorted by price, newest or time left; 50 rows a page. Stall and consignment goods show too,
+  marked with their town, to buy there.
+- **Buying:** the price comes out of the buyer's gold and the item goes to their bag (or by mail
+  when the bag is full), in one transaction. Two buyers for one item: the first wins, the second
+  is told "Already sold".
+- **Proceeds:** the price less the cut arrives by mail ("Sold: Iron Sword, 240 gold"), from the
+  Broker, the Bazaar or the Consigner.
+- **Expiry:** an unsold item comes back by mail. Cancelling a Broker listing returns the item, not
+  the fee. Lapsed stall rent returns the stall's goods by mail.
+- **Prices:** a listing's price is 1 to 10 000 000 gold. The window shows the last 10 sale prices
+  of the same item (median and range) to price against.
+- **Stalls in the world:** each `bazaar_stall` part (4 in a walled town, 8 in a city, round the
+  market square) has a counter with display spots and a sign. A rented stall's **stall merchant**
+  (hired with the rent) stands behind it, the sign shows the renter's name, and up to 12 of its
+  goods sit on the counter as item models. Pressing E on the stall merchant opens the stall's
+  window; the renter can stock it there or from a Bazaar Steward.
+- **Bazaar Steward** (`bazaar_steward`, one per Bazaar) rents stalls, renews and gives them up.
+
+**NPC market participation.**
+- **Reference price** per item: its `value` × 1.5 to start, then the median of its last 20
+  player sales, kept within 0.5× to 3× its value.
+- **NPC sellers:** every 10 minutes, the market posts goods from a basket in
+  `assets/data/market/npc_market.json` (materials, refined goods, consumables, a few parts) at
+  0.9× to 1.3× the reference price, at most `daily_volume` of each item a day, listed by
+  "Merchant Guild" at Brokers for 3 days. Unsold NPC goods vanish.
+- **NPC buyers:** every 10 minutes, the market buys player Broker listings priced at or below
+  0.8× the reference price (only items in the basket), at most `daily_gold` per server day
+  (default 5 000) and `daily_volume` per item. That gold is new to the economy, so the limits
+  keep it small.
+- **Off:** `market.npc.enabled = false` in `game.json`; Dev servers have a `/market tick` to run
+  one at once.
+
+**Gold sinks.** Broker fees and cuts, stall rent, consignment cuts, and the pawn shop's spread.
+The server log and CSV gain gold made and gold sunk per hour, so a balance problem shows.
+
+**Versions:** protocol v20 for the whole stage. Save schema: v14 `market_listings` and
+`market_sales` (price history), v15 `bazaar_stalls`.
+
+## Milestones
+
+| # | Milestone | State |
+|---|---|---|
+| 1 | Trade kinds and specialty stores: item `tags`, `tradeKinds`, vendor `prefers` and `prefer_rate`, "pays more" hints in the sell window | done |
+| 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | planned |
+| 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | planned |
+| 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
+| 5 | The market on the server: schema v14 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
+| 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
+| 7 | Bazaar stalls: schema v15 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
+| 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
+| 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
+| 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
+| 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
+| 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | planned |
+| 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | planned |
+| 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | planned |
+
+## Milestone 1: Trade kinds and specialty stores
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants).
+
+- **Data:** items gain `tags` (ores `metal`, logs `wood`, pelts and hide `hide`, flax `cloth`,
+  wildflower `herb`, food `food`, potions `potion`, the clay vial `alchemy`). Vendors gain
+  `prefers` and `prefer_rate`, checked at load. The smith, metal merchant, tailor, jeweler,
+  carpenter, enchanter and innkeeper prefer their own goods (0.45-0.5); the smith's and
+  carpenter's other rates drop from 0.4 to 0.35.
+- **Shared** (`Inventory.h`): `tradeKinds`, `merchantRate`, `sellPriceEach` and
+  `bestMerchantFor`, used by the server's `VendorSell`, the Sell tab and the bag's Sell menu.
+- **Wire:** protocol v20: `VendorStock` gains `prefers` and `preferRate`.
+- **Client:** the Sell tab prices with the preferred rate and says under an item's name which
+  merchant pays more for it. `--ui-screenshot` adds `vendor_sell`.
+- **Moved to milestone 2:** narrowing the general store, so towns keep a buy-anything merchant
+  until the pawn shop opens.
+- **Tests:** `test_economy.cpp` (new): trade kinds, every store's rates, who pays most, load
+  checks, the `VendorStock` round trip.
+
+**Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
+`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display
+spots and a sign), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
+Steward, Consigner and stall merchants.
+
+**Tests:** specialty versus pawn shop rates; the wholesaler's bulk rates; listing, cancelling
+and buying on each channel; two buyers racing for one item (one wins); expiry and lapsed rent
+returning goods by mail; fees and cuts adding up; the NPC tick staying within its limits; and a
+restart with listings, stalls and history in place.
+
+## Open questions
+
+- **Stall goods in Broker search:** proposed yes (marked with the town, bought there), so stalls
+  are found. The alternative keeps stalls a local thing you only find by walking the market.
+- **NPC buyers making gold:** proposed yes, capped at 5 000 a server day, so a small server's
+  sellers aren't left with nobody. The alternative is NPC buyers only spending gold the market
+  has taken in fees.
+- **Specialty rates:** 0.5 for a store's kind against 0.2 at the pawn shop (2.5×). Higher makes
+  walking to the right store matter more.

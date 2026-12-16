@@ -271,4 +271,95 @@ std::string tradeCategory(const ItemDatabase& db, const SlotContent& c)
     return nameOf(d->category);
 }
 
+std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c)
+{
+    std::vector<std::string> kinds;
+    const std::string cat = tradeCategory(db, c);
+    if (cat.empty()) return kinds;
+    kinds.push_back(cat);
+    auto add = [&](std::string k)
+    {
+        if (!k.empty() && std::find(kinds.begin(), kinds.end(), k) == kinds.end()) kinds.push_back(std::move(k));
+    };
+    if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        if (const GearDef* gd = db.gear(g->gear))
+        {
+            switch (gd->slot)
+            {
+                case EquipSlot::Weapon: add(gd->tool.empty() ? "weapon" : "tool"); break;
+                case EquipSlot::Offhand: add(gd->weapon == "shield" ? "armour" : "weapon"); break;
+                case EquipSlot::Helm:
+                case EquipSlot::Chest:
+                case EquipSlot::Legs:
+                case EquipSlot::Boots: add("armour"); break;
+                case EquipSlot::Ring:
+                case EquipSlot::Amulet: add("jewellery"); break;
+                case EquipSlot::None: break;
+            }
+        }
+        // The material category most of it is made of (by part cost; the first part wins a tie).
+        std::vector<std::pair<MaterialCategory, i32>> units;
+        for (const auto& p : g->parts)
+        {
+            const MaterialDef* m = db.material(p.material);
+            const PartDef* pd = db.part(p.part);
+            if (!m) continue;
+            auto it = std::find_if(units.begin(), units.end(), [&](const auto& u)
+            { return u.first == m->category; });
+            if (it == units.end()) units.emplace_back(m->category, 0), it = units.end() - 1;
+            it->second += pd ? std::max(1, pd->cost) : 1;
+        }
+        const auto most = std::max_element(units.begin(), units.end(), [](const auto& a, const auto& b)
+        { return a.second < b.second; });
+        if (most != units.end()) add(nameOf(most->first));
+        return kinds;
+    }
+    const auto& st = std::get<ItemStack>(c);
+    if (!st.variant.empty())
+    { // a part: its material
+        if (const MaterialDef* m = db.material(st.variant)) add(nameOf(m->category));
+        return kinds;
+    }
+    if (const MaterialDef* m = db.materialForItem(st.item)) add(nameOf(m->category));
+    if (const StackItemDef* d = db.item(st.item))
+        for (const auto& t : d->tags) add(t);
+    return kinds;
+}
+
+std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c, const std::vector<std::string>& buys, double sellRate,
+    const std::vector<std::string>& prefers, double preferRate)
+{
+    const auto kinds = tradeKinds(db, c);
+    if (kinds.empty()) return std::nullopt;
+    for (const auto& k : kinds)
+        if (std::find(prefers.begin(), prefers.end(), k) != prefers.end()) return preferRate;
+    if (std::find(buys.begin(), buys.end(), kinds.front()) != buys.end()) return sellRate;
+    return std::nullopt;
+}
+
+const VendorDef* bestMerchantFor(const ItemDatabase& db, const SlotContent& c, double* rate)
+{
+    const VendorDef* best = nullptr;
+    double bestRate = 0.0;
+    for (const auto& v : db.vendors())
+    {
+        if (v.bank) continue;
+        const auto r = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
+        if (r && *r > bestRate)
+        {
+            best = &v;
+            bestRate = *r;
+        }
+    }
+    if (rate) *rate = bestRate;
+    return best;
+}
+
+u32 sellPriceEach(const ItemDatabase& db, const SlotContent& c, double rate)
+{
+    const u32 unit = itemValue(db, c);
+    return unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * rate)));
+}
+
 } // namespace bq

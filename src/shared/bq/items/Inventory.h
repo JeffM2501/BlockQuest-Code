@@ -6,6 +6,7 @@
 #include "bq/items/ItemData.h"
 
 #include <array>
+#include <optional>
 #include <set>
 #include <string>
 #include <variant>
@@ -62,6 +63,19 @@ u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate);
 // "Swift Steel Sword +1": affixes, the first part's material, the template's name, the upgrade.
 std::string gearName(const GearInstance& g, const ItemDatabase& db);
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
+// Stage 13: the trade kinds a merchant's `prefers` list matches (docs/SOCIAL.md#merchants): the
+// trade category; for gear, its slot kind (weapon, armour, tool, jewellery) and the material
+// category most of it is made of; for a part, its material's category; for a stack, the category
+// of the material it supplies and the item's tags (herb, food, ...).
+std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c);
+// What a merchant pays for one, as a fraction of value: `preferRate` when one of the kinds is in
+// `prefers`, else `sellRate` when the category is in `buys`; nothing when it doesn't buy it.
+std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c, const std::vector<std::string>& buys, double sellRate,
+    const std::vector<std::string>& prefers, double preferRate);
+// Gold for one unit at that rate: at least 1 for anything with a value.
+u32 sellPriceEach(const ItemDatabase& db, const SlotContent& c, double rate);
+// The merchant in the data that pays most for it (bankers aside; the first of equals), and its rate.
+const VendorDef* bestMerchantFor(const ItemDatabase& db, const SlotContent& c, double* rate = nullptr);
 
 // Equipment index for a slot type (rings: 6 or 7; `second` picks ring 2). -1 for None.
 int equipIndexFor(EquipSlot slot, bool second = false);

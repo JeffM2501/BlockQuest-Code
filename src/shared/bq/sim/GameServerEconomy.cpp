@@ -193,6 +193,8 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         for (const auto& b : p.buyback) st.buyback.push_back({b.item, b.price});
         st.buys = def->buys;
         st.sellRate = static_cast<f32>(def->sellRate);
+        st.prefers = def->prefers; // Stage 13
+        st.preferRate = static_cast<f32>(def->preferRate);
         if (def->repairs && m_content.config.durability.enabled) st.repairRate = static_cast<f32>(m_content.config.durability.repairRate);
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
@@ -416,10 +418,10 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 const int slot = a.intAt(1, -1);
                 if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Sell something from your bag");
                 SlotContent item = p.inv.at(slot);
-                const std::string cat = tradeCategory(db, item);
-                if (std::find(def->buys.begin(), def->buys.end(), cat) == def->buys.end()) return fail(a, def->name + " doesn't buy that");
-                const u32 unit = itemValue(db, item);
-                const u32 each = unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * def->sellRate)));
+                // Stage 13: a store pays its prefer_rate for its own kind of goods.
+                const auto rate = merchantRate(db, item, def->buys, def->sellRate, def->prefers, def->preferRate);
+                if (!rate) return fail(a, def->name + " doesn't buy that");
+                const u32 each = sellPriceEach(db, item, *rate);
                 u32 n = 1;
                 if (auto* st = std::get_if<ItemStack>(&item))
                 {

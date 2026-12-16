@@ -311,6 +311,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.placeBlock = i.value("place_block", std::string());
             d.icon = i.value("icon", std::string());
             d.teaches = i.value("teaches", std::string());
+            for (const auto& t : i.value("tags", json::array())) d.tags.push_back(t.get<std::string>());
             static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4, 10}; // material, refined, rune, prop, misc, consumable
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
             if (d.category == ItemCategory::Consumable)
@@ -471,6 +472,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
             for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
+            for (const auto& c : v.value("prefers", json::array())) d.prefers.push_back(c.get<std::string>());
+            d.preferRate = v.value("prefer_rate", d.prefers.empty() ? 0.0 : d.sellRate);
             for (const auto& e : v.value("sells", json::array()))
             {
                 VendorEntry ve;
@@ -482,9 +485,10 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 ve.needsTier = e.value("requires", std::string());
                 d.sells.push_back(std::move(ve));
             }
-            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0)
+            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0 || d.preferRate < 0.0 ||
+                d.preferRate > 1.0 || d.prefers.size() > 16)
             {
-                err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate 0..1 and markup > 0");
+                err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate and prefer_rate 0..1, at most 16 prefers and markup > 0");
                 continue;
             }
             if (d.bank && (!d.sells.empty() || !d.buys.empty()))
@@ -580,7 +584,20 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         }
         for (const auto& c : v.buys)
             if (!kCats.contains(c)) errors.push_back("vendor '" + v.id + "': unknown category '" + c + "' in buys");
+        // Stage 13: a kind is a category, a gear slot kind, a material category or an item tag.
+        for (const auto& k : v.prefers)
+        {
+            static const std::set<std::string> kSlotKinds{"weapon", "armour", "tool", "jewellery"};
+            bool known = kCats.contains(k) || kSlotKinds.contains(k) || materialCategoryFromString(k).has_value();
+            for (const auto& it : m_items) known = known || std::find(it.tags.begin(), it.tags.end(), k) != it.tags.end();
+            if (!known) errors.push_back("vendor '" + v.id + "': unknown kind '" + k + "' in prefers");
+        }
     }
+    for (const auto& it : m_items)
+        for (const auto& t : it.tags)
+            if (t.empty() || t.size() > 24 || !std::all_of(t.begin(), t.end(), [](char ch)
+            { return (ch >= 'a' && ch <= 'z') || ch == '_'; }))
+                errors.push_back("item '" + it.id + "': tag '" + t + "' must be 1-24 lowercase letters or _");
     // Block gather / loot references (blocks are parsed before items).
     if (blocks)
         for (size_t id = 1; id < blocks->size(); ++id)

@@ -256,6 +256,8 @@ struct VendorStock
     f32 sellRate = 0.0f;
     f32 repairRate = 0.0f;         // v16: > 0 = it repairs gear (game.json durability.repair_rate)
     u8 discount = 0;               // v18: percent off the prices shown, for this player's standing (0..50)
+    std::vector<std::string> prefers; // v20: trade kinds it pays preferRate for (Inventory.h tradeKinds)
+    f32 preferRate = 0.0f;
 };
 
 // S->C (reliable): your duel.

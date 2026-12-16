@@ -139,6 +139,7 @@ struct StackItemDef
     std::optional<ConsumableDef> consumable; // set for (and only for) ItemCategory::Consumable
     std::string teaches;    // recipe scrolls (Stage 10): the recipe using it teaches
     std::vector<ItemVariant> variants; // consumables (Stage 10): what recipe add-ins make of it
+    std::vector<std::string> tags;     // Stage 13: trade kinds merchants may prefer ("herb", "food")
     const ItemVariant* variant(std::string_view variantId) const;
 };
 
@@ -215,6 +216,10 @@ struct VendorDef
     std::vector<VendorEntry> sells;
     std::vector<std::string> buys; // categories: material, refined, rune, prop, misc, part, gear
     double sellRate = 0.25;        // what it pays, as a fraction of value
+    // Stage 13: trade kinds (Inventory.h tradeKinds) it pays `preferRate` for, bought even when
+    // their category isn't in `buys` (a tailor: cloth and hide, leather armour too).
+    std::vector<std::string> prefers;
+    double preferRate = 0.0;
     double markup = 1.0;
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop

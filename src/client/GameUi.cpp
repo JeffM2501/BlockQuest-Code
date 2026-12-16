@@ -490,6 +490,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"crafting_addins", {"crafting"}},
         {"actions", {"actions"}},
         {"social", {"trade", "vendor"}},
+        {"vendor_sell", {"vendor"}}, // Stage 13: the Sell tab, with where things fetch more
         {"bank", {"bank", "inventory"}},
         {"quest", {"quest"}},
         {"priest", {"quest"}},
@@ -519,7 +520,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
         m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
-        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" : name == "guilds" ? "guilds" :
+        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" :
+            name == "guilds"                                                   ? "guilds" :
                                                                                  "character"; // Stage 10, 11
         m_uiCache.craftTab = name == "crafting_parts" ? "parts" : "refine";
         if (name == "crafting_addins") m_game.addIns["brew_healing"] = {"ruby"}; // one of two chosen
@@ -529,8 +531,20 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.partId = "blade";
             m_game.materialId = "gravesteel";
         }
-        if (name == "social")
+        if (name == "vendor_sell")
         {
+            m_game.trade.reset();
+            net::VendorStock vs;
+            vs.vendor = 9;
+            vs.name = "Outpost Trader";
+            vs.buys = {"material", "refined", "part", "gear", "prop", "misc"};
+            vs.sellRate = 0.3f;
+            m_game.vendor = vs;
+            m_game.vendorTab = 1;
+        }
+        else if (name == "social")
+        {
+            m_game.vendorTab = 0;
             net::TradeState ts;
             ts.phase = net::TradePhase::Open;
             ts.partner = "Watcher";

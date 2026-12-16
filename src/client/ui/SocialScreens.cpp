@@ -461,7 +461,8 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                     else key += std::holds_alternative<GearInstance>(g.inv.at(s)) ? "G;" : "-;";
                 if (uih::changed(*list, key))
                 {
-                    auto line = [&](const SlotContent& c, const std::string& price, const std::string& extra, std::unique_ptr<ui::Node> button)
+                    auto line = [&](const SlotContent& c, const std::string& price, const std::string& extra, std::unique_ptr<ui::Node> button,
+                                    const std::string& hint = {})
                     {
                         auto row = uih::row(8);
                         auto s = uih::node(ui::NodeType::Slot, "slot");
@@ -471,7 +472,16 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         const auto d = describeSlot(c);
                         auto name = uih::label(d.empty() ? "?" : d.front(), "small");
                         name->size.x = 230;
-                        row->add(std::move(name));
+                        if (hint.empty()) row->add(std::move(name));
+                        else
+                        { // Stage 13: where it would fetch more, under the name
+                            auto col = uih::column(0);
+                            col->add(std::move(name));
+                            auto h = uih::label(hint, "small", 0x9CCB86FF);
+                            h->size.x = 230;
+                            col->add(std::move(h));
+                            row->add(std::move(col));
+                        }
                         auto p = uih::label(price, "bold", 0xF2D27AFF);
                         p->size.x = 70;
                         p->textAlign = ui::Align::End;
@@ -505,14 +515,19 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         {
                             const SlotContent& c = g.inv.at(s);
                             if (std::holds_alternative<std::monostate>(c)) continue;
-                            if (std::find(v.buys.begin(), v.buys.end(), tradeCategory(db, c)) == v.buys.end()) continue;
-                            const u32 unit = itemValue(db, c);
-                            const u32 each = unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * v.sellRate)));
+                            const auto rate = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
+                            if (!rate) continue;
+                            const u32 each = sellPriceEach(db, c, *rate);
                             const u32 n = std::holds_alternative<ItemStack>(c) ? std::get<ItemStack>(c).count : 1;
                             auto b = uih::button("Sell", [this, vid, s]
                             { sendAction(net::ActionKind::VendorSell, {vid, s, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0}); }, "tab");
                             b->tooltip = "Sells the whole stack (shift: just one)";
-                            line(c, std::format("{} g", each * n), n > 1 ? std::format("{} each", each) : "", std::move(b));
+                            // Stage 13: where it would fetch more (docs/SOCIAL.md#merchants).
+                            std::string more;
+                            double bestRate = 0.0;
+                            if (const VendorDef* best = bestMerchantFor(db, c, &bestRate); best && best->name != v.name && sellPriceEach(db, c, bestRate) > each)
+                                more = std::format("{} pays {} g", best->name, sellPriceEach(db, c, bestRate) * n);
+                            line(c, std::format("{} g", each * n), n > 1 ? std::format("{} each", each) : "", std::move(b), more);
                             ++shown;
                         }
                         if (!shown) list->add(uih::label("Nothing in your bag that this merchant buys.", "small"));
