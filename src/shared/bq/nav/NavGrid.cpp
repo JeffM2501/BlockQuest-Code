@@ -145,6 +145,18 @@ void NavGrid::build(ColumnCoord c, Column& out) const
 
 const NavGrid::Column* NavGrid::column(ColumnCoord c)
 {
+    if (m_searching && m_lastColumn && c.x == m_lastCoord.x && c.z == m_lastCoord.z) return m_lastColumn;
+    const Column* found = lookUpColumn(c);
+    if (m_searching)
+    {
+        m_lastCoord = c;
+        m_lastColumn = found;
+    }
+    return found;
+}
+
+const NavGrid::Column* NavGrid::lookUpColumn(ColumnCoord c)
+{
     if (!m_source.columnReady(c))
     {
         m_columns.erase(c);
@@ -263,6 +275,17 @@ bool NavGrid::canJumpTo(const glm::vec3& feet, const glm::vec3& to)
 
 NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const PathQuery& q)
 {
+    m_searching = true;
+    m_lastColumn = nullptr;
+    struct EndSearch
+    {
+        NavGrid& g;
+        ~EndSearch()
+        {
+            g.m_searching = false;
+            g.m_lastColumn = nullptr;
+        }
+    } endSearch{*this};
     NavPath out;
     ++m_stats.searches;
     const i32 sx = floorToInt(from.x), sz = floorToInt(from.z);
@@ -309,7 +332,9 @@ NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const Path
         unpackNode(key, x, z, h);
         if (f - octile(gx - x, gz - z) > rec.g + 1e-4f) continue; // stale entry
         ++out.expanded;
-        if (x == gx && z == gz && (!goalFloor || std::abs(h - toQ(*goalFloor)) <= stepQ))
+        const bool atGoal = x == gx && z == gz;
+        const bool beside = q.arriveBeside && std::abs(x - gx) + std::abs(z - gz) == 1;
+        if ((atGoal || beside) && (!goalFloor || std::abs(h - toQ(*goalFloor)) <= stepQ))
         {
             reached = true;
             goalKey = key;
@@ -384,7 +409,7 @@ NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const Path
         cells.push_back({static_cast<float>(x) + 0.5f, fromQ(h), static_cast<float>(z) + 0.5f});
     }
     std::reverse(cells.begin(), cells.end());
-    if (reached && !cells.empty())
+    if (reached && !cells.empty() && cells.back().x == static_cast<float>(gx) + 0.5f && cells.back().z == static_cast<float>(gz) + 0.5f)
     {
         cells.back().x = to.x;
         cells.back().z = to.z;

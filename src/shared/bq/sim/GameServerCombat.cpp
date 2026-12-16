@@ -2,6 +2,7 @@
 // death and respawn, training dummies and brutes, and combat replication. See docs/COMBAT.md.
 #include "bq/sim/GameServer.h"
 
+#include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
@@ -504,9 +505,17 @@ void GameServer::tickCombat(double now, u32 tick)
     const double dt = 1.0 / static_cast<double>(std::max<u32>(1, m_cfg.host.tickRate));
     m_tick = tick;
     m_pathBudget = kPathsPerTick;
+    auto lap = Clock::now();
+    auto mark = [&](SimPart part) // the load test's sim split, inside "combat"
+    {
+        const auto t = Clock::now();
+        m_simParts[static_cast<size_t>(part)] += std::chrono::duration<double, std::milli>(t - lap).count();
+        lap = t;
+    };
     if (m_cfg.combatArena && !m_arenaPlaced) placeCombatArena();
     if (tick % 10 == 0) activatePoiSpawners();
     if (tick % 10 == 5) tickWanderers(now);
+    mark(SimPart::CombatSpawning);
     // The day and night clock starts with the first tick; clients hear it now and then.
     if (m_clockAt < 0.0) m_clockAt = now;
     if (now >= m_nextTimeSync)
@@ -535,6 +544,7 @@ void GameServer::tickCombat(double now, u32 tick)
         tickBreath(p, *c, dt);
         if (!c->alive() && c->diedAt >= 0.0 && now - c->diedAt >= kPlayerRespawnSeconds) respawnPlayer(p);
     }
+    mark(SimPart::CombatPlayers);
 
     // Creatures: think and move.
     for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
@@ -542,7 +552,9 @@ void GameServer::tickCombat(double now, u32 tick)
         if (c.statsVersion != c.statuses.version()) refreshCombatStats(c, nullptr);
         const VoxelCollision collision(*realmOf(c).world, &m_content.blockRegistry);
         tickCreature(c, cr, now, collision);
+        ++m_creatureTicks;
     }
+    mark(SimPart::CombatCreatures);
 
     // Statuses: ticks (damage / healing over time) and expiry, for everyone.
     std::vector<StatusTick> ticks;
@@ -587,6 +599,7 @@ void GameServer::tickCombat(double now, u32 tick)
         applyHit(combatantOf(caster) ? caster : net::NetId{0}, id, h);
     }
     flushEndedStatuses(); // onExpire for everything that ended since the last tick
+    mark(SimPart::CombatStatuses);
 
     // Regen, history, dead bodies, respawns.
     std::vector<net::NetId> despawn;

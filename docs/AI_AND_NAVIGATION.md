@@ -32,13 +32,24 @@ is the top of a solid block with at least 1.8 m of free space above it.
 - **A\*** uses the octile heuristic.
   - It is capped by `maxNodes` (2048 for creatures) and `maxRadius` (the leash + 16 m).
   - If the goal can't be reached, it returns the path to the closest cell it found (`partial`).
+  - Creatures search with `arriveBeside`: a cell sharing a side with the goal counts as reaching
+    it. A goal whose own cell is taken (a lamp post or stall on a road node) used to cost a full
+    2048-node search, every time.
+  - The column a search last looked at is kept for that search, since nearly every neighbour is
+    in it.
   - Paths are smoothed by skipping ahead to the farthest waypoint reachable in a straight line,
     checked along the centre line and both shoulders.
 - **Budget:** 24 searches per server tick across all creatures. A creature that misses out keeps
   its old path and tries again next tick.
+- **When to search again:** when the goal moves more than 2 m, when the path is used up, or,
+  once a second, while chasing a target (its goal drifts), while stuck, or with no way yet. A path
+  to a goal that hasn't moved is kept: walkers (wandering mobs, townsfolk) don't search again each
+  second. Before Stage 12 they did, and with 550 creatures around 128 players the budget was spent
+  every tick (5 ms of a 12 ms tick; [LOAD_TESTING.md](LOAD_TESTING.md#reading-the-server-csv)).
 - **No way closer.** When a search finds nothing (or the creature is at the end of a partial
-  path), it stops instead of walking straight at the goal, and searches again at most once a
-  second. Townsfolk give up on such a goal at once rather than after 10 s.
+  path), it stops instead of walking straight at the goal. A chaser searches again at most once a
+  second; a walker (chasing nobody) waits 3 s, since its goal is far or walled off and each such
+  search spends `maxNodes`. Townsfolk give up on such a goal at once rather than after 10 s.
 - **Jumping.** A creature jumps when the next waypoint is a block up, or when it's stuck, but only
   if `NavGrid::canJumpTo` says the cell ahead is a jump edge (a cardinal neighbour 0.5–1 m up, with
   head room). It never hops at a wall, counter or fence it can't clear.

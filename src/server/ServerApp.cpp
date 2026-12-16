@@ -257,6 +257,25 @@ void ServerApp::writeSummary()
         downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
     std::string extra;
     // Stage 6B: the I/O thread never stalls long, memory doesn't creep, and how big the save got.
+    {
+        // Where the simulation step's time goes, steady state, ms per tick, biggest first.
+        std::array<double, sim::kSimPartCount> parts{};
+        for (const auto& s : m_steady)
+            for (size_t i = 0; i < sim::kSimPartCount; ++i) parts[i] += s.simParts[i] / static_cast<double>(m_steady.size());
+        std::vector<size_t> order(sim::kSimPartCount);
+        for (size_t i = 0; i < order.size(); ++i) order[i] = i;
+        std::sort(order.begin(), order.end(), [&](size_t a, size_t b)
+        { return parts[a] > parts[b]; });
+        double creatures = 0.0, paths = 0.0;
+        for (const auto& s : m_steady)
+        {
+            creatures += s.creatures / static_cast<double>(m_steady.size());
+            paths += s.pathSearches / static_cast<double>(m_steady.size());
+        }
+        std::string line = std::format("sim split ({:.0f} creatures, {:.1f} path searches a tick; ms per tick):", creatures, paths);
+        for (size_t i : order) line += std::format(" {} {:.2f}", sim::kSimPartNames[i], parts[i]);
+        extra += line + "\n";
+    }
     if (m_playerSeconds > 0.0)
     {
         // Milestone 13: friend lists, company rosters, mailboxes and /who answers, whole run.

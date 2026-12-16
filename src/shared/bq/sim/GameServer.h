@@ -25,6 +25,7 @@
 #include "bq/worldgen/TownLife.h"
 #include "bq/worldgen/WorldGenerator.h"
 
+#include <array>
 #include <entt/entt.hpp>
 
 #include <filesystem>
@@ -108,6 +109,33 @@ struct GameServerConfig
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
 std::vector<ItemStack> demoStarterKit();
 
+// The simulation step's parts, timed every tick (the load test's "sim split").
+enum class SimPart : u8
+{
+    Messages,
+    World,
+    Movement,
+    WorldGameplay,
+    Water,
+    Combat,
+    Abilities,
+    SocialEconomy,
+    Shifts,
+    Progress,
+    Quests,
+    Scripts,
+    ItemSync,
+    CombatSpawning,
+    CombatPlayers,
+    CombatCreatures,
+    CombatStatuses, // inside Combat (counted there too)
+    Count
+};
+inline constexpr size_t kSimPartCount = static_cast<size_t>(SimPart::Count);
+inline constexpr const char* kSimPartNames[kSimPartCount] = {"messages", "world", "movement", "world_gameplay", "water", "combat",
+    "abilities", "social_economy", "shifts", "progress", "quests", "scripts", "item_sync", "combat:spawning", "combat:players",
+    "combat:creatures", "combat:statuses"};
+
 // One second of server metrics.
 struct ServerSecond
 {
@@ -126,6 +154,9 @@ struct ServerSecond
     double maxOldestUpdate = 0.0;
     double ioMaxMs = 0.0; // the I/O thread's slowest job this second (Stage 6B)
     std::vector<double> tickSamples; // every tick's duration this second (ms)
+    std::array<double, kSimPartCount> simParts{}; // each part's average per tick (ms)
+    double creatures = 0.0;                         // creatures thinking, average per tick
+    double pathSearches = 0.0;                      // A* searches, average per tick
 };
 
 class GameServer
@@ -996,6 +1027,8 @@ private:
     double m_simAcc = 0, m_replAcc = 0, m_streamAcc = 0;
     u64 m_snapshotBytes = 0, m_streamBytesAtSecond = 0;
     u64 m_socialBytes = 0;
+    std::array<double, kSimPartCount> m_simParts{}; // ms this second
+    u64 m_creatureTicks = 0, m_pathSearches = 0;
     double m_secondStart = -1.0;
     net::HostTraffic m_trafficAtSecond;
     double m_knownAcc = 0, m_oldestMax = 0;

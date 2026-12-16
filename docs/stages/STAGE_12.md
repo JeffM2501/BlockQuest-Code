@@ -362,9 +362,8 @@ Results, 128 bots for 120 s, Release, `-Social -Port 27120` (dev machine):
 | tick avg / p99 | 12.30 / 26.66 ms | 12.21 / 25.95 ms | ≤ 10 / ≤ 25 |
 | community | | 100 friends each, a company of 100, 965 letters (957 delivered), 2.1 rosters per bot | |
 
-The community load adds no tick time, but both runs miss the tick targets. The last recorded pass
-was Stage 8 (5.88 ms average); the simulation step is now 6.5 ms of the 12.3. That regression
-came before this stage and is not fixed here.
+The community load adds no tick time, but both runs missed the tick targets. That regression
+came before this stage; it was fixed after milestone 14 ([wrap-up](#milestone-14-wrap-up)).
 
 - **Tests:** `test_community.cpp` on port 27325 (32 players).
 
@@ -391,8 +390,24 @@ own steps. Old saves migrate; old clients are refused with `VersionMismatch`.
 **`play_test.bat`:** its notes mention the mailbox by spawn, the Dev gold button and where the
 registrar and halls are. The server flags are unchanged.
 
-**Not fixed here:** the server tick is about twice as slow as at Stage 8 in the 128-bot load test,
-with or without the community load ([milestone 13](#milestone-13-scale)). It needs its own look.
+**Fixed after: the slow server tick.** The 128-bot load test missed its tick targets
+([milestone 13](#milestone-13-scale)). A new per-part timing of the simulation step (the
+summary's `sim split` line, [LOAD_TESTING.md](../LOAD_TESTING.md#reading-the-server-csv)) put 5 of
+its 6.5 ms in creature path searches: wandering mobs and townsfolk searched again every second
+toward goals that hadn't moved, a goal on a taken cell (a lamp post on a road node) cost a full
+2048-node search, and a walker at the end of a partial path searched again at once. Now a path
+to a goal that hasn't moved is kept, a search may stop beside its goal, and walkers wait 3 s
+after a partial or failed search ([AI_AND_NAVIGATION.md](../AI_AND_NAVIGATION.md#navigation-bqnavnavgrid-adr-0020)).
+Creatures also skip players out of aggro range before looking them up.
+
+| 128 bots, 120 s, Release | tick avg / p99 | sim step |
+|---|---|---|
+| `-Social`, before | 12.30 / 26.66 ms | 6.5 ms |
+| `-Social`, after (two runs) | 9.14 / 21.09 and 9.08 / 18.61 ms | 3.6 ms |
+| `-Combat`, after | 8.81 / 16.98 ms | |
+
+Replication is about 1 ms a tick more than at Stage 8 (more creatures in view: townsfolk,
+wandering mobs), so the margin under 10 ms is about 1 ms.
 
 ## Notes from planning
 

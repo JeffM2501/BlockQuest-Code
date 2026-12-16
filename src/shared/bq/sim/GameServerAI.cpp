@@ -22,6 +22,7 @@ constexpr double kThinkInterval = 0.5;    // Lua onTick
 constexpr double kGuardScanInterval = 0.5; // Stage 11: guards look round for monsters
 constexpr double kStaffWalkSpeed = 2.2;    // Stage 11: staff with no move_speed of their own
 constexpr double kRepathInterval = 1.0;
+constexpr double kWalkerRetry = 3.0; // a walker with a partial or no path searches again this much later
 constexpr float kRepathMove = 2.0f;       // target moved this far from the path's end: new path
 constexpr double kNoProgressLeash = 8.0;  // seconds without getting closer before giving up
 constexpr float kWaypointReach = 0.6f;
@@ -211,20 +212,32 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
         const bool goalMoved = flatDistance(cr.pathGoal, goal) > kRepathMove;
         if (goalMoved) cr.pathFailed = false;
         // A used-up path is searched again at once, unless the last search already found no way
-        // closer: then only once a second (the world may have changed), not every tick.
+        // closer: then only once a second (the world may have changed), not every tick. A path to
+        // a goal that hasn't moved stays good: the once-a-second refresh is for a chase (the goal
+        // drifting less than kRepathMove), a creature that's stuck, or one with no way yet. Before,
+        // every walker (wandering mobs, townsfolk) searched again each second, and with a few
+        // hundred of them the search budget was spent every tick (the 128-player load test).
+        // A walker (chasing nobody) at the end of a partial path waits kWalkerRetry before searching
+        // on from there: its goal is far or walled off, and each such search spends maxNodes.
         const bool usedUp = cr.path.empty() || cr.pathIndex >= cr.path.size();
-        const bool stale = goalMoved || now >= cr.nextRepath || (usedUp && !cr.pathFailed);
+        const bool walker = cr.target == 0;
+        const bool waitRetry = walker && cr.pathPartial && now < cr.nextRepath;
+        const bool refresh = now >= cr.nextRepath && (cr.target != 0 || cr.lastMoved < 0.02f || cr.pathFailed);
+        const bool stale = goalMoved || refresh || (usedUp && !cr.pathFailed && !waitRetry);
         if (stale && m_pathBudget > 0)
         {
             --m_pathBudget;
             nav::PathQuery q;
             q.maxRadius = std::max(48.0f, static_cast<float>(cr.def->leashRadius) + 16.0f);
+            q.arriveBeside = true; // a walker one cell short of its goal is there (kArrive, attack range)
             auto path = navGrid.findPath(pos, goal, q);
+            ++m_pathSearches;
             cr.path = std::move(path.points);
             cr.pathIndex = 0;
             cr.pathGoal = goal;
-            cr.nextRepath = now + kRepathInterval;
             cr.pathFailed = cr.path.empty(); // no route, or already as close as it can get
+            cr.pathPartial = path.partial;
+            cr.nextRepath = now + (walker && (path.partial || cr.pathFailed) ? kWalkerRetry : kRepathInterval);
             if (m_cfg.debugPaths)
             { // Dev overlay: who's walking where
                 net::DebugPath dp{c.id, cr.path};
@@ -325,6 +338,11 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
             float nearest = aggro;
             if (!target)
                 for (const auto& [_, p] : m_players)
+                {
+                    // Out of aggro range is the common case (a few hundred creatures, 128 players):
+                    // skip it before looking the player's combatant up.
+                    const glm::vec3 off = p.sim.state.position - c.position;
+                    if (glm::dot(off, off) > aggro * aggro) continue;
                     if (const Combatant* cand = valid(p.id, aggro))
                     {
                         const float d = glm::length(cand->position - c.position);
@@ -334,6 +352,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
                             target = cand;
                         }
                     }
+                }
             // Guards (Stage 11) also look round for monsters, twice a second; a player Hostile to
             // them, found above, comes first.
             if (!target && def.guard && now >= cr.nextScan)

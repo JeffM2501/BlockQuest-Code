@@ -142,6 +142,13 @@ One row per second:
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 
+The server summary's **sim split** line (Stage 12) says where the simulation step's time goes,
+in ms per tick over the steady state, biggest first: `movement` (players), `world` (loading),
+`combat` (with `combat:creatures`, `combat:players`, `combat:spawning` and `combat:statuses`
+inside it), `quests`, `scripts` and the rest. It also gives the creatures thinking and the A*
+searches per tick. It found the Stage 11-12 slowdown: creatures searching paths again every
+second ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#navigation-bqnavnavgrid-adr-0020)).
+
 Stage 4 adds `-Combat`: the server builds the combat arena plus a ring of 40 dummies and brutes
 (`--combat-arena --arena-creatures 40`, accepted by Release servers too), and bots pick a class,
 walk to the nearest creature, attack and dodge its telegraphs (`--combat`). The bot summary adds a

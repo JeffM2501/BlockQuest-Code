@@ -98,6 +98,7 @@ struct Creature
     glm::vec3 pathGoal{0.0f};
     double nextRepath = 0.0;
     bool pathFailed = false;         // the last search toward pathGoal found no way closer: don't walk into what's in the way
+    bool pathPartial = false;        // the last search ended at the closest reachable cell, not the goal
     bool pathPending = false;        // waiting for this tick's path budget
     double lastCloser = 0.0;         // last time it got closer to its target (leash on no progress)
     float bestDistance = 1e9f;

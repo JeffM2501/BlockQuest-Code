@@ -300,12 +300,21 @@ void GameServer::tick(u64 tickIndex, double now)
         m_trafficAtSecond = m_host.traffic();
     }
     const auto t0 = Clock::now();
+    // The sim split (docs/LOAD_TESTING.md): each part's time this tick, summed per second.
+    auto lap = Clock::now();
+    auto mark = [&](SimPart part)
+    {
+        const auto t = Clock::now();
+        m_simParts[static_cast<size_t>(part)] += std::chrono::duration<double, std::milli>(t - lap).count();
+        lap = t;
+    };
     if (m_timersRelative)
     { // timers loaded from disk count from now
         for (auto& t : m_realms.at(kOverworld)->timers) t.at += now;
         m_timersRelative = false;
     }
     handleMessages(now);
+    mark(SimPart::Messages);
 
     // ---- world: keep the simulation radius around every player loaded ---------------------------
     const i32 sr = m_content.config.network.simRadius;
@@ -326,6 +335,7 @@ void GameServer::tick(u64 tickIndex, double now)
         }
     }
     for (auto& [_, r] : m_realms) r->world->update(now);
+    mark(SimPart::World);
 
     // ---- simulation ---------------------------------------------------------------------------
     for (auto& [_, p] : m_players)
@@ -357,26 +367,37 @@ void GameServer::tick(u64 tickIndex, double now)
             m_host.send(p.clientId, net::Channel::Control, net::encode(net::ServerCorrection{s.position, p.sim.lastAppliedSeq()}));
         }
     }
+    mark(SimPart::Movement);
     // ---- gameplay: gathering / timers, events -> Lua, then inventory / stats / appearance sync ---
     tickWorldGameplay(now);
+    mark(SimPart::WorldGameplay);
     tickWater(tickIndex);
+    mark(SimPart::Water);
     tickCombat(now, static_cast<u32>(tickIndex));
+    mark(SimPart::Combat);
     tickAbilities(now);
     tickDungeons(now);
+    mark(SimPart::Abilities);
     tickSocial(now);
     tickEconomy(now);
+    mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts
+    mark(SimPart::Shifts);
     tickBank();
     tickVaults();
     tickCaravans();
     tickSkills();
     tickReputation();
     tickExploration(now);
+    mark(SimPart::Progress);
     tickQuests(now);
     tickConsumables(now);
+    mark(SimPart::Quests);
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
+    mark(SimPart::Scripts);
     for (auto& [_, p] : m_players) syncPlayerItems(p);
+    mark(SimPart::ItemSync);
     const auto t1 = Clock::now();
 
     // ---- replication --------------------------------------------------------------------------
@@ -535,6 +556,12 @@ void GameServer::tick(u64 tickIndex, double now)
         s.maxOldestUpdate = m_oldestMax;
         s.ioMaxMs = m_io ? m_io->takeMaxJobMs() : 0.0;
         s.tickSamples = m_tickMs;
+        for (size_t i = 0; i < kSimPartCount; ++i) s.simParts[i] = sorted.empty() ? 0.0 : m_simParts[i] / static_cast<double>(sorted.size());
+        m_simParts.fill(0.0);
+        s.creatures = sorted.empty() ? 0.0 : static_cast<double>(m_creatureTicks) / static_cast<double>(sorted.size());
+        m_creatureTicks = 0;
+        s.pathSearches = sorted.empty() ? 0.0 : static_cast<double>(m_pathSearches) / static_cast<double>(sorted.size());
+        m_pathSearches = 0;
         m_seconds.push_back(std::move(s));
 
         m_tickMs.clear();

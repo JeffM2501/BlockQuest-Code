@@ -68,6 +68,10 @@ struct PathQuery
     u32 maxNodes = 2048;     // A* expansion cap
     float maxRadius = 64.0f; // nodes further than this (x/z) from the start are ignored
     bool allowPartial = true;
+    // A cell beside the goal (sharing a side) counts as reaching it. When the goal's own cell is
+    // taken (a lamp post or a stall on a road node), an exact search can't end until it has spent
+    // maxNodes; this one stops beside it.
+    bool arriveBeside = false;
 };
 
 struct NavPath
@@ -130,6 +134,7 @@ private:
     };
     const Cell* cell(i32 x, i32 z);
     const Column* column(ColumnCoord c);
+    const Column* lookUpColumn(ColumnCoord c); // without the search's last-column cache
     void build(ColumnCoord c, Column& out) const;
 
     const NavSource& m_source;
@@ -137,6 +142,12 @@ private:
     NavConfig m_cfg;
     std::unordered_map<ColumnCoord, std::unique_ptr<Column>, ColumnCoordHash> m_columns;
     NavStats m_stats;
+    // During one findPath the world can't change, so the column last looked up is kept: nearly
+    // every neighbour is in the same 16x16 column, and each lookup otherwise asks the world twice
+    // and the cache once (the 128-player load test spent most of its creature time here).
+    bool m_searching = false;
+    ColumnCoord m_lastCoord{};
+    const Column* m_lastColumn = nullptr;
 };
 
 } // namespace bq::nav
