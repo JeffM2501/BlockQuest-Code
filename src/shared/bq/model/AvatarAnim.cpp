@@ -30,6 +30,25 @@ std::string_view clipRoleName(ClipRole r)
     return "";
 }
 
+std::string_view gatherClipForSkill(std::string_view skill)
+{
+    if (skill == "mining") return "gather_mine";
+    if (skill == "woodcutting") return "gather_chop";
+    if (skill == "foraging") return "gather_forage";
+    return "interact";
+}
+
+std::string_view craftClipForSkill(std::string_view skill)
+{
+    if (skill == "smithing") return "craft_smith";
+    if (skill == "carpentry") return "craft_carpentry";
+    if (skill == "tailoring") return "craft_tailor";
+    if (skill == "enchanting") return "craft_enchant";
+    if (skill == "cooking") return "craft_cook";
+    if (skill == "alchemy") return "craft_alchemy";
+    return "interact";
+}
+
 const Clip* ClipSet::find(std::string_view name) const
 {
     auto it = named.find(std::string(name));
@@ -153,6 +172,7 @@ void AvatarAnimator::setModel(const Model* model, const ClipSet* clips, const Lo
     m_baseClip = nullptr;
     m_pending = 1e9f;
     m_actionLeft = 0.0f;
+    m_loopAction = nullptr;
     m_climbCornerLeft = 0.0f;
     m_climbCornerRight = false;
     m_climbCornerOut = false;
@@ -260,13 +280,35 @@ void AvatarAnimator::action(ClipRole role, float seconds, const Clip* clip)
     if (!clip) clip = clipFor(role);
     if (!clip) return;
     const float speed = seconds > 0.0f ? fitSpeed(*clip, seconds, role == ClipRole::Cast ? "cast_release" : "hit") : 1.0f;
+    m_loopAction = nullptr;
     m_anim.playLayer(clip, layerMask(), 0.08f, speed);
     m_actionLeft = clip->length / speed;
 }
 
+void AvatarAnimator::setLoopAction(const Clip* clip, float fade)
+{
+    if (!m_model || m_base == ClipRole::Death || m_base == ClipRole::Dodge)
+    {
+        m_loopAction = nullptr;
+        return;
+    }
+    if (clip == m_loopAction) return;
+    if (clip)
+    {
+        m_anim.playLayer(clip, layerMask(), fade, 1.0f);
+        m_loopAction = clip;
+        m_actionLeft = 0.0f;
+    }
+    else
+    {
+        if (m_anim.layerClip() == m_loopAction) m_anim.stopLayer(fade);
+        m_loopAction = nullptr;
+    }
+}
+
 void AvatarAnimator::hit()
 {
-    if (!m_model || m_base == ClipRole::Death || m_actionLeft > 0.0f) return;
+    if (!m_model || m_base == ClipRole::Death || m_actionLeft > 0.0f || m_loopAction) return;
     if (const Clip* c = clipFor(ClipRole::Hit)) m_anim.playLayer(c, layerMask(), 0.05f, 1.0f);
 }
 
@@ -294,6 +336,7 @@ bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance, std
         {
             m_anim.stopLayer(0.1f);
             m_actionLeft = 0.0f;
+            m_loopAction = nullptr;
         }
         m_base = b.role;
         m_baseClip = c;

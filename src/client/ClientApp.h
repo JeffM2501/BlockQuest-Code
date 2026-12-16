@@ -153,6 +153,10 @@ private:
     void appendFirstPerson(FrameView& view);
     // A cast / attack seen on the wire starts the matching clip on the caster.
     void animateCast(const net::CastEvent& e, const AbilityDef* a);
+    // Plays a one-shot crafting clip on our own body (first- and third-person).
+    void animateCraft(std::string_view clipName);
+    // Keeps our own body's looping gather clip in sync with m_game.gather.
+    void updateSelfGatherAnim(EntityAnim& ea);
     // A slot picture drawn from the parts' models, in their materials: the UI image's name, or
     // "" when no part has a model (the slot shows its glyph).
     std::string modelIcon(const std::string& key, std::span<const std::pair<const PartDef*, const MaterialDef*>> parts);
@@ -527,6 +531,7 @@ private:
         std::map<std::string, std::set<std::string>> addIns; // Stage 10: add-ins chosen per recipe in the crafting window
         std::vector<int> assembleSlots;
         int selectedGear = -1, selectedRune = -1;
+        std::unordered_map<u32, std::string> pendingCraftAnim; // ActionResult requestId -> clip name to play on success
         double nextStationScan = 0.0;
         std::vector<std::string> nearbyStations;
         // Stage 4 combat.

@@ -58,6 +58,7 @@ void ClientApp::beginOnlineSession()
     m_game.haveInventory = false;
     m_game.appearances.clear();
     m_game.gather.reset();
+    m_game.pendingCraftAnim.clear();
     m_game.bar.reset();
     m_game.armedItem.clear();
     m_game.gate.reset();
@@ -324,6 +325,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const u32 color = sim::playerColorFor(m_playerName);
         if (EntityAnim* ea = entityAnim(0, selfModel, kDefaultClips))
         {
+            updateSelfGatherAnim(*ea);
             animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing, m_player.climbDir);
             const float bodyYaw = m_player.climbing ? ea->climbYaw : m_yaw; // climbers face the wall (smoothly around corners)
             if (drawSelf)

@@ -385,6 +385,34 @@ void ClientApp::animateCast(const net::CastEvent& e, const AbilityDef* a)
         anim.action(role, a->kind == AbilityKind::GroundAoe ? static_cast<float>(std::max(0.0, a->delay)) : 0.0f, own);
 }
 
+void ClientApp::animateCraft(std::string_view clipName)
+{
+    auto it = m_entityAnims.find(0);
+    if (it == m_entityAnims.end() || !it->second.anim.model() || !m_models) return;
+    const model::ClipSet* set = m_models->clips(it->second.modelId);
+    if (!set) return;
+    const model::Clip* clip = set->find(clipName);
+    if (!clip) clip = set->find("interact");
+    if (clip) it->second.anim.action(model::ClipRole::Cast, 0.0f, clip);
+}
+
+void ClientApp::updateSelfGatherAnim(EntityAnim& ea)
+{
+    const model::Clip* clip = nullptr;
+    if (m_game.gather && m_game.gather->state == net::GatherState::Active && m_world && m_models)
+    {
+        const Voxel v = m_world->voxelAt(m_game.gather->x, m_game.gather->y, m_game.gather->z);
+        if (!v.isEmpty())
+            if (const auto& g = m_content.blockRegistry.def(v.material()).gather)
+                if (const model::ClipSet* set = m_models->clips(ea.modelId))
+                {
+                    clip = set->find(model::gatherClipForSkill(g->skill));
+                    if (!clip) clip = set->find("interact");
+                }
+    }
+    ea.anim.setLoopAction(clip);
+}
+
 std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pair<const PartDef*, const MaterialDef*>> parts)
 {
     if (!m_useModels) return {};

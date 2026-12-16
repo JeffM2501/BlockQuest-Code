@@ -206,9 +206,10 @@ void ClientApp::updateCraftingUi()
             auto foot = uih::row(10);
             std::vector<std::string> strs{r.id};
             strs.insert(strs.end(), chosen.begin(), chosen.end());
-            auto craft = uih::button("Craft", [this, strs]
+            auto craft = uih::button("Craft", [this, strs, skill = r.skill]
             {
-                sendAction(net::ActionKind::Refine, {}, strs);
+                if (const u32 req = sendAction(net::ActionKind::Refine, {}, strs))
+                    m_game.pendingCraftAnim[req] = std::string(model::craftClipForSkill(skill));
             });
             craft->enabled = ok;
             foot->add(std::move(craft));
@@ -258,9 +259,11 @@ void ClientApp::updateCraftingUi()
                 skilled = needSkill(*detail, s->id, need);
                 if (const std::string x = xpText(s->id, sdb.partXpPerTier() * static_cast<u32>(std::max(1, mat->tier)), need); !x.empty()) detail->add(uih::label(x, "small"));
             }
-            auto craft = uih::button("Craft part", [this, p = part->id, m = mat->id]
+            const SkillDef* partSkill = sdb.partSkill(nameOf(mat->category));
+            auto craft = uih::button("Craft part", [this, p = part->id, m = mat->id, skill = partSkill ? partSkill->id : std::string("carpentry")]
             {
-                sendAction(net::ActionKind::CraftPart, {}, {p, m});
+                if (const u32 req = sendAction(net::ActionKind::CraftPart, {}, {p, m}))
+                    m_game.pendingCraftAnim[req] = std::string(model::craftClipForSkill(skill));
             });
             craft->enabled = have && skilled && stationNearby("workbench");
             detail->add(std::move(craft));
@@ -329,7 +332,8 @@ void ClientApp::updateCraftingUi()
             for (const auto& l : stats) detail->add(uih::label(l, "small"));
             auto go = uih::button("Assemble", [this, id = gd->id]
             {
-                sendAction(net::ActionKind::Assemble, m_game.assembleSlots, {id});
+                if (const u32 req = sendAction(net::ActionKind::Assemble, m_game.assembleSlots, {id}))
+                    m_game.pendingCraftAnim[req] = std::string(model::craftClipForSkill("carpentry"));
             });
             go->enabled = ok;
             detail->add(std::move(go));
@@ -367,7 +371,8 @@ void ClientApp::updateCraftingUi()
                     if (const std::string x = xpText(award.skill, award.xp, need); !x.empty()) detail->add(uih::label(x, "small"));
                     auto up = uih::button("Upgrade", [this, ref = m_game.selectedGear]
                     {
-                        sendAction(net::ActionKind::Upgrade, {ref});
+                        if (const u32 req = sendAction(net::ActionKind::Upgrade, {ref}))
+                            m_game.pendingCraftAnim[req] = std::string(model::craftClipForSkill("smithing"));
                     });
                     up->enabled = have && skilled && stationNearby("forge");
                     detail->add(std::move(up));
@@ -391,7 +396,8 @@ void ClientApp::updateCraftingUi()
             if (!any) detail->add(uih::wrapped("No runes (craft them at a runeforge, or find them in chests).", 320, "small"));
             auto apply = uih::button("Apply rune", [this]
             {
-                sendAction(net::ActionKind::Affix, {m_game.selectedGear, m_game.selectedRune});
+                if (const u32 req = sendAction(net::ActionKind::Affix, {m_game.selectedGear, m_game.selectedRune}))
+                    m_game.pendingCraftAnim[req] = std::string(model::craftClipForSkill("enchanting"));
             });
             apply->enabled = g && Inventory::isBag(m_game.selectedRune) && stationNearby("runeforge");
             detail->add(std::move(apply));

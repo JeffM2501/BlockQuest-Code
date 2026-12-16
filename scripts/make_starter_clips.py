@@ -195,6 +195,193 @@ def humanoid_clips():
             "hips": rp((0, 0, 0), (0, 0, 0.06)), "torso": r(6, -4 * s, 0), "head": r(-15)})
     c["climb"] = clip("climb", 1.0, True, [
         (0.0, climb_pose(0)), (0.5, climb_pose(1)), (1.0, climb_pose(0))])
+
+    # ---- gathering clips (looping while harvesting a resource node) -----------------------------
+    # Mining: overhead pickaxe swing striking forward/downward into rock or ore.
+    mine_ready = merge(arm("r", 70, 50, 12), arm("l", 55, 55, -14), {
+        "torso": r(-8, -10, 0), "head": r(-6, 8, 0),
+        "hips": rp((0, -6, 0), (0, -0.04, 0)),
+        "upper_leg_l": r(16), "lower_leg_l": r(-22), "foot_l": r(6),
+        "upper_leg_r": r(-10), "lower_leg_r": r(-14), "foot_r": r(10)})
+    mine_back = merge(arm("r", 155, 35, 18), arm("l", 125, 45, -10), {
+        "torso": r(12, -20, 0), "head": r(6, 14, 0),
+        "hips": rp((0, -10, 0), (0, 0.01, 0)),
+        "upper_leg_l": r(10), "lower_leg_l": r(-12), "foot_l": r(2),
+        "upper_leg_r": r(-14), "lower_leg_r": r(-16), "foot_r": r(14)})
+    mine_hit = merge(arm("r", 52, 12, -6), arm("l", 48, 28, -12), {
+        "torso": r(-24, 16, 0), "head": r(-12, -10, 0),
+        "hips": rp((0, 8, 0), (0, -0.09, 0)),
+        "upper_leg_l": r(28), "lower_leg_l": r(-40), "foot_l": r(12),
+        "upper_leg_r": r(-12), "lower_leg_r": r(-20), "foot_r": r(16)})
+    c["gather_mine"] = clip("gather_mine", 1.0, True, [
+        (0.0, mine_ready),
+        (0.28, mine_back, "cubic"),
+        (0.50, mine_hit),
+        (0.62, mine_hit),
+        (1.0, mine_ready),
+    ], events=[(0.50, "hit", "")])
+
+    # Woodcutting: diagonal/horizontal axe chop across the torso into a tree trunk.
+    chop_ready = merge(arm("r", 65, 45, 22), arm("l", 60, 50, -18), {
+        "torso": r(-6, -14, 0), "head": r(-4, 10, 0),
+        "hips": rp((0, -8, 0), (0, -0.03, 0)),
+        "upper_leg_l": r(18), "lower_leg_l": r(-20), "foot_l": r(4),
+        "upper_leg_r": r(-12), "lower_leg_r": r(-14), "foot_r": r(12)})
+    chop_windup = merge(arm("r", 88, 42, 54), arm("l", 76, 54, -24), {
+        "torso": r(4, -38, 0), "head": r(0, 28, 0),
+        "hips": rp((0, -16, 0), (0, -0.02, 0)),
+        "upper_leg_l": r(14), "lower_leg_l": r(-16), "foot_l": r(4),
+        "upper_leg_r": r(-16), "lower_leg_r": r(-22), "foot_r": r(16)})
+    chop_hit = merge(arm("r", 78, 14, -22), arm("l", 68, 24, 18), {
+        "torso": r(-12, 32, 0), "head": r(-4, -22, 0),
+        "hips": rp((0, 14, 0), (0, -0.06, 0)),
+        "upper_leg_l": r(26), "lower_leg_l": r(-36), "foot_l": r(10),
+        "upper_leg_r": r(-10), "lower_leg_r": r(-16), "foot_r": r(14)})
+    c["gather_chop"] = clip("gather_chop", 1.0, True, [
+        (0.0, chop_ready),
+        (0.30, chop_windup, "cubic"),
+        (0.50, chop_hit),
+        (0.62, chop_hit),
+        (1.0, chop_ready),
+    ], events=[(0.50, "hit", "")])
+
+    # Foraging: stooped gathering motion reaching down to pluck herbs, flax, or scoop clay.
+    forage_base = {
+        "hips": rp((0, 0, 0), (0, -0.22, 0)),
+        "upper_leg_l": r(46), "lower_leg_l": r(-72), "foot_l": r(26),
+        "upper_leg_r": r(40), "lower_leg_r": r(-66), "foot_r": r(26),
+        "torso": r(-32, 0, 0), "head": r(-14, 0, 0),
+    }
+    forage_mid = merge(forage_base, arm("r", 72, 24, 6, False), arm("l", 72, 24, 6, False))
+    forage_pluck_r = merge(forage_base, arm("r", 90, 14, -4, False), arm("l", 56, 48, 10, False), {
+        "hips": rp((0, 6, 0), (0, -0.25, 0)), "torso": r(-36, 8, 0), "head": r(-16, -6, 0)})
+    forage_pluck_l = merge(forage_base, arm("r", 44, 68, 12, False), arm("l", 90, 14, -4, False), {
+        "hips": rp((0, -6, 0), (0, -0.25, 0)), "torso": r(-36, -8, 0), "head": r(-16, 6, 0)})
+    forage_tuck = merge(forage_base, arm("r", 48, 62, 6, False), arm("l", 48, 62, 6, False), {
+        "hips": rp((0, 0, 0), (0, -0.20, 0)), "torso": r(-26, 0, 0), "head": r(-10, 0, 0)})
+    c["gather_forage"] = clip("gather_forage", 1.2, True, [
+        (0.0, forage_mid),
+        (0.32, forage_pluck_r),
+        (0.60, forage_pluck_l),
+        (0.92, forage_tuck),
+        (1.2, forage_mid),
+    ])
+
+    # ---- crafting clips (one-shot actions at stations or by hand) -------------------------------
+    # Smithing: rhythmic anvil hammering with right hand while left hand steadies tongs.
+    smith_stance = {
+        "hips": rp((0, -6, 0), (0, -0.04, 0)),
+        "upper_leg_l": r(14), "lower_leg_l": r(-18), "foot_l": r(4),
+        "upper_leg_r": r(-8), "lower_leg_r": r(-12), "foot_r": r(8),
+        "torso": r(-14, -6, 0), "head": r(-14, 4, 0),
+    }
+    smith_raise = merge(smith_stance, arm("r", 136, 42, 12), arm("l", 52, 56, -6), {
+        "torso": r(-6, -12, 0), "head": r(-10, 8, 0)})
+    smith_strike = merge(smith_stance, arm("r", 58, 22, -4), arm("l", 54, 54, -6), {
+        "torso": r(-18, 6, 0), "head": r(-16, -4, 0),
+        "hips": rp((0, 4, 0), (0, -0.06, 0))})
+    c["craft_smith"] = clip("craft_smith", 1.0, False, [
+        (0.0, IDLE_ARMS),
+        (0.18, smith_raise, "cubic"),
+        (0.32, smith_strike),
+        (0.56, smith_raise, "cubic"),
+        (0.72, smith_strike),
+        (1.0, IDLE_ARMS),
+    ], events=[(0.32, "hit", ""), (0.72, "hit", "")])
+
+    # Carpentry: sawing / planing wood back and forth on a workbench.
+    carp_base = {
+        "hips": rp((0, -10, 0), (0, -0.05, 0)),
+        "upper_leg_l": r(18), "lower_leg_l": r(-22), "foot_l": r(4),
+        "upper_leg_r": r(-10), "lower_leg_r": r(-14), "foot_r": r(10),
+        "head": r(-16, 10, 0),
+    }
+    carp_push = merge(carp_base, arm("r", 86, 14, 4), arm("l", 62, 30, -8, False), {
+        "torso": r(-22, 6, 0)})
+    carp_pull = merge(carp_base, arm("r", 26, 80, 10), arm("l", 62, 30, -8, False), {
+        "torso": r(-12, -16, 0)})
+    c["craft_carpentry"] = clip("craft_carpentry", 1.1, False, [
+        (0.0, IDLE_ARMS),
+        (0.22, carp_push),
+        (0.46, carp_pull),
+        (0.70, carp_push),
+        (0.90, carp_pull),
+        (1.1, IDLE_ARMS),
+    ])
+
+    # Tailoring: stitching fabric or leather, left hand holding work and right drawing thread out.
+    tailor_base = {
+        "torso": r(-12, 0, 0), "head": r(-16, 0, 0),
+        "hips": rp((0, 0, 0), (0, -0.02, 0)),
+    }
+    tailor_in = merge(tailor_base, arm("r", 58, 62, -6, False), arm("l", 56, 64, -8, False))
+    tailor_out = merge(tailor_base, arm("r", 82, 34, 38, False), arm("l", 56, 64, -8, False), {
+        "torso": r(-10, -8, 0), "head": r(-14, -6, 0)})
+    c["craft_tailor"] = clip("craft_tailor", 1.1, False, [
+        (0.0, IDLE_ARMS),
+        (0.20, tailor_in),
+        (0.44, tailor_out),
+        (0.68, tailor_in),
+        (0.90, tailor_out),
+        (1.1, IDLE_ARMS),
+    ])
+
+    # Enchanting: weaving arcane energy with both hands and imbuing a rune at the runeforge.
+    ench_gather = merge(arm("r", 76, 62, 30, False), arm("l", 76, 62, 30, False), {
+        "torso": r(6, 0, 0), "head": r(4, 0, 0), "hips": rp((0, 0, 0), (0, 0.01, 0))})
+    ench_weave = merge(arm("r", 104, 34, 14, False), arm("l", 104, 34, 14, False), {
+        "torso": r(10, 0, 0), "head": r(6, 0, 0), "hips": rp((0, 0, 0), (0, 0.02, 0))})
+    ench_imbue = merge(arm("r", 78, 12, 6, False), arm("l", 78, 12, 6, False), {
+        "torso": r(-14, 0, 0), "head": r(-10, 0, 0), "hips": rp((0, 0, 0), (0, -0.04, 0))})
+    c["craft_enchant"] = clip("craft_enchant", 1.2, False, [
+        (0.0, IDLE_ARMS),
+        (0.28, ench_gather),
+        (0.54, ench_weave, "cubic"),
+        (0.72, ench_imbue),
+        (0.90, ench_imbue),
+        (1.2, IDLE_ARMS),
+    ], events=[(0.72, "cast_release", "")])
+
+    # Cooking: leaning over a campfire and stirring in smooth circular motions.
+    cook_base = {
+        "hips": rp((0, 0, 0), (0, -0.09, 0)),
+        "upper_leg_l": r(22), "lower_leg_l": r(-32), "foot_l": r(10),
+        "upper_leg_r": r(18), "lower_leg_r": r(-28), "foot_r": r(10),
+        "torso": r(-18, 0, 0), "head": r(-16, 0, 0),
+    }
+    cook_left = merge(cook_base, arm("r", 72, 42, -12), arm("l", 38, 52, 10, False), {
+        "torso": r(-18, 8, 0)})
+    cook_fwd = merge(cook_base, arm("r", 84, 30, 8), arm("l", 38, 52, 10, False), {
+        "torso": r(-20, 0, 0)})
+    cook_right = merge(cook_base, arm("r", 68, 48, 24), arm("l", 38, 52, 10, False), {
+        "torso": r(-18, -8, 0)})
+    c["craft_cook"] = clip("craft_cook", 1.1, False, [
+        (0.0, IDLE_ARMS),
+        (0.22, cook_left),
+        (0.44, cook_fwd),
+        (0.66, cook_right),
+        (0.88, cook_left),
+        (1.1, IDLE_ARMS),
+    ])
+
+    # Alchemy: holding a flask in the left hand, pouring a reagent with the right, then swirling.
+    alch_base = {
+        "torso": r(-10, 0, 0), "head": r(-14, 0, 0),
+        "hips": rp((0, 0, 0), (0, -0.02, 0)),
+    }
+    alch_lift = merge(alch_base, arm("r", 88, 52, 14), arm("l", 58, 66, -6))
+    alch_pour = merge(alch_base, {"upper_arm_r": r(86, 0, 4), "lower_arm_r": r(58, 0, -28), "hand_r": r(-110, 0, -45)},
+                      arm("l", 58, 66, -6), {"torso": r(-12, 4, 0)})
+    alch_swirl = merge(alch_base, arm("r", 64, 58, 12), arm("l", 64, 62, 8), {
+        "torso": r(-8, -6, 0)})
+    c["craft_alchemy"] = clip("craft_alchemy", 1.2, False, [
+        (0.0, IDLE_ARMS),
+        (0.26, alch_lift),
+        (0.52, alch_pour),
+        (0.76, alch_pour),
+        (0.96, alch_swirl),
+        (1.2, IDLE_ARMS),
+    ])
     return c
 
 

@@ -463,3 +463,64 @@ TEST_CASE("Model icons: a flat plane with an alpha-cutout texture renders cleanl
         CHECK(red < static_cast<size_t>(kSize * kSize / 2));
     }
 }
+
+TEST_CASE("Gather and craft clips: every skill resolves to a bound humanoid clip and loops/stops cleanly")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}, nullptr, vfs::AssetMode::Loose));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    ModelLibrary lib(assets.vfs);
+    const Model* player = lib.model("humanoid");
+    const ClipSet* set = lib.clips("humanoid");
+    REQUIRE(player);
+    REQUIRE(set);
+
+    CHECK(gatherClipForSkill("mining") == "gather_mine");
+    CHECK(gatherClipForSkill("woodcutting") == "gather_chop");
+    CHECK(gatherClipForSkill("foraging") == "gather_forage");
+    CHECK(craftClipForSkill("smithing") == "craft_smith");
+    CHECK(craftClipForSkill("carpentry") == "craft_carpentry");
+    CHECK(craftClipForSkill("tailoring") == "craft_tailor");
+    CHECK(craftClipForSkill("enchanting") == "craft_enchant");
+    CHECK(craftClipForSkill("cooking") == "craft_cook");
+    CHECK(craftClipForSkill("alchemy") == "craft_alchemy");
+
+    for (const auto& s : content->skills.skills())
+    {
+        const bool isGather = s.kind == "gathering";
+        const std::string_view clipName = isGather ? gatherClipForSkill(s.id) : craftClipForSkill(s.id);
+        INFO(s.id << " -> " << clipName);
+        const Clip* c = set->find(clipName);
+        REQUIRE(c);
+        CHECK(c->loop == isGather);
+        const ClipBinding b = bindClip(*c, *player);
+        CHECK(b.missing.empty());
+        CHECK(b.trackNode.size() > 0);
+    }
+
+    // Looping gather action keeps playing while held, doesn't restart each frame, and fades out when cleared.
+    AvatarAnimator a;
+    a.setModel(player, set);
+    AvatarInput in;
+    const Clip* mine = set->find("gather_mine");
+    REQUIRE(mine);
+    a.update(0.0f, in);
+    a.setLoopAction(mine);
+    std::vector<Animator::Fired> fired;
+    for (int i = 0; i < 90; ++i) // 1.5s -> passes the 0.5s hit event and wraps past 1.0s
+    {
+        a.setLoopAction(mine); // idempotent per-frame call
+        a.update(1.0f / 60.0f, in, 0.0f, &fired);
+    }
+    CHECK(a.animator().layerClip() == mine);
+    CHECK(a.animator().layerWeight() == doctest::Approx(1.0f));
+    const bool sawHit = std::any_of(fired.begin(), fired.end(), [](const Animator::Fired& f)
+    { return f.layer && f.event && f.event->name == "hit"; });
+    CHECK(sawHit);
+
+    a.setLoopAction(nullptr);
+    for (int i = 0; i < 20; ++i) a.update(1.0f / 60.0f, in);
+    CHECK(a.animator().layerClip() == nullptr);
+}

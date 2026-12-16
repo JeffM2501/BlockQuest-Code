@@ -24,6 +24,9 @@ namespace bq::model
 enum class ClipRole : u8 { Idle, Walk, Run, Jump, Attack, Shoot, Cast, Block, Dodge, Hit, Death, Climb, Count };
 inline constexpr size_t kClipRoleCount = static_cast<size_t>(ClipRole::Count);
 std::string_view clipRoleName(ClipRole r);
+// Standard clip names for gathering and crafting skills (assets/data/skills/skills.json).
+std::string_view gatherClipForSkill(std::string_view skill);
+std::string_view craftClipForSkill(std::string_view skill);
 
 // The clips one model plays: by name (the first folder that has a name wins) and by role.
 struct ClipSet
@@ -105,6 +108,8 @@ public:
     // Attack, shoot or cast: `seconds` > 0 fits the clip to that time (wind-up, cast time);
     // `clip` overrides the role's clip (an ability's own `anim`).
     void action(ClipRole role, float seconds = 0.0f, const Clip* clip = nullptr);
+    // Looping action on the layer (e.g. gathering): keeps playing while set, fades out when null.
+    void setLoopAction(const Clip* clip, float fade = 0.12f);
     // Took a hit: the hit clip on the layer, unless an action is playing there.
     void hit();
     // Climber sidestepped around a 90-degree corner: plays the corner transition clip briefly.
@@ -135,6 +140,7 @@ private:
     const Clip* m_baseClip = nullptr;
     float m_pending = 1e9f; // time not yet applied to the pose (the first update samples at once)
     float m_actionLeft = 0.0f;
+    const Clip* m_loopAction = nullptr;
     float m_climbCornerLeft = 0.0f;
     bool m_climbCornerRight = false;
     bool m_climbCornerOut = false;

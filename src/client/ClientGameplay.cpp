@@ -121,6 +121,12 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
                     if (r->ok) onMailSent();
                     else m_game.mailSendRequest = 0;
                 }
+                if (auto it = m_game.pendingCraftAnim.find(r->requestId); it != m_game.pendingCraftAnim.end())
+                {
+                    std::string clip = std::move(it->second);
+                    m_game.pendingCraftAnim.erase(it);
+                    if (r->ok) animateCraft(clip);
+                }
                 if (!r->ok) toast(r->message.empty() ? "Can't do that" : r->message, true);
                 else if (!r->message.empty()) toast(r->message);
             }
