@@ -97,6 +97,9 @@ struct GameServerConfig
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
     bool devVendors = false;    // Dev / play tests: a trader, a shrine keeper and a banker a few metres from world spawn
+    // Stage 12 milestone 13 load test (--community-load): players join one company as they log in,
+    // up to its size, and letters go from anywhere (docs/LOAD_TESTING.md).
+    bool communityLoad = false;
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
@@ -117,6 +120,7 @@ struct ServerSecond
     u64 wireSent = 0, wireReceived = 0;   // bytes this second (ENet: payload + protocol headers)
     u64 datagramsSent = 0, datagramsReceived = 0;
     u64 snapshotBytes = 0, streamBytes = 0;
+    u64 socialBytes = 0; // milestone 13: friend lists, company rosters, mailboxes and /who answers
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -156,6 +160,8 @@ public:
 
     // Metrics: completed seconds since the last call.
     std::vector<ServerSecond> takeSeconds();
+    // Milestone 13: the answer when a player's invites and letters are spent for now.
+    static constexpr const char* kSlowDown = "You're sending those too fast: wait a moment";
 
     // Test/debug access.
     struct PlayerInfo { u32 clientId; net::NetId id; glm::vec3 position; u32 lastInput; };
@@ -318,6 +324,12 @@ private:
         double whoAt = -1e9;          // the last WhoQuery answered (one a second)
         bool mailDirty = true;        // Stage 12: MailState to send (at join, when a letter arrives or changes)
         bool companyDirty = true;     // Stage 12: CompanyState to send
+        // Milestone 13: a friend or company member came or went. Their lists go out at most every
+        // kPresenceInterval, so a login burst in a big company sends each roster once, not once per login.
+        bool friendsStale = false, companyStale = false;
+        double presenceAt = -1e9;     // when a stale list last went out
+        double socialTokens = -1.0;   // milestone 13: invites and letters left to send now (< 0: a full allowance)
+        double socialAt = 0.0;        // when they were last counted
         net::NetId registrar = 0;     // the registrar whose charter form is open (0: none)
         net::NetId hallClerk = 0;     // milestone 9: the Hall Clerk whose ledger is open (0: none)
         std::string hallKey;          // and the hall it is for (the clerk's post, "x,y,z")
@@ -458,6 +470,10 @@ private:
     void systemChat(Player& to, const std::string& text) { sendChat(to, net::ChatChannel::System, {}, text); }
     net::ActionResult runSocialAction(Player& p, const net::PlayerAction& a);
     Player* playerByName(std::string_view name);
+    // Milestone 13: invites and letters draw on an allowance that refills; false when it's spent.
+    bool socialAllowance(Player& p);
+    void placeDevVendors(); // --dev-vendors, once
+    void loadTestJoin(Player& p); // --community-load: into the load test's company, if there's room
     // Stage 12: does `who` ignore this account? (docs/SOCIAL.md#friends-and-ignore)
     static bool ignoring(const Player& who, std::string_view account);
     std::string displayNameOf(std::string_view account) const; // an account's name as first typed
@@ -834,6 +850,7 @@ private:
     PlayerSimConfig m_simCfg;
     std::unordered_map<u32, Player> m_players; // by clientId
     std::unordered_map<net::NetId, u32> m_byEntity;
+    std::unordered_map<std::string, u32> m_byAccount; // milestone 13: online players by folded account
     net::NetId m_nextEntity = 1;
     u32 m_joinCount = 0;
     bool m_editsApplied = false;
@@ -977,6 +994,7 @@ private:
     std::vector<double> m_tickMs;
     double m_simAcc = 0, m_replAcc = 0, m_streamAcc = 0;
     u64 m_snapshotBytes = 0, m_streamBytesAtSecond = 0;
+    u64 m_socialBytes = 0;
     double m_secondStart = -1.0;
     net::HostTraffic m_trafficAtSecond;
     double m_knownAcc = 0, m_oldestMax = 0;

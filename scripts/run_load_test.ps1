@@ -11,6 +11,8 @@
 # Stage 6A: -Social makes bots form parties of four, chat and trade. -Restart stops the server
 # halfway (a clean shutdown that saves everything), starts it again on the same data folder, and the
 # bots reconnect and check they kept their level, gold and items. Every run uses a fresh data folder.
+# Stage 12: -Community puts the first 100 bots in one company as they log in, fills friend lists
+# (each befriends the next 100), and has bots ask /who and mail each other (free, from anywhere).
 param(
     [int]$Bots = 128,
     [int]$Seconds = 120,
@@ -23,6 +25,7 @@ param(
     [switch]$Dungeon,
     [switch]$Social,
     [switch]$Restart,
+    [switch]$Community,
     # Stage 6B: the Stage 6 gate. 128 bots for 10 minutes with everything on, a restart halfway, and
     # an observer client running the game UI. Also writes cache/logs/loadtest_stage6.txt.
     [switch]$Final,
@@ -60,6 +63,7 @@ if ($Gather) { $serverArgs += '--starter-kit' }
 if ($DemoGear) { $serverArgs += '--demo-gear' }
 if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40) }
 if ($Dungeon) { $serverArgs += @('--dungeon-portal', 'crypt') }
+if ($Community) { $serverArgs += '--community-load' }
 $srv = Start-Process $server -ArgumentList $serverArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-server.log" -RedirectStandardError "$prefix-server.err.log"
 Start-Sleep -Seconds 2
@@ -69,6 +73,7 @@ if ($Gather) { $botArgs += '--gather' }
 if ($Combat) { $botArgs += '--combat' }
 if ($Dungeon) { $botArgs += '--dungeon' }
 if ($Social) { $botArgs += '--social' }
+if ($Community) { $botArgs += '--community' }
 if ($Restart) { $botArgs += '--reconnect' }
 $bot = Start-Process $botsExe -ArgumentList $botArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-bots.log" -RedirectStandardError "$prefix-bots.err.log"

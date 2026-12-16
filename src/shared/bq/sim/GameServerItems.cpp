@@ -230,7 +230,16 @@ bool GameServer::nearStation(const Player& p, const std::string& block, i32 reac
 
 void GameServer::handleAction(Player& p, const net::PlayerAction& a)
 {
+    // Milestone 13: an invite or a request someone else must answer draws on the player's allowance.
+    const bool request = a.kind == net::ActionKind::PartyInvite || a.kind == net::ActionKind::DuelRequest ||
+        a.kind == net::ActionKind::CompanyInvite || a.kind == net::ActionKind::TradeRequest;
+    if (request && !socialAllowance(p))
+    {
+        m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionResult{a.requestId, false, kSlowDown}), true);
+        return;
+    }
     net::ActionResult r = runAction(p, a);
+    if (request && r.ok) p.socialTokens -= 1.0;
     if (!r.ok) BQ_LOG_DEBUG("server", "{}: {} failed: {}", p.name, net::nameOf(a.kind), r.message);
     m_host.send(p.clientId, net::Channel::Control, net::encode(r), true);
 }

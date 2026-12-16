@@ -507,7 +507,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
 
 // ---- per tick ---------------------------------------------------------------------------------
 
-void GameServer::tickEconomy(double now)
+void GameServer::placeDevVendors()
 {
     if (m_cfg.devVendors && !m_devVendorsPlaced)
     {
@@ -523,6 +523,11 @@ void GameServer::tickEconomy(double now)
                 if (Combatant* c = combatantOf(pid)) c->npc = true;
         }
     }
+}
+
+void GameServer::tickEconomy(double now)
+{
+    placeDevVendors(); // done in start(); here in case a test ticks without starting
     for (auto& [_, p] : m_players)
     {
         if (p.trade.partner)

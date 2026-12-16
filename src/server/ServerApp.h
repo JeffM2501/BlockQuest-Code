@@ -45,6 +45,8 @@ private:
     // Stage 6B load gate: leak guard (memory at 2 min vs the end), the I/O thread, the data folder.
     u64 m_memAt2Min = 0, m_memEnd = 0;
     double m_ioMaxMs = 0.0, m_runTime = 0.0;
+    u64 m_socialBytes = 0; // milestone 13: social traffic, the whole run
+    double m_playerSeconds = 0.0, m_socialWorst = 0.0;
     std::filesystem::path m_dataDir;
 };
 

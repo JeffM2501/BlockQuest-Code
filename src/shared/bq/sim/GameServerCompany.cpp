@@ -150,6 +150,31 @@ void GameServer::removeFromCompany(persist::CompanyRecord& c, const std::string&
     flushCharacters(false);
 }
 
+void GameServer::loadTestJoin(Player& p)
+{
+    persist::CompanyRecord* c = nullptr;
+    for (auto& [_, k] : m_companies)
+        if (k.tag == "LOAD") c = &k;
+    const i64 now = unixNow();
+    if (!c)
+    {
+        persist::CompanyRecord fresh;
+        fresh.id = m_nextCompanyId++;
+        fresh.name = "Load Testers";
+        fresh.tag = "LOAD";
+        fresh.founded = now;
+        fresh.motd = "Measuring rosters.";
+        c = &(m_companies[fresh.id] = std::move(fresh));
+    }
+    if (static_cast<int>(c->members.size()) >= m_content.config.companies.maxMembers) return;
+    // The first is the Leader; the rest Members. Online members' rosters catch up with the next presence round.
+    c->members.push_back({p.account, p.name, rankOf(c->members.empty() ? Rank::Leader : Rank::Member), now});
+    m_companyOf[p.account] = c->id;
+    m_companyOps.push_back({false, *c}); // saved, but not saveCompany: that resends every roster at once
+    for (const auto& mb : c->members)
+        if (Player* o = playerByName(mb.account); o && o != &p) o->companyStale = true;
+}
+
 void GameServer::sendCompanyState(Player& p)
 {
     p.companyDirty = false;
@@ -212,7 +237,9 @@ void GameServer::sendCompanyState(Player& p)
                 if (s.hallStatus == 2) s.hallTenant = c.name;
             }
     }
-    m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
+    const auto bytes = net::encode(s);
+    m_socialBytes += bytes.size(); // milestone 13: the load test reports it
+    m_host.send(p.clientId, net::Channel::Control, bytes, true);
 }
 
 std::string GameServer::openCharter(Player& p, net::NetId registrar)

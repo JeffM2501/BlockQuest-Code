@@ -84,6 +84,7 @@ bool ServerApp::init()
     // The arena is test content (load tests run Release), so every build accepts it.
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
+    gc.communityLoad = m_cli.has("community-load"); // Stage 12 load test: likewise
     gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
     gc.wanderingMobs = !m_cli.has("no-wandering-mobs"); // biome mobs roam near players (docs/AI_AND_NAVIGATION.md)
     gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
@@ -118,7 +119,7 @@ bool ServerApp::init()
         if (m_csv)
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
                      "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
-                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s\n";
+                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes\n";
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
@@ -174,10 +175,17 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
-            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f}\n", s.time,
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
-                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate);
+                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes);
+        // Milestone 13: social traffic over the whole run, the join burst included (rosters, lists, mail).
+        if (s.players > 0)
+        {
+            m_socialBytes += s.socialBytes;
+            m_playerSeconds += static_cast<double>(s.players) * s.duration;
+            m_socialWorst = std::max(m_socialWorst, static_cast<double>(s.socialBytes) / 1024.0 / s.players);
+        }
         if (s.time >= m_warmup && s.players > 0)
         {
             m_steady.push_back(s);
@@ -249,6 +257,13 @@ void ServerApp::writeSummary()
         downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
     std::string extra;
     // Stage 6B: the I/O thread never stalls long, memory doesn't creep, and how big the save got.
+    if (m_playerSeconds > 0.0)
+    {
+        // Milestone 13: friend lists, company rosters, mailboxes and /who answers, whole run.
+        const double social = static_cast<double>(m_socialBytes) / 1024.0 / m_playerSeconds;
+        extra += std::format("{} social per player avg {:.3f} KB/s (target <= 1.0), worst second {:.2f} KB/s (target <= 8.0), {:.0f} KB in all\n",
+            passFail(social <= 1.0 && m_socialWorst <= 8.0), social, m_socialWorst, static_cast<double>(m_socialBytes) / 1024.0);
+    }
     if (!m_dataDir.empty()) extra += std::format("{} I/O thread slowest job {:.1f} ms (target <= 250)\n", passFail(m_ioMaxMs <= 250.0), m_ioMaxMs);
     if (m_memAt2Min > 0 && m_runTime >= 180.0)
     {

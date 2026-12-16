@@ -126,7 +126,13 @@ u32 GameServer::realmOfEntity(net::NetId id) const
     return kOverworld;
 }
 
-bool GameServer::start() { return m_host.start(m_cfg.host); }
+bool GameServer::start()
+{
+    // Milestone 13: the dev vendors stand before anyone connects. Placing them plans the roads
+    // around spawn (seconds), which on the first tick held up the first logins past their timeout.
+    placeDevVendors();
+    return m_host.start(m_cfg.host);
+}
 
 void GameServer::shutdown()
 {
@@ -185,6 +191,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
     w.allowFly = m_cfg.allowFly;
 
     m_byEntity[p.id] = c.clientId;
+    if (!p.account.empty()) m_byAccount[p.account] = c.clientId;
     m_players.emplace(c.clientId, std::move(p));
 }
 
@@ -221,6 +228,7 @@ void GameServer::onLeft(const net::ConnectedClient& c)
     realmOf(it->second).streamer->removeClient(c.clientId);
     removeCombatant(id);
     m_byEntity.erase(id);
+    if (auto a = m_byAccount.find(it->second.account); a != m_byAccount.end() && a->second == c.clientId) m_byAccount.erase(a);
     m_players.erase(it);
     for (auto& [_, p] : m_players) p.view->forget(id);
     for (auto& g : m_portalGroups) std::erase(g.members, c.clientId);
@@ -513,6 +521,7 @@ void GameServer::tick(u64 tickIndex, double now)
         s.datagramsSent = tr.datagramsSent - m_trafficAtSecond.datagramsSent;
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
         s.snapshotBytes = m_snapshotBytes;
+        s.socialBytes = m_socialBytes;
         u64 streamed = m_streamBytesRetired;
         for (const auto& [_, r] : m_realms)
         {
@@ -531,6 +540,7 @@ void GameServer::tick(u64 tickIndex, double now)
         m_tickMs.clear();
         m_simAcc = m_replAcc = m_streamAcc = 0;
         m_snapshotBytes = 0;
+        m_socialBytes = 0;
         m_streamBytesAtSecond = streamed;
         m_trafficAtSecond = tr;
         m_knownAcc = 0;

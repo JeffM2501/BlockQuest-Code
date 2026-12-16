@@ -58,6 +58,23 @@ Stage 6A adds `-Social` and `-Restart`, and every run now uses a fresh data fold
 scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat -Dungeon -Social -Restart
 ```
 
+### Community
+
+Stage 12 adds `-Community` (with the server's `--community-load`):
+- the first 100 bots join one company, Load Testers, as they log in (the first leads it);
+- each bot befriends the next 100 bots, two a second (about 50 s for a full list), once everyone has logged in;
+- bots ask `/who` every 15-30 s and mail a random bot every 10-20 s (letters are free and go from
+  anywhere in this mode).
+
+The server summary adds a `social per player` line over the whole run, the join burst included:
+friend lists, rosters, mailboxes and `/who` answers, average (≤ 1 KB/s) and worst second
+(≤ 8 KB/s). The bot summary adds a `community` line: friends per bot, the company's size, letters,
+and how many rosters, friend lists and mailboxes each bot received.
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -Community -Social -Port 27120
+```
+
 **Stage 6B: `-Final`, the Stage 6 gate.**
 - **Setup:**
   - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);

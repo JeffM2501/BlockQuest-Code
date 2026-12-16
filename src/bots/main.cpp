@@ -114,6 +114,23 @@ int main(int argc, char** argv)
         soc[static_cast<size_t>(i)].nextTrade = 20.0 + unit(rng) * 10.0;
     }
     u64 chatsSent = 0, partiesFormed = 0, tradesDone = 0;
+    // Stage 12 milestone 13. --community (with a server started with --community-load): each bot
+    // befriends the next --friends bots (default 100), asks /who now and then, and mails others.
+    const bool community = cli.has("community");
+    const int friendGoal = std::clamp(static_cast<int>(cli.getIntOr("friends", 100)), 0, std::min(count - 1, 100));
+    struct CommunityState
+    {
+        int friendsAsked = 0;
+        double nextFriend = 0.0, nextWho = 0.0, nextMail = 0.0;
+    };
+    std::vector<CommunityState> com(static_cast<size_t>(count));
+    for (auto& c : com)
+    {
+        c.nextFriend = static_cast<double>(count) / joinRate + 3.0 + unit(rng) * 2.0; // everyone has logged in once
+        c.nextWho = 10.0 + unit(rng) * 20.0;
+        c.nextMail = 10.0 + unit(rng) * 10.0;
+    }
+    u64 whoAsked = 0, lettersSent = 0;
     struct Expect { int level = 0; u64 gold = 0; u32 items = 0; bool checked = false; };
     std::vector<std::optional<Expect>> expect(static_cast<size_t>(count));
     std::vector<double> lostAt(static_cast<size_t>(count), -1.0);
@@ -250,6 +267,36 @@ int main(int argc, char** argv)
                 }
             }
 
+        if (community)
+            for (int i = 0; i < started; ++i)
+            {
+                auto& b = *bots[static_cast<size_t>(i)];
+                auto& c = com[static_cast<size_t>(i)];
+                if (!b.connected() || !b.character()) continue;
+                if (c.friendsAsked < friendGoal && now >= c.nextFriend)
+                {
+                    ++c.friendsAsked; // two a second (a quick player) until the list is full
+                    b.sendAction(net::ActionKind::FriendAdd, {}, {bots[static_cast<size_t>((i + c.friendsAsked) % count)]->config().name});
+                    c.nextFriend = now + 0.5;
+                }
+                if (now >= c.nextWho)
+                {
+                    c.nextWho = now + 15.0 + unit(rng) * 15.0;
+                    b.sendAction(net::ActionKind::WhoQuery, {}, {"", ""});
+                    ++whoAsked;
+                }
+                if (now >= c.nextMail)
+                {
+                    c.nextMail = now + 10.0 + unit(rng) * 10.0;
+                    net::MailSend m;
+                    m.to = bots[static_cast<size_t>(static_cast<int>(unit(rng) * static_cast<float>(count)) % count)]->config().name;
+                    m.subject = "Load test";
+                    m.body = std::format("{} at {:.0f}s", b.config().name, now);
+                    b.sendMail(std::move(m));
+                    ++lettersSent;
+                }
+            }
+
         if (reconnect)
             for (int i = 0; i < started; ++i)
             {
@@ -362,6 +409,27 @@ int main(int argc, char** argv)
             ++inDungeons;
             instances.insert(b->realm());
         }
+    std::string communityLine;
+    if (community)
+    {
+        size_t friendsHeld = 0, roster = 0, letters = 0;
+        long long rosters = 0, lists = 0, mailboxes = 0, whos = 0;
+        for (auto& b : bots)
+        {
+            friendsHeld += b->friends().friends.size();
+            roster = std::max(roster, b->company().members.size());
+            letters += b->mail().letters.size();
+            rosters += b->companyStates();
+            lists += b->friendsStates();
+            mailboxes += b->mailStates();
+            whos += b->whoLists();
+        }
+        const double nb = static_cast<double>(std::max<size_t>(1, bots.size()));
+        communityLine = std::format("community: {:.1f} friends per bot, a company of {}, {} /who asked ({} answered), {} letters sent ({} in mailboxes) | "
+                                    "received per bot: {:.1f} rosters, {:.1f} friend lists, {:.1f} mailboxes\n",
+            static_cast<double>(friendsHeld) / nb, roster, whoAsked, whos, lettersSent, letters, static_cast<double>(rosters) / nb,
+            static_cast<double>(lists) / nb, static_cast<double>(mailboxes) / nb);
+    }
     for (auto& b : bots) b->stop();
     total.casts += retired.casts;
     total.hitsDealt += retired.hitsDealt;
@@ -386,7 +454,7 @@ int main(int argc, char** argv)
         total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
         total.hitsTaken, total.deaths, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
-    std::string full = report;
+    std::string full = report + communityLine;
     if (reconnect)
     {
         const bool ok = reconnected > 0 && lostProgress == 0;

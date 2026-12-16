@@ -47,7 +47,9 @@ struct Harness
     u16 port;
     std::filesystem::path dataDir;
 
-    Harness(u16 p, std::filesystem::path dir) : port(p), dataDir(std::move(dir))
+    bool community = false; // milestone 13: --community-load
+
+    Harness(u16 p, std::filesystem::path dir, bool communityLoad = false) : port(p), dataDir(std::move(dir)), community(communityLoad)
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
@@ -74,6 +76,7 @@ struct Harness
         cfg.vfs = &assets.vfs;
         cfg.dataDir = dataDir;
         cfg.starterKit = {ItemStack{"oak_log", "", 20}}; // something to mail
+        cfg.communityLoad = community;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
@@ -1780,4 +1783,118 @@ TEST_CASE("Community Lua: OnMailReceived, OnCompanyChanged, OnFriendOnline, bq.m
     REQUIRE(changes.size() == 5);
     CHECK(changes[3] == "left:Courier::INK");
     CHECK(changes[4] == "disbanded::Scribe:INK");
+}
+
+TEST_CASE("Community at scale: a full company, full friend lists, a login burst, busy mail and the invite allowance (Stage 12 milestone 13)")
+{
+    // 32 players in-process (scripts\run_load_test.ps1 -Community runs 128 over the network).
+    constexpr int kN = 32;
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_community_scale";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27325, dir, true);
+    std::vector<sim::BotClient*> b;
+    std::vector<std::string> names;
+    for (int i = 0; i < kN; ++i)
+    {
+        names.push_back(std::format("Load{:02}", i + 1));
+        b.push_back(&h.addBot(names.back().c_str(), {0.5f + static_cast<float>(i % 8) * 2.0f, 0.5f + static_cast<float>(i / 8) * 2.0f}));
+    }
+    for (auto* x : b) REQUIRE(h.ready(*x));
+    (void)h.server->takeSeconds();
+
+    // Everyone landed in one company; the login burst reached each roster a few times, not once per login.
+    auto rosterFull = [&]
+    {
+        return std::all_of(b.begin(), b.end(), [&](const sim::BotClient* x)
+        {
+            return x->company().members.size() == kN && std::all_of(x->company().members.begin(), x->company().members.end(), [](const auto& m)
+            { return m.online; });
+        });
+    };
+    REQUIRE(h.pumpUntil(6.0, rosterFull));
+    CHECK(b[0]->company().tag == "LOAD");
+    CHECK(b[0]->company().rank == net::CompanyRank::Leader);
+    CHECK(b[1]->company().rank == net::CompanyRank::Member);
+    int most = 0;
+    for (auto* x : b) most = std::max(most, x->companyStates());
+    MESSAGE("rosters received in the login burst: at most " << most << " per player");
+    CHECK(most < kN / 2);
+
+    // Full friend lists: each befriends everyone else.
+    for (int i = 0; i < kN; ++i)
+        for (int j = 0; j < kN; ++j)
+            if (i != j) b[static_cast<size_t>(i)]->sendAction(net::ActionKind::FriendAdd, {}, {names[static_cast<size_t>(j)]});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return std::all_of(b.begin(), b.end(), [](const sim::BotClient* x)
+      { return x->friends().friends.size() == kN - 1; }); }));
+
+    // Half log out and back in: those who stayed hear every one, but their lists go out a few times.
+    const int listsBefore = b[0]->friendsStates(), rostersBefore = b[0]->companyStates();
+    for (int i = kN / 2; i < kN; ++i) h.drop(*b[static_cast<size_t>(i)]);
+    h.settle(1.0);
+    for (int i = kN / 2; i < kN; ++i) b[static_cast<size_t>(i)] = &h.addBot(names[static_cast<size_t>(i)].c_str(), {0.5f, 0.5f + static_cast<float>(i)});
+    for (int i = kN / 2; i < kN; ++i) REQUIRE(h.ready(*b[static_cast<size_t>(i)]));
+    REQUIRE(h.pumpUntil(6.0, [&]
+    { return rosterFull() && std::all_of(b[0]->friends().friends.begin(), b[0]->friends().friends.end(), [](const auto& f)
+      { return f.online; }); }));
+    CHECK(count(*b[0], net::ChatChannel::System, "is online.") == kN / 2);
+    CHECK(count(*b[0], net::ChatChannel::System, "has gone offline.") == kN / 2);
+    MESSAGE("for 16 logouts and 16 logins, Load01 got " << b[0]->friendsStates() - listsBefore << " friend lists and "
+                                                        << b[0]->companyStates() - rostersBefore << " rosters");
+    CHECK(b[0]->friendsStates() - listsBefore <= 8);
+    CHECK(b[0]->companyStates() - rostersBefore <= 8);
+
+    // The allowance: ten letters at once go, the rest wait; invites share it.
+    sim::BotClient& spammer = *b[1];
+    std::vector<u32> ids;
+    for (int i = 0; i < 12; ++i)
+    {
+        net::MailSend m;
+        m.to = names[2];
+        m.subject = std::format("Flood {}", i);
+        ids.push_back(spammer.sendMail(std::move(m)));
+    }
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(ids.begin(), ids.end(), [&](u32 id)
+      { return spammer.result(id).has_value(); }); }));
+    int sent = 0, slowed = 0;
+    for (u32 id : ids)
+    {
+        sent += spammer.result(id)->ok ? 1 : 0;
+        slowed += spammer.result(id)->message == sim::GameServer::kSlowDown ? 1 : 0;
+    }
+    CHECK(sent == 10);
+    CHECK(slowed == 2);
+    CHECK(h.act(spammer, net::ActionKind::PartyInvite, {}, {names[3]}).message == sim::GameServer::kSlowDown);
+    h.settle(3.2);
+    CHECK(h.act(spammer, net::ActionKind::PartyInvite, {}, {names[3]}).ok);
+    CHECK(h.act(spammer, net::ActionKind::FriendRemove, {}, {names[3]}).ok); // lists aren't rationed
+
+    // Busy mail: everyone else writes to Load01 at once (the flooder has spent their allowance).
+    for (int i = 2; i < kN; ++i)
+    {
+        net::MailSend m;
+        m.to = names[0];
+        m.subject = "Hello from " + names[static_cast<size_t>(i)];
+        b[static_cast<size_t>(i)]->sendMail(std::move(m));
+    }
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return b[0]->mail().letters.size() == kN - 2; }));
+    CHECK(b[2]->mail().letters.size() == 10);
+
+    u64 social = 0;
+    double playerSeconds = 0.0, worst = 0.0, tickMax = 0.0;
+    for (const auto& s : h.server->takeSeconds())
+        if (s.players)
+        {
+            social += s.socialBytes;
+            playerSeconds += static_cast<double>(s.players) * s.duration;
+            worst = std::max(worst, static_cast<double>(s.socialBytes) / 1024.0 / s.players);
+            tickMax = std::max(tickMax, s.tickMaxMs);
+        }
+    REQUIRE(playerSeconds > 0.0);
+    MESSAGE("social traffic: " << static_cast<double>(social) / 1024.0 / playerSeconds << " KB/s per player, worst second " << worst
+                               << " KB/s, slowest tick " << tickMax << " ms");
+    CHECK(static_cast<double>(social) / 1024.0 / playerSeconds < 2.0);
 }

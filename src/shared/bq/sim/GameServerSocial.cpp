@@ -25,6 +25,11 @@ constexpr double kChatMute = 10.0;      // seconds muted after spamming
 constexpr float kSayRange = 30.0f;      // metres
 constexpr double kInviteTimeout = 60.0;
 constexpr double kWhoInterval = 1.0;  // Stage 12: one /who a second per player
+// Milestone 13: lists that change because someone came or went go out at most this often, and
+// invites and letters share an allowance of kSocialBurst that refills one per kSocialRefill seconds.
+constexpr double kPresenceInterval = 2.0;
+constexpr double kSocialBurst = 10.0;
+constexpr double kSocialRefill = 3.0;
 constexpr float kWhoTownRange = 64.0f; // /who says a town within this of its centre (as visiting it does)
 constexpr float kPartyXpRange = 40.0f;
 constexpr double kDuelCountdown = 3.0;
@@ -79,10 +84,18 @@ bool GameServer::dueling(net::NetId a, net::NetId b) const
 
 GameServer::Player* GameServer::playerByName(std::string_view name)
 {
-    const std::string key = persist::foldName(name);
-    for (auto& [_, p] : m_players)
-        if (p.account == key) return &p;
-    return nullptr;
+    const auto it = m_byAccount.find(persist::foldName(name));
+    if (it == m_byAccount.end()) return nullptr;
+    const auto p = m_players.find(it->second);
+    return p == m_players.end() ? nullptr : &p->second;
+}
+
+bool GameServer::socialAllowance(Player& p)
+{
+    if (p.socialTokens < 0.0) p.socialTokens = kSocialBurst;
+    else p.socialTokens = std::min(kSocialBurst, p.socialTokens + (m_now - p.socialAt) / kSocialRefill);
+    p.socialAt = m_now;
+    return p.socialTokens >= 1.0;
 }
 
 GameServer::Party* GameServer::partyOf(const Player& p)
@@ -214,9 +227,10 @@ void GameServer::onSocialJoin(Player& p)
     p.friendsDirty = true;
     p.mailDirty = true;
     p.companyDirty = true;
+    if (m_cfg.communityLoad && !p.account.empty() && !companyOf(p.account)) loadTestJoin(p);
     if (const persist::CompanyRecord* c = companyOf(p.account)) // their roster shows them online
         for (const auto& mb : c->members)
-            if (Player* o = playerByName(mb.account)) o->companyDirty = true;
+            if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId) o->companyStale = true;
     size_t unread = 0, returned = 0;
     for (const auto& [_, m] : m_mail)
         if (m.to == p.account && !m.read) (m.returned ? returned : unread)++;
@@ -226,7 +240,7 @@ void GameServer::onSocialJoin(Player& p)
         if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
         {
             systemChat(o, p.name + " is online.");
-            o.friendsDirty = true;
+            o.friendsStale = true;
             m_events.emit(GameEvent::OnFriendOnline, {{"player", static_cast<double>(o.id)}, {"friend", static_cast<double>(p.id)}, {"name", p.name}});
         }
     if (const persist::CompanyRecord* c = companyOf(p.account))
@@ -255,12 +269,12 @@ void GameServer::onSocialLeave(Player& p)
 {
     if (const persist::CompanyRecord* c = companyOf(p.account)) // sent from tickSocial, once they're gone
         for (const auto& mb : c->members)
-            if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId) o->companyDirty = true;
+            if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId) o->companyStale = true;
     for (auto& [_, o] : m_players)
         if (o.clientId != p.clientId && std::find(o.friends.begin(), o.friends.end(), p.account) != o.friends.end())
         {
             systemChat(o, p.name + " has gone offline.");
-            o.friendsDirty = true; // sent from tickSocial, once they're gone from m_players
+            o.friendsStale = true; // sent from tickSocial, once they're gone from m_players
         }
     if (p.trade.partner) closeTrade(p, p.name + " left");
     if (p.duel.phase != net::DuelPhase::None)
@@ -554,6 +568,13 @@ void GameServer::tickSocial(double now)
 {
     for (auto& [_, p] : m_players)
     {
+        if ((p.friendsStale || p.companyStale) && now - p.presenceAt >= kPresenceInterval)
+        {
+            p.friendsDirty |= p.friendsStale;
+            p.companyDirty |= p.companyStale;
+            p.friendsStale = p.companyStale = false;
+            p.presenceAt = now;
+        }
         if (p.friendsDirty) sendFriendsState(p);
         if (p.mailDirty) sendMailState(p);
         if (p.registrar && !registrarNear(p)) // walked away from the charter form
@@ -722,13 +743,13 @@ void GameServer::sendFriendsState(Player& p)
     net::FriendsState m;
     for (const auto& acc : p.friends)
     {
-        const Player* o = nullptr;
-        for (const auto& [_, q] : m_players)
-            if (q.account == acc) o = &q;
+        const Player* o = playerByName(acc);
         m.friends.push_back({displayNameOf(acc), o != nullptr, o ? static_cast<u8>(std::clamp(o->level, 1, 255)) : u8{0}});
     }
     for (const auto& acc : p.ignores) m.ignores.push_back(displayNameOf(acc));
-    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+    const auto bytes = net::encode(m);
+    m_socialBytes += bytes.size(); // milestone 13: the load test reports it
+    m_host.send(p.clientId, net::Channel::Control, bytes, true);
     p.friendsDirty = false;
 }
 
@@ -831,7 +852,9 @@ net::ActionResult GameServer::runWhoQuery(Player& p, const net::PlayerAction& a)
         const persist::CompanyRecord* c = companyOf(o->account);
         m.rows.push_back({o->name, static_cast<u8>(std::clamp(o->level, 1, 255)), o->cls, whereIs(*o), c ? c->tag : std::string()});
     }
-    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+    const auto bytes = net::encode(m);
+    m_socialBytes += bytes.size(); // milestone 13: the load test reports it
+    m_host.send(p.clientId, net::Channel::Control, bytes, true);
     return done(a);
 }
 

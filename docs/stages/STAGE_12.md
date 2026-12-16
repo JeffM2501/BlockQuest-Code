@@ -10,7 +10,7 @@ in a walled town or city; its vault holds the company's shared bank and gold, li
 logged. The world guilds (Temple, Mages Guild, Bounty Hunters, Artificers) show what they hold,
 where they stand, and what each standing tier opens. Everything survives a server restart.
 
-> **In progress.** Milestones 1-12 are done; milestone 13 (scale) is next.
+> **In progress.** Milestones 1-13 are done; milestone 14 (playtest and wrap-up) is next.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.1
 (companies and world guilds) and §4.3 (friends, ignore, `/who`, mail).
@@ -89,7 +89,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 10 | The company vault: `company_bank` and `company_log`, the vault block, tabs, company gold, rank limits, the log, atomic moves between bag and vault | done |
 | 11 | World guilds: guild data (description, holdings, tier unlocks), the World Guilds tab, the guildmaster's dialogue about them | done |
 | 12 | Lua and the Editor: events (`OnMailReceived`, `OnCompanyChanged`, `OnFriendOnline`), `bq.mail.send` for scripts (quest rewards by mail), `bq.company`; the self-test checks the new data | done |
-| 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | |
+| 13 | Scale: 128 players over ENet with full friend lists, a 100-member company and busy mail; rate limits on `/who`, mail and invites; bandwidth of roster and online updates | done |
 | 14 | Playtest and wrap-up (`STAGE_12_PLAYTEST.md`, docs) | |
 
 ## Milestone 1: Friends and ignore
@@ -333,6 +333,39 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 - **Decided here:** script letters cost no postage and can't be returned; `bq.company` reads
   and logs but doesn't change membership or gold, which stay with players.
 - **Tests:** `test_community.cpp` on port 27324; `test_guides` checks the new rows.
+
+## Milestone 13: scale
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#limits-and-scale); the load test:
+> [LOAD_TESTING.md](../LOAD_TESTING.md#community).
+
+- **Rosters and lists:** a friend or member coming or going marks lists stale; stale lists go out
+  at most every 2 s. Before, a login burst sent each member of a 100-member company one roster
+  per login (32 per player in a 32-player test); now 2-3.
+- **The allowance:** party, duel, company and trade invites and letters share 10 that refill one
+  every 3 s. `/who` keeps its one a second.
+- **Lookups:** online players by account (`m_byAccount`), used by every roster and friend list.
+- **Measured:** `social_bytes` per second in the server CSV and a `social per player` target
+  line (≤ 1 KB/s average, ≤ 8 KB/s worst second, the join burst included).
+- **The first tick:** `--dev-vendors` places its vendors in `start()`; on the first tick it planned
+  the roads around spawn for 3 s, and logins on a busy machine timed out.
+- **Load test (`--community-load` on the server, `--community` on the bots):** the first 100 join
+  one company, everyone befriends the next 100, `/who` and letters (free, from anywhere).
+
+Results, 128 bots for 120 s, Release, `-Social -Port 27120` (dev machine):
+
+| | without `-Community` | with `-Community` | target |
+|---|---|---|---|
+| social per player | 0.000 KB/s | 0.53 KB/s, worst second 2.15 | ≤ 1.0, ≤ 8.0 |
+| downstream per player | 16.56 KB/s | 16.98 KB/s | ≤ 32 |
+| tick avg / p99 | 12.30 / 26.66 ms | 12.21 / 25.95 ms | ≤ 10 / ≤ 25 |
+| community | | 100 friends each, a company of 100, 965 letters (957 delivered), 2.1 rosters per bot | |
+
+The community load adds no tick time, but both runs miss the tick targets. The last recorded pass
+was Stage 8 (5.88 ms average); the simulation step is now 6.5 ms of the 12.3. That regression
+came before this stage and is not fixed here.
+
+- **Tests:** `test_community.cpp` on port 27325 (32 players).
 
 ## Notes from planning
 

@@ -99,7 +99,13 @@ void GameServer::mailArrived(const persist::MailRecord& m)
 
 void GameServer::handleMailSend(Player& p, const net::MailSend& m)
 {
+    if (!socialAllowance(p)) // milestone 13: letters share the invites' allowance
+    {
+        m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionResult{m.requestId, false, kSlowDown}), true);
+        return;
+    }
     net::ActionResult r = runMailSend(p, m);
+    if (r.ok) p.socialTokens -= 1.0;
     if (!r.ok) BQ_LOG_DEBUG("server", "{}: mail failed: {}", p.name, r.message);
     m_host.send(p.clientId, net::Channel::Control, net::encode(r), true);
 }
@@ -108,7 +114,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
 {
     const u32 id = m.requestId;
     if (p.account.empty()) return fail(id, "Mail needs a saved character");
-    if (!nearStation(p, "mailbox", kMailboxReach)) return fail(id, kNoMailbox);
+    if (!m_cfg.communityLoad && !nearStation(p, "mailbox", kMailboxReach)) return fail(id, kNoMailbox);
     if (m.to.empty()) return fail(id, "Whose name?");
     const std::string to = persist::foldName(m.to);
     if (to == p.account) return fail(id, "You can't mail yourself");
@@ -143,7 +149,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
         }
         items.push_back(std::move(c));
     }
-    const u64 postage = net::kMailPostage + net::kMailPostagePerItem * items.size();
+    const u64 postage = m_cfg.communityLoad ? 0 : net::kMailPostage + net::kMailPostagePerItem * items.size(); // free in the load test
     if (p.gold < m.gold + postage)
         return fail(id, m.gold ? std::format("You need {} gold ({} and {} postage)", m.gold + postage, m.gold, postage) : std::format("Postage is {} gold", postage));
 
@@ -254,7 +260,9 @@ void GameServer::sendMailState(Player& p)
         l.expiresIn = static_cast<u32>(std::clamp<i64>(m.sentAt + kMailKeep - now, 0, kMailKeep));
         s.letters.push_back(std::move(l));
     }
-    m_host.send(p.clientId, net::Channel::Control, net::encode(s), true);
+    const auto bytes = net::encode(s);
+    m_socialBytes += bytes.size(); // milestone 13: the load test reports it
+    m_host.send(p.clientId, net::Channel::Control, bytes, true);
 }
 
 void GameServer::sweepMail()

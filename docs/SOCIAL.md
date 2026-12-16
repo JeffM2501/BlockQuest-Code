@@ -332,6 +332,22 @@ bq.events.on("OnQuestCompleted", function(e)
 end)
 ```
 
+## Limits and scale
+
+Stage 12 milestone 13 (`GameServerSocial.cpp`):
+- **The allowance:** party, duel, company and trade invites and letters draw on one allowance of
+  10 that refills one every 3 s. A request when it's spent is refused with "You're sending those
+  too fast: wait a moment", and costs nothing; a refused invite or letter costs nothing either.
+  Friend and ignore changes aren't rationed. `/who` keeps its own limit, one a second.
+- **Presence:** when a friend or a company member logs in or out, the notice goes at once, but
+  the friend list and roster that change because of it go out at most every 2 s. A login burst
+  in a 100-member company sends each member a few rosters instead of one per login. Changes
+  someone makes (a join, a promotion, a deposit) still go out on the next tick.
+- **Lookups:** online players are indexed by account, so a roster of 100 and a list of 100 friends
+  cost a lookup each, not a walk over every player.
+- **Measured:** the server counts the bytes of friend lists, rosters, mailboxes and `/who`
+  answers each second (`social_bytes` in the load test CSV; [LOAD_TESTING.md](LOAD_TESTING.md#community)).
+
 ## Parties
 
 **Size and lifetime:**
@@ -505,6 +521,10 @@ the `companies` tables; over ENet (port 27319) a charter through the guildmaster
 its refusals (no form, bad names, the fee, taken names and tags), invites declined and accepted,
 rank checks, removing, a restart, succession, the last member leaving, disbanding, and the form
 closing when you walk off.
+Milestone 13: 32 players over ENet (port 27325) in one company with full friend lists: each roster
+arrives a few times in the login burst; 16 logging out and in send Load01 two lists and two
+rosters; ten letters at once go and two are refused, an invite shares the allowance and it refills;
+31 letters reach one mailbox; the social bytes stay under 2 KB/s per player.
 Milestone 12: over ENet (port 27324) `bq.mail.send` by name and by id with gold and an item, its
 refusals, `OnMailReceived`; `OnCompanyChanged` for a charter, a join, a promotion, leaving and
 disbanding; `bq.company.of`, `find` and `log`; `OnFriendOnline` when a friend logs back in. The
