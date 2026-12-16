@@ -4,6 +4,8 @@
 #include "bq/worldgen/Noise.h"
 #include "bq/worldgen/TownPlanner.h"
 
+#include <glm/gtc/matrix_transform.hpp>
+
 #include <algorithm>
 #include <cmath>
 
@@ -41,6 +43,27 @@ void fromStampLocal(i32 lx, i32 lz, int rotation, i32 sx, i32 sz, i32& rx, i32& 
     }
     rx = lx;
     rz = lz;
+}
+
+void fromStampLocalF(float lx, float lz, int rotation, i32 sx, i32 sz, float& rx, float& rz)
+{
+    float w = static_cast<float>(sx), d = static_cast<float>(sz);
+    for (int i = 0; i < rotation; ++i)
+    {
+        const float nx = d - lz, nz = lx;
+        lx = nx;
+        lz = nz;
+        std::swap(w, d);
+    }
+    rx = lx;
+    rz = lz;
+}
+
+float wrapYaw(float deg)
+{
+    float r = std::fmod(deg, 360.0f);
+    if (r < 0.0f) r += 360.0f;
+    return r;
 }
 
 } // namespace
@@ -81,6 +104,13 @@ glm::ivec3 PlacedStamp::toWorld(const glm::ivec3& local) const
     return {minX + rx, baseY() + local.y, minZ + rz};
 }
 
+glm::vec3 PlacedStamp::toWorldF(const glm::vec3& local) const
+{
+    float rx, rz;
+    fromStampLocalF(local.x, local.z, rotation, stamp->meta.size.x, stamp->meta.size.z, rx, rz);
+    return {static_cast<float>(minX) + rx, static_cast<float>(baseY()) + local.y, static_cast<float>(minZ) + rz};
+}
+
 std::vector<WorldMarker> PlacedStamp::markers() const
 {
     std::vector<WorldMarker> out;
@@ -89,6 +119,66 @@ std::vector<WorldMarker> PlacedStamp::markers() const
         i32 rx, rz;
         fromStampLocal(m.pos.x, m.pos.z, rotation, stamp->meta.size.x, stamp->meta.size.z, rx, rz);
         out.push_back({m.type, {minX + rx, baseY() + m.pos.y, minZ + rz}, m.tag});
+    }
+    return out;
+}
+
+glm::mat4 PlacedStamp::worldMatrix() const
+{
+    const float sx = static_cast<float>(stamp->meta.size.x);
+    const float sz = static_cast<float>(stamp->meta.size.z);
+    const int r = ((rotation % 4) + 4) % 4;
+    float tx = 0.0f, tz = 0.0f;
+    if (r == 1) tx = sz;
+    else if (r == 2) { tx = sx; tz = sz; }
+    else if (r == 3) tz = sx;
+    return glm::translate(glm::mat4(1.0f), {static_cast<float>(minX) + tx, static_cast<float>(baseY()), static_cast<float>(minZ) + tz}) *
+        glm::rotate(glm::mat4(1.0f), -glm::half_pi<float>() * static_cast<float>(r), glm::vec3(0.0f, 1.0f, 0.0f));
+}
+
+std::vector<WorldDecoration> PlacedStamp::decorations() const
+{
+    std::vector<WorldDecoration> out;
+    if (!stamp || stamp->meta.decorations.empty()) return out;
+    const glm::mat4 stampW = worldMatrix();
+    const auto localMats = evaluateDecorations(stamp->meta.decorations);
+    out.reserve(stamp->meta.decorations.size());
+    for (size_t i = 0; i < stamp->meta.decorations.size(); ++i)
+    {
+        const auto& d = stamp->meta.decorations[i];
+        WorldDecoration wd;
+        wd.model = d.model;
+        wd.worldMatrix = stampW * localMats[i];
+        float pitch = 0.0f, roll = 0.0f;
+        decomposeDecorationMatrix(wd.worldMatrix, wd.pos, wd.yaw, pitch, roll, wd.scale);
+        wd.tint = d.tint;
+        wd.vfx = d.vfx;
+        wd.vfxSocket = d.vfxSocket;
+        wd.vfxOffset = d.vfxOffset;
+        wd.light = d.light;
+        wd.colliders = d.colliders;
+        out.push_back(std::move(wd));
+    }
+    return out;
+}
+
+std::vector<WorldVfx> PlacedStamp::vfx() const
+{
+    std::vector<WorldVfx> out;
+    if (!stamp || stamp->meta.vfx.empty()) return out;
+    const glm::mat4 stampW = worldMatrix();
+    const auto localMats = evaluateDecorations(stamp->meta.decorations);
+    out.reserve(stamp->meta.vfx.size());
+    for (const auto& v : stamp->meta.vfx)
+    {
+        WorldVfx wv;
+        wv.effect = v.effect;
+        const glm::mat4 wm = stampW * evaluateStampVfx(v, localMats);
+        float pitch = 0.0f, roll = 0.0f, scale = 1.0f;
+        decomposeDecorationMatrix(wm, wv.pos, wv.yaw, pitch, roll, scale);
+        wv.tint = v.tint;
+        wv.radius = v.radius * scale;
+        out.push_back(std::move(wv));
     }
     return out;
 }

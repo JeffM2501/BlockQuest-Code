@@ -22,7 +22,7 @@ An overview of the sections (full field tables in the guide):
 | Section | Defines | Key fields |
 |---|---|---|
 | `materials` | crafting materials | `category` (metal, wood, hide, cloth, gem), `tier` 1–5, `multiplier`, `color`, `bonus` stats, `item` (the stackable item that supplies one unit) |
-| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon`, `model` and `socket` (Stage 7) |
+| `parts` | part templates | `categories` it can be made of, `cost` in material units, base `stats`, `visuals` boxes, `icon`, `model`, optional `models` map (per-body-type / fit-key overrides, [ART_GUIDE.md](ART_GUIDE.md#mobs-with-multiple-body-types--modular-equipment)), and `socket` (Stage 7) |
 | `gear` | gear templates | `slot`, `parts` (named part slots with `accepts` and `optional`), base `stats`, `tool` (`pick`/`axe`), `weapon` (Stage 4: `melee` default for weapons, `bow`, `staff`, `shield`), `script`, `icon` |
 | `items` | stackable items | `category` (material, refined, rune, prop, misc, consumable), `max_stack`, `color`, `affix` (runes), `place_block` (props), `consumable` (consumables, below), `value` (gold; Stage 6A, defaults by category), `icon` |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots`, `focus` (Stage 11: the [rolled-gear](#rolled-gear) focuses a scripted affix counts for) |

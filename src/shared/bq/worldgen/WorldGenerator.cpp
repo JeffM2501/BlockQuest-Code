@@ -67,6 +67,14 @@ float WorldGenerator::landHeight(i32 x, i32 z) const
         m_roads.gather(x, z, x, z), x, z, nullptr, nullptr);
 }
 
+std::vector<WorldCollider> WorldGenerator::columnColliders(ColumnCoord column) const
+{
+    constexpr i32 kPad = 8;
+    const i32 x0 = column.x * kChunkSize, z0 = column.z * kChunkSize;
+    const auto placements = m_placer.placementsTouching(x0 - kPad, z0 - kPad, x0 + kChunkSize + kPad - 1, z0 + kChunkSize + kPad - 1);
+    return buildColumnColliders(column, placements);
+}
+
 void WorldGenerator::caveSurface(i32 x0, i32 z0, i32 size, CavePlanner::Surface& out) const
 {
     // The same height grid as generateColumn (POI leveling, water shaping), shaped by the same

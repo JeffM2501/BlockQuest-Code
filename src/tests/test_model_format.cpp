@@ -300,10 +300,13 @@ TEST_CASE("Real assets: every creature and gear part has a starter model; humano
             for (const auto& entry : hsp[cat])
             {
                 const std::string sock = entry.value("socket", std::string());
-                for (const char* mkey : {"model", "female_model"})
+                std::vector<std::string> mids;
+                if (const std::string m = entry.value("model", std::string()); !m.empty()) mids.push_back(m);
+                if (auto mit = entry.find("models"); mit != entry.end() && mit->is_object())
+                    for (auto& [mk, mv] : mit->items())
+                        if (mv.is_string() && !mv.get_ref<const std::string&>().empty()) mids.push_back(mv.get<std::string>());
+                for (const std::string& mid : mids)
                 {
-                    const std::string mid = entry.value(mkey, std::string());
-                    if (mid.empty()) continue;
                     INFO(cat << ":" << entry.value("id", std::string()) << " -> " << mid);
                     auto wm = load("assets:/models/" + mid + ".bqmodel");
                     REQUIRE(wm);

@@ -62,6 +62,7 @@ public:
     bool loaded(ColumnCoord c) const { return m_columns.contains(c); }
     const ServerColumn* column(ColumnCoord c) const;
     Voxel voxelAt(i32 wx, i32 wy, i32 wz) const override;
+    const ExtraColliderSource* extraColliders() const override { return m_colliders.empty() ? nullptr : &m_colliders; }
     bool columnReadyAt(float x, float z) const;
 
     // Authoritative edit. Requires the column to be loaded. Returns false otherwise.
@@ -84,11 +85,12 @@ public:
     std::vector<persist::SavedColumn> takeDirtyColumns(bool all = false);
 
 private:
-    struct GenResult { std::unique_ptr<ServerColumn> column; double ms; };
+    struct GenResult { std::unique_ptr<ServerColumn> column; std::vector<WorldCollider> colliders; double ms; };
 
     const ColumnSource& m_gen;
     JobSystem& m_jobs;
     std::unordered_map<ColumnCoord, std::unique_ptr<ServerColumn>, ColumnCoordHash> m_columns;
+    ColumnColliderIndex m_colliders;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_inFlight;
     persist::SavedColumns m_saved;                                  // on disk, not loaded yet
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_dirty;      // edited since the last save

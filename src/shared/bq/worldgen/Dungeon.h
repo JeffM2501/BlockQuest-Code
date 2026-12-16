@@ -113,6 +113,7 @@ public:
     DungeonGenerator(const DungeonDef& def, DungeonLayout layout, const BlockRegistry& blocks);
 
     std::vector<Chunk> generateColumn(ColumnCoord column) const override;
+    std::vector<WorldCollider> columnColliders(ColumnCoord column) const override;
     float surfaceHeight(i32 x, i32 z) const override;
     u64 seed() const override { return m_layout.seed; }
 

@@ -42,6 +42,8 @@ struct StampClipboard
     glm::ivec3 size{0};
     std::vector<Voxel> voxels;
     std::vector<StampMarker> markers;
+    std::vector<StampDecoration> decorations;
+    std::vector<StampVfx> vfx;
     bool empty() const { return voxels.empty(); }
 };
 
@@ -159,6 +161,18 @@ public:
     bool addMarker(const StampMarker& m);
     bool removeMarker(size_t index);
     bool setMarker(size_t index, const StampMarker& m, u64 mergeKey = 0);
+    bool addDecoration(const StampDecoration& d);
+    bool removeDecoration(size_t index);
+    bool setDecoration(size_t index, const StampDecoration& d, u64 mergeKey = 0);
+    // Changes `index`'s parent (-1 = stamp root), refusing cycles and preserving its stamp-local transform.
+    bool reparentDecoration(size_t index, i32 newParent);
+    // Duplicates `index` and all of its descendant decorations & child VFX; returns the new root index or -1.
+    int duplicateDecoration(size_t index);
+    bool addVfx(const StampVfx& v);
+    bool removeVfx(size_t index);
+    bool setVfx(size_t index, const StampVfx& v, u64 mergeKey = 0);
+    // Changes `index`'s parent decoration (-1 = stamp root), preserving its stamp-local position.
+    bool reparentVfx(size_t index, i32 newParent);
 
     // Everything the game would refuse, plus voxels a block doesn't allow, with positions.
     std::vector<StampIssue> validate() const;

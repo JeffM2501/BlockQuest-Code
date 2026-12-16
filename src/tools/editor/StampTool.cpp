@@ -4,6 +4,7 @@
 
 #include "bq/core/Log.h"
 #include "bq/vfs/LooseFileSource.h"
+#include "bq/vfx/ParticleAtlas.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/Dungeon.h"
 #include "bq/worldgen/TownData.h"
@@ -12,6 +13,7 @@
 #include <SDL3/SDL.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/gtc/matrix_transform.hpp>
 #include <glm/vector_relational.hpp>
 
@@ -36,7 +38,7 @@ constexpr std::array<StampMarkerType, 7> kMarkerTypes = {StampMarkerType::MobSpa
 
 // Merge keys for settings typed or dragged in panels (one undo step per field edit).
 constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
-              kKeyTown = 0x53540006, kKeyMarker = 0x53540100;
+              kKeyTown = 0x53540006, kKeyMarker = 0x53540100, kKeyDecor = 0x53540200, kKeyVfx = 0x53540300;
 
 bool isRampShape(VoxelShape s) { return s == VoxelShape::Ramp || s == VoxelShape::InnerCorner || s == VoxelShape::OuterCorner; }
 
@@ -62,6 +64,26 @@ ImU32 modeColor(StampMode m)
         case StampMode::Pick: return IM_COL32(255, 255, 255, 255);
         case StampMode::Select: return IM_COL32(250, 220, 90, 255);
         default: return IM_COL32(120, 220, 255, 255);
+    }
+}
+
+void drawWireCollider(const EditorContext& ctx, const glm::mat4& decWorld, const DecorationCollider& c, ImU32 col, float thickness)
+{
+    const glm::mat4 cm = decWorld * colliderLocalMatrix(c);
+    switch (c.type)
+    {
+        case CollisionShapeType::Box:
+            wireBox(ctx, cm * glm::scale(glm::mat4(1.0f), c.size), col, thickness);
+            break;
+        case CollisionShapeType::Sphere:
+            wireSphere(ctx, cm, c.radius, col, thickness);
+            break;
+        case CollisionShapeType::Cylinder:
+            wireCylinder(ctx, cm, c.radius, c.height, col, thickness);
+            break;
+        case CollisionShapeType::Capsule:
+            wireCapsule(ctx, cm, c.radius, c.height, col, thickness);
+            break;
     }
 }
 
@@ -332,6 +354,10 @@ void StampTool::resetView()
     hasSelection = false;
     pasting = false;
     selectedMarker = -1;
+    selectedDecor = -1;
+    selectedCollider = -1;
+    selectedVfx = -1;
+    m_vfxSyncRevision = ~0ull;
     highlight.reset();
     m_dragging = false;
     m_lastStrokeCell.reset();
@@ -491,6 +517,48 @@ void StampTool::applyClick(EditorContext& ctx, const edit::StampPick& pick)
             doc.setMeta(m);
             break;
         }
+        case StampMode::Decor:
+        {
+            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+            glm::vec3 p(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y), snap(static_cast<float>(c.z) + 0.5f));
+            p = glm::clamp(p, glm::vec3(0.0f), glm::vec3(doc.size()));
+            if (ImGui::GetIO().KeyShift && selectedDecor >= 0 && selectedDecor < static_cast<int>(doc.state().meta.decorations.size()))
+            {
+                StampDecoration d = doc.state().meta.decorations[static_cast<size_t>(selectedDecor)];
+                d.pos = p;
+                doc.setDecoration(static_cast<size_t>(selectedDecor), d);
+            }
+            else if (newDecorModel[0])
+            {
+                StampDecoration d;
+                d.model = newDecorModel;
+                d.pos = p;
+                d.yaw = decorYaw;
+                if (doc.addDecoration(d)) selectedDecor = static_cast<int>(doc.state().meta.decorations.size()) - 1;
+            }
+            break;
+        }
+        case StampMode::Vfx:
+        {
+            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+            glm::vec3 p(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y) + 0.5f, snap(static_cast<float>(c.z) + 0.5f));
+            p = glm::clamp(p, glm::vec3(0.0f), glm::vec3(doc.size()));
+            if (ImGui::GetIO().KeyShift && selectedVfx >= 0 && selectedVfx < static_cast<int>(doc.state().meta.vfx.size()))
+            {
+                StampVfx v = doc.state().meta.vfx[static_cast<size_t>(selectedVfx)];
+                v.pos = p;
+                doc.setVfx(static_cast<size_t>(selectedVfx), v);
+            }
+            else if (newVfxEffect[0])
+            {
+                StampVfx v;
+                v.effect = newVfxEffect;
+                v.pos = p;
+                v.yaw = decorYaw;
+                if (doc.addVfx(v)) selectedVfx = static_cast<int>(doc.state().meta.vfx.size()) - 1;
+            }
+            break;
+        }
         default: break;
     }
 }
@@ -517,9 +585,54 @@ void StampTool::shortcuts(EditorContext& ctx)
         pasting = false;
         m_dragging = false;
         hasSelection = false;
+        selectedCollider = -1;
     }
     if (m_previewOn) return;
-    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false) && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
+    if (!io.KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right) && (mode == StampMode::Decor || mode == StampMode::Vfx))
+    {
+        if (ctx.gizmo)
+        {
+            if (ImGui::IsKeyPressed(ImGuiKey_Q, false)) ctx.gizmo->mode = GizmoMode::Select;
+            if (ImGui::IsKeyPressed(ImGuiKey_W, false)) ctx.gizmo->mode = GizmoMode::Move;
+            if (ImGui::IsKeyPressed(ImGuiKey_E, false)) ctx.gizmo->mode = GizmoMode::Rotate;
+            if (ImGui::IsKeyPressed(ImGuiKey_R, false)) ctx.gizmo->mode = GizmoMode::Scale;
+        }
+        if (ImGui::IsKeyPressed(ImGuiKey_Delete, false))
+        {
+            if (selectedDecor >= 0 && selectedDecor < static_cast<int>(doc.state().meta.decorations.size()))
+            {
+                const auto& curD = doc.state().meta.decorations[static_cast<size_t>(selectedDecor)];
+                if (selectedCollider >= 0 && selectedCollider < static_cast<int>(curD.colliders.size()))
+                {
+                    StampDecoration d = curD;
+                    d.colliders.erase(d.colliders.begin() + selectedCollider);
+                    doc.setDecoration(static_cast<size_t>(selectedDecor), d);
+                    if (selectedCollider >= static_cast<int>(d.colliders.size())) selectedCollider = -1;
+                }
+                else
+                {
+                    doc.removeDecoration(static_cast<size_t>(selectedDecor));
+                    selectedDecor = -1;
+                    selectedCollider = -1;
+                }
+            }
+            else if (selectedVfx >= 0 && selectedVfx < static_cast<int>(doc.state().meta.vfx.size()))
+            {
+                doc.removeVfx(static_cast<size_t>(selectedVfx));
+                selectedVfx = -1;
+            }
+        }
+    }
+    if (io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_D, false) && (mode == StampMode::Decor || mode == StampMode::Vfx))
+    {
+        if (selectedDecor >= 0 && selectedDecor < static_cast<int>(doc.state().meta.decorations.size()))
+        {
+            const int created = doc.duplicateDecoration(static_cast<size_t>(selectedDecor));
+            if (created >= 0) selectedDecor = created;
+        }
+    }
+    if (!io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_R, false) && !ImGui::IsMouseDown(ImGuiMouseButton_Right) &&
+        mode != StampMode::Decor && mode != StampMode::Vfx)
     {
         const int dir = io.KeyShift ? 3 : 1;
         if (pasting) clipboard = edit::rotateClipboard(clipboard, dir);
@@ -527,9 +640,9 @@ void StampTool::shortcuts(EditorContext& ctx)
     }
     if (!io.KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
     {
-        constexpr std::array<std::pair<ImGuiKey, StampMode>, 8> keys = {{{ImGuiKey_1, StampMode::Place}, {ImGuiKey_2, StampMode::Erase},
+        constexpr std::array<std::pair<ImGuiKey, StampMode>, 10> keys = {{{ImGuiKey_1, StampMode::Place}, {ImGuiKey_2, StampMode::Erase},
             {ImGuiKey_3, StampMode::Paint}, {ImGuiKey_4, StampMode::Pick}, {ImGuiKey_5, StampMode::Select}, {ImGuiKey_6, StampMode::Marker},
-            {ImGuiKey_7, StampMode::Door}, {ImGuiKey_8, StampMode::Anchor}}};
+            {ImGuiKey_7, StampMode::Door}, {ImGuiKey_8, StampMode::Anchor}, {ImGuiKey_9, StampMode::Decor}, {ImGuiKey_0, StampMode::Vfx}}};
         for (const auto& [k, m] : keys)
             if (ImGui::IsKeyPressed(k, false)) mode = m;
     }
@@ -592,6 +705,61 @@ void StampTool::drawViewport(EditorContext& ctx)
         wireAabb(ctx, p + glm::vec3(0.2f), p + glm::vec3(0.8f), col, sel ? 2.5f : 1.5f);
         label(ctx, p + glm::vec3(0.5f, 1.0f, 0.5f), col, std::format("{} {}", edit::markerTypeName(m.type), m.tag).c_str());
     }
+    const auto decMats = evaluateDecorations(s.meta.decorations);
+    for (size_t i = 0; i < s.meta.decorations.size(); ++i)
+    {
+        const auto& d = s.meta.decorations[i];
+        const bool sel = static_cast<int>(i) == selectedDecor;
+        const glm::vec3 wp = glm::vec3(decMats[i][3]);
+        if (sel || mode == StampMode::Decor)
+        {
+            const ImU32 col = sel ? IM_COL32(255, 230, 100, 255) : IM_COL32(180, 235, 160, 140);
+            glm::vec3 bmin(-0.22f, 0.0f, -0.22f), bmax(0.22f, 0.45f, 0.22f);
+            if (m_models)
+                if (const model::Model* m = m_models->model(d.model))
+                {
+                    bmin = m->boundsMin;
+                    bmax = m->boundsMax;
+                }
+            glm::vec3 wmin(1e9f), wmax(-1e9f);
+            for (int c = 0; c < 8; ++c)
+            {
+                const glm::vec3 corner(c & 1 ? bmax.x : bmin.x, c & 2 ? bmax.y : bmin.y, c & 4 ? bmax.z : bmin.z);
+                const glm::vec3 wc = glm::vec3(decMats[i] * glm::vec4(corner, 1.0f));
+                wmin = glm::min(wmin, wc);
+                wmax = glm::max(wmax, wc);
+            }
+            wireAabb(ctx, wmin, wmax, col, sel ? 2.2f : 1.0f);
+            if (d.parent >= 0 && static_cast<size_t>(d.parent) < decMats.size())
+                wireLine(ctx, glm::vec3(decMats[static_cast<size_t>(d.parent)][3]), wp, IM_COL32(120, 210, 255, 180), 1.5f);
+            if (sel)
+                label(ctx, {wp.x, wmax.y + 0.18f, wp.z}, col, d.name.empty() ? d.model.c_str() : d.name.c_str());
+        }
+        if (showColliders && !d.colliders.empty() && (sel || mode == StampMode::Decor))
+        {
+            for (size_t ci = 0; ci < d.colliders.size(); ++ci)
+            {
+                const bool csel = sel && static_cast<int>(ci) == selectedCollider;
+                const ImU32 ccol = csel ? IM_COL32(255, 190, 60, 255) :
+                    sel                 ? IM_COL32(80, 240, 220, 230) :
+                                          IM_COL32(70, 200, 190, 130);
+                drawWireCollider(ctx, decMats[i], d.colliders[ci], ccol, csel ? 2.5f : sel ? 2.0f : 1.2f);
+            }
+        }
+    }
+    for (size_t i = 0; i < s.meta.vfx.size(); ++i)
+    {
+        const auto& v = s.meta.vfx[i];
+        const bool sel = static_cast<int>(i) == selectedVfx;
+        const glm::vec3 wp = glm::vec3(evaluateStampVfx(v, decMats)[3]);
+        const ImU32 col = sel ? IM_COL32(255, 180, 90, 255) : IM_COL32(255, 140, 220, 200);
+        wireLine(ctx, wp - glm::vec3(0.2f, 0, 0), wp + glm::vec3(0.2f, 0, 0), col, sel ? 2.5f : 1.5f);
+        wireLine(ctx, wp - glm::vec3(0, 0.2f, 0), wp + glm::vec3(0, 0.2f, 0), col, sel ? 2.5f : 1.5f);
+        wireLine(ctx, wp - glm::vec3(0, 0, 0.2f), wp + glm::vec3(0, 0, 0.2f), col, sel ? 2.5f : 1.5f);
+        if (v.parent >= 0 && static_cast<size_t>(v.parent) < decMats.size())
+            wireLine(ctx, glm::vec3(decMats[static_cast<size_t>(v.parent)][3]), wp, IM_COL32(255, 160, 220, 180), 1.5f);
+        if (sel || mode == StampMode::Vfx) label(ctx, wp + glm::vec3(0.0f, 0.35f, 0.0f), col, v.effect.c_str());
+    }
     if (s.meta.room)
         for (const auto& d : s.meta.room->doors)
         {
@@ -638,6 +806,171 @@ void StampTool::drawViewport(EditorContext& ctx)
             {
                 doc.paste(clipboard, at);
                 if (!ImGui::GetIO().KeyShift) pasting = false; // Shift: keep stamping
+            }
+        }
+        return;
+    }
+
+    // 3D Transform Gizmo & direct picking when in Decor or VFX mode.
+    if (mode == StampMode::Decor || mode == StampMode::Vfx)
+    {
+        drawDecorGizmoBar(ctx);
+        bool gizmoConsumed = false;
+        if (ctx.gizmo && !pasting)
+        {
+            GizmoMode gm = ctx.gizmo->mode;
+            if (gm == GizmoMode::Bounds) gm = GizmoMode::Move;
+            if (selectedDecor >= 0 && selectedDecor < static_cast<int>(s.meta.decorations.size()) && gm != GizmoMode::Select)
+            {
+                const auto& curD = s.meta.decorations[static_cast<size_t>(selectedDecor)];
+                const glm::mat4 decW = decMats[static_cast<size_t>(selectedDecor)];
+                if (selectedCollider >= 0 && selectedCollider < static_cast<int>(curD.colliders.size()))
+                {
+                    DecorationCollider col = curD.colliders[static_cast<size_t>(selectedCollider)];
+                    const glm::vec3 dimScale = col.type == CollisionShapeType::Box    ? col.size :
+                        col.type == CollisionShapeType::Sphere                        ? glm::vec3(col.radius * 2.0f) :
+                                                                                        glm::vec3(col.radius * 2.0f, col.height, col.radius * 2.0f);
+                    glm::mat4 world = decW * colliderLocalMatrix(col);
+                    if (gm == GizmoMode::Scale) world = world * glm::scale(glm::mat4(1.0f), dimScale);
+                    const GizmoResult gr = ctx.gizmo->manipulate(ctx.view, world, gm);
+                    gizmoConsumed = gr.hovered || gr.active;
+                    if (gr.changed)
+                    {
+                        StampDecoration d = curD;
+                        const glm::mat4 newLocal = glm::inverse(decW) * world;
+                        if (gm == GizmoMode::Scale)
+                        {
+                            const float sx = std::max(0.05f, glm::length(glm::vec3(newLocal[0])));
+                            const float sy = std::max(0.05f, glm::length(glm::vec3(newLocal[1])));
+                            const float sz = std::max(0.05f, glm::length(glm::vec3(newLocal[2])));
+                            if (col.type == CollisionShapeType::Box) col.size = {sx, sy, sz};
+                            else if (col.type == CollisionShapeType::Sphere) col.radius = std::max(0.05f, (sx + sy + sz) / 6.0f);
+                            else
+                            {
+                                col.radius = std::max(0.05f, std::max(sx, sz) * 0.5f);
+                                col.height = std::max(0.05f, sy);
+                            }
+                        }
+                        else
+                        {
+                            float dummyScale = 1.0f;
+                            decomposeDecorationMatrix(newLocal, col.offset, col.yaw, col.pitch, col.roll, dummyScale);
+                            if (col.type == CollisionShapeType::Sphere) col.yaw = col.pitch = col.roll = 0.0f;
+                        }
+                        d.colliders[static_cast<size_t>(selectedCollider)] = col;
+                        doc.setDecoration(static_cast<size_t>(selectedDecor), d, kKeyDecor + 0xA000 + static_cast<u64>(selectedDecor) * 64 + static_cast<u64>(selectedCollider));
+                    }
+                    if (gr.released) doc.breakMerge();
+                }
+                else
+                {
+                    glm::mat4 world = decW;
+                    const GizmoResult gr = ctx.gizmo->manipulate(ctx.view, world, gm);
+                    gizmoConsumed = gr.hovered || gr.active;
+                    if (gr.changed)
+                    {
+                        StampDecoration d = curD;
+                        const glm::mat4 parentW = (d.parent >= 0 && static_cast<size_t>(d.parent) < decMats.size())
+                            ? decMats[static_cast<size_t>(d.parent)] : glm::mat4(1.0f);
+                        const glm::mat4 newLocal = glm::inverse(parentW) * world;
+                        decomposeDecorationMatrix(newLocal, d.pos, d.yaw, d.pitch, d.roll, d.scale);
+                        if (d.parent < 0) d.pos = glm::clamp(d.pos, glm::vec3(0.0f), glm::vec3(size));
+                        doc.setDecoration(static_cast<size_t>(selectedDecor), d, kKeyDecor + 0x9000 + static_cast<u64>(selectedDecor));
+                    }
+                    if (gr.released) doc.breakMerge();
+                }
+            }
+            else if (selectedVfx >= 0 && selectedVfx < static_cast<int>(s.meta.vfx.size()) &&
+                (gm == GizmoMode::Move || gm == GizmoMode::Rotate))
+            {
+                const StampVfx& curV = s.meta.vfx[static_cast<size_t>(selectedVfx)];
+                glm::mat4 world = evaluateStampVfx(curV, decMats);
+                const GizmoResult gr = ctx.gizmo->manipulate(ctx.view, world, gm);
+                gizmoConsumed = gr.hovered || gr.active;
+                if (gr.changed)
+                {
+                    StampVfx v = curV;
+                    const glm::mat4 parentW = (v.parent >= 0 && static_cast<size_t>(v.parent) < decMats.size())
+                        ? decMats[static_cast<size_t>(v.parent)] : glm::mat4(1.0f);
+                    const glm::mat4 newLocal = glm::inverse(parentW) * world;
+                    float dp = 0.0f, dr = 0.0f, ds = 1.0f;
+                    decomposeDecorationMatrix(newLocal, v.pos, v.yaw, dp, dr, ds);
+                    if (v.parent < 0) v.pos = glm::clamp(v.pos, glm::vec3(0.0f), glm::vec3(size));
+                    doc.setVfx(static_cast<size_t>(selectedVfx), v, kKeyVfx + 0x9000 + static_cast<u64>(selectedVfx));
+                }
+                if (gr.released) doc.breakMerge();
+            }
+            else ctx.gizmo->cancel();
+        }
+        if (ctx.view.mouseClicked && !alt && !gizmoConsumed && ctx.viewportMouse && ctx.camera)
+        {
+            const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+            const bool wantPlace = decorPlaceMode || ImGui::GetIO().KeyShift;
+            glm::vec3 decorHitPos(0.0f);
+            const int hitDec = pickDecoration(ray, decMats, &decorHitPos);
+            const int hitVfx = pickVfx(ray, decMats);
+            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+
+            if (!wantPlace)
+            {
+                if (mode == StampMode::Vfx && hitVfx >= 0) { selectedVfx = hitVfx; selectedDecor = -1; selectedCollider = -1; }
+                else if (hitDec >= 0)
+                {
+                    if (selectedDecor != hitDec) selectedCollider = -1;
+                    selectedDecor = hitDec;
+                    selectedVfx = -1;
+                }
+                else if (hitVfx >= 0) { selectedVfx = hitVfx; selectedDecor = -1; selectedCollider = -1; }
+                else { selectedDecor = -1; selectedVfx = -1; selectedCollider = -1; }
+            }
+            else if (mode == StampMode::Decor && newDecorModel[0])
+            {
+                StampDecoration d;
+                d.model = newDecorModel;
+                d.yaw = decorYaw;
+                if (hitDec >= 0)
+                {
+                    // Smart parent placement: clicking on an existing prop places the new one on its surface as a child!
+                    d.parent = hitDec;
+                    const glm::vec3 localHit = glm::vec3(glm::inverse(decMats[static_cast<size_t>(hitDec)]) * glm::vec4(decorHitPos, 1.0f));
+                    d.pos = {snap(localHit.x), localHit.y, snap(localHit.z)};
+                }
+                else if (m_pick.hit)
+                {
+                    const glm::ivec3 c = m_pick.place();
+                    d.pos = glm::clamp(glm::vec3(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y), snap(static_cast<float>(c.z) + 0.5f)),
+                        glm::vec3(0.0f), glm::vec3(size));
+                }
+                else return;
+                if (doc.addDecoration(d))
+                {
+                    selectedDecor = static_cast<int>(doc.state().meta.decorations.size()) - 1;
+                    selectedVfx = -1;
+                }
+            }
+            else if (mode == StampMode::Vfx && newVfxEffect[0])
+            {
+                StampVfx v;
+                v.effect = newVfxEffect;
+                v.yaw = decorYaw;
+                if (hitDec >= 0)
+                {
+                    v.parent = hitDec;
+                    const glm::vec3 localHit = glm::vec3(glm::inverse(decMats[static_cast<size_t>(hitDec)]) * glm::vec4(decorHitPos, 1.0f));
+                    v.pos = localHit;
+                }
+                else if (m_pick.hit)
+                {
+                    const glm::ivec3 c = m_pick.place();
+                    v.pos = glm::clamp(glm::vec3(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y) + 0.5f, snap(static_cast<float>(c.z) + 0.5f)),
+                        glm::vec3(0.0f), glm::vec3(size));
+                }
+                else return;
+                if (doc.addVfx(v))
+                {
+                    selectedVfx = static_cast<int>(doc.state().meta.vfx.size()) - 1;
+                    selectedDecor = -1;
+                }
             }
         }
         return;
@@ -762,7 +1095,131 @@ void StampTool::buildScene(EditorContext& ctx, client::FrameView& view)
         if (!m_models) m_models = std::make_unique<model::ModelLibrary>(ctx.assets->vfs);
         m_modelDraw.clear();
         m_scene.appendModels(blocks, *m_models, ctx.textures ? &ctx.textures->atlas : nullptr, m_modelDraw);
+        if (!m_previewOn)
+        {
+            const model::ModelAtlas* atlas = ctx.textures ? &ctx.textures->atlas : nullptr;
+            auto rest = [&](const model::Model& m) -> const std::vector<glm::mat4>&
+            {
+                auto [it, fresh] = m_decorRest.try_emplace(&m);
+                if (fresh) model::evaluate(m, nullptr, it->second);
+                return it->second;
+            };
+            const auto& decs = doc.state().meta.decorations;
+            const auto decMats = evaluateDecorations(decs);
+            for (size_t i = 0; i < decs.size(); ++i)
+            {
+                const auto& d = decs[i];
+                const model::Model* m = m_models->model(d.model);
+                if (!m || m_modelDraw.draws.size() + m->nodes.size() + 64 > client::kMaxModelInstances) continue;
+                const glm::mat4& world = decMats[i];
+                model::appendModel(m_modelDraw, *m, rest(*m), world, m->slotColors, atlas, d.tint);
+                if (d.light && view.lights.size() < client::kMaxPointLights)
+                {
+                    const glm::vec3 lp = glm::vec3(world * glm::vec4(d.light->offset, 1.0f));
+                    client::GpuPointLight g{};
+                    g.posRadius[0] = lp.x;
+                    g.posRadius[1] = lp.y;
+                    g.posRadius[2] = lp.z;
+                    g.posRadius[3] = d.light->radius;
+                    g.colorIntensity[0] = static_cast<float>((d.light->color >> 24) & 0xFFu) / 255.0f;
+                    g.colorIntensity[1] = static_cast<float>((d.light->color >> 16) & 0xFFu) / 255.0f;
+                    g.colorIntensity[2] = static_cast<float>((d.light->color >> 8) & 0xFFu) / 255.0f;
+                    g.colorIntensity[3] = d.light->intensity;
+                    view.lights.push_back(g);
+                }
+            }
+            if (previewVfx)
+            {
+                refreshVfxPreview(ctx);
+                m_vfx.update(std::min(ImGui::GetIO().DeltaTime, 0.05f), view.cameraPos);
+                m_vfx.build(m_particleDraw, view.cameraPos);
+                view.particles = &m_particleDraw;
+                m_vfxLights.clear();
+                m_vfx.lights(m_vfxLights, view.cameraPos);
+                for (const auto& l : m_vfxLights)
+                {
+                    if (view.lights.size() >= client::kMaxPointLights) break;
+                    client::GpuPointLight g{};
+                    g.posRadius[0] = l.pos.x;
+                    g.posRadius[1] = l.pos.y;
+                    g.posRadius[2] = l.pos.z;
+                    g.posRadius[3] = l.radius;
+                    g.colorIntensity[0] = l.color.r;
+                    g.colorIntensity[1] = l.color.g;
+                    g.colorIntensity[2] = l.color.b;
+                    g.colorIntensity[3] = l.intensity;
+                    view.lights.push_back(g);
+                }
+            }
+        }
         if (!m_modelDraw.draws.empty()) view.models = &m_modelDraw;
+    }
+}
+
+void StampTool::refreshVfxPreview(EditorContext& ctx)
+{
+    if (!ctx.assets) return;
+    if (!m_vfxAtlasLoaded)
+    {
+        m_vfxAtlasLoaded = true;
+        std::vector<std::string> errs;
+        m_vfxDefs = std::make_shared<vfx::VfxDefs>(vfx::loadVfxDefs(ctx.assets->vfs, errs));
+        m_vfx.setDefs(m_vfxDefs);
+        if (auto atlas = vfx::buildParticleAtlas(ctx.assets->vfs, 2048); atlas && ctx.renderer)
+        {
+            ctx.renderer->setParticleAtlas(*atlas);
+            m_vfx.setSprites(atlas->rects);
+        }
+        m_vfxNames.clear();
+        for (const auto& [name, _] : m_vfxDefs->effects) m_vfxNames.push_back(name);
+        std::sort(m_vfxNames.begin(), m_vfxNames.end());
+    }
+    if (m_vfxSyncRevision == doc.revision()) return;
+    m_vfxSyncRevision = doc.revision();
+    m_vfx.clear();
+    if (!m_vfxDefs) return;
+    auto spawn = [&](std::string_view name, glm::vec3 pos, float yawDeg, u32 tintRgba, float radius)
+    {
+        const vfx::EffectDef* fx = m_vfxDefs->effect(name);
+        if (!fx) return;
+        const float rad = -glm::radians(yawDeg);
+        const glm::vec3 dir{std::sin(-rad), 0.0f, -std::cos(-rad)};
+        m_vfx.play(*fx, {.pos = pos, .dir = dir, .tint = vfx::linearFromSrgb(tintRgba), .radius = radius});
+    };
+    const auto& decs = doc.state().meta.decorations;
+    const auto decMats = evaluateDecorations(decs);
+    for (const auto& v : doc.state().meta.vfx)
+    {
+        const glm::mat4 wm = evaluateStampVfx(v, decMats);
+        glm::vec3 wp;
+        float wyaw = 0.0f, wpitch = 0.0f, wroll = 0.0f, wscale = 1.0f;
+        decomposeDecorationMatrix(wm, wp, wyaw, wpitch, wroll, wscale);
+        spawn(v.effect, wp, wyaw, v.tint, v.radius * wscale);
+    }
+    for (size_t i = 0; i < decs.size(); ++i)
+    {
+        const auto& d = decs[i];
+        if (d.vfx.empty()) continue;
+        const glm::mat4& world = decMats[i];
+        glm::vec3 pos = glm::vec3(world[3]);
+        float wyaw = 0.0f, wpitch = 0.0f, wroll = 0.0f, wscale = 1.0f;
+        decomposeDecorationMatrix(world, pos, wyaw, wpitch, wroll, wscale);
+        bool usedSocket = false;
+        if (!d.vfxSocket.empty() && m_models)
+        {
+            if (const model::Model* m = m_models->model(d.model))
+            {
+                if (const model::Socket* sock = m->findSocket(d.vfxSocket))
+                {
+                    auto [it, fresh] = m_decorRest.try_emplace(m);
+                    if (fresh) model::evaluate(*m, nullptr, it->second);
+                    pos = glm::vec3((world * model::socketMatrix(*sock, it->second))[3]);
+                    usedSocket = true;
+                }
+            }
+        }
+        if (!usedSocket) pos = glm::vec3(world * glm::vec4(d.vfxOffset, 1.0f));
+        spawn(d.vfx, pos, wyaw, d.tint, wscale);
     }
 }
 
@@ -778,6 +1235,7 @@ void StampTool::drawPanels(EditorContext& ctx)
     drawSettings(ctx);
     drawSelectedBlock(ctx);
     drawMarkers(ctx);
+    drawDecorAndVfx(ctx);
     drawProblems(ctx);
     drawPreview(ctx);
 }
@@ -787,13 +1245,14 @@ void StampTool::drawToolbar(EditorContext&)
     if (ImGui::Begin("Stamp Tools"))
     {
         ImGui::BeginDisabled(m_previewOn);
-        constexpr std::array<std::pair<const char*, StampMode>, 8> modes = {{{"Place", StampMode::Place}, {"Erase", StampMode::Erase},
+        constexpr std::array<std::pair<const char*, StampMode>, 10> modes = {{{"Place", StampMode::Place}, {"Erase", StampMode::Erase},
             {"Paint", StampMode::Paint}, {"Pick", StampMode::Pick}, {"Select", StampMode::Select}, {"Marker", StampMode::Marker},
-            {"Door", StampMode::Door}, {"Anchor", StampMode::Anchor}}};
+            {"Door", StampMode::Door}, {"Anchor", StampMode::Anchor}, {"Decor", StampMode::Decor}, {"VFX", StampMode::Vfx}}};
         for (size_t i = 0; i < modes.size(); ++i)
         {
             if (i % 4 != 0) ImGui::SameLine();
-            if (ImGui::RadioButton(std::format("{} ({})", modes[i].first, i + 1).c_str(), mode == modes[i].second)) mode = modes[i].second;
+            const int key = i < 9 ? static_cast<int>(i + 1) : 0;
+            if (ImGui::RadioButton(std::format("{} ({})", modes[i].first, key).c_str(), mode == modes[i].second)) mode = modes[i].second;
         }
         ImGui::SeparatorText("Brush");
         constexpr std::array<std::pair<const char*, StampBrush>, 5> brushes = {
@@ -815,6 +1274,8 @@ void StampTool::drawToolbar(EditorContext&)
             case StampMode::Marker: ImGui::TextWrapped("Click to add a marker (Markers panel). Shift+click moves the selected one."); break;
             case StampMode::Door: ImGui::TextWrapped("Dungeon rooms: click the bottom centre of a 3 x 3 opening; R sets the side it faces."); break;
             case StampMode::Anchor: ImGui::TextWrapped("Click the cell that sits on the terrain surface."); break;
+            case StampMode::Decor: ImGui::TextWrapped("Click a prop to select & transform with the 3D Gizmo (Q/W/E/R). Shift+click places a new prop (clicking a prop parents onto it!). Drag in Outliner to reparent."); break;
+            case StampMode::Vfx: ImGui::TextWrapped("Click a VFX emitter to select & move with the 3D Gizmo (W/E). Shift+click places a new emitter (clicking a prop parents onto it!)."); break;
         }
         if (m_pick.hit) ImGui::TextDisabled("cursor %d, %d, %d%s", m_pick.cell.x, m_pick.cell.y, m_pick.cell.z, m_pick.voxel ? "" : " (floor)");
     }
@@ -1265,6 +1726,603 @@ void StampTool::drawMarkers(EditorContext&)
             {
                 doc.removeMarker(static_cast<size_t>(selectedMarker));
                 selectedMarker = -1;
+            }
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
+void StampTool::drawDecorGizmoBar(EditorContext& ctx)
+{
+    if (!ctx.gizmo) return;
+    const glm::vec4 r = ctx.view.rect;
+    ImGui::SetNextWindowPos(ImVec2(r.x + 12.0f, r.y + 12.0f), ImGuiCond_Always);
+    ImGui::SetNextWindowBgAlpha(0.82f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+    if (ImGui::Begin("##StampDecorGizmoBar", nullptr, flags))
+    {
+        Gizmo& g = *ctx.gizmo;
+        auto btn = [](const char* lbl, bool active, const char* tip)
+        {
+            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
+            const bool hit = ImGui::Button(lbl);
+            if (active) ImGui::PopStyleColor();
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
+            return hit;
+        };
+        if (btn("Select", g.mode == GizmoMode::Select, "Select (Q)")) g.mode = GizmoMode::Select;
+        ImGui::SameLine();
+        if (btn("Move", g.mode == GizmoMode::Move, "Move (W)")) g.mode = GizmoMode::Move;
+        ImGui::SameLine();
+        if (btn("Rotate", g.mode == GizmoMode::Rotate, "Rotate (E)")) g.mode = GizmoMode::Rotate;
+        ImGui::SameLine();
+        if (btn("Scale", g.mode == GizmoMode::Scale, "Scale (R)")) g.mode = GizmoMode::Scale;
+        ImGui::SameLine();
+        if (btn(g.localAxes ? "Local" : "World", g.localAxes, "Toggle Local / World gizmo axes")) g.localAxes = !g.localAxes;
+        ImGui::SameLine();
+        if (btn(g.snapEnabled ? "Snap: ON" : "Snap: OFF", g.snapEnabled, "Toggle Gizmo grid/angle snapping")) g.snapEnabled = !g.snapEnabled;
+        ImGui::SameLine();
+        if (btn(decorPlaceMode ? "Click: Place" : "Click: Select", decorPlaceMode, "Toggle left-click between Select (Shift+click places) and Place"))
+            decorPlaceMode = !decorPlaceMode;
+    }
+    ImGui::End();
+}
+
+int StampTool::pickDecoration(const client::Ray& ray, std::span<const glm::mat4> decMats, glm::vec3* hitPos) const
+{
+    const auto& decs = doc.state().meta.decorations;
+    int best = -1;
+    float bestT = 1e30f;
+    glm::vec3 bestP(0.0f);
+    for (size_t i = 0; i < decs.size(); ++i)
+    {
+        glm::vec3 bmin(-0.22f, 0.0f, -0.22f), bmax(0.22f, 0.45f, 0.22f);
+        if (m_models)
+            if (const model::Model* m = m_models->model(decs[i].model))
+            {
+                bmin = m->boundsMin;
+                bmax = m->boundsMax;
+            }
+        // Pad thin boxes slightly so flat rugs/sconces are easy to click.
+        bmin -= glm::vec3(0.04f);
+        bmax += glm::vec3(0.04f);
+        const glm::mat4 inv = glm::inverse(decMats[i]);
+        const glm::vec3 lo = glm::vec3(inv * glm::vec4(ray.origin, 1.0f));
+        const glm::vec3 ld = glm::vec3(inv * glm::vec4(ray.dir, 0.0f));
+        float tmin = 0.0f, tmax = bestT;
+        for (int a = 0; a < 3; ++a)
+        {
+            if (std::abs(ld[a]) < 1e-8f)
+            {
+                if (lo[a] < bmin[a] || lo[a] > bmax[a]) { tmax = -1.0f; break; }
+            }
+            else
+            {
+                float ta = (bmin[a] - lo[a]) / ld[a], tb = (bmax[a] - lo[a]) / ld[a];
+                if (ta > tb) std::swap(ta, tb);
+                tmin = std::max(tmin, ta);
+                tmax = std::min(tmax, tb);
+            }
+        }
+        if (tmin <= tmax && tmin < bestT)
+        {
+            bestT = tmin;
+            best = static_cast<int>(i);
+            bestP = ray.origin + ray.dir * tmin;
+        }
+    }
+    if (best >= 0 && hitPos) *hitPos = bestP;
+    return best;
+}
+
+int StampTool::pickVfx(const client::Ray& ray, std::span<const glm::mat4> decMats) const
+{
+    const auto& vfxs = doc.state().meta.vfx;
+    int best = -1;
+    float bestT = 1e30f;
+    constexpr float kR = 0.35f;
+    for (size_t i = 0; i < vfxs.size(); ++i)
+    {
+        const glm::vec3 c = glm::vec3(evaluateStampVfx(vfxs[i], decMats)[3]);
+        const glm::vec3 oc = ray.origin - c;
+        const float b = glm::dot(oc, ray.dir);
+        const float d2 = glm::dot(oc, oc) - b * b;
+        if (d2 <= kR * kR)
+        {
+            const float t = -b - std::sqrt(std::max(0.0f, kR * kR - d2));
+            if (t > 0.0f && t < bestT)
+            {
+                bestT = t;
+                best = static_cast<int>(i);
+            }
+        }
+    }
+    return best;
+}
+
+void StampTool::drawDecorAndVfx(EditorContext& ctx)
+{
+    if (!m_catalogLoaded && ctx.assets)
+    {
+        m_catalogLoaded = true;
+        m_propModels.clear();
+        const auto propsDir = ctx.assets->paths.assetsRoot / "models" / "props";
+        std::error_code ec;
+        if (std::filesystem::exists(propsDir, ec))
+        {
+            for (const auto& e : std::filesystem::recursive_directory_iterator(propsDir, ec))
+            {
+                if (!e.is_regular_file() || e.path().extension() != ".bqmodel") continue;
+                auto rel = std::filesystem::relative(e.path(), ctx.assets->paths.assetsRoot / "models", ec);
+                if (!ec)
+                {
+                    rel.replace_extension();
+                    m_propModels.push_back(rel.generic_string());
+                }
+            }
+            std::sort(m_propModels.begin(), m_propModels.end());
+        }
+        if (!m_vfxAtlasLoaded) refreshVfxPreview(ctx);
+    }
+
+    auto rgbaToFloat = [](u32 c, float out[4])
+    {
+        out[0] = static_cast<float>((c >> 24) & 0xFFu) / 255.0f;
+        out[1] = static_cast<float>((c >> 16) & 0xFFu) / 255.0f;
+        out[2] = static_cast<float>((c >> 8) & 0xFFu) / 255.0f;
+        out[3] = static_cast<float>(c & 0xFFu) / 255.0f;
+    };
+    auto floatToRgba = [](const float c[4]) -> u32
+    {
+        auto b = [](float v) { return static_cast<u32>(std::clamp(std::lround(v * 255.0f), 0l, 255l)); };
+        return (b(c[0]) << 24) | (b(c[1]) << 16) | (b(c[2]) << 8) | b(c[3]);
+    };
+
+    if (ImGui::Begin("Decorations & VFX"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        ImGui::Checkbox("Preview VFX", &previewVfx);
+        ImGui::SameLine();
+        ImGui::Checkbox("Colliders", &showColliders);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Reload list"))
+        {
+            m_catalogLoaded = false;
+            m_vfxAtlasLoaded = false;
+            m_vfxSyncRevision = ~0ull;
+        }
+        ImGui::SetNextItemWidth(90);
+        ImGui::DragFloat("Place snap", &decorSnap, 0.05f, 0.0f, 1.0f, "%.2f m");
+        ImGui::SameLine();
+        ImGui::Checkbox("Click places", &decorPlaceMode);
+
+        // Quick-add palette
+        ImGui::SeparatorText("Add");
+        if (ImGui::BeginCombo("Prop model", newDecorModel))
+        {
+            for (const auto& pm : m_propModels)
+                if (ImGui::Selectable(pm.c_str(), pm == newDecorModel))
+                    std::snprintf(newDecorModel, sizeof(newDecorModel), "%s", pm.c_str());
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("Decor mode (9)")) mode = StampMode::Decor;
+        ImGui::SameLine();
+        if (ImGui::Button("Add at center"))
+        {
+            StampDecoration d;
+            d.model = newDecorModel;
+            d.pos = {doc.size().x * 0.5f, static_cast<float>(doc.state().meta.anchor.y), doc.size().z * 0.5f};
+            if (doc.addDecoration(d))
+            {
+                selectedDecor = static_cast<int>(doc.state().meta.decorations.size()) - 1;
+                selectedVfx = -1;
+                mode = StampMode::Decor;
+            }
+        }
+        if (ImGui::BeginCombo("VFX effect", newVfxEffect))
+        {
+            for (const auto& vn : m_vfxNames)
+                if (ImGui::Selectable(vn.c_str(), vn == newVfxEffect))
+                    std::snprintf(newVfxEffect, sizeof(newVfxEffect), "%s", vn.c_str());
+            ImGui::EndCombo();
+        }
+        if (ImGui::Button("VFX mode (0)")) mode = StampMode::Vfx;
+
+        // Hierarchical Outliner with drag-and-drop parenting
+        ImGui::SeparatorText("Outliner (drag onto a prop to parent)");
+        const auto decs = doc.state().meta.decorations; // snapshot so reparent/delete during tree draw is safe
+        const auto vfxs = doc.state().meta.vfx;
+        if (selectedDecor >= static_cast<int>(decs.size())) selectedDecor = -1;
+        if (selectedVfx >= static_cast<int>(vfxs.size())) selectedVfx = -1;
+
+        int pendingReparentDec = -1, pendingReparentDecTarget = -2;
+        int pendingReparentVfx = -1, pendingReparentVfxTarget = -2;
+
+        // Root drop target (unparent)
+        ImGui::Selectable("Stamp Root (drop here to unparent)", false);
+        if (ImGui::BeginDragDropTarget())
+        {
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("STAMP_DECOR"))
+            {
+                pendingReparentDec = *static_cast<const int*>(p->Data);
+                pendingReparentDecTarget = -1;
+            }
+            if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("STAMP_VFX"))
+            {
+                pendingReparentVfx = *static_cast<const int*>(p->Data);
+                pendingReparentVfxTarget = -1;
+            }
+            ImGui::EndDragDropTarget();
+        }
+
+        auto drawVfxRow = [&](size_t vi)
+        {
+            const auto& v = vfxs[vi];
+            ImGui::TreeNodeEx(std::format("[VFX] {}##vfx{}", v.effect, vi).c_str(),
+                ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen | ImGuiTreeNodeFlags_SpanAvailWidth |
+                    (selectedVfx == static_cast<int>(vi) ? ImGuiTreeNodeFlags_Selected : 0));
+            if (ImGui::IsItemClicked())
+            {
+                selectedVfx = static_cast<int>(vi);
+                selectedDecor = -1;
+                mode = StampMode::Vfx;
+            }
+            if (ImGui::BeginDragDropSource())
+            {
+                int idx = static_cast<int>(vi);
+                ImGui::SetDragDropPayload("STAMP_VFX", &idx, sizeof(idx));
+                ImGui::Text("VFX: %s", v.effect.c_str());
+                ImGui::EndDragDropSource();
+            }
+        };
+
+        auto drawDecorNode = [&](auto& self, size_t di, int depth) -> void
+        {
+            if (depth > 16) return;
+            const auto& d = decs[di];
+            bool hasKids = false;
+            for (size_t k = 0; k < decs.size() && !hasKids; ++k)
+                if (decs[k].parent == static_cast<i32>(di)) hasKids = true;
+            for (size_t k = 0; k < vfxs.size() && !hasKids; ++k)
+                if (vfxs[k].parent == static_cast<i32>(di)) hasKids = true;
+
+            ImGuiTreeNodeFlags flags = ImGuiTreeNodeFlags_OpenOnArrow | ImGuiTreeNodeFlags_SpanAvailWidth | ImGuiTreeNodeFlags_DefaultOpen;
+            if (!hasKids) flags |= ImGuiTreeNodeFlags_Leaf | ImGuiTreeNodeFlags_NoTreePushOnOpen;
+            if (selectedDecor == static_cast<int>(di)) flags |= ImGuiTreeNodeFlags_Selected;
+
+            std::string title = d.name.empty() ? d.model : std::format("{} ({})", d.name, d.model);
+            if (!d.colliders.empty()) title += std::format(" [C:{}]", d.colliders.size());
+            const bool open = ImGui::TreeNodeEx(std::format("{}##dec{}", title, di).c_str(), flags);
+            if (ImGui::IsItemClicked() && !ImGui::IsItemToggledOpen())
+            {
+                if (selectedDecor != static_cast<int>(di)) selectedCollider = -1;
+                selectedDecor = static_cast<int>(di);
+                selectedVfx = -1;
+                mode = StampMode::Decor;
+            }
+            if (ImGui::BeginDragDropSource())
+            {
+                int idx = static_cast<int>(di);
+                ImGui::SetDragDropPayload("STAMP_DECOR", &idx, sizeof(idx));
+                ImGui::Text("Prop: %s", title.c_str());
+                ImGui::EndDragDropSource();
+            }
+            if (ImGui::BeginDragDropTarget())
+            {
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("STAMP_DECOR"))
+                {
+                    pendingReparentDec = *static_cast<const int*>(p->Data);
+                    pendingReparentDecTarget = static_cast<int>(di);
+                }
+                if (const ImGuiPayload* p = ImGui::AcceptDragDropPayload("STAMP_VFX"))
+                {
+                    pendingReparentVfx = *static_cast<const int*>(p->Data);
+                    pendingReparentVfxTarget = static_cast<int>(di);
+                }
+                ImGui::EndDragDropTarget();
+            }
+            if (hasKids && open)
+            {
+                for (size_t k = 0; k < decs.size(); ++k)
+                    if (decs[k].parent == static_cast<i32>(di)) self(self, k, depth + 1);
+                for (size_t k = 0; k < vfxs.size(); ++k)
+                    if (vfxs[k].parent == static_cast<i32>(di)) drawVfxRow(k);
+                ImGui::TreePop();
+            }
+        };
+
+        ImGui::BeginChild("##DecorOutliner", ImVec2(0, 175), ImGuiChildFlags_Borders);
+        for (size_t i = 0; i < decs.size(); ++i)
+            if (decs[i].parent < 0 || static_cast<size_t>(decs[i].parent) >= decs.size())
+                drawDecorNode(drawDecorNode, i, 0);
+        for (size_t i = 0; i < vfxs.size(); ++i)
+            if (vfxs[i].parent < 0 || static_cast<size_t>(vfxs[i].parent) >= decs.size())
+                drawVfxRow(i);
+        ImGui::EndChild();
+
+        if (pendingReparentDec >= 0 && pendingReparentDecTarget >= -1)
+            doc.reparentDecoration(static_cast<size_t>(pendingReparentDec), pendingReparentDecTarget);
+        if (pendingReparentVfx >= 0 && pendingReparentVfxTarget >= -1)
+            doc.reparentVfx(static_cast<size_t>(pendingReparentVfx), pendingReparentVfxTarget);
+
+        // Inspector for selected decoration
+        if (selectedDecor >= 0 && selectedDecor < static_cast<int>(doc.state().meta.decorations.size()))
+        {
+            ImGui::SeparatorText("Selected Decoration");
+            StampDecoration d = doc.state().meta.decorations[static_cast<size_t>(selectedDecor)];
+            const u64 key = kKeyDecor + static_cast<u64>(selectedDecor) * 16;
+            bool changed = false;
+
+            if (ImGui::Button("Add Child"))
+            {
+                StampDecoration child;
+                child.model = newDecorModel;
+                child.parent = selectedDecor;
+                // Place cleanly on parent's "top" socket if present, otherwise on top of its bounds.
+                float topY = 0.8f;
+                if (m_models)
+                    if (const model::Model* pm = m_models->model(d.model))
+                    {
+                        if (const model::Socket* ts = pm->findSocket("top")) child.pos = ts->position;
+                        else { topY = pm->boundsMax.y; child.pos = {0.0f, topY, 0.0f}; }
+                    }
+                    else child.pos = {0.0f, topY, 0.0f};
+                if (doc.addDecoration(child)) selectedDecor = static_cast<int>(doc.state().meta.decorations.size()) - 1;
+            }
+            ImGui::SameLine();
+            if (ImGui::Button("Duplicate"))
+            {
+                const int created = doc.duplicateDecoration(static_cast<size_t>(selectedDecor));
+                if (created >= 0) selectedDecor = created;
+            }
+            ImGui::SameLine();
+            if (d.parent >= 0)
+            {
+                if (ImGui::Button("Unparent")) doc.reparentDecoration(static_cast<size_t>(selectedDecor), -1);
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Delete"))
+            {
+                doc.removeDecoration(static_cast<size_t>(selectedDecor));
+                selectedDecor = -1;
+                selectedCollider = -1;
+            }
+            else
+            {
+                char nbuf[64], mbuf[96];
+                std::snprintf(nbuf, sizeof(nbuf), "%s", d.name.c_str());
+                std::snprintf(mbuf, sizeof(mbuf), "%s", d.model.c_str());
+                if (ImGui::InputText("Name##sel", nbuf, sizeof(nbuf))) { d.name = nbuf; changed = true; }
+                if (ImGui::InputText("Model##sel", mbuf, sizeof(mbuf))) { d.model = mbuf; changed = true; }
+                if (ImGui::DragFloat3(d.parent >= 0 ? "Local pos##sel" : "Pos##sel", &d.pos.x, 0.02f)) changed = true;
+                float rot[3] = {d.yaw, d.pitch, d.roll};
+                if (ImGui::DragFloat3("Yaw/Pitch/Roll", rot, 1.0f)) { d.yaw = rot[0]; d.pitch = rot[1]; d.roll = rot[2]; changed = true; }
+                if (ImGui::DragFloat("Scale##sel", &d.scale, 0.02f, 0.05f, 10.0f, "%.2f")) changed = true;
+                float col[4];
+                rgbaToFloat(d.tint, col);
+                if (ImGui::ColorEdit4("Tint##sel", col)) { d.tint = floatToRgba(col); changed = true; }
+
+                ImGui::SeparatorText("Attached VFX & Light");
+                if (ImGui::BeginCombo("VFX##sel", d.vfx.empty() ? "(none)" : d.vfx.c_str()))
+                {
+                    if (ImGui::Selectable("(none)", d.vfx.empty())) { d.vfx.clear(); changed = true; }
+                    for (const auto& vn : m_vfxNames)
+                        if (ImGui::Selectable(vn.c_str(), d.vfx == vn)) { d.vfx = vn; changed = true; }
+                    ImGui::EndCombo();
+                }
+                if (!d.vfx.empty())
+                {
+                    char sbuf[64];
+                    std::snprintf(sbuf, sizeof(sbuf), "%s", d.vfxSocket.c_str());
+                    if (ImGui::InputText("VFX socket", sbuf, sizeof(sbuf))) { d.vfxSocket = sbuf; changed = true; }
+                    if (ImGui::DragFloat3("VFX offset", &d.vfxOffset.x, 0.02f)) changed = true;
+                }
+                bool hasLight = d.light.has_value();
+                if (ImGui::Checkbox("Attached light", &hasLight))
+                {
+                    if (hasLight) d.light = StampLight{};
+                    else d.light.reset();
+                    changed = true;
+                }
+                if (d.light)
+                {
+                    float lc[4];
+                    rgbaToFloat(d.light->color, lc);
+                    if (ImGui::ColorEdit3("Light color", lc)) { lc[3] = 1.0f; d.light->color = floatToRgba(lc); changed = true; }
+                    if (ImGui::DragFloat("Light radius", &d.light->radius, 0.1f, 0.5f, 32.0f)) changed = true;
+                    if (ImGui::DragFloat("Light intensity", &d.light->intensity, 0.05f, 0.0f, 8.0f)) changed = true;
+                    if (ImGui::DragFloat3("Light offset", &d.light->offset.x, 0.02f)) changed = true;
+                }
+
+                // Compound Collision Volumes
+                ImGui::SeparatorText("Collision Volumes");
+                if (selectedCollider >= static_cast<int>(d.colliders.size())) selectedCollider = -1;
+                auto addShape = [&](CollisionShapeType st)
+                {
+                    DecorationCollider c;
+                    c.type = st;
+                    if (st == CollisionShapeType::Box) c.offset = {0.0f, 0.5f, 0.0f};
+                    else if (st == CollisionShapeType::Sphere) c.offset = {0.0f, 0.5f, 0.0f};
+                    else c.offset = {0.0f, 0.5f, 0.0f};
+                    d.colliders.push_back(c);
+                    selectedCollider = static_cast<int>(d.colliders.size()) - 1;
+                    showColliders = true;
+                    changed = true;
+                };
+                if (ImGui::SmallButton("+ Box")) addShape(CollisionShapeType::Box);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Sphere")) addShape(CollisionShapeType::Sphere);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Cylinder")) addShape(CollisionShapeType::Cylinder);
+                ImGui::SameLine();
+                if (ImGui::SmallButton("+ Capsule")) addShape(CollisionShapeType::Capsule);
+                if (m_models)
+                    if (const model::Model* pm = m_models->model(d.model))
+                    {
+                        if (ImGui::SmallButton("Fit Model Bounds"))
+                        {
+                            DecorationCollider c;
+                            c.type = CollisionShapeType::Box;
+                            c.offset = (pm->boundsMin + pm->boundsMax) * 0.5f;
+                            c.size = glm::max(pm->boundsMax - pm->boundsMin, glm::vec3(0.05f));
+                            d.colliders.push_back(c);
+                            selectedCollider = static_cast<int>(d.colliders.size()) - 1;
+                            showColliders = true;
+                            changed = true;
+                        }
+                        ImGui::SetItemTooltip("Add a box collider matching this prop model's bounding box");
+                    }
+                if (!d.colliders.empty())
+                {
+                    if (m_models && m_models->model(d.model)) ImGui::SameLine();
+                    if (ImGui::SmallButton("Clear All"))
+                    {
+                        d.colliders.clear();
+                        selectedCollider = -1;
+                        changed = true;
+                    }
+                }
+                if (d.colliders.empty())
+                {
+                    ImGui::TextDisabled("No colliders (walk-through decoration)");
+                }
+                else
+                {
+                    if (selectedCollider >= 0)
+                    {
+                        ImGui::TextColored(ImVec4(1.0f, 0.8f, 0.35f, 1.0f), "Gizmo editing shape #%d", selectedCollider);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Edit Prop")) selectedCollider = -1;
+                    }
+                    int removeIdx = -1, dupIdx = -1;
+                    for (size_t ci = 0; ci < d.colliders.size(); ++ci)
+                    {
+                        const auto& c = d.colliders[ci];
+                        ImGui::PushID(static_cast<int>(ci));
+                        std::string desc;
+                        if (c.type == CollisionShapeType::Box)
+                            desc = std::format("#{} Box ({:.2f}x{:.2f}x{:.2f})", ci, c.size.x, c.size.y, c.size.z);
+                        else if (c.type == CollisionShapeType::Sphere)
+                            desc = std::format("#{} Sphere (r={:.2f})", ci, c.radius);
+                        else
+                            desc = std::format("#{} {} (r={:.2f}, h={:.2f})", ci,
+                                c.type == CollisionShapeType::Cylinder ? "Cylinder" : "Capsule", c.radius, c.height);
+                        const bool isSel = selectedCollider == static_cast<int>(ci);
+                        if (ImGui::Selectable(desc.c_str(), isSel, ImGuiSelectableFlags_AllowOverlap, ImVec2(ImGui::GetContentRegionAvail().x - 62.0f, 0)))
+                            selectedCollider = isSel ? -1 : static_cast<int>(ci);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("Dup")) dupIdx = static_cast<int>(ci);
+                        ImGui::SameLine();
+                        if (ImGui::SmallButton("X")) removeIdx = static_cast<int>(ci);
+                        ImGui::PopID();
+                    }
+                    if (dupIdx >= 0)
+                    {
+                        DecorationCollider copy = d.colliders[static_cast<size_t>(dupIdx)];
+                        copy.offset.x += 0.25f;
+                        d.colliders.push_back(copy);
+                        selectedCollider = static_cast<int>(d.colliders.size()) - 1;
+                        changed = true;
+                    }
+                    else if (removeIdx >= 0)
+                    {
+                        d.colliders.erase(d.colliders.begin() + removeIdx);
+                        if (selectedCollider == removeIdx) selectedCollider = -1;
+                        else if (selectedCollider > removeIdx) --selectedCollider;
+                        changed = true;
+                    }
+
+                    if (selectedCollider >= 0 && selectedCollider < static_cast<int>(d.colliders.size()))
+                    {
+                        auto& c = d.colliders[static_cast<size_t>(selectedCollider)];
+                        static constexpr const char* kShapeLabels[] = {"Box", "Sphere", "Cylinder", "Capsule"};
+                        int st = static_cast<int>(c.type);
+                        if (ImGui::Combo("Shape##col", &st, kShapeLabels, 4))
+                        {
+                            c.type = static_cast<CollisionShapeType>(st);
+                            changed = true;
+                        }
+                        if (ImGui::DragFloat3("Offset##col", &c.offset.x, 0.02f)) changed = true;
+                        if (c.type == CollisionShapeType::Box)
+                        {
+                            if (ImGui::DragFloat3("Size##col", &c.size.x, 0.02f, 0.05f, 64.0f, "%.2f"))
+                            {
+                                c.size = glm::max(c.size, glm::vec3(0.05f));
+                                changed = true;
+                            }
+                        }
+                        else if (c.type == CollisionShapeType::Sphere)
+                        {
+                            if (ImGui::DragFloat("Radius##col", &c.radius, 0.02f, 0.05f, 32.0f, "%.2f"))
+                            {
+                                c.radius = std::max(c.radius, 0.05f);
+                                changed = true;
+                            }
+                        }
+                        else
+                        {
+                            if (ImGui::DragFloat("Radius##col", &c.radius, 0.02f, 0.05f, 32.0f, "%.2f"))
+                            {
+                                c.radius = std::max(c.radius, 0.05f);
+                                changed = true;
+                            }
+                            if (ImGui::DragFloat("Height##col", &c.height, 0.02f, 0.05f, 64.0f, "%.2f"))
+                            {
+                                c.height = std::max(c.height, 0.05f);
+                                changed = true;
+                            }
+                        }
+                        if (c.type != CollisionShapeType::Sphere)
+                        {
+                            float crot[3] = {c.yaw, c.pitch, c.roll};
+                            if (ImGui::DragFloat3("Rotation##col", crot, 1.0f))
+                            {
+                                c.yaw = crot[0];
+                                c.pitch = crot[1];
+                                c.roll = crot[2];
+                                changed = true;
+                            }
+                        }
+                    }
+                }
+                if (changed) doc.setDecoration(static_cast<size_t>(selectedDecor), d, key);
+                breakWhenDone(doc);
+            }
+        }
+        else if (selectedVfx >= 0 && selectedVfx < static_cast<int>(doc.state().meta.vfx.size()))
+        {
+            ImGui::SeparatorText("Selected VFX");
+            StampVfx v = doc.state().meta.vfx[static_cast<size_t>(selectedVfx)];
+            const u64 key = kKeyVfx + static_cast<u64>(selectedVfx) * 16;
+            bool changed = false;
+            if (v.parent >= 0)
+            {
+                if (ImGui::Button("Unparent VFX")) doc.reparentVfx(static_cast<size_t>(selectedVfx), -1);
+                ImGui::SameLine();
+            }
+            if (ImGui::Button("Delete VFX"))
+            {
+                doc.removeVfx(static_cast<size_t>(selectedVfx));
+                selectedVfx = -1;
+            }
+            else
+            {
+                if (ImGui::BeginCombo("Effect##vsel", v.effect.c_str()))
+                {
+                    for (const auto& vn : m_vfxNames)
+                        if (ImGui::Selectable(vn.c_str(), v.effect == vn)) { v.effect = vn; changed = true; }
+                    ImGui::EndCombo();
+                }
+                if (ImGui::DragFloat3(v.parent >= 0 ? "Local pos##vsel" : "Pos##vsel", &v.pos.x, 0.02f)) changed = true;
+                if (ImGui::DragFloat("Yaw##vsel", &v.yaw, 1.0f, 0.0f, 360.0f, "%.1f deg")) changed = true;
+                if (ImGui::DragFloat("Radius##vsel", &v.radius, 0.05f, 0.1f, 20.0f)) changed = true;
+                float col[4];
+                rgbaToFloat(v.tint, col);
+                if (ImGui::ColorEdit4("Tint##vsel", col)) { v.tint = floatToRgba(col); changed = true; }
+                if (changed) doc.setVfx(static_cast<size_t>(selectedVfx), v, key);
+                breakWhenDone(doc);
             }
         }
         ImGui::EndDisabled();

@@ -1004,23 +1004,34 @@ Editor's Town tab to edit types and see layouts; `--spawn-town <type>` starts be
 stamps, water is placed like any block; keep it walled in, or the Problems panel warns that it
 will spill. Flow, swimming and breath are in [WATER.md](WATER.md).
 
-**Character looks** (`assets/data/appearance/layers.json`): the parts a player picks in the
-Character window (P) to make a face, layered onto their model's faces. The file is optional; with
-none, models keep their own textures.
-- `target_faces` names the model faces that layers paint on: an id (`head_front`), the model
+**Character looks** (`assets/data/appearance/layers.json`): body types, layered face textures,
+and 3D modular hair/outfits for players, NPCs, and mobs. The file is optional; with none, models
+keep their own textures.
+- `target_faces` names the model faces that 2D layers paint on: an id (`head_front`), the model
   `node` and its `face` (0–5: +X −X +Y −Y +Z −Z).
-- `species.<id>` (today `humanoid`) has the colour palettes (`skin_palette`, `hair_palette`,
-  `eye_palette`, `accent_palette`, `#RRGGBB`) and the part lists: `base_skin`, `complexion`,
-  `marking`, `eyes`, `brows`, `mouth`, `facial_hair`, `hair`, `accessory`.
-- A part is `{id, name, tint, faces}`. `tint` is `skin`, `hair`, `eye`, `accent` or none.
-  `faces` maps a target face to a texture under `assets/textures/models/` without `.png`
-  (`layers/hair/bangs_front`), or to `{base, tintable, tint}` when part of it keeps its own
-  colour (an eye's white) and part takes the tint.
+- `species.<id>` (e.g. `humanoid`, `ork`, `skeleton`) has:
+  - `body_types`: array of `{id, name, model, fit, tags}` defining any number of base body models
+    for that species, an ordered `fit` fallback list for wearable/equipment model lookup, and
+    arbitrary `tags` (e.g. `["facial_hair"]`) for compatibility rules;
+  - colour palettes (`skin_palette`, `hair_palette`, `eye_palette`, `accent_palette`,
+    `primary_palette`, `secondary_palette`, `#RRGGBB`);
+  - face/head part lists (`base_skin`, `complexion`, `marking`, `eyes`, `brows`, `mouth`,
+    `facial_hair`, `hair`, `accessory`) and 3D modular outfit lists (`headgear`, `top`, `hands`,
+    `waist`, `legs`, `feet`, `back`, `main_hand`, `off_hand`).
+- A part is `{id, name, tint, faces, model, models, socket, ...}`. `tint` is `skin`, `hair`,
+  `eye`, `accent`, `primary`, `secondary` or none. `faces` maps a target face to a texture under
+  `assets/textures/models/` without `.png` (`layers/hair/bangs_front`), or to
+  `{base, tintable, tint}` when part keeps its own colour and part takes the tint.
+- For 3D wearables (and crafted parts in `parts.json`), `models` is an optional map of
+  body-type/fit-key overrides resolved in order: `<species>:<body_type>` → `<body_type>` →
+  `bodyType.fit[]` → `bodyType.tags[]` → default `model`. Parts may also set `body_types`
+  (allowlist), `requires_tags`, or `exclude_tags` to restrict compatibility.
 - Layers are composited bottom to top in the list order above (the look has two accessory
   slots); tinted textures take the chosen colour. A part or face may set `blend` (`multiply`,
   `additive`; default drawn over). The server checks a look against this file before it keeps
-  it. In Dev the client
-  reloads the file when it changes.
+  it. In Dev the client reloads the file when it changes. See
+  [ART_GUIDE.md](ART_GUIDE.md#mobs-with-multiple-body-types--modular-equipment) for the full
+  authoring workflow.
 
 **Skills** (`assets/data/skills/skills.json`, Stage 10): the gathering and crafting skills, the
 XP curve (levels 1-50), which skill a part's material category trains, and what upgrades and runes

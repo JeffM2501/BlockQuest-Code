@@ -31,7 +31,7 @@ So a builder can make a wall that can't be climbed by building it from planks or
 |---|---|
 | Grab a wall | hold **Space** while facing a climbable wall you're touching (within 0.15 m, looking within 60° of it), on the ground or in the air |
 | Climb up / down | **W** / **S** |
-| Move sideways | **A** / **D** |
+| Move sideways | **A** / **D** (wraps around inside and outside climbable corners) |
 | Hang | hold Space, no direction |
 | Pull up over the top | keep climbing up: when the wall's top is within 1.1 m of your feet and there's room, you're pulled up and 0.4 m forward onto it |
 | Let go | release Space, or press **Left Ctrl** |
@@ -175,11 +175,9 @@ No message grew. New bits:
 
 ## Animation
 
-`ClipRole::Climb` plays the `climb` clip (`assets/animations/humanoid/climb.bqanim`). It's a
-reach-and-pull loop written by `scripts/make_starter_clips.py`.
-- Its speed follows how fast the climber moves (1 at 2 m/s); hanging still holds the pose.
-- `chooseBase` ranks it after dead and dodging.
-- A model without the clip shows its `jump` stand-in.
+`ClipRole::Climb` plays the directional climb clips in `assets/animations/humanoid/` (`climb_idle_loop`, `climb_up_loop`, `climb_down_loop`, `climb_left_loop`, `climb_right_loop`), and brief corner-wrap transitions (`climb_corner_in_l`, `climb_corner_in_r`, `climb_corner_out_l`, `climb_corner_out_r`) while the body smoothly turns 90° around inside and outside corners.
+- Loop speeds follow how fast the climber moves; models without the directional clips fall back to `climb` (and `jump` without that).
+- `chooseBase` ranks climbing after dead and dodging.
 
 ## Bots
 

@@ -117,6 +117,7 @@ private:
     void buildAvatars(FrameView& view, double now);
     // Gather nodes' models (ore pieces) on their open faces, after the avatars (ClientNodes.cpp).
     void addNodeModels(FrameView& view);
+    void refreshNearbyStamps(const glm::vec3& eye);
     // The gather node being harvested jiggles with each hit (ClientNodes.cpp): sets view.jiggle*.
     void setNodeJiggle(FrameView& view, double t) const;
     void drawNameTags(const FrameView& view);
@@ -132,7 +133,10 @@ private:
         std::string modelId;
         glm::vec3 lastPos{0.0f};
         double lastTime = -1.0, lastHit = 0.0, seen = 0.0;
-        float speed = 0.0f, climb = 0.0f;
+        float speed = 0.0f, climb = 0.0f, climbSide = 0.0f;
+        bool wasClimbing = false;
+        u8 lastClimbDir = 0;
+        float climbYaw = 0.0f;
     };
     void initModels();
     void pollModels(double now);
@@ -140,7 +144,7 @@ private:
     EntityAnim* entityAnim(net::NetId id, const std::string& modelId, const std::vector<std::string>& clips);
     // Speed, climb and the hit flash, then the animator. `onGround` < 0 = unknown (use the climb).
     void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-        bool climbing = false);
+        bool climbing = false, u8 climbDir = 0);
     // A model with gear on its sockets; false when the instance budget is full.
     bool appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
         const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {}, const model::CharacterLook* charLook = nullptr);
@@ -392,6 +396,8 @@ private:
     bool m_debugNavPaths = true;  // creature nav paths (servers with --debug-paths)
     bool m_hideUi = false;
     std::vector<PlacedStamp> m_pois;
+    std::vector<PlacedStamp> m_nearbyStamps;
+    glm::vec3 m_nearbyStampOrigin{1e9f};
     int m_poiIndex = -1;
     bool m_thirdPerson = true;
     bool m_firstPersonArms = false; // --first-person-arms: draw the arms and held weapon in first person
@@ -667,6 +673,7 @@ private:
     std::unordered_map<u32, ProjectileFx> m_projectileFx;
     std::unordered_map<net::NetId, std::unordered_map<u32, vfx::EffectHandle>> m_statusFx; // entity -> status -> loop
     std::unordered_map<u64, vfx::EffectHandle> m_blockFx; // fire blocks by cell
+    std::unordered_map<u64, vfx::EffectHandle> m_stampFx; // stamp decorations & standalone VFX by (poiKey, index)
     struct VfxArea { double at = 0.0; glm::vec3 point{0.0f}; std::string ability; glm::vec3 tint{1.0f}; float radius = 1.0f; };
     std::vector<VfxArea> m_vfxAreas; // ground AoEs waiting to land
     std::unordered_set<net::NetId> m_vfxDead;

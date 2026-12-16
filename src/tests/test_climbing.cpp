@@ -207,8 +207,172 @@ TEST_CASE("Letting go: releasing jump, the drop key, losing stamina or moving of
     CHECK(c.position.y < y); // falling, not climbing on
     CHECK(c.climbCooldown > 0);
 
-    CharacterState d = run(world, upHigh(), climbInput(0.0f, 1.0f), 3.0f); // slides right off the wall at x = 4
+    // Sliding onto a non-climbable planks continuation of the wall lets go and falls.
+    Cliff planksEdge;
+    for (i32 py = 0; py <= 2; ++py) planksEdge.grid.set(4, py, -3, Voxel::make(2));
+    const auto planksWorld = planksEdge.world();
+    CharacterState d = run(planksWorld, upHigh(), climbInput(0.0f, 1.0f), 3.0f);
     CHECK_FALSE(d.climbing);
+}
+
+TEST_CASE("Sidestepping around outside corners wraps cleanly all the way around a climbable pillar")
+{
+    BlockRegistry blocks{parseBlockDefs(kClimbBlocks).items};
+    test::GridSampler grid;
+    for (i32 x = -6; x <= 6; ++x)
+        for (i32 z = -6; z <= 6; ++z) grid.set(x, -1, z, Voxel::make(1));
+    // 2x2 stone pillar at x = 0..1, z = -2..-1, height 5 (y = 0..4).
+    for (i32 x = 0; x <= 1; ++x)
+        for (i32 z = -2; z <= -1; ++z)
+            for (i32 y = 0; y <= 4; ++y) grid.set(x, y, z, Voxel::make(1));
+    const VoxelCollision world(grid, &blocks);
+
+    // Sidestep right (+D) around all 4 faces: -Z (3) -> -X (1) -> +Z (2) -> +X (0) -> -Z (3).
+    {
+        CharacterState s;
+        s.position = {1.0f, 1.5f, 0.3f}; // south face, facing -Z
+        s = run(world, s, climbInput(), kDt);
+        REQUIRE(s.climbing);
+        REQUIRE(s.climbDir == 3);
+        u8 seenMask = 0;
+        const u8 expectedOrder[4] = {3, 1, 2, 0};
+        int orderIdx = 0;
+        for (int i = 0; i < 600; ++i)
+        {
+            stepCharacter(s, climbInput(0.0f, 1.0f), kDt, world);
+            REQUIRE(s.climbing);
+            seenMask |= static_cast<u8>(1u << s.climbDir);
+            if (s.climbDir != expectedOrder[orderIdx])
+            {
+                orderIdx = (orderIdx + 1) % 4;
+                CHECK(s.climbDir == expectedOrder[orderIdx]);
+            }
+        }
+        CHECK(seenMask == 0x0Fu); // visited all 4 faces without falling
+        CHECK(s.position.y == doctest::Approx(1.5f));
+    }
+
+    // Sidestep left (-A) around all 4 faces: -Z (3) -> +X (0) -> +Z (2) -> -X (1) -> -Z (3).
+    {
+        CharacterState s;
+        s.position = {1.0f, 1.5f, 0.3f};
+        s = run(world, s, climbInput(), kDt);
+        REQUIRE(s.climbing);
+        REQUIRE(s.climbDir == 3);
+        u8 seenMask = 0;
+        const u8 expectedOrder[4] = {3, 0, 2, 1};
+        int orderIdx = 0;
+        for (int i = 0; i < 600; ++i)
+        {
+            stepCharacter(s, climbInput(0.0f, -1.0f), kDt, world);
+            REQUIRE(s.climbing);
+            seenMask |= static_cast<u8>(1u << s.climbDir);
+            if (s.climbDir != expectedOrder[orderIdx])
+            {
+                orderIdx = (orderIdx + 1) % 4;
+                CHECK(s.climbDir == expectedOrder[orderIdx]);
+            }
+        }
+        CHECK(seenMask == 0x0Fu);
+        CHECK(s.position.y == doctest::Approx(1.5f));
+    }
+}
+
+TEST_CASE("Sidestepping into inside corners turns onto an adjacent climbable wall, but not onto planks")
+{
+    BlockRegistry blocks{parseBlockDefs(kClimbBlocks).items};
+    test::GridSampler grid;
+    for (i32 x = -6; x <= 6; ++x)
+        for (i32 z = -6; z <= 6; ++z) grid.set(x, -1, z, Voxel::make(1));
+    // North stone wall at z = -3 (x = -3..3), east stone wall at x = 3 (z = -3..3),
+    // and west planks wall at x = -3 (z = -3..3).
+    for (i32 x = -3; x <= 3; ++x)
+        for (i32 y = 0; y <= 4; ++y) grid.set(x, y, -3, Voxel::make(1));
+    for (i32 z = -3; z <= 3; ++z)
+        for (i32 y = 0; y <= 4; ++y)
+        {
+            grid.set(3, y, z, Voxel::make(1));  // east: climbable stone
+            grid.set(-3, y, z, Voxel::make(2)); // west: non-climbable planks
+        }
+    const VoxelCollision world(grid, &blocks);
+
+    // Sidestep right into the east stone inside corner: turns from -Z (3) to +X (0) and continues +Z.
+    {
+        CharacterState s;
+        s.position = {1.5f, 1.5f, -1.7f};
+        s = run(world, s, climbInput(), kDt);
+        REQUIRE(s.climbing);
+        REQUIRE(s.climbDir == 3);
+        s = run(world, s, climbInput(0.0f, 1.0f), 2.5f);
+        CHECK(s.climbing);
+        CHECK(s.climbDir == 0); // now on the +X east wall
+        CHECK(s.position.z > -0.5f); // continued sidestepping south along the east wall
+    }
+
+    // Sidestep left into the west planks inside corner: stays on -Z (3), does not grab planks.
+    {
+        CharacterState s;
+        s.position = {-0.5f, 1.5f, -1.7f};
+        s = run(world, s, climbInput(), kDt);
+        REQUIRE(s.climbing);
+        REQUIRE(s.climbDir == 3);
+        s = run(world, s, climbInput(0.0f, -1.0f), 2.0f);
+        CHECK(s.climbing);
+        CHECK(s.climbDir == 3);
+    }
+}
+
+TEST_CASE("Climbing animations: directional climb clips and corner transitions are selected from the humanoid set")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    model::ModelLibrary lib(assets.vfs);
+    const model::Model* m = lib.model("humanoid");
+    const model::ClipSet* cs = lib.clips("humanoid");
+    REQUIRE(m);
+    REQUIRE(cs);
+    for (const char* name : {"climb_idle_loop", "climb_up_loop", "climb_down_loop", "climb_left_loop", "climb_right_loop",
+             "climb_corner_in_l", "climb_corner_in_r", "climb_corner_out_l", "climb_corner_out_r"})
+        CHECK_MESSAGE(cs->find(name), name);
+
+    model::AvatarAnimator a;
+    a.setModel(m, cs);
+
+    model::AvatarInput in;
+    in.climbing = true;
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_idle_loop"));
+
+    in.climbUp = 2.0f;
+    in.climbSpeed = 2.0f;
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_up_loop"));
+
+    in.climbUp = -2.0f;
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_down_loop"));
+
+    in.climbUp = 0.0f;
+    in.climbSide = 1.5f;
+    in.climbSpeed = 1.5f;
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_right_loop"));
+
+    in.climbSide = -1.5f;
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_left_loop"));
+
+    a.climbCorner(true, true);
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_corner_out_r"));
+
+    // After the corner clip finishes, returns to the directional loop clip.
+    for (int i = 0; i < 30; ++i) a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_left_loop"));
+
+    a.climbCorner(false, false);
+    a.update(0.016f, in);
+    CHECK(a.animator().baseClip() == cs->find("climb_corner_in_l"));
 }
 
 TEST_CASE("Prediction replays climbs exactly, including a drop when exhaustion arrives mid-climb")

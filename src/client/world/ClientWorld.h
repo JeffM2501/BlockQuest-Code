@@ -92,6 +92,7 @@ public:
     std::vector<ColumnCoord> takeUnloaded();
 
     Voxel voxelAt(i32 wx, i32 wy, i32 wz) const override;
+    const ExtraColliderSource* extraColliders() const override { return m_colliders.empty() ? nullptr : &m_colliders; }
     bool columnLoaded(ColumnCoord c) const { return m_columns.contains(c); }
     // The loaded column (immutable: an edit replaces the pointer), or null.
     std::shared_ptr<const ColumnData> column(ColumnCoord c) const
@@ -125,7 +126,7 @@ public:
     bool settled() const;
 
 private:
-    struct GenResult { u64 epoch; std::shared_ptr<const ColumnData> column; double ms; };
+    struct GenResult { u64 epoch; std::shared_ptr<const ColumnData> column; std::vector<WorldCollider> colliders; double ms; };
     struct MeshResult { u64 epoch; ChunkCoord coord; ChunkMesh mesh; double ms; };
 
     void scheduleGeneration(ColumnCoord center, const glm::vec3& viewDir);
@@ -148,6 +149,7 @@ private:
     i32 m_viewRadius = 12;
 
     std::unordered_map<ColumnCoord, std::shared_ptr<const ColumnData>, ColumnCoordHash> m_columns;
+    ColumnColliderIndex m_colliders;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_genInFlight;
     // Per column, which rows have been meshed (or queued).
     std::unordered_map<ColumnCoord, u32, ColumnCoordHash> m_meshedRows;

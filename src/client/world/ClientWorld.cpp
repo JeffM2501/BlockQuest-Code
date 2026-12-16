@@ -87,6 +87,7 @@ void ClientWorld::clearColumns()
     ++m_epoch;
     for (const auto& [c, _] : m_columns) m_unloaded.push_back(c);
     m_columns.clear();
+    m_colliders.clear();
     m_genInFlight.clear();
     m_meshedRows.clear();
     m_lights.clear();
@@ -137,6 +138,7 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
         const ColumnCoord c = g.column->coord;
         if (m_network ? !m_authorized.contains(c) : (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep)) continue;
         insertColumn(std::move(g.column));
+        m_colliders.setColumn(c, std::move(g.colliders));
         m_lastGenMs = g.ms;
     }
     if (m_network) verifyPending();
@@ -316,6 +318,7 @@ void ClientWorld::dropColumn(ColumnCoord c)
         m_nodes.erase({c.x, kMinChunkY + row, c.z});
     }
     m_columns.erase(c);
+    m_colliders.eraseColumn(c);
 }
 
 void ClientWorld::unloadFar(ColumnCoord center)
@@ -334,6 +337,7 @@ void ClientWorld::unloadFar(ColumnCoord center)
                 m_lights.erase({c.x, kMinChunkY + row, c.z});
                 m_nodes.erase({c.x, kMinChunkY + row, c.z});
             }
+            m_colliders.eraseColumn(c);
             it = m_columns.erase(it);
         }
         else
@@ -394,9 +398,10 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
             col->chunks = gen->generateColumn(c);
             computeTops(*col, *blocks);
             for (size_t i = 0; i < col->hashes.size(); ++i) col->hashes[i] = col->chunks[i].contentHash();
+            auto colliders = gen->columnColliders(c);
             const double ms = secondsSince(t0) * 1000.0;
             std::lock_guard lock(m_resultMutex);
-            m_genResults.push_back({epoch, std::move(col), ms});
+            m_genResults.push_back({epoch, std::move(col), std::move(colliders), ms});
         });
     }
 }

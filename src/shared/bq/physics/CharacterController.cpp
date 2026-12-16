@@ -115,14 +115,49 @@ bool stepClimb(CharacterState& s, const CharacterInput& in, float dt, const Voxe
     s.onGround = false;
 
     // Along the face (no stepping), then a small push into it keeps the body against the wall.
-    const glm::vec3 delta = right * side * dt + n * (0.5f * dt);
-    const int steps = std::max(1, static_cast<int>(std::ceil(std::max(std::abs(delta.x), std::abs(delta.z)) / 0.1f)));
+    const int sideAxis = s.climbDir < 2 ? 2 : 0;
+    const int normAxis = s.climbDir < 2 ? 0 : 2;
+    const glm::vec3 sideDelta = right * side * dt;
+    const glm::vec3 normDelta = n * (0.5f * dt);
+    const float maxDelta = std::max(std::abs(sideDelta[sideAxis]), std::abs(normDelta[normAxis]));
+    const int steps = std::max(1, static_cast<int>(std::ceil(maxDelta / 0.1f)));
+    bool sideBlocked = false;
     for (int i = 0; i < steps; ++i)
     {
-        if (delta.x != 0.0f) moveAxis(s, 0, delta.x / static_cast<float>(steps), false, world, p);
-        if (delta.z != 0.0f) moveAxis(s, 2, delta.z / static_cast<float>(steps), false, world, p);
+        if (sideDelta[sideAxis] != 0.0f && !moveAxis(s, sideAxis, sideDelta[sideAxis] / static_cast<float>(steps), false, world, p))
+            sideBlocked = true;
+        if (normDelta[normAxis] != 0.0f) moveAxis(s, normAxis, normDelta[normAxis] / static_cast<float>(steps), false, world, p);
     }
     s.velocity = right * side + glm::vec3(0.0f, vy, 0.0f); // moveAxis zeroes the pressed axis
+
+    // Sidestepping around corners (docs/CLIMBING.md):
+    // - Inside corner: blocked sideways by an adjacent climbable wall -> turn onto it.
+    // - Outside corner: moved past the edge of the current wall -> wrap forward onto the side face.
+    if (!s.climbAuto && std::abs(side) > 0.05f)
+    {
+        if (sideBlocked)
+        {
+            const u8 inDir = side > 0.0f ? climbDirRight(s.climbDir) : climbDirLeft(s.climbDir);
+            if (world.climbableWall(characterBox(s.position, p), inDir, false)) s.climbDir = inDir;
+        }
+        else if (!world.climbableWall(characterBox(s.position, p), s.climbDir, false))
+        {
+            const u8 outDir = side > 0.0f ? climbDirLeft(s.climbDir) : climbDirRight(s.climbDir);
+            constexpr float kWrapStep = 0.02f;
+            constexpr float kWrapMax = kClimbReach + 0.05f;
+            for (float d = 0.0f; d <= kWrapMax + 1e-4f; d += kWrapStep)
+            {
+                const glm::vec3 cand = s.position + n * d;
+                if (d > 0.0f && world.overlapsSolid(characterBox(cand, p))) break;
+                if (world.climbableWall(characterBox(cand, p), outDir, false))
+                {
+                    s.position = cand;
+                    s.climbDir = outDir;
+                    break;
+                }
+            }
+        }
+    }
 
     glm::vec3 next = s.position;
     next.y += vy * dt;

@@ -32,6 +32,13 @@ inline float climbDirYaw(u8 dir)
         dir == 2                            ? 3.1415927f :
                                               0.0f;
 }
+// The climb direction 90 degrees to the right / left of `dir` when facing the wall.
+inline u8 climbDirRight(u8 dir) { return dir == 0 ? 2 : dir == 1 ? 3 :
+        dir == 2                                                 ? 1 :
+                                                                   0; }
+inline u8 climbDirLeft(u8 dir) { return dir == 0 ? 3 : dir == 1 ? 2 :
+        dir == 2                                                ? 0 :
+                                                                  1; }
 inline constexpr float kClimbReach = 0.15f; // a wall this close to the body's side can be held
 
 struct RayHit
@@ -46,7 +53,9 @@ class VoxelCollision
 {
 public:
     // blocks may be null: then every non-empty voxel collides with its shape.
-    VoxelCollision(const VoxelSampler& sampler, const BlockRegistry* blocks) : m_sampler(sampler), m_blocks(blocks) {}
+    // extra may be null: falls back to sampler.extraColliders() if present.
+    VoxelCollision(const VoxelSampler& sampler, const BlockRegistry* blocks, const ExtraColliderSource* extra = nullptr)
+        : m_sampler(sampler), m_blocks(blocks), m_extra(extra ? extra : sampler.extraColliders()) {}
 
     ShapeGeom geomAt(i32 x, i32 y, i32 z) const;
 
@@ -86,6 +95,7 @@ public:
 private:
     const VoxelSampler& m_sampler;
     const BlockRegistry* m_blocks;
+    const ExtraColliderSource* m_extra = nullptr;
 };
 
 } // namespace bq

@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "bq/physics/CharacterController.h"
+#include "bq/physics/DecorationCollision.h"
 #include "bq/physics/VoxelCollision.h"
 #include "bq/schema/Definitions.h"
 #include "bq/world/BlockRegistry.h"
@@ -251,4 +252,97 @@ TEST_CASE("Character climbs onto a ramp from its side but not up its back")
     for (int i = 0; i < 90; ++i) stepCharacter(s, in, 1.0f / 60.0f, c2);
     CHECK(s.position.x > -2.0f - 0.31f);
     CHECK(s.position.y == doctest::Approx(0.0f).epsilon(0.01));
+}
+
+TEST_CASE("Decoration colliders: Box, OBB, Sphere, Cylinder, Capsule, and compound volumes")
+{
+    GridSampler g;
+    g.floor(16);
+
+    // Build a compound decoration at (4, 0, 0) consisting of:
+    //   1) A low step-able crate box on the west side (height 0.4 m -> character can step onto it)
+    //   2) A tall pillar cylinder behind it at x = 6 (height 2.0 m, radius 0.5 m -> blocks character)
+    //   3) A rotated OBB (45° yaw) at (0, 0, 5)
+    //   4) A sphere at (-4, 1, 0) and a capsule at (-4, 1, 4)
+    ColliderList list;
+    {
+        StampDecoration dec;
+        dec.pos = {4.0f, 0.0f, 0.0f};
+        DecorationCollider crate;
+        crate.type = CollisionShapeType::Box;
+        crate.offset = {-1.0f, 0.2f, 0.0f};
+        crate.size = {1.0f, 0.4f, 2.0f};
+
+        DecorationCollider pillar;
+        pillar.type = CollisionShapeType::Cylinder;
+        pillar.offset = {1.5f, 1.0f, 0.0f};
+        pillar.radius = 0.5f;
+        pillar.height = 2.0f;
+
+        const glm::mat4 m = decorationLocalMatrix(dec);
+        list.colliders.push_back(buildWorldCollider(m, crate));
+        list.colliders.push_back(buildWorldCollider(m, pillar));
+    }
+    {
+        StampDecoration obbDec;
+        obbDec.pos = {0.0f, 0.5f, 5.0f};
+        obbDec.yaw = 45.0f;
+        DecorationCollider box;
+        box.type = CollisionShapeType::Box;
+        box.size = {2.0f, 1.0f, 0.4f};
+        list.colliders.push_back(buildWorldCollider(decorationLocalMatrix(obbDec), box));
+    }
+    {
+        StampDecoration sphDec;
+        sphDec.pos = {-4.0f, 1.0f, 0.0f};
+        DecorationCollider sph;
+        sph.type = CollisionShapeType::Sphere;
+        sph.radius = 0.75f;
+        list.colliders.push_back(buildWorldCollider(decorationLocalMatrix(sphDec), sph));
+    }
+    {
+        StampDecoration capDec;
+        capDec.pos = {-4.0f, 1.0f, 4.0f};
+        DecorationCollider cap;
+        cap.type = CollisionShapeType::Capsule;
+        cap.radius = 0.4f;
+        cap.height = 2.0f;
+        list.colliders.push_back(buildWorldCollider(decorationLocalMatrix(capDec), cap));
+    }
+
+    VoxelCollision world(g, nullptr, &list);
+
+    // Character walks east from x=0.5: steps onto the 0.4 m crate at x=2.5..3.5, then is stopped by the pillar at x=5.0.
+    const CharacterState walked = walkEast(world, {0.5f, 0.0f, 0.0f}, 2.0f);
+    CHECK(walked.position.x > 3.5f);
+    CHECK(walked.position.x < 5.0f); // stopped before pillar centre (5.5 - 0.5 = 5.0)
+    CHECK(walked.onGround);
+
+    // Standing directly on the crate reports surface at y = 0.4.
+    const auto crateH = world.groundHeightAt(3.0f, 0.0f, 2.0f, 3.0f);
+    REQUIRE(crateH);
+    CHECK(*crateH == doctest::Approx(0.4f).epsilon(0.01));
+
+    // Rotated OBB (45° CW yaw: long axis runs (-X,-Z) to (+X,+Z)): perpendicular corner inside AABB but outside OBB does NOT overlap.
+    CHECK(world.overlapsSolid({{-0.1f, 0.1f, 4.9f}, {0.1f, 0.9f, 5.1f}}));
+    CHECK_FALSE(world.overlapsSolid({{0.55f, 0.1f, 4.25f}, {0.75f, 0.9f, 4.45f}}));
+
+    // Sphere overlap & raycast (solidOnly = true).
+    CHECK(world.overlapsSolid({{-4.1f, 0.9f, -0.1f}, {-3.9f, 1.1f, 0.1f}}));
+    CHECK_FALSE(world.overlapsSolid({{-4.9f, 1.7f, 0.7f}, {-4.7f, 1.9f, 0.9f}})); // outside corner of sphere AABB
+    const auto sphHit = world.raycast({-1.0f, 1.0f, 0.0f}, {-1.0f, 0.0f, 0.0f}, 10.0f, true);
+    REQUIRE(sphHit);
+    CHECK(sphHit->distance == doctest::Approx(2.25f).epsilon(0.02));
+
+    // Capsule overlap & raycast.
+    CHECK(world.overlapsSolid({{-4.1f, 1.85f, 3.9f}, {-3.9f, 1.95f, 4.1f}})); // inside top dome (y up to 2.0)
+    CHECK_FALSE(world.overlapsSolid({{-3.65f, 1.85f, 4.35f}, {-3.55f, 1.95f, 4.45f}})); // corner outside dome
+    const auto capHit = world.raycast({-1.0f, 1.0f, 4.0f}, {-1.0f, 0.0f, 0.0f}, 10.0f, true);
+    REQUIRE(capHit);
+    CHECK(capHit->distance == doctest::Approx(2.6f).epsilon(0.02));
+
+    // Cylinder raycast from the side.
+    const auto cylHit = world.raycast({1.0f, 1.0f, 0.0f}, {1.0f, 0.0f, 0.0f}, 10.0f, true);
+    REQUIRE(cylHit);
+    CHECK(cylHit->distance == doctest::Approx(4.0f).epsilon(0.02));
 }

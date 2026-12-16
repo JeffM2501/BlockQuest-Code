@@ -195,23 +195,25 @@ void ClientApp::updateCharacterUi()
                         if (portrait) portrait->image = lookPortrait(cur);
                         look.add(uih::label("Appearance", "heading"));
 
-                        auto partName = [](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
+                        const model::BodyTypeDef* curBt = m_content.appearance.resolveBodyType(cur);
+                        auto partName = [curBt](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
                         {
                             if (h == 0u && allowNone) return "None";
                             for (const auto& p : list)
-                                if (p.hash == h) return p.displayName;
+                                if (p.hash == h && p.compatibleWith(curBt)) return p.displayName;
                             for (const auto& p : list)
-                                if (p.playerChoice) return p.displayName;
-                            return list.empty() ? "None" : list.front().displayName;
+                                if (p.playerChoice && p.compatibleWith(curBt)) return p.displayName;
+                            return "None";
                         };
                         auto cyclePart = [this](const std::vector<model::LayerPartDef>& list, bool allowNone, u32 model::CharacterLook::* field, int dir)
                         {
                             if (!m_localLook) return;
                             model::CharacterLook next = *m_localLook;
+                            const model::BodyTypeDef* bt = m_content.appearance.resolveBodyType(next);
                             std::vector<u32> vals;
                             if (allowNone) vals.push_back(0u);
                             for (const auto& p : list)
-                                if (p.playerChoice) vals.push_back(p.hash);
+                                if (p.playerChoice && p.compatibleWith(bt)) vals.push_back(p.hash);
                             if (vals.empty()) return;
                             size_t idx = 0;
                             for (size_t i = 0; i < vals.size(); ++i)
@@ -251,6 +253,14 @@ void ClientApp::updateCharacterUi()
                         auto addPartRow = [&](const char* title, const std::vector<model::LayerPartDef>& list, bool allowNone,
                                               u32 model::CharacterLook::* field)
                         {
+                            bool anyCompatible = false;
+                            for (const auto& p : list)
+                                if (p.playerChoice && p.compatibleWith(curBt))
+                                {
+                                    anyCompatible = true;
+                                    break;
+                                }
+                            if (!anyCompatible) return;
                             auto row = uih::row(8);
                             auto lbl = uih::label(title, "bold");
                             lbl->size.x = 120;

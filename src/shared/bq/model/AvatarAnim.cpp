@@ -150,8 +150,12 @@ void AvatarAnimator::setModel(const Model* model, const ClipSet* clips, const Lo
     m_anim = Animator{};
     m_anim.setModel(model);
     m_base = ClipRole::Count;
+    m_baseClip = nullptr;
     m_pending = 1e9f;
     m_actionLeft = 0.0f;
+    m_climbCornerLeft = 0.0f;
+    m_climbCornerRight = false;
+    m_climbCornerOut = false;
     m_lastState = 0;
     m_dirty = true;
 }
@@ -173,6 +177,73 @@ const Clip* AvatarAnimator::clipFor(ClipRole r) const
         case ClipRole::Cast: return m_clips->get(ClipRole::Attack);
         default: return nullptr;
     }
+}
+
+const Clip* AvatarAnimator::climbClipFor(const AvatarInput& in, float baseSpeed, float& outSpeed) const
+{
+    outSpeed = baseSpeed;
+    if (!m_clips) return nullptr;
+    if (m_climbCornerLeft > 0.0f)
+    {
+        const char* name = m_climbCornerOut ? (m_climbCornerRight ? "climb_corner_out_r" : "climb_corner_out_l") :
+                                              (m_climbCornerRight ? "climb_corner_in_r" : "climb_corner_in_l");
+        if (const Clip* c = m_clips->find(name))
+        {
+            outSpeed = 1.0f;
+            return c;
+        }
+        if (const Clip* c = m_clips->find(m_climbCornerRight ? "climb_right_loop" : "climb_left_loop"))
+        {
+            outSpeed = 1.1f;
+            return c;
+        }
+        return clipFor(ClipRole::Climb);
+    }
+    if (std::abs(in.climbSide) > std::abs(in.climbUp) && std::abs(in.climbSide) > 0.15f)
+    {
+        if (const Clip* c = m_clips->find(in.climbSide > 0.0f ? "climb_right_loop" : "climb_left_loop"))
+        {
+            outSpeed = std::clamp(std::abs(in.climbSide) / 1.5f, 0.5f, 1.5f);
+            return c;
+        }
+    }
+    else if (in.climbUp > 0.15f)
+    {
+        if (const Clip* c = m_clips->find("climb_up_loop"))
+        {
+            outSpeed = std::clamp(in.climbUp / 2.0f, 0.5f, 1.5f);
+            return c;
+        }
+    }
+    else if (in.climbUp < -0.15f)
+    {
+        if (const Clip* c = m_clips->find("climb_down_loop"))
+        {
+            outSpeed = std::clamp(-in.climbUp / 2.5f, 0.5f, 1.5f);
+            return c;
+        }
+    }
+    else if (in.climbSpeed <= 0.15f)
+    {
+        if (const Clip* c = m_clips->find("climb_idle_loop"))
+        {
+            outSpeed = 1.0f;
+            return c;
+        }
+    }
+    return clipFor(ClipRole::Climb);
+}
+
+void AvatarAnimator::climbCorner(bool right, bool outside)
+{
+    if (!m_model || m_base == ClipRole::Death) return;
+    m_climbCornerRight = right;
+    m_climbCornerOut = outside;
+    const char* name = outside ? (right ? "climb_corner_out_r" : "climb_corner_out_l") :
+                                 (right ? "climb_corner_in_r" : "climb_corner_in_l");
+    const Clip* c = m_clips ? m_clips->find(name) : nullptr;
+    m_climbCornerLeft = c ? c->length : 0.32f;
+    m_baseClip = nullptr; // restart the transition clip cleanly on the next update
 }
 
 const NodeSet* AvatarAnimator::layerMask() const
@@ -206,22 +277,29 @@ bool AvatarAnimator::update(float dt, const AvatarInput& in, float distance, std
     if ((in.state & net::kStateWindup) && !(m_lastState & net::kStateWindup)) action(ClipRole::Attack, in.windup);
     m_lastState = in.state;
     m_actionLeft = std::max(0.0f, m_actionLeft - dt);
+    m_climbCornerLeft = std::max(0.0f, m_climbCornerLeft - dt);
 
     const BaseChoice b = chooseBase(in, m_loco);
-    if (b.role != m_base)
+    if (b.role != ClipRole::Climb) m_climbCornerLeft = 0.0f;
+    float speed = b.speed;
+    const Clip* c = b.role == ClipRole::Climb ? climbClipFor(in, b.speed, speed) : clipFor(b.role);
+    if (b.role != m_base || c != m_baseClip)
     {
-        const Clip* c = clipFor(b.role);
         const bool once = c && !c->loop;
-        m_anim.play(c, b.role == ClipRole::Death ? 0.1f : 0.2f, b.speed, once);
+        const float fade = b.role == ClipRole::Death                 ? 0.1f :
+            (b.role == ClipRole::Climb && m_base == ClipRole::Climb) ? 0.12f :
+                                                                       0.2f;
+        m_anim.play(c, fade, speed, once);
         if (b.role == ClipRole::Death || b.role == ClipRole::Dodge)
         {
             m_anim.stopLayer(0.1f);
             m_actionLeft = 0.0f;
         }
         m_base = b.role;
+        m_baseClip = c;
     }
     else
-        m_anim.setSpeed(b.speed);
+        m_anim.setSpeed(speed);
 
     const bool first = m_pending >= 1e8f;
     m_pending = first ? 0.0f : m_pending + dt;

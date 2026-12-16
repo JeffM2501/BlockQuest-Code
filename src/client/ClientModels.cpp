@@ -18,6 +18,8 @@ namespace bq::client
 namespace
 {
 
+constexpr float kTwoPi = 6.2831853f;
+
 u32 scaleColor(u32 rgba, float k)
 {
     auto ch = [&](int shift)
@@ -103,9 +105,43 @@ ClientApp::EntityAnim* ClientApp::entityAnim(net::NetId id, const std::string& m
 }
 
 void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-    bool climbing)
+    bool climbing, u8 climbDir)
 {
     const float dt = ea.lastTime < 0.0 ? 0.0f : static_cast<float>(std::clamp(now - ea.lastTime, 0.0, 0.25));
+    // Detect corner turns while climbing before updating climbSide so we still know the approach side.
+    if (climbing)
+    {
+        const float targetYaw = climbDirYaw(climbDir);
+        if (!ea.wasClimbing)
+        {
+            ea.climbYaw = targetYaw;
+        }
+        else
+        {
+            if (climbDir != ea.lastClimbDir)
+            {
+                const float dYaw = std::remainder(targetYaw - climbDirYaw(ea.lastClimbDir), kTwoPi);
+                bool right = dYaw > 0.0f;
+                bool outside = false;
+                if (ea.climbSide > 0.1f)
+                {
+                    right = true;
+                    outside = (climbDir == climbDirLeft(ea.lastClimbDir));
+                }
+                else if (ea.climbSide < -0.1f)
+                {
+                    right = false;
+                    outside = (climbDir == climbDirRight(ea.lastClimbDir));
+                }
+                ea.anim.climbCorner(right, outside);
+            }
+            const float diff = std::remainder(targetYaw - ea.climbYaw, kTwoPi);
+            ea.climbYaw = std::remainder(ea.climbYaw + diff * (1.0f - std::exp(-dt * 12.0f)), kTwoPi);
+        }
+    }
+    ea.wasClimbing = climbing;
+    ea.lastClimbDir = climbDir;
+
     if (dt > 0.0f)
     {
         // Speed from the interpolated position, smoothed so snapshot steps don't flicker the clip.
@@ -113,11 +149,20 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
         const float k = 1.0f - std::exp(-dt * 12.0f);
         ea.speed += (glm::length(step) / dt - ea.speed) * k;
         ea.climb += ((pos.y - ea.lastPos.y) / dt - ea.climb) * k;
+        if (climbing)
+        {
+            const glm::vec3 n = climbDirVector(climbDir);
+            const float sideVel = (-n.z * step.x + n.x * step.y) / dt;
+            ea.climbSide += (sideVel - ea.climbSide) * k;
+        }
+        else
+            ea.climbSide = 0.0f;
     }
     else
     {
         ea.speed = 0.0f;
         ea.climb = 0.0f;
+        ea.climbSide = 0.0f;
     }
     ea.lastPos = pos;
     ea.lastTime = now;
@@ -135,6 +180,8 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
     in.windup = windup;
     in.climbing = climbing;
     in.climbSpeed = std::sqrt(ea.speed * ea.speed + ea.climb * ea.climb);
+    in.climbSide = ea.climbSide;
+    in.climbUp = ea.climb;
     m_animEvents.clear();
     ea.anim.update(dt, in, distance, m_audio || m_vfx ? &m_animEvents : nullptr);
     if (!m_animEvents.empty()) playAnimEvents(m_animEvents, pos);
@@ -164,15 +211,33 @@ void ClientApp::applyLocalLook(const model::CharacterLook& look)
     if (m_online && m_net.welcome())
     {
         const std::vector<i32> ints = {
-            static_cast<i32>(clean.species), static_cast<i32>(clean.skinColor), static_cast<i32>(clean.hairColor),
-            static_cast<i32>(clean.eyeColor), static_cast<i32>(clean.accentColor), static_cast<i32>(clean.baseSkin),
-            static_cast<i32>(clean.complexion), static_cast<i32>(clean.marking), static_cast<i32>(clean.eyes),
-            static_cast<i32>(clean.brows), static_cast<i32>(clean.mouth), static_cast<i32>(clean.facialHair),
-            static_cast<i32>(clean.hair), static_cast<i32>(clean.accessory), static_cast<i32>(clean.accessory2),
-            static_cast<i32>(clean.bodyType), static_cast<i32>(clean.primaryColor), static_cast<i32>(clean.secondaryColor),
-            static_cast<i32>(clean.headgear), static_cast<i32>(clean.top), static_cast<i32>(clean.hands),
-            static_cast<i32>(clean.waist), static_cast<i32>(clean.legs), static_cast<i32>(clean.feet),
-            static_cast<i32>(clean.back), static_cast<i32>(clean.mainHand), static_cast<i32>(clean.offHand),
+            static_cast<i32>(clean.species),
+            static_cast<i32>(clean.skinColor),
+            static_cast<i32>(clean.hairColor),
+            static_cast<i32>(clean.eyeColor),
+            static_cast<i32>(clean.accentColor),
+            static_cast<i32>(clean.baseSkin),
+            static_cast<i32>(clean.complexion),
+            static_cast<i32>(clean.marking),
+            static_cast<i32>(clean.eyes),
+            static_cast<i32>(clean.brows),
+            static_cast<i32>(clean.mouth),
+            static_cast<i32>(clean.facialHair),
+            static_cast<i32>(clean.hair),
+            static_cast<i32>(clean.accessory),
+            static_cast<i32>(clean.accessory2),
+            static_cast<i32>(clean.bodyType),
+            static_cast<i32>(clean.primaryColor),
+            static_cast<i32>(clean.secondaryColor),
+            static_cast<i32>(clean.headgear),
+            static_cast<i32>(clean.top),
+            static_cast<i32>(clean.hands),
+            static_cast<i32>(clean.waist),
+            static_cast<i32>(clean.legs),
+            static_cast<i32>(clean.feet),
+            static_cast<i32>(clean.back),
+            static_cast<i32>(clean.mainHand),
+            static_cast<i32>(clean.offHand),
         };
         sendAction(net::ActionKind::SetLook, ints, {});
     }
@@ -239,6 +304,8 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
     if (!look) return true;
     // Gear parts on the body's bones or sockets, in the crafted material's colour.
     const ItemDatabase& db = m_content.items;
+    const model::SpeciesAppearanceDef* sp = charLook ? m_content.appearance.speciesByHash(charLook->species) : nullptr;
+    const model::BodyTypeDef* bt = charLook ? m_content.appearance.resolveBodyType(*charLook) : nullptr;
     for (const auto& slot : look->slots)
     {
         const float glow = 1.0f + 0.05f * static_cast<float>(slot.upgrade);
@@ -246,8 +313,10 @@ bool ClientApp::appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const 
         {
             const PartDef* pd = db.partByHash(part.part);
             const MaterialDef* mat = db.materialByHash(part.material);
-            if (!pd || !mat || pd->model.empty()) continue;
-            const model::Model* pm = m_models->model(pd->model);
+            if (!pd || !mat) continue;
+            const std::string& partModelId = bt ? pd->resolveModel(sp ? std::string_view(sp->id) : std::string_view{}, bt->id, bt->fit, bt->tags) : pd->model;
+            if (partModelId.empty()) continue;
+            const model::Model* pm = m_models->model(partModelId);
             if (!pm) continue;
             auto colors = pm->slotColors;
             colors[static_cast<size_t>(model::MaterialSlot::Skin)] = slots[static_cast<size_t>(model::MaterialSlot::Skin)];

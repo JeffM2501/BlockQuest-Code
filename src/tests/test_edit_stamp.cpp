@@ -482,3 +482,247 @@ TEST_CASE("Stamp blocks: changing height, shape, facing and block of a selection
     CHECK(d.changeBlocks({0, 0, 0}, {0, 0, 0}, {.shape = VoxelShape::Partial}));
     CHECK(d.at({0, 0, 0}).height() == HeightLevel::Half);
 }
+
+TEST_CASE("Stamp decorations and VFX: round-trip, clipboard transforms, and PlacedStamp rotations")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("tavern_room", {6, 4, 4});
+    d.fillBox({0, 0, 0}, {5, 0, 3}, Voxel::make(f.planks));
+
+    StampDecoration dec;
+    dec.model = "props/candle_cluster";
+    dec.pos = {1.5f, 1.0f, 0.5f};
+    dec.yaw = 45.0f;
+    dec.scale = 1.25f;
+    dec.tint = 0xFFE8C8FFu;
+    dec.vfx = "prop.candle_flame";
+    dec.vfxSocket = "flame";
+    dec.vfxOffset = {0.0f, 0.3f, 0.0f};
+    dec.light = StampLight{0xFFB858FFu, 7.0f, 1.2f, {0.0f, 0.35f, 0.0f}};
+    REQUIRE(d.addDecoration(dec));
+
+    StampVfx vfx;
+    vfx.effect = "world.dust_motes";
+    vfx.pos = {3.25f, 2.0f, 2.5f};
+    vfx.yaw = 90.0f;
+    vfx.tint = 0xFFF0C8FFu;
+    vfx.radius = 2.0f;
+    REQUIRE(d.addVfx(vfx));
+    CHECK(d.validate().empty());
+
+    // JSON save/load round-trip preserves every decoration & VFX field.
+    const auto saved = d.save();
+    REQUIRE_MESSAGE(saved.error.empty(), saved.error);
+    StampDocument loaded(f.w.blocks);
+    REQUIRE(loaded.open(saved.json).empty());
+    REQUIRE(loaded.state().meta.decorations.size() == 1);
+    const auto& ld = loaded.state().meta.decorations[0];
+    CHECK(ld.model == dec.model);
+    CHECK(ld.pos.x == doctest::Approx(dec.pos.x));
+    CHECK(ld.pos.y == doctest::Approx(dec.pos.y));
+    CHECK(ld.pos.z == doctest::Approx(dec.pos.z));
+    CHECK(ld.yaw == doctest::Approx(dec.yaw));
+    CHECK(ld.scale == doctest::Approx(dec.scale));
+    CHECK(ld.tint == dec.tint);
+    CHECK(ld.vfx == dec.vfx);
+    CHECK(ld.vfxSocket == dec.vfxSocket);
+    REQUIRE(ld.light.has_value());
+    CHECK(ld.light->color == dec.light->color);
+    CHECK(ld.light->radius == doctest::Approx(dec.light->radius));
+    CHECK(ld.light->intensity == doctest::Approx(dec.light->intensity));
+
+    REQUIRE(loaded.state().meta.vfx.size() == 1);
+    const auto& lv = loaded.state().meta.vfx[0];
+    CHECK(lv.effect == vfx.effect);
+    CHECK(lv.pos.x == doctest::Approx(vfx.pos.x));
+    CHECK(lv.yaw == doctest::Approx(vfx.yaw));
+    CHECK(lv.radius == doctest::Approx(vfx.radius));
+
+    // Clipboard rotation & mirroring transform positions and yaw cleanly.
+    const StampClipboard cb = loaded.copy({0, 0, 0}, {5, 3, 3});
+    REQUIRE(cb.decorations.size() == 1);
+    REQUIRE(cb.vfx.size() == 1);
+    const StampClipboard rot = rotateClipboard(cb, 1); // 6x4x4 -> 4x4x6, (x,z) -> (4-z, x)
+    CHECK(rot.decorations[0].pos.x == doctest::Approx(3.5f));
+    CHECK(rot.decorations[0].pos.z == doctest::Approx(1.5f));
+    CHECK(rot.decorations[0].yaw == doctest::Approx(135.0f));
+    CHECK(rot.vfx[0].yaw == doctest::Approx(180.0f));
+
+    const StampClipboard mir = mirrorClipboard(cb, true); // across X: x -> 6-x, yaw -> 360-yaw
+    CHECK(mir.decorations[0].pos.x == doctest::Approx(4.5f));
+    CHECK(mir.decorations[0].yaw == doctest::Approx(315.0f));
+
+    // PlacedStamp transforms continuous positions & yaw across all 4 rotations.
+    CookedStamp cooked;
+    cooked.meta = loaded.state().meta;
+    cooked.body = loaded.state().body;
+    PlacedStamp p;
+    p.stamp = &cooked;
+    p.minX = 100;
+    p.minZ = 200;
+    p.groundY = 20;
+    p.rotation = 1;
+    p.sizeX = 4;
+    p.sizeZ = 6;
+    const auto wdecs = p.decorations();
+    REQUIRE(wdecs.size() == 1);
+    CHECK(wdecs[0].pos.x == doctest::Approx(100.0f + 3.5f));
+    CHECK(wdecs[0].pos.y == doctest::Approx(20.0f + 1.0f));
+    CHECK(wdecs[0].pos.z == doctest::Approx(200.0f + 1.5f));
+    CHECK(wdecs[0].yaw == doctest::Approx(135.0f));
+
+    const auto wvfxs = p.vfx();
+    REQUIRE(wvfxs.size() == 1);
+    CHECK(wvfxs[0].pos.x == doctest::Approx(100.0f + 1.5f));
+    CHECK(wvfxs[0].pos.z == doctest::Approx(200.0f + 3.25f));
+    CHECK(wvfxs[0].yaw == doctest::Approx(180.0f));
+}
+
+TEST_CASE("Stamp decoration hierarchy: parent transforms, reparenting, duplicate subtree, and delete subtree")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("hier", {8, 4, 8});
+
+    StampDecoration table;
+    table.name = "table";
+    table.model = "props/table_wood";
+    table.pos = {4.0f, 1.0f, 4.0f};
+    table.yaw = 90.0f;
+    REQUIRE(d.addDecoration(table)); // index 0
+
+    StampDecoration mug;
+    mug.name = "mug";
+    mug.model = "props/mug";
+    mug.parent = 0;
+    mug.pos = {0.0f, 0.82f, -0.5f}; // 0.5 m toward table's local -Z -> rotated 90° CW = +X!
+    REQUIRE(d.addDecoration(mug)); // index 1
+
+    StampVfx steam;
+    steam.effect = "prop.candle_flame";
+    steam.parent = 1;
+    steam.pos = {0.0f, 0.25f, 0.0f};
+    REQUIRE(d.addVfx(steam));
+
+    // Child inherits parent's position and 90° CW rotation: local (0, 0.82, -0.5) -> world (4.5, 1.82, 4.0).
+    auto mats = evaluateDecorations(d.state().meta.decorations);
+    REQUIRE(mats.size() == 2);
+    CHECK(mats[1][3].x == doctest::Approx(4.5f));
+    CHECK(mats[1][3].y == doctest::Approx(1.82f));
+    CHECK(mats[1][3].z == doctest::Approx(4.0f));
+    const glm::mat4 vfxMat = evaluateStampVfx(d.state().meta.vfx[0], mats);
+    CHECK(vfxMat[3].x == doctest::Approx(4.5f));
+    CHECK(vfxMat[3].y == doctest::Approx(2.07f));
+    CHECK(vfxMat[3].z == doctest::Approx(4.0f));
+
+    // Cycle protection: cannot parent table to its own child mug.
+    CHECK(!d.reparentDecoration(0, 1));
+    CHECK(!d.reparentDecoration(0, 0));
+
+    // Unparenting mug preserves its stamp-local world transform (4.5, 1.82, 4.0, yaw 90°).
+    REQUIRE(d.reparentDecoration(1, -1));
+    CHECK(d.state().meta.decorations[1].parent == -1);
+    CHECK(d.state().meta.decorations[1].pos.x == doctest::Approx(4.5f));
+    CHECK(d.state().meta.decorations[1].pos.y == doctest::Approx(1.82f));
+    CHECK(d.state().meta.decorations[1].pos.z == doctest::Approx(4.0f));
+    CHECK(d.state().meta.decorations[1].yaw == doctest::Approx(90.0f));
+
+    // Reparent back onto table and duplicate the whole table subtree.
+    REQUIRE(d.reparentDecoration(1, 0));
+    const int dup = d.duplicateDecoration(0);
+    CHECK(dup == 2);
+    REQUIRE(d.state().meta.decorations.size() == 4);
+    CHECK(d.state().meta.decorations[3].parent == 2);
+    CHECK(d.state().meta.vfx.size() == 2);
+    CHECK(d.state().meta.vfx[1].parent == 3);
+
+    // Deleting the first table removes its child mug & child VFX, and remaps the second table's child to 0!
+    REQUIRE(d.removeDecoration(0));
+    REQUIRE(d.state().meta.decorations.size() == 2);
+    CHECK(d.state().meta.decorations[0].parent == -1);
+    CHECK(d.state().meta.decorations[1].parent == 0);
+    REQUIRE(d.state().meta.vfx.size() == 1);
+    CHECK(d.state().meta.vfx[0].parent == 1);
+}
+
+TEST_CASE("Stamp decoration compound collision volumes round-trip through JSON and PlacedStamp")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("compound_col", {8, 4, 8});
+
+    StampDecoration dec;
+    dec.name = "arch_table";
+    dec.model = "props/table_wood";
+    dec.pos = {4.0f, 1.0f, 4.0f};
+    dec.yaw = 90.0f;
+    dec.scale = 1.5f;
+
+    DecorationCollider top;
+    top.type = CollisionShapeType::Box;
+    top.offset = {0.0f, 0.8f, 0.0f};
+    top.size = {1.6f, 0.15f, 0.8f};
+    top.yaw = 15.0f;
+
+    DecorationCollider leg;
+    leg.type = CollisionShapeType::Cylinder;
+    leg.offset = {0.0f, 0.4f, 0.0f};
+    leg.radius = 0.25f;
+    leg.height = 0.8f;
+
+    DecorationCollider orb;
+    orb.type = CollisionShapeType::Sphere;
+    orb.offset = {0.0f, 1.1f, 0.0f};
+    orb.radius = 0.2f;
+
+    DecorationCollider post;
+    post.type = CollisionShapeType::Capsule;
+    post.offset = {0.6f, 0.5f, 0.0f};
+    post.radius = 0.12f;
+    post.height = 1.0f;
+    post.pitch = 10.0f;
+
+    dec.colliders = {top, leg, orb, post};
+    REQUIRE(d.addDecoration(dec));
+    CHECK(d.validate().empty());
+
+    const auto saved = d.save();
+    REQUIRE(saved.error.empty());
+
+    StampDocument loaded(f.w.blocks);
+    REQUIRE(loaded.open(saved.json).empty());
+    REQUIRE(loaded.state().meta.decorations.size() == 1);
+    const auto lcols = loaded.state().meta.decorations[0].colliders;
+    REQUIRE(lcols.size() == 4);
+    CHECK(lcols[0].type == CollisionShapeType::Box);
+    CHECK(lcols[0].size.x == doctest::Approx(1.6f));
+    CHECK(lcols[0].yaw == doctest::Approx(15.0f));
+    CHECK(lcols[1].type == CollisionShapeType::Cylinder);
+    CHECK(lcols[1].radius == doctest::Approx(0.25f));
+    CHECK(lcols[1].height == doctest::Approx(0.8f));
+    CHECK(lcols[2].type == CollisionShapeType::Sphere);
+    CHECK(lcols[2].radius == doctest::Approx(0.2f));
+    CHECK(lcols[3].type == CollisionShapeType::Capsule);
+    CHECK(lcols[3].pitch == doctest::Approx(10.0f));
+
+    // Duplicating preserves compound colliders.
+    const int dupIdx = loaded.duplicateDecoration(0);
+    REQUIRE(dupIdx == 1);
+    CHECK(loaded.state().meta.decorations[1].colliders == lcols);
+
+    // PlacedStamp propagates colliders into WorldDecoration.
+    CookedStamp cooked;
+    cooked.meta = loaded.state().meta;
+    cooked.body = loaded.state().body;
+    PlacedStamp ps;
+    ps.stamp = &cooked;
+    ps.minX = 10;
+    ps.minZ = 20;
+    ps.groundY = 5;
+    ps.sizeX = 8;
+    ps.sizeZ = 8;
+    const auto wdecs = ps.decorations();
+    REQUIRE(wdecs.size() == 2);
+    CHECK(wdecs[0].colliders.size() == 4);
+}

@@ -347,13 +347,142 @@ The id is the path under `assets/models/` without `.bqmodel`:
 
 | For | Field | |
 |---|---|---|
-| a creature | `model` (and `scale`) in `creatures.json` | |
-| a gear part | `model` (and `socket`) in `parts.json` | built at the socket origin; the `material` slot takes the crafted material's colour |
-| players | `player_model` in `game.json` | |
+| a creature | `model` (and `scale`) in `creatures.json`, plus optional `appearance` block for multi-body-type / modular mobs | |
+| a gear part | `model` (optional `models` map for per-body-type fits) and `socket` in `parts.json` | built at the socket origin or bone-bound; the `material` slot takes the crafted material's colour |
+| a cosmetic wearable | `model` (and optional `models` map) in `assets/data/appearance/layers.json` | bone-bound or socket-attached; tinted by `primary_tint` / `accent_tint` / `material_tint` |
+| players | `player_model` in `game.json` (overridden by `body_types` in `layers.json`) | |
 
 The game refuses to start if a named model is missing or unreadable, and says which. Once a model
 is linked, save it while a client runs and every copy in the world updates within a second,
 inventory pictures included.
+
+### Mobs with multiple body types & modular equipment
+
+Base bodies and equipment are **100 % data-driven** — `.bqmodel` files stay pure geometry,
+bones, and sockets (no gender or species flags baked into the binary), so you can freely share
+models and animations across mob types and define as many body types per species as you like
+(e.g. `athletic`, `curvy`, `heavy`, `runt`, `elder`).
+
+#### 1. Build the base body models
+
+- Build one `.bqmodel` per body type in `assets/models/` (for example `ork.bqmodel`,
+  `ork_female.bqmodel`, `ork_heavy.bqmodel`).
+- **Keep the skeleton node names, node sets, and sockets consistent** across body types of the same
+  family (for humanoids/orks: `root`, `hips`, `torso`, `head`, `upper_arm_l/r`, `lower_arm_l/r`,
+  `hand_l/r`, `upper_leg_l/r`, `lower_leg_l/r`, `foot_l/r`, sets `upper_body`, `lower_body`,
+  `first_person`, and the 9 standard sockets). That way every body type shares the same animation
+  clips and bone-bound wearables.
+
+#### 2. Register the species & `body_types` in `assets/data/appearance/layers.json`
+
+Add a species entry under `"species"` with a `"body_types"` array. Each body type declares:
+- `id` & `name`: internal id and UI display name.
+- `model`: base `.bqmodel` id under `assets/models/` (without `.bqmodel`).
+- `fit`: ordered fallback list of fit keys used when looking up fitted wearables and crafted gear
+  (most specific first, e.g. `["goblin_heavy", "goblin_small"]`). If an item doesn't have a mesh
+  for the first key yet, it falls through to the next key, and finally to the item's default
+  `"model"`.
+- `tags`: free-form trait tags on the body type (e.g. `["facial_hair"]`, `["small"]`, `["elder"]`)
+  used to allow or exclude specific parts without any code changes.
+
+```json
+"goblin": {
+  "body_types": [
+    {
+      "id": "runt",
+      "name": "Runt",
+      "model": "goblin_runt",
+      "fit": ["goblin_small"],
+      "tags": ["small"]
+    },
+    {
+      "id": "bruiser",
+      "name": "Bruiser",
+      "model": "goblin_bruiser",
+      "fit": ["goblin_heavy", "goblin_small"],
+      "tags": ["heavy", "facial_hair"]
+    }
+  ],
+  "facial_hair": [
+    {
+      "id": "chin_tuft",
+      "name": "Chin Tuft",
+      "model": "hair/beard_goatee",
+      "requires_tags": ["facial_hair"]
+    }
+  ],
+  "top": [
+    {
+      "id": "goblin_rags",
+      "name": "Goblin Rags",
+      "model": "wearables/goblin_rags",
+      "models": {
+        "bruiser": "wearables/goblin_rags_heavy"
+      },
+      "primary_tint": "primary",
+      "player": false
+    }
+  ]
+}
+```
+
+#### 3. Authoring wearables & per-body-type fits
+
+- **Bone-bound wearables** (tunics, armor, trousers, boots, gloves): create empty anchor nodes
+  (`primitive: none`) with the exact bone names from the base body (e.g. `torso`, `upper_arm_l`,
+  `upper_leg_r`) and parent the clothing primitives under them. At runtime those anchor nodes snap
+  directly to the base body's animated bones.
+- **Socket-attached props** (hats, packs, weapons, shields): build at the socket origin and set
+  `"socket"` (e.g. `"head"`, `"back"`, `"hand_r"`).
+- **Per-body-type model overrides (`models`)**: on any wearable in `layers.json` **or** any
+  crafted gear part in `assets/data/items/parts.json`, set `"model"` as the universal default and
+  add an optional `"models"` map for body-type-specific meshes:
+
+  ```json
+  {
+    "id": "chest_plate",
+    "model": "parts/chest_plate",
+    "models": {
+      "humanoid:female": "parts/chest_plate_f",
+      "ork_heavy": "parts/chest_plate_ork_heavy"
+    }
+  }
+  ```
+
+  Resolution checks keys in this exact priority order:
+  1. `<species>:<body_type>` (e.g. `"ork:female"`)
+  2. `<body_type>` id (e.g. `"female"`, `"bruiser"`)
+  3. Each key in the body type's `fit` array, in order
+  4. Each tag in the body type's `tags` array, in order
+  5. The part's default `"model"`
+
+- **Restricting parts to specific body types**: add any combination of `"body_types": ["elder"]`
+  (allowlist), `"requires_tags": ["facial_hair"]` (must have all), or `"exclude_tags": ["small"]`
+  (must have none) on a part in `layers.json`. Randomization, mob spawning, the Character UI, and
+  the Editor all enforce these rules automatically.
+
+#### 4. Wire the species into `assets/data/creatures/creatures.json`
+
+Give the creature an `"appearance"` block naming its `"species"` and weighted pools for
+`"body_types"` and any outfit/colour categories you want randomized per spawn:
+
+```json
+"appearance": {
+  "species": "goblin",
+  "body_types": [
+    { "id": "runt", "w": 6 },
+    { "id": "bruiser", "w": 4 }
+  ],
+  "top": ["goblin_rags"]
+}
+```
+
+#### 5. Previewing in the Model Editor
+
+- Opening any base body `.bqmodel` registered in `layers.json` automatically selects its species
+  and body type in the **Outfit** panel, where you can switch **Body variant** and test wearables.
+- Opening any wearable or crafted part `.bqmodel` registered in `layers.json` or `parts.json`
+  automatically loads its matching reference body underneath.
 
 ### Step by step: the wolf
 
@@ -521,7 +650,10 @@ named after the moment it plays: `ability.meteor.area`, `status.burning`, `block
 - It faces -Z, its origin is at the feet (or at the socket for gear), and its size matches the
   data's `size`.
 - Mirrored names end in `_l` / `_r`.
-- It loads in a running client, and the data's `model` names it.
+- For multi-body-type mobs, every body type shares the same skeleton node names, sets, and sockets;
+  each body type is registered under `species.<id>.body_types` in `layers.json` with `fit` and
+  `tags`, and fitted wearables/parts map their overrides via `"models": { ... }`.
+- It loads in a running client, and the data's `model` (or `models`) names it.
 - `scripts\cook.ps1` passes, since every model must read cleanly.
 
 **Before pushing a clip:**

@@ -34,6 +34,7 @@ public:
 
     // All kChunkRows chunks of a column, bottom (kMinChunkY) first.
     std::vector<Chunk> generateColumn(ColumnCoord column) const override;
+    std::vector<WorldCollider> columnColliders(ColumnCoord column) const override;
     Chunk generateChunk(ChunkCoord coord) const;
 
     // Final (POI-levelled, water-shaped) ground height at a column, before shaping into blocks.

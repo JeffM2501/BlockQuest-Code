@@ -68,6 +68,30 @@ std::string stationPhrase(std::string_view block)
 
 bool PartDef::accepts(MaterialCategory c) const { return std::find(categories.begin(), categories.end(), c) != categories.end(); }
 
+const std::string& PartDef::resolveModel(std::string_view speciesId, std::string_view bodyTypeId,
+    std::span<const std::string> fitKeys, std::span<const std::string> tags) const
+{
+    if (!models.empty())
+    {
+        if (!speciesId.empty() && !bodyTypeId.empty())
+        {
+            std::string qualified;
+            qualified.reserve(speciesId.size() + 1 + bodyTypeId.size());
+            qualified.append(speciesId);
+            qualified.push_back(':');
+            qualified.append(bodyTypeId);
+            if (auto it = models.find(qualified); it != models.end() && !it->second.empty()) return it->second;
+        }
+        if (!bodyTypeId.empty())
+            if (auto it = models.find(std::string(bodyTypeId)); it != models.end() && !it->second.empty()) return it->second;
+        for (const auto& fk : fitKeys)
+            if (auto it = models.find(fk); it != models.end() && !it->second.empty()) return it->second;
+        for (const auto& tag : tags)
+            if (auto it = models.find(tag); it != models.end() && !it->second.empty()) return it->second;
+    }
+    return model;
+}
+
 u32 ItemDatabase::hashId(std::string_view id) { return static_cast<u32>(fnv1a64(id) & 0xFFFFFFFFu); }
 
 namespace
@@ -225,6 +249,12 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 d.visuals.push_back(b);
             }
             d.model = p.value("model", std::string());
+            if (auto mit = p.find("models"); mit != p.end() && mit->is_object())
+            {
+                for (auto& [mk, mv] : mit->items())
+                    if (mv.is_string() && !mv.get_ref<const std::string&>().empty())
+                        d.models[mk] = mv.get<std::string>();
+            }
             d.socket = p.value("socket", d.visuals.empty() ? std::string("hand_r") : d.visuals.front().attach);
             m_parts.push_back(std::move(d));
         }

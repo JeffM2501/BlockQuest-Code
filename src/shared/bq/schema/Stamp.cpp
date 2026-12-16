@@ -1,8 +1,15 @@
 #include "bq/schema/Stamp.h"
 
 #include "bq/core/BinaryIO.h"
+#include "bq/schema/Definitions.h"
+
+#include <glm/gtc/matrix_transform.hpp>
+#include <glm/trigonometric.hpp>
 
 #include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
 
 namespace bq
 {
@@ -20,6 +27,17 @@ bool readIVec3(const nlohmann::json& j, const char* key, glm::ivec3& out)
     return true;
 }
 
+bool readVec3(const nlohmann::json& j, const char* key, glm::vec3& out)
+{
+    if (!j.contains(key) || !j[key].is_array() || j[key].size() != 3) return false;
+    for (int i = 0; i < 3; ++i)
+    {
+        if (!j[key][static_cast<size_t>(i)].is_number()) return false;
+        out[i] = j[key][static_cast<size_t>(i)].get<float>();
+    }
+    return true;
+}
+
 } // namespace
 
 std::optional<StampMarkerType> stampMarkerTypeFromString(std::string_view s)
@@ -32,6 +50,36 @@ std::optional<StampMarkerType> stampMarkerTypeFromString(std::string_view s)
     if (s == "custom") return StampMarkerType::Custom;
     if (s == "interactive") return StampMarkerType::Interactive;
     return std::nullopt;
+}
+
+std::string_view collisionShapeTypeName(CollisionShapeType t)
+{
+    switch (t)
+    {
+        case CollisionShapeType::Box: return "box";
+        case CollisionShapeType::Sphere: return "sphere";
+        case CollisionShapeType::Cylinder: return "cylinder";
+        case CollisionShapeType::Capsule: return "capsule";
+    }
+    return "box";
+}
+
+std::optional<CollisionShapeType> collisionShapeTypeFromString(std::string_view s)
+{
+    if (s == "box") return CollisionShapeType::Box;
+    if (s == "sphere") return CollisionShapeType::Sphere;
+    if (s == "cylinder") return CollisionShapeType::Cylinder;
+    if (s == "capsule") return CollisionShapeType::Capsule;
+    return std::nullopt;
+}
+
+glm::mat4 colliderLocalMatrix(const DecorationCollider& c)
+{
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), c.offset);
+    if (std::abs(c.yaw) > 1e-5f) m = glm::rotate(m, -glm::radians(c.yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+    if (std::abs(c.pitch) > 1e-5f) m = glm::rotate(m, glm::radians(c.pitch), glm::vec3(1.0f, 0.0f, 0.0f));
+    if (std::abs(c.roll) > 1e-5f) m = glm::rotate(m, glm::radians(c.roll), glm::vec3(0.0f, 0.0f, 1.0f));
+    return m;
 }
 
 StampParseResult parseStampMeta(std::string_view jsonText)
@@ -125,6 +173,200 @@ StampParseResult parseStampMeta(std::string_view jsonText)
             }
             mk.tag = mj.value("tag", std::string());
             m.markers.push_back(std::move(mk));
+        }
+    }
+    if (j.contains("decorations"))
+    {
+        if (!j["decorations"].is_array())
+        {
+            res.error = m.id + ": 'decorations' must be an array";
+            return res;
+        }
+        for (const auto& dj : j["decorations"])
+        {
+            if (!dj.is_object())
+            {
+                res.error = m.id + ": each decoration must be an object";
+                return res;
+            }
+            StampDecoration d;
+            d.name = dj.value("name", std::string());
+            d.parent = dj.value("parent", -1);
+            d.model = dj.value("model", std::string());
+            if (d.model.empty())
+            {
+                res.error = m.id + ": decoration needs a non-empty 'model'";
+                return res;
+            }
+            if (!readVec3(dj, "pos", d.pos))
+            {
+                res.error = m.id + ": decoration 'pos' must be [x,y,z]";
+                return res;
+            }
+            d.yaw = dj.value("yaw", 0.0f);
+            d.pitch = dj.value("pitch", 0.0f);
+            d.roll = dj.value("roll", 0.0f);
+            d.scale = dj.value("scale", 1.0f);
+            if (d.scale <= 0.0f)
+            {
+                res.error = m.id + ": decoration 'scale' must be > 0";
+                return res;
+            }
+            if (dj.contains("tint") && dj["tint"].is_string())
+            {
+                if (auto c = parseColor(dj["tint"].get<std::string>())) d.tint = *c;
+                else
+                {
+                    res.error = m.id + ": decoration 'tint' must be #RRGGBB or #RRGGBBAA";
+                    return res;
+                }
+            }
+            d.vfx = dj.value("vfx", std::string());
+            d.vfxSocket = dj.value("vfx_socket", std::string());
+            if (dj.contains("vfx_offset") && !readVec3(dj, "vfx_offset", d.vfxOffset))
+            {
+                res.error = m.id + ": decoration 'vfx_offset' must be [x,y,z]";
+                return res;
+            }
+            if (dj.contains("light") && dj["light"].is_object())
+            {
+                const auto& lj = dj["light"];
+                StampLight l;
+                if (lj.contains("color") && lj["color"].is_string())
+                {
+                    if (auto c = parseColor(lj["color"].get<std::string>())) l.color = *c;
+                    else
+                    {
+                        res.error = m.id + ": decoration light 'color' must be #RRGGBB or #RRGGBBAA";
+                        return res;
+                    }
+                }
+                l.radius = lj.value("radius", l.radius);
+                l.intensity = lj.value("intensity", l.intensity);
+                if (lj.contains("offset") && !readVec3(lj, "offset", l.offset))
+                {
+                    res.error = m.id + ": decoration light 'offset' must be [x,y,z]";
+                    return res;
+                }
+                if (l.radius <= 0.0f || l.intensity < 0.0f)
+                {
+                    res.error = m.id + ": decoration light needs radius > 0 and intensity >= 0";
+                    return res;
+                }
+                d.light = l;
+            }
+            if (dj.contains("colliders"))
+            {
+                if (!dj["colliders"].is_array())
+                {
+                    res.error = m.id + ": decoration 'colliders' must be an array";
+                    return res;
+                }
+                for (const auto& cj : dj["colliders"])
+                {
+                    if (!cj.is_object())
+                    {
+                        res.error = m.id + ": each decoration collider must be an object";
+                        return res;
+                    }
+                    DecorationCollider col;
+                    const auto shape = collisionShapeTypeFromString(cj.value("shape", std::string("box")));
+                    if (!shape)
+                    {
+                        res.error = m.id + ": decoration collider 'shape' must be box, sphere, cylinder or capsule";
+                        return res;
+                    }
+                    col.type = *shape;
+                    if (cj.contains("offset") && !readVec3(cj, "offset", col.offset))
+                    {
+                        res.error = m.id + ": decoration collider 'offset' must be [x,y,z]";
+                        return res;
+                    }
+                    if (col.type == CollisionShapeType::Box)
+                    {
+                        if (cj.contains("size") && !readVec3(cj, "size", col.size))
+                        {
+                            res.error = m.id + ": box collider 'size' must be [x,y,z]";
+                            return res;
+                        }
+                        if (col.size.x <= 0.0f || col.size.y <= 0.0f || col.size.z <= 0.0f)
+                        {
+                            res.error = m.id + ": box collider 'size' must be > 0";
+                            return res;
+                        }
+                    }
+                    else if (col.type == CollisionShapeType::Sphere)
+                    {
+                        col.radius = cj.value("radius", col.radius);
+                        if (col.radius <= 0.0f)
+                        {
+                            res.error = m.id + ": sphere collider 'radius' must be > 0";
+                            return res;
+                        }
+                    }
+                    else
+                    {
+                        col.radius = cj.value("radius", col.radius);
+                        col.height = cj.value("height", col.height);
+                        if (col.radius <= 0.0f || col.height <= 0.0f)
+                        {
+                            res.error = m.id + ": cylinder/capsule collider needs 'radius' > 0 and 'height' > 0";
+                            return res;
+                        }
+                    }
+                    col.yaw = cj.value("yaw", 0.0f);
+                    col.pitch = cj.value("pitch", 0.0f);
+                    col.roll = cj.value("roll", 0.0f);
+                    d.colliders.push_back(col);
+                }
+            }
+            m.decorations.push_back(std::move(d));
+        }
+    }
+    if (j.contains("vfx"))
+    {
+        if (!j["vfx"].is_array())
+        {
+            res.error = m.id + ": 'vfx' must be an array";
+            return res;
+        }
+        for (const auto& vj : j["vfx"])
+        {
+            if (!vj.is_object())
+            {
+                res.error = m.id + ": each vfx entry must be an object";
+                return res;
+            }
+            StampVfx v;
+            v.effect = vj.value("effect", std::string());
+            v.parent = vj.value("parent", -1);
+            if (v.effect.empty())
+            {
+                res.error = m.id + ": vfx entry needs a non-empty 'effect'";
+                return res;
+            }
+            if (!readVec3(vj, "pos", v.pos))
+            {
+                res.error = m.id + ": vfx 'pos' must be [x,y,z]";
+                return res;
+            }
+            v.yaw = vj.value("yaw", 0.0f);
+            v.radius = vj.value("radius", 1.0f);
+            if (v.radius <= 0.0f)
+            {
+                res.error = m.id + ": vfx 'radius' must be > 0";
+                return res;
+            }
+            if (vj.contains("tint") && vj["tint"].is_string())
+            {
+                if (auto c = parseColor(vj["tint"].get<std::string>())) v.tint = *c;
+                else
+                {
+                    res.error = m.id + ": vfx 'tint' must be #RRGGBB or #RRGGBBAA";
+                    return res;
+                }
+            }
+            m.vfx.push_back(std::move(v));
         }
     }
     if (m.type == "dungeon_room")
@@ -242,6 +484,83 @@ std::optional<StampBody> StampBody::deserialize(std::span<const u8> data)
     for (auto& v : b.voxels) v.bits = r.u32v();
     if (!r.ok()) return std::nullopt;
     return b;
+}
+
+glm::mat4 decorationLocalMatrix(const StampDecoration& d)
+{
+    glm::mat4 m = glm::translate(glm::mat4(1.0f), d.pos);
+    if (std::abs(d.yaw) > 1e-5f) m = glm::rotate(m, -glm::radians(d.yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+    if (std::abs(d.pitch) > 1e-5f) m = glm::rotate(m, glm::radians(d.pitch), glm::vec3(1.0f, 0.0f, 0.0f));
+    if (std::abs(d.roll) > 1e-5f) m = glm::rotate(m, glm::radians(d.roll), glm::vec3(0.0f, 0.0f, 1.0f));
+    if (std::abs(d.scale - 1.0f) > 1e-5f) m = glm::scale(m, glm::vec3(d.scale));
+    return m;
+}
+
+void decomposeDecorationMatrix(const glm::mat4& m, glm::vec3& pos, float& yaw, float& pitch, float& roll, float& scale)
+{
+    pos = glm::vec3(m[3]);
+    const float sx = glm::length(glm::vec3(m[0]));
+    const float sy = glm::length(glm::vec3(m[1]));
+    const float sz = glm::length(glm::vec3(m[2]));
+    scale = std::max(0.01f, (sx + sy + sz) / 3.0f);
+
+    const glm::vec3 c0 = sx > 1e-6f ? glm::vec3(m[0]) / sx : glm::vec3(1.0f, 0.0f, 0.0f);
+    const glm::vec3 c1 = sy > 1e-6f ? glm::vec3(m[1]) / sy : glm::vec3(0.0f, 1.0f, 0.0f);
+    const glm::vec3 c2 = sz > 1e-6f ? glm::vec3(m[2]) / sz : glm::vec3(0.0f, 0.0f, 1.0f);
+
+    const float sinX = std::clamp(-c2.y, -1.0f, 1.0f);
+    const float ax = std::asin(sinX);
+    float ay = 0.0f, az = 0.0f;
+    if (std::abs(std::cos(ax)) > 1e-4f)
+    {
+        ay = std::atan2(c2.x, c2.z);
+        az = std::atan2(c0.y, c1.y);
+    }
+    else
+    {
+        ay = std::atan2(-c0.z, c0.x);
+        az = 0.0f;
+    }
+    auto wrap = [](float deg)
+    {
+        float r = std::fmod(deg, 360.0f);
+        if (r < 0.0f) r += 360.0f;
+        if (std::abs(r) < 1e-3f || std::abs(r - 360.0f) < 1e-3f) r = 0.0f;
+        return r;
+    };
+    auto tidy = [](float deg) { return std::abs(deg) < 1e-3f ? 0.0f : deg; };
+    yaw = wrap(-glm::degrees(ay));
+    pitch = tidy(glm::degrees(ax));
+    roll = tidy(glm::degrees(az));
+}
+
+std::vector<glm::mat4> evaluateDecorations(std::span<const StampDecoration> decs)
+{
+    const size_t n = decs.size();
+    std::vector<glm::mat4> out(n, glm::mat4(1.0f));
+    std::vector<u8> state(n, 0); // 0 = unvisited, 1 = visiting (cycle guard), 2 = done
+    auto eval = [&](auto& self, size_t i) -> const glm::mat4&
+    {
+        if (state[i] == 2) return out[i];
+        state[i] = 1;
+        const glm::mat4 local = decorationLocalMatrix(decs[i]);
+        const i32 p = decs[i].parent;
+        if (p >= 0 && static_cast<size_t>(p) < n && state[static_cast<size_t>(p)] != 1)
+            out[i] = self(self, static_cast<size_t>(p)) * local;
+        else out[i] = local;
+        state[i] = 2;
+        return out[i];
+    };
+    for (size_t i = 0; i < n; ++i) eval(eval, i);
+    return out;
+}
+
+glm::mat4 evaluateStampVfx(const StampVfx& v, std::span<const glm::mat4> decMats)
+{
+    glm::mat4 local = glm::translate(glm::mat4(1.0f), v.pos);
+    if (std::abs(v.yaw) > 1e-5f) local = glm::rotate(local, -glm::radians(v.yaw), glm::vec3(0.0f, 1.0f, 0.0f));
+    if (v.parent >= 0 && static_cast<size_t>(v.parent) < decMats.size()) return decMats[static_cast<size_t>(v.parent)] * local;
+    return local;
 }
 
 } // namespace bq

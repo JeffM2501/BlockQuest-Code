@@ -65,11 +65,14 @@ struct FaceTextureRef
 
 struct BodyTypeDef
 {
-    std::string id;          // e.g. "male", "female"
+    std::string id;                // e.g. "male", "female", "heavy"
     u32 hash = 0;
-    std::string displayName; // e.g. "Athletic", "Curvy"
-    std::string model;       // e.g. "humanoid", "humanoid_female"
-    bool female = false;     // selects `femaleModel` on wearables when present
+    std::string displayName;       // e.g. "Athletic", "Curvy"
+    std::string model;             // e.g. "humanoid", "humanoid_female"
+    std::vector<std::string> fit;  // ordered fallback fit keys for model lookup (e.g. ["humanoid_female", "female"])
+    std::vector<std::string> tags; // arbitrary trait/capability tags (e.g. ["facial_hair"])
+
+    bool hasTag(std::string_view tag) const;
 };
 
 struct LayerPartDef
@@ -80,14 +83,23 @@ struct LayerPartDef
     std::unordered_map<std::string, FaceTextureRef> faces; // optional 2D face layers
 
     // Optional 3D wearable / hair model (bone-bound or socket-attached).
-    std::string model;
-    std::string femaleModel; // optional female-proportioned variant
-    std::string socket;      // fallback socket name for single-origin props ("head", "back", "hand_r", "hand_l")
+    std::string model;                                   // default/fallback model
+    std::unordered_map<std::string, std::string> models; // optional body-type / fit-key model overrides
+    std::string socket;                                  // fallback socket name for single-origin props ("head", "back", "hand_r", "hand_l")
     TintSource primaryTint = TintSource::None;
     TintSource accentTint = TintSource::None;
     TintSource materialTint = TintSource::None;
-    bool hidesHair = false;  // true for enclosed helmets / deep hoods
+    bool hidesHair = false;   // true for enclosed helmets / deep hoods
     bool playerChoice = true; // false for NPC/enemy-only uniforms & held props
+
+    // Optional body-type compatibility rules (empty = compatible with all body types).
+    std::vector<std::string> bodyTypes;    // allowlist of body type IDs
+    std::vector<std::string> requiresTags; // body type must carry all of these tags
+    std::vector<std::string> excludeTags;  // body type must carry none of these tags
+
+    bool compatibleWith(const BodyTypeDef* bt) const;
+    bool hasAnyModel() const { return !model.empty() || !models.empty(); }
+    const std::string& resolveModel(const BodyTypeDef* bt, std::string_view speciesId = {}) const;
 };
 
 struct SpeciesAppearanceDef
@@ -253,9 +265,9 @@ public:
     CharacterLook resolveRule(const CreatureAppearanceRule& rule, u32 seed) const;
     CharacterLook sanitize(const CharacterLook& in) const;
 
-    // Resolve which base body `.bqmodel` id (`"humanoid"` vs `"humanoid_female"`) a look selects.
+    // Resolve which base body `.bqmodel` id (e.g. `"humanoid"`, `"humanoid_female"`, `"ork_heavy"`) a look selects.
     std::string resolveBodyModel(const CharacterLook& look, std::string_view fallbackModel) const;
-    bool isFemaleBody(const CharacterLook& look) const;
+    const BodyTypeDef* resolveBodyType(const CharacterLook& look) const;
 
     // Resolve active 3D hair, accessories, outfit parts, and props for `look`, automatically
     // suppressing visual slots overridden by `equippedGearMask` (kEquipBit*).

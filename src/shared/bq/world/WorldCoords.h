@@ -52,6 +52,8 @@ struct ColumnCoordHash
     }
 };
 
+class ExtraColliderSource;
+
 // Read-only voxel access in world coordinates. Implemented by the client's chunk store, the
 // server's world, and small in-memory grids in tests.
 class VoxelSampler
@@ -59,6 +61,8 @@ class VoxelSampler
 public:
     virtual ~VoxelSampler() = default;
     virtual Voxel voxelAt(i32 wx, i32 wy, i32 wz) const = 0;
+    // Optional non-voxel collision volumes (e.g. stamp decoration colliders).
+    virtual const ExtraColliderSource* extraColliders() const { return nullptr; }
 };
 
 } // namespace bq

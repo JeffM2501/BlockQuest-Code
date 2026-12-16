@@ -518,3 +518,44 @@ TEST_CASE("items: the gear roller makes ordinary gear for every slot, focus and 
     CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& e)
     { return e.find("unknown focus 'luck'") != std::string::npos; }));
 }
+
+TEST_CASE("PartDef: data-driven per-body-type model resolution")
+{
+    ItemDatabase db;
+    std::vector<std::string> errors;
+    db.parse(R"({
+      "parts": [{
+        "id": "chest_plate",
+        "name": "Chest Plate",
+        "categories": ["metal"],
+        "cost": 5,
+        "model": "parts/chest_plate",
+        "models": {
+          "ork:female": "parts/chest_plate_ork_f",
+          "female": "parts/chest_plate_f",
+          "heavy_fit": "parts/chest_plate_heavy",
+          "armored_tag": "parts/chest_plate_tag"
+        }
+      }]
+    })",
+        "parts.json", errors);
+    REQUIRE(errors.empty());
+    const PartDef* p = db.part("chest_plate");
+    REQUIRE(p != nullptr);
+    CHECK(p->hasAnyModel());
+
+    const std::vector<std::string> emptyVec;
+    const std::vector<std::string> heavyFit{"heavy_fit", "fallback_fit"};
+    const std::vector<std::string> tagOnly{"armored_tag"};
+
+    // 1. Qualified species:body_type wins over bare body_type.
+    CHECK(p->resolveModel("ork", "female", emptyVec, emptyVec) == "parts/chest_plate_ork_f");
+    // 2. Bare body_type wins when no species:body_type override exists.
+    CHECK(p->resolveModel("humanoid", "female", emptyVec, emptyVec) == "parts/chest_plate_f");
+    // 3. Fit fallback chain matches when body_type id has no direct override.
+    CHECK(p->resolveModel("ork", "brute", heavyFit, emptyVec) == "parts/chest_plate_heavy");
+    // 4. Tag matches when neither body_type nor fit matches.
+    CHECK(p->resolveModel("humanoid", "knight", emptyVec, tagOnly) == "parts/chest_plate_tag");
+    // 5. Default model fallback when nothing in models matches.
+    CHECK(p->resolveModel("humanoid", "male", emptyVec, emptyVec) == "parts/chest_plate");
+}

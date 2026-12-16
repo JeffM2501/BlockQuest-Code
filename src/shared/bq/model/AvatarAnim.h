@@ -67,6 +67,8 @@ struct AvatarInput
     float windup = 0.6f;      // seconds a swing winds up for (creatures: CreatureDef::windup)
     bool climbing = false;    // on a wall (docs/CLIMBING.md)
     float climbSpeed = 0.0f;  // m/s moved on the wall (0 = hanging still: the clip holds its pose)
+    float climbSide = 0.0f;   // m/s along the wall's right (+ = right, - = left)
+    float climbUp = 0.0f;     // m/s vertically (+ = up, - = down)
 };
 
 // Movement speeds: above `walkAbove` walks, above `runAbove` runs. The clips play at speed 1 at
@@ -105,6 +107,8 @@ public:
     void action(ClipRole role, float seconds = 0.0f, const Clip* clip = nullptr);
     // Took a hit: the hit clip on the layer, unless an action is playing there.
     void hit();
+    // Climber sidestepped around a 90-degree corner: plays the corner transition clip briefly.
+    void climbCorner(bool right, bool outside);
 
     // Advances by `dt`. The clip choice runs every call; the pose is only re-sampled every
     // sampleInterval(distance). True when the pose changed. `events` (optional) collects the clip
@@ -120,6 +124,7 @@ public:
 
 private:
     const Clip* clipFor(ClipRole r) const;
+    const Clip* climbClipFor(const AvatarInput& in, float baseSpeed, float& outSpeed) const;
     const NodeSet* layerMask() const;
 
     Animator m_anim;
@@ -127,8 +132,12 @@ private:
     const ClipSet* m_clips = nullptr;
     Locomotion m_loco;
     ClipRole m_base = ClipRole::Count;
+    const Clip* m_baseClip = nullptr;
     float m_pending = 1e9f; // time not yet applied to the pose (the first update samples at once)
     float m_actionLeft = 0.0f;
+    float m_climbCornerLeft = 0.0f;
+    bool m_climbCornerRight = false;
+    bool m_climbCornerOut = false;
     u8 m_lastState = 0;
     bool m_dirty = true;
     u32 m_updates = 0;

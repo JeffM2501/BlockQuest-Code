@@ -57,12 +57,38 @@ u8 channel(float v)
     return static_cast<u8>(std::clamp(v, 0.0f, 1.0f) * 255.0f + 0.5f);
 }
 
+u32 mulRgba(u32 a, u32 b)
+{
+    if (b == 0xFFFFFFFFu) return a;
+    if (a == 0xFFFFFFFFu) return b;
+    u32 out = 0;
+    for (int s = 0; s < 32; s += 8)
+    {
+        const u32 ca = (a >> s) & 0xFFu;
+        const u32 cb = (b >> s) & 0xFFu;
+        out |= ((ca * cb + 127u) / 255u) << s;
+    }
+    return out;
+}
+
 } // namespace
+
+void ClientApp::refreshNearbyStamps(const glm::vec3& eye)
+{
+    if (!m_world) return;
+    if (glm::length(eye - m_nearbyStampOrigin) < 24.0f) return;
+    m_nearbyStampOrigin = eye;
+    const i32 cx = static_cast<i32>(std::floor(eye.x));
+    const i32 cz = static_cast<i32>(std::floor(eye.z));
+    constexpr i32 kReach = 128;
+    m_nearbyStamps = m_world->generator().placer().placementsTouching(cx - kReach, cz - kReach, cx + kReach, cz + kReach);
+}
 
 void ClientApp::addNodeModels(FrameView& view)
 {
     if (!m_models || !m_world || !view.models) return;
     const glm::vec3 eye = view.cameraPos;
+    refreshNearbyStamps(eye);
 
     struct Cand
     {
@@ -86,7 +112,7 @@ void ClientApp::addNodeModels(FrameView& view)
             cands.push_back({d2, &n});
         }
     }
-    if (cands.empty()) return;
+    if (cands.empty() && m_nearbyStamps.empty()) return;
     std::sort(cands.begin(), cands.end(), [](const Cand& a, const Cand& b)
     { return a.d2 < b.d2; });
 
@@ -159,6 +185,50 @@ void ClientApp::addNodeModels(FrameView& view)
             const u32 tint = tintAt(centre + normal * 0.6f, n.sky[static_cast<size_t>(f)]);
             model::appendModel(m_modelDraw, *m, mats, world, m->slotColors, atlas, tint);
         }
+    }
+
+    // Stamp decorations (tables, chairs, sconces, barrels, chests, etc.) from nearby POIs & town parts.
+    struct DecCand
+    {
+        float d2;
+        WorldDecoration dec;
+    };
+    std::vector<DecCand> decs;
+    for (const auto& p : m_nearbyStamps)
+    {
+        if (!p.stamp || p.stamp->meta.decorations.empty()) continue;
+        for (auto& d : p.decorations())
+        {
+            const glm::vec3 delta = d.pos - eye;
+            const float d2 = glm::dot(delta, delta);
+            if (d2 > kModelBlockRange * kModelBlockRange) continue;
+            if (d.light && view.lights.size() < 256 && d2 < 64.0f * 64.0f)
+            {
+                const glm::vec3 lp = glm::vec3(d.worldMatrix * glm::vec4(d.light->offset, 1.0f));
+                GpuPointLight pl{};
+                pl.posRadius[0] = lp.x;
+                pl.posRadius[1] = lp.y;
+                pl.posRadius[2] = lp.z;
+                pl.posRadius[3] = d.light->radius;
+                pl.colorIntensity[0] = static_cast<float>((d.light->color >> 24) & 0xFFu) / 255.0f;
+                pl.colorIntensity[1] = static_cast<float>((d.light->color >> 16) & 0xFFu) / 255.0f;
+                pl.colorIntensity[2] = static_cast<float>((d.light->color >> 8) & 0xFFu) / 255.0f;
+                pl.colorIntensity[3] = d.light->intensity;
+                view.lights.push_back(pl);
+            }
+            if ((view.viewProj * glm::vec4(d.pos + glm::vec3(0.0f, 0.5f, 0.0f), 1.0f)).w < -1.5f) continue;
+            decs.push_back({d2, std::move(d)});
+        }
+    }
+    std::sort(decs.begin(), decs.end(), [](const DecCand& a, const DecCand& b) { return a.d2 < b.d2; });
+    for (const auto& dc : decs)
+    {
+        const WorldDecoration& d = dc.dec;
+        const model::Model* m = m_models->model(d.model);
+        if (!m) continue;
+        if (m_modelDraw.draws.size() + m->nodes.size() + kNodeReserve > kMaxModelInstances) return;
+        const u32 lightTint = tintAt(d.pos + glm::vec3(0.0f, 0.5f, 0.0f), 15);
+        model::appendModel(m_modelDraw, *m, rest(*m), d.worldMatrix, m->slotColors, atlas, mulRgba(lightTint, d.tint));
     }
 }
 

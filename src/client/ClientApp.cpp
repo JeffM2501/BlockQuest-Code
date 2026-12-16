@@ -637,9 +637,9 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
     k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     const float lr = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
     if (m_lmbLook && m_rmbLook && k.fwd == 0.0f) k.fwd = 1.0f; // both buttons: run forward
-    constexpr float kTurnRate = 3.2f;                         // rad/s (~180 deg/s)
-    if (m_rmbLook) k.side = lr;                               // steering with the mouse: A/D strafe
-    else m_yaw += lr * kTurnRate * dt;                        // otherwise A/D turn
+    constexpr float kTurnRate = 3.2f;                                         // rad/s (~180 deg/s)
+    if (m_rmbLook || (m_player.climbing && !m_player.climbAuto)) k.side = lr; // steering or climbing: A/D strafe / sidestep
+    else m_yaw += lr * kTurnRate * dt;                                        // otherwise A/D turn
     k.jump = keys[SDL_SCANCODE_SPACE];
     k.flyDown = keys[SDL_SCANCODE_LCTRL] || m_holdDive;
     k.sprint = keys[SDL_SCANCODE_LSHIFT];
@@ -868,6 +868,14 @@ glm::vec3 ClientApp::cameraPosition() const
 // the jump is taken into a render offset that eases back to zero.
 void ClientApp::noteStep(const CharacterState& before, const CharacterState& after)
 {
+    // Sidestepping around a corner while climbing: rotate m_yaw with the wall and absorb the turn
+    // into m_camYawOffset so the camera swings behind smoothly instead of snapping.
+    if (before.climbing && after.climbing && before.climbDir != after.climbDir && !m_rmbLook)
+    {
+        const float dYaw = std::remainder(climbDirYaw(after.climbDir) - climbDirYaw(before.climbDir), 2.0f * kPi);
+        m_yaw = std::remainder(m_yaw + dYaw, 2.0f * kPi);
+        if (m_thirdPerson) m_camYawOffset = std::remainder(m_camYawOffset - dYaw, 2.0f * kPi);
+    }
     if (!before.onGround || !after.onGround || after.flying) return; // jumps and falls stay as they are
     const float dy = after.position.y - before.position.y;
     // Walking down a ramp moves at most ~0.13 m per 60 Hz step; anything bigger is a step.

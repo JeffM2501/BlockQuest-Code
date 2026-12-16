@@ -1443,40 +1443,48 @@ def build_prop_bow():
 
 # ---- 5. Articulated Bone-Bound Gameplay Armor Parts (`parts/*.bqmodel`) -------------------------
 
-def build_part_chest_plate():
+def build_part_chest_plate(sp: BodySpec = MALE_SPEC):
     """Articulated crafted chestplate (`slot: material`) bound to `hips`, `torso`, and `upper_arm_l/r`!"""
-    b = wearable_builder(MALE_SPEC, bones=("hips", "torso", "upper_arm_l", "upper_arm_r"))
+    b = wearable_builder(sp, bones=("hips", "torso", "upper_arm_l", "upper_arm_r"))
     b.slots = {"skin": "#EAC09E", "primary": "#5A606A", "accent": "#C8A050", "material": "#A0A4AA"}
+    tw, th, td = sp.torso_size[0] + 0.025, sp.torso_size[1] + 0.010, sp.torso_size[2] + 0.025
+    cw, ch, cd = sp.chest_upper_size[0] + 0.025, sp.chest_upper_size[1] + 0.010, sp.chest_upper_size[2] + 0.028
     chest_tex = ("gear/armor_plate", "gear/armor_plate", "gear/armor_plate", "gear/armor_plate",
                  "gear/armor_chest_back", "gear/armor_chest_front")
-    b.node("plate_waist", "torso", (0, 0.215, 0), "box", (0.445, 0.43, 0.275), (0, 0, 0), "material", tex=chest_tex)
-    b.node("plate_chest", "torso", (0, 0.318, 0), "box", (0.505, 0.22, 0.292), (0, 0, 0), "material", tex=chest_tex)
-    b.node("plate_trim", "torso", (0, 0.425, 0), "box", (0.515, 0.036, 0.300), (0, 0, 0), "accent", tex="gear/metal_guard")
-    b.node("fauld", "hips", (0, 0.03, 0), "box", (0.478, 0.14, 0.288), (0, 0, 0), "material", tex="gear/armor_plate")
+    b.node("plate_waist", "torso", (0, 0.215, 0), "box", (tw, th, td), (0, 0, 0), "material", tex=chest_tex)
+    b.node("plate_chest", "torso", (0, 0.318, 0), "box", (cw, ch, cd), (0, 0, 0), "material", tex=chest_tex)
+    if sp.female:
+        b.node("plate_bust", "torso", (0, 0.252, -0.024), "box", (0.384, 0.124, 0.226), (0, 0, 0), "material", euler=(-6, 0, 0), tex=chest_tex)
+    b.node("plate_trim", "torso", (0, 0.425, 0), "box", (cw + 0.010, 0.036, cd + 0.008), (0, 0, 0), "accent", tex="gear/metal_guard")
+    b.node("fauld", "hips", (0, 0.03, 0), "box", (sp.hips_size[0] + 0.028, 0.14, sp.hips_size[2] + 0.028), (0, 0, 0), "material", tex="gear/armor_plate")
     for side, sgn in (("l", -1), ("r", 1)):
-        b.node(f"mail_uarm_{side}", f"upper_arm_{side}", (0, 0.01, 0), "box", (0.148, 0.28, 0.148), (0, -0.14, 0), color="#8A909A", tex="player/chainmail")
-        b.node(f"pauldron_{side}", f"upper_arm_{side}", (sgn * 0.015, 0.02, 0), "box", (0.195, 0.12, 0.215), (0, -0.03, 0), "material", euler=(0, 0, -sgn * 8), tex="gear/armor_plate")
+        sw = sp.upper_arm_w + 0.020
+        b.node(f"mail_uarm_{side}", f"upper_arm_{side}", (0, 0.01, 0), "box", (sw, 0.28, sw), (0, -0.14, 0), color="#8A909A", tex="player/chainmail")
+        b.node(f"pauldron_{side}", f"upper_arm_{side}", (sgn * 0.014, 0.02, 0), "box", (sw + 0.047, 0.12, sw + 0.067), (0, -0.03, 0), "material", euler=(0, 0, -sgn * 8), tex="gear/armor_plate")
     return b
 
 
-def build_part_leg_guards():
+def build_part_leg_guards(sp: BodySpec = MALE_SPEC):
     """Articulated crafted greaves/tassets (`slot: material`) bound to `hips` + `upper_leg_l/r`!"""
-    b = wearable_builder(MALE_SPEC, bones=("hips", "upper_leg_l", "upper_leg_r"))
+    b = wearable_builder(sp, bones=("hips", "upper_leg_l", "upper_leg_r"))
     b.slots = {"skin": "#EAC09E", "primary": "#5A606A", "accent": "#C8A050", "material": "#A0A4AA"}
-    b.node("belt", "hips", (0, 0.065, 0), "box", (0.482, 0.058, 0.292), (0, 0, 0), "accent", tex="gear/leather_grip")
+    b.node("belt", "hips", (0, 0.065, 0), "box", (sp.hips_size[0] + 0.032, 0.058, sp.hips_size[2] + 0.032), (0, 0, 0), "accent", tex="gear/leather_grip")
+    uw, _, ud = sp.upper_leg_size
     for side in ("l", "r"):
-        b.node(f"cuisse_{side}", f"upper_leg_{side}", (0, -0.185, 0), "box", (0.228, 0.35, 0.264), (0, 0, 0), "material", tex="gear/armor_plate")
+        b.node(f"cuisse_{side}", f"upper_leg_{side}", (0, -0.185, 0), "box", (uw + 0.026, 0.35, ud + 0.026), (0, 0, 0), "material", tex="gear/armor_plate")
     return b
 
 
-def build_part_boot_soles():
+def build_part_boot_soles(sp: BodySpec = MALE_SPEC):
     """Articulated crafted armored boots (`slot: material`) bound to `lower_leg_l/r` + `foot_l/r`!"""
-    b = wearable_builder(MALE_SPEC, bones=("lower_leg_l", "lower_leg_r", "foot_l", "foot_r"))
+    b = wearable_builder(sp, bones=("lower_leg_l", "lower_leg_r", "foot_l", "foot_r"))
     b.slots = {"skin": "#EAC09E", "primary": "#5A606A", "accent": "#C8A050", "material": "#A0A4AA"}
+    lw, _, ld = sp.lower_leg_size
+    fw, fh, fd = sp.foot_size
     for side in ("l", "r"):
-        b.node(f"cuff_{side}", f"lower_leg_{side}", (0, -0.075, -0.004), "box", (0.216, 0.068, 0.228), (0, -0.034, 0), "accent", tex="gear/metal_guard")
-        b.node(f"greave_{side}", f"lower_leg_{side}", (0, -0.145, -0.004), "box", (0.204, 0.22, 0.216), (0, -0.11, 0), "material", tex="gear/armor_plate")
-        b.node(f"sabaton_{side}", f"foot_{side}", (0, 0, 0), "box", (0.208, 0.152, 0.285), (0, -0.068, -0.036), "material", tex="gear/armor_plate")
+        b.node(f"cuff_{side}", f"lower_leg_{side}", (0, -0.075, -0.004), "box", (lw + 0.044, 0.068, ld + 0.044), (0, -0.034, 0), "accent", tex="gear/metal_guard")
+        b.node(f"greave_{side}", f"lower_leg_{side}", (0, -0.145, -0.004), "box", (lw + 0.032, 0.22, ld + 0.032), (0, -0.11, 0), "material", tex="gear/armor_plate")
+        b.node(f"sabaton_{side}", f"foot_{side}", (0, 0, 0), "box", (fw + 0.032, fh + 0.032, fd + 0.035), (0, -0.068, -0.036), "material", tex="gear/armor_plate")
     return b
 
 
@@ -1523,10 +1531,13 @@ def all_modular_models():
         "wearables/prop_shield": build_prop_shield(),
         "wearables/prop_bow": build_prop_bow(),
 
-        # Articulated Gameplay Armor Parts
-        "parts/chest_plate": build_part_chest_plate(),
-        "parts/leg_guards": build_part_leg_guards(),
-        "parts/boot_soles": build_part_boot_soles(),
+        # Articulated Gameplay Armor Parts (Male + Female `_f`)
+        "parts/chest_plate": build_part_chest_plate(MALE_SPEC),
+        "parts/chest_plate_f": build_part_chest_plate(FEMALE_SPEC),
+        "parts/leg_guards": build_part_leg_guards(MALE_SPEC),
+        "parts/leg_guards_f": build_part_leg_guards(FEMALE_SPEC),
+        "parts/boot_soles": build_part_boot_soles(MALE_SPEC),
+        "parts/boot_soles_f": build_part_boot_soles(FEMALE_SPEC),
     }
 
     # Parametric Male + Female (`_f`) fitted torso, arm/hand, waist, and leg wearables!

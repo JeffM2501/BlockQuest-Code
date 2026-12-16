@@ -1,5 +1,6 @@
 #include "bq/physics/VoxelCollision.h"
 
+#include "bq/physics/DecorationCollision.h"
 #include "bq/world/Water.h"
 
 #include <glm/geometric.hpp>
@@ -40,6 +41,20 @@ bool VoxelCollision::overlapsSolid(const Aabb& box) const
                 const float bottom = static_cast<float>(y);
                 if (top > box.min.y + kEps && bottom < box.max.y - kEps) return true;
             }
+    if (m_extra)
+    {
+        bool hit = false;
+        m_extra->forEachInAabb(box.min, box.max, [&](const WorldCollider& col)
+        {
+            if (col.overlapsAabb(box.min, box.max))
+            {
+                hit = true;
+                return false;
+            }
+            return true;
+        });
+        if (hit) return true;
+    }
     return false;
 }
 
@@ -61,6 +76,15 @@ std::optional<float> VoxelCollision::highestSurface(float x0f, float x1f, float 
                         z0f - static_cast<float>(z), z1f - static_cast<float>(z));
                 if (top > yLo + kEps && static_cast<float>(y) < yHi - kEps) best = std::max(best.value_or(top), top);
             }
+    if (m_extra)
+    {
+        m_extra->forEachInAabb({x0f, yLo, z0f}, {x1f, yHi, z1f}, [&](const WorldCollider& col)
+        {
+            if (auto top = col.highestSurfaceInRect(x0f, x1f, z0f, z1f, yLo, yHi))
+                best = std::max(best.value_or(*top), *top);
+            return true;
+        });
+    }
     return best;
 }
 
@@ -86,6 +110,21 @@ bool VoxelCollision::slopeEntryWalkable(const Aabb& box, float feetY, float step
                 if (std::min(p.a, p.b) > 2) return false;        // its face toward us is a wall
                 anySlope = true;
             }
+    if (anySlope && m_extra)
+    {
+        bool blockedByCollider = false;
+        m_extra->forEachInAabb(box.min, box.max, [&](const WorldCollider& col)
+        {
+            if (auto top = col.highestSurfaceInRect(box.min.x, box.max.x, box.min.z, box.max.z, feetY, box.max.y))
+                if (*top > feetY + stepHeight + kEps)
+                {
+                    blockedByCollider = true;
+                    return false;
+                }
+            return true;
+        });
+        if (blockedByCollider) return false;
+    }
     return anySlope;
 }
 
@@ -137,6 +176,20 @@ bool VoxelCollision::climbableWall(const Aabb& body, u8 dir, bool anySolid) cons
                         slab.min.z - static_cast<float>(z), slab.max.z - static_cast<float>(z));
                 if (top > slab.min.y + kEps && static_cast<float>(y) < slab.max.y - kEps) return true;
             }
+    if (anySolid && m_extra)
+    {
+        bool hit = false;
+        m_extra->forEachInAabb(slab.min, slab.max, [&](const WorldCollider& col)
+        {
+            if (col.overlapsAabb(slab.min, slab.max))
+            {
+                hit = true;
+                return false;
+            }
+            return true;
+        });
+        if (hit) return true;
+    }
     return false;
 }
 
@@ -159,16 +212,31 @@ std::optional<u8> VoxelCollision::climbDirection(const Aabb& body, const glm::ve
 
 std::optional<float> VoxelCollision::groundHeightAt(float x, float z, float yTop, float maxDrop) const
 {
+    std::optional<float> best;
     const i32 cx = floorToInt(x), cz = floorToInt(z);
     for (i32 y = floorToInt(yTop); static_cast<float>(y) >= yTop - maxDrop - 1.0f; --y)
     {
         const ShapeGeom g = geomAt(cx, y, cz);
         if (g.empty) continue;
         const float top = static_cast<float>(y) + surfaceHeight(g, x - static_cast<float>(cx), z - static_cast<float>(cz));
-        if (top <= yTop + kEps && top >= yTop - maxDrop) return top;
-        if (top < yTop - maxDrop) return std::nullopt;
+        if (top <= yTop + kEps && top >= yTop - maxDrop)
+        {
+            best = top;
+            break;
+        }
+        if (top < yTop - maxDrop) break;
     }
-    return std::nullopt;
+    if (m_extra)
+    {
+        m_extra->forEachInAabb({x - kEps, yTop - maxDrop - kEps, z - kEps}, {x + kEps, yTop + kEps, z + kEps},
+            [&](const WorldCollider& col)
+        {
+            if (auto top = col.surfaceHeightAt(x, z, yTop, maxDrop))
+                best = std::max(best.value_or(*top), *top);
+            return true;
+        });
+    }
+    return best;
 }
 
 std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm::vec3& dirIn, float maxDistance, bool solidOnly) const
@@ -196,6 +264,7 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
         }
     }
 
+    std::optional<RayHit> voxelHit;
     glm::ivec3 enteredNormal{0};
     float tEnter = 0.0f;
     while (tEnter <= maxDistance)
@@ -209,7 +278,11 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
             const ShapeGeom g = solidOnly ? solid : (m_blocks && m_blocks->render(v.material()) != BlockRender::Cube) ? shapeGeom(Voxel::make(v.material())) :
                                                                                                                         shapeGeom(v);
             const float tExit = std::min({tMax.x, tMax.y, tMax.z, maxDistance});
-            if (g.isFullCube()) return RayHit{cell, enteredNormal, tEnter, v};
+            if (g.isFullCube())
+            {
+                voxelHit = RayHit{cell, enteredNormal, tEnter, v};
+                break;
+            }
             // Non-cube shapes: march through the cell and test against the surface.
             constexpr int kSamples = 16;
             for (int i = 0; i <= kSamples; ++i)
@@ -219,9 +292,11 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
                 if (p.y <= surfaceHeight(g, p.x, p.z) + 1e-4f)
                 {
                     const glm::ivec3 n = i == 0 ? enteredNormal : glm::ivec3{0, 1, 0};
-                    return RayHit{cell, n, t, v};
+                    voxelHit = RayHit{cell, n, t, v};
+                    break;
                 }
             }
+            if (voxelHit) break;
         }
         // Advance to the next cell.
         int axis = 0;
@@ -233,7 +308,33 @@ std::optional<RayHit> VoxelCollision::raycast(const glm::vec3& origin, const glm
         enteredNormal = glm::ivec3{0};
         enteredNormal[axis] = -step[axis];
     }
-    return std::nullopt;
+    if (solidOnly && m_extra)
+    {
+        const float limit = voxelHit ? voxelHit->distance : maxDistance;
+        const glm::vec3 end = origin + dir * limit;
+        const glm::vec3 rMin = glm::min(origin, end);
+        const glm::vec3 rMax = glm::max(origin, end);
+        std::optional<RayHit> best = voxelHit;
+        float bestT = limit;
+        m_extra->forEachInAabb(rMin, rMax, [&](const WorldCollider& col)
+        {
+            if (auto h = col.raycast(origin, dir, bestT))
+            {
+                if (h->distance < bestT)
+                {
+                    bestT = h->distance;
+                    const glm::vec3 hp = origin + dir * h->distance;
+                    const glm::ivec3 hcell{floorToInt(hp.x), floorToInt(hp.y), floorToInt(hp.z)};
+                    const glm::ivec3 hn{static_cast<i32>(std::lround(h->normal.x)),
+                        static_cast<i32>(std::lround(h->normal.y)), static_cast<i32>(std::lround(h->normal.z))};
+                    best = RayHit{hcell, hn, h->distance, Voxel::air()};
+                }
+            }
+            return true;
+        });
+        return best;
+    }
+    return voxelHit;
 }
 
 } // namespace bq

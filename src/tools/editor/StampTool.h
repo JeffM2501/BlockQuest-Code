@@ -9,6 +9,7 @@
 #include "bq/mesh/ChunkMesher.h"
 #include "bq/model/AvatarAnim.h"
 #include "bq/model/ModelDraw.h"
+#include "bq/vfx/ParticleSystem.h"
 #include "gpu/Renderer.h"
 
 #include <memory>
@@ -19,7 +20,7 @@
 namespace bq::editor
 {
 
-enum class StampMode : u8 { Place, Erase, Paint, Pick, Select, Marker, Door, Anchor };
+enum class StampMode : u8 { Place, Erase, Paint, Pick, Select, Marker, Door, Anchor, Decor, Vfx };
 enum class StampBrush : u8 { Voxel, Line, Box, HollowBox, Flood };
 enum class StampInk : u8 { Block, Air, Keep }; // what Place puts down
 
@@ -82,8 +83,13 @@ private:
     void drawSelectedBlock(EditorContext& ctx);
     void drawSettings(EditorContext& ctx);
     void drawMarkers(EditorContext& ctx);
+    void drawDecorAndVfx(EditorContext& ctx);
+    void drawDecorGizmoBar(EditorContext& ctx);
+    int pickDecoration(const client::Ray& ray, std::span<const glm::mat4> decMats, glm::vec3* hitPos = nullptr) const;
+    int pickVfx(const client::Ray& ray, std::span<const glm::mat4> decMats) const;
     void drawProblems(EditorContext& ctx);
     void drawPreview(EditorContext& ctx);
+    void refreshVfxPreview(EditorContext& ctx);
     void shortcuts(EditorContext& ctx);
     void applyClick(EditorContext& ctx, const edit::StampPick& pick);
     void applyDrag(glm::ivec3 a, glm::ivec3 b);
@@ -114,12 +120,33 @@ public:
     int markerType = 0;
     char markerTag[64] = {};
     int selectedMarker = -1;
+    int selectedDecor = -1;
+    int selectedCollider = -1;
+    int selectedVfx = -1;
+    char newDecorModel[96] = "props/table_wood";
+    char newVfxEffect[96] = "world.dust_motes";
+    float decorSnap = 0.25f;
+    float decorYaw = 0.0f;
+    float decorYawStep = 45.0f;
+    bool decorPlaceMode = false; // true: left-click places new prop/VFX; false: left-click selects + Gizmo (Shift+click places)
+    bool showColliders = true;
+    bool previewVfx = true;
     std::optional<glm::ivec3> highlight; // a problem's voxel
 
 private:
     StampScene m_scene;
-    std::unique_ptr<model::ModelLibrary> m_models; // for model blocks
+    std::unique_ptr<model::ModelLibrary> m_models; // for model blocks & decorations
     model::ModelDrawList m_modelDraw;
+    std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_decorRest;
+    vfx::ParticleSystem m_vfx;
+    std::shared_ptr<const vfx::VfxDefs> m_vfxDefs;
+    vfx::ParticleDrawList m_particleDraw;
+    std::vector<vfx::EffectLight> m_vfxLights;
+    bool m_vfxAtlasLoaded = false;
+    u64 m_vfxSyncRevision = ~0ull;
+    std::vector<std::string> m_propModels;
+    std::vector<std::string> m_vfxNames;
+    bool m_catalogLoaded = false;
     bool m_dragging = false;
     bool m_focusSelected = false; // bring the Selected block panel forward after a Select click
     glm::ivec3 m_dragStart{0}, m_dragEnd{0};

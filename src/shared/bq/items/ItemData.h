@@ -17,6 +17,7 @@
 
 #include <map>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 #include <unordered_map>
@@ -66,9 +67,13 @@ struct PartDef
     std::vector<VisualBox> visuals; // drawn when there is no model
     std::string icon; // RPG Awesome icon name for slots (assets/ui/icons.json); empty = initials
     // Stage 7: assets:/models/<model>.bqmodel, built at its socket's origin (docs/MODELS_AND_ANIMATION.md).
-    std::string model;
+    std::string model;                                   // default/fallback model
+    std::unordered_map<std::string, std::string> models; // optional body-type / fit-key / tag overrides
     std::string socket; // the wearer's socket (default: the first visual's attach point, else hand_r)
     bool accepts(MaterialCategory c) const;
+    bool hasAnyModel() const { return !model.empty() || !models.empty(); }
+    const std::string& resolveModel(std::string_view speciesId = {}, std::string_view bodyTypeId = {},
+        std::span<const std::string> fitKeys = {}, std::span<const std::string> tags = {}) const;
 };
 
 struct GearPartSlot

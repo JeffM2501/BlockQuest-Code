@@ -6,6 +6,7 @@
 #include "bq/worldgen/StampLibrary.h"
 #include "bq/worldgen/TerrainShaper.h"
 
+#include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
 #include <memory>
@@ -25,6 +26,30 @@ struct WorldMarker
     StampMarkerType type;
     glm::ivec3 pos; // world voxel coordinates
     std::string tag;
+};
+
+struct WorldDecoration
+{
+    std::string model;
+    glm::mat4 worldMatrix{1.0f}; // full hierarchical world TRS matrix (including stamp rotation)
+    glm::vec3 pos{0.0f};         // world metres (worldMatrix[3])
+    float yaw = 0.0f;            // degrees clockwise from -Z
+    float scale = 1.0f;
+    u32 tint = 0xFFFFFFFFu;
+    std::string vfx;
+    std::string vfxSocket;
+    glm::vec3 vfxOffset{0.0f};   // decoration-local metres
+    std::optional<StampLight> light;
+    std::vector<DecorationCollider> colliders;
+};
+
+struct WorldVfx
+{
+    std::string effect;
+    glm::vec3 pos{0.0f};      // world metres
+    float yaw = 0.0f;         // degrees clockwise from -Z
+    u32 tint = 0xFFFFFFFFu;
+    float radius = 1.0f;
 };
 
 struct PlacedStamp
@@ -51,8 +76,14 @@ struct PlacedStamp
     // leveling band.
     float blendWeight(i32 x, i32 z) const;
     std::vector<WorldMarker> markers() const;
+    std::vector<WorldDecoration> decorations() const;
+    std::vector<WorldVfx> vfx() const;
     // A local stamp voxel position in world coordinates (rotated and translated).
     glm::ivec3 toWorld(const glm::ivec3& local) const;
+    // A continuous stamp-local position (metres) in world coordinates (rotated and translated).
+    glm::vec3 toWorldF(const glm::vec3& local) const;
+    // Stamp-local space -> world space 4x4 transform (rotation + translation).
+    glm::mat4 worldMatrix() const;
 };
 
 class StampPlacer

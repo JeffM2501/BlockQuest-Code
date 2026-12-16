@@ -324,8 +324,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const u32 color = sim::playerColorFor(m_playerName);
         if (EntityAnim* ea = entityAnim(0, selfModel, kDefaultClips))
         {
-            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing);
-            const float bodyYaw = m_player.climbing ? climbDirYaw(m_player.climbDir) : m_yaw; // climbers face the wall
+            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing, m_player.climbDir);
+            const float bodyYaw = m_player.climbing ? ea->climbYaw : m_yaw; // climbers face the wall (smoothly around corners)
             if (drawSelf)
             {
                 appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look, 0xFFFFFFFFu, {}, selfLook);
@@ -356,9 +356,9 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             std::optional<model::CharacterLook> mobLook;
             if (cdef && !cdef->appearance.empty() && !m_content.appearance.empty())
                 mobLook = m_content.appearance.resolveRule(cdef->appearance, e.appearanceSeed ? e.appearanceSeed : static_cast<u32>(id));
-            (mobLook && cdef->appearance.species == "humanoid") ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
-                mobLook ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
-                          cdef->model;
+            const std::string mobModelId = !cdef ? std::string() :
+                mobLook                          ? m_content.appearance.resolveBodyModel(*mobLook, cdef->model) :
+                                                   cdef->model;
             if (EntityAnim* ea = cdef ? entityAnim(id, mobModelId, cdef->clips) : nullptr)
             {
                 animate(*ea, id, s.position, e.state, -1, static_cast<float>(cdef->windup), now, distance);
@@ -431,10 +431,11 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         if (EntityAnim* ea = entityAnim(id, remoteModel, kDefaultClips))
         {
             const bool climbing = s.flags & net::kEntityClimbing;
+            const u8 climbDir = static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift);
             const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) || climbing ? 1 : 0;
-            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing);
-            // Climbers face their wall, whatever way they look.
-            const float bodyYaw = climbing ? climbDirYaw(static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift)) : s.yaw;
+            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing, climbDir);
+            // Climbers face their wall, smoothly turning around corners.
+            const float bodyYaw = climbing ? ea->climbYaw : s.yaw;
             if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color, remoteLook ? &*remoteLook : nullptr),
                     lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu, {}, remoteLook ? &*remoteLook : nullptr))
                 break;
@@ -485,7 +486,7 @@ void ClientApp::appendGearBoxes(std::vector<AvatarInstance>& out, const glm::vec
             const PartDef* pd = db.partByHash(part.part);
             const MaterialDef* m = db.materialByHash(part.material);
             if (!pd || !m) continue;
-            if (!modeledToo && !pd->model.empty()) continue; // drawn on its socket instead
+            if (!modeledToo && pd->hasAnyModel()) continue; // drawn on its socket instead
             for (const auto& box : pd->visuals)
             {
                 if (out.size() >= kMaxAvatarInstances) return;

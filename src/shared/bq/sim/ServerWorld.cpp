@@ -55,9 +55,10 @@ void ServerWorld::require(ColumnCoord c, double now)
             col->version = std::max<u32>(1, saved->version);
         }
         col->hashes = hashColumn(col->chunks);
+        auto colliders = m_gen.columnColliders(c);
         const double ms = secondsSince(t0) * 1000.0;
         std::lock_guard lock(m_mutex);
-        m_results.push_back({std::move(col), ms});
+        m_results.push_back({std::move(col), std::move(colliders), ms});
     });
 }
 
@@ -74,13 +75,18 @@ void ServerWorld::update(double now, double keepSeconds)
         m_inFlight.erase(c);
         r.column->lastWanted = now;
         m_columns[c] = std::move(r.column);
+        m_colliders.setColumn(c, std::move(r.colliders));
         m_lastGenMs = r.ms;
         ++m_generated;
     }
     for (auto it = m_columns.begin(); it != m_columns.end();)
     {
         const ServerColumn& col = *it->second;
-        if (col.version == 0 && now - col.lastWanted > keepSeconds) it = m_columns.erase(it);
+        if (col.version == 0 && now - col.lastWanted > keepSeconds)
+        {
+            m_colliders.eraseColumn(it->first);
+            it = m_columns.erase(it);
+        }
         else ++it;
     }
 }

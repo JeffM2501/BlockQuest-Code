@@ -409,4 +409,18 @@ float DungeonGenerator::surfaceHeight(i32 x, i32 z) const
     return static_cast<float>(m_layout.rooms.empty() ? 0 : m_layout.rooms[0].placed.groundY - 1);
 }
 
+std::vector<WorldCollider> DungeonGenerator::columnColliders(ColumnCoord col) const
+{
+    constexpr i32 kPad = 8;
+    const i32 x0 = col.x * kChunkSize - kPad, z0 = col.z * kChunkSize - kPad;
+    const i32 x1 = col.x * kChunkSize + kChunkSize + kPad, z1 = col.z * kChunkSize + kChunkSize + kPad;
+    std::vector<PlacedStamp> touching;
+    for (const auto& r : m_layout.rooms)
+    {
+        if (r.max.x <= x0 || r.min.x >= x1 || r.max.z <= z0 || r.min.z >= z1) continue;
+        touching.push_back(r.placed);
+    }
+    return buildColumnColliders(col, touching);
+}
+
 } // namespace bq

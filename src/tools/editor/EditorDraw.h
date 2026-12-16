@@ -68,4 +68,102 @@ inline void fillQuadY(const EditorContext& ctx, float y, glm::vec2 lo, glm::vec2
 
 inline ImU32 rgbaToImGui(u32 c) { return IM_COL32((c >> 24) & 0xFF, (c >> 16) & 0xFF, (c >> 8) & 0xFF, 255); }
 
+// Wire sphere (3 great circles) through `m` with given local radius.
+inline void wireSphere(const EditorContext& ctx, const glm::mat4& m, float radius, ImU32 col, float thickness = 1.5f)
+{
+    constexpr int kSegs = 24;
+    constexpr float kTwoPi = 6.28318530718f;
+    auto ring = [&](int a, int b)
+    {
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i <= kSegs; ++i)
+        {
+            const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(kSegs);
+            glm::vec3 p(0.0f);
+            p[a] = std::cos(ang) * radius;
+            p[b] = std::sin(ang) * radius;
+            const glm::vec3 wp = glm::vec3(m * glm::vec4(p, 1.0f));
+            if (i > 0) wireLine(ctx, prev, wp, col, thickness);
+            prev = wp;
+        }
+    };
+    ring(0, 2);
+    ring(0, 1);
+    ring(1, 2);
+}
+
+// Wire cylinder (top/bottom circles + 4 vertical ribs) along local Y through `m`.
+inline void wireCylinder(const EditorContext& ctx, const glm::mat4& m, float radius, float height, ImU32 col, float thickness = 1.5f)
+{
+    constexpr int kSegs = 24;
+    constexpr float kTwoPi = 6.28318530718f;
+    const float hh = height * 0.5f;
+    for (float y : {-hh, hh})
+    {
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i <= kSegs; ++i)
+        {
+            const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(kSegs);
+            const glm::vec3 wp = glm::vec3(m * glm::vec4(std::cos(ang) * radius, y, std::sin(ang) * radius, 1.0f));
+            if (i > 0) wireLine(ctx, prev, wp, col, thickness);
+            prev = wp;
+        }
+    }
+    for (int k = 0; k < 4; ++k)
+    {
+        const float ang = kTwoPi * static_cast<float>(k) / 4.0f;
+        const float cx = std::cos(ang) * radius, cz = std::sin(ang) * radius;
+        wireLine(ctx, glm::vec3(m * glm::vec4(cx, -hh, cz, 1.0f)), glm::vec3(m * glm::vec4(cx, hh, cz, 1.0f)), col, thickness);
+    }
+}
+
+// Wire capsule (2 cap rings + 4 ribs + 4 hemisphere arcs) along local Y through `m`.
+inline void wireCapsule(const EditorContext& ctx, const glm::mat4& m, float radius, float height, ImU32 col, float thickness = 1.5f)
+{
+    const float halfSeg = std::max(0.0f, height * 0.5f - radius);
+    if (halfSeg <= 1e-4f)
+    {
+        wireSphere(ctx, m, radius, col, thickness);
+        return;
+    }
+    constexpr int kSegs = 24;
+    constexpr int kArc = 12;
+    constexpr float kPi = 3.14159265359f;
+    constexpr float kTwoPi = 6.28318530718f;
+    for (float y : {-halfSeg, halfSeg})
+    {
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i <= kSegs; ++i)
+        {
+            const float ang = kTwoPi * static_cast<float>(i) / static_cast<float>(kSegs);
+            const glm::vec3 wp = glm::vec3(m * glm::vec4(std::cos(ang) * radius, y, std::sin(ang) * radius, 1.0f));
+            if (i > 0) wireLine(ctx, prev, wp, col, thickness);
+            prev = wp;
+        }
+    }
+    for (int k = 0; k < 4; ++k)
+    {
+        const float ang = kTwoPi * static_cast<float>(k) / 4.0f;
+        const float cx = std::cos(ang) * radius, cz = std::sin(ang) * radius;
+        wireLine(ctx, glm::vec3(m * glm::vec4(cx, -halfSeg, cz, 1.0f)), glm::vec3(m * glm::vec4(cx, halfSeg, cz, 1.0f)), col, thickness);
+    }
+    auto domeArc = [&](float cy, float sign, bool inX)
+    {
+        glm::vec3 prev(0.0f);
+        for (int i = 0; i <= kArc; ++i)
+        {
+            const float ang = kPi * static_cast<float>(i) / static_cast<float>(kArc);
+            const float c = std::cos(ang) * radius, s = std::sin(ang) * radius * sign;
+            const glm::vec3 lp = inX ? glm::vec3(c, cy + s, 0.0f) : glm::vec3(0.0f, cy + s, c);
+            const glm::vec3 wp = glm::vec3(m * glm::vec4(lp, 1.0f));
+            if (i > 0) wireLine(ctx, prev, wp, col, thickness);
+            prev = wp;
+        }
+    };
+    domeArc(halfSeg, 1.0f, true);
+    domeArc(halfSeg, 1.0f, false);
+    domeArc(-halfSeg, -1.0f, true);
+    domeArc(-halfSeg, -1.0f, false);
+}
+
 } // namespace bq::editor

@@ -570,18 +570,28 @@ def build_ork_raider_top(sp: BodySpec):
 
 
 def build_ork_pauldron_harness(sp: BodySpec):
-    """Rugged leather chest harness + spiked pauldrons for warlords/ogres/variants."""
-    b = wearable_builder(sp, primary="#523828", accent="#8C949E",
+    """Rugged leather chest harness + spiked pauldrons for warlords/ogres/variants (female includes tunic + corset)."""
+    b = wearable_builder(sp, primary="#EAE2D6" if sp.female else "#523828", accent="#8C949E",
                          bones=("torso", "upper_arm_l", "upper_arm_r"))
+    if sp.female:
+        b.node("tunic_chest", "torso", (0, 0.315, 0), "box", (0.486, 0.216, 0.266), (0, 0, 0),
+               "primary", tex="modular/orc_tunic_cream")
+        b.node("tunic_bust", "torso", (0, 0.245, -0.022), "box", (0.440, 0.120, 0.246), (0, 0, 0),
+               "primary", euler=(-6, 0, 0), tex="modular/orc_tunic_cream")
+        b.node("corset_body", "torso", (0, 0.115, 0), "box", (0.418, 0.228, 0.254), (0, 0, 0),
+               color="#FFFFFF", tex="modular/orc_corset_brown")
+        b.node("corset_trim", "torso", (0, 0.015, 0), "box", (0.426, 0.030, 0.260), (0, 0, 0),
+               "accent", tex="modular/orc_bronze")
     hx = 0.15 if not sp.female else 0.13
-    hd = sp.chest_upper_size[2] + 0.020
+    hd = sp.chest_upper_size[2] + (0.034 if sp.female else 0.020)
     pw = sp.upper_arm_w + 0.068
     for side, sgn in (("l", -1), ("r", 1)):
         b.node(f"harness_{side}", "torso", (sgn * hx, 0.30, -0.005), "box",
                (0.090, 0.28, hd), (0, 0, 0), color="#FFFFFF", euler=(0, 0, -sgn * 18),
                tex="modular/orc_corset_brown")
         b.node(f"pauldron_top_{side}", f"upper_arm_{side}", (sgn * 0.02, 0.02, 0), "box",
-               (pw, 0.12, pw + 0.02), (0, 0, 0), "primary", euler=(0, 0, -sgn * 14),
+               (pw, 0.12, pw + 0.02), (0, 0, 0), color="#523828" if sp.female else "#FFFFFF",
+               slot="fixed" if sp.female else "primary", euler=(0, 0, -sgn * 14),
                tex="modular/orc_pauldron")
         b.node(f"pauldron_spike_{side}", f"upper_arm_{side}", (sgn * (pw * 0.42), 0.095, 0), "box",
                (0.050, 0.085, 0.050), (0, 0, 0), "accent", euler=(0, 0, -sgn * 20),

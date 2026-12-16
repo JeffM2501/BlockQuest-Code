@@ -201,7 +201,9 @@ TEST_CASE("AppearanceCatalog: female ork resolves female body model and female e
     look.accessory = hashAppearanceId("orc_hoop_earrings");
     look = cat.sanitize(look);
 
-    CHECK(cat.isFemaleBody(look));
+    const BodyTypeDef* bt = cat.resolveBodyType(look);
+    REQUIRE(bt != nullptr);
+    CHECK(bt->id == "female");
     CHECK(cat.resolveBodyModel(look, "ork") == "ork_female");
 
     std::vector<ResolvedWearable> wearables;
@@ -218,4 +220,142 @@ TEST_CASE("AppearanceCatalog: female ork resolves female body model and female e
     CHECK(hasModel("wearables/ork_war_skirt_f"));
     CHECK(hasModel("wearables/ork_boots_f"));
     CHECK(hasModel("wearables/ork_hoop_earrings_f"));
+
+    // Verify brute's creature appearance rule pairs male/female bodies with matching outfits & hair.
+    const CreatureAppearanceRule bruteRule = parseCreatureAppearanceRule(R"({
+      "species": "ork",
+      "body_types": [{"id": "male", "w": 5}, {"id": "female", "w": 5}],
+      "brows": ["orc_arched", "furrowed"],
+      "mouth": ["orc_smirk", "tusks"],
+      "hair": ["orc_wavy", "mohawk"],
+      "accessory": ["orc_hoop_earrings"],
+      "top": ["ork_raider_top"],
+      "hands": ["ork_bracers"],
+      "waist": ["ork_war_belt"],
+      "legs": ["ork_war_skirt"],
+      "feet": ["ork_boots"]
+    })");
+    int sawMale = 0, sawFemale = 0;
+    for (u32 seed = 1; seed <= 40; ++seed)
+    {
+        CharacterLook ml = cat.resolveRule(bruteRule, seed);
+        const std::string body = cat.resolveBodyModel(ml, "ork");
+        std::vector<ResolvedWearable> rw;
+        cat.resolveWearables(ml, 0u, rw);
+        auto has = [&](std::string_view m)
+        {
+            for (const auto& x : rw)
+                if (x.modelId == m) return true;
+            return false;
+        };
+        if (body == "ork_female")
+        {
+            ++sawFemale;
+            CHECK(has("wearables/ork_raider_top_f"));
+            CHECK_FALSE(has("wearables/ork_raider_top"));
+            CHECK(has("wearables/ork_hoop_earrings_f"));
+        }
+        else
+        {
+            ++sawMale;
+            CHECK(body == "ork");
+            CHECK(has("wearables/ork_raider_top"));
+            CHECK_FALSE(has("wearables/ork_raider_top_f"));
+            CHECK_FALSE(has("hair/orc_wavy"));
+            CHECK_FALSE(has("wearables/ork_hoop_earrings"));
+        }
+    }
+    CHECK(sawMale > 0);
+    CHECK(sawFemale > 0);
+}
+
+TEST_CASE("AppearanceCatalog: data-driven multi-body-type fit fallback and tag compatibility")
+{
+    const char* jsonText = R"({
+      "species": {
+        "goblin": {
+          "body_types": [
+            { "id": "runt", "name": "Runt", "model": "goblin_runt", "fit": ["goblin_small"], "tags": ["small"] },
+            { "id": "bruiser", "name": "Bruiser", "model": "goblin_bruiser", "fit": ["goblin_heavy", "goblin_small"], "tags": ["heavy", "facial_hair"] },
+            { "id": "elder", "name": "Elder", "model": "goblin_elder", "fit": ["goblin_small"], "tags": ["small", "facial_hair", "elder"] }
+          ],
+          "facial_hair": [
+            { "id": "tuft", "name": "Chin Tuft", "model": "hair/beard_goatee", "requires_tags": ["facial_hair"] },
+            { "id": "long_beard", "name": "Elder Beard", "model": "hair/beard_elder", "requires_tags": ["facial_hair", "elder"] }
+          ],
+          "top": [
+            {
+              "id": "rags",
+              "name": "Rags",
+              "model": "wearables/rags_default",
+              "models": {
+                "goblin_small": "wearables/rags_small",
+                "bruiser": "wearables/rags_bruiser"
+              }
+            },
+            {
+              "id": "heavy_harness",
+              "name": "Heavy Harness",
+              "model": "wearables/harness",
+              "exclude_tags": ["small"]
+            },
+            {
+              "id": "elder_shawl",
+              "name": "Elder Shawl",
+              "model": "wearables/shawl",
+              "body_types": ["elder"]
+            }
+          ]
+        }
+      }
+    })";
+
+    AppearanceCatalog cat;
+    std::string err;
+    REQUIRE_MESSAGE(cat.parseJson(jsonText, &err), err);
+
+    // 1. Bruiser resolves exact body-type id override ("bruiser") and allows facial_hair + non-small top.
+    CharacterLook bruiser = cat.defaultLook("goblin");
+    bruiser.bodyType = hashAppearanceId("bruiser");
+    bruiser.facialHair = hashAppearanceId("tuft");
+    bruiser.top = hashAppearanceId("rags");
+    bruiser = cat.sanitize(bruiser);
+    CHECK(cat.resolveBodyModel(bruiser, "fallback") == "goblin_bruiser");
+    CHECK(bruiser.facialHair == hashAppearanceId("tuft"));
+
+    std::vector<ResolvedWearable> w;
+    cat.resolveWearables(bruiser, 0u, w);
+    auto hasModel = [&](std::string_view m)
+    {
+        for (const auto& x : w)
+            if (x.modelId == m) return true;
+        return false;
+    };
+    CHECK(hasModel("wearables/rags_bruiser"));
+    CHECK(hasModel("hair/beard_goatee"));
+
+    // 2. Elder falls back via `fit` ("goblin_small") and allows elder_shawl + long_beard.
+    CharacterLook elder = bruiser;
+    elder.bodyType = hashAppearanceId("elder");
+    elder.facialHair = hashAppearanceId("long_beard");
+    elder.top = hashAppearanceId("rags");
+    elder = cat.sanitize(elder);
+    CHECK(elder.facialHair == hashAppearanceId("long_beard"));
+    cat.resolveWearables(elder, 0u, w);
+    CHECK(hasModel("wearables/rags_small"));
+    CHECK(hasModel("hair/beard_elder"));
+
+    // 3. Switching to Runt (no "facial_hair" tag, has "small" tag) automatically strips incompatible parts.
+    CharacterLook runt = bruiser;
+    runt.bodyType = hashAppearanceId("runt");
+    runt.top = hashAppearanceId("heavy_harness");
+    runt = cat.sanitize(runt);
+    CHECK(runt.facialHair == 0u);
+    CHECK(runt.top == 0u);
+
+    // 4. body_types allowlist restricts elder_shawl to elder only.
+    bruiser.top = hashAppearanceId("elder_shawl");
+    CHECK(cat.sanitize(bruiser).top == 0u);
+    elder.top = hashAppearanceId("elder_shawl");
+    CHECK(cat.sanitize(elder).top == hashAppearanceId("elder_shawl"));
 }

@@ -95,6 +95,7 @@ void ClientApp::setVfxQuality(int level)
     m_projectileFx.clear();
     m_statusFx.clear();
     m_blockFx.clear();
+    m_stampFx.clear();
     m_vfxDemo = 0;
 }
 
@@ -437,6 +438,89 @@ void ClientApp::updateVfx(FrameView& view, double now, float dt)
             {
                 m_vfx->stop(it->second);
                 it = m_blockFx.erase(it);
+            }
+        }
+
+        // Stamp standalone VFX and decoration-attached VFX near the camera.
+        refreshNearbyStamps(eye);
+        std::unordered_set<u64> stampPresent;
+        auto stampKey = [](u64 poiKey, u32 kindBit, u32 idx) -> u64
+        {
+            u64 h = poiKey * 0x9E3779B97F4A7C15ull ^ (static_cast<u64>(kindBit) << 32) ^ static_cast<u64>(idx);
+            h ^= h >> 30;
+            h *= 0xBF58476D1CE4E5B9ull;
+            h ^= h >> 27;
+            return h;
+        };
+        auto tryStampLoop = [&](u64 key, std::string_view effectName, const glm::vec3& pos, float yawDeg, u32 tintRgba, float radius)
+        {
+            const vfx::EffectDef* fx = m_vfxDefs->effect(effectName);
+            if (!fx) return;
+            const float range = fx->cullDistance > 0.0f ? fx->cullDistance : kBlockFxRange;
+            const float release = range + 6.0f;
+            const float d = glm::length(pos - eye);
+            if (d > release) return;
+            auto it = m_stampFx.find(key);
+            if (it != m_stampFx.end())
+            {
+                if (m_vfx->alive(it->second)) stampPresent.insert(key);
+                return;
+            }
+            if (d > range) return;
+            const float rad = -glm::radians(yawDeg);
+            const glm::vec3 dir{std::sin(-rad), 0.0f, -std::cos(-rad)};
+            const vfx::EffectHandle h = playVfx(fx, pos, tintOf(tintRgba), radius, dir);
+            if (h)
+            {
+                m_stampFx[key] = h;
+                stampPresent.insert(key);
+            }
+        };
+        for (const auto& p : m_nearbyStamps)
+        {
+            if (!p.stamp) continue;
+            if (!p.stamp->meta.vfx.empty())
+            {
+                const auto vfxs = p.vfx();
+                for (u32 i = 0; i < static_cast<u32>(vfxs.size()); ++i)
+                    tryStampLoop(stampKey(p.poiKey(), 0u, i), vfxs[i].effect, vfxs[i].pos, vfxs[i].yaw, vfxs[i].tint, vfxs[i].radius);
+            }
+            if (!p.stamp->meta.decorations.empty())
+            {
+                const auto decs = p.decorations();
+                for (u32 i = 0; i < static_cast<u32>(decs.size()); ++i)
+                {
+                    const auto& d = decs[i];
+                    if (d.vfx.empty()) continue;
+                    glm::vec3 fxPos = d.pos;
+                    const glm::mat4& world = d.worldMatrix;
+                    bool usedSocket = false;
+                    if (!d.vfxSocket.empty() && m_models)
+                    {
+                        if (const model::Model* m = m_models->model(d.model))
+                        {
+                            if (const model::Socket* sock = m->findSocket(d.vfxSocket))
+                            {
+                                auto [it, fresh] = m_partMats.try_emplace(m);
+                                if (fresh) model::evaluate(*m, nullptr, it->second);
+                                const glm::mat4 sm = world * model::socketMatrix(*sock, it->second);
+                                fxPos = glm::vec3(sm[3]);
+                                usedSocket = true;
+                            }
+                        }
+                    }
+                    if (!usedSocket) fxPos = glm::vec3(world * glm::vec4(d.vfxOffset, 1.0f));
+                    tryStampLoop(stampKey(p.poiKey(), 1u, i), d.vfx, fxPos, d.yaw, d.tint, d.scale);
+                }
+            }
+        }
+        for (auto it = m_stampFx.begin(); it != m_stampFx.end();)
+        {
+            if (stampPresent.contains(it->first)) ++it;
+            else
+            {
+                m_vfx->stop(it->second);
+                it = m_stampFx.erase(it);
             }
         }
     }

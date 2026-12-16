@@ -5,6 +5,7 @@
 
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
+#include <glm/gtc/matrix_inverse.hpp>
 #include <glm/vector_relational.hpp>
 
 #include <nlohmann/json.hpp>
@@ -16,6 +17,7 @@
 #include <format>
 #include <map>
 #include <set>
+#include <unordered_map>
 
 namespace bq::edit
 {
@@ -25,7 +27,7 @@ namespace
 
 using ojson = nlohmann::ordered_json;
 
-constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "room", "town", "palette", "layers", "body_file"};
+constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "decorations", "vfx", "room", "town", "palette", "layers", "body_file"};
 
 // Palette characters after a block's own initial. Space (keep) and '.' (air) are reserved.
 constexpr std::string_view kPaletteChars =
@@ -60,6 +62,33 @@ const char* shapeName(VoxelShape s)
 }
 
 ojson ivec(glm::ivec3 v) { return ojson::array({v.x, v.y, v.z}); }
+
+float round4(float v) { return std::round(v * 10000.0f) / 10000.0f; }
+ojson fvec(glm::vec3 v) { return ojson::array({round4(v.x), round4(v.y), round4(v.z)}); }
+
+std::string hexColor(u32 rgba)
+{
+    if ((rgba & 0xFFu) == 0xFFu) return std::format("#{:06X}", rgba >> 8);
+    return std::format("#{:08X}", rgba);
+}
+
+float wrapYaw(float deg)
+{
+    float r = std::fmod(deg, 360.0f);
+    if (r < 0.0f) r += 360.0f;
+    return r;
+}
+
+bool insideF(glm::vec3 p, glm::ivec3 s)
+{
+    return p.x >= 0.0f && p.y >= 0.0f && p.z >= 0.0f && p.x <= static_cast<float>(s.x) && p.y <= static_cast<float>(s.y) && p.z <= static_cast<float>(s.z);
+}
+
+bool inBoxF(glm::vec3 p, glm::ivec3 lo, glm::ivec3 hi)
+{
+    return p.x >= static_cast<float>(lo.x) && p.y >= static_cast<float>(lo.y) && p.z >= static_cast<float>(lo.z) &&
+        p.x <= static_cast<float>(hi.x + 1) && p.y <= static_cast<float>(hi.y + 1) && p.z <= static_cast<float>(hi.z + 1);
+}
 
 std::pair<glm::ivec3, glm::ivec3> ordered(glm::ivec3 a, glm::ivec3 b) { return {glm::min(a, b), glm::max(a, b)}; }
 
@@ -131,6 +160,24 @@ StampClipboard rotateClipboard(const StampClipboard& c, int turns)
             m.pos = {s.z - 1 - m.pos.z, m.pos.y, m.pos.x};
             r.markers.push_back(m);
         }
+        for (auto d : cur.decorations)
+        {
+            if (d.parent < 0)
+            {
+                d.pos = {static_cast<float>(s.z) - d.pos.z, d.pos.y, d.pos.x};
+                d.yaw = wrapYaw(d.yaw + 90.0f);
+            }
+            r.decorations.push_back(std::move(d));
+        }
+        for (auto v : cur.vfx)
+        {
+            if (v.parent < 0)
+            {
+                v.pos = {static_cast<float>(s.z) - v.pos.z, v.pos.y, v.pos.x};
+                v.yaw = wrapYaw(v.yaw + 90.0f);
+            }
+            r.vfx.push_back(std::move(v));
+        }
         cur = std::move(r);
     }
     return cur;
@@ -150,6 +197,34 @@ StampClipboard mirrorClipboard(const StampClipboard& c, bool acrossX)
     for (auto& m : r.markers)
         if (acrossX) m.pos.x = s.x - 1 - m.pos.x;
         else m.pos.z = s.z - 1 - m.pos.z;
+    for (auto& d : r.decorations)
+    {
+        if (d.parent >= 0) continue;
+        if (acrossX)
+        {
+            d.pos.x = static_cast<float>(s.x) - d.pos.x;
+            d.yaw = wrapYaw(-d.yaw);
+        }
+        else
+        {
+            d.pos.z = static_cast<float>(s.z) - d.pos.z;
+            d.yaw = wrapYaw(180.0f - d.yaw);
+        }
+    }
+    for (auto& v : r.vfx)
+    {
+        if (v.parent >= 0) continue;
+        if (acrossX)
+        {
+            v.pos.x = static_cast<float>(s.x) - v.pos.x;
+            v.yaw = wrapYaw(-v.yaw);
+        }
+        else
+        {
+            v.pos.z = static_cast<float>(s.z) - v.pos.z;
+            v.yaw = wrapYaw(180.0f - v.yaw);
+        }
+    }
     return r;
 }
 
@@ -248,6 +323,81 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
         markers.push_back(mj);
     }
     j["markers"] = markers;
+    if (!m.decorations.empty())
+    {
+        ojson decs = ojson::array();
+        for (const auto& d : m.decorations)
+        {
+            ojson dj = ojson::object();
+            if (!d.name.empty()) dj["name"] = d.name;
+            if (d.parent >= 0) dj["parent"] = d.parent;
+            dj["model"] = d.model;
+            dj["pos"] = fvec(d.pos);
+            if (std::abs(d.yaw) > 1e-4f) dj["yaw"] = round4(d.yaw);
+            if (std::abs(d.pitch) > 1e-4f) dj["pitch"] = round4(d.pitch);
+            if (std::abs(d.roll) > 1e-4f) dj["roll"] = round4(d.roll);
+            if (std::abs(d.scale - 1.0f) > 1e-4f) dj["scale"] = round4(d.scale);
+            if (d.tint != 0xFFFFFFFFu) dj["tint"] = hexColor(d.tint);
+            if (!d.vfx.empty()) dj["vfx"] = d.vfx;
+            if (!d.vfxSocket.empty()) dj["vfx_socket"] = d.vfxSocket;
+            if (glm::dot(d.vfxOffset, d.vfxOffset) > 1e-8f) dj["vfx_offset"] = fvec(d.vfxOffset);
+            if (d.light)
+            {
+                ojson lj = {{"color", hexColor(d.light->color)}, {"radius", round4(d.light->radius)}, {"intensity", round4(d.light->intensity)}};
+                if (glm::dot(d.light->offset, d.light->offset) > 1e-8f) lj["offset"] = fvec(d.light->offset);
+                dj["light"] = lj;
+            }
+            if (!d.colliders.empty())
+            {
+                ojson cols = ojson::array();
+                for (const auto& c : d.colliders)
+                {
+                    ojson cj = ojson::object();
+                    cj["shape"] = collisionShapeTypeName(c.type);
+                    if (glm::dot(c.offset, c.offset) > 1e-8f) cj["offset"] = fvec(c.offset);
+                    if (c.type == CollisionShapeType::Box)
+                    {
+                        cj["size"] = fvec(c.size);
+                    }
+                    else if (c.type == CollisionShapeType::Sphere)
+                    {
+                        cj["radius"] = round4(c.radius);
+                    }
+                    else
+                    {
+                        cj["radius"] = round4(c.radius);
+                        cj["height"] = round4(c.height);
+                    }
+                    if (c.type != CollisionShapeType::Sphere)
+                    {
+                        if (std::abs(c.yaw) > 1e-4f) cj["yaw"] = round4(c.yaw);
+                        if (std::abs(c.pitch) > 1e-4f) cj["pitch"] = round4(c.pitch);
+                        if (std::abs(c.roll) > 1e-4f) cj["roll"] = round4(c.roll);
+                    }
+                    cols.push_back(cj);
+                }
+                dj["colliders"] = cols;
+            }
+            decs.push_back(dj);
+        }
+        j["decorations"] = decs;
+    }
+    if (!m.vfx.empty())
+    {
+        ojson vfxs = ojson::array();
+        for (const auto& v : m.vfx)
+        {
+            ojson vj = ojson::object();
+            if (v.parent >= 0) vj["parent"] = v.parent;
+            vj["effect"] = v.effect;
+            vj["pos"] = fvec(v.pos);
+            if (std::abs(v.yaw) > 1e-4f) vj["yaw"] = round4(v.yaw);
+            if (v.tint != 0xFFFFFFFFu) vj["tint"] = hexColor(v.tint);
+            if (std::abs(v.radius - 1.0f) > 1e-4f) vj["radius"] = round4(v.radius);
+            vfxs.push_back(vj);
+        }
+        j["vfx"] = vfxs;
+    }
     if (m.room)
     {
         ojson doors = ojson::array();
@@ -277,7 +427,7 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
     };
     for (const auto& [k, v] : j.items())
     {
-        if (k == "markers" && !v.empty())
+        if ((k == "markers" || k == "decorations" || k == "vfx") && !v.empty())
         {
             std::string s = "[\n";
             for (size_t i = 0; i < v.size(); ++i) s += "    " + v[i].dump(-1, ' ', false) + (i + 1 < v.size() ? ",\n" : "\n");
@@ -567,6 +717,39 @@ StampClipboard StampDocument::copy(glm::ivec3 a, glm::ivec3 b) const
             mk.pos -= lo;
             c.markers.push_back(mk);
         }
+    const auto decMats = evaluateDecorations(state().meta.decorations);
+    std::vector<i32> decRemap(state().meta.decorations.size(), -1);
+    for (size_t i = 0; i < state().meta.decorations.size(); ++i)
+    {
+        const auto& d = state().meta.decorations[i];
+        const glm::vec3 wp = glm::vec3(decMats[i][3]);
+        if (inBoxF(wp, lo, hi))
+        {
+            decRemap[i] = static_cast<i32>(c.decorations.size());
+            StampDecoration dc = d;
+            if (dc.parent < 0) dc.pos -= glm::vec3(lo);
+            c.decorations.push_back(std::move(dc));
+        }
+    }
+    for (auto& dc : c.decorations)
+        if (dc.parent >= 0)
+            dc.parent = static_cast<size_t>(dc.parent) < decRemap.size() ? decRemap[static_cast<size_t>(dc.parent)] : -1;
+    for (const auto& v : state().meta.vfx)
+    {
+        const glm::vec3 wp = glm::vec3(evaluateStampVfx(v, decMats)[3]);
+        if (inBoxF(wp, lo, hi))
+        {
+            StampVfx vc = v;
+            if (vc.parent >= 0 && static_cast<size_t>(vc.parent) < decRemap.size() && decRemap[static_cast<size_t>(vc.parent)] >= 0)
+                vc.parent = decRemap[static_cast<size_t>(vc.parent)];
+            else
+            {
+                vc.parent = -1;
+                vc.pos = wp - glm::vec3(lo);
+            }
+            c.vfx.push_back(std::move(vc));
+        }
+    }
     return c;
 }
 
@@ -583,6 +766,8 @@ bool StampDocument::cut(glm::ivec3 a, glm::ivec3 b, StampClipboard& out)
             for (i32 x = lo.x; x <= hi.x; ++x) s.body.voxels[index({x, y, z})] = kStampKeepVoxel;
     std::erase_if(s.meta.markers, [&](const StampMarker& m)
     { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
+    std::erase_if(s.meta.decorations, [&](const StampDecoration& d) { return inBoxF(d.pos, lo, hi); });
+    std::erase_if(s.meta.vfx, [&](const StampVfx& v) { return inBoxF(v.pos, lo, hi); });
     return true;
 }
 
@@ -605,10 +790,45 @@ bool StampDocument::paste(const StampClipboard& c, glm::ivec3 at, bool skipKeep)
         m.pos += at;
         if (inside(m.pos)) markers.push_back(m);
     }
-    if (cells.empty() && markers.empty()) return false;
+    std::vector<StampDecoration> decs;
+    const i32 baseDec = static_cast<i32>(state().meta.decorations.size());
+    std::vector<i32> pasteRemap(c.decorations.size(), -1);
+    for (size_t i = 0; i < c.decorations.size(); ++i)
+    {
+        auto d = c.decorations[i];
+        if (d.parent < 0)
+        {
+            d.pos += glm::vec3(at);
+            if (!insideF(d.pos, size())) continue;
+        }
+        pasteRemap[i] = baseDec + static_cast<i32>(decs.size());
+        decs.push_back(std::move(d));
+    }
+    for (auto& d : decs)
+        if (d.parent >= 0)
+            d.parent = static_cast<size_t>(d.parent) < pasteRemap.size() ? pasteRemap[static_cast<size_t>(d.parent)] : -1;
+    std::vector<StampVfx> vfxs;
+    for (auto v : c.vfx)
+    {
+        if (v.parent >= 0)
+        {
+            const i32 mapped = static_cast<size_t>(v.parent) < pasteRemap.size() ? pasteRemap[static_cast<size_t>(v.parent)] : -1;
+            if (mapped < 0) continue;
+            v.parent = mapped;
+            vfxs.push_back(std::move(v));
+        }
+        else
+        {
+            v.pos += glm::vec3(at);
+            if (insideF(v.pos, size())) vfxs.push_back(std::move(v));
+        }
+    }
+    if (cells.empty() && markers.empty() && decs.empty() && vfxs.empty()) return false;
     auto& s = edit("Paste");
     for (const auto& [i, v] : cells) s.body.voxels[i] = v;
     s.meta.markers.insert(s.meta.markers.end(), markers.begin(), markers.end());
+    s.meta.decorations.insert(s.meta.decorations.end(), std::make_move_iterator(decs.begin()), std::make_move_iterator(decs.end()));
+    s.meta.vfx.insert(s.meta.vfx.end(), std::make_move_iterator(vfxs.begin()), std::make_move_iterator(vfxs.end()));
     return true;
 }
 
@@ -632,6 +852,8 @@ bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int m
             for (i32 x = lo.x; x <= hi.x; ++x) next.body.voxels[idx({x, y, z})] = kStampKeepVoxel;
     std::erase_if(next.meta.markers, [&](const StampMarker& m)
     { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
+    std::erase_if(next.meta.decorations, [&](const StampDecoration& d) { return inBoxF(d.pos, lo, hi); });
+    std::erase_if(next.meta.vfx, [&](const StampVfx& v) { return inBoxF(v.pos, lo, hi); });
     for (i32 y = 0; y < c.size.y; ++y)
         for (i32 z = 0; z < c.size.z; ++z)
             for (i32 x = 0; x < c.size.x; ++x)
@@ -644,11 +866,26 @@ bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int m
         m.pos += lo;
         if (inside(m.pos)) next.meta.markers.push_back(m);
     }
-    if (next.body.voxels == state().body.voxels && next.meta.markers.size() == state().meta.markers.size())
+    for (auto d : c.decorations)
+    {
+        d.pos += glm::vec3(lo);
+        if (insideF(d.pos, size())) next.meta.decorations.push_back(std::move(d));
+    }
+    for (auto v : c.vfx)
+    {
+        v.pos += glm::vec3(lo);
+        if (insideF(v.pos, size())) next.meta.vfx.push_back(std::move(v));
+    }
+    if (next.body.voxels == state().body.voxels && next.meta.markers.size() == state().meta.markers.size() &&
+        next.meta.decorations.size() == state().meta.decorations.size() && next.meta.vfx.size() == state().meta.vfx.size())
     {
         bool same = true;
         for (size_t i = 0; i < next.meta.markers.size() && same; ++i)
             same = next.meta.markers[i].pos == state().meta.markers[i].pos && next.meta.markers[i].type == state().meta.markers[i].type;
+        for (size_t i = 0; i < next.meta.decorations.size() && same; ++i)
+            same = next.meta.decorations[i].pos == state().meta.decorations[i].pos && next.meta.decorations[i].yaw == state().meta.decorations[i].yaw;
+        for (size_t i = 0; i < next.meta.vfx.size() && same; ++i)
+            same = next.meta.vfx[i].pos == state().meta.vfx[i].pos && next.meta.vfx[i].yaw == state().meta.vfx[i].yaw;
         if (same) return false;
     }
     edit(mirror && !turns ? "Mirror region" : "Turn region") = std::move(next);
@@ -787,6 +1024,38 @@ bool StampDocument::resize(glm::ivec3 newSize, glm::ivec3 shift)
         m.pos += shift;
         if (in(m.pos)) s.meta.markers.push_back(m);
     }
+    s.meta.decorations.clear();
+    std::vector<i32> decRemap(old.meta.decorations.size(), -1);
+    for (size_t i = 0; i < old.meta.decorations.size(); ++i)
+    {
+        auto d = old.meta.decorations[i];
+        if (d.parent < 0)
+        {
+            d.pos += glm::vec3(shift);
+            if (!insideF(d.pos, newSize)) continue;
+        }
+        decRemap[i] = static_cast<i32>(s.meta.decorations.size());
+        s.meta.decorations.push_back(std::move(d));
+    }
+    for (auto& d : s.meta.decorations)
+        if (d.parent >= 0)
+            d.parent = static_cast<size_t>(d.parent) < decRemap.size() ? decRemap[static_cast<size_t>(d.parent)] : -1;
+    s.meta.vfx.clear();
+    for (auto v : old.meta.vfx)
+    {
+        if (v.parent >= 0)
+        {
+            const i32 mapped = static_cast<size_t>(v.parent) < decRemap.size() ? decRemap[static_cast<size_t>(v.parent)] : -1;
+            if (mapped < 0) continue;
+            v.parent = mapped;
+            s.meta.vfx.push_back(std::move(v));
+        }
+        else
+        {
+            v.pos += glm::vec3(shift);
+            if (insideF(v.pos, newSize)) s.meta.vfx.push_back(std::move(v));
+        }
+    }
     s.meta.anchor = glm::clamp(old.meta.anchor + shift, glm::ivec3(0), newSize - 1);
     if (s.meta.room)
     {
@@ -830,6 +1099,171 @@ bool StampDocument::setMarker(size_t i, const StampMarker& m, u64 mergeKey)
     const auto& cur = state().meta.markers[i];
     if (cur.type == m.type && cur.pos == m.pos && cur.tag == m.tag) return false;
     edit("Edit marker", mergeKey).meta.markers[i] = m;
+    return true;
+}
+
+bool StampDocument::addDecoration(const StampDecoration& d)
+{
+    if (d.model.empty() || d.scale <= 0.0f) return false;
+    if (d.parent >= static_cast<i32>(state().meta.decorations.size())) return false;
+    if (d.parent < 0 && !insideF(d.pos, size())) return false;
+    edit("Add decoration").meta.decorations.push_back(d);
+    return true;
+}
+
+bool StampDocument::removeDecoration(size_t i)
+{
+    const auto& cur = state().meta.decorations;
+    if (i >= cur.size()) return false;
+    // Collect `i` and all of its descendants so deleting a parent removes its whole subtree cleanly.
+    std::vector<bool> drop(cur.size(), false);
+    drop[i] = true;
+    bool progress = true;
+    while (progress)
+    {
+        progress = false;
+        for (size_t k = 0; k < cur.size(); ++k)
+            if (!drop[k] && cur[k].parent >= 0 && static_cast<size_t>(cur[k].parent) < cur.size() && drop[static_cast<size_t>(cur[k].parent)])
+            {
+                drop[k] = true;
+                progress = true;
+            }
+    }
+    std::vector<i32> remap(cur.size(), -1);
+    i32 nextIdx = 0;
+    for (size_t k = 0; k < cur.size(); ++k)
+        if (!drop[k]) remap[k] = nextIdx++;
+
+    auto& s = edit("Remove decoration");
+    std::vector<StampDecoration> kept;
+    kept.reserve(static_cast<size_t>(nextIdx));
+    for (size_t k = 0; k < cur.size(); ++k)
+    {
+        if (drop[k]) continue;
+        StampDecoration d = cur[k];
+        if (d.parent >= 0) d.parent = remap[static_cast<size_t>(d.parent)];
+        kept.push_back(std::move(d));
+    }
+    s.meta.decorations = std::move(kept);
+    std::erase_if(s.meta.vfx, [&](StampVfx& v)
+    {
+        if (v.parent < 0) return false;
+        if (static_cast<size_t>(v.parent) >= remap.size() || remap[static_cast<size_t>(v.parent)] < 0) return true;
+        v.parent = remap[static_cast<size_t>(v.parent)];
+        return false;
+    });
+    return true;
+}
+
+bool StampDocument::setDecoration(size_t i, const StampDecoration& d, u64 mergeKey)
+{
+    if (i >= state().meta.decorations.size() || d.model.empty() || d.scale <= 0.0f) return false;
+    if (d.parent < 0 && !insideF(d.pos, size())) return false;
+    edit("Edit decoration", mergeKey).meta.decorations[i] = d;
+    return true;
+}
+
+bool StampDocument::reparentDecoration(size_t i, i32 newParent)
+{
+    const auto& cur = state().meta.decorations;
+    if (i >= cur.size()) return false;
+    if (newParent >= static_cast<i32>(cur.size())) return false;
+    if (newParent < 0) newParent = -1;
+    if (cur[i].parent == newParent) return false;
+    // Refuse cycles: walk up from newParent and reject if we hit `i`.
+    for (i32 p = newParent, guard = 0; p >= 0 && guard < static_cast<i32>(cur.size()) + 1; ++guard)
+    {
+        if (p == static_cast<i32>(i)) return false;
+        p = static_cast<size_t>(p) < cur.size() ? cur[static_cast<size_t>(p)].parent : -1;
+    }
+    const auto mats = evaluateDecorations(cur);
+    const glm::mat4 parentMat = newParent >= 0 ? mats[static_cast<size_t>(newParent)] : glm::mat4(1.0f);
+    const glm::mat4 newLocal = glm::inverse(parentMat) * mats[i];
+    StampDecoration updated = cur[i];
+    updated.parent = newParent;
+    decomposeDecorationMatrix(newLocal, updated.pos, updated.yaw, updated.pitch, updated.roll, updated.scale);
+    edit("Reparent decoration").meta.decorations[i] = std::move(updated);
+    return true;
+}
+
+int StampDocument::duplicateDecoration(size_t i)
+{
+    const auto& cur = state().meta.decorations;
+    if (i >= cur.size()) return -1;
+    std::vector<size_t> subtree = {i};
+    for (size_t head = 0; head < subtree.size(); ++head)
+    {
+        const i32 p = static_cast<i32>(subtree[head]);
+        for (size_t k = 0; k < cur.size(); ++k)
+            if (cur[k].parent == p) subtree.push_back(k);
+    }
+    auto& s = edit("Duplicate decoration");
+    const i32 base = static_cast<i32>(s.meta.decorations.size());
+    std::unordered_map<size_t, i32> remap;
+    for (size_t n = 0; n < subtree.size(); ++n) remap[subtree[n]] = base + static_cast<i32>(n);
+    for (size_t n = 0; n < subtree.size(); ++n)
+    {
+        StampDecoration copy = cur[subtree[n]];
+        if (n == 0)
+        {
+            copy.pos.x += 0.5f;
+            if (copy.parent < 0) copy.pos.x = std::min(static_cast<float>(size().x), copy.pos.x);
+        }
+        else copy.parent = remap[static_cast<size_t>(copy.parent)];
+        s.meta.decorations.push_back(std::move(copy));
+    }
+    const auto oldVfx = s.meta.vfx;
+    for (const auto& v : oldVfx)
+        if (v.parent >= 0 && remap.contains(static_cast<size_t>(v.parent)))
+        {
+            StampVfx vc = v;
+            vc.parent = remap[static_cast<size_t>(v.parent)];
+            s.meta.vfx.push_back(std::move(vc));
+        }
+    return base;
+}
+
+bool StampDocument::addVfx(const StampVfx& v)
+{
+    if (v.effect.empty() || v.radius <= 0.0f) return false;
+    if (v.parent >= static_cast<i32>(state().meta.decorations.size())) return false;
+    if (v.parent < 0 && !insideF(v.pos, size())) return false;
+    edit("Add VFX").meta.vfx.push_back(v);
+    return true;
+}
+
+bool StampDocument::removeVfx(size_t i)
+{
+    if (i >= state().meta.vfx.size()) return false;
+    auto& s = edit("Remove VFX");
+    s.meta.vfx.erase(s.meta.vfx.begin() + static_cast<std::ptrdiff_t>(i));
+    return true;
+}
+
+bool StampDocument::setVfx(size_t i, const StampVfx& v, u64 mergeKey)
+{
+    if (i >= state().meta.vfx.size() || v.effect.empty() || v.radius <= 0.0f) return false;
+    if (v.parent < 0 && !insideF(v.pos, size())) return false;
+    edit("Edit VFX", mergeKey).meta.vfx[i] = v;
+    return true;
+}
+
+bool StampDocument::reparentVfx(size_t i, i32 newParent)
+{
+    const auto& vfxs = state().meta.vfx;
+    const auto& decs = state().meta.decorations;
+    if (i >= vfxs.size() || newParent >= static_cast<i32>(decs.size())) return false;
+    if (newParent < 0) newParent = -1;
+    if (vfxs[i].parent == newParent) return false;
+    const auto mats = evaluateDecorations(decs);
+    const glm::mat4 oldWorld = evaluateStampVfx(vfxs[i], mats);
+    const glm::mat4 parentMat = newParent >= 0 ? mats[static_cast<size_t>(newParent)] : glm::mat4(1.0f);
+    const glm::mat4 newLocal = glm::inverse(parentMat) * oldWorld;
+    StampVfx updated = vfxs[i];
+    updated.parent = newParent;
+    float dummyPitch = 0.0f, dummyRoll = 0.0f, dummyScale = 1.0f;
+    decomposeDecorationMatrix(newLocal, updated.pos, updated.yaw, dummyPitch, dummyRoll, dummyScale);
+    edit("Reparent VFX").meta.vfx[i] = std::move(updated);
     return true;
 }
 
@@ -883,6 +1317,29 @@ std::vector<StampIssue> StampDocument::validate() const
     if (!inside(s.meta.anchor)) issues.push_back({"the anchor is outside the stamp", s.meta.anchor});
     for (const auto& m : s.meta.markers)
         if (!inside(m.pos)) issues.push_back({std::format("{} marker is outside the stamp", markerTypeName(m.type)), m.pos});
+    const auto decMats = evaluateDecorations(s.meta.decorations);
+    for (size_t i = 0; i < s.meta.decorations.size(); ++i)
+    {
+        const auto& d = s.meta.decorations[i];
+        const glm::vec3 wp = glm::vec3(decMats[i][3]);
+        if (d.model.empty()) issues.push_back({"decoration has no model", glm::ivec3(glm::floor(wp))});
+        if (!insideF(wp, sz)) issues.push_back({std::format("decoration '{}' is outside the stamp", d.model), glm::ivec3(glm::floor(wp))});
+        for (size_t ci = 0; ci < d.colliders.size(); ++ci)
+        {
+            const auto& c = d.colliders[ci];
+            const bool bad = (c.type == CollisionShapeType::Box && (c.size.x <= 0.0f || c.size.y <= 0.0f || c.size.z <= 0.0f)) ||
+                (c.type == CollisionShapeType::Sphere && c.radius <= 0.0f) ||
+                ((c.type == CollisionShapeType::Cylinder || c.type == CollisionShapeType::Capsule) && (c.radius <= 0.0f || c.height <= 0.0f));
+            if (bad)
+                issues.push_back({std::format("decoration '{}' collider #{} has non-positive dimensions", d.model, ci), glm::ivec3(glm::floor(wp))});
+        }
+    }
+    for (const auto& v : s.meta.vfx)
+    {
+        const glm::vec3 wp = glm::vec3(evaluateStampVfx(v, decMats)[3]);
+        if (v.effect.empty()) issues.push_back({"VFX emitter has no effect", glm::ivec3(glm::floor(wp))});
+        if (!insideF(wp, sz)) issues.push_back({std::format("VFX '{}' is outside the stamp", v.effect), glm::ivec3(glm::floor(wp))});
+    }
     if (issues.empty())
     {
         // Whatever else the game checks (blocks, rooms and doors, JSON) by loading the saved form.

@@ -1657,8 +1657,20 @@ void ModelTool::syncOutfitForModel(const EditorContext& ctx, const std::filesyst
         std::string relNoExt = rel;
         if (relNoExt.ends_with(".bqmodel")) relNoExt.resize(relNoExt.size() - 8);
 
-        std::string matchedSpecies;
-        bool matchedFemale = false;
+        auto findBodyModelForKey = [&](const model::SpeciesAppearanceDef& sp, std::string_view key) -> std::string
+        {
+            for (const auto& bt : sp.bodyTypes)
+            {
+                if (bt.id == key || (sp.id + ":" + bt.id) == key) return bt.model;
+                for (const auto& fk : bt.fit)
+                    if (fk == key) return bt.model;
+                for (const auto& tag : bt.tags)
+                    if (tag == key) return bt.model;
+            }
+            return sp.bodyTypes.empty() ? sp.id : sp.bodyTypes.front().model;
+        };
+
+        std::string matchedBodyModel;
         std::string matchedSocket;
         for (const auto& sp : cat.allSpecies())
         {
@@ -1668,19 +1680,21 @@ void ModelTool::syncOutfitForModel(const EditorContext& ctx, const std::filesyst
                 {
                     if (!p.model.empty() && p.model == relNoExt)
                     {
-                        if (matchedSpecies.empty())
+                        if (matchedBodyModel.empty())
                         {
-                            matchedSpecies = sp.id;
+                            matchedBodyModel = sp.bodyTypes.empty() ? sp.id : sp.bodyTypes.front().model;
                             matchedSocket = p.socket;
                         }
                         return true;
                     }
-                    if (!p.femaleModel.empty() && p.femaleModel == relNoExt)
+                    for (const auto& [key, mid] : p.models)
                     {
-                        matchedSpecies = sp.id;
-                        matchedFemale = true;
-                        matchedSocket = p.socket;
-                        return true;
+                        if (mid == relNoExt)
+                        {
+                            matchedBodyModel = findBodyModelForKey(sp, key);
+                            matchedSocket = p.socket;
+                            return true;
+                        }
                     }
                 }
                 return false;
@@ -1688,42 +1702,84 @@ void ModelTool::syncOutfitForModel(const EditorContext& ctx, const std::filesyst
             for (const auto* list : {&sp.hair, &sp.facialHair, &sp.accessory, &sp.headgear, &sp.top, &sp.hands, &sp.waist, &sp.legs, &sp.feet, &sp.back,
                      &sp.mainHand, &sp.offHand})
             {
-                if (checkList(*list) && sp.id == "humanoid") break;
+                if (checkList(*list) && !matchedBodyModel.empty()) break;
+            }
+            if (!matchedBodyModel.empty()) break;
+        }
+
+        if (matchedBodyModel.empty() && ctx.content)
+        {
+            for (const auto& pd : ctx.content->items.parts())
+            {
+                if (pd.model == relNoExt)
+                {
+                    if (!cat.allSpecies().empty())
+                    {
+                        const auto& sp0 = cat.allSpecies().front();
+                        matchedBodyModel = sp0.bodyTypes.empty() ? sp0.id : sp0.bodyTypes.front().model;
+                    }
+                    matchedSocket = pd.socket;
+                    break;
+                }
+                for (const auto& [key, mid] : pd.models)
+                {
+                    if (mid != relNoExt) continue;
+                    for (const auto& sp : cat.allSpecies())
+                    {
+                        for (const auto& bt : sp.bodyTypes)
+                        {
+                            bool hit = (bt.id == key || (sp.id + ":" + bt.id) == key);
+                            for (const auto& fk : bt.fit)
+                                if (fk == key) hit = true;
+                            for (const auto& tag : bt.tags)
+                                if (tag == key) hit = true;
+                            if (hit)
+                            {
+                                matchedBodyModel = bt.model;
+                                break;
+                            }
+                        }
+                        if (!matchedBodyModel.empty()) break;
+                    }
+                    matchedSocket = pd.socket;
+                    break;
+                }
+                if (!matchedBodyModel.empty()) break;
             }
         }
 
-        const bool inWearFolder = rel.starts_with("hair/") || rel.starts_with("wearables/");
-        if (!matchedSpecies.empty() || inWearFolder)
+        const bool inWearFolder = rel.starts_with("hair/") || rel.starts_with("wearables/") || rel.starts_with("parts/");
+        if (!matchedBodyModel.empty() || inWearFolder)
         {
             m_showRefBody = true;
             m_refBodyDirty = true;
             m_refSocket = matchedSocket;
-            const std::string stem = file.stem().string();
-            if (matchedFemale || stem.ends_with("_f")) m_refBodyFile = "humanoid_female.bqmodel";
-            else if (matchedSpecies == "skeleton" || (matchedSpecies.empty() && (stem.find("skeleton") != std::string::npos || stem.find("warden") != std::string::npos)))
-                m_refBodyFile = "skeleton.bqmodel";
-            else if (matchedSpecies == "brute") m_refBodyFile = "brute.bqmodel";
-            else m_refBodyFile = "humanoid.bqmodel";
+            if (matchedBodyModel.empty() && !cat.allSpecies().empty())
+            {
+                const auto& sp0 = cat.allSpecies().front();
+                matchedBodyModel = sp0.bodyTypes.empty() ? sp0.id : sp0.bodyTypes.front().model;
+            }
+            if (!matchedBodyModel.empty()) m_refBodyFile = matchedBodyModel + ".bqmodel";
         }
     }
 
     const std::string stem = file.stem().string();
     std::string targetSpecies;
     std::string targetBody;
-    if (stem == "humanoid_female")
+    for (const auto& sp : cat.allSpecies())
     {
-        targetSpecies = "humanoid";
-        targetBody = "female";
+        for (const auto& bt : sp.bodyTypes)
+        {
+            if (bt.model == stem)
+            {
+                targetSpecies = sp.id;
+                targetBody = bt.id;
+                break;
+            }
+        }
+        if (!targetSpecies.empty()) break;
     }
-    else if (stem == "humanoid")
-    {
-        targetSpecies = "humanoid";
-        targetBody = "male";
-    }
-    else if (cat.species(stem) != nullptr)
-    {
-        targetSpecies = stem;
-    }
+    if (targetSpecies.empty() && cat.species(stem) != nullptr) targetSpecies = stem;
 
     if (!targetSpecies.empty())
     {
@@ -2002,6 +2058,7 @@ void ModelTool::drawOutfits(EditorContext& ctx)
                     if (ImGui::Selectable(bt.displayName.c_str(), bt.hash == m_outfitLook.bodyType))
                     {
                         m_outfitLook.bodyType = bt.hash;
+                        m_outfitLook = cat.sanitize(m_outfitLook);
                         m_showOutfit = true;
                         m_outfitDirty = true;
                     }
@@ -2011,14 +2068,16 @@ void ModelTool::drawOutfits(EditorContext& ctx)
 
         if (sp && ImGui::CollapsingHeader("Equipment & hair slots", ImGuiTreeNodeFlags_DefaultOpen))
         {
+            const model::BodyTypeDef* curBt = cat.resolveBodyType(m_outfitLook);
             auto partCombo = [&](const char* label, const std::vector<model::LayerPartDef>& list, u32& field)
             {
                 bool has3d = false;
                 const char* curName = "(none)";
                 for (const auto& p : list)
                 {
-                    if (!p.model.empty()) has3d = true;
-                    if (p.hash == field && !p.model.empty()) curName = p.displayName.c_str();
+                    if (!p.compatibleWith(curBt)) continue;
+                    if (p.hasAnyModel()) has3d = true;
+                    if (p.hash == field && p.hasAnyModel()) curName = p.displayName.c_str();
                 }
                 if (!has3d) return;
                 if (ImGui::BeginCombo(label, curName))
@@ -2032,7 +2091,7 @@ void ModelTool::drawOutfits(EditorContext& ctx)
                     }
                     for (const auto& p : list)
                     {
-                        if (p.model.empty()) continue;
+                        if (!p.hasAnyModel() || !p.compatibleWith(curBt)) continue;
                         if (ImGui::Selectable(p.displayName.c_str(), p.hash == field))
                         {
                             field = p.hash;
