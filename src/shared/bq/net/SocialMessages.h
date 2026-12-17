@@ -263,6 +263,7 @@ struct VendorStock
     f32 bulkRate = 0.0f;
     u16 bulkPer = 0;
     f32 bulkStep = 0.0f, bulkMost = 0.0f;
+    u8 payBonus = 0; // v20: percent of value added to what it pays, for this player's standing (0..50; the Artificer)
 };
 
 // S->C (reliable): your duel.

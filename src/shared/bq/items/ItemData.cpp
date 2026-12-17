@@ -468,6 +468,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.sellRate = v.value("sell_rate", d.sellRate);
             d.bank = v.value("bank", false);
             d.repairs = v.value("repairs", false);
+            d.standingPays = v.value("standing_pays", false);
             d.markup = v.value("markup", d.markup);
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
@@ -625,7 +626,7 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         // Stage 13: a kind is a category, a gear slot kind, a material category or an item tag.
         for (const auto& k : v.prefers)
         {
-            static const std::set<std::string> kSlotKinds{"weapon", "armour", "tool", "jewellery"};
+            static const std::set<std::string> kSlotKinds{"weapon", "armour", "tool", "jewellery", "affixed"}; // affixed: Stage 13 milestone 4
             bool known = kCats.contains(k) || kSlotKinds.contains(k) || materialCategoryFromString(k).has_value();
             for (const auto& it : m_items) known = known || std::find(it.tags.begin(), it.tags.end(), k) != it.tags.end();
             if (!known) errors.push_back("vendor '" + v.id + "': unknown kind '" + k + "' in prefers");

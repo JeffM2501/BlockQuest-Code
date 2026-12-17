@@ -64,8 +64,8 @@ u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate);
 std::string gearName(const GearInstance& g, const ItemDatabase& db);
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
 // Stage 13: the trade kinds a merchant's `prefers` list matches (docs/SOCIAL.md#merchants): the
-// trade category; for gear, its slot kind (weapon, armour, tool, jewellery) and the material
-// category most of it is made of; for a part, its material's category; for a stack, the category
+// trade category; for gear, its slot kind (weapon, armour, tool, jewellery), `affixed` when it has
+// affixes, and the material category most of it is made of; for a part, its material's category; for a stack, the category
 // of the material it supplies and the item's tags (herb, food, ...).
 std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c);
 // What a merchant pays for one, as a fraction of value: `preferRate` when one of the kinds is in

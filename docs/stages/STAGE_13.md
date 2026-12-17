@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 3 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 4 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -134,7 +134,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 1 | Trade kinds and specialty stores: item `tags`, `tradeKinds`, vendor `prefers` and `prefer_rate`, "pays more" hints in the sell window | done |
 | 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
 | 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | done |
-| 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
+| 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | done |
 | 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
@@ -215,6 +215,31 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   checks at load (the no-arbitrage rule included), `VendorStock` with the bulk terms; over ENet
   (port 27333) a whole stack sold at its bulk rate, one ore at the base rate, listed prices, and
   five bundles bought at 30% off. `test_towns.cpp`: walled towns and cities place a wholesaler.
+
+## Milestone 4: The Artificer's Trade tab
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants), [FACTIONS.md](../FACTIONS.md#world-guilds).
+
+- **Data:** an `artificer` vendor on the `artificer` creature, so every Artificer's bench (the
+  adventurers' guild halls and the holds' guildhalls) is a merchant too, with the Artificers
+  Guild's standing. It buys runes, and prefers `rune`, `gem`, `magic` and `affixed` at 0.55. It
+  sells runes, gems, bone dust and a sapphire focus gem, with the woodsman and prospector runes
+  and the focus gem at Friendly, and the Lifedrinker rune and a Warden's Core at Honored. Bone
+  dust, the Warden's Core and the Artificer's Voucher carry the `magic` tag.
+- **Shared:** gear with affixes has the trade kind `affixed`, so an affixed sword sells best at
+  the Artificer and a plain one still at the smith.
+- **Standing pays:** a vendor with `standing_pays` adds the standing tier's discount to what it
+  pays (the Artificer: 0.55 at Neutral, 0.70 at Exalted). At load, its best rate plus the
+  largest tier discount must be at most 1 and below markup × (1 - that discount), so buying and
+  selling back never makes gold (`standingPaysError`). The World Guilds tab lists the bonus at
+  each tier.
+- **Protocol:** `VendorStock` gains `payBonus` (v20).
+- **Client:** the dialog offers Trade beside Commission; the Sell tab prices with the bonus and
+  its hint says so.
+- **Tests:** `test_economy.cpp`: the `affixed` and `magic` kinds, the shipped Artificer's rates,
+  who pays most, its standing locks, `payBonus` on the wire, `standing_pays` checked at load;
+  over ENet (port 27334) an affixed sword sold at Neutral, then at Exalted for 15% of value
+  more, and the Honored rune unlocking.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

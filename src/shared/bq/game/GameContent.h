@@ -50,6 +50,10 @@ struct GameContent
 // Stage 11 (docs/FACTIONS.md#what-reputation-unlocks): the faction whose standing sets a vendor's
 // prices and locks: its own `faction`, else its creature's ("" for none).
 std::string vendorFaction(const GameContent& content, const VendorDef& vendor);
+// Stage 13 milestone 4: why a vendor with standing_pays is refused ("" = fine): its faction must
+// keep a standing, and even at the best tier its best rate plus that tier's discount must be at
+// most 1 and below markup x (1 - the discount), so buying and selling back never makes gold.
+std::string standingPaysError(const GameContent& content, const VendorDef& vendor);
 
 // Returns nullopt (with `error`) if game.json is missing or any definition file is invalid.
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error = nullptr);

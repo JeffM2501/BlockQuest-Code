@@ -456,6 +456,8 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                     text += std::format(" Bulk: {:.0f}% off per {} past the first, up to {:.0f}%.", v.bulkStep * 100.0f, v.bulkPer, v.bulkMost * 100.0f);
                 else if (v.bulkRate > 0.0f && g.vendorTab == 1)
                     text += std::format(" Pays more for bigger stacks: {:.0f}% of value for a full one.", v.bulkRate * 100.0f);
+                if (v.payBonus && g.vendorTab == 1) // Stage 13 milestone 4: the Artificer
+                    text += std::format(" Your standing: {}% of value more.", v.payBonus);
                 n->text = std::move(text);
             }
             if (ui::Node* list = r->find("vendor.list"))
@@ -531,6 +533,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             const u32 n = std::holds_alternative<ItemStack>(c) ? std::get<ItemStack>(c).count : 1;
                             if (v.bulkRate > 0.0f && std::holds_alternative<ItemStack>(c)) // Stage 13: the whole stack at a wholesaler's bulk rate
                                 rate = bulkSellRate(*rate, v.bulkRate, n, db.maxStack(std::get<ItemStack>(c).item));
+                            if (v.payBonus) rate = std::min(1.0, *rate + v.payBonus / 100.0); // the Artificer: more for standing
                             const u32 each = sellPriceEach(db, c, *rate);
                             auto b = uih::button("Sell", [this, vid, s]
                             { sendAction(net::ActionKind::VendorSell, {vid, s, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0}); }, "tab");

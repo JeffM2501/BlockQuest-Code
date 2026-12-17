@@ -250,6 +250,7 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
             st.bulkStep = static_cast<f32>(def->bulk->step);
             st.bulkMost = static_cast<f32>(def->bulk->most);
         }
+        if (def->standingPays) st.payBonus = st.discount; // Stage 13 milestone 4: the Artificer
         if (def->repairs && m_content.config.durability.enabled) st.repairRate = static_cast<f32>(m_content.config.durability.repairRate);
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
@@ -506,8 +507,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     n = a.intAt(2) > 0 ? std::min<u32>(static_cast<u32>(a.intAt(2)), st->count) : st->count;
                     st->count = n;
                 }
-                const auto rate = vendorPays(db, sold, *def);
+                auto rate = vendorPays(db, sold, *def);
                 if (!rate) return fail(a, def->name + " doesn't buy that");
+                if (def->standingPays) *rate = std::min(1.0, *rate + discountFor(p, vendorFaction(m_content, *def))); // milestone 4: more for standing
                 const u32 each = sellPriceEach(db, item, *rate);
                 if (auto* st = std::get_if<ItemStack>(&item))
                 {

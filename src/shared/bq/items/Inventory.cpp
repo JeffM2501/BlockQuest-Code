@@ -298,6 +298,7 @@ std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c
                 case EquipSlot::None: break;
             }
         }
+        if (!g->affixes.empty()) add("affixed"); // Stage 13 milestone 4: the Artificer's goods
         // The material category most of it is made of (by part cost; the first part wins a tie).
         std::vector<std::pair<MaterialCategory, i32>> units;
         for (const auto& p : g->parts)

@@ -439,7 +439,9 @@ vendor id:
   merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers;
 - Stage 13: a **pawnbroker** in every town (a `pawn_shop` stall; in a mountain hold, the great
   hall), and an **alchemist** (`stall_alchemist`) and a **wholesaler** (`warehouse`) in walled
-  towns and cities.
+  towns and cities;
+- Stage 13: the **Artificer** at its bench in every adventurers' guild and hold guildhall (its
+  dialog has Trade beside Commission).
 
 An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guard`, `priest_npc`,
 `guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
@@ -475,10 +477,12 @@ Walking more than 7 m away closes the window.
 **trade kinds** (`tradeKinds`) are its trade category, then:
 - **gear:** its slot kind (`weapon`; `armour` for head, chest, legs, feet and shields; `tool` for
   picks and axes; `jewellery` for rings and amulets) and the material category most of it is made
-  of, by part cost (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`; the first part wins a tie);
+  of, by part cost (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`; the first part wins a tie),
+  and `affixed` when it has affixes;
 - **a part:** its material's category;
 - **a stack:** the category of the material it supplies (iron ingot: `metal`) and its `tags`
-  (`herb`, `food`, `potion`, `alchemy`; ores carry `metal`, logs `wood`, pelts `hide`).
+  (`herb`, `food`, `potion`, `alchemy`, `magic`; ores carry `metal`, logs `wood`, pelts `hide`;
+  bone dust, the Warden's Core and the Artificer's Voucher `magic`).
 
 A merchant buys anything whose category is in `buys` at `sell_rate`, and anything with a kind in
 `prefers` at `prefer_rate`, even outside `buys`: the tailor buys leather boots, though not gear.
@@ -495,6 +499,7 @@ A merchant buys anything whose category is in `buys` at `sell_rate`, and anythin
 | Alchemist | herbs, potions, vials | 0.5 | 0.3 (other consumables) |
 | Pawnbroker | | | 0.2, for anything |
 | Wholesaler | | | 0.3 for raw and refined materials, rising to 0.45 for a full stack |
+| Artificer | runes, gems, magical materials, gear with affixes | 0.55, plus its standing bonus | 0.3 (nothing else) |
 | General Goods (consumables, props, misc), Outpost Trader (nearly anything), Shrine Keeper | | | 0.3, 0.3, 0.4 |
 
 **The pawn shop** buys anything at 0.2, and puts what it buys back on sale (`resale` in its
@@ -513,6 +518,14 @@ bought at once past the first, at most `most`: one bundle of 60 ore is 20% off, 
 20 (shift) are 30% off the lot. Listed prices include the discount for one purchase. Its deepest
 price stays above what it pays, so buying in bulk and selling back never makes gold (checked at
 load).
+
+**The Artificer** trades in magic: runes, gems, bone dust, cores and gear with affixes, at 0.55,
+so an affixed piece fetches more there than at the smith. It pays more as your standing with the
+Artificers Guild rises (`standing_pays`): the tier's discount is added to its rate, 0.60 at
+Friendly up to 0.70 at Exalted, and the Sell tab's hint says so. It sells runes and gems; the
+woodsman and prospector runes and a sapphire focus gem wait for Friendly, the Lifedrinker rune
+and a Warden's Core for Honored. Its best rate plus the largest discount stays below its
+cheapest price, so buying and selling back never makes gold (checked at load).
 
 `assets/data/vendors/<file>.json`:
 
@@ -645,4 +658,6 @@ shop's and alchemist's rates, the narrowed general store, `resale` checked at lo
 (port 27330) the resale shelf: its delay, price, a stale price refused, buy back and resale taking
 the thing from each other, the limit and expiry; the shelf saved over two restarts (ports
 27331-27332). Milestone 3: the wholesaler's rate and discount curves, `bulk` checked at load;
-over ENet (port 27333) bulk selling and buying.
+over ENet (port 27333) bulk selling and buying. Milestone 4: the Artificer's kinds, rates and
+locks, `standing_pays` checked at load; over ENet (port 27334) selling an affixed sword at
+Neutral and at Exalted.

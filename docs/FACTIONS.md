@@ -207,8 +207,9 @@ The character window's **World Guilds** tab lists each with your standing (as on
 tab), where its halls are, its people, its work and the tiers, bright once reached (a penalty
 only while you're down there). A guild nothing opens for yet says so. Shipped: the Temple's tiers bring
 the Shrine Keeper's discounts and the Mages Guild's the Master Enchanter's (Friendly also opens
-its two recipe scrolls); the Bounty Hunters and Artificers have no vendor yet, so theirs open
-nothing.
+its two recipe scrolls); the Artificers Guild's the Artificer's discounts, the more it pays for
+what you sell (Stage 13), and its Friendly and Honored wares; the Bounty Hunters have no vendor
+yet, so theirs open nothing.
 
 The guildmaster talks about them: "Tell me about the world guilds." leads to a line about each,
 and back. `guilds.png` shows the tab.

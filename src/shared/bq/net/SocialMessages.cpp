@@ -325,6 +325,7 @@ Packet encode(const VendorStock& m)
     w.u16v(m.bulkPer);
     w.f32v(m.bulkStep);
     w.f32v(m.bulkMost);
+    w.u8v(std::min<u8>(m.payBonus, 50)); // v20: the Artificer
     return p;
 }
 
@@ -383,6 +384,8 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
     for (const f32 f : {m.bulkRate, m.bulkStep, m.bulkMost})
         if (!finite(f) || f < 0.0f || f > 1.0f) return std::nullopt;
     if (m.bulkPer > 1000) return std::nullopt;
+    m.payBonus = r->u8v();
+    if (m.payBonus > 50) return std::nullopt;
     if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f || !finite(m.repairRate) ||
         m.repairRate < 0.0f || m.repairRate > 10.0f)
         return std::nullopt;

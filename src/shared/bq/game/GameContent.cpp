@@ -17,6 +17,19 @@ std::string vendorFaction(const GameContent& content, const VendorDef& vendor)
     return c ? c->faction : std::string();
 }
 
+std::string standingPaysError(const GameContent& content, const VendorDef& v)
+{
+    if (!v.standingPays) return {};
+    const FactionDef* f = content.factions.find(vendorFaction(content, v));
+    if (!f || !f->reputation) return "vendor " + v.id + ": standing_pays needs a faction with reputation";
+    double most = 0.0;
+    for (const auto& t : content.factions.tiers()) most = std::max(most, t.discount);
+    const double pays = std::max({v.sellRate, v.preferRate, v.bulk ? v.bulk->sellRate : 0.0}) + most;
+    if (pays > 1.0 || v.markup * (1.0 - most) <= pays)
+        return "vendor " + v.id + ": with standing_pays, its best rate plus the largest standing discount must be at most 1 and below markup x (1 - that discount)";
+    return {};
+}
+
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error)
 {
     auto fail = [&](std::string msg) -> std::optional<GameContent>
@@ -108,6 +121,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 if (!vf || !vf->reputation) return fail("vendor " + v.id + ": " + e.item + " requires a standing, but the vendor's faction has no reputation");
                 if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.item + " requires '" + e.needsTier + "', no standing tier");
             }
+        if (const std::string why = standingPaysError(content, v); !why.empty()) return fail(why);
     }
     {
         std::vector<std::string> errors;

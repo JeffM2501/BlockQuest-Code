@@ -262,9 +262,9 @@ struct Harness
         pumpUntil(s, []
         { return false; });
     }
-    net::ActionResult act(sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints = {})
+    net::ActionResult act(sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints = {}, std::vector<std::string> strs = {})
     {
-        const u32 id = b.sendAction(kind, std::move(ints), {});
+        const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
         REQUIRE(pumpUntil(5.0, [&]
         { return b.result(id).has_value(); }));
         settle(0.2);
@@ -685,4 +685,143 @@ TEST_CASE("economy: buying and selling in bulk at the wholesaler (Stage 13 miles
     REQUIRE_MESSAGE(bought.ok, bought.message);
     CHECK(h.pumpUntil(3.0, [&]
     { return a.inventory().count("copper_ore") == copper + 100 && a.gold() == before - lot; }));
+}
+
+TEST_CASE("economy: the Artificer's Trade tab (Stage 13 milestone 4)")
+{
+    const auto& d = db();
+    // Gear with affixes is `affixed`; plain gear isn't.
+    GearInstance swift = kIronSword;
+    swift.affixes = {"swift"};
+    CHECK(has(tradeKinds(d, swift), "affixed"));
+    CHECK(has(tradeKinds(d, swift), "weapon"));
+    CHECK_FALSE(has(tradeKinds(d, kIronSword), "affixed"));
+    CHECK(has(tradeKinds(d, ItemStack{"bone_dust", "", 1}), "magic"));
+    CHECK(has(tradeKinds(d, ItemStack{"warden_core", "", 1}), "magic"));
+
+    // The shipped Artificer: 0.55 for runes, gems, magical materials and affixed gear; nothing else.
+    const VendorDef* art = d.vendor("artificer");
+    REQUIRE(art);
+    CHECK(art->creature == "artificer");
+    CHECK(art->faction == "artificers_guild");
+    CHECK(art->standingPays);
+    CHECK(vendorPays(d, swift, *art).value_or(-1.0) == doctest::Approx(0.55));
+    CHECK(vendorPays(d, ItemStack{"rune_swift", "", 1}, *art).value_or(-1.0) == doctest::Approx(0.55));
+    CHECK(vendorPays(d, ItemStack{"ruby", "", 1}, *art).value_or(-1.0) == doctest::Approx(0.55));
+    CHECK(vendorPays(d, ItemStack{"bone_dust", "", 3}, *art).value_or(-1.0) == doctest::Approx(0.55));
+    CHECK_FALSE(vendorPays(d, kIronSword, *art));
+    CHECK_FALSE(vendorPays(d, ItemStack{"iron_ore", "", 1}, *art));
+    // So an affixed sword fetches most there, a plain one still at the smith.
+    CHECK(bestMerchantFor(d, swift)->id == "artificer");
+    CHECK(bestMerchantFor(d, kIronSword)->id == "smith_trainer");
+    // Some of its stock waits for a standing.
+    auto needs = [&](const std::string& item)
+    {
+        for (const auto& e : art->sells)
+            if (e.item == item) return e.needsTier;
+        return std::string("missing");
+    };
+    CHECK(needs("rune_steady").empty());
+    CHECK(needs("rune_woodsman") == "friendly");
+    CHECK(needs("rune_lifedrinker") == "honored");
+    CHECK(needs("warden_core") == "honored");
+
+    // VendorStock carries the standing bonus; over 50% is refused.
+    net::VendorStock vs;
+    vs.vendor = 9;
+    vs.name = "Artificer";
+    vs.payBonus = 15;
+    const auto back = net::decodeVendorStock(net::encode(vs));
+    REQUIRE(back);
+    CHECK(back->payBonus == 15);
+    auto bytes = net::encode(vs);
+    bytes.back() = 51;
+    CHECK_FALSE(net::decodeVendorStock(bytes));
+}
+
+TEST_CASE("economy: standing_pays is checked against the best standing tier (Stage 13 milestone 4)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    const auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const VendorDef* art = content->items.vendor("artificer");
+    REQUIRE(art);
+    CHECK(standingPaysError(*content, *art).empty());
+    VendorDef v = *art;
+    v.markup = 0.8; // 0.8 x 0.85 = 0.68, below 0.55 + 0.15: buying and selling back would make gold
+    CHECK_FALSE(standingPaysError(*content, v).empty());
+    v = *art;
+    v.preferRate = 0.9; // 0.9 + 0.15 is over 1
+    v.markup = 4.0;
+    CHECK_FALSE(standingPaysError(*content, v).empty());
+    v = *art;
+    v.faction = "wild_beasts"; // keeps no standing
+    CHECK_FALSE(standingPaysError(*content, v).empty());
+    v.standingPays = false;
+    CHECK(standingPaysError(*content, v).empty());
+}
+
+TEST_CASE("economy: selling to the Artificer, by standing (Stage 13 milestone 4, ENet)")
+{
+    Harness h(27334, "{}");
+    auto& a = h.addBot("Enchanted", {60.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId art = h.server->debugSpawnVendor("artificer", {60.5f, 4.5f});
+    REQUIRE(art);
+    h.settle(1.0);
+    const i32 vid = static_cast<i32>(art);
+    const ItemDatabase& items = h.content->items;
+    auto open = [&]
+    {
+        const auto r = h.act(a, net::ActionKind::VendorOpen, {vid});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.vendor().has_value() && a.vendor()->vendor == art; }));
+    };
+    // Two affixed swords in the bag, put there by the server.
+    GearInstance swift = kIronSword;
+    swift.affixes = {"swift"};
+    Inventory* inv = h.server->inventoryOf(a.entityId());
+    REQUIRE(inv);
+    swift.uid = 900001;
+    REQUIRE(inv->addGear(swift));
+    swift.uid = 900002;
+    REQUIRE(inv->addGear(swift));
+    inv->markAllDirty();
+    auto swordSlot = [&]
+    {
+        for (int s = 0; s < kInventorySlots; ++s)
+            if (const auto* g = std::get_if<GearInstance>(&a.inventory().at(s)); g && !g->affixes.empty()) return s;
+        return -1;
+    };
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return swordSlot() >= 0; }));
+
+    // Neutral: 0.55 of its value, no bonus; the Honored rune is locked.
+    open();
+    CHECK(a.vendor()->payBonus == 0);
+    const VendorDef& def = *items.vendor("artificer");
+    for (size_t i = 0; i < def.sells.size(); ++i)
+        if (def.sells[i].item == "rune_lifedrinker") CHECK_FALSE(a.vendor()->items[i].locked.empty());
+    const u32 neutral = sellPriceEach(items, swift, 0.55);
+    REQUIRE(h.act(a, net::ActionKind::VendorSell, {vid, swordSlot(), 0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == neutral; }));
+
+    // Exalted with the Artificers Guild: 15% of value more, and the rune unlocks.
+    REQUIRE(h.act(a, net::ActionKind::SetReputation, {2500}, {"artificers_guild"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.standing("artificers_guild") == 2500; }));
+    open();
+    CHECK(a.vendor()->payBonus == 15);
+    CHECK(a.vendor()->discount == 15);
+    for (size_t i = 0; i < def.sells.size(); ++i)
+        if (def.sells[i].item == "rune_lifedrinker") CHECK(a.vendor()->items[i].locked.empty());
+    const u32 exalted = sellPriceEach(items, swift, 0.70);
+    CHECK(exalted > neutral);
+    REQUIRE(h.act(a, net::ActionKind::VendorSell, {vid, swordSlot(), 0}).ok);
+    CHECK(h.pumpUntil(3.0, [&]
+    { return a.gold() == static_cast<u64>(neutral) + exalted; }));
 }

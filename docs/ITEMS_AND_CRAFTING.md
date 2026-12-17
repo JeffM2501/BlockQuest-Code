@@ -257,7 +257,8 @@ and one or two focuses, then hand over an **Artificer's Voucher** (`game.json` `
 bounty contracts pay them, [QUESTS.md](QUESTS.md#bounty-contracts)). The piece is made at the
 player's level and goes to the bag. Refusals: "You need Artificer's Voucher", "Pick what to make",
 "Pick one or two focuses", "Make room in your bag first", "Too far away". `artificer.png` shows the
-window ([GAME_UI.md](GAME_UI.md)).
+window ([GAME_UI.md](GAME_UI.md)). Stage 13: it is a merchant too, with a **Trade** button for
+runes, gems and affixed gear ([SOCIAL.md](SOCIAL.md#merchants)).
 
 Stage 11 also added six stat affixes so every focus has some: **Keen** (+0.04 crit), **Brutal**
 (+3 damage), **Stalwart** (+3 armour), **Hale** (+20 health), **Sage's** (+4 spell power) and

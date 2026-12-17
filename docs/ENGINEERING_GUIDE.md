@@ -969,7 +969,7 @@ other statuses:
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
 - `prefers` (Stage 13): trade kinds it pays `prefer_rate` (0..1, default `sell_rate`) for, even
   outside `buys`: a category, `weapon`, `armour`, `tool`, `jewellery`, a material category
-  (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`) or an item tag; at most 16
+  (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`), `affixed` (gear with affixes) or an item tag; at most 16
   ([SOCIAL.md](SOCIAL.md#merchants)).
 - `resale` (Stage 13, the pawn shop): `{markup = 2, after = 3600, lasts = 86400, max = 24}`:
   what players sell it goes back on sale at value × `markup`, `after` seconds later, for `lasts`
@@ -978,6 +978,9 @@ other statuses:
   it pays `sell_rate` rising evenly to `bulk.sell_rate` (up to 1) for a full stack, and takes
   `step` (0-0.5) off for each `per` (1-1000) units bought at once past the first, at most `most`
   (0-0.9). `markup × (1 - most) × 0.5` must stay above every rate it pays.
+- `standing_pays` (Stage 13, the Artificer): `true` adds the player's standing discount with its
+  faction to every rate it pays. The faction must keep a standing, and its best rate plus the
+  largest tier discount must be at most 1 and below `markup × (1 - that discount)`.
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.

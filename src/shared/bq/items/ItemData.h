@@ -238,6 +238,9 @@ struct VendorDef
         double step = 0.1, most = 0.3;
     };
     std::optional<Bulk> bulk;
+    // Stage 13: it pays more as the player's standing with its faction rises: the standing tier's
+    // discount added to every rate (the Artificer: 0.55 at Neutral, 0.70 at Exalted).
+    bool standingPays = false;
     double markup = 1.0;
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop
