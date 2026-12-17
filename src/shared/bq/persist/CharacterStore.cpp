@@ -166,6 +166,27 @@ CREATE TABLE IF NOT EXISTS company_log (
     PRIMARY KEY (company, seq)
 );
 )SQL";
+// Stage 13: pawn shop resale shelves (ShelfRecord), keyed by the shop's place.
+constexpr const char* kSchemaV14 = R"SQL(
+CREATE TABLE IF NOT EXISTS vendor_resale (
+    place      TEXT NOT NULL,
+    seq        INTEGER NOT NULL,
+    item       TEXT NOT NULL,
+    variant    TEXT NOT NULL,
+    count      INTEGER NOT NULL,
+    gear_uid   INTEGER,
+    gear       TEXT,
+    parts      TEXT,
+    affixes    TEXT,
+    upgrade    INTEGER NOT NULL DEFAULT 0,
+    durability INTEGER NOT NULL DEFAULT 100,
+    price      INTEGER NOT NULL,
+    on_from    INTEGER NOT NULL,
+    on_until   INTEGER NOT NULL,
+    PRIMARY KEY (place, seq)
+);
+CREATE INDEX IF NOT EXISTS vendor_resale_gear_uid ON vendor_resale(gear_uid);
+)SQL";
 constexpr const char* kSchemaV13Members = R"SQL(
 ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
@@ -358,6 +379,7 @@ bool migrate(Database& db)
             if (cols.getText(1) == "out_day") hasOut = true;
         if (!hasOut && !db.exec(kSchemaV13Members)) return false;
     }
+    if (v < 14 && !db.exec(kSchemaV14)) return false; // Stage 13: pawn shop resale shelves
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -465,9 +487,10 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     return c;
 }
 
-bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail, std::span<const CompanyOp> companies)
+bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail, std::span<const CompanyOp> companies,
+                    std::span<const ShelfRecord> shelves)
 {
-    if (rows.empty() && mail.empty() && companies.empty()) return true;
+    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty()) return true;
     Transaction t(db);
     if (!t.active()) return false;
     auto up = db.prepare(
@@ -698,7 +721,76 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             }
         }
     }
+    if (!shelves.empty())
+    {
+        auto delShelf = db.prepare("DELETE FROM vendor_resale WHERE place = ?1;");
+        auto putItem = db.prepare(
+            "INSERT INTO vendor_resale (place, seq, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability, price, on_from, on_until) "
+            "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14);");
+        for (const ShelfRecord& shelf : shelves)
+        {
+            delShelf.reset();
+            delShelf.bind(1, shelf.place);
+            if (!delShelf.run()) return false;
+            for (size_t i = 0; i < shelf.items.size(); ++i)
+            {
+                const ResaleRecord& r = shelf.items[i];
+                putItem.reset();
+                putItem.bind(1, shelf.place).bind(2, static_cast<i64>(i));
+                if (const auto* st = std::get_if<ItemStack>(&r.item))
+                {
+                    putItem.bind(3, st->item).bind(4, st->variant).bind(5, static_cast<i64>(st->count));
+                    putItem.bindNull(6).bindNull(7).bindNull(8).bindNull(9).bind(10, i64{0}).bind(11, static_cast<i64>(kMaxDurability));
+                }
+                else if (const auto* g = std::get_if<GearInstance>(&r.item))
+                {
+                    putItem.bind(3, std::string_view()).bind(4, std::string_view()).bind(5, i64{1});
+                    putItem.bind(6, static_cast<i64>(g->uid)).bind(7, g->gear).bind(8, partsToJson(g->parts));
+                    putItem.bind(9, affixesToJson(g->affixes)).bind(10, static_cast<i64>(g->upgrade)).bind(11, static_cast<i64>(g->durability));
+                }
+                else
+                    continue;
+                putItem.bind(12, static_cast<i64>(r.price)).bind(13, r.from).bind(14, r.until);
+                if (!putItem.run()) return false;
+            }
+        }
+    }
     return t.commit();
+}
+
+std::vector<ShelfRecord> loadShelves(Database& db)
+{
+    std::vector<ShelfRecord> out;
+    auto s = db.prepare("SELECT place, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability, price, on_from, on_until "
+                        "FROM vendor_resale ORDER BY place, seq;");
+    while (s.step())
+    {
+        std::string place = s.getText(0);
+        if (out.empty() || out.back().place != place) out.push_back({std::move(place), {}});
+        ResaleRecord r;
+        if (!s.isNull(5))
+        {
+            GearInstance g;
+            g.uid = static_cast<u64>(s.getInt(4));
+            g.gear = s.getText(5);
+            g.parts = partsFromJson(s.getText(6));
+            g.affixes = affixesFromJson(s.getText(7));
+            g.upgrade = static_cast<i32>(s.getInt(8));
+            g.durability = static_cast<i32>(std::clamp<i64>(s.getInt(9), 0, kMaxDurability));
+            r.item = std::move(g);
+        }
+        else
+        {
+            ItemStack st{s.getText(1), s.getText(2), static_cast<u32>(std::max<i64>(0, s.getInt(3)))};
+            if (st.count == 0) continue;
+            r.item = std::move(st);
+        }
+        r.price = static_cast<u32>(std::clamp<i64>(s.getInt(10), 1, 0xFFFFFFFFll));
+        r.from = s.getInt(11);
+        r.until = s.getInt(12);
+        out.back().items.push_back(std::move(r));
+    }
+    return out;
 }
 
 std::vector<CompanyRecord> loadCompanies(Database& db)
@@ -841,7 +933,8 @@ u64 maxGearUid(Database& db)
 {
     u64 most = 0;
     for (const char* sql : {"SELECT MAX(gear_uid) FROM inventory;", "SELECT MAX(gear_uid) FROM mail_items;", // gear in the mail too (v9)
-             "SELECT MAX(gear_uid) FROM company_bank;"})                                                 // and in company vaults (v13)
+             "SELECT MAX(gear_uid) FROM company_bank;",                                                 // and in company vaults (v13)
+             "SELECT MAX(gear_uid) FROM vendor_resale;"})                                                // and on pawn shop shelves (v14)
     {
         auto s = db.prepare(sql);
         if (s.step() && !s.isNull(0)) most = std::max(most, static_cast<u64>(s.getInt(0)));

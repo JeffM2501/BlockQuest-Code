@@ -85,9 +85,7 @@ net::NetId GameServer::addServicePost(const glm::vec3& pos, float yaw, const Cre
     if (!duty) return 0;
     if (const VendorDef* v = vendor.empty() ? nullptr : m_content.items.vendor(vendor))
     {
-        VendorNpc n{vendor, {}, m_now};
-        for (const auto& e : v->sells) n.stock.push_back(e.stock);
-        m_vendors[duty] = std::move(n);
+        m_vendors[duty] = newVendor(*v, pos);
     }
     m_posts.push_back(std::move(post));
     return duty;

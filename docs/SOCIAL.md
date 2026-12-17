@@ -501,7 +501,8 @@ go first). Resale stock shows in the Buy tab after the shop's own, one of each. 
 `VendorBuy` carries the price they saw, so a shelf that changed under them refuses ("That's no
 longer for sale"). Buying back a pawned thing takes it off the shelf (or keeps it from getting
 there), and once someone buys it from the shelf it leaves its seller's buy back. The shelf is
-kept in memory: a server restart empties it.
+saved (schema v14 `vendor_resale`, with the characters) and survives a restart, less what ran
+out while the server was down; buy back lists are not saved.
 
 `assets/data/vendors/<file>.json`:
 

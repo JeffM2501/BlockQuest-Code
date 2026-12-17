@@ -940,7 +940,7 @@ private:
         std::vector<i32> stock; // left per item (-1 unlimited)
         double restockedAt = 0.0;
         // Stage 13: a pawn shop's resale stock (VendorDef::resale): what players sold it, on sale
-        // from `from` until `until`, oldest first. Kept in memory: a restart clears it.
+        // from `from` until `until` (server time), oldest first. Saved by `place` (v14).
         struct Resold
         {
             u64 key = 0;
@@ -949,9 +949,15 @@ private:
             double from = 0.0, until = 0.0;
         };
         std::vector<Resold> resold;
+        std::string place; // a pawn shop's name in the save: "vendor@x,y,z" (its post); "" = no shelf
     };
     u64 m_nextResale = 1;
     void dropResale(u64 key); // a bought-back thing leaves the shelf; a resold one leaves its seller's buy back
+    // A vendor's state as it spawns at `at`; a pawn shop takes back the shelf saved for its place.
+    VendorNpc newVendor(const VendorDef& v, const glm::vec3& at);
+    std::unordered_map<std::string, std::vector<persist::ResaleRecord>> m_savedShelves; // loaded, until its shop spawns
+    std::unordered_set<std::string> m_shelvesDirty;                                       // places to save at the next flush
+    static i64 unixSeconds();
     bool m_devVendorsPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile

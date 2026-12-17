@@ -123,8 +123,9 @@ channel. The sell window says where a thing would fetch more ("The tailor pays m
 **Gold sinks.** Broker fees and cuts, stall rent, consignment cuts, and the pawn shop's spread.
 The server log and CSV gain gold made and gold sunk per hour, so a balance problem shows.
 
-**Versions:** protocol v20 for the whole stage. Save schema: v14 `market_listings` and
-`market_sales` (price history), v15 `bazaar_stalls`.
+**Versions:** protocol v20 for the whole stage. Save schema: v14 `vendor_resale` (the pawn
+shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price history), v16
+`bazaar_stalls`.
 
 ## Milestones
 
@@ -134,9 +135,9 @@ The server log and CSV gain gold made and gold sunk per hour, so a balance probl
 | 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
 | 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | planned |
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
-| 5 | The market on the server: schema v14 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
+| 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
-| 7 | Bazaar stalls: schema v15 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
+| 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
@@ -177,14 +178,19 @@ The server log and CSV gain gold made and gold sunk per hour, so a balance probl
   store and jeweler for them; snow villages add a pawn shop round the square; walled and desert
   towns, whose squares are full, place them in a quarter; the mountain hold's great hall gains a
   pawnbroker anchor.
-- **Server:** the resale shelf per pawn shop (in memory), listed after the shop's stock;
+- **Server:** the resale shelf per pawn shop, listed after the shop's stock;
   `VendorBuy` checks the price the buyer saw; buying back takes a thing off the shelf, and a
   resold thing leaves its seller's buy back.
+- **Save:** schema v14 `vendor_resale`: each shop's shelf by its place (vendor id and post),
+  written with the character rows, so a sale and its shelf are saved together; a shop takes its
+  shelf back as it spawns, less what ran out while the server was down.
 - **Tests:** `test_economy.cpp`: the new rates and the narrowed general store, resale checks at
   load; over ENet (port 27330) a test pawn shop with quick timings: the delay, the price, a stale
   price refused, a sale taking it from the seller's buy back, a buy back before the shelf, the
-  limit, expiry. `test_towns.cpp`: every town type places a pawnbroker, and walled towns and
-  cities an alchemist.
+  limit, expiry. A shelf round trips through the store (stacks, gear, times; empty deletes) and,
+  over ENet (ports 27331-27332), survives two restarts: bought things stay gone, things that ran
+  out while the server was down are dropped, and another shop's shelf is untouched.
+  `test_towns.cpp`: every town type places a pawnbroker, and walled towns and cities an alchemist.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

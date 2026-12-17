@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 13; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts
+inline constexpr int kGameSchemaVersion = 14; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves
 
 struct AccountRecord
 {
@@ -125,6 +125,23 @@ struct CompanyRecord
     std::vector<SlotContent> vault;
     std::vector<CompanyLogEntry> log;
 };
+// A pawn shop's resale shelf (Stage 13, v14; docs/SOCIAL.md#merchants). `place` names the shop:
+// its vendor id and post, as "pawnbroker@x,y,z". Times are unix seconds.
+struct ResaleRecord
+{
+    SlotContent item;
+    u32 price = 0;
+    i64 from = 0, until = 0; // on sale from `from` until `until`
+};
+// A whole shelf, written in the same transaction as the character rows (it replaces what was
+// saved for that place; an empty shelf deletes it), so a sale and the shelf it lands on are
+// saved together.
+struct ShelfRecord
+{
+    std::string place;
+    std::vector<ResaleRecord> items; // oldest first
+};
+
 // A change to the company tables, written in the same transaction as the character rows.
 struct CompanyOp
 {
@@ -162,12 +179,15 @@ struct SaveRow
 // yet are refused by the foreign key, so post the account first.
 // Mail changes go in the same transaction, so a letter and the gold and items it moved are
 // saved together or not at all.
-// Company changes too (a charter and the gold it cost).
-bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail = {}, std::span<const CompanyOp> companies = {});
+// Company changes too (a charter and the gold it cost), and pawn shop shelves (Stage 13).
+bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail = {}, std::span<const CompanyOp> companies = {},
+                    std::span<const ShelfRecord> shelves = {});
 // Every letter, oldest first.
 std::vector<MailRecord> loadMail(Database& db);
 // Every company with its members, by id.
 std::vector<CompanyRecord> loadCompanies(Database& db);
+// Every saved pawn shop shelf, by place (v14).
+std::vector<ShelfRecord> loadShelves(Database& db);
 
 std::optional<std::string> meta(Database& db, std::string_view key);
 bool setMeta(Database& db, std::string_view key, std::string_view value);

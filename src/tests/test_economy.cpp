@@ -6,6 +6,8 @@
 #include "bq/items/Inventory.h"
 #include "bq/items/ItemData.h"
 #include "bq/net/SocialMessages.h"
+#include "bq/persist/CharacterStore.h"
+#include "bq/persist/Database.h"
 #include "bq/schema/Definitions.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
@@ -13,6 +15,8 @@
 #include "bq/world/BlockRegistry.h"
 
 #include <algorithm>
+#include <ctime>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <optional>
@@ -187,8 +191,9 @@ struct Harness
     double nextTick = 0.0;
     u64 tick = 0;
     u16 port;
+    std::filesystem::path dataDir; // "" = no save
 
-    Harness(u16 p, const std::string& extra) : port(p)
+    Harness(u16 p, const std::string& extra, std::filesystem::path dir = {}) : port(p), dataDir(std::move(dir))
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
@@ -197,6 +202,17 @@ struct Harness
         std::vector<std::string> errors;
         content->items.parse(extra, "test_economy.json", errors);
         REQUIRE_MESSAGE(errors.empty(), errors.front());
+        startServer();
+    }
+    void restart()
+    {
+        bots.clear();
+        server->shutdown();
+        server.reset();
+        startServer();
+    }
+    void startServer()
+    {
         sim::GameServerConfig cfg;
         cfg.host.port = port;
         cfg.host.bindLoopbackOnly = true;
@@ -206,6 +222,7 @@ struct Harness
         cfg.devCommands = true;
         cfg.starterKit = sim::demoStarterKit();
         cfg.vfs = &assets.vfs;
+        cfg.dataDir = dataDir;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
@@ -394,4 +411,150 @@ TEST_CASE("economy: the pawn shop resells what it buys (Stage 13 milestone 2, EN
     h.settle(3.2);
     open(b);
     CHECK(b.vendor()->items.size() == 1);
+}
+
+TEST_CASE("economy: a pawn shop's shelf survives a restart (Stage 13 milestone 2, schema v14)")
+{
+    // The store: a shelf round trips with its stacks, gear and times; an empty one deletes it;
+    // gear on a shelf counts for the next gear uid.
+    {
+        persist::Database db;
+        REQUIRE(db.open(":memory:"));
+        REQUIRE(persist::store::migrate(db));
+        CHECK(db.userVersion() == persist::kGameSchemaVersion);
+        GearInstance sword;
+        sword.uid = 912;
+        sword.gear = "iron_sword";
+        sword.affixes = {"keen"};
+        sword.durability = 40;
+        persist::ShelfRecord shelf{"pawnbroker@1,2,3", {{ItemStack{"hide", "", 7}, 28, 100, 200}, {sword, 90, 150, 250}}};
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, std::span(&shelf, 1)));
+        CHECK(persist::store::maxGearUid(db) >= 912);
+        auto back = persist::store::loadShelves(db);
+        REQUIRE(back.size() == 1);
+        CHECK(back[0].place == "pawnbroker@1,2,3");
+        REQUIRE(back[0].items.size() == 2);
+        CHECK(std::get<ItemStack>(back[0].items[0].item) == ItemStack{"hide", "", 7});
+        CHECK(back[0].items[0].price == 28);
+        CHECK(back[0].items[0].from == 100);
+        CHECK(back[0].items[0].until == 200);
+        const auto& g = std::get<GearInstance>(back[0].items[1].item);
+        CHECK(g.uid == 912);
+        CHECK(g.gear == "iron_sword");
+        CHECK(g.affixes == std::vector<std::string>{"keen"});
+        CHECK(g.durability == 40);
+        shelf.items.clear();
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, std::span(&shelf, 1)));
+        CHECK(persist::store::loadShelves(db).empty());
+    }
+
+    // The server: sold things are on the shelf after a restart, at their prices; what ran out
+    // while it was down is gone.
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_pawn_shelf";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    const char* pawnJson = R"({ "vendors": [ { "id": "test_pawn", "name": "Test Pawn", "creature": "merchant_npc", "sell_rate": 0.2,
+        "buys": ["material", "refined", "rune", "prop", "misc", "consumable", "part", "gear"],
+        "resale": { "markup": 2.0, "after": 0.5, "lasts": 600.0, "max": 4 }, "sells": [ { "item": "coal", "count": 4 } ] } ] })";
+    {
+        Harness h(27331, pawnJson, dir);
+        auto& a = h.addBot("Shelver", {40.5f, 2.5f});
+        REQUIRE(h.connectAll());
+        net::NetId pawn = h.server->debugSpawnVendor("test_pawn", {40.5f, 4.5f});
+        REQUIRE(pawn);
+        h.settle(1.0);
+        auto open = [&](sim::BotClient& bot)
+        {
+            const auto r = h.act(bot, net::ActionKind::VendorOpen, {static_cast<i32>(pawn)});
+            REQUIRE_MESSAGE(r.ok, r.message);
+            REQUIRE(h.pumpUntil(3.0, [&]
+            { return bot.vendor().has_value() && bot.vendor()->vendor == pawn; }));
+        };
+        open(a);
+        u32 hides = 0;
+        for (const char* item : {"hide", "oak_log"})
+        {
+            const int s = bagSlot(a.inventory(), item);
+            REQUIRE(s >= 0);
+            if (std::string(item) == "hide") hides = std::get<ItemStack>(a.inventory().at(s)).count;
+            REQUIRE(h.act(a, net::ActionKind::VendorSell, {static_cast<i32>(pawn), s, 0}).ok);
+        }
+        h.settle(0.8);
+        open(a);
+        REQUIRE(a.vendor()->items.size() == 3);
+        const auto hidePrice = a.vendor()->items[1].price;
+        const auto logPrice = a.vendor()->items[2].price;
+        CHECK(hidePrice == 4 * hides);
+
+        h.server->flushPersistence();
+        h.restart();
+        auto& b = h.addBot("Shopper", {41.5f, 2.5f});
+        REQUIRE(h.connectAll());
+        pawn = h.server->debugSpawnVendor("test_pawn", {40.5f, 4.5f}); // the same place: it takes its shelf back
+        REQUIRE(pawn);
+        h.settle(0.5);
+        open(b);
+        REQUIRE(b.vendor()->items.size() == 3);
+        CHECK(std::get<ItemStack>(b.vendor()->items[1].item) == ItemStack{"hide", "", hides});
+        CHECK(b.vendor()->items[1].price == hidePrice);
+        CHECK(std::get<ItemStack>(b.vendor()->items[2].item).item == "oak_log");
+        CHECK(b.vendor()->items[2].price == logPrice);
+
+        // Buy the hides: that is saved too.
+        h.server->debugGiveGold(b.entityId(), hidePrice);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.gold() == hidePrice; }));
+        const auto bought = h.act(b, net::ActionKind::VendorBuy, {static_cast<i32>(pawn), 1, 1, static_cast<i32>(hidePrice)});
+        REQUIRE_MESSAGE(bought.ok, bought.message);
+        h.server->flushPersistence();
+        h.bots.clear();
+        h.server->shutdown();
+        h.server.reset();
+    }
+    {
+        // While the server is down, the logs run out; a second shelf elsewhere is untouched.
+        persist::Database db;
+        REQUIRE(db.open((dir / "game.db").string()));
+        auto shelves = persist::store::loadShelves(db);
+        REQUIRE(shelves.size() == 1);
+        REQUIRE(shelves[0].items.size() == 1);
+        CHECK(std::get<ItemStack>(shelves[0].items[0].item).item == "oak_log");
+        CHECK(shelves[0].place.starts_with("test_pawn@40,"));
+        const i64 now = static_cast<i64>(std::time(nullptr));
+        shelves[0].items.push_back({ItemStack{"coal", "", 3}, 9, now - 5, now + 600});
+        shelves[0].items[0].until = now - 1;
+        persist::ShelfRecord other{"test_pawn@0,0,0", {{ItemStack{"apple", "", 1}, 2, now, now + 600}}};
+        shelves.push_back(other);
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, shelves));
+    }
+    {
+        Harness h(27332, pawnJson, dir);
+        auto& b = h.addBot("Shopper", {41.5f, 2.5f});
+        REQUIRE(h.connectAll());
+        const net::NetId pawn = h.server->debugSpawnVendor("test_pawn", {40.5f, 4.5f});
+        REQUIRE(pawn);
+        h.settle(0.5);
+        const auto r = h.act(b, net::ActionKind::VendorOpen, {static_cast<i32>(pawn)});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.vendor().has_value() && b.vendor()->vendor == pawn; }));
+        REQUIRE(b.vendor()->items.size() == 2);
+        CHECK(std::get<ItemStack>(b.vendor()->items[1].item) == ItemStack{"coal", "", 3});
+        h.server->flushPersistence(); // the run-out logs leave the save; the other shelf stays
+        h.bots.clear();
+        h.server->shutdown();
+        h.server.reset();
+    }
+    {
+        persist::Database db;
+        REQUIRE(db.open((dir / "game.db").string()));
+        const auto shelves = persist::store::loadShelves(db);
+        REQUIRE(shelves.size() == 2);
+        for (const auto& s : shelves)
+        {
+            REQUIRE(s.items.size() == 1);
+            CHECK(std::get<ItemStack>(s.items[0].item).item == (s.place == "test_pawn@0,0,0" ? "apple" : "coal"));
+        }
+    }
+    std::filesystem::remove_all(dir, ec);
 }

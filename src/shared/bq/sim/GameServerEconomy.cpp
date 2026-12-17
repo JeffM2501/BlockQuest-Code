@@ -7,6 +7,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
 #include <format>
 #include <set>
 
@@ -148,9 +149,7 @@ net::NetId GameServer::spawnVendor(Realm& r, const std::string& vendorId, const 
     const net::NetId id = spawnCreatureAt(r, *def, at, yaw, -1);
     if (!id) return 0;
     if (Combatant* c = combatantOf(id)) c->npc = true;
-    VendorNpc n{vendorId, {}, m_now};
-    for (const auto& e : v->sells) n.stock.push_back(e.stock);
-    m_vendors[id] = std::move(n);
+    m_vendors[id] = newVendor(*v, at);
     BQ_LOG_INFO("server", "{} at {:.0f}, {:.0f}, {:.0f}", v->name, at.x, at.y, at.z);
     return id;
 }
@@ -160,11 +159,35 @@ net::NetId GameServer::debugSpawnVendor(const std::string& vendorId, glm::vec2 x
     return spawnVendor(realm(kOverworld), vendorId, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
 }
 
+i64 GameServer::unixSeconds() { return static_cast<i64>(std::time(nullptr)); }
+
+GameServer::VendorNpc GameServer::newVendor(const VendorDef& v, const glm::vec3& at)
+{
+    VendorNpc n{v.id, {}, m_now};
+    for (const auto& e : v.sells) n.stock.push_back(e.stock);
+    if (!v.resale) return n;
+    n.place = std::format("{}@{},{},{}", v.id, floorToInt(at.x), floorToInt(at.y), floorToInt(at.z));
+    auto it = m_savedShelves.find(n.place);
+    if (it == m_savedShelves.end()) return n;
+    // The saved shelf, back on server time; what ran out while the server was down is gone.
+    const i64 unix = unixSeconds();
+    for (auto& r : it->second)
+        if (r.until > unix)
+            n.resold.push_back({m_nextResale++, std::move(r.item), r.price, m_now + static_cast<double>(r.from - unix), m_now + static_cast<double>(r.until - unix)});
+    const size_t was = it->second.size();
+    while (n.resold.size() > v.resale->max) n.resold.erase(n.resold.begin());
+    if (n.resold.size() != was) m_shelvesDirty.insert(n.place);
+    m_savedShelves.erase(it);
+    return n;
+}
+
 void GameServer::dropResale(u64 key)
 {
     if (!key) return;
-    for (auto& [_, v] : m_vendors) std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
-    { return r.key == key; });
+    for (auto& [_, v] : m_vendors)
+        if (std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
+        { return r.key == key; }) &&
+            !v.place.empty()) m_shelvesDirty.insert(v.place);
     for (auto& [_, p] : m_players) std::erase_if(p.buyback, [&](const Player::Buyback& b)
     { return b.resale == key; });
 }
@@ -492,6 +515,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     resale = m_nextResale++;
                     const double price = std::ceil(static_cast<double>(itemValue(db, item)) * n * rs.markup);
                     shelf.push_back({resale, item, static_cast<u32>(std::clamp(price, 1.0, 2.0e9)), m_now + rs.after, m_now + rs.after + rs.lasts});
+                    if (!vit->second.place.empty()) m_shelvesDirty.insert(vit->second.place); // saved with the seller's gold
                     while (shelf.size() > rs.max)
                     {
                         const u64 old = shelf.front().key;
@@ -629,14 +653,16 @@ void GameServer::tickEconomy(double now)
     }
     // Stage 13: unsold resale stock goes (the shop keeps it; its seller's buy back still works).
     for (auto& [_, v] : m_vendors)
-        std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
+        if (std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
         {
             if (now < r.until) return false;
             for (auto& [__, p] : m_players)
                 for (auto& b : p.buyback)
                     if (b.resale == r.key) b.resale = 0;
             return true;
-        });
+        }) &&
+            !v.place.empty())
+            m_shelvesDirty.insert(v.place);
 }
 
 } // namespace bq::sim
