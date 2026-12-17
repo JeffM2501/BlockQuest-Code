@@ -345,7 +345,7 @@ const VendorDef* bestMerchantFor(const ItemDatabase& db, const SlotContent& c, d
     for (const auto& v : db.vendors())
     {
         if (v.bank) continue;
-        const auto r = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
+        const auto r = vendorPays(db, c, v);
         if (r && *r > bestRate)
         {
             best = &v;
@@ -360,6 +360,27 @@ u32 sellPriceEach(const ItemDatabase& db, const SlotContent& c, double rate)
 {
     const u32 unit = itemValue(db, c);
     return unit == 0 ? 0 : std::max<u32>(1, static_cast<u32>(std::floor(unit * rate)));
+}
+
+double bulkSellRate(double rate, double fullRate, u32 count, u32 maxStack)
+{
+    if (fullRate <= rate || maxStack == 0) return rate;
+    const double full = std::min(1.0, static_cast<double>(count) / static_cast<double>(maxStack));
+    return rate + (fullRate - rate) * full;
+}
+
+double bulkDiscount(u32 units, u32 per, double step, double most)
+{
+    if (per == 0 || units < per) return 0.0;
+    return std::clamp(step * static_cast<double>(units / per - 1), 0.0, most);
+}
+
+std::optional<double> vendorPays(const ItemDatabase& db, const SlotContent& c, const VendorDef& v)
+{
+    auto r = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
+    if (r && v.bulk)
+        if (const auto* st = std::get_if<ItemStack>(&c)) *r = bulkSellRate(*r, v.bulk->sellRate, st->count, db.maxStack(st->item));
+    return r;
 }
 
 } // namespace bq

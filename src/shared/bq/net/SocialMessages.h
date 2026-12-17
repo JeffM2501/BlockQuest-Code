@@ -258,6 +258,11 @@ struct VendorStock
     u8 discount = 0;               // v18: percent off the prices shown, for this player's standing (0..50)
     std::vector<std::string> prefers; // v20: trade kinds it pays preferRate for (Inventory.h tradeKinds)
     f32 preferRate = 0.0f;
+    // v20: a wholesaler (VendorDef::Bulk): what it pays for a full stack (0 = no bulk rates), and
+    // `bulkStep` off for each `bulkPer` units bought past the first, at most `bulkMost`.
+    f32 bulkRate = 0.0f;
+    u16 bulkPer = 0;
+    f32 bulkStep = 0.0f, bulkMost = 0.0f;
 };
 
 // S->C (reliable): your duel.

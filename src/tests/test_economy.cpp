@@ -558,3 +558,131 @@ TEST_CASE("economy: a pawn shop's shelf survives a restart (Stage 13 milestone 2
     }
     std::filesystem::remove_all(dir, ec);
 }
+
+// ---- milestone 3: the wholesaler -----------------------------------------------------------------
+
+TEST_CASE("economy: the wholesaler's bulk rates and discounts (Stage 13 milestone 3)")
+{
+    const auto& d = db();
+    // The rate rises evenly to the full-stack rate, never below the base; the discount counts
+    // each `per` past the first, up to `most`.
+    CHECK(bulkSellRate(0.3, 0.45, 0, 64) == doctest::Approx(0.3));
+    CHECK(bulkSellRate(0.3, 0.45, 32, 64) == doctest::Approx(0.375));
+    CHECK(bulkSellRate(0.3, 0.45, 64, 64) == doctest::Approx(0.45));
+    CHECK(bulkSellRate(0.3, 0.45, 200, 64) == doctest::Approx(0.45));
+    CHECK(bulkSellRate(0.5, 0.45, 64, 64) == doctest::Approx(0.5));
+    CHECK(bulkDiscount(19, 20, 0.1, 0.3) == doctest::Approx(0.0));
+    CHECK(bulkDiscount(20, 20, 0.1, 0.3) == doctest::Approx(0.0));
+    CHECK(bulkDiscount(40, 20, 0.1, 0.3) == doctest::Approx(0.1));
+    CHECK(bulkDiscount(60, 20, 0.1, 0.3) == doctest::Approx(0.2));
+    CHECK(bulkDiscount(100, 20, 0.1, 0.3) == doctest::Approx(0.3));
+    CHECK(bulkDiscount(40, 0, 0.1, 0.3) == doctest::Approx(0.0));
+
+    // The shipped wholesaler: raw and refined materials only, more for a full stack.
+    const VendorDef* w = d.vendor("wholesaler");
+    REQUIRE(w);
+    REQUIRE(w->bulk);
+    const u32 full = d.maxStack("iron_ore");
+    CHECK(vendorPays(d, ItemStack{"iron_ore", "", 1}, *w).value_or(-1.0) == doctest::Approx(bulkSellRate(0.3, 0.45, 1, full)));
+    CHECK(vendorPays(d, ItemStack{"iron_ore", "", full}, *w).value_or(-1.0) == doctest::Approx(0.45));
+    CHECK(vendorPays(d, ItemStack{"planks", "", full}, *w).value_or(-1.0) == doctest::Approx(0.45));
+    CHECK_FALSE(vendorPays(d, kIronSword, *w));
+    CHECK_FALSE(vendorPays(d, ItemStack{"cooked_meat", "", 1}, *w));
+    // A full stack of clay, which no specialist prefers, fetches most there; one lump doesn't.
+    double rate = 0.0;
+    CHECK(bestMerchantFor(d, ItemStack{"clay", "", d.maxStack("clay")}, &rate)->id == "wholesaler");
+    CHECK(rate == doctest::Approx(0.45));
+    CHECK(bestMerchantFor(d, ItemStack{"clay", "", 1}, &rate)->id != "wholesaler");
+    // A specialist still pays more for its own kind: the carpenter for wood.
+    CHECK(bestMerchantFor(d, ItemStack{"oak_log", "", d.maxStack("oak_log")}, &rate)->id == "carpenter_trainer");
+
+    // A bulk block is checked, and so is buying low and selling back.
+    ItemDatabase bad;
+    std::vector<std::string> errors;
+    bad.parse(R"({ "vendors": [ { "id": "a", "creature": "npc", "sell_rate": 0.3, "markup": 2, "bulk": { "sell_rate": 0.2 } },
+                                { "id": "b", "creature": "npc", "markup": 2, "bulk": { "per": 0 } },
+                                { "id": "c", "creature": "npc", "markup": 2, "bulk": { "most": 0.95 } },
+                                { "id": "d", "creature": "npc", "markup": 2, "bulk": 3 },
+                                { "id": "e", "creature": "npc", "sell_rate": 0.3, "markup": 1.2, "bulk": { "sell_rate": 0.45, "most": 0.3 } },
+                                { "id": "f", "creature": "npc", "sell_rate": 0.3, "markup": 1.6, "bulk": { "sell_rate": 0.45, "most": 0.3 } } ] })",
+        "test.json", errors);
+    CHECK(errors.size() == 5);
+    CHECK(bad.vendor("f"));
+
+    // VendorStock carries the bulk terms; out of range is refused.
+    net::VendorStock vs;
+    vs.vendor = 9;
+    vs.name = "Wholesaler";
+    vs.bulkRate = 0.45f;
+    vs.bulkPer = 20;
+    vs.bulkStep = 0.1f;
+    vs.bulkMost = 0.3f;
+    const auto back = net::decodeVendorStock(net::encode(vs));
+    REQUIRE(back);
+    CHECK(back->bulkRate == doctest::Approx(0.45f));
+    CHECK(back->bulkPer == 20);
+    CHECK(back->bulkStep == doctest::Approx(0.1f));
+    CHECK(back->bulkMost == doctest::Approx(0.3f));
+    vs.bulkMost = 2.0f;
+    CHECK_FALSE(net::decodeVendorStock(net::encode(vs)));
+}
+
+TEST_CASE("economy: buying and selling in bulk at the wholesaler (Stage 13 milestone 3, ENet)")
+{
+    Harness h(27333, "{}");
+    auto& a = h.addBot("Bulker", {50.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId whole = h.server->debugSpawnVendor("wholesaler", {50.5f, 4.5f});
+    REQUIRE(whole);
+    h.settle(1.0);
+    const i32 vid = static_cast<i32>(whole);
+    const auto r = h.act(a, net::ActionKind::VendorOpen, {vid});
+    REQUIRE_MESSAGE(r.ok, r.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.vendor().has_value() && a.vendor()->vendor == whole; }));
+    const auto& d = *h.content->items.vendor("wholesaler");
+    const ItemDatabase& items = h.content->items;
+    CHECK(a.vendor()->bulkRate == doctest::Approx(0.45f));
+    CHECK(a.vendor()->bulkPer == 20);
+
+    // The listed price is per purchase, with the discount for that many: 60 ore is 20% off.
+    auto listed = [&](size_t i)
+    {
+        const VendorEntry& e = d.sells[i];
+        const double base = std::ceil(items.valueOf(e.item, e.variant) * e.count * d.markup);
+        return static_cast<u32>(std::ceil(base * (1.0 - bulkDiscount(e.count, 20, 0.1, 0.3)) - 1e-9));
+    };
+    REQUIRE(d.sells[1].count == 60);
+    CHECK(a.vendor()->items[0].price == listed(0));
+    CHECK(a.vendor()->items[1].price == listed(1));
+    CHECK(a.vendor()->items[1].price < 3 * a.vendor()->items[0].price);
+
+    // Selling: the whole stack of coal at its bulk rate, then one iron ore at the base rate.
+    const u32 coal = a.inventory().count("coal");
+    const int coalSlot = bagSlot(a.inventory(), "coal");
+    REQUIRE(coalSlot >= 0);
+    const u32 coalEach = sellPriceEach(items, ItemStack{"coal", "", 1}, bulkSellRate(0.3, 0.45, coal, items.maxStack("coal")));
+    REQUIRE(h.act(a, net::ActionKind::VendorSell, {vid, coalSlot, 0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == static_cast<u64>(coalEach) * coal; }));
+    const u64 afterCoal = a.gold();
+    const int oreSlot = bagSlot(a.inventory(), "iron_ore");
+    REQUIRE(oreSlot >= 0);
+    REQUIRE(h.act(a, net::ActionKind::VendorSell, {vid, oreSlot, 1}).ok);
+    const u32 oneOre = sellPriceEach(items, ItemStack{"iron_ore", "", 1}, bulkSellRate(0.3, 0.45, 1, items.maxStack("iron_ore")));
+    CHECK(h.pumpUntil(3.0, [&]
+    { return a.gold() == afterCoal + oneOre; }));
+
+    // Buying five bundles of 20 at once: 100 units, 30% off the lot.
+    h.server->debugGiveGold(a.entityId(), 5000);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() >= 5000; }));
+    const u64 before = a.gold();
+    const u32 copper = a.inventory().count("copper_ore");
+    const double base = std::ceil(items.valueOf("copper_ore", "") * 20 * d.markup);
+    const u64 lot = static_cast<u64>(std::ceil(base * 5 * 0.7 - 1e-9));
+    const auto bought = h.act(a, net::ActionKind::VendorBuy, {vid, 0, 5, 0});
+    REQUIRE_MESSAGE(bought.ok, bought.message);
+    CHECK(h.pumpUntil(3.0, [&]
+    { return a.inventory().count("copper_ore") == copper + 100 && a.gold() == before - lot; }));
+}

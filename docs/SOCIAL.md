@@ -438,7 +438,8 @@ vendor id:
 - in towns ([TOWNS.md](TOWNS.md#districts-and-parts)): the market stalls' general store, metal
   merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers;
 - Stage 13: a **pawnbroker** in every town (a `pawn_shop` stall; in a mountain hold, the great
-  hall) and an **alchemist** in walled towns and cities (`stall_alchemist`).
+  hall), and an **alchemist** (`stall_alchemist`) and a **wholesaler** (`warehouse`) in walled
+  towns and cities.
 
 An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guard`, `priest_npc`,
 `guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
@@ -493,6 +494,7 @@ A merchant buys anything whose category is in `buys` at `sell_rate`, and anythin
 | Innkeeper | food | 0.45 | 0.3 |
 | Alchemist | herbs, potions, vials | 0.5 | 0.3 (other consumables) |
 | Pawnbroker | | | 0.2, for anything |
+| Wholesaler | | | 0.3 for raw and refined materials, rising to 0.45 for a full stack |
 | General Goods (consumables, props, misc), Outpost Trader (nearly anything), Shrine Keeper | | | 0.3, 0.3, 0.4 |
 
 **The pawn shop** buys anything at 0.2, and puts what it buys back on sale (`resale` in its
@@ -503,6 +505,14 @@ longer for sale"). Buying back a pawned thing takes it off the shelf (or keeps i
 there), and once someone buys it from the shelf it leaves its seller's buy back. The shelf is
 saved (schema v14 `vendor_resale`, with the characters) and survives a restart, less what ran
 out while the server was down; buy back lists are not saved.
+
+**The wholesaler** deals in bulk (`bulk` in its data). Selling, it pays its `sell_rate` rising
+evenly to `bulk.sell_rate` for a full stack, for the stack as sold (shift-selling one gets the
+base rate). Buying, it sells bundles of 20 to 100 and takes `step` off for each `per` units
+bought at once past the first, at most `most`: one bundle of 60 ore is 20% off, five bundles of
+20 (shift) are 30% off the lot. Listed prices include the discount for one purchase. Its deepest
+price stays above what it pays, so buying in bulk and selling back never makes gold (checked at
+load).
 
 `assets/data/vendors/<file>.json`:
 
@@ -633,4 +643,6 @@ shipped data; each specialty store's rate for its own kinds and the rest; who pa
 Sell tab's hint); `prefers` and `tags` checked at load; `VendorStock` carrying `prefers`. Milestone 2: the pawn
 shop's and alchemist's rates, the narrowed general store, `resale` checked at load; over ENet
 (port 27330) the resale shelf: its delay, price, a stale price refused, buy back and resale taking
-the thing from each other, the limit and expiry.
+the thing from each other, the limit and expiry; the shelf saved over two restarts (ports
+27331-27332). Milestone 3: the wholesaler's rate and discount curves, `bulk` checked at load;
+over ENet (port 27333) bulk selling and buying.

@@ -228,6 +228,16 @@ struct VendorDef
         u32 max = 24;
     };
     std::optional<Resale> resale;
+    // Stage 13: a wholesaler pays more for bigger stacks (sell_rate rising evenly to `sellRate` for
+    // a full stack) and sells for less in bulk: `step` off for each `per` units past the first,
+    // at most `most` (Inventory.h bulkSellRate, bulkDiscount).
+    struct Bulk
+    {
+        double sellRate = 0.0;
+        u32 per = 20;
+        double step = 0.1, most = 0.3;
+    };
+    std::optional<Bulk> bulk;
     double markup = 1.0;
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop

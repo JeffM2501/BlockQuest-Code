@@ -321,6 +321,10 @@ Packet encode(const VendorStock& m)
     w.u8v(static_cast<u8>(np));
     for (size_t i = 0; i < np; ++i) w.str(m.prefers[i].substr(0, 32));
     w.f32v(m.preferRate);
+    w.f32v(m.bulkRate); // v20: the wholesaler
+    w.u16v(m.bulkPer);
+    w.f32v(m.bulkStep);
+    w.f32v(m.bulkMost);
     return p;
 }
 
@@ -372,6 +376,13 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
     }
     m.preferRate = r->f32v();
     if (!finite(m.preferRate) || m.preferRate < 0.0f || m.preferRate > 1.0f) return std::nullopt;
+    m.bulkRate = r->f32v();
+    m.bulkPer = r->u16v();
+    m.bulkStep = r->f32v();
+    m.bulkMost = r->f32v();
+    for (const f32 f : {m.bulkRate, m.bulkStep, m.bulkMost})
+        if (!finite(f) || f < 0.0f || f > 1.0f) return std::nullopt;
+    if (m.bulkPer > 1000) return std::nullopt;
     if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f || !finite(m.repairRate) ||
         m.repairRate < 0.0f || m.repairRate > 10.0f)
         return std::nullopt;

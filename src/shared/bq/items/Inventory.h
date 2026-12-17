@@ -74,6 +74,14 @@ std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c,
     const std::vector<std::string>& prefers, double preferRate);
 // Gold for one unit at that rate: at least 1 for anything with a value.
 u32 sellPriceEach(const ItemDatabase& db, const SlotContent& c, double rate);
+// Stage 13: a wholesaler's rate for `count` of an item that stacks to `maxStack`: `rate` rising
+// evenly to `fullRate` at a full stack (never below `rate`).
+double bulkSellRate(double rate, double fullRate, u32 count, u32 maxStack);
+// Stage 13: the fraction off `units` bought at once: `step` for each `per` past the first, at most `most`.
+double bulkDiscount(u32 units, u32 per, double step, double most);
+// What a merchant pays for one of `c` (a stack: as sold whole), its bulk rate included; nothing
+// when it doesn't buy it.
+std::optional<double> vendorPays(const ItemDatabase& db, const SlotContent& c, const VendorDef& v);
 // The merchant in the data that pays most for it (bankers aside; the first of equals), and its rate.
 const VendorDef* bestMerchantFor(const ItemDatabase& db, const SlotContent& c, double* rate = nullptr);
 

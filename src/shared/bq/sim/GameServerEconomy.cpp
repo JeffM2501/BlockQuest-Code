@@ -23,6 +23,12 @@ constexpr float kVendorRange = 5.0f;
 constexpr float kVendorKeep = 7.0f;
 constexpr u32 kMaxPurchases = 99;
 
+// Stage 13: `n` purchases at `each`, less a bulk discount (at least 1 gold).
+u64 bulkTotal(u32 each, u32 n, double off)
+{
+    return std::max<u64>(1, static_cast<u64>(std::ceil(static_cast<double>(each) * n * (1.0 - off) - 1e-9)));
+}
+
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
 
@@ -224,8 +230,9 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         for (size_t i = 0; i < def->sells.size(); ++i)
         {
             const VendorEntry& e = def->sells[i];
-            st.items.push_back({ItemStack{e.item, e.variant, e.count}, vendorPrice(p, *def, e), it->second.stock[i],
-                standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)}); // Stage 11: discount and locks
+            u32 price = vendorPrice(p, *def, e); // Stage 11: the standing discount; Stage 13: a wholesaler's bulk discount for one
+            if (def->bulk) price = static_cast<u32>(std::min<u64>(bulkTotal(price, 1, bulkDiscount(e.count, def->bulk->per, def->bulk->step, def->bulk->most)), 0xFFFFFFFFull));
+            st.items.push_back({ItemStack{e.item, e.variant, e.count}, price, it->second.stock[i], standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)});
         }
         // Stage 13: a pawn shop's resale shelf, after its own stock (VendorBuy indexes past `sells`).
         for (const auto& r : it->second.resold)
@@ -236,6 +243,13 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         st.sellRate = static_cast<f32>(def->sellRate);
         st.prefers = def->prefers; // Stage 13
         st.preferRate = static_cast<f32>(def->preferRate);
+        if (def->bulk)
+        {
+            st.bulkRate = static_cast<f32>(def->bulk->sellRate);
+            st.bulkPer = static_cast<u16>(std::min<u32>(def->bulk->per, 1000));
+            st.bulkStep = static_cast<f32>(def->bulk->step);
+            st.bulkMost = static_cast<f32>(def->bulk->most);
+        }
         if (def->repairs && m_content.config.durability.enabled) st.repairRate = static_cast<f32>(m_content.config.durability.repairRate);
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
@@ -467,7 +481,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (const std::string why = standingBlocker(p, vendorFaction(m_content, *def), e.needsTier); !why.empty()) return fail(a, why);
                 if (stock >= 0 && static_cast<u32>(stock) < n) return fail(a, stock == 0 ? "Sold out" : "Only " + std::to_string(stock) + " left");
                 const u32 each = vendorPrice(p, *def, e);
-                const u64 total = static_cast<u64>(each) * n;
+                // Stage 13: a wholesaler takes its bulk discount off everything bought at once.
+                const u64 total = def->bulk ? bulkTotal(each, n, bulkDiscount(e.count * n, def->bulk->per, def->bulk->step, def->bulk->most)) :
+                                              static_cast<u64>(each) * n;
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
                 Inventory copy = p.inv;
                 if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
@@ -482,13 +498,19 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Sell something from your bag");
                 SlotContent item = p.inv.at(slot);
                 // Stage 13: a store pays its prefer_rate for its own kind of goods.
-                const auto rate = merchantRate(db, item, def->buys, def->sellRate, def->prefers, def->preferRate);
-                if (!rate) return fail(a, def->name + " doesn't buy that");
-                const u32 each = sellPriceEach(db, item, *rate);
+                // Stage 13: a wholesaler pays more for more at once (vendorPays: the stack as sold).
                 u32 n = 1;
-                if (auto* st = std::get_if<ItemStack>(&item))
+                SlotContent sold = item;
+                if (auto* st = std::get_if<ItemStack>(&sold))
                 {
                     n = a.intAt(2) > 0 ? std::min<u32>(static_cast<u32>(a.intAt(2)), st->count) : st->count;
+                    st->count = n;
+                }
+                const auto rate = vendorPays(db, sold, *def);
+                if (!rate) return fail(a, def->name + " doesn't buy that");
+                const u32 each = sellPriceEach(db, item, *rate);
+                if (auto* st = std::get_if<ItemStack>(&item))
+                {
                     if (n < st->count)
                     {
                         ItemStack keep = *st;

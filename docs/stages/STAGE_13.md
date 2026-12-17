@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 and 2 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 3 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -133,7 +133,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 |---|---|---|
 | 1 | Trade kinds and specialty stores: item `tags`, `tradeKinds`, vendor `prefers` and `prefer_rate`, "pays more" hints in the sell window | done |
 | 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
-| 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | planned |
+| 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | done |
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
 | 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
@@ -191,6 +191,30 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   over ENet (ports 27331-27332), survives two restarts: bought things stay gone, things that ran
   out while the server was down are dropped, and another shop's shelf is untouched.
   `test_towns.cpp`: every town type places a pawnbroker, and walled towns and cities an alchemist.
+
+## Milestone 3: The wholesaler
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants), [TOWNS.md](../TOWNS.md#districts-and-parts).
+
+- **Data:** vendor `bulk` (`sell_rate`, `per`, `step`, `most`); a vendor with it may not sell
+  below what it pays (markup × (1 - most) × 0.5, the deepest standing discount allowed, must
+  stay above its best rate), so buying in bulk and selling back never makes gold. The
+  `wholesaler` buys raw and refined materials at 0.3, rising evenly to 0.45 for a full stack,
+  and sells ore, coal, logs, clay, planks, linen and leather in bundles of 20 to 100, 10% off
+  per 20 past the first, at most 30%.
+- **Shared:** `bulkSellRate`, `bulkDiscount` and `vendorPays` (`Inventory.h`); `bestMerchantFor`
+  counts the stack, so the Sell tab's "pays more" hint points to the wholesaler for a full stack.
+- **Server:** the sell rate for the stack as sold; listed prices carry the discount for one
+  purchase, and `VendorBuy` takes it off everything bought at once (shift: five bundles).
+- **Protocol:** `VendorStock` gains `bulkRate`, `bulkPer`, `bulkStep` and `bulkMost` (v20).
+- **Client:** the Buy tab shows each bundle's discount and the bulk terms; the Sell tab prices
+  each stack at its bulk rate.
+- **Town part:** `warehouse` (from `barn`, for the art agent to restyle), in a quarter of
+  cities and walled towns.
+- **Tests:** `test_economy.cpp`: the rate and discount curves, the shipped wholesaler, `bulk`
+  checks at load (the no-arbitrage rule included), `VendorStock` with the bulk terms; over ENet
+  (port 27333) a whole stack sold at its bulk rate, one ore at the base rate, listed prices, and
+  five bundles bought at 30% off. `test_towns.cpp`: walled towns and cities place a wholesaler.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

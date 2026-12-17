@@ -974,6 +974,10 @@ other statuses:
 - `resale` (Stage 13, the pawn shop): `{markup = 2, after = 3600, lasts = 86400, max = 24}`:
   what players sell it goes back on sale at value × `markup`, `after` seconds later, for `lasts`
   seconds, at most `max` (1-32) at once; `sells` plus `max` is at most 48.
+- `bulk` (Stage 13, the wholesaler): `{sell_rate = the vendor's, per = 20, step = 0.1, most = 0.3}`:
+  it pays `sell_rate` rising evenly to `bulk.sell_rate` (up to 1) for a full stack, and takes
+  `step` (0-0.5) off for each `per` (1-1000) units bought at once past the first, at most `most`
+  (0-0.9). `markup × (1 - most) × 0.5` must stay above every rate it pays.
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.
