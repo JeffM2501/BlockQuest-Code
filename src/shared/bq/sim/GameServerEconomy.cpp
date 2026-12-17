@@ -140,18 +140,33 @@ void GameServer::closeTrade(Player& p, const std::string& why)
 
 // ---- vendors ----------------------------------------------------------------------------------
 
-void GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw)
+net::NetId GameServer::spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw)
 {
     const VendorDef* v = m_content.items.vendor(vendorId);
     const CreatureDef* def = v ? m_content.combat.creature(v->creature) : nullptr;
-    if (!def) return;
+    if (!def) return 0;
     const net::NetId id = spawnCreatureAt(r, *def, at, yaw, -1);
-    if (!id) return;
+    if (!id) return 0;
     if (Combatant* c = combatantOf(id)) c->npc = true;
     VendorNpc n{vendorId, {}, m_now};
     for (const auto& e : v->sells) n.stock.push_back(e.stock);
     m_vendors[id] = std::move(n);
     BQ_LOG_INFO("server", "{} at {:.0f}, {:.0f}, {:.0f}", v->name, at.x, at.y, at.z);
+    return id;
+}
+
+net::NetId GameServer::debugSpawnVendor(const std::string& vendorId, glm::vec2 xz)
+{
+    return spawnVendor(realm(kOverworld), vendorId, {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
+}
+
+void GameServer::dropResale(u64 key)
+{
+    if (!key) return;
+    for (auto& [_, v] : m_vendors) std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
+    { return r.key == key; });
+    for (auto& [_, p] : m_players) std::erase_if(p.buyback, [&](const Player::Buyback& b)
+    { return b.resale == key; });
 }
 
 // Stage 9: dying wears every equipped piece; a piece that reaches 0 breaks and stops counting
@@ -189,6 +204,9 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
             st.items.push_back({ItemStack{e.item, e.variant, e.count}, vendorPrice(p, *def, e), it->second.stock[i],
                 standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)}); // Stage 11: discount and locks
         }
+        // Stage 13: a pawn shop's resale shelf, after its own stock (VendorBuy indexes past `sells`).
+        for (const auto& r : it->second.resold)
+            if (r.from <= m_now && m_now < r.until && st.items.size() < net::kMaxVendorItems) st.items.push_back({r.item, r.price, 1, ""});
         st.discount = static_cast<u8>(std::lround(discountFor(p, vendorFaction(m_content, *def)) * 100.0));
         for (const auto& b : p.buyback) st.buyback.push_back({b.item, b.price});
         st.buys = def->buys;
@@ -398,6 +416,28 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             {
                 const int idx = a.intAt(1, -1);
                 const u32 n = static_cast<u32>(std::clamp(a.intAt(2, 1), 1, static_cast<int>(kMaxPurchases)));
+                if (idx >= 0 && static_cast<size_t>(idx) >= def->sells.size())
+                { // Stage 13: from the resale shelf, as listed (the 4th int is the price the buyer saw)
+                    std::vector<VendorNpc::Resold*> shelf;
+                    for (auto& r : vit->second.resold)
+                        if (r.from <= m_now && m_now < r.until) shelf.push_back(&r);
+                    const size_t j = static_cast<size_t>(idx) - def->sells.size();
+                    if (j >= shelf.size() || static_cast<i64>(shelf[j]->price) != static_cast<i64>(a.intAt(3, -1))) return fail(a, "That's no longer for sale");
+                    const VendorNpc::Resold r = *shelf[j];
+                    if (p.gold < r.price) return fail(a, std::format("You need {} gold", r.price));
+                    Inventory copy = p.inv;
+                    if (!addAll(copy, {r.item}, db)) return fail(a, "Not enough bag space");
+                    p.inv = std::move(copy);
+                    p.inv.markAllDirty();
+                    takeGold(p, r.price);
+                    dropResale(r.key);
+                    const auto* st = std::get_if<ItemStack>(&r.item);
+                    const std::string what = st ? std::format("{} x {}", st->count, db.displayName(st->item, st->variant)) :
+                                                  gearName(std::get<GearInstance>(r.item), db);
+                    result = std::format("Bought {} for {} gold", what, r.price);
+                    sendVendorStock(p, vid);
+                    return done(a, result);
+                }
                 if (idx < 0 || static_cast<size_t>(idx) >= def->sells.size()) return fail(a, "Not for sale");
                 const VendorEntry& e = def->sells[static_cast<size_t>(idx)];
                 i32& stock = vit->second.stock[static_cast<size_t>(idx)];
@@ -444,7 +484,24 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 }
                 const u64 total = static_cast<u64>(each) * n;
                 giveGold(p, total);
-                p.buyback.push_back({item, static_cast<u32>(std::min<u64>(total, 0xFFFFFFFFull))});
+                u64 resale = 0;
+                if (def->resale)
+                { // Stage 13: the pawn shop puts it on its shelf later, at a markup
+                    const auto& rs = *def->resale;
+                    auto& shelf = vit->second.resold;
+                    resale = m_nextResale++;
+                    const double price = std::ceil(static_cast<double>(itemValue(db, item)) * n * rs.markup);
+                    shelf.push_back({resale, item, static_cast<u32>(std::clamp(price, 1.0, 2.0e9)), m_now + rs.after, m_now + rs.after + rs.lasts});
+                    while (shelf.size() > rs.max)
+                    {
+                        const u64 old = shelf.front().key;
+                        shelf.erase(shelf.begin());
+                        for (auto& [_, o] : m_players)
+                            for (auto& b : o.buyback)
+                                if (b.resale == old) b.resale = 0; // gone from the shelf: buying it back is all that's left
+                    }
+                }
+                p.buyback.push_back({item, static_cast<u32>(std::min<u64>(total, 0xFFFFFFFFull)), resale});
                 if (p.buyback.size() > net::kMaxBuyback) p.buyback.erase(p.buyback.begin());
                 result = std::format("Sold for {} gold", total);
             }
@@ -497,6 +554,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 p.inv.markAllDirty();
                 takeGold(p, b.price);
                 p.buyback.erase(p.buyback.begin() + idx);
+                dropResale(b.resale); // Stage 13: off the pawn shop's shelf too
                 result = "Bought back";
             }
             sendVendorStock(p, vid);
@@ -569,6 +627,16 @@ void GameServer::tickEconomy(double now)
         v.restockedAt = now;
         for (size_t i = 0; i < def->sells.size() && i < v.stock.size(); ++i) v.stock[i] = def->sells[i].stock;
     }
+    // Stage 13: unsold resale stock goes (the shop keeps it; its seller's buy back still works).
+    for (auto& [_, v] : m_vendors)
+        std::erase_if(v.resold, [&](const VendorNpc::Resold& r)
+        {
+            if (now < r.until) return false;
+            for (auto& [__, p] : m_players)
+                for (auto& b : p.buyback)
+                    if (b.resale == r.key) b.resale = 0;
+            return true;
+        });
 }
 
 } // namespace bq::sim

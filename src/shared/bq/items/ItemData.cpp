@@ -474,6 +474,21 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             for (const auto& c : v.value("buys", json::array())) d.buys.push_back(c.get<std::string>());
             for (const auto& c : v.value("prefers", json::array())) d.prefers.push_back(c.get<std::string>());
             d.preferRate = v.value("prefer_rate", d.prefers.empty() ? 0.0 : d.sellRate);
+            if (v.contains("resale"))
+            {
+                const json r = v["resale"].is_object() ? v["resale"] : json{{"max", 0}};
+                VendorDef::Resale rs;
+                rs.markup = r.value("markup", rs.markup);
+                rs.after = r.value("after", rs.after);
+                rs.lasts = r.value("lasts", rs.lasts);
+                rs.max = r.value("max", rs.max);
+                if (rs.markup < 1.0 || rs.after < 0.0 || rs.lasts <= 0.0 || rs.max == 0 || rs.max > 32)
+                {
+                    err("vendor " + d.id + ": resale needs markup >= 1, after >= 0, lasts > 0 and max 1..32");
+                    continue;
+                }
+                d.resale = rs;
+            }
             for (const auto& e : v.value("sells", json::array()))
             {
                 VendorEntry ve;
@@ -485,10 +500,10 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 ve.needsTier = e.value("requires", std::string());
                 d.sells.push_back(std::move(ve));
             }
-            if (d.creature.empty() || d.sells.size() > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0 || d.preferRate < 0.0 ||
+            if (d.creature.empty() || d.sells.size() + (d.resale ? d.resale->max : 0) > 48 || d.sellRate < 0.0 || d.sellRate > 1.0 || d.markup <= 0.0 || d.preferRate < 0.0 ||
                 d.preferRate > 1.0 || d.prefers.size() > 16)
             {
-                err("vendor " + d.id + ": needs a creature, at most 48 items, sell_rate and prefer_rate 0..1, at most 16 prefers and markup > 0");
+                err("vendor " + d.id + ": needs a creature, at most 48 items (resale max included), sell_rate and prefer_rate 0..1, at most 16 prefers and markup > 0");
                 continue;
             }
             if (d.bank && (!d.sells.empty() || !d.buys.empty()))

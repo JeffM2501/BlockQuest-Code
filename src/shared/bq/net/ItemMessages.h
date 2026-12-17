@@ -71,7 +71,7 @@ enum class ActionKind : u8
     TradeAccept = 63,   // lock in the current offers
     TradeCancel = 64,
     VendorOpen = 70,    // ints: vendor entity id
-    VendorBuy = 71,     // ints: vendor entity, stock index, count
+    VendorBuy = 71,     // ints: vendor entity, stock index, count, price seen (Stage 13: checked on resale items)
     VendorSell = 72,    // ints: vendor entity, bag slot, count (0 = all)
     VendorBuyback = 73, // ints: vendor entity, buyback index
     VendorRepair = 74,  // ints: vendor entity (one that repairs), gear ref (-1 = everything worn and in the bag) (v16)

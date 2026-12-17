@@ -215,6 +215,8 @@ public:
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    // Stage 13 tests: a merchant standing on the ground at (x, z) in the overworld; 0 if the id is unknown.
+    net::NetId debugSpawnVendor(const std::string& vendorId, glm::vec2 xz);
     const std::map<i64, persist::CompanyRecord>& companies() const { return m_companies; } // tests (Stage 12)
     // Stage 12 milestone 9: company hall rent falls due (unix seconds; tests pass a later time). A
     // company whose purse can't pay loses its hall. The server runs it every minute.
@@ -431,7 +433,7 @@ private:
             std::vector<MapCell> newCells;
             std::vector<TownKey> newTowns;
         } map;                        // Stage 10 (GameServerMap.cpp)
-        struct Buyback { SlotContent item; u32 price = 0; };
+        struct Buyback { SlotContent item; u32 price = 0; u64 resale = 0; }; // resale: the pawn shop's resale entry for it (Stage 13)
         std::vector<Buyback> buyback; // newest last, at most kMaxBuyback
         bool goldDirty = false;
         // Quests (GameServerQuests.cpp; docs/QUESTS.md).
@@ -575,7 +577,7 @@ private:
     void tickExploration(double now);  // Stage 10 (GameServerMap.cpp): reveal cells, visit towns, send MapState
     void sendFullMap(Player& p);
     void tickEconomy(double now);
-    void spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
+    net::NetId spawnVendor(Realm& r, const std::string& vendorId, const glm::vec3& at, float yaw);
     // Quests (GameServerQuests.cpp; docs/QUESTS.md).
     net::ActionResult runQuestAction(Player& p, const net::PlayerAction& a);
     // UseBlock on a block quests care about: the dialog / use objective. Nullopt: not a quest block.
@@ -932,7 +934,24 @@ private:
     static constexpr double kOfflinePartyKeep = 300.0;   // a disconnected member keeps their slot this long
     static constexpr double kRestoredPartyKeep = 1800.0; // after a restart, everyone gets this long to come back
     double m_lastPartyRefresh = 0.0;
-    struct VendorNpc { std::string vendor; std::vector<i32> stock; double restockedAt = 0.0; }; // stock left per item (-1 unlimited)
+    struct VendorNpc
+    {
+        std::string vendor;
+        std::vector<i32> stock; // left per item (-1 unlimited)
+        double restockedAt = 0.0;
+        // Stage 13: a pawn shop's resale stock (VendorDef::resale): what players sold it, on sale
+        // from `from` until `until`, oldest first. Kept in memory: a restart clears it.
+        struct Resold
+        {
+            u64 key = 0;
+            SlotContent item;
+            u32 price = 0;
+            double from = 0.0, until = 0.0;
+        };
+        std::vector<Resold> resold;
+    };
+    u64 m_nextResale = 1;
+    void dropResale(u64 key); // a bought-back thing leaves the shelf; a resold one leaves its seller's buy back
     bool m_devVendorsPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile

@@ -220,6 +220,14 @@ struct VendorDef
     // their category isn't in `buys` (a tailor: cloth and hide, leather armour too).
     std::vector<std::string> prefers;
     double preferRate = 0.0;
+    // Stage 13: a pawn shop puts what players sell it back on sale, at value x markup, `after`
+    // seconds later, for `lasts` seconds; at most `max` things at once (the oldest go first).
+    struct Resale
+    {
+        double markup = 2.0, after = 3600.0, lasts = 86400.0;
+        u32 max = 24;
+    };
+    std::optional<Resale> resale;
     double markup = 1.0;
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop

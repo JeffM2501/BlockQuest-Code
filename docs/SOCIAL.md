@@ -436,7 +436,9 @@ vendor id:
 - the outpost's trader;
 - the shrine's keeper;
 - in towns ([TOWNS.md](TOWNS.md#districts-and-parts)): the market stalls' general store, metal
-  merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers.
+  merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers;
+- Stage 13: a **pawnbroker** in every town (a `pawn_shop` stall; in a mountain hold, the great
+  hall) and an **alchemist** in walled towns and cities (`stall_alchemist`).
 
 An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guard`, `priest_npc`,
 `guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
@@ -489,7 +491,17 @@ A merchant buys anything whose category is in `buys` at `sell_rate`, and anythin
 | Master Carpenter | wood | 0.5 | 0.35 |
 | Master Enchanter | runes | 0.5 | 0.4 |
 | Innkeeper | food | 0.45 | 0.3 |
-| General Goods, Outpost Trader, Shrine Keeper | | | 0.35, 0.3, 0.4 |
+| Alchemist | herbs, potions, vials | 0.5 | 0.3 (other consumables) |
+| Pawnbroker | | | 0.2, for anything |
+| General Goods (consumables, props, misc), Outpost Trader (nearly anything), Shrine Keeper | | | 0.3, 0.3, 0.4 |
+
+**The pawn shop** buys anything at 0.2, and puts what it buys back on sale (`resale` in its
+data): an hour after the sale, for a day, at the item's value × 2, at most 24 things (the oldest
+go first). Resale stock shows in the Buy tab after the shop's own, one of each. The buyer's
+`VendorBuy` carries the price they saw, so a shelf that changed under them refuses ("That's no
+longer for sale"). Buying back a pawned thing takes it off the shelf (or keeps it from getting
+there), and once someone buys it from the shelf it leaves its seller's buy back. The shelf is
+kept in memory: a server restart empties it.
 
 `assets/data/vendors/<file>.json`:
 
@@ -617,4 +629,7 @@ works); `test_towns.cpp` finds one mailbox near the arrival spot in every town t
 
 `test_economy.cpp` (Stage 13): milestone 1, the trade kinds of gear, parts and stacks with the
 shipped data; each specialty store's rate for its own kinds and the rest; who pays most (the
-Sell tab's hint); `prefers` and `tags` checked at load; `VendorStock` carrying `prefers`.
+Sell tab's hint); `prefers` and `tags` checked at load; `VendorStock` carrying `prefers`. Milestone 2: the pawn
+shop's and alchemist's rates, the narrowed general store, `resale` checked at load; over ENet
+(port 27330) the resale shelf: its delay, price, a stale price refused, buy back and resale taking
+the thing from each other, the limit and expiry.

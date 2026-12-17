@@ -500,8 +500,9 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         for (size_t i = 0; i < v.items.size(); ++i)
                         {
                             const auto& it = v.items[i];
-                            auto b = uih::button("Buy", [this, vid, i]
-                            { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) ? 5 : 1}); }, "tab");
+                            // The price as shown goes too: the pawn shop's resale shelf (Stage 13) can change under you.
+                            auto b = uih::button("Buy", [this, vid, i, price = it.price]
+                            { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) ? 5 : 1, static_cast<i32>(price)}); }, "tab");
                             b->enabled = have >= it.price && it.stock != 0 && it.locked.empty();
                             if (!it.locked.empty()) b->tooltip = it.locked; // Stage 11: a standing tier first
                             std::string extra = it.stock >= 0 ? std::format("{} left", it.stock) : "";

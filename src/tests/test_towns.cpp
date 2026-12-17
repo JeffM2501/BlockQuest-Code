@@ -925,3 +925,33 @@ TEST_CASE("towns: walled towns have a company hall and cities two, each with a H
     CHECK(clerks == 1);
     CHECK(content().blockRegistry.find("company_vault").has_value());
 }
+
+TEST_CASE("towns: every town has a pawnbroker, and walled towns and cities an alchemist (Stage 13 milestone 2)")
+{
+    for (const auto& def : content().worldgen.towns.towns())
+    {
+        CAPTURE(def.id);
+        const bool alchemist = def.id == "walled_town" || def.id == "city";
+        int towns = 0;
+        for (u64 seed : {11ull, 12ull, 13ull})
+        {
+            OneTownWorld w(def.id, seed);
+            for (const auto& plan : w.nearest(2))
+            {
+                if (!plan->ok()) continue;
+                ++towns;
+                std::map<std::string, int> merchants;
+                for (const auto& p : plan->parts)
+                    if (p.stamp)
+                        for (const auto& m : p.stamp->meta.markers)
+                            if (m.type == StampMarkerType::NpcAnchor) ++merchants[m.tag];
+                CAPTURE(plan->site.centerX);
+                CAPTURE(plan->site.centerZ);
+                CHECK(merchants["pawnbroker"] >= 1);
+                if (alchemist) CHECK(merchants["alchemist"] >= 1);
+                CHECK(merchants["general_store"] >= 1);
+            }
+        }
+        CHECK(towns >= 2);
+    }
+}

@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestone 1 is done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 and 2 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -131,7 +131,7 @@ The server log and CSV gain gold made and gold sunk per hour, so a balance probl
 | # | Milestone | State |
 |---|---|---|
 | 1 | Trade kinds and specialty stores: item `tags`, `tradeKinds`, vendor `prefers` and `prefer_rate`, "pays more" hints in the sell window | done |
-| 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | planned |
+| 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
 | 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | planned |
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
 | 5 | The market on the server: schema v14 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
@@ -163,6 +163,28 @@ The server log and CSV gain gold made and gold sunk per hour, so a balance probl
   until the pawn shop opens.
 - **Tests:** `test_economy.cpp` (new): trade kinds, every store's rates, who pays most, load
   checks, the `VendorStock` round trip.
+
+## Milestone 2: The pawn shop and the alchemist
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants), [TOWNS.md](../TOWNS.md#districts-and-parts).
+
+- **Data:** the `pawnbroker` (buys anything at 0.2; sells lanterns, campfire kits and bandages;
+  `resale`) and the `alchemist` (herbs, potions and vials at 0.5; sells potions, vials,
+  wildflowers, the two potion recipes and the alchemy table). The general store now buys only
+  consumables, props and misc, at 0.3.
+- **Town parts:** `pawn_shop` (from `stall_general`, blue cloth) and `stall_alchemist` (from
+  `stall_jeweler`, green cloth), for the art agent to restyle. Cities swap their second general
+  store and jeweler for them; snow villages add a pawn shop round the square; walled and desert
+  towns, whose squares are full, place them in a quarter; the mountain hold's great hall gains a
+  pawnbroker anchor.
+- **Server:** the resale shelf per pawn shop (in memory), listed after the shop's stock;
+  `VendorBuy` checks the price the buyer saw; buying back takes a thing off the shelf, and a
+  resold thing leaves its seller's buy back.
+- **Tests:** `test_economy.cpp`: the new rates and the narrowed general store, resale checks at
+  load; over ENet (port 27330) a test pawn shop with quick timings: the delay, the price, a stale
+  price refused, a sale taking it from the seller's buy back, a buy back before the shelf, the
+  limit, expiry. `test_towns.cpp`: every town type places a pawnbroker, and walled towns and
+  cities an alchemist.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

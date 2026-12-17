@@ -187,7 +187,8 @@ See SOCIAL.md. `CharacterState` (46) gains a trailing `u64 gold`.
 - parties: 50 `PartyInvite`, 51 `PartyRespond`, 52 `PartyLeave`, 53 `PartyKick`, 54 `PartyPromote`;
 - trade: 60 `TradeRequest`, 61 `TradeRespond`, 62 `TradeOffer` (ints: gold, then (bag slot, count) pairs, count 0 = the whole stack; v9), 63
   `TradeAccept`, 64 `TradeCancel`;
-- vendors: 70 `VendorOpen`, 71 `VendorBuy`, 72 `VendorSell`, 73 `VendorBuyback`;
+- vendors: 70 `VendorOpen`, 71 `VendorBuy` (vendor, stock index, count, the price seen: v20
+  checks it for a pawn shop's resale stock, listed after its own), 72 `VendorSell`, 73 `VendorBuyback`;
 - duels: 80 `DuelRequest`, 81 `DuelRespond`, 82 `DuelForfeit`.
 
 `JoinInstance` (47) now works for party members on any server.

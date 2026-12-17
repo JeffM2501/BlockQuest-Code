@@ -971,6 +971,9 @@ other statuses:
   outside `buys`: a category, `weapon`, `armour`, `tool`, `jewellery`, a material category
   (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`) or an item tag; at most 16
   ([SOCIAL.md](SOCIAL.md#merchants)).
+- `resale` (Stage 13, the pawn shop): `{markup = 2, after = 3600, lasts = 86400, max = 24}`:
+  what players sell it goes back on sale at value × `markup`, `after` seconds later, for `lasts`
+  seconds, at most `max` (1-32) at once; `sells` plus `max` is at most 48.
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.
