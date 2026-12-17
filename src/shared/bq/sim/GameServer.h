@@ -26,6 +26,7 @@
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <array>
+#include <deque>
 #include <entt/entt.hpp>
 
 #include <filesystem>
@@ -176,6 +177,11 @@ public:
     bool persistent() const { return m_io != nullptr; }
     // Stage 12 mail (tests): every letter is this much older; then the expiry sweep runs.
     void ageMail(i64 seconds);
+    // Stage 13 the market (tests): every listing by id; every listing this much older, then the
+    // expiry sweep; the newest sales of a market key (marketKey), oldest first.
+    const std::map<i64, persist::ListingRecord>& listings() const { return m_listings; }
+    void ageMarket(i64 seconds);
+    std::vector<persist::SaleRecord> recentSales(const std::string& key) const;
     // Stage 12 companies (tests): a player's company name ("" = none).
     std::string companyNameOf(net::NetId player) const;
 
@@ -396,6 +402,11 @@ private:
             bool dirty = false;
         } duel;
         net::NetId vendorOpen = 0;    // the vendor whose window is open
+        // Stage 13 (GameServerMarket.cpp): the Broker whose market window is open, and what it shows.
+        net::NetId marketOpen = 0;
+        u8 marketView = 0; // net::MarketState::view
+        std::string marketQuery;
+        u16 marketPage = 0;
         Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
         net::NetId bankOpen = 0;      // the banker whose bank window is open
         net::NetId caravanOpen = 0;   // Stage 10: the Caravan Master whose travel window is open
@@ -525,6 +536,14 @@ private:
     size_t inboxSize(std::string_view account) const;
     bool ignoresAccount(const std::string& account, const std::string& other); // online or not
     void sweepMail(); // unclaimed letters go back after 30 days; returned ones are deleted
+    // Stage 13 the market (GameServerMarket.cpp; docs/SOCIAL.md#the-market).
+    net::ActionResult runMarketAction(Player& p, const net::PlayerAction& a);
+    void sendMarketState(Player& p);
+    void closeMarket(Player& p); // its window, if open
+    void sweepMarket();          // listings past their time go back to their sellers by mail
+    void tickMarket(double now); // the sweep, and windows left behind
+    // A system letter from "The Broker" (gold split over letters at the mail's limit).
+    void marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items);
     // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
     net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
     persist::CompanyRecord* companyOf(std::string_view account);
@@ -904,6 +923,13 @@ private:
     i64 m_nextCompanyId = 1;
     double m_mailSweepAt = 0.0;
     double m_rentSweepAt = 0.0;
+    // Stage 13 the market: every listing by id, the newest sales per market key, and the changes
+    // waiting for the next character flush (written with it in one transaction).
+    std::map<i64, persist::ListingRecord> m_listings;
+    std::unordered_map<std::string, std::deque<persist::SaleRecord>> m_sales;
+    persist::MarketChanges m_marketOps;
+    i64 m_nextListingId = 1;
+    double m_marketSweepAt = 0.0;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

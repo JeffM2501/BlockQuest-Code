@@ -33,6 +33,9 @@ inline constexpr size_t kMailItemsMax = 6;     // and this many attachments (sta
 inline constexpr size_t kInboxMax = 50;        // letters in one mailbox
 inline constexpr u32 kMailPostage = 2;         // gold a letter ...
 inline constexpr u32 kMailPostagePerItem = 1;  // ... plus this per attachment
+// Stage 13 the market (docs/SOCIAL.md#the-market).
+inline constexpr size_t kMarketPageRows = 50; // rows in one MarketState page
+inline constexpr size_t kMarketQueryMax = 64; // bytes of a search
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */ };
 const char* nameOf(ChatChannel c);
@@ -266,6 +269,33 @@ struct VendorStock
     u8 payBonus = 0; // v20: percent of value added to what it pays, for this player's standing (0..50; the Artificer)
 };
 
+// S->C (reliable; v20): the market at the Broker you have open (Stage 13). `view` 0 is your own
+// listings (every one), 1 a search: listings whose item name holds `query`, cheapest each first,
+// page `page` of `total` matches. Also the terms: what listing costs and what a sale keeps back.
+struct MarketRow
+{
+    u32 id = 0;
+    SlotContent item;
+    u32 price = 0;       // for the lot
+    std::string seller;  // display name
+    u32 secondsLeft = 0; // until it runs out
+    bool mine = false;
+};
+struct MarketState
+{
+    NetId broker = 0; // 0 = closed
+    u8 view = 0;
+    std::string query;
+    u16 page = 0;
+    u32 total = 0;
+    std::vector<MarketRow> rows; // <= kMarketPageRows
+    u8 yours = 0, maxListings = 0; // how many you have listed, of how many allowed
+    f32 feePerDay = 0.0f, cut = 0.0f;
+    u32 feeMin = 0;
+    std::vector<u8> days; // the durations offered (1-8)
+    u8 defaultDays = 0;
+};
+
 // S->C (reliable): your duel.
 enum class DuelPhase : u8 { None = 0, Incoming = 1, Outgoing = 2, Countdown = 3, Active = 4 };
 struct DuelState
@@ -300,6 +330,7 @@ Packet encode(const MailState& m);
 Packet encode(const CompanyState& m);
 Packet encode(const CompanyInvite& m);
 Packet encode(const CompanyVault& m);
+Packet encode(const MarketState& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -316,6 +347,7 @@ std::optional<MailState> decodeMailState(std::span<const u8> p);
 std::optional<CompanyState> decodeCompanyState(std::span<const u8> p);
 std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
 std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
+std::optional<MarketState> decodeMarketState(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

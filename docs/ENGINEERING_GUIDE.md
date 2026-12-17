@@ -984,6 +984,8 @@ other statuses:
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.
+- `broker`: `true` makes it a Broker (Stage 13). Talking to it opens the market
+  ([SOCIAL.md](SOCIAL.md#the-market)), so it sells, buys and prefers nothing and isn't a banker.
 
 To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id as its tag.
 `--dev-vendors` puts every merchant at spawn. Prices and trading are covered in
@@ -1162,6 +1164,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `rumors` | | `cooldown_seconds` 180 (0–3600), `range` 8 (1–32 m): how often and how near a player overhears a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
 | `artificer` | | `voucher` `artificer_voucher`: the item an Artificer takes for one piece of rolled gear ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
+| `market` | | Stage 13: `fee_per_day` 0.01 (0–0.2 of the price a day), `fee_min` 1 (0–1000 gold), `cut` 0.05 (0–0.5), `days` [1, 3, 7] (1–8 durations, 1–30 days each), `default_days` 3 (one of `days`), `max_listings` 20 (1–200 per character), `max_price` 10000000 (1–1000000000 gold) ([SOCIAL.md](SOCIAL.md#the-market)) |
 | `companies` | | `charter_cost` 100 (0–1000000 gold), `max_members` 100 (2–500), `hall_down` 500 and `hall_rent` 100 (0–1000000 gold), `rent_days` 7 (1–90; [SOCIAL.md](SOCIAL.md#company-halls)), `vault_tabs` 2 (1–4; [SOCIAL.md](SOCIAL.md#the-company-vault)), `ranks`: what `officer`, `member` and `initiate` may do (`invite`, `kick`, `promote`, `motd`, `notes`, `hall`, `withdraw_gold`, `withdraw_items`; -1 = no limit); the leader may do everything ([SOCIAL.md](SOCIAL.md#ranks-and-permissions)) |
 | `bounties` | | `rotation_minutes` 24 (1–10080; real minutes per rotation, one game day), `min` 3, `max` 5 (1–12): how many contracts each bounty board posts each rotation ([QUESTS.md](QUESTS.md#bounty-contracts)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |

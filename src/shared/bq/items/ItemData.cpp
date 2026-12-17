@@ -469,6 +469,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.bank = v.value("bank", false);
             d.repairs = v.value("repairs", false);
             d.standingPays = v.value("standing_pays", false);
+            d.broker = v.value("broker", false);
             d.markup = v.value("markup", d.markup);
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
@@ -533,6 +534,11 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (d.bank && (!d.sells.empty() || !d.buys.empty()))
             {
                 err("vendor " + d.id + ": a banker (\"bank\": true) sells and buys nothing");
+                continue;
+            }
+            if (d.broker && (d.bank || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
+            {
+                err("vendor " + d.id + ": a Broker (\"broker\": true) sells and buys nothing itself, and isn't a banker");
                 continue;
             }
             m_vendors.push_back(std::move(d));

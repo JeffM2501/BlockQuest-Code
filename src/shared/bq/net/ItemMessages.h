@@ -135,6 +135,14 @@ enum class ActionKind : u8
     CompanyVaultClose = 155,
     SetNoAggro = 151,     // Dev: ints: 1 on / 0 off (omit to toggle): hostile mobs ignore players
     DevGold = 156,        // Dev: ints: gold to add to your purse (Stage 12 play test: charters, halls, postage)
+    // Stage 13 the market (v20; docs/SOCIAL.md#the-market). ints[0] is always a Broker's entity id
+    // within reach; the answer to all but MarketClose is a MarketState.
+    MarketOpen = 157,   // your listings
+    MarketSearch = 158, // ints: page (from 0); strs: part of an item's name ("" = everything)
+    MarketList = 159,   // ints: bag slot, count (0 = the whole stack), price for the lot, days (one of game.json market.days)
+    MarketCancel = 160, // ints: listing id: back to your bag, or by mail when it doesn't fit; the fee isn't refunded
+    MarketBuy = 161,    // ints: listing id, the price you saw: to your bag, or by mail when it doesn't fit
+    MarketClose = 162,
 };
 const char* nameOf(ActionKind k);
 

@@ -115,6 +115,18 @@ void GameServer::openDatabase()
     for (auto& s : persist::store::loadShelves(*m_dbRead)) // Stage 13: each goes back to its shop as it spawns
         m_savedShelves[s.place] = std::move(s.items);
     if (!m_savedShelves.empty()) BQ_LOG_INFO("server", "{} pawn shop shel{} restored", m_savedShelves.size(), m_savedShelves.size() == 1 ? "f" : "ves");
+    for (auto& l : persist::store::loadListings(*m_dbRead)) // Stage 13: the market
+    {
+        m_nextListingId = std::max(m_nextListingId, l.id + 1);
+        m_listings[l.id] = std::move(l);
+    }
+    for (auto& s : persist::store::loadSales(*m_dbRead))
+    {
+        auto& kept = m_sales[s.key];
+        kept.push_back(std::move(s));
+        while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
+    }
+    if (!m_listings.empty()) BQ_LOG_INFO("server", "{} market listing(s) restored", m_listings.size());
     u64 next = persist::store::maxGearUid(*m_dbRead) + 1;
     if (auto m = persist::store::meta(*m_dbRead, "next_gear_uid")) next = std::max<u64>(next, std::strtoull(m->c_str(), nullptr, 10));
     m_nextGearUid = std::max(m_nextGearUid, next);
@@ -446,15 +458,18 @@ void GameServer::flushCharacters(bool all)
         }
         m_shelvesDirty.clear();
     }
+    persist::MarketChanges market = std::move(m_marketOps); // and the market (Stage 13)
+    m_marketOps = {};
     if (!m_io) return;
     const u64 uid = m_nextGearUid;
-    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty() && uid == m_gearUidSaved) return;
+    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty() && market.empty() && uid == m_gearUidSaved) return;
     m_gearUidSaved = uid;
-    m_io->post([rows = std::move(rows), mail = std::move(mail), companies = std::move(companies), shelves = std::move(shelves), uid](persist::Database& db)
+    m_io->post([rows = std::move(rows), mail = std::move(mail), companies = std::move(companies), shelves = std::move(shelves), market = std::move(market),
+                   uid](persist::Database& db)
     {
-        if (!persist::store::saveCharacters(db, rows, mail, companies, shelves))
+        if (!persist::store::saveCharacters(db, rows, mail, companies, shelves, market))
             BQ_LOG_ERROR("db", "saving {} character(s), {} mail, {} company change(s) and {} shel{} failed", rows.size(), mail.size(), companies.size(),
-                         shelves.size(), shelves.size() == 1 ? "f" : "ves");
+                shelves.size(), shelves.size() == 1 ? "f" : "ves");
         persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
     });
 }

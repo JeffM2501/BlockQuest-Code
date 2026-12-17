@@ -825,3 +825,311 @@ TEST_CASE("economy: selling to the Artificer, by standing (Stage 13 milestone 4,
     CHECK(h.pumpUntil(3.0, [&]
     { return a.gold() == static_cast<u64>(neutral) + exalted; }));
 }
+
+// ---- Stage 13 milestone 5: the market on the server ------------------------------------------
+
+namespace
+{
+
+const char* kBrokerJson = R"({ "vendors": [ { "id": "test_broker", "name": "Broker", "creature": "merchant_npc", "broker": true } ] })";
+
+// Does the bot's mailbox hold a letter whose subject starts with `subject`? Its gold, if so.
+std::optional<u32> letter(const sim::BotClient& b, const std::string& subject)
+{
+    for (const auto& l : b.mail().letters)
+        if (l.subject.rfind(subject, 0) == 0) return l.gold;
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("economy: the market's store, terms and messages (Stage 13 milestone 5, schema v15)")
+{
+    // The store: listings with stacks and gear round trip; erased ones go; sales keep the newest 20
+    // per item; gear in the market counts for the next gear uid.
+    {
+        persist::Database db;
+        REQUIRE(db.open(":memory:"));
+        REQUIRE(persist::store::migrate(db));
+        CHECK(db.userVersion() == 15);
+        GearInstance sword;
+        sword.uid = 7712;
+        sword.gear = "sword";
+        sword.affixes = {"swift"};
+        persist::MarketChanges ch;
+        ch.listings.push_back({false, {4, "alice", "Alice", 0, "", ItemStack{"hide", "", 12}, 30, 1, 1000, 260200}});
+        ch.listings.push_back({false, {9, "bob", "Bob", 0, "", sword, 900, 27, 1100, 605900}});
+        for (int i = 0; i < 25; ++i) ch.sales.push_back({"hide", 3, static_cast<u64>(10 + i), 2000 + i, 0});
+        ch.sales.push_back({"sword", 1, 850, 3000, 0});
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, {}, ch));
+        CHECK(persist::store::maxGearUid(db) >= 7712);
+        auto ls = persist::store::loadListings(db);
+        REQUIRE(ls.size() == 2);
+        CHECK(ls[0].id == 4);
+        CHECK(ls[0].seller == "alice");
+        CHECK(std::get<ItemStack>(ls[0].item) == ItemStack{"hide", "", 12});
+        CHECK(ls[0].price == 30);
+        CHECK(ls[0].fee == 1);
+        CHECK(ls[0].expires == 260200);
+        const auto& g = std::get<GearInstance>(ls[1].item);
+        CHECK(g.uid == 7712);
+        CHECK(g.affixes == std::vector<std::string>{"swift"});
+        const auto sales = persist::store::loadSales(db);
+        CHECK(std::count_if(sales.begin(), sales.end(), [](const auto& s)
+        { return s.key == "hide"; }) == 20);
+        CHECK(std::find_if(sales.begin(), sales.end(), [](const auto& s)
+        { return s.key == "hide"; })
+                  ->price == 15); // the oldest 5 went
+        persist::MarketChanges gone;
+        gone.listings.push_back({true, ls[0]});
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, {}, gone));
+        CHECK(persist::store::loadListings(db).size() == 1);
+    }
+
+    // game.json "market": the defaults, and what is refused.
+    {
+        const auto cfg = parseGameConfig("{}");
+        REQUIRE(cfg);
+        CHECK(cfg->market.feePerDay == doctest::Approx(0.01));
+        CHECK(cfg->market.cut == doctest::Approx(0.05));
+        CHECK(cfg->market.days == std::vector<int>{1, 3, 7});
+        CHECK(cfg->market.defaultDays == 3);
+        CHECK(cfg->market.maxListings == 20);
+        CHECK(cfg->market.maxPrice == 10000000);
+        const auto set = parseGameConfig(R"({ "market": { "cut": 0.1, "days": [2, 5], "default_days": 5, "max_listings": 4 } })");
+        REQUIRE(set);
+        CHECK(set->market.days == std::vector<int>{2, 5});
+        CHECK(set->market.maxListings == 4);
+        for (const char* bad : {R"({ "market": { "cut": 0.9 } })", R"({ "market": { "days": [] } })", R"({ "market": { "days": [3, 40] } })",
+                 R"({ "market": { "default_days": 2 } })", R"({ "market": { "max_listings": 0 } })", R"({ "market": { "max_price": 0 } })",
+                 R"({ "market": { "fee_per_day": -0.1 } })", R"({ "market": 3 })"})
+            CHECK_MESSAGE(!parseGameConfig(bad), bad);
+    }
+
+    // A Broker sells and buys nothing itself.
+    {
+        ItemDatabase bad;
+        std::vector<std::string> errors;
+        bad.parse(R"({ "vendors": [ { "id": "a", "creature": "npc", "broker": true, "buys": ["gear"] },
+                                    { "id": "b", "creature": "npc", "broker": true, "bank": true },
+                                    { "id": "c", "creature": "npc", "broker": true } ] })",
+            "test.json", errors);
+        CHECK(errors.size() == 2);
+        REQUIRE(bad.vendor("c"));
+        CHECK(bad.vendor("c")->broker);
+    }
+
+    // MarketState round trips; out of range is refused.
+    net::MarketState m;
+    m.broker = 12;
+    m.view = 1;
+    m.query = "hide";
+    m.page = 0;
+    m.total = 3;
+    m.rows.push_back({5, ItemStack{"hide", "", 4}, 40, "Alice", 3600, true});
+    m.yours = 1;
+    m.maxListings = 20;
+    m.feePerDay = 0.01f;
+    m.cut = 0.05f;
+    m.feeMin = 1;
+    m.days = {1, 3, 7};
+    m.defaultDays = 3;
+    const auto back = net::decodeMarketState(net::encode(m));
+    REQUIRE(back);
+    CHECK(back->broker == 12);
+    CHECK(back->query == "hide");
+    REQUIRE(back->rows.size() == 1);
+    CHECK(back->rows[0].id == 5);
+    CHECK(std::get<ItemStack>(back->rows[0].item) == ItemStack{"hide", "", 4});
+    CHECK(back->rows[0].seller == "Alice");
+    CHECK(back->rows[0].mine);
+    CHECK(back->days == std::vector<u8>{1, 3, 7});
+    CHECK(back->cut == doctest::Approx(0.05f));
+    m.view = 2;
+    CHECK_FALSE(net::decodeMarketState(net::encode(m)));
+    m.view = 1;
+    m.total = 0; // fewer matches than rows
+    CHECK_FALSE(net::decodeMarketState(net::encode(m)));
+}
+
+TEST_CASE("economy: listing, buying and cancelling at a Broker (Stage 13 milestone 5, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_market";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27335, kBrokerJson, dir);
+    auto& a = h.addBot("Marketeer", {70.5f, 2.5f});
+    auto& b = h.addBot("Shopper", {71.5f, 2.5f});
+    auto& c = h.addBot("Latecomer", {69.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {70.5f, 4.5f});
+    REQUIRE(broker);
+    h.settle(1.0);
+    const i32 bid = static_cast<i32>(broker);
+
+    // Talking to a Broker opens the market: your listings (none), and the terms.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->broker == broker; }));
+    CHECK(a.market()->view == 0);
+    CHECK(a.market()->rows.empty());
+    CHECK(a.market()->maxListings == 20);
+    CHECK(a.market()->days == std::vector<u8>{1, 3, 7});
+    CHECK_FALSE(h.act(a, net::ActionKind::VendorBuy, {bid, 0, 1}).ok);
+
+    // Refusals: a price out of range, a duration not offered, an empty slot, no gold for the fee.
+    const int hides = bagSlot(a.inventory(), "hide");
+    REQUIRE(hides >= 0);
+    const u32 nHides = std::get<ItemStack>(a.inventory().at(hides)).count;
+    REQUIRE(nHides >= 2);
+    CHECK_FALSE(h.act(a, net::ActionKind::MarketList, {bid, hides, 0, 0, 3}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::MarketList, {bid, hides, 0, 100, 2}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::MarketList, {bid, 35, 0, 100, 3}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::MarketList, {bid, hides, static_cast<i32>(nHides + 1), 100, 3}).ok);
+    REQUIRE(a.gold() == 0);
+    const auto noFee = h.act(a, net::ActionKind::MarketList, {bid, hides, 0, 100, 3});
+    CHECK_FALSE(noFee.ok);
+    CHECK(noFee.message == "The fee is 3 gold");
+
+    // List part of the stack for 3 days at 100: the fee is 1% a day (3 gold).
+    h.server->debugGiveGold(a.entityId(), 50);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 50; }));
+    const auto listed = h.act(a, net::ActionKind::MarketList, {bid, hides, 2, 100, 3});
+    REQUIRE_MESSAGE(listed.ok, listed.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 47 && a.inventory().count("hide") == nHides - 2 && a.market() && a.market()->rows.size() == 1; }));
+    const u32 hideId = a.market()->rows[0].id;
+    CHECK(std::get<ItemStack>(a.market()->rows[0].item) == ItemStack{"hide", "", 2});
+    CHECK(a.market()->rows[0].secondsLeft > 3 * 86400 - 60);
+    CHECK(a.market()->yours == 1);
+    REQUIRE(h.server->listings().size() == 1);
+
+    // Someone else finds it by name, cheapest first, and can't buy at a price they didn't see.
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"HIDE"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && b.market()->total == 1; }));
+    CHECK(b.market()->rows[0].id == hideId);
+    CHECK(b.market()->rows[0].seller == "Marketeer");
+    CHECK_FALSE(b.market()->rows[0].mine);
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"dragon"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market()->total == 0; }));
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 100}).ok); // no gold
+    h.server->debugGiveGold(b.entityId(), 500);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 500; }));
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 99}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 100}).ok); // your own
+
+    // Bought: the hides to the buyer's bag, 95 gold (less the 5% cut) to the seller by mail.
+    const u32 bHides = b.inventory().count("hide");
+    const auto bought = h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 100});
+    REQUIRE_MESSAGE(bought.ok, bought.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 400 && b.inventory().count("hide") == bHides + 2 && letter(a, "Sold: Hide x2") == 95u; }));
+    CHECK(h.server->listings().empty());
+    const auto sales = h.server->recentSales("hide");
+    REQUIRE(sales.size() == 1);
+    CHECK(sales[0].price == 100);
+    CHECK(sales[0].count == 2);
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 100}).ok);
+
+    // Two buyers for one listing in the same tick: the first wins, the second is told "Already sold".
+    const int logs = bagSlot(a.inventory(), "oak_log");
+    REQUIRE(logs >= 0);
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, logs, 1, 20, 1}).ok);
+    REQUIRE(h.server->listings().size() == 1);
+    const i32 logId = static_cast<i32>(h.server->listings().begin()->first);
+    h.server->debugGiveGold(c.entityId(), 100);
+    REQUIRE(h.act(c, net::ActionKind::MarketOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return c.gold() == 100; }));
+    const u32 r1 = b.sendAction(net::ActionKind::MarketBuy, {bid, logId, 20}, {});
+    const u32 r2 = c.sendAction(net::ActionKind::MarketBuy, {bid, logId, 20}, {});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return b.result(r1).has_value() && c.result(r2).has_value(); }));
+    CHECK(b.result(r1)->ok != c.result(r2)->ok);
+    const net::ActionResult loser = b.result(r1)->ok ? *c.result(r2) : *b.result(r1);
+    CHECK(loser.message == "Already sold");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return letter(a, "Sold: Oak Log").has_value(); }));
+    CHECK(letter(a, "Sold: Oak Log") == 19u); // 20 less a 1 gold cut
+    CHECK(b.gold() + c.gold() == 400 + 100 - 20);
+
+    // Cancelling: the item comes back to the bag; the fee doesn't.
+    const int coal = bagSlot(a.inventory(), "coal");
+    REQUIRE(coal >= 0);
+    const u32 nCoal = a.inventory().count("coal");
+    const u64 gold = a.gold();
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, coal, 0, 500, 7}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.inventory().count("coal") == 0 && a.gold() == gold - 35; }));
+    const i32 coalId = static_cast<i32>(h.server->listings().begin()->first);
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketCancel, {bid, coalId}).ok); // not theirs
+    const auto cancelled = h.act(a, net::ActionKind::MarketCancel, {bid, coalId});
+    REQUIRE_MESSAGE(cancelled.ok, cancelled.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.inventory().count("coal") == nCoal; }));
+    CHECK(a.gold() == gold - 35);
+    CHECK(h.server->listings().empty());
+
+    // Walking away closes the window, and a Broker must be in reach.
+    h.server->debugTeleport(a.entityId(), {90.5f, 3.0f, 2.5f});
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->broker == 0; }));
+    CHECK(h.act(a, net::ActionKind::MarketOpen, {bid}).message == "Too far away");
+}
+
+TEST_CASE("economy: market listings run out, and survive a restart (Stage 13 milestone 5, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_market_restart";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27336, kBrokerJson, dir);
+    auto& a = h.addBot("Lister", {80.5f, 2.5f});
+    auto& b = h.addBot("Buyer", {81.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    net::NetId broker = h.server->debugSpawnVendor("test_broker", {80.5f, 4.5f});
+    REQUIRE(broker);
+    h.settle(1.0);
+    h.server->debugGiveGold(a.entityId(), 100);
+    h.server->debugGiveGold(b.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 100 && b.gold() == 100; }));
+    i32 bid = static_cast<i32>(broker);
+    // One hide for 1 day, one for 7, and a log sold (price history).
+    const int hides = bagSlot(a.inventory(), "hide");
+    REQUIRE(hides >= 0);
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, hides, 1, 10, 1}).ok);
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 1, 12, 7}).ok);
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "oak_log"), 1, 8, 3}).ok);
+    REQUIRE(h.server->listings().size() == 3);
+    const i32 logId = static_cast<i32>(h.server->listings().rbegin()->first);
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, logId, 8}).ok);
+    const u32 aHides = a.inventory().count("hide");
+
+    h.server->flushPersistence();
+    h.restart();
+    auto& a2 = h.addBot("Lister", {80.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    broker = h.server->debugSpawnVendor("test_broker", {80.5f, 4.5f});
+    bid = static_cast<i32>(broker);
+    h.settle(0.5);
+    // Both hides are still listed, and the log's sale is remembered.
+    REQUIRE(h.server->listings().size() == 2);
+    CHECK(h.server->recentSales("oak_log").size() == 1);
+    REQUIRE(h.act(a2, net::ActionKind::MarketOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a2.market() && a2.market()->rows.size() == 2; }));
+    CHECK(a2.market()->rows[0].price == 10); // the sooner to run out first
+    CHECK(letter(a2, "Sold: Oak Log").has_value());
+
+    // A day later the 1-day listing runs out and comes back by mail; the 7-day one stays.
+    h.server->ageMarket(86400 + 5);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return letter(a2, "Expired: Hide").has_value() && a2.market()->rows.size() == 1; }));
+    CHECK(h.server->listings().size() == 1);
+    CHECK(h.server->listings().begin()->second.price == 12);
+    CHECK(a2.inventory().count("hide") == aHides);
+}

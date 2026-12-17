@@ -245,6 +245,7 @@ struct VendorDef
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop
     bool repairs = false; // Stage 9: repairs gear (smiths)
+    bool broker = false;  // Stage 13: a Broker; talking to it opens the market, not a shop
 };
 
 class ItemDatabase

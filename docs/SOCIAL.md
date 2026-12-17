@@ -543,6 +543,35 @@ Loading checks that the items and categories exist, and that the creature exists
 A specialty store adds `"prefers": ["cloth", "hide"], "prefer_rate": 0.5`; loading checks that each
 kind is a category, a gear slot kind, a material category or some item's tag.
 
+## The market
+
+Stage 13 (milestone 5: the server; the Broker window and the shipped Brokers are milestone 6).
+Players sell to each other through **Brokers**: a vendor with `"broker": true`. Talking to one
+opens the market instead of a shop (`VendorOpen` opens it like `MarketOpen`). A listing is seen
+and bought at any Broker on the server.
+
+- **Listing** (`MarketList`): a bag slot, how many of a stack (0 = all), a price for the lot
+  (1 to `max_price`, 10 000 000) and how long: 1, 3 or 7 days (`game.json` `market.days`).
+  The fee is 1% of the price for each day (`fee_per_day`), at least 1 gold (`fee_min`), paid up
+  front and never refunded. At most 20 listings each (`max_listings`). The item leaves the bag at
+  once; the market holds it.
+- **Searching** (`MarketSearch`): listings whose item name holds the search (any case), cheapest
+  each first, 50 a page, with the seller's name and time left. `MarketOpen` shows your own
+  listings, the soonest to run out first.
+- **Buying** (`MarketBuy`): the listing's id and the price you saw. The price comes out of your
+  gold, and the item goes to your bag, or by mail when it doesn't fit. Two buyers for one
+  listing: the first wins, and the second is told "Already sold". You can't buy your own.
+- **Proceeds:** the seller gets the price less the Broker's cut (5%, `cut`, rounded down) by
+  mail from The Broker ("Sold: Hide x2"), and a chat line if online. Letters over 100 000 gold
+  are split.
+- **Cancelling** (`MarketCancel`): your listing comes back to your bag (by mail if the bag is
+  full); the fee doesn't.
+- **Expiry:** an unsold listing comes back by mail ("Expired: ..."), checked every 10 seconds.
+- **Saving:** listings and sales are saved (schema v15) in the same transaction as the gold,
+  bags and letters they moved, so a sale is all or nothing; they survive a restart. The newest 20
+  sales of each item (by item, part variant or gear template) are kept for price history.
+- Walking more than 7 m from the Broker closes the window; the market needs a saved character.
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.
@@ -572,6 +601,13 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 5, the market): the v15 tables (listings with stacks and
+gear, the 20 newest sales per item), `game.json` `market` and its refusals, the `broker` flag,
+`MarketState` round trips and garbage; over ENet (port 27335) listing and its refusals, the
+fee, searching by any case, buying with the cut by mail, two buyers for one listing, cancelling
+and walking away; (port 27336) listings and price history kept over a restart, and a listing
+running out and coming back by mail.
 
 `test_community.cpp` (Stage 12): `FriendsState` round trips and garbage; the `friends` and
 `ignores` tables (order kept, rewritten, a v7 file upgraded); over ENet (port 27316): every

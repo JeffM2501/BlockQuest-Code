@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 4 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 5 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -135,7 +135,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
 | 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | done |
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | done |
-| 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
+| 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | done |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
@@ -240,6 +240,30 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   who pays most, its standing locks, `payBonus` on the wire, `standing_pays` checked at load;
   over ENet (port 27334) an affixed sword sold at Neutral, then at Exalted for 15% of value
   more, and the Honored rune unlocking.
+
+## Milestone 5: The market on the server
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-market), [PERSISTENCE.md](../PERSISTENCE.md).
+
+- **Data:** vendor `broker` (talking to it opens the market; no shipped Broker until milestone
+  6); `game.json` `market`: `fee_per_day`, `fee_min`, `cut`, `days`, `default_days`,
+  `max_listings`, `max_price`, with the defaults above.
+- **Store (schema v15):** `market_listings` (one row per listing, its item in the shared item
+  columns, the seller, price, fee, listed and expires) and `market_sales` (the newest 20 per
+  market key). Both are written by `saveCharacters` in the character flush's transaction.
+- **Server** (`GameServerMarket.cpp`): `MarketList`, `MarketCancel`, `MarketBuy` run the flush
+  at once, so the gold, goods, letters and listing go in one transaction. The server is one
+  thread: of two buyers, the first wins and the second is told "Already sold". Proceeds,
+  cancelled goods that don't fit, goods bought into a full bag, and expired listings arrive by
+  mail from The Broker. The sweep runs every 10 seconds.
+- **Protocol:** `MarketState` (86); actions `MarketOpen`, `MarketSearch`, `MarketList`,
+  `MarketCancel`, `MarketBuy`, `MarketClose` (157-162). Search here is by name only; filters,
+  sorting and recent prices come with the Broker window (milestone 6).
+- **Tests:** `test_economy.cpp`: the store, the terms, the `broker` flag and `MarketState`;
+  over ENet (port 27335) listing, refusals, the fee, search, buying with the cut by mail, two
+  buyers racing for one listing, cancelling and walking away; (port 27336) a restart with
+  listings and price history kept, and a listing running out.
+- **Not yet:** gold made and sunk per hour in the log and CSV comes with the NPC market tick.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

@@ -310,6 +310,42 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 }
             }
         }
+        if (j.contains("market")) // Stage 13: the player market
+        {
+            const auto& mj = j["market"];
+            auto& m = c.market;
+            const auto bad = [&](const char* what)
+            {
+                if (error) *error = std::string("game.json: market.") + what;
+                return std::nullopt;
+            };
+            if (!mj.is_object()) return bad("must be an object");
+            m.feePerDay = mj.value("fee_per_day", m.feePerDay);
+            const long long feeMin = mj.value("fee_min", static_cast<long long>(m.feeMin));
+            m.cut = mj.value("cut", m.cut);
+            m.defaultDays = mj.value("default_days", m.defaultDays);
+            m.maxListings = mj.value("max_listings", m.maxListings);
+            const long long maxPrice = mj.value("max_price", static_cast<long long>(m.maxPrice));
+            if (mj.contains("days"))
+            {
+                m.days.clear();
+                if (!mj["days"].is_array()) return bad("days must be a list of whole days");
+                for (const auto& d : mj["days"])
+                    if (d.is_number_integer()) m.days.push_back(d.get<int>());
+                    else return bad("days must be a list of whole days");
+            }
+            if (!(m.feePerDay >= 0.0 && m.feePerDay <= 0.2)) return bad("fee_per_day must be 0..0.2");
+            if (feeMin < 0 || feeMin > 1000) return bad("fee_min must be 0..1000");
+            if (!(m.cut >= 0.0 && m.cut <= 0.5)) return bad("cut must be 0..0.5");
+            if (m.days.empty() || m.days.size() > 8) return bad("days must list 1 to 8 durations");
+            for (const int d : m.days)
+                if (d < 1 || d > 30) return bad("days must each be 1..30");
+            if (std::find(m.days.begin(), m.days.end(), m.defaultDays) == m.days.end()) return bad("default_days must be one of days");
+            if (m.maxListings < 1 || m.maxListings > 200) return bad("max_listings must be 1..200");
+            if (maxPrice < 1 || maxPrice > 1000000000) return bad("max_price must be 1..1000000000");
+            m.feeMin = static_cast<u64>(feeMin);
+            m.maxPrice = static_cast<u64>(maxPrice);
+        }
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

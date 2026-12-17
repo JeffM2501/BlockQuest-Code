@@ -224,6 +224,12 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyVaultClose: return "company_vault_close";
         case ActionKind::BankDeposit: return "bank_deposit";
         case ActionKind::DevGold: return "dev_gold";
+        case ActionKind::MarketOpen: return "market_open";
+        case ActionKind::MarketSearch: return "market_search";
+        case ActionKind::MarketList: return "market_list";
+        case ActionKind::MarketCancel: return "market_cancel";
+        case ActionKind::MarketBuy: return "market_buy";
+        case ActionKind::MarketClose: return "market_close";
     }
     return "unknown";
 }

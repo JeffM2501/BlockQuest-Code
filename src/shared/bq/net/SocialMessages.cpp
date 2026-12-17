@@ -838,4 +838,79 @@ std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p)
     return m;
 }
 
+// ---- the market (Stage 13, v20) ----------------------------------------------------------------
+
+Packet encode(const MarketState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::MarketState);
+    w.u16v(m.broker);
+    w.u8v(m.view);
+    w.str(m.query.substr(0, kMarketQueryMax));
+    w.u16v(m.page);
+    w.u32v(m.total);
+    const size_t n = std::min(m.rows.size(), kMarketPageRows);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        const MarketRow& r = m.rows[i];
+        w.u32v(r.id);
+        writeSlotContent(w, r.item);
+        w.u32v(r.price);
+        w.str(r.seller.substr(0, 32));
+        w.u32v(r.secondsLeft);
+        w.u8v(r.mine ? 1 : 0);
+    }
+    w.u8v(m.yours);
+    w.u8v(m.maxListings);
+    w.f32v(m.feePerDay);
+    w.f32v(m.cut);
+    w.u32v(m.feeMin);
+    const size_t nd = std::min<size_t>(m.days.size(), 8);
+    w.u8v(static_cast<u8>(nd));
+    for (size_t i = 0; i < nd; ++i) w.u8v(m.days[i]);
+    w.u8v(m.defaultDays);
+    return p;
+}
+
+std::optional<MarketState> decodeMarketState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::MarketState);
+    if (!r) return std::nullopt;
+    MarketState m;
+    m.broker = r->u16v();
+    m.view = r->u8v();
+    m.query = r->str();
+    m.page = r->u16v();
+    m.total = r->u32v();
+    const u8 n = r->u8v();
+    if (n > kMarketPageRows || m.view > 1 || m.query.size() > kMarketQueryMax) return std::nullopt;
+    m.rows.resize(n);
+    for (auto& row : m.rows)
+    {
+        row.id = r->u32v();
+        if (!readSlotContent(*r, row.item) || std::holds_alternative<std::monostate>(row.item)) return std::nullopt;
+        row.price = r->u32v();
+        row.seller = r->str();
+        row.secondsLeft = r->u32v();
+        const u8 mine = r->u8v();
+        if (row.seller.size() > 32 || mine > 1 || row.price == 0) return std::nullopt;
+        row.mine = mine == 1;
+    }
+    m.yours = r->u8v();
+    m.maxListings = r->u8v();
+    m.feePerDay = r->f32v();
+    m.cut = r->f32v();
+    m.feeMin = r->u32v();
+    const u8 nd = r->u8v();
+    if (nd > 8) return std::nullopt;
+    m.days.resize(nd);
+    for (auto& d : m.days) d = r->u8v();
+    m.defaultDays = r->u8v();
+    if (!finished(*r) || !finite(m.feePerDay) || m.feePerDay < 0.0f || m.feePerDay > 1.0f || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f ||
+        m.total < m.rows.size())
+        return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

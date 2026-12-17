@@ -591,6 +591,7 @@ void GameServer::tickSocial(double now)
         if (p.companyDirty) sendCompanyState(p);
         if (p.companyInvite && now - p.companyInviteAt > 60.0) p.companyInvite = 0;
     }
+    tickMarket(now); // Stage 13: listings past their time go back; windows left behind close
     if (now >= m_mailSweepAt) // Stage 12: letters past their time go back, or away
     {
         m_mailSweepAt = now + 60.0;

@@ -539,6 +539,13 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::VendorBuyback:
         case net::ActionKind::VendorRepair:
             return runEconomyAction(p, a);
+        case net::ActionKind::MarketOpen:
+        case net::ActionKind::MarketSearch:
+        case net::ActionKind::MarketList:
+        case net::ActionKind::MarketCancel:
+        case net::ActionKind::MarketBuy:
+        case net::ActionKind::MarketClose:
+            return runMarketAction(p, a);
         case net::ActionKind::BankOpen:
         case net::ActionKind::BankMove:
         case net::ActionKind::BankBuyTab:

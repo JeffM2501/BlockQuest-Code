@@ -144,6 +144,19 @@ struct GameConfig
             CompanyRankPerms{true, true, true, true, true, false, -1, -1}, CompanyRankPerms{false, false, false, false, false, false, 200, 5},
             CompanyRankPerms{}};
     } companies;
+    // The player market (game.json "market"; Stage 13, docs/SOCIAL.md#the-market). A Broker
+    // listing costs fee_per_day of its price for each day it runs (at least fee_min), not refunded;
+    // a sale pays the seller the price less cut. Listings run 1, 3 or 7 days.
+    struct MarketConfig
+    {
+        double feePerDay = 0.01;  // 0..0.2
+        u64 feeMin = 1;           // 0..1000 gold
+        double cut = 0.05;        // 0..0.5
+        int defaultDays = 3;      // one of days
+        std::vector<int> days{1, 3, 7}; // 1..30 each, 1-8 of them
+        int maxListings = 20;     // per character, 1..200
+        u64 maxPrice = 10000000;  // 1..1000000000 gold
+    } market;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the
     // evening at the tavern until tavern_until, then go home. A handover that takes longer than
