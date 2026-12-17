@@ -926,7 +926,7 @@ TEST_CASE("towns: walled towns have a company hall and cities two, each with a H
     CHECK(content().blockRegistry.find("company_vault").has_value());
 }
 
-TEST_CASE("towns: every town has a pawnbroker, and walled towns and cities an alchemist and a wholesaler (Stage 13 milestones 2 and 3)")
+TEST_CASE("towns: every town has a pawnbroker and a Broker, and walled towns and cities an alchemist and a wholesaler (Stage 13 milestones 2, 3 and 6)")
 {
     for (const auto& def : content().worldgen.towns.towns())
     {
@@ -948,6 +948,7 @@ TEST_CASE("towns: every town has a pawnbroker, and walled towns and cities an al
                 CAPTURE(plan->site.centerX);
                 CAPTURE(plan->site.centerZ);
                 CHECK(merchants["pawnbroker"] >= 1);
+                CHECK(merchants["broker"] >= 1); // the Broker's office, or the hold's great hall (milestone 6)
                 if (alchemist) CHECK(merchants["alchemist"] >= 1);
                 if (alchemist) CHECK(merchants["wholesaler"] >= 1); // the warehouse (milestone 3)
                 CHECK(merchants["general_store"] >= 1);

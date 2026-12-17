@@ -407,6 +407,14 @@ private:
         u8 marketView = 0; // net::MarketState::view
         std::string marketQuery;
         u16 marketPage = 0;
+        struct MarketFilter // milestone 6: the search's filters (net::ActionKind::MarketSearch)
+        {
+            std::string category, kind;
+            int slot = -1, tierMin = 0, tierMax = 0;
+            u64 priceMin = 0, priceMax = 0;
+            u8 sort = 0;
+        } marketFilter;
+        SlotContent marketPrices; // what MarketPrices last asked about (monostate = nothing)
         Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
         net::NetId bankOpen = 0;      // the banker whose bank window is open
         net::NetId caravanOpen = 0;   // Stage 10: the Caravan Master whose travel window is open

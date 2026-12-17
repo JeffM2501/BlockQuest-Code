@@ -934,6 +934,9 @@ TEST_CASE("economy: the market's store, terms and messages (Stage 13 milestone 5
     m.feeMin = 1;
     m.days = {1, 3, 7};
     m.defaultDays = 3;
+    m.sort = 2; // milestone 6
+    m.historyName = "Hide";
+    m.history = {{40, 4, 3600}, {12, 1, 90000}};
     const auto back = net::decodeMarketState(net::encode(m));
     REQUIRE(back);
     CHECK(back->broker == 12);
@@ -945,6 +948,14 @@ TEST_CASE("economy: the market's store, terms and messages (Stage 13 milestone 5
     CHECK(back->rows[0].mine);
     CHECK(back->days == std::vector<u8>{1, 3, 7});
     CHECK(back->cut == doctest::Approx(0.05f));
+    CHECK(back->sort == 2);
+    CHECK(back->historyName == "Hide");
+    REQUIRE(back->history.size() == 2);
+    CHECK(back->history[1].price == 12);
+    CHECK(back->history[1].secondsAgo == 90000);
+    m.sort = 3;
+    CHECK_FALSE(net::decodeMarketState(net::encode(m)));
+    m.sort = 0;
     m.view = 2;
     CHECK_FALSE(net::decodeMarketState(net::encode(m)));
     m.view = 1;
@@ -1079,6 +1090,124 @@ TEST_CASE("economy: listing, buying and cancelling at a Broker (Stage 13 milesto
     REQUIRE(h.pumpUntil(3.0, [&]
     { return a.market() && a.market()->broker == 0; }));
     CHECK(h.act(a, net::ActionKind::MarketOpen, {bid}).message == "Too far away");
+}
+
+TEST_CASE("economy: tradeTier is the highest material tier (Stage 13 milestone 6)")
+{
+    const ItemDatabase& d = db();
+    CHECK(tradeTier(d, kIronSword) == 2);  // iron blade and guard, oak hilt
+    CHECK(tradeTier(d, kLeatherBoots) == 1);
+    CHECK(tradeTier(d, ItemStack{"blade", "iron", 1}) == 2); // a part, by its material
+    CHECK(tradeTier(d, ItemStack{"iron_ingot", "", 5}) == 2); // a material's item
+    CHECK(tradeTier(d, ItemStack{"coal", "", 5}) == 0);
+    CHECK(tradeTier(d, SlotContent{}) == 0);
+}
+
+TEST_CASE("economy: searching the market with filters, orders, pages and recent prices (Stage 13 milestone 6, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_market_search";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27337, kBrokerJson, dir);
+    auto& a = h.addBot("Seller", {80.5f, 2.5f});
+    auto& b = h.addBot("Browser", {81.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {80.5f, 4.5f});
+    REQUIRE(broker);
+    h.settle(1.0);
+    const i32 bid = static_cast<i32>(broker);
+
+    // Two swords (iron, tier 2, and copper, tier 1) put in the bag by the server, and gold for fees.
+    GearInstance iron = kIronSword, copper = gear("sword", {{"blade", "blade", "copper"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "copper"}});
+    iron.uid = 910001;
+    copper.uid = 910002;
+    Inventory* inv = h.server->inventoryOf(a.entityId());
+    REQUIRE(inv);
+    REQUIRE(inv->addGear(iron));
+    REQUIRE(inv->addGear(copper));
+    inv->markAllDirty();
+    h.server->debugGiveGold(a.entityId(), 500);
+    h.server->debugGiveGold(b.entityId(), 500);
+    auto gearSlot = [&](const std::string& material)
+    {
+        for (int s = 0; s < kInventorySlots; ++s)
+            if (const auto* g = std::get_if<GearInstance>(&a.inventory().at(s)); g && g->parts.front().material == material) return s;
+        return -1;
+    };
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return gearSlot("iron") >= 0 && gearSlot("copper") >= 0 && a.gold() == 500; }));
+    REQUIRE(h.act(a, net::ActionKind::MarketOpen, {bid}).ok);
+
+    // Five listings, in this order: iron sword 300 (7 days), copper sword 120 (3 days), 4 hides 40
+    // (1 day: 10 each), 10 coal 30 (3 days: 3 each), a healing potion 15 (7 days).
+    auto list = [&](int slot, int count, int price, int days)
+    {
+        REQUIRE(slot >= 0);
+        const auto r = h.act(a, net::ActionKind::MarketList, {bid, slot, count, price, days});
+        REQUIRE_MESSAGE(r.ok, r.message);
+    };
+    list(gearSlot("iron"), 0, 300, 7);
+    list(gearSlot("copper"), 0, 120, 3);
+    list(bagSlot(a.inventory(), "hide"), 4, 40, 1);
+    list(bagSlot(a.inventory(), "coal"), 10, 30, 3);
+    list(bagSlot(a.inventory(), "minor_healing_potion"), 1, 15, 7);
+    REQUIRE(h.server->listings().size() == 5);
+    std::map<u32, std::string> names; // listing id -> what it is
+    for (const auto& [id, l] : h.server->listings())
+        names[static_cast<u32>(id)] = std::holds_alternative<GearInstance>(l.item) ? std::get<GearInstance>(l.item).parts.front().material : std::get<ItemStack>(l.item).item;
+
+    // ints: broker, page, sort, slot, tier low, tier high, price low, price high; strs: name, category, kind.
+    auto search = [&](std::vector<i32> ints, std::vector<std::string> strs = {""})
+    {
+        ints.insert(ints.begin(), bid);
+        const auto r = h.act(b, net::ActionKind::MarketSearch, ints, strs);
+        REQUIRE_MESSAGE(r.ok, r.message);
+        std::vector<std::string> got;
+        for (const auto& row : b.market()->rows) got.push_back(names[row.id]);
+        return got;
+    };
+    using V = std::vector<std::string>;
+    CHECK(search({0, 0}) == V{"coal", "hide", "minor_healing_potion", "copper", "iron"}); // cheapest each
+    CHECK(b.market()->sort == 0);
+    CHECK(search({0, 1}) == V{"minor_healing_potion", "coal", "hide", "copper", "iron"}); // newest
+    CHECK(b.market()->sort == 1);
+    CHECK(search({0, 2}) == V{"hide", "copper", "coal", "iron", "minor_healing_potion"}); // ending soonest
+    CHECK(search({0, 0, -1, 0, 0, 0, 0}, {"", "gear"}) == V{"copper", "iron"});
+    CHECK(search({0, 0, -1, 0, 0, 0, 0}, {"", "", "weapon"}) == V{"copper", "iron"});
+    CHECK(search({0, 0, -1, 0, 0, 0, 0}, {"", "consumable"}) == V{"minor_healing_potion"});
+    CHECK(search({0, 0, static_cast<i32>(EquipSlot::Weapon)}) == V{"copper", "iron"});
+    CHECK(search({0, 0, static_cast<i32>(EquipSlot::Helm)}).empty());
+    CHECK(search({0, 0, -1, 2, 2}) == V{"iron"}); // tier 2 only
+    CHECK(search({0, 0, -1, 0, 1}) == V{"copper"}); // at most tier 1: things with no material don't count
+    CHECK(search({0, 0, -1, 0, 0, 0, 50}) == V{"coal", "hide", "minor_healing_potion"}); // the lot's price
+    CHECK(search({0, 0, -1, 0, 0, 100, 0}) == V{"copper", "iron"});
+    CHECK(search({0, 0, -1, 0, 0, 0, 0}, {"sword", "gear", "weapon"}) == V{"copper", "iron"});
+    // A page past the end shows the last one.
+    CHECK(search({1, 0}).size() == 5);
+    CHECK(b.market()->page == 0);
+    CHECK(b.market()->total == 5);
+    // Nonsense is refused.
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketSearch, {bid, 0, 3}, {""}).ok);
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketSearch, {bid, 0, 0, 0}, {""}).ok); // slot 0 is "none"
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketSearch, {bid, 0, 0, -1, 0, 0, -5}, {""}).ok);
+
+    // Recent prices: none yet for hide; after a sale, its price and count, newest first.
+    const int bHide = bagSlot(b.inventory(), "hide");
+    REQUIRE(bHide >= 0);
+    CHECK_FALSE(h.act(b, net::ActionKind::MarketPrices, {bid, 35}).ok); // an empty slot
+    REQUIRE(h.act(b, net::ActionKind::MarketPrices, {bid, bHide}).ok);
+    CHECK(b.market()->historyName == "Hide");
+    CHECK(b.market()->history.empty());
+    i32 hideId = 0;
+    for (const auto& [id, n] : names)
+        if (n == "hide") hideId = static_cast<i32>(id);
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, hideId, 40}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->history.size() == 1; }));
+    CHECK(b.market()->history[0].price == 40);
+    CHECK(b.market()->history[0].count == 4);
+    CHECK(b.market()->history[0].secondsAgo < 60);
+    CHECK(b.market()->historyName == "Hide");
 }
 
 TEST_CASE("economy: market listings run out, and survive a restart (Stage 13 milestone 5, ENet)")

@@ -124,9 +124,24 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
         {
             const std::string q = a.strAt(0);
             if (q.size() > net::kMarketQueryMax) return fail(a, std::format("Search for at most {} letters", net::kMarketQueryMax));
+            const int sort = a.intAt(2), slot = a.intAt(3, -1), tierMin = a.intAt(4), tierMax = a.intAt(5);
+            const i64 priceMin = a.intAt(6), priceMax = a.intAt(7);
+            if (sort < 0 || sort > 2 || slot < -1 || slot > static_cast<int>(EquipSlot::Amulet) || slot == 0 || tierMin < 0 || tierMax < 0 || tierMin > 99 ||
+                tierMax > 99 || priceMin < 0 || priceMax < 0 || a.strAt(1).size() > 32 || a.strAt(2).size() > 32)
+                return fail(a, "That search makes no sense");
             p.marketView = 1;
             p.marketQuery = q;
             p.marketPage = static_cast<u16>(std::clamp(a.intAt(1), 0, 0xFFFF));
+            p.marketFilter = {a.strAt(1), a.strAt(2), slot, tierMin, tierMax, static_cast<u64>(priceMin), static_cast<u64>(priceMax), static_cast<u8>(sort)};
+            sendMarketState(p);
+            return done(a);
+        }
+
+        case net::ActionKind::MarketPrices:
+        {
+            const int slot = a.intAt(1, -1);
+            if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Pick something from your bag");
+            p.marketPrices = p.inv.at(slot);
             sendMarketState(p);
             return done(a);
         }
@@ -294,13 +309,44 @@ void GameServer::sendMarketState(Player& p)
         else
         {
             const std::string q = lower(p.marketQuery);
+            const auto& f = p.marketFilter;
+            m.sort = f.sort;
             for (const auto& [_, l] : m_listings)
-                if (l.channel == 0 && (q.empty() || lower(marketName(l.item, db)).find(q) != std::string::npos)) found.push_back(&l);
-            // Cheapest each first, then the oldest listing.
-            std::sort(found.begin(), found.end(), [](const auto* a, const auto* b)
             {
-                const double ea = static_cast<double>(a->price) / unitsOf(a->item), eb = static_cast<double>(b->price) / unitsOf(b->item);
-                return ea != eb ? ea < eb : a->id < b->id;
+                if (l.channel != 0) continue;
+                if (!q.empty() && lower(marketName(l.item, db)).find(q) == std::string::npos) continue;
+                if (f.priceMin && l.price < f.priceMin) continue;
+                if (f.priceMax && l.price > f.priceMax) continue;
+                if (!f.category.empty() || !f.kind.empty())
+                {
+                    const auto kinds = tradeKinds(db, l.item);
+                    if (!f.category.empty() && (kinds.empty() || kinds.front() != f.category)) continue;
+                    if (!f.kind.empty() && std::find(kinds.begin(), kinds.end(), f.kind) == kinds.end()) continue;
+                }
+                if (f.slot > 0)
+                {
+                    const auto* g = std::get_if<GearInstance>(&l.item);
+                    const GearDef* gd = g ? db.gear(g->gear) : nullptr;
+                    if (!gd || static_cast<int>(gd->slot) != f.slot) continue;
+                }
+                if (f.tierMin || f.tierMax)
+                {
+                    const i32 t = tradeTier(db, l.item);
+                    if (t == 0 || (f.tierMin && t < f.tierMin) || (f.tierMax && t > f.tierMax)) continue; // untiered things never match a tier
+                }
+                found.push_back(&l);
+            }
+            // Cheapest each first, the newest, or the soonest to run out; then the oldest listing.
+            std::sort(found.begin(), found.end(), [sort = f.sort](const auto* a, const auto* b)
+            {
+                if (sort == 1) return a->listed != b->listed ? a->listed > b->listed : a->id > b->id; // same second: the later listing
+                if (sort == 2 && a->expires != b->expires) return a->expires < b->expires;
+                if (sort == 0)
+                {
+                    const double ea = static_cast<double>(a->price) / unitsOf(a->item), eb = static_cast<double>(b->price) / unitsOf(b->item);
+                    if (ea != eb) return ea < eb;
+                }
+                return a->id < b->id;
             });
         }
         m.total = static_cast<u32>(found.size());
@@ -320,6 +366,16 @@ void GameServer::sendMarketState(Player& p)
         m.feeMin = static_cast<u32>(std::min<u64>(cfg.feeMin, 0xFFFFFFFFull));
         for (const int d : cfg.days) m.days.push_back(static_cast<u8>(d));
         m.defaultDays = static_cast<u8>(cfg.defaultDays);
+        if (!std::holds_alternative<std::monostate>(p.marketPrices)) // milestone 6: recent prices, newest first
+        {
+            SlotContent one = p.marketPrices;
+            if (auto* st = std::get_if<ItemStack>(&one)) st->count = 1;
+            m.historyName = marketName(one, db).substr(0, 64);
+            if (const auto it = m_sales.find(keyOf(p.marketPrices)); it != m_sales.end())
+                for (auto s = it->second.rbegin(); s != it->second.rend() && m.history.size() < net::kMarketHistory; ++s)
+                    m.history.push_back({static_cast<u32>(std::min<u64>(s->price, 0xFFFFFFFFull)), std::max<u32>(1, s->count),
+                        static_cast<u32>(std::clamp<i64>(now - s->at, 0, 0xFFFFFFFFll))});
+        }
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
 }

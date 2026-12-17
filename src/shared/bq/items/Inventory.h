@@ -68,6 +68,9 @@ std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
 // affixes, and the material category most of it is made of; for a part, its material's category; for a stack, the category
 // of the material it supplies and the item's tags (herb, food, ...).
 std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c);
+// Stage 13 milestone 6: its material tier, for the market's tier filter: gear, the highest of its
+// parts' materials; a part, its material's; a stack, the material it supplies; 0 for none.
+i32 tradeTier(const ItemDatabase& db, const SlotContent& c);
 // What a merchant pays for one, as a fraction of value: `preferRate` when one of the kinds is in
 // `prefers`, else `sellRate` when the category is in `buys`; nothing when it doesn't buy it.
 std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c, const std::vector<std::string>& buys, double sellRate,

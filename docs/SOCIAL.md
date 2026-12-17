@@ -545,8 +545,10 @@ kind is a category, a gear slot kind, a material category or some item's tag.
 
 ## The market
 
-Stage 13 (milestone 5: the server; the Broker window and the shipped Brokers are milestone 6).
-Players sell to each other through **Brokers**: a vendor with `"broker": true`. Talking to one
+Stage 13 (milestone 5: the server; milestone 6: the Broker window and the shipped Brokers).
+Players sell to each other through **Brokers**: a vendor with `"broker": true`. Every town has
+one, in a `broker_office` in one of its quarters; in a mountain hold, in the great hall beside
+the pawnbroker. Talking to one
 opens the market instead of a shop (`VendorOpen` opens it like `MarketOpen`). A listing is seen
 and bought at any Broker on the server.
 
@@ -555,9 +557,16 @@ and bought at any Broker on the server.
   The fee is 1% of the price for each day (`fee_per_day`), at least 1 gold (`fee_min`), paid up
   front and never refunded. At most 20 listings each (`max_listings`). The item leaves the bag at
   once; the market holds it.
-- **Searching** (`MarketSearch`): listings whose item name holds the search (any case), cheapest
-  each first, 50 a page, with the seller's name and time left. `MarketOpen` shows your own
-  listings, the soonest to run out first.
+- **Searching** (`MarketSearch`): listings whose item name holds the search (any case), 50 a
+  page, with the seller's name and time left. Filters (milestone 6): a trade category (`gear`,
+  `part`, `material`, ...) or kind (`weapon`, `armour`, `affixed`, ...), the slot gear is worn in,
+  a material tier range (gear: its best part's material; parts and materials: their own; things
+  with no material never match a tier), and a price range for the lot. Sorted cheapest each
+  first, newest first, or soonest to run out. A page past the end shows the last one.
+  `MarketOpen` shows your own listings, the soonest to run out first.
+- **Recent prices** (`MarketPrices`, milestone 6): a bag slot; the next `MarketState` carries the
+  newest 10 sales of what it holds (same item, part variant or gear template): the price for
+  the lot, how many, and how long ago.
 - **Buying** (`MarketBuy`): the listing's id and the price you saw. The price comes out of your
   gold, and the item goes to your bag, or by mail when it doesn't fit. Two buyers for one
   listing: the first wins, and the second is told "Already sold". You can't buy your own.
@@ -571,6 +580,21 @@ and bought at any Broker on the server.
   bags and letters they moved, so a sale is all or nothing; they survive a restart. The newest 20
   sales of each item (by item, part variant or gear template) are kept for price history.
 - Walking more than 7 m from the Broker closes the window; the market needs a saved character.
+
+### The Broker window
+
+`ui/BrokerUi.cpp`, `assets/ui/screens/broker.json` (milestone 6). E on a Broker opens it; Esc,
+the close button or walking away closes it. Three tabs:
+- **Browse:** a name box, menus for what kind (weapons, armour, tools, jewellery, gear with
+  affixes, any gear, parts, materials, refined goods, runes, consumables, props, other), the
+  slot, the tier and the order, a highest price box, and Search. Each row shows the item, the
+  seller and time left, the price for the lot and each, and Buy (greyed when it is yours or you
+  can't afford it). Pages with < and >.
+- **My Listings:** your listings with time left and Cancel (the fee is not refunded).
+- **Sell:** pick a bag slot (that asks for its recent prices), how many, the price for the lot
+  and 1, 3 or 7 days. It shows the fee and what you get if it sells, and the recent sales: the
+  middle price each, the range, and the last few. List it is greyed until there is a price and
+  you can pay the fee.
 
 ## Duels
 
@@ -601,6 +625,11 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 6, the Broker window): `tradeTier`; `MarketState`'s
+order and recent prices round trip; over ENet (port 27337) every filter, the three orders, a
+page past the end, refused searches, and recent prices before and after a sale.
+`test_towns.cpp`: every town has a Broker.
 
 `test_economy.cpp` (Stage 13 milestone 5, the market): the v15 tables (listings with stacks and
 gear, the 20 newest sales per item), `game.json` `market` and its refusals, the `broker` flag,

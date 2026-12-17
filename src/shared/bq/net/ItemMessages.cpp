@@ -230,6 +230,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::MarketCancel: return "market_cancel";
         case ActionKind::MarketBuy: return "market_buy";
         case ActionKind::MarketClose: return "market_close";
+        case ActionKind::MarketPrices: return "market_prices";
     }
     return "unknown";
 }

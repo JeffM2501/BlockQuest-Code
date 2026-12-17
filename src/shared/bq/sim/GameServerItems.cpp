@@ -545,6 +545,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::MarketCancel:
         case net::ActionKind::MarketBuy:
         case net::ActionKind::MarketClose:
+        case net::ActionKind::MarketPrices:
             return runMarketAction(p, a);
         case net::ActionKind::BankOpen:
         case net::ActionKind::BankMove:

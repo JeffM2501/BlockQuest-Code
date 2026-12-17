@@ -235,6 +235,20 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::MarketState: // Stage 13: the Broker window
+            if (auto m = net::decodeMarketState(p))
+            {
+                if (m->broker == 0) g.market.reset();
+                else
+                {
+                    if (!g.market || g.market->broker != m->broker) g.broker = {}; // a fresh window opens on Browse
+                    g.market = std::move(*m);
+                    g.vendor.reset();
+                    g.questOffer.reset(); // one window at a time with the Broker
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {

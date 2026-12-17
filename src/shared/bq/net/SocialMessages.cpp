@@ -870,6 +870,16 @@ Packet encode(const MarketState& m)
     w.u8v(static_cast<u8>(nd));
     for (size_t i = 0; i < nd; ++i) w.u8v(m.days[i]);
     w.u8v(m.defaultDays);
+    w.u8v(m.sort); // milestone 6
+    w.str(m.historyName.substr(0, 64));
+    const size_t nh = std::min(m.history.size(), kMarketHistory);
+    w.u8v(static_cast<u8>(nh));
+    for (size_t i = 0; i < nh; ++i)
+    {
+        w.u32v(m.history[i].price);
+        w.u32v(m.history[i].count);
+        w.u32v(m.history[i].secondsAgo);
+    }
     return p;
 }
 
@@ -907,6 +917,18 @@ std::optional<MarketState> decodeMarketState(std::span<const u8> p)
     m.days.resize(nd);
     for (auto& d : m.days) d = r->u8v();
     m.defaultDays = r->u8v();
+    m.sort = r->u8v();
+    m.historyName = r->str();
+    const u8 nh = r->u8v();
+    if (nh > kMarketHistory || m.sort > 2 || m.historyName.size() > 64) return std::nullopt;
+    m.history.resize(nh);
+    for (auto& s : m.history)
+    {
+        s.price = r->u32v();
+        s.count = r->u32v();
+        s.secondsAgo = r->u32v();
+        if (s.count == 0) return std::nullopt;
+    }
     if (!finished(*r) || !finite(m.feePerDay) || m.feePerDay < 0.0f || m.feePerDay > 1.0f || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f ||
         m.total < m.rows.size())
         return std::nullopt;

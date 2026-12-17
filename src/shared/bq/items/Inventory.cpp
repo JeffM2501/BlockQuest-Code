@@ -328,6 +328,24 @@ std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c
     return kinds;
 }
 
+i32 tradeTier(const ItemDatabase& db, const SlotContent& c)
+{
+    if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        i32 tier = 0;
+        for (const auto& p : g->parts)
+            if (const MaterialDef* m = db.material(p.material)) tier = std::max(tier, m->tier);
+        return tier;
+    }
+    if (const auto* st = std::get_if<ItemStack>(&c))
+    {
+        if (!st->variant.empty())
+            if (const MaterialDef* m = db.material(st->variant)) return m->tier;
+        if (const MaterialDef* m = db.materialForItem(st->item)) return m->tier;
+    }
+    return 0;
+}
+
 std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c, const std::vector<std::string>& buys, double sellRate,
     const std::vector<std::string>& prefers, double preferRate)
 {

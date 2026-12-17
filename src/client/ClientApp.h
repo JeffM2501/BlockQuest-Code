@@ -272,6 +272,10 @@ private:
     void bindSocialWindow();   // Stage 12: the Social window (O): Who, Friends, Ignore (ui/SocialUi.cpp)
     void updateSocialWindow();
     void sendWhoQuery(const std::string& filter, bool toChat); // "/who" words: a name part, a class, a level or a range like 10-15
+    void bindBrokerUi(); // Stage 13: the Broker window, the market (ui/BrokerUi.cpp)
+    void updateBrokerUi();
+    void closeBrokerWindow();
+    void sendBrokerSearch();
     void bindMailWindow(); // Stage 12: the mail window at a mailbox (ui/MailUi.cpp)
     void updateMailWindow();
     void openMailbox(const glm::ivec3& cell);
@@ -599,6 +603,15 @@ private:
         std::vector<u32> tradeCounts;     // of each (0 = the whole stack)
         std::optional<net::VendorStock> vendor;
         int vendorTab = 0;
+        std::optional<net::MarketState> market; // Stage 13: the open Broker window (ui/BrokerUi.cpp)
+        struct BrokerUi
+        {
+            int tab = 0;                       // Browse, My Listings, Sell
+            int kind = 0, slot = 0, tier = 0, sort = 0; // the Browse filters (kKinds, EquipSlot, tier, kSorts)
+            int page = 0;
+            bool searched = false;             // Browse asked for its first page
+            int sellSlot = -1, days = 0;       // Sell: the bag slot picked, and for how long
+        } broker;
         std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
         std::optional<net::CaravanState> caravan; // Stage 10: the open travel window (ui/TravelUi.cpp)
         struct Commission                         // Stage 11: the open Artificer window (ui/ArtificerUi.cpp)

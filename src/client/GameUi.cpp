@@ -245,13 +245,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateArtificerUi();
         updateSocialWindow();
         updateMailWindow();
+        updateBrokerUi();
         updateCompanyUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -284,6 +285,7 @@ void ClientApp::bindGameUi()
     bindArtificerUi();
     bindSocialWindow();
     bindMailWindow();
+    bindBrokerUi();
     bindCompanyUi();
 }
 
@@ -510,6 +512,9 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"company", {"company"}},                 // milestone 8: the company window, offline members shown
         {"company_hall", {"company_hall"}},       // milestone 9: a Hall Clerk's ledger, a hall to let
         {"vault", {"vault", "inventory"}},        // milestone 10: the company vault, a Member's view with its limits and log
+        {"broker", {"broker"}},                   // Stage 13 milestone 6: the Broker window, a search for weapons
+        {"broker_mine", {"broker"}},              // its My Listings tab
+        {"broker_sell", {"broker"}},              // and its Sell tab, an item picked with its recent prices
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -784,6 +789,55 @@ int ClientApp::runUiScreenshots(const std::string& dir)
                     }
             }
         }
+        m_game.market.reset();
+        if (name.starts_with("broker"))
+        { // Stage 13 milestone 6: a Broker with a page of swords, your two listings, or hide being sold
+            net::MarketState ms;
+            ms.broker = 9;
+            ms.yours = 2;
+            ms.maxListings = 20;
+            ms.feePerDay = 0.01f;
+            ms.cut = 0.05f;
+            ms.feeMin = 1;
+            ms.days = {1, 3, 7};
+            ms.defaultDays = 3;
+            GearInstance sword;
+            sword.gear = "sword";
+            sword.parts = {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "iron"}};
+            GearInstance swift = sword;
+            swift.affixes = {"swift"};
+            m_game.broker = {};
+            m_game.broker.searched = true;
+            if (name == "broker")
+            {
+                ms.view = 1;
+                ms.total = 3;
+                ms.rows = {{12, sword, 64, "Ilsa", 2 * 86400 + 5 * 3600, false}, {15, swift, 140, "Brannoc", 6 * 86400, false},
+                    {9, ItemStack{"blade", "iron", 1}, 30, "Corwen", 3 * 3600, true}};
+                m_game.broker.kind = 1; // Weapons
+            }
+            else
+            {
+                ms.view = 0;
+                ms.total = 2;
+                ms.rows = {{9, ItemStack{"blade", "iron", 1}, 30, "You", 3 * 3600, true}, {21, ItemStack{"hide", "", 12}, 36, "You", 6 * 86400, true}};
+                m_game.broker.tab = name == "broker_mine" ? 1 : 2;
+            }
+            if (name == "broker_sell")
+            {
+                m_game.inv.add(ItemStack{"hide", "", 16}, m_content.items);
+                for (int i = 0; i < kInventorySlots; ++i)
+                    if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == "hide") m_game.broker.sellSlot = i;
+                ms.historyName = "Hide";
+                ms.history = {{30, 10, 3600}, {12, 4, 7200}, {40, 10, 86400}, {6, 2, 2 * 86400}};
+                if (ui::Node* r = m_ui.screen("broker"))
+                {
+                    if (ui::Node* n = r->find("broker.sell.count")) n->edit.setText("16");
+                    if (ui::Node* n = r->find("broker.sell.price")) n->edit.setText("50");
+                }
+            }
+            m_game.market = ms;
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -842,6 +896,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateArtificerUi();
             updateSocialWindow();
             updateMailWindow();
+            updateBrokerUi();
             updateCompanyUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);

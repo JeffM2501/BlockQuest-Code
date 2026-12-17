@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 5 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 6 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -136,7 +136,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | done |
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | done |
 | 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | done |
-| 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
+| 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | done |
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
@@ -264,6 +264,25 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   buyers racing for one listing, cancelling and walking away; (port 27336) a restart with
   listings and price history kept, and a listing running out.
 - **Not yet:** gold made and sunk per hour in the log and CSV comes with the NPC market tick.
+
+## Milestone 6: Brokers and the Broker window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-broker-window), [TOWNS.md](../TOWNS.md).
+
+- **Data:** vendor `broker` (Broker, `merchant_npc`); town part `broker_office` (a copy of
+  `pawn_shop` with a `broker` anchor, for the art agent to restyle), placed in a quarter of
+  every town type (in cities by the guilds and inns; in snow villages by the temple); the hold's
+  great hall has a `broker` anchor beside the pawnbroker.
+- **Server:** `MarketSearch` gains a trade category and kind, the slot, a tier range and a price
+  range, and three orders; `tradeTier` (`Inventory.h`) gives an item's material tier.
+  `MarketPrices` (163) puts the newest 10 sales of a bag item in `MarketState`.
+- **Client:** the Broker window (Browse, My Listings, Sell) and the `broker`, `broker_mine` and
+  `broker_sell` preview shots.
+- **Tests:** `tradeTier`; the round trip; over ENet (port 27337) filters, orders, pages, refusals
+  and recent prices; every town has a Broker.
+- **Noticed:** with the city's office in its NE quarter, a city farm worker in the townsfolk
+  test got stuck in its field at night (a stuck walker is moved only when no player is within
+  48 blocks). The SE quarter doesn't trigger it; the pathing weakness is still there.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display

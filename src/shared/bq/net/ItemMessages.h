@@ -138,11 +138,15 @@ enum class ActionKind : u8
     // Stage 13 the market (v20; docs/SOCIAL.md#the-market). ints[0] is always a Broker's entity id
     // within reach; the answer to all but MarketClose is a MarketState.
     MarketOpen = 157,   // your listings
-    MarketSearch = 158, // ints: page (from 0); strs: part of an item's name ("" = everything)
+    // ints: page (from 0), sort (0 cheapest each, 1 newest, 2 ending soonest), equip slot (-1 any;
+    // EquipSlot 1-8), lowest and highest tier (0 = any), lowest and highest price for the lot (0 =
+    // any); strs: part of an item's name, a trade category, a trade kind ("" = any). Milestone 6.
+    MarketSearch = 158,
     MarketList = 159,   // ints: bag slot, count (0 = the whole stack), price for the lot, days (one of game.json market.days)
     MarketCancel = 160, // ints: listing id: back to your bag, or by mail when it doesn't fit; the fee isn't refunded
     MarketBuy = 161,    // ints: listing id, the price you saw: to your bag, or by mail when it doesn't fit
     MarketClose = 162,
+    MarketPrices = 163, // ints: bag slot: the recent sales of what it holds, in the next MarketState (milestone 6)
 };
 const char* nameOf(ActionKind k);
 

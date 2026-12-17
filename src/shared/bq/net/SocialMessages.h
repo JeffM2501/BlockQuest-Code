@@ -36,6 +36,7 @@ inline constexpr u32 kMailPostagePerItem = 1;  // ... plus this per attachment
 // Stage 13 the market (docs/SOCIAL.md#the-market).
 inline constexpr size_t kMarketPageRows = 50; // rows in one MarketState page
 inline constexpr size_t kMarketQueryMax = 64; // bytes of a search
+inline constexpr size_t kMarketHistory = 10;  // recent sales shown for one item
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */ };
 const char* nameOf(ChatChannel c);
@@ -294,6 +295,16 @@ struct MarketState
     u32 feeMin = 0;
     std::vector<u8> days; // the durations offered (1-8)
     u8 defaultDays = 0;
+    // Milestone 6: the search's order (MarketSearch), and the newest sales of the item last asked
+    // about with MarketPrices ("" = none asked), newest first.
+    u8 sort = 0;
+    std::string historyName;
+    struct Sale
+    {
+        u32 price = 0, count = 1; // the lot, and how many it was
+        u32 secondsAgo = 0;
+    };
+    std::vector<Sale> history; // <= kMarketHistory
 };
 
 // S->C (reliable): your duel.
