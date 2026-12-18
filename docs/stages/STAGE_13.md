@@ -486,8 +486,8 @@ new merchants are, and name `/market tick` and `/economy`.
 
 ## Notes for Stage 14
 
-**Stage 14: Classes and Content** (the plan's next step; Online Readiness is Stage 15). Left from
-this stage:
+**Stage 14: Classes** ([STAGE_14.md](STAGE_14.md)); content (mounts, fishing, dungeons, bosses,
+group loot) is Stage 15 and Online Readiness Stage 16. Left from this stage:
 - **Art:** the new town parts and npcs are copies for the art agent to restyle (listed under
   milestone 12): `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`
   and `bazaar_stall`, and the new merchants' looks.

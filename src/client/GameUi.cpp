@@ -698,8 +698,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         { // Stage 12: five online, two friends online and one off, one ignored
             net::WhoList who;
             who.total = 5;
-            who.rows = {{"Aldric", 12, "guardian", "Heatherworth", ""}, {"Brannoc", 7, "fighter", "Forest", ""}, {"Ilsa", 15, "mage", "Sunken Crypt", ""},
-                {"Maren", 3, "healer", "Plains", ""}, {"Tobin", 19, "duelist", "Stonereach Hold", ""}};
+            who.rows = {{"Aldric", 22, "knight", "Heatherworth", ""}, {"Brannoc", 7, "fighter", "Forest", ""}, {"Ilsa", 15, "mage", "Sunken Crypt", ""},
+                {"Maren", 3, "healer", "Plains", ""}, {"Tobin", 19, "fighter_discipline", "Stonereach Hold", ""}};
             m_game.who = who;
             m_game.friends.friends = {{"Ilsa", true, 15}, {"Corwen", false, 0}, {"Brannoc", true, 7}};
             m_game.friends.ignores = {"Grimsby"};

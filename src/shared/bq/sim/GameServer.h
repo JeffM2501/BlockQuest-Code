@@ -801,6 +801,7 @@ private:
     void flushWorld();
     void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
     void recomputeKnown(Player& p);
+    void dropUnknownBarAbilities(Player& p); // Stage 14: bar abilities the character no longer has
     StatMap baseStatsFor(const Player& p) const; // game.json base + class / specialization at level
     void grantXp(Player& p, u32 xp);
     void setLevel(Player& p, int level);

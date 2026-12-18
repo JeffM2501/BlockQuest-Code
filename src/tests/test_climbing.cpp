@@ -537,10 +537,10 @@ TEST_CASE("Climbing data: block flags, game.json stamina, and the gear, spells a
         return false;
     };
     CHECK(has("healer", "", 6, "second_wind"));
-    CHECK(has("healer", "druid", 14, "sure_grip"));
+    CHECK(has("healer", "healer_nature", 16, "sure_grip"));
     CHECK(has("fighter", "", 8, "endurance"));
-    CHECK(db.classStats("fighter", "duelist", 10).at("sprint_cost") == doctest::Approx(-0.2));
-    CHECK(db.classStats("healer", "warden", 10).at("climb_cost") == doctest::Approx(-0.25));
+    CHECK(db.classStats("fighter", "fighter_discipline", 10).at("sprint_cost") == doctest::Approx(-0.2));
+    CHECK(db.classStats("healer", "healer_nature", 10).at("climb_cost") == doctest::Approx(-0.25));
 
     // Sure Grip halves climb_cost; Endurance raises max_stamina and cuts sprint_cost.
     StatMap s{{"climb_cost", 1.0}, {"sprint_cost", 1.0}, {"max_stamina", 100.0}};

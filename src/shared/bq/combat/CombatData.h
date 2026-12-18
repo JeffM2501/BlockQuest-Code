@@ -50,7 +50,8 @@ enum class TargetFilter : u8 { Enemy = 0, Ally = 1, Self = 2 };
 struct ProgressionDef
 {
     int levelCap = 20;
-    int specLevel = 10;           // tier 2 specializations unlock here
+    int specLevel = 10;           // tier 2 (a Path, House, Guild or School) unlocks here
+    int spec2Level = 20;          // tier 3 specializations unlock here (Stage 14)
     double globalCooldown = 1.0;  // seconds
     std::vector<u32> xpToNext;    // XP needed to go from level i+1 to i+2 (size levelCap - 1)
     u32 xpFor(int level) const;   // XP needed to leave `level` (0 at the cap)
@@ -61,6 +62,7 @@ struct ClassDef
     std::string id, name, description;
     int tier = 1;
     std::string parent;          // tier 2+: the class it branches from
+    std::string kit;             // tier 2+: a shared kit (Stage 14: "kits") whose stats and abilities it adds
     int unlockLevel = 1;
     ResourceKind resource = ResourceKind::Stamina;
     u32 color = 0xAAAAAAFF;
@@ -223,23 +225,32 @@ public:
     const ClassDef* classByHash(u32 h) const;
 
     const std::vector<ClassDef>& classes() const { return m_classes; }
+    // Shared kits (Stage 14): a ClassDef with only stats and abilities, added by the classes naming it.
+    const std::vector<ClassDef>& kits() const { return m_kits; }
+    const ClassDef* kit(std::string_view id) const;
     const std::vector<AbilityDef>& abilities() const { return m_abilities; }
     const std::vector<StatusDef>& statuses() const { return m_statuses; }
     const std::vector<CreatureDef>& creatures() const { return m_creatures; }
     const std::vector<SpawnTableDef>& spawnTables() const { return m_spawnTables; }
 
-    // Tier 1 classes, and the specializations of `parent`.
+    // Tier 1 classes, and the specializations of `parent` (tier 2 of a starter, tier 3 of a tier 2).
     std::vector<const ClassDef*> starters() const;
     std::vector<const ClassDef*> specializations(std::string_view parent) const;
-    // Base stats of a class line at a level: the starter's stats, plus the specialization's on top.
+    // The chosen line below a starter, from tier 2 down: `spec` is the deepest choice (tier 2 or 3).
+    // Empty when `spec` is empty, unknown, or doesn't descend from `starter`.
+    std::vector<const ClassDef*> lineage(std::string_view starter, std::string_view spec) const;
+    // The next choice open to a line at a level: the tier it would be (2 or 3), or 0 when none.
+    int nextChoiceTier(std::string_view starter, std::string_view spec, int level) const;
+    // Base stats of a class line at a level: the starter's, then each tier's (and its kit's) on top.
     StatMap classStats(std::string_view starter, std::string_view spec, int level) const;
-    // Abilities known at a level by a starter (+ specialization).
+    // Abilities known at a level by a starter and its line (with kits).
     std::vector<const AbilityDef*> knownAbilities(std::string_view starter, std::string_view spec, int level) const;
 
 private:
     void index();
     ProgressionDef m_progression;
     std::vector<ClassDef> m_classes;
+    std::vector<ClassDef> m_kits;
     std::vector<AbilityDef> m_abilities;
     std::vector<StatusDef> m_statuses;
     std::vector<CreatureDef> m_creatures;

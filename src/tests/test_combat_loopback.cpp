@@ -255,8 +255,8 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     CHECK(act(f, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
     CHECK(act(m, net::ActionKind::ChooseClass, {}, {"mage"}).ok);
     CHECK(act(hl, net::ActionKind::ChooseClass, {}, {"healer"}).ok);
-    CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"berserker"}).ok); // level 1: too early
-    CHECK_FALSE(act(f, net::ActionKind::ChooseClass, {}, {"guardian"}).ok); // not a starter
+    CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"fighter_might"}).ok); // level 1: too early
+    CHECK_FALSE(act(f, net::ActionKind::ChooseClass, {}, {"knight"}).ok);       // not a starter
     REQUIRE(h.pumpUntil(2.0, [&]
     { return f.character()->cls == ItemDatabase::hashId("fighter"); }));
     const auto& known = f.character()->abilities;
@@ -351,13 +351,23 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     REQUIRE(h.pumpUntil(4.0, [&]
     { return f.character()->xp >= 60; }));
 
-    // Dev: level to 10, specialize, and channel Whirlwind (several ticks on the dummy).
+    // Dev: level to 10 and choose a path (tier 2), then to 20 and a specialization under it (tier 3,
+    // Stage 14), and channel Whirlwind (several ticks on the dummy).
     CHECK(act(f, net::ActionKind::SetLevel, {10}, {}).ok);
     REQUIRE(h.pumpUntil(2.0, [&]
     { return f.character()->level == 10 && (f.character()->flags & net::kCharCanSpecialize); }));
-    CHECK(act(f, net::ActionKind::ChooseSpec, {}, {"berserker"}).ok);
+    CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"mercenary"}).ok); // tier 3: its path first
+    CHECK(act(f, net::ActionKind::ChooseSpec, {}, {"fighter_might"}).ok);
     REQUIRE(h.pumpUntil(2.0, [&]
-    { return f.character()->spec == ItemDatabase::hashId("berserker"); }));
+    { return f.character()->spec == ItemDatabase::hashId("fighter_might") && !(f.character()->flags & net::kCharCanSpecialize); }));
+    CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"mercenary"}).ok); // level 10: too early
+    CHECK(act(f, net::ActionKind::SetLevel, {20}, {}).ok);
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return f.character()->level == 20 && (f.character()->flags & net::kCharCanSpecialize); }));
+    CHECK_FALSE(act(f, net::ActionKind::ChooseSpec, {}, {"monk"}).ok); // under another path
+    CHECK(act(f, net::ActionKind::ChooseSpec, {}, {"mercenary"}).ok);
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return f.character()->spec == ItemDatabase::hashId("mercenary") && !(f.character()->flags & net::kCharCanSpecialize); }));
     h.pumpUntil(1.1, []
     {
         return false;
@@ -378,8 +388,8 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     REQUIRE(h.pumpUntil(10.0, [&]
     { return f2.character().has_value(); }));
     CHECK(f2.character()->cls == ItemDatabase::hashId("fighter"));
-    CHECK(f2.character()->spec == ItemDatabase::hashId("berserker"));
-    CHECK(f2.character()->level == 10);
+    CHECK(f2.character()->spec == ItemDatabase::hashId("mercenary"));
+    CHECK(f2.character()->level == 20);
     CHECK(std::filesystem::exists(dir / "game.db"));
     for (auto& b : h.bots) b->stop();
     h.pumpUntil(0.3, []

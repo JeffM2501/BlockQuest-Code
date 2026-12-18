@@ -1,0 +1,244 @@
+# Stage 14: Classes
+
+**Definition of Done:** a character's build is theirs to shape. Four base classes are chosen at
+level 1: Fighter, Mage, Healer and the new **Rogue**, who fights with daggers and bows and can
+slip out of sight. At level 10 each picks a **Path, House, Guild or School**, and at level 20 a
+**specialisation** within it. The level cap is 30. Ranger and Paladin can be reached from more
+than one base class: each shares one core kit, with abilities of its own per base class. A Mage
+masters one school and can learn a second school's lesser spells. From level 10, every level
+gives a **talent point**, spent in a small tree per Path. A Guildmaster resets talents and
+choices for gold. Paladins and talents can **shorten damage over time**. **Gear sets** give
+bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
+a server restart.
+
+> **In progress.** The plan was approved on 2026-12-18. Milestone 1 is done.
+
+Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
+and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
+and gear sets. Mounts, fishing, more dungeons, world bosses and group loot (§5.1, §5.2) become
+**Stage 15**; Online Readiness becomes **Stage 16**.
+
+**Decisions with the project owner** (2026-12-18):
+- **Three tiers:** a base class at level 1, a Path, House, Guild or School at level 10, a
+  specialisation at level 20; the level cap rises to 30.
+- **Nothing old needs keeping:** today's specialisations and abilities can be changed or removed
+  (see [Replacing today's specialisations](#replacing-todays-specialisations)).
+- **Shared specialisations** (Ranger, the Paladins): one shared core kit, plus 1-2 abilities and
+  stats that differ by base class.
+- **Mage schools:** one main school, with its full kit; a second school's lesser spells are
+  learned through talents.
+- **Split:** this stage is classes; content is Stage 15.
+
+## What's there now
+
+- **Classes** ([CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md)): three tier 1 classes
+  (Fighter: stamina; Mage and Healer: mana) and nine tier 2 specialisations chosen at level 10:
+  Guardian, Berserker, Duelist; Pyromancer, Frostweaver, Arcanist; Cleric, Druid, Warden. Each
+  specialisation grants two or three abilities at levels 10-14, and adds its stats to its
+  parent's. Abilities are granted at set levels, with no choices.
+- **Data:** `assets/data/classes/classes.json`, `abilities/{basics,fighter,mage,healer,creatures}.json`,
+  `statuses/statuses.json`, loaded into `CombatDatabase` and checked at load. The data model
+  allows a `tier: 3` class, but the Character window only offers tier 2.
+- **Levels:** cap 20 (`progression.level_cap`, `xp_to_next` has 19 steps), specialisation at
+  `spec_level` 10. Wandering creatures run from level 1 to 20; the one dungeon (the Sunken Crypt)
+  is level 6.
+- **Stats:** a fixed set of named stats (`max_health`, `damage`, `armor`, `spell_power`,
+  `healing_power`, `crit_chance`, `block_power`, `ward`, regen and costs). There are no
+  attributes: no Strength, no Constitution.
+- **Statuses:** damage over time is a status with `tick_interval` and `tick_power` (bleeding,
+  burning); its duration is the status's own, the same for everyone.
+- **Gear:** sword, axe, bow, staff, shield, helm, chest, legs, boots, ring and amulet templates,
+  in materials, with rolled affixes. No daggers, no sets.
+- **Saves:** `characters.class` and `characters.spec` (schema v16). Protocol v20.
+  `ChooseClass` (once; Dev servers may change it) and `ChooseSpec` (at level 10).
+- **NPCs:** a `guildmaster_npc` with talk lines stands in the adventurers' guild.
+
+## The tree
+
+Tier 2 is chosen at level 10, tier 3 at level 20.
+
+| Base (level 1) | Tier 2 (level 10) | Tier 3 (level 20) |
+|---|---|---|
+| Fighter | Path of Might | Mercenary, Knight |
+| | Path of Discipline | Paladin\*, Monk |
+| | Path of Nature | Ranger\* |
+| Mage | School of Fire | Pyromancer |
+| | School of Frost | Frostweaver |
+| | School of Arcana | Arcanist |
+| | Path of Might | Spellsword |
+| | Path of Discipline | Arcane Archer |
+| Healer | House of Light | Cleric, Divine Paladin\* |
+| | House of Nature (Defenders of the Wilds) | Druid, Wild Paladin\* |
+| | Elementalists | Shaman |
+| Rogue | Thieves Guild | Thief, Assassin |
+| | Defenders of the Wilds | Ranger\* |
+| | Path of Discipline | Archer |
+
+\* Shared: Ranger (Fighter, Rogue) and the Paladins (Fighter's Paladin, the Healer's Divine and
+Wild Paladins) each have one core kit.
+
+- **A Path's id is per base class** (`fighter_might`, `mage_might`), so its kit and talents fit
+  that class; they share a name and a colour.
+- **19 specialisations.** Each grants two abilities (at 20 and 24) and a passive stat bonus. A
+  shared one's two core abilities are the same; its passive and a third ability (at 28) come from
+  the base class.
+- **Every tier 2 entry** grants two abilities, at 10 and 14, and owns a talent tree.
+
+### Replacing today's specialisations
+
+The project owner doesn't need today's classes kept, so the tree is designed fresh:
+- **Today's nine specialisations go** (Guardian, Berserker, Duelist, Pyromancer, Frostweaver,
+  Arcanist, Cleric, Druid, Warden), with their data. Their abilities are reused where they fit
+  the new tree (Taunt and Shield Wall for the Knight, Whirlwind and Rage for the Mercenary,
+  Meteor and Ice Lance for the Schools, Entangle and Rejuvenate for the Druid), retuned or
+  renamed as the kits need. Anything that doesn't fit is dropped.
+- **The base classes are reworked too:** Fighter, Mage and Healer keep their roles and resources,
+  but their abilities 1-9 change as the tree needs (each Path builds on them).
+- **Existing characters** keep their base class, level, XP, items and gold. A saved
+  specialisation is cleared; a character at level 10 or more chooses a tier 2 again (and a tier 3
+  at 20), and their action bar loses abilities they no longer have. No free reset is needed:
+  nothing was chosen in the new tree.
+
+## Proposed defaults (change in `game.json` or the data files)
+
+**Levels:**
+- **Level cap 30.** `xp_to_next` grows past 20 by about 9% a level (1 620 at 19 → about 3 800 at
+  29). Specialisation levels: `spec_level` 10 (tier 2), `spec2_level` 20 (tier 3).
+- **Creatures to level 30:** new tougher variants in remote biomes and deep caves (milestone 10),
+  so 20-30 can be reached before Stage 15's dungeons and bosses.
+
+**Talents:**
+- **One point a level from 10:** 21 points at 30 (`progression.talent_from` 10, `talent_every` 1).
+- **A tree per tier 2 entry:** three branches of five talents, each with 1-3 ranks. A branch's
+  next row opens after 3 points in it. Talents add stats, change an ability (cost, cooldown,
+  range, a status's duration or stacks) or add a keystone (a script hook).
+- **A Mage's second school:** each School's tree has an extra branch per other school (Fire's
+  tree has a Frost branch and an Arcana branch). Points there grant two or three of that school's
+  lesser spells, weaker than the main school's. Only one second school: points in one lock the
+  other.
+- **Reset** at the Guildmaster: talents only, 5 gold × level; talents and the tier 3 choice, 20
+  gold × level; everything from tier 2, 40 gold × level. The cost doubles for each reset within a
+  day (`game.json` `classes.respec`), back to normal after a day. Gold goes to the ledger as
+  `respec` (Stage 13's `/economy`).
+
+**The Rogue:**
+- **Stamina**, like the Fighter. Daggers (new weapon template, `weapon: "dagger"`, one hand; two
+  hit faster than a sword for less) and bows.
+- **Abilities 1-8:** Stab (fast melee), Backstab (much more from behind), Poison Blade (a stacking
+  poison DoT), Hide (stealth), Smoke Bomb (daze those near you, drop their target), Evade.
+- **Hidden:** a status. Moving is slowed to 70%. Creatures notice a hidden player only within 3 m
+  (5 m in front, for creatures with `alert`), against 12-20 m normally. Players outside the
+  hidden player's party don't receive them in snapshots beyond 8 m (at 8 m and nearer they are
+  drawn faint). Attacking, being hit, casting or interacting ends it. 10 s cooldown after it ends.
+
+**Damage over time:**
+- **A new stat, `dot_resist`** (0 to 0.6), shortens a harmful status that ticks damage by that
+  fraction (a 6 s bleed lasts 4.2 s at 0.3). It doesn't change the damage per tick, and doesn't
+  touch stuns or roots.
+- **Where it comes from:** Paladins (all three) 0.25 passive; talents; a new affix "of Fortitude"
+  on armour. The plan's "high Constitution" becomes this stat: the game has no attributes.
+
+**Gear sets:**
+- A **set affix**: a set's pieces carry its affix ("of the Vigilant"), rolled by gear with a set's
+  slots. 2 pieces give one bonus, 4 another. Four sets, one per base class, from level 20
+  creatures and commissions (the Artificer).
+- Sets are named in `assets/data/items/sets.json` (`id`, `name`, `affix`, `bonuses: {2, 4}`); the
+  bonus is stats or a script, like an affix.
+
+**Versions:** protocol v21 (choices, talents, hidden, sets). Schema v17 (milestone 2):
+`characters.talents` (JSON). The tier 3 choice needs no column: `characters.spec` holds the
+deepest choice, and the tiers above it follow from the data.
+
+## Milestones
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | The three-tier tree: tier 2 at 10 and tier 3 at 20, level cap 30, shared kits (`kit`), today's specialisations removed (saved ones cleared at login), protocol v21, the Character window's choices | done |
+| 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | planned |
+| 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | planned |
+| 4 | Fighter: the reworked base kit, its three Paths, and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | planned |
+| 5 | Mage: the reworked base kit, the three Schools, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
+| 6 | Healer: the reworked base kit, its three Houses and Elementalists, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
+| 7 | The Rogue's Paths: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
+| 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
+| 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
+| 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
+| 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | planned |
+| 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | planned |
+| 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | planned |
+
+Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
+suite green, and a commit when the project owner asks.
+
+## Milestone 1: The three-tier tree
+
+**Data** (`assets/data/classes/classes.json`):
+- **Progression:** `level_cap` 30, `spec2_level` 20, and ten more `xp_to_next` steps (1 770 to 3
+  840).
+- **Tier 2 and tier 3:** eleven tier 2 entries and fifteen tier 3 specializations for the
+  Fighter, Mage and Healer, as in [the tree](#the-tree) (the Rogue's come in milestones 3 and 7).
+- **Shared kits:** `kits` holds `ranger_core` and `paladin_core`, with stats only so far.
+- **Abilities kept where they fit:**
+  - Riposte and Lunge for the Fighter's Path of Discipline.
+  - Whirlwind and Rage for the Mercenary.
+  - Taunt and Shield Wall for the Knight.
+  - Each School keeps its old specialization's two spells.
+  - Holy Shield and Prayer of Healing for the House of Light.
+  - Entangle, Rejuvenate and Sure Grip for the House of Nature.
+  - Spirit Ward and Retribution for the Divine Paladin.
+- **Climbing stats:** sprint and climb discounts moved with them (Path of Discipline, House of
+  Nature).
+- **Still empty:** the other entries have stats but no abilities until milestones 4-7.
+
+**Code:**
+- **`CombatDatabase`:**
+  - `spec2Level`, `ClassDef::kit` and `kits()`.
+  - `lineage(starter, spec)` (the chosen line from tier 2 down) and
+    `nextChoiceTier(starter, spec, level)`.
+  - `classStats` and `knownAbilities` add the whole line and its kits.
+  - Checks: tiers 1-3, tier 3's unlock level, unknown kits, kits on tier 1, kit ids clashing with
+    classes, and kit abilities. `spec2_level` is checked only when there is a tier 3, so small
+    test data needs none.
+- **The server:**
+  - `ChooseSpec` takes a tier 2 under the class, or a tier 3 under the chosen tier 2. It refuses
+    "Choose its path first", or a second choice without Dev commands.
+  - The can-specialize flag and the level-up message follow `nextChoiceTier`.
+  - A saved specialisation off the class's line is cleared at login, with a log line, and bar
+    buttons for abilities the character no longer has are emptied (`dropUnknownBarAbilities`,
+    shared with the Dev class reset).
+- **Protocol v21:** `CharacterState.spec` is the deepest choice. No schema change.
+- **The Character window:**
+  - Shows the line ("Fighter - level 22 - Path of Might - Knight").
+  - Offers "Choose your path" or "Choose a specialization".
+  - "Coming up" includes kits and both choice levels.
+  - The class picker names each class's paths.
+
+**Tests:** `test_classes` (new):
+- Three tiers, kits and the checks, on small data.
+- The shipped tree, as planned.
+- A Stage 13 Guardian save at level 12 (ENet, port 27347): it loads with no specialization and
+  the choice open. Taunt has left its abilities and bar, and Cleave stays. Without Dev commands
+  the path is chosen once, and the tier 3 not before 20.
+
+**Updated tests:** the combat loopback chooses Path of Might at 10 and Mercenary at 20 (refusing a
+tier 3 first, one too early and one under another path), and Whirlwind and the save follow. The
+climbing data test reads the new entries.
+
+## Art for the art agent
+
+- A dagger model (each material), and the Rogue's starter look.
+- Ability effects reuse today's VFX where they fit (tinted); new ones only for Hide (a fade),
+  Backstab and Smoke Bomb.
+- Icons for the new abilities and talents.
+
+## Open questions
+
+- **Names:** the Rogue's and the new abilities' names above are placeholders, to change in the
+  data. Should "Defenders of the Wilds" be the Healer's House of Nature (as the features plan
+  has it) as well as the Rogue's Guild? Proposed yes, the same order of rangers and druids.
+- **Talent points:** one a level from 10 (21 at 30). One every two levels (11) makes each point
+  weigh more but the trees smaller.
+- **Hidden in PvP:** players outside the party don't see a hidden player beyond 8 m. Tighter (no
+  snapshots at all) stops a modified client seeing them; looser is easier to read.
+- **Respec costs:** 5 / 20 / 40 gold × level, doubling within a day. At level 30, a full reset is
+  1 200 gold.

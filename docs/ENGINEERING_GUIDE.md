@@ -920,19 +920,31 @@ refuses when no enemy is near:
 m/s`, `cost, cooldown and cast times must be >= 0 and range 0..60 m`, `unknown status`,
 `effect must be "recall", on a self ability`.
 
-**Classes** (`assets/data/classes/classes.json`) form a tree. Tier 1 classes (Fighter, Mage,
-Healer) branch into tier 2 specializations at `spec_level`. A class grants abilities at levels.
+**Classes** (`assets/data/classes/classes.json`) form a tree of three tiers (Stage 14). Tier 1
+classes (Fighter, Mage, Healer) branch into tier 2 Paths, Houses, Guilds and Schools at
+`spec_level`, and each of those into tier 3 specializations at `spec2_level`. A class grants
+abilities at levels, and its stats add to the tiers above it. A character's saved `spec` is its
+deepest choice; one that no longer descends from its class is cleared at login, and the
+character chooses again.
+
+**Shared kits** (`kits` in the same file, Stage 14): a kit has an `id`, `name`, `description`,
+`stats`, `per_level` and `abilities`, like a class without a place in the tree. A tier 2 or 3
+class naming it with `kit` adds the kit's stats and abilities to its own, so Rangers and Paladins
+under different base classes share a core. Errors: `unknown kit`, `a tier 1 class has no kit`,
+`a class has the same id`, a kit's `unknown ability`.
 
 | Field | Type | Default | Notes |
 |---|---|---|---|
-| `progression.level_cap` | 2..100 | 20 | |
+| `progression.level_cap` | 2..100 | 20 | 30 in the shipped data |
 | `progression.spec_level` | 2..cap | 10 | tier 2 unlocks here |
+| `progression.spec2_level` | above `spec_level`, up to the cap | 20 | tier 3 unlocks here (checked only when there is a tier 3) |
 | `progression.global_cooldown` | s | 1 | |
 | `progression.xp_to_next` | `cap - 1` positive numbers | required with classes | XP to leave each level |
 | `id`, `name`, `description` | string | | |
-| `tier` | 1, 2, ... | 1 | |
+| `tier` | 1, 2, 3 | 1 | |
 | `parent` | class id | | tier 2+: one tier lower |
-| `unlock_level` | ≥ `spec_level` for tier 2+ | 1 | |
+| `unlock_level` | ≥ `spec_level` for tier 2, ≥ `spec2_level` for tier 3 | 1 | |
+| `kit` | kit id | | tier 2+: a shared kit it adds |
 | `resource` | `stamina`, `mana`, `none` | `stamina` | |
 | `color` | colour | | |
 | `stats`, `per_level` | stat maps | | stats at level 1, and added per level above 1 |

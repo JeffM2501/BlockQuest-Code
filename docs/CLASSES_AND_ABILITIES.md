@@ -14,22 +14,38 @@ its default and the load error a mistake gives, is in the Engineering Guide:
 
 ## Tree
 
-| Starter (tier 1, pick on first join) | Specializations (tier 2, choose at level 10) |
-|---|---|
-| Fighter (stamina) | Guardian, Berserker, Duelist |
-| Mage (mana) | Pyromancer, Frostweaver, Arcanist |
-| Healer (mana) | Cleric, Druid, Warden |
+Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue comes in its milestone 3):
 
-Level cap 20. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
+| Starter (tier 1, pick on first join) | Path, House or School (tier 2, level 10) | Specialization (tier 3, level 20) |
+|---|---|---|
+| Fighter (stamina) | Path of Might | Mercenary, Knight |
+| | Path of Discipline | Paladin\*, Monk |
+| | Path of Nature | Ranger\* |
+| Mage (mana) | School of Fire | Pyromancer |
+| | School of Frost | Frostweaver |
+| | School of Arcana | Arcanist |
+| | Path of Might | Spellsword |
+| | Path of Discipline | Arcane Archer |
+| Healer (mana) | House of Light | Cleric, Divine Paladin\* |
+| | House of Nature | Druid, Wild Paladin\* |
+| | Elementalists | Shaman |
+
+\* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
+with the Rogue). Many of the new entries have no abilities of their own yet: milestones 4-7 add
+them.
+
+Level cap 30. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
 **Shoot** (bow) and **Bolt** (staff), and **Recall** (home to the bind point;
 [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#recall)). The basics have no bar buttons of their
 own: the **Auto Attack** action (the bar's first button; right click an enemy) repeats the one for
 what you hold at your current target. Left click only selects.
 
-A specialization's stats and abilities add to its parent's. The data model allows a third tier (a
-class with `tier: 3` and a tier 2 parent), but the client's Character window only offers tier 2
-choices so far.
+Each tier's stats and abilities add to the one above it, with its kit's. The Character window (P)
+offers the next choice when it opens ("Choose your path", then "Choose a specialization"); without
+Dev commands each is made once. A character saved with a specialization that's no longer offered
+(Stage 13's Guardian, Berserker, Duelist, Warden and the others) keeps its class and level, loses
+that line's abilities (and their bar buttons), and chooses again.
 
 Class, specialization, level, XP and the action bar are saved with the character in the game
 database ([PERSISTENCE.md](PERSISTENCE.md); ADR-0018 for what a character holds, ADR-0022

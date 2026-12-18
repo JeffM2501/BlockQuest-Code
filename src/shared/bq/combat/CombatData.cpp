@@ -137,6 +137,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             const auto& p = j["progression"];
             m_progression.levelCap = p.value("level_cap", m_progression.levelCap);
             m_progression.specLevel = p.value("spec_level", m_progression.specLevel);
+            m_progression.spec2Level = p.value("spec2_level", m_progression.spec2Level);
             m_progression.globalCooldown = p.value("global_cooldown", m_progression.globalCooldown);
             m_progression.xpToNext.clear();
             for (const auto& x : p.value("xp_to_next", json::array())) m_progression.xpToNext.push_back(x.get<u32>());
@@ -150,6 +151,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.tier = c.value("tier", 1);
             d.parent = c.value("parent", std::string());
             d.unlockLevel = c.value("unlock_level", 1);
+            d.kit = c.value("kit", std::string());
             const auto res = resourceKind(c.value("resource", std::string("stamina")));
             if (!res)
             {
@@ -163,6 +165,19 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             for (const auto& g : c.value("abilities", json::array()))
                 d.abilities.push_back({g.value("level", 1), g.at("ability").get<std::string>()});
             m_classes.push_back(std::move(d));
+        }
+        for (const auto& k : j.value("kits", json::array())) // Stage 14: shared by classes naming it
+        {
+            ClassDef d;
+            d.id = k.at("id").get<std::string>();
+            d.name = k.value("name", d.id);
+            d.description = k.value("description", std::string());
+            d.tier = 0;
+            d.baseStats = stats(k, "stats");
+            d.perLevel = stats(k, "per_level");
+            for (const auto& g : k.value("abilities", json::array()))
+                d.abilities.push_back({g.value("level", 1), g.at("ability").get<std::string>()});
+            m_kits.push_back(std::move(d));
         }
         for (const auto& s : j.value("statuses", json::array()))
         {
@@ -447,6 +462,9 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
         }
     };
     unique(m_classes, "class");
+    unique(m_kits, "kit");
+    for (const auto& k : m_kits)
+        if (cls(k.id)) errors.push_back("kit " + k.id + ": a class has the same id");
     unique(m_abilities, "ability");
     unique(m_statuses, "status");
     unique(m_creatures, "creature");
@@ -454,6 +472,9 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
     const auto& p = m_progression;
     if (p.levelCap < 2 || p.levelCap > 100) errors.push_back("progression: level_cap must be 2..100");
     if (p.specLevel < 2 || p.specLevel > p.levelCap) errors.push_back("progression: spec_level must be 2..level_cap");
+    const bool tier3 = std::any_of(m_classes.begin(), m_classes.end(), [](const ClassDef& c)
+    { return c.tier == 3; });
+    if (tier3 && (p.spec2Level <= p.specLevel || p.spec2Level > p.levelCap)) errors.push_back("progression: spec2_level must be above spec_level, up to level_cap");
     if (!m_classes.empty() && p.xpToNext.size() != static_cast<size_t>(std::max(0, p.levelCap - 1)))
         errors.push_back("progression: xp_to_next needs level_cap - 1 entries");
     for (u32 x : p.xpToNext)
@@ -470,14 +491,24 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
             const ClassDef* parent = cls(c.parent);
             if (!parent) errors.push_back("class " + c.id + ": unknown parent '" + c.parent + "'");
             else if (parent->tier != c.tier - 1) errors.push_back("class " + c.id + ": parent must be one tier lower");
-            if (c.unlockLevel < p.specLevel) errors.push_back("class " + c.id + ": unlock_level must be >= spec_level");
+            if (c.tier > 3) errors.push_back("class " + c.id + ": tier must be 1, 2 or 3");
+            if (c.tier == 2 && c.unlockLevel < p.specLevel) errors.push_back("class " + c.id + ": unlock_level must be >= spec_level");
+            if (c.tier == 3 && c.unlockLevel < p.spec2Level) errors.push_back("class " + c.id + ": unlock_level must be >= spec2_level");
         }
+        if (!c.kit.empty() && !kit(c.kit)) errors.push_back("class " + c.id + ": unknown kit '" + c.kit + "'");
+        if (!c.kit.empty() && c.tier == 1) errors.push_back("class " + c.id + ": a tier 1 class has no kit");
         for (const auto& g : c.abilities)
         {
             if (!ability(g.ability)) errors.push_back("class " + c.id + ": unknown ability '" + g.ability + "'");
             if (g.level < 1 || g.level > p.levelCap) errors.push_back("class " + c.id + ": ability level out of range");
         }
     }
+    for (const auto& k : m_kits)
+        for (const auto& g : k.abilities)
+        {
+            if (!ability(g.ability)) errors.push_back("kit " + k.id + ": unknown ability '" + g.ability + "'");
+            if (g.level < 1 || g.level > p.levelCap) errors.push_back("kit " + k.id + ": ability level out of range");
+        }
     for (const auto& a : m_abilities)
     {
         for (const auto* list : {&a.statuses, &a.selfStatuses})
@@ -530,6 +561,7 @@ void CombatDatabase::index()
 }
 
 const ClassDef* CombatDatabase::cls(std::string_view id) const { return findById(m_classes, id); }
+const ClassDef* CombatDatabase::kit(std::string_view id) const { return findById(m_kits, id); }
 const AbilityDef* CombatDatabase::ability(std::string_view id) const { return findById(m_abilities, id); }
 const StatusDef* CombatDatabase::status(std::string_view id) const { return findById(m_statuses, id); }
 const CreatureDef* CombatDatabase::creature(std::string_view id) const { return findById(m_creatures, id); }
@@ -555,6 +587,25 @@ std::vector<const ClassDef*> CombatDatabase::specializations(std::string_view pa
     return out;
 }
 
+std::vector<const ClassDef*> CombatDatabase::lineage(std::string_view starter, std::string_view spec) const
+{
+    std::vector<const ClassDef*> out;
+    for (const ClassDef* c = spec.empty() ? nullptr : cls(spec); c && c->tier > 1 && out.size() < 3; c = cls(c->parent))
+        out.insert(out.begin(), c);
+    if (out.empty() || out.front()->tier != 2 || out.front()->parent != starter) return {};
+    return out;
+}
+
+int CombatDatabase::nextChoiceTier(std::string_view starter, std::string_view spec, int level) const
+{
+    if (starter.empty() || !cls(starter)) return 0;
+    const auto line = lineage(starter, spec);
+    const std::string_view from = line.empty() ? starter : std::string_view(line.back()->id);
+    const int tier = line.empty() ? 2 : line.back()->tier + 1;
+    if (tier > 3 || level < (tier == 2 ? m_progression.specLevel : m_progression.spec2Level)) return 0;
+    return specializations(from).empty() ? 0 : tier;
+}
+
 StatMap CombatDatabase::classStats(std::string_view starter, std::string_view spec, int level) const
 {
     StatMap out;
@@ -565,7 +616,11 @@ StatMap CombatDatabase::classStats(std::string_view starter, std::string_view sp
         for (const auto& [k, v] : c->perLevel) out[k] += v * static_cast<double>(std::max(0, level - 1));
     };
     add(cls(starter));
-    if (!spec.empty()) add(cls(spec));
+    for (const ClassDef* c : lineage(starter, spec))
+    {
+        add(c);
+        if (!c->kit.empty()) add(kit(c->kit));
+    }
     return out;
 }
 
@@ -580,7 +635,11 @@ std::vector<const AbilityDef*> CombatDatabase::knownAbilities(std::string_view s
                 if (const AbilityDef* a = ability(g.ability); a && std::find(out.begin(), out.end(), a) == out.end()) out.push_back(a);
     };
     add(cls(starter));
-    if (!spec.empty()) add(cls(spec));
+    for (const ClassDef* c : lineage(starter, spec))
+    {
+        add(c);
+        if (!c->kit.empty()) add(kit(c->kit));
+    }
     return out;
 }
 

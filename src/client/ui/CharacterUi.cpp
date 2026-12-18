@@ -63,7 +63,8 @@ void ClientApp::updateCharacterUi()
         if (ui::Node* r = m_ui.screen("class_picker"))
         {
             if (ui::Node* intro = r->find("picker.intro"))
-                intro->text = std::format("Pick a starter class. At level {} you'll choose one of its three specializations.", cdb.progression().specLevel);
+                intro->text = std::format("Pick a starter class. At level {} you'll choose its path, and at level {} a specialization in it.", cdb.progression().specLevel,
+                    cdb.progression().spec2Level);
             if (ui::Node* list = r->find("picker.list"); list && uih::changed(*list, "classes"))
                 for (const ClassDef* c : cdb.starters())
                 {
@@ -80,7 +81,7 @@ void ClientApp::updateCharacterUi()
                     auto desc = uih::wrapped(c->description, 430);
                     desc->color = 0x3A2A18FF; // ink on parchment
                     text->add(std::move(desc));
-                    std::string specs = "Becomes: ";
+                    std::string specs = "Paths: ";
                     for (const ClassDef* sp : cdb.specializations(c->id)) specs += sp->name + "   ";
                     text->add(uih::label(specs, "small", 0x6A4A20FF));
                     row->add(std::move(text));
@@ -137,15 +138,21 @@ void ClientApp::updateCharacterUi()
                         const auto& ch = *m_game.character;
                         const ClassDef* cls = cdb.classByHash(ch.cls);
                         const ClassDef* spec = cdb.classByHash(ch.spec);
-                        body.add(uih::label(std::format("{}  -  level {}{}", cls ? cls->name : std::string("No class yet"), ch.level, spec ? "  -  " + spec->name : std::string()), "heading"));
+                        // The chosen line: tier 2, then tier 3 (Stage 14). `spec` is the deepest.
+                        const auto line = cls && spec ? cdb.lineage(cls->id, spec->id) : std::vector<const ClassDef*>{};
+                        std::string lineText;
+                        for (const ClassDef* c : line) lineText += "  -  " + c->name;
+                        body.add(uih::label(std::format("{}  -  level {}{}", cls ? cls->name : std::string("No class yet"), ch.level, lineText), "heading"));
                         if (ch.xpToNext > 0) body.add(uih::bar(static_cast<float>(ch.xp) / static_cast<float>(ch.xpToNext), 0x7B4FB8FF, std::format("{} / {} XP", ch.xp, ch.xpToNext), {500, 16}));
                         else body.add(uih::label("Maximum level", "small"));
                         if (!cls) body.add(uih::button("Choose a class...", [this]
                         { m_game.classPickerDismissed = false; }));
                         if (ch.flags & net::kCharCanSpecialize)
                         {
-                            body.add(uih::label("Choose a specialization", "heading"));
-                            for (const ClassDef* sp : cdb.specializations(cls ? cls->id : std::string()))
+                            // Tier 2 under the class, or tier 3 under the chosen tier 2.
+                            const std::string from = line.empty() ? (cls ? cls->id : std::string()) : line.back()->id;
+                            body.add(uih::label(line.empty() ? "Choose your path" : "Choose a specialization", "heading"));
+                            for (const ClassDef* sp : cdb.specializations(from))
                             {
                                 auto row = uih::row(10);
                                 auto b = uih::button(sp->name, [this, id = sp->id]
@@ -173,7 +180,13 @@ void ClientApp::updateCharacterUi()
                         {
                             body.add(uih::label("Coming up", "heading"));
                             int shown = 0;
-                            for (const ClassDef* c : {cls, spec})
+                            std::vector<const ClassDef*> granting{cls};
+                            for (const ClassDef* c : line)
+                            {
+                                granting.push_back(c);
+                                if (!c->kit.empty()) granting.push_back(cdb.kit(c->kit));
+                            }
+                            for (const ClassDef* c : granting)
                                 if (c)
                                     for (const auto& g : c->abilities)
                                         if (g.level > ch.level && shown < 6)
@@ -182,8 +195,10 @@ void ClientApp::updateCharacterUi()
                                                 body.add(uih::label(std::format("Level {}: {}", g.level, a->name), "small"));
                                                 ++shown;
                                             }
-                            if (!spec && ch.level < cdb.progression().specLevel)
-                                body.add(uih::label(std::format("Level {}: choose a specialization", cdb.progression().specLevel), "small"));
+                            if (line.empty() && ch.level < cdb.progression().specLevel)
+                                body.add(uih::label(std::format("Level {}: choose your path", cdb.progression().specLevel), "small"));
+                            if (line.size() < 2 && ch.level < cdb.progression().spec2Level)
+                                body.add(uih::label(std::format("Level {}: choose a specialization", cdb.progression().spec2Level), "small"));
                         }
                     }
                 // ---- Appearance customizer (works both online & offline) ----

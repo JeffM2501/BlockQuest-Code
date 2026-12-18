@@ -259,11 +259,17 @@ void GameServer::loadCharacter(Player& p)
     // Whatever was saved must still make sense with today's data.
     const ClassDef* c = cdb.cls(p.cls);
     if (!c || c->tier != 1) p.cls.clear(), p.spec.clear();
-    const ClassDef* s = cdb.cls(p.spec);
-    if (!s || s->parent != p.cls) p.spec.clear();
+    // A specialization from older data (Stage 14 replaced them) or off this class's line is forgotten:
+    // the character chooses again.
+    if (!p.spec.empty() && cdb.lineage(p.cls, p.spec).empty())
+    {
+        BQ_LOG_INFO("server", "{}: specialization '{}' is no longer offered; it chooses again", p.name, p.spec);
+        p.spec.clear();
+    }
     p.level = std::clamp(p.level, 1, cdb.progression().levelCap);
     recomputeKnown(p);
     p.bar = bar ? *bar : defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
+    dropUnknownBarAbilities(p);
     ensureAutoAttack(p.bar); // bars saved before Auto Attack existed get it (placeables on them loaded as empty)
     p.inv.markAllDirty();
     if (!p.look && !m_content.appearance.empty())
@@ -500,6 +506,14 @@ void GameServer::recomputeKnown(Player& p)
     p.characterSent = false;
 }
 
+void GameServer::dropUnknownBarAbilities(Player& p)
+{
+    for (auto& s : p.bar) // abilities the character no longer has leave the bar
+        if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k)
+        { return k->id == s.id; }) == p.known.end())
+            s = {}, p.barSent = false;
+}
+
 StatMap GameServer::baseStatsFor(const Player& p) const
 {
     StatMap s = m_content.config.playerStats;
@@ -541,7 +555,8 @@ void GameServer::grantXp(Player& p, u32 xp)
         setLevel(p, level);
         p.xp = level >= prog.levelCap ? 0 : left;
         message(p, "Level " + std::to_string(level) + "!");
-        if (p.spec.empty() && level >= prog.specLevel) message(p, "You can choose a specialization (Character window, P).");
+        if (const int tier = m_content.combat.nextChoiceTier(p.cls, p.spec, level); tier && m_content.combat.nextChoiceTier(p.cls, p.spec, p.level - 1) != tier)
+            message(p, tier == 2 ? "You can choose your path (Character window, P)." : "You can choose a specialization (Character window, P).");
         if (Combatant* c = combatantOf(p.id)) c->vitals.health = c->vitals.maxHealth; // a level-up heals
     }
     p.characterSent = false;
@@ -559,7 +574,7 @@ void GameServer::sendCharacterState(Player& p)
     s.xp = p.xp;
     s.xpToNext = prog.xpFor(p.level);
     if (p.cls.empty()) s.flags |= net::kCharNeedsClass;
-    if (!p.cls.empty() && p.spec.empty() && p.level >= prog.specLevel && !m_content.combat.specializations(p.cls).empty()) s.flags |= net::kCharCanSpecialize;
+    if (m_content.combat.nextChoiceTier(p.cls, p.spec, p.level)) s.flags |= net::kCharCanSpecialize;
     if (m_cfg.devCommands) s.flags |= net::kCharDevCommands;
     if (m_noAggro) s.flags |= net::kCharNoAggro;
     for (const AbilityDef* a : p.known) s.abilities.push_back(ItemDatabase::hashId(a->id));
@@ -610,13 +625,19 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
         }
         case net::ActionKind::ChooseSpec:
         {
+            // Tier 2 (a Path, House, Guild or School) under the class, or tier 3 under the chosen tier 2.
             const ClassDef* s = cdb.cls(a.strAt(0));
-            if (!s || s->parent != p.cls || p.cls.empty()) return fail(a, "That isn't a specialization of your class");
+            const auto line = cdb.lineage(p.cls, p.spec);
+            if (!s || p.cls.empty() || !((s->tier == 2 && s->parent == p.cls) || (s->tier == 3 && !line.empty() && s->parent == line.front()->id)))
+                return fail(a, s && s->tier == 3 ? "Choose its path first" : "That isn't a specialization of your class");
             if (p.level < s->unlockLevel) return fail(a, "Reach level " + std::to_string(s->unlockLevel) + " first");
-            if (!p.spec.empty() && !m_cfg.devCommands) return fail(a, "You already chose a specialization");
+            if (!m_cfg.devCommands && ((s->tier == 2 && !line.empty()) || (s->tier == 3 && line.size() > 1)))
+                return fail(a, s->tier == 2 ? "You already chose your path" : "You already chose a specialization");
             p.spec = s->id;
             setLevel(p, p.level);
-            return done(a, "Specialized as " + s->name);
+            dropUnknownBarAbilities(p); // a Dev change of path takes the old one's abilities away
+            saveCharacter(p);
+            return done(a, (s->tier == 2 ? "You follow the " : "Specialized as ") + s->name);
         }
         case net::ActionKind::SetLook:
         {
@@ -730,10 +751,7 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             p.level = std::max(1, m_cfg.startLevel);
             p.xp = 0;
             recomputeKnown(p);
-            for (auto& s : p.bar) // abilities of the old class leave the bar
-                if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k)
-                { return k->id == s.id; }) == p.known.end())
-                    s = {};
+            dropUnknownBarAbilities(p); // abilities of the old class leave the bar
             p.barSent = false;
             p.statsDirty = true;
             if (Combatant* c = combatantOf(p.id)) c->level = p.level;
