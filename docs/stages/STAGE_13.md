@@ -11,7 +11,8 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 13 are done.
+> **Done** (2026-12-18). The plan was approved on 2026-12-16. Play test:
+> [STAGE_13_PLAYTEST.md](STAGE_13_PLAYTEST.md).
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -144,7 +145,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | done |
 | 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | done |
 | 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | done |
-| 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | planned |
+| 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | done |
 
 ## Milestone 1: Trade kinds and specialty stores
 
@@ -446,12 +447,58 @@ and buying on each channel; two buyers racing for one item (one wins); expiry an
 returning goods by mail; fees and cuts adding up; the NPC tick staying within its limits; and a
 restart with listings, stalls and history in place.
 
-## Open questions
+## Milestone 14: wrap-up
 
-- **Stall goods in Broker search:** proposed yes (marked with the town, bought there), so stalls
-  are found. The alternative keeps stalls a local thing you only find by walking the market.
-- **NPC buyers making gold:** proposed yes, capped at 5 000 a server day, so a small server's
-  sellers aren't left with nobody. The alternative is NPC buyers only spending gold the market
-  has taken in fees.
-- **Specialty rates:** 0.5 for a store's kind against 0.2 at the pawn shop (2.5×). Higher makes
-  walking to the right store matter more.
+**Play test:** [STAGE_13_PLAYTEST.md](STAGE_13_PLAYTEST.md) checks the Definition of Done by hand
+with two new characters. It covers:
+- **Merchants:** the narrowed general store, the pawn shop and its shelf, the specialty stores'
+  rates and the "pays more" hint, the wholesaler's bulk rates and bundles, and the Artificer by
+  standing.
+- **The market:** listing, the fee, search filters, recent prices, buying, cancelling, "Already
+  sold" and the search allowance at a Broker; Brokers in towns; renting, stocking, buying at and
+  giving up a Bazaar stall; consignment.
+- **The Merchant Guild** with `/market tick`, and `/economy`.
+- **Mail:** proceeds and purchases by mail.
+- **Scripts:** a script that posts goods.
+- **Saves:** a restart, a refused `#` name, and an old save upgrading.
+- **The Editor.**
+
+**Wire and save versions:** protocol v20 covers the whole stage, as planned. The schema went to
+v16 as planned: v14 `vendor_resale`, v15 `market_listings` and `market_sales`, v16
+`bazaar_stalls`. A copy of a Stage 12 world (schema v13) loads and upgrades to v16. Old clients
+are refused with `VersionMismatch`.
+
+**Found while wrapping up:**
+- **No market near spawn.** Every market step needed a walk to a town's broker's office.
+  `--dev-broker` (Dev servers, on in `play_test.bat`) puts a Broker past the Temple Priest. It is
+  its own flag, because many tests wait for the three dev merchants. `test_economy` checks it
+  (port 27346).
+- Milestone 13 found the economy tests' harness crashing under doctest `-s`; it was fixed there.
+
+**`play_test.bat`:** passes `--dev-broker`, and its notes say where the Broker and the towns'
+new merchants are, and name `/market tick` and `/economy`.
+
+**The open questions were settled as proposed:**
+- **Stall and consigned goods show in Broker search**, marked with where they're sold, and are
+  bought there.
+- **The Merchant Guild makes gold** when it buys, at most 5 000 a server day.
+- **Specialty stores pay 0.5** for their own kind, against 0.2 at the pawn shop.
+
+## Notes for Stage 14
+
+**Stage 14: Classes and Content** (the plan's next step; Online Readiness is Stage 15). Left from
+this stage:
+- **Art:** the new town parts and npcs are copies for the art agent to restyle (listed under
+  milestone 12): `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`
+  and `bazaar_stall`, and the new merchants' looks.
+- **Bazaars stand in a quarter**, not round the market square as planned: the squares are full
+  (milestone 7).
+- **Pathing:** a city farm worker could get stuck in its field at night with the broker's office
+  in the north-east quarter (milestone 6). The office moved; the weakness is still there.
+- **In memory only:** the Merchant Guild's day totals and the gold ledger start again with the
+  server (milestones 10-11).
+- **The Editor's Vendors tab** saves `vendors.json` in its own layout, one line per vendor
+  (milestone 12).
+- **Content will add goods:** new classes and content will bring new items. Each needs a `value`,
+  and its `tags` if a store should prefer it. Add basket entries in
+  `assets/data/market/npc_market.json` for goods the Merchant Guild should trade.

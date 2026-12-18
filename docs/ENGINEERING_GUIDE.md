@@ -94,7 +94,8 @@ front of you. The server is also started with these flags:
 - `--no-skill-gates`: gather and craft anything at skill level 1 (the panel's Skills buttons set levels too);
 - `--combat-arena`: dummies and creatures near spawn;
 - `--dungeon-portal crypt`: the crypt portal;
-- `--dev-vendors`: merchants.
+- `--dev-vendors`: merchants;
+- `--dev-broker` (Stage 13): a Broker past them.
 
 ## 3. The content pipeline
 

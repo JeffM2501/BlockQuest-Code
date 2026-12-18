@@ -98,6 +98,7 @@ bool ServerApp::init()
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.debugPaths = m_cli.has("debug-paths");
     gc.devVendors = m_cli.has("dev-vendors");
+    gc.devBroker = m_cli.has("dev-broker"); // Stage 13 play test: a Broker by spawn
     if (m_cli.has("time")) gc.startHour = std::clamp(std::stod(m_cli.getOr("time", "8")), 0.0, 23.99); // the hour the clock starts at
     gc.townFolk = !m_cli.has("no-townsfolk");
 #endif

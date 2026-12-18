@@ -100,6 +100,7 @@ struct GameServerConfig
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
     bool devVendors = false;    // Dev / play tests: a trader, a shrine keeper and a banker a few metres from world spawn
+    bool devBroker = false;     // Dev / play tests (Stage 13): a Broker past them, so the market needs no walk to a town
     // Stage 12 milestone 13 load test (--community-load): players join one company as they log in,
     // up to its size, and letters go from anywhere (docs/LOAD_TESTING.md).
     bool communityLoad = false;
@@ -1129,6 +1130,7 @@ private:
     std::unordered_set<std::string> m_shelvesDirty;                                       // places to save at the next flush
     static i64 unixSeconds();
     bool m_devVendorsPlaced = false;
+    bool m_devBrokerPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile
     {

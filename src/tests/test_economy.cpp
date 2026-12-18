@@ -2444,3 +2444,18 @@ TEST_CASE("economy: the market at scale: a large market, search cost, the allowa
     h.settle(1.0); // still open: no Broker to walk away from
     CHECK(far.market()->broker == sim::GameServer::kAnyBroker);
 }
+
+TEST_CASE("economy: --dev-broker puts a Broker by spawn for the play test (Stage 13 milestone 14, ENet)")
+{
+    Harness h(27346, kBrokerJson);
+    h.tweak = [](sim::GameServerConfig& c)
+    { c.devBroker = true; };
+    h.restart();
+    auto& a = h.addBot("Tester", {-17.5f, 3.5f});
+    REQUIRE(h.connectAll());
+    REQUIRE(h.server->vendors().size() == 1); // only the Broker: the dev merchants have their own flag
+    const i32 bid = static_cast<i32>(h.server->vendors().front());
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->broker == static_cast<net::NetId>(bid); }));
+}
