@@ -688,6 +688,33 @@ Consigner, and only in the goods of its basket.
   once and says what it did (`DevMarketTick`).
 - The server log has a line per run: lots posted and bought, and the gold spent today.
 
+### Gold in and out
+
+Stage 13 milestone 11. The server keeps a ledger of the gold it **makes** and **sinks**, so a
+balance problem shows (`bq/sim/GoldLedger`).
+
+| Made | Sunk |
+|---|---|
+| `loot` (creatures' gold) | `vendors` (buying from stores, resale and buyback) |
+| `quests` (rewards) | `repairs` |
+| `vendors` (selling to stores) | `bank_tabs` |
+| `npc_market` (the Merchant Guild buying, less the cut) | `companies` (charters, hall rent) |
+| `scripts` (gold in a script's letter) | `postage` |
+| `dev` (Dev gold) | `market_fees`, `market_cuts` (Broker, stall and Consigner cuts) |
+| | `stall_rent`, `travel` (caravans) |
+| | `npc_market` (players buying the Guild's goods) |
+
+Gold moving between players isn't counted: trades, gold in letters, company purses, and market
+sales (the buyer's gold reaches the seller; only the cut is sunk).
+
+- **Every hour** the server logs `gold this hour: made 1200 (loot 800, quests 400), sunk 300
+  (vendors 300), net +900` (category `economy`).
+- **The stats CSV** (`--stats-csv`) has `gold_made` and `gold_sunk` each second
+  ([LOAD_TESTING.md](LOAD_TESTING.md#reading-the-server-csv)).
+- **Dev servers:** `/economy` (`DevEconomy`) shows the same since the server started, this hour
+  and the last hour, then the gold in online purses and what the Guild has spent today.
+- The ledger is in memory: a restart starts it again.
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.
@@ -717,6 +744,10 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 11, gold in and out): the ledger's sums, its text and its
+hours; over ENet (port 27343) Dev gold made, a listing fee and a sale's cut sunk (the rest of the
+sale not counted), players buying from the Guild sunk, `/economy`, and an hour ending.
 
 `test_economy.cpp` (Stage 13 milestone 10, the NPC market): the reference price (start, median,
 window and bounds), the basket and its refusals, the `game.json` terms and refusals; over ENet

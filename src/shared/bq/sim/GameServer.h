@@ -17,6 +17,7 @@
 #include "bq/sim/ChunkStreamer.h"
 #include "bq/sim/CombatState.h"
 #include "bq/sim/EventBus.h"
+#include "bq/sim/GoldLedger.h"
 #include "bq/sim/PlayerSim.h"
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
@@ -150,6 +151,7 @@ struct ServerSecond
     u64 datagramsSent = 0, datagramsReceived = 0;
     u64 snapshotBytes = 0, streamBytes = 0;
     u64 socialBytes = 0; // milestone 13: friend lists, company rosters, mailboxes and /who answers
+    u64 goldMade = 0, goldSunk = 0; // Stage 13 milestone 11: gold made and sunk this second
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -192,6 +194,11 @@ public:
     NpcMarketRun runNpcMarket();
     double referencePrice(const std::string& key) const; // gold per unit (0: not in the basket)
     static constexpr const char* kNpcSeller = "#merchant_guild"; // its listings' seller account
+    // Milestone 11, gold in and out (docs/SOCIAL.md#gold-in-and-out): the server logs each hour's
+    // tally; Dev `/economy` shows it.
+    const GoldLedger& goldLedger() const { return m_gold; }
+    void endGoldHour(); // logs the hour and starts the next (the server does it every hour)
+    std::vector<std::string> economySummary() const; // the /economy lines
     // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls): rented stalls by place;
     // the merchant standing at one (0 = none); a stall post outside any town, for tests; and
     // moving every stall's paid rent back (tests of lapsing).
@@ -636,8 +643,10 @@ private:
     void endDuel(Player& p, const std::string& winner, const std::string& why);
     // Stage 6A economy (GameServerEconomy.cpp).
     net::ActionResult runEconomyAction(Player& p, const net::PlayerAction& a);
-    void giveGold(Player& p, u64 amount);
-    bool takeGold(Player& p, u64 amount);
+    // `source` / `sink` (milestone 11): where the gold came from or went, for the gold ledger;
+    // "" for gold moving between players, which isn't counted.
+    void giveGold(Player& p, u64 amount, std::string_view source = {});
+    bool takeGold(Player& p, u64 amount, std::string_view sink = {});
     void closeTrade(Player& p, const std::string& why);
     void sendTradeState(Player& p);
     void sendVendorStock(Player& p, net::NetId vendor);
@@ -999,6 +1008,9 @@ private:
     // Milestone 10: when the NPC market next runs (0: set on the first tick, an interval ahead),
     // and today's totals (server days are unix days; they start again with the server).
     double m_npcMarketAt = 0.0;
+    GoldLedger m_gold;            // milestone 11
+    double m_goldHourAt = 0.0;    // when the hour ends (0: set on the first market tick)
+    double m_goldHourStart = 0.0; // when it began
     struct NpcMarketDay
     {
         i64 day = -1;

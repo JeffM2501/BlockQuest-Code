@@ -1917,6 +1917,91 @@ TEST_CASE("economy: the Merchant Guild posts and buys within its limits (Stage 1
     CHECK(npcListings("") == static_cast<int>(basket.size()));
 }
 
+TEST_CASE("economy: the gold ledger tallies gold made and sunk (Stage 13 milestone 11)")
+{
+    sim::GoldLedger g;
+    g.made("loot", 30);
+    g.made("quests", 100);
+    g.made("loot", 20);
+    g.made("loot", 0); // nothing: not even a line
+    g.sunk("vendors", 40);
+    CHECK(g.total().made.at("loot") == 50);
+    CHECK(g.total().madeTotal() == 150);
+    CHECK(g.total().sunkTotal() == 40);
+    CHECK(g.hour().describe() == "made 150 (loot 50, quests 100), sunk 40 (vendors 40), net +110");
+    CHECK(g.takeSecond() == std::pair<u64, u64>{150, 40});
+    CHECK(g.takeSecond() == std::pair<u64, u64>{0, 0});
+    g.endHour();
+    CHECK(g.hour().madeTotal() == 0);
+    CHECK(g.lastHour().madeTotal() == 150);
+    g.sunk("repairs", 200);
+    CHECK(g.hour().describe() == "made 0, sunk 200 (repairs 200), net -200");
+    CHECK(g.total().describe() == "made 150 (loot 50, quests 100), sunk 240 (repairs 200, vendors 40), net -90");
+}
+
+TEST_CASE("economy: gold made and sunk on a live server, and /economy (Stage 13 milestone 11, ENet)")
+{
+    Harness h(27343, kBrokerJson);
+    auto& a = h.addBot("Maker", {180.5f, 2.5f});
+    auto& b = h.addBot("Spender", {181.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {180.5f, 4.5f});
+    REQUIRE(broker);
+    const i32 bid = static_cast<i32>(broker);
+    h.settle(1.0);
+    const auto& ledger = h.server->goldLedger();
+    auto made = [&](const char* s)
+    { return ledger.total().made.contains(s) ? ledger.total().made.find(s)->second : 0; };
+    auto sunk = [&](const char* s)
+    { return ledger.total().sunk.contains(s) ? ledger.total().sunk.find(s)->second : 0; };
+
+    // Dev gold is made.
+    REQUIRE(h.act(a, net::ActionKind::DevGold, {1000}).ok);
+    REQUIRE(h.act(b, net::ActionKind::DevGold, {1000}).ok);
+    CHECK(made("dev") == 2000);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() >= 1000 && b.gold() >= 1000; }));
+    const u64 purse = a.gold();
+
+    // A listing fee is sunk; a sale between players sinks only the Broker's cut.
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 2, 200, 3}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() < purse; }));
+    CHECK(sunk("market_fees") == purse - a.gold());
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"hide"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && !b.market()->rows.empty(); }));
+    const auto row = b.market()->rows[0];
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(row.id), 200}).ok);
+    CHECK(sunk("market_cuts") == 10);
+    CHECK(ledger.total().madeTotal() == 2000); // the buyer's gold reaching the seller is not new
+
+    // The Merchant Guild: what players pay it is sunk.
+    REQUIRE(h.server->runNpcMarket().posted > 0);
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"coal"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && !b.market()->rows.empty() && b.market()->rows[0].seller == "Merchant Guild"; }));
+    const auto guild = b.market()->rows[0];
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(guild.id), static_cast<i32>(guild.price)}).ok);
+    CHECK(sunk("npc_market") == guild.price);
+
+    // /economy: the totals, then this hour and the purses as chat lines.
+    const auto e = h.act(a, net::ActionKind::DevEconomy);
+    REQUIRE_MESSAGE(e.ok, e.message);
+    CHECK(e.message.rfind("Gold since the server started: made 2000 (dev 2000), sunk ", 0) == 0);
+    const auto lines = h.server->economySummary();
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[1].rfind("This hour (0 min): made 2000", 0) == 0);
+    CHECK(lines[2].find("across 2 players") != std::string::npos);
+
+    // An hour ends: it is logged and becomes the last hour.
+    h.server->endGoldHour();
+    CHECK(ledger.hour().madeTotal() == 0);
+    CHECK(ledger.lastHour().madeTotal() == 2000);
+    CHECK(h.server->economySummary().size() == 4);
+    CHECK(ledger.total().madeTotal() == 2000);
+}
+
 TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")
 {
     const auto dir = std::filesystem::temp_directory_path() / "bq_test_bazaar_restart";

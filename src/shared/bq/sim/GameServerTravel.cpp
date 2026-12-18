@@ -140,7 +140,7 @@ net::ActionResult GameServer::runCaravanAction(Player& p, const net::PlayerActio
     if (!here || !plan) return fail(a, "The caravans don't go there");
     const u32 fee = caravanFee(glm::length(centreOf(plan->site) - centreOf(*here)));
     if (p.gold < fee) return fail(a, std::format("You need {} gold", fee));
-    if (fee) takeGold(p, fee);
+    if (fee) takeGold(p, fee, "travel");
     p.caravanOpen = 0;
     sendCaravanState(p);
     const Realm& world = realm(kOverworld);

@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 10 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 11 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -141,7 +141,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | done |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | done |
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | done |
-| 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
+| 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | done |
 | 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | planned |
 | 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | planned |
 | 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | planned |
@@ -263,7 +263,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   over ENet (port 27335) listing, refusals, the fee, search, buying with the cut by mail, two
   buyers racing for one listing, cancelling and walking away; (port 27336) a restart with
   listings and price history kept, and a listing running out.
-- **Not yet:** gold made and sunk per hour in the log and CSV comes with the NPC market tick.
+- **Later:** gold made and sunk per hour in the log and CSV came in milestone 11.
 
 ## Milestone 6: Brokers and the Broker window
 
@@ -359,6 +359,21 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 - **Protocol:** dev action `DevMarketTick` (177), `/market tick`. Still v20.
 - **Tests:** the reference price, basket and terms; over ENet (port 27342) posting, the lot
   limit, buying from and selling to the Guild, the gold cap, expiry and `/market tick`.
+
+## Milestone 11: Gold in and out
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#gold-in-and-out).
+
+- **Server:** a gold ledger (`bq/sim/GoldLedger`) tallies gold made and sunk by source.
+  `giveGold` and `takeGold` take the source or sink; without one the gold is moving between
+  players and isn't counted. Every hour the server logs the hour's tally (`economy`).
+- **CSV:** the server stats CSV gains `gold_made` and `gold_sunk` a second.
+- **Dev:** `/economy` (`DevEconomy`, 178): since the start, this hour, the last hour, and the
+  online purses. Still v20; no schema change.
+- **Not counted:** gold that a letter can't carry past the mail's limit, and the day's totals are
+  in memory only (a restart starts them again).
+- **Tests:** the ledger's sums, text and hours; over ENet (port 27343) Dev gold, a listing fee,
+  a sale's cut, buying from the Guild and `/economy`.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its

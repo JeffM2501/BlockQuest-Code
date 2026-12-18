@@ -241,7 +241,7 @@ std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeIte
     }
     m_nextGearUid = uid;
     p.inv = std::move(bag);
-    if (reward.gold > 0) giveGold(p, reward.gold);
+    if (reward.gold > 0) giveGold(p, reward.gold, "quests");
     if (reward.xp > 0) grantXp(p, reward.xp);
     for (const auto& [faction, delta] : reward.reputation) changeStanding(p, faction, delta, true); // Stage 11
     p.quests.log.complete(q);

@@ -138,7 +138,11 @@ Bots --count 128 [--connect host:port] [--seconds 120] [--hub-share 0.5] [--hub-
 One row per second:
 - `tick_avg_ms`, `tick_p99_ms`, `tick_max_ms`, and the `sim/replication/stream` split;
 - `wire_sent/received`, `datagrams_*`, `snapshot_bytes`, `stream_bytes`;
-- `columns_loaded`, `generating`, `avg_entities_known`, `max_oldest_update_s`.
+- `columns_loaded`, `generating`, `avg_entities_known`, `max_oldest_update_s`;
+- `social_bytes` (Stage 12);
+- `gold_made` and `gold_sunk` (Stage 13): gold the server made and sank that second, the money
+  supply's flow ([SOCIAL.md](SOCIAL.md#gold-in-and-out)). Sum them over an hour to compare with
+  the `economy` log line.
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 

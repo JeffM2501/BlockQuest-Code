@@ -202,7 +202,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             const std::string name = marketName(l.item, db);
             p.inv = std::move(bag);
             p.inv.markAllDirty();
-            takeGold(p, fee);
+            takeGold(p, fee, "market_fees");
             p.saveDirty = p.inventorySaveDirty = true;
             m_marketOps.listings.push_back({false, l});
             m_listings[l.id] = std::move(l);
@@ -276,6 +276,8 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             if (l.seller != kNpcSeller) // the Merchant Guild's takings leave the economy (milestone 10)
                 marketLetter(l.seller, std::format("Sold: {}", name),
                     std::format("{} bought your {} for {} gold. The Broker kept {} gold.", p.name, name, l.price, cut), proceeds, {});
+            if (l.seller == kNpcSeller) m_gold.sunk("npc_market", l.price); // milestone 11
+            else m_gold.sunk("market_cuts", cut);
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -451,6 +453,17 @@ void GameServer::tickMarket(double now)
         m_marketSweepAt = now + 10.0;
         sweepMarket();
         sweepStalls(); // milestone 7: rent run out
+    }
+    if (m_goldHourAt == 0.0) // milestone 11: the gold ledger's hours
+    {
+        m_goldHourStart = now;
+        m_goldHourAt = now + 3600.0;
+    }
+    else if (now >= m_goldHourAt)
+    {
+        endGoldHour();
+        m_goldHourStart = now;
+        m_goldHourAt = now + 3600.0;
     }
     if (m_content.config.market.npc.enabled)
     { // milestone 10: the Merchant Guild, an interval after the server starts and every interval after
@@ -740,7 +753,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
             if (days < 1 || days > cfg.stallMaxDays) return fail(a, std::format("Rent it for 1 to {} days", cfg.stallMaxDays));
             const u64 rent = cfg.stallRent * static_cast<u64>(days);
             if (p.gold < rent) return fail(a, std::format("The rent is {} gold", rent));
-            takeGold(p, rent);
+            takeGold(p, rent, "stall_rent");
             p.saveDirty = true;
             persist::StallRecord s{place, bz.town, static_cast<u32>(number), p.account, p.name, now, now + days * kDay};
             m_marketOps.stalls.push_back({false, s});
@@ -763,7 +776,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
             if (until - now > cfg.stallMaxDays * kDay) return fail(a, std::format("Rent is paid at most {} days ahead", cfg.stallMaxDays));
             const u64 rent = cfg.stallRent * static_cast<u64>(days);
             if (p.gold < rent) return fail(a, std::format("The rent is {} gold", rent));
-            takeGold(p, rent);
+            takeGold(p, rent, "stall_rent");
             p.saveDirty = true;
             persist::StallRecord& s = m_stalls.at(mine->place);
             s.paidUntil = until;
@@ -892,6 +905,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
                 std::format("{} bought your {} at {} for {} gold. The Bazaar kept {} gold.", p.name, name, st != m_stalls.end() ? stallName(st->second) : "your stall",
                     l.price, cut),
                 proceeds, {}, kBazaar);
+            m_gold.sunk("market_cuts", cut);
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -1129,6 +1143,7 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
             marketLetter(l.seller, std::format("Sold: {}", name),
                 std::format("{} bought your {} from the Consigner in {} for {} gold. The Consigner kept {} gold.", p.name, name, town, l.price, cut), proceeds, {},
                 kConsigner);
+            m_gold.sunk("market_cuts", cut);
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -1260,6 +1275,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
         const u64 proceeds = l.price - std::min(cut, l.price);
         marketLetter(l.seller, std::format("Sold: {}", name),
             std::format("The {} bought your {} for {} gold. The Broker kept {} gold.", n.seller, name, l.price, cut), proceeds, {});
+        m_gold.made("npc_market", proceeds); // new gold (milestone 11); the Broker's cut never existed
         m_marketOps.listings.push_back({true, l});
         m_listings.erase(bg.id);
         ++run.bought;
@@ -1304,6 +1320,28 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
     }
     BQ_LOG_INFO("server", "npc market: posted {} lot(s), bought {} for {} gold ({} of {} today)", run.posted, run.bought, run.gold, m_npcDay.gold, n.dailyGold);
     return run;
+}
+
+// ---- Gold in and out (milestone 11; docs/SOCIAL.md#gold-in-and-out) ------------------------------
+
+void GameServer::endGoldHour()
+{
+    BQ_LOG_INFO("economy", "gold this hour: {}", m_gold.hour().describe());
+    m_gold.endHour();
+}
+
+std::vector<std::string> GameServer::economySummary() const
+{
+    const int minutes = static_cast<int>((m_now - m_goldHourStart) / 60.0);
+    std::vector<std::string> out{std::format("Gold since the server started: {}", m_gold.total().describe()),
+        std::format("This hour ({} min): {}", std::max(0, minutes), m_gold.hour().describe())};
+    const auto& last = m_gold.lastHour();
+    if (!last.made.empty() || !last.sunk.empty()) out.push_back("Last hour: " + last.describe());
+    u64 held = 0;
+    for (const auto& [_, o] : m_players) held += o.gold;
+    out.push_back(std::format("Online purses: {} gold across {} player{}. The Merchant Guild has spent {} of {} gold today.", held, m_players.size(),
+        m_players.size() == 1 ? "" : "s", m_npcDay.gold, m_content.config.market.npc.dailyGold));
+    return out;
 }
 
 } // namespace bq::sim

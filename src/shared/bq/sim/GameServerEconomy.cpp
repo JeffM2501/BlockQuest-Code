@@ -53,18 +53,21 @@ bool addAll(Inventory& inv, const std::vector<SlotContent>& items, const ItemDat
 
 // ---- gold -------------------------------------------------------------------------------------
 
-void GameServer::giveGold(Player& p, u64 amount)
+void GameServer::giveGold(Player& p, u64 amount, std::string_view source)
 {
     if (amount == 0) return;
+    const u64 before = p.gold;
     p.gold = std::min<u64>(p.gold + amount, 999'999'999'999ull);
+    if (!source.empty()) m_gold.made(source, p.gold - before); // milestone 11
     p.characterSent = false; // CharacterState carries gold
     p.saveDirty = true;
 }
 
-bool GameServer::takeGold(Player& p, u64 amount)
+bool GameServer::takeGold(Player& p, u64 amount, std::string_view sink)
 {
     if (p.gold < amount) return false;
     p.gold -= amount;
+    if (!sink.empty()) m_gold.sunk(sink, amount); // milestone 11
     p.characterSent = false;
     p.saveDirty = true;
     return true;
@@ -72,7 +75,7 @@ bool GameServer::takeGold(Player& p, u64 amount)
 
 void GameServer::debugGiveGold(net::NetId player, u64 amount)
 {
-    if (Player* p = playerByEntity(player)) giveGold(*p, amount);
+    if (Player* p = playerByEntity(player)) giveGold(*p, amount, "dev");
 }
 
 u64 GameServer::goldOf(net::NetId player) const
@@ -488,7 +491,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     if (!addAll(copy, {r.item}, db)) return fail(a, "Not enough bag space");
                     p.inv = std::move(copy);
                     p.inv.markAllDirty();
-                    takeGold(p, r.price);
+                    takeGold(p, r.price, "vendors");
                     dropResale(r.key);
                     const auto* st = std::get_if<ItemStack>(&r.item);
                     const std::string what = st ? std::format("{} x {}", st->count, db.displayName(st->item, st->variant)) :
@@ -510,7 +513,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 Inventory copy = p.inv;
                 if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
                 p.inv.add({e.item, e.variant, e.count * n}, db);
-                takeGold(p, total);
+                takeGold(p, total, "vendors");
                 if (stock >= 0) stock -= static_cast<i32>(n);
                 result = std::format("Bought {} x {} for {} gold", e.count * n, db.displayName(e.item, e.variant), total);
             }
@@ -551,7 +554,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     p.inv.set(slot, std::monostate{});
                 }
                 const u64 total = static_cast<u64>(each) * n;
-                giveGold(p, total);
+                giveGold(p, total, "vendors");
                 u64 resale = 0;
                 if (def->resale)
                 { // Stage 13: the pawn shop puts it on its shelf later, at a markup
@@ -600,7 +603,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     }
                 if (pieces == 0) return fail(a, "Nothing needs repairing");
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
-                takeGold(p, total);
+                takeGold(p, total, "repairs");
                 for (int ref : refs)
                     if (const GearInstance* g = p.inv.gearAt(ref); g && g->durability < kMaxDurability)
                     {
@@ -621,7 +624,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (!addAll(copy, {b.item}, db)) return fail(a, "Not enough bag space");
                 p.inv = std::move(copy);
                 p.inv.markAllDirty();
-                takeGold(p, b.price);
+                takeGold(p, b.price, "vendors");
                 p.buyback.erase(p.buyback.begin() + idx);
                 dropResale(b.resale); // Stage 13: off the pawn shop's shelf too
                 result = "Bought back";

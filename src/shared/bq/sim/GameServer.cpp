@@ -543,6 +543,7 @@ void GameServer::tick(u64 tickIndex, double now)
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
         s.snapshotBytes = m_snapshotBytes;
         s.socialBytes = m_socialBytes;
+        std::tie(s.goldMade, s.goldSunk) = m_gold.takeSecond(); // Stage 13 milestone 11
         u64 streamed = m_streamBytesRetired;
         for (const auto& [_, r] : m_realms)
         {

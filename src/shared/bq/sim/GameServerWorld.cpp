@@ -98,7 +98,7 @@ std::string GameServer::rollLootInto(Player& p, const LootTable& table)
         const u32 gold = rollCount(table.goldMin, table.goldMax);
         if (gold > 0)
         {
-            giveGold(p, gold);
+            giveGold(p, gold, "loot");
             got = std::to_string(gold) + " gold";
         }
     }
