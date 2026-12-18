@@ -246,6 +246,8 @@ struct VendorDef
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop
     bool repairs = false; // Stage 9: repairs gear (smiths)
     bool broker = false;  // Stage 13: a Broker; talking to it opens the market, not a shop
+    bool bazaar = false;  // Stage 13 milestone 7: a Bazaar Steward; it rents the town's stalls
+    bool stall = false;   // and a stall merchant: it stands at a rented stall and sells its goods
 };
 
 class ItemDatabase

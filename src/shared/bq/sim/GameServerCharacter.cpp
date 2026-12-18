@@ -127,6 +127,9 @@ void GameServer::openDatabase()
         while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
     }
     if (!m_listings.empty()) BQ_LOG_INFO("server", "{} market listing(s) restored", m_listings.size());
+    for (auto& s : persist::store::loadStalls(*m_dbRead)) // milestone 7: merchants return as their stalls wake
+        m_stalls[s.place] = std::move(s);
+    if (!m_stalls.empty()) BQ_LOG_INFO("server", "{} rented Bazaar stall(s) restored", m_stalls.size());
     u64 next = persist::store::maxGearUid(*m_dbRead) + 1;
     if (auto m = persist::store::meta(*m_dbRead, "next_gear_uid")) next = std::max<u64>(next, std::strtoull(m->c_str(), nullptr, 10));
     m_nextGearUid = std::max(m_nextGearUid, next);

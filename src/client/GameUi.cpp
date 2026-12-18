@@ -246,13 +246,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateSocialWindow();
         updateMailWindow();
         updateBrokerUi();
+        updateBazaarUi();
         updateCompanyUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -286,6 +287,7 @@ void ClientApp::bindGameUi()
     bindSocialWindow();
     bindMailWindow();
     bindBrokerUi();
+    bindBazaarUi();
     bindCompanyUi();
 }
 
@@ -515,6 +517,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"broker", {"broker"}},                   // Stage 13 milestone 6: the Broker window, a search for weapons
         {"broker_mine", {"broker"}},              // its My Listings tab
         {"broker_sell", {"broker"}},              // and its Sell tab, an item picked with its recent prices
+        {"bazaar", {"bazaar"}},                   // milestone 7: a Bazaar Steward, your stall rented and stocked
+        {"bazaar_stall", {"bazaar"}},             // and someone else's stall
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -838,6 +842,37 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             }
             m_game.market = ms;
         }
+        m_game.bazaar.reset();
+        if (name.starts_with("bazaar"))
+        { // milestone 7: Ashford's Bazaar, four stalls (yours with three things on it), or Ilsa's stall
+            net::BazaarState bs;
+            bs.npc = 9;
+            bs.town = "Ashford";
+            bs.rentPerDay = 40;
+            bs.maxDays = 7;
+            bs.slots = 12;
+            bs.cut = 0.02f;
+            GearInstance sword;
+            sword.gear = "sword";
+            sword.parts = {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "iron"}};
+            bs.goods = {{4, sword, 70}, {5, ItemStack{"hide", "", 8}, 24}, {6, ItemStack{"minor_healing_potion", "", 3}, 18}};
+            if (name == "bazaar")
+            {
+                bs.stalls = {{1, "Ilsa", 3 * 86400, 5, false}, {2, "Stallholder", 4 * 86400 + 7200, 3, true}, {3, "", 0, 0, false}, {4, "", 0, 0, false}};
+                bs.focus = 2;
+                bs.yourStall = "Stall 2, Ashford";
+                bs.yourSecondsLeft = 4 * 86400 + 7200;
+            }
+            else
+            {
+                bs.kind = 1;
+                bs.stalls = {{1, "Ilsa", 3 * 86400, 3, false}};
+                bs.focus = 1;
+            }
+            m_game.bazaarUi = {};
+            m_game.bazaarUi.days = 2;
+            m_game.bazaar = bs;
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -897,6 +932,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateSocialWindow();
             updateMailWindow();
             updateBrokerUi();
+            updateBazaarUi();
             updateCompanyUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);

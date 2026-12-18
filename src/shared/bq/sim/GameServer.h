@@ -182,6 +182,13 @@ public:
     const std::map<i64, persist::ListingRecord>& listings() const { return m_listings; }
     void ageMarket(i64 seconds);
     std::vector<persist::SaleRecord> recentSales(const std::string& key) const;
+    // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls): rented stalls by place;
+    // the merchant standing at one (0 = none); a stall post outside any town, for tests; and
+    // moving every stall's paid rent back (tests of lapsing).
+    const std::map<std::string, persist::StallRecord>& stalls() const { return m_stalls; }
+    net::NetId stallMerchant(const std::string& place) const;
+    std::string debugAddStall(const std::string& town, glm::vec2 xz); // its place; its merchant comes back if it's rented
+    void ageStalls(i64 seconds);
     // Stage 12 companies (tests): a player's company name ("" = none).
     std::string companyNameOf(net::NetId player) const;
 
@@ -404,6 +411,7 @@ private:
         net::NetId vendorOpen = 0;    // the vendor whose window is open
         // Stage 13 (GameServerMarket.cpp): the Broker whose market window is open, and what it shows.
         net::NetId marketOpen = 0;
+        net::NetId bazaarOpen = 0; // Stage 13 milestone 7: the Steward or stall merchant whose window is open
         u8 marketView = 0; // net::MarketState::view
         std::string marketQuery;
         u16 marketPage = 0;
@@ -550,8 +558,25 @@ private:
     void closeMarket(Player& p); // its window, if open
     void sweepMarket();          // listings past their time go back to their sellers by mail
     void tickMarket(double now); // the sweep, and windows left behind
-    // A system letter from "The Broker" (gold split over letters at the mail's limit).
-    void marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items);
+    // A system letter from "The Broker" or `from` (gold split over letters at the mail's limit).
+    void marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items,
+        const std::string& from = {});
+    // Milestone 7, Bazaar stalls. A town's Bazaar: its name and its stalls' places and posts, in
+    // the town's order (a stall's number is its place in it, from 1).
+    struct TownBazaar
+    {
+        std::string town;
+        std::vector<std::pair<std::string, glm::vec3>> stalls;
+    };
+    TownBazaar bazaarAt(const glm::vec3& pos) const;
+    net::ActionResult runBazaarAction(Player& p, const net::PlayerAction& a);
+    void sendBazaarState(Player& p);
+    void closeBazaar(Player& p);
+    void spawnStallMerchant(const std::string& place, const glm::vec3& at);
+    void despawnStallMerchant(const std::string& place);
+    // The stall's goods go back to its renter by mail, and the stall is free.
+    void closeStall(const std::string& place, const std::string& why);
+    void sweepStalls(); // rent run out
     // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
     net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
     persist::CompanyRecord* companyOf(std::string_view account);
@@ -938,6 +963,17 @@ private:
     persist::MarketChanges m_marketOps;
     i64 m_nextListingId = 1;
     double m_marketSweepAt = 0.0;
+    // Milestone 7: rented stalls by place, the merchants standing at them, the stall posts seen in
+    // town parts as they wake (place -> post), and stall posts added outside towns (tests).
+    std::map<std::string, persist::StallRecord> m_stalls;
+    std::unordered_map<std::string, net::NetId> m_stallMerchants;
+    std::unordered_map<std::string, glm::vec3> m_stallPosts;
+    struct DebugStall
+    {
+        std::string town, place;
+        glm::vec3 at{0.0f};
+    };
+    std::vector<DebugStall> m_debugStalls;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

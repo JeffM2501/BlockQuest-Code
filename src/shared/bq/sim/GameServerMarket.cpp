@@ -6,6 +6,7 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/worldgen/TownPlanner.h"
 
 #include <glm/geometric.hpp>
 
@@ -73,7 +74,8 @@ std::string keyOf(const SlotContent& c)
 
 } // namespace
 
-void GameServer::marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items)
+void GameServer::marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items,
+    const std::string& from)
 {
     size_t next = 0;
     while (gold > 0 || next < items.size())
@@ -81,7 +83,7 @@ void GameServer::marketLetter(const std::string& to, const std::string& subject,
         persist::MailRecord m;
         m.id = m_nextMailId++;
         m.to = to;
-        m.fromName = kBroker;
+        m.fromName = from.empty() ? std::string(kBroker) : from;
         m.subject = subject.substr(0, net::kMailSubjectMax);
         m.body = body.substr(0, net::kMailBodyMax);
         m.sentAt = unixNow();
@@ -164,7 +166,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
                 return fail(a, std::format("List it for {} days", offered));
             }
             const auto yours = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
-            { return l.second.seller == p.account; });
+            { return l.second.channel == 0 && l.second.seller == p.account; });
             if (yours >= cfg.maxListings) return fail(a, std::format("You have {} listings, the most allowed", yours));
 
             Inventory bag = p.inv;
@@ -214,6 +216,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
         {
             const auto it = m_listings.find(a.intAt(1));
             if (it == m_listings.end() || it->second.seller != p.account) return fail(a, "That's not one of your listings");
+            if (it->second.channel != 0) return fail(a, "Take it back at your stall");
             const persist::ListingRecord l = it->second;
             const std::string name = marketName(l.item, db);
             std::string result = std::format("{} is back in your bag", name);
@@ -302,7 +305,7 @@ void GameServer::sendMarketState(Player& p)
         if (m.view == 0)
         {
             for (const auto& [_, l] : m_listings)
-                if (l.seller == p.account) found.push_back(&l);
+                if (l.channel == 0 && l.seller == p.account) found.push_back(&l);
             std::sort(found.begin(), found.end(), [](const auto* a, const auto* b)
             { return a->expires != b->expires ? a->expires < b->expires : a->id < b->id; });
         }
@@ -359,7 +362,7 @@ void GameServer::sendMarketState(Player& p)
                 l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(l.expires - now, 0, 0xFFFFFFFFll)), l.seller == p.account});
         }
         m.yours = static_cast<u8>(std::min<i64>(255, std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
-        { return l.second.seller == p.account; })));
+        { return l.second.channel == 0 && l.second.seller == p.account; })));
         m.maxListings = static_cast<u8>(std::min(255, cfg.maxListings));
         m.feePerDay = static_cast<f32>(cfg.feePerDay);
         m.cut = static_cast<f32>(cfg.cut);
@@ -392,7 +395,7 @@ void GameServer::sweepMarket()
     const i64 now = unixNow();
     std::vector<i64> gone;
     for (const auto& [id, l] : m_listings)
-        if (l.expires <= now) gone.push_back(id);
+        if (l.channel == 0 && l.expires <= now) gone.push_back(id); // stall goods last while the rent is paid
     if (gone.empty()) return;
     for (const i64 id : gone)
     {
@@ -417,6 +420,7 @@ void GameServer::tickMarket(double now)
     {
         m_marketSweepAt = now + 10.0;
         sweepMarket();
+        sweepStalls(); // milestone 7: rent run out
     }
     for (auto& [_, p] : m_players)
     {
@@ -425,6 +429,14 @@ void GameServer::tickMarket(double now)
         const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
         const Combatant* bc = combatantOf(p.marketOpen);
         if (!def || !def->broker || !bc || bc->realm != p.realm || glm::length(bc->position - p.sim.state.position) > kBrokerKeep) closeMarket(p);
+    }
+    for (auto& [_, p] : m_players)
+    { // milestone 7: the Bazaar window, likewise (and a stall merchant who left with the stall)
+        if (!p.bazaarOpen) continue;
+        const auto vit = m_vendors.find(p.bazaarOpen);
+        const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+        const Combatant* bc = combatantOf(p.bazaarOpen);
+        if (!def || !(def->bazaar || def->stall) || !bc || bc->realm != p.realm || glm::length(bc->position - p.sim.state.position) > kBrokerKeep) closeBazaar(p);
     }
 }
 
@@ -443,6 +455,430 @@ std::vector<persist::SaleRecord> GameServer::recentSales(const std::string& key)
 {
     const auto it = m_sales.find(key);
     return it == m_sales.end() ? std::vector<persist::SaleRecord>{} : std::vector<persist::SaleRecord>(it->second.begin(), it->second.end());
+}
+
+// ---- Bazaar stalls (milestone 7; docs/SOCIAL.md#bazaar-stalls) -------------------------------
+// A walled town's or city's Bazaar: a Steward rents its stalls (one per character, rent paid
+// ahead), and a rented stall's merchant sells the renter's goods there for a small cut. Stall
+// goods are market listings on channel 1 with the stall's place; they last while the rent is
+// paid, and when it runs out (or the stall is given up) they go back by mail.
+
+namespace
+{
+constexpr const char* kBazaar = "The Bazaar";
+constexpr const char* kStallVendor = "stall_merchant";
+constexpr float kStallTownReach = 64.0f; // a test stall post belongs to a Steward this close
+
+std::string stallPlace(const glm::ivec3& p) { return std::format("stall@{},{},{}", p.x, p.y, p.z); }
+std::string stallName(const persist::StallRecord& s) { return std::format("Stall {}, {}", s.number, s.town); }
+} // namespace
+
+net::NetId GameServer::stallMerchant(const std::string& place) const
+{
+    const auto it = m_stallMerchants.find(place);
+    return it != m_stallMerchants.end() && combatantOf(it->second) ? it->second : 0;
+}
+
+std::string GameServer::debugAddStall(const std::string& town, glm::vec2 xz)
+{
+    const glm::vec3 at{xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y};
+    const std::string place = stallPlace({floorToInt(at.x), floorToInt(at.y), floorToInt(at.z)});
+    m_debugStalls.push_back({town, place, at});
+    m_stallPosts[place] = at;
+    if (m_stalls.contains(place)) spawnStallMerchant(place, at);
+    return place;
+}
+
+void GameServer::ageStalls(i64 seconds)
+{
+    for (auto& [_, s] : m_stalls)
+    {
+        s.rented -= seconds;
+        s.paidUntil -= seconds;
+        m_marketOps.stalls.push_back({false, s});
+    }
+    sweepStalls();
+}
+
+GameServer::TownBazaar GameServer::bazaarAt(const glm::vec3& pos) const
+{
+    TownBazaar out;
+    for (const auto& d : m_debugStalls)
+        if (glm::length(glm::vec2(d.at.x - pos.x, d.at.z - pos.z)) <= kStallTownReach && (out.town.empty() || out.town == d.town))
+        {
+            out.town = d.town;
+            out.stalls.push_back({d.place, d.at});
+        }
+    if (!out.stalls.empty()) return out;
+    const TownPlanner& planner = m_generator->placer().towns();
+    if (!planner.enabled()) return out;
+    const i32 x = floorToInt(pos.x), z = floorToInt(pos.z);
+    for (const auto& plan : planner.plansTouching(x, z, x, z))
+    {
+        if (!plan || !plan->ok() || x < plan->minX || x > plan->maxX || z < plan->minZ || z > plan->maxZ) continue;
+        for (const auto& part : plan->parts)
+        {
+            if (!part.stamp) continue;
+            for (const auto& m : part.markers())
+                if (const VendorDef* v = m.type == StampMarkerType::NpcAnchor ? m_content.items.vendor(m.tag) : nullptr; v && v->stall)
+                    out.stalls.push_back({stallPlace(m.pos), glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f)});
+        }
+        if (!out.stalls.empty())
+        {
+            out.town = plan->site.name;
+            break;
+        }
+    }
+    return out;
+}
+
+void GameServer::spawnStallMerchant(const std::string& place, const glm::vec3& at)
+{
+    if (stallMerchant(place)) return;
+    if (const net::NetId id = spawnVendor(realm(kOverworld), kStallVendor, at, 0.0f)) m_stallMerchants[place] = id;
+}
+
+void GameServer::despawnStallMerchant(const std::string& place)
+{
+    if (const net::NetId id = stallMerchant(place))
+    {
+        m_scriptDespawns.push_back(id);
+        m_vendors.erase(id); // its window closes on the next tick
+    }
+    m_stallMerchants.erase(place);
+}
+
+void GameServer::closeStall(const std::string& place, const std::string& why)
+{
+    const auto it = m_stalls.find(place);
+    if (it == m_stalls.end()) return;
+    const persist::StallRecord s = it->second;
+    std::vector<SlotContent> back;
+    for (auto l = m_listings.begin(); l != m_listings.end();)
+    {
+        if (l->second.channel != 1 || l->second.place != place)
+        {
+            ++l;
+            continue;
+        }
+        back.push_back(l->second.item);
+        m_marketOps.listings.push_back({true, l->second});
+        l = m_listings.erase(l);
+    }
+    marketLetter(s.renter, "Closed: " + stallName(s), why + (back.empty() ? std::string() : " Here are its goods."), 0, std::move(back), kBazaar);
+    m_marketOps.stalls.push_back({true, s});
+    m_stalls.erase(it);
+    despawnStallMerchant(place);
+    BQ_LOG_INFO("server", "bazaar: {} closed ({})", stallName(s), s.renterName);
+    if (Player* o = playerByName(s.renter))
+    {
+        systemChat(*o, std::format("{} is closed. A letter waits at the mailbox.", stallName(s)));
+        if (o->bazaarOpen) sendBazaarState(*o);
+    }
+}
+
+void GameServer::sweepStalls()
+{
+    const i64 now = unixNow();
+    std::vector<std::string> gone;
+    for (const auto& [place, s] : m_stalls)
+        if (s.paidUntil <= now) gone.push_back(place);
+    for (const auto& place : gone) closeStall(place, "The rent ran out, so the stall was given up.");
+    if (gone.empty()) return;
+    flushCharacters(false);
+    for (auto& [_, p] : m_players)
+        if (p.bazaarOpen) sendBazaarState(p);
+}
+
+net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction& a)
+{
+    if (a.kind == net::ActionKind::BazaarClose)
+    {
+        closeBazaar(p);
+        return done(a);
+    }
+    const ItemDatabase& db = m_content.items;
+    const auto& cfg = m_content.config.market;
+    const net::NetId nid = static_cast<net::NetId>(a.intAt(0));
+    const auto vit = m_vendors.find(nid);
+    const VendorDef* def = vit != m_vendors.end() ? db.vendor(vit->second.vendor) : nullptr;
+    const Combatant* nc = combatantOf(nid);
+    if (!def || !(def->bazaar || def->stall) || !nc || nc->realm != p.realm) return fail(a, "That's not the Bazaar");
+    if (glm::length(nc->position - p.sim.state.position) > kBrokerRange) return fail(a, "Too far away");
+    if (p.account.empty()) return fail(a, "The Bazaar needs a saved character");
+    std::string here; // the stall this merchant stands at
+    if (def->stall)
+    {
+        for (const auto& [place, id] : m_stallMerchants)
+            if (id == nid) here = place;
+        if (!m_stalls.contains(here)) return fail(a, "This stall is closed");
+    }
+    p.bazaarOpen = nid;
+    const i64 now = unixNow();
+    const auto mineIt = std::find_if(m_stalls.begin(), m_stalls.end(), [&](const auto& s)
+    { return s.second.renter == p.account; });
+    const persist::StallRecord* mine = mineIt != m_stalls.end() ? &mineIt->second : nullptr;
+    // A Steward deals with stalls of its own town.
+    const TownBazaar bz = def->bazaar ? bazaarAt(nc->position) : TownBazaar{};
+    const bool mineHere = mine && (def->stall ? here == mine->place : bz.town == mine->town);
+    auto refresh = [this] { // every open Bazaar window: a stall's goods and renters show at its Steward too
+        for (auto& [_, o] : m_players)
+            if (o.bazaarOpen) sendBazaarState(o);
+    };
+
+    switch (a.kind)
+    {
+        case net::ActionKind::BazaarOpen:
+            sendBazaarState(p);
+            return done(a);
+
+        case net::ActionKind::StallRent:
+        {
+            if (!def->bazaar) return fail(a, "Rent a stall from the Bazaar Steward");
+            if (mine) return fail(a, std::format("You already rent {}", stallName(*mine)));
+            const int number = a.intAt(1);
+            const int days = a.intAt(2);
+            if (number < 1 || number > static_cast<int>(bz.stalls.size())) return fail(a, "There's no such stall");
+            const auto& [place, post] = bz.stalls[static_cast<size_t>(number - 1)];
+            if (m_stalls.contains(place)) return fail(a, "Someone else rents that stall");
+            if (days < 1 || days > cfg.stallMaxDays) return fail(a, std::format("Rent it for 1 to {} days", cfg.stallMaxDays));
+            const u64 rent = cfg.stallRent * static_cast<u64>(days);
+            if (p.gold < rent) return fail(a, std::format("The rent is {} gold", rent));
+            takeGold(p, rent);
+            p.saveDirty = true;
+            persist::StallRecord s{place, bz.town, static_cast<u32>(number), p.account, p.name, now, now + days * kDay};
+            m_marketOps.stalls.push_back({false, s});
+            m_stalls[place] = s;
+            spawnStallMerchant(place, post);
+            flushCharacters(false); // the rent and the stall, in one transaction
+            BQ_LOG_INFO("server", "bazaar: {} rented {} for {} day(s), {} gold", p.name, stallName(s), days, rent);
+            refresh();
+            return done(a, std::format("You rent {} for {} day{}: {} gold", stallName(s), days, days == 1 ? "" : "s", rent));
+        }
+
+        case net::ActionKind::StallRenew:
+        {
+            if (!def->bazaar) return fail(a, "Renew your stall at the Bazaar Steward");
+            if (!mine) return fail(a, "You rent no stall");
+            if (!mineHere) return fail(a, std::format("Your stall is in {}", mine->town));
+            const int days = a.intAt(1);
+            if (days < 1 || days > cfg.stallMaxDays) return fail(a, std::format("Renew it for 1 to {} days", cfg.stallMaxDays));
+            const i64 until = std::max(mine->paidUntil, now) + days * kDay;
+            if (until - now > cfg.stallMaxDays * kDay) return fail(a, std::format("Rent is paid at most {} days ahead", cfg.stallMaxDays));
+            const u64 rent = cfg.stallRent * static_cast<u64>(days);
+            if (p.gold < rent) return fail(a, std::format("The rent is {} gold", rent));
+            takeGold(p, rent);
+            p.saveDirty = true;
+            persist::StallRecord& s = m_stalls.at(mine->place);
+            s.paidUntil = until;
+            m_marketOps.stalls.push_back({false, s});
+            flushCharacters(false);
+            refresh();
+            return done(a, std::format("{} is paid for {} more day{}: {} gold", stallName(s), days, days == 1 ? "" : "s", rent));
+        }
+
+        case net::ActionKind::StallGiveUp:
+        {
+            if (!def->bazaar) return fail(a, "Give up your stall at the Bazaar Steward");
+            if (!mine) return fail(a, "You rent no stall");
+            if (!mineHere) return fail(a, std::format("Your stall is in {}", mine->town));
+            const std::string place = mine->place, name = stallName(*mine);
+            closeStall(place, "You gave up your stall. The rent isn't refunded.");
+            flushCharacters(false);
+            refresh();
+            return done(a, std::format("You gave up {}; anything on it went to your mailbox", name));
+        }
+
+        case net::ActionKind::StallStock:
+        {
+            if (!mineHere) return fail(a, def->stall ? "This isn't your stall" : "You rent no stall here");
+            const std::string place = mine->place;
+            const int slot = a.intAt(1, -1);
+            const i64 count = a.intAt(2);
+            const i64 price = a.intAt(3);
+            if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Stock it from your bag");
+            if (price < 1 || static_cast<u64>(price) > cfg.maxPrice) return fail(a, std::format("Price it from 1 to {} gold", cfg.maxPrice));
+            const auto on = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
+            { return l.second.channel == 1 && l.second.place == place; });
+            if (on >= cfg.stallSlots) return fail(a, std::format("Your stall holds {} things", cfg.stallSlots));
+            Inventory bag = p.inv;
+            SlotContent item = bag.at(slot);
+            if (auto* st = std::get_if<ItemStack>(&item))
+            {
+                if (count < 0 || count > static_cast<i64>(st->count)) return fail(a, "You don't have that many");
+                if (count > 0 && count < static_cast<i64>(st->count))
+                {
+                    ItemStack keep = *st;
+                    keep.count -= static_cast<u32>(count);
+                    st->count = static_cast<u32>(count);
+                    bag.set(slot, keep);
+                }
+                else
+                    bag.set(slot, std::monostate{});
+            }
+            else
+                bag.set(slot, std::monostate{});
+            persist::ListingRecord l;
+            l.id = m_nextListingId++;
+            l.seller = p.account;
+            l.sellerName = p.name;
+            l.channel = 1;
+            l.place = place;
+            l.item = std::move(item);
+            l.price = static_cast<u64>(price);
+            l.listed = now;
+            const std::string name = marketName(l.item, db);
+            p.inv = std::move(bag);
+            p.inv.markAllDirty();
+            p.saveDirty = p.inventorySaveDirty = true;
+            m_marketOps.listings.push_back({false, l});
+            m_listings[l.id] = std::move(l);
+            flushCharacters(false);
+            refresh();
+            return done(a, std::format("{} is on your stall for {} gold", name, price));
+        }
+
+        case net::ActionKind::StallTake:
+        {
+            if (!mineHere) return fail(a, def->stall ? "This isn't your stall" : "You rent no stall here");
+            const auto it = m_listings.find(a.intAt(1));
+            if (it == m_listings.end() || it->second.channel != 1 || it->second.place != mine->place) return fail(a, "That's not on your stall");
+            const persist::ListingRecord l = it->second;
+            const std::string name = marketName(l.item, db);
+            std::string result = std::format("{} is back in your bag", name);
+            Inventory copy = p.inv;
+            if (addTo(copy, l.item, db))
+            {
+                p.inv = std::move(copy);
+                p.inv.markAllDirty();
+                p.saveDirty = p.inventorySaveDirty = true;
+            }
+            else
+            {
+                marketLetter(p.account, "Taken back: " + name, "You took this off your stall.", 0, {l.item}, kBazaar);
+                result = std::format("{} went to your mailbox: your bag is full", name);
+            }
+            m_marketOps.listings.push_back({true, l});
+            m_listings.erase(it);
+            flushCharacters(false);
+            refresh();
+            return done(a, result);
+        }
+
+        case net::ActionKind::StallBuy:
+        {
+            if (!def->stall) return fail(a, "Buy at the stall");
+            const auto it = m_listings.find(a.intAt(1));
+            if (it == m_listings.end() || it->second.channel != 1 || it->second.place != here) return fail(a, "Already sold");
+            const persist::ListingRecord l = it->second;
+            if (l.seller == p.account) return fail(a, "That's yours: take it back instead");
+            if (static_cast<i64>(l.price) != static_cast<i64>(a.intAt(2, -1))) return fail(a, "That's no longer for sale at that price");
+            if (p.gold < l.price) return fail(a, std::format("You need {} gold", l.price));
+            const std::string name = marketName(l.item, db);
+            takeGold(p, l.price);
+            Inventory copy = p.inv;
+            bool mailed = false;
+            if (addTo(copy, l.item, db))
+            {
+                p.inv = std::move(copy);
+                p.inv.markAllDirty();
+                p.saveDirty = p.inventorySaveDirty = true;
+            }
+            else
+            {
+                marketLetter(p.account, "Bought: " + name, std::format("You bought this at {}'s stall for {} gold.", l.sellerName, l.price), 0, {l.item}, kBazaar);
+                mailed = true;
+            }
+            const u64 cut = static_cast<u64>(std::floor(static_cast<double>(l.price) * cfg.stallCut));
+            const u64 proceeds = l.price - std::min(cut, l.price);
+            const auto st = m_stalls.find(here);
+            marketLetter(l.seller, std::format("Sold: {}", name),
+                std::format("{} bought your {} at {} for {} gold. The Bazaar kept {} gold.", p.name, name, st != m_stalls.end() ? stallName(st->second) : "your stall",
+                    l.price, cut),
+                proceeds, {}, kBazaar);
+            persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
+            auto& kept = m_sales[s.key];
+            kept.push_back(s);
+            while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
+            m_marketOps.sales.push_back(std::move(s));
+            m_marketOps.listings.push_back({true, l});
+            m_listings.erase(it);
+            flushCharacters(false); // the buyer's gold and goods, the seller's letter, the sale: one transaction
+            BQ_LOG_INFO("server", "bazaar: {} bought {} from {} for {} gold (cut {})", p.name, name, l.sellerName, l.price, cut);
+            if (Player* seller = playerByName(l.seller)) systemChat(*seller, std::format("Sold at your stall: {} for {} gold. Your gold waits at the mailbox.", name, proceeds));
+            refresh();
+            return done(a, mailed ? std::format("Bought {}: it went to your mailbox, your bag is full", name) : std::format("Bought {} for {} gold", name, l.price));
+        }
+        default: break;
+    }
+    return fail(a, "unknown action");
+}
+
+void GameServer::sendBazaarState(Player& p)
+{
+    net::BazaarState m;
+    const auto vit = p.bazaarOpen ? m_vendors.find(p.bazaarOpen) : m_vendors.end();
+    const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+    const Combatant* nc = def ? combatantOf(p.bazaarOpen) : nullptr;
+    if (nc && (def->bazaar || def->stall))
+    {
+        const auto& cfg = m_content.config.market;
+        const i64 now = unixNow();
+        m.npc = p.bazaarOpen;
+        m.kind = def->stall ? 1 : 0;
+        m.rentPerDay = static_cast<u32>(std::min<u64>(cfg.stallRent, 0xFFFFFFFFull));
+        m.maxDays = static_cast<u8>(std::clamp(cfg.stallMaxDays, 1, 255));
+        m.slots = static_cast<u8>(std::clamp<int>(cfg.stallSlots, 1, static_cast<int>(net::kBazaarGoodsMax)));
+        m.cut = static_cast<f32>(cfg.stallCut);
+        std::string here;
+        if (def->stall)
+            for (const auto& [place, id] : m_stallMerchants)
+                if (id == p.bazaarOpen) here = place;
+        const TownBazaar bz = bazaarAt(nc->position);
+        m.town = bz.town.substr(0, 64);
+        std::string focus;
+        for (size_t i = 0; i < bz.stalls.size() && m.stalls.size() < net::kBazaarStallsMax; ++i)
+        {
+            const std::string& place = bz.stalls[i].first;
+            if (m.kind == 1 && place != here) continue;
+            net::BazaarState::Stall s;
+            s.number = static_cast<u8>(std::min<size_t>(i + 1, 255));
+            if (const auto it = m_stalls.find(place); it != m_stalls.end())
+            {
+                s.renter = it->second.renterName.substr(0, 32);
+                s.secondsLeft = static_cast<u32>(std::clamp<i64>(it->second.paidUntil - now, 0, 0xFFFFFFFFll));
+                s.goods = static_cast<u8>(std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
+                { return l.second.channel == 1 && l.second.place == place; }));
+                s.mine = it->second.renter == p.account;
+            }
+            if (m.kind == 1 || s.mine)
+            {
+                focus = place;
+                m.focus = s.number;
+            }
+            m.stalls.push_back(std::move(s));
+        }
+        if (!focus.empty())
+            for (const auto& [id, l] : m_listings)
+                if (l.channel == 1 && l.place == focus && m.goods.size() < net::kBazaarGoodsMax)
+                    m.goods.push_back({static_cast<u32>(id), l.item, static_cast<u32>(std::min<u64>(l.price, 0xFFFFFFFFull))});
+        for (const auto& [_, s] : m_stalls)
+            if (s.renter == p.account)
+            {
+                m.yourStall = stallName(s).substr(0, 96);
+                m.yourSecondsLeft = static_cast<u32>(std::clamp<i64>(s.paidUntil - now, 0, 0xFFFFFFFFll));
+            }
+    }
+    else
+        p.bazaarOpen = 0;
+    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+}
+
+void GameServer::closeBazaar(Player& p)
+{
+    if (!p.bazaarOpen) return;
+    p.bazaarOpen = 0;
+    sendBazaarState(p); // closes the window
 }
 
 } // namespace bq::sim

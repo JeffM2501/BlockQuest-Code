@@ -156,6 +156,13 @@ struct GameConfig
         std::vector<int> days{1, 3, 7}; // 1..30 each, 1-8 of them
         int maxListings = 20;     // per character, 1..200
         u64 maxPrice = 10000000;  // 1..1000000000 gold
+        // Bazaar stalls ("stall_rent", "stall_max_days", "stall_slots", "stall_cut"; milestone 7,
+        // docs/SOCIAL.md#bazaar-stalls): rent a day, paid ahead up to max days; goods on a stall;
+        // the cut of a stall sale.
+        u64 stallRent = 40;       // 0..100000 gold a day
+        int stallMaxDays = 7;     // 1..30
+        int stallSlots = 12;      // 1..24
+        double stallCut = 0.02;   // 0..0.5
     } market;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the

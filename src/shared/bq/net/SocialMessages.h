@@ -307,6 +307,40 @@ struct MarketState
     std::vector<Sale> history; // <= kMarketHistory
 };
 
+// S->C (reliable; v20): the Bazaar window (Stage 13 milestone 7). `kind` 0: a Bazaar Steward:
+// every stall of its town, and your own goods if your stall is there. 1: a stall merchant: that
+// stall and its goods. `focus` is the stall whose goods are listed (0 = none).
+inline constexpr size_t kBazaarStallsMax = 32;
+inline constexpr size_t kBazaarGoodsMax = 24;
+struct BazaarState
+{
+    NetId npc = 0; // 0 = closed
+    u8 kind = 0;
+    std::string town;
+    u32 rentPerDay = 0;
+    u8 maxDays = 0, slots = 0; // rent paid ahead at most; goods on a stall
+    f32 cut = 0.0f;
+    struct Stall
+    {
+        u8 number = 0;       // 1.. in the town
+        std::string renter;  // display name; "" = free
+        u32 secondsLeft = 0; // of paid rent
+        u8 goods = 0;
+        bool mine = false;
+    };
+    std::vector<Stall> stalls; // <= kBazaarStallsMax
+    u8 focus = 0;
+    struct Good
+    {
+        u32 id = 0; // its listing
+        SlotContent item;
+        u32 price = 0; // for the lot
+    };
+    std::vector<Good> goods;   // <= kBazaarGoodsMax
+    std::string yourStall;     // "Stall 2, Ashford" ("" = you rent none)
+    u32 yourSecondsLeft = 0;
+};
+
 // S->C (reliable): your duel.
 enum class DuelPhase : u8 { None = 0, Incoming = 1, Outgoing = 2, Countdown = 3, Active = 4 };
 struct DuelState
@@ -342,6 +376,7 @@ Packet encode(const CompanyState& m);
 Packet encode(const CompanyInvite& m);
 Packet encode(const CompanyVault& m);
 Packet encode(const MarketState& m);
+Packet encode(const BazaarState& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -359,6 +394,7 @@ std::optional<CompanyState> decodeCompanyState(std::span<const u8> p);
 std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
 std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
 std::optional<MarketState> decodeMarketState(std::span<const u8> p);
+std::optional<BazaarState> decodeBazaarState(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

@@ -276,6 +276,9 @@ private:
     void updateBrokerUi();
     void closeBrokerWindow();
     void sendBrokerSearch();
+    void bindBazaarUi(); // Stage 13 milestone 7: the Bazaar window, at a Steward or a stall (ui/BazaarUi.cpp)
+    void updateBazaarUi();
+    void closeBazaarWindow();
     void bindMailWindow(); // Stage 12: the mail window at a mailbox (ui/MailUi.cpp)
     void updateMailWindow();
     void openMailbox(const glm::ivec3& cell);
@@ -612,6 +615,12 @@ private:
             bool searched = false;             // Browse asked for its first page
             int sellSlot = -1, days = 0;       // Sell: the bag slot picked, and for how long
         } broker;
+        std::optional<net::BazaarState> bazaar; // milestone 7: the open Bazaar window (ui/BazaarUi.cpp)
+        struct BazaarUi
+        {
+            int days = 1;       // to rent or renew for
+            int stockSlot = -1; // the bag slot picked to put on your stall
+        } bazaarUi;
         std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
         std::optional<net::CaravanState> caravan; // Stage 10: the open travel window (ui/TravelUi.cpp)
         struct Commission                         // Stage 11: the open Artificer window (ui/ArtificerUi.cpp)

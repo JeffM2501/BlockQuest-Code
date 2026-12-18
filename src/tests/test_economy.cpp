@@ -851,7 +851,7 @@ TEST_CASE("economy: the market's store, terms and messages (Stage 13 milestone 5
         persist::Database db;
         REQUIRE(db.open(":memory:"));
         REQUIRE(persist::store::migrate(db));
-        CHECK(db.userVersion() == 15);
+        CHECK(db.userVersion() >= 15);
         GearInstance sword;
         sword.uid = 7712;
         sword.gear = "sword";
@@ -1208,6 +1208,289 @@ TEST_CASE("economy: searching the market with filters, orders, pages and recent 
     CHECK(b.market()->history[0].count == 4);
     CHECK(b.market()->history[0].secondsAgo < 60);
     CHECK(b.market()->historyName == "Hide");
+}
+
+TEST_CASE("economy: Bazaar stalls' store, terms and messages (Stage 13 milestone 7, schema v16)")
+{
+    // The store: stalls round trip; a re-rent replaces the row; erased ones go.
+    {
+        persist::Database db;
+        REQUIRE(db.open(":memory:"));
+        REQUIRE(persist::store::migrate(db));
+        CHECK(db.userVersion() == 16);
+        persist::MarketChanges ch;
+        ch.stalls.push_back({false, {"stall@1,2,3", "Ashford", 1, "alice", "Alice", 1000, 1000 + 86400}});
+        ch.stalls.push_back({false, {"stall@9,2,3", "Ashford", 2, "bob", "Bob", 1100, 1100 + 3 * 86400}});
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, {}, ch));
+        auto st = persist::store::loadStalls(db);
+        REQUIRE(st.size() == 2);
+        CHECK(st[0].place == "stall@1,2,3");
+        CHECK(st[0].town == "Ashford");
+        CHECK(st[0].number == 1);
+        CHECK(st[0].renterName == "Alice");
+        CHECK(st[1].paidUntil == 1100 + 3 * 86400);
+        persist::MarketChanges ch2;
+        ch2.stalls.push_back({true, st[0]});
+        ch2.stalls.push_back({false, {"stall@9,2,3", "Ashford", 2, "carol", "Carol", 2000, 2000 + 86400}});
+        REQUIRE(persist::store::saveCharacters(db, {}, {}, {}, {}, ch2));
+        st = persist::store::loadStalls(db);
+        REQUIRE(st.size() == 1);
+        CHECK(st[0].renter == "carol");
+    }
+    // game.json terms: the defaults, and refusals.
+    {
+        const auto c = parseGameConfig(R"({ "market": { "stall_rent": 25, "stall_max_days": 5, "stall_slots": 8, "stall_cut": 0.03 } })");
+        REQUIRE(c);
+        CHECK(c->market.stallRent == 25);
+        CHECK(c->market.stallMaxDays == 5);
+        CHECK(c->market.stallSlots == 8);
+        CHECK(c->market.stallCut == doctest::Approx(0.03));
+        CHECK(parseGameConfig("{}")->market.stallRent == 40);
+        for (const char* bad : {R"({ "market": { "stall_rent": -1 } })", R"({ "market": { "stall_max_days": 0 } })", R"({ "market": { "stall_slots": 25 } })",
+                 R"({ "market": { "stall_cut": 0.6 } })"})
+        {
+            std::string err;
+            CHECK_FALSE(parseGameConfig(bad, &err));
+            CHECK(err.find("game.json: market.stall_") == 0);
+        }
+    }
+    // The flags: a Steward or stall merchant sells and buys nothing, and is nothing else.
+    {
+        ItemDatabase bad;
+        std::vector<std::string> errors;
+        bad.parse(R"({ "vendors": [ { "id": "a", "name": "A", "creature": "x", "bazaar": true, "stall": true },
+                                     { "id": "b", "name": "B", "creature": "x", "stall": true, "buys": ["gear"] },
+                                     { "id": "c", "name": "C", "creature": "x", "bazaar": true } ] })",
+            "t.json", errors);
+        CHECK(errors.size() == 2);
+        REQUIRE(bad.vendor("c"));
+        CHECK(bad.vendor("c")->bazaar);
+        REQUIRE(db().vendor("bazaar_steward"));
+        CHECK(db().vendor("bazaar_steward")->bazaar);
+        REQUIRE(db().vendor("stall_merchant"));
+        CHECK(db().vendor("stall_merchant")->stall);
+    }
+    // BazaarState round trips; garbage is refused.
+    net::BazaarState m;
+    m.npc = 7;
+    m.kind = 0;
+    m.town = "Ashford";
+    m.rentPerDay = 40;
+    m.maxDays = 7;
+    m.slots = 12;
+    m.cut = 0.02f;
+    m.stalls = {{1, "Alice", 3600, 2, true}, {2, "", 0, 0, false}};
+    m.focus = 1;
+    m.goods = {{5, ItemStack{"hide", "", 4}, 100}};
+    m.yourStall = "Stall 1, Ashford";
+    m.yourSecondsLeft = 3600;
+    const auto back = net::decodeBazaarState(net::encode(m));
+    REQUIRE(back);
+    CHECK(back->town == "Ashford");
+    REQUIRE(back->stalls.size() == 2);
+    CHECK(back->stalls[0].renter == "Alice");
+    CHECK(back->stalls[0].mine);
+    CHECK(back->stalls[1].renter.empty());
+    REQUIRE(back->goods.size() == 1);
+    CHECK(std::get<ItemStack>(back->goods[0].item) == ItemStack{"hide", "", 4});
+    CHECK(back->yourStall == "Stall 1, Ashford");
+    CHECK(back->cut == doctest::Approx(0.02f));
+    m.focus = 0; // goods with no stall they belong to
+    CHECK_FALSE(net::decodeBazaarState(net::encode(m)));
+    m.focus = 1;
+    m.kind = 2;
+    CHECK_FALSE(net::decodeBazaarState(net::encode(m)));
+    m.kind = 1;
+    m.stalls[1].number = 0;
+    CHECK_FALSE(net::decodeBazaarState(net::encode(m)));
+}
+
+TEST_CASE("economy: renting a Bazaar stall, stocking it and buying there (Stage 13 milestone 7, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_bazaar";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27338, "{}", dir);
+    auto& a = h.addBot("Stallholder", {100.5f, 2.5f});
+    auto& b = h.addBot("Passerby", {101.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId steward = h.server->debugSpawnVendor("bazaar_steward", {100.5f, 4.5f});
+    REQUIRE(steward);
+    const std::string stall1 = h.server->debugAddStall("Testford", {101.5f, 5.5f});
+    const std::string stall2 = h.server->debugAddStall("Testford", {99.5f, 5.5f});
+    h.settle(1.0);
+    const i32 sid = static_cast<i32>(steward);
+
+    // Talking to the Steward: the town's two stalls, both free, and the terms.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {sid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.bazaar() && a.bazaar()->npc == steward; }));
+    CHECK(a.bazaar()->kind == 0);
+    CHECK(a.bazaar()->town == "Testford");
+    REQUIRE(a.bazaar()->stalls.size() == 2);
+    CHECK(a.bazaar()->stalls[0].renter.empty());
+    CHECK(a.bazaar()->rentPerDay == 40);
+    CHECK(a.bazaar()->maxDays == 7);
+    CHECK(a.bazaar()->slots == 12);
+    CHECK(a.bazaar()->yourStall.empty());
+
+    // Refusals: no gold, no such stall, too long.
+    REQUIRE(a.gold() == 0);
+    CHECK(h.act(a, net::ActionKind::StallRent, {sid, 1, 2}).message == "The rent is 80 gold");
+    CHECK_FALSE(h.act(a, net::ActionKind::StallRent, {sid, 3, 2}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::StallRent, {sid, 1, 8}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "hide"), 0, 10}).ok); // no stall
+
+    // Rent stall 1 for 2 days: 80 gold; its merchant arrives.
+    h.server->debugGiveGold(a.entityId(), 500);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 500; }));
+    const auto rented = h.act(a, net::ActionKind::StallRent, {sid, 1, 2});
+    REQUIRE_MESSAGE(rented.ok, rented.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 420 && a.bazaar()->stalls[0].mine; }));
+    CHECK(a.bazaar()->stalls[0].renter == "Stallholder");
+    CHECK(a.bazaar()->stalls[0].secondsLeft > 2 * 86400 - 60);
+    CHECK(a.bazaar()->yourStall == "Stall 1, Testford");
+    REQUIRE(h.server->stalls().size() == 1);
+    CHECK(h.server->stalls().begin()->first == stall1);
+    const net::NetId merchant = h.server->stallMerchant(stall1);
+    REQUIRE(merchant);
+    CHECK_FALSE(h.server->stallMerchant(stall2));
+    CHECK(h.act(a, net::ActionKind::StallRent, {sid, 2, 1}).message == "You already rent Stall 1, Testford");
+
+    // Renewing: up to 7 days ahead.
+    REQUIRE(h.act(a, net::ActionKind::StallRenew, {sid, 5}).ok);
+    CHECK(a.gold() == 220);
+    CHECK(h.act(a, net::ActionKind::StallRenew, {sid, 1}).message == "Rent is paid at most 7 days ahead");
+
+    // Stocking from the Steward: 4 hides for 100, 10 coal for 30.
+    const u32 aHides = a.inventory().count("hide"), aCoal = a.inventory().count("coal");
+    REQUIRE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "hide"), 4, 100}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "coal"), 10, 30}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "coal"), 1, 0}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.bazaar()->goods.size() == 2 && a.inventory().count("hide") == aHides - 4 && a.inventory().count("coal") == aCoal - 10; }));
+    CHECK(a.bazaar()->focus == 1);
+    i32 hideId = 0, coalId = 0;
+    for (const auto& g : a.bazaar()->goods)
+        (std::get<ItemStack>(g.item).item == "hide" ? hideId : coalId) = static_cast<i32>(g.id);
+    // Stall goods last while the rent is paid: the market's sweep leaves them, and Brokers don't list them.
+    h.server->ageMarket(0);
+    CHECK(h.server->listings().size() == 2);
+
+    // Someone else at the stall: its one stall and goods; buying takes the price, the seller gets
+    // it less 2% by mail from The Bazaar.
+    const i32 mid = static_cast<i32>(merchant);
+    REQUIRE(h.act(b, net::ActionKind::VendorOpen, {mid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.bazaar() && b.bazaar()->npc == merchant; }));
+    CHECK(b.bazaar()->kind == 1);
+    REQUIRE(b.bazaar()->stalls.size() == 1);
+    CHECK(b.bazaar()->stalls[0].number == 1);
+    CHECK(b.bazaar()->stalls[0].renter == "Stallholder");
+    CHECK_FALSE(b.bazaar()->stalls[0].mine);
+    CHECK(b.bazaar()->goods.size() == 2);
+    CHECK_FALSE(h.act(b, net::ActionKind::StallBuy, {mid, hideId, 100}).ok); // no gold
+    CHECK_FALSE(h.act(b, net::ActionKind::StallStock, {mid, bagSlot(b.inventory(), "hide"), 1, 5}).ok); // not theirs
+    CHECK_FALSE(h.act(b, net::ActionKind::StallRent, {mid, 2, 1}).ok); // rent at the Steward
+    h.server->debugGiveGold(b.entityId(), 200);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 200; }));
+    CHECK_FALSE(h.act(b, net::ActionKind::StallBuy, {mid, hideId, 90}).ok);
+    const u32 bHides = b.inventory().count("hide");
+    const auto bought = h.act(b, net::ActionKind::StallBuy, {mid, hideId, 100});
+    REQUIRE_MESSAGE(bought.ok, bought.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 100 && b.inventory().count("hide") == bHides + 4 && letter(a, "Sold: Hide x4") == 98u; }));
+    CHECK(h.server->recentSales("hide").size() == 1);
+    CHECK(h.server->recentSales("hide")[0].channel == 1);
+    CHECK_FALSE(h.act(b, net::ActionKind::StallBuy, {mid, hideId, 100}).ok); // already sold
+
+    // The renter at their own stall: can't buy their own; takes the coal back.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {mid}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::StallBuy, {mid, coalId, 30}).ok);
+    CHECK_FALSE(h.act(b, net::ActionKind::StallTake, {mid, coalId}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallTake, {mid, coalId}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.inventory().count("coal") == aCoal; }));
+    CHECK(h.server->listings().empty());
+
+    // The rent runs out: the goods come back by mail, the merchant leaves, the window closes.
+    REQUIRE(h.act(a, net::ActionKind::StallStock, {mid, bagSlot(a.inventory(), "coal"), 5, 20}).ok);
+    REQUIRE(h.act(b, net::ActionKind::VendorOpen, {mid}).ok);
+    h.server->ageStalls(8 * 86400);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return h.server->stalls().empty() && letter(a, "Closed: Stall 1, Testford").has_value() && b.bazaar() && b.bazaar()->npc == 0; }));
+    CHECK_FALSE(h.server->stallMerchant(stall1));
+    CHECK(h.server->listings().empty());
+    bool coalBack = false;
+    for (const auto& l : a.mail().letters)
+        if (l.subject.rfind("Closed: Stall 1", 0) == 0)
+            for (const auto& c : l.items)
+                if (const auto* st = std::get_if<ItemStack>(&c); st && st->item == "coal" && st->count == 5) coalBack = true;
+    CHECK(coalBack);
+
+    // Giving one up: free again at once, no refund.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {sid}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallRent, {sid, 2, 1}).ok);
+    REQUIRE(h.server->stallMerchant(stall2));
+    const u64 gold = a.gold();
+    REQUIRE(h.act(a, net::ActionKind::StallGiveUp, {sid}).ok);
+    CHECK(h.server->stalls().empty());
+    CHECK(a.gold() == gold);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.bazaar() && a.bazaar()->yourStall.empty() && a.bazaar()->stalls[1].renter.empty(); }));
+
+    // Walking away closes the window.
+    h.server->debugTeleport(a.entityId(), {120.5f, 3.0f, 2.5f});
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.bazaar() && a.bazaar()->npc == 0; }));
+}
+
+TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_bazaar_restart";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27339, "{}", dir);
+    const net::NetId steward = h.server->debugSpawnVendor("bazaar_steward", {110.5f, 4.5f});
+    const std::string stall = h.server->debugAddStall("Testford", {111.5f, 5.5f});
+    {
+        auto& a = h.addBot("Keeper", {110.5f, 2.5f});
+        REQUIRE(h.connectAll());
+        h.server->debugGiveGold(a.entityId(), 100);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.gold() == 100; }));
+        const i32 sid = static_cast<i32>(steward);
+        REQUIRE(h.act(a, net::ActionKind::VendorOpen, {sid}).ok);
+        REQUIRE(h.act(a, net::ActionKind::StallRent, {sid, 1, 2}).ok);
+        REQUIRE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "oak_log"), 3, 12}).ok);
+        h.settle(0.5);
+    }
+    h.restart();
+    REQUIRE(h.server->stalls().size() == 1);
+    CHECK(h.server->stalls().at(stall).renterName == "Keeper");
+    REQUIRE(h.server->listings().size() == 1);
+    CHECK(h.server->listings().begin()->second.channel == 1);
+    CHECK(h.server->listings().begin()->second.place == stall);
+    CHECK_FALSE(h.server->stallMerchant(stall));
+    CHECK(h.server->debugAddStall("Testford", {111.5f, 5.5f}) == stall); // the post wakes: its merchant is back
+    const net::NetId merchant = h.server->stallMerchant(stall);
+    REQUIRE(merchant);
+    auto& b = h.addBot("Customer", {109.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    h.server->debugGiveGold(b.entityId(), 50);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 50; }));
+    const i32 mid = static_cast<i32>(merchant);
+    REQUIRE(h.act(b, net::ActionKind::VendorOpen, {mid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.bazaar() && b.bazaar()->goods.size() == 1; }));
+    const u32 logs = b.inventory().count("oak_log");
+    REQUIRE(h.act(b, net::ActionKind::StallBuy, {mid, static_cast<i32>(b.bazaar()->goods[0].id), 12}).ok);
+    CHECK(b.inventory().count("oak_log") == logs + 3);
+    CHECK(b.gold() == 38);
 }
 
 TEST_CASE("economy: market listings run out, and survive a restart (Stage 13 milestone 5, ENet)")

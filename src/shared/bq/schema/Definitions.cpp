@@ -326,6 +326,10 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             m.defaultDays = mj.value("default_days", m.defaultDays);
             m.maxListings = mj.value("max_listings", m.maxListings);
             const long long maxPrice = mj.value("max_price", static_cast<long long>(m.maxPrice));
+            const long long stallRent = mj.value("stall_rent", static_cast<long long>(m.stallRent));
+            m.stallMaxDays = mj.value("stall_max_days", m.stallMaxDays);
+            m.stallSlots = mj.value("stall_slots", m.stallSlots);
+            m.stallCut = mj.value("stall_cut", m.stallCut);
             if (mj.contains("days"))
             {
                 m.days.clear();
@@ -343,8 +347,13 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             if (std::find(m.days.begin(), m.days.end(), m.defaultDays) == m.days.end()) return bad("default_days must be one of days");
             if (m.maxListings < 1 || m.maxListings > 200) return bad("max_listings must be 1..200");
             if (maxPrice < 1 || maxPrice > 1000000000) return bad("max_price must be 1..1000000000");
+            if (stallRent < 0 || stallRent > 100000) return bad("stall_rent must be 0..100000");
+            if (m.stallMaxDays < 1 || m.stallMaxDays > 30) return bad("stall_max_days must be 1..30");
+            if (m.stallSlots < 1 || m.stallSlots > 24) return bad("stall_slots must be 1..24");
+            if (!(m.stallCut >= 0.0 && m.stallCut <= 0.5)) return bad("stall_cut must be 0..0.5");
             m.feeMin = static_cast<u64>(feeMin);
             m.maxPrice = static_cast<u64>(maxPrice);
+            m.stallRent = static_cast<u64>(stallRent);
         }
         if (j.contains("gathering"))
         {

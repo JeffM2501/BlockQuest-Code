@@ -596,6 +596,36 @@ the close button or walking away closes it. Three tabs:
   middle price each, the range, and the last few. List it is greyed until there is a price and
   you can pay the fee.
 
+### Bazaar stalls
+
+Stage 13 milestone 7. Walled towns have a Bazaar of 4 stalls and cities one of 8 (`bazaar_stall`
+parts, with the `stall_steward` booth, in a quarter: the market squares are full). A rented
+stall sells its renter's goods to whoever walks up to it; it is local, not server-wide like a
+Broker. (Goods on the counter, the renter's name on the sign, and stall goods in Broker search
+come in milestone 8.)
+
+- **The Bazaar Steward** (`bazaar_steward`) rents its town's stalls: 40 gold a day
+  (`game.json` `market.stall_rent`), paid 1 to 7 days ahead (`stall_max_days`), one stall per
+  character. **Renew** adds days, up to 7 ahead. **Give up** frees the stall at once; the rent
+  isn't refunded.
+- **The stall merchant** (`stall_merchant`) stands at a rented stall, and only then.
+- **Stocking:** at the Steward or your stall's merchant, put up to 12 things (`stall_slots`)
+  from your bag, each with a price for the lot (1 to `max_price`). No fee. **Take back** returns
+  one to the bag (or by mail when the bag is full).
+- **Buying:** at the stall, the price you saw. The goods go to your bag (or by mail), and the
+  renter gets the price less 2% (`stall_cut`, rounded down) by mail from The Bazaar, with a chat
+  line if online. You can't buy your own. Two buyers: the first wins. Sales count in the price
+  history with Broker sales.
+- **Rent running out:** the stall closes ("Closed: Stall 2, Ashford" from The Bazaar, with its
+  goods), the merchant leaves, and the stall is free. Checked every 10 seconds.
+- **Saving:** stalls are saved (schema v16 `bazaar_stalls`), their goods as market listings on
+  channel 1, in the character flush's transaction. A restarted server brings a rented stall's
+  merchant back when the stall wakes.
+- **The window** (`ui/BazaarUi.cpp`, `assets/ui/screens/bazaar.json`): at a Steward, the days to
+  rent for, the town's stalls (free ones with Rent; yours with Renew and Give up), and your goods
+  with Take back and stocking from the bag. At a stall, its goods with Buy (Take back and
+  stocking if it's yours). Esc, the close button or walking 7 m away closes it.
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.
@@ -625,6 +655,13 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 7, Bazaar stalls): the v16 table, the `game.json` stall
+terms and refusals, the `bazaar` and `stall` flags, `BazaarState` round trips and garbage; over
+ENet (port 27338) renting and its refusals, renewing up to the limit, stocking, buying with the
+cut by mail, taking back, the rent running out (goods by mail, merchant gone, window closed),
+giving up, and walking away; (port 27339) a rented stall and its goods over a restart.
+`test_towns.cpp`: a Steward and 4 stalls in walled towns, 8 in cities, none elsewhere.
 
 `test_economy.cpp` (Stage 13 milestone 6, the Broker window): `tradeTier`; `MarketState`'s
 order and recent prices round trip; over ENet (port 27337) every filter, the three orders, a

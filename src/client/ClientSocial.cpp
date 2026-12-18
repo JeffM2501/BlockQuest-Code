@@ -249,6 +249,21 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::BazaarState: // milestone 7: a Steward's or a stall's window
+            if (auto m = net::decodeBazaarState(p))
+            {
+                if (m->npc == 0) g.bazaar.reset();
+                else
+                {
+                    if (!g.bazaar || g.bazaar->npc != m->npc) g.bazaarUi.stockSlot = -1;
+                    g.bazaar = std::move(*m);
+                    g.vendor.reset();
+                    g.market.reset();
+                    g.questOffer.reset(); // one window at a time
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {

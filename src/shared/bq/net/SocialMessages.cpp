@@ -935,4 +935,82 @@ std::optional<MarketState> decodeMarketState(std::span<const u8> p)
     return m;
 }
 
+Packet encode(const BazaarState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::BazaarState);
+    w.u16v(m.npc);
+    w.u8v(m.kind);
+    w.str(m.town.substr(0, 64));
+    w.u32v(m.rentPerDay);
+    w.u8v(m.maxDays);
+    w.u8v(m.slots);
+    w.f32v(m.cut);
+    const size_t ns = std::min(m.stalls.size(), kBazaarStallsMax);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i)
+    {
+        const auto& s = m.stalls[i];
+        w.u8v(s.number);
+        w.str(s.renter.substr(0, 32));
+        w.u32v(s.secondsLeft);
+        w.u8v(s.goods);
+        w.u8v(s.mine ? 1 : 0);
+    }
+    w.u8v(m.focus);
+    const size_t ng = std::min(m.goods.size(), kBazaarGoodsMax);
+    w.u8v(static_cast<u8>(ng));
+    for (size_t i = 0; i < ng; ++i)
+    {
+        w.u32v(m.goods[i].id);
+        writeSlotContent(w, m.goods[i].item);
+        w.u32v(m.goods[i].price);
+    }
+    w.str(m.yourStall.substr(0, 96));
+    w.u32v(m.yourSecondsLeft);
+    return p;
+}
+
+std::optional<BazaarState> decodeBazaarState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::BazaarState);
+    if (!r) return std::nullopt;
+    BazaarState m;
+    m.npc = r->u16v();
+    m.kind = r->u8v();
+    m.town = r->str();
+    m.rentPerDay = r->u32v();
+    m.maxDays = r->u8v();
+    m.slots = r->u8v();
+    m.cut = r->f32v();
+    const u8 ns = r->u8v();
+    if (m.kind > 1 || m.town.size() > 64 || ns > kBazaarStallsMax || m.slots > kBazaarGoodsMax) return std::nullopt;
+    m.stalls.resize(ns);
+    for (auto& s : m.stalls)
+    {
+        s.number = r->u8v();
+        s.renter = r->str();
+        s.secondsLeft = r->u32v();
+        s.goods = r->u8v();
+        const u8 mine = r->u8v();
+        if (s.number == 0 || s.renter.size() > 32 || mine > 1) return std::nullopt;
+        s.mine = mine == 1;
+    }
+    m.focus = r->u8v();
+    const u8 ng = r->u8v();
+    if (ng > kBazaarGoodsMax) return std::nullopt;
+    m.goods.resize(ng);
+    for (auto& g : m.goods)
+    {
+        g.id = r->u32v();
+        if (!readSlotContent(*r, g.item) || std::holds_alternative<std::monostate>(g.item)) return std::nullopt;
+        g.price = r->u32v();
+        if (g.price == 0) return std::nullopt;
+    }
+    m.yourStall = r->str();
+    m.yourSecondsLeft = r->u32v();
+    if (!finished(*r) || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f || m.yourStall.size() > 96 || (ng > 0 && m.focus == 0)) return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

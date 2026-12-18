@@ -470,6 +470,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.repairs = v.value("repairs", false);
             d.standingPays = v.value("standing_pays", false);
             d.broker = v.value("broker", false);
+            d.bazaar = v.value("bazaar", false);
+            d.stall = v.value("stall", false);
             d.markup = v.value("markup", d.markup);
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
@@ -539,6 +541,11 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (d.broker && (d.bank || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
             {
                 err("vendor " + d.id + ": a Broker (\"broker\": true) sells and buys nothing itself, and isn't a banker");
+                continue;
+            }
+            if ((d.bazaar || d.stall) && (d.bank || d.broker || (d.bazaar && d.stall) || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
+            {
+                err("vendor " + d.id + ": a Bazaar Steward (\"bazaar\": true) or stall merchant (\"stall\": true) sells and buys nothing itself, and is nothing else");
                 continue;
             }
             m_vendors.push_back(std::move(d));

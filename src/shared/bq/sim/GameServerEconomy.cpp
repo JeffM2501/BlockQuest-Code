@@ -448,6 +448,13 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 open.kind = net::ActionKind::MarketOpen;
                 return runMarketAction(p, open);
             }
+            if (def->bazaar || def->stall)
+            { // a Bazaar Steward or stall merchant (milestone 7): opening it opens the Bazaar window
+                if (a.kind != net::ActionKind::VendorOpen) return fail(a, "That's not a merchant");
+                net::PlayerAction open = a;
+                open.kind = net::ActionKind::BazaarOpen;
+                return runBazaarAction(p, open);
+            }
             if (glm::length(vc->position - p.sim.state.position) > kVendorRange) return fail(a, "Too far away");
             p.vendorOpen = vid;
             if (a.kind == net::ActionKind::VendorOpen)

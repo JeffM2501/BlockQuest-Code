@@ -221,6 +221,18 @@ CREATE TABLE IF NOT EXISTS market_sales (
 );
 CREATE INDEX IF NOT EXISTS market_sales_key ON market_sales(item_key, id);
 )SQL";
+constexpr const char* kSchemaV16 = R"SQL(
+CREATE TABLE IF NOT EXISTS bazaar_stalls (
+    place       TEXT PRIMARY KEY,
+    town        TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    renter      TEXT NOT NULL,
+    renter_name TEXT NOT NULL,
+    rented      INTEGER NOT NULL,
+    paid_until  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bazaar_stalls_renter ON bazaar_stalls(renter);
+)SQL";
 constexpr const char* kSchemaV13Members = R"SQL(
 ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
@@ -454,6 +466,7 @@ bool migrate(Database& db)
     }
     if (v < 14 && !db.exec(kSchemaV14)) return false; // Stage 13: pawn shop resale shelves
     if (v < 15 && !db.exec(kSchemaV15)) return false; // Stage 13: the player market
+    if (v < 16 && !db.exec(kSchemaV16)) return false; // Stage 13: Bazaar stalls
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -852,6 +865,22 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             if (!put.run()) return false;
         }
     }
+    if (!market.stalls.empty())
+    {
+        auto del = db.prepare("DELETE FROM bazaar_stalls WHERE place = ?1;");
+        auto put = db.prepare("INSERT OR REPLACE INTO bazaar_stalls (place, town, number, renter, renter_name, rented, paid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
+        for (const StallOp& op : market.stalls)
+        {
+            const StallRecord& s = op.rec;
+            del.reset();
+            del.bind(1, s.place);
+            if (!del.run()) return false;
+            if (op.erase) continue;
+            put.reset();
+            put.bind(1, s.place).bind(2, s.town).bind(3, static_cast<i64>(s.number)).bind(4, s.renter).bind(5, s.renterName).bind(6, s.rented).bind(7, s.paidUntil);
+            if (!put.run()) return false;
+        }
+    }
     if (!market.sales.empty())
     {
         auto put = db.prepare("INSERT INTO market_sales (item_key, count, price, at, channel) VALUES (?1, ?2, ?3, ?4, ?5);");
@@ -901,6 +930,15 @@ std::vector<SaleRecord> loadSales(Database& db)
     while (s.step())
         out.push_back({s.getText(0), static_cast<u32>(std::clamp<i64>(s.getInt(1), 1, 0xFFFFFFFFll)), static_cast<u64>(std::max<i64>(0, s.getInt(2))), s.getInt(3),
             static_cast<u8>(std::clamp<i64>(s.getInt(4), 0, 255))});
+    return out;
+}
+
+std::vector<StallRecord> loadStalls(Database& db)
+{
+    std::vector<StallRecord> out;
+    auto s = db.prepare("SELECT place, town, number, renter, renter_name, rented, paid_until FROM bazaar_stalls ORDER BY place;");
+    while (s.step())
+        out.push_back({s.getText(0), s.getText(1), static_cast<u32>(std::clamp<i64>(s.getInt(2), 0, 0xFFFF)), s.getText(3), s.getText(4), s.getInt(5), s.getInt(6)});
     return out;
 }
 

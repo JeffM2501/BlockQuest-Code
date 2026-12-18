@@ -547,6 +547,15 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::MarketClose:
         case net::ActionKind::MarketPrices:
             return runMarketAction(p, a);
+        case net::ActionKind::BazaarOpen:
+        case net::ActionKind::StallRent:
+        case net::ActionKind::StallRenew:
+        case net::ActionKind::StallGiveUp:
+        case net::ActionKind::StallStock:
+        case net::ActionKind::StallTake:
+        case net::ActionKind::StallBuy:
+        case net::ActionKind::BazaarClose:
+            return runBazaarAction(p, a);
         case net::ActionKind::BankOpen:
         case net::ActionKind::BankMove:
         case net::ActionKind::BankBuyTab:

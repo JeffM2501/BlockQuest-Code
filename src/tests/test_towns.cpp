@@ -949,6 +949,10 @@ TEST_CASE("towns: every town has a pawnbroker and a Broker, and walled towns and
                 CAPTURE(plan->site.centerZ);
                 CHECK(merchants["pawnbroker"] >= 1);
                 CHECK(merchants["broker"] >= 1); // the Broker's office, or the hold's great hall (milestone 6)
+                // Milestone 7: a Bazaar, with a Steward and 4 stalls in a walled town, 8 in a city.
+                CHECK(merchants["bazaar_steward"] == (alchemist ? 1 : 0));
+                CHECK(merchants["stall_merchant"] == (def.id == "city" ? 8 : def.id == "walled_town" ? 4 :
+                                                                                                       0));
                 if (alchemist) CHECK(merchants["alchemist"] >= 1);
                 if (alchemist) CHECK(merchants["wholesaler"] >= 1); // the warehouse (milestone 3)
                 CHECK(merchants["general_store"] >= 1);

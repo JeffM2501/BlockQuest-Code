@@ -231,6 +231,14 @@ const char* nameOf(ActionKind k)
         case ActionKind::MarketBuy: return "market_buy";
         case ActionKind::MarketClose: return "market_close";
         case ActionKind::MarketPrices: return "market_prices";
+        case ActionKind::BazaarOpen: return "bazaar_open";
+        case ActionKind::StallRent: return "stall_rent";
+        case ActionKind::StallRenew: return "stall_renew";
+        case ActionKind::StallGiveUp: return "stall_give_up";
+        case ActionKind::StallStock: return "stall_stock";
+        case ActionKind::StallTake: return "stall_take";
+        case ActionKind::StallBuy: return "stall_buy";
+        case ActionKind::BazaarClose: return "bazaar_close";
     }
     return "unknown";
 }

@@ -147,6 +147,16 @@ enum class ActionKind : u8
     MarketBuy = 161,    // ints: listing id, the price you saw: to your bag, or by mail when it doesn't fit
     MarketClose = 162,
     MarketPrices = 163, // ints: bag slot: the recent sales of what it holds, in the next MarketState (milestone 6)
+    // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls). The first int is the
+    // Bazaar Steward or stall merchant you are at.
+    BazaarOpen = 164, // ints: npc
+    StallRent = 165,  // ints: Steward, stall number, days
+    StallRenew = 166, // ints: Steward, days
+    StallGiveUp = 167, // ints: Steward: the goods come back by mail
+    StallStock = 168, // ints: Steward or your stall's merchant, bag slot, count (0 = all), price for the lot
+    StallTake = 169,  // ints: Steward or your stall's merchant, listing id: back to the bag
+    StallBuy = 170,   // ints: stall merchant, listing id, the price seen
+    BazaarClose = 171,
 };
 const char* nameOf(ActionKind k);
 

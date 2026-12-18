@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 6 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 7 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -137,7 +137,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | done |
 | 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | done |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | done |
-| 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
+| 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | done |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
@@ -284,8 +284,30 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   test got stuck in its field at night (a stuck walker is moved only when no player is within
   48 blocks). The SE quarter doesn't trigger it; the pathing weakness is still there.
 
+## Milestone 7: Bazaar stalls
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#bazaar-stalls), [PERSISTENCE.md](../PERSISTENCE.md).
+
+- **Data:** vendors `bazaar_steward` (`"bazaar": true`) and `stall_merchant` (`"stall": true`);
+  town parts `bazaar_stall` (a `stall_merchant` anchor) and `stall_steward`, both copies of
+  `stall_general` for the art agent to restyle. They stand in a quarter (4 stalls in the NW of
+  walled towns, 8 in the NE of cities), not round the square as planned: the squares are full.
+  Other city quarters push a road pair just past the roads test's 60-block parallel limit, or
+  strand the townsfolk test's farm worker (see milestone 6). `game.json`
+  `market`: `stall_rent`, `stall_max_days`, `stall_slots`, `stall_cut`.
+- **Store (schema v16):** `bazaar_stalls`; stall goods are `market_listings` on channel 1 that
+  last while the rent is paid (the Broker sweep, search, limit and Cancel leave them alone).
+- **Server:** a Steward finds its town's stalls in the town plan (`bazaarAt`), so every stall can
+  be rented before it has woken. A stall's merchant is spawned on renting and when a rented
+  stall's part wakes, and leaves when the stall closes. Rent runs out in the 10-second sweep.
+- **Protocol:** `BazaarState` (87); actions `BazaarOpen` .. `BazaarClose` (164-171).
+- **Client:** the Bazaar window, and the `bazaar` and `bazaar_stall` preview shots.
+- **Tests:** the store, terms, flags and message; over ENet (port 27338) renting, renewing,
+  stocking, buying, taking back, lapsing, giving up and walking away; (port 27339) a restart;
+  stalls in walled towns and cities.
+
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
-`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display
+`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (with display
 spots and a sign), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
 Steward, Consigner and stall merchants.
 

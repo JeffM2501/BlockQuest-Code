@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 15; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market
+inline constexpr int kGameSchemaVersion = 16; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls
 
 struct AccountRecord
 {
@@ -174,11 +174,27 @@ struct SaleRecord
 inline constexpr size_t kSalesKeptPerItem = 20;
 // Market changes, written in the same transaction as the character rows and the mail, so a sale,
 // the buyer's gold and item, and the seller's letter are saved together or not at all.
+// A rented Bazaar stall (Stage 13 milestone 7, v16; docs/SOCIAL.md#bazaar-stalls): its place
+// (its stall merchant's post, "stall@x,y,z"), the town and its number there, who rents it and
+// until when. Its goods are market listings on channel 1 with this place.
+struct StallRecord
+{
+    std::string place, town;
+    u32 number = 0;
+    std::string renter, renterName; // folded account, display name
+    i64 rented = 0, paidUntil = 0;  // unix seconds
+};
+struct StallOp
+{
+    bool erase = false; // true: delete rec.place; false: insert or replace it
+    StallRecord rec;
+};
 struct MarketChanges
 {
     std::vector<MarketOp> listings;
     std::vector<SaleRecord> sales;
-    bool empty() const { return listings.empty() && sales.empty(); }
+    std::vector<StallOp> stalls; // v16
+    bool empty() const { return listings.empty() && sales.empty() && stalls.empty(); }
 };
 
 // A change to the company tables, written in the same transaction as the character rows.
@@ -231,6 +247,7 @@ std::vector<ShelfRecord> loadShelves(Database& db);
 // Every market listing, by id, and the kept sales, oldest first (v15).
 std::vector<ListingRecord> loadListings(Database& db);
 std::vector<SaleRecord> loadSales(Database& db);
+std::vector<StallRecord> loadStalls(Database& db);
 
 std::optional<std::string> meta(Database& db, std::string_view key);
 bool setMeta(Database& db, std::string_view key, std::string_view value);
