@@ -80,7 +80,6 @@ public:
 private:
     void drawViewportToolbar(EditorContext& ctx);
     void drawBlocksSubToolbar(EditorContext& ctx, float topY);
-    void drawLayers(EditorContext& ctx);
     void drawRegion(EditorContext& ctx);
     void drawSelectedBlock(EditorContext& ctx);
     void drawSettings(EditorContext& ctx);
@@ -150,12 +149,17 @@ private:
     std::vector<std::string> m_vfxNames;
     bool m_catalogLoaded = false;
     bool m_dragging = false;
-    bool m_focusSelected = false; // bring the Selected block panel forward after a Select click
+    bool m_focusSelected = false; // bring the Block properties panel forward after a Select click
     glm::ivec3 m_dragStart{0}, m_dragEnd{0};
     std::optional<glm::ivec3> m_lastStrokeCell;
     u64 m_strokeKey = 0;
     edit::StampPick m_pick;
     char m_blockFilter[64] = {};
+    char m_selectedBlockFilter[64] = {};
+    MaterialId m_replaceFrom = 1;
+    MaterialId m_replaceTo = 1;
+    char m_replaceFromFilter[64] = {};
+    char m_replaceToFilter[64] = {};
     char m_idBuf[64] = {};
     glm::ivec3 m_resize{0}, m_shift{0};
     u64 m_issuesRevision = ~0ull;

@@ -726,3 +726,40 @@ TEST_CASE("Stamp decoration compound collision volumes round-trip through JSON a
     REQUIRE(wdecs.size() == 2);
     CHECK(wdecs[0].colliders.size() == 4);
 }
+
+TEST_CASE("StampDocument::replaceMaterial replaces matching blocks and preserves shapes")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("rep", {3, 2, 1});
+    d.setVoxel({0, 0, 0}, Voxel::make(f.stone));
+    d.setVoxel({1, 0, 0}, Voxel::make(f.stone, VoxelShape::Partial, HeightLevel::Half));
+    d.setVoxel({2, 0, 0}, ramp(f.stone, Orientation::East));
+    d.setVoxel({0, 1, 0}, Voxel::make(f.planks));
+    d.setVoxel({1, 1, 0}, Voxel::air());
+    // {2, 1, 0} stays kStampKeepVoxel.
+
+    size_t replaced = 0, skipped = 0;
+    // Replacing stone with log: full stone becomes log, but partial and ramp stone are skipped because log disallows them.
+    CHECK(d.replaceMaterial(f.stone, f.log, &replaced, &skipped));
+    CHECK(replaced == 1);
+    CHECK(skipped == 2);
+    CHECK(d.at({0, 0, 0}) == Voxel::make(f.log));
+    CHECK(d.at({1, 0, 0}) == Voxel::make(f.stone, VoxelShape::Partial, HeightLevel::Half));
+    CHECK(d.at({2, 0, 0}) == ramp(f.stone, Orientation::East));
+    CHECK(d.at({0, 1, 0}) == Voxel::make(f.planks));
+    CHECK(d.at({1, 1, 0}) == Voxel::air());
+    CHECK(d.at({2, 1, 0}) == kStampKeepVoxel);
+
+    // Undo restores the original stone block.
+    CHECK(d.undo());
+    CHECK(d.at({0, 0, 0}) == Voxel::make(f.stone));
+
+    // Replacing stone with planks replaces all 3 stone cells while preserving their shapes/orientations.
+    CHECK(d.replaceMaterial(f.stone, f.planks, &replaced, &skipped));
+    CHECK(replaced == 3);
+    CHECK(skipped == 0);
+    CHECK(d.at({0, 0, 0}) == Voxel::make(f.planks));
+    CHECK(d.at({1, 0, 0}) == Voxel::make(f.planks, VoxelShape::Partial, HeightLevel::Half));
+    CHECK(d.at({2, 0, 0}) == ramp(f.planks, Orientation::East));
+}

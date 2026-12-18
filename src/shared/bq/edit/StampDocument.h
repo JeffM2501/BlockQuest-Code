@@ -140,6 +140,9 @@ public:
     // Changes the properties of every block cell in the box (air and "keep terrain" are left
     // alone). Cells whose block doesn't allow the new shape stay as they were; `skipped` counts them.
     bool changeBlocks(glm::ivec3 a, glm::ivec3 b, const BlockChange& c, size_t* skipped = nullptr);
+    // Replaces every block cell with material `from` across the entire stamp with `to`, keeping
+    // shapes and orientations. Cells whose shape `to` doesn't allow stay as they were.
+    bool replaceMaterial(MaterialId from, MaterialId to, size_t* replaced = nullptr, size_t* skipped = nullptr);
     BlockSummary summarize(glm::ivec3 a, glm::ivec3 b) const;
 
     // Regions.

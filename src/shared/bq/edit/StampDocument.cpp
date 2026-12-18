@@ -596,6 +596,33 @@ bool StampDocument::changeBlocks(glm::ivec3 a, glm::ivec3 b, const BlockChange& 
     return true;
 }
 
+bool StampDocument::replaceMaterial(MaterialId from, MaterialId to, size_t* replaced, size_t* skipped)
+{
+    if (replaced) *replaced = 0;
+    if (skipped) *skipped = 0;
+    if (from == 0 || to == 0 || from == to) return false;
+
+    size_t refused = 0;
+    std::vector<std::pair<size_t, Voxel>> cells;
+    const auto& voxels = state().body.voxels;
+    const BlockChange change{.material = to};
+    for (size_t i = 0; i < voxels.size(); ++i)
+    {
+        const Voxel v = voxels[i];
+        if (v == kStampKeepVoxel || v.isEmpty() || v.material() != from) continue;
+        const auto n = changeBlock(v, change, *m_blocks);
+        if (!n) ++refused;
+        else if (*n != v) cells.emplace_back(i, *n);
+    }
+    if (replaced) *replaced = cells.size();
+    if (skipped) *skipped = refused;
+    if (cells.empty()) return false;
+
+    auto& s = edit("Replace material");
+    for (const auto& [i, v] : cells) s.body.voxels[i] = v;
+    return true;
+}
+
 BlockSummary StampDocument::summarize(glm::ivec3 a, glm::ivec3 b) const
 {
     auto [lo, hi] = ordered(a, b);

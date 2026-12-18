@@ -174,6 +174,14 @@ void drawTownPart(const GameContent& content, edit::StampDocument& doc, StampMet
     ImGui::TextDisabled("Towns with this district: %s", users.empty() ? "(none)" : users.c_str());
 }
 
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle)
+{
+    if (needle.empty()) return true;
+    auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b)
+        { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    return it != haystack.end();
+}
+
 } // namespace
 
 // ---- scene -------------------------------------------------------------------------------------
@@ -1246,7 +1254,6 @@ void StampTool::refreshVfxPreview(EditorContext& ctx)
 void StampTool::drawPanels(EditorContext& ctx)
 {
     cutLayer = std::clamp(cutLayer, 0, std::max(0, doc.size().y - 1));
-    drawLayers(ctx);
     drawRegion(ctx);
     drawSettings(ctx);
     drawSelectedBlock(ctx);
@@ -1459,6 +1466,46 @@ bool pillButton(const char* label, bool active, const char* tooltip = nullptr)
     return pressed;
 }
 
+bool drawSearchableBlockCombo(const char* comboId, const char* previewText, std::optional<MaterialId> selectedId,
+    char* filterBuf, size_t filterSize, const GameContent& content, MaterialId& outMaterial)
+{
+    bool picked = false;
+    if (ImGui::BeginCombo(comboId, previewText, ImGuiComboFlags_HeightLarge))
+    {
+        if (ImGui::IsWindowAppearing())
+        {
+            filterBuf[0] = '\0';
+            ImGui::SetKeyboardFocusHere();
+        }
+        ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##filter", "Search blocks...", filterBuf, filterSize);
+        if (ImGui::BeginChild("##block_list", ImVec2(0, ImGui::GetTextLineHeightWithSpacing() * 12.0f)))
+        {
+            for (const auto& b : content.blocks)
+            {
+                if (b.id == 0) continue;
+                if (!containsCaseInsensitive(b.name, filterBuf)) continue;
+                ImGui::PushID(b.id);
+                const u32 c = b.debugColor;
+                ImGui::ColorButton("##c",
+                    ImVec4(((c >> 24) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, 1.0f),
+                    ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14, 14));
+                ImGui::SameLine();
+                if (ImGui::Selectable(b.name.c_str(), selectedId == b.id))
+                {
+                    outMaterial = b.id;
+                    picked = true;
+                    ImGui::CloseCurrentPopup();
+                }
+                ImGui::PopID();
+            }
+        }
+        ImGui::EndChild();
+        ImGui::EndCombo();
+    }
+    return picked;
+}
+
 } // namespace
 
 void StampTool::drawViewportToolbar(EditorContext& ctx)
@@ -1536,6 +1583,30 @@ void StampTool::drawViewportToolbar(EditorContext& ctx)
         }
         ImGui::EndDisabled();
         ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+
+        const i32 top = std::max(0, doc.size().y - 1);
+        cutLayer = std::clamp(cutLayer, 0, top);
+        ImGui::SetNextItemWidth(88.0f);
+        ImGui::SliderInt("##cut_layer", &cutLayer, 0, top, std::format("Layer {}/{}", cutLayer, top).c_str());
+        if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) ImGui::SetTooltip("Top visible layer (PgUp / PgDn)");
+
+        ImGui::SameLine();
+        if (pillButton("Solo##layer_solo", solo, "Solo: show only the active layer")) solo = !solo;
+
+        ImGui::SameLine();
+        if (pillButton("Cells##layer_cells", showLayerCells, "Show the active layer's cell grid (orange = carved air)"))
+            showLayerCells = !showLayerCells;
+
+        ImGui::SameLine();
+        if (pillButton("All##layer_all", false, "Show all layers"))
+        {
+            cutLayer = top;
+            solo = false;
+        }
 
         subY = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y + 6.0f;
     }
@@ -1677,21 +1748,6 @@ void StampTool::drawBlocksSubToolbar(EditorContext& ctx, float topY)
     ImGui::PopStyleVar(5);
 }
 
-void StampTool::drawLayers(EditorContext&)
-{
-    if (ImGui::Begin("Layers"))
-    {
-        const i32 top = std::max(0, doc.size().y - 1);
-        ImGui::SliderInt("Top layer", &cutLayer, 0, top);
-        ImGui::SameLine();
-        ImGui::TextDisabled("PgUp/PgDn");
-        ImGui::Checkbox("Solo (only this layer)", &solo);
-        ImGui::Checkbox("Show the layer's cells (orange = carved air)", &showLayerCells);
-        if (ImGui::Button("Show all")) cutLayer = top, solo = false;
-    }
-    ImGui::End();
-}
-
 void StampTool::drawRegion(EditorContext& ctx)
 {
     if (ImGui::Begin("Region"))
@@ -1743,8 +1799,31 @@ void StampTool::drawRegion(EditorContext& ctx)
             ImGui::SameLine();
             if (ImGui::Button("Mirror N-S##clip")) clipboard = edit::mirrorClipboard(clipboard, false);
         }
+        ImGui::SeparatorText("Replace material");
+        const auto& fromDef = content->blockRegistry.def(m_replaceFrom);
+        const auto& toDef = content->blockRegistry.def(m_replaceTo);
+        ImGui::SetNextItemWidth(-1);
+        drawSearchableBlockCombo("##replace_from", std::format("From: {}", fromDef.name).c_str(), m_replaceFrom,
+            m_replaceFromFilter, sizeof(m_replaceFromFilter), *content, m_replaceFrom);
+        ImGui::SetNextItemWidth(-1);
+        drawSearchableBlockCombo("##replace_to", std::format("To: {}", toDef.name).c_str(), m_replaceTo,
+            m_replaceToFilter, sizeof(m_replaceToFilter), *content, m_replaceTo);
+        ImGui::BeginDisabled(m_replaceFrom == m_replaceTo);
+        if (ImGui::Button("Replace all"))
+        {
+            size_t replaced = 0, skipped = 0;
+            doc.replaceMaterial(m_replaceFrom, m_replaceTo, &replaced, &skipped);
+            if (replaced > 0 && skipped > 0)
+                ctx.status(std::format("Replaced {} {} block(s) with {}; {} skipped (shape not allowed)", replaced, fromDef.name, toDef.name, skipped));
+            else if (replaced > 0)
+                ctx.status(std::format("Replaced {} {} block(s) with {}", replaced, fromDef.name, toDef.name));
+            else if (skipped > 0)
+                ctx.status(std::format("0 replaced: {} {} block(s) have a shape {} doesn't allow", skipped, fromDef.name, toDef.name));
+            else
+                ctx.status(std::format("No {} blocks in this stamp", fromDef.name));
+        }
         ImGui::EndDisabled();
-        (void)ctx;
+        ImGui::EndDisabled();
     }
     ImGui::End();
 }
@@ -1756,7 +1835,7 @@ void StampTool::drawSelectedBlock(EditorContext& ctx)
         ImGui::SetNextWindowFocus();
         m_focusSelected = false;
     }
-    if (ImGui::Begin("Selected block"))
+    if (ImGui::Begin("Block properties"))
     {
         if (!hasSelection)
         {
@@ -1785,53 +1864,75 @@ void StampTool::drawSelectedBlock(EditorContext& ctx)
 
         // Block.
         ImGui::SetNextItemWidth(-1);
-        if (ImGui::BeginCombo("##block", def ? def->name.c_str() : "(mixed)"))
+        MaterialId pickedMat = 0;
+        if (drawSearchableBlockCombo("##block", def ? def->name.c_str() : "(mixed)", sum.material,
+                m_selectedBlockFilter, sizeof(m_selectedBlockFilter), *content, pickedMat))
         {
-            for (const auto& b : content->blocks)
-            {
-                if (b.id == 0) continue;
-                if (ImGui::Selectable(b.name.c_str(), sum.material == b.id))
-                {
-                    change.material = b.id;
-                    changed = true;
-                }
-            }
-            ImGui::EndCombo();
+            change.material = pickedMat;
+            changed = true;
         }
         if (ImGui::Button("Use the Blocks panel's block")) change.material = block, changed = true;
 
         // Shape. Shapes a uniform block can't take are greyed; with mixed blocks each cell checks itself.
         ImGui::SeparatorText("Shape");
         const bool cube = !def || def->render == BlockRender::Cube;
-        auto shapeButton = [&](const char* name, VoxelShape s, bool allowed)
+        struct ShapeOption
         {
-            ImGui::BeginDisabled(!allowed);
-            if (ImGui::RadioButton(name, sum.shape == s)) change.shape = s, changed = true;
-            ImGui::EndDisabled();
+            const char* name;
+            VoxelShape shape;
+            bool allowed;
         };
-        shapeButton("Full", VoxelShape::Full, true);
-        ImGui::SameLine();
-        shapeButton("Partial", VoxelShape::Partial, cube && (!def || def->allowPartial));
-        ImGui::SameLine();
-        shapeButton("Ramp", VoxelShape::Ramp, cube && (!def || def->allowRamp));
-        shapeButton("Inner corner", VoxelShape::InnerCorner, cube && (!def || def->allowRamp));
-        ImGui::SameLine();
-        shapeButton("Outer corner", VoxelShape::OuterCorner, cube && (!def || def->allowRamp));
+        const std::array<ShapeOption, 5> shapeOptions = {{
+            {"Full", VoxelShape::Full, true},
+            {"Partial", VoxelShape::Partial, cube && (!def || def->allowPartial)},
+            {"Ramp", VoxelShape::Ramp, cube && (!def || def->allowRamp)},
+            {"Inner corner", VoxelShape::InnerCorner, cube && (!def || def->allowRamp)},
+            {"Outer corner", VoxelShape::OuterCorner, cube && (!def || def->allowRamp)},
+        }};
+        const char* currentShape = "(mixed)";
+        if (sum.shape)
+        {
+            for (const auto& opt : shapeOptions)
+            {
+                if (opt.shape == *sum.shape)
+                {
+                    currentShape = opt.name;
+                    break;
+                }
+            }
+        }
+        ImGui::SetNextItemWidth(-1);
+        if (ImGui::BeginCombo("##shape", currentShape))
+        {
+            for (const auto& opt : shapeOptions)
+            {
+                ImGui::BeginDisabled(!opt.allowed);
+                if (ImGui::Selectable(opt.name, sum.shape == opt.shape))
+                {
+                    change.shape = opt.shape;
+                    changed = true;
+                }
+                ImGui::EndDisabled();
+            }
+            ImGui::EndCombo();
+        }
 
         // Height: full and partial blocks.
         if (!sum.shape || *sum.shape == VoxelShape::Full || *sum.shape == VoxelShape::Partial)
         {
             ImGui::SeparatorText("Height");
             const bool canPartial = cube && (!def || def->allowPartial);
-            constexpr std::array<std::pair<const char*, HeightLevel>, 4> hs = {
-                {{"25%", HeightLevel::Quarter}, {"50%", HeightLevel::Half}, {"75%", HeightLevel::ThreeQuarter}, {"100%", HeightLevel::Full}}};
-            for (size_t i = 0; i < hs.size(); ++i)
+            constexpr std::array<const char*, 4> kHeightLabels = {"25%", "50%", "75%", "100%"};
+            int heightStep = sum.height ? std::clamp(static_cast<int>(*sum.height), 0, 3) : 3;
+            const char* heightFmt = sum.height ? kHeightLabels[heightStep] : "(mixed)";
+            ImGui::BeginDisabled(!canPartial);
+            ImGui::SetNextItemWidth(-1);
+            if (ImGui::SliderInt("##height", &heightStep, 0, 3, heightFmt, ImGuiSliderFlags_NoInput))
             {
-                if (i) ImGui::SameLine();
-                ImGui::BeginDisabled(hs[i].second != HeightLevel::Full && !canPartial);
-                if (ImGui::RadioButton(hs[i].first, sum.height == hs[i].second)) change.height = hs[i].second, changed = true;
-                ImGui::EndDisabled();
+                change.height = static_cast<HeightLevel>(std::clamp(heightStep, 0, 3));
+                changed = true;
             }
+            ImGui::EndDisabled();
             if (!canPartial) ImGui::TextDisabled("%s only comes in full blocks", def->name.c_str());
         }
 
@@ -2796,6 +2897,14 @@ void StampTool::testInGame(EditorContext& ctx)
     ctx.status(meta.isDungeonRoom() ? "Started the client in the room's dungeon" : meta.isTownPart() ? "Started the client in a " + args.back() + " town" :
                                                                                                        "Started the client next to '" + meta.id + "'");
     BQ_LOG_INFO("editor", "test in game: {}", args.back());
+}
+
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle)
+{
+    if (needle.empty()) return true;
+    auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b)
+        { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    return it != haystack.end();
 }
 
 } // namespace bq::editor
