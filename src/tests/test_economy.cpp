@@ -5,6 +5,7 @@
 #include "bq/game/GameContent.h"
 #include "bq/items/Inventory.h"
 #include "bq/items/ItemData.h"
+#include "bq/items/NpcMarket.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/persist/Database.h"
@@ -1743,6 +1744,177 @@ TEST_CASE("economy: leaving goods with a Consigner and buying there (Stage 13 mi
     for (const auto& l : a.mail().letters)
         if (l.subject.rfind("Unsold: ", 0) == 0) unsold += static_cast<int>(l.items.size());
     CHECK(unsold == 8);
+}
+
+TEST_CASE("economy: the NPC market's basket, terms and reference price (Stage 13 milestone 10)")
+{
+    // The reference price: value x start with no sales; then the median of the newest sales,
+    // within low..high x value.
+    const std::vector<double> none;
+    CHECK(referencePrice(10, none, 1.5, 0.5, 3.0, 20) == doctest::Approx(15.0));
+    const std::vector<double> odd{8.0, 30.0, 12.0};
+    CHECK(referencePrice(10, odd, 1.5, 0.5, 3.0, 20) == doctest::Approx(12.0));
+    const std::vector<double> even{8.0, 12.0, 14.0, 20.0};
+    CHECK(referencePrice(10, even, 1.5, 0.5, 3.0, 20) == doctest::Approx(13.0));
+    const std::vector<double> cheap{1.0, 1.0, 2.0};
+    CHECK(referencePrice(10, cheap, 1.5, 0.5, 3.0, 20) == doctest::Approx(5.0)); // at least 0.5x
+    const std::vector<double> dear{100.0, 90.0};
+    CHECK(referencePrice(10, dear, 1.5, 0.5, 3.0, 20) == doctest::Approx(30.0)); // at most 3x
+    const std::vector<double> window{50.0, 50.0, 50.0, 9.0, 11.0}; // only the newest 2 count
+    CHECK(referencePrice(10, window, 1.5, 0.5, 3.0, 2) == doctest::Approx(10.0));
+    CHECK(referencePrice(0, none, 1.5, 0.5, 3.0, 20) == doctest::Approx(1.0)); // never below 1 gold
+
+    // The basket.
+    const auto ok = parseNpcMarket(R"({ "basket": [ { "item": "coal", "lot": 20, "daily_volume": 200 },
+                                                     { "item": "hilt", "variant": "oak", "daily_volume": 6 } ] })",
+        db());
+    REQUIRE(ok);
+    REQUIRE(ok->basket.size() == 2);
+    CHECK(ok->basket[1].lot == 1);
+    CHECK(ok->find("hilt:oak"));
+    CHECK_FALSE(ok->find("hilt"));
+    for (const char* bad : {R"({ "basket": [ { "item": "no_such", "daily_volume": 5 } ] })", R"({ "basket": [ { "item": "coal" } ] })",
+             R"({ "basket": [ { "item": "coal", "lot": 30, "daily_volume": 20 } ] })", R"({ "basket": [ { "item": "hilt", "daily_volume": 5 } ] })",
+             R"({ "basket": [ { "item": "coal", "daily_volume": 5 }, { "item": "coal", "daily_volume": 5 } ] })", R"({ "items": [] })"})
+    {
+        std::string err;
+        CHECK_FALSE(parseNpcMarket(bad, db(), &err));
+        CHECK(err.find("npc_market.json: ") == 0);
+    }
+
+    // game.json terms.
+    const auto c = parseGameConfig(R"({ "market": { "npc": { "enabled": false, "interval": 60, "daily_gold": 100, "seller": "Guild", "buy_max": 0.5 } } })");
+    REQUIRE(c);
+    CHECK_FALSE(c->market.npc.enabled);
+    CHECK(c->market.npc.interval == 60);
+    CHECK(c->market.npc.dailyGold == 100);
+    CHECK(c->market.npc.seller == "Guild");
+    const auto d = parseGameConfig("{}");
+    CHECK(d->market.npc.enabled);
+    CHECK(d->market.npc.interval == 600);
+    CHECK(d->market.npc.dailyGold == 5000);
+    CHECK(d->market.npc.sellMin == doctest::Approx(0.9));
+    CHECK(d->market.npc.buyMax == doctest::Approx(0.8));
+    for (const char* bad : {R"({ "market": { "npc": { "interval": 5 } } })", R"({ "market": { "npc": { "buy_max": 0.95 } } })",
+             R"({ "market": { "npc": { "sell_min": 1.5, "sell_max": 1.2 } } })", R"({ "market": { "npc": { "ref_start": 4 } } })",
+             R"({ "market": { "npc": { "seller": "" } } })", R"({ "market": { "npc": 3 } })"})
+    {
+        std::string err;
+        CHECK_FALSE(parseGameConfig(bad, &err));
+        CHECK(err.find("game.json: market.npc") == 0);
+    }
+}
+
+TEST_CASE("economy: the Merchant Guild posts and buys within its limits (Stage 13 milestone 10, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_npc_market";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27342, kBrokerJson, dir);
+    auto& a = h.addBot("Trader", {160.5f, 2.5f});
+    auto& b = h.addBot("Shopper", {161.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {160.5f, 4.5f});
+    REQUIRE(broker);
+    const i32 bid = static_cast<i32>(broker);
+    h.settle(1.0);
+    const auto& basket = h.content->npcMarket.basket;
+    REQUIRE(basket.size() >= 3);
+    using GS = sim::GameServer;
+    auto npcListings = [&](const std::string& key)
+    {
+        int n = 0;
+        for (const auto& [_, l] : h.server->listings())
+            if (l.seller == GS::kNpcSeller && (key.empty() || std::get<ItemStack>(l.item).item + (std::get<ItemStack>(l.item).variant.empty() ? "" : ":" + std::get<ItemStack>(l.item).variant) == key)) ++n;
+        return n;
+    };
+    // Nothing before the first interval.
+    CHECK(npcListings("") == 0);
+
+    // A run posts a lot of everything in the basket, at 0.9..1.3x the reference price, for 3 days.
+    const i64 before = static_cast<i64>(std::time(nullptr));
+    const auto first = h.server->runNpcMarket();
+    CHECK(first.posted == static_cast<int>(basket.size()));
+    CHECK(first.bought == 0);
+    for (const auto& [_, l] : h.server->listings())
+    {
+        const auto& st = std::get<ItemStack>(l.item);
+        const NpcBasketItem* bi = h.content->npcMarket.find(st.variant.empty() ? st.item : st.item + ":" + st.variant);
+        REQUIRE(bi);
+        CAPTURE(bi->key());
+        CHECK(l.sellerName == "Merchant Guild");
+        CHECK(st.count == bi->lot);
+        const double ref = h.server->referencePrice(bi->key());
+        CHECK(ref == doctest::Approx(h.content->items.valueOf(bi->item, bi->variant) * 1.5));
+        CHECK(static_cast<double>(l.price) >= std::floor(ref * bi->lot * 0.9));
+        CHECK(static_cast<double>(l.price) <= std::ceil(ref * bi->lot * 1.3));
+        CHECK(l.expires - before >= 3 * 86400 - 5);
+        CHECK(l.expires - before <= 3 * 86400 + 60);
+    }
+    // At most 3 lots of an item at once.
+    h.server->runNpcMarket();
+    h.server->runNpcMarket();
+    CHECK(h.server->runNpcMarket().posted == 0);
+    CHECK(npcListings("coal") == 3);
+
+    // Players see them at a Broker, and buy them: the gold leaves the economy, and the sale counts.
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"coal"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && b.market()->rows.size() == 3; }));
+    const auto row = b.market()->rows[0];
+    CHECK(row.seller == "Merchant Guild");
+    h.server->debugGiveGold(b.entityId(), 2000);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 2000; }));
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(row.id), static_cast<i32>(row.price)}).ok);
+    CHECK(b.gold() == 2000 - row.price);
+    CHECK(h.server->recentSales("coal").size() == 1);
+    CHECK(npcListings("coal") == 2);
+
+    // It buys player listings at or below 0.8x the reference price, and not dearer ones; the seller
+    // gets the price less the Broker's cut. These purchases aren't price history.
+    const double hideRef = h.server->referencePrice("hide");
+    const u64 cheap = static_cast<u64>(std::floor(hideRef * 4 * 0.7)), dear = static_cast<u64>(std::ceil(hideRef * 4 * 0.85));
+    h.server->debugGiveGold(a.entityId(), 100);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 100; }));
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 4, static_cast<i32>(cheap), 3}).ok);
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 4, static_cast<i32>(dear), 3}).ok);
+    const auto run = h.server->runNpcMarket();
+    CHECK(run.bought == 1);
+    CHECK(run.gold == cheap);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return letter(a, "Sold: Hide x4").has_value(); }));
+    CHECK(letter(a, "Sold: Hide x4") == static_cast<u32>(cheap - static_cast<u64>(std::floor(cheap * 0.05))));
+    CHECK(h.server->recentSales("hide").empty());
+    int dearLeft = 0;
+    for (const auto& [_, l] : h.server->listings())
+        if (l.seller != GS::kNpcSeller && l.price == dear) ++dearLeft;
+    CHECK(dearLeft == 1);
+
+    // The day's gold: with only a little left, nothing more is bought.
+    h.content->config.market.npc.dailyGold = run.gold + 1;
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "coal"), 10, 1, 3}).ok); // a bargain, but 1 gold over
+    h.content->config.market.npc.dailyGold = run.gold; // spent
+    CHECK(h.server->runNpcMarket().bought == 0);
+    h.content->config.market.npc.dailyGold = 5000;
+    CHECK(h.server->runNpcMarket().bought == 1);
+
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return letter(a, "Sold: Coal x10").has_value(); }));
+
+    // Unsold, the Guild's goods just go: no letter to anyone.
+    const size_t letters = a.mail().letters.size();
+    h.server->ageMarket(4 * 86400);
+    CHECK(npcListings("") == 0);
+    h.settle(0.5);
+    CHECK(a.mail().letters.size() == letters + 1); // the dear hide, back to its seller
+
+    // Dev: /market tick runs it at once.
+    const auto tick = h.act(a, net::ActionKind::DevMarketTick);
+    REQUIRE_MESSAGE(tick.ok, tick.message);
+    CHECK(tick.message.rfind("Market tick: Merchant Guild posted", 0) == 0);
+    CHECK(npcListings("") == static_cast<int>(basket.size()));
 }
 
 TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")

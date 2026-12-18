@@ -168,6 +168,25 @@ struct GameConfig
         double consignCut = 0.15; // 0..0.5
         int consignDays = 7;      // 1..30
         int consignMax = 10;      // 1..50
+        // The NPC market ("npc"; milestone 10, docs/SOCIAL.md#the-npc-market): every `interval`
+        // seconds the Merchant Guild posts basket goods at Brokers, at sell_min..sell_max x the
+        // reference price, for list_days, at most max_lots of an item at once; and buys player
+        // listings of basket goods at or below buy_max x it, spending at most daily_gold a day.
+        // The reference price starts at ref_start x an item's value, then is the median of its
+        // newest ref_sales sales, within ref_min..ref_max x its value.
+        struct Npc
+        {
+            bool enabled = true;
+            int interval = 600;           // 10..86400 seconds
+            u64 dailyGold = 5000;         // 0..10000000
+            int listDays = 3;             // 1..30
+            int maxLots = 3;              // 1..20
+            std::string seller = "Merchant Guild"; // 1..32 letters
+            double sellMin = 0.9, sellMax = 1.3; // 0.1..10, min <= max
+            double buyMax = 0.8;          // 0..10, below sell_min
+            double refStart = 1.5, refMin = 0.5, refMax = 3.0; // 0.1..100, min <= start <= max
+            int refSales = 20;            // 1..100
+        } npc;
     } market;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the

@@ -3,6 +3,7 @@
 #include "bq/combat/CombatData.h"
 #include "bq/combat/Factions.h"
 #include "bq/items/ItemData.h"
+#include "bq/items/NpcMarket.h"
 #include "bq/model/AppearanceCatalog.h"
 #include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
@@ -41,6 +42,7 @@ struct GameContent
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)
+    NpcMarketData npcMarket;   // assets:/data/market/npc_market.json (Stage 13 milestone 10; none: an empty basket)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;

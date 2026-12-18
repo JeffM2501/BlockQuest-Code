@@ -695,6 +695,13 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             giveGold(p, static_cast<u64>(amount));
             return done(a, std::format("+{} gold", amount));
         }
+        case net::ActionKind::DevMarketTick: // Stage 13 milestone 10: /market tick
+        {
+            if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
+            if (m_content.npcMarket.basket.empty()) return fail(a, "The NPC market has no basket");
+            const NpcMarketRun r = runNpcMarket();
+            return done(a, std::format("Market tick: {} posted {} lot{}, bought {} for {} gold ({} of {} gold spent today)", m_content.config.market.npc.seller, r.posted, r.posted == 1 ? "" : "s", r.bought, r.gold, m_npcDay.gold, m_content.config.market.npc.dailyGold));
+        }
         case net::ActionKind::SetReputation: // Stage 11 (docs/FACTIONS.md#reputation)
         {
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");

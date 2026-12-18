@@ -660,6 +660,34 @@ front and no stall to rent. It is local to its town, like a stall.
   left here, cheapest each first, 50 a page, with Buy; **Your Goods**, yours here with Take back,
   and leaving more from the bag. Esc, the close button or walking 7 m away closes it.
 
+### The NPC market
+
+Stage 13 milestone 10. A small server has few traders, so the **Merchant Guild** keeps the
+Brokers stocked and puts a floor under prices. It only deals at Brokers, never at stalls or the
+Consigner, and only in the goods of its basket.
+
+- **The basket** (`assets/data/market/npc_market.json`): materials, refined goods, consumables
+  and a few parts (`"variant"` makes an entry a part of that material). Each has a `lot` (how
+  many it posts at once) and a `daily_volume` (the most it posts, and the most it buys, in a
+  server day). No file: an empty basket, and the Guild does nothing.
+- **The reference price** of a basket item, a unit: its `value` x 1.5 until it has sold; then the
+  median of its newest 20 sales (`ref_sales`), kept within 0.5x and 3x its value (`ref_min`,
+  `ref_max`). Sales to the Guild don't count, so it can't drag a price down.
+- **Every 10 minutes** (`interval`; the first an interval after the server starts):
+  - **It buys** player Broker listings of basket goods priced at or below 0.8x the reference
+    (`buy_max`), the best bargains first, until the day's 5 000 gold (`daily_gold`) or an item's
+    volume runs out. The seller gets the price less the Broker's cut by mail ("The Merchant Guild
+    bought your Hide x4..."). That gold is new to the economy, which is why the day is capped.
+  - **It posts** a lot of each basket item at 0.9x to 1.3x the reference (`sell_min`,
+    `sell_max`), for 3 days (`list_days`), while fewer than 3 lots of it are up (`max_lots`).
+    Its listings show "Merchant Guild" as the seller (account `#merchant_guild`); players buy
+    them like any other, and the sale counts in the history. The gold paid leaves the economy.
+- **Unsold** Guild goods vanish when they expire; there is nobody to mail them to.
+- **Server days** are unix days. The day's totals start again with the server.
+- **Off:** `game.json` `market.npc.enabled: false`. **Dev servers:** `/market tick` runs it at
+  once and says what it did (`DevMarketTick`).
+- The server log has a line per run: lots posted and bought, and the gold spent today.
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.
@@ -689,6 +717,13 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 10, the NPC market): the reference price (start, median,
+window and bounds), the basket and its refusals, the `game.json` terms and refusals; over ENet
+(port 27342) a run posting a lot of everything in the basket within its price band, the 3-lot
+limit, a player buying a Guild lot (a sale in the history), the Guild buying a bargain and not a
+dearer listing (the seller paid by mail, no history), the day's gold cap, Guild goods vanishing
+unsold, and `/market tick`.
 
 `test_economy.cpp` (Stage 13 milestone 9, consignment): the `game.json` terms and refusals, the
 `consign` flag, `ConsignState` round trips and garbage; over ENet (port 27341) a Consigner with no

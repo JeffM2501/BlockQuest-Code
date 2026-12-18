@@ -273,8 +273,9 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             }
             const u64 cut = static_cast<u64>(std::floor(static_cast<double>(l.price) * cfg.cut));
             const u64 proceeds = l.price - std::min(cut, l.price);
-            marketLetter(l.seller, std::format("Sold: {}", name),
-                std::format("{} bought your {} for {} gold. The Broker kept {} gold.", p.name, name, l.price, cut), proceeds, {});
+            if (l.seller != kNpcSeller) // the Merchant Guild's takings leave the economy (milestone 10)
+                marketLetter(l.seller, std::format("Sold: {}", name),
+                    std::format("{} bought your {} for {} gold. The Broker kept {} gold.", p.name, name, l.price, cut), proceeds, {});
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -418,6 +419,12 @@ void GameServer::sweepMarket()
     {
         const persist::ListingRecord l = m_listings.at(id);
         const std::string name = marketName(l.item, m_content.items);
+        if (l.seller == kNpcSeller) // milestone 10: the Merchant Guild's unsold goods just go
+        {
+            m_marketOps.listings.push_back({true, l});
+            m_listings.erase(id);
+            continue;
+        }
         if (l.channel == 2) // milestone 9: consigned goods come back from the Consigner
             marketLetter(l.seller, "Unsold: " + name, std::format("Nobody bought this in {} days. Here it is back.", m_content.config.market.consignDays), 0, {l.item},
                 "The Consigner");
@@ -444,6 +451,15 @@ void GameServer::tickMarket(double now)
         m_marketSweepAt = now + 10.0;
         sweepMarket();
         sweepStalls(); // milestone 7: rent run out
+    }
+    if (m_content.config.market.npc.enabled)
+    { // milestone 10: the Merchant Guild, an interval after the server starts and every interval after
+        if (m_npcMarketAt == 0.0) m_npcMarketAt = now + m_content.config.market.npc.interval;
+        else if (now >= m_npcMarketAt)
+        {
+            m_npcMarketAt = now + m_content.config.market.npc.interval;
+            runNpcMarket();
+        }
     }
     if (now >= m_stallShowAt)
     {
@@ -1182,6 +1198,112 @@ void GameServer::closeConsign(Player& p)
     if (!p.consignOpen) return;
     p.consignOpen = 0;
     sendConsignState(p); // closes the window
+}
+
+// ---- The NPC market (milestone 10; docs/SOCIAL.md#the-npc-market) -------------------------------
+// The Merchant Guild keeps a small server stocked and priced: it posts basket goods at Brokers
+// around their reference price, and buys player listings of basket goods priced well below it.
+// Its takings leave the economy; the gold it pays is new, so a day's spending is capped.
+
+double GameServer::referencePrice(const std::string& key) const
+{
+    const NpcBasketItem* b = m_content.npcMarket.find(key);
+    if (!b) return 0.0;
+    const auto& n = m_content.config.market.npc;
+    std::vector<double> units; // oldest first
+    if (const auto it = m_sales.find(key); it != m_sales.end())
+        for (const auto& s : it->second) units.push_back(static_cast<double>(s.price) / std::max<u32>(1, s.count));
+    return bq::referencePrice(m_content.items.valueOf(b->item, b->variant), units, n.refStart, n.refMin, n.refMax, static_cast<size_t>(n.refSales));
+}
+
+GameServer::NpcMarketRun GameServer::runNpcMarket()
+{
+    NpcMarketRun run;
+    const auto& cfg = m_content.config.market;
+    const auto& n = cfg.npc;
+    const NpcMarketData& data = m_content.npcMarket;
+    if (data.basket.empty()) return run;
+    const ItemDatabase& db = m_content.items;
+    const i64 now = unixNow();
+    if (m_npcDay.day != now / kDay) m_npcDay = {now / kDay};
+
+    // Buying: player Broker listings of basket goods at or below buy_max x the reference price,
+    // the best bargains first, while the day's gold and each item's volume last. These purchases
+    // don't count in the price history (they would only drag it down).
+    struct Bargain
+    {
+        i64 id = 0;
+        double ratio = 0.0; // unit price / reference
+    };
+    std::vector<Bargain> bargains;
+    for (const auto& [id, l] : m_listings)
+    {
+        if (l.channel != 0 || l.seller == kNpcSeller || !std::holds_alternative<ItemStack>(l.item)) continue;
+        const double ref = referencePrice(keyOf(l.item));
+        if (ref <= 0.0) continue;
+        const double ratio = static_cast<double>(l.price) / unitsOf(l.item) / ref;
+        if (ratio <= n.buyMax + 1e-9) bargains.push_back({id, ratio});
+    }
+    std::sort(bargains.begin(), bargains.end(), [](const Bargain& a, const Bargain& b)
+    { return a.ratio != b.ratio ? a.ratio < b.ratio : a.id < b.id; });
+    for (const Bargain& bg : bargains)
+    {
+        const persist::ListingRecord l = m_listings.at(bg.id);
+        const std::string key = keyOf(l.item);
+        const NpcBasketItem* b = data.find(key);
+        u32& bought = m_npcDay.bought[key];
+        if (bought + unitsOf(l.item) > b->dailyVolume || m_npcDay.gold + l.price > n.dailyGold) continue;
+        bought += unitsOf(l.item);
+        m_npcDay.gold += l.price;
+        const std::string name = marketName(l.item, db);
+        const u64 cut = static_cast<u64>(std::floor(static_cast<double>(l.price) * cfg.cut));
+        const u64 proceeds = l.price - std::min(cut, l.price);
+        marketLetter(l.seller, std::format("Sold: {}", name),
+            std::format("The {} bought your {} for {} gold. The Broker kept {} gold.", n.seller, name, l.price, cut), proceeds, {});
+        m_marketOps.listings.push_back({true, l});
+        m_listings.erase(bg.id);
+        ++run.bought;
+        run.gold += l.price;
+        if (Player* seller = playerByName(l.seller))
+        {
+            systemChat(*seller, std::format("Sold: {} for {} gold. Your gold waits at the mailbox.", name, proceeds));
+            if (seller->marketOpen) sendMarketState(*seller);
+        }
+    }
+
+    // Posting: a lot of each basket item at sell_min..sell_max x its reference price, while fewer
+    // than max_lots of it are up and the day's volume allows.
+    for (const NpcBasketItem& b : data.basket)
+    {
+        const std::string key = b.key();
+        u32& posted = m_npcDay.posted[key];
+        if (posted + b.lot > b.dailyVolume) continue;
+        const auto up = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& e)
+        { return e.second.seller == kNpcSeller && keyOf(e.second.item) == key; });
+        if (up >= n.maxLots) continue;
+        const double jitter = n.sellMin + (n.sellMax - n.sellMin) * (static_cast<double>(rollCount(0, 10000)) / 10000.0);
+        persist::ListingRecord l;
+        l.id = m_nextListingId++;
+        l.seller = kNpcSeller;
+        l.sellerName = n.seller.substr(0, 32);
+        l.item = ItemStack{b.item, b.variant, b.lot};
+        l.price = std::clamp<u64>(static_cast<u64>(std::llround(referencePrice(key) * b.lot * jitter)), 1, cfg.maxPrice);
+        l.listed = now;
+        l.expires = now + n.listDays * kDay;
+        posted += b.lot;
+        m_marketOps.listings.push_back({false, l});
+        m_listings[l.id] = std::move(l);
+        ++run.posted;
+    }
+
+    if (run.posted || run.bought)
+    {
+        flushCharacters(false);
+        for (auto& [_, o] : m_players)
+            if (o.marketOpen) sendMarketState(o);
+    }
+    BQ_LOG_INFO("server", "npc market: posted {} lot(s), bought {} for {} gold ({} of {} today)", run.posted, run.bought, run.gold, m_npcDay.gold, n.dailyGold);
+    return run;
 }
 
 } // namespace bq::sim

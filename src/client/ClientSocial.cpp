@@ -444,6 +444,7 @@ void ClientApp::runChatLine(const std::string& raw)
         }
     }
     else if (cmd == "company" || cmd == "co") companyCommand(rest); // Stage 12
+    else if (cmd == "market" && rest == "tick") sendAction(net::ActionKind::DevMarketTick); // Stage 13 milestone 10 (Dev servers)
     else if (cmd == "friend") sendAction(net::ActionKind::FriendAdd, {}, {arg});
     else if (cmd == "unfriend") sendAction(net::ActionKind::FriendRemove, {}, {arg});
     else if (cmd == "ignore") sendAction(net::ActionKind::IgnoreAdd, {}, {arg});
@@ -480,7 +481,8 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/who [name part] [class] [level or 10-15] [<TAG>]   O: the Social window   /mail: your mailbox",
                  "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband",
                  "/company promote name   /company demote name   /company lead name   /company note text   /company setnote name text",
-                 "/company motd text (the message of the day; no text clears it)"})
+                 "/company motd text (the message of the day; no text clears it)",
+                 "Dev servers: /market tick (the NPC market runs now)"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

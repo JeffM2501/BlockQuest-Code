@@ -146,6 +146,14 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             return fail("recipe " + r.id + ": skill '" + r.skill + "' names no skill (assets:/data/skills/skills.json)");
         else if (r.minLevel > std::max(1, content.skills.maxLevel()))
             return fail("recipe " + r.id + ": min_level is above the skills' max level");
+    // The NPC market's basket (Stage 13 milestone 10).
+    if (auto text = vfs.readText("assets:/data/market/npc_market.json"))
+    {
+        std::string basketError;
+        auto basket = parseNpcMarket(*text, content.items, &basketError);
+        if (!basket) return fail(basketError);
+        content.npcMarket = std::move(*basket);
+    }
     // Caravans (game.json "travel"): the Caravan Master put in every town is a caravan npc.
     if (const CreatureDef* c = content.combat.creature(content.config.travel.master); !c || !c->npc || !c->caravan)
         return fail("game.json: travel.master '" + content.config.travel.master + "' must be a creature with npc and caravan");

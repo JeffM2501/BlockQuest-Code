@@ -114,7 +114,7 @@ the Cooker and the tests:
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
 6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts),
    then `data/appearance/layers.json` (character looks; optional), then `data/quests`
-   (quests; none is fine)
+   (quests; none is fine), then `data/market/npc_market.json` (the NPC market's basket; optional)
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash
@@ -958,6 +958,11 @@ other statuses:
   "stacking": "stack", "max_stacks": 3, "color": "#A01818", "description": "Losing health every second (stacks 3 times)." }
 ```
 
+**The NPC market's basket** (`assets/data/market/npc_market.json`, Stage 13,
+[SOCIAL.md](SOCIAL.md#the-npc-market)): `{ "basket": [{item, variant, lot = 1, daily_volume}] }`.
+`item` a stack item, or a part with `variant` its material; it must have a value. `lot` 1..1000,
+`daily_volume` 1..100000 and at least `lot`; no item twice. Terms: `game.json` `market.npc`.
+
 **Vendors** (`assets/data/vendors`, `{ "vendors": [ ... ] }`):
 - `id`, `name`.
 - `creature`: an `npc` creature, required.
@@ -1171,7 +1176,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `rumors` | | `cooldown_seconds` 180 (0–3600), `range` 8 (1–32 m): how often and how near a player overhears a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
 | `artificer` | | `voucher` `artificer_voucher`: the item an Artificer takes for one piece of rolled gear ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
-| `market` | | Stage 13: `fee_per_day` 0.01 (0–0.2 of the price a day), `fee_min` 1 (0–1000 gold), `cut` 0.05 (0–0.5), `days` [1, 3, 7] (1–8 durations, 1–30 days each), `default_days` 3 (one of `days`), `max_listings` 20 (1–200 per character), `max_price` 10000000 (1–1000000000 gold); milestone 7, Bazaar stalls: `stall_rent` 40 (0–100000 gold a day), `stall_max_days` 7 (1–30 days paid ahead), `stall_slots` 12 (1–24 goods), `stall_cut` 0.02 (0–0.5); milestone 9, consignment: `consign_cut` 0.15 (0–0.5), `consign_days` 7 (1–30), `consign_max` 10 (1–50 things per character per town) ([SOCIAL.md](SOCIAL.md#the-market)) |
+| `market` | | Stage 13: `fee_per_day` 0.01 (0–0.2 of the price a day), `fee_min` 1 (0–1000 gold), `cut` 0.05 (0–0.5), `days` [1, 3, 7] (1–8 durations, 1–30 days each), `default_days` 3 (one of `days`), `max_listings` 20 (1–200 per character), `max_price` 10000000 (1–1000000000 gold); milestone 7, Bazaar stalls: `stall_rent` 40 (0–100000 gold a day), `stall_max_days` 7 (1–30 days paid ahead), `stall_slots` 12 (1–24 goods), `stall_cut` 0.02 (0–0.5); milestone 9, consignment: `consign_cut` 0.15 (0–0.5), `consign_days` 7 (1–30), `consign_max` 10 (1–50 things per character per town); milestone 10, `npc` (the NPC market, [SOCIAL.md](SOCIAL.md#the-npc-market)): `enabled` true, `interval` 600 (10–86400 s), `daily_gold` 5000 (0–10000000), `list_days` 3 (1–30), `max_lots` 3 (1–20), `seller` "Merchant Guild" (1–32 letters), `sell_min` 0.9 and `sell_max` 1.3 (0.1–10, in order), `buy_max` 0.8 (0 to below `sell_min`), `ref_start` 1.5, `ref_min` 0.5, `ref_max` 3 (0.1–100, min ≤ start ≤ max), `ref_sales` 20 (1–100) ([SOCIAL.md](SOCIAL.md#the-market)) |
 | `companies` | | `charter_cost` 100 (0–1000000 gold), `max_members` 100 (2–500), `hall_down` 500 and `hall_rent` 100 (0–1000000 gold), `rent_days` 7 (1–90; [SOCIAL.md](SOCIAL.md#company-halls)), `vault_tabs` 2 (1–4; [SOCIAL.md](SOCIAL.md#the-company-vault)), `ranks`: what `officer`, `member` and `initiate` may do (`invite`, `kick`, `promote`, `motd`, `notes`, `hall`, `withdraw_gold`, `withdraw_items`; -1 = no limit); the leader may do everything ([SOCIAL.md](SOCIAL.md#ranks-and-permissions)) |
 | `bounties` | | `rotation_minutes` 24 (1–10080; real minutes per rotation, one game day), `min` 3, `max` 5 (1–12): how many contracts each bounty board posts each rotation ([QUESTS.md](QUESTS.md#bounty-contracts)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |

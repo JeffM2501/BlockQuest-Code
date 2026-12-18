@@ -163,6 +163,7 @@ enum class ActionKind : u8
     ConsignTake = 174,  // ints: Consigner, listing id: one of yours back to the bag
     ConsignBuy = 175,   // ints: Consigner, listing id, the price seen
     ConsignClose = 176,
+    DevMarketTick = 177, // Dev: the NPC market runs once now (milestone 10; /market tick)
 };
 const char* nameOf(ActionKind k);
 

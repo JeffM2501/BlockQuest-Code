@@ -357,6 +357,36 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             if (!(m.consignCut >= 0.0 && m.consignCut <= 0.5)) return bad("consign_cut must be 0..0.5");
             if (m.consignDays < 1 || m.consignDays > 30) return bad("consign_days must be 1..30");
             if (m.consignMax < 1 || m.consignMax > 50) return bad("consign_max must be 1..50");
+            if (mj.contains("npc"))
+            { // milestone 10: the NPC market
+                const auto& nj = mj["npc"];
+                if (!nj.is_object()) return bad("npc must be an object");
+                auto& n = m.npc;
+                n.enabled = nj.value("enabled", n.enabled);
+                n.interval = nj.value("interval", n.interval);
+                const long long dailyGold = nj.value("daily_gold", static_cast<long long>(n.dailyGold));
+                n.listDays = nj.value("list_days", n.listDays);
+                n.maxLots = nj.value("max_lots", n.maxLots);
+                n.seller = nj.value("seller", n.seller);
+                n.sellMin = nj.value("sell_min", n.sellMin);
+                n.sellMax = nj.value("sell_max", n.sellMax);
+                n.buyMax = nj.value("buy_max", n.buyMax);
+                n.refStart = nj.value("ref_start", n.refStart);
+                n.refMin = nj.value("ref_min", n.refMin);
+                n.refMax = nj.value("ref_max", n.refMax);
+                n.refSales = nj.value("ref_sales", n.refSales);
+                if (n.interval < 10 || n.interval > 86400) return bad("npc.interval must be 10..86400 seconds");
+                if (dailyGold < 0 || dailyGold > 10000000) return bad("npc.daily_gold must be 0..10000000");
+                if (n.listDays < 1 || n.listDays > 30) return bad("npc.list_days must be 1..30");
+                if (n.maxLots < 1 || n.maxLots > 20) return bad("npc.max_lots must be 1..20");
+                if (n.seller.empty() || n.seller.size() > 32) return bad("npc.seller must be 1..32 letters");
+                if (!(n.sellMin >= 0.1 && n.sellMax <= 10.0 && n.sellMin <= n.sellMax)) return bad("npc.sell_min..sell_max must be within 0.1..10, in order");
+                if (!(n.buyMax >= 0.0 && n.buyMax < n.sellMin)) return bad("npc.buy_max must be 0.. and below sell_min");
+                if (!(n.refMin >= 0.1 && n.refMax <= 100.0 && n.refMin <= n.refStart && n.refStart <= n.refMax))
+                    return bad("npc.ref_min <= ref_start <= ref_max must be within 0.1..100");
+                if (n.refSales < 1 || n.refSales > 100) return bad("npc.ref_sales must be 1..100");
+                n.dailyGold = static_cast<u64>(dailyGold);
+            }
             m.feeMin = static_cast<u64>(feeMin);
             m.maxPrice = static_cast<u64>(maxPrice);
             m.stallRent = static_cast<u64>(stallRent);

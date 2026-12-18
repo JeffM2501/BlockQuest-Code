@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 9 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 10 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -140,7 +140,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | done |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | done |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | done |
-| 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
+| 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | done |
 | 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
 | 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | planned |
 | 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | planned |
@@ -343,6 +343,22 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   preview shots.
 - **Tests:** terms, flag and message; over ENet (port 27341) leaving, the limit, buying, Broker
   search, another town, taking back and expiry; a Consigner in walled towns and cities.
+
+## Milestone 10: The NPC market
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-npc-market).
+
+- **Data:** `assets/data/market/npc_market.json`, a basket of 22: ores, logs, hide, flax,
+  wildflower, ingots, planks, leather, linen, vials, potions, bandages, cooked meat, and oak hilts,
+  linen linings and copper blades. Checked at load (`bq/items/NpcMarket`). `game.json`
+  `market.npc`: the proposed defaults above.
+- **Server:** the Merchant Guild runs every `interval` from the market tick: it buys bargains
+  first, then posts. Its listings are ordinary Broker listings (seller `#merchant_guild`), so
+  search, buying and saving need nothing new; they vanish unsold. The day's totals are kept in
+  memory, so a restart starts the day again (at most one more day's gold). No schema change.
+- **Protocol:** dev action `DevMarketTick` (177), `/market tick`. Still v20.
+- **Tests:** the reference price, basket and terms; over ENet (port 27342) posting, the lot
+  limit, buying from and selling to the Guild, the gold cap, expiry and `/market tick`.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its

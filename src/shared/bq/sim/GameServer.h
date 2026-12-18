@@ -182,6 +182,16 @@ public:
     const std::map<i64, persist::ListingRecord>& listings() const { return m_listings; }
     void ageMarket(i64 seconds);
     std::vector<persist::SaleRecord> recentSales(const std::string& key) const;
+    // Milestone 10, the NPC market (docs/SOCIAL.md#the-npc-market). One run of the Merchant
+    // Guild (the server runs one every market.npc.interval seconds; Dev `/market tick` at once).
+    struct NpcMarketRun
+    {
+        int posted = 0, bought = 0; // lots
+        u64 gold = 0;               // spent buying
+    };
+    NpcMarketRun runNpcMarket();
+    double referencePrice(const std::string& key) const; // gold per unit (0: not in the basket)
+    static constexpr const char* kNpcSeller = "#merchant_guild"; // its listings' seller account
     // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls): rented stalls by place;
     // the merchant standing at one (0 = none); a stall post outside any town, for tests; and
     // moving every stall's paid rent back (tests of lapsing).
@@ -986,6 +996,15 @@ private:
     };
     std::vector<DebugStall> m_debugStalls;
     double m_stallShowAt = 0.0;
+    // Milestone 10: when the NPC market next runs (0: set on the first tick, an interval ahead),
+    // and today's totals (server days are unix days; they start again with the server).
+    double m_npcMarketAt = 0.0;
+    struct NpcMarketDay
+    {
+        i64 day = -1;
+        u64 gold = 0;
+        std::unordered_map<std::string, u32> posted, bought; // units, by price-history key
+    } m_npcDay;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

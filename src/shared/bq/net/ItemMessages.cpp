@@ -244,6 +244,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::ConsignTake: return "consign_take";
         case ActionKind::ConsignBuy: return "consign_buy";
         case ActionKind::ConsignClose: return "consign_close";
+        case ActionKind::DevMarketTick: return "dev_market_tick";
     }
     return "unknown";
 }

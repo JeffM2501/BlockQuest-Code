@@ -469,6 +469,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::SetSkill:
         case net::ActionKind::SetReputation:
         case net::ActionKind::DevGold:
+        case net::ActionKind::DevMarketTick:
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
