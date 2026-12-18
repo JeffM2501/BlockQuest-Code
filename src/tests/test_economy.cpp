@@ -198,6 +198,7 @@ struct Harness
     u64 tick = 0;
     u16 port;
     std::filesystem::path dataDir; // "" = no save
+    std::function<void(sim::GameServerConfig&)> tweak; // milestone 13: changes to the server's config (before a restart)
 
     Harness(u16 p, const std::string& extra, std::filesystem::path dir = {}) : port(p), dataDir(std::move(dir))
     {
@@ -207,7 +208,7 @@ struct Harness
         REQUIRE_MESSAGE(content, err);
         std::vector<std::string> errors;
         content->items.parse(extra, "test_economy.json", errors);
-        REQUIRE_MESSAGE(errors.empty(), errors.front());
+        REQUIRE_MESSAGE(errors.empty(), (errors.empty() ? std::string() : errors.front())); // -s builds the message even when it passes
         startServer();
     }
     void restart()
@@ -229,6 +230,7 @@ struct Harness
         cfg.starterKit = sim::demoStarterKit();
         cfg.vfs = &assets.vfs;
         cfg.dataDir = dataDir;
+        if (tweak) tweak(cfg);
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
@@ -1115,6 +1117,7 @@ TEST_CASE("economy: searching the market with filters, orders, pages and recent 
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     Harness h(27337, kBrokerJson, dir);
+    h.content->config.market.searchBurst = 1000; // milestone 13: this test searches back to back; the allowance has its own test
     auto& a = h.addBot("Seller", {80.5f, 2.5f});
     auto& b = h.addBot("Browser", {81.5f, 2.5f});
     REQUIRE(h.connectAll());
@@ -2230,4 +2233,229 @@ TEST_CASE("economy: market listings run out, and survive a restart (Stage 13 mil
     CHECK(h.server->listings().size() == 1);
     CHECK(h.server->listings().begin()->second.price == 12);
     CHECK(a2.inventory().count("hide") == aHides);
+}
+
+TEST_CASE("economy: the market at scale: a large market, search cost, the allowances and the buy race (Stage 13 milestone 13, ENet)")
+{
+    // 32 players at one Broker over a market of 10 000 listings (scripts\run_load_test.ps1 -Market
+    // runs 128 bots over the network).
+    constexpr int kN = 32;
+    Harness h(27345, kBrokerJson);
+    REQUIRE(h.server->debugSeedMarket(10000, 7) == 10000);
+    REQUIRE(h.server->listings().size() == 10000);
+    std::vector<sim::BotClient*> b;
+    std::vector<std::string> names;
+    for (int i = 0; i < kN; ++i)
+    {
+        names.push_back(std::format("Trader{:02}", i + 1));
+        b.push_back(&h.addBot(names.back().c_str(), {197.0f + static_cast<float>(i % 8), 3.5f + static_cast<float>(i / 8)}));
+    }
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {200.5f, 6.5f});
+    REQUIRE(broker);
+    const i32 bid = static_cast<i32>(broker);
+    for (auto* x : b) h.server->debugGiveGold(x->entityId(), 5000);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(b.begin(), b.end(), [](const sim::BotClient* x)
+      { return x->gold() >= 5000; }); }));
+    (void)h.server->takeSeconds();
+
+    // Searching the whole market: everything is found, and pages follow on in price order.
+    auto units = [](const SlotContent& c)
+    {
+        const auto* st = std::get_if<ItemStack>(&c);
+        return st ? std::max<u32>(1, st->count) : 1u;
+    };
+    REQUIRE(h.act(*b[0], net::ActionKind::MarketSearch, {bid, 0, 0}, {""}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b[0]->market() && b[0]->market()->view == 1; }));
+    CHECK(b[0]->market()->total == 10000);
+    REQUIRE(b[0]->market()->rows.size() == net::kMarketPageRows);
+    const auto& first = b[0]->market()->rows;
+    for (size_t i = 1; i < first.size(); ++i)
+        CHECK(static_cast<double>(first[i - 1].price) / units(first[i - 1].item) <= static_cast<double>(first[i].price) / units(first[i].item));
+    const double lastOfPage = static_cast<double>(first.back().price) / units(first.back().item);
+    REQUIRE(h.act(*b[0], net::ActionKind::MarketSearch, {bid, 3, 0}, {""}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b[0]->market()->page == 3; }));
+    CHECK(static_cast<double>(b[0]->market()->rows.front().price) / units(b[0]->market()->rows.front().item) >= lastOfPage);
+    // A price filter finds exactly the listings in range.
+    const auto cheap = std::count_if(h.server->listings().begin(), h.server->listings().end(), [](const auto& l)
+    { return l.second.price <= 10; });
+    REQUIRE(h.act(*b[0], net::ActionKind::MarketSearch, {bid, 0, 0, -1, 0, 0, 0, 10}, {""}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b[0]->market()->total == static_cast<u32>(cheap); }));
+    for (const auto& r : b[0]->market()->rows) CHECK(r.price <= 10);
+    // Gear by slot and tier: helms of tier 1 or more.
+    REQUIRE(h.act(*b[0], net::ActionKind::MarketSearch, {bid, 0, 0, static_cast<i32>(EquipSlot::Helm), 1, 0}, {""}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b[0]->market()->total > 0 && b[0]->market()->sort == 0; }));
+    for (const auto& r : b[0]->market()->rows)
+    {
+        REQUIRE(std::holds_alternative<GearInstance>(r.item));
+        CHECK(std::get<GearInstance>(r.item).gear == "helm");
+    }
+
+    // Everyone searches at once, a different word each.
+    static const char* kWords[] = {"", "ore", "iron", "ingot", "potion", "hide", "sword", "plank"};
+    std::vector<u32> asks;
+    for (int i = 1; i < kN; ++i)
+        asks.push_back(b[static_cast<size_t>(i)]->sendAction(net::ActionKind::MarketSearch, {bid, i % 3, i % 3}, {kWords[i % 8]}));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    {
+        for (int i = 1; i < kN; ++i)
+            if (!b[static_cast<size_t>(i)]->result(asks[static_cast<size_t>(i - 1)])) return false;
+        return true;
+    }));
+    for (int i = 1; i < kN; ++i) CHECK(b[static_cast<size_t>(i)]->result(asks[static_cast<size_t>(i - 1)])->ok);
+    h.settle(1.2);
+    u32 searches = 0;
+    double searchMs = 0.0, slowest = 0.0;
+    u64 bytes = 0;
+    for (const auto& s : h.server->takeSeconds())
+    {
+        searches += s.marketSearches;
+        searchMs += s.marketSearchMs;
+        slowest = std::max(slowest, s.marketSearchMaxMs);
+        bytes += s.marketBytes;
+    }
+    CHECK(searches >= kN + 3);
+    MESSAGE("market of 10000: " << searches << " searches, avg " << searchMs / std::max<u32>(1, searches) << " ms, slowest " << slowest
+                                << " ms, " << bytes / 1024 << " KB of MarketState");
+    CHECK(slowest < 100.0); // generous: Debug builds and busy machines (the load test holds Release to 10 ms)
+
+    // The search allowance: five at once, then one a second; recent prices count too.
+    sim::BotClient& eager = *b[5];
+    std::vector<u32> burst;
+    h.settle(5.0); // a full allowance again
+    for (int i = 0; i < 7; ++i) burst.push_back(eager.sendAction(net::ActionKind::MarketSearch, {bid, 0, 0}, {"coal"}));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(burst.begin(), burst.end(), [&](u32 id)
+      { return eager.result(id).has_value(); }); }));
+    int ok = 0, slowed = 0;
+    for (u32 id : burst)
+    {
+        ok += eager.result(id)->ok ? 1 : 0;
+        slowed += eager.result(id)->message == sim::GameServer::kSlowDown ? 1 : 0;
+    }
+    CHECK(ok == 5);
+    CHECK(slowed == 2);
+    CHECK(h.act(eager, net::ActionKind::MarketPrices, {bid, bagSlot(eager.inventory(), "coal")}).message == sim::GameServer::kSlowDown);
+    h.settle(1.1);
+    CHECK(h.act(eager, net::ActionKind::MarketSearch, {bid, 0, 0}, {"coal"}).ok);
+    CHECK(h.act(eager, net::ActionKind::MarketOpen, {bid}).ok); // opening (your own listings) isn't rationed
+
+    // The listing allowance: ten at once, then one every two seconds.
+    sim::BotClient& seller = *b[6];
+    const int coal = bagSlot(seller.inventory(), "coal");
+    REQUIRE(coal >= 0);
+    std::vector<u32> lists;
+    for (int i = 0; i < 12; ++i) lists.push_back(seller.sendAction(net::ActionKind::MarketList, {bid, coal, 1, 50 + i, 1}));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(lists.begin(), lists.end(), [&](u32 id)
+      { return seller.result(id).has_value(); }); }));
+    ok = slowed = 0;
+    for (u32 id : lists)
+    {
+        ok += seller.result(id)->ok ? 1 : 0;
+        slowed += seller.result(id)->message == sim::GameServer::kSlowDown ? 1 : 0;
+    }
+    CHECK(ok == 10);
+    CHECK(slowed == 2);
+    // A refused listing doesn't spend it: a bad price is refused for the price, not the allowance.
+    h.settle(2.1);
+    CHECK(h.act(seller, net::ActionKind::MarketList, {bid, coal, 1, 0, 1}).message != sim::GameServer::kSlowDown);
+    CHECK(h.act(seller, net::ActionKind::MarketList, {bid, coal, 1, 70, 1}).ok);
+
+    // The buy race: the 31 others buy one of the seller's listings in the same tick. One wins, the
+    // rest are told "Already sold", and no gold is lost or made but the Broker's cut.
+    i64 raced = 0;
+    for (const auto& [id, l] : h.server->listings())
+        if (l.seller == persist::foldName("Trader07") && l.price == 70) raced = id;
+    REQUIRE(raced);
+    auto purse = [&]
+    {
+        u64 g = 0;
+        for (auto* x : b) g += x->gold();
+        return g;
+    };
+    const u64 before = purse();
+    std::vector<std::pair<sim::BotClient*, u32>> racers;
+    for (int i = 0; i < kN; ++i)
+        if (i != 6) racers.push_back({b[static_cast<size_t>(i)], b[static_cast<size_t>(i)]->sendAction(net::ActionKind::MarketBuy, {bid, static_cast<i32>(raced), 70})});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(racers.begin(), racers.end(), [](const auto& r)
+      { return r.first->result(r.second).has_value(); }); }));
+    int won = 0, sold = 0;
+    for (const auto& [x, id] : racers)
+    {
+        won += x->result(id)->ok ? 1 : 0;
+        sold += x->result(id)->message == "Already sold" ? 1 : 0;
+    }
+    CHECK(won == 1);
+    CHECK(sold == kN - 2);
+    CHECK_FALSE(h.server->listings().contains(raced));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return purse() == before - 70; }));
+    CHECK(h.pumpUntil(3.0, [&]
+    { return letter(seller, "Sold: Coal") == 67u; })); // 70 less the cut, by mail
+
+    // A seeded listing (an NPC seller's) raced likewise: the whole price leaves the game.
+    i64 npc = 0;
+    for (const auto& [id, l] : h.server->listings())
+        if (l.seller == "#load_sellers" && l.price <= 1000)
+        {
+            npc = id;
+            break;
+        }
+    REQUIRE(npc);
+    const u64 price = h.server->listings().at(npc).price;
+    const u64 before2 = purse();
+    racers.clear();
+    for (auto* x : b) racers.push_back({x, x->sendAction(net::ActionKind::MarketBuy, {bid, static_cast<i32>(npc), static_cast<i32>(price)})});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return std::all_of(racers.begin(), racers.end(), [](const auto& r)
+      { return r.first->result(r.second).has_value(); }); }));
+    won = 0;
+    for (const auto& [x, id] : racers) won += x->result(id)->ok ? 1 : 0;
+    CHECK(won == 1);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return purse() == before2 - price; }));
+
+    // Broker 0 is no Broker on a normal server.
+    CHECK(h.act(*b[0], net::ActionKind::MarketSearch, {0, 0, 0}, {""}).message == "That's not a Broker");
+
+    // --market-load: the market from anywhere, a seeded market, and gold to buy with.
+    h.tweak = [](sim::GameServerConfig& c)
+    {
+        c.marketLoad = true;
+        c.marketSeed = 500;
+    };
+    h.restart();
+    CHECK(h.server->listings().size() == 500);
+    auto& far = h.addBot("FarAway", {-300.5f, 40.5f});
+    REQUIRE(h.connectAll());
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return far.gold() >= 5000; }));
+    CHECK(h.act(far, net::ActionKind::MarketSearch, {0, 0, 0}, {""}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return far.market() && far.market()->total == 500; }));
+    CHECK(far.market()->broker == sim::GameServer::kAnyBroker);
+    h.settle(1.0); // still open: no Broker to walk away from
+    CHECK(far.market()->broker == sim::GameServer::kAnyBroker);
+}
+
+TEST_CASE("economy: --dev-broker puts a Broker by spawn for the play test (Stage 13 milestone 14, ENet)")
+{
+    Harness h(27346, kBrokerJson);
+    h.tweak = [](sim::GameServerConfig& c)
+    { c.devBroker = true; };
+    h.restart();
+    auto& a = h.addBot("Tester", {-17.5f, 3.5f});
+    REQUIRE(h.connectAll());
+    REQUIRE(h.server->vendors().size() == 1); // only the Broker: the dev merchants have their own flag
+    const i32 bid = static_cast<i32>(h.server->vendors().front());
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->broker == static_cast<net::NetId>(bid); }));
 }

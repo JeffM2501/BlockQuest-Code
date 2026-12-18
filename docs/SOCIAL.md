@@ -744,6 +744,30 @@ sales (the buyer's gold reaches the seller; only the cut is sunk).
   and the last hour, then the gold in online purses and what the Guild has spent today.
 - The ledger is in memory: a restart starts it again.
 
+### Market limits
+
+Stage 13 milestone 13 (`GameServerMarket.cpp`). The load test:
+[LOAD_TESTING.md](LOAD_TESTING.md#market).
+- **Allowances:** searches (`MarketSearch`, and `MarketPrices`) draw on an allowance of 5 that
+  refills one a second (`game.json` `market.search_burst`, `search_every`). Listings (at a Broker,
+  on a stall or with a Consigner) draw on one of 10 that refills one every 2 s (`list_burst`,
+  `list_every`). When it's spent the request is refused with "You're sending those too fast: wait
+  a moment". A request refused for any other reason spends nothing. Opening the market (your own
+  listings), buying and cancelling aren't rationed.
+- **Search cost:** every listing is added and removed through `putListing` and `dropListing`,
+  which keep a flat array of search rows: the price, times and channel, and the item's name in
+  lower case, trade kinds, tier, gear slot, units and market key, worked out once (a listing's
+  item never changes). A search walks that array side by side instead of the listings' tree,
+  and puts in order only the rows up to the page asked for. Each seller's Broker listing count is
+  kept as listings come and go, so the limit check and "your listings" don't walk the market.
+  The NPC market reads the same keys.
+- **The buy race:** the server is one thread, so the first `MarketBuy` to arrive takes the listing
+  and every later one in the same tick is told "Already sold". The buyer's gold, their goods,
+  the seller's letter and the sale are written in one transaction.
+- **Measured:** the stats CSV has `market_searches`, `market_search_ms`, `market_search_max_ms`
+  and `market_bytes` (the `MarketState`s sent) each second
+  ([LOAD_TESTING.md](LOAD_TESTING.md#reading-the-server-csv)).
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.

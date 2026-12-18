@@ -118,7 +118,7 @@ void GameServer::openDatabase()
     for (auto& l : persist::store::loadListings(*m_dbRead)) // Stage 13: the market
     {
         m_nextListingId = std::max(m_nextListingId, l.id + 1);
-        m_listings[l.id] = std::move(l);
+        putListing(std::move(l));
     }
     for (auto& s : persist::store::loadSales(*m_dbRead))
     {

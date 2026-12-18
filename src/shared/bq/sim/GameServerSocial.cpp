@@ -228,6 +228,7 @@ void GameServer::onSocialJoin(Player& p)
     p.mailDirty = true;
     p.companyDirty = true;
     if (m_cfg.communityLoad && !p.account.empty() && !companyOf(p.account)) loadTestJoin(p);
+    if (m_cfg.marketLoad && !p.account.empty() && p.gold < 5000) giveGold(p, 5000 - p.gold, "dev"); // Stage 13 milestone 13: gold to buy with
     if (const persist::CompanyRecord* c = companyOf(p.account)) // their roster shows them online
         for (const auto& mb : c->members)
             if (Player* o = playerByName(mb.account); o && o->clientId != p.clientId) o->companyStale = true;

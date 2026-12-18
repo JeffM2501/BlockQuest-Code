@@ -100,9 +100,15 @@ struct GameServerConfig
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
     bool devVendors = false;    // Dev / play tests: a trader, a shrine keeper and a banker a few metres from world spawn
+    bool devBroker = false;     // Dev / play tests (Stage 13): a Broker past them, so the market needs no walk to a town
     // Stage 12 milestone 13 load test (--community-load): players join one company as they log in,
     // up to its size, and letters go from anywhere (docs/LOAD_TESTING.md).
     bool communityLoad = false;
+    // Stage 13 milestone 13 load test (--market-load): market actions with Broker 0 work from
+    // anywhere, players are topped up to 5 000 gold as they log in, and the server starts with
+    // marketSeed listings from "Load Sellers" (docs/LOAD_TESTING.md#market).
+    bool marketLoad = false;
+    int marketSeed = 0;
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
@@ -152,6 +158,11 @@ struct ServerSecond
     u64 snapshotBytes = 0, streamBytes = 0;
     u64 socialBytes = 0; // milestone 13: friend lists, company rosters, mailboxes and /who answers
     u64 goldMade = 0, goldSunk = 0; // Stage 13 milestone 11: gold made and sunk this second
+    // Stage 13 milestone 13: market searches answered this second, the time they took (ms, in all
+    // and the slowest), and the MarketState bytes sent.
+    u32 marketSearches = 0;
+    double marketSearchMs = 0.0, marketSearchMaxMs = 0.0;
+    u64 marketBytes = 0;
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -250,6 +261,10 @@ public:
     void debugGiveGold(net::NetId player, u64 amount);
     // Stage 13 tests: a merchant standing on the ground at (x, z) in the overworld; 0 if the id is unknown.
     net::NetId debugSpawnVendor(const std::string& vendorId, glm::vec2 xz);
+    // Milestone 13: n listings from "Load Sellers" (an NPC seller): stacks of every item and a few
+    // pieces of gear, at 0.8 to 2 times their value, for 3 days. Returns how many were posted.
+    size_t debugSeedMarket(int n, u32 seed = 1);
+    static constexpr net::NetId kAnyBroker = 0xFFFF; // --market-load: the market window opened from anywhere
     const std::map<i64, persist::CompanyRecord>& companies() const { return m_companies; } // tests (Stage 12)
     // Stage 12 milestone 9: company hall rent falls due (unix seconds; tests pass a later time). A
     // company whose purse can't pay loses its hall. The server runs it every minute.
@@ -396,6 +411,8 @@ private:
         double presenceAt = -1e9;     // when a stale list last went out
         double socialTokens = -1.0;   // milestone 13: invites and letters left to send now (< 0: a full allowance)
         double socialAt = 0.0;        // when they were last counted
+        double marketSearchTokens = -1.0, marketListTokens = -1.0; // Stage 13 milestone 13: likewise, for the market
+        double marketSearchAt = 0.0, marketListAt = 0.0;
         net::NetId registrar = 0;     // the registrar whose charter form is open (0: none)
         net::NetId hallClerk = 0;     // milestone 9: the Hall Clerk whose ledger is open (0: none)
         std::string hallKey;          // and the hall it is for (the clerk's post, "x,y,z")
@@ -581,6 +598,26 @@ private:
     void closeMarket(Player& p); // its window, if open
     void sweepMarket();          // listings past their time go back to their sellers by mail
     void tickMarket(double now); // the sweep, and windows left behind
+    // Milestone 13: searches and listings each draw on an allowance (game.json market.search_*,
+    // list_*); false when it's spent. Spend one with takeMarketAllowance once the action is done.
+    bool marketAllowance(Player& p, bool listing);
+    void takeMarketAllowance(Player& p, bool listing);
+    // Milestone 13: what a search needs of a listing, worked out once when it's listed (its item
+    // never changes): its name in lower case, trade kinds, tier, gear slot, units and market key.
+    struct MarketEntry
+    {
+        std::string name, key;
+        std::vector<std::string> kinds;
+        i32 tier = 0;
+        int slot = 0; // EquipSlot, 0 = not gear
+        u32 units = 1;
+    };
+    // Every listing is added and removed through these, which keep the search rows (one flat
+    // array, the fields a search reads side by side) and each seller's Broker listing count.
+    void putListing(persist::ListingRecord l);
+    void dropListing(i64 id);
+    const MarketEntry& marketEntry(const persist::ListingRecord& l) const; // a listing's (it must be listed)
+    int brokerListings(const std::string& account) const;
     // A system letter from "The Broker" or `from` (gold split over letters at the mail's limit).
     void marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items,
         const std::string& from = {});
@@ -1001,6 +1038,19 @@ private:
     persist::MarketChanges m_marketOps;
     i64 m_nextListingId = 1;
     double m_marketSweepAt = 0.0;
+    // Milestone 13: the search rows, in no order (a removed row's place takes the last one), where
+    // each listing's row is, and Broker listings by seller account.
+    struct SearchRow
+    {
+        const persist::ListingRecord* l = nullptr; // in m_listings (a map: it stays put until removed)
+        i64 id = 0, listed = 0, expires = 0;
+        u64 price = 0;
+        u8 channel = 0;
+        MarketEntry e;
+    };
+    std::vector<SearchRow> m_searchRows;
+    std::unordered_map<i64, size_t> m_searchAt;
+    std::unordered_map<std::string, int> m_brokerCount;
     // Milestone 7: rented stalls by place, the merchants standing at them, the stall posts seen in
     // town parts as they wake (place -> post), and stall posts added outside towns (tests).
     std::map<std::string, persist::StallRecord> m_stalls;
@@ -1080,6 +1130,7 @@ private:
     std::unordered_set<std::string> m_shelvesDirty;                                       // places to save at the next flush
     static i64 unixSeconds();
     bool m_devVendorsPlaced = false;
+    bool m_devBrokerPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile
     {
@@ -1173,6 +1224,9 @@ private:
     double m_simAcc = 0, m_replAcc = 0, m_streamAcc = 0;
     u64 m_snapshotBytes = 0, m_streamBytesAtSecond = 0;
     u64 m_socialBytes = 0;
+    u32 m_marketSearches = 0; // milestone 13: this second's searches, their time and bytes
+    double m_marketSearchMs = 0.0, m_marketSearchMaxMs = 0.0;
+    u64 m_marketBytes = 0;
     std::array<double, kSimPartCount> m_simParts{}; // ms this second
     u64 m_creatureTicks = 0, m_pathSearches = 0;
     double m_secondStart = -1.0;

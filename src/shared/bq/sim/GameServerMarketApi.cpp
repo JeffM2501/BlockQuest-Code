@@ -100,7 +100,7 @@ void GameServer::bindMarketApi()
         l.expires = now + static_cast<i64>(days) * 86400;
         const i64 id = l.id;
         m_marketOps.listings.push_back({false, l});
-        m_listings[id] = std::move(l);
+        putListing(std::move(l));
         flushCharacters(false);
         BQ_LOG_INFO("script", "market: {} posted {} x{} for {} gold (listing {})", seller, saleKey(item, variant), count, price, id);
         return {sol::make_object(L, static_cast<double>(id)), sol::make_object(L, sol::lua_nil)};
@@ -113,7 +113,7 @@ void GameServer::bindMarketApi()
         const auto it = m_listings.find(static_cast<i64>(id));
         if (it == m_listings.end() || !npcSeller(it->second.seller)) return false;
         m_marketOps.listings.push_back({true, it->second});
-        m_listings.erase(it);
+        dropListing(it->first);
         flushCharacters(false);
         return true;
     });

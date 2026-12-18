@@ -266,22 +266,22 @@ refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs t
 | CompanyVaultClose | 155 | (v19) |
 | DevGold | 156 | Dev: ints: gold (1..1,000,000) added to your purse; refused without Dev commands (v19; the Stage 12 play test) |
 | MarketOpen | 157 | ints: a Broker's entity id within 5 m: the market window, showing your listings (v20; [SOCIAL.md](SOCIAL.md#the-market)) |
-| MarketSearch | 158 | ints: Broker, page (from 0), sort (0 cheapest each, 1 newest, 2 ending soonest), slot (-1 any, else an `EquipSlot` 1-8), tier low, tier high (0 = any; 0..99), price low, price high (0 = any); strs: part of an item's name (≤64; "" = everything), trade category (≤32), trade kind (≤32) (v20) |
-| MarketList | 159 | ints: Broker, bag slot, count (0 = the whole stack), price for the lot, days (one of `market.days`); pays the fee (v20) |
+| MarketSearch | 158 | ints: Broker, page (from 0), sort (0 cheapest each, 1 newest, 2 ending soonest), slot (-1 any, else an `EquipSlot` 1-8), tier low, tier high (0 = any; 0..99), price low, price high (0 = any); strs: part of an item's name (≤64; "" = everything), trade category (≤32), trade kind (≤32); draws on the search allowance (milestone 13) (v20) |
+| MarketList | 159 | ints: Broker, bag slot, count (0 = the whole stack), price for the lot, days (one of `market.days`); pays the fee; draws on the listing allowance (milestone 13) (v20) |
 | MarketCancel | 160 | ints: Broker, listing id: back to your bag, or by mail; the fee isn't refunded (v20) |
 | MarketBuy | 161 | ints: Broker, listing id, the price you saw: to your bag, or by mail; "Already sold" when someone was first (v20) |
 | MarketClose | 162 | (v20) |
-| MarketPrices | 163 | ints: Broker, bag slot: the newest sales of what it holds, in the next `MarketState` (v20) |
+| MarketPrices | 163 | ints: Broker, bag slot: the newest sales of what it holds, in the next `MarketState`; draws on the search allowance (milestone 13) (v20) |
 | BazaarOpen | 164 | ints: a Bazaar Steward or stall merchant (v20; `VendorOpen` on one does the same) |
 | StallRent | 165 | ints: Steward, stall number (from 1), days (1..`stall_max_days`) (v20) |
 | StallRenew | 166 | ints: Steward, days (paid at most `stall_max_days` ahead) (v20) |
 | StallGiveUp | 167 | ints: Steward: the stall's goods come back by mail; no refund (v20) |
-| StallStock | 168 | ints: Steward or your stall's merchant, bag slot, count (0 = all), price for the lot (v20) |
+| StallStock | 168 | ints: Steward or your stall's merchant, bag slot, count (0 = all), price for the lot; draws on the listing allowance (milestone 13) (v20) |
 | StallTake | 169 | ints: Steward or your stall's merchant, listing id: back to the bag, or by mail (v20) |
 | StallBuy | 170 | ints: stall merchant, listing id, the price seen (v20) |
 | BazaarClose | 171 | (v20) |
 | ConsignOpen | 172 | ints: a Consigner, page (v20; `VendorOpen` on one does the same, page 0) |
-| ConsignLeave | 173 | ints: Consigner, bag slot, count (0 = all), price for the lot: no fee; at most `consign_max` per character per town (v20) |
+| ConsignLeave | 173 | ints: Consigner, bag slot, count (0 = all), price for the lot: no fee; at most `consign_max` per character per town; draws on the listing allowance (milestone 13) (v20) |
 | ConsignTake | 174 | ints: Consigner, listing id: one of yours left with this town's Consigner, back to the bag or by mail (v20) |
 | ConsignBuy | 175 | ints: Consigner, listing id, the price seen (v20) |
 | ConsignClose | 176 | (v20) |

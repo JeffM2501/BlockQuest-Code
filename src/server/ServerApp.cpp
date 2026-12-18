@@ -21,6 +21,8 @@ const char* passFail(bool ok) { return ok ? "PASS" : "FAIL"; }
 
 // UDP + IPv4 headers per datagram: ENet's totals don't include them.
 constexpr double kUdpIpHeader = 28.0;
+constexpr double kMarketSearchAvgMs = 1.0; // Stage 13 milestone 13: a search of the whole market, on average
+constexpr double kMarketSearchMaxMs = 10.0; // and the slowest
 
 } // namespace
 
@@ -85,6 +87,8 @@ bool ServerApp::init()
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
     gc.communityLoad = m_cli.has("community-load"); // Stage 12 load test: likewise
+    gc.marketLoad = m_cli.has("market-load");       // Stage 13 load test: the market from anywhere, and a large one
+    gc.marketSeed = gc.marketLoad ? std::clamp(m_cli.getIntOr("market-seed", 10000), 0, 200000) : 0;
     gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
     gc.wanderingMobs = !m_cli.has("no-wandering-mobs"); // biome mobs roam near players (docs/AI_AND_NAVIGATION.md)
     gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
@@ -94,6 +98,7 @@ bool ServerApp::init()
     gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.debugPaths = m_cli.has("debug-paths");
     gc.devVendors = m_cli.has("dev-vendors");
+    gc.devBroker = m_cli.has("dev-broker"); // Stage 13 play test: a Broker by spawn
     if (m_cli.has("time")) gc.startHour = std::clamp(std::stod(m_cli.getOr("time", "8")), 0.0, 23.99); // the hour the clock starts at
     gc.townFolk = !m_cli.has("no-townsfolk");
 #endif
@@ -119,7 +124,8 @@ bool ServerApp::init()
         if (m_csv)
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
                      "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
-                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes,gold_made,gold_sunk\n";
+                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes,gold_made,gold_sunk,"
+                     "market_searches,market_search_ms,market_search_max_ms,market_bytes\n";
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
@@ -175,16 +181,22 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
-            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{}\n", s.time,
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{},{},{:.3f},{:.3f},{}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
-                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes, s.goldMade, s.goldSunk);
+                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes, s.goldMade, s.goldSunk,
+                s.marketSearches, s.marketSearchMs, s.marketSearchMaxMs, s.marketBytes);
         // Milestone 13: social traffic over the whole run, the join burst included (rosters, lists, mail).
         if (s.players > 0)
         {
             m_socialBytes += s.socialBytes;
             m_playerSeconds += static_cast<double>(s.players) * s.duration;
             m_socialWorst = std::max(m_socialWorst, static_cast<double>(s.socialBytes) / 1024.0 / s.players);
+            m_marketSearches += s.marketSearches; // Stage 13 milestone 13
+            m_marketSearchMs += s.marketSearchMs;
+            m_marketSearchMaxMs = std::max(m_marketSearchMaxMs, s.marketSearchMaxMs);
+            m_marketBytes += s.marketBytes;
+            m_marketWorst = std::max(m_marketWorst, static_cast<double>(s.marketBytes) / 1024.0 / s.players);
         }
         if (s.time >= m_warmup && s.players > 0)
         {
@@ -282,6 +294,17 @@ void ServerApp::writeSummary()
         const double social = static_cast<double>(m_socialBytes) / 1024.0 / m_playerSeconds;
         extra += std::format("{} social per player avg {:.3f} KB/s (target <= 1.0), worst second {:.2f} KB/s (target <= 8.0), {:.0f} KB in all\n",
             passFail(social <= 1.0 && m_socialWorst <= 8.0), social, m_socialWorst, static_cast<double>(m_socialBytes) / 1024.0);
+    }
+    if (m_marketSearches > 0 && m_playerSeconds > 0.0)
+    {
+        // Stage 13 milestone 13: market searches and what they send, whole run.
+        const double avg = m_marketSearchMs / static_cast<double>(m_marketSearches);
+        extra += std::format("{} market search avg {:.3f} ms (target <= {:.1f}), slowest {:.2f} ms (target <= {:.1f}), {} searches\n",
+            passFail(avg <= kMarketSearchAvgMs && m_marketSearchMaxMs <= kMarketSearchMaxMs), avg, kMarketSearchAvgMs, m_marketSearchMaxMs,
+            kMarketSearchMaxMs, m_marketSearches);
+        const double market = static_cast<double>(m_marketBytes) / 1024.0 / m_playerSeconds;
+        extra += std::format("{} market per player avg {:.3f} KB/s (target <= 1.0), worst second {:.2f} KB/s (target <= 8.0), {:.0f} KB in all\n",
+            passFail(market <= 1.0 && m_marketWorst <= 8.0), market, m_marketWorst, static_cast<double>(m_marketBytes) / 1024.0);
     }
     if (!m_dataDir.empty()) extra += std::format("{} I/O thread slowest job {:.1f} ms (target <= 250)\n", passFail(m_ioMaxMs <= 250.0), m_ioMaxMs);
     if (m_memAt2Min > 0 && m_runTime >= 180.0)

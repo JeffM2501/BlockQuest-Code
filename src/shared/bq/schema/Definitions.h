@@ -168,6 +168,14 @@ struct GameConfig
         double consignCut = 0.15; // 0..0.5
         int consignDays = 7;      // 1..30
         int consignMax = 10;      // 1..50
+        // Rate limits ("search_burst", "search_every", "list_burst", "list_every"; milestone 13,
+        // docs/SOCIAL.md#market-limits): searches (and recent prices) and listings (at a Broker, a
+        // stall or a Consigner) each draw on an allowance of burst that refills one every `every`
+        // seconds.
+        int searchBurst = 5;      // 1..100
+        double searchEvery = 1.0; // 0..60 seconds
+        int listBurst = 10;       // 1..200
+        double listEvery = 2.0;   // 0..600 seconds
         // The NPC market ("npc"; milestone 10, docs/SOCIAL.md#the-npc-market): every `interval`
         // seconds the Merchant Guild posts basket goods at Brokers, at sell_min..sell_max x the
         // reference price, for list_days, at most max_lots of an item at once; and buys player

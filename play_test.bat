@@ -18,6 +18,9 @@ rem   quest-givers at the green, yellow and blue stalls (docs\stages\STAGE_11_PL
 rem Stage 12: a mailbox stands with the stations; O: Social window, G: company window. F3 Dev panel:
 rem   +1000 gold. Charter a company at a town's Guildmaster; lease a hall from its Hall Clerk
 rem   (docs\stages\STAGE_12_PLAYTEST.md).
+rem Stage 13: a Broker stands past the Temple Priest (the market: list, search, buy). Towns have a
+rem   pawn shop, an alchemist, a wholesaler, a Broker, a Bazaar with stalls and a Consigner. Dev
+rem   commands: /market tick, /economy (docs\stages\STAGE_13_PLAYTEST.md).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped
 rem   play_test.bat fresh    empty inventory, gather everything yourself
@@ -48,7 +51,7 @@ if errorlevel 1 (
 )
 
 echo Starting server...
-start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths --dev-vendors --no-aggro %KIT%
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths --dev-vendors --dev-broker --no-aggro %KIT%
 
 rem Give the server a moment to load content and open the port.
 timeout /t 3 /nobreak >nul

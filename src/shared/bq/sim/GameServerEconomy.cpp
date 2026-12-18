@@ -655,6 +655,12 @@ void GameServer::placeDevVendors()
                 if (Combatant* c = combatantOf(pid)) c->npc = true;
         }
     }
+    if (m_cfg.devBroker && !m_devBrokerPlaced) // Stage 13 play test: its own flag, so the dev merchants stay three
+    {
+        m_devBrokerPlaced = true;
+        const glm::vec2 xz{-18.5f, 4.5f};
+        spawnVendor(realm(kOverworld), "broker", {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
+    }
 }
 
 void GameServer::tickEconomy(double now)

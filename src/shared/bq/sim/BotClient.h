@@ -129,6 +129,7 @@ public:
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
     const std::optional<net::MarketState>& market() const { return m_market; } // Stage 13: the last MarketState
+    int marketStates() const { return m_marketStates; }                       // milestone 13: how many came
     const std::optional<net::BazaarState>& bazaar() const { return m_bazaar; } // and the last BazaarState
     const std::optional<net::StallShow>& stallShow() const { return m_stallShow; } // the last StallShow (milestone 8)
     const std::optional<net::ConsignState>& consign() const { return m_consign; } // the last ConsignState (milestone 9)
@@ -236,6 +237,7 @@ private:
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;
     std::optional<net::MarketState> m_market;
+    int m_marketStates = 0;
     std::optional<net::BazaarState> m_bazaar;
     std::optional<net::StallShow> m_stallShow;
     std::optional<net::ConsignState> m_consign;

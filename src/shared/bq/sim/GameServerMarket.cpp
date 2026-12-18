@@ -5,6 +5,7 @@
 // the second is told "Already sold".
 #include "bq/sim/GameServer.h"
 
+#include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/worldgen/TownPlanner.h"
 
@@ -16,6 +17,7 @@
 #include <cstdio>
 #include <ctime>
 #include <format>
+#include <random>
 
 namespace bq::sim
 {
@@ -107,13 +109,17 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
     const ItemDatabase& db = m_content.items;
     const auto& cfg = m_content.config.market;
     const net::NetId bid = static_cast<net::NetId>(a.intAt(0));
-    const auto vit = m_vendors.find(bid);
-    const VendorDef* def = vit != m_vendors.end() ? db.vendor(vit->second.vendor) : nullptr;
-    const Combatant* bc = combatantOf(bid);
-    if (!def || !def->broker || !bc || bc->realm != p.realm) return fail(a, "That's not a Broker");
-    if (glm::length(bc->position - p.sim.state.position) > kBrokerRange) return fail(a, "Too far away");
+    const bool anywhere = m_cfg.marketLoad && bid == 0; // milestone 13: the load test's bots use the market from anywhere
+    if (!anywhere)
+    {
+        const auto vit = m_vendors.find(bid);
+        const VendorDef* def = vit != m_vendors.end() ? db.vendor(vit->second.vendor) : nullptr;
+        const Combatant* bc = combatantOf(bid);
+        if (!def || !def->broker || !bc || bc->realm != p.realm) return fail(a, "That's not a Broker");
+        if (glm::length(bc->position - p.sim.state.position) > kBrokerRange) return fail(a, "Too far away");
+    }
     if (p.account.empty()) return fail(a, "The market needs a saved character");
-    p.marketOpen = bid;
+    p.marketOpen = anywhere ? kAnyBroker : bid;
     const i64 now = unixNow();
 
     switch (a.kind)
@@ -132,6 +138,8 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             if (sort < 0 || sort > 2 || slot < -1 || slot > static_cast<int>(EquipSlot::Amulet) || slot == 0 || tierMin < 0 || tierMax < 0 || tierMin > 99 ||
                 tierMax > 99 || priceMin < 0 || priceMax < 0 || a.strAt(1).size() > 32 || a.strAt(2).size() > 32)
                 return fail(a, "That search makes no sense");
+            if (!marketAllowance(p, false)) return fail(a, kSlowDown); // milestone 13
+            takeMarketAllowance(p, false);
             p.marketView = 1;
             p.marketQuery = q;
             p.marketPage = static_cast<u16>(std::clamp(a.intAt(1), 0, 0xFFFF));
@@ -144,6 +152,8 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
         {
             const int slot = a.intAt(1, -1);
             if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Pick something from your bag");
+            if (!marketAllowance(p, false)) return fail(a, kSlowDown); // milestone 13: a search too
+            takeMarketAllowance(p, false);
             p.marketPrices = p.inv.at(slot);
             sendMarketState(p);
             return done(a);
@@ -155,6 +165,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             const i64 count = a.intAt(2);
             const i64 price = a.intAt(3);
             const int days = a.intAt(4, cfg.defaultDays);
+            if (!marketAllowance(p, true)) return fail(a, kSlowDown); // milestone 13
             if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "List something from your bag");
             if (price < 1 || static_cast<u64>(price) > cfg.maxPrice) return fail(a, std::format("Price it from 1 to {} gold", cfg.maxPrice));
             if (std::find(cfg.days.begin(), cfg.days.end(), days) == cfg.days.end())
@@ -166,8 +177,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
                         std::to_string(cfg.days[i]);
                 return fail(a, std::format("List it for {} days", offered));
             }
-            const auto yours = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
-            { return l.second.channel == 0 && l.second.seller == p.account; });
+            const int yours = brokerListings(p.account); // milestone 13: counted as they come and go
             if (yours >= cfg.maxListings) return fail(a, std::format("You have {} listings, the most allowed", yours));
 
             Inventory bag = p.inv;
@@ -203,9 +213,10 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             p.inv = std::move(bag);
             p.inv.markAllDirty();
             takeGold(p, fee, "market_fees");
+            takeMarketAllowance(p, true);
             p.saveDirty = p.inventorySaveDirty = true;
             m_marketOps.listings.push_back({false, l});
-            m_listings[l.id] = std::move(l);
+            putListing(std::move(l));
             flushCharacters(false); // the listing, the fee and the bag, in one transaction
             BQ_LOG_INFO("server", "market: {} listed {} for {} gold, {} day(s), fee {}", p.name, name, price, days, fee);
             p.marketView = 0;
@@ -235,7 +246,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
                 result = std::format("{} went to your mailbox: your bag is full", name);
             }
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false);
             BQ_LOG_INFO("server", "market: {} cancelled {}", p.name, name);
             sendMarketState(p);
@@ -285,7 +296,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
             m_marketOps.sales.push_back(std::move(s));
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false); // the buyer's gold and goods, the seller's letter, the sale: one transaction
             BQ_LOG_INFO("server", "market: {} bought {} from {} for {} gold (cut {})", p.name, name, l.sellerName, l.price, cut);
             if (Player* seller = playerByName(l.seller))
@@ -312,64 +323,63 @@ void GameServer::sendMarketState(Player& p)
         const i64 now = unixNow();
         m.view = p.marketView;
         m.query = p.marketQuery.substr(0, net::kMarketQueryMax);
-        std::vector<const persist::ListingRecord*> found;
+        std::vector<const SearchRow*> found; // milestone 13: rows, so sorting reads side-by-side fields
         if (m.view == 0)
         {
-            for (const auto& [_, l] : m_listings)
-                if (l.channel == 0 && l.seller == p.account) found.push_back(&l);
+            if (brokerListings(p.account) > 0)
+                for (const SearchRow& r : m_searchRows)
+                    if (r.channel == 0 && r.l->seller == p.account) found.push_back(&r);
             std::sort(found.begin(), found.end(), [](const auto* a, const auto* b)
             { return a->expires != b->expires ? a->expires < b->expires : a->id < b->id; });
         }
         else
         {
+            // Milestone 13: each listing's name, kinds and tier are worked out once (marketEntry),
+            // and only the rows up to the page asked for are put in order.
+            const auto searchStart = Clock::now();
             const std::string q = lower(p.marketQuery);
             const auto& f = p.marketFilter;
             m.sort = f.sort;
-            for (const auto& [_, l] : m_listings)
+            found.reserve(m_searchRows.size());
+            for (const SearchRow& r : m_searchRows)
             {
-                if (l.channel == 1 && !m_stalls.contains(l.place)) continue; // milestone 8: stall goods show too, marked
-                if (l.channel > 2) continue;                                 // milestone 9: and consigned goods
-                if (!q.empty() && lower(marketName(l.item, db)).find(q) == std::string::npos) continue;
-                if (f.priceMin && l.price < f.priceMin) continue;
-                if (f.priceMax && l.price > f.priceMax) continue;
-                if (!f.category.empty() || !f.kind.empty())
-                {
-                    const auto kinds = tradeKinds(db, l.item);
-                    if (!f.category.empty() && (kinds.empty() || kinds.front() != f.category)) continue;
-                    if (!f.kind.empty() && std::find(kinds.begin(), kinds.end(), f.kind) == kinds.end()) continue;
-                }
-                if (f.slot > 0)
-                {
-                    const auto* g = std::get_if<GearInstance>(&l.item);
-                    const GearDef* gd = g ? db.gear(g->gear) : nullptr;
-                    if (!gd || static_cast<int>(gd->slot) != f.slot) continue;
-                }
-                if (f.tierMin || f.tierMax)
-                {
-                    const i32 t = tradeTier(db, l.item);
-                    if (t == 0 || (f.tierMin && t < f.tierMin) || (f.tierMax && t > f.tierMax)) continue; // untiered things never match a tier
-                }
-                found.push_back(&l);
+                if (r.channel > 2) continue; // milestone 9: consigned goods show too
+                if (f.priceMin && r.price < f.priceMin) continue;
+                if (f.priceMax && r.price > f.priceMax) continue;
+                const MarketEntry& e = r.e;
+                if (!q.empty() && e.name.find(q) == std::string::npos) continue;
+                if (!f.category.empty() && (e.kinds.empty() || e.kinds.front() != f.category)) continue;
+                if (!f.kind.empty() && std::find(e.kinds.begin(), e.kinds.end(), f.kind) == e.kinds.end()) continue;
+                if (f.slot > 0 && e.slot != f.slot) continue;
+                if ((f.tierMin || f.tierMax) && (e.tier == 0 || (f.tierMin && e.tier < f.tierMin) || (f.tierMax && e.tier > f.tierMax)))
+                    continue; // untiered things never match a tier
+                if (r.channel == 1 && !m_stalls.contains(r.l->place)) continue; // milestone 8: stall goods show too, marked
+                found.push_back(&r);
             }
             // Cheapest each first, the newest, or the soonest to run out; then the oldest listing.
-            std::sort(found.begin(), found.end(), [sort = f.sort](const auto* a, const auto* b)
+            const size_t upTo = std::min(found.size(), (static_cast<size_t>(p.marketPage) + 1) * net::kMarketPageRows);
+            std::partial_sort(found.begin(), found.begin() + static_cast<std::ptrdiff_t>(upTo), found.end(), [sort = f.sort](const auto* a, const auto* b)
             {
                 if (sort == 1) return a->listed != b->listed ? a->listed > b->listed : a->id > b->id; // same second: the later listing
                 if (sort == 2 && a->expires != b->expires) return a->expires < b->expires;
                 if (sort == 0)
                 {
-                    const double ea = static_cast<double>(a->price) / unitsOf(a->item), eb = static_cast<double>(b->price) / unitsOf(b->item);
+                    const double ea = static_cast<double>(a->price) / a->e.units, eb = static_cast<double>(b->price) / b->e.units;
                     if (ea != eb) return ea < eb;
                 }
                 return a->id < b->id;
             });
+            const double ms = secondsSince(searchStart) * 1000.0;
+            ++m_marketSearches;
+            m_marketSearchMs += ms;
+            m_marketSearchMaxMs = std::max(m_marketSearchMaxMs, ms);
         }
         m.total = static_cast<u32>(found.size());
         const size_t pages = std::max<size_t>(1, (found.size() + net::kMarketPageRows - 1) / net::kMarketPageRows);
         m.page = static_cast<u16>(std::min<size_t>(p.marketPage, pages - 1));
         for (size_t i = m.page * net::kMarketPageRows; i < found.size() && m.rows.size() < net::kMarketPageRows; ++i)
         {
-            const persist::ListingRecord& l = *found[i];
+            const persist::ListingRecord& l = *found[i]->l;
             i64 ends = l.expires;
             std::string where;
             if (l.channel == 1)
@@ -382,8 +392,7 @@ void GameServer::sendMarketState(Player& p)
             m.rows.push_back({static_cast<u32>(std::clamp<i64>(l.id, 0, 0xFFFFFFFFll)), l.item, static_cast<u32>(std::min<u64>(l.price, 0xFFFFFFFFull)),
                 l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(ends - now, 0, 0xFFFFFFFFll)), l.seller == p.account, std::move(where)});
         }
-        m.yours = static_cast<u8>(std::min<i64>(255, std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
-        { return l.second.channel == 0 && l.second.seller == p.account; })));
+        m.yours = static_cast<u8>(std::min(255, brokerListings(p.account)));
         m.maxListings = static_cast<u8>(std::min(255, cfg.maxListings));
         m.feePerDay = static_cast<f32>(cfg.feePerDay);
         m.cut = static_cast<f32>(cfg.cut);
@@ -401,7 +410,9 @@ void GameServer::sendMarketState(Player& p)
                         static_cast<u32>(std::clamp<i64>(now - s->at, 0, 0xFFFFFFFFll))});
         }
     }
-    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+    const auto bytes = net::encode(m);
+    m_marketBytes += bytes.size(); // milestone 13: the load test reports it
+    m_host.send(p.clientId, net::Channel::Control, bytes, true);
 }
 
 void GameServer::closeMarket(Player& p)
@@ -426,7 +437,7 @@ void GameServer::sweepMarket()
         if (npcSeller(l.seller)) // milestones 10, 12: an NPC's unsold goods just go
         {
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(id);
+            dropListing(id);
             continue;
         }
         if (l.channel == 2) // milestone 9: consigned goods come back from the Consigner
@@ -435,7 +446,7 @@ void GameServer::sweepMarket()
         else
             marketLetter(l.seller, "Expired: " + name, "Your listing ran out unsold. Here it is back.", 0, {l.item});
         m_marketOps.listings.push_back({true, l});
-        m_listings.erase(id);
+        dropListing(id);
         if (Player* o = playerByName(l.seller))
         {
             systemChat(*o, std::format("Your listing of {} ran out. It waits at the mailbox.", name));
@@ -483,7 +494,7 @@ void GameServer::tickMarket(double now)
     }
     for (auto& [_, p] : m_players)
     {
-        if (!p.marketOpen) continue;
+        if (!p.marketOpen || p.marketOpen == kAnyBroker) continue;
         const auto vit = m_vendors.find(p.marketOpen);
         const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
         const Combatant* bc = combatantOf(p.marketOpen);
@@ -630,7 +641,9 @@ void GameServer::closeStall(const std::string& place, const std::string& why)
         }
         back.push_back(l->second.item);
         m_marketOps.listings.push_back({true, l->second});
-        l = m_listings.erase(l);
+        const i64 gone = l->first;
+        ++l;
+        dropListing(gone);
     }
     marketLetter(s.renter, "Closed: " + stallName(s), why + (back.empty() ? std::string() : " Here are its goods."), 0, std::move(back), kBazaar);
     m_marketOps.stalls.push_back({true, s});
@@ -807,6 +820,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
             const int slot = a.intAt(1, -1);
             const i64 count = a.intAt(2);
             const i64 price = a.intAt(3);
+            if (!marketAllowance(p, true)) return fail(a, kSlowDown); // milestone 13
             if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Stock it from your bag");
             if (price < 1 || static_cast<u64>(price) > cfg.maxPrice) return fail(a, std::format("Price it from 1 to {} gold", cfg.maxPrice));
             const auto on = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
@@ -843,7 +857,8 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
             p.inv.markAllDirty();
             p.saveDirty = p.inventorySaveDirty = true;
             m_marketOps.listings.push_back({false, l});
-            m_listings[l.id] = std::move(l);
+            putListing(std::move(l));
+            takeMarketAllowance(p, true);
             flushCharacters(false);
             refresh();
             return done(a, std::format("{} is on your stall for {} gold", name, price));
@@ -870,7 +885,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
                 result = std::format("{} went to your mailbox: your bag is full", name);
             }
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false);
             refresh();
             return done(a, result);
@@ -915,7 +930,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
             while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
             m_marketOps.sales.push_back(std::move(s));
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false); // the buyer's gold and goods, the seller's letter, the sale: one transaction
             BQ_LOG_INFO("server", "bazaar: {} bought {} from {} for {} gold (cut {})", p.name, name, l.sellerName, l.price, cut);
             if (Player* seller = playerByName(l.seller)) systemChat(*seller, std::format("Sold at your stall: {} for {} gold. Your gold waits at the mailbox.", name, proceeds));
@@ -1044,6 +1059,7 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
             const int slot = a.intAt(1, -1);
             const i64 count = a.intAt(2);
             const i64 price = a.intAt(3);
+            if (!marketAllowance(p, true)) return fail(a, kSlowDown); // milestone 13
             if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Leave something from your bag");
             if (price < 1 || static_cast<u64>(price) > cfg.maxPrice) return fail(a, std::format("Price it from 1 to {} gold", cfg.maxPrice));
             const auto left = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
@@ -1081,7 +1097,8 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
             p.inv.markAllDirty();
             p.saveDirty = p.inventorySaveDirty = true;
             m_marketOps.listings.push_back({false, l});
-            m_listings[l.id] = std::move(l);
+            putListing(std::move(l));
+            takeMarketAllowance(p, true);
             flushCharacters(false); // the listing and the bag, in one transaction
             BQ_LOG_INFO("server", "consign: {} left {} in {} for {} gold", p.name, name, town, price);
             refresh();
@@ -1110,7 +1127,7 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
                 result = std::format("{} went to your mailbox: your bag is full", name);
             }
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false);
             refresh();
             return done(a, result);
@@ -1154,7 +1171,7 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
             while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
             m_marketOps.sales.push_back(std::move(s));
             m_marketOps.listings.push_back({true, l});
-            m_listings.erase(it);
+            dropListing(it->first);
             flushCharacters(false); // the buyer's gold and goods, the seller's letter, the sale: one transaction
             BQ_LOG_INFO("server", "consign: {} bought {} from {} in {} for {} gold (cut {})", p.name, name, l.sellerName, town, l.price, cut);
             if (Player* seller = playerByName(l.seller))
@@ -1258,7 +1275,9 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
     for (const auto& [id, l] : m_listings)
     {
         if (l.channel != 0 || npcSeller(l.seller) || !std::holds_alternative<ItemStack>(l.item)) continue;
-        const double ref = referencePrice(keyOf(l.item));
+        const MarketEntry& e = marketEntry(l); // milestone 13: its key, worked out once
+        if (!data.find(e.key)) continue;
+        const double ref = referencePrice(e.key);
         if (ref <= 0.0) continue;
         const double ratio = static_cast<double>(l.price) / unitsOf(l.item) / ref;
         if (ratio <= n.buyMax + 1e-9) bargains.push_back({id, ratio});
@@ -1282,7 +1301,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
         m_gold.made("npc_market", proceeds); // new gold (milestone 11); the Broker's cut never existed
         marketSaleEvent(l, cut, nullptr, n.seller);                       // milestone 12
         m_marketOps.listings.push_back({true, l});
-        m_listings.erase(bg.id);
+        dropListing(bg.id);
         ++run.bought;
         run.gold += l.price;
         if (Player* seller = playerByName(l.seller))
@@ -1300,7 +1319,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
         u32& posted = m_npcDay.posted[key];
         if (posted + b.lot > b.dailyVolume) continue;
         const auto up = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& e)
-        { return e.second.seller == kNpcSeller && keyOf(e.second.item) == key; });
+        { return e.second.seller == kNpcSeller && marketEntry(e.second).key == key; });
         if (up >= n.maxLots) continue;
         const double jitter = n.sellMin + (n.sellMax - n.sellMin) * (static_cast<double>(rollCount(0, 10000)) / 10000.0);
         persist::ListingRecord l;
@@ -1313,7 +1332,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
         l.expires = now + n.listDays * kDay;
         posted += b.lot;
         m_marketOps.listings.push_back({false, l});
-        m_listings[l.id] = std::move(l);
+        putListing(std::move(l));
         ++run.posted;
     }
 
@@ -1390,6 +1409,154 @@ void GameServer::listingExpiredEvent(const persist::ListingRecord& l)
     script::ScriptTable t{{"listing", static_cast<double>(l.id)}, {"channel", std::string(channelName(l.channel))}, {"seller", l.sellerName}};
     putItem(t, l.item);
     m_events.emit(GameEvent::OnListingExpired, std::move(t));
+}
+
+// ---- Scale (milestone 13; docs/SOCIAL.md#market-limits) ------------------------------------------
+
+bool GameServer::marketAllowance(Player& p, bool listing)
+{
+    const auto& cfg = m_content.config.market;
+    const double burst = listing ? cfg.listBurst : cfg.searchBurst;
+    const double every = listing ? cfg.listEvery : cfg.searchEvery;
+    double& tokens = listing ? p.marketListTokens : p.marketSearchTokens;
+    double& at = listing ? p.marketListAt : p.marketSearchAt;
+    if (tokens < 0.0 || every <= 0.0) tokens = burst;
+    else tokens = std::min(burst, tokens + (m_now - at) / every);
+    at = m_now;
+    return tokens >= 1.0;
+}
+
+void GameServer::takeMarketAllowance(Player& p, bool listing)
+{
+    double& tokens = listing ? p.marketListTokens : p.marketSearchTokens;
+    tokens = std::max(0.0, tokens - 1.0);
+}
+
+void GameServer::putListing(persist::ListingRecord l)
+{
+    const i64 id = l.id;
+    dropListing(id); // never in practice: ids aren't reused
+    const persist::ListingRecord& kept = m_listings[id] = std::move(l);
+    if (kept.channel == 0) ++m_brokerCount[kept.seller];
+    SearchRow r;
+    r.l = &kept;
+    r.id = id;
+    r.listed = kept.listed;
+    r.expires = kept.expires;
+    r.price = kept.price;
+    r.channel = kept.channel;
+    {
+        const ItemDatabase& db = m_content.items;
+        MarketEntry& e = r.e;
+        e.name = lower(marketName(kept.item, db));
+        e.key = keyOf(kept.item);
+        e.kinds = tradeKinds(db, kept.item);
+        e.tier = tradeTier(db, kept.item);
+        if (const auto* g = std::get_if<GearInstance>(&kept.item))
+            if (const GearDef* gd = db.gear(g->gear)) e.slot = static_cast<int>(gd->slot);
+        e.units = unitsOf(kept.item);
+    }
+    m_searchAt[id] = m_searchRows.size();
+    m_searchRows.push_back(std::move(r));
+}
+
+void GameServer::dropListing(i64 id)
+{
+    const auto it = m_listings.find(id);
+    if (it == m_listings.end()) return;
+    if (it->second.channel == 0)
+        if (const auto c = m_brokerCount.find(it->second.seller); c != m_brokerCount.end() && --c->second <= 0) m_brokerCount.erase(c);
+    if (const auto at = m_searchAt.find(id); at != m_searchAt.end())
+    {
+        const size_t i = at->second;
+        m_searchAt.erase(at);
+        if (i + 1 != m_searchRows.size())
+        {
+            m_searchRows[i] = std::move(m_searchRows.back());
+            m_searchAt[m_searchRows[i].id] = i;
+        }
+        m_searchRows.pop_back();
+    }
+    m_listings.erase(it);
+}
+
+const GameServer::MarketEntry& GameServer::marketEntry(const persist::ListingRecord& l) const
+{
+    return m_searchRows[m_searchAt.at(l.id)].e;
+}
+
+int GameServer::brokerListings(const std::string& account) const
+{
+    const auto it = m_brokerCount.find(account);
+    return it == m_brokerCount.end() ? 0 : it->second;
+}
+
+size_t GameServer::debugSeedMarket(int n, u32 seed)
+{
+    const ItemDatabase& db = m_content.items;
+    std::vector<const StackItemDef*> stacks;
+    for (const auto& d : db.items())
+        if (d.value > 0) stacks.push_back(&d);
+    if (stacks.empty() || n <= 0) return 0;
+    std::mt19937 rng(seed);
+    const auto unit = [&]
+    { return static_cast<double>(rng() % 10000) / 10000.0; };
+    static const char* kMetals[] = {"iron", "copper", "steel"};
+    const i64 now = unixNow();
+    size_t posted = 0;
+    for (int i = 0; i < n; ++i)
+    {
+        persist::ListingRecord l;
+        l.id = m_nextListingId++;
+        l.seller = "#load_sellers";
+        l.sellerName = "Load Sellers";
+        l.listed = now - static_cast<i64>(rng() % 3600);
+        l.expires = now + 3 * kDay - static_cast<i64>(rng() % 3600);
+        if (rng() % 5 == 0) // a fifth are gear, for the slot and tier filters
+        {
+            const std::string metal = kMetals[rng() % 3];
+            GearInstance g;
+            g.uid = m_nextGearUid++;
+            switch (rng() % 4)
+            {
+                case 0:
+                    g.gear = "sword";
+                    g.parts = {{"blade", "blade", metal}, {"hilt", "hilt", "oak"}, {"guard", "guard", metal}};
+                    break;
+                case 1:
+                    g.gear = "helm";
+                    g.parts = {{"shell", "helm_shell", metal}};
+                    break;
+                case 2:
+                    g.gear = "chestplate";
+                    g.parts = {{"plate", "chest_plate", metal}};
+                    break;
+                default:
+                    g.gear = "ring";
+                    g.parts = {{"band", "band", metal}, {"gem", "gem_setting", "ruby"}};
+                    break;
+            }
+            if (db.gear(g.gear))
+            {
+                l.item = std::move(g);
+                l.price = 50 + rng() % 2000;
+            }
+        }
+        if (std::holds_alternative<std::monostate>(l.item))
+        {
+            const StackItemDef& d = *stacks[rng() % stacks.size()];
+            const u32 count = 1 + static_cast<u32>(rng() % std::min<u32>(20, std::max<u32>(1, d.maxStack)));
+            l.item = ItemStack{d.id, "", count};
+            l.price = std::max<u64>(1, static_cast<u64>(std::llround(d.value * count * (0.8 + 1.2 * unit()))));
+        }
+        l.price = std::min<u64>(l.price, m_content.config.market.maxPrice);
+        m_marketOps.listings.push_back({false, l});
+        putListing(std::move(l));
+        ++posted;
+    }
+    flushCharacters(false);
+    BQ_LOG_INFO("server", "market: seeded {} listing(s) from Load Sellers ({} in all)", posted, m_listings.size());
+    return posted;
 }
 
 } // namespace bq::sim
