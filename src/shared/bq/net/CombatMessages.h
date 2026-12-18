@@ -85,7 +85,14 @@ struct CooldownEntry
     u32 ability = 0;
     f32 remaining = 0.0f, total = 0.0f;
 };
-enum CharacterFlag : u8 { kCharNeedsClass = 1 << 0, kCharCanSpecialize = 1 << 1, kCharDevCommands = 1 << 2, kCharNoAggro = 1 << 3 };
+enum CharacterFlag : u8
+{
+    kCharNeedsClass = 1 << 0,
+    kCharCanSpecialize = 1 << 1,
+    kCharDevCommands = 1 << 2,
+    kCharNoAggro = 1 << 3,
+    kCharCanRespec = 1 << 4 /* v21: a Guildmaster offers resets (or Dev commands) */
+};
 struct CharacterState
 {
     u32 cls = 0, spec = 0;  // class hashes (0 = none yet)
@@ -96,6 +103,13 @@ struct CharacterState
     std::vector<CooldownEntry> cooldowns; // running cooldowns (the client counts them down)
     f32 globalCooldown = 0.0f;            // remaining
     u64 gold = 0;                         // v8
+    struct Talent
+    {
+        u32 talent = 0; // hash of the talent id
+        u8 rank = 0;
+    };
+    std::vector<Talent> talents;          // v21: learned talents (≤ 64)
+    u8 respecs = 0;                       // v21: resets in the current window (each doubles the next)
 };
 
 inline constexpr size_t kMaxCombatEventsPerMessage = 64;

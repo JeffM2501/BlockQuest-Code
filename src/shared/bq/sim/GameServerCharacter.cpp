@@ -186,6 +186,18 @@ void GameServer::loadCharacter(Player& p)
         p.level = rec->level;
         p.xp = rec->xp;
         p.gold = rec->gold;
+        if (!rec->talentsJson.empty()) // Stage 14 milestone 2: {"t": {id: rank}, "resets": n, "since": unix}
+        {
+            const auto j = nlohmann::json::parse(rec->talentsJson, nullptr, false);
+            if (j.is_object())
+            {
+                const nlohmann::json learned = j.value("t", nlohmann::json::object()); // kept: items() refers to it
+                for (const auto& [id, r] : learned.items())
+                    if (r.is_number_integer()) p.talents[id] = r.get<int>();
+                p.respecs = std::clamp(j.value("resets", 0), 0, 20);
+                p.respecSince = j.value("since", static_cast<i64>(0));
+            }
+        }
         if (!rec->actionBar.empty()) bar = actionBarFromJson(rec->actionBar, m_content.items, &cdb);
         if (!rec->lookJson.empty() && !m_content.appearance.empty())
             p.look = m_content.appearance.deserializeLookJson(rec->lookJson);
@@ -267,6 +279,12 @@ void GameServer::loadCharacter(Player& p)
         p.spec.clear();
     }
     p.level = std::clamp(p.level, 1, cdb.progression().levelCap);
+    if (!p.talents.empty()) // talents that no longer fit the tree or the level are all given back
+    {
+        TalentRanks valid = cdb.validTalents(tier2Of(p), p.talents, p.level);
+        if (valid != p.talents) BQ_LOG_INFO("server", "{}: talents no longer fit; the points are given back", p.name);
+        p.talents = std::move(valid);
+    }
     recomputeKnown(p);
     p.bar = bar ? *bar : defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
     dropUnknownBarAbilities(p);
@@ -297,6 +315,12 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     r.z = pos.z;
     r.yaw = p.sim.yaw;
     r.actionBar = actionBarToJson(p.bar);
+    if (!p.talents.empty() || p.respecs > 0)
+    {
+        nlohmann::json t = nlohmann::json::object();
+        for (const auto& [id, rank] : p.talents) t[id] = rank;
+        r.talentsJson = nlohmann::json{{"t", t}, {"resets", p.respecs}, {"since", p.respecSince}}.dump();
+    }
     if (p.look && !m_content.appearance.empty()) r.lookJson = m_content.appearance.serializeLookJson(*p.look);
     r.questsJson = p.quests.log.toJson();
     r.inventorySaved = p.inventorySaved;
@@ -503,7 +527,43 @@ void GameServer::recomputeKnown(Player& p)
     if (!p.cls.empty())
         for (const AbilityDef* a : cdb.knownAbilities(p.cls, p.spec, p.level))
             if (std::find(p.known.begin(), p.known.end(), a) == p.known.end()) p.known.push_back(a);
+    for (const AbilityDef* a : cdb.talentGrants(p.talents)) // Stage 14: talents that grant an ability
+        if (std::find(p.known.begin(), p.known.end(), a) == p.known.end()) p.known.push_back(a);
+    p.talentMods.clear();
+    for (const auto& [id, _] : p.talents)
+        if (const auto t = cdb.talent(id); t.talent && !t.talent->ability.empty())
+            if (const AbilityDef* a = cdb.ability(t.talent->ability)) p.talentMods[a] = cdb.talentMod(p.talents, a->id);
     p.characterSent = false;
+}
+
+std::string GameServer::tier2Of(const Player& p) const
+{
+    const auto line = m_content.combat.lineage(p.cls, p.spec);
+    return line.empty() ? std::string() : line.front()->id;
+}
+
+bool GameServer::respecNear(const Player& p) const
+{
+    if (!p.respecNpc) return false;
+    const entt::entity e = entityOf(p.respecNpc);
+    if (e == entt::null || !m_reg.valid(e)) return false;
+    const Combatant* c = m_reg.try_get<Combatant>(e);
+    return c && c->alive() && c->realm == p.realm && glm::length(c->position - p.sim.state.position) <= 8.0f;
+}
+
+int GameServer::respecsInWindow(const Player& p) const
+{
+    const i64 window = m_content.config.classes.respecWindow;
+    if (window <= 0 || p.respecs <= 0) return 0;
+    return static_cast<i64>(std::time(nullptr)) - p.respecSince >= window ? 0 : p.respecs;
+}
+
+AbilityTalentMod GameServer::talentModOf(net::NetId caster, const AbilityDef& a) const
+{
+    const Player* p = const_cast<GameServer*>(this)->playerByEntity(caster);
+    if (!p) return {};
+    const auto it = p->talentMods.find(&a);
+    return it == p->talentMods.end() ? AbilityTalentMod{} : it->second;
 }
 
 void GameServer::dropUnknownBarAbilities(Player& p)
@@ -519,6 +579,7 @@ StatMap GameServer::baseStatsFor(const Player& p) const
     StatMap s = m_content.config.playerStats;
     if (!p.cls.empty())
         for (const auto& [k, v] : m_content.combat.classStats(p.cls, p.spec, p.level)) s[k] += v;
+    for (const auto& [k, v] : m_content.combat.talentStats(p.talents)) s[k] += v; // Stage 14
     return s;
 }
 
@@ -529,6 +590,7 @@ void GameServer::setLevel(Player& p, int level)
     const int before = p.level;
     p.level = level;
     if (level != before) p.xp = 0;
+    if (level < before && !p.talents.empty()) p.talents = m_content.combat.validTalents(tier2Of(p), p.talents, level);
     recomputeKnown(p);
     if (addAbilitiesToBar(p.bar, barAbilities(p.known, p.inv, m_content.items)) > 0) p.barSent = false;
     p.statsDirty = true;
@@ -577,6 +639,9 @@ void GameServer::sendCharacterState(Player& p)
     if (m_content.combat.nextChoiceTier(p.cls, p.spec, p.level)) s.flags |= net::kCharCanSpecialize;
     if (m_cfg.devCommands) s.flags |= net::kCharDevCommands;
     if (m_noAggro) s.flags |= net::kCharNoAggro;
+    if (m_cfg.devCommands || (p.respecNpc && respecNear(p))) s.flags |= net::kCharCanRespec;
+    for (const auto& [id, rank] : p.talents) s.talents.push_back({ItemDatabase::hashId(id), static_cast<u8>(std::clamp(rank, 1, 255))});
+    s.respecs = static_cast<u8>(respecsInWindow(p));
     for (const AbilityDef* a : p.known) s.abilities.push_back(ItemDatabase::hashId(a->id));
     for (const auto& [a, until] : p.cooldownUntil)
         if (until > m_now) s.cooldowns.push_back({ItemDatabase::hashId(a->id), static_cast<f32>(until - m_now), static_cast<f32>(a->cooldown)});
@@ -601,6 +666,7 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             const bool fresh = p.cls.empty();
             p.cls = c->id;
             p.spec.clear();
+            p.talents.clear();
             if (!fresh) p.level = std::max(1, m_cfg.startLevel), p.xp = 0;
             setLevel(p, p.level);
             // A first class: its abilities go to the front of the bar.
@@ -633,11 +699,48 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             if (p.level < s->unlockLevel) return fail(a, "Reach level " + std::to_string(s->unlockLevel) + " first");
             if (!m_cfg.devCommands && ((s->tier == 2 && !line.empty()) || (s->tier == 3 && line.size() > 1)))
                 return fail(a, s->tier == 2 ? "You already chose your path" : "You already chose a specialization");
+            if (s->tier == 2 && tier2Of(p) != s->id) p.talents.clear(); // talents belong to a tier 2's tree
             p.spec = s->id;
             setLevel(p, p.level);
             dropUnknownBarAbilities(p); // a Dev change of path takes the old one's abilities away
             saveCharacter(p);
             return done(a, (s->tier == 2 ? "You follow the " : "Specialized as ") + s->name);
+        }
+        case net::ActionKind::TalentLearn: // Stage 14 milestone 2
+        {
+            const std::string id = a.strAt(0);
+            if (const std::string why = cdb.talentBlocker(tier2Of(p), p.talents, p.level, id); !why.empty()) return fail(a, why);
+            const auto t = cdb.talent(id);
+            const int rank = ++p.talents[id];
+            recomputeKnown(p);
+            if (addAbilitiesToBar(p.bar, barAbilities(p.known, p.inv, m_content.items)) > 0) p.barSent = false;
+            p.statsDirty = true;
+            saveCharacter(p);
+            return done(a, t.talent->ranks > 1 ? std::format("{} (rank {} of {})", t.talent->name, rank, t.talent->ranks) : t.talent->name);
+        }
+        case net::ActionKind::TalentReset:
+        {
+            const int what = a.intAt(0, 0);
+            if (what < 0 || what > 2) return fail(a, "Unknown reset");
+            if (!m_cfg.devCommands && !respecNear(p)) return fail(a, "Ask a Guildmaster to reset your training");
+            const auto line = cdb.lineage(p.cls, p.spec);
+            if (what == 0 && p.talents.empty()) return fail(a, "You have no talents to reset");
+            if (what == 1 && line.size() < 2) return fail(a, "You haven't chosen a specialization");
+            if (what == 2 && line.empty()) return fail(a, "You haven't chosen a path");
+            const int inWindow = respecsInWindow(p);
+            const u64 cost = m_content.config.classes.respecCost(what, p.level, inWindow);
+            if (a.intAt(1, -1) >= 0 && static_cast<u64>(a.intAt(1, -1)) != cost) return fail(a, std::format("It costs {} gold now", cost));
+            if (p.gold < cost) return fail(a, std::format("It costs {} gold", cost));
+            if (cost > 0) takeGold(p, cost, "respec");
+            if (inWindow == 0) p.respecs = 0, p.respecSince = static_cast<i64>(std::time(nullptr));
+            ++p.respecs;
+            p.talents.clear();
+            if (what == 1) p.spec = line.front()->id;
+            if (what == 2) p.spec.clear();
+            setLevel(p, p.level); // abilities, stats and the save
+            dropUnknownBarAbilities(p);
+            static constexpr const char* kWhat[] = {"Your talents are reset", "Your talents and specialization are reset", "Your path, specialization and talents are reset"};
+            return done(a, cost > 0 ? std::format("{} for {} gold", kWhat[what], cost) : std::string(kWhat[what]));
         }
         case net::ActionKind::SetLook:
         {
@@ -748,6 +851,7 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             if (!m_cfg.devCommands) return fail(a, "Dev commands are off on this server");
             p.cls.clear();
             p.spec.clear();
+            p.talents.clear();
             p.level = std::max(1, m_cfg.startLevel);
             p.xp = 0;
             recomputeKnown(p);

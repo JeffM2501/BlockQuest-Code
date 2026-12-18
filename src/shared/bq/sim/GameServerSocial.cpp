@@ -578,6 +578,11 @@ void GameServer::tickSocial(double now)
         }
         if (p.friendsDirty) sendFriendsState(p);
         if (p.mailDirty) sendMailState(p);
+        if (p.respecNpc && !respecNear(p)) // walked away from the Guildmaster's resets (Stage 14)
+        {
+            p.respecNpc = 0;
+            p.characterSent = false;
+        }
         if (p.registrar && !registrarNear(p)) // walked away from the charter form
         {
             p.registrar = 0;

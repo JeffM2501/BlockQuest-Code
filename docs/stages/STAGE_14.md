@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestone 1 is done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1 and 2 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -154,12 +154,12 @@ deepest choice, and the tiers above it follow from the data.
 | # | Milestone | Status |
 |---|---|---|
 | 1 | The three-tier tree: tier 2 at 10 and tier 3 at 20, level cap 30, shared kits (`kit`), today's specialisations removed (saved ones cleared at login), protocol v21, the Character window's choices | done |
-| 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | planned |
+| 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | done |
 | 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | planned |
-| 4 | Fighter: the reworked base kit, its three Paths, and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | planned |
-| 5 | Mage: the reworked base kit, the three Schools, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
-| 6 | Healer: the reworked base kit, its three Houses and Elementalists, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
-| 7 | The Rogue's Paths: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
+| 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | planned |
+| 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
+| 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
+| 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
@@ -223,6 +223,58 @@ suite green, and a commit when the project owner asks.
 **Updated tests:** the combat loopback chooses Path of Might at 10 and Mercenary at 20 (refusing a
 tier 3 first, one too early and one under another path), and Whirlwind and the save follow. The
 climbing data test reads the new entries.
+
+## Milestone 2: Talents
+
+**Data:**
+- **`progression` settings:** `talent_from` 10, `talent_every` 1, `talent_row_points` 3.
+- **`talent_trees`:** in `assets/data/classes/talents.json`, one per tier 2 class. A talent has a
+  row, 1-3 ranks, stats per rank, changes to one ability's cost, cooldown and power per rank, and
+  an ability it grants; branches with the same `exclusive` tag lock each other.
+- **Path of Might's tree:** Brawn (damage, Cleave, Charge), Iron (armour, blocks, health, Shield
+  Bash) and Fury (stamina, Cleave's cost, War Cry, the Mercenary's Whirlwind and Rage), five
+  talents each. The other trees come with milestones 4-7, as the plan's rows now say.
+- **The Guildmaster:** gains "I'd like to rethink my training" (the new dialogue action
+  `respec`).
+- **`game.json` `classes`:** the reset costs and their window. The shipped data uses the
+  defaults: 5, 20 and 40 gold × level, doubling within a day.
+
+**Code:**
+- **`CombatDatabase`:**
+  - Trees and their checks.
+  - `talentBlocker`, shared by the server and the window: unknown, not your tree, top rank, no
+    points, the row, exclusive branches.
+  - `validTalents`, `talentStats`, `talentGrants` and `talentMod`.
+- **The server:**
+  - `TalentLearn`.
+  - `TalentReset`, at the Guildmaster within 8 m (or anywhere on a Dev server). It checks the
+    cost the window showed, takes the gold as `respec`, and doubles the cost within the window.
+  - Talent stats are added to the character's, granted abilities to what it knows, and ability
+    changes to every cast: the cost check and payment, the cooldown, and power in `hitWith`.
+  - Changing tier 2, a new class or a level drop re-checks the talents.
+- **Schema v17:** `characters.talents` (JSON with the reset count and window).
+- **Protocol v21:**
+  - `CharacterState` gains the talents, the resets and a can-respec flag.
+  - New actions 179-180.
+  - Action names are checked on decode, so new kinds must be named in `nameOf`.
+- **The Talents tab** in the Character window (`ui/TalentsUi.cpp`): branches, ranks and Learn,
+  with the reason as a tooltip; the resets and their costs at a Guildmaster. The Guildmaster's
+  answer opens it.
+
+**Found:** the first loader iterated `items()` of a temporary JSON object, which was already
+destroyed, so every saved talent was lost. It now keeps the object.
+
+**Tests:** `test_classes`:
+- Points, rows, ranks, exclusive branches, effects, stale sets and bad data, on small data.
+- The shipped settings, Path of Might's tree, reset costs, `game.json` checks and the wire.
+- Over ENet (port 27348), a level 20 Fighter saved with talents:
+  - The talents load.
+  - Learning: the row rule and the top rank.
+  - Resets need the Guildmaster; his dialogue offers them.
+  - 100 gold takes Thick Skin's 9 armour; the next reset costs 200, and a full reset 3 200.
+  - The path is chosen again.
+  - Walking away ends the offer.
+  - After a restart, the talent, the path, the three resets and the gold are as they were.
 
 ## Art for the art agent
 

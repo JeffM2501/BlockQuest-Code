@@ -472,6 +472,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::DevGold:
         case net::ActionKind::DevMarketTick:
         case net::ActionKind::DevEconomy:
+        case net::ActionKind::TalentLearn:
+        case net::ActionKind::TalentReset:
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);

@@ -233,6 +233,9 @@ CREATE TABLE IF NOT EXISTS bazaar_stalls (
 );
 CREATE INDEX IF NOT EXISTS bazaar_stalls_renter ON bazaar_stalls(renter);
 )SQL";
+constexpr const char* kSchemaV17 = R"SQL(
+ALTER TABLE characters ADD COLUMN talents TEXT NOT NULL DEFAULT '';
+)SQL";
 constexpr const char* kSchemaV13Members = R"SQL(
 ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
@@ -467,6 +470,14 @@ bool migrate(Database& db)
     if (v < 14 && !db.exec(kSchemaV14)) return false; // Stage 13: pawn shop resale shelves
     if (v < 15 && !db.exec(kSchemaV15)) return false; // Stage 13: the player market
     if (v < 16 && !db.exec(kSchemaV16)) return false; // Stage 13: Bazaar stalls
+    if (v < 17) // Stage 14: talents (the column only if missing, as for v11)
+    {
+        bool has = false;
+        auto cols = db.prepare("PRAGMA table_info(characters);");
+        while (cols.step())
+            if (cols.getText(1) == "talents") has = true;
+        if (!has && !db.exec(kSchemaV17)) return false;
+    }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -503,7 +514,7 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
 {
     auto s = db.prepare(
         "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests, bank_tabs, "
-        "has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited FROM characters WHERE account = ?1;");
+        "has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents FROM characters WHERE account = ?1;");
     s.bind(1, accountKey);
     if (!s.step()) return std::nullopt;
     CharacterRecord c;
@@ -530,6 +541,7 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     c.recallReadyAt = s.getInt(20);
     c.explored = s.getBlob(21);
     c.townsVisited = s.getText(22);
+    c.talentsJson = s.getText(23);
 
     auto inv = db.prepare(
         "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM inventory WHERE account = ?1 ORDER BY slot;");
@@ -582,11 +594,11 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     if (!t.active()) return false;
     auto up = db.prepare(
         "INSERT INTO characters (account, class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, "
-        "inventory_saved, saved_at, look, quests, bank_tabs, has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25) "
+        "inventory_saved, saved_at, look, quests, bank_tabs, has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26) "
         "ON CONFLICT(account) DO UPDATE SET class = ?2, spec = ?3, level = ?4, xp = ?5, gold = ?6, has_pos = ?7, x = ?8, "
         "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16, bank_tabs = ?17, "
-        "has_bind = ?18, bind_x = ?19, bind_y = ?20, bind_z = ?21, bind_name = ?22, recall_ready_at = ?23, explored = ?24, towns_visited = ?25;");
+        "has_bind = ?18, bind_x = ?19, bind_y = ?20, bind_z = ?21, bind_name = ?22, recall_ready_at = ?23, explored = ?24, towns_visited = ?25, talents = ?26;");
     auto clear = db.prepare("DELETE FROM inventory WHERE account = ?1;");
     auto clearSkills = db.prepare("DELETE FROM character_skills WHERE account = ?1;");
     auto addSkill = db.prepare("INSERT INTO character_skills (account, skill, xp) VALUES (?1, ?2, ?3);");
@@ -614,7 +626,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
         up.bind(17, static_cast<i64>(c.bankTabs));
         up.bind(18, static_cast<i64>(c.hasBind ? 1 : 0)).bind(19, static_cast<double>(c.bindX)).bind(20, static_cast<double>(c.bindY));
         up.bind(21, static_cast<double>(c.bindZ)).bind(22, c.bindName).bind(23, c.recallReadyAt);
-        up.bind(24, std::span<const u8>(c.explored)).bind(25, c.townsVisited);
+        up.bind(24, std::span<const u8>(c.explored)).bind(25, c.townsVisited).bind(26, c.talentsJson);
         if (!up.run()) return false;
         clearSkills.reset();
         clearSkills.bind(1, key);

@@ -369,6 +369,13 @@ private:
         int level = 1;
         u32 xp = 0;
         std::vector<const AbilityDef*> known;
+        // Talents (Stage 14 milestone 2): learned ranks, what they do to abilities, resets in the
+        // current window (its start, unix seconds), and the Guildmaster offering resets (0: none).
+        TalentRanks talents;
+        std::unordered_map<const AbilityDef*, AbilityTalentMod> talentMods;
+        int respecs = 0;
+        i64 respecSince = 0;
+        net::NetId respecNpc = 0;
         std::unordered_map<const AbilityDef*, double> cooldownUntil;
         double gcdUntil = 0.0;
         bool characterSent = false;   // CharacterState goes out on the first sync and after changes
@@ -802,6 +809,10 @@ private:
     void loadWorld();                          // region files, timers and props from the last run                         // dirty region columns, timers and props -> I/O thread
     void recomputeKnown(Player& p);
     void dropUnknownBarAbilities(Player& p); // Stage 14: bar abilities the character no longer has
+    std::string tier2Of(const Player& p) const; // the chosen tier 2 class ("" none)
+    bool respecNear(const Player& p) const;     // the Guildmaster offering resets is still close
+    int respecsInWindow(const Player& p) const;
+    AbilityTalentMod talentModOf(net::NetId caster, const AbilityDef& a) const; // 1s for creatures
     StatMap baseStatsFor(const Player& p) const; // game.json base + class / specialization at level
     void grantXp(Player& p, u32 xp);
     void setLevel(Player& p, int level);

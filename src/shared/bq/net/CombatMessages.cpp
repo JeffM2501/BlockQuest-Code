@@ -269,6 +269,14 @@ Packet encode(const CharacterState& m)
     }
     w.f32v(m.globalCooldown);
     w.u64v(m.gold);
+    const size_t nt = std::min<size_t>(m.talents.size(), 64);
+    w.u8v(static_cast<u8>(nt));
+    for (size_t i = 0; i < nt; ++i)
+    {
+        w.u32v(m.talents[i].talent);
+        w.u8v(m.talents[i].rank);
+    }
+    w.u8v(m.respecs);
     return p;
 }
 
@@ -299,6 +307,16 @@ std::optional<CharacterState> decodeCharacterState(std::span<const u8> p)
     }
     m.globalCooldown = r->f32v();
     m.gold = r->u64v();
+    const u8 nt = r->u8v();
+    if (nt > 64) return std::nullopt;
+    m.talents.resize(nt);
+    for (auto& t : m.talents)
+    {
+        t.talent = r->u32v();
+        t.rank = r->u8v();
+        if (t.rank == 0) return std::nullopt;
+    }
+    m.respecs = r->u8v();
     if (!finished(*r) || m.level == 0 || !finite(m.globalCooldown)) return std::nullopt;
     return m;
 }

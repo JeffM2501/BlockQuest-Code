@@ -165,6 +165,9 @@ enum class ActionKind : u8
     ConsignClose = 176,
     DevMarketTick = 177, // Dev: the NPC market runs once now (milestone 10; /market tick)
     DevEconomy = 178,    // Dev: gold made and sunk, as system chat lines (milestone 11; /economy)
+    // Stage 14 milestone 2: talents (docs/CLASSES_AND_ABILITIES.md#talents).
+    TalentLearn = 179,   // strs: talent id: one more rank (v21)
+    TalentReset = 180,   // ints: what (0 talents, 1 talents and the tier 3 choice, 2 everything from tier 2), the gold you saw: at the Guildmaster offering resets (Dev: anywhere) (v21)
 };
 const char* nameOf(ActionKind k);
 

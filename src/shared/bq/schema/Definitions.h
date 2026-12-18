@@ -144,6 +144,18 @@ struct GameConfig
             CompanyRankPerms{true, true, true, true, true, false, -1, -1}, CompanyRankPerms{false, false, false, false, false, false, 200, 5},
             CompanyRankPerms{}};
     } companies;
+    // Resets at a Guildmaster (game.json "classes"; Stage 14 milestone 2,
+    // docs/CLASSES_AND_ABILITIES.md#talents): gold × level for talents only, for talents and the
+    // tier 3 choice, or for everything from tier 2. Each reset within respec_window seconds of the
+    // first doubles the next.
+    struct ClassesConfig
+    {
+        u64 respecTalents = 5;   // 0..100000 gold a level
+        u64 respecSpec = 20;     // 0..100000
+        u64 respecAll = 40;      // 0..100000
+        i64 respecWindow = 86400; // 0..2592000 s (0: never doubles)
+        u64 respecCost(int kind, int level, int resetsInWindow) const; // kind 0 talents, 1 + tier 3, 2 all
+    } classes;
     // The player market (game.json "market"; Stage 13, docs/SOCIAL.md#the-market). A Broker
     // listing costs fee_per_day of its price for each day it runs (at least fee_min), not refunded;
     // a sale pays the seller the price less cut. Listings run 1, 3 or 7 days.

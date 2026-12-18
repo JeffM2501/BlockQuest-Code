@@ -61,6 +61,7 @@ the game from loading, with the dialogue's id in the message. No files is fine.
 | `"shop"` | ends the conversation and opens its shop ("They have nothing to sell" if it isn't a vendor) |
 | `"charter"` | Stage 12: ends the conversation and opens the company charter form; refused ("You already belong to ...") for a member of a company ([SOCIAL.md](SOCIAL.md#companies)) |
 | `"hall"` | Stage 12: ends the conversation and opens the speaker's company hall ledger (the Hall Clerk; [SOCIAL.md](SOCIAL.md#company-halls)) |
+| `"respec"` | Stage 14: ends the conversation and opens the Character window's Talents tab with resets for gold while the player stays within 8 m (the Guildmaster; [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#talents)) |
 | `{"accept_quest": id}` | gives the player the quest, with the usual checks (level, prerequisites, standing, the log's limit); refused, the player stays on the node and hears why |
 | `{"script": key}` | fires `OnDialogueAction {player, npc, creature, dialogue, node, key}` for Lua ([SCRIPTING.md](SCRIPTING.md#events)) |
 

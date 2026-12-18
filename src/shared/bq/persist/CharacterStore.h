@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 16; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls
+inline constexpr int kGameSchemaVersion = 17; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents
 
 struct AccountRecord
 {
@@ -41,6 +41,7 @@ struct CharacterRecord
     std::string actionBar;              // ActionBar JSON (ActionBar.h); empty: build a default bar
     std::string lookJson;               // v3: AppearanceCatalog::serializeLookJson(); empty = default
     std::string questsJson;             // v4: QuestLog::toJson(); empty = no quests yet
+    std::string talentsJson;            // v17: {"t": {talent: rank}, "resets": n, "since": unix}; empty = none
     bool inventorySaved = false;        // false: imported from a Stage 4 file, give the starter kit
     int bankTabs = kBankStartTabs;      // v5
     bool hasBind = false;               // v6: false = respawn at the world spawn

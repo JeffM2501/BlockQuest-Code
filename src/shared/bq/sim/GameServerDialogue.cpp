@@ -171,6 +171,13 @@ net::ActionResult GameServer::runDialogueChoose(Player& p, const net::PlayerActi
                 const std::string why = openHall(p, npc);
                 return why.empty() ? done(a) : fail(a, why);
             }
+            case DialogueActionKind::Respec: // Stage 14 milestone 2: the talents, with resets here
+            {
+                closeDialogue(p);
+                p.respecNpc = npc;
+                p.characterSent = false;
+                return done(a);
+            }
             case DialogueActionKind::Script:
                 m_events.emit(GameEvent::OnDialogueAction, {{"player", static_cast<double>(p.id)}, {"npc", static_cast<double>(npc)}, {"creature", creature}, {"dialogue", dialogueId}, {"node", nodeId}, {"key", act.arg}});
                 break;

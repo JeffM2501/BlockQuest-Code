@@ -53,6 +53,45 @@ for the database). Dev servers (`--dev-commands`) allow
 changing class and specialization, setting the level and resetting; `--start-level N` sets new
 characters' level.
 
+## Talents
+
+Stage 14 milestone 2. From level 10 (`progression.talent_from`) every level
+(`talent_every`) gives a **talent point**: 21 at level 30. Points are spent in the tree of the
+character's tier 2 class (its Path, House or School), in `assets/data/classes/talents.json`.
+
+- **A tree** has 1-6 branches. Each branch has talents in rows 1-5, each with 1-3 ranks; a rank
+  costs a point.
+- **Rows:** row r of a branch opens once (r - 1) × 3 points (`talent_row_points`) are in that
+  branch.
+- **Exclusive branches:** branches sharing an `exclusive` tag lock each other once one has a
+  point. A Mage's second school (milestone 5) works this way.
+- **What a rank does:**
+  - `stats` add to the character's.
+  - `ability` with `cost`, `cooldown` and `power` changes one ability (-0.15 = 15% less a rank;
+    cost and cooldown apply when it's cast, power to its damage or healing).
+  - `grants` teaches an ability at the first rank.
+- **The Talents tab** (Character window, P) shows the tree, the points, and Learn on each talent
+  (greyed, with the reason as a tooltip, when it can't be learned). The server and the window
+  share `CombatDatabase::talentBlocker`.
+- **Saving:** talents are saved (`characters.talents`, schema v17). At login, a set that no longer
+  fits (the tree changed, too many points for the level) is emptied: the points come back. A Dev
+  change of tier 2, a new class or a Dev level drop does the same.
+- **Shipped trees:** Path of Might (the Fighter) has Brawn, Iron and Fury, five talents each. The
+  other trees come with their classes' milestones.
+
+**Resets at the Guildmaster:** "I'd like to rethink my training" (the dialogue's `respec` action)
+opens the Talents tab with three resets while you stay within 8 m (Dev servers: anywhere):
+
+| Reset | Cost (game.json `classes`) |
+|---|---|
+| Talents | `respec_talents` 5 gold × level |
+| Talents and the tier 3 choice (back to your path) | `respec_spec` 20 gold × level |
+| Path, specialization and talents | `respec_all` 40 gold × level |
+
+Each reset within a day (`respec_window`, seconds) of the first doubles the next. The gold goes to
+the ledger as `respec` ([SOCIAL.md](SOCIAL.md#gold-in-and-out)). The window sends the cost it
+showed, and the server refuses if it changed ("It costs 200 gold now").
+
 ## How an ability goes off
 
 The server validates every cast (ADR-0017, `GameServer::castBlocker`): the caster is alive, not

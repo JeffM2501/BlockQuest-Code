@@ -310,6 +310,29 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 }
             }
         }
+        if (j.contains("classes")) // Stage 14: resets at a Guildmaster
+        {
+            const auto& cj = j["classes"];
+            auto& m = c.classes;
+            if (!cj.is_object())
+            {
+                if (error) *error = "game.json: classes must be an object";
+                return std::nullopt;
+            }
+            const long long t = cj.value("respec_talents", static_cast<long long>(m.respecTalents));
+            const long long s = cj.value("respec_spec", static_cast<long long>(m.respecSpec));
+            const long long a = cj.value("respec_all", static_cast<long long>(m.respecAll));
+            const long long w = cj.value("respec_window", static_cast<long long>(m.respecWindow));
+            if (t < 0 || t > 100000 || s < 0 || s > 100000 || a < 0 || a > 100000 || w < 0 || w > 2592000)
+            {
+                if (error) *error = "game.json: classes.respec_talents, respec_spec and respec_all must be 0..100000, respec_window 0..2592000";
+                return std::nullopt;
+            }
+            m.respecTalents = static_cast<u64>(t);
+            m.respecSpec = static_cast<u64>(s);
+            m.respecAll = static_cast<u64>(a);
+            m.respecWindow = static_cast<i64>(w);
+        }
         if (j.contains("market")) // Stage 13: the player market
         {
             const auto& mj = j["market"];
@@ -747,6 +770,14 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
             res.errors.push_back(std::string("block has a field of the wrong type: ") + e.what());
         }
     return res;
+}
+
+u64 GameConfig::ClassesConfig::respecCost(int kind, int level, int resetsInWindow) const
+{
+    const u64 per = kind <= 0 ? respecTalents : kind == 1 ? respecSpec :
+                                                            respecAll;
+    const int doublings = std::clamp(resetsInWindow, 0, 20);
+    return per * static_cast<u64>(std::max(1, level)) << doublings;
 }
 
 } // namespace bq

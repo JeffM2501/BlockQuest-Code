@@ -166,7 +166,7 @@ std::string GameServer::castBlocker(Player& p, const AbilityDef& a) const
         if (a.weapon == "shield") return a.name + " needs a shield";
         return a.name + " needs a " + a.weapon + (a.weapon == "melee" ? " weapon" : "");
     }
-    if (c->vitals.resource(a.resource) + 1e-9 < a.cost) return std::string("Not enough ") + resourceName(a.resource);
+    if (c->vitals.resource(a.resource) + 1e-9 < a.cost * talentModOf(p.id, a).cost) return std::string("Not enough ") + resourceName(a.resource);
     if (m_scripts && !a.script.empty() && m_scripts->hasHook(a.script, "canCast"))
     {
         const script::ScriptTable ctx{{"player", static_cast<double>(p.id)}, {"ability", a.id}};
@@ -252,8 +252,9 @@ void GameServer::beginAbility(Caster& cs, const AbilityDef& a, const net::CastRe
     if (a.channel > 0.0)
     {
         // Channels pay and start their cooldown up front, then tick until they end or break.
-        if (cs.player) c.vitals.spend(a.resource, a.cost);
-        if (a.cooldown > 0.0) cs.cooldowns()[&a] = m_now + a.cooldown;
+        const AbilityTalentMod mod = talentModOf(cs.id, a); // Stage 14: talents
+        if (cs.player) c.vitals.spend(a.resource, a.cost * mod.cost);
+        if (a.cooldown > 0.0) cs.cooldowns()[&a] = m_now + a.cooldown * mod.cooldown;
         cast = {&a, req, c.position, m_now + a.channel, m_now, true};
         c.castAbility = ItemDatabase::hashId(a.id);
         c.castEnd = cast.end;
@@ -280,8 +281,9 @@ void GameServer::interruptCast(Caster& cs, const std::string& why)
 void GameServer::hitWith(net::NetId casterId, const AbilityDef& a, net::NetId target)
 {
     HitSpec h;
-    h.power = a.power;
-    h.coeff = a.coeff;
+    const double talentPower = talentModOf(casterId, a).power; // Stage 14: talents
+    h.power = a.power * talentPower;
+    h.coeff = a.coeff * talentPower;
     h.type = a.damageType;
     h.heal = a.heals;
     h.what = ItemDatabase::hashId(a.id);
@@ -337,8 +339,9 @@ void GameServer::executeAbility(Caster& cs, const AbilityDef& a, const net::Cast
     if (!channelTick)
     {
         // Pay, start cooldowns, tell everyone, run onCast.
-        if (cs.player) me.vitals.spend(a.resource, a.cost);
-        double cd = a.cooldown;
+        const AbilityTalentMod mod = talentModOf(cs.id, a); // Stage 14: talents
+        if (cs.player) me.vitals.spend(a.resource, a.cost * mod.cost);
+        double cd = a.cooldown * mod.cooldown;
         if (isBasic(a)) cd = std::max(0.25, cd / std::max(0.2, stat(me.stats, "attack_speed", 1.0)));
         if (cd > 0.0) cs.cooldowns()[&a] = m_now + cd;
         for (const auto& s : a.selfStatuses)
@@ -545,7 +548,7 @@ void GameServer::tickCast(Caster& cs, double now)
         cast = {};
         c->castAbility = 0;
         // Re-check what can change during a cast (resource, a cooldown started by something else).
-        if (cs.player && c->vitals.resource(a.resource) + 1e-9 < a.cost)
+        if (cs.player && c->vitals.resource(a.resource) + 1e-9 < a.cost * talentModOf(cs.id, a).cost)
         {
             sendCastEvent(cs.id, {cs.id, req.ability, net::CastPhase::Interrupt, 0.0f, 0, {}, req.seq, std::string("Not enough ") + resourceName(a.resource)});
             return;

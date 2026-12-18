@@ -14,6 +14,7 @@
 
 #include <glm/vec3.hpp>
 
+#include <map>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -52,6 +53,12 @@ struct ProgressionDef
     int levelCap = 20;
     int specLevel = 10;           // tier 2 (a Path, House, Guild or School) unlocks here
     int spec2Level = 20;          // tier 3 specializations unlock here (Stage 14)
+    // Talents (Stage 14 milestone 2): a point at talent_from and every talent_every levels after;
+    // a branch's row r opens once (r - 1) × talent_row_points are spent in that branch.
+    int talentFrom = 10;
+    int talentEvery = 1;
+    int talentRowPoints = 3;
+    int talentPoints(int level) const; // points a character of this level has
     double globalCooldown = 1.0;  // seconds
     std::vector<u32> xpToNext;    // XP needed to go from level i+1 to i+2 (size levelCap - 1)
     u32 xpFor(int level) const;   // XP needed to leave `level` (0 at the cap)
@@ -70,6 +77,42 @@ struct ClassDef
     StatMap perLevel;            // added for every level above 1
     struct Grant { int level = 1; std::string ability; };
     std::vector<Grant> abilities;
+};
+
+// Talents (Stage 14 milestone 2, docs/CLASSES_AND_ABILITIES.md#talents). Each tier 2 class owns a
+// tree of branches; a talent has 1-3 ranks, each adding `stats` and changing `ability` by `cost`,
+// `cooldown` and `power` (fractions: -0.1 = 10% less), and may grant an ability at its first rank.
+struct TalentDef
+{
+    std::string id, name, description;
+    int row = 1;                 // 1..5
+    int ranks = 1;               // 1..3
+    StatMap stats;               // per rank
+    std::string ability;         // the ability it changes ("" none)
+    double cost = 0.0, cooldown = 0.0, power = 0.0; // per rank, -0.9..2
+    std::string grants;          // an ability learned at rank 1 ("" none)
+};
+
+struct TalentBranch
+{
+    std::string id, name;
+    std::string exclusive;       // branches sharing a tag: points in one lock the others ("" none)
+    std::vector<TalentDef> talents;
+};
+
+struct TalentTree
+{
+    std::string cls;             // the tier 2 class it belongs to
+    std::vector<TalentBranch> branches;
+};
+
+// Learned talents: id -> rank (1..ranks).
+using TalentRanks = std::map<std::string, int>;
+
+// What a character's talents do to one ability: multipliers, 1 = unchanged.
+struct AbilityTalentMod
+{
+    double cost = 1.0, cooldown = 1.0, power = 1.0;
 };
 
 struct StatusDef
@@ -228,6 +271,29 @@ public:
     // Shared kits (Stage 14): a ClassDef with only stats and abilities, added by the classes naming it.
     const std::vector<ClassDef>& kits() const { return m_kits; }
     const ClassDef* kit(std::string_view id) const;
+    // Talents: a tier 2 class's tree (nullptr: none), and a talent by id with its branch.
+    const std::vector<TalentTree>& talentTrees() const { return m_talentTrees; }
+    const TalentTree* talentTree(std::string_view cls) const;
+    struct TalentRef
+    {
+        const TalentTree* tree = nullptr;
+        const TalentBranch* branch = nullptr;
+        const TalentDef* talent = nullptr;
+    };
+    TalentRef talent(std::string_view id) const;
+    // Why `id` can't take one more rank for a line (its tier 2 is `tier2`) at `level`, given what it
+    // has learned: "" when it can. The server and the Character window share it.
+    std::string talentBlocker(std::string_view tier2, const TalentRanks& learned, int level, std::string_view id) const;
+    // Points spent in all, and in one branch.
+    static int talentSpent(const TalentRanks& learned);
+    static int branchSpent(const TalentBranch& b, const TalentRanks& learned);
+    // Learned talents that still fit the tree of `tier2` and the points at `level`; anything else
+    // (another tree's, ranks past the top, more points than the level has) empties them all.
+    TalentRanks validTalents(std::string_view tier2, const TalentRanks& learned, int level) const;
+    // Stats the talents add, abilities they grant, and what they do to one ability.
+    StatMap talentStats(const TalentRanks& learned) const;
+    std::vector<const AbilityDef*> talentGrants(const TalentRanks& learned) const;
+    AbilityTalentMod talentMod(const TalentRanks& learned, std::string_view ability) const;
     const std::vector<AbilityDef>& abilities() const { return m_abilities; }
     const std::vector<StatusDef>& statuses() const { return m_statuses; }
     const std::vector<CreatureDef>& creatures() const { return m_creatures; }
@@ -251,6 +317,7 @@ private:
     ProgressionDef m_progression;
     std::vector<ClassDef> m_classes;
     std::vector<ClassDef> m_kits;
+    std::vector<TalentTree> m_talentTrees;
     std::vector<AbilityDef> m_abilities;
     std::vector<StatusDef> m_statuses;
     std::vector<CreatureDef> m_creatures;

@@ -276,6 +276,7 @@ private:
     void buildSkillsTab(ui::Node& body); // Stage 10: the character window's Skills tab (ui/CharacterUi.cpp)
     void buildReputationTab(ui::Node& body); // Stage 11: its Reputation tab
     void buildGuildsTab(ui::Node& body);     // Stage 12 milestone 11: its World Guilds tab (ui/GuildsUi.cpp)
+    void buildTalentsTab(ui::Node& body);    // Stage 14 milestone 2: its Talents tab (ui/TalentsUi.cpp)
     void bindDungeonUi();
     void updateDungeonUi(const FrameView& view, double t);
     // The minimap (client/ui/MinimapUi.cpp).

@@ -533,9 +533,10 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
         m_game.showActions = std::find(screens.begin(), screens.end(), "actions") != screens.end();
-        m_uiCache.charTab = name == "skills" ? "skills" : name == "reputation" ? "reputation" :
-            name == "guilds"                                                   ? "guilds" :
-                                                                                 "character"; // Stage 10, 11
+        m_uiCache.charTab = name == "skills" ? "skills" : name == "talents" ? "talents" :
+            name == "reputation"                                            ? "reputation" :
+            name == "guilds"                                                ? "guilds" :
+                                                                              "character"; // Stage 10, 11
         m_uiCache.craftTab = name == "crafting_parts" ? "parts" : "refine";
         if (name == "crafting_addins") m_game.addIns["brew_healing"] = {"ruby"}; // one of two chosen
         else m_game.addIns.clear();

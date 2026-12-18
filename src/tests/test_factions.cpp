@@ -875,13 +875,13 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         CHECK(a.dialogue()->entity == gm);
         CHECK(a.dialogue()->speaker == "Guildmaster");
         CHECK(a.dialogue()->text.find("Wanderer") != std::string::npos);
-        CHECK(a.dialogue()->choices.size() == 4);
+        CHECK(a.dialogue()->choices.size() == 5); // Stage 14 added "I'd like to rethink my training."
         auto r = h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 7});
         CHECK_FALSE(r.ok);
         CHECK(r.message == "You can't say that");
         CHECK_FALSE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(smith), 0}).ok); // not talking to them
         // Stage 12 milestone 11: the world guilds, the Temple, back to the list, and done: the window closes.
-        REQUIRE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 2}).ok);
+        REQUIRE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 3}).ok); // "Tell me about the world guilds."
         REQUIRE(h.pumpUntil(2.0, [&]
         { return says("Four guilds"); }));
         CHECK(a.dialogue()->choices.size() == 5);
@@ -900,7 +900,7 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(gm)}).ok);
         REQUIRE(h.pumpUntil(3.0, [&]
         { return says("made a name"); }));
-        REQUIRE(a.dialogue()->choices.size() == 5);
+        REQUIRE(a.dialogue()->choices.size() == 6); // with Stage 14's "rethink my training"
         r = h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 0});
         CHECK_MESSAGE(r.ok, r.message);
         CHECK(r.message == "Quest accepted: The Guild's Errand");
@@ -910,7 +910,7 @@ TEST_CASE("Dialogue over the network: talk, answers, conditions, actions and wal
         REQUIRE(h.act(a, net::ActionKind::Talk, {static_cast<i32>(gm)}).ok);
         REQUIRE(h.pumpUntil(3.0, [&]
         { return says("made a name"); }));
-        CHECK(a.dialogue()->choices.size() == 4);
+        CHECK(a.dialogue()->choices.size() == 5);
         CHECK(a.dialogue()->choices[0].index == 1);
         CHECK_FALSE(h.act(a, net::ActionKind::DialogueChoose, {static_cast<i32>(gm), 0}).ok); // hidden now: refused
 

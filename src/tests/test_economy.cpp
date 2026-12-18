@@ -1226,7 +1226,7 @@ TEST_CASE("economy: Bazaar stalls' store, terms and messages (Stage 13 milestone
         persist::Database db;
         REQUIRE(db.open(":memory:"));
         REQUIRE(persist::store::migrate(db));
-        CHECK(db.userVersion() == 16);
+        CHECK(db.userVersion() >= 16); // v16 brought the stalls
         persist::MarketChanges ch;
         ch.stalls.push_back({false, {"stall@1,2,3", "Ashford", 1, "alice", "Alice", 1000, 1000 + 86400}});
         ch.stalls.push_back({false, {"stall@9,2,3", "Ashford", 2, "bob", "Bob", 1100, 1100 + 3 * 86400}});

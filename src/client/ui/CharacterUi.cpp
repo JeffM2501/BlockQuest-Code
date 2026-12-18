@@ -27,7 +27,7 @@ void ClientApp::bindCharacterUi()
     {
         if (ui::Node* b = r->find("char.close")) b->onClick = [this]
         { m_game.showCharacter = false; };
-        for (const char* t : {"character", "skills", "reputation", "guilds"}) // Stage 10: tabs (Stage 11: reputation; 12: guilds)
+        for (const char* t : {"character", "talents", "skills", "reputation", "guilds"}) // Stage 10: tabs (Stage 11: reputation; 12: guilds; 14: talents)
             if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->onClick = [this, t]
             { m_uiCache.charTab = t; };
         if (ui::Node* body = r->find("char.body")) body->userText.clear();
@@ -97,7 +97,7 @@ void ClientApp::updateCharacterUi()
             ui::Node& body = *r->find("char.body");
             ui::Node& look = *r->find("char.look");
             const bool skillsTab = m_uiCache.charTab != "character"; // Skills or Reputation: no face preview
-            for (const char* t : {"character", "skills", "reputation", "guilds"})
+            for (const char* t : {"character", "talents", "skills", "reputation", "guilds"})
                 if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->style = m_uiCache.charTab == t ? "tab_active" : "tab";
             if (ui::Node* side = r->find("char.side")) side->visible = !skillsTab;
             // Two columns that scroll past this height, so the window fits the screen: it starts
@@ -111,6 +111,7 @@ void ClientApp::updateCharacterUi()
             {
                 body.maxSize.y = std::clamp(m_ui.logicalSize().y - 280.0f, 180.0f, 640.0f);
                 if (m_uiCache.charTab == "reputation") buildReputationTab(body);
+                else if (m_uiCache.charTab == "talents") buildTalentsTab(body);
                 else if (m_uiCache.charTab == "guilds") buildGuildsTab(body);
                 else buildSkillsTab(body);
             }

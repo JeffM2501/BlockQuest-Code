@@ -14,6 +14,7 @@
 #include <algorithm>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <thread>
 
@@ -189,6 +190,7 @@ struct Harness
         cfg.host.contentHash = content->contentHash;
         cfg.host.tickRate = 20;
         cfg.devCommands = false;
+        cfg.allowDebugSpawn = true; // the Guildmaster in the talent test
         cfg.dataDir = dataDir;
         cfg.vfs = &assets.vfs;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
@@ -282,5 +284,281 @@ TEST_CASE("Classes: a save with a specialization that's gone chooses again (Stag
     h.pumpUntil(0.3, []
     { return false; });
     h.server->shutdown();
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Talents: points, rows, ranks, exclusive branches and what they do (Stage 14 milestone 2)")
+{
+    std::vector<std::string> errors;
+    const auto db = parseClasses(R"({
+        "progression": { "level_cap": 12, "spec_level": 2, "spec2_level": 4, "talent_from": 3, "talent_every": 2, "talent_row_points": 2,
+                         "xp_to_next": [1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1] },
+        "classes": [
+          { "id": "mage", "tier": 1 },
+          { "id": "fire", "tier": 2, "parent": "mage", "unlock_level": 2 },
+          { "id": "frost", "tier": 2, "parent": "mage", "unlock_level": 2 }
+        ],
+        "abilities": [ { "id": "bolt", "kind": "self", "cost": 10, "cooldown": 4 }, { "id": "nova", "kind": "self" } ],
+        "talent_trees": [ { "class": "fire", "branches": [
+          { "id": "heat", "name": "Heat", "talents": [
+            { "id": "t_power", "row": 1, "ranks": 2, "stats": { "spell_power": 3 } },
+            { "id": "t_bolt", "row": 2, "ranks": 2, "ability": "bolt", "cost": -0.25, "cooldown": -0.25, "power": 0.1 } ] },
+          { "id": "ice", "name": "Ice", "exclusive": "second", "talents": [ { "id": "t_nova", "row": 1, "grants": "nova" } ] },
+          { "id": "arcane", "name": "Arcane", "exclusive": "second", "talents": [ { "id": "t_arc", "row": 1, "stats": { "max_mana": 10 } } ] } ] } ]
+    })",
+        errors);
+    REQUIRE_MESSAGE(errors.empty(), (errors.empty() ? std::string() : errors.front()));
+    const auto& prog = db.progression();
+    CHECK(prog.talentPoints(2) == 0);
+    CHECK(prog.talentPoints(3) == 1);
+    CHECK(prog.talentPoints(4) == 1);
+    CHECK(prog.talentPoints(5) == 2);
+    CHECK(prog.talentPoints(11) == 5);
+    REQUIRE(db.talentTree("fire"));
+    CHECK_FALSE(db.talentTree("frost"));
+    CHECK(db.talent("t_bolt").branch->id == "heat");
+
+    TalentRanks t;
+    CHECK(db.talentBlocker("fire", t, 2, "t_power") == "Talents start at level 3");
+    CHECK(db.talentBlocker("frost", t, 11, "t_power") == "That isn't one of your talents");
+    CHECK(db.talentBlocker("fire", t, 11, "nope") == "Unknown talent");
+    CHECK(db.talentBlocker("fire", t, 11, "t_bolt") == "Spend 2 points in Heat first");
+    CHECK(db.talentBlocker("fire", t, 3, "t_power").empty());
+    t["t_power"] = 1;
+    CHECK(db.talentBlocker("fire", t, 3, "t_power") == "No talent points left");
+    t["t_power"] = 2;
+    CHECK(db.talentBlocker("fire", t, 11, "t_power") == "t_power is at its top rank");
+    CHECK(db.talentBlocker("fire", t, 11, "t_bolt").empty());
+    t["t_bolt"] = 2;
+    t["t_nova"] = 1;
+    CHECK(db.talentBlocker("fire", t, 11, "t_arc") == "No talent points left"); // 5 of 5
+    t["t_power"] = 1;
+    CHECK(db.talentBlocker("fire", t, 11, "t_arc") == "You chose Ice: only one of these");
+    t["t_power"] = 2;
+    CHECK(CombatDatabase::talentSpent(t) == 5);
+
+    // Effects: stats per rank, the ability's multipliers, granted abilities.
+    CHECK(db.talentStats(t).at("spell_power") == doctest::Approx(6));
+    const AbilityTalentMod m = db.talentMod(t, "bolt");
+    CHECK(m.cost == doctest::Approx(0.5));
+    CHECK(m.cooldown == doctest::Approx(0.5));
+    CHECK(m.power == doctest::Approx(1.2));
+    CHECK(db.talentMod(t, "nova").cost == doctest::Approx(1.0));
+    REQUIRE(db.talentGrants(t).size() == 1);
+    CHECK(db.talentGrants(t).front()->id == "nova");
+
+    // Stale sets: kept when they still fit, emptied when not (fewer points, another tree, too many ranks).
+    CHECK(db.validTalents("fire", t, 11) == t);
+    CHECK(db.validTalents("fire", t, 9).empty());   // 4 points for 5 spent
+    CHECK(db.validTalents("frost", t, 11).empty());
+    CHECK(db.validTalents("fire", TalentRanks{{"t_power", 3}}, 11).empty());
+    CHECK(db.validTalents("fire", TalentRanks{{"gone", 1}}, 11).empty());
+    CHECK(db.validTalents("fire", TalentRanks{{"t_bolt", 1}}, 11).empty()); // row 2 without row 1
+
+    auto bad = [](const char* trees)
+    {
+        std::vector<std::string> e;
+        parseClasses((std::string(R"({ "progression": { "level_cap": 3, "spec_level": 2, "talent_from": 2, "xp_to_next": [1, 1] }, "classes": [ { "id": "m" }, { "id": "f", "tier": 2, "parent": "m", "unlock_level": 2 } ],
+            "abilities": [ { "id": "bolt", "kind": "self" } ], "talent_trees": )") +
+                         trees + "}")
+                         .c_str(),
+            e);
+        return !e.empty();
+    };
+    CHECK_FALSE(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "m", "branches": [ { "id": "b", "talents": [ { "id": "x" } ] } ] } ])"));       // tier 1
+    CHECK(bad(R"([ { "class": "nope", "branches": [ { "id": "b", "talents": [ { "id": "x" } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "row": 6 } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "ranks": 4 } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "ability": "nope" } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "cost": -0.2 } ] } ] } ])")); // no ability
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "ability": "bolt", "power": 3 } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "grants": "nope" } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "bolt" } ] } ] } ])"));       // an ability's id
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" }, { "id": "x" } ] } ] } ])"));
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" } ] } ] },
+                   { "class": "f", "branches": [ { "id": "c", "talents": [ { "id": "y" } ] } ] } ])"));              // two trees
+}
+
+TEST_CASE("Talents: the shipped settings, Path of Might's tree, reset costs and the wire (Stage 14 milestone 2)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    CHECK(db.progression().talentPoints(9) == 0);
+    CHECK(db.progression().talentPoints(10) == 1);
+    CHECK(db.progression().talentPoints(30) == 21);
+    const TalentTree* might = db.talentTree("fighter_might");
+    REQUIRE(might);
+    CHECK(might->branches.size() == 3);
+    for (const auto& b : might->branches)
+    {
+        CHECK(b.talents.size() == 5);
+        for (int row = 1; row <= 5; ++row)
+            CHECK(std::count_if(b.talents.begin(), b.talents.end(), [&](const TalentDef& d)
+            { return d.row == row; }) == 1);
+    }
+
+    // game.json "classes": gold × level, doubling for each reset in the window.
+    const auto& rc = content->config.classes;
+    CHECK(rc.respecCost(0, 20, 0) == 100u);
+    CHECK(rc.respecCost(1, 20, 0) == 400u);
+    CHECK(rc.respecCost(2, 30, 0) == 1200u);
+    CHECK(rc.respecCost(0, 20, 2) == 400u);
+    CHECK(parseGameConfig(R"({"classes":{"respec_talents":7}})")->classes.respecTalents == 7u);
+    CHECK_FALSE(parseGameConfig(R"({"classes":{"respec_all":-1}})"));
+    CHECK_FALSE(parseGameConfig(R"({"classes":5})"));
+
+    // CharacterState carries the talents and resets (v21).
+    net::CharacterState s;
+    s.cls = 1;
+    s.level = 20;
+    s.flags = net::kCharCanRespec;
+    s.talents = {{ItemDatabase::hashId("might_hardy"), 3}, {7, 1}};
+    s.respecs = 2;
+    const auto back = net::decodeCharacterState(net::encode(s));
+    REQUIRE(back);
+    REQUIRE(back->talents.size() == 2);
+    CHECK(back->talents[0].talent == ItemDatabase::hashId("might_hardy"));
+    CHECK(back->talents[0].rank == 3);
+    CHECK(back->respecs == 2);
+    CHECK(back->flags == net::kCharCanRespec);
+}
+
+TEST_CASE("Talents over the network: learning, the Guildmaster's resets, doubling costs and a restart (Stage 14 milestone 2, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_talents";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    {
+        // A level 20 Fighter on the Path of Might, with 4 talent points spent (an older save would
+        // have none: this one is written as v17 does).
+        persist::Database db;
+        REQUIRE(db.open(dir / "game.db"));
+        REQUIRE(persist::store::migrate(db));
+        REQUIRE(persist::store::upsertAccount(db, persist::AccountRecord{"ada", "Ada", {}, {}, 0, 0}));
+        persist::CharacterRecord c;
+        c.cls = "fighter";
+        c.spec = "fighter_might";
+        c.level = 20;
+        c.gold = 10000;
+        c.talentsJson = R"({"t": {"might_thick_skin": 3, "might_heavy_hands": 1}})";
+        std::vector<persist::store::SaveRow> rows{{"ada", c, true}};
+        REQUIRE(persist::store::saveCharacters(db, rows));
+    }
+    auto talentsOf = [](const sim::BotClient& b)
+    {
+        std::map<u32, int> out;
+        for (const auto& t : b.character()->talents) out[t.talent] = t.rank;
+        return out;
+    };
+    const u32 thickSkin = ItemDatabase::hashId("might_thick_skin"), heavyHands = ItemDatabase::hashId("might_heavy_hands");
+    {
+        Harness h(27348, dir);
+        auto& b = h.addBot("Ada", 27348);
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return b.character().has_value() && b.gold() == 10000; }));
+        CHECK(talentsOf(b) == std::map<u32, int>{{thickSkin, 3}, {heavyHands, 1}});
+        CHECK((b.character()->flags & net::kCharCanRespec) == 0);
+        auto act = [&](net::ActionKind k, std::vector<i32> ints, std::vector<std::string> strs = {})
+        {
+            const u32 id = b.sendAction(k, std::move(ints), std::move(strs));
+            REQUIRE(h.pumpUntil(5.0, [&]
+            { return b.result(id).has_value(); }));
+            h.pumpUntil(0.15, []
+            { return false; });
+            return *b.result(id);
+        };
+        auto armor = [&]
+        { return h.server->combatantOf(b.entityId())->stats.at("armor"); };
+        const double armorWith = armor();
+
+        // Learning: rows open with points in the branch; ranks stop at the top.
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_cleaving_blows"}).message == "Spend 3 points in Brawn first");
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).message == "Heavy Hands (rank 2 of 3)");
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).ok);
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).message == "Heavy Hands is at its top rank");
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_cleaving_blows"}).ok);
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"pyro_nothing"}).message == "Unknown talent");
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return talentsOf(b).size() == 3; }));
+
+        // Resets need the Guildmaster (this server has no Dev commands).
+        CHECK(act(net::ActionKind::TalentReset, {0, 100}).message == "Ask a Guildmaster to reset your training");
+        const glm::vec3 me = h.server->combatantOf(b.entityId())->position;
+        const net::NetId gm = h.server->spawnCreature("guildmaster_npc", me + glm::vec3(2.0f, 0.0f, 2.0f));
+        REQUIRE(gm);
+        const i32 gmi = static_cast<i32>(gm);
+        auto choose = [&](const char* text)
+        {
+            REQUIRE(h.pumpUntil(3.0, [&]
+            { return b.dialogue().has_value(); }));
+            for (const auto& c : b.dialogue()->choices)
+                if (c.text == text)
+                {
+                    const auto r = act(net::ActionKind::DialogueChoose, {gmi, c.index});
+                    REQUIRE_MESSAGE(r.ok, r.message);
+                    return;
+                }
+            FAIL("no answer '" << text << "'");
+        };
+        REQUIRE(act(net::ActionKind::Talk, {gmi}).ok);
+        choose("I'd like to rethink my training.");
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return b.dialogue().has_value() && b.dialogue()->text.find("for a fee") != std::string::npos; }));
+        choose("Show me my training.");
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return (b.character()->flags & net::kCharCanRespec) != 0; }));
+
+        // Talents only: 5 gold a level; the next within a day costs twice as much.
+        CHECK(act(net::ActionKind::TalentReset, {0, 100}).message == "Your talents are reset for 100 gold");
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return b.character()->talents.empty() && b.gold() == 9900; }));
+        CHECK(armor() == doctest::Approx(armorWith - 9.0)); // Thick Skin's 3 ranks of +3 armour are gone
+        CHECK(b.character()->respecs == 1);
+        CHECK(act(net::ActionKind::TalentReset, {0, 200}).message == "You have no talents to reset");
+        CHECK(act(net::ActionKind::TalentReset, {1, 800}).message == "You haven't chosen a specialization");
+        REQUIRE(act(net::ActionKind::TalentLearn, {}, {"might_hardy"}).message == "Spend 6 points in Iron first");
+        REQUIRE(act(net::ActionKind::TalentLearn, {}, {"might_thick_skin"}).ok);
+        CHECK(act(net::ActionKind::TalentReset, {0, 100}).message == "It costs 200 gold now");
+        CHECK(act(net::ActionKind::TalentReset, {0, 200}).ok);
+
+        // Everything from the path: 40 gold a level, doubled twice.
+        CHECK(act(net::ActionKind::TalentReset, {2, 3200}).message == "Your path, specialization and talents are reset for 3200 gold");
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return b.character()->spec == 0u && (b.character()->flags & net::kCharCanSpecialize); }));
+        CHECK(b.gold() == 9900 - 200 - 3200);
+        CHECK(act(net::ActionKind::ChooseSpec, {}, {"fighter_might"}).ok);
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_second_breath"}).ok);
+
+        // Walking away ends the offer.
+        h.server->debugTeleport(b.entityId(), me + glm::vec3(30.0f, 0.0f, 0.0f));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return (b.character()->flags & net::kCharCanRespec) == 0; }));
+        for (auto& bot : h.bots) bot->stop();
+        h.pumpUntil(0.3, []
+        { return false; });
+        h.server->shutdown();
+    }
+    {
+        // After a restart: the talent, the path and the resets in the window are as they were.
+        Harness h(27348, dir);
+        auto& b = h.addBot("Ada", 27348);
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return b.character().has_value() && b.gold() > 0; }));
+        CHECK(b.character()->spec == ItemDatabase::hashId("fighter_might"));
+        CHECK(talentsOf(b) == std::map<u32, int>{{ItemDatabase::hashId("might_second_breath"), 1}});
+        CHECK(b.character()->respecs == 3);
+        CHECK(b.gold() == 6500);
+        for (auto& bot : h.bots) bot->stop();
+        h.pumpUntil(0.3, []
+        { return false; });
+        h.server->shutdown();
+    }
     std::filesystem::remove_all(dir, ec);
 }

@@ -73,6 +73,13 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                     sfx("player.levelup");
                     if (const VfxAnchor* a = vfxAnchor(me)) playVfx("player.levelup", a->feet);
                 }
+                // Stage 14: a Guildmaster's "rethink my training" opens the Talents tab.
+                const bool respec = (c->flags & net::kCharCanRespec) && !(c->flags & net::kCharDevCommands);
+                if (respec && !(m_game.character && (m_game.character->flags & net::kCharCanRespec)))
+                {
+                    m_game.showCharacter = true;
+                    m_uiCache.charTab = "talents";
+                }
                 m_game.character = *c;
                 for (const auto& cd : c->cooldowns) m_game.cooldowns[cd.ability] = {now + cd.remaining, cd.total};
                 if (c->globalCooldown > 0.0f) m_game.gcdUntil = now + c->globalCooldown;

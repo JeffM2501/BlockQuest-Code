@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <format>
 #include <set>
 
 namespace bq
@@ -138,6 +139,9 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             m_progression.levelCap = p.value("level_cap", m_progression.levelCap);
             m_progression.specLevel = p.value("spec_level", m_progression.specLevel);
             m_progression.spec2Level = p.value("spec2_level", m_progression.spec2Level);
+            m_progression.talentFrom = p.value("talent_from", m_progression.talentFrom);
+            m_progression.talentEvery = p.value("talent_every", m_progression.talentEvery);
+            m_progression.talentRowPoints = p.value("talent_row_points", m_progression.talentRowPoints);
             m_progression.globalCooldown = p.value("global_cooldown", m_progression.globalCooldown);
             m_progression.xpToNext.clear();
             for (const auto& x : p.value("xp_to_next", json::array())) m_progression.xpToNext.push_back(x.get<u32>());
@@ -178,6 +182,36 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             for (const auto& g : k.value("abilities", json::array()))
                 d.abilities.push_back({g.value("level", 1), g.at("ability").get<std::string>()});
             m_kits.push_back(std::move(d));
+        }
+        for (const auto& t : j.value("talent_trees", json::array())) // Stage 14 milestone 2
+        {
+            TalentTree tree;
+            tree.cls = t.at("class").get<std::string>();
+            for (const auto& b : t.value("branches", json::array()))
+            {
+                TalentBranch br;
+                br.id = b.at("id").get<std::string>();
+                br.name = b.value("name", br.id);
+                br.exclusive = b.value("exclusive", std::string());
+                for (const auto& x : b.value("talents", json::array()))
+                {
+                    TalentDef d;
+                    d.id = x.at("id").get<std::string>();
+                    d.name = x.value("name", d.id);
+                    d.description = x.value("description", std::string());
+                    d.row = x.value("row", 1);
+                    d.ranks = x.value("ranks", 1);
+                    d.stats = stats(x, "stats");
+                    d.ability = x.value("ability", std::string());
+                    d.cost = x.value("cost", 0.0);
+                    d.cooldown = x.value("cooldown", 0.0);
+                    d.power = x.value("power", 0.0);
+                    d.grants = x.value("grants", std::string());
+                    br.talents.push_back(std::move(d));
+                }
+                tree.branches.push_back(std::move(br));
+            }
+            m_talentTrees.push_back(std::move(tree));
         }
         for (const auto& s : j.value("statuses", json::array()))
         {
@@ -503,6 +537,39 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
             if (g.level < 1 || g.level > p.levelCap) errors.push_back("class " + c.id + ": ability level out of range");
         }
     }
+    if (!m_talentTrees.empty() && (p.talentFrom < 1 || p.talentFrom > p.levelCap)) errors.push_back("progression: talent_from must be 1..level_cap");
+    if (p.talentEvery < 1 || p.talentEvery > 10) errors.push_back("progression: talent_every must be 1..10");
+    if (p.talentRowPoints < 0 || p.talentRowPoints > 10) errors.push_back("progression: talent_row_points must be 0..10");
+    {
+        std::set<std::string> trees, talents;
+        for (const auto& t : m_talentTrees)
+        {
+            const std::string where = "talent tree " + t.cls;
+            const ClassDef* c = cls(t.cls);
+            if (!c) errors.push_back(where + ": unknown class");
+            else if (c->tier != 2) errors.push_back(where + ": talent trees belong to tier 2 classes");
+            if (!trees.insert(t.cls).second) errors.push_back(where + ": one tree per class");
+            if (t.branches.empty() || t.branches.size() > 6) errors.push_back(where + ": 1 to 6 branches");
+            std::set<std::string> branches;
+            for (const auto& b : t.branches)
+            {
+                if (!branches.insert(b.id).second) errors.push_back(where + ": duplicate branch '" + b.id + "'");
+                if (b.talents.empty() || b.talents.size() > 12) errors.push_back(where + ": branch " + b.id + " needs 1 to 12 talents");
+                for (const auto& d : b.talents)
+                {
+                    const std::string tw = "talent " + d.id;
+                    if (!talents.insert(d.id).second || cls(d.id) || ability(d.id)) errors.push_back(tw + ": duplicate id");
+                    if (d.row < 1 || d.row > 5) errors.push_back(tw + ": row must be 1..5");
+                    if (d.ranks < 1 || d.ranks > 3) errors.push_back(tw + ": ranks must be 1..3");
+                    for (double v : {d.cost, d.cooldown, d.power})
+                        if (v < -0.9 || v > 2.0) errors.push_back(tw + ": cost, cooldown and power must be -0.9..2 a rank");
+                    if (!d.ability.empty() && !ability(d.ability)) errors.push_back(tw + ": unknown ability '" + d.ability + "'");
+                    if (d.ability.empty() && (d.cost != 0.0 || d.cooldown != 0.0 || d.power != 0.0)) errors.push_back(tw + ": cost, cooldown and power need an ability");
+                    if (!d.grants.empty() && !ability(d.grants)) errors.push_back(tw + ": unknown ability '" + d.grants + "' to grant");
+                }
+            }
+        }
+    }
     for (const auto& k : m_kits)
         for (const auto& g : k.abilities)
         {
@@ -562,6 +629,117 @@ void CombatDatabase::index()
 
 const ClassDef* CombatDatabase::cls(std::string_view id) const { return findById(m_classes, id); }
 const ClassDef* CombatDatabase::kit(std::string_view id) const { return findById(m_kits, id); }
+
+int ProgressionDef::talentPoints(int level) const
+{
+    if (level < talentFrom) return 0;
+    return (level - talentFrom) / std::max(1, talentEvery) + 1;
+}
+
+const TalentTree* CombatDatabase::talentTree(std::string_view c) const
+{
+    for (const auto& t : m_talentTrees)
+        if (t.cls == c) return &t;
+    return nullptr;
+}
+
+CombatDatabase::TalentRef CombatDatabase::talent(std::string_view id) const
+{
+    for (const auto& t : m_talentTrees)
+        for (const auto& b : t.branches)
+            for (const auto& d : b.talents)
+                if (d.id == id) return {&t, &b, &d};
+    return {};
+}
+
+int CombatDatabase::talentSpent(const TalentRanks& learned)
+{
+    int n = 0;
+    for (const auto& [_, r] : learned) n += r;
+    return n;
+}
+
+int CombatDatabase::branchSpent(const TalentBranch& b, const TalentRanks& learned)
+{
+    int n = 0;
+    for (const auto& d : b.talents)
+        if (auto it = learned.find(d.id); it != learned.end()) n += it->second;
+    return n;
+}
+
+std::string CombatDatabase::talentBlocker(std::string_view tier2, const TalentRanks& learned, int level, std::string_view id) const
+{
+    const TalentRef r = talent(id);
+    if (!r.talent) return "Unknown talent";
+    if (tier2.empty() || r.tree->cls != tier2) return "That isn't one of your talents";
+    const auto it = learned.find(r.talent->id);
+    const int rank = it == learned.end() ? 0 : it->second;
+    if (rank >= r.talent->ranks) return r.talent->name + " is at its top rank";
+    if (talentSpent(learned) >= m_progression.talentPoints(level))
+        return level < m_progression.talentFrom ? std::format("Talents start at level {}", m_progression.talentFrom) : std::string("No talent points left");
+    const int need = (r.talent->row - 1) * m_progression.talentRowPoints;
+    if (branchSpent(*r.branch, learned) < need) return std::format("Spend {} points in {} first", need, r.branch->name);
+    if (!r.branch->exclusive.empty())
+        for (const auto& b : r.tree->branches)
+            if (&b != r.branch && b.exclusive == r.branch->exclusive && branchSpent(b, learned) > 0)
+                return std::format("You chose {}: only one of these", b.name);
+    return {};
+}
+
+TalentRanks CombatDatabase::validTalents(std::string_view tier2, const TalentRanks& learned, int level) const
+{
+    // Re-learn rank by rank, lowest rows first: anything the rules refuse means the set is stale.
+    std::vector<std::pair<int, std::string>> order;
+    for (const auto& [id, r] : learned)
+    {
+        const TalentRef t = talent(id);
+        if (!t.talent || r < 1) return {};
+        order.push_back({t.talent->row, id});
+    }
+    std::sort(order.begin(), order.end());
+    TalentRanks out;
+    for (const auto& [_, id] : order)
+        for (int i = 0; i < learned.at(id); ++i)
+        {
+            if (!talentBlocker(tier2, out, level, id).empty()) return {};
+            ++out[id];
+        }
+    return out;
+}
+
+StatMap CombatDatabase::talentStats(const TalentRanks& learned) const
+{
+    StatMap out;
+    for (const auto& [id, r] : learned)
+        if (const TalentRef t = talent(id); t.talent)
+            for (const auto& [k, v] : t.talent->stats) out[k] += v * r;
+    return out;
+}
+
+std::vector<const AbilityDef*> CombatDatabase::talentGrants(const TalentRanks& learned) const
+{
+    std::vector<const AbilityDef*> out;
+    for (const auto& [id, r] : learned)
+        if (const TalentRef t = talent(id); t.talent && r > 0 && !t.talent->grants.empty())
+            if (const AbilityDef* a = ability(t.talent->grants)) out.push_back(a);
+    return out;
+}
+
+AbilityTalentMod CombatDatabase::talentMod(const TalentRanks& learned, std::string_view a) const
+{
+    AbilityTalentMod m;
+    for (const auto& [id, r] : learned)
+        if (const TalentRef t = talent(id); t.talent && t.talent->ability == a)
+        {
+            m.cost += t.talent->cost * r;
+            m.cooldown += t.talent->cooldown * r;
+            m.power += t.talent->power * r;
+        }
+    m.cost = std::max(0.0, m.cost);
+    m.cooldown = std::max(0.1, m.cooldown);
+    m.power = std::max(0.0, m.power);
+    return m;
+}
 const AbilityDef* CombatDatabase::ability(std::string_view id) const { return findById(m_abilities, id); }
 const StatusDef* CombatDatabase::status(std::string_view id) const { return findById(m_statuses, id); }
 const CreatureDef* CombatDatabase::creature(std::string_view id) const { return findById(m_creatures, id); }
