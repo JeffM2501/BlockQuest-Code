@@ -299,6 +299,9 @@ private:
     void bindBazaarUi(); // Stage 13 milestone 7: the Bazaar window, at a Steward or a stall (ui/BazaarUi.cpp)
     void updateBazaarUi();
     void closeBazaarWindow();
+    void bindConsignUi(); // milestone 9: the Consigner's window (ui/ConsignUi.cpp)
+    void updateConsignUi();
+    void closeConsignWindow();
     void bindMailWindow(); // Stage 12: the mail window at a mailbox (ui/MailUi.cpp)
     void updateMailWindow();
     void openMailbox(const glm::ivec3& cell);
@@ -637,6 +640,12 @@ private:
         } broker;
         std::optional<net::BazaarState> bazaar; // milestone 7: the open Bazaar window (ui/BazaarUi.cpp)
         std::vector<net::StallShow::Stall> stallShow; // milestone 8: the rented stalls near you (ClientSigns.cpp)
+        std::optional<net::ConsignState> consign;     // milestone 9: the open Consigner window (ui/ConsignUi.cpp)
+        struct ConsignUi
+        {
+            int tab = 0;        // 0 For Sale, 1 Your Goods
+            int leaveSlot = -1; // the bag slot picked to leave
+        } consignUi;
         struct BazaarUi
         {
             int days = 1;       // to rent or renew for

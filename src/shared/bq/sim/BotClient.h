@@ -130,6 +130,7 @@ public:
     const std::optional<net::MarketState>& market() const { return m_market; } // Stage 13: the last MarketState
     const std::optional<net::BazaarState>& bazaar() const { return m_bazaar; } // and the last BazaarState
     const std::optional<net::StallShow>& stallShow() const { return m_stallShow; } // the last StallShow (milestone 8)
+    const std::optional<net::ConsignState>& consign() const { return m_consign; } // the last ConsignState (milestone 9)
     const std::optional<net::BankState>& bank() const { return m_bank; } // while the bank window is open
     const std::optional<net::CaravanState>& caravan() const { return m_caravan; } // while the travel window is open
     const SkillSet& skills() const { return m_skills; } // total XP per skill (SkillState)
@@ -236,6 +237,7 @@ private:
     std::optional<net::MarketState> m_market;
     std::optional<net::BazaarState> m_bazaar;
     std::optional<net::StallShow> m_stallShow;
+    std::optional<net::ConsignState> m_consign;
     std::optional<net::BankState> m_bank;
     std::optional<net::CaravanState> m_caravan;
     SkillSet m_skills;

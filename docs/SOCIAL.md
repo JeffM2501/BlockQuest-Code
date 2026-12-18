@@ -636,6 +636,30 @@ but don't sell them.
   with the time the stall's rent has left. They can't be bought there ("Buy it at Stall 2,
   Ashford"). They are not in My Listings, and don't count against the 20-listing limit.
 
+### Consignment
+
+Stage 13 milestone 9. Every Bazaar has a **Consigner** (`consigner`, in the Steward's booth,
+`stall_steward`): leave goods with it and it sells them to whoever comes by, with nothing paid up
+front and no stall to rent. It is local to its town, like a stall.
+
+- **Leaving goods:** from your bag, with a price for the lot (1 to `max_price`). Free. At most 10
+  things per character with one town's Consigner (`game.json` `market.consign_max`).
+- **Buying:** at that town's Consigner, the price you saw. The goods go to your bag (or by mail),
+  and the seller gets the price less 15% (`consign_cut`, rounded down) by mail from The
+  Consigner, with a chat line if online. You can't buy your own. Two buyers: the first wins.
+  Sales count in the price history.
+- **Taking back:** at the same town's Consigner, to the bag (or by mail when it's full).
+- **Unsold** after 7 days (`consign_days`), goods come back by mail ("Unsold: Hide x4" from The
+  Consigner), in the market's 10-second sweep.
+- **At a Broker:** a search finds consigned goods, marked "at the Consigner, Ashford", to buy
+  there; Cancel on one says to take it back from the Consigner. They aren't in My Listings and
+  don't count against the Broker's limit.
+- **Saving:** consigned goods are market listings on channel 2 with the place
+  `consign@<town>`, saved like the rest (no schema change).
+- **The window** (`ui/ConsignUi.cpp`, `assets/ui/screens/consign.json`): **For Sale**, everything
+  left here, cheapest each first, 50 a page, with Buy; **Your Goods**, yours here with Take back,
+  and leaving more from the bag. Esc, the close button or walking 7 m away closes it.
+
 ## Duels
 
 1. `/duel name` (within 30 m, overworld only) or the Player panel's **Duel** button.
@@ -665,6 +689,12 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 9, consignment): the `game.json` terms and refusals, the
+`consign` flag, `ConsignState` round trips and garbage; over ENet (port 27341) a Consigner with no
+Bazaar, leaving goods and its refusals, the 10-thing limit, Broker search and its refusals,
+buying with the cut by mail, another town's Consigner, taking back, and unsold goods by mail.
+`test_towns.cpp`: a Consigner in walled towns and cities, none elsewhere.
 
 `test_economy.cpp` (Stage 13 milestone 8, stalls in the world): `StallShow` and a market row's
 `where` round trip, and a stall with no renter is refused; over ENet (port 27340) nothing sent

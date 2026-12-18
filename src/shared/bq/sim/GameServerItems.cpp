@@ -556,6 +556,12 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::StallBuy:
         case net::ActionKind::BazaarClose:
             return runBazaarAction(p, a);
+        case net::ActionKind::ConsignOpen:
+        case net::ActionKind::ConsignLeave:
+        case net::ActionKind::ConsignTake:
+        case net::ActionKind::ConsignBuy:
+        case net::ActionKind::ConsignClose:
+            return runConsignAction(p, a);
         case net::ActionKind::BankOpen:
         case net::ActionKind::BankMove:
         case net::ActionKind::BankBuyTab:

@@ -239,6 +239,11 @@ const char* nameOf(ActionKind k)
         case ActionKind::StallTake: return "stall_take";
         case ActionKind::StallBuy: return "stall_buy";
         case ActionKind::BazaarClose: return "bazaar_close";
+        case ActionKind::ConsignOpen: return "consign_open";
+        case ActionKind::ConsignLeave: return "consign_leave";
+        case ActionKind::ConsignTake: return "consign_take";
+        case ActionKind::ConsignBuy: return "consign_buy";
+        case ActionKind::ConsignClose: return "consign_close";
     }
     return "unknown";
 }

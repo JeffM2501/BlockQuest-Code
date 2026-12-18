@@ -115,6 +115,7 @@ enum class MessageType : u8
     MarketState = 86,   // Stage 13 (v20): S->C: the market at the Broker you have open: your listings or a search (SocialMessages.h)
     BazaarState = 87,   // Stage 13 (v20): S->C: the Bazaar Steward's or a stall merchant's window (SocialMessages.h)
     StallShow = 88,     // Stage 13 (v20): S->C: the rented Bazaar stalls near you: signs and counters (SocialMessages.h)
+    ConsignState = 89,  // Stage 13 (v20): S->C: the Consigner's window (SocialMessages.h)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

@@ -1567,6 +1567,184 @@ TEST_CASE("economy: stalls in the world and in Broker search (Stage 13 milestone
     { return a.stallShow()->stalls.empty() && b.stallShow()->stalls.empty(); }));
 }
 
+TEST_CASE("economy: the Consigner's terms, flag and message (Stage 13 milestone 9)")
+{
+    const auto c = parseGameConfig(R"({ "market": { "consign_cut": 0.1, "consign_days": 3, "consign_max": 4 } })");
+    REQUIRE(c);
+    CHECK(c->market.consignCut == doctest::Approx(0.1));
+    CHECK(c->market.consignDays == 3);
+    CHECK(c->market.consignMax == 4);
+    const auto d = parseGameConfig("{}");
+    CHECK(d->market.consignCut == doctest::Approx(0.15));
+    CHECK(d->market.consignDays == 7);
+    CHECK(d->market.consignMax == 10);
+    for (const char* bad : {R"({ "market": { "consign_cut": 0.6 } })", R"({ "market": { "consign_days": 0 } })", R"({ "market": { "consign_max": 51 } })"})
+    {
+        std::string err;
+        CHECK_FALSE(parseGameConfig(bad, &err));
+        CHECK(err.find("game.json: market.consign_") == 0);
+    }
+    {
+        ItemDatabase bad;
+        std::vector<std::string> errors;
+        bad.parse(R"({ "vendors": [ { "id": "a", "name": "A", "creature": "x", "consign": true, "stall": true },
+                                     { "id": "b", "name": "B", "creature": "x", "consign": true, "buys": ["gear"] },
+                                     { "id": "c", "name": "C", "creature": "x", "consign": true } ] })",
+            "t.json", errors);
+        CHECK(errors.size() == 2);
+        REQUIRE(bad.vendor("c"));
+        CHECK(bad.vendor("c")->consign);
+        REQUIRE(db().vendor("consigner"));
+        CHECK(db().vendor("consigner")->consign);
+    }
+    net::ConsignState m;
+    m.npc = 4;
+    m.town = "Ashford";
+    m.cut = 0.15f;
+    m.days = 7;
+    m.maxItems = 10;
+    m.page = 0;
+    m.total = 3;
+    m.rows = {{1, ItemStack{"coal", "", 10}, 30, "Alice", 3600, false, ""}, {2, kIronSword, 300, "Bob", 7200, true, ""}};
+    m.mine = {m.rows[1]};
+    const auto back = net::decodeConsignState(net::encode(m));
+    REQUIRE(back);
+    CHECK(back->town == "Ashford");
+    CHECK(back->cut == doctest::Approx(0.15f));
+    CHECK(back->days == 7);
+    CHECK(back->maxItems == 10);
+    CHECK(back->total == 3);
+    REQUIRE(back->rows.size() == 2);
+    CHECK(back->rows[1].item == SlotContent{kIronSword});
+    REQUIRE(back->mine.size() == 1);
+    CHECK(back->mine[0].mine);
+    CHECK(net::decodeConsignState(net::encode(net::ConsignState{}))); // closed
+    m.total = 1; // fewer than the rows sent
+    CHECK_FALSE(net::decodeConsignState(net::encode(m)));
+}
+
+TEST_CASE("economy: leaving goods with a Consigner and buying there (Stage 13 milestone 9, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_consign";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27341, kBrokerJson, dir);
+    auto& a = h.addBot("Consignor", {140.5f, 2.5f});
+    auto& b = h.addBot("Customer", {141.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId consigner = h.server->debugSpawnVendor("consigner", {140.5f, 4.5f});
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {141.5f, 0.5f});
+    const net::NetId far = h.server->debugSpawnVendor("consigner", {220.5f, 4.5f});
+    REQUIRE(consigner);
+    REQUIRE(broker);
+    REQUIRE(far);
+    const i32 cid = static_cast<i32>(consigner), bid = static_cast<i32>(broker);
+    h.settle(1.0);
+
+    // A Consigner with no Bazaar near has nowhere to sell.
+    CHECK(h.act(a, net::ActionKind::VendorOpen, {cid}).message == "This Consigner has no Bazaar to sell at");
+    h.server->debugAddStall("Consignton", {142.5f, 6.5f});
+    h.server->debugAddStall("Farmarket", {222.5f, 6.5f});
+
+    // Its window: the terms, nothing for sale yet.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {cid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.consign() && a.consign()->npc == consigner; }));
+    CHECK(a.consign()->town == "Consignton");
+    CHECK(a.consign()->cut == doctest::Approx(0.15f));
+    CHECK(a.consign()->days == 7);
+    CHECK(a.consign()->maxItems == 10);
+    CHECK(a.consign()->rows.empty());
+
+    // Leaving goods: nothing up front. 4 hides for 100, 10 coal for 30; refusals.
+    REQUIRE(a.gold() == 0);
+    const u32 aHides = a.inventory().count("hide"), aCoal = a.inventory().count("coal");
+    CHECK_FALSE(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "hide"), 4, 0}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::ConsignLeave, {cid, 35, 1, 10}).ok); // an empty slot
+    CHECK_FALSE(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "hide"), 99, 10}).ok);
+    REQUIRE(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "hide"), 4, 100}).ok);
+    REQUIRE(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "coal"), 10, 30}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.consign()->mine.size() == 2 && a.inventory().count("hide") == aHides - 4 && a.inventory().count("coal") == aCoal - 10; }));
+    CHECK(a.gold() == 0);
+    REQUIRE(a.consign()->rows.size() == 2);
+    CHECK(std::get<ItemStack>(a.consign()->rows[0].item).item == "coal"); // cheapest each first
+    CHECK(a.consign()->rows[0].secondsLeft > 7 * 86400 - 60);
+    CHECK(a.consign()->rows[0].mine);
+    i32 hideId = 0, coalId = 0;
+    for (const auto& r : a.consign()->rows) (std::get<ItemStack>(r.item).item == "hide" ? hideId : coalId) = static_cast<i32>(r.id);
+
+    // At most 10 things each in a town: 8 more single coal, then no more.
+    for (int i = 0; i < 8; ++i) REQUIRE(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "coal"), 1, 5}).ok);
+    CHECK(h.act(a, net::ActionKind::ConsignLeave, {cid, bagSlot(a.inventory(), "coal"), 1, 5}).message == "You have left 10 things here, the most allowed");
+    // Not a Broker listing: it isn't counted there, nor cancelled there.
+    REQUIRE(h.act(a, net::ActionKind::MarketOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->view == 0; }));
+    CHECK(a.market()->rows.empty());
+    CHECK(a.market()->yours == 0);
+    CHECK(h.act(a, net::ActionKind::MarketCancel, {bid, hideId}).message == "Take it back from the Consigner in Consignton");
+
+    // At a Broker, others find it, marked with the Consigner, to buy there.
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"hide"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && b.market()->rows.size() == 1; }));
+    CHECK(b.market()->rows[0].where == "the Consigner, Consignton");
+    h.server->debugGiveGold(b.entityId(), 300);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 300; }));
+    CHECK(h.act(b, net::ActionKind::MarketBuy, {bid, hideId, 100}).message == "Buy it from the Consigner in Consignton");
+
+    // Buying at the Consigner: the price, and the seller gets it less 15% by mail from The Consigner.
+    REQUIRE(h.act(b, net::ActionKind::VendorOpen, {cid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.consign() && b.consign()->total == 10; }));
+    CHECK(b.consign()->mine.empty());
+    CHECK_FALSE(h.act(b, net::ActionKind::ConsignBuy, {cid, hideId, 90}).ok); // not the price seen
+    CHECK_FALSE(h.act(a, net::ActionKind::ConsignBuy, {cid, hideId, 100}).ok); // your own
+    CHECK_FALSE(h.act(b, net::ActionKind::ConsignTake, {cid, hideId}).ok);     // not theirs
+    const u32 bHides = b.inventory().count("hide");
+    const auto bought = h.act(b, net::ActionKind::ConsignBuy, {cid, hideId, 100});
+    REQUIRE_MESSAGE(bought.ok, bought.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 200 && b.inventory().count("hide") == bHides + 4 && letter(a, "Sold: Hide x4") == 85u; }));
+    CHECK(h.server->recentSales("hide").size() == 1);
+    CHECK(h.server->recentSales("hide")[0].channel == 2);
+    CHECK(h.act(b, net::ActionKind::ConsignBuy, {cid, hideId, 100}).message == "Already sold");
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.consign() && a.consign()->total == 9; })); // every open window sees it go
+
+    // Another town's Consigner neither sells nor returns these goods.
+    h.server->debugTeleport(a.entityId(), {220.5f, 3.0f, 2.5f});
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.consign() && a.consign()->npc == 0; })); // walking away closed the window
+    const auto farOpen = h.act(a, net::ActionKind::VendorOpen, {static_cast<i32>(far)});
+    REQUIRE_MESSAGE(farOpen.ok, farOpen.message);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.consign() && a.consign()->town == "Farmarket"; }));
+    CHECK(a.consign()->rows.empty());
+    CHECK(a.consign()->mine.empty());
+    CHECK(h.act(a, net::ActionKind::ConsignTake, {static_cast<i32>(far), coalId}).message == "That's with the Consigner in Consignton");
+    h.server->debugTeleport(a.entityId(), {140.5f, 3.0f, 2.5f});
+    h.settle(0.5);
+
+    // Taking one back.
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {cid}).ok);
+    const u32 coalNow = a.inventory().count("coal");
+    REQUIRE(h.act(a, net::ActionKind::ConsignTake, {cid, coalId}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.inventory().count("coal") == coalNow + 10 && a.consign()->mine.size() == 8; }));
+
+    // Unsold after 7 days: the rest come back by mail from The Consigner.
+    h.server->ageMarket(8 * 86400);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return h.server->listings().empty() && letter(a, "Unsold: Coal").has_value() && a.consign()->total == 0; }));
+    int unsold = 0;
+    for (const auto& l : a.mail().letters)
+        if (l.subject.rfind("Unsold: ", 0) == 0) unsold += static_cast<int>(l.items.size());
+    CHECK(unsold == 8);
+}
+
 TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")
 {
     const auto dir = std::filesystem::temp_directory_path() / "bq_test_bazaar_restart";

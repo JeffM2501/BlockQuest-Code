@@ -342,6 +342,22 @@ struct BazaarState
     u32 yourSecondsLeft = 0;
 };
 
+// S->C (reliable; v20): the Consigner's window (Stage 13 milestone 9). Everything left with this
+// town's Consigner (one page, cheapest each first, of `total`), and your own goods here. Rows are
+// the market's: `where` is empty, `secondsLeft` until it goes back by mail. npc 0 = closed.
+inline constexpr size_t kConsignMineMax = 50;
+struct ConsignState
+{
+    NetId npc = 0;
+    std::string town;
+    f32 cut = 0.0f;
+    u8 days = 0, maxItems = 0; // how long goods stay; how many you may leave here
+    u16 page = 0;
+    u32 total = 0;
+    std::vector<MarketRow> rows; // <= kMarketPageRows
+    std::vector<MarketRow> mine; // <= kConsignMineMax
+};
+
 // S->C (reliable; v20): the rented Bazaar stalls near you, for the world (Stage 13 milestone 8):
 // the renter's name for the stall's sign, and its goods for the counter. A stall is named by its
 // merchant's anchor (the npc_anchor cell); the client finds the stall's counter and sign in its own
@@ -396,6 +412,7 @@ Packet encode(const CompanyVault& m);
 Packet encode(const MarketState& m);
 Packet encode(const BazaarState& m);
 Packet encode(const StallShow& m);
+Packet encode(const ConsignState& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -415,6 +432,7 @@ std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
 std::optional<MarketState> decodeMarketState(std::span<const u8> p);
 std::optional<BazaarState> decodeBazaarState(std::span<const u8> p);
 std::optional<StallShow> decodeStallShow(std::span<const u8> p);
+std::optional<ConsignState> decodeConsignState(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

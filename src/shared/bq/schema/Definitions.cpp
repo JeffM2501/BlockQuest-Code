@@ -330,6 +330,9 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             m.stallMaxDays = mj.value("stall_max_days", m.stallMaxDays);
             m.stallSlots = mj.value("stall_slots", m.stallSlots);
             m.stallCut = mj.value("stall_cut", m.stallCut);
+            m.consignCut = mj.value("consign_cut", m.consignCut);
+            m.consignDays = mj.value("consign_days", m.consignDays);
+            m.consignMax = mj.value("consign_max", m.consignMax);
             if (mj.contains("days"))
             {
                 m.days.clear();
@@ -351,6 +354,9 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             if (m.stallMaxDays < 1 || m.stallMaxDays > 30) return bad("stall_max_days must be 1..30");
             if (m.stallSlots < 1 || m.stallSlots > 24) return bad("stall_slots must be 1..24");
             if (!(m.stallCut >= 0.0 && m.stallCut <= 0.5)) return bad("stall_cut must be 0..0.5");
+            if (!(m.consignCut >= 0.0 && m.consignCut <= 0.5)) return bad("consign_cut must be 0..0.5");
+            if (m.consignDays < 1 || m.consignDays > 30) return bad("consign_days must be 1..30");
+            if (m.consignMax < 1 || m.consignMax > 50) return bad("consign_max must be 1..50");
             m.feeMin = static_cast<u64>(feeMin);
             m.maxPrice = static_cast<u64>(maxPrice);
             m.stallRent = static_cast<u64>(stallRent);

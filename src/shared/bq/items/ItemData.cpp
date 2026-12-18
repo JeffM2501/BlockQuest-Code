@@ -472,6 +472,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.broker = v.value("broker", false);
             d.bazaar = v.value("bazaar", false);
             d.stall = v.value("stall", false);
+            d.consign = v.value("consign", false);
             d.markup = v.value("markup", d.markup);
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
@@ -543,9 +544,10 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 err("vendor " + d.id + ": a Broker (\"broker\": true) sells and buys nothing itself, and isn't a banker");
                 continue;
             }
-            if ((d.bazaar || d.stall) && (d.bank || d.broker || (d.bazaar && d.stall) || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
+            if ((d.bazaar || d.stall || d.consign) &&
+                (d.bank || d.broker || int(d.bazaar) + int(d.stall) + int(d.consign) > 1 || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
             {
-                err("vendor " + d.id + ": a Bazaar Steward (\"bazaar\": true) or stall merchant (\"stall\": true) sells and buys nothing itself, and is nothing else");
+                err("vendor " + d.id + ": a Bazaar Steward (\"bazaar\": true), stall merchant (\"stall\": true) or Consigner (\"consign\": true) sells and buys nothing itself, and is nothing else");
                 continue;
             }
             m_vendors.push_back(std::move(d));

@@ -413,6 +413,8 @@ private:
         net::NetId marketOpen = 0;
         net::NetId bazaarOpen = 0; // Stage 13 milestone 7: the Steward or stall merchant whose window is open
         u64 stallShowHash = 0;     // milestone 8: the last StallShow sent (0 = none yet)
+        net::NetId consignOpen = 0; // milestone 9: the Consigner whose window is open
+        u16 consignPage = 0;
         u8 marketView = 0; // net::MarketState::view
         std::string marketQuery;
         u16 marketPage = 0;
@@ -581,6 +583,11 @@ private:
     // Milestone 8: every second, each player in the overworld is sent the rented stalls near them
     // (StallShow) when that differs from what they were last sent.
     void sendStallShows();
+    // Milestone 9, consignment: goods left with a town's Consigner are market listings on channel
+    // 2 with the place "consign@<town>"; they last consign_days and sell there for consign_cut.
+    net::ActionResult runConsignAction(Player& p, const net::PlayerAction& a);
+    void sendConsignState(Player& p);
+    void closeConsign(Player& p);
     // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
     net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
     persist::CompanyRecord* companyOf(std::string_view account);

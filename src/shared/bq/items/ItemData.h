@@ -248,6 +248,7 @@ struct VendorDef
     bool broker = false;  // Stage 13: a Broker; talking to it opens the market, not a shop
     bool bazaar = false;  // Stage 13 milestone 7: a Bazaar Steward; it rents the town's stalls
     bool stall = false;   // and a stall merchant: it stands at a rented stall and sells its goods
+    bool consign = false; // milestone 9: the Consigner: it sells players' goods left with it, for a cut
 };
 
 class ItemDatabase

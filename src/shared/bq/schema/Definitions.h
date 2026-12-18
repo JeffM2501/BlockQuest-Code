@@ -163,6 +163,11 @@ struct GameConfig
         int stallMaxDays = 7;     // 1..30
         int stallSlots = 12;      // 1..24
         double stallCut = 0.02;   // 0..0.5
+        // Consignment ("consign_cut", "consign_days", "consign_max"; milestone 9): the Consigner's
+        // cut of a sale, how long goods stay, and how many one character leaves in one town.
+        double consignCut = 0.15; // 0..0.5
+        int consignDays = 7;      // 1..30
+        int consignMax = 10;      // 1..50
     } market;
     // Shifts (game.json "shifts"; Stage 11, docs/TOWNS.md#shifts-and-routines): day staff hold the
     // service posts from day_start, night staff from night_start; off duty, day staff spend the

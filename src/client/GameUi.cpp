@@ -247,13 +247,14 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateMailWindow();
         updateBrokerUi();
         updateBazaarUi();
+        updateConsignUi();
         updateCompanyUi();
         updateTownUi(t);
     }
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
             m_ui.show(s, false);
     }
     m_ui.layout();
@@ -288,6 +289,7 @@ void ClientApp::bindGameUi()
     bindMailWindow();
     bindBrokerUi();
     bindBazaarUi();
+    bindConsignUi();
     bindCompanyUi();
 }
 
@@ -519,6 +521,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"broker_sell", {"broker"}},              // and its Sell tab, an item picked with its recent prices
         {"bazaar", {"bazaar"}},                   // milestone 7: a Bazaar Steward, your stall rented and stocked
         {"bazaar_stall", {"bazaar"}},             // and someone else's stall
+        {"consign", {"consign"}},                 // milestone 9: the Consigner's goods for sale
+        {"consign_mine", {"consign"}},            // and your own left there
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -873,6 +877,29 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.bazaarUi.days = 2;
             m_game.bazaar = bs;
         }
+        m_game.consign.reset();
+        if (name.starts_with("consign"))
+        { // milestone 9: Ashford's Consigner, four things for sale (two yours)
+            net::ConsignState cg;
+            cg.npc = 9;
+            cg.town = "Ashford";
+            cg.cut = 0.15f;
+            cg.days = 7;
+            cg.maxItems = 10;
+            GearInstance helm;
+            helm.gear = "helm";
+            helm.parts = {{"shell", "helm_shell", "iron"}, {"lining", "lining", "leather"}};
+            const net::MarketRow coal{11, ItemStack{"coal", "", 20}, 45, "Stallholder", 6 * 86400 + 3600, true, ""};
+            const net::MarketRow hide{12, ItemStack{"hide", "", 6}, 30, "Ilsa", 2 * 86400, false, ""};
+            const net::MarketRow helmRow{13, helm, 140, "Stallholder", 5 * 86400, true, ""};
+            const net::MarketRow potion{14, ItemStack{"minor_healing_potion", "", 2}, 16, "Brannoc", 3 * 3600, false, ""};
+            cg.rows = {coal, hide, potion, helmRow};
+            cg.total = 4;
+            cg.mine = {coal, helmRow};
+            m_game.consignUi = {};
+            m_game.consignUi.tab = name == "consign" ? 0 : 1;
+            m_game.consign = cg;
+        }
         m_game.caravan.reset();
         if (name == "travel")
         { // a Caravan Master's list: three towns, nearest first
@@ -933,6 +960,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateMailWindow();
             updateBrokerUi();
             updateBazaarUi();
+            updateConsignUi();
             updateCompanyUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);

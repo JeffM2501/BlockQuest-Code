@@ -222,6 +222,9 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::StallShow:
             if (auto m = net::decodeStallShow(p)) m_stallShow = std::move(*m);
             break;
+        case net::MessageType::ConsignState:
+            if (auto m = net::decodeConsignState(p)) m_consign = std::move(*m);
+            break;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {

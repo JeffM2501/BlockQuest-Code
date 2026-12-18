@@ -249,6 +249,22 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::ConsignState: // milestone 9: the Consigner's window
+            if (auto m = net::decodeConsignState(p))
+            {
+                if (m->npc == 0) g.consign.reset();
+                else
+                {
+                    if (!g.consign || g.consign->npc != m->npc) g.consignUi = {};
+                    g.consign = std::move(*m);
+                    g.vendor.reset();
+                    g.market.reset();
+                    g.bazaar.reset();
+                    g.questOffer.reset(); // one window at a time
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::StallShow: // milestone 8: rented stalls near you, for their signs and counters
             if (auto m = net::decodeStallShow(p)) g.stallShow = std::move(m->stalls);
             return true;
@@ -260,6 +276,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 {
                     if (!g.bazaar || g.bazaar->npc != m->npc) g.bazaarUi.stockSlot = -1;
                     g.bazaar = std::move(*m);
+                    g.consign.reset();
                     g.vendor.reset();
                     g.market.reset();
                     g.questOffer.reset(); // one window at a time

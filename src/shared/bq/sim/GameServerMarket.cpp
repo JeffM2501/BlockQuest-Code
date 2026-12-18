@@ -217,7 +217,8 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
         {
             const auto it = m_listings.find(a.intAt(1));
             if (it == m_listings.end() || it->second.seller != p.account) return fail(a, "That's not one of your listings");
-            if (it->second.channel != 0) return fail(a, "Take it back at your stall");
+            if (it->second.channel == 1) return fail(a, "Take it back at your stall");
+            if (it->second.channel != 0) return fail(a, std::format("Take it back from the Consigner in {}", it->second.place.substr(it->second.place.find('@') + 1)));
             const persist::ListingRecord l = it->second;
             const std::string name = marketName(l.item, db);
             std::string result = std::format("{} is back in your bag", name);
@@ -246,6 +247,7 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             const auto it = m_listings.find(a.intAt(1));
             if (it == m_listings.end()) return fail(a, "Already sold");
             const persist::ListingRecord l = it->second;
+            if (l.channel == 2) return fail(a, std::format("Buy it from the Consigner in {}", l.place.substr(l.place.find('@') + 1)));
             if (l.channel != 0)
             {
                 const auto s = m_stalls.find(l.place);
@@ -322,7 +324,7 @@ void GameServer::sendMarketState(Player& p)
             for (const auto& [_, l] : m_listings)
             {
                 if (l.channel == 1 && !m_stalls.contains(l.place)) continue; // milestone 8: stall goods show too, marked
-                if (l.channel > 1) continue;
+                if (l.channel > 2) continue;                                 // milestone 9: and consigned goods
                 if (!q.empty() && lower(marketName(l.item, db)).find(q) == std::string::npos) continue;
                 if (f.priceMin && l.price < f.priceMin) continue;
                 if (f.priceMax && l.price > f.priceMax) continue;
@@ -372,6 +374,7 @@ void GameServer::sendMarketState(Player& p)
                     ends = s->second.paidUntil; // a stall's goods last while its rent is paid
                     where = std::format("Stall {}, {}", s->second.number, s->second.town);
                 }
+            if (l.channel == 2) where = "the Consigner, " + l.place.substr(l.place.find('@') + 1);
             m.rows.push_back({static_cast<u32>(std::clamp<i64>(l.id, 0, 0xFFFFFFFFll)), l.item, static_cast<u32>(std::min<u64>(l.price, 0xFFFFFFFFull)),
                 l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(ends - now, 0, 0xFFFFFFFFll)), l.seller == p.account, std::move(where)});
         }
@@ -409,13 +412,17 @@ void GameServer::sweepMarket()
     const i64 now = unixNow();
     std::vector<i64> gone;
     for (const auto& [id, l] : m_listings)
-        if (l.channel == 0 && l.expires <= now) gone.push_back(id); // stall goods last while the rent is paid
+        if (l.channel != 1 && l.expires <= now) gone.push_back(id); // stall goods last while the rent is paid
     if (gone.empty()) return;
     for (const i64 id : gone)
     {
         const persist::ListingRecord l = m_listings.at(id);
         const std::string name = marketName(l.item, m_content.items);
-        marketLetter(l.seller, "Expired: " + name, "Your listing ran out unsold. Here it is back.", 0, {l.item});
+        if (l.channel == 2) // milestone 9: consigned goods come back from the Consigner
+            marketLetter(l.seller, "Unsold: " + name, std::format("Nobody bought this in {} days. Here it is back.", m_content.config.market.consignDays), 0, {l.item},
+                "The Consigner");
+        else
+            marketLetter(l.seller, "Expired: " + name, "Your listing ran out unsold. Here it is back.", 0, {l.item});
         m_marketOps.listings.push_back({true, l});
         m_listings.erase(id);
         if (Player* o = playerByName(l.seller))
@@ -424,6 +431,8 @@ void GameServer::sweepMarket()
             if (o->marketOpen) sendMarketState(*o);
         }
     }
+    for (auto& [_, o] : m_players)
+        if (o.consignOpen) sendConsignState(o);
     flushCharacters(false);
     BQ_LOG_INFO("server", "market: {} listing(s) ran out and went back by mail", gone.size());
 }
@@ -456,6 +465,14 @@ void GameServer::tickMarket(double now)
         const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
         const Combatant* bc = combatantOf(p.bazaarOpen);
         if (!def || !(def->bazaar || def->stall) || !bc || bc->realm != p.realm || glm::length(bc->position - p.sim.state.position) > kBrokerKeep) closeBazaar(p);
+    }
+    for (auto& [_, p] : m_players)
+    { // milestone 9: the Consigner's window, likewise
+        if (!p.consignOpen) continue;
+        const auto vit = m_vendors.find(p.consignOpen);
+        const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+        const Combatant* bc = combatantOf(p.consignOpen);
+        if (!def || !def->consign || !bc || bc->realm != p.realm || glm::length(bc->position - p.sim.state.position) > kBrokerKeep) closeConsign(p);
     }
 }
 
@@ -942,6 +959,229 @@ void GameServer::closeBazaar(Player& p)
     if (!p.bazaarOpen) return;
     p.bazaarOpen = 0;
     sendBazaarState(p); // closes the window
+}
+
+// ---- Consignment (milestone 9; docs/SOCIAL.md#consignment) -------------------------------------
+// A walled town's or city's Consigner takes goods to sell there for a cut, with nothing up front.
+// They are market listings on channel 2 with the place "consign@<town>", and they last
+// consign_days; unsold, they come back by mail (the market's sweep).
+
+namespace
+{
+constexpr const char* kConsigner = "The Consigner";
+std::string consignPlace(const std::string& town) { return "consign@" + town; }
+} // namespace
+
+net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerAction& a)
+{
+    if (a.kind == net::ActionKind::ConsignClose)
+    {
+        closeConsign(p);
+        return done(a);
+    }
+    const ItemDatabase& db = m_content.items;
+    const auto& cfg = m_content.config.market;
+    const net::NetId nid = static_cast<net::NetId>(a.intAt(0));
+    const auto vit = m_vendors.find(nid);
+    const VendorDef* def = vit != m_vendors.end() ? db.vendor(vit->second.vendor) : nullptr;
+    const Combatant* nc = combatantOf(nid);
+    if (!def || !def->consign || !nc || nc->realm != p.realm) return fail(a, "That's not a Consigner");
+    if (glm::length(nc->position - p.sim.state.position) > kBrokerRange) return fail(a, "Too far away");
+    if (p.account.empty()) return fail(a, "Consignment needs a saved character");
+    const std::string town = bazaarAt(nc->position).town;
+    if (town.empty()) return fail(a, "This Consigner has no Bazaar to sell at");
+    const std::string place = consignPlace(town);
+    p.consignOpen = nid;
+    const i64 now = unixNow();
+    auto refresh = [this]
+    {
+        for (auto& [_, o] : m_players)
+            if (o.consignOpen) sendConsignState(o);
+    };
+
+    switch (a.kind)
+    {
+        case net::ActionKind::ConsignOpen:
+            p.consignPage = static_cast<u16>(std::clamp(a.intAt(1), 0, 0xFFFF));
+            sendConsignState(p);
+            return done(a);
+
+        case net::ActionKind::ConsignLeave:
+        {
+            const int slot = a.intAt(1, -1);
+            const i64 count = a.intAt(2);
+            const i64 price = a.intAt(3);
+            if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Leave something from your bag");
+            if (price < 1 || static_cast<u64>(price) > cfg.maxPrice) return fail(a, std::format("Price it from 1 to {} gold", cfg.maxPrice));
+            const auto left = std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
+            { return l.second.channel == 2 && l.second.place == place && l.second.seller == p.account; });
+            if (left >= cfg.consignMax) return fail(a, std::format("You have left {} things here, the most allowed", left));
+            Inventory bag = p.inv;
+            SlotContent item = bag.at(slot);
+            if (auto* st = std::get_if<ItemStack>(&item))
+            {
+                if (count < 0 || count > static_cast<i64>(st->count)) return fail(a, "You don't have that many");
+                if (count > 0 && count < static_cast<i64>(st->count))
+                {
+                    ItemStack keep = *st;
+                    keep.count -= static_cast<u32>(count);
+                    st->count = static_cast<u32>(count);
+                    bag.set(slot, keep);
+                }
+                else
+                    bag.set(slot, std::monostate{});
+            }
+            else
+                bag.set(slot, std::monostate{});
+            persist::ListingRecord l;
+            l.id = m_nextListingId++;
+            l.seller = p.account;
+            l.sellerName = p.name;
+            l.channel = 2;
+            l.place = place;
+            l.item = std::move(item);
+            l.price = static_cast<u64>(price);
+            l.listed = now;
+            l.expires = now + cfg.consignDays * kDay;
+            const std::string name = marketName(l.item, db);
+            p.inv = std::move(bag);
+            p.inv.markAllDirty();
+            p.saveDirty = p.inventorySaveDirty = true;
+            m_marketOps.listings.push_back({false, l});
+            m_listings[l.id] = std::move(l);
+            flushCharacters(false); // the listing and the bag, in one transaction
+            BQ_LOG_INFO("server", "consign: {} left {} in {} for {} gold", p.name, name, town, price);
+            refresh();
+            return done(a, std::format("Left {} with the Consigner for {} gold", name, price));
+        }
+
+        case net::ActionKind::ConsignTake:
+        {
+            const auto it = m_listings.find(a.intAt(1));
+            if (it == m_listings.end() || it->second.channel != 2 || it->second.seller != p.account) return fail(a, "That's not one of your goods here");
+            if (it->second.place != place)
+                return fail(a, std::format("That's with the Consigner in {}", it->second.place.substr(it->second.place.find('@') + 1)));
+            const persist::ListingRecord l = it->second;
+            const std::string name = marketName(l.item, db);
+            std::string result = std::format("{} is back in your bag", name);
+            Inventory copy = p.inv;
+            if (addTo(copy, l.item, db))
+            {
+                p.inv = std::move(copy);
+                p.inv.markAllDirty();
+                p.saveDirty = p.inventorySaveDirty = true;
+            }
+            else
+            {
+                marketLetter(p.account, "Taken back: " + name, "You took this back from the Consigner.", 0, {l.item}, kConsigner);
+                result = std::format("{} went to your mailbox: your bag is full", name);
+            }
+            m_marketOps.listings.push_back({true, l});
+            m_listings.erase(it);
+            flushCharacters(false);
+            refresh();
+            return done(a, result);
+        }
+
+        case net::ActionKind::ConsignBuy:
+        {
+            const auto it = m_listings.find(a.intAt(1));
+            if (it == m_listings.end() || it->second.channel != 2) return fail(a, "Already sold");
+            if (it->second.place != place)
+                return fail(a, std::format("That sells at the Consigner in {}", it->second.place.substr(it->second.place.find('@') + 1)));
+            const persist::ListingRecord l = it->second;
+            if (l.seller == p.account) return fail(a, "That's yours: take it back instead");
+            if (static_cast<i64>(l.price) != static_cast<i64>(a.intAt(2, -1))) return fail(a, "That's no longer for sale at that price");
+            if (p.gold < l.price) return fail(a, std::format("You need {} gold", l.price));
+            const std::string name = marketName(l.item, db);
+            takeGold(p, l.price);
+            Inventory copy = p.inv;
+            bool mailed = false;
+            if (addTo(copy, l.item, db))
+            {
+                p.inv = std::move(copy);
+                p.inv.markAllDirty();
+                p.saveDirty = p.inventorySaveDirty = true;
+            }
+            else
+            {
+                marketLetter(p.account, "Bought: " + name, std::format("You bought this from the Consigner in {} for {} gold.", town, l.price), 0, {l.item}, kConsigner);
+                mailed = true;
+            }
+            const u64 cut = static_cast<u64>(std::floor(static_cast<double>(l.price) * cfg.consignCut));
+            const u64 proceeds = l.price - std::min(cut, l.price);
+            marketLetter(l.seller, std::format("Sold: {}", name),
+                std::format("{} bought your {} from the Consigner in {} for {} gold. The Consigner kept {} gold.", p.name, name, town, l.price, cut), proceeds, {},
+                kConsigner);
+            persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
+            auto& kept = m_sales[s.key];
+            kept.push_back(s);
+            while (kept.size() > persist::kSalesKeptPerItem) kept.pop_front();
+            m_marketOps.sales.push_back(std::move(s));
+            m_marketOps.listings.push_back({true, l});
+            m_listings.erase(it);
+            flushCharacters(false); // the buyer's gold and goods, the seller's letter, the sale: one transaction
+            BQ_LOG_INFO("server", "consign: {} bought {} from {} in {} for {} gold (cut {})", p.name, name, l.sellerName, town, l.price, cut);
+            if (Player* seller = playerByName(l.seller))
+                systemChat(*seller, std::format("The Consigner in {} sold your {} for {} gold. Your gold waits at the mailbox.", town, name, proceeds));
+            refresh();
+            return done(a, mailed ? std::format("Bought {}: it went to your mailbox, your bag is full", name) : std::format("Bought {} for {} gold", name, l.price));
+        }
+        default: break;
+    }
+    return fail(a, "unknown action");
+}
+
+void GameServer::sendConsignState(Player& p)
+{
+    net::ConsignState m;
+    const auto vit = p.consignOpen ? m_vendors.find(p.consignOpen) : m_vendors.end();
+    const VendorDef* def = vit != m_vendors.end() ? m_content.items.vendor(vit->second.vendor) : nullptr;
+    const Combatant* nc = def && def->consign ? combatantOf(p.consignOpen) : nullptr;
+    const std::string town = nc ? bazaarAt(nc->position).town : std::string();
+    if (nc && !town.empty())
+    {
+        const auto& cfg = m_content.config.market;
+        const i64 now = unixNow();
+        const std::string place = consignPlace(town);
+        m.npc = p.consignOpen;
+        m.town = town.substr(0, 64);
+        m.cut = static_cast<f32>(cfg.consignCut);
+        m.days = static_cast<u8>(std::clamp(cfg.consignDays, 1, 255));
+        m.maxItems = static_cast<u8>(std::clamp(cfg.consignMax, 1, static_cast<int>(net::kConsignMineMax)));
+        auto row = [&](const persist::ListingRecord& l) -> net::MarketRow
+        {
+            return {static_cast<u32>(std::clamp<i64>(l.id, 0, 0xFFFFFFFFll)), l.item, static_cast<u32>(std::min<u64>(l.price, 0xFFFFFFFFull)),
+                l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(l.expires - now, 0, 0xFFFFFFFFll)), l.seller == p.account, {}};
+        };
+        std::vector<const persist::ListingRecord*> here;
+        for (const auto& [_, l] : m_listings)
+            if (l.channel == 2 && l.place == place)
+            {
+                here.push_back(&l);
+                if (l.seller == p.account && m.mine.size() < net::kConsignMineMax) m.mine.push_back(row(l));
+            }
+        // Cheapest each first, then the oldest.
+        std::sort(here.begin(), here.end(), [](const auto* a, const auto* b)
+        {
+            const double ea = static_cast<double>(a->price) / unitsOf(a->item), eb = static_cast<double>(b->price) / unitsOf(b->item);
+            return ea != eb ? ea < eb : a->id < b->id;
+        });
+        m.total = static_cast<u32>(here.size());
+        const size_t pages = std::max<size_t>(1, (here.size() + net::kMarketPageRows - 1) / net::kMarketPageRows);
+        m.page = static_cast<u16>(std::min<size_t>(p.consignPage, pages - 1));
+        for (size_t i = m.page * net::kMarketPageRows; i < here.size() && m.rows.size() < net::kMarketPageRows; ++i) m.rows.push_back(row(*here[i]));
+    }
+    else
+        p.consignOpen = 0;
+    m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
+}
+
+void GameServer::closeConsign(Player& p)
+{
+    if (!p.consignOpen) return;
+    p.consignOpen = 0;
+    sendConsignState(p); // closes the window
 }
 
 } // namespace bq::sim

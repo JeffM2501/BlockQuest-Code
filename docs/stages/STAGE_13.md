@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 8 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 9 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -139,7 +139,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | done |
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | done |
 | 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | done |
-| 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
+| 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | done |
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
 | 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
 | 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | planned |
@@ -325,6 +325,24 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 - **Tests:** the message and the row round trip; over ENet (port 27340) what is shown as a stall
   is rented, stocked, bought from, left and given up, and stall goods in a Broker search;
   every stall part has its counter and sign.
+
+## Milestone 9: Consignment
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#consignment).
+
+- **Data:** vendor `consigner` (`"consign": true`), standing beside the Steward in the
+  `stall_steward` booth (the Steward moves one cell over). A part of its own would have changed
+  the quarters' layouts, which the roads and townsfolk tests are sensitive to (milestone 7).
+  `game.json` `market`: `consign_cut`, `consign_days`, `consign_max`.
+- **Server:** consigned goods are `market_listings` on channel 2, place `consign@<town>`, the
+  town being the Bazaar the Consigner stands in (`bazaarAt`). They expire in the market's sweep,
+  back by mail from The Consigner. Broker search finds them, marked; buying and cancelling them
+  there is refused with where to go. No schema change.
+- **Protocol:** `ConsignState` (89); actions `ConsignOpen` .. `ConsignClose` (172-176). Still v20.
+- **Client:** the Consigner window (For Sale, Your Goods), and the `consign` and `consign_mine`
+  preview shots.
+- **Tests:** terms, flag and message; over ENet (port 27341) leaving, the limit, buying, Broker
+  search, another town, taking back and expiry; a Consigner in walled towns and cities.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its

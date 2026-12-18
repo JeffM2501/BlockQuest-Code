@@ -953,6 +953,7 @@ TEST_CASE("towns: every town has a pawnbroker and a Broker, and walled towns and
                 CHECK(merchants["bazaar_steward"] == (alchemist ? 1 : 0));
                 CHECK(merchants["stall_merchant"] == (def.id == "city" ? 8 : def.id == "walled_town" ? 4 :
                                                                                                        0));
+                CHECK(merchants["consigner"] == (alchemist ? 1 : 0)); // milestone 9: at the Steward's booth
                 // Milestone 8: every stall has a counter to show its goods on, and a sign.
                 for (const auto& p : plan->parts)
                     if (p.stamp && p.stamp->meta.id == "bazaar_stall")

@@ -157,6 +157,12 @@ enum class ActionKind : u8
     StallTake = 169,  // ints: Steward or your stall's merchant, listing id: back to the bag
     StallBuy = 170,   // ints: stall merchant, listing id, the price seen
     BazaarClose = 171,
+    // Milestone 9, consignment (docs/SOCIAL.md#consignment). The first int is the Consigner.
+    ConsignOpen = 172,  // ints: Consigner, page (of everything left with it, cheapest each first)
+    ConsignLeave = 173, // ints: Consigner, bag slot, count (0 = all), price for the lot
+    ConsignTake = 174,  // ints: Consigner, listing id: one of yours back to the bag
+    ConsignBuy = 175,   // ints: Consigner, listing id, the price seen
+    ConsignClose = 176,
 };
 const char* nameOf(ActionKind k);
 
