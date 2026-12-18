@@ -169,7 +169,7 @@ Names follow the audio events ([AUDIO.md](AUDIO.md)), so the same moment can hav
 | `ability.<id>.impact` | a projectile ends; melee-arc and targeted hits; a dash lands | the hit point or target |
 | `ability.<id>.area` | a self AoE fires; a ground AoE lands (after its `delay`) | the caster's feet or the target point, with `radius` = the ability's radius |
 | `status.<id>` | while an entity has the status | the entity, looping |
-| `block.<name>` | while the block is within 40 m of the camera | the block (torch, campfire, forge, lantern, crystal, ...) |
+| `block.<name>` | while a block with `particles` is within 40 m of the camera | the block (torch, campfire, forge, lantern, crystal, ...) |
 | `block.break.<name>`, `block.break` | a block is broken | the cell, tinted by the block's colour |
 | `vfx.<tag>` | an animation clip's `vfx:<tag>` event | the model |
 | `combat.hit`, `combat.crit`, `combat.heal` | the same filtered combat events that make sounds and numbers | the target |

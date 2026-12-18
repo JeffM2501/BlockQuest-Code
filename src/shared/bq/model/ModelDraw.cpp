@@ -144,6 +144,69 @@ void plane(Builder& b)
     b.tri(backVert({-h, 0, -h}), backVert({h, 0, h}), backVert({-h, 0, h}), bn);
 }
 
+void triPyramid(Builder& b)
+{
+    const float h = 0.5f;
+    const glm::vec3 apex(0.0f, h, 0.0f);
+    std::array<glm::vec3, 3> base{};
+    for (int i = 0; i < 3; ++i)
+    {
+        const float a = glm::two_pi<float>() * static_cast<float>(i) / 3.0f;
+        base[static_cast<size_t>(i)] = {std::sin(a) * 0.5f, -h, -std::cos(a) * 0.5f};
+    }
+    b.tri(b.vertex(base[0], {0, -1, 0}, 3), b.vertex(base[2], {0, -1, 0}, 3), b.vertex(base[1], {0, -1, 0}, 3), {0, -1, 0});
+    for (int i = 0; i < 3; ++i)
+    {
+        const glm::vec3 v0 = base[static_cast<size_t>(i)];
+        const glm::vec3 v1 = base[static_cast<size_t>((i + 1) % 3)];
+        const glm::vec3 n = glm::normalize(glm::cross(apex - v0, v1 - v0));
+        const u32 f = dominantFace(n);
+        b.tri(b.vertex(v0, n, f), b.vertex(v1, n, f), b.vertex(apex, n, f), n);
+    }
+}
+
+void pyramid(Builder& b)
+{
+    const float h = 0.5f;
+    const glm::vec3 apex(0.0f, h, 0.0f);
+    const glm::vec3 p00(-h, -h, -h), p10(h, -h, -h), p11(h, -h, h), p01(-h, -h, h);
+    b.quad(p00, p10, p11, p01, {0, -1, 0}, 3);
+    struct Side
+    {
+        glm::vec3 v0, v1, n;
+        u32 f;
+    };
+    const std::array<Side, 4> sides = {{
+        {p10, p11, glm::normalize(glm::vec3(1.0f, 0.5f, 0.0f)), 0u},
+        {p01, p00, glm::normalize(glm::vec3(-1.0f, 0.5f, 0.0f)), 1u},
+        {p11, p01, glm::normalize(glm::vec3(0.0f, 0.5f, 1.0f)), 4u},
+        {p00, p10, glm::normalize(glm::vec3(0.0f, 0.5f, -1.0f)), 5u},
+    }};
+    for (const auto& s : sides) b.tri(b.vertex(s.v0, s.n, s.f), b.vertex(s.v1, s.n, s.f), b.vertex(apex, s.n, s.f), s.n);
+}
+
+void halfCylinder(Builder& b, int seg)
+{
+    const float h = 0.5f;
+    auto at = [&](int i)
+    {
+        const float a = -glm::half_pi<float>() + glm::pi<float>() * static_cast<float>(i) / static_cast<float>(seg);
+        return glm::vec2(std::sin(a), -std::cos(a)) * 0.5f; // -X to +X around -Z
+    };
+    for (int i = 0; i < seg; ++i)
+    {
+        const glm::vec2 p0 = at(i), p1 = at(i + 1);
+        const glm::vec3 n0(p0.x, 0, p0.y), n1(p1.x, 0, p1.y);
+        const glm::vec3 mid = glm::normalize(n0 + n1);
+        const u32 f = dominantFace(mid);
+        b.tri(b.vertex({p0.x, -h, p0.y}, n0, f), b.vertex({p1.x, -h, p1.y}, n1, f), b.vertex({p1.x, h, p1.y}, n1, f), mid);
+        b.tri(b.vertex({p0.x, -h, p0.y}, n0, f), b.vertex({p1.x, h, p1.y}, n1, f), b.vertex({p0.x, h, p0.y}, n0, f), mid);
+        b.tri(b.vertex({0, h, 0}, {0, 1, 0}, 2), b.vertex({p0.x, h, p0.y}, {0, 1, 0}, 2), b.vertex({p1.x, h, p1.y}, {0, 1, 0}, 2), {0, 1, 0});
+        b.tri(b.vertex({0, -h, 0}, {0, -1, 0}, 3), b.vertex({p0.x, -h, p0.y}, {0, -1, 0}, 3), b.vertex({p1.x, -h, p1.y}, {0, -1, 0}, 3), {0, -1, 0});
+    }
+    b.quad({-0.5f, -h, 0.0f}, {0.5f, -h, 0.0f}, {0.5f, h, 0.0f}, {-0.5f, h, 0.0f}, {0, 0, 1}, 4);
+}
+
 u32 packColor(u32 c, u32 tint)
 {
     if (tint == 0xFFFFFFFFu) return c;
@@ -190,6 +253,9 @@ PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments)
         case Primitive::Cylinder: cylinder(b, seg); break;
         case Primitive::Sphere: sphere(b, seg); break;
         case Primitive::Plane: plane(b); break;
+        case Primitive::TriPyramid: triPyramid(b); break;
+        case Primitive::Pyramid: pyramid(b); break;
+        case Primitive::HalfCylinder: halfCylinder(b, seg); break;
         default: break;
     }
     return std::move(b.m);
@@ -202,8 +268,8 @@ std::optional<ModelAtlas> packModelTextures(std::vector<TileImage> images, i32 m
     ModelAtlas a;
     std::erase_if(images, [&](const TileImage& img)
     {
-        const bool ok = (img.width == 16 && img.height == 16) || (img.width == 32 && img.height == 32);
-        if (!ok) a.warnings.push_back(std::format("textures/models/{}: {} x {} (must be 16 x 16 or 32 x 32), skipped", img.id, img.width, img.height));
+        const bool ok = (img.width == 16 && img.height == 16) || (img.width == 32 && img.height == 32) || (img.width == 64 && img.height == 64);
+        if (!ok) a.warnings.push_back(std::format("textures/models/{}: {} x {} (must be 16, 32 or 64 px square), skipped", img.id, img.width, img.height));
         return !ok;
     });
     std::sort(images.begin(), images.end(), [](const TileImage& x, const TileImage& y)
@@ -245,22 +311,27 @@ std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std:
 {
     std::vector<TileImage> images;
     std::vector<std::string> warnings;
-    const std::string root = "assets:/textures/models/";
-    for (const auto& path : vfs.list("assets:/textures/models"))
+    auto collect = [&](const std::string& dir, const std::string& prefix, std::string_view skipPrefix)
     {
-        if (!path.ends_with(".png") || !path.starts_with(root)) continue;
-        if (path.starts_with("assets:/textures/models/layers/")) continue; // loaded by LayerLibrary, not static ModelAtlas
-        const std::string id = path.substr(root.size(), path.size() - root.size() - 4);
-        std::string err;
-        auto bytes = vfs.read(path);
-        auto img = bytes ? decodePng(*bytes, id, &err) : std::nullopt;
-        if (!img)
+        const std::string root = dir + "/";
+        for (const auto& path : vfs.list(dir))
         {
-            warnings.push_back(path + ": " + err);
-            continue;
+            if (!path.ends_with(".png") || !path.starts_with(root)) continue;
+            if (!skipPrefix.empty() && path.starts_with(skipPrefix)) continue;
+            const std::string id = prefix + path.substr(root.size(), path.size() - root.size() - 4);
+            std::string err;
+            auto bytes = vfs.read(path);
+            auto img = bytes ? decodePng(*bytes, id, &err) : std::nullopt;
+            if (!img)
+            {
+                warnings.push_back(path + ": " + err);
+                continue;
+            }
+            images.push_back(std::move(*img));
         }
-        images.push_back(std::move(*img));
-    }
+    };
+    collect("assets:/textures/models", "", "assets:/textures/models/layers/"); // layers/ is loaded by LayerLibrary
+    collect("assets:/textures/blocks", "blocks/", "");
     auto atlas = packModelTextures(std::move(images), maxSize, error);
     if (atlas) atlas->warnings.insert(atlas->warnings.end(), warnings.begin(), warnings.end());
     return atlas;
@@ -419,6 +490,69 @@ void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4
         }
         out.draws.push_back(d);
     }
+}
+
+bool isTranslucentDraw(const ModelDraw& d)
+{
+    for (u32 c : d.inst.faceColor)
+        if ((c & 0xFFu) < 0xFFu) return true;
+    return false;
+}
+
+OrderedModelDraws orderModelDraws(std::span<const ModelDraw> draws, size_t maxInstances, const glm::vec3& cameraPos)
+{
+    OrderedModelDraws out;
+    const size_t count = std::min(draws.size(), maxInstances);
+    if (count == 0) return out;
+
+    struct TranslucentEntry
+    {
+        u32 index;
+        float dist2;
+    };
+    std::vector<u32> opaque;
+    std::vector<TranslucentEntry> translucent;
+    opaque.reserve(count);
+
+    for (u32 i = 0; i < static_cast<u32>(count); ++i)
+    {
+        const ModelDraw& d = draws[i];
+        if (isTranslucentDraw(d))
+        {
+            const glm::vec3 pos(d.inst.rows[0][3], d.inst.rows[1][3], d.inst.rows[2][3]);
+            const glm::vec3 delta = pos - cameraPos;
+            translucent.push_back({i, glm::dot(delta, delta)});
+        }
+        else
+        {
+            opaque.push_back(i);
+        }
+    }
+
+    std::stable_sort(opaque.begin(), opaque.end(), [&](u32 a, u32 b)
+    { return draws[a].mesh < draws[b].mesh; });
+    std::stable_sort(translucent.begin(), translucent.end(), [](const TranslucentEntry& a, const TranslucentEntry& b)
+    { return a.dist2 > b.dist2; });
+
+    out.order.reserve(count);
+    for (u32 idx : opaque)
+    {
+        const u16 mesh = draws[idx].mesh;
+        const u32 pos = static_cast<u32>(out.order.size());
+        if (out.opaqueGroups.empty() || out.opaqueGroups.back().mesh != mesh) out.opaqueGroups.push_back({mesh, pos, 0});
+        ++out.opaqueGroups.back().count;
+        out.order.push_back(idx);
+    }
+    for (const TranslucentEntry& e : translucent)
+    {
+        const u16 mesh = draws[e.index].mesh;
+        const u32 pos = static_cast<u32>(out.order.size());
+        if (out.translucentGroups.empty() || out.translucentGroups.back().mesh != mesh)
+            out.translucentGroups.push_back({mesh, pos, 0});
+        ++out.translucentGroups.back().count;
+        out.order.push_back(e.index);
+    }
+    return out;
 }
 
 // ---- picking ------------------------------------------------------------------------------------

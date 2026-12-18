@@ -157,6 +157,9 @@ TEST_CASE("Model and clip dumps are readable JSON")
     CHECK(dumpAssetJson(std::vector<u8>{1, 2, 3}, &ok).starts_with("error"));
     CHECK(!ok);
     CHECK(primitiveFromName("wedge") == Primitive::Wedge);
+    CHECK(primitiveFromName("tri_pyramid") == Primitive::TriPyramid);
+    CHECK(primitiveFromName("pyramid") == Primitive::Pyramid);
+    CHECK(primitiveFromName("half_cylinder") == Primitive::HalfCylinder);
     CHECK(slotFromName("material") == MaterialSlot::Material);
     CHECK(!primitiveFromName("blob"));
 }
@@ -175,7 +178,10 @@ TEST_CASE("Model JSON imports back to the same model, with defaults and clear er
       "nodes": [
         {"name": "root"},
         {"name": "body", "parent": "root", "primitive": "box", "size": [1, 2, 1], "euler": [0, 90, 0], "color": "#FF8000",
-         "face_textures": [null, null, {"texture": "cloth", "rotation": 1}, null, null, null]}
+         "face_textures": [null, null, {"texture": "cloth", "rotation": 1}, null, null, null]},
+        {"name": "ear", "parent": "body", "primitive": "tri_pyramid", "radius": 0.15, "height": 0.4},
+        {"name": "tooth", "parent": "body", "primitive": "pyramid", "size": [0.06, 0.12, 0.08]},
+        {"name": "arch", "parent": "body", "primitive": "half_cylinder", "size": [0.4, 0.2, 0.4], "segments": 10}
       ],
       "sockets": [{"name": "chest", "node": "body", "position": [0, 0.5, 0]}],
       "sets": {"upper_body": ["body"]}
@@ -184,10 +190,17 @@ TEST_CASE("Model JSON imports back to the same model, with defaults and clear er
     REQUIRE_MESSAGE(hand.model, hand.error);
     const Model& m = *hand.model;
     CHECK(m.slotColors[static_cast<size_t>(MaterialSlot::Primary)] == 0x102030FFu);
-    REQUIRE(m.nodes.size() == 2);
+    REQUIRE(m.nodes.size() == 5);
     CHECK(m.nodes[1].parent == 0);
     CHECK(m.nodes[1].faceColor[3] == 0xFF8000FFu);
     CHECK(near(m.nodes[1].rotation * glm::vec3(1, 0, 0), {0, 0, -1}));
+    CHECK(m.nodes[2].primitive == Primitive::TriPyramid);
+    CHECK(m.nodes[2].size == glm::vec3(0.3f, 0.4f, 0.3f));
+    CHECK(m.nodes[3].primitive == Primitive::Pyramid);
+    CHECK(m.nodes[3].size == glm::vec3(0.06f, 0.12f, 0.08f));
+    CHECK(m.nodes[4].primitive == Primitive::HalfCylinder);
+    CHECK(m.nodes[4].size == glm::vec3(0.4f, 0.2f, 0.4f));
+    CHECK(m.nodes[4].segments == 10);
     CHECK(m.textures == std::vector<std::string>{"cloth"});
     CHECK(m.nodes[1].faceTexture[2].rotation == 1);
     CHECK(m.findSocket("chest"));

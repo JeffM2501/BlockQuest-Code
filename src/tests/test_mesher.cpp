@@ -242,6 +242,34 @@ TEST_CASE("Emissive posts become lights and do not cull neighbours")
     CHECK(top);
 }
 
+TEST_CASE("Blocks with particles and emissive model blocks emit mesh entries")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"campfire","solid":false,"render":"model","model":"campfire_simiple",
+         "light":{"color":[1.0,0.55,0.22],"radius":14.0,"intensity":2.4,"flicker":0.6},
+         "particles":{"effect":"block.campfire","offset":[0.0,0.25,0.0]}},
+        {"id":2,"name":"smoke_stone","particles":"block.smoke"}
+    ]})").items);
+    const MaterialId campfire = *blocks.find("campfire");
+    const MaterialId smokeStone = *blocks.find("smoke_stone");
+    test::GridSampler grid;
+    grid.set(2, 1, 3, Voxel::make(campfire));
+    grid.set(4, 1, 3, Voxel::make(smokeStone));
+    const ChunkMesh m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    REQUIRE(m.lights.size() == 1);
+    CHECK(m.lights[0].material == campfire);
+    REQUIRE(m.particles.size() == 2);
+    CHECK(m.particles[0].material == campfire);
+    CHECK(m.particles[0].position.x == doctest::Approx(2.5f));
+    CHECK(m.particles[0].position.y == doctest::Approx(1.25f));
+    CHECK(m.particles[0].position.z == doctest::Approx(3.5f));
+    CHECK(m.particles[1].material == smokeStone);
+    CHECK(m.particles[1].position.x == doctest::Approx(4.5f));
+    CHECK(m.particles[1].position.y == doctest::Approx(1.5f));
+    CHECK(m.particles[1].position.z == doctest::Approx(3.5f));
+}
+
 TEST_CASE("Chunk border faces use neighbour voxels")
 {
     MesherFixture f;

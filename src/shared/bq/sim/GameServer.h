@@ -755,6 +755,7 @@ private:
     entt::entity entityOf(net::NetId id) const;
     void removeCombatant(net::NetId id);
     net::NetId spawnCreatureAt(Realm& r, const CreatureDef& def, const glm::vec3& position, float yaw, int spawner);
+    std::optional<glm::vec3> findClearSpawnSpot(const Realm& r, const glm::vec3& desired, const glm::vec3& anchor, const CharacterParams& params) const;
     // Damage or heal `dst` from `src` (0 = environment). Returns what happened, or nullopt if not allowed.
     std::optional<HitResult> applyHit(net::NetId src, net::NetId dst, const HitSpec& spec);
     bool applyStatus(net::NetId dst, const StatusDef& def, net::NetId caster);

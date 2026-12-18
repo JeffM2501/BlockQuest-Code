@@ -400,116 +400,10 @@ void Renderer::ensureTargets(u32 w, u32 h)
     m_depthH = h;
 }
 
-bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::DrawList* uiList, const ui::Atlas* uiAtlas)
+void Renderer::drawWorldPass(void* passPtr, void* cmdPtr, const FrameView& view, u32 lightCount, u32 avatarCount, const float jig[8])
 {
-    const bool uiQueuedInImgui = std::exchange(m_uiQueuedInImgui, false);
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
-    if (!cmd)
-    {
-        BQ_LOG_ERROR("gpu", "SDL_AcquireGPUCommandBuffer failed: {}", SDL_GetError());
-        return false;
-    }
-    // Uploads go first so new chunks are visible this frame, even if the window is minimised.
-    auto t0 = Clock::now();
-    flushUploads(cmd);
-    const bool haveUi = uiList && uiAtlas && !uiList->commands.empty() && uploadUi(cmd, *uiList, *uiAtlas);
-    m_stats.uploadMs = secondsSince(t0) * 1000.0;
-
-    // Point lights.
-    const u32 lightCount = static_cast<u32>(std::min<size_t>(view.lights.size(), kMaxPointLights));
-    if (lightCount > 0)
-    {
-        void* dst = SDL_MapGPUTransferBuffer(m_device, m_lightUpload, true);
-        std::memcpy(dst, view.lights.data(), lightCount * sizeof(GpuPointLight));
-        SDL_UnmapGPUTransferBuffer(m_device, m_lightUpload);
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTransferBufferLocation src{m_lightUpload, 0};
-        SDL_GPUBufferRegion region{m_lights, 0, static_cast<u32>(lightCount * sizeof(GpuPointLight))};
-        SDL_UploadToGPUBuffer(copy, &src, &region, true);
-        SDL_EndGPUCopyPass(copy);
-    }
-
-    // Avatar instances.
-    const u32 avatarCount = static_cast<u32>(std::min<size_t>(view.avatars.size(), kMaxAvatarInstances));
-    if (avatarCount > 0)
-    {
-        void* dst = SDL_MapGPUTransferBuffer(m_device, m_instanceUpload, true);
-        std::memcpy(dst, view.avatars.data(), avatarCount * sizeof(AvatarInstance));
-        SDL_UnmapGPUTransferBuffer(m_device, m_instanceUpload);
-        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-        SDL_GPUTransferBufferLocation src{m_instanceUpload, 0};
-        SDL_GPUBufferRegion region{m_instances, 0, static_cast<u32>(avatarCount * sizeof(AvatarInstance))};
-        SDL_UploadToGPUBuffer(copy, &src, &region, true);
-        SDL_EndGPUCopyPass(copy);
-    }
-
-    if (view.models) uploadModels(cmd, *view.models);
-    else m_modelGroups.clear();
-    if (view.particles) uploadParticles(cmd, *view.particles);
-    else m_particleAdd = m_particleAlpha = 0;
-    const bool haveMarks = view.marks && !view.marks->empty() && uploadMarks(cmd, *view.marks);
-
-    SDL_GPUTexture* swapchain = nullptr;
-    t0 = Clock::now();
-    const bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &m_width, &m_height);
-    m_stats.acquireMs = secondsSince(t0) * 1000.0;
-    if (!acquired)
-    {
-        BQ_LOG_ERROR("gpu", "swapchain acquire failed: {}", SDL_GetError());
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return false;
-    }
-    if (!swapchain)
-    { // minimised
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return false;
-    }
-    ensureTargets(m_width, m_height);
-    if (!m_scene || !m_depth)
-    {
-        BQ_LOG_ERROR("gpu", "render targets ({}x{}) failed: {}", m_width, m_height, SDL_GetError());
-        SDL_SubmitGPUCommandBuffer(cmd);
-        return false;
-    }
-
-    // A capture draws the frame into its own texture, then blits it to the window.
-    SDL_GPUTexture* shot = nullptr;
-    if (!m_capturePath.empty())
-    {
-        SDL_GPUTextureCreateInfo ti{};
-        ti.type = SDL_GPU_TEXTURETYPE_2D;
-        ti.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
-        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ti.width = m_width;
-        ti.height = m_height;
-        ti.layer_count_or_depth = 1;
-        ti.num_levels = 1;
-        shot = SDL_CreateGPUTexture(m_device, &ti);
-        if (!shot)
-        {
-            BQ_LOG_ERROR("gpu", "capture texture failed: {}", SDL_GetError());
-            m_capturePath.clear();
-        }
-    }
-    SDL_GPUTexture* target = shot ? shot : swapchain;
-
-    const bool drawImgui = imgui && imgui->DisplaySize.x > 0 && imgui->DisplaySize.y > 0;
-    if (drawImgui) ImGui_ImplSDLGPU3_PrepareDrawData(imgui, cmd); // must happen outside a pass
-
-    // ---- World pass (linear light, HDR target): sky, then chunks front to back ----------------
-    SDL_GPUColorTargetInfo color{};
-    color.texture = m_scene;
-    color.clear_color = SDL_FColor{0, 0, 0, 1};
-    color.load_op = SDL_GPU_LOADOP_CLEAR;
-    color.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = m_depth;
-    depth.clear_depth = 0.0f; // reversed Z
-    depth.load_op = SDL_GPU_LOADOP_CLEAR;
-    depth.store_op = haveMarks ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE; // world marks test against it
-    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+    auto* pass = static_cast<SDL_GPURenderPass*>(passPtr);
+    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
 
     SkyUniforms sky{};
     sky.invViewProj = view.skyInvViewProj;
@@ -521,13 +415,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     SDL_PushGPUFragmentUniformData(cmd, 0, &sky, sizeof(sky));
     SDL_DrawGPUPrimitives(pass, 3, 1, 0, 0);
 
-    m_stats.meshes = static_cast<u32>(m_meshes.size());
-    m_stats.drawn = m_stats.culled = 0;
-    m_stats.triangles = 0;
     struct Draw { float dist; const GpuMesh* mesh; glm::vec3 origin; };
-    // The harvested node's jiggle (voxel.vert.hlsl, DrawUniforms), pushed with every chunk's origin.
-    const float jig[8] = {view.jiggleCell.x + 0.5f, view.jiggleCell.y + 0.5f, view.jiggleCell.z + 0.5f, view.jiggleBlock ? 1.0f : 0.0f,
-        view.jiggleScale.x, view.jiggleScale.y, view.jiggleScale.z, static_cast<float>(view.jiggleMaterial)};
     std::vector<Draw> draws;
     ShadingUniforms su{};
     if (!m_meshes.empty())
@@ -638,8 +526,161 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
             m_stats.triangles += d.mesh->waterCount / 3;
         }
     }
-    // Particles after water, so effects show above and below the surface.
+    // Particles after water and translucent models, so effects show above/through them.
+    if (!view.wireframe) drawTranslucentModels(pass, cmd, view);
     if (!view.wireframe) drawParticles(pass, cmd, view, lightCount);
+}
+
+bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::DrawList* uiList, const ui::Atlas* uiAtlas)
+{
+    const bool uiQueuedInImgui = std::exchange(m_uiQueuedInImgui, false);
+    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
+    if (!cmd)
+    {
+        BQ_LOG_ERROR("gpu", "SDL_AcquireGPUCommandBuffer failed: {}", SDL_GetError());
+        return false;
+    }
+    // Uploads go first so new chunks are visible this frame, even if the window is minimised.
+    auto t0 = Clock::now();
+    flushUploads(cmd);
+    const bool haveUi = uiList && uiAtlas && !uiList->commands.empty() && uploadUi(cmd, *uiList, *uiAtlas);
+    m_stats.uploadMs = secondsSince(t0) * 1000.0;
+
+    // Point lights.
+    const u32 lightCount = static_cast<u32>(std::min<size_t>(view.lights.size(), kMaxPointLights));
+    if (lightCount > 0)
+    {
+        void* dst = SDL_MapGPUTransferBuffer(m_device, m_lightUpload, true);
+        std::memcpy(dst, view.lights.data(), lightCount * sizeof(GpuPointLight));
+        SDL_UnmapGPUTransferBuffer(m_device, m_lightUpload);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTransferBufferLocation src{m_lightUpload, 0};
+        SDL_GPUBufferRegion region{m_lights, 0, static_cast<u32>(lightCount * sizeof(GpuPointLight))};
+        SDL_UploadToGPUBuffer(copy, &src, &region, true);
+        SDL_EndGPUCopyPass(copy);
+    }
+
+    // Avatar instances.
+    const u32 avatarCount = static_cast<u32>(std::min<size_t>(view.avatars.size(), kMaxAvatarInstances));
+    if (avatarCount > 0)
+    {
+        void* dst = SDL_MapGPUTransferBuffer(m_device, m_instanceUpload, true);
+        std::memcpy(dst, view.avatars.data(), avatarCount * sizeof(AvatarInstance));
+        SDL_UnmapGPUTransferBuffer(m_device, m_instanceUpload);
+        SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
+        SDL_GPUTransferBufferLocation src{m_instanceUpload, 0};
+        SDL_GPUBufferRegion region{m_instances, 0, static_cast<u32>(avatarCount * sizeof(AvatarInstance))};
+        SDL_UploadToGPUBuffer(copy, &src, &region, true);
+        SDL_EndGPUCopyPass(copy);
+    }
+
+    if (view.models) uploadModels(cmd, *view.models, view.cameraPos);
+    else
+    {
+        m_modelGroups.clear();
+        m_translucentModelGroups.clear();
+    }
+    if (view.particles) uploadParticles(cmd, *view.particles);
+    else m_particleAdd = m_particleAlpha = 0;
+    const bool haveMarks = view.marks && !view.marks->empty() && uploadMarks(cmd, *view.marks);
+
+    SDL_GPUTexture* swapchain = nullptr;
+    t0 = Clock::now();
+    const bool acquired = SDL_WaitAndAcquireGPUSwapchainTexture(cmd, m_window, &swapchain, &m_width, &m_height);
+    m_stats.acquireMs = secondsSince(t0) * 1000.0;
+    if (!acquired)
+    {
+        BQ_LOG_ERROR("gpu", "swapchain acquire failed: {}", SDL_GetError());
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return false;
+    }
+    if (!swapchain)
+    { // minimised
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return false;
+    }
+    ensureTargets(m_width, m_height);
+    if (!m_scene || !m_depth)
+    {
+        BQ_LOG_ERROR("gpu", "render targets ({}x{}) failed: {}", m_width, m_height, SDL_GetError());
+        SDL_SubmitGPUCommandBuffer(cmd);
+        return false;
+    }
+
+    // A capture draws the frame into its own texture, then blits it to the window.
+    SDL_GPUTexture* shot = nullptr;
+    if (!m_capturePath.empty())
+    {
+        SDL_GPUTextureCreateInfo ti{};
+        ti.type = SDL_GPU_TEXTURETYPE_2D;
+        ti.format = SDL_GetGPUSwapchainTextureFormat(m_device, m_window);
+        ti.usage = SDL_GPU_TEXTUREUSAGE_COLOR_TARGET | SDL_GPU_TEXTUREUSAGE_SAMPLER;
+        ti.width = m_width;
+        ti.height = m_height;
+        ti.layer_count_or_depth = 1;
+        ti.num_levels = 1;
+        shot = SDL_CreateGPUTexture(m_device, &ti);
+        if (!shot)
+        {
+            BQ_LOG_ERROR("gpu", "capture texture failed: {}", SDL_GetError());
+            m_capturePath.clear();
+        }
+    }
+    SDL_GPUTexture* target = shot ? shot : swapchain;
+
+    const bool drawImgui = imgui && imgui->DisplaySize.x > 0 && imgui->DisplaySize.y > 0;
+    if (drawImgui) ImGui_ImplSDLGPU3_PrepareDrawData(imgui, cmd); // must happen outside a pass
+
+    // ---- World pass (linear light, HDR target): sky, then chunks front to back ----------------
+    SDL_GPUColorTargetInfo color{};
+    color.texture = m_scene;
+    color.clear_color = SDL_FColor{0, 0, 0, 1};
+    color.load_op = SDL_GPU_LOADOP_CLEAR;
+    color.store_op = SDL_GPU_STOREOP_STORE;
+    SDL_GPUDepthStencilTargetInfo depth{};
+    depth.texture = m_depth;
+    depth.clear_depth = 0.0f; // reversed Z
+    depth.load_op = SDL_GPU_LOADOP_CLEAR;
+    depth.store_op = haveMarks ? SDL_GPU_STOREOP_STORE : SDL_GPU_STOREOP_DONT_CARE; // world marks test against it
+    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
+    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
+    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
+
+    m_stats.meshes = static_cast<u32>(m_meshes.size());
+    m_stats.drawn = m_stats.culled = 0;
+    m_stats.triangles = 0;
+    // The harvested node's jiggle (voxel.vert.hlsl, DrawUniforms), pushed with every chunk's origin.
+    const float jig[8] = {view.jiggleCell.x + 0.5f, view.jiggleCell.y + 0.5f, view.jiggleCell.z + 0.5f, view.jiggleBlock ? 1.0f : 0.0f,
+        view.jiggleScale.x, view.jiggleScale.y, view.jiggleScale.z, static_cast<float>(view.jiggleMaterial)};
+
+    if (view.subViews.empty())
+    {
+        drawWorldPass(pass, cmd, view, lightCount, avatarCount, jig);
+    }
+    else
+    {
+        for (const SubView& sv : view.subViews)
+        {
+            const int x0 = std::clamp(static_cast<int>(std::floor(sv.rect.x)), 0, static_cast<int>(m_width));
+            const int y0 = std::clamp(static_cast<int>(std::floor(sv.rect.y)), 0, static_cast<int>(m_height));
+            const int x1 = std::clamp(static_cast<int>(std::ceil(sv.rect.x + sv.rect.z)), 0, static_cast<int>(m_width));
+            const int y1 = std::clamp(static_cast<int>(std::ceil(sv.rect.y + sv.rect.w)), 0, static_cast<int>(m_height));
+            const int w = x1 - x0, h = y1 - y0;
+            if (w <= 0 || h <= 0) continue;
+
+            const SDL_GPUViewport vp{static_cast<float>(x0), static_cast<float>(y0), static_cast<float>(w), static_cast<float>(h), 0.0f, 1.0f};
+            const SDL_Rect scissor{x0, y0, w, h};
+            SDL_SetGPUViewport(pass, &vp);
+            SDL_SetGPUScissor(pass, &scissor);
+
+            FrameView sub = view;
+            sub.subViews.clear();
+            sub.viewProj = sv.viewProj;
+            sub.skyInvViewProj = sv.skyInvViewProj;
+            sub.cameraPos = sv.cameraPos;
+            drawWorldPass(pass, cmd, sub, lightCount, avatarCount, jig);
+        }
+    }
     SDL_EndGPURenderPass(pass);
 
     // ---- Colour grade: exposure, contrast, saturation, tone curve, lift/gamma/gain -> window --

@@ -68,6 +68,12 @@ struct MeshLight
     MaterialId material = 0;
 };
 
+struct MeshParticle
+{
+    glm::vec3 position{0.0f}; // world space
+    MaterialId material = 0;
+};
+
 // A gather node with a model (ore pieces; GatherDef::model) and which of its faces are open to
 // the air: the client draws the model on those faces (ClientNodes.cpp). Model blocks
 // (BlockRender::Model) are listed here too, with `modelBlock` set.
@@ -88,8 +94,9 @@ struct ChunkMesh
     std::vector<u32> indices;      // opaque and cutout geometry
     std::vector<u32> waterIndices; // liquid surfaces (same vertex array), drawn translucent after everything else
     std::vector<MeshLight> lights;
+    std::vector<MeshParticle> particles;
     std::vector<MeshNode> nodes;
-    bool empty() const { return indices.empty() && waterIndices.empty() && lights.empty() && nodes.empty(); }
+    bool empty() const { return indices.empty() && waterIndices.empty() && lights.empty() && particles.empty() && nodes.empty(); }
 };
 
 ChunkMesh meshChunk(const MeshInput& input, const BlockRegistry& blocks);

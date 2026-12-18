@@ -61,6 +61,18 @@ bool Renderer::createModelResources(const vfs::Vfs& vfs)
         pi.target_info.has_depth_stencil_target = true;
         pi.target_info.depth_stencil_format = SDL_GPU_TEXTUREFORMAT_D32_FLOAT;
         m_modelPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &pi);
+
+        SDL_GPUColorTargetDescription translucentTarget = target;
+        translucentTarget.blend_state.enable_blend = true;
+        translucentTarget.blend_state.src_color_blendfactor = SDL_GPU_BLENDFACTOR_SRC_ALPHA;
+        translucentTarget.blend_state.dst_color_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        translucentTarget.blend_state.color_blend_op = SDL_GPU_BLENDOP_ADD;
+        translucentTarget.blend_state.src_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE;
+        translucentTarget.blend_state.dst_alpha_blendfactor = SDL_GPU_BLENDFACTOR_ONE_MINUS_SRC_ALPHA;
+        translucentTarget.blend_state.alpha_blend_op = SDL_GPU_BLENDOP_ADD;
+        pi.depth_stencil_state.enable_depth_write = false;
+        pi.target_info.color_target_descriptions = &translucentTarget;
+        m_modelTranslucentPipeline = SDL_CreateGPUGraphicsPipeline(m_device, &pi);
     }
     if (vs) SDL_ReleaseGPUShader(m_device, vs);
     if (fs) SDL_ReleaseGPUShader(m_device, fs);
@@ -264,32 +276,29 @@ bool Renderer::ensurePrimMesh(u16 key, void* copyPass)
     return true;
 }
 
-void Renderer::uploadModels(void* cmdPtr, const model::ModelDrawList& list)
+void Renderer::uploadModels(void* cmdPtr, const model::ModelDrawList& list, const glm::vec3& cameraPos)
 {
     m_modelGroups.clear();
+    m_translucentModelGroups.clear();
     m_stats.modelParts = 0;
     if (!m_modelPipeline || list.draws.empty()) return;
     auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
-    const size_t count = std::min<size_t>(list.draws.size(), kMaxModelInstances);
+    model::OrderedModelDraws ordered = model::orderModelDraws(list.draws, kMaxModelInstances, cameraPos);
+    const size_t count = ordered.order.size();
+    if (count == 0) return;
     const size_t rects = std::min<size_t>(list.faceRects.size(), kMaxModelFaceRects);
-
-    // Group by mesh: a stable sort of indices keeps the caller's order inside a group.
-    std::vector<u32> order(count);
-    std::iota(order.begin(), order.end(), 0u);
-    std::stable_sort(order.begin(), order.end(), [&](u32 a, u32 b)
-    { return list.draws[a].mesh < list.draws[b].mesh; });
 
     SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
     u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_modelUpload, true));
     auto* inst = reinterpret_cast<model::ModelInstance*>(dst);
     for (size_t i = 0; i < count; ++i)
     {
-        const auto& d = list.draws[order[i]];
+        const auto& d = list.draws[ordered.order[i]];
         inst[i] = d.inst;
         if (d.inst.texFlags && d.inst.texBase + model::kFaceCount > rects) inst[i].texFlags &= model::kTexFlagHighlight; // rects were cut off
-        if (m_modelGroups.empty() || m_modelGroups.back().mesh != d.mesh) m_modelGroups.push_back({d.mesh, static_cast<u32>(i), 0});
-        ++m_modelGroups.back().count;
     }
+    m_modelGroups = std::move(ordered.opaqueGroups);
+    m_translucentModelGroups = std::move(ordered.translucentGroups);
     const u32 instBytes = static_cast<u32>(sizeof(model::ModelInstance) * kMaxModelInstances);
     if (rects > 0) std::memcpy(dst + instBytes, list.faceRects.data(), rects * sizeof(glm::vec4));
     SDL_UnmapGPUTransferBuffer(m_device, m_modelUpload);
@@ -303,13 +312,15 @@ void Renderer::uploadModels(void* cmdPtr, const model::ModelDrawList& list)
         SDL_UploadToGPUBuffer(copy, &src, &region, true);
     }
     for (const auto& g : m_modelGroups) ensurePrimMesh(g.mesh, copy);
+    for (const auto& g : m_translucentModelGroups) ensurePrimMesh(g.mesh, copy);
     SDL_EndGPUCopyPass(copy);
     m_stats.modelParts = static_cast<u32>(count);
 }
 
-void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
+void Renderer::drawModelGroups(void* passPtr, void* cmdPtr, const FrameView& view, SDL_GPUGraphicsPipeline* pipeline,
+    std::span<const model::OrderedModelGroup> groups)
 {
-    if (m_modelGroups.empty()) return;
+    if (!pipeline || groups.empty()) return;
     auto* pass = static_cast<SDL_GPURenderPass*>(passPtr);
     auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
     EntityShading es{};
@@ -320,7 +331,7 @@ void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
     put(es.fogColor, view.horizon, view.fogStart);
     put(es.camPos, view.cameraPos, view.fogEnd);
     put(es.highlight, view.highlightColor);
-    SDL_BindGPUGraphicsPipeline(pass, m_modelPipeline);
+    SDL_BindGPUGraphicsPipeline(pass, pipeline);
     SDL_PushGPUVertexUniformData(cmd, 0, &view.viewProj, sizeof(glm::mat4));
     SDL_PushGPUFragmentUniformData(cmd, 0, &es, sizeof(es));
     SDL_BindGPUVertexStorageBuffers(pass, 0, &m_modelRects, 1);
@@ -329,7 +340,7 @@ void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
         {m_compositeTex ? m_compositeTex : m_modelTex, m_modelSampler},
     };
     SDL_BindGPUFragmentSamplers(pass, 0, tex, 2);
-    for (const auto& g : m_modelGroups)
+    for (const auto& g : groups)
     {
         auto it = m_primMeshes.find(g.mesh);
         if (it == m_primMeshes.end() || it->second.indexCount == 0) continue;
@@ -341,6 +352,16 @@ void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
     }
 }
 
+void Renderer::drawModels(void* passPtr, void* cmdPtr, const FrameView& view)
+{
+    drawModelGroups(passPtr, cmdPtr, view, m_modelPipeline, m_modelGroups);
+}
+
+void Renderer::drawTranslucentModels(void* passPtr, void* cmdPtr, const FrameView& view)
+{
+    drawModelGroups(passPtr, cmdPtr, view, m_modelTranslucentPipeline, m_translucentModelGroups);
+}
+
 void Renderer::releaseModelResources()
 {
     for (auto& [k, m] : m_primMeshes)
@@ -350,6 +371,7 @@ void Renderer::releaseModelResources()
     }
     m_primMeshes.clear();
     if (m_modelPipeline) SDL_ReleaseGPUGraphicsPipeline(m_device, m_modelPipeline);
+    if (m_modelTranslucentPipeline) SDL_ReleaseGPUGraphicsPipeline(m_device, m_modelTranslucentPipeline);
     if (m_modelInstances) SDL_ReleaseGPUBuffer(m_device, m_modelInstances);
     if (m_modelRects) SDL_ReleaseGPUBuffer(m_device, m_modelRects);
     if (m_modelUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_modelUpload);
@@ -358,6 +380,7 @@ void Renderer::releaseModelResources()
     if (m_compositeUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_compositeUpload);
     if (m_modelSampler) SDL_ReleaseGPUSampler(m_device, m_modelSampler);
     m_modelPipeline = nullptr;
+    m_modelTranslucentPipeline = nullptr;
     m_modelInstances = m_modelRects = nullptr;
     m_modelUpload = nullptr;
     m_modelTex = nullptr;

@@ -522,6 +522,40 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
                 }
                 d.light = light;
             }
+            if (b.contains("particles"))
+            {
+                const auto& p = b["particles"];
+                BlockParticles bp;
+                if (p.is_string())
+                {
+                    bp.effect = p.get<std::string>();
+                }
+                else if (p.is_object())
+                {
+                    bp.effect = p.value("effect", std::string{});
+                    if (p.contains("offset"))
+                    {
+                        const auto& o = p["offset"];
+                        if (!o.is_array() || o.size() != 3 || !o[0].is_number() || !o[1].is_number() || !o[2].is_number())
+                        {
+                            res.errors.push_back(d.name + ": particles.offset must be [x,y,z]");
+                            continue;
+                        }
+                        for (size_t i = 0; i < 3; ++i) bp.offset[i] = o[i].get<float>();
+                    }
+                }
+                else
+                {
+                    res.errors.push_back(d.name + ": particles must be an object or string");
+                    continue;
+                }
+                if (bp.effect.empty())
+                {
+                    res.errors.push_back(d.name + ": particles.effect must not be empty");
+                    continue;
+                }
+                d.particles = std::move(bp);
+            }
             d.replaceable = b.value("replaceable", false);
             if (d.replaceable && d.solid)
             {

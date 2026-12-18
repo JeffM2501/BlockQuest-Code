@@ -23,8 +23,8 @@ namespace bq::model
 inline constexpr u16 kModelFormatVersion = 1;
 inline constexpr size_t kMaxModelNodes = 1024;
 
-enum class Primitive : u8 { None = 0, Box, Wedge, Cylinder, Sphere, Plane };
-inline constexpr u8 kPrimitiveCount = 6;
+enum class Primitive : u8 { None = 0, Box, Wedge, Cylinder, Sphere, Plane, TriPyramid, Pyramid, HalfCylinder };
+inline constexpr u8 kPrimitiveCount = 9;
 
 // Where a node's colour comes from. Fixed uses the node's face colours; the slots take their
 // colour from the model's slot defaults or, in game, from the wearer / crafted material.

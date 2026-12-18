@@ -77,6 +77,14 @@ struct SignDraw
     u32 texture = 0;
 };
 
+struct SubView
+{
+    glm::vec4 rect{0.0f}; // window pixels (x, y, w, h)
+    glm::mat4 viewProj{1.0f};
+    glm::mat4 skyInvViewProj{1.0f};
+    glm::vec3 cameraPos{0.0f};
+};
+
 struct FrameView
 {
     glm::mat4 viewProj{1.0f};
@@ -118,6 +126,7 @@ struct FrameView
     // Quest marks, target and telegraph rings (WorldMarks.h): drawn after the colour grade, under
     // the overlay, depth-tested against the world.
     const WorldMarks* marks = nullptr;
+    std::vector<SubView> subViews; // when non-empty, renders the world once per sub-view into its rect
 };
 
 // One vertex of a world mark (shaders/mark.vert.hlsl): pixel position and depth, UV in ImGui's
@@ -244,8 +253,11 @@ private:
     bool createAvatarResources();
     bool createModelResources(const vfs::Vfs& vfs);
     bool ensurePrimMesh(u16 key, void* copyPass);
-    void uploadModels(void* cmd, const model::ModelDrawList& list);
+    void uploadModels(void* cmd, const model::ModelDrawList& list, const glm::vec3& cameraPos);
+    void drawModelGroups(void* pass, void* cmd, const FrameView& view, SDL_GPUGraphicsPipeline* pipeline,
+        std::span<const model::OrderedModelGroup> groups);
     void drawModels(void* pass, void* cmd, const FrameView& view);
+    void drawTranslucentModels(void* pass, void* cmd, const FrameView& view);
     void releaseModelResources();
     bool createParticleResources(const vfs::Vfs& vfs);
     void uploadParticles(void* cmd, const vfx::ParticleDrawList& list);
@@ -258,6 +270,7 @@ private:
     void drawMarks(void* cmd, SDL_GPUTexture* target, const WorldMarks& marks);
     void releaseMarkResources();
     void ensureTargets(u32 w, u32 h); // depth + the HDR scene colour, at the window's size
+    void drawWorldPass(void* pass, void* cmd, const FrameView& view, u32 lightCount, u32 avatarCount, const float jig[8]);
     void releaseMesh(GpuMesh& m);
     void flushUploads(void* cmd);
     bool arenaAlloc(u32 size, ArenaAlloc& out);
@@ -302,12 +315,8 @@ private:
         SDL_GPUBuffer* indices = nullptr;
         u32 indexCount = 0;
     };
-    struct ModelGroup
-    {
-        u16 mesh;
-        u32 first, count;
-    };
     SDL_GPUGraphicsPipeline* m_modelPipeline = nullptr;
+    SDL_GPUGraphicsPipeline* m_modelTranslucentPipeline = nullptr;
     SDL_GPUBuffer* m_modelInstances = nullptr;
     SDL_GPUBuffer* m_modelRects = nullptr;
     SDL_GPUTransferBuffer* m_modelUpload = nullptr;
@@ -317,7 +326,8 @@ private:
     SDL_GPUTransferBuffer* m_compositeUpload = nullptr;
     u32 m_modelAtlasVersion = 0;
     std::unordered_map<u16, GpuPrimMesh> m_primMeshes;
-    std::vector<ModelGroup> m_modelGroups; // this frame's draws, by mesh
+    std::vector<model::OrderedModelGroup> m_modelGroups;            // opaque draws this frame, by mesh
+    std::vector<model::OrderedModelGroup> m_translucentModelGroups; // translucent draws this frame, back-to-front
     // Particles (docs/VFX.md): additive instances, then alpha ones, in one buffer.
     SDL_GPUGraphicsPipeline* m_particleAddPipeline = nullptr;
     SDL_GPUGraphicsPipeline* m_particleAlphaPipeline = nullptr;

@@ -686,6 +686,27 @@ def gate(open_):
     return b
 
 
+def window_block(frame_col, bar_col, pane_col, tex, v_bars=(0.0,), h_bars=(0.5,)):
+    """A 1x1m window across the cell (west to east) with outer frame, opaque bars, and a thin
+    transparent glass pane."""
+    b = Builder()
+    b.slots = {"primary": frame_col}
+    b.node("root")
+    # Outer frame (0.14m deep)
+    b.node("sill", "root", (0, 0.04, 0), "box", (1.0, 0.08, 0.14), color=frame_col, tex=tex)
+    b.node("lintel", "root", (0, 0.96, 0), "box", (1.0, 0.08, 0.14), color=frame_col, tex=tex)
+    b.node("jamb_l", "root", (-0.46, 0.5, 0), "box", (0.08, 0.84, 0.14), color=frame_col, tex=tex)
+    b.node("jamb_r", "root", (0.46, 0.5, 0), "box", (0.08, 0.84, 0.14), color=frame_col, tex=tex)
+    # Bars (0.08m deep, proud of the glass)
+    for i, x in enumerate(v_bars):
+        b.node(f"bar_v{i}", "root", (x, 0.5, 0), "box", (0.055, 0.84, 0.08), color=bar_col, tex=tex)
+    for i, y in enumerate(h_bars):
+        b.node(f"bar_h{i}", "root", (0, y, 0), "box", (0.84, 0.055, 0.08), color=bar_col, tex=tex)
+    # Transparent glass pane (0.03m deep)
+    b.node("pane", "root", (0, 0.5, 0), "box", (0.84, 0.84, 0.03), color=pane_col)
+    return b
+
+
 def all_models():
     models = {
         "humanoid": player(),
@@ -727,6 +748,9 @@ def all_models():
     models["props/fence_rail"] = fence_rail()
     models["props/gate"] = gate(False)
     models["props/gate_open"] = gate(True)
+    models["props/window_wood"] = window_block("#9A7A50", "#7D603C", "#B4E2F45C", "gear/wood_grain", v_bars=(0.0,), h_bars=(0.5,))
+    models["props/window_dark"] = window_block("#6B4A2C", "#4E341E", "#D6E8B85C", "gear/wood_grain", v_bars=(-0.16, 0.16), h_bars=(0.5,))
+    models["props/window_iron"] = window_block("#5A5E66", "#42464E", "#9CC8DC64", "gear/armor_plate", v_bars=(-0.22, 0.0, 0.22), h_bars=(0.5,))
     for pid, b in gear_parts().items():
         models["parts/" + pid] = b
     return models

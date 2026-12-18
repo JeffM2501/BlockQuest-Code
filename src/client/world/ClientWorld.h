@@ -102,6 +102,7 @@ public:
     }
     bool columnReadyAt(const glm::vec3& p) const;
     const std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash>& lights() const { return m_lights; }
+    const std::unordered_map<ChunkCoord, std::vector<MeshParticle>, ChunkCoordHash>& particles() const { return m_particles; }
     // Gather nodes with a model, per meshed chunk (ClientNodes.cpp draws them).
     const std::unordered_map<ChunkCoord, std::vector<MeshNode>, ChunkCoordHash>& nodes() const { return m_nodes; }
 
@@ -154,6 +155,7 @@ private:
     // Per column, which rows have been meshed (or queued).
     std::unordered_map<ColumnCoord, u32, ColumnCoordHash> m_meshedRows;
     std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash> m_lights;
+    std::unordered_map<ChunkCoord, std::vector<MeshParticle>, ChunkCoordHash> m_particles;
     std::unordered_map<ChunkCoord, std::vector<MeshNode>, ChunkCoordHash> m_nodes;
     std::deque<ReadyMesh> m_ready;
     std::vector<ColumnCoord> m_unloaded;

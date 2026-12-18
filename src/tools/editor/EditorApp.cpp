@@ -113,13 +113,14 @@ bool EditorApp::initContent()
         BQ_LOG_ERROR("editor", "content load failed: {}", err);
         return false;
     }
-    m_textures.load(m_assets.paths.assetsRoot / "textures" / "models");
+    m_textures.load(m_assets.paths.assetsRoot / "textures" / "models", m_assets.paths.assetsRoot / "textures" / "blocks");
     m_tools.push_back(std::make_unique<StampTool>(*m_content));
     m_tools.push_back(std::make_unique<ModelTool>());
     m_tools.push_back(std::make_unique<AnimTool>());
     m_tools.push_back(std::make_unique<VfxTool>());
     m_tools.push_back(std::make_unique<TownTool>(*m_content));
     m_tools.push_back(std::make_unique<QuestTool>(*m_content, m_assets.paths));
+    m_tools.push_back(std::make_unique<TableTool>(*m_content, m_assets.paths));
     m_tools.push_back(std::make_unique<UiTool>(m_assets));
     m_tools[0]->newDocument();
     return true;
@@ -203,10 +204,10 @@ void EditorApp::handleEvent(const SDL_Event& ev)
             if (ev.button.button == SDL_BUTTON_LEFT && !imguiOwnsMouse()) m_mouseLeftClicked = true;
             break;
         case SDL_EVENT_MOUSE_WHEEL:
-            if (!imguiOwnsMouse()) m_camera.zoom(ev.wheel.y);
+            if (!imguiOwnsMouse() && !tool().handlesCamera()) m_camera.zoom(ev.wheel.y);
             break;
         case SDL_EVENT_MOUSE_MOTION:
-            if (!imguiOwnsMouse() && !m_gizmo.dragging())
+            if (!imguiOwnsMouse() && !m_gizmo.dragging() && !tool().handlesCamera())
             {
                 const SDL_MouseButtonFlags b = ev.motion.state;
                 const float h = std::max(1.0f, io.DisplaySize.y);
@@ -226,8 +227,7 @@ void EditorApp::handleEvent(const SDL_Event& ev)
             else if (ctrl && (k == SDLK_Y || (k == SDLK_Z && shift))) tool().redo();
             else if (!ctrl && k == SDLK_F)
             {
-                glm::vec3 lo, hi;
-                if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
+                if (!tool().handlesCamera()) tool().frameCamera(m_camera);
             }
             else if (!ctrl && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK))
             {
@@ -306,7 +306,8 @@ void EditorApp::dockNewWindows(unsigned dockspace)
 {
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
         {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
-        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Quest chains", "Layers"}, {"Outfits", "Model"}};
+        {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Quest chains", "Layers"},
+        {"Table rows", "Outliner"}, {"Table entry", "Node"}, {"Table problems###TableProblems", "Layers"}, {"Outfits", "Model"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -318,6 +319,8 @@ void EditorApp::dockNewWindows(unsigned dockspace)
         if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Town map", central->ID);
     if (!ImGui::FindWindowSettingsByID(ImHashStr("Quest preview")))
         if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Quest preview", central->ID);
+    if (!ImGui::FindWindowSettingsByID(ImHashStr("Table preview")))
+        if (const ImGuiDockNode* central = ImGui::DockBuilderGetCentralNode(dockspace)) ImGui::DockBuilderDockWindow("Table preview", central->ID);
 }
 
 // Files and the tool palettes on the left, properties on the right, the viewport in between.
@@ -338,20 +341,21 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
     ImGui::DockBuilderDockWindow("UI screens", leftTop);
-    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout", "UI tree", "Quest list"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    for (const char* w : {"Outliner", "Effects", "Town layout", "UI tree", "Quest list", "Table rows"}) ImGui::DockBuilderDockWindow(w, leftBottom);
     for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest", "Table entry"}) ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
+    ImGui::DockBuilderDockWindow("Table preview", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
-             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains"})
+             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains", "Table problems###TableProblems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
 
 void EditorApp::frame(float dt)
 {
-    if (tool().usesScene()) cameraInput(dt);
+    if (tool().usesScene() && !tool().handlesCamera()) cameraInput(dt);
     client::imguiNewFrame();
     const ImGuiID dockspace = ImGui::DockSpaceOverViewport(0, nullptr, ImGuiDockNodeFlags_PassthruCentralNode);
     if (!m_layoutChecked || m_resetLayout) defaultLayout(dockspace, m_resetLayout);
@@ -406,7 +410,7 @@ void EditorApp::frame(float dt)
             m_camera.yaw = tool().frontView() ? glm::pi<float>() - 0.6f : 0.6f; // models face -Z
         m_sceneTool = m_active;
     }
-    if (tool().usesScene()) drawGrid(view.viewProj, size);
+    if (tool().usesScene() && !tool().handlesCamera()) drawGrid(view.viewProj, size);
     tool().drawPanels(ctx);
     tool().drawViewport(ctx);
     if (m_textures.dirty)
@@ -434,6 +438,8 @@ void EditorApp::drawMenu()
     if (ImGui::BeginMenu("File"))
     {
         if (ImGui::MenuItem(std::format("New {}...", tool().newKind()).c_str(), "Ctrl+N")) openNewDialog();
+        if (ImGui::MenuItem("Duplicate...", nullptr, false, !tool().path.empty() && !tool().newTemplates(m_assets.paths).empty()))
+            openDuplicateDialog(tool().path);
         if (ImGui::MenuItem("New untitled")) guarded([this]
         { newDocument(); });
         if (ImGui::IsItemHovered()) ImGui::SetTooltip("A blank document with no file yet (Save asks where)");
@@ -463,11 +469,7 @@ void EditorApp::drawMenu()
     if (ImGui::BeginMenu("View"))
     {
         if (ImGui::MenuItem("Reset layout")) m_resetLayout = true;
-        if (ImGui::MenuItem("Frame", "F"))
-        {
-            glm::vec3 lo, hi;
-            if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
-        }
+        if (ImGui::MenuItem("Frame", "F")) tool().frameCamera(m_camera);
         if (ImGui::MenuItem("Select tool", "Q", m_gizmo.mode == GizmoMode::Select)) m_gizmo.mode = GizmoMode::Select;
         if (ImGui::MenuItem("Translate gizmo", "W", m_gizmo.mode == GizmoMode::Move)) m_gizmo.mode = GizmoMode::Move;
         if (ImGui::MenuItem("Rotate gizmo", "E", m_gizmo.mode == GizmoMode::Rotate)) m_gizmo.mode = GizmoMode::Rotate;
@@ -542,12 +544,23 @@ void EditorApp::drawFiles()
             if (ImGui::Selectable(rel.c_str(), p == tool().path, ImGuiSelectableFlags_AllowDoubleClick) && ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))
                 guarded([this, p]
                 { openFile(p); });
+            if (ImGui::BeginPopupContextItem())
+            {
+                if (ImGui::MenuItem("Open"))
+                    guarded([this, p]
+                    { openFile(p); });
+                const auto templates = tool().newTemplates(m_assets.paths);
+                const bool canDup = std::find(templates.begin(), templates.end(), p) != templates.end();
+                if (ImGui::MenuItem("Duplicate...", nullptr, false, canDup))
+                    openDuplicateDialog(p);
+                ImGui::EndPopup();
+            }
         }
         if (files.empty()) ImGui::TextDisabled("No %s files under %s", ext.c_str(), root.generic_string().c_str());
     }
     ImGui::EndChild();
 
-    ImGui::TextDisabled("Double-click to open.");
+    ImGui::TextDisabled("Double-click to open, right-click for options.");
     ImGui::End();
 }
 
@@ -642,7 +655,7 @@ void EditorApp::drawModals()
     if (ImGui::BeginPopupModal("New file", nullptr, ImGuiWindowFlags_AlwaysAutoResize))
     {
         const auto& paths = m_assets.paths;
-        ImGui::Text("New %s", tool().newKind());
+        ImGui::Text(m_newIsDuplicate ? "Duplicate %s" : "New %s", tool().newKind());
         ImGui::SetNextItemWidth(420.0f);
         if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
         const bool enter = ImGui::InputText("Name", m_newName, sizeof(m_newName), ImGuiInputTextFlags_EnterReturnsTrue);
@@ -671,7 +684,7 @@ void EditorApp::drawModals()
         else if (exists) ImGui::TextColored(ImVec4(1.0f, 0.45f, 0.4f, 1.0f), "%s already exists", std::filesystem::relative(file, paths.assetsRoot, ec).generic_string().c_str());
         else ImGui::TextDisabled("Creates assets/%s", std::filesystem::relative(file, paths.assetsRoot, ec).generic_string().c_str());
         ImGui::BeginDisabled(!valid || exists);
-        const bool create = ImGui::Button("Create") || (enter && valid && !exists);
+        const bool create = ImGui::Button(m_newIsDuplicate ? "Duplicate & Edit" : "Create") || (enter && valid && !exists);
         ImGui::EndDisabled();
         ImGui::SameLine();
         if (ImGui::Button("Cancel") || ImGui::IsKeyPressed(ImGuiKey_Escape)) ImGui::CloseCurrentPopup();
@@ -719,6 +732,50 @@ void EditorApp::openNewDialog()
     std::snprintf(m_newName, sizeof(m_newName), "%s", name.c_str());
     m_newTemplates = tool().newTemplates(m_assets.paths);
     m_newFrom = -1;
+    m_newIsDuplicate = false;
+    m_askNew = true;
+}
+
+void EditorApp::openDuplicateDialog(const std::filesystem::path& source)
+{
+    m_newTemplates = tool().newTemplates(m_assets.paths);
+    m_newFrom = -1;
+    for (int i = 0; i < static_cast<int>(m_newTemplates.size()); ++i)
+    {
+        if (m_newTemplates[static_cast<size_t>(i)] == source)
+        {
+            m_newFrom = i;
+            break;
+        }
+    }
+    if (m_newFrom < 0)
+    {
+        setStatus("Cannot duplicate " + source.filename().string());
+        return;
+    }
+
+    std::error_code ec;
+    const auto root = tool().folder(m_assets.paths);
+    const std::string ext = tool().extension();
+    std::string relNoExt = std::filesystem::relative(source, root, ec).generic_string();
+    if (!ec && relNoExt.ends_with(ext) && relNoExt.size() > ext.size()) relNoExt.resize(relNoExt.size() - ext.size());
+    else relNoExt.clear();
+
+    std::string base = (!relNoExt.empty() && validNewName(relNoExt) && tool().newFilePath(m_assets.paths, relNoExt) == source)
+        ? relNoExt
+        : baseName(source, ext);
+    if (!validNewName(base))
+    {
+        base = std::string("new_") + tool().newKind();
+        std::replace(base.begin(), base.end(), ' ', '_');
+    }
+    base += "_copy";
+
+    std::string name = base;
+    for (int i = 2; std::filesystem::exists(tool().newFilePath(m_assets.paths, name), ec); ++i)
+        name = std::format("{}_{}", base, i);
+    std::snprintf(m_newName, sizeof(m_newName), "%s", name.c_str());
+    m_newIsDuplicate = true;
     m_askNew = true;
 }
 
@@ -737,8 +794,7 @@ void EditorApp::createFile(const std::filesystem::path& file, const std::filesys
 void EditorApp::frameOpened()
 {
     if (tool().frontView()) m_camera.yaw = glm::pi<float>() - 0.6f; // three-quarter front
-    glm::vec3 lo, hi;
-    if (tool().focusBounds(lo, hi)) m_camera.frame(lo, hi);
+    tool().frameCamera(m_camera);
 }
 
 void EditorApp::openFile(const std::filesystem::path& file)
@@ -749,18 +805,22 @@ void EditorApp::openFile(const std::filesystem::path& file)
     // between equal ones, the tab whose folder holds the file (data/quests/*.json is a quest file).
     size_t best = 0;
     bool bestInFolder = false;
+    size_t bestFolderLen = 0;
     for (size_t i = 0; i < m_tools.size(); ++i)
     {
         const std::string ext = m_tools[i]->extension();
         if (!name.ends_with(ext)) continue;
         std::error_code ec;
-        const auto rel = std::filesystem::relative(std::filesystem::absolute(file, ec), m_tools[i]->folder(m_assets.paths), ec).generic_string();
+        const auto toolFolder = m_tools[i]->folder(m_assets.paths);
+        const auto rel = std::filesystem::relative(std::filesystem::absolute(file, ec), toolFolder, ec).generic_string();
         const bool inFolder = !ec && !rel.empty() && !rel.starts_with("..");
-        if (ext.size() > best || (ext.size() == best && inFolder && !bestInFolder))
+        const size_t folderLen = toolFolder.generic_string().size();
+        if (ext.size() > best || (ext.size() == best && inFolder && (!bestInFolder || folderLen > bestFolderLen)))
         {
             m_active = i;
             best = ext.size();
             bestInFolder = inFolder;
+            bestFolderLen = folderLen;
         }
     }
     if (auto err = tool().openFile(file); !err.empty())

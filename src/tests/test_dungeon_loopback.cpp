@@ -316,3 +316,49 @@ TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups a
     }));
     CHECK(maxRise < 0.3f);
 }
+
+TEST_CASE("Dungeon loopback: mobs never spawn or settle above the dungeon roof")
+{
+    Harness h(27234);
+    auto& a = h.addBot("scout", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(1.5);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    const u32 inst = a.realm();
+    const DungeonLayout* L = h.server->layoutOf(inst);
+    REQUIRE(L);
+
+    for (const auto& room : L->rooms)
+    {
+        const glm::vec3 center{
+            static_cast<float>(room.min.x + room.max.x) * 0.5f,
+            static_cast<float>(room.placed.groundY) + 0.05f,
+            static_cast<float>(room.min.z + room.max.z) * 0.5f};
+        h.server->debugTeleport(a.entityId(), center);
+        h.settle(0.8);
+        for (const auto& [id, pos] : a.entityPositions())
+        {
+            if (id == a.entityId()) continue;
+            CAPTURE(id);
+            CAPTURE(pos.x);
+            CAPTURE(pos.y);
+            CAPTURE(pos.z);
+            CHECK(pos.y < static_cast<float>(kDungeonRockMax));
+            CHECK(L->roomAt(pos) >= 0);
+        }
+    }
+
+    // Spawning a creature directly inside a room's solid wall must not push it onto the roof.
+    const glm::vec3 wallPos = glm::vec3(L->rooms[0].min) + glm::vec3(0.5f, static_cast<float>(L->rooms[0].placed.groundY - L->rooms[0].min.y), 0.5f);
+    const net::NetId mage = h.server->spawnCreature("bone_mage", wallPos, 0.0f, inst);
+    REQUIRE(mage);
+    h.settle(0.5);
+    const sim::Combatant* mc = h.server->combatantOf(mage);
+    REQUIRE(mc);
+    CHECK(mc->position.y < static_cast<float>(kDungeonRockMax));
+    CHECK(L->roomAt(mc->position) >= 0);
+}

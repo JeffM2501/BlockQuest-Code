@@ -394,6 +394,9 @@ std::string_view primitiveName(Primitive p)
         case Primitive::Cylinder: return "cylinder";
         case Primitive::Sphere: return "sphere";
         case Primitive::Plane: return "plane";
+        case Primitive::TriPyramid: return "tri_pyramid";
+        case Primitive::Pyramid: return "pyramid";
+        case Primitive::HalfCylinder: return "half_cylinder";
     }
     return "unknown";
 }
@@ -453,7 +456,7 @@ std::string dumpModelJson(const Model& m)
         {
             nj["size"] = v3(n.size);
             nj["offset"] = v3(n.offset);
-            if (n.primitive == Primitive::Cylinder || n.primitive == Primitive::Sphere) nj["segments"] = n.segments;
+            if (n.primitive == Primitive::Cylinder || n.primitive == Primitive::Sphere || n.primitive == Primitive::HalfCylinder) nj["segments"] = n.segments;
             nj["slot"] = slotName(n.slot);
             if (n.slot == MaterialSlot::Fixed)
             {
@@ -571,6 +574,16 @@ ModelParseResult parseModelJson(std::string_view text)
         if (!prim) fail(what + ": unknown primitive");
         n.primitive = prim.value_or(Primitive::None);
         n.size = vec3(nj.value("size", json()), glm::vec3(1.0f), what.c_str());
+        if (nj.contains("radius"))
+        {
+            if (!nj["radius"].is_number()) fail(what + ": radius must be a number");
+            else n.size.x = n.size.z = nj["radius"].get<float>() * 2.0f;
+        }
+        if (nj.contains("height"))
+        {
+            if (!nj["height"].is_number()) fail(what + ": height must be a number");
+            else n.size.y = nj["height"].get<float>();
+        }
         n.offset = vec3(nj.value("offset", json()), glm::vec3(0.0f), what.c_str());
         n.segments = static_cast<u8>(std::clamp(nj.value("segments", 12), 3, 64));
         const auto slot = slotFromName(nj.value("slot", std::string("fixed")));

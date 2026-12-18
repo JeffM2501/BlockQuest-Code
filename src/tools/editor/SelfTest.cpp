@@ -196,8 +196,14 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         const auto file = dir / "models" / "selftest_figure.bqmodel";
         const auto err = tool.saveFile(file);
         c.check(err.empty(), "model saves" + (err.empty() ? "" : ": " + err));
+        ModelTool dup;
+        const auto dupFile = dir / "models" / "selftest_figure_copy.bqmodel";
+        c.check(dup.createFile(dupFile, file).empty() && dup.path == dupFile && !dup.dirty(), "model duplicates into a new open file");
+        c.check(dup.doc.addNode(0, model::Primitive::Box, "crest") >= 0 && dup.dirty(), "duplicated model can be edited");
+        c.check(dup.saveFile(dupFile).empty(), "duplicated model saves");
         ModelTool again;
         c.check(again.openFile(file).empty(), "model reopens");
+        c.check(again.doc.state().findNode("crest") < 0, "editing duplicate leaves original model unchanged");
         c.check(again.doc.state().nodes == tool.doc.state().nodes, "model nodes survive save and reopen");
         c.check(again.doc.state().findSocket("hand_l") != nullptr, "mirrored socket is saved");
         std::vector<u8> bytes;
@@ -706,6 +712,19 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         TownTool town(content);
         if (made(town, dir / "new" / "towns" / "river_town.town.json", paths.assetsRoot / "data" / "towns" / "types" / "walled_town.town.json", "town type copy"))
             c.check(town.doc.id() == "river_town" && town.doc.value("name") && *town.doc.value("name") == "River Town", "a copied town type takes the new id and name");
+
+        TableTool table(content, paths);
+        if (made(table, dir / "new" / "data" / "spawns" / "forest_pack.json", {}, "table file"))
+            c.check(table.activeArrayKey() == "spawn_tables" && table.doc.rowLabel("spawn_tables", 0) == "forest_pack" &&
+                    table.problems().empty(),
+                "a new table file creates a valid spawn table named after the file");
+        {
+            TableTool shipped(content, paths);
+            const auto err = shipped.openFile(paths.assetsRoot / "data" / "spawns" / "spawns.json");
+            c.check(err.empty() && shipped.activeArrayKey() == "spawn_tables" && shipped.doc.rowCount("spawn_tables") > 0 &&
+                    shipped.problems().empty(),
+                "shipped spawns.json opens cleanly in the Tables tab");
+        }
 
         // The UI tab adds a screen to the open UI (a copy of assets/ui here) and writes only it.
         vfs::AssetSystem uiAssets;

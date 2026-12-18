@@ -193,6 +193,12 @@ struct BlockLight
     float flicker = 0.0f;                // 0 = steady, 1 = strong campfire flicker
 };
 
+struct BlockParticles
+{
+    std::string effect;                   // VFX effect id (assets/vfx/*.json), e.g. "block.campfire"
+    float offset[3] = {0.0f, 0.5f, 0.0f}; // offset from cell floor centre (0.5, 0.0, 0.5) in metres
+};
+
 // Gatherable node (Stage 3): hold E on the block to harvest it. The node turns into `depleted`
 // and grows back after `regrowSeconds` (server-side timer).
 struct GatherDrop
@@ -248,6 +254,7 @@ struct BlockDef
     BlockRender render = BlockRender::Cube;
     float postWidth = 0.2f, postHeight = 0.7f; // metres, for BlockRender::Post
     std::optional<BlockLight> light;           // emissive blocks become point lights
+    std::optional<BlockParticles> particles;   // looping particle effect on placed blocks
     // render "model": the model (path under assets/models without ".bqmodel"), standing on the
     // cell's floor and facing north (-Z) when the voxel's orientation is North; it turns with it.
     // `connectModel` is drawn toward each side (N/E/S/W) whose neighbour is a model block of the

@@ -411,6 +411,7 @@ For a boss with phases, adds and telegraphed attacks, read
 | `tint_noise` | 0..0.5 | 0.08 | per-voxel brightness variation |
 | `textures` | object | none | face → texture id ([ART_GUIDE.md](ART_GUIDE.md#2-block-textures)) |
 | `light` | `{color [r,g,b], radius 0..32, intensity, flicker 0..1}` | `[1, 0.8, 0.5]`, 8, 1, 0 | makes the block a point light |
+| `particles` | `{effect, offset [x,y,z]}` or string | `[0, 0.5, 0]` | looping particle effect (`assets/vfx/*.json`) at cell floor centre + `offset` |
 | `replaceable` | bool | `false` | decoration: raycasts pass through, props replace it; must not be `solid` |
 | `climbable` | bool | `false` | players can climb its sides for stamina ([CLIMBING.md](CLIMBING.md)); must be `solid` |
 | `gather` | object | none | a gatherable node (below) |

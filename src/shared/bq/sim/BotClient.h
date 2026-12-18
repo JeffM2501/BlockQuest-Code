@@ -92,6 +92,7 @@ public:
     net::NetId entityId() const { return m_entityId; }
     size_t knownEntities() const { return m_known.size(); }
     bool knows(net::NetId id) const { return m_known.contains(id); }
+    const std::unordered_map<net::NetId, glm::vec3>& entityPositions() const { return m_entityPos; }
     BotStats stats() const; // includes current wire totals
     const BotConfig& config() const { return m_cfg; }
 

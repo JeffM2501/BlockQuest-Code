@@ -396,22 +396,22 @@ void ClientApp::updateVfx(FrameView& view, double now, float dt)
         }
     }
 
-    // Fire blocks near the camera.
+    // Blocks with particle effects near the camera.
     if (m_world && now >= m_nextBlockFxScan)
     {
         m_nextBlockFxScan = now + 0.25;
         const glm::vec3 eye = view.cameraPos;
         std::unordered_set<u64> present;
-        for (const auto& [coord, lights] : m_world->lights())
+        for (const auto& [coord, particles] : m_world->particles())
         {
             const glm::vec3 centre(static_cast<float>(coord.x * kChunkSize + 16), static_cast<float>(coord.y * kChunkSize + 16),
                 static_cast<float>(coord.z * kChunkSize + 16));
             if (glm::length(centre - eye) > kBlockFxRelease + 28.0f) continue;
-            for (const auto& l : lights)
+            for (const auto& p : particles)
             {
-                const float d = glm::length(l.position - eye);
+                const float d = glm::length(p.position - eye);
                 if (d > kBlockFxRelease) continue;
-                const u64 key = cellKey(l.position);
+                const u64 key = cellKey(p.position);
                 auto it = m_blockFx.find(key);
                 if (it != m_blockFx.end())
                 {
@@ -419,11 +419,12 @@ void ClientApp::updateVfx(FrameView& view, double now, float dt)
                     continue;
                 }
                 if (d > kBlockFxRange) continue;
-                const BlockDef& def = m_content.blockRegistry.def(l.material);
-                const vfx::EffectDef* fx = m_vfxDefs->effect("block." + def.name);
+                const BlockDef& def = m_content.blockRegistry.def(p.material);
+                if (!def.particles) continue;
+                const vfx::EffectDef* fx = m_vfxDefs->effect(def.particles->effect);
                 if (!fx) continue;
-                // The light sits a little above the block's top: the effect starts at the block.
-                const vfx::EffectHandle h = playVfx(fx, l.position - glm::vec3(0.0f, 0.15f, 0.0f), def.light ? glm::vec3(def.light->color[0], def.light->color[1], def.light->color[2]) : glm::vec3(1.0f));
+                const glm::vec3 tint = def.light ? glm::vec3(def.light->color[0], def.light->color[1], def.light->color[2]) : glm::vec3(1.0f);
+                const vfx::EffectHandle h = playVfx(fx, p.position, tint);
                 if (h)
                 {
                     m_blockFx[key] = h;

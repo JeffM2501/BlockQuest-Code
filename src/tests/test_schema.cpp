@@ -131,6 +131,22 @@ TEST_CASE("Block and item definitions parse with validation")
 
     CHECK(equipSlotFromString("ring") == EquipSlot::Ring);
     CHECK_FALSE(equipSlotFromString("tail"));
+
+    auto fxBlocks = parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false},
+        {"id":1,"name":"campfire","render":"model","model":"campfire_simiple","particles":{"effect":"block.campfire","offset":[0.0,0.25,0.0]}},
+        {"id":2,"name":"torch","particles":"block.torch"}
+    ]})");
+    REQUIRE(fxBlocks.ok());
+    REQUIRE(fxBlocks.items[1].particles);
+    CHECK(fxBlocks.items[1].particles->effect == "block.campfire");
+    CHECK(fxBlocks.items[1].particles->offset[1] == doctest::Approx(0.25f));
+    REQUIRE(fxBlocks.items[2].particles);
+    CHECK(fxBlocks.items[2].particles->effect == "block.torch");
+    CHECK(fxBlocks.items[2].particles->offset[1] == doctest::Approx(0.5f));
+
+    CHECK_FALSE(parseBlockDefs(R"({"blocks":[{"id":1,"name":"bad","particles":{"effect":""}}]})").ok());
+    CHECK_FALSE(parseBlockDefs(R"({"blocks":[{"id":1,"name":"bad","particles":{"effect":"x","offset":[1,2]}}]})").ok());
 }
 
 TEST_CASE("EnTT registry works with core components")

@@ -57,6 +57,7 @@ void ClientApp::initModels()
     m_modelWatch->watchDirectory("assets:/models", ".bqmodel");
     m_modelWatch->watchDirectory("assets:/animations", ".bqanim");
     m_modelWatch->watchDirectory("assets:/textures/models", ".png");
+    m_modelWatch->watchDirectory("assets:/textures/blocks", ".png");
     m_modelWatch->watchDirectory("assets:/textures/items", ".png");
     m_modelWatch->watchDirectory("assets:/data/appearance", ".json");
     m_modelWatch->startBackground();
@@ -417,7 +418,7 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
 {
     if (!m_useModels) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
-    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 2048);
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
     if (auto it = m_modelIcons.find(key); it != m_modelIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
     // Every part of one piece of gear is built at the same socket's origin, so they assemble
     // where they stand.
@@ -452,7 +453,7 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
 {
     if (!m_useModels || m_content.appearance.empty()) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
-    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 2048);
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
     if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
     const std::string bodyModelId = m_content.appearance.resolveBodyModel(look, m_content.config.playerModel);
     const model::Model* body = m_models->model(bodyModelId);
