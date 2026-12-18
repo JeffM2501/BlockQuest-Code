@@ -15,6 +15,7 @@
 #include "bq/world/BlockRegistry.h"
 
 #include <algorithm>
+#include <cstdio>
 #include <ctime>
 #include <filesystem>
 #include <functional>
@@ -1446,6 +1447,124 @@ TEST_CASE("economy: renting a Bazaar stall, stocking it and buying there (Stage 
     h.server->debugTeleport(a.entityId(), {120.5f, 3.0f, 2.5f});
     REQUIRE(h.pumpUntil(3.0, [&]
     { return a.bazaar() && a.bazaar()->npc == 0; }));
+}
+
+TEST_CASE("economy: StallShow and stall goods in the market's rows (Stage 13 milestone 8)")
+{
+    net::StallShow m;
+    m.stalls.push_back({{101, 4, 5}, "Alice", {ItemStack{"hide", "", 4}, kIronSword}});
+    m.stalls.push_back({{-99, 4, -5}, "Bob", {}});
+    const auto back = net::decodeStallShow(net::encode(m));
+    REQUIRE(back);
+    REQUIRE(back->stalls.size() == 2);
+    CHECK(back->stalls[0].anchor == glm::ivec3(101, 4, 5));
+    CHECK(back->stalls[0].renter == "Alice");
+    REQUIRE(back->stalls[0].goods.size() == 2);
+    CHECK(std::get<ItemStack>(back->stalls[0].goods[0]) == ItemStack{"hide", "", 4});
+    CHECK(std::holds_alternative<GearInstance>(back->stalls[0].goods[1]));
+    CHECK(back->stalls[1].anchor == glm::ivec3(-99, 4, -5));
+    CHECK(back->stalls[1].goods.empty());
+    CHECK(net::decodeStallShow(net::encode(net::StallShow{})));
+    m.stalls[1].renter.clear(); // a stall with nobody renting it is never sent
+    CHECK_FALSE(net::decodeStallShow(net::encode(m)));
+
+    // A market row says where a stall's goods are sold.
+    net::MarketState s;
+    s.broker = 3;
+    s.view = 1;
+    s.total = 2;
+    s.rows = {{1, ItemStack{"hide", "", 4}, 100, "Alice", 3600, false, "Stall 1, Ashford"}, {2, ItemStack{"coal", "", 1}, 5, "Bob", 60, true, ""}};
+    const auto sb = net::decodeMarketState(net::encode(s));
+    REQUIRE(sb);
+    REQUIRE(sb->rows.size() == 2);
+    CHECK(sb->rows[0].where == "Stall 1, Ashford");
+    CHECK(sb->rows[1].where.empty());
+}
+
+TEST_CASE("economy: stalls in the world and in Broker search (Stage 13 milestone 8, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_stall_show";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    Harness h(27340, kBrokerJson, dir);
+    auto& a = h.addBot("Stallkeeper", {120.5f, 2.5f});
+    auto& b = h.addBot("Shopper", {121.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId steward = h.server->debugSpawnVendor("bazaar_steward", {120.5f, 4.5f});
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {121.5f, 0.5f});
+    REQUIRE(steward);
+    REQUIRE(broker);
+    const std::string place = h.server->debugAddStall("Testmarket", {121.5f, 5.5f});
+    glm::ivec3 anchor{0};
+    REQUIRE(std::sscanf(place.c_str(), "stall@%d,%d,%d", &anchor.x, &anchor.y, &anchor.z) == 3);
+    h.settle(1.0);
+    const i32 sid = static_cast<i32>(steward), bid = static_cast<i32>(broker);
+
+    // Nothing rented: nothing to show.
+    h.settle(1.5);
+    CHECK((!b.stallShow() || b.stallShow()->stalls.empty()));
+
+    // Rented and stocked: everyone near sees the renter's name and the goods, in stocking order.
+    h.server->debugGiveGold(a.entityId(), 500);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() == 500; }));
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {sid}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallRent, {sid, 1, 1}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "hide"), 4, 100}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallStock, {sid, bagSlot(a.inventory(), "coal"), 10, 30}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.stallShow() && b.stallShow()->stalls.size() == 1 && b.stallShow()->stalls[0].goods.size() == 2; }));
+    const auto& shown = b.stallShow()->stalls[0];
+    CHECK(shown.anchor == anchor);
+    CHECK(shown.renter == "Stallkeeper");
+    CHECK(std::get<ItemStack>(shown.goods[0]) == ItemStack{"hide", "", 4});
+    CHECK(std::get<ItemStack>(shown.goods[1]) == ItemStack{"coal", "", 10});
+    REQUIRE(a.stallShow());
+    CHECK(a.stallShow()->stalls.size() == 1);
+
+    // At a Broker: the stall's goods are found, marked with the stall, and bought there.
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"hide"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && b.market()->rows.size() == 1; }));
+    const auto row = b.market()->rows[0];
+    CHECK(row.where == "Stall 1, Testmarket");
+    CHECK(row.seller == "Stallkeeper");
+    CHECK(row.price == 100);
+    CHECK(row.secondsLeft > 86400 - 60); // while the rent is paid
+    h.server->debugGiveGold(b.entityId(), 300);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.gold() == 300; }));
+    CHECK(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(row.id), 100}).message == "Buy it at Stall 1, Testmarket");
+    CHECK(b.gold() == 300);
+    // Not among the seller's Broker listings, and not counted against their limit.
+    REQUIRE(h.act(a, net::ActionKind::MarketOpen, {bid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.market() && a.market()->broker == broker && a.market()->view == 0; }));
+    CHECK(a.market()->rows.empty());
+    CHECK(a.market()->yours == 0);
+
+    // Bought at the stall: the counter shows what is left.
+    const i32 mid = static_cast<i32>(h.server->stallMerchant(place));
+    REQUIRE(mid);
+    REQUIRE(h.act(b, net::ActionKind::VendorOpen, {mid}).ok);
+    REQUIRE(h.act(b, net::ActionKind::StallBuy, {mid, static_cast<i32>(row.id), 100}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.stallShow()->stalls.size() == 1 && b.stallShow()->stalls[0].goods.size() == 1; }));
+    CHECK(std::get<ItemStack>(b.stallShow()->stalls[0].goods[0]).item == "coal");
+
+    // Walking away: the stall is no longer sent; coming back, it is again.
+    h.server->debugTeleport(b.entityId(), {400.5f, 3.0f, 2.5f});
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return b.stallShow()->stalls.empty(); }));
+    h.server->debugTeleport(b.entityId(), {121.5f, 3.0f, 2.5f});
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return b.stallShow()->stalls.size() == 1; }));
+
+    // Given up: the stall reads "For Rent" again (it is no longer sent).
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {sid}).ok);
+    REQUIRE(h.act(a, net::ActionKind::StallGiveUp, {sid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.stallShow()->stalls.empty() && b.stallShow()->stalls.empty(); }));
 }
 
 TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")

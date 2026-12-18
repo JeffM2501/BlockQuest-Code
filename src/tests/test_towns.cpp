@@ -953,6 +953,19 @@ TEST_CASE("towns: every town has a pawnbroker and a Broker, and walled towns and
                 CHECK(merchants["bazaar_steward"] == (alchemist ? 1 : 0));
                 CHECK(merchants["stall_merchant"] == (def.id == "city" ? 8 : def.id == "walled_town" ? 4 :
                                                                                                        0));
+                // Milestone 8: every stall has a counter to show its goods on, and a sign.
+                for (const auto& p : plan->parts)
+                    if (p.stamp && p.stamp->meta.id == "bazaar_stall")
+                    {
+                        int displays = 0, signs = 0;
+                        for (const auto& m : p.stamp->meta.markers)
+                        {
+                            displays += m.type == StampMarkerType::Custom && m.tag == "stall_display";
+                            signs += m.type == StampMarkerType::Custom && m.tag == "stall_sign";
+                        }
+                        CHECK(displays >= 1);
+                        CHECK(signs == 1);
+                    }
                 if (alchemist) CHECK(merchants["alchemist"] >= 1);
                 if (alchemist) CHECK(merchants["wholesaler"] >= 1); // the warehouse (milestone 3)
                 CHECK(merchants["general_store"] >= 1);

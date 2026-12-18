@@ -249,6 +249,9 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::StallShow: // milestone 8: rented stalls near you, for their signs and counters
+            if (auto m = net::decodeStallShow(p)) g.stallShow = std::move(m->stalls);
+            return true;
         case net::MessageType::BazaarState: // milestone 7: a Steward's or a stall's window
             if (auto m = net::decodeBazaarState(p))
             {

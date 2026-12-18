@@ -247,6 +247,9 @@ bool ClientApp::init()
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
+    // --stall-demo (offline; with --spawn-town city): every Bazaar stall near you but one rented and
+    // stocked with sample goods, and you stand in front of the nearest (screenshots of milestone 8).
+    m_stallDemo = m_cli.has("stall-demo");
     m_autoWalk = m_cli.has("auto-walk");
     m_autoClimb = m_cli.has("auto-climb");
     // --vfx NAME [--vfx-tint #RRGGBB] [--vfx-radius R]: an effect looping in front of the camera.
@@ -1614,6 +1617,7 @@ int ClientApp::run()
         m_marks.begin();
         view.marks = &m_marks;
         updateTownSigns(view); // signpost faces, drawn with the world (needs ImGui's font: after NewFrame)
+        updateBazaarStalls(view); // milestone 8: stall signs and goods (after the signposts: it adds to their faces)
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);

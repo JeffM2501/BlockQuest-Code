@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 7 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 8 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -138,7 +138,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | done |
 | 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | done |
 | 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | done |
-| 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
+| 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | done |
 | 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
 | 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
@@ -306,9 +306,29 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   stocking, buying, taking back, lapsing, giving up and walking away; (port 27339) a restart;
   stalls in walled towns and cities.
 
+## Milestone 8: Stalls in the world
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#bazaar-stalls), [TOWNS.md](../TOWNS.md#bazaar-stalls-in-the-world).
+
+- **Data:** the `bazaar_stall` part gains `custom` markers: 5 `stall_display` (the counter's
+  cells) and a `stall_sign`. A restyled stall keeps them (the towns test checks).
+- **Server:** every second, each player in the overworld gets the rented stalls within 160 m
+  (`StallShow`) when what they would get changed. A Broker search includes stall goods, with
+  where they're sold and the rent's time left; buying one there is refused with the stall's name.
+- **Protocol:** `StallShow` (88); `MarketState` rows gain `where`. Still v20.
+- **Client:** the sign shows the renter's name ("For Rent" when free), baked like the town
+  signposts; goods stand on the counter. Gear and parts are their own models, turning slowly.
+  Anything else (only parts and gear have models) is its icon on a card, cut out by a new alpha
+  test in `sign.frag`, or a colour swatch when it has no icon. The Broker window marks stall
+  goods and their button reads "At stall". `--stall-demo` stocks the stalls offline for
+  screenshots.
+- **Tests:** the message and the row round trip; over ENet (port 27340) what is shown as a stall
+  is rented, stocked, bought from, left and given up, and stall goods in a Broker search;
+  every stall part has its counter and sign.
+
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
-`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (with display
-spots and a sign), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
+`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its
+`stall_display` and `stall_sign` markers on the counter and under the awning), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
 Steward, Consigner and stall merchants.
 
 **Tests:** specialty versus pawn shop rates; the wholesaler's bulk rates; listing, cancelling

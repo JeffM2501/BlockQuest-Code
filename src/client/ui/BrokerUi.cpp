@@ -223,7 +223,10 @@ void ClientApp::updateBrokerUi()
         auto name = uih::label(d.empty() ? "?" : d.front(), "small");
         name->size.x = 360;
         col->add(std::move(name));
-        auto who = uih::label(std::format("{}, {}", l.mine ? std::string("You") : l.seller, timeLeft(l.secondsLeft)), "small", 0x9A9A9AFF);
+        // Milestone 8: a stall's goods say where they are sold.
+        auto who = uih::label(l.where.empty() ? std::format("{}, {}", l.mine ? std::string("You") : l.seller, timeLeft(l.secondsLeft)) :
+                                                std::format("{}, at {}", l.mine ? std::string("You") : l.seller, l.where),
+            "small", l.where.empty() ? 0x9A9A9AFFu : 0xC9B27AFFu);
         who->size.x = 360;
         col->add(std::move(who));
         line->add(std::move(col));
@@ -254,7 +257,7 @@ void ClientApp::updateBrokerUi()
         if (ui::Node* n = r->find("broker.prev")) n->enabled = results && m.page > 0;
         if (ui::Node* n = r->find("broker.next")) n->enabled = results && m.page + 1u < pages;
         if (ui::Node* n = r->find("broker.hint"))
-            n->text = std::format("Sold anywhere, bought at any Broker. The seller gets the price less {:.0f}%.", m.cut * 100.0f);
+            n->text = std::format("Sold anywhere, bought at any Broker (Bazaar stall goods at their stall). The seller gets the price less {:.0f}%.", m.cut * 100.0f);
         if (ui::Node* list = r->find("broker.results"))
         {
             std::string key = std::format("{}:{}:{}:{}:", m.view, m.page, m.total, have);
@@ -265,11 +268,16 @@ void ClientApp::updateBrokerUi()
                 else if (m.rows.empty()) list->add(uih::label("Nothing listed matches.", "small"));
                 for (const auto& l : m.rows)
                 {
-                    auto buy = uih::button(l.mine ? "Yours" : "Buy", [this, bid, id = l.id, price = l.price]
+                    const bool stall = !l.where.empty(); // milestone 8: bought at the stall, not here
+                    auto buy = uih::button(l.mine ? "Yours" : stall ? "At stall" :
+                                                                      "Buy",
+                        [this, bid, id = l.id, price = l.price]
                     { sendAction(net::ActionKind::MarketBuy, {bid, static_cast<i32>(id), static_cast<i32>(price)}); }, "tab");
-                    buy->enabled = !l.mine && have >= l.price;
-                    buy->tooltip = l.mine ? "Cancel it under My Listings" : have < l.price ? std::format("You need {} gold", l.price) :
-                                                                                             "";
+                    buy->enabled = !l.mine && !stall && have >= l.price;
+                    buy->tooltip = l.mine ? (stall ? "Take it back at your stall" : "Cancel it under My Listings") :
+                        stall             ? std::format("Sold at {}: buy it from the stall merchant there", l.where) :
+                        have < l.price    ? std::format("You need {} gold", l.price) :
+                                            "";
                     row(*list, l, std::move(buy));
                 }
             }

@@ -1,5 +1,5 @@
-// Town signposts: the baked sign texture (painted panel and lettering, opaque), lit like the
-// models: sun + hemisphere ambient, plus the point lights, then fog. Drawn in the opaque pass,
+// Town signposts, and Bazaar stall signs and goods cards: the baked texture (opaque, or cut out
+// below half alpha), lit like the models: sun + hemisphere ambient, plus the point lights, then fog. Drawn in the opaque pass,
 // so it is depth-tested and hidden by anything closer. SDL_GPU conventions: fragment textures
 // t#/s#/space2, storage buffers after them, uniforms b#/space3 (docs/SHADERS.md).
 Texture2D<float4> g_tex     : register(t0, space2);
@@ -27,7 +27,9 @@ struct PSIn
 
 float4 main(PSIn i) : SV_Target0
 {
-    const float3 albedo = g_tex.Sample(g_sampler, i.uv).rgb; // sRGB texture: already linear
+    const float4 texel = g_tex.Sample(g_sampler, i.uv); // sRGB texture: already linear
+    if (texel.a < 0.5) discard; // cut out: the Bazaar's goods cards (stage 13); signs are opaque
+    const float3 albedo = texel.rgb;
     const float3 n = normalize(i.normal);
     float3 light = u_sunColor.rgb * (u_sunDir.w * saturate(dot(n, u_sunDir.xyz)));
     light += lerp(u_groundAmbient.rgb, u_skyAmbient.rgb, n.y * 0.5 + 0.5);

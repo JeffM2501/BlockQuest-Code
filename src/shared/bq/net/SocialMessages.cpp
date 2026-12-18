@@ -860,6 +860,7 @@ Packet encode(const MarketState& m)
         w.str(r.seller.substr(0, 32));
         w.u32v(r.secondsLeft);
         w.u8v(r.mine ? 1 : 0);
+        w.str(r.where.substr(0, 64)); // milestone 8
     }
     w.u8v(m.yours);
     w.u8v(m.maxListings);
@@ -904,7 +905,8 @@ std::optional<MarketState> decodeMarketState(std::span<const u8> p)
         row.seller = r->str();
         row.secondsLeft = r->u32v();
         const u8 mine = r->u8v();
-        if (row.seller.size() > 32 || mine > 1 || row.price == 0) return std::nullopt;
+        row.where = r->str();
+        if (row.seller.size() > 32 || mine > 1 || row.price == 0 || row.where.size() > 64) return std::nullopt;
         row.mine = mine == 1;
     }
     m.yours = r->u8v();
@@ -1010,6 +1012,50 @@ std::optional<BazaarState> decodeBazaarState(std::span<const u8> p)
     m.yourStall = r->str();
     m.yourSecondsLeft = r->u32v();
     if (!finished(*r) || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f || m.yourStall.size() > 96 || (ng > 0 && m.focus == 0)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const StallShow& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::StallShow);
+    const size_t ns = std::min(m.stalls.size(), kStallShowMax);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i)
+    {
+        const auto& s = m.stalls[i];
+        w.i32v(s.anchor.x);
+        w.i32v(s.anchor.y);
+        w.i32v(s.anchor.z);
+        w.str(s.renter.substr(0, 32));
+        const size_t ng = std::min(s.goods.size(), kStallShowGoodsMax);
+        w.u8v(static_cast<u8>(ng));
+        for (size_t g = 0; g < ng; ++g) writeSlotContent(w, s.goods[g]);
+    }
+    return p;
+}
+
+std::optional<StallShow> decodeStallShow(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::StallShow);
+    if (!r) return std::nullopt;
+    StallShow m;
+    const u8 ns = r->u8v();
+    if (ns > kStallShowMax) return std::nullopt;
+    m.stalls.resize(ns);
+    for (auto& s : m.stalls)
+    {
+        s.anchor.x = r->i32v();
+        s.anchor.y = r->i32v();
+        s.anchor.z = r->i32v();
+        s.renter = r->str();
+        const u8 ng = r->u8v();
+        if (s.renter.empty() || s.renter.size() > 32 || ng > kStallShowGoodsMax) return std::nullopt;
+        s.goods.resize(ng);
+        for (auto& g : s.goods)
+            if (!readSlotContent(*r, g) || std::holds_alternative<std::monostate>(g)) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
     return m;
 }
 

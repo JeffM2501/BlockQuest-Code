@@ -412,6 +412,7 @@ private:
         // Stage 13 (GameServerMarket.cpp): the Broker whose market window is open, and what it shows.
         net::NetId marketOpen = 0;
         net::NetId bazaarOpen = 0; // Stage 13 milestone 7: the Steward or stall merchant whose window is open
+        u64 stallShowHash = 0;     // milestone 8: the last StallShow sent (0 = none yet)
         u8 marketView = 0; // net::MarketState::view
         std::string marketQuery;
         u16 marketPage = 0;
@@ -577,6 +578,9 @@ private:
     // The stall's goods go back to its renter by mail, and the stall is free.
     void closeStall(const std::string& place, const std::string& why);
     void sweepStalls(); // rent run out
+    // Milestone 8: every second, each player in the overworld is sent the rented stalls near them
+    // (StallShow) when that differs from what they were last sent.
+    void sendStallShows();
     // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
     net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
     persist::CompanyRecord* companyOf(std::string_view account);
@@ -974,6 +978,7 @@ private:
         glm::vec3 at{0.0f};
     };
     std::vector<DebugStall> m_debugStalls;
+    double m_stallShowAt = 0.0;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

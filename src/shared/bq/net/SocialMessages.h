@@ -281,6 +281,7 @@ struct MarketRow
     std::string seller;  // display name
     u32 secondsLeft = 0; // until it runs out
     bool mine = false;
+    std::string where; // milestone 8: "" at any Broker; a stall's goods: "Stall 2, Ashford", bought there
 };
 struct MarketState
 {
@@ -341,6 +342,23 @@ struct BazaarState
     u32 yourSecondsLeft = 0;
 };
 
+// S->C (reliable; v20): the rented Bazaar stalls near you, for the world (Stage 13 milestone 8):
+// the renter's name for the stall's sign, and its goods for the counter. A stall is named by its
+// merchant's anchor (the npc_anchor cell); the client finds the stall's counter and sign in its own
+// town plan. Sent when what you would see changes; a stall not listed is free.
+inline constexpr size_t kStallShowMax = 32;
+inline constexpr size_t kStallShowGoodsMax = 24;
+struct StallShow
+{
+    struct Stall
+    {
+        glm::ivec3 anchor{0};
+        std::string renter;              // display name
+        std::vector<SlotContent> goods;  // <= kStallShowGoodsMax, in the order they were stocked
+    };
+    std::vector<Stall> stalls; // <= kStallShowMax
+};
+
 // S->C (reliable): your duel.
 enum class DuelPhase : u8 { None = 0, Incoming = 1, Outgoing = 2, Countdown = 3, Active = 4 };
 struct DuelState
@@ -377,6 +395,7 @@ Packet encode(const CompanyInvite& m);
 Packet encode(const CompanyVault& m);
 Packet encode(const MarketState& m);
 Packet encode(const BazaarState& m);
+Packet encode(const StallShow& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -395,6 +414,7 @@ std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
 std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
 std::optional<MarketState> decodeMarketState(std::span<const u8> p);
 std::optional<BazaarState> decodeBazaarState(std::span<const u8> p);
+std::optional<StallShow> decodeStallShow(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

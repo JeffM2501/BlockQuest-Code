@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <format>
 
@@ -245,7 +246,11 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             const auto it = m_listings.find(a.intAt(1));
             if (it == m_listings.end()) return fail(a, "Already sold");
             const persist::ListingRecord l = it->second;
-            if (l.channel != 0) return fail(a, "That sells at its stall");
+            if (l.channel != 0)
+            {
+                const auto s = m_stalls.find(l.place);
+                return fail(a, s != m_stalls.end() ? std::format("Buy it at Stall {}, {}", s->second.number, s->second.town) : std::string("That sells at its stall"));
+            }
             if (l.seller == p.account) return fail(a, "That's your own listing: cancel it instead");
             if (static_cast<i64>(l.price) != static_cast<i64>(a.intAt(2, -1))) return fail(a, "That's no longer for sale at that price");
             if (p.gold < l.price) return fail(a, std::format("You need {} gold", l.price));
@@ -316,7 +321,8 @@ void GameServer::sendMarketState(Player& p)
             m.sort = f.sort;
             for (const auto& [_, l] : m_listings)
             {
-                if (l.channel != 0) continue;
+                if (l.channel == 1 && !m_stalls.contains(l.place)) continue; // milestone 8: stall goods show too, marked
+                if (l.channel > 1) continue;
                 if (!q.empty() && lower(marketName(l.item, db)).find(q) == std::string::npos) continue;
                 if (f.priceMin && l.price < f.priceMin) continue;
                 if (f.priceMax && l.price > f.priceMax) continue;
@@ -358,8 +364,16 @@ void GameServer::sendMarketState(Player& p)
         for (size_t i = m.page * net::kMarketPageRows; i < found.size() && m.rows.size() < net::kMarketPageRows; ++i)
         {
             const persist::ListingRecord& l = *found[i];
+            i64 ends = l.expires;
+            std::string where;
+            if (l.channel == 1)
+                if (const auto s = m_stalls.find(l.place); s != m_stalls.end())
+                {
+                    ends = s->second.paidUntil; // a stall's goods last while its rent is paid
+                    where = std::format("Stall {}, {}", s->second.number, s->second.town);
+                }
             m.rows.push_back({static_cast<u32>(std::clamp<i64>(l.id, 0, 0xFFFFFFFFll)), l.item, static_cast<u32>(std::min<u64>(l.price, 0xFFFFFFFFull)),
-                l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(l.expires - now, 0, 0xFFFFFFFFll)), l.seller == p.account});
+                l.sellerName.substr(0, 32), static_cast<u32>(std::clamp<i64>(ends - now, 0, 0xFFFFFFFFll)), l.seller == p.account, std::move(where)});
         }
         m.yours = static_cast<u8>(std::min<i64>(255, std::count_if(m_listings.begin(), m_listings.end(), [&](const auto& l)
         { return l.second.channel == 0 && l.second.seller == p.account; })));
@@ -421,6 +435,11 @@ void GameServer::tickMarket(double now)
         m_marketSweepAt = now + 10.0;
         sweepMarket();
         sweepStalls(); // milestone 7: rent run out
+    }
+    if (now >= m_stallShowAt)
+    {
+        m_stallShowAt = now + 1.0;
+        sendStallShows(); // milestone 8
     }
     for (auto& [_, p] : m_players)
     {
@@ -588,6 +607,50 @@ void GameServer::sweepStalls()
     flushCharacters(false);
     for (auto& [_, p] : m_players)
         if (p.bazaarOpen) sendBazaarState(p);
+}
+
+void GameServer::sendStallShows()
+{
+    constexpr float kStallShowRange = 160.0f; // the client draws counters and signs within 128 m
+    // Each rented stall's anchor (from its place, "stall@x,y,z") and its goods, stocked order.
+    struct Shown
+    {
+        glm::ivec3 anchor{0};
+        const persist::StallRecord* stall = nullptr;
+        std::vector<SlotContent> goods;
+    };
+    std::vector<Shown> rented;
+    for (const auto& [place, s] : m_stalls)
+    {
+        Shown sh;
+        if (std::sscanf(place.c_str(), "stall@%d,%d,%d", &sh.anchor.x, &sh.anchor.y, &sh.anchor.z) != 3) continue;
+        sh.stall = &s;
+        rented.push_back(std::move(sh));
+    }
+    if (!rented.empty())
+        for (const auto& [_, l] : m_listings) // by listing id: the order they were stocked
+            if (l.channel == 1)
+                for (auto& sh : rented)
+                    if (sh.stall->place == l.place && sh.goods.size() < net::kStallShowGoodsMax) sh.goods.push_back(l.item);
+    for (auto& [_, p] : m_players)
+    {
+        net::StallShow m;
+        if (p.realm == kOverworld)
+            for (const auto& sh : rented)
+            {
+                const glm::vec3 at = glm::vec3(sh.anchor) + 0.5f;
+                if (glm::length(glm::vec2(at.x - p.sim.state.position.x, at.z - p.sim.state.position.z)) > kStallShowRange) continue;
+                if (m.stalls.size() >= net::kStallShowMax) break;
+                m.stalls.push_back({sh.anchor, sh.stall->renterName, sh.goods});
+            }
+        net::Packet pk = net::encode(m);
+        u64 hash = 1469598103934665603ull; // FNV-1a of what would be sent
+        for (const u8 b : pk) hash = (hash ^ b) * 1099511628211ull;
+        hash |= 1; // never 0 (0: nothing sent yet)
+        if (p.stallShowHash == hash || (p.stallShowHash == 0 && m.stalls.empty())) continue; // nothing new (or nothing to clear)
+        p.stallShowHash = hash;
+        m_host.send(p.clientId, net::Channel::Control, std::move(pk), true);
+    }
 }
 
 net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction& a)

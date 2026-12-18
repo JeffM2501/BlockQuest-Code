@@ -230,6 +230,26 @@ private:
     std::unordered_map<std::string, u32> m_signTextures; // town name -> Renderer::createSignTexture id
     std::vector<SignDraw> m_signDraws;                    // this frame's faces (FrameView::signs)
     void updateTownSigns(FrameView& view);
+    // Bazaar stalls in the world (Stage 13 milestone 8, ClientSigns.cpp; docs/SOCIAL.md "Bazaar
+    // stalls"): each bazaar_stall part near the camera, found in the town plan like the signposts:
+    // its sign (stall_sign marker) shows the renter's name or "For Rent", and its goods stand on its
+    // counter (stall_display markers): gear and parts as their models, slowly turning, anything else
+    // as its icon on a card. What is rented and stocked comes from the server (m_game.stallShow).
+    struct BazaarStallSpot
+    {
+        glm::ivec3 anchor{0};              // the stall merchant's npc_anchor cell: the stall's name in StallShow
+        glm::vec3 signCentre{0.0f}, front{0.0f, 0.0f, 1.0f}, along{1.0f, 0.0f, 0.0f};
+        bool hasSign = false;
+        std::vector<glm::vec3> counter;    // display cells' top centres, left to right
+    };
+    std::vector<BazaarStallSpot> m_stallSpots;
+    glm::vec2 m_stallsAt{1e9f, 1e9f};
+    std::unordered_map<std::string, u32> m_stallSignTextures; // sign text -> sign texture
+    std::unordered_map<std::string, u32> m_stallGoodTextures; // icon key -> sign texture (0: none)
+    u32 stallGoodTexture(const SlotContent& c);
+    bool m_stallDemo = false, m_stallDemoPlaced = false; // --stall-demo (offline): stalls filled with sample goods
+    void updateBazaarStalls(FrameView& view);
+    void stallDemo();
     // Quest marks, target, telegraph and duel rings: screen-space, but hidden by the world in
     // front of them (FrameView::marks; docs/GAME_UI.md, "World marks"). Rebuilt every frame.
     WorldMarks m_marks;
@@ -616,6 +636,7 @@ private:
             int sellSlot = -1, days = 0;       // Sell: the bag slot picked, and for how long
         } broker;
         std::optional<net::BazaarState> bazaar; // milestone 7: the open Bazaar window (ui/BazaarUi.cpp)
+        std::vector<net::StallShow::Stall> stallShow; // milestone 8: the rented stalls near you (ClientSigns.cpp)
         struct BazaarUi
         {
             int days = 1;       // to rent or renew for

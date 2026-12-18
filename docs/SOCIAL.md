@@ -600,9 +600,8 @@ the close button or walking away closes it. Three tabs:
 
 Stage 13 milestone 7. Walled towns have a Bazaar of 4 stalls and cities one of 8 (`bazaar_stall`
 parts, with the `stall_steward` booth, in a quarter: the market squares are full). A rented
-stall sells its renter's goods to whoever walks up to it; it is local, not server-wide like a
-Broker. (Goods on the counter, the renter's name on the sign, and stall goods in Broker search
-come in milestone 8.)
+stall sells its renter's goods to whoever walks up to it, and only there; Brokers find its goods
+but don't sell them.
 
 - **The Bazaar Steward** (`bazaar_steward`) rents its town's stalls: 40 gold a day
   (`game.json` `market.stall_rent`), paid 1 to 7 days ahead (`stall_max_days`), one stall per
@@ -625,6 +624,17 @@ come in milestone 8.)
   rent for, the town's stalls (free ones with Rent; yours with Renew and Give up), and your goods
   with Take back and stocking from the bag. At a stall, its goods with Buy (Take back and
   stocking if it's yours). Esc, the close button or walking 7 m away closes it.
+- **In the world** (milestone 8): a rented stall's **sign** shows its renter's name; a free one
+  reads "For Rent". Its **goods stand on the counter**, in the order they were stocked and spread
+  evenly along it: gear and parts as their own models (slowly turning), anything else as its icon
+  on a card (a colour swatch when it has no icon), smaller the more there are. Every second the
+  server sends each player in the overworld the rented stalls within 160 m, their renters and
+  goods (`StallShow`), when that changed. The client finds each stall's sign and counter in its
+  own town plan, from the part's `stall_sign` and `stall_display` markers (see
+  [TOWNS.md](TOWNS.md#bazaar-stalls-in-the-world)); signs are drawn within 96 m, goods within 64 m.
+- **At a Broker** (milestone 8): a search finds stall goods too, marked "at Stall 2, Ashford",
+  with the time the stall's rent has left. They can't be bought there ("Buy it at Stall 2,
+  Ashford"). They are not in My Listings, and don't count against the 20-listing limit.
 
 ## Duels
 
@@ -655,6 +665,13 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 8, stalls in the world): `StallShow` and a market row's
+`where` round trip, and a stall with no renter is refused; over ENet (port 27340) nothing sent
+before a stall is rented, then the renter and goods in stocking order to everyone near, stall
+goods found at a Broker with their stall and time left and refused there, not in the renter's
+listings, the counter after a sale, out of range and back, and a stall given up.
+`test_towns.cpp`: every stall part has counter cells and one sign.
 
 `test_economy.cpp` (Stage 13 milestone 7, Bazaar stalls): the v16 table, the `game.json` stall
 terms and refusals, the `bazaar` and `stall` flags, `BazaarState` round trips and garbage; over

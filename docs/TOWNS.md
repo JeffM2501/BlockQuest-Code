@@ -372,6 +372,20 @@ mountain hold puts it beside the gate road, on the left of a traveller walking u
 and pine textures until the art agent draws its own. A town type gets none if the part is
 missing.
 
+## Bazaar stalls in the world
+
+Stage 13 milestone 8 ([SOCIAL.md](SOCIAL.md#bazaar-stalls)). A `bazaar_stall` part is a stall
+because of its `npc_anchor` for a vendor with `"stall": true`. Two `custom` markers place what
+the client draws on it (`ClientSigns.cpp`, `updateBazaarStalls`):
+- **`stall_display`**, one per counter cell: goods stand on the block in that cell (on its top,
+  so a half-height counter works), spread along the cells in the part's x order. The stall has 5.
+- **`stall_sign`**, one: the sign hangs in that cell, 0.6 m above its floor, a 4 × 0.8 m board
+  facing the part's front (its local +z) and back. It shows the renter's name, or "For Rent".
+
+The sign is baked like a signpost's and drawn by the same pipeline; goods cards use it too, cut
+out where the icon is transparent. `Client --no-connect --spawn-town city --stall-demo` fills the
+stalls near you with sample renters and goods and stands you at one (for screenshots).
+
 ## Signposts
 
 Every town has signposts with its name on the roads that lead in:
@@ -551,6 +565,7 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 | `Client --no-connect --spawn-town walled_town` | spawn at the nearest town of that type (or `any`) within 4 km |
 | `Client --no-connect --only-town city` | a world where every town is that type, in any biome |
 | `--spawn-lift 60 --pitch -45` | start 60 m up, flying: an overhead view for screenshots |
+| `Client --no-connect --spawn-town city --stall-demo` | the Bazaar's stalls filled with sample goods, standing at one ([above](#bazaar-stalls-in-the-world)) |
 | `Server --allow-debug-spawn --time 21` and `Client --spawn x,z` | see a town's folk at night (the client log prints each `--spawn-town`'s centre) |
 | `Server` at startup | logs the towns within 1 km of spawn |
 | the Editor's **Town** tab | edit a type and see its layout on real terrain ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#town-tab)) |
