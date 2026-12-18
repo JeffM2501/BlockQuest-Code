@@ -64,16 +64,27 @@ u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate);
 std::string gearName(const GearInstance& g, const ItemDatabase& db);
 std::string tradeCategory(const ItemDatabase& db, const SlotContent& c);
 // Stage 13: the trade kinds a merchant's `prefers` list matches (docs/SOCIAL.md#merchants): the
-// trade category; for gear, its slot kind (weapon, armour, tool, jewellery) and the material
-// category most of it is made of; for a part, its material's category; for a stack, the category
+// trade category; for gear, its slot kind (weapon, armour, tool, jewellery), `affixed` when it has
+// affixes, and the material category most of it is made of; for a part, its material's category; for a stack, the category
 // of the material it supplies and the item's tags (herb, food, ...).
 std::vector<std::string> tradeKinds(const ItemDatabase& db, const SlotContent& c);
+// Stage 13 milestone 6: its material tier, for the market's tier filter: gear, the highest of its
+// parts' materials; a part, its material's; a stack, the material it supplies; 0 for none.
+i32 tradeTier(const ItemDatabase& db, const SlotContent& c);
 // What a merchant pays for one, as a fraction of value: `preferRate` when one of the kinds is in
 // `prefers`, else `sellRate` when the category is in `buys`; nothing when it doesn't buy it.
 std::optional<double> merchantRate(const ItemDatabase& db, const SlotContent& c, const std::vector<std::string>& buys, double sellRate,
     const std::vector<std::string>& prefers, double preferRate);
 // Gold for one unit at that rate: at least 1 for anything with a value.
 u32 sellPriceEach(const ItemDatabase& db, const SlotContent& c, double rate);
+// Stage 13: a wholesaler's rate for `count` of an item that stacks to `maxStack`: `rate` rising
+// evenly to `fullRate` at a full stack (never below `rate`).
+double bulkSellRate(double rate, double fullRate, u32 count, u32 maxStack);
+// Stage 13: the fraction off `units` bought at once: `step` for each `per` past the first, at most `most`.
+double bulkDiscount(u32 units, u32 per, double step, double most);
+// What a merchant pays for one of `c` (a stack: as sold whole), its bulk rate included; nothing
+// when it doesn't buy it.
+std::optional<double> vendorPays(const ItemDatabase& db, const SlotContent& c, const VendorDef& v);
 // The merchant in the data that pays most for it (bankers aside; the first of equals), and its rate.
 const VendorDef* bestMerchantFor(const ItemDatabase& db, const SlotContent& c, double* rate = nullptr);
 

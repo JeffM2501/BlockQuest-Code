@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 and 2 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 12 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -133,16 +133,16 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 |---|---|---|
 | 1 | Trade kinds and specialty stores: item `tags`, `tradeKinds`, vendor `prefers` and `prefer_rate`, "pays more" hints in the sell window | done |
 | 2 | The pawn shop and the alchemist: `pawnbroker` and `alchemist` vendors, `pawn_shop` and `stall_alchemist` town parts, the pawn shop reselling what it bought, the narrowed general store | done |
-| 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | planned |
-| 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | planned |
-| 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | planned |
-| 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | planned |
-| 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | planned |
-| 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | planned |
-| 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | planned |
-| 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | planned |
-| 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | planned |
-| 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | planned |
+| 3 | The wholesaler: bulk sell rates by stack size, bulk stock with quantity discounts, the `warehouse` part | done |
+| 4 | The Artificer's Trade tab: magical goods bought and sold, affixed gear at a better rate, standing locks | done |
+| 5 | The market on the server: schema v15 `market_listings` and `market_sales`, listing, cancelling, buying, expiry, fees and cuts, mail for proceeds and returns, one transaction each, the first buyer wins | done |
+| 6 | Brokers and the Broker window: the `broker` npc and `broker_office` part, search with filters and pages, listing from the bag, My Listings, recent prices | done |
+| 7 | Bazaar stalls: schema v16 `bazaar_stalls`, the `bazaar_stall` part, the Bazaar Steward, rent, the hired stall merchant, stocking a stall, buying at one | done |
+| 8 | Stalls in the world: goods on the counter as item models, the sign with the renter's name, stall goods in Broker search | done |
+| 9 | Consignment: the Consigner, leaving goods, the cut, buying there, consignment goods in Broker search | done |
+| 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | done |
+| 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | done |
+| 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | done |
 | 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | planned |
 | 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | planned |
 
@@ -192,9 +192,209 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
   out while the server was down are dropped, and another shop's shelf is untouched.
   `test_towns.cpp`: every town type places a pawnbroker, and walled towns and cities an alchemist.
 
+## Milestone 3: The wholesaler
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants), [TOWNS.md](../TOWNS.md#districts-and-parts).
+
+- **Data:** vendor `bulk` (`sell_rate`, `per`, `step`, `most`); a vendor with it may not sell
+  below what it pays (markup × (1 - most) × 0.5, the deepest standing discount allowed, must
+  stay above its best rate), so buying in bulk and selling back never makes gold. The
+  `wholesaler` buys raw and refined materials at 0.3, rising evenly to 0.45 for a full stack,
+  and sells ore, coal, logs, clay, planks, linen and leather in bundles of 20 to 100, 10% off
+  per 20 past the first, at most 30%.
+- **Shared:** `bulkSellRate`, `bulkDiscount` and `vendorPays` (`Inventory.h`); `bestMerchantFor`
+  counts the stack, so the Sell tab's "pays more" hint points to the wholesaler for a full stack.
+- **Server:** the sell rate for the stack as sold; listed prices carry the discount for one
+  purchase, and `VendorBuy` takes it off everything bought at once (shift: five bundles).
+- **Protocol:** `VendorStock` gains `bulkRate`, `bulkPer`, `bulkStep` and `bulkMost` (v20).
+- **Client:** the Buy tab shows each bundle's discount and the bulk terms; the Sell tab prices
+  each stack at its bulk rate.
+- **Town part:** `warehouse` (from `barn`, for the art agent to restyle), in a quarter of
+  cities and walled towns.
+- **Tests:** `test_economy.cpp`: the rate and discount curves, the shipped wholesaler, `bulk`
+  checks at load (the no-arbitrage rule included), `VendorStock` with the bulk terms; over ENet
+  (port 27333) a whole stack sold at its bulk rate, one ore at the base rate, listed prices, and
+  five bundles bought at 30% off. `test_towns.cpp`: walled towns and cities place a wholesaler.
+
+## Milestone 4: The Artificer's Trade tab
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#merchants), [FACTIONS.md](../FACTIONS.md#world-guilds).
+
+- **Data:** an `artificer` vendor on the `artificer` creature, so every Artificer's bench (the
+  adventurers' guild halls and the holds' guildhalls) is a merchant too, with the Artificers
+  Guild's standing. It buys runes, and prefers `rune`, `gem`, `magic` and `affixed` at 0.55. It
+  sells runes, gems, bone dust and a sapphire focus gem, with the woodsman and prospector runes
+  and the focus gem at Friendly, and the Lifedrinker rune and a Warden's Core at Honored. Bone
+  dust, the Warden's Core and the Artificer's Voucher carry the `magic` tag.
+- **Shared:** gear with affixes has the trade kind `affixed`, so an affixed sword sells best at
+  the Artificer and a plain one still at the smith.
+- **Standing pays:** a vendor with `standing_pays` adds the standing tier's discount to what it
+  pays (the Artificer: 0.55 at Neutral, 0.70 at Exalted). At load, its best rate plus the
+  largest tier discount must be at most 1 and below markup × (1 - that discount), so buying and
+  selling back never makes gold (`standingPaysError`). The World Guilds tab lists the bonus at
+  each tier.
+- **Protocol:** `VendorStock` gains `payBonus` (v20).
+- **Client:** the dialog offers Trade beside Commission; the Sell tab prices with the bonus and
+  its hint says so.
+- **Tests:** `test_economy.cpp`: the `affixed` and `magic` kinds, the shipped Artificer's rates,
+  who pays most, its standing locks, `payBonus` on the wire, `standing_pays` checked at load;
+  over ENet (port 27334) an affixed sword sold at Neutral, then at Exalted for 15% of value
+  more, and the Honored rune unlocking.
+
+## Milestone 5: The market on the server
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-market), [PERSISTENCE.md](../PERSISTENCE.md).
+
+- **Data:** vendor `broker` (talking to it opens the market; no shipped Broker until milestone
+  6); `game.json` `market`: `fee_per_day`, `fee_min`, `cut`, `days`, `default_days`,
+  `max_listings`, `max_price`, with the defaults above.
+- **Store (schema v15):** `market_listings` (one row per listing, its item in the shared item
+  columns, the seller, price, fee, listed and expires) and `market_sales` (the newest 20 per
+  market key). Both are written by `saveCharacters` in the character flush's transaction.
+- **Server** (`GameServerMarket.cpp`): `MarketList`, `MarketCancel`, `MarketBuy` run the flush
+  at once, so the gold, goods, letters and listing go in one transaction. The server is one
+  thread: of two buyers, the first wins and the second is told "Already sold". Proceeds,
+  cancelled goods that don't fit, goods bought into a full bag, and expired listings arrive by
+  mail from The Broker. The sweep runs every 10 seconds.
+- **Protocol:** `MarketState` (86); actions `MarketOpen`, `MarketSearch`, `MarketList`,
+  `MarketCancel`, `MarketBuy`, `MarketClose` (157-162). Search here is by name only; filters,
+  sorting and recent prices come with the Broker window (milestone 6).
+- **Tests:** `test_economy.cpp`: the store, the terms, the `broker` flag and `MarketState`;
+  over ENet (port 27335) listing, refusals, the fee, search, buying with the cut by mail, two
+  buyers racing for one listing, cancelling and walking away; (port 27336) a restart with
+  listings and price history kept, and a listing running out.
+- **Later:** gold made and sunk per hour in the log and CSV came in milestone 11.
+
+## Milestone 6: Brokers and the Broker window
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-broker-window), [TOWNS.md](../TOWNS.md).
+
+- **Data:** vendor `broker` (Broker, `merchant_npc`); town part `broker_office` (a copy of
+  `pawn_shop` with a `broker` anchor, for the art agent to restyle), placed in a quarter of
+  every town type (in cities by the guilds and inns; in snow villages by the temple); the hold's
+  great hall has a `broker` anchor beside the pawnbroker.
+- **Server:** `MarketSearch` gains a trade category and kind, the slot, a tier range and a price
+  range, and three orders; `tradeTier` (`Inventory.h`) gives an item's material tier.
+  `MarketPrices` (163) puts the newest 10 sales of a bag item in `MarketState`.
+- **Client:** the Broker window (Browse, My Listings, Sell) and the `broker`, `broker_mine` and
+  `broker_sell` preview shots.
+- **Tests:** `tradeTier`; the round trip; over ENet (port 27337) filters, orders, pages, refusals
+  and recent prices; every town has a Broker.
+- **Noticed:** with the city's office in its NE quarter, a city farm worker in the townsfolk
+  test got stuck in its field at night (a stuck walker is moved only when no player is within
+  48 blocks). The SE quarter doesn't trigger it; the pathing weakness is still there.
+
+## Milestone 7: Bazaar stalls
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#bazaar-stalls), [PERSISTENCE.md](../PERSISTENCE.md).
+
+- **Data:** vendors `bazaar_steward` (`"bazaar": true`) and `stall_merchant` (`"stall": true`);
+  town parts `bazaar_stall` (a `stall_merchant` anchor) and `stall_steward`, both copies of
+  `stall_general` for the art agent to restyle. They stand in a quarter (4 stalls in the NW of
+  walled towns, 8 in the NE of cities), not round the square as planned: the squares are full.
+  Other city quarters push a road pair just past the roads test's 60-block parallel limit, or
+  strand the townsfolk test's farm worker (see milestone 6). `game.json`
+  `market`: `stall_rent`, `stall_max_days`, `stall_slots`, `stall_cut`.
+- **Store (schema v16):** `bazaar_stalls`; stall goods are `market_listings` on channel 1 that
+  last while the rent is paid (the Broker sweep, search, limit and Cancel leave them alone).
+- **Server:** a Steward finds its town's stalls in the town plan (`bazaarAt`), so every stall can
+  be rented before it has woken. A stall's merchant is spawned on renting and when a rented
+  stall's part wakes, and leaves when the stall closes. Rent runs out in the 10-second sweep.
+- **Protocol:** `BazaarState` (87); actions `BazaarOpen` .. `BazaarClose` (164-171).
+- **Client:** the Bazaar window, and the `bazaar` and `bazaar_stall` preview shots.
+- **Tests:** the store, terms, flags and message; over ENet (port 27338) renting, renewing,
+  stocking, buying, taking back, lapsing, giving up and walking away; (port 27339) a restart;
+  stalls in walled towns and cities.
+
+## Milestone 8: Stalls in the world
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#bazaar-stalls), [TOWNS.md](../TOWNS.md#bazaar-stalls-in-the-world).
+
+- **Data:** the `bazaar_stall` part gains `custom` markers: 5 `stall_display` (the counter's
+  cells) and a `stall_sign`. A restyled stall keeps them (the towns test checks).
+- **Server:** every second, each player in the overworld gets the rented stalls within 160 m
+  (`StallShow`) when what they would get changed. A Broker search includes stall goods, with
+  where they're sold and the rent's time left; buying one there is refused with the stall's name.
+- **Protocol:** `StallShow` (88); `MarketState` rows gain `where`. Still v20.
+- **Client:** the sign shows the renter's name ("For Rent" when free), baked like the town
+  signposts; goods stand on the counter. Gear and parts are their own models, turning slowly.
+  Anything else (only parts and gear have models) is its icon on a card, cut out by a new alpha
+  test in `sign.frag`, or a colour swatch when it has no icon. The Broker window marks stall
+  goods and their button reads "At stall". `--stall-demo` stocks the stalls offline for
+  screenshots.
+- **Tests:** the message and the row round trip; over ENet (port 27340) what is shown as a stall
+  is rented, stocked, bought from, left and given up, and stall goods in a Broker search;
+  every stall part has its counter and sign.
+
+## Milestone 9: Consignment
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#consignment).
+
+- **Data:** vendor `consigner` (`"consign": true`), standing beside the Steward in the
+  `stall_steward` booth (the Steward moves one cell over). A part of its own would have changed
+  the quarters' layouts, which the roads and townsfolk tests are sensitive to (milestone 7).
+  `game.json` `market`: `consign_cut`, `consign_days`, `consign_max`.
+- **Server:** consigned goods are `market_listings` on channel 2, place `consign@<town>`, the
+  town being the Bazaar the Consigner stands in (`bazaarAt`). They expire in the market's sweep,
+  back by mail from The Consigner. Broker search finds them, marked; buying and cancelling them
+  there is refused with where to go. No schema change.
+- **Protocol:** `ConsignState` (89); actions `ConsignOpen` .. `ConsignClose` (172-176). Still v20.
+- **Client:** the Consigner window (For Sale, Your Goods), and the `consign` and `consign_mine`
+  preview shots.
+- **Tests:** terms, flag and message; over ENet (port 27341) leaving, the limit, buying, Broker
+  search, another town, taking back and expiry; a Consigner in walled towns and cities.
+
+## Milestone 10: The NPC market
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#the-npc-market).
+
+- **Data:** `assets/data/market/npc_market.json`, a basket of 22: ores, logs, hide, flax,
+  wildflower, ingots, planks, leather, linen, vials, potions, bandages, cooked meat, and oak hilts,
+  linen linings and copper blades. Checked at load (`bq/items/NpcMarket`). `game.json`
+  `market.npc`: the proposed defaults above.
+- **Server:** the Merchant Guild runs every `interval` from the market tick: it buys bargains
+  first, then posts. Its listings are ordinary Broker listings (seller `#merchant_guild`), so
+  search, buying and saving need nothing new; they vanish unsold. The day's totals are kept in
+  memory, so a restart starts the day again (at most one more day's gold). No schema change.
+- **Protocol:** dev action `DevMarketTick` (177), `/market tick`. Still v20.
+- **Tests:** the reference price, basket and terms; over ENet (port 27342) posting, the lot
+  limit, buying from and selling to the Guild, the gold cap, expiry and `/market tick`.
+
+## Milestone 11: Gold in and out
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#gold-in-and-out).
+
+- **Server:** a gold ledger (`bq/sim/GoldLedger`) tallies gold made and sunk by source.
+  `giveGold` and `takeGold` take the source or sink; without one the gold is moving between
+  players and isn't counted. Every hour the server logs the hour's tally (`economy`).
+- **CSV:** the server stats CSV gains `gold_made` and `gold_sunk` a second.
+- **Dev:** `/economy` (`DevEconomy`, 178): since the start, this hour, the last hour, and the
+  online purses. Still v20; no schema change.
+- **Not counted:** gold that a letter can't carry past the mail's limit, and the day's totals are
+  in memory only (a restart starts them again).
+- **Tests:** the ledger's sums, text and hours; over ENet (port 27343) Dev gold, a listing fee,
+  a sale's cut, buying from the Guild and `/economy`.
+
+## Milestone 12: Lua and the Editor
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#scripting-the-market),
+> [TOOLS_EDITOR.md](../TOOLS_EDITOR.md#market-tab).
+
+- **Lua:** `OnMarketSale` (every sale, the Guild's buying too) and `OnListingExpired`;
+  `bq.market.reference`, `sales`, `post` (as a named NPC seller), `cancel` and `listings`
+  (`GameServerMarketApi.cpp`).
+- **NPC sellers** are any seller account starting with `#`: their takings sink and their goods
+  vanish unsold, like the Guild's. Joining with a name that starts with `#` is refused, which
+  also closes a gap from milestone 10 (a player called `#merchant_guild`).
+- **Editor:** the Market tab (the basket) and the Vendors tab (sell rate, markup, prefers and the
+  prefer rate), with the game's own checks (`bq/edit/TradeDocuments`, `TradeTools`).
+- **Self-test:** both tabs open, save and reopen the shipped files with no problems, and refuse
+  bad data.
+- **Tests:** over ENet (port 27344) the Lua functions and events. Still v20; no schema change.
+
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
-`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, and `bazaar_stall` (with display
-spots and a sign), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
+`pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its
+`stall_display` and `stall_sign` markers on the counter and under the awning), plus npc looks for the pawnbroker, alchemist, wholesaler, Broker, Bazaar
 Steward, Consigner and stall merchants.
 
 **Tests:** specialty versus pawn shop rates; the wholesaler's bulk rates; listing, cancelling

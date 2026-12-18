@@ -17,6 +17,7 @@
 #include "bq/sim/ChunkStreamer.h"
 #include "bq/sim/CombatState.h"
 #include "bq/sim/EventBus.h"
+#include "bq/sim/GoldLedger.h"
 #include "bq/sim/PlayerSim.h"
 #include "bq/sim/Replication.h"
 #include "bq/sim/ServerWorld.h"
@@ -26,6 +27,7 @@
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <array>
+#include <deque>
 #include <entt/entt.hpp>
 
 #include <filesystem>
@@ -149,6 +151,7 @@ struct ServerSecond
     u64 datagramsSent = 0, datagramsReceived = 0;
     u64 snapshotBytes = 0, streamBytes = 0;
     u64 socialBytes = 0; // milestone 13: friend lists, company rosters, mailboxes and /who answers
+    u64 goldMade = 0, goldSunk = 0; // Stage 13 milestone 11: gold made and sunk this second
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -176,6 +179,36 @@ public:
     bool persistent() const { return m_io != nullptr; }
     // Stage 12 mail (tests): every letter is this much older; then the expiry sweep runs.
     void ageMail(i64 seconds);
+    // Stage 13 the market (tests): every listing by id; every listing this much older, then the
+    // expiry sweep; the newest sales of a market key (marketKey), oldest first.
+    const std::map<i64, persist::ListingRecord>& listings() const { return m_listings; }
+    void ageMarket(i64 seconds);
+    std::vector<persist::SaleRecord> recentSales(const std::string& key) const;
+    // Milestone 10, the NPC market (docs/SOCIAL.md#the-npc-market). One run of the Merchant
+    // Guild (the server runs one every market.npc.interval seconds; Dev `/market tick` at once).
+    struct NpcMarketRun
+    {
+        int posted = 0, bought = 0; // lots
+        u64 gold = 0;               // spent buying
+    };
+    NpcMarketRun runNpcMarket();
+    double referencePrice(const std::string& key) const; // gold per unit (0: not in the basket)
+    static constexpr const char* kNpcSeller = "#merchant_guild"; // its listings' seller account
+    // Milestone 12: listings by NPCs (the Guild, bq.market.post) have a seller account starting
+    // with '#', which no player's can: their takings sink and they vanish unsold.
+    static bool npcSeller(const std::string& account) { return !account.empty() && account[0] == '#'; }
+    // Milestone 11, gold in and out (docs/SOCIAL.md#gold-in-and-out): the server logs each hour's
+    // tally; Dev `/economy` shows it.
+    const GoldLedger& goldLedger() const { return m_gold; }
+    void endGoldHour(); // logs the hour and starts the next (the server does it every hour)
+    std::vector<std::string> economySummary() const; // the /economy lines
+    // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls): rented stalls by place;
+    // the merchant standing at one (0 = none); a stall post outside any town, for tests; and
+    // moving every stall's paid rent back (tests of lapsing).
+    const std::map<std::string, persist::StallRecord>& stalls() const { return m_stalls; }
+    net::NetId stallMerchant(const std::string& place) const;
+    std::string debugAddStall(const std::string& town, glm::vec2 xz); // its place; its merchant comes back if it's rented
+    void ageStalls(i64 seconds);
     // Stage 12 companies (tests): a player's company name ("" = none).
     std::string companyNameOf(net::NetId player) const;
 
@@ -396,6 +429,23 @@ private:
             bool dirty = false;
         } duel;
         net::NetId vendorOpen = 0;    // the vendor whose window is open
+        // Stage 13 (GameServerMarket.cpp): the Broker whose market window is open, and what it shows.
+        net::NetId marketOpen = 0;
+        net::NetId bazaarOpen = 0; // Stage 13 milestone 7: the Steward or stall merchant whose window is open
+        u64 stallShowHash = 0;     // milestone 8: the last StallShow sent (0 = none yet)
+        net::NetId consignOpen = 0; // milestone 9: the Consigner whose window is open
+        u16 consignPage = 0;
+        u8 marketView = 0; // net::MarketState::view
+        std::string marketQuery;
+        u16 marketPage = 0;
+        struct MarketFilter // milestone 6: the search's filters (net::ActionKind::MarketSearch)
+        {
+            std::string category, kind;
+            int slot = -1, tierMin = 0, tierMax = 0;
+            u64 priceMin = 0, priceMax = 0;
+            u8 sort = 0;
+        } marketFilter;
+        SlotContent marketPrices; // what MarketPrices last asked about (monostate = nothing)
         Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
         net::NetId bankOpen = 0;      // the banker whose bank window is open
         net::NetId caravanOpen = 0;   // Stage 10: the Caravan Master whose travel window is open
@@ -525,6 +575,39 @@ private:
     size_t inboxSize(std::string_view account) const;
     bool ignoresAccount(const std::string& account, const std::string& other); // online or not
     void sweepMail(); // unclaimed letters go back after 30 days; returned ones are deleted
+    // Stage 13 the market (GameServerMarket.cpp; docs/SOCIAL.md#the-market).
+    net::ActionResult runMarketAction(Player& p, const net::PlayerAction& a);
+    void sendMarketState(Player& p);
+    void closeMarket(Player& p); // its window, if open
+    void sweepMarket();          // listings past their time go back to their sellers by mail
+    void tickMarket(double now); // the sweep, and windows left behind
+    // A system letter from "The Broker" or `from` (gold split over letters at the mail's limit).
+    void marketLetter(const std::string& to, const std::string& subject, const std::string& body, u64 gold, std::vector<SlotContent> items,
+        const std::string& from = {});
+    // Milestone 7, Bazaar stalls. A town's Bazaar: its name and its stalls' places and posts, in
+    // the town's order (a stall's number is its place in it, from 1).
+    struct TownBazaar
+    {
+        std::string town;
+        std::vector<std::pair<std::string, glm::vec3>> stalls;
+    };
+    TownBazaar bazaarAt(const glm::vec3& pos) const;
+    net::ActionResult runBazaarAction(Player& p, const net::PlayerAction& a);
+    void sendBazaarState(Player& p);
+    void closeBazaar(Player& p);
+    void spawnStallMerchant(const std::string& place, const glm::vec3& at);
+    void despawnStallMerchant(const std::string& place);
+    // The stall's goods go back to its renter by mail, and the stall is free.
+    void closeStall(const std::string& place, const std::string& why);
+    void sweepStalls(); // rent run out
+    // Milestone 8: every second, each player in the overworld is sent the rented stalls near them
+    // (StallShow) when that differs from what they were last sent.
+    void sendStallShows();
+    // Milestone 9, consignment: goods left with a town's Consigner are market listings on channel
+    // 2 with the place "consign@<town>"; they last consign_days and sell there for consign_cut.
+    net::ActionResult runConsignAction(Player& p, const net::PlayerAction& a);
+    void sendConsignState(Player& p);
+    void closeConsign(Player& p);
     // Stage 12 companies (GameServerCompany.cpp; docs/SOCIAL.md#companies).
     net::ActionResult runCompanyAction(Player& p, const net::PlayerAction& a);
     persist::CompanyRecord* companyOf(std::string_view account);
@@ -563,8 +646,10 @@ private:
     void endDuel(Player& p, const std::string& winner, const std::string& why);
     // Stage 6A economy (GameServerEconomy.cpp).
     net::ActionResult runEconomyAction(Player& p, const net::PlayerAction& a);
-    void giveGold(Player& p, u64 amount);
-    bool takeGold(Player& p, u64 amount);
+    // `source` / `sink` (milestone 11): where the gold came from or went, for the gold ledger;
+    // "" for gold moving between players, which isn't counted.
+    void giveGold(Player& p, u64 amount, std::string_view source = {});
+    bool takeGold(Player& p, u64 amount, std::string_view sink = {});
     void closeTrade(Player& p, const std::string& why);
     void sendTradeState(Player& p);
     void sendVendorStock(Player& p, net::NetId vendor);
@@ -662,6 +747,10 @@ private:
     // bq.places, in GameServerQuestEvents.cpp.
     void bindQuestEventApi();
     void bindCommunityApi(); // Stage 12 milestone 12: bq.mail.send, bq.company.* (GameServerCommunityApi.cpp)
+    void bindMarketApi();    // Stage 13 milestone 12: bq.market.* (GameServerMarketApi.cpp)
+    // Milestone 12: OnMarketSale and OnListingExpired. `buyer` null: an NPC bought it.
+    void marketSaleEvent(const persist::ListingRecord& l, u64 cut, const Player* buyer, const std::string& buyerName);
+    void listingExpiredEvent(const persist::ListingRecord& l);
     // Creatures leaving at the end of the tick: bq.despawn, and overworld script spawns whose
     // summoner is gone (out of combat).
     void despawnScripted(std::vector<net::NetId>& out);
@@ -905,6 +994,37 @@ private:
     i64 m_nextCompanyId = 1;
     double m_mailSweepAt = 0.0;
     double m_rentSweepAt = 0.0;
+    // Stage 13 the market: every listing by id, the newest sales per market key, and the changes
+    // waiting for the next character flush (written with it in one transaction).
+    std::map<i64, persist::ListingRecord> m_listings;
+    std::unordered_map<std::string, std::deque<persist::SaleRecord>> m_sales;
+    persist::MarketChanges m_marketOps;
+    i64 m_nextListingId = 1;
+    double m_marketSweepAt = 0.0;
+    // Milestone 7: rented stalls by place, the merchants standing at them, the stall posts seen in
+    // town parts as they wake (place -> post), and stall posts added outside towns (tests).
+    std::map<std::string, persist::StallRecord> m_stalls;
+    std::unordered_map<std::string, net::NetId> m_stallMerchants;
+    std::unordered_map<std::string, glm::vec3> m_stallPosts;
+    struct DebugStall
+    {
+        std::string town, place;
+        glm::vec3 at{0.0f};
+    };
+    std::vector<DebugStall> m_debugStalls;
+    double m_stallShowAt = 0.0;
+    // Milestone 10: when the NPC market next runs (0: set on the first tick, an interval ahead),
+    // and today's totals (server days are unix days; they start again with the server).
+    double m_npcMarketAt = 0.0;
+    GoldLedger m_gold;            // milestone 11
+    double m_goldHourAt = 0.0;    // when the hour ends (0: set on the first market tick)
+    double m_goldHourStart = 0.0; // when it began
+    struct NpcMarketDay
+    {
+        i64 day = -1;
+        u64 gold = 0;
+        std::unordered_map<std::string, u32> posted, bought; // units, by price-history key
+    } m_npcDay;
     struct Timer { glm::ivec3 cell; Voxel from, to; double at; }; // regrow nodes / refill chests / shared nodes running out
     struct Prop { std::string owner; std::string item; Voxel replaced; glm::ivec3 cell{0}; }; // replaced: restored on pickup
     u64 m_rngState = 0;

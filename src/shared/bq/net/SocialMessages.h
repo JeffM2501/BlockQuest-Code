@@ -33,6 +33,10 @@ inline constexpr size_t kMailItemsMax = 6;     // and this many attachments (sta
 inline constexpr size_t kInboxMax = 50;        // letters in one mailbox
 inline constexpr u32 kMailPostage = 2;         // gold a letter ...
 inline constexpr u32 kMailPostagePerItem = 1;  // ... plus this per attachment
+// Stage 13 the market (docs/SOCIAL.md#the-market).
+inline constexpr size_t kMarketPageRows = 50; // rows in one MarketState page
+inline constexpr size_t kMarketQueryMax = 64; // bytes of a search
+inline constexpr size_t kMarketHistory = 10;  // recent sales shown for one item
 
 enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */ };
 const char* nameOf(ChatChannel c);
@@ -258,6 +262,117 @@ struct VendorStock
     u8 discount = 0;               // v18: percent off the prices shown, for this player's standing (0..50)
     std::vector<std::string> prefers; // v20: trade kinds it pays preferRate for (Inventory.h tradeKinds)
     f32 preferRate = 0.0f;
+    // v20: a wholesaler (VendorDef::Bulk): what it pays for a full stack (0 = no bulk rates), and
+    // `bulkStep` off for each `bulkPer` units bought past the first, at most `bulkMost`.
+    f32 bulkRate = 0.0f;
+    u16 bulkPer = 0;
+    f32 bulkStep = 0.0f, bulkMost = 0.0f;
+    u8 payBonus = 0; // v20: percent of value added to what it pays, for this player's standing (0..50; the Artificer)
+};
+
+// S->C (reliable; v20): the market at the Broker you have open (Stage 13). `view` 0 is your own
+// listings (every one), 1 a search: listings whose item name holds `query`, cheapest each first,
+// page `page` of `total` matches. Also the terms: what listing costs and what a sale keeps back.
+struct MarketRow
+{
+    u32 id = 0;
+    SlotContent item;
+    u32 price = 0;       // for the lot
+    std::string seller;  // display name
+    u32 secondsLeft = 0; // until it runs out
+    bool mine = false;
+    std::string where; // milestone 8: "" at any Broker; a stall's goods: "Stall 2, Ashford", bought there
+};
+struct MarketState
+{
+    NetId broker = 0; // 0 = closed
+    u8 view = 0;
+    std::string query;
+    u16 page = 0;
+    u32 total = 0;
+    std::vector<MarketRow> rows; // <= kMarketPageRows
+    u8 yours = 0, maxListings = 0; // how many you have listed, of how many allowed
+    f32 feePerDay = 0.0f, cut = 0.0f;
+    u32 feeMin = 0;
+    std::vector<u8> days; // the durations offered (1-8)
+    u8 defaultDays = 0;
+    // Milestone 6: the search's order (MarketSearch), and the newest sales of the item last asked
+    // about with MarketPrices ("" = none asked), newest first.
+    u8 sort = 0;
+    std::string historyName;
+    struct Sale
+    {
+        u32 price = 0, count = 1; // the lot, and how many it was
+        u32 secondsAgo = 0;
+    };
+    std::vector<Sale> history; // <= kMarketHistory
+};
+
+// S->C (reliable; v20): the Bazaar window (Stage 13 milestone 7). `kind` 0: a Bazaar Steward:
+// every stall of its town, and your own goods if your stall is there. 1: a stall merchant: that
+// stall and its goods. `focus` is the stall whose goods are listed (0 = none).
+inline constexpr size_t kBazaarStallsMax = 32;
+inline constexpr size_t kBazaarGoodsMax = 24;
+struct BazaarState
+{
+    NetId npc = 0; // 0 = closed
+    u8 kind = 0;
+    std::string town;
+    u32 rentPerDay = 0;
+    u8 maxDays = 0, slots = 0; // rent paid ahead at most; goods on a stall
+    f32 cut = 0.0f;
+    struct Stall
+    {
+        u8 number = 0;       // 1.. in the town
+        std::string renter;  // display name; "" = free
+        u32 secondsLeft = 0; // of paid rent
+        u8 goods = 0;
+        bool mine = false;
+    };
+    std::vector<Stall> stalls; // <= kBazaarStallsMax
+    u8 focus = 0;
+    struct Good
+    {
+        u32 id = 0; // its listing
+        SlotContent item;
+        u32 price = 0; // for the lot
+    };
+    std::vector<Good> goods;   // <= kBazaarGoodsMax
+    std::string yourStall;     // "Stall 2, Ashford" ("" = you rent none)
+    u32 yourSecondsLeft = 0;
+};
+
+// S->C (reliable; v20): the Consigner's window (Stage 13 milestone 9). Everything left with this
+// town's Consigner (one page, cheapest each first, of `total`), and your own goods here. Rows are
+// the market's: `where` is empty, `secondsLeft` until it goes back by mail. npc 0 = closed.
+inline constexpr size_t kConsignMineMax = 50;
+struct ConsignState
+{
+    NetId npc = 0;
+    std::string town;
+    f32 cut = 0.0f;
+    u8 days = 0, maxItems = 0; // how long goods stay; how many you may leave here
+    u16 page = 0;
+    u32 total = 0;
+    std::vector<MarketRow> rows; // <= kMarketPageRows
+    std::vector<MarketRow> mine; // <= kConsignMineMax
+};
+
+// S->C (reliable; v20): the rented Bazaar stalls near you, for the world (Stage 13 milestone 8):
+// the renter's name for the stall's sign, and its goods for the counter. A stall is named by its
+// merchant's anchor (the npc_anchor cell); the client finds the stall's counter and sign in its own
+// town plan. Sent when what you would see changes; a stall not listed is free.
+inline constexpr size_t kStallShowMax = 32;
+inline constexpr size_t kStallShowGoodsMax = 24;
+struct StallShow
+{
+    struct Stall
+    {
+        glm::ivec3 anchor{0};
+        std::string renter;              // display name
+        std::vector<SlotContent> goods;  // <= kStallShowGoodsMax, in the order they were stocked
+    };
+    std::vector<Stall> stalls; // <= kStallShowMax
 };
 
 // S->C (reliable): your duel.
@@ -294,6 +409,10 @@ Packet encode(const MailState& m);
 Packet encode(const CompanyState& m);
 Packet encode(const CompanyInvite& m);
 Packet encode(const CompanyVault& m);
+Packet encode(const MarketState& m);
+Packet encode(const BazaarState& m);
+Packet encode(const StallShow& m);
+Packet encode(const ConsignState& m);
 
 std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
@@ -310,6 +429,10 @@ std::optional<MailState> decodeMailState(std::span<const u8> p);
 std::optional<CompanyState> decodeCompanyState(std::span<const u8> p);
 std::optional<CompanyInvite> decodeCompanyInvite(std::span<const u8> p);
 std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p);
+std::optional<MarketState> decodeMarketState(std::span<const u8> p);
+std::optional<BazaarState> decodeBazaarState(std::span<const u8> p);
+std::optional<StallShow> decodeStallShow(std::span<const u8> p);
+std::optional<ConsignState> decodeConsignState(std::span<const u8> p);
 
 // Chat text as the server relays it: valid UTF-8 (bad sequences dropped), no control characters,
 // trimmed, at most kMaxChatLength bytes (never cutting a character in half).

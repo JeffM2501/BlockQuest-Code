@@ -468,6 +468,11 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.sellRate = v.value("sell_rate", d.sellRate);
             d.bank = v.value("bank", false);
             d.repairs = v.value("repairs", false);
+            d.standingPays = v.value("standing_pays", false);
+            d.broker = v.value("broker", false);
+            d.bazaar = v.value("bazaar", false);
+            d.stall = v.value("stall", false);
+            d.consign = v.value("consign", false);
             d.markup = v.value("markup", d.markup);
             d.faction = v.value("faction", std::string());
             d.restockSeconds = v.value("restock_seconds", d.restockSeconds);
@@ -489,6 +494,22 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 }
                 d.resale = rs;
             }
+            if (v.contains("bulk"))
+            {
+                const json b = v["bulk"].is_object() ? v["bulk"] : json{{"per", 0}};
+                VendorDef::Bulk bk;
+                bk.sellRate = b.value("sell_rate", d.sellRate);
+                bk.per = b.value("per", bk.per);
+                bk.step = b.value("step", bk.step);
+                bk.most = b.value("most", bk.most);
+                if (bk.sellRate < d.sellRate || bk.sellRate > 1.0 || bk.per == 0 || bk.per > 1000 || bk.step < 0.0 || bk.step > 0.5 || bk.most < 0.0 ||
+                    bk.most > 0.9)
+                {
+                    err("vendor " + d.id + ": bulk needs sell_rate from the vendor's sell_rate to 1, per 1..1000, step 0..0.5 and most 0..0.9");
+                    continue;
+                }
+                d.bulk = bk;
+            }
             for (const auto& e : v.value("sells", json::array()))
             {
                 VendorEntry ve;
@@ -506,9 +527,27 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                 err("vendor " + d.id + ": needs a creature, at most 48 items (resale max included), sell_rate and prefer_rate 0..1, at most 16 prefers and markup > 0");
                 continue;
             }
+            // A wholesaler never sells for less than it pays: its deepest price (the bulk discount and the
+            // largest standing discount, 50%) stays above its best rate.
+            if (d.bulk && d.markup * (1.0 - d.bulk->most) * 0.5 <= std::max({d.bulk->sellRate, d.sellRate, d.preferRate}))
+            {
+                err("vendor " + d.id + ": markup x (1 - bulk most) x 0.5 must stay above what it pays, or buying in bulk and selling back makes gold");
+                continue;
+            }
             if (d.bank && (!d.sells.empty() || !d.buys.empty()))
             {
                 err("vendor " + d.id + ": a banker (\"bank\": true) sells and buys nothing");
+                continue;
+            }
+            if (d.broker && (d.bank || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
+            {
+                err("vendor " + d.id + ": a Broker (\"broker\": true) sells and buys nothing itself, and isn't a banker");
+                continue;
+            }
+            if ((d.bazaar || d.stall || d.consign) &&
+                (d.bank || d.broker || int(d.bazaar) + int(d.stall) + int(d.consign) > 1 || !d.sells.empty() || !d.buys.empty() || !d.prefers.empty()))
+            {
+                err("vendor " + d.id + ": a Bazaar Steward (\"bazaar\": true), stall merchant (\"stall\": true) or Consigner (\"consign\": true) sells and buys nothing itself, and is nothing else");
                 continue;
             }
             m_vendors.push_back(std::move(d));
@@ -602,7 +641,7 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         // Stage 13: a kind is a category, a gear slot kind, a material category or an item tag.
         for (const auto& k : v.prefers)
         {
-            static const std::set<std::string> kSlotKinds{"weapon", "armour", "tool", "jewellery"};
+            static const std::set<std::string> kSlotKinds{"weapon", "armour", "tool", "jewellery", "affixed"}; // affixed: Stage 13 milestone 4
             bool known = kCats.contains(k) || kSlotKinds.contains(k) || materialCategoryFromString(k).has_value();
             for (const auto& it : m_items) known = known || std::find(it.tags.begin(), it.tags.end(), k) != it.tags.end();
             if (!known) errors.push_back("vendor '" + v.id + "': unknown kind '" + k + "' in prefers");

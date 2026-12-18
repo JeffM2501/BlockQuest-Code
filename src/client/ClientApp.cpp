@@ -247,6 +247,9 @@ bool ClientApp::init()
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
     if (m_cli.has("hide-overlay")) m_showOverlay = false;
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
+    // --stall-demo (offline; with --spawn-town city): every Bazaar stall near you but one rented and
+    // stocked with sample goods, and you stand in front of the nearest (screenshots of milestone 8).
+    m_stallDemo = m_cli.has("stall-demo");
     m_autoWalk = m_cli.has("auto-walk");
     m_autoClimb = m_cli.has("auto-climb");
     // --vfx NAME [--vfx-tint #RRGGBB] [--vfx-radius R]: an effect looping in front of the camera.
@@ -763,6 +766,9 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_game.showSocial) m_game.showSocial = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showCompany) m_game.showCompany = false;
             else if (ev.key.key == SDLK_ESCAPE && m_game.showMail) closeMailWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.market) closeBrokerWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.bazaar) closeBazaarWindow();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.consign) closeConsignWindow();
             else if (ev.key.key == SDLK_ESCAPE && m_game.company.clerk && m_game.company.clerk != m_game.hallHidden)
                 m_game.hallHidden = m_game.company.clerk;
             else if (ev.key.key == SDLK_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
@@ -1612,6 +1618,7 @@ int ClientApp::run()
         m_marks.begin();
         view.marks = &m_marks;
         updateTownSigns(view); // signpost faces, drawn with the world (needs ImGui's font: after NewFrame)
+        updateBazaarStalls(view); // milestone 8: stall signs and goods (after the signposts: it adds to their faces)
         drawNameTags(view);
         drawOverlay(dt * 1000.0f);
         drawGameplayHud(view);

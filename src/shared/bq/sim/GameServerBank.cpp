@@ -137,7 +137,7 @@ net::ActionResult GameServer::runBankAction(Player& p, const net::PlayerAction& 
             if (p.bank.tabs() >= kBankMaxTabs || next >= prices.size()) return fail(a, "Your bank has every tab already");
             const u64 price = prices[next];
             if (p.gold < price) return fail(a, std::format("You need {} gold", price));
-            takeGold(p, price);
+            takeGold(p, price, "bank_tabs");
             p.bank.setTabs(p.bank.tabs() + 1);
             result = std::format("Bought bank tab {} for {} gold", p.bank.tabs(), price);
             saveCharacter(p, true); // gold spent: written now

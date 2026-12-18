@@ -112,6 +112,10 @@ enum class MessageType : u8
     CompanyState = 83,  // Stage 12 (v19): S->C: your company and its roster, or the charter form (SocialMessages.h)
     CompanyInvite = 84, // Stage 12 (v19): S->C: someone invites you to their company (answer with CompanyRespond)
     CompanyVault = 85,  // Stage 12 (v19): S->C: the company vault you have open, its purse, your limits and its log
+    MarketState = 86,   // Stage 13 (v20): S->C: the market at the Broker you have open: your listings or a search (SocialMessages.h)
+    BazaarState = 87,   // Stage 13 (v20): S->C: the Bazaar Steward's or a stall merchant's window (SocialMessages.h)
+    StallShow = 88,     // Stage 13 (v20): S->C: the rented Bazaar stalls near you: signs and counters (SocialMessages.h)
+    ConsignState = 89,  // Stage 13 (v20): S->C: the Consigner's window (SocialMessages.h)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

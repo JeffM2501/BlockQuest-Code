@@ -17,6 +17,19 @@ std::string vendorFaction(const GameContent& content, const VendorDef& vendor)
     return c ? c->faction : std::string();
 }
 
+std::string standingPaysError(const GameContent& content, const VendorDef& v)
+{
+    if (!v.standingPays) return {};
+    const FactionDef* f = content.factions.find(vendorFaction(content, v));
+    if (!f || !f->reputation) return "vendor " + v.id + ": standing_pays needs a faction with reputation";
+    double most = 0.0;
+    for (const auto& t : content.factions.tiers()) most = std::max(most, t.discount);
+    const double pays = std::max({v.sellRate, v.preferRate, v.bulk ? v.bulk->sellRate : 0.0}) + most;
+    if (pays > 1.0 || v.markup * (1.0 - most) <= pays)
+        return "vendor " + v.id + ": with standing_pays, its best rate plus the largest standing discount must be at most 1 and below markup x (1 - that discount)";
+    return {};
+}
+
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error)
 {
     auto fail = [&](std::string msg) -> std::optional<GameContent>
@@ -108,6 +121,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 if (!vf || !vf->reputation) return fail("vendor " + v.id + ": " + e.item + " requires a standing, but the vendor's faction has no reputation");
                 if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.item + " requires '" + e.needsTier + "', no standing tier");
             }
+        if (const std::string why = standingPaysError(content, v); !why.empty()) return fail(why);
     }
     {
         std::vector<std::string> errors;
@@ -132,6 +146,14 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             return fail("recipe " + r.id + ": skill '" + r.skill + "' names no skill (assets:/data/skills/skills.json)");
         else if (r.minLevel > std::max(1, content.skills.maxLevel()))
             return fail("recipe " + r.id + ": min_level is above the skills' max level");
+    // The NPC market's basket (Stage 13 milestone 10).
+    if (auto text = vfs.readText("assets:/data/market/npc_market.json"))
+    {
+        std::string basketError;
+        auto basket = parseNpcMarket(*text, content.items, &basketError);
+        if (!basket) return fail(basketError);
+        content.npcMarket = std::move(*basket);
+    }
     // Caravans (game.json "travel"): the Caravan Master put in every town is a caravan npc.
     if (const CreatureDef* c = content.combat.creature(content.config.travel.master); !c || !c->npc || !c->caravan)
         return fail("game.json: travel.master '" + content.config.travel.master + "' must be a creature with npc and caravan");

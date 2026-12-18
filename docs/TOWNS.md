@@ -100,7 +100,7 @@ lists the districts it requires:
 | District | Shipped parts | What is inside |
 |---|---|---|
 | `temple` | `temple_small`, `temple_large`, `hold_temple` | a priest (`priest_npc`, who binds respawn points), an altar |
-| `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `pawn_shop`, `stall_alchemist`, `stall_wardens`, `stall_scout`, `stall_trapper`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`; Stage 13: `pawnbroker` in every town (in a mountain hold, the great hall) and `alchemist` in walled towns and cities; their stalls stand round the square in cities and snow villages, and in a quarter in walled and desert towns, whose squares have no room); the biome chains' quest-givers ([QUESTS.md](QUESTS.md#biome-chains)): the Village Reeve, Forester and Hill Warden at `stall_wardens` (walled towns and cities), the Desert Scout at `stall_scout` (desert towns), the Trapper at `stall_trapper` (snow villages), the Thane in `hold_hall` |
+| `market` | `stall_general`, `stall_metal`, `stall_tailor`, `stall_jeweler`, `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `bazaar_stall`, `stall_steward`, `stall_wardens`, `stall_scout`, `stall_trapper`, `market_well`, `hold_hall` | vendors (`general_store`, `metal_merchant`, `tailor`, `jeweler`; Stage 13: `pawnbroker` in every town (in a mountain hold, the great hall) and `alchemist` in walled towns and cities; their stalls stand round the square in cities and snow villages, and in a quarter in walled and desert towns, whose squares have no room; the `wholesaler` in a `warehouse` in a quarter of cities and walled towns; Stage 13 milestone 6: the `broker` in a `broker_office` in a quarter of every town (in a mountain hold, the great hall); milestone 7: a Bazaar (the `bazaar_steward` at a `stall_steward` and 4 `bazaar_stall`s in walled towns, 8 in cities, in the NW quarter of walled towns and the NE of cities), whose `stall_merchant` anchors are stalls to rent; milestone 9: the `consigner` beside the Steward in `stall_steward`); the biome chains' quest-givers ([QUESTS.md](QUESTS.md#biome-chains)): the Village Reeve, Forester and Hill Warden at `stall_wardens` (walled towns and cities), the Desert Scout at `stall_scout` (desert towns), the Trapper at `stall_trapper` (snow villages), the Thane in `hold_hall` |
 | `crafting` | `smithy`, `carpentry`, `tailor_shop`, `enchanter_tower`, `hold_forge` | craft trainers (`smith_trainer`, `carpenter_trainer`, `enchanter_trainer`) and their stations (forge, workbench, runeforge) |
 | `farm` | `field_wheat`, `field_carrot`, `farmhouse`, `barn`, `ranch_cows`, `ranch_sheep`, `ranch_horses`, `hold_farm` | crops (farmland, wheat, carrots; glowcaps underground); [ranches](#ranches) with a herd |
 | `guild` | `guild_adventurers`, `guild_mages`, `hold_guildhall`, `company_hall` | a guildmaster; Stage 11: the adventurers' halls have a bounty board, a Bounty Hunter ([QUESTS.md](QUESTS.md#bounty-contracts)) and an Artificer ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)); Stage 12: `company_hall` (one in a walled town, two in a city) has a Hall Clerk who lets it to a player company, and the company vault block ([SOCIAL.md](SOCIAL.md#company-halls)) |
@@ -372,6 +372,20 @@ mountain hold puts it beside the gate road, on the left of a traveller walking u
 and pine textures until the art agent draws its own. A town type gets none if the part is
 missing.
 
+## Bazaar stalls in the world
+
+Stage 13 milestone 8 ([SOCIAL.md](SOCIAL.md#bazaar-stalls)). A `bazaar_stall` part is a stall
+because of its `npc_anchor` for a vendor with `"stall": true`. Two `custom` markers place what
+the client draws on it (`ClientSigns.cpp`, `updateBazaarStalls`):
+- **`stall_display`**, one per counter cell: goods stand on the block in that cell (on its top,
+  so a half-height counter works), spread along the cells in the part's x order. The stall has 5.
+- **`stall_sign`**, one: the sign hangs in that cell, 0.6 m above its floor, a 4 × 0.8 m board
+  facing the part's front (its local +z) and back. It shows the renter's name, or "For Rent".
+
+The sign is baked like a signpost's and drawn by the same pipeline; goods cards use it too, cut
+out where the icon is transparent. `Client --no-connect --spawn-town city --stall-demo` fills the
+stalls near you with sample renters and goods and stands you at one (for screenshots).
+
 ## Signposts
 
 Every town has signposts with its name on the roads that lead in:
@@ -551,6 +565,7 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
 | `Client --no-connect --spawn-town walled_town` | spawn at the nearest town of that type (or `any`) within 4 km |
 | `Client --no-connect --only-town city` | a world where every town is that type, in any biome |
 | `--spawn-lift 60 --pitch -45` | start 60 m up, flying: an overhead view for screenshots |
+| `Client --no-connect --spawn-town city --stall-demo` | the Bazaar's stalls filled with sample goods, standing at one ([above](#bazaar-stalls-in-the-world)) |
 | `Server --allow-debug-spawn --time 21` and `Client --spawn x,z` | see a town's folk at night (the client log prints each `--spawn-town`'s centre) |
 | `Server` at startup | logs the towns within 1 km of spawn |
 | the Editor's **Town** tab | edit a type and see its layout on real terrain ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#town-tab)) |

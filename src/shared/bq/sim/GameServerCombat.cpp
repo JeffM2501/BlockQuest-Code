@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 
 namespace bq::sim
 {
@@ -861,6 +862,14 @@ void GameServer::activatePoiSpawners()
                 if (m.type == StampMarkerType::NpcAnchor && m_content.items.vendor(m.tag))
                 { // Stage 6A merchants; Stage 11: a post with day and night staff in a living town
                     const VendorDef* vd = m_content.items.vendor(m.tag);
+                    if (vd->stall)
+                    { // Stage 13 milestone 7: a Bazaar stall; its merchant stands there while it's rented
+                        const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
+                        const std::string place = std::format("stall@{},{},{}", m.pos.x, m.pos.y, m.pos.z);
+                        m_stallPosts[place] = at;
+                        if (m_stalls.contains(place)) spawnStallMerchant(place, at);
+                        continue;
+                    }
                     const CreatureDef* vc = m_content.combat.creature(vd->creature);
                     const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
                     if (!vc || !addServicePost(at, 0.0f, *vc, m.tag, false)) spawnVendor(world, m.tag, at, 0.0f);

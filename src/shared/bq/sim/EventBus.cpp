@@ -34,6 +34,8 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnMailReceived: return "OnMailReceived";
         case GameEvent::OnCompanyChanged: return "OnCompanyChanged";
         case GameEvent::OnFriendOnline: return "OnFriendOnline";
+        case GameEvent::OnMarketSale: return "OnMarketSale";
+        case GameEvent::OnListingExpired: return "OnListingExpired";
         case GameEvent::Count: break;
     }
     return "?";

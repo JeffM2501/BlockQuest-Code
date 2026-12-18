@@ -335,6 +335,35 @@ bq.events.on("OnQuestCompleted", function(e)
 end)
 ```
 
+## Scripting the market
+
+Stage 13 milestone 12 (`GameServerMarketApi.cpp`); listed with the rest in
+[ENGINEERING_GUIDE.md, section 4](ENGINEERING_GUIDE.md#4-lua-scripting-reference).
+
+- **`bq.market.reference(item [, variant])`**: the Merchant Guild's reference price for a unit,
+  or `nil` for an item outside its basket. **`bq.market.sales(item [, variant])`**: its newest
+  sales (`{count, price, at, channel}`, at most 20, oldest first).
+- **`bq.market.post(seller, item, count, price [, {variant, days}])`** puts goods up at the
+  Brokers as a named NPC seller ("Temple Stores"): no fee; when a player buys, the whole price
+  sinks (`npc_market` in the gold ledger); unsold, it just goes. Bad arguments are errors.
+  **`bq.market.cancel(id)`** takes an NPC's listing down; **`bq.market.listings([seller])`**
+  lists them.
+- **NPC sellers' accounts** start with `#` (the Guild's is `#merchant_guild`), so nobody can
+  join with a name that starts with `#`.
+- **Events:** `OnMarketSale` for every sale (Broker, stall, Consigner, and the Guild buying),
+  with the item, price, the `cut` that sank, the seller's name and the buyer; `OnListingExpired`
+  when a listing runs out.
+
+```lua
+-- The temple keeps a few potions on the market, a little under the going price.
+bq.events.on("OnMarketSale", function(e)
+  if e.seller == "Temple Stores" then
+    local ref = bq.market.reference("minor_healing_potion") or 20
+    bq.market.post("Temple Stores", "minor_healing_potion", 5, math.floor(ref * 5 * 0.9))
+  end
+end)
+```
+
 ## Limits and scale
 
 Stage 12 milestone 13 (`GameServerSocial.cpp`):
@@ -438,7 +467,10 @@ vendor id:
 - in towns ([TOWNS.md](TOWNS.md#districts-and-parts)): the market stalls' general store, metal
   merchant, tailor and jeweler, and the craft halls' smith, carpenter and enchanter trainers;
 - Stage 13: a **pawnbroker** in every town (a `pawn_shop` stall; in a mountain hold, the great
-  hall) and an **alchemist** in walled towns and cities (`stall_alchemist`).
+  hall), and an **alchemist** (`stall_alchemist`) and a **wholesaler** (`warehouse`) in walled
+  towns and cities;
+- Stage 13: the **Artificer** at its bench in every adventurers' guild and hold guildhall (its
+  dialog has Trade beside Commission).
 
 An `npc_anchor` whose tag names an NPC creature rather than a vendor (`town_guard`, `priest_npc`,
 `guildmaster_npc`) spawns that creature standing there, facing a direction hashed from its
@@ -474,10 +506,12 @@ Walking more than 7 m away closes the window.
 **trade kinds** (`tradeKinds`) are its trade category, then:
 - **gear:** its slot kind (`weapon`; `armour` for head, chest, legs, feet and shields; `tool` for
   picks and axes; `jewellery` for rings and amulets) and the material category most of it is made
-  of, by part cost (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`; the first part wins a tie);
+  of, by part cost (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`; the first part wins a tie),
+  and `affixed` when it has affixes;
 - **a part:** its material's category;
 - **a stack:** the category of the material it supplies (iron ingot: `metal`) and its `tags`
-  (`herb`, `food`, `potion`, `alchemy`; ores carry `metal`, logs `wood`, pelts `hide`).
+  (`herb`, `food`, `potion`, `alchemy`, `magic`; ores carry `metal`, logs `wood`, pelts `hide`;
+  bone dust, the Warden's Core and the Artificer's Voucher `magic`).
 
 A merchant buys anything whose category is in `buys` at `sell_rate`, and anything with a kind in
 `prefers` at `prefer_rate`, even outside `buys`: the tailor buys leather boots, though not gear.
@@ -493,6 +527,8 @@ A merchant buys anything whose category is in `buys` at `sell_rate`, and anythin
 | Innkeeper | food | 0.45 | 0.3 |
 | Alchemist | herbs, potions, vials | 0.5 | 0.3 (other consumables) |
 | Pawnbroker | | | 0.2, for anything |
+| Wholesaler | | | 0.3 for raw and refined materials, rising to 0.45 for a full stack |
+| Artificer | runes, gems, magical materials, gear with affixes | 0.55, plus its standing bonus | 0.3 (nothing else) |
 | General Goods (consumables, props, misc), Outpost Trader (nearly anything), Shrine Keeper | | | 0.3, 0.3, 0.4 |
 
 **The pawn shop** buys anything at 0.2, and puts what it buys back on sale (`resale` in its
@@ -503,6 +539,22 @@ longer for sale"). Buying back a pawned thing takes it off the shelf (or keeps i
 there), and once someone buys it from the shelf it leaves its seller's buy back. The shelf is
 saved (schema v14 `vendor_resale`, with the characters) and survives a restart, less what ran
 out while the server was down; buy back lists are not saved.
+
+**The wholesaler** deals in bulk (`bulk` in its data). Selling, it pays its `sell_rate` rising
+evenly to `bulk.sell_rate` for a full stack, for the stack as sold (shift-selling one gets the
+base rate). Buying, it sells bundles of 20 to 100 and takes `step` off for each `per` units
+bought at once past the first, at most `most`: one bundle of 60 ore is 20% off, five bundles of
+20 (shift) are 30% off the lot. Listed prices include the discount for one purchase. Its deepest
+price stays above what it pays, so buying in bulk and selling back never makes gold (checked at
+load).
+
+**The Artificer** trades in magic: runes, gems, bone dust, cores and gear with affixes, at 0.55,
+so an affixed piece fetches more there than at the smith. It pays more as your standing with the
+Artificers Guild rises (`standing_pays`): the tier's discount is added to its rate, 0.60 at
+Friendly up to 0.70 at Exalted, and the Sell tab's hint says so. It sells runes and gems; the
+woodsman and prospector runes and a sapphire focus gem wait for Friendly, the Lifedrinker rune
+and a Warden's Core for Honored. Its best rate plus the largest discount stays below its
+cheapest price, so buying and selling back never makes gold (checked at load).
 
 `assets/data/vendors/<file>.json`:
 
@@ -519,6 +571,178 @@ out while the server was down; buy back lists are not saved.
 Loading checks that the items and categories exist, and that the creature exists with `npc: true`.
 A specialty store adds `"prefers": ["cloth", "hide"], "prefer_rate": 0.5`; loading checks that each
 kind is a category, a gear slot kind, a material category or some item's tag.
+
+## The market
+
+Stage 13 (milestone 5: the server; milestone 6: the Broker window and the shipped Brokers).
+Players sell to each other through **Brokers**: a vendor with `"broker": true`. Every town has
+one, in a `broker_office` in one of its quarters; in a mountain hold, in the great hall beside
+the pawnbroker. Talking to one
+opens the market instead of a shop (`VendorOpen` opens it like `MarketOpen`). A listing is seen
+and bought at any Broker on the server.
+
+- **Listing** (`MarketList`): a bag slot, how many of a stack (0 = all), a price for the lot
+  (1 to `max_price`, 10 000 000) and how long: 1, 3 or 7 days (`game.json` `market.days`).
+  The fee is 1% of the price for each day (`fee_per_day`), at least 1 gold (`fee_min`), paid up
+  front and never refunded. At most 20 listings each (`max_listings`). The item leaves the bag at
+  once; the market holds it.
+- **Searching** (`MarketSearch`): listings whose item name holds the search (any case), 50 a
+  page, with the seller's name and time left. Filters (milestone 6): a trade category (`gear`,
+  `part`, `material`, ...) or kind (`weapon`, `armour`, `affixed`, ...), the slot gear is worn in,
+  a material tier range (gear: its best part's material; parts and materials: their own; things
+  with no material never match a tier), and a price range for the lot. Sorted cheapest each
+  first, newest first, or soonest to run out. A page past the end shows the last one.
+  `MarketOpen` shows your own listings, the soonest to run out first.
+- **Recent prices** (`MarketPrices`, milestone 6): a bag slot; the next `MarketState` carries the
+  newest 10 sales of what it holds (same item, part variant or gear template): the price for
+  the lot, how many, and how long ago.
+- **Buying** (`MarketBuy`): the listing's id and the price you saw. The price comes out of your
+  gold, and the item goes to your bag, or by mail when it doesn't fit. Two buyers for one
+  listing: the first wins, and the second is told "Already sold". You can't buy your own.
+- **Proceeds:** the seller gets the price less the Broker's cut (5%, `cut`, rounded down) by
+  mail from The Broker ("Sold: Hide x2"), and a chat line if online. Letters over 100 000 gold
+  are split.
+- **Cancelling** (`MarketCancel`): your listing comes back to your bag (by mail if the bag is
+  full); the fee doesn't.
+- **Expiry:** an unsold listing comes back by mail ("Expired: ..."), checked every 10 seconds.
+- **Saving:** listings and sales are saved (schema v15) in the same transaction as the gold,
+  bags and letters they moved, so a sale is all or nothing; they survive a restart. The newest 20
+  sales of each item (by item, part variant or gear template) are kept for price history.
+- Walking more than 7 m from the Broker closes the window; the market needs a saved character.
+
+### The Broker window
+
+`ui/BrokerUi.cpp`, `assets/ui/screens/broker.json` (milestone 6). E on a Broker opens it; Esc,
+the close button or walking away closes it. Three tabs:
+- **Browse:** a name box, menus for what kind (weapons, armour, tools, jewellery, gear with
+  affixes, any gear, parts, materials, refined goods, runes, consumables, props, other), the
+  slot, the tier and the order, a highest price box, and Search. Each row shows the item, the
+  seller and time left, the price for the lot and each, and Buy (greyed when it is yours or you
+  can't afford it). Pages with < and >.
+- **My Listings:** your listings with time left and Cancel (the fee is not refunded).
+- **Sell:** pick a bag slot (that asks for its recent prices), how many, the price for the lot
+  and 1, 3 or 7 days. It shows the fee and what you get if it sells, and the recent sales: the
+  middle price each, the range, and the last few. List it is greyed until there is a price and
+  you can pay the fee.
+
+### Bazaar stalls
+
+Stage 13 milestone 7. Walled towns have a Bazaar of 4 stalls and cities one of 8 (`bazaar_stall`
+parts, with the `stall_steward` booth, in a quarter: the market squares are full). A rented
+stall sells its renter's goods to whoever walks up to it, and only there; Brokers find its goods
+but don't sell them.
+
+- **The Bazaar Steward** (`bazaar_steward`) rents its town's stalls: 40 gold a day
+  (`game.json` `market.stall_rent`), paid 1 to 7 days ahead (`stall_max_days`), one stall per
+  character. **Renew** adds days, up to 7 ahead. **Give up** frees the stall at once; the rent
+  isn't refunded.
+- **The stall merchant** (`stall_merchant`) stands at a rented stall, and only then.
+- **Stocking:** at the Steward or your stall's merchant, put up to 12 things (`stall_slots`)
+  from your bag, each with a price for the lot (1 to `max_price`). No fee. **Take back** returns
+  one to the bag (or by mail when the bag is full).
+- **Buying:** at the stall, the price you saw. The goods go to your bag (or by mail), and the
+  renter gets the price less 2% (`stall_cut`, rounded down) by mail from The Bazaar, with a chat
+  line if online. You can't buy your own. Two buyers: the first wins. Sales count in the price
+  history with Broker sales.
+- **Rent running out:** the stall closes ("Closed: Stall 2, Ashford" from The Bazaar, with its
+  goods), the merchant leaves, and the stall is free. Checked every 10 seconds.
+- **Saving:** stalls are saved (schema v16 `bazaar_stalls`), their goods as market listings on
+  channel 1, in the character flush's transaction. A restarted server brings a rented stall's
+  merchant back when the stall wakes.
+- **The window** (`ui/BazaarUi.cpp`, `assets/ui/screens/bazaar.json`): at a Steward, the days to
+  rent for, the town's stalls (free ones with Rent; yours with Renew and Give up), and your goods
+  with Take back and stocking from the bag. At a stall, its goods with Buy (Take back and
+  stocking if it's yours). Esc, the close button or walking 7 m away closes it.
+- **In the world** (milestone 8): a rented stall's **sign** shows its renter's name; a free one
+  reads "For Rent". Its **goods stand on the counter**, in the order they were stocked and spread
+  evenly along it: gear and parts as their own models (slowly turning), anything else as its icon
+  on a card (a colour swatch when it has no icon), smaller the more there are. Every second the
+  server sends each player in the overworld the rented stalls within 160 m, their renters and
+  goods (`StallShow`), when that changed. The client finds each stall's sign and counter in its
+  own town plan, from the part's `stall_sign` and `stall_display` markers (see
+  [TOWNS.md](TOWNS.md#bazaar-stalls-in-the-world)); signs are drawn within 96 m, goods within 64 m.
+- **At a Broker** (milestone 8): a search finds stall goods too, marked "at Stall 2, Ashford",
+  with the time the stall's rent has left. They can't be bought there ("Buy it at Stall 2,
+  Ashford"). They are not in My Listings, and don't count against the 20-listing limit.
+
+### Consignment
+
+Stage 13 milestone 9. Every Bazaar has a **Consigner** (`consigner`, in the Steward's booth,
+`stall_steward`): leave goods with it and it sells them to whoever comes by, with nothing paid up
+front and no stall to rent. It is local to its town, like a stall.
+
+- **Leaving goods:** from your bag, with a price for the lot (1 to `max_price`). Free. At most 10
+  things per character with one town's Consigner (`game.json` `market.consign_max`).
+- **Buying:** at that town's Consigner, the price you saw. The goods go to your bag (or by mail),
+  and the seller gets the price less 15% (`consign_cut`, rounded down) by mail from The
+  Consigner, with a chat line if online. You can't buy your own. Two buyers: the first wins.
+  Sales count in the price history.
+- **Taking back:** at the same town's Consigner, to the bag (or by mail when it's full).
+- **Unsold** after 7 days (`consign_days`), goods come back by mail ("Unsold: Hide x4" from The
+  Consigner), in the market's 10-second sweep.
+- **At a Broker:** a search finds consigned goods, marked "at the Consigner, Ashford", to buy
+  there; Cancel on one says to take it back from the Consigner. They aren't in My Listings and
+  don't count against the Broker's limit.
+- **Saving:** consigned goods are market listings on channel 2 with the place
+  `consign@<town>`, saved like the rest (no schema change).
+- **The window** (`ui/ConsignUi.cpp`, `assets/ui/screens/consign.json`): **For Sale**, everything
+  left here, cheapest each first, 50 a page, with Buy; **Your Goods**, yours here with Take back,
+  and leaving more from the bag. Esc, the close button or walking 7 m away closes it.
+
+### The NPC market
+
+Stage 13 milestone 10. A small server has few traders, so the **Merchant Guild** keeps the
+Brokers stocked and puts a floor under prices. It only deals at Brokers, never at stalls or the
+Consigner, and only in the goods of its basket.
+
+- **The basket** (`assets/data/market/npc_market.json`): materials, refined goods, consumables
+  and a few parts (`"variant"` makes an entry a part of that material). Each has a `lot` (how
+  many it posts at once) and a `daily_volume` (the most it posts, and the most it buys, in a
+  server day). No file: an empty basket, and the Guild does nothing.
+- **The reference price** of a basket item, a unit: its `value` x 1.5 until it has sold; then the
+  median of its newest 20 sales (`ref_sales`), kept within 0.5x and 3x its value (`ref_min`,
+  `ref_max`). Sales to the Guild don't count, so it can't drag a price down.
+- **Every 10 minutes** (`interval`; the first an interval after the server starts):
+  - **It buys** player Broker listings of basket goods priced at or below 0.8x the reference
+    (`buy_max`), the best bargains first, until the day's 5 000 gold (`daily_gold`) or an item's
+    volume runs out. The seller gets the price less the Broker's cut by mail ("The Merchant Guild
+    bought your Hide x4..."). That gold is new to the economy, which is why the day is capped.
+  - **It posts** a lot of each basket item at 0.9x to 1.3x the reference (`sell_min`,
+    `sell_max`), for 3 days (`list_days`), while fewer than 3 lots of it are up (`max_lots`).
+    Its listings show "Merchant Guild" as the seller (account `#merchant_guild`); players buy
+    them like any other, and the sale counts in the history. The gold paid leaves the economy.
+- **Unsold** Guild goods vanish when they expire; there is nobody to mail them to.
+- **Server days** are unix days. The day's totals start again with the server.
+- **Off:** `game.json` `market.npc.enabled: false`. **Dev servers:** `/market tick` runs it at
+  once and says what it did (`DevMarketTick`).
+- The server log has a line per run: lots posted and bought, and the gold spent today.
+
+### Gold in and out
+
+Stage 13 milestone 11. The server keeps a ledger of the gold it **makes** and **sinks**, so a
+balance problem shows (`bq/sim/GoldLedger`).
+
+| Made | Sunk |
+|---|---|
+| `loot` (creatures' gold) | `vendors` (buying from stores, resale and buyback) |
+| `quests` (rewards) | `repairs` |
+| `vendors` (selling to stores) | `bank_tabs` |
+| `npc_market` (the Merchant Guild buying, less the cut) | `companies` (charters, hall rent) |
+| `scripts` (gold in a script's letter) | `postage` |
+| `dev` (Dev gold) | `market_fees`, `market_cuts` (Broker, stall and Consigner cuts) |
+| | `stall_rent`, `travel` (caravans) |
+| | `npc_market` (players buying the Guild's goods) |
+
+Gold moving between players isn't counted: trades, gold in letters, company purses, and market
+sales (the buyer's gold reaches the seller; only the cut is sunk).
+
+- **Every hour** the server logs `gold this hour: made 1200 (loot 800, quests 400), sunk 300
+  (vendors 300), net +900` (category `economy`).
+- **The stats CSV** (`--stats-csv`) has `gold_made` and `gold_sunk` each second
+  ([LOAD_TESTING.md](LOAD_TESTING.md#reading-the-server-csv)).
+- **Dev servers:** `/economy` (`DevEconomy`) shows the same since the server started, this hour
+  and the last hour, then the gold in online purses and what the Guild has spent today.
+- The ledger is in memory: a restart starts it again.
 
 ## Duels
 
@@ -549,6 +773,55 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 12, scripting the market): over ENet (port 27344)
+`bq.market.reference` in and outside the basket, `post` and its refusals, `listings`, a player
+buying a script's listing (`OnMarketSale` with the whole price as the cut, sunk), `sales`, a sale
+between players, `cancel` (an NPC's, not a player's), `OnListingExpired` for an NPC's and a
+player's listing, and a `#` name refused. The Editor's self-test covers the Market and Vendors tabs.
+
+`test_economy.cpp` (Stage 13 milestone 11, gold in and out): the ledger's sums, its text and its
+hours; over ENet (port 27343) Dev gold made, a listing fee and a sale's cut sunk (the rest of the
+sale not counted), players buying from the Guild sunk, `/economy`, and an hour ending.
+
+`test_economy.cpp` (Stage 13 milestone 10, the NPC market): the reference price (start, median,
+window and bounds), the basket and its refusals, the `game.json` terms and refusals; over ENet
+(port 27342) a run posting a lot of everything in the basket within its price band, the 3-lot
+limit, a player buying a Guild lot (a sale in the history), the Guild buying a bargain and not a
+dearer listing (the seller paid by mail, no history), the day's gold cap, Guild goods vanishing
+unsold, and `/market tick`.
+
+`test_economy.cpp` (Stage 13 milestone 9, consignment): the `game.json` terms and refusals, the
+`consign` flag, `ConsignState` round trips and garbage; over ENet (port 27341) a Consigner with no
+Bazaar, leaving goods and its refusals, the 10-thing limit, Broker search and its refusals,
+buying with the cut by mail, another town's Consigner, taking back, and unsold goods by mail.
+`test_towns.cpp`: a Consigner in walled towns and cities, none elsewhere.
+
+`test_economy.cpp` (Stage 13 milestone 8, stalls in the world): `StallShow` and a market row's
+`where` round trip, and a stall with no renter is refused; over ENet (port 27340) nothing sent
+before a stall is rented, then the renter and goods in stocking order to everyone near, stall
+goods found at a Broker with their stall and time left and refused there, not in the renter's
+listings, the counter after a sale, out of range and back, and a stall given up.
+`test_towns.cpp`: every stall part has counter cells and one sign.
+
+`test_economy.cpp` (Stage 13 milestone 7, Bazaar stalls): the v16 table, the `game.json` stall
+terms and refusals, the `bazaar` and `stall` flags, `BazaarState` round trips and garbage; over
+ENet (port 27338) renting and its refusals, renewing up to the limit, stocking, buying with the
+cut by mail, taking back, the rent running out (goods by mail, merchant gone, window closed),
+giving up, and walking away; (port 27339) a rented stall and its goods over a restart.
+`test_towns.cpp`: a Steward and 4 stalls in walled towns, 8 in cities, none elsewhere.
+
+`test_economy.cpp` (Stage 13 milestone 6, the Broker window): `tradeTier`; `MarketState`'s
+order and recent prices round trip; over ENet (port 27337) every filter, the three orders, a
+page past the end, refused searches, and recent prices before and after a sale.
+`test_towns.cpp`: every town has a Broker.
+
+`test_economy.cpp` (Stage 13 milestone 5, the market): the v15 tables (listings with stacks and
+gear, the 20 newest sales per item), `game.json` `market` and its refusals, the `broker` flag,
+`MarketState` round trips and garbage; over ENet (port 27335) listing and its refusals, the
+fee, searching by any case, buying with the cut by mail, two buyers for one listing, cancelling
+and walking away; (port 27336) listings and price history kept over a restart, and a listing
+running out and coming back by mail.
 
 `test_community.cpp` (Stage 12): `FriendsState` round trips and garbage; the `friends` and
 `ignores` tables (order kept, rewritten, a v7 file upgraded); over ENet (port 27316): every
@@ -633,4 +906,8 @@ shipped data; each specialty store's rate for its own kinds and the rest; who pa
 Sell tab's hint); `prefers` and `tags` checked at load; `VendorStock` carrying `prefers`. Milestone 2: the pawn
 shop's and alchemist's rates, the narrowed general store, `resale` checked at load; over ENet
 (port 27330) the resale shelf: its delay, price, a stale price refused, buy back and resale taking
-the thing from each other, the limit and expiry.
+the thing from each other, the limit and expiry; the shelf saved over two restarts (ports
+27331-27332). Milestone 3: the wholesaler's rate and discount curves, `bulk` checked at load;
+over ENet (port 27333) bulk selling and buying. Milestone 4: the Artificer's kinds, rates and
+locks, `standing_pays` checked at load; over ENet (port 27334) selling an affixed sword at
+Neutral and at Exalted.

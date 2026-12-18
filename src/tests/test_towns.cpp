@@ -926,7 +926,7 @@ TEST_CASE("towns: walled towns have a company hall and cities two, each with a H
     CHECK(content().blockRegistry.find("company_vault").has_value());
 }
 
-TEST_CASE("towns: every town has a pawnbroker, and walled towns and cities an alchemist (Stage 13 milestone 2)")
+TEST_CASE("towns: every town has a pawnbroker and a Broker, and walled towns and cities an alchemist and a wholesaler (Stage 13 milestones 2, 3 and 6)")
 {
     for (const auto& def : content().worldgen.towns.towns())
     {
@@ -948,7 +948,27 @@ TEST_CASE("towns: every town has a pawnbroker, and walled towns and cities an al
                 CAPTURE(plan->site.centerX);
                 CAPTURE(plan->site.centerZ);
                 CHECK(merchants["pawnbroker"] >= 1);
+                CHECK(merchants["broker"] >= 1); // the Broker's office, or the hold's great hall (milestone 6)
+                // Milestone 7: a Bazaar, with a Steward and 4 stalls in a walled town, 8 in a city.
+                CHECK(merchants["bazaar_steward"] == (alchemist ? 1 : 0));
+                CHECK(merchants["stall_merchant"] == (def.id == "city" ? 8 : def.id == "walled_town" ? 4 :
+                                                                                                       0));
+                CHECK(merchants["consigner"] == (alchemist ? 1 : 0)); // milestone 9: at the Steward's booth
+                // Milestone 8: every stall has a counter to show its goods on, and a sign.
+                for (const auto& p : plan->parts)
+                    if (p.stamp && p.stamp->meta.id == "bazaar_stall")
+                    {
+                        int displays = 0, signs = 0;
+                        for (const auto& m : p.stamp->meta.markers)
+                        {
+                            displays += m.type == StampMarkerType::Custom && m.tag == "stall_display";
+                            signs += m.type == StampMarkerType::Custom && m.tag == "stall_sign";
+                        }
+                        CHECK(displays >= 1);
+                        CHECK(signs == 1);
+                    }
                 if (alchemist) CHECK(merchants["alchemist"] >= 1);
+                if (alchemist) CHECK(merchants["wholesaler"] >= 1); // the warehouse (milestone 3)
                 CHECK(merchants["general_store"] >= 1);
             }
         }

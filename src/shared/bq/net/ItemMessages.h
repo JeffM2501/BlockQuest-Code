@@ -135,6 +135,36 @@ enum class ActionKind : u8
     CompanyVaultClose = 155,
     SetNoAggro = 151,     // Dev: ints: 1 on / 0 off (omit to toggle): hostile mobs ignore players
     DevGold = 156,        // Dev: ints: gold to add to your purse (Stage 12 play test: charters, halls, postage)
+    // Stage 13 the market (v20; docs/SOCIAL.md#the-market). ints[0] is always a Broker's entity id
+    // within reach; the answer to all but MarketClose is a MarketState.
+    MarketOpen = 157,   // your listings
+    // ints: page (from 0), sort (0 cheapest each, 1 newest, 2 ending soonest), equip slot (-1 any;
+    // EquipSlot 1-8), lowest and highest tier (0 = any), lowest and highest price for the lot (0 =
+    // any); strs: part of an item's name, a trade category, a trade kind ("" = any). Milestone 6.
+    MarketSearch = 158,
+    MarketList = 159,   // ints: bag slot, count (0 = the whole stack), price for the lot, days (one of game.json market.days)
+    MarketCancel = 160, // ints: listing id: back to your bag, or by mail when it doesn't fit; the fee isn't refunded
+    MarketBuy = 161,    // ints: listing id, the price you saw: to your bag, or by mail when it doesn't fit
+    MarketClose = 162,
+    MarketPrices = 163, // ints: bag slot: the recent sales of what it holds, in the next MarketState (milestone 6)
+    // Stage 13 milestone 7, Bazaar stalls (docs/SOCIAL.md#bazaar-stalls). The first int is the
+    // Bazaar Steward or stall merchant you are at.
+    BazaarOpen = 164, // ints: npc
+    StallRent = 165,  // ints: Steward, stall number, days
+    StallRenew = 166, // ints: Steward, days
+    StallGiveUp = 167, // ints: Steward: the goods come back by mail
+    StallStock = 168, // ints: Steward or your stall's merchant, bag slot, count (0 = all), price for the lot
+    StallTake = 169,  // ints: Steward or your stall's merchant, listing id: back to the bag
+    StallBuy = 170,   // ints: stall merchant, listing id, the price seen
+    BazaarClose = 171,
+    // Milestone 9, consignment (docs/SOCIAL.md#consignment). The first int is the Consigner.
+    ConsignOpen = 172,  // ints: Consigner, page (of everything left with it, cheapest each first)
+    ConsignLeave = 173, // ints: Consigner, bag slot, count (0 = all), price for the lot
+    ConsignTake = 174,  // ints: Consigner, listing id: one of yours back to the bag
+    ConsignBuy = 175,   // ints: Consigner, listing id, the price seen
+    ConsignClose = 176,
+    DevMarketTick = 177, // Dev: the NPC market runs once now (milestone 10; /market tick)
+    DevEconomy = 178,    // Dev: gold made and sunk, as system chat lines (milestone 11; /economy)
 };
 const char* nameOf(ActionKind k);
 

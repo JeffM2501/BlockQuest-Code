@@ -230,6 +230,26 @@ private:
     std::unordered_map<std::string, u32> m_signTextures; // town name -> Renderer::createSignTexture id
     std::vector<SignDraw> m_signDraws;                    // this frame's faces (FrameView::signs)
     void updateTownSigns(FrameView& view);
+    // Bazaar stalls in the world (Stage 13 milestone 8, ClientSigns.cpp; docs/SOCIAL.md "Bazaar
+    // stalls"): each bazaar_stall part near the camera, found in the town plan like the signposts:
+    // its sign (stall_sign marker) shows the renter's name or "For Rent", and its goods stand on its
+    // counter (stall_display markers): gear and parts as their models, slowly turning, anything else
+    // as its icon on a card. What is rented and stocked comes from the server (m_game.stallShow).
+    struct BazaarStallSpot
+    {
+        glm::ivec3 anchor{0};              // the stall merchant's npc_anchor cell: the stall's name in StallShow
+        glm::vec3 signCentre{0.0f}, front{0.0f, 0.0f, 1.0f}, along{1.0f, 0.0f, 0.0f};
+        bool hasSign = false;
+        std::vector<glm::vec3> counter;    // display cells' top centres, left to right
+    };
+    std::vector<BazaarStallSpot> m_stallSpots;
+    glm::vec2 m_stallsAt{1e9f, 1e9f};
+    std::unordered_map<std::string, u32> m_stallSignTextures; // sign text -> sign texture
+    std::unordered_map<std::string, u32> m_stallGoodTextures; // icon key -> sign texture (0: none)
+    u32 stallGoodTexture(const SlotContent& c);
+    bool m_stallDemo = false, m_stallDemoPlaced = false; // --stall-demo (offline): stalls filled with sample goods
+    void updateBazaarStalls(FrameView& view);
+    void stallDemo();
     // Quest marks, target, telegraph and duel rings: screen-space, but hidden by the world in
     // front of them (FrameView::marks; docs/GAME_UI.md, "World marks"). Rebuilt every frame.
     WorldMarks m_marks;
@@ -272,6 +292,16 @@ private:
     void bindSocialWindow();   // Stage 12: the Social window (O): Who, Friends, Ignore (ui/SocialUi.cpp)
     void updateSocialWindow();
     void sendWhoQuery(const std::string& filter, bool toChat); // "/who" words: a name part, a class, a level or a range like 10-15
+    void bindBrokerUi(); // Stage 13: the Broker window, the market (ui/BrokerUi.cpp)
+    void updateBrokerUi();
+    void closeBrokerWindow();
+    void sendBrokerSearch();
+    void bindBazaarUi(); // Stage 13 milestone 7: the Bazaar window, at a Steward or a stall (ui/BazaarUi.cpp)
+    void updateBazaarUi();
+    void closeBazaarWindow();
+    void bindConsignUi(); // milestone 9: the Consigner's window (ui/ConsignUi.cpp)
+    void updateConsignUi();
+    void closeConsignWindow();
     void bindMailWindow(); // Stage 12: the mail window at a mailbox (ui/MailUi.cpp)
     void updateMailWindow();
     void openMailbox(const glm::ivec3& cell);
@@ -599,6 +629,28 @@ private:
         std::vector<u32> tradeCounts;     // of each (0 = the whole stack)
         std::optional<net::VendorStock> vendor;
         int vendorTab = 0;
+        std::optional<net::MarketState> market; // Stage 13: the open Broker window (ui/BrokerUi.cpp)
+        struct BrokerUi
+        {
+            int tab = 0;                       // Browse, My Listings, Sell
+            int kind = 0, slot = 0, tier = 0, sort = 0; // the Browse filters (kKinds, EquipSlot, tier, kSorts)
+            int page = 0;
+            bool searched = false;             // Browse asked for its first page
+            int sellSlot = -1, days = 0;       // Sell: the bag slot picked, and for how long
+        } broker;
+        std::optional<net::BazaarState> bazaar; // milestone 7: the open Bazaar window (ui/BazaarUi.cpp)
+        std::vector<net::StallShow::Stall> stallShow; // milestone 8: the rented stalls near you (ClientSigns.cpp)
+        std::optional<net::ConsignState> consign;     // milestone 9: the open Consigner window (ui/ConsignUi.cpp)
+        struct ConsignUi
+        {
+            int tab = 0;        // 0 For Sale, 1 Your Goods
+            int leaveSlot = -1; // the bag slot picked to leave
+        } consignUi;
+        struct BazaarUi
+        {
+            int days = 1;       // to rent or renew for
+            int stockSlot = -1; // the bag slot picked to put on your stall
+        } bazaarUi;
         std::optional<net::BankState> bank; // Stage 9: the open bank (ui/BankUi.cpp)
         std::optional<net::CaravanState> caravan; // Stage 10: the open travel window (ui/TravelUi.cpp)
         struct Commission                         // Stage 11: the open Artificer window (ui/ArtificerUi.cpp)

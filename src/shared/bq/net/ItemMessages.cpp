@@ -224,6 +224,28 @@ const char* nameOf(ActionKind k)
         case ActionKind::CompanyVaultClose: return "company_vault_close";
         case ActionKind::BankDeposit: return "bank_deposit";
         case ActionKind::DevGold: return "dev_gold";
+        case ActionKind::MarketOpen: return "market_open";
+        case ActionKind::MarketSearch: return "market_search";
+        case ActionKind::MarketList: return "market_list";
+        case ActionKind::MarketCancel: return "market_cancel";
+        case ActionKind::MarketBuy: return "market_buy";
+        case ActionKind::MarketClose: return "market_close";
+        case ActionKind::MarketPrices: return "market_prices";
+        case ActionKind::BazaarOpen: return "bazaar_open";
+        case ActionKind::StallRent: return "stall_rent";
+        case ActionKind::StallRenew: return "stall_renew";
+        case ActionKind::StallGiveUp: return "stall_give_up";
+        case ActionKind::StallStock: return "stall_stock";
+        case ActionKind::StallTake: return "stall_take";
+        case ActionKind::StallBuy: return "stall_buy";
+        case ActionKind::BazaarClose: return "bazaar_close";
+        case ActionKind::ConsignOpen: return "consign_open";
+        case ActionKind::ConsignLeave: return "consign_leave";
+        case ActionKind::ConsignTake: return "consign_take";
+        case ActionKind::ConsignBuy: return "consign_buy";
+        case ActionKind::ConsignClose: return "consign_close";
+        case ActionKind::DevMarketTick: return "dev_market_tick";
+        case ActionKind::DevEconomy: return "dev_economy";
     }
     return "unknown";
 }

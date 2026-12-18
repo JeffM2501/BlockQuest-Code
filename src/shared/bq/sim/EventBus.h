@@ -44,6 +44,9 @@ enum class GameEvent : u8
     OnMailReceived,   // {player (0 = offline), to, from, subject, gold, items, returned, mail}
     OnCompanyChanged, // {company, name, tag, change, member, by}
     OnFriendOnline,   // {player, friend, name}: told that a friend came online
+    // Stage 13 (docs/SOCIAL.md#scripting-the-market):
+    OnMarketSale,     // {listing, channel, item, variant, count, gear, price, cut, seller, buyer, buyer_name}
+    OnListingExpired, // {listing, channel, item, variant, count, gear, seller}
     Count,
 };
 

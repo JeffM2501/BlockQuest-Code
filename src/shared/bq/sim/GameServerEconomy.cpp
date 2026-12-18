@@ -23,6 +23,12 @@ constexpr float kVendorRange = 5.0f;
 constexpr float kVendorKeep = 7.0f;
 constexpr u32 kMaxPurchases = 99;
 
+// Stage 13: `n` purchases at `each`, less a bulk discount (at least 1 gold).
+u64 bulkTotal(u32 each, u32 n, double off)
+{
+    return std::max<u64>(1, static_cast<u64>(std::ceil(static_cast<double>(each) * n * (1.0 - off) - 1e-9)));
+}
+
 net::ActionResult fail(const net::PlayerAction& a, std::string msg) { return {a.requestId, false, std::move(msg)}; }
 net::ActionResult done(const net::PlayerAction& a, std::string msg = {}) { return {a.requestId, true, std::move(msg)}; }
 
@@ -47,18 +53,21 @@ bool addAll(Inventory& inv, const std::vector<SlotContent>& items, const ItemDat
 
 // ---- gold -------------------------------------------------------------------------------------
 
-void GameServer::giveGold(Player& p, u64 amount)
+void GameServer::giveGold(Player& p, u64 amount, std::string_view source)
 {
     if (amount == 0) return;
+    const u64 before = p.gold;
     p.gold = std::min<u64>(p.gold + amount, 999'999'999'999ull);
+    if (!source.empty()) m_gold.made(source, p.gold - before); // milestone 11
     p.characterSent = false; // CharacterState carries gold
     p.saveDirty = true;
 }
 
-bool GameServer::takeGold(Player& p, u64 amount)
+bool GameServer::takeGold(Player& p, u64 amount, std::string_view sink)
 {
     if (p.gold < amount) return false;
     p.gold -= amount;
+    if (!sink.empty()) m_gold.sunk(sink, amount); // milestone 11
     p.characterSent = false;
     p.saveDirty = true;
     return true;
@@ -66,7 +75,7 @@ bool GameServer::takeGold(Player& p, u64 amount)
 
 void GameServer::debugGiveGold(net::NetId player, u64 amount)
 {
-    if (Player* p = playerByEntity(player)) giveGold(*p, amount);
+    if (Player* p = playerByEntity(player)) giveGold(*p, amount, "dev");
 }
 
 u64 GameServer::goldOf(net::NetId player) const
@@ -224,8 +233,9 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         for (size_t i = 0; i < def->sells.size(); ++i)
         {
             const VendorEntry& e = def->sells[i];
-            st.items.push_back({ItemStack{e.item, e.variant, e.count}, vendorPrice(p, *def, e), it->second.stock[i],
-                standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)}); // Stage 11: discount and locks
+            u32 price = vendorPrice(p, *def, e); // Stage 11: the standing discount; Stage 13: a wholesaler's bulk discount for one
+            if (def->bulk) price = static_cast<u32>(std::min<u64>(bulkTotal(price, 1, bulkDiscount(e.count, def->bulk->per, def->bulk->step, def->bulk->most)), 0xFFFFFFFFull));
+            st.items.push_back({ItemStack{e.item, e.variant, e.count}, price, it->second.stock[i], standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)});
         }
         // Stage 13: a pawn shop's resale shelf, after its own stock (VendorBuy indexes past `sells`).
         for (const auto& r : it->second.resold)
@@ -236,6 +246,14 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
         st.sellRate = static_cast<f32>(def->sellRate);
         st.prefers = def->prefers; // Stage 13
         st.preferRate = static_cast<f32>(def->preferRate);
+        if (def->bulk)
+        {
+            st.bulkRate = static_cast<f32>(def->bulk->sellRate);
+            st.bulkPer = static_cast<u16>(std::min<u32>(def->bulk->per, 1000));
+            st.bulkStep = static_cast<f32>(def->bulk->step);
+            st.bulkMost = static_cast<f32>(def->bulk->most);
+        }
+        if (def->standingPays) st.payBonus = st.discount; // Stage 13 milestone 4: the Artificer
         if (def->repairs && m_content.config.durability.enabled) st.repairRate = static_cast<f32>(m_content.config.durability.repairRate);
     }
     m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
@@ -426,6 +444,27 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 open.kind = net::ActionKind::BankOpen;
                 return runBankAction(p, open);
             }
+            if (def->broker)
+            { // a Broker (Stage 13): opening it opens the market; it sells nothing itself
+                if (a.kind != net::ActionKind::VendorOpen) return fail(a, "That's not a merchant");
+                net::PlayerAction open = a;
+                open.kind = net::ActionKind::MarketOpen;
+                return runMarketAction(p, open);
+            }
+            if (def->bazaar || def->stall)
+            { // a Bazaar Steward or stall merchant (milestone 7): opening it opens the Bazaar window
+                if (a.kind != net::ActionKind::VendorOpen) return fail(a, "That's not a merchant");
+                net::PlayerAction open = a;
+                open.kind = net::ActionKind::BazaarOpen;
+                return runBazaarAction(p, open);
+            }
+            if (def->consign)
+            { // the Consigner (milestone 9): opening it opens the consignment window
+                if (a.kind != net::ActionKind::VendorOpen) return fail(a, "That's not a merchant");
+                net::PlayerAction open = a;
+                open.kind = net::ActionKind::ConsignOpen;
+                return runConsignAction(p, open);
+            }
             if (glm::length(vc->position - p.sim.state.position) > kVendorRange) return fail(a, "Too far away");
             p.vendorOpen = vid;
             if (a.kind == net::ActionKind::VendorOpen)
@@ -452,7 +491,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     if (!addAll(copy, {r.item}, db)) return fail(a, "Not enough bag space");
                     p.inv = std::move(copy);
                     p.inv.markAllDirty();
-                    takeGold(p, r.price);
+                    takeGold(p, r.price, "vendors");
                     dropResale(r.key);
                     const auto* st = std::get_if<ItemStack>(&r.item);
                     const std::string what = st ? std::format("{} x {}", st->count, db.displayName(st->item, st->variant)) :
@@ -467,12 +506,14 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (const std::string why = standingBlocker(p, vendorFaction(m_content, *def), e.needsTier); !why.empty()) return fail(a, why);
                 if (stock >= 0 && static_cast<u32>(stock) < n) return fail(a, stock == 0 ? "Sold out" : "Only " + std::to_string(stock) + " left");
                 const u32 each = vendorPrice(p, *def, e);
-                const u64 total = static_cast<u64>(each) * n;
+                // Stage 13: a wholesaler takes its bulk discount off everything bought at once.
+                const u64 total = def->bulk ? bulkTotal(each, n, bulkDiscount(e.count * n, def->bulk->per, def->bulk->step, def->bulk->most)) :
+                                              static_cast<u64>(each) * n;
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
                 Inventory copy = p.inv;
                 if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
                 p.inv.add({e.item, e.variant, e.count * n}, db);
-                takeGold(p, total);
+                takeGold(p, total, "vendors");
                 if (stock >= 0) stock -= static_cast<i32>(n);
                 result = std::format("Bought {} x {} for {} gold", e.count * n, db.displayName(e.item, e.variant), total);
             }
@@ -482,13 +523,20 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (!Inventory::isBag(slot) || std::holds_alternative<std::monostate>(p.inv.at(slot))) return fail(a, "Sell something from your bag");
                 SlotContent item = p.inv.at(slot);
                 // Stage 13: a store pays its prefer_rate for its own kind of goods.
-                const auto rate = merchantRate(db, item, def->buys, def->sellRate, def->prefers, def->preferRate);
-                if (!rate) return fail(a, def->name + " doesn't buy that");
-                const u32 each = sellPriceEach(db, item, *rate);
+                // Stage 13: a wholesaler pays more for more at once (vendorPays: the stack as sold).
                 u32 n = 1;
-                if (auto* st = std::get_if<ItemStack>(&item))
+                SlotContent sold = item;
+                if (auto* st = std::get_if<ItemStack>(&sold))
                 {
                     n = a.intAt(2) > 0 ? std::min<u32>(static_cast<u32>(a.intAt(2)), st->count) : st->count;
+                    st->count = n;
+                }
+                auto rate = vendorPays(db, sold, *def);
+                if (!rate) return fail(a, def->name + " doesn't buy that");
+                if (def->standingPays) *rate = std::min(1.0, *rate + discountFor(p, vendorFaction(m_content, *def))); // milestone 4: more for standing
+                const u32 each = sellPriceEach(db, item, *rate);
+                if (auto* st = std::get_if<ItemStack>(&item))
+                {
                     if (n < st->count)
                     {
                         ItemStack keep = *st;
@@ -506,7 +554,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     p.inv.set(slot, std::monostate{});
                 }
                 const u64 total = static_cast<u64>(each) * n;
-                giveGold(p, total);
+                giveGold(p, total, "vendors");
                 u64 resale = 0;
                 if (def->resale)
                 { // Stage 13: the pawn shop puts it on its shelf later, at a markup
@@ -555,7 +603,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                     }
                 if (pieces == 0) return fail(a, "Nothing needs repairing");
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
-                takeGold(p, total);
+                takeGold(p, total, "repairs");
                 for (int ref : refs)
                     if (const GearInstance* g = p.inv.gearAt(ref); g && g->durability < kMaxDurability)
                     {
@@ -576,7 +624,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (!addAll(copy, {b.item}, db)) return fail(a, "Not enough bag space");
                 p.inv = std::move(copy);
                 p.inv.markAllDirty();
-                takeGold(p, b.price);
+                takeGold(p, b.price, "vendors");
                 p.buyback.erase(p.buyback.begin() + idx);
                 dropResale(b.resale); // Stage 13: off the pawn shop's shelf too
                 result = "Bought back";

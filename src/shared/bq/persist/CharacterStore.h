@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 14; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves
+inline constexpr int kGameSchemaVersion = 16; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls
 
 struct AccountRecord
 {
@@ -142,6 +142,61 @@ struct ShelfRecord
     std::vector<ResaleRecord> items; // oldest first
 };
 
+// The player market (Stage 13, v15; docs/SOCIAL.md#the-market). A listing: something a player put
+// up for sale, held by the market until it sells, is cancelled or runs out. `channel` 0 is a
+// Broker (any Broker sells it); later channels (a stall, a consigner) name their `place`.
+struct ListingRecord
+{
+    i64 id = 0;
+    std::string seller, sellerName; // folded account, display name
+    u8 channel = 0;
+    std::string place;
+    SlotContent item;
+    u64 price = 0; // for the whole listing
+    u64 fee = 0;   // paid up front
+    i64 listed = 0, expires = 0; // unix seconds
+};
+struct MarketOp
+{
+    bool erase = false; // true: delete rec.id; false: insert or replace it
+    ListingRecord rec;
+};
+// A sale, for price history: the item's market key (an item id, "item:variant" for a part, the
+// gear template for gear), how many and the price of the lot. The newest 20 per key are kept.
+struct SaleRecord
+{
+    std::string key;
+    u32 count = 1;
+    u64 price = 0;
+    i64 at = 0; // unix seconds
+    u8 channel = 0;
+};
+inline constexpr size_t kSalesKeptPerItem = 20;
+// Market changes, written in the same transaction as the character rows and the mail, so a sale,
+// the buyer's gold and item, and the seller's letter are saved together or not at all.
+// A rented Bazaar stall (Stage 13 milestone 7, v16; docs/SOCIAL.md#bazaar-stalls): its place
+// (its stall merchant's post, "stall@x,y,z"), the town and its number there, who rents it and
+// until when. Its goods are market listings on channel 1 with this place.
+struct StallRecord
+{
+    std::string place, town;
+    u32 number = 0;
+    std::string renter, renterName; // folded account, display name
+    i64 rented = 0, paidUntil = 0;  // unix seconds
+};
+struct StallOp
+{
+    bool erase = false; // true: delete rec.place; false: insert or replace it
+    StallRecord rec;
+};
+struct MarketChanges
+{
+    std::vector<MarketOp> listings;
+    std::vector<SaleRecord> sales;
+    std::vector<StallOp> stalls; // v16
+    bool empty() const { return listings.empty() && sales.empty() && stalls.empty(); }
+};
+
 // A change to the company tables, written in the same transaction as the character rows.
 struct CompanyOp
 {
@@ -180,14 +235,19 @@ struct SaveRow
 // Mail changes go in the same transaction, so a letter and the gold and items it moved are
 // saved together or not at all.
 // Company changes too (a charter and the gold it cost), and pawn shop shelves (Stage 13).
+// And market listings and sales (v15).
 bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail = {}, std::span<const CompanyOp> companies = {},
-                    std::span<const ShelfRecord> shelves = {});
+    std::span<const ShelfRecord> shelves = {}, const MarketChanges& market = {});
 // Every letter, oldest first.
 std::vector<MailRecord> loadMail(Database& db);
 // Every company with its members, by id.
 std::vector<CompanyRecord> loadCompanies(Database& db);
 // Every saved pawn shop shelf, by place (v14).
 std::vector<ShelfRecord> loadShelves(Database& db);
+// Every market listing, by id, and the kept sales, oldest first (v15).
+std::vector<ListingRecord> loadListings(Database& db);
+std::vector<SaleRecord> loadSales(Database& db);
+std::vector<StallRecord> loadStalls(Database& db);
 
 std::optional<std::string> meta(Database& db, std::string_view key);
 bool setMeta(Database& db, std::string_view key, std::string_view value);

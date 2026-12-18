@@ -321,6 +321,11 @@ Packet encode(const VendorStock& m)
     w.u8v(static_cast<u8>(np));
     for (size_t i = 0; i < np; ++i) w.str(m.prefers[i].substr(0, 32));
     w.f32v(m.preferRate);
+    w.f32v(m.bulkRate); // v20: the wholesaler
+    w.u16v(m.bulkPer);
+    w.f32v(m.bulkStep);
+    w.f32v(m.bulkMost);
+    w.u8v(std::min<u8>(m.payBonus, 50)); // v20: the Artificer
     return p;
 }
 
@@ -372,6 +377,15 @@ std::optional<VendorStock> decodeVendorStock(std::span<const u8> p)
     }
     m.preferRate = r->f32v();
     if (!finite(m.preferRate) || m.preferRate < 0.0f || m.preferRate > 1.0f) return std::nullopt;
+    m.bulkRate = r->f32v();
+    m.bulkPer = r->u16v();
+    m.bulkStep = r->f32v();
+    m.bulkMost = r->f32v();
+    for (const f32 f : {m.bulkRate, m.bulkStep, m.bulkMost})
+        if (!finite(f) || f < 0.0f || f > 1.0f) return std::nullopt;
+    if (m.bulkPer > 1000) return std::nullopt;
+    m.payBonus = r->u8v();
+    if (m.payBonus > 50) return std::nullopt;
     if (!finished(*r) || m.name.size() > 64 || !finite(m.sellRate) || m.sellRate < 0.0f || m.sellRate > 1.0f || !finite(m.repairRate) ||
         m.repairRate < 0.0f || m.repairRate > 10.0f)
         return std::nullopt;
@@ -819,6 +833,281 @@ std::optional<CompanyVault> decodeCompanyVault(std::span<const u8> p)
         l.ago = r->u32v();
         l.text = r->str();
         if (!r->ok() || l.text.size() > kCompanyLogTextMax) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- the market (Stage 13, v20) ----------------------------------------------------------------
+
+namespace
+{
+void writeMarketRow(BinaryWriter& w, const MarketRow& r)
+{
+    w.u32v(r.id);
+    writeSlotContent(w, r.item);
+    w.u32v(r.price);
+    w.str(r.seller.substr(0, 32));
+    w.u32v(r.secondsLeft);
+    w.u8v(r.mine ? 1 : 0);
+    w.str(r.where.substr(0, 64)); // milestone 8
+}
+
+bool readMarketRow(BinaryReader& r, MarketRow& row)
+{
+    row.id = r.u32v();
+    if (!readSlotContent(r, row.item) || std::holds_alternative<std::monostate>(row.item)) return false;
+    row.price = r.u32v();
+    row.seller = r.str();
+    row.secondsLeft = r.u32v();
+    const u8 mine = r.u8v();
+    row.where = r.str();
+    if (row.seller.size() > 32 || mine > 1 || row.price == 0 || row.where.size() > 64) return false;
+    row.mine = mine == 1;
+    return true;
+}
+} // namespace
+
+Packet encode(const MarketState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::MarketState);
+    w.u16v(m.broker);
+    w.u8v(m.view);
+    w.str(m.query.substr(0, kMarketQueryMax));
+    w.u16v(m.page);
+    w.u32v(m.total);
+    const size_t n = std::min(m.rows.size(), kMarketPageRows);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) writeMarketRow(w, m.rows[i]);
+    w.u8v(m.yours);
+    w.u8v(m.maxListings);
+    w.f32v(m.feePerDay);
+    w.f32v(m.cut);
+    w.u32v(m.feeMin);
+    const size_t nd = std::min<size_t>(m.days.size(), 8);
+    w.u8v(static_cast<u8>(nd));
+    for (size_t i = 0; i < nd; ++i) w.u8v(m.days[i]);
+    w.u8v(m.defaultDays);
+    w.u8v(m.sort); // milestone 6
+    w.str(m.historyName.substr(0, 64));
+    const size_t nh = std::min(m.history.size(), kMarketHistory);
+    w.u8v(static_cast<u8>(nh));
+    for (size_t i = 0; i < nh; ++i)
+    {
+        w.u32v(m.history[i].price);
+        w.u32v(m.history[i].count);
+        w.u32v(m.history[i].secondsAgo);
+    }
+    return p;
+}
+
+std::optional<MarketState> decodeMarketState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::MarketState);
+    if (!r) return std::nullopt;
+    MarketState m;
+    m.broker = r->u16v();
+    m.view = r->u8v();
+    m.query = r->str();
+    m.page = r->u16v();
+    m.total = r->u32v();
+    const u8 n = r->u8v();
+    if (n > kMarketPageRows || m.view > 1 || m.query.size() > kMarketQueryMax) return std::nullopt;
+    m.rows.resize(n);
+    for (auto& row : m.rows)
+        if (!readMarketRow(*r, row)) return std::nullopt;
+    m.yours = r->u8v();
+    m.maxListings = r->u8v();
+    m.feePerDay = r->f32v();
+    m.cut = r->f32v();
+    m.feeMin = r->u32v();
+    const u8 nd = r->u8v();
+    if (nd > 8) return std::nullopt;
+    m.days.resize(nd);
+    for (auto& d : m.days) d = r->u8v();
+    m.defaultDays = r->u8v();
+    m.sort = r->u8v();
+    m.historyName = r->str();
+    const u8 nh = r->u8v();
+    if (nh > kMarketHistory || m.sort > 2 || m.historyName.size() > 64) return std::nullopt;
+    m.history.resize(nh);
+    for (auto& s : m.history)
+    {
+        s.price = r->u32v();
+        s.count = r->u32v();
+        s.secondsAgo = r->u32v();
+        if (s.count == 0) return std::nullopt;
+    }
+    if (!finished(*r) || !finite(m.feePerDay) || m.feePerDay < 0.0f || m.feePerDay > 1.0f || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f ||
+        m.total < m.rows.size())
+        return std::nullopt;
+    return m;
+}
+
+Packet encode(const BazaarState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::BazaarState);
+    w.u16v(m.npc);
+    w.u8v(m.kind);
+    w.str(m.town.substr(0, 64));
+    w.u32v(m.rentPerDay);
+    w.u8v(m.maxDays);
+    w.u8v(m.slots);
+    w.f32v(m.cut);
+    const size_t ns = std::min(m.stalls.size(), kBazaarStallsMax);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i)
+    {
+        const auto& s = m.stalls[i];
+        w.u8v(s.number);
+        w.str(s.renter.substr(0, 32));
+        w.u32v(s.secondsLeft);
+        w.u8v(s.goods);
+        w.u8v(s.mine ? 1 : 0);
+    }
+    w.u8v(m.focus);
+    const size_t ng = std::min(m.goods.size(), kBazaarGoodsMax);
+    w.u8v(static_cast<u8>(ng));
+    for (size_t i = 0; i < ng; ++i)
+    {
+        w.u32v(m.goods[i].id);
+        writeSlotContent(w, m.goods[i].item);
+        w.u32v(m.goods[i].price);
+    }
+    w.str(m.yourStall.substr(0, 96));
+    w.u32v(m.yourSecondsLeft);
+    return p;
+}
+
+std::optional<BazaarState> decodeBazaarState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::BazaarState);
+    if (!r) return std::nullopt;
+    BazaarState m;
+    m.npc = r->u16v();
+    m.kind = r->u8v();
+    m.town = r->str();
+    m.rentPerDay = r->u32v();
+    m.maxDays = r->u8v();
+    m.slots = r->u8v();
+    m.cut = r->f32v();
+    const u8 ns = r->u8v();
+    if (m.kind > 1 || m.town.size() > 64 || ns > kBazaarStallsMax || m.slots > kBazaarGoodsMax) return std::nullopt;
+    m.stalls.resize(ns);
+    for (auto& s : m.stalls)
+    {
+        s.number = r->u8v();
+        s.renter = r->str();
+        s.secondsLeft = r->u32v();
+        s.goods = r->u8v();
+        const u8 mine = r->u8v();
+        if (s.number == 0 || s.renter.size() > 32 || mine > 1) return std::nullopt;
+        s.mine = mine == 1;
+    }
+    m.focus = r->u8v();
+    const u8 ng = r->u8v();
+    if (ng > kBazaarGoodsMax) return std::nullopt;
+    m.goods.resize(ng);
+    for (auto& g : m.goods)
+    {
+        g.id = r->u32v();
+        if (!readSlotContent(*r, g.item) || std::holds_alternative<std::monostate>(g.item)) return std::nullopt;
+        g.price = r->u32v();
+        if (g.price == 0) return std::nullopt;
+    }
+    m.yourStall = r->str();
+    m.yourSecondsLeft = r->u32v();
+    if (!finished(*r) || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f || m.yourStall.size() > 96 || (ng > 0 && m.focus == 0)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const StallShow& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::StallShow);
+    const size_t ns = std::min(m.stalls.size(), kStallShowMax);
+    w.u8v(static_cast<u8>(ns));
+    for (size_t i = 0; i < ns; ++i)
+    {
+        const auto& s = m.stalls[i];
+        w.i32v(s.anchor.x);
+        w.i32v(s.anchor.y);
+        w.i32v(s.anchor.z);
+        w.str(s.renter.substr(0, 32));
+        const size_t ng = std::min(s.goods.size(), kStallShowGoodsMax);
+        w.u8v(static_cast<u8>(ng));
+        for (size_t g = 0; g < ng; ++g) writeSlotContent(w, s.goods[g]);
+    }
+    return p;
+}
+
+Packet encode(const ConsignState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::ConsignState);
+    w.u16v(m.npc);
+    w.str(m.town.substr(0, 64));
+    w.f32v(m.cut);
+    w.u8v(m.days);
+    w.u8v(m.maxItems);
+    w.u16v(m.page);
+    w.u32v(m.total);
+    const size_t n = std::min(m.rows.size(), kMarketPageRows);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) writeMarketRow(w, m.rows[i]);
+    const size_t nm = std::min(m.mine.size(), kConsignMineMax);
+    w.u8v(static_cast<u8>(nm));
+    for (size_t i = 0; i < nm; ++i) writeMarketRow(w, m.mine[i]);
+    return p;
+}
+
+std::optional<ConsignState> decodeConsignState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::ConsignState);
+    if (!r) return std::nullopt;
+    ConsignState m;
+    m.npc = r->u16v();
+    m.town = r->str();
+    m.cut = r->f32v();
+    m.days = r->u8v();
+    m.maxItems = r->u8v();
+    m.page = r->u16v();
+    m.total = r->u32v();
+    const u8 n = r->u8v();
+    if (n > kMarketPageRows || m.town.size() > 64) return std::nullopt;
+    m.rows.resize(n);
+    for (auto& row : m.rows)
+        if (!readMarketRow(*r, row)) return std::nullopt;
+    const u8 nm = r->u8v();
+    if (nm > kConsignMineMax) return std::nullopt;
+    m.mine.resize(nm);
+    for (auto& row : m.mine)
+        if (!readMarketRow(*r, row)) return std::nullopt;
+    if (!finished(*r) || !finite(m.cut) || m.cut < 0.0f || m.cut > 1.0f || m.total < m.rows.size()) return std::nullopt;
+    return m;
+}
+
+std::optional<StallShow> decodeStallShow(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::StallShow);
+    if (!r) return std::nullopt;
+    StallShow m;
+    const u8 ns = r->u8v();
+    if (ns > kStallShowMax) return std::nullopt;
+    m.stalls.resize(ns);
+    for (auto& s : m.stalls)
+    {
+        s.anchor.x = r->i32v();
+        s.anchor.y = r->i32v();
+        s.anchor.z = r->i32v();
+        s.renter = r->str();
+        const u8 ng = r->u8v();
+        if (s.renter.empty() || s.renter.size() > 32 || ng > kStallShowGoodsMax) return std::nullopt;
+        s.goods.resize(ng);
+        for (auto& g : s.goods)
+            if (!readSlotContent(*r, g) || std::holds_alternative<std::monostate>(g)) return std::nullopt;
     }
     if (!finished(*r)) return std::nullopt;
     return m;

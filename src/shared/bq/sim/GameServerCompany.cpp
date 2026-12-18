@@ -348,6 +348,7 @@ void GameServer::sweepHallRent(i64 now)
                 break;
             }
             c.gold -= rent;
+            m_gold.sunk("companies", rent);
             paid += rent;
             c.hallPaidUntil += period;
         }
@@ -406,6 +407,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             c.founded = unixNow();
             c.members.push_back({p.account, p.name, rankOf(Rank::Leader), c.founded});
             p.gold -= cfg.charterCost;
+            m_gold.sunk("companies", cfg.charterCost);
             p.characterSent = false;
             p.saveDirty = true;
             p.registrar = 0;

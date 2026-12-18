@@ -228,10 +228,27 @@ struct VendorDef
         u32 max = 24;
     };
     std::optional<Resale> resale;
+    // Stage 13: a wholesaler pays more for bigger stacks (sell_rate rising evenly to `sellRate` for
+    // a full stack) and sells for less in bulk: `step` off for each `per` units past the first,
+    // at most `most` (Inventory.h bulkSellRate, bulkDiscount).
+    struct Bulk
+    {
+        double sellRate = 0.0;
+        u32 per = 20;
+        double step = 0.1, most = 0.3;
+    };
+    std::optional<Bulk> bulk;
+    // Stage 13: it pays more as the player's standing with its faction rises: the standing tier's
+    // discount added to every rate (the Artificer: 0.55 at Neutral, 0.70 at Exalted).
+    bool standingPays = false;
     double markup = 1.0;
     double restockSeconds = 300.0;
     bool bank = false;    // Stage 9: a banker; talking to it opens the player's bank, not a shop
     bool repairs = false; // Stage 9: repairs gear (smiths)
+    bool broker = false;  // Stage 13: a Broker; talking to it opens the market, not a shop
+    bool bazaar = false;  // Stage 13 milestone 7: a Bazaar Steward; it rents the town's stalls
+    bool stall = false;   // and a stall merchant: it stands at a rented stall and sells its goods
+    bool consign = false; // milestone 9: the Consigner: it sells players' goods left with it, for a cut
 };
 
 class ItemDatabase

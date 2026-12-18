@@ -748,6 +748,64 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         c.check(!ui.createFile(copy, {}).empty(), "a screen name that exists is refused");
     }
 
+    // Stage 13 milestone 12, the Market and Vendors tabs: the shipped basket and vendors open with
+    // no problems and survive save and reopen; edits undo; bad data is refused.
+    {
+        MarketTool market(content);
+        const auto basket = paths.assetsRoot / "data" / "market" / "npc_market.json";
+        const auto err = market.openFile(basket);
+        c.check(err.empty() && market.problems().empty() && market.doc.size() == content.npcMarket.basket.size(),
+            "npc_market.json opens with no problems" + (err.empty() ? "" : ": " + err) + (market.problems().empty() ? "" : ": " + market.problems().front()));
+        const auto out = dir / "market" / "npc_market.json";
+        const auto saveErr = market.saveFile(out);
+        MarketTool again(content);
+        c.check(saveErr.empty() && again.openFile(out).empty() && again.doc.state() == market.doc.state(), "the basket survives save and reopen" + saveErr);
+        c.check(!market.doc.add("coal", "", 20, 200), "an item already in the basket is refused");
+        c.check(market.doc.add("hilt", "pine", 1, 4) && market.problems().empty(), "a part of another material is added");
+        c.check(market.doc.set(0, "lot", 5000) && !market.problems().empty() && !market.saveFile(dir / "market" / "bad.json").empty(), "a lot over 1000 is refused");
+        market.doc.undo();
+        c.check(market.problems().empty(), "undo takes the bad lot back");
+        c.check(market.doc.set(0, "item", "no_such_item") && !market.problems().empty(), "an unknown item is refused");
+        market.doc.undo();
+        c.check(!market.itemOptions().empty(), "the basket has items to pick");
+
+        vfs::AssetSystem vendorAssets;
+        c.check(vfs::initAssetSystem(vendorAssets, CommandLine{}), "the Vendors tab reads the assets");
+        VendorTool vendors(content, vendorAssets);
+        const auto file = paths.assetsRoot / "data" / "vendors" / "vendors.json";
+        const auto verr = vendors.openFile(file);
+        c.check(verr.empty() && vendors.problems().empty() && vendors.doc.vendorIds().size() == content.items.vendors().size(),
+            "vendors.json opens with no problems" + (verr.empty() ? "" : ": " + verr) + (vendors.problems().empty() ? "" : ": " + vendors.problems().front()));
+        const auto vout = dir / "vendors" / "vendors.json";
+        const auto vsave = vendors.saveFile(vout);
+        VendorTool vagain(content, vendorAssets);
+        c.check(vsave.empty() && vagain.openFile(vout).empty() && vagain.doc.state() == vendors.doc.state(), "the vendors survive save and reopen" + vsave);
+        ItemDatabase saved;
+        std::vector<std::string> errors;
+        std::vector<u8> bytes;
+        readFileBytes(vout, bytes);
+        saved.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "saved", errors);
+        bool same = errors.empty() && saved.vendors().size() == content.items.vendors().size();
+        for (size_t i = 0; same && i < saved.vendors().size(); ++i)
+        {
+            const auto& a = saved.vendors()[i];
+            const auto* b = content.items.vendor(a.id);
+            same = b && a.sells.size() == b->sells.size() && a.prefers == b->prefers && a.buys == b->buys && a.sellRate == b->sellRate && a.markup == b->markup;
+        }
+        c.check(same, "the vendors as saved read back the same with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+        const auto kinds = edit::tradeKindOptions(content.items);
+        c.check(std::find(kinds.begin(), kinds.end(), "weapon") != kinds.end() && std::find(kinds.begin(), kinds.end(), "potion") != kinds.end(),
+            "prefers offers gear kinds and item tags");
+        c.check(vendors.doc.set("outpost_trader", "prefers", edit::TradeJson::array({"metal", "potion"})) && vendors.problems().empty(), "a vendor gains prefers");
+        c.check(vendors.doc.set("outpost_trader", "prefers", edit::TradeJson::array({"dragons"})) && !vendors.problems().empty() &&
+                !vendors.saveFile(dir / "vendors" / "bad.json").empty(),
+            "an unknown prefers kind is refused");
+        vendors.doc.undo();
+        vendors.doc.undo();
+        c.check(vendors.problems().empty() && vendors.doc.state() == vagain.doc.state(), "undo takes the prefers back");
+        c.check(vendors.doc.set("outpost_trader", "creature", "wolf") && !vendors.problems().empty(), "a vendor whose creature isn't an npc is refused");
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("%s: %d failure(s)\n", c.failures ? "SELFTEST FAILED" : "SELFTEST PASSED", c.failures);
     return c.failures ? 1 : 0;

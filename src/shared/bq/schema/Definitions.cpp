@@ -310,6 +310,87 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
                 }
             }
         }
+        if (j.contains("market")) // Stage 13: the player market
+        {
+            const auto& mj = j["market"];
+            auto& m = c.market;
+            const auto bad = [&](const char* what)
+            {
+                if (error) *error = std::string("game.json: market.") + what;
+                return std::nullopt;
+            };
+            if (!mj.is_object()) return bad("must be an object");
+            m.feePerDay = mj.value("fee_per_day", m.feePerDay);
+            const long long feeMin = mj.value("fee_min", static_cast<long long>(m.feeMin));
+            m.cut = mj.value("cut", m.cut);
+            m.defaultDays = mj.value("default_days", m.defaultDays);
+            m.maxListings = mj.value("max_listings", m.maxListings);
+            const long long maxPrice = mj.value("max_price", static_cast<long long>(m.maxPrice));
+            const long long stallRent = mj.value("stall_rent", static_cast<long long>(m.stallRent));
+            m.stallMaxDays = mj.value("stall_max_days", m.stallMaxDays);
+            m.stallSlots = mj.value("stall_slots", m.stallSlots);
+            m.stallCut = mj.value("stall_cut", m.stallCut);
+            m.consignCut = mj.value("consign_cut", m.consignCut);
+            m.consignDays = mj.value("consign_days", m.consignDays);
+            m.consignMax = mj.value("consign_max", m.consignMax);
+            if (mj.contains("days"))
+            {
+                m.days.clear();
+                if (!mj["days"].is_array()) return bad("days must be a list of whole days");
+                for (const auto& d : mj["days"])
+                    if (d.is_number_integer()) m.days.push_back(d.get<int>());
+                    else return bad("days must be a list of whole days");
+            }
+            if (!(m.feePerDay >= 0.0 && m.feePerDay <= 0.2)) return bad("fee_per_day must be 0..0.2");
+            if (feeMin < 0 || feeMin > 1000) return bad("fee_min must be 0..1000");
+            if (!(m.cut >= 0.0 && m.cut <= 0.5)) return bad("cut must be 0..0.5");
+            if (m.days.empty() || m.days.size() > 8) return bad("days must list 1 to 8 durations");
+            for (const int d : m.days)
+                if (d < 1 || d > 30) return bad("days must each be 1..30");
+            if (std::find(m.days.begin(), m.days.end(), m.defaultDays) == m.days.end()) return bad("default_days must be one of days");
+            if (m.maxListings < 1 || m.maxListings > 200) return bad("max_listings must be 1..200");
+            if (maxPrice < 1 || maxPrice > 1000000000) return bad("max_price must be 1..1000000000");
+            if (stallRent < 0 || stallRent > 100000) return bad("stall_rent must be 0..100000");
+            if (m.stallMaxDays < 1 || m.stallMaxDays > 30) return bad("stall_max_days must be 1..30");
+            if (m.stallSlots < 1 || m.stallSlots > 24) return bad("stall_slots must be 1..24");
+            if (!(m.stallCut >= 0.0 && m.stallCut <= 0.5)) return bad("stall_cut must be 0..0.5");
+            if (!(m.consignCut >= 0.0 && m.consignCut <= 0.5)) return bad("consign_cut must be 0..0.5");
+            if (m.consignDays < 1 || m.consignDays > 30) return bad("consign_days must be 1..30");
+            if (m.consignMax < 1 || m.consignMax > 50) return bad("consign_max must be 1..50");
+            if (mj.contains("npc"))
+            { // milestone 10: the NPC market
+                const auto& nj = mj["npc"];
+                if (!nj.is_object()) return bad("npc must be an object");
+                auto& n = m.npc;
+                n.enabled = nj.value("enabled", n.enabled);
+                n.interval = nj.value("interval", n.interval);
+                const long long dailyGold = nj.value("daily_gold", static_cast<long long>(n.dailyGold));
+                n.listDays = nj.value("list_days", n.listDays);
+                n.maxLots = nj.value("max_lots", n.maxLots);
+                n.seller = nj.value("seller", n.seller);
+                n.sellMin = nj.value("sell_min", n.sellMin);
+                n.sellMax = nj.value("sell_max", n.sellMax);
+                n.buyMax = nj.value("buy_max", n.buyMax);
+                n.refStart = nj.value("ref_start", n.refStart);
+                n.refMin = nj.value("ref_min", n.refMin);
+                n.refMax = nj.value("ref_max", n.refMax);
+                n.refSales = nj.value("ref_sales", n.refSales);
+                if (n.interval < 10 || n.interval > 86400) return bad("npc.interval must be 10..86400 seconds");
+                if (dailyGold < 0 || dailyGold > 10000000) return bad("npc.daily_gold must be 0..10000000");
+                if (n.listDays < 1 || n.listDays > 30) return bad("npc.list_days must be 1..30");
+                if (n.maxLots < 1 || n.maxLots > 20) return bad("npc.max_lots must be 1..20");
+                if (n.seller.empty() || n.seller.size() > 32) return bad("npc.seller must be 1..32 letters");
+                if (!(n.sellMin >= 0.1 && n.sellMax <= 10.0 && n.sellMin <= n.sellMax)) return bad("npc.sell_min..sell_max must be within 0.1..10, in order");
+                if (!(n.buyMax >= 0.0 && n.buyMax < n.sellMin)) return bad("npc.buy_max must be 0.. and below sell_min");
+                if (!(n.refMin >= 0.1 && n.refMax <= 100.0 && n.refMin <= n.refStart && n.refStart <= n.refMax))
+                    return bad("npc.ref_min <= ref_start <= ref_max must be within 0.1..100");
+                if (n.refSales < 1 || n.refSales > 100) return bad("npc.ref_sales must be 1..100");
+                n.dailyGold = static_cast<u64>(dailyGold);
+            }
+            m.feeMin = static_cast<u64>(feeMin);
+            m.maxPrice = static_cast<u64>(maxPrice);
+            m.stallRent = static_cast<u64>(stallRent);
+        }
         if (j.contains("gathering"))
         {
             c.gathering.sharedSeconds = j["gathering"].value("shared_seconds", c.gathering.sharedSeconds);

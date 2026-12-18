@@ -119,7 +119,7 @@ bool ServerApp::init()
         if (m_csv)
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
                      "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
-                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes\n";
+                     "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes,gold_made,gold_sunk\n";
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
@@ -175,10 +175,10 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
-            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{}\n", s.time,
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
-                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes);
+                s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes, s.goldMade, s.goldSunk);
         // Milestone 13: social traffic over the whole run, the join burst included (rosters, lists, mail).
         if (s.players > 0)
         {

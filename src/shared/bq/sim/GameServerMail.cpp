@@ -168,6 +168,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
     const persist::MailRecord sent = letter;
     p.inv = std::move(bag);
     p.gold -= m.gold + postage;
+    m_gold.sunk("postage", postage);
     p.characterSent = false;
     p.saveDirty = p.inventorySaveDirty = true;
     putMail(std::move(letter));

@@ -235,6 +235,55 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::MarketState: // Stage 13: the Broker window
+            if (auto m = net::decodeMarketState(p))
+            {
+                if (m->broker == 0) g.market.reset();
+                else
+                {
+                    if (!g.market || g.market->broker != m->broker) g.broker = {}; // a fresh window opens on Browse
+                    g.market = std::move(*m);
+                    g.vendor.reset();
+                    g.questOffer.reset(); // one window at a time with the Broker
+                    setMouseLook(false);
+                }
+            }
+            return true;
+        case net::MessageType::ConsignState: // milestone 9: the Consigner's window
+            if (auto m = net::decodeConsignState(p))
+            {
+                if (m->npc == 0) g.consign.reset();
+                else
+                {
+                    if (!g.consign || g.consign->npc != m->npc) g.consignUi = {};
+                    g.consign = std::move(*m);
+                    g.vendor.reset();
+                    g.market.reset();
+                    g.bazaar.reset();
+                    g.questOffer.reset(); // one window at a time
+                    setMouseLook(false);
+                }
+            }
+            return true;
+        case net::MessageType::StallShow: // milestone 8: rented stalls near you, for their signs and counters
+            if (auto m = net::decodeStallShow(p)) g.stallShow = std::move(m->stalls);
+            return true;
+        case net::MessageType::BazaarState: // milestone 7: a Steward's or a stall's window
+            if (auto m = net::decodeBazaarState(p))
+            {
+                if (m->npc == 0) g.bazaar.reset();
+                else
+                {
+                    if (!g.bazaar || g.bazaar->npc != m->npc) g.bazaarUi.stockSlot = -1;
+                    g.bazaar = std::move(*m);
+                    g.consign.reset();
+                    g.vendor.reset();
+                    g.market.reset();
+                    g.questOffer.reset(); // one window at a time
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::VendorStock:
             if (auto m = net::decodeVendorStock(p))
             {
@@ -395,6 +444,8 @@ void ClientApp::runChatLine(const std::string& raw)
         }
     }
     else if (cmd == "company" || cmd == "co") companyCommand(rest); // Stage 12
+    else if (cmd == "market" && rest == "tick") sendAction(net::ActionKind::DevMarketTick); // Stage 13 milestone 10 (Dev servers)
+    else if (cmd == "economy") sendAction(net::ActionKind::DevEconomy); // Stage 13 milestone 11 (Dev servers)
     else if (cmd == "friend") sendAction(net::ActionKind::FriendAdd, {}, {arg});
     else if (cmd == "unfriend") sendAction(net::ActionKind::FriendRemove, {}, {arg});
     else if (cmd == "ignore") sendAction(net::ActionKind::IgnoreAdd, {}, {arg});
@@ -431,7 +482,8 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/who [name part] [class] [level or 10-15] [<TAG>]   O: the Social window   /mail: your mailbox",
                  "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband",
                  "/company promote name   /company demote name   /company lead name   /company note text   /company setnote name text",
-                 "/company motd text (the message of the day; no text clears it)"})
+                 "/company motd text (the message of the day; no text clears it)",
+                 "Dev servers: /market tick (the NPC market runs now)   /economy (gold made and sunk)"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");

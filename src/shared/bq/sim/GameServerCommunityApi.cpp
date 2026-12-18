@@ -91,6 +91,7 @@ void GameServer::bindCommunityApi()
         if (Player* o = playerByName(letter.to)) systemChat(*o, std::format("New mail from {}: {}", letter.fromName, subject));
         BQ_LOG_INFO("script", "mail: {} -> {}: {} gold, {} item(s)", letter.fromName, displayNameOf(letter.to), letter.gold, letter.items.size());
         const persist::MailRecord sent = letter;
+        m_gold.made("scripts", sent.gold); // milestone 11: gold a script mails is new
         putMail(std::move(letter));
         flushCharacters(false);
         mailArrived(sent);

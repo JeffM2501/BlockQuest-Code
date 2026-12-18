@@ -3,6 +3,7 @@
 #include "bq/combat/CombatData.h"
 #include "bq/combat/Factions.h"
 #include "bq/items/ItemData.h"
+#include "bq/items/NpcMarket.h"
 #include "bq/model/AppearanceCatalog.h"
 #include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
@@ -41,6 +42,7 @@ struct GameContent
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)
+    NpcMarketData npcMarket;   // assets:/data/market/npc_market.json (Stage 13 milestone 10; none: an empty basket)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
     u64 contentHash = 0;
@@ -50,6 +52,10 @@ struct GameContent
 // Stage 11 (docs/FACTIONS.md#what-reputation-unlocks): the faction whose standing sets a vendor's
 // prices and locks: its own `faction`, else its creature's ("" for none).
 std::string vendorFaction(const GameContent& content, const VendorDef& vendor);
+// Stage 13 milestone 4: why a vendor with standing_pays is refused ("" = fine): its faction must
+// keep a standing, and even at the best tier its best rate plus that tier's discount must be at
+// most 1 and below markup x (1 - the discount), so buying and selling back never makes gold.
+std::string standingPaysError(const GameContent& content, const VendorDef& vendor);
 
 // Returns nullopt (with `error`) if game.json is missing or any definition file is invalid.
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error = nullptr);

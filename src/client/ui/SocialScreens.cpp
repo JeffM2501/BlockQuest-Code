@@ -448,9 +448,18 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             std::string cats;
             for (const auto& c : v.buys) cats += (cats.empty() ? "" : ", ") + c;
             if (ui::Node* n = r->find("vendor.hint"))
-                n->text = g.vendorTab == 0 ? (v.discount ? std::format("Click Buy (shift: five at once). Your standing: {}% off.", v.discount) : std::string("Click Buy (shift: five at once).")) :
-                    g.vendorTab == 1       ? "Buys: " + (cats.empty() ? std::string("nothing") : cats) :
-                                             "Your last sales, at what you were paid.";
+            {
+                std::string text = g.vendorTab == 0 ? (v.discount ? std::format("Click Buy (shift: five at once). Your standing: {}% off.", v.discount) : std::string("Click Buy (shift: five at once).")) :
+                    g.vendorTab == 1                ? "Buys: " + (cats.empty() ? std::string("nothing") : cats) :
+                                                      "Your last sales, at what you were paid.";
+                if (v.bulkPer && g.vendorTab == 0) // Stage 13: the wholesaler
+                    text += std::format(" Bulk: {:.0f}% off per {} past the first, up to {:.0f}%.", v.bulkStep * 100.0f, v.bulkPer, v.bulkMost * 100.0f);
+                else if (v.bulkRate > 0.0f && g.vendorTab == 1)
+                    text += std::format(" Pays more for bigger stacks: {:.0f}% of value for a full one.", v.bulkRate * 100.0f);
+                if (v.payBonus && g.vendorTab == 1) // Stage 13 milestone 4: the Artificer
+                    text += std::format(" Your standing: {}% of value more.", v.payBonus);
+                n->text = std::move(text);
+            }
             if (ui::Node* list = r->find("vendor.list"))
             {
                 std::string key = std::format("{}:{}:{}:", g.vendorTab, have, v.vendor);
@@ -506,6 +515,9 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             b->enabled = have >= it.price && it.stock != 0 && it.locked.empty();
                             if (!it.locked.empty()) b->tooltip = it.locked; // Stage 11: a standing tier first
                             std::string extra = it.stock >= 0 ? std::format("{} left", it.stock) : "";
+                            if (const auto* st = std::get_if<ItemStack>(&it.item); st && v.bulkPer)
+                                if (const double off = bulkDiscount(st->count, v.bulkPer, v.bulkStep, v.bulkMost); off > 0.0) // Stage 13: priced with it
+                                    extra = std::format("{:.0f}% off", off * 100.0) + (extra.empty() ? "" : ", " + extra);
                             if (!it.locked.empty()) extra = it.locked;
                             line(it.item, std::format("{} g", it.price), extra, std::move(b));
                         }
@@ -516,10 +528,13 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         {
                             const SlotContent& c = g.inv.at(s);
                             if (std::holds_alternative<std::monostate>(c)) continue;
-                            const auto rate = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
+                            auto rate = merchantRate(db, c, v.buys, v.sellRate, v.prefers, v.preferRate);
                             if (!rate) continue;
-                            const u32 each = sellPriceEach(db, c, *rate);
                             const u32 n = std::holds_alternative<ItemStack>(c) ? std::get<ItemStack>(c).count : 1;
+                            if (v.bulkRate > 0.0f && std::holds_alternative<ItemStack>(c)) // Stage 13: the whole stack at a wholesaler's bulk rate
+                                rate = bulkSellRate(*rate, v.bulkRate, n, db.maxStack(std::get<ItemStack>(c).item));
+                            if (v.payBonus) rate = std::min(1.0, *rate + v.payBonus / 100.0); // the Artificer: more for standing
+                            const u32 each = sellPriceEach(db, c, *rate);
                             auto b = uih::button("Sell", [this, vid, s]
                             { sendAction(net::ActionKind::VendorSell, {vid, s, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0}); }, "tab");
                             b->tooltip = "Sells the whole stack (shift: just one)";

@@ -114,7 +114,7 @@ the Cooker and the tests:
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
 6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts),
    then `data/appearance/layers.json` (character looks; optional), then `data/quests`
-   (quests; none is fine)
+   (quests; none is fine), then `data/market/npc_market.json` (the NPC market's basket; optional)
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash
@@ -220,6 +220,11 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.company.of(player)` | `{id, name, tag, motd, gold, hall, leader, rank, members}` or `nil` | by entity id or name; `members` = `{ {name, rank, player} }` |
 | `bq.company.find(name or tag)` | the same, without `rank`, or `nil` | |
 | `bq.company.log(company, text)` | `true` if it exists | a line in its log, 1..120 bytes |
+| `bq.market.reference(item [, variant])` | gold per unit, or `nil` | the Merchant Guild's reference price; `nil` outside its basket ([SOCIAL.md](SOCIAL.md#scripting-the-market)) |
+| `bq.market.sales(item [, variant])` | `{ {count, price, at, channel}, ... }` | the newest sales (≤ 20), oldest first; gear by its template id |
+| `bq.market.post(seller, item, count, price [, {variant, days}])` | listing id, or `nil, why` | a Broker listing by a named NPC seller (1..32 bytes): no fee, its takings sink, unsold it just goes; `days` 1..30 (default `market.npc.list_days`); at most 200 up per seller |
+| `bq.market.cancel(listing)` | `true` if it went | an NPC's listing only |
+| `bq.market.listings([seller])` | `{ {id, seller, channel, item, variant, count, price, expires}, ... }` | NPC sellers' listings (that seller's, or all) |
 | `bq.quests.info(quest)` | `{id, name, level, repeatable, objectives = { {kind, target, count, text} } }` or `nil` | |
 
 ### 4.3 Events (`bq.events.on`)
@@ -254,6 +259,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnMailReceived` | `player` (0 = offline), `to, from, subject, gold, items, returned, mail` | a letter arrives: sent, returned or from `bq.mail.send` ([SOCIAL.md](SOCIAL.md#scripting)) |
 | `OnCompanyChanged` | `company, name, tag, change, member, by` | `chartered`, `joined`, `left`, `removed`, `disbanded`, `promoted`, `demoted`, `leader`, `motd`, `hall_leased`, `hall_released` or `hall_lapsed` |
 | `OnFriendOnline` | `player, friend, name` | `player` is told that `friend` (`name`) came online |
+| `OnMarketSale` | `listing, channel, item, variant, count, gear, price, cut, seller, buyer, buyer_name` | a sale at a Broker, stall or Consigner (`channel` `broker`, `stall`, `consign`), or the Merchant Guild buying (`buyer` 0); `cut` is what sank (an NPC seller's whole price); gear: `item` is its template, `gear` true ([SOCIAL.md](SOCIAL.md#scripting-the-market)) |
+| `OnListingExpired` | `listing, channel, item, variant, count, gear, seller` | a listing ran out unsold (a player's goes back by mail, an NPC's just goes) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -959,6 +966,11 @@ other statuses:
   "stacking": "stack", "max_stacks": 3, "color": "#A01818", "description": "Losing health every second (stacks 3 times)." }
 ```
 
+**The NPC market's basket** (`assets/data/market/npc_market.json`, Stage 13,
+[SOCIAL.md](SOCIAL.md#the-npc-market)): `{ "basket": [{item, variant, lot = 1, daily_volume}] }`.
+`item` a stack item, or a part with `variant` its material; it must have a value. `lot` 1..1000,
+`daily_volume` 1..100000 and at least `lot`; no item twice. Terms: `game.json` `market.npc`.
+
 **Vendors** (`assets/data/vendors`, `{ "vendors": [ ... ] }`):
 - `id`, `name`.
 - `creature`: an `npc` creature, required.
@@ -970,14 +982,30 @@ other statuses:
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.
 - `prefers` (Stage 13): trade kinds it pays `prefer_rate` (0..1, default `sell_rate`) for, even
   outside `buys`: a category, `weapon`, `armour`, `tool`, `jewellery`, a material category
-  (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`) or an item tag; at most 16
+  (`metal`, `wood`, `hide`, `cloth`, `gem`, `relic`), `affixed` (gear with affixes) or an item tag; at most 16
   ([SOCIAL.md](SOCIAL.md#merchants)).
 - `resale` (Stage 13, the pawn shop): `{markup = 2, after = 3600, lasts = 86400, max = 24}`:
   what players sell it goes back on sale at value × `markup`, `after` seconds later, for `lasts`
   seconds, at most `max` (1-32) at once; `sells` plus `max` is at most 48.
+- `bulk` (Stage 13, the wholesaler): `{sell_rate = the vendor's, per = 20, step = 0.1, most = 0.3}`:
+  it pays `sell_rate` rising evenly to `bulk.sell_rate` (up to 1) for a full stack, and takes
+  `step` (0-0.5) off for each `per` (1-1000) units bought at once past the first, at most `most`
+  (0-0.9). `markup × (1 - most) × 0.5` must stay above every rate it pays.
+- `standing_pays` (Stage 13, the Artificer): `true` adds the player's standing discount with its
+  faction to every rate it pays. The faction must keep a standing, and its best rate plus the
+  largest tier discount must be at most 1 and below `markup × (1 - that discount)`.
 - `repairs`: `true` lets it repair gear (Stage 9).
 - `bank`: `true` makes it a banker (Stage 9). Talking to it opens the player's bank, so it must
   sell and buy nothing.
+- `broker`: `true` makes it a Broker (Stage 13). Talking to it opens the market
+  ([SOCIAL.md](SOCIAL.md#the-market)), so it sells, buys and prefers nothing and isn't a banker.
+- `bazaar`: `true` makes it a Bazaar Steward, and `stall`: `true` a stall merchant (Stage 13
+  milestone 7; [SOCIAL.md](SOCIAL.md#bazaar-stalls)). Either sells, buys and prefers nothing and
+  is nothing else. A stall merchant's `npc_anchor` is a stall: the merchant stands there only
+  while the stall is rented.
+- `consign`: `true` makes it a Consigner (Stage 13 milestone 9;
+  [SOCIAL.md](SOCIAL.md#consignment)): it sells, buys and prefers nothing, and is nothing else.
+  It sells for the town whose Bazaar it stands in.
 
 To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id as its tag.
 `--dev-vendors` puts every merchant at spawn. Prices and trading are covered in
@@ -1156,6 +1184,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `rumors` | | `cooldown_seconds` 180 (0–3600), `range` 8 (1–32 m): how often and how near a player overhears a rumor ([DIALOGUE.md](DIALOGUE.md#rumors)) |
 | `priests` | | `cooldown_seconds` 60 (0–3600): how often a priest heals each player ([FACTIONS.md](FACTIONS.md#priests)) |
 | `artificer` | | `voucher` `artificer_voucher`: the item an Artificer takes for one piece of rolled gear ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
+| `market` | | Stage 13: `fee_per_day` 0.01 (0–0.2 of the price a day), `fee_min` 1 (0–1000 gold), `cut` 0.05 (0–0.5), `days` [1, 3, 7] (1–8 durations, 1–30 days each), `default_days` 3 (one of `days`), `max_listings` 20 (1–200 per character), `max_price` 10000000 (1–1000000000 gold); milestone 7, Bazaar stalls: `stall_rent` 40 (0–100000 gold a day), `stall_max_days` 7 (1–30 days paid ahead), `stall_slots` 12 (1–24 goods), `stall_cut` 0.02 (0–0.5); milestone 9, consignment: `consign_cut` 0.15 (0–0.5), `consign_days` 7 (1–30), `consign_max` 10 (1–50 things per character per town); milestone 10, `npc` (the NPC market, [SOCIAL.md](SOCIAL.md#the-npc-market)): `enabled` true, `interval` 600 (10–86400 s), `daily_gold` 5000 (0–10000000), `list_days` 3 (1–30), `max_lots` 3 (1–20), `seller` "Merchant Guild" (1–32 letters), `sell_min` 0.9 and `sell_max` 1.3 (0.1–10, in order), `buy_max` 0.8 (0 to below `sell_min`), `ref_start` 1.5, `ref_min` 0.5, `ref_max` 3 (0.1–100, min ≤ start ≤ max), `ref_sales` 20 (1–100) ([SOCIAL.md](SOCIAL.md#the-market)) |
 | `companies` | | `charter_cost` 100 (0–1000000 gold), `max_members` 100 (2–500), `hall_down` 500 and `hall_rent` 100 (0–1000000 gold), `rent_days` 7 (1–90; [SOCIAL.md](SOCIAL.md#company-halls)), `vault_tabs` 2 (1–4; [SOCIAL.md](SOCIAL.md#the-company-vault)), `ranks`: what `officer`, `member` and `initiate` may do (`invite`, `kick`, `promote`, `motd`, `notes`, `hall`, `withdraw_gold`, `withdraw_items`; -1 = no limit); the leader may do everything ([SOCIAL.md](SOCIAL.md#ranks-and-permissions)) |
 | `bounties` | | `rotation_minutes` 24 (1–10080; real minutes per rotation, one game day), `min` 3, `max` 5 (1–12): how many contracts each bounty board posts each rotation ([QUESTS.md](QUESTS.md#bounty-contracts)) |
 | `travel` | | `master` `caravan_master` (the npc creature with `caravan` put at every town's arrival point), `base_fee` 5, `fee_per_100m` 1 (per started 100 m), `max_fee` 250 (≥ `base_fee`; each at most 1000000) ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#caravans)) |

@@ -62,6 +62,7 @@ void GameServer::initGameplay()
     bindQuestApi();
     bindQuestEventApi();
     bindCommunityApi();
+    bindMarketApi();
     size_t loaded = 0;
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
@@ -469,6 +470,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::SetSkill:
         case net::ActionKind::SetReputation:
         case net::ActionKind::DevGold:
+        case net::ActionKind::DevMarketTick:
+        case net::ActionKind::DevEconomy:
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
@@ -539,6 +542,29 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::VendorBuyback:
         case net::ActionKind::VendorRepair:
             return runEconomyAction(p, a);
+        case net::ActionKind::MarketOpen:
+        case net::ActionKind::MarketSearch:
+        case net::ActionKind::MarketList:
+        case net::ActionKind::MarketCancel:
+        case net::ActionKind::MarketBuy:
+        case net::ActionKind::MarketClose:
+        case net::ActionKind::MarketPrices:
+            return runMarketAction(p, a);
+        case net::ActionKind::BazaarOpen:
+        case net::ActionKind::StallRent:
+        case net::ActionKind::StallRenew:
+        case net::ActionKind::StallGiveUp:
+        case net::ActionKind::StallStock:
+        case net::ActionKind::StallTake:
+        case net::ActionKind::StallBuy:
+        case net::ActionKind::BazaarClose:
+            return runBazaarAction(p, a);
+        case net::ActionKind::ConsignOpen:
+        case net::ActionKind::ConsignLeave:
+        case net::ActionKind::ConsignTake:
+        case net::ActionKind::ConsignBuy:
+        case net::ActionKind::ConsignClose:
+            return runConsignAction(p, a);
         case net::ActionKind::BankOpen:
         case net::ActionKind::BankMove:
         case net::ActionKind::BankBuyTab:

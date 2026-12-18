@@ -187,6 +187,52 @@ CREATE TABLE IF NOT EXISTS vendor_resale (
 );
 CREATE INDEX IF NOT EXISTS vendor_resale_gear_uid ON vendor_resale(gear_uid);
 )SQL";
+// Stage 13: the player market (ListingRecord, SaleRecord).
+constexpr const char* kSchemaV15 = R"SQL(
+CREATE TABLE IF NOT EXISTS market_listings (
+    id          INTEGER PRIMARY KEY,
+    seller      TEXT NOT NULL,
+    seller_name TEXT NOT NULL,
+    channel     INTEGER NOT NULL DEFAULT 0,
+    place       TEXT NOT NULL DEFAULT '',
+    item        TEXT NOT NULL,
+    variant     TEXT NOT NULL,
+    count       INTEGER NOT NULL,
+    gear_uid    INTEGER,
+    gear        TEXT,
+    parts       TEXT,
+    affixes     TEXT,
+    upgrade     INTEGER NOT NULL DEFAULT 0,
+    durability  INTEGER NOT NULL DEFAULT 100,
+    price       INTEGER NOT NULL,
+    fee         INTEGER NOT NULL DEFAULT 0,
+    listed      INTEGER NOT NULL,
+    expires     INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS market_listings_seller ON market_listings(seller);
+CREATE INDEX IF NOT EXISTS market_listings_gear_uid ON market_listings(gear_uid);
+CREATE TABLE IF NOT EXISTS market_sales (
+    id       INTEGER PRIMARY KEY AUTOINCREMENT,
+    item_key TEXT NOT NULL,
+    count    INTEGER NOT NULL,
+    price    INTEGER NOT NULL,
+    at       INTEGER NOT NULL,
+    channel  INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS market_sales_key ON market_sales(item_key, id);
+)SQL";
+constexpr const char* kSchemaV16 = R"SQL(
+CREATE TABLE IF NOT EXISTS bazaar_stalls (
+    place       TEXT PRIMARY KEY,
+    town        TEXT NOT NULL,
+    number      INTEGER NOT NULL,
+    renter      TEXT NOT NULL,
+    renter_name TEXT NOT NULL,
+    rented      INTEGER NOT NULL,
+    paid_until  INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS bazaar_stalls_renter ON bazaar_stalls(renter);
+)SQL";
 constexpr const char* kSchemaV13Members = R"SQL(
 ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
@@ -319,6 +365,45 @@ std::vector<std::string> affixesFromJson(const std::string& text)
     return out;
 }
 
+// Slot contents in the shared item columns (item, variant, count, gear_uid, gear, parts, affixes,
+// upgrade, durability), from parameter `first`. False for an empty slot.
+bool bindSlot(Statement& s, int first, const SlotContent& c)
+{
+    if (const auto* st = std::get_if<ItemStack>(&c))
+    {
+        s.bind(first, st->item).bind(first + 1, st->variant).bind(first + 2, static_cast<i64>(st->count));
+        s.bindNull(first + 3).bindNull(first + 4).bindNull(first + 5).bindNull(first + 6).bind(first + 7, i64{0}).bind(first + 8, static_cast<i64>(kMaxDurability));
+        return true;
+    }
+    if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        s.bind(first, std::string_view()).bind(first + 1, std::string_view()).bind(first + 2, i64{1});
+        s.bind(first + 3, static_cast<i64>(g->uid)).bind(first + 4, g->gear).bind(first + 5, partsToJson(g->parts));
+        s.bind(first + 6, affixesToJson(g->affixes)).bind(first + 7, static_cast<i64>(g->upgrade)).bind(first + 8, static_cast<i64>(g->durability));
+        return true;
+    }
+    return false;
+}
+
+// The same columns read back from column `first`; monostate for an empty stack.
+SlotContent readSlot(const Statement& s, int first)
+{
+    if (!s.isNull(first + 4))
+    {
+        GearInstance g;
+        g.uid = static_cast<u64>(s.getInt(first + 3));
+        g.gear = s.getText(first + 4);
+        g.parts = partsFromJson(s.getText(first + 5));
+        g.affixes = affixesFromJson(s.getText(first + 6));
+        g.upgrade = static_cast<i32>(s.getInt(first + 7));
+        g.durability = static_cast<i32>(std::clamp<i64>(s.getInt(first + 8), 0, kMaxDurability));
+        return g;
+    }
+    ItemStack st{s.getText(first), s.getText(first + 1), static_cast<u32>(std::clamp<i64>(s.getInt(first + 2), 0, 0xFFFFFFFFll))};
+    if (st.count == 0) return std::monostate{};
+    return st;
+}
+
 std::optional<std::string> readFile(const std::filesystem::path& p)
 {
     std::ifstream f(p, std::ios::binary);
@@ -380,6 +465,8 @@ bool migrate(Database& db)
         if (!hasOut && !db.exec(kSchemaV13Members)) return false;
     }
     if (v < 14 && !db.exec(kSchemaV14)) return false; // Stage 13: pawn shop resale shelves
+    if (v < 15 && !db.exec(kSchemaV15)) return false; // Stage 13: the player market
+    if (v < 16 && !db.exec(kSchemaV16)) return false; // Stage 13: Bazaar stalls
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -488,9 +575,9 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
 }
 
 bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const MailOp> mail, std::span<const CompanyOp> companies,
-                    std::span<const ShelfRecord> shelves)
+    std::span<const ShelfRecord> shelves, const MarketChanges& market)
 {
-    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty()) return true;
+    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty() && market.empty()) return true;
     Transaction t(db);
     if (!t.active()) return false;
     auto up = db.prepare(
@@ -755,7 +842,104 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             }
         }
     }
+    if (!market.listings.empty())
+    {
+        auto del = db.prepare("DELETE FROM market_listings WHERE id = ?1;");
+        auto put = db.prepare(
+            "INSERT OR REPLACE INTO market_listings (id, seller, seller_name, channel, place, item, variant, count, gear_uid, gear, parts, affixes, upgrade, "
+            "durability, price, fee, listed, expires) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18);");
+        for (const MarketOp& op : market.listings)
+        {
+            const ListingRecord& l = op.rec;
+            if (op.erase)
+            {
+                del.reset();
+                del.bind(1, l.id);
+                if (!del.run()) return false;
+                continue;
+            }
+            put.reset();
+            put.bind(1, l.id).bind(2, l.seller).bind(3, l.sellerName).bind(4, static_cast<i64>(l.channel)).bind(5, l.place);
+            if (!bindSlot(put, 6, l.item)) continue;
+            put.bind(15, static_cast<i64>(l.price)).bind(16, static_cast<i64>(l.fee)).bind(17, l.listed).bind(18, l.expires);
+            if (!put.run()) return false;
+        }
+    }
+    if (!market.stalls.empty())
+    {
+        auto del = db.prepare("DELETE FROM bazaar_stalls WHERE place = ?1;");
+        auto put = db.prepare("INSERT OR REPLACE INTO bazaar_stalls (place, town, number, renter, renter_name, rented, paid_until) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7);");
+        for (const StallOp& op : market.stalls)
+        {
+            const StallRecord& s = op.rec;
+            del.reset();
+            del.bind(1, s.place);
+            if (!del.run()) return false;
+            if (op.erase) continue;
+            put.reset();
+            put.bind(1, s.place).bind(2, s.town).bind(3, static_cast<i64>(s.number)).bind(4, s.renter).bind(5, s.renterName).bind(6, s.rented).bind(7, s.paidUntil);
+            if (!put.run()) return false;
+        }
+    }
+    if (!market.sales.empty())
+    {
+        auto put = db.prepare("INSERT INTO market_sales (item_key, count, price, at, channel) VALUES (?1, ?2, ?3, ?4, ?5);");
+        auto trim = db.prepare("DELETE FROM market_sales WHERE item_key = ?1 AND id NOT IN "
+                               "(SELECT id FROM market_sales WHERE item_key = ?1 ORDER BY id DESC LIMIT ?2);");
+        for (const SaleRecord& s : market.sales)
+        {
+            put.reset();
+            put.bind(1, s.key).bind(2, static_cast<i64>(s.count)).bind(3, static_cast<i64>(s.price)).bind(4, s.at).bind(5, static_cast<i64>(s.channel));
+            if (!put.run()) return false;
+            trim.reset();
+            trim.bind(1, s.key).bind(2, static_cast<i64>(kSalesKeptPerItem));
+            if (!trim.run()) return false;
+        }
+    }
     return t.commit();
+}
+
+std::vector<ListingRecord> loadListings(Database& db)
+{
+    std::vector<ListingRecord> out;
+    auto s = db.prepare("SELECT id, seller, seller_name, channel, place, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability, "
+                        "price, fee, listed, expires FROM market_listings ORDER BY id;");
+    while (s.step())
+    {
+        ListingRecord l;
+        l.id = s.getInt(0);
+        l.seller = s.getText(1);
+        l.sellerName = s.getText(2);
+        l.channel = static_cast<u8>(std::clamp<i64>(s.getInt(3), 0, 255));
+        l.place = s.getText(4);
+        l.item = readSlot(s, 5);
+        if (std::holds_alternative<std::monostate>(l.item)) continue;
+        l.price = static_cast<u64>(std::max<i64>(1, s.getInt(14)));
+        l.fee = static_cast<u64>(std::max<i64>(0, s.getInt(15)));
+        l.listed = s.getInt(16);
+        l.expires = s.getInt(17);
+        out.push_back(std::move(l));
+    }
+    return out;
+}
+
+std::vector<SaleRecord> loadSales(Database& db)
+{
+    std::vector<SaleRecord> out;
+    auto s = db.prepare("SELECT item_key, count, price, at, channel FROM market_sales ORDER BY id;");
+    while (s.step())
+        out.push_back({s.getText(0), static_cast<u32>(std::clamp<i64>(s.getInt(1), 1, 0xFFFFFFFFll)), static_cast<u64>(std::max<i64>(0, s.getInt(2))), s.getInt(3),
+            static_cast<u8>(std::clamp<i64>(s.getInt(4), 0, 255))});
+    return out;
+}
+
+std::vector<StallRecord> loadStalls(Database& db)
+{
+    std::vector<StallRecord> out;
+    auto s = db.prepare("SELECT place, town, number, renter, renter_name, rented, paid_until FROM bazaar_stalls ORDER BY place;");
+    while (s.step())
+        out.push_back({s.getText(0), s.getText(1), static_cast<u32>(std::clamp<i64>(s.getInt(2), 0, 0xFFFF)), s.getText(3), s.getText(4), s.getInt(5), s.getInt(6)});
+    return out;
 }
 
 std::vector<ShelfRecord> loadShelves(Database& db)
@@ -934,7 +1118,8 @@ u64 maxGearUid(Database& db)
     u64 most = 0;
     for (const char* sql : {"SELECT MAX(gear_uid) FROM inventory;", "SELECT MAX(gear_uid) FROM mail_items;", // gear in the mail too (v9)
              "SELECT MAX(gear_uid) FROM company_bank;",                                                 // and in company vaults (v13)
-             "SELECT MAX(gear_uid) FROM vendor_resale;"})                                                // and on pawn shop shelves (v14)
+             "SELECT MAX(gear_uid) FROM vendor_resale;",                                                 // and on pawn shop shelves (v14)
+             "SELECT MAX(gear_uid) FROM market_listings;"})                                              // and in the market (v15)
     {
         auto s = db.prepare(sql);
         if (s.step() && !s.isNull(0)) most = std::max(most, static_cast<u64>(s.getInt(0)));

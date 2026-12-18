@@ -122,6 +122,8 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<QuestTool>(*m_content, m_assets.paths));
     m_tools.push_back(std::make_unique<TableTool>(*m_content, m_assets.paths));
     m_tools.push_back(std::make_unique<UiTool>(m_assets));
+    m_tools.push_back(std::make_unique<MarketTool>(*m_content)); // Stage 13 milestone 12
+    m_tools.push_back(std::make_unique<VendorTool>(*m_content, m_assets));
     m_tools[0]->newDocument();
     return true;
 }
@@ -307,7 +309,9 @@ void EditorApp::dockNewWindows(unsigned dockspace)
     static const std::pair<const char*, const char*> kBeside[] = {{"Effects", "Outliner"}, {"Effect", "Node"}, {"Emitter", "Key"}, {"Preview", "Timeline"},
         {"Town layout", "Outliner"}, {"Town type", "Node"}, {"UI screens", "Files"}, {"UI tree", "Outliner"}, {"UI node", "Node"},
         {"UI theme", "Layers"}, {"Quest list", "Outliner"}, {"Quest", "Node"}, {"Quest problems###QuestProblems", "Layers"}, {"Quest chains", "Layers"},
-        {"Table rows", "Outliner"}, {"Table entry", "Node"}, {"Table problems###TableProblems", "Layers"}, {"Outfits", "Model"}};
+        {"Table rows", "Outliner"}, {"Table entry", "Node"}, {"Table problems###TableProblems", "Layers"}, {"Outfits", "Model"},
+        {"Basket", "Outliner"}, {"Basket entry", "Node"}, {"Market problems", "Layers"}, {"Vendor list", "Outliner"}, {"Trade terms", "Node"},
+        {"Vendor problems", "Layers"}};
     for (const auto& [window, beside] : kBeside)
     {
         if (ImGui::FindWindowSettingsByID(ImHashStr(window))) continue;
@@ -341,14 +345,17 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     const ImGuiID rightTop = ImGui::DockBuilderSplitNode(right, ImGuiDir_Up, 0.55f, nullptr, &rightBottom);
     ImGui::DockBuilderDockWindow("Files", leftTop);
     ImGui::DockBuilderDockWindow("UI screens", leftTop);
-    for (const char* w : {"Outliner", "Effects", "Town layout", "UI tree", "Quest list", "Table rows"}) ImGui::DockBuilderDockWindow(w, leftBottom);
+    for (const char* w : {"Stamp Tools", "Blocks", "Outliner", "Effects", "Town layout", "UI tree", "Quest list", "Table rows", "Basket", "Vendor list"})
+        ImGui::DockBuilderDockWindow(w, leftBottom);
     for (const char* w : {"Timeline", "Preview"}) ImGui::DockBuilderDockWindow(w, bottom);
-    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest", "Table entry"}) ImGui::DockBuilderDockWindow(w, rightTop);
+    for (const char* w : {"Stamp", "Selected block", "Node", "Clip", "Effect", "Town type", "UI node", "Quest", "Table entry", "Basket entry", "Trade terms"})
+        ImGui::DockBuilderDockWindow(w, rightTop);
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
     ImGui::DockBuilderDockWindow("Table preview", centre);
     for (const char* w : {"Layers", "Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
-             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains", "Table problems###TableProblems"})
+             "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains", "Table problems###TableProblems",
+             "Market problems", "Vendor problems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
     ImGui::DockBuilderFinish(dockspace);
 }
