@@ -91,6 +91,7 @@ void ClientWorld::clearColumns()
     m_genInFlight.clear();
     m_meshedRows.clear();
     m_lights.clear();
+    m_particles.clear();
     m_nodes.clear();
     m_ready.clear();
     m_meshInFlight = 0;
@@ -149,6 +150,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
         if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
         if (m.mesh.lights.empty()) m_lights.erase(m.coord);
         else m_lights[m.coord] = m.mesh.lights;
+        if (m.mesh.particles.empty()) m_particles.erase(m.coord);
+        else m_particles[m.coord] = m.mesh.particles;
         if (m.mesh.nodes.empty()) m_nodes.erase(m.coord);
         else m_nodes[m.coord] = m.mesh.nodes;
         m_lastMeshMs = m.ms;
@@ -315,6 +318,7 @@ void ClientWorld::dropColumn(ColumnCoord c)
     for (i32 row = 0; row < kChunkRows; ++row)
     {
         m_lights.erase({c.x, kMinChunkY + row, c.z});
+        m_particles.erase({c.x, kMinChunkY + row, c.z});
         m_nodes.erase({c.x, kMinChunkY + row, c.z});
     }
     m_columns.erase(c);
@@ -335,6 +339,7 @@ void ClientWorld::unloadFar(ColumnCoord center)
             for (i32 row = 0; row < kChunkRows; ++row)
             {
                 m_lights.erase({c.x, kMinChunkY + row, c.z});
+                m_particles.erase({c.x, kMinChunkY + row, c.z});
                 m_nodes.erase({c.x, kMinChunkY + row, c.z});
             }
             m_colliders.eraseColumn(c);
@@ -457,6 +462,7 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
             if (hood[4]->chunks[static_cast<size_t>(row)].isEmpty())
             {
                 m_lights.erase(cc);
+                m_particles.erase(cc);
                 m_nodes.erase(cc);
                 m_ready.push_back({cc, {}}); // clears any mesh it had (e.g. after an edit emptied it)
                 continue;

@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "bq/model/ModelDraw.h"
+#include "bq/vfs/AssetSystem.h"
 
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_transform.hpp>
@@ -65,10 +66,22 @@ TEST_CASE("Primitive meshes are closed-ish, outward-wound and use the six faces"
     const auto plane = buildPrimitiveMesh(Primitive::Plane, 0);
     checkMesh(plane, "plane");
     CHECK(plane.indices.size() == 12); // both sides
+    const auto triPyr = buildPrimitiveMesh(Primitive::TriPyramid, 0);
+    checkMesh(triPyr, "tri_pyramid");
+    CHECK(triPyr.indices.size() == 12); // 1 base + 3 sides
+    const auto pyr = buildPrimitiveMesh(Primitive::Pyramid, 0);
+    checkMesh(pyr, "pyramid");
+    CHECK(pyr.indices.size() == 18); // 2 base + 4 sides
+    const auto halfCyl = buildPrimitiveMesh(Primitive::HalfCylinder, 8);
+    checkMesh(halfCyl, "half_cylinder");
+    CHECK(halfCyl.indices.size() == (4 * 8 + 2) * 3); // arc + caps + flat cut
     CHECK(buildPrimitiveMesh(Primitive::None, 0).indices.empty());
 
     CHECK(meshKey(Primitive::Box, 12) == meshKey(Primitive::Box, 30));
+    CHECK(meshKey(Primitive::TriPyramid, 12) == meshKey(Primitive::TriPyramid, 30));
+    CHECK(meshKey(Primitive::Pyramid, 12) == meshKey(Primitive::Pyramid, 30));
     CHECK(meshKey(Primitive::Cylinder, 12) != meshKey(Primitive::Cylinder, 16));
+    CHECK(meshKey(Primitive::HalfCylinder, 12) != meshKey(Primitive::HalfCylinder, 16));
 }
 
 TEST_CASE("Face texture axes read left to right and top to bottom from outside")
@@ -141,25 +154,26 @@ TEST_CASE("Model draw list: world matrices, slot colours, tint and face textures
     CHECK(tinted.faceRects.empty());
 }
 
-TEST_CASE("Model texture atlas doubles 16 px images and PNGs round-trip")
+TEST_CASE("Model texture atlas scales 16/32/64 px images and PNGs round-trip")
 {
     TileImage small{"a/small", 16, 16, std::vector<u8>(16 * 16 * 4, 0)};
     for (size_t i = 0; i < small.rgba.size(); i += 4) small.rgba[i] = static_cast<u8>(i / 4); // red = pixel index
-    TileImage big{"big", 32, 32, std::vector<u8>(32 * 32 * 4, 200)};
+    TileImage med{"med", 32, 32, std::vector<u8>(32 * 32 * 4, 200)};
+    TileImage big{"blocks/stone", 64, 64, std::vector<u8>(64 * 64 * 4, 150)};
     TileImage odd{"odd", 20, 20, std::vector<u8>(20 * 20 * 4, 0)};
     std::string err;
-    auto atlas = packModelTextures({big, small, odd}, 1024, &err);
+    auto atlas = packModelTextures({big, med, small, odd}, 1024, &err);
     REQUIRE_MESSAGE(atlas, err);
-    CHECK(atlas->rects.size() == 2);
+    CHECK(atlas->rects.size() == 3);
     CHECK(atlas->warnings.size() == 1);
     const glm::vec4 r = atlas->rects.at("a/small");
     const i32 x0 = static_cast<i32>(r.x * static_cast<float>(atlas->size) + 0.5f), y0 = static_cast<i32>(r.y * static_cast<float>(atlas->size) + 0.5f);
     auto red = [&](i32 x, i32 y)
     { return atlas->rgba[static_cast<size_t>(((y0 + y) * atlas->size + x0 + x) * 4)]; };
     CHECK(red(0, 0) == 0);
-    CHECK(red(1, 1) == 0);  // doubled
-    CHECK(red(2, 0) == 1);
-    CHECK(red(0, 2) == 16);
+    CHECK(red(3, 3) == 0);  // 4x scaled into 64x64 slot
+    CHECK(red(4, 0) == 1);
+    CHECK(red(0, 4) == 16);
     CHECK(red(-1, 0) == 0); // gutter repeats the edge
     CHECK(!packModelTextures({big}, 32, &err));
 
@@ -168,6 +182,17 @@ TEST_CASE("Model texture atlas doubles 16 px images and PNGs round-trip")
     REQUIRE_MESSAGE(back, err);
     CHECK(back->width == 16);
     CHECK(back->rgba == small.rgba);
+}
+
+TEST_CASE("buildModelAtlas includes block textures under blocks/ prefix")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto atlas = buildModelAtlas(assets.vfs, 4096, &err);
+    REQUIRE_MESSAGE(atlas, err);
+    CHECK(atlas->rects.contains("blocks/grass_top"));
+    CHECK(atlas->rects.contains("blocks/stone_generic"));
 }
 
 TEST_CASE("Picking finds the nearest primitive under a ray; decompose inverts toMatrix")
@@ -273,4 +298,63 @@ TEST_CASE("Planes align front/back UVs, mirror textures onto the back, compute f
     CHECK(pickPrimitive(m, mats, {0.25f, 3.0f, 0.0f}, {0, -1, 0}) == 1); // misses ear (x in [-0.1,0.1]), hits mane
     CHECK(pickPrimitive(m, mats, {0.0f, 0.0f, 0.0f}, {0, 1, 0}) == 1);   // hits mane from below (-Y side)
     CHECK(pickPrimitive(m, mats, {0.5f, 3.0f, 0.0f}, {0, -1, 0}) == -1); // misses both
+}
+
+TEST_CASE("orderModelDraws separates opaque and sorts translucent back-to-front")
+{
+    auto makeDraw = [](u16 mesh, float z, u32 rgba)
+    {
+        ModelDraw d;
+        d.mesh = mesh;
+        d.inst.rows[0][0] = 1.0f;
+        d.inst.rows[1][1] = 1.0f;
+        d.inst.rows[2][2] = 1.0f;
+        d.inst.rows[2][3] = z;
+        for (u32& c : d.inst.faceColor) c = rgba;
+        return d;
+    };
+
+    const u16 boxMesh = meshKey(Primitive::Box, 0);
+    const u16 cylMesh = meshKey(Primitive::Cylinder, 12);
+
+    std::vector<ModelDraw> draws = {
+        makeDraw(cylMesh, 5.0f, 0xFFFFFFFFu),  // 0: opaque cyl
+        makeDraw(boxMesh, 4.0f, 0x80C0E066u),  // 1: translucent box (near)
+        makeDraw(boxMesh, 2.0f, 0xFFFFFFFFu),  // 2: opaque box
+        makeDraw(boxMesh, 12.0f, 0x80C0E066u), // 3: translucent box (far)
+        makeDraw(cylMesh, 8.0f, 0x80C0E066u),  // 4: translucent cyl (mid)
+        makeDraw(boxMesh, 10.0f, 0x80C0E066u), // 5: translucent box (mid-far)
+    };
+
+    CHECK_FALSE(isTranslucentDraw(draws[0]));
+    CHECK(isTranslucentDraw(draws[1]));
+
+    const OrderedModelDraws ordered = orderModelDraws(draws, 64, glm::vec3(0.0f, 0.0f, 0.0f));
+    REQUIRE(ordered.order.size() == 6);
+    // Opaque first, grouped by mesh (Box < Cylinder).
+    CHECK(ordered.order[0] == 2);
+    CHECK(ordered.order[1] == 0);
+    REQUIRE(ordered.opaqueGroups.size() == 2);
+    CHECK(ordered.opaqueGroups[0].mesh == boxMesh);
+    CHECK(ordered.opaqueGroups[0].first == 0);
+    CHECK(ordered.opaqueGroups[0].count == 1);
+    CHECK(ordered.opaqueGroups[1].mesh == cylMesh);
+    CHECK(ordered.opaqueGroups[1].first == 1);
+    CHECK(ordered.opaqueGroups[1].count == 1);
+
+    // Translucent next, sorted strictly back-to-front: z=12 (3), z=10 (5), z=8 (4), z=4 (1).
+    CHECK(ordered.order[2] == 3);
+    CHECK(ordered.order[3] == 5);
+    CHECK(ordered.order[4] == 4);
+    CHECK(ordered.order[5] == 1);
+    REQUIRE(ordered.translucentGroups.size() == 3);
+    CHECK(ordered.translucentGroups[0].mesh == boxMesh);
+    CHECK(ordered.translucentGroups[0].first == 2);
+    CHECK(ordered.translucentGroups[0].count == 2); // 3 and 5 share consecutive boxMesh
+    CHECK(ordered.translucentGroups[1].mesh == cylMesh);
+    CHECK(ordered.translucentGroups[1].first == 4);
+    CHECK(ordered.translucentGroups[1].count == 1);
+    CHECK(ordered.translucentGroups[2].mesh == boxMesh);
+    CHECK(ordered.translucentGroups[2].first == 5);
+    CHECK(ordered.translucentGroups[2].count == 1);
 }

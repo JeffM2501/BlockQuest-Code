@@ -617,6 +617,12 @@ struct Builder
             }
         }
         out.nodes.push_back(n);
+        if (reg.emissive(v.material()))
+        {
+            const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                static_cast<float>(in.coord.z * kChunkSize));
+            out.lights.push_back({origin + glm::vec3(c) + glm::vec3(0.5f, 0.5f, 0.5f), v.material()});
+        }
     }
 
     void cells()
@@ -627,6 +633,15 @@ struct Builder
                 {
                     const Voxel v = in.at(x, y, z);
                     if (v.isEmpty()) continue;
+                    if (reg.hasParticles(v.material()))
+                    {
+                        const BlockDef& def = reg.def(v.material());
+                        const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                            static_cast<float>(in.coord.z * kChunkSize));
+                        const glm::vec3 pos = origin + glm::vec3(static_cast<float>(x) + 0.5f + def.particles->offset[0],
+                            static_cast<float>(y) + def.particles->offset[1], static_cast<float>(z) + 0.5f + def.particles->offset[2]);
+                        out.particles.push_back({pos, v.material()});
+                    }
                     const BlockRender r = reg.render(v.material());
                     if (r == BlockRender::Post)
                     {

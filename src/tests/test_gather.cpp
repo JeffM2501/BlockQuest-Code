@@ -295,6 +295,54 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
         server.world().setVoxel(mine.x, mine.y, mine.z, Voxel::air());
     }
 
+    // ---- door: 2-block-tall model block; E on either half opens/closes both, keeps orientation,
+    // and won't close on someone standing in the doorway.
+    const glm::ivec3 doorBot{fx + 2, fy, fz + 2};
+    const glm::ivec3 doorTop{fx + 2, fy + 1, fz + 2};
+    REQUIRE(server.debugSetVoxel(sim::GameServer::kOverworld, doorBot, Voxel::make(*reg.find("door"), VoxelShape::Full, HeightLevel::Full, Orientation::East)));
+    REQUIRE(server.debugSetVoxel(sim::GameServer::kOverworld, doorTop, Voxel::make(*reg.find("door_top"), VoxelShape::Full, HeightLevel::Full, Orientation::East)));
+    pumpUntil(0.5, []
+    {
+        return false;
+    });
+    CHECK(reg.solid(at(doorBot).material()));
+    CHECK(reg.solid(at(doorTop).material()));
+    CHECK(reg.def(*reg.find("door")).render == BlockRender::Model);
+    CHECK(reg.def(*reg.find("door")).model == "props/door");
+    CHECK(reg.def(*reg.find("door_open")).model == "props/door_open");
+    r = act(a, net::ActionKind::UseBlock, {doorBot.x, doorBot.y, doorBot.z});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(reg.def(at(doorBot).material()).name == "door_open");
+    CHECK(reg.def(at(doorTop).material()).name == "door_top_open");
+    REQUIRE(pumpUntil(2.0, [&]
+    { return sawUpdate(a, doorBot, "door_open") && sawUpdate(a, doorTop, "door_top_open"); }));
+    CHECK_FALSE(reg.solid(at(doorBot).material()));
+    CHECK_FALSE(reg.solid(at(doorTop).material()));
+    CHECK(at(doorBot).orientation() == Orientation::East);
+    CHECK(at(doorTop).orientation() == Orientation::East);
+    r = act(a, net::ActionKind::UseBlock, {doorTop.x, doorTop.y, doorTop.z});
+    CHECK_MESSAGE(r.ok, r.message);
+    REQUIRE(pumpUntil(2.0, [&]
+    { return sawUpdate(a, doorBot, "door") && sawUpdate(a, doorTop, "door_top"); }));
+    CHECK(reg.solid(at(doorBot).material()));
+    CHECK(reg.solid(at(doorTop).material()));
+    CHECK(at(doorBot).orientation() == Orientation::East);
+    CHECK(at(doorTop).orientation() == Orientation::East);
+    {
+        const glm::vec3 feet = a.position();
+        const glm::ivec3 mine{static_cast<i32>(std::floor(feet.x)), static_cast<i32>(std::floor(feet.y + 0.1f)), static_cast<i32>(std::floor(feet.z))};
+        const glm::ivec3 mineTop{mine.x, mine.y + 1, mine.z};
+        set(mine, "door_open");
+        set(mineTop, "door_top_open");
+        r = act(a, net::ActionKind::UseBlock, {mineTop.x, mineTop.y, mineTop.z});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Someone is in the way");
+        CHECK(at(mine).material() == *reg.find("door_open"));
+        CHECK(at(mineTop).material() == *reg.find("door_top_open"));
+        server.world().setVoxel(mine.x, mine.y, mine.z, Voxel::air());
+        server.world().setVoxel(mineTop.x, mineTop.y, mineTop.z, Voxel::air());
+    }
+
     // ---- props: place the starter workbench on solid ground, pickup rules.
     const int wbSlot = [&]
     {

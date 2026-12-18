@@ -30,18 +30,19 @@ class Atlas;
 namespace bq::editor
 {
 
-// Model face textures (assets/textures/models/*.png), shared by the tabs that draw models. The
-// Model tab's pixel painter edits `images` in place; the app re-packs and uploads the atlas
-// whenever `dirty` is set.
+// Model face textures (assets/textures/models/*.png and assets/textures/blocks/*.png prefixed
+// "blocks/"), shared by the tabs that draw models. The Model tab's pixel painter edits `images`
+// in place; the app re-packs and uploads the atlas whenever `dirty` is set.
 struct EditorTextures
 {
     std::filesystem::path folder;
-    std::map<std::string, TileImage> images; // by id (path under the folder, no extension)
+    std::filesystem::path blocksFolder;
+    std::map<std::string, TileImage> images; // by id (path under the folder, no extension; blocks prefixed "blocks/")
     std::set<std::string> unsaved;           // painted or new since the last save
     model::ModelAtlas atlas;
     bool dirty = true;
 
-    void load(const std::filesystem::path& dir); // reads every PNG under `dir`
+    void load(const std::filesystem::path& dir, const std::filesystem::path& blocksDir = {}); // reads every PNG under `dir` (and `blocksDir`)
     void rebuild();                              // packs `images` into `atlas`
     std::string save(const std::string& id);     // writes the PNG; error, empty on success
 };
@@ -105,12 +106,19 @@ public:
     virtual const ui::Atlas* uiAtlas() const { return nullptr; }
     // Models face -Z: their tabs open looking at the front rather than the camera's default.
     virtual bool frontView() const { return false; }
+    // True when the tool manages its own viewport cameras/grid (e.g. Model tab's quad viewport).
+    virtual bool handlesCamera() const { return false; }
     // A box to frame with F, or false when there is nothing to look at.
     virtual bool focusBounds(glm::vec3& lo, glm::vec3& hi) const
     {
         (void)lo;
         (void)hi;
         return false;
+    }
+    virtual void frameCamera(client::ViewCamera& cam)
+    {
+        glm::vec3 lo, hi;
+        if (focusBounds(lo, hi)) cam.frame(lo, hi);
     }
 
     // ---- New file (the Files panel's New button, docs/TOOLS_EDITOR.md)

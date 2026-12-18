@@ -43,25 +43,28 @@ struct PrimitiveMesh
 // Box: six quads. Wedge: a ramp, full height at -Z, nothing at +Z (the slope counts as +Y).
 // Cylinder: along y, `segments` sides. Sphere: `segments` around, segments / 2 rings. Plane: a
 // 1 x 1 quad in xz, both sides (+Y front, -Y back) with matching UVs so alpha-cutout textures line
-// up on both sides. Curved surfaces use the face their normal points at most.
+// up on both sides. TriPyramid: 3-sided pyramid (radius 0.5, height 1). Pyramid: 4-sided pyramid
+// (1 x 1 x 1). HalfCylinder: half of a cylinder along y (-Z side, flat +Z cut), `segments` sides.
+// Curved surfaces use the face their normal points at most.
 PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments);
 u32 dominantFace(const glm::vec3& n);
 // The texture axes of a face seen from outside: u to the right, v down. Top: north is up.
 void faceAxes(u32 face, glm::vec3& right, glm::vec3& down);
-// Which meshes differ: cylinders and spheres by segment count.
+// Which meshes differ: cylinders, spheres and half-cylinders by segment count.
 inline u16 meshKey(Primitive p, u8 segments)
 {
-    const bool round = p == Primitive::Cylinder || p == Primitive::Sphere;
+    const bool round = p == Primitive::Cylinder || p == Primitive::Sphere || p == Primitive::HalfCylinder;
     return static_cast<u16>((static_cast<u16>(p) << 8) | (round ? segments : 0));
 }
 
 // ---- face textures ------------------------------------------------------------------------------
 
-inline constexpr i32 kModelTexMax = 32;    // texture size (16 x 16 textures are doubled)
+inline constexpr i32 kModelTexMax = 64;    // texture size (16 x 16 and 32 x 32 textures are scaled up)
 inline constexpr i32 kModelTexGutter = 2;  // extruded edge around each slot
 inline constexpr i32 kModelTexSlot = kModelTexMax + 2 * kModelTexGutter;
 
-// Every PNG under assets:/textures/models packed into one RGBA atlas (sRGB, no mips: pixel art).
+// Every PNG under assets:/textures/models and assets:/textures/blocks (prefixed "blocks/") packed
+// into one RGBA atlas (sRGB, no mips: pixel art).
 struct ModelAtlas
 {
     i32 size = 0;
@@ -70,7 +73,7 @@ struct ModelAtlas
     std::vector<std::string> warnings;
 };
 
-// Images must be 16 x 16 or 32 x 32; others are skipped with a warning. Sorted by id.
+// Images must be 16 x 16, 32 x 32 or 64 x 64; others are skipped with a warning. Sorted by id.
 std::optional<ModelAtlas> packModelTextures(std::vector<TileImage> images, i32 maxSize, std::string* error = nullptr);
 std::optional<ModelAtlas> buildModelAtlas(const vfs::Vfs& vfs, i32 maxSize, std::string* error = nullptr);
 
@@ -131,5 +134,26 @@ void appendModel(ModelDrawList& out, const Model& m, const std::vector<glm::mat4
     const std::array<u32, kMaterialSlotCount>& slotColors, const ModelAtlas* atlas, u32 tint = 0xFFFFFFFFu,
     std::span<const u8> only = {}, // non-empty: only nodes whose entry is set (first-person arms)
     std::span<const FaceOverride> overrides = {});
+
+struct OrderedModelGroup
+{
+    u16 mesh = 0;
+    u32 first = 0;
+    u32 count = 0;
+};
+
+struct OrderedModelDraws
+{
+    std::vector<u32> order; // indices into the input draws: opaque (by mesh), then translucent (back-to-front)
+    std::vector<OrderedModelGroup> opaqueGroups;
+    std::vector<OrderedModelGroup> translucentGroups;
+};
+
+// True when any face of the primitive has alpha < 255.
+bool isTranslucentDraw(const ModelDraw& d);
+
+// Splits draws (up to maxInstances) into opaque batches (sorted by mesh) followed by translucent
+// draws sorted back-to-front from `cameraPos`, with contiguous same-mesh runs grouped.
+OrderedModelDraws orderModelDraws(std::span<const ModelDraw> draws, size_t maxInstances, const glm::vec3& cameraPos);
 
 } // namespace bq::model

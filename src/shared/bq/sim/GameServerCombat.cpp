@@ -139,6 +139,55 @@ net::NetId GameServer::spawnCreatureAt(Realm& r, const CreatureDef& def, const g
     return id;
 }
 
+std::optional<glm::vec3> GameServer::findClearSpawnSpot(const Realm& r, const glm::vec3& desired, const glm::vec3& anchor,
+    const CharacterParams& params) const
+{
+    const VoxelCollision collision(*r.world, &m_content.blockRegistry);
+    const DungeonLayout* layout = r.dungeonGen ? &r.dungeonGen->layout() : nullptr;
+
+    auto trySpot = [&](const glm::vec3& p, bool requireFloor) -> bool
+    {
+        if (!r.world->columnReadyAt(p.x, p.z)) return false;
+        if (layout && layout->roomAt(p) < 0) return false;
+        if (collision.overlapsSolid(characterBox(p, params))) return false;
+        if (requireFloor && !collision.groundHeightAt(p.x, p.z, p.y + 0.25f, 3.0f)) return false;
+        return true;
+    };
+
+    auto search = [&](bool requireFloor) -> std::optional<glm::vec3>
+    {
+        for (float dy : {0.0f, 1.0f})
+        {
+            const glm::vec3 p = desired + glm::vec3(0.0f, dy, 0.0f);
+            if (trySpot(p, requireFloor)) return p;
+        }
+        if (glm::length(desired - anchor) > 0.05f)
+        {
+            for (float t : {0.75f, 0.5f, 0.25f, 0.0f})
+                for (float dy : {0.0f, 1.0f})
+                {
+                    const glm::vec3 p = glm::mix(anchor, desired, t) + glm::vec3(0.0f, dy, 0.0f);
+                    if (trySpot(p, requireFloor)) return p;
+                }
+        }
+        for (float radius : {0.75f, 1.5f, 2.25f, 3.0f})
+            for (int k = 0; k < 8; ++k)
+            {
+                const float a = static_cast<float>(k) * static_cast<float>(kPi * 0.25);
+                const glm::vec3 offset(std::cos(a) * radius, 0.0f, std::sin(a) * radius);
+                for (float dy : {0.0f, 1.0f, -1.0f})
+                {
+                    const glm::vec3 p = anchor + offset + glm::vec3(0.0f, dy, 0.0f);
+                    if (trySpot(p, requireFloor)) return p;
+                }
+            }
+        return std::nullopt;
+    };
+
+    if (auto spot = search(true)) return spot;
+    return search(false);
+}
+
 // ---- stats ------------------------------------------------------------------------------------
 
 void GameServer::refreshCombatStats(Combatant& c, Player* p)
@@ -631,8 +680,25 @@ void GameServer::tickCombat(double now, u32 tick)
                 sp.position.x = dry.x;
                 sp.position.z = dry.y;
             }
-            const float y = sp.fixedY ? sp.position.y : r->source->surfaceHeight(floorToInt(sp.position.x), floorToInt(sp.position.z)) + 1.0f;
-            sp.current = spawnCreatureAt(*r, *sp.def, {sp.position.x, y, sp.position.z}, sp.yaw, static_cast<int>(i));
+            glm::vec3 spawnPos = sp.position;
+            if (sp.fixedY)
+            {
+                CharacterParams params = m_simCfg.params;
+                params.halfWidth = sp.def->size.x * 0.5f;
+                params.height = sp.def->size.y;
+                const glm::vec3 anchor = sp.hasAnchor ? sp.anchor : sp.position;
+                if (const auto clear = findClearSpawnSpot(*r, sp.position, anchor, params))
+                {
+                    spawnPos = *clear;
+                    sp.position = spawnPos;
+                }
+                else if (r->dungeonGen && sp.hasAnchor && !r->world->columnReadyAt(sp.anchor.x, sp.anchor.z))
+                {
+                    continue;
+                }
+            }
+            const float y = sp.fixedY ? spawnPos.y : r->source->surfaceHeight(floorToInt(spawnPos.x), floorToInt(spawnPos.z)) + 1.0f;
+            sp.current = spawnCreatureAt(*r, *sp.def, {spawnPos.x, y, spawnPos.z}, sp.yaw, static_cast<int>(i));
             if (Creature* cr = m_reg.try_get<Creature>(entityOf(sp.current)))
             {
                 cr->group = sp.group;
@@ -761,6 +827,8 @@ void GameServer::addMarkerSpawners(Realm& r, const SpawnTableDef& table, const g
         const float a = static_cast<float>(i) * 2.39996f, d = i == 0 ? 0.0f : static_cast<float>(table.spread);
         sp.position = pos + glm::vec3(std::cos(a) * d, 0.0f, std::sin(a) * d);
         sp.fixedY = true;
+        sp.anchor = pos;
+        sp.hasAnchor = true;
         sp.yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
         sp.group = group;
         sp.respawnSeconds = table.respawnSeconds;

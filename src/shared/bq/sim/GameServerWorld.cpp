@@ -383,15 +383,45 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             const Voxel v = world.voxelAt(cell.x, cell.y, cell.z);
             const BlockDef& def = blocks.def(v.material());
             if (!v.isEmpty() && def.toggle)
-            { // a gate: swap it, and (if it reverts) set the timer that swaps it back
-                const auto to = blocks.find(def.toggle->to);
-                if (!to) return fail(a, "Nothing to use there");
-                const Voxel toV = Voxel::make(*to, v.shape(), v.height(), v.orientation());
-                if (blocks.solid(*to) && cellOccupied(realm.id, cell)) return fail(a, "Someone is in the way");
-                std::erase_if(realm.timers, [&](const Timer& t)
-                { return t.cell == cell; }); // an older revert
-                editVoxel(realm, cell, toV);
-                if (def.toggle->revertSeconds > 0.0f) realm.timers.push_back({cell, toV, v, m_now + def.toggle->revertSeconds * m_cfg.timerScale});
+            { // a gate or door: swap it (and its paired half, for two-cell doors), and set any revert timer
+                struct ToggleTarget
+                {
+                    glm::ivec3 cell;
+                    Voxel from;
+                    Voxel to;
+                    float revertSeconds = 0.0f;
+                };
+                auto makeTarget = [&](glm::ivec3 c, const Voxel& fv, const BlockDef& fd) -> std::optional<ToggleTarget>
+                {
+                    if (fv.isEmpty() || !fd.toggle) return std::nullopt;
+                    const auto toId = blocks.find(fd.toggle->to);
+                    if (!toId) return std::nullopt;
+                    return ToggleTarget{c, fv, Voxel::make(*toId, fv.shape(), fv.height(), fv.orientation()), fd.toggle->revertSeconds};
+                };
+                auto primary = makeTarget(cell, v, def);
+                if (!primary) return fail(a, "Nothing to use there");
+                std::vector<ToggleTarget> targets{*primary};
+                const int pairDy = (def.name == "door" || def.name == "door_open") ? 1 :
+                    (def.name == "door_top" || def.name == "door_top_open") ? -1 : 0;
+                if (pairDy != 0)
+                {
+                    const glm::ivec3 otherCell = cell + glm::ivec3(0, pairDy, 0);
+                    const Voxel ov = world.voxelAt(otherCell.x, otherCell.y, otherCell.z);
+                    const BlockDef& odef = blocks.def(ov.material());
+                    const bool matches = pairDy > 0 ? (odef.name == "door_top" || odef.name == "door_top_open") :
+                                                      (odef.name == "door" || odef.name == "door_open");
+                    if (matches)
+                        if (auto paired = makeTarget(otherCell, ov, odef)) targets.push_back(*paired);
+                }
+                for (const auto& t : targets)
+                    if (blocks.solid(t.to.material()) && cellOccupied(realm.id, t.cell)) return fail(a, "Someone is in the way");
+                for (const auto& t : targets)
+                {
+                    std::erase_if(realm.timers, [&](const Timer& tm)
+                    { return tm.cell == t.cell; }); // an older revert
+                    editVoxel(realm, t.cell, t.to);
+                    if (t.revertSeconds > 0.0f) realm.timers.push_back({t.cell, t.to, t.from, m_now + t.revertSeconds * m_cfg.timerScale});
+                }
                 return done(a);
             }
             if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");

@@ -7,6 +7,7 @@
 #include "bq/edit/ModelDocument.h"
 #include "bq/model/ModelDraw.h"
 
+#include <array>
 #include <map>
 #include <string>
 #include <unordered_map>
@@ -33,6 +34,8 @@ public:
     void applyOptions(const CommandLine& cli) override;
     bool focusBounds(glm::vec3& lo, glm::vec3& hi) const override;
     bool frontView() const override { return true; }
+    bool handlesCamera() const override { return m_quadView; }
+    void frameCamera(client::ViewCamera& cam) override;
 
     // The node a ray hits first (its primitive's box), or -1.
     i32 pickNode(glm::vec3 origin, glm::vec3 dir) const;
@@ -42,6 +45,27 @@ public:
     bool pivotMode = false;  // the gizmo moves the node's pivot, leaving its shape in place
 
 private:
+    enum class QuadKind
+    {
+        Top,
+        Perspective,
+        Front,
+        Side
+    };
+    struct QuadSlot
+    {
+        QuadKind kind = QuadKind::Perspective;
+        const char* title = "";
+        glm::vec4 rect{0.0f};
+    };
+
+    void initOrthoCameras();
+    void toggleQuadView();
+    std::array<QuadSlot, 4> quadSlots(const EditorContext& ctx) const;
+    client::ViewCamera* quadCamera(EditorContext& ctx, int q);
+    int quadAt(const std::array<QuadSlot, 4>& slots, glm::vec2 pos) const;
+    void drawQuadGrid(const EditorContext& subCtx, QuadKind kind) const;
+    void drawViewportScene(EditorContext& ctx, const std::vector<glm::mat4>& mats, int gizmoId, bool& boundsActive, bool& gizmoHovered, bool& gizmoActive);
     void drawViewportToolbar(EditorContext& ctx);
     void drawOutliner(EditorContext& ctx);
     void drawTreeNode(EditorContext& ctx, const std::vector<std::vector<i32>>& children, i32 i, bool& mutated);
@@ -130,6 +154,16 @@ private:
     bool m_openViewportCtx = false;
     i32 m_ctxNode = -1;
 
+    // Quad viewport mode (Top, Perspective, Front, Side).
+    bool m_quadView = false;
+    bool m_orthoInit = false;
+    client::ViewCamera m_orthoTop;
+    client::ViewCamera m_orthoFront;
+    client::ViewCamera m_orthoSide;
+    int m_activeQuad = 1; // 0=Top, 1=Perspective, 2=Front, 3=Side
+    int m_dragQuad = -1;
+    int m_ctxQuad = -1;
+
     // Pixel painter.
     std::string m_paintId;
     u32 m_paintColor = 0xC0A080FFu;
@@ -141,6 +175,7 @@ private:
     int m_newTexSize = 32;
     bool m_newTexTransparent = true;
     char m_texFilter[48] = {};
+    char m_faceTexFilter[48] = {};
 };
 
 } // namespace bq::editor

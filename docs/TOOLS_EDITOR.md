@@ -1,13 +1,14 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation**, **VFX**, **Town**, **Quests**, **UI**, **Market** and **Vendors**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX**, **Town**, **Quests**, **Tables**, **UI**, **Market** and **Vendors**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
 - particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md));
 - town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md));
 - quests: `assets/data/quests/*.json` ([QUESTS.md](QUESTS.md));
+- data tables and configs: `assets/data/spawns/*.json` and other `assets/data/**/*.json` tables;
 - the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md));
 - the NPC market's basket: `assets/data/market/*.json`, and vendors: `assets/data/vendors/*.json`
   ([SOCIAL.md](SOCIAL.md#the-npc-market)).
@@ -71,7 +72,7 @@ beside Layers). The 3D view is centred in the space the
 panels leave free; the UI and Quests tabs draw their previews there instead.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
-  click to open.
+  click to open; right-click for **Open** and **Duplicate...**.
 - Each tab adds its own panels (summary, outliner, properties, problems, ...).
 - **Status bar** at the bottom: the last message (saved, opened, errors).
 
@@ -107,8 +108,12 @@ panels leave free; the UI and Quests tabs draw their previews there instead.
   | VFX | `vfx/<name>.json` with one effect | the effect, `vfx.<name>` | none: effect ids are global, a copy would repeat them all |
   | Town | `data/towns/types/<name>.town.json` | its `id`, and a `name` from it (`river_town`: River Town) | any town type |
   | Quests | `data/quests/<name>.json` with one quest | the quest's `id`, and a `name` from it (`cellar_rats`: Cellar Rats) | none: quest ids are global, a copy would repeat them all |
+  | Tables | `data/<name>.json` with one spawn table | the first row's `id` | none |
   | UI | `ui/screens/<name>.json` in the open UI (other unsaved screens stay as they are) | the screen's `name` and root id | any screen |
 
+- **Duplicate...** (File menu for the open file, or right-click a file in **Files**) opens the same
+  dialog pre-filled from that file (`<name>_copy`), creates the copy on disk, and opens it for
+  editing.
 - **New untitled** (File menu) makes a document with no file yet; the first **Save** asks for a path
   inside the tab's folder.
 - **Recent files** (File menu) are kept in `cache/editor/recent.txt`.

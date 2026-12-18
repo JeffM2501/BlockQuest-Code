@@ -31,6 +31,7 @@ public:
     // Its side faces can be climbed (docs/CLIMBING.md).
     bool climbable(MaterialId id) const { return solid(id) && m_defs[id].climbable; }
     bool emissive(MaterialId id) const { return id < m_defs.size() && m_defs[id].light.has_value(); }
+    bool hasParticles(MaterialId id) const { return id < m_defs.size() && m_defs[id].particles.has_value(); }
     // A gather node with a model drawn on its exposed faces (ore pieces; GatherDef::model).
     bool nodeModel(MaterialId id) const { return id < m_defs.size() && m_defs[id].gather && !m_defs[id].gather->model.empty(); }
     // Liquid (water): not solid, drawn translucent; the voxel shape holds the level.

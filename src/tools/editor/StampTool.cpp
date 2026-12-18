@@ -181,6 +181,7 @@ void drawTownPart(const GameContent& content, edit::StampDocument& doc, StampMet
 void StampScene::forget()
 {
     m_chunks.clear();
+    m_particles.clear();
     m_modelBlocks.clear();
     m_valid = false;
 }
@@ -198,6 +199,8 @@ void StampScene::mesh(const VoxelSampler& sampler, ChunkCoord c, client::Rendere
     r.uploadMesh(c, m);
     if (m.empty()) m_chunks.erase(c);
     else m_chunks[c] = m.lights;
+    if (m.particles.empty()) m_particles.erase(c);
+    else m_particles[c] = m.particles;
     std::vector<MeshNode> blocksHere;
     for (const auto& n : m.nodes)
         if (n.modelBlock) blocksHere.push_back(n);
@@ -663,6 +666,7 @@ void StampTool::shortcuts(EditorContext& ctx)
 void StampTool::drawViewport(EditorContext& ctx)
 {
     shortcuts(ctx);
+    drawViewportToolbar(ctx);
     const auto& s = doc.state();
     const glm::ivec3 size = doc.size();
 
@@ -814,7 +818,6 @@ void StampTool::drawViewport(EditorContext& ctx)
     // 3D Transform Gizmo & direct picking when in Decor or VFX mode.
     if (mode == StampMode::Decor || mode == StampMode::Vfx)
     {
-        drawDecorGizmoBar(ctx);
         bool gizmoConsumed = false;
         if (ctx.gizmo && !pasting)
         {
@@ -1221,6 +1224,21 @@ void StampTool::refreshVfxPreview(EditorContext& ctx)
         if (!usedSocket) pos = glm::vec3(world * glm::vec4(d.vfxOffset, 1.0f));
         spawn(d.vfx, pos, wyaw, d.tint, wscale);
     }
+    if (content)
+    {
+        for (const auto& [_, list] : m_scene.particles())
+        {
+            for (const MeshParticle& p : list)
+            {
+                const BlockDef& def = content->blockRegistry.def(p.material);
+                if (!def.particles) continue;
+                const vfx::EffectDef* fx = m_vfxDefs->effect(def.particles->effect);
+                if (!fx) continue;
+                const glm::vec3 tint = def.light ? glm::vec3(def.light->color[0], def.light->color[1], def.light->color[2]) : glm::vec3(1.0f);
+                m_vfx.play(*fx, {.pos = p.position, .tint = tint});
+            }
+        }
+    }
 }
 
 // ---- panels ------------------------------------------------------------------------------------
@@ -1228,8 +1246,6 @@ void StampTool::refreshVfxPreview(EditorContext& ctx)
 void StampTool::drawPanels(EditorContext& ctx)
 {
     cutLayer = std::clamp(cutLayer, 0, std::max(0, doc.size().y - 1));
-    drawToolbar(ctx);
-    drawBlocks(ctx);
     drawLayers(ctx);
     drawRegion(ctx);
     drawSettings(ctx);
@@ -1240,120 +1256,425 @@ void StampTool::drawPanels(EditorContext& ctx)
     drawPreview(ctx);
 }
 
-void StampTool::drawToolbar(EditorContext&)
+namespace
 {
-    if (ImGui::Begin("Stamp Tools"))
+
+void drawStampModeIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, StampMode m, ImU32 col)
+{
+    const float cx = (p0.x + p1.x) * 0.5f;
+    const float cy = (p0.y + p1.y) * 0.5f;
+    const float r = (p1.x - p0.x) * 0.34f;
+    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+
+    switch (m)
     {
-        ImGui::BeginDisabled(m_previewOn);
-        constexpr std::array<std::pair<const char*, StampMode>, 10> modes = {{{"Place", StampMode::Place}, {"Erase", StampMode::Erase},
-            {"Paint", StampMode::Paint}, {"Pick", StampMode::Pick}, {"Select", StampMode::Select}, {"Marker", StampMode::Marker},
-            {"Door", StampMode::Door}, {"Anchor", StampMode::Anchor}, {"Decor", StampMode::Decor}, {"VFX", StampMode::Vfx}}};
-        for (size_t i = 0; i < modes.size(); ++i)
+        case StampMode::Place:
         {
-            if (i % 4 != 0) ImGui::SameLine();
-            const int key = i < 9 ? static_cast<int>(i + 1) : 0;
-            if (ImGui::RadioButton(std::format("{} ({})", modes[i].first, key).c_str(), mode == modes[i].second)) mode = modes[i].second;
+            const ImVec2 hex[6] = {pt(0.0f, -0.95f), pt(0.82f, -0.47f), pt(0.82f, 0.47f), pt(0.0f, 0.95f), pt(-0.82f, 0.47f), pt(-0.82f, -0.47f)};
+            dl->AddPolyline(hex, 6, col, ImDrawFlags_Closed, 1.5f);
+            const ImVec2 c = pt(0.0f, 0.0f);
+            dl->AddLine(c, hex[1], col, 1.4f);
+            dl->AddLine(c, hex[3], col, 1.4f);
+            dl->AddLine(c, hex[5], col, 1.4f);
+            break;
         }
-        ImGui::SeparatorText("Brush");
-        constexpr std::array<std::pair<const char*, StampBrush>, 5> brushes = {
-            {{"Voxel", StampBrush::Voxel}, {"Line", StampBrush::Line}, {"Box", StampBrush::Box}, {"Hollow box", StampBrush::HollowBox}, {"Flood (layer)", StampBrush::Flood}}};
-        for (size_t i = 0; i < brushes.size(); ++i)
+        case StampMode::Erase:
         {
-            if (i % 3 != 0) ImGui::SameLine();
-            if (ImGui::RadioButton(brushes[i].first, brush == brushes[i].second)) brush = brushes[i].second;
+            const ImVec2 body[4] = {pt(-0.75f, 0.25f), pt(0.15f, -0.70f), pt(0.80f, -0.05f), pt(-0.10f, 0.85f)};
+            dl->AddPolyline(body, 4, col, ImDrawFlags_Closed, 1.5f);
+            dl->AddLine(pt(-0.30f, -0.22f), pt(0.35f, 0.42f), col, 1.4f);
+            dl->AddLine(pt(-0.80f, 0.85f), pt(0.65f, 0.85f), col, 1.4f);
+            break;
         }
-        ImGui::EndDisabled();
-        ImGui::Separator();
-        switch (mode)
+        case StampMode::Paint:
         {
-            case StampMode::Place: ImGui::TextWrapped("Click to place. Line and box brushes: drag from corner to corner. R turns ramps and model blocks."); break;
-            case StampMode::Erase: ImGui::TextWrapped("Click a block to set it back to \"keep terrain\". Hold Ctrl and drag to erase a stroke."); break;
-            case StampMode::Paint: ImGui::TextWrapped("Changes the block of existing cells and keeps their shapes."); break;
-            case StampMode::Pick: ImGui::TextWrapped("Click a block to take its block, shape and orientation."); break;
-            case StampMode::Select: ImGui::TextWrapped("Drag a box. Ctrl+C / Ctrl+X / Ctrl+V, Delete, or the Region panel."); break;
-            case StampMode::Marker: ImGui::TextWrapped("Click to add a marker (Markers panel). Shift+click moves the selected one."); break;
-            case StampMode::Door: ImGui::TextWrapped("Dungeon rooms: click the bottom centre of a 3 x 3 opening; R sets the side it faces."); break;
-            case StampMode::Anchor: ImGui::TextWrapped("Click the cell that sits on the terrain surface."); break;
-            case StampMode::Decor: ImGui::TextWrapped("Click a prop to select & transform with the 3D Gizmo (Q/W/E/R). Shift+click places a new prop (clicking a prop parents onto it!). Drag in Outliner to reparent."); break;
-            case StampMode::Vfx: ImGui::TextWrapped("Click a VFX emitter to select & move with the 3D Gizmo (W/E). Shift+click places a new emitter (clicking a prop parents onto it!)."); break;
+            const ImVec2 head[4] = {pt(-0.05f, -0.30f), pt(0.55f, -0.90f), pt(0.90f, -0.55f), pt(0.30f, 0.05f)};
+            dl->AddConvexPolyFilled(head, 4, col);
+            dl->AddLine(pt(0.12f, -0.12f), pt(-0.72f, 0.72f), col, 2.4f);
+            dl->AddLine(pt(-0.15f, -0.38f), pt(0.38f, 0.15f), col, 1.4f);
+            break;
         }
-        if (m_pick.hit) ImGui::TextDisabled("cursor %d, %d, %d%s", m_pick.cell.x, m_pick.cell.y, m_pick.cell.z, m_pick.voxel ? "" : " (floor)");
+        case StampMode::Pick:
+        {
+            dl->AddLine(pt(-0.75f, 0.75f), pt(0.25f, -0.25f), col, 1.8f);
+            dl->AddLine(pt(0.05f, -0.45f), pt(0.45f, -0.05f), col, 1.8f);
+            dl->AddCircleFilled(pt(0.55f, -0.55f), r * 0.30f, col);
+            break;
+        }
+        case StampMode::Select:
+        {
+            const float o = 0.80f, l = 0.38f;
+            dl->AddLine(pt(-o, -o), pt(-o + l, -o), col, 1.6f);
+            dl->AddLine(pt(-o, -o), pt(-o, -o + l), col, 1.6f);
+            dl->AddLine(pt(o, -o), pt(o - l, -o), col, 1.6f);
+            dl->AddLine(pt(o, -o), pt(o, -o + l), col, 1.6f);
+            dl->AddLine(pt(o, o), pt(o - l, o), col, 1.6f);
+            dl->AddLine(pt(o, o), pt(o, o - l), col, 1.6f);
+            dl->AddLine(pt(-o, o), pt(-o + l, o), col, 1.6f);
+            dl->AddLine(pt(-o, o), pt(-o, o - l), col, 1.6f);
+            break;
+        }
+        case StampMode::Marker:
+        {
+            dl->AddCircle(pt(0.0f, -0.32f), r * 0.42f, col, 16, 1.6f);
+            const ImVec2 tip[3] = {pt(-0.36f, -0.10f), pt(0.0f, 0.90f), pt(0.36f, -0.10f)};
+            dl->AddPolyline(tip, 3, col, ImDrawFlags_None, 1.6f);
+            break;
+        }
+        case StampMode::Door:
+        {
+            const ImVec2 frame[4] = {pt(-0.58f, 0.88f), pt(-0.58f, -0.85f), pt(0.58f, -0.85f), pt(0.58f, 0.88f)};
+            dl->AddPolyline(frame, 4, col, ImDrawFlags_None, 1.6f);
+            dl->AddRect(pt(-0.36f, -0.62f), pt(0.36f, 0.88f), col, 0.0f, 0, 1.2f);
+            dl->AddCircleFilled(pt(0.18f, 0.12f), r * 0.12f, col);
+            break;
+        }
+        case StampMode::Anchor:
+        {
+            dl->AddCircle(pt(0.0f, -0.62f), r * 0.22f, col, 12, 1.5f);
+            dl->AddLine(pt(0.0f, -0.40f), pt(0.0f, 0.78f), col, 1.6f);
+            dl->AddLine(pt(-0.46f, -0.18f), pt(0.46f, -0.18f), col, 1.6f);
+            const ImVec2 arc[3] = {pt(-0.72f, 0.24f), pt(0.0f, 0.82f), pt(0.72f, 0.24f)};
+            dl->AddPolyline(arc, 3, col, ImDrawFlags_None, 1.6f);
+            break;
+        }
+        case StampMode::Decor:
+        {
+            const ImVec2 top[3] = {pt(0.0f, -0.92f), pt(0.55f, -0.12f), pt(-0.55f, -0.12f)};
+            const ImVec2 bot[3] = {pt(0.0f, -0.45f), pt(0.78f, 0.45f), pt(-0.78f, 0.45f)};
+            dl->AddTriangleFilled(top[0], top[1], top[2], col);
+            dl->AddTriangleFilled(bot[0], bot[1], bot[2], col);
+            dl->AddRectFilled(pt(-0.16f, 0.45f), pt(0.16f, 0.88f), col);
+            break;
+        }
+        case StampMode::Vfx:
+        {
+            const ImVec2 star[8] = {pt(0.0f, -0.92f), pt(0.22f, -0.22f), pt(0.92f, 0.0f), pt(0.22f, 0.22f), pt(0.0f, 0.92f),
+                pt(-0.22f, 0.22f), pt(-0.92f, 0.0f), pt(-0.22f, -0.22f)};
+            dl->AddPolyline(star, 8, col, ImDrawFlags_Closed, 1.5f);
+            dl->AddCircleFilled(pt(0.62f, -0.62f), r * 0.14f, col);
+            break;
+        }
     }
-    ImGui::End();
 }
 
-void StampTool::drawBlocks(EditorContext&)
+void drawStampBrushIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, StampBrush b, ImU32 col)
 {
-    if (ImGui::Begin("Blocks"))
+    const float cx = (p0.x + p1.x) * 0.5f;
+    const float cy = (p0.y + p1.y) * 0.5f;
+    const float r = (p1.x - p0.x) * 0.34f;
+    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+
+    switch (b)
     {
-        if (ImGui::RadioButton("Block", inkKind == StampInk::Block)) inkKind = StampInk::Block;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Air (carve)", inkKind == StampInk::Air)) inkKind = StampInk::Air;
-        ImGui::SameLine();
-        if (ImGui::RadioButton("Keep terrain", inkKind == StampInk::Keep)) inkKind = StampInk::Keep;
-
-        const auto& def = content->blockRegistry.def(block);
-        ImGui::SeparatorText("Shape");
-        const bool cube = def.render == BlockRender::Cube;
-        auto shapeButton = [&](const char* name, VoxelShape s, bool allowed)
+        case StampBrush::Voxel: dl->AddRectFilled(pt(-0.45f, -0.45f), pt(0.45f, 0.45f), col, 1.5f); break;
+        case StampBrush::Line:
+            dl->AddLine(pt(-0.68f, 0.68f), pt(0.68f, -0.68f), col, 1.8f);
+            dl->AddCircleFilled(pt(-0.68f, 0.68f), r * 0.20f, col);
+            dl->AddCircleFilled(pt(0.68f, -0.68f), r * 0.20f, col);
+            break;
+        case StampBrush::Box: dl->AddRectFilled(pt(-0.74f, -0.62f), pt(0.74f, 0.62f), col, 1.5f); break;
+        case StampBrush::HollowBox:
+            dl->AddRect(pt(-0.74f, -0.62f), pt(0.74f, 0.62f), col, 1.0f, 0, 1.8f);
+            dl->AddRect(pt(-0.34f, -0.26f), pt(0.34f, 0.26f), col, 0.0f, 0, 1.2f);
+            break;
+        case StampBrush::Flood:
         {
-            ImGui::BeginDisabled(!allowed);
-            if (ImGui::RadioButton(name, shape == s)) shape = s;
-            ImGui::EndDisabled();
+            const ImVec2 bucket[4] = {pt(-0.75f, 0.05f), pt(-0.05f, -0.65f), pt(0.55f, -0.05f), pt(-0.15f, 0.65f)};
+            dl->AddPolyline(bucket, 4, col, ImDrawFlags_Closed, 1.5f);
+            dl->AddCircleFilled(pt(0.62f, 0.55f), r * 0.22f, col);
+            break;
+        }
+    }
+}
+
+void drawShapeIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, VoxelShape s, ImU32 col)
+{
+    const float cx = (p0.x + p1.x) * 0.5f;
+    const float cy = (p0.y + p1.y) * 0.5f;
+    const float r = (p1.x - p0.x) * 0.34f;
+    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+
+    switch (s)
+    {
+        case VoxelShape::Full: dl->AddRectFilled(pt(-0.70f, -0.70f), pt(0.70f, 0.70f), col, 1.0f); break;
+        case VoxelShape::Partial:
+            dl->AddRect(pt(-0.70f, -0.70f), pt(0.70f, 0.70f), (col & 0x00FFFFFF) | 0x55000000, 1.0f, 0, 1.0f);
+            dl->AddRectFilled(pt(-0.70f, 0.05f), pt(0.70f, 0.70f), col, 1.0f);
+            break;
+        case VoxelShape::Ramp: dl->AddTriangleFilled(pt(-0.72f, 0.70f), pt(0.72f, 0.70f), pt(0.72f, -0.70f), col); break;
+        case VoxelShape::InnerCorner:
+        {
+            const ImVec2 p[6] = {pt(-0.72f, -0.72f), pt(0.0f, -0.72f), pt(0.0f, 0.0f), pt(0.72f, 0.0f), pt(0.72f, 0.72f), pt(-0.72f, 0.72f)};
+            dl->AddPolyline(p, 6, col, ImDrawFlags_Closed, 1.6f);
+            dl->AddRectFilled(pt(-0.72f, 0.0f), pt(0.72f, 0.72f), col);
+            dl->AddRectFilled(pt(-0.72f, -0.72f), pt(0.0f, 0.0f), col);
+            break;
+        }
+        case VoxelShape::OuterCorner: dl->AddTriangleFilled(pt(-0.72f, 0.72f), pt(0.72f, 0.72f), pt(0.0f, -0.55f), col); break;
+    }
+}
+
+bool iconButton(const char* id, float size, bool active, bool disabled, const char* tooltip, const std::function<void(ImDrawList*, ImVec2, ImVec2, ImU32)>& drawIcon)
+{
+    if (active)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.50f, 0.84f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.57f, 0.92f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.44f, 0.76f, 1.0f));
+    }
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.30f, 0.36f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.26f, 0.32f, 1.0f));
+    }
+    const bool pressed = ImGui::Button(id, ImVec2(size, size));
+    ImGui::PopStyleColor(3);
+    const ImVec2 p0 = ImGui::GetItemRectMin();
+    const ImVec2 p1 = ImGui::GetItemRectMax();
+    const ImU32 iconCol = disabled ? IM_COL32(235, 240, 248, 85) : IM_COL32(238, 243, 250, 245);
+    drawIcon(ImGui::GetWindowDrawList(), p0, p1, iconCol);
+    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tooltip);
+    return pressed;
+}
+
+bool pillButton(const char* label, bool active, const char* tooltip = nullptr)
+{
+    if (active)
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.24f, 0.50f, 0.84f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.30f, 0.57f, 0.92f, 1.0f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.20f, 0.44f, 0.76f, 1.0f));
+    }
+    else
+    {
+        ImGui::PushStyleColor(ImGuiCol_Button, ImVec4(0.18f, 0.20f, 0.24f, 0.90f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.26f, 0.30f, 0.36f, 0.96f));
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.22f, 0.26f, 0.32f, 1.0f));
+    }
+    const bool pressed = ImGui::Button(label);
+    ImGui::PopStyleColor(3);
+    if (tooltip && ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort | ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s", tooltip);
+    return pressed;
+}
+
+} // namespace
+
+void StampTool::drawViewportToolbar(EditorContext& ctx)
+{
+    const glm::vec4 rect = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, ctx.view.size.x, ctx.view.size.y);
+    ImGui::SetNextWindowPos(ImVec2(rect.x + rect.z * 0.5f, rect.y + 10.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.86f);
+
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(6.0f, 4.0f));
+
+    float subY = rect.y + 52.0f;
+    if (ImGui::Begin("##stamp_viewport_toolbar", nullptr, flags))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        struct ModeDef
+        {
+            const char* name;
+            StampMode m;
+            const char* tip;
         };
-        shapeButton("Full", VoxelShape::Full, true);
-        ImGui::SameLine();
-        shapeButton("Partial", VoxelShape::Partial, cube && def.allowPartial);
-        ImGui::SameLine();
-        shapeButton("Ramp", VoxelShape::Ramp, cube && def.allowRamp);
-        shapeButton("Inner corner", VoxelShape::InnerCorner, cube && def.allowRamp);
-        ImGui::SameLine();
-        shapeButton("Outer corner", VoxelShape::OuterCorner, cube && def.allowRamp);
-        if (shape == VoxelShape::Partial)
+        constexpr std::array<ModeDef, 10> modes = {{
+            {"Place", StampMode::Place, "Place (1)\nClick to place. Line and box brushes: drag from corner to corner. R turns ramps and model blocks."},
+            {"Erase", StampMode::Erase, "Erase (2)\nClick a block to set it back to \"keep terrain\". Hold Ctrl and drag to erase a stroke."},
+            {"Paint", StampMode::Paint, "Paint (3)\nChanges the block of existing cells and keeps their shapes."},
+            {"Pick", StampMode::Pick, "Pick (4)\nClick a block to take its block, shape and orientation."},
+            {"Select", StampMode::Select, "Select (5)\nDrag a box. Ctrl+C / Ctrl+X / Ctrl+V, Delete, or the Region panel."},
+            {"Marker", StampMode::Marker, "Marker (6)\nClick to add a marker (Markers panel). Shift+click moves the selected one."},
+            {"Door", StampMode::Door, "Door (7)\nDungeon rooms: click the bottom centre of a 3 x 3 opening; R sets the side it faces."},
+            {"Anchor", StampMode::Anchor, "Anchor (8)\nClick the cell that sits on the terrain surface."},
+            {"Decor", StampMode::Decor, "Decor (9)\nClick a prop to select & transform with the 3D Gizmo (Q/W/E/R). Shift+click places a new prop."},
+            {"VFX", StampMode::Vfx, "VFX (0)\nClick a VFX emitter to select & move with the 3D Gizmo (W/E). Shift+click places a new emitter."},
+        }};
+        for (size_t i = 0; i < modes.size(); ++i)
         {
-            constexpr std::array<std::pair<const char*, HeightLevel>, 3> hs = {{{"25%", HeightLevel::Quarter}, {"50%", HeightLevel::Half}, {"75%", HeightLevel::ThreeQuarter}}};
-            for (size_t i = 0; i < hs.size(); ++i)
-            {
-                if (i) ImGui::SameLine();
-                if (ImGui::RadioButton(hs[i].first, height == hs[i].second)) height = hs[i].second;
-            }
+            if (i > 0) ImGui::SameLine();
+            const StampMode m = modes[i].m;
+            if (iconButton(std::format("##mode_{}", i).c_str(), 28.0f, mode == m, m_previewOn, modes[i].tip,
+                    [m](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawStampModeIcon(dl, p0, p1, m, col); }))
+                mode = m;
         }
-        if (isRampShape(shape) || def.render == BlockRender::Model)
-        {
-            ImGui::TextUnformatted("Faces (R):");
-            for (size_t i = 0; i < 4; ++i)
-            {
-                ImGui::SameLine();
-                if (ImGui::RadioButton(kOrientNames[i], orient == static_cast<Orientation>(i))) orient = static_cast<Orientation>(i);
-            }
-        }
-        if (inkKind == StampInk::Block && ink().shape() != shape) ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "%s only places full blocks", def.name.c_str());
 
-        ImGui::SeparatorText("Block");
-        ImGui::SetNextItemWidth(-1);
-        ImGui::InputTextWithHint("##filter", "filter", m_blockFilter, sizeof(m_blockFilter));
-        if (ImGui::BeginChild("##blocks", ImVec2(0, 0), ImGuiChildFlags_Borders))
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+
+        const bool usesBrush = mode == StampMode::Place || mode == StampMode::Erase || mode == StampMode::Paint;
+        ImGui::BeginDisabled(!usesBrush);
+        struct BrushDef
         {
-            for (const auto& b : content->blocks)
-            {
-                if (b.id == 0) continue;
-                if (m_blockFilter[0] && b.name.find(m_blockFilter) == std::string::npos) continue;
-                ImGui::PushID(b.id);
-                const u32 c = b.debugColor;
-                ImGui::ColorButton("##c", ImVec4(((c >> 24) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, 1.0f),
-                    ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14, 14));
-                ImGui::SameLine();
-                if (ImGui::Selectable(b.name.c_str(), inkKind == StampInk::Block && block == b.id))
-                {
-                    block = b.id;
-                    inkKind = StampInk::Block;
-                }
-                ImGui::PopID();
-            }
+            const char* name;
+            StampBrush b;
+            const char* tip;
+        };
+        constexpr std::array<BrushDef, 5> brushes = {{
+            {"Voxel", StampBrush::Voxel, "Voxel brush\nPlace or edit a single cell"},
+            {"Line", StampBrush::Line, "Line brush\nDrag a line between two cells"},
+            {"Box", StampBrush::Box, "Box brush\nDrag a solid box"},
+            {"HollowBox", StampBrush::HollowBox, "Hollow box brush\nDrag a hollow box"},
+            {"Flood", StampBrush::Flood, "Flood (layer) brush\nFill connected cells on the active layer"},
+        }};
+        for (size_t i = 0; i < brushes.size(); ++i)
+        {
+            if (i > 0) ImGui::SameLine();
+            const StampBrush b = brushes[i].b;
+            if (iconButton(std::format("##brush_{}", i).c_str(), 28.0f, brush == b, m_previewOn || !usesBrush, brushes[i].tip,
+                    [b](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawStampBrushIcon(dl, p0, p1, b, col); }))
+                brush = b;
         }
-        ImGui::EndChild();
+        ImGui::EndDisabled();
+        ImGui::EndDisabled();
+
+        subY = ImGui::GetWindowPos().y + ImGui::GetWindowSize().y + 6.0f;
     }
     ImGui::End();
+    ImGui::PopStyleVar(5);
+
+    if (!m_previewOn && !pasting)
+    {
+        if (mode == StampMode::Place || mode == StampMode::Paint) drawBlocksSubToolbar(ctx, subY);
+        else if (mode == StampMode::Decor || mode == StampMode::Vfx) drawDecorGizmoBar(ctx, subY);
+    }
+}
+
+void StampTool::drawBlocksSubToolbar(EditorContext& ctx, float topY)
+{
+    const glm::vec4 rect = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, ctx.view.size.x, ctx.view.size.y);
+    ImGui::SetNextWindowPos(ImVec2(rect.x + rect.z * 0.5f, topY), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.86f);
+
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
+
+    if (ImGui::Begin("##stamp_blocks_subtoolbar", nullptr, flags))
+    {
+        const auto& def = content->blockRegistry.def(block);
+        const u32 bc = def.debugColor;
+        const ImVec4 swatchCol(((bc >> 24) & 0xFF) / 255.0f, ((bc >> 16) & 0xFF) / 255.0f, ((bc >> 8) & 0xFF) / 255.0f, 1.0f);
+        ImGui::ColorButton("##cur_block_col", swatchCol, ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(18, 22));
+        ImGui::SameLine();
+        if (pillButton(std::format("{}##block_pick", def.name).c_str(), inkKind == StampInk::Block, "Choose block material"))
+        {
+            inkKind = StampInk::Block;
+            ImGui::OpenPopup("##stamp_block_picker");
+        }
+
+        if (ImGui::BeginPopup("##stamp_block_picker"))
+        {
+            ImGui::SetNextItemWidth(220.0f);
+            ImGui::InputTextWithHint("##filter", "Filter blocks...", m_blockFilter, sizeof(m_blockFilter));
+            if (ImGui::BeginChild("##blocks", ImVec2(240, 320), ImGuiChildFlags_Borders))
+            {
+                for (const auto& b : content->blocks)
+                {
+                    if (b.id == 0) continue;
+                    if (m_blockFilter[0] && b.name.find(m_blockFilter) == std::string::npos) continue;
+                    ImGui::PushID(b.id);
+                    const u32 c = b.debugColor;
+                    ImGui::ColorButton("##c",
+                        ImVec4(((c >> 24) & 0xFF) / 255.0f, ((c >> 16) & 0xFF) / 255.0f, ((c >> 8) & 0xFF) / 255.0f, 1.0f),
+                        ImGuiColorEditFlags_NoTooltip | ImGuiColorEditFlags_NoDragDrop, ImVec2(14, 14));
+                    ImGui::SameLine();
+                    if (ImGui::Selectable(b.name.c_str(), inkKind == StampInk::Block && block == b.id))
+                    {
+                        block = b.id;
+                        inkKind = StampInk::Block;
+                        ImGui::CloseCurrentPopup();
+                    }
+                    ImGui::PopID();
+                }
+            }
+            ImGui::EndChild();
+            ImGui::EndPopup();
+        }
+
+        if (mode == StampMode::Place)
+        {
+            ImGui::SameLine();
+            if (pillButton("Air##ink_air", inkKind == StampInk::Air, "Carve empty air")) inkKind = StampInk::Air;
+            ImGui::SameLine();
+            if (pillButton("Keep##ink_keep", inkKind == StampInk::Keep, "Keep existing terrain")) inkKind = StampInk::Keep;
+
+            ImGui::SameLine();
+            ImGui::TextDisabled("|");
+            ImGui::SameLine();
+
+            const bool cube = def.render == BlockRender::Cube;
+            struct ShapeDef
+            {
+                VoxelShape s;
+                const char* tip;
+                bool allowed;
+            };
+            const std::array<ShapeDef, 5> shapes = {{
+                {VoxelShape::Full, "Full block", true},
+                {VoxelShape::Partial, "Partial height block", cube && def.allowPartial},
+                {VoxelShape::Ramp, "Ramp", cube && def.allowRamp},
+                {VoxelShape::InnerCorner, "Inner corner ramp", cube && def.allowRamp},
+                {VoxelShape::OuterCorner, "Outer corner ramp", cube && def.allowRamp},
+            }};
+            for (size_t i = 0; i < shapes.size(); ++i)
+            {
+                if (i > 0) ImGui::SameLine();
+                const auto& sh = shapes[i];
+                ImGui::BeginDisabled(!sh.allowed);
+                if (iconButton(std::format("##shape_{}", i).c_str(), 24.0f, shape == sh.s, !sh.allowed, sh.tip,
+                        [s = sh.s](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawShapeIcon(dl, p0, p1, s, col); }))
+                    shape = sh.s;
+                ImGui::EndDisabled();
+            }
+
+            if (shape == VoxelShape::Partial && cube && def.allowPartial)
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                constexpr std::array<std::pair<const char*, HeightLevel>, 3> hs = {{{"25%", HeightLevel::Quarter}, {"50%", HeightLevel::Half}, {"75%", HeightLevel::ThreeQuarter}}};
+                for (const auto& [lbl, h] : hs)
+                {
+                    ImGui::SameLine();
+                    if (pillButton(lbl, height == h, "Partial block height")) height = h;
+                }
+            }
+
+            if (isRampShape(shape) || def.render == BlockRender::Model)
+            {
+                ImGui::SameLine();
+                ImGui::TextDisabled("|");
+                for (size_t i = 0; i < 4; ++i)
+                {
+                    ImGui::SameLine();
+                    if (pillButton(kOrientNames[i], orient == static_cast<Orientation>(i), "Facing direction (R)"))
+                        orient = static_cast<Orientation>(i);
+                }
+            }
+
+            if (inkKind == StampInk::Block && ink().shape() != shape)
+            {
+                ImGui::SameLine();
+                ImGui::TextColored(ImVec4(1, 0.7f, 0.3f, 1), "(Full only)");
+            }
+        }
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(5);
 }
 
 void StampTool::drawLayers(EditorContext&)
@@ -1733,41 +2054,39 @@ void StampTool::drawMarkers(EditorContext&)
     ImGui::End();
 }
 
-void StampTool::drawDecorGizmoBar(EditorContext& ctx)
+void StampTool::drawDecorGizmoBar(EditorContext& ctx, float topY)
 {
     if (!ctx.gizmo) return;
-    const glm::vec4 r = ctx.view.rect;
-    ImGui::SetNextWindowPos(ImVec2(r.x + 12.0f, r.y + 12.0f), ImGuiCond_Always);
-    ImGui::SetNextWindowBgAlpha(0.82f);
-    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_AlwaysAutoResize |
+    const glm::vec4 r = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, ctx.view.size.x, ctx.view.size.y);
+    ImGui::SetNextWindowPos(ImVec2(r.x + r.z * 0.5f, topY), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.86f);
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
         ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoNav | ImGuiWindowFlags_NoDocking;
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(7.0f, 4.0f));
     if (ImGui::Begin("##StampDecorGizmoBar", nullptr, flags))
     {
         Gizmo& g = *ctx.gizmo;
-        auto btn = [](const char* lbl, bool active, const char* tip)
-        {
-            if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_ButtonActive));
-            const bool hit = ImGui::Button(lbl);
-            if (active) ImGui::PopStyleColor();
-            if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tip);
-            return hit;
-        };
-        if (btn("Select", g.mode == GizmoMode::Select, "Select (Q)")) g.mode = GizmoMode::Select;
+        if (pillButton("Select", g.mode == GizmoMode::Select, "Select (Q)")) g.mode = GizmoMode::Select;
         ImGui::SameLine();
-        if (btn("Move", g.mode == GizmoMode::Move, "Move (W)")) g.mode = GizmoMode::Move;
+        if (pillButton("Move", g.mode == GizmoMode::Move, "Move (W)")) g.mode = GizmoMode::Move;
         ImGui::SameLine();
-        if (btn("Rotate", g.mode == GizmoMode::Rotate, "Rotate (E)")) g.mode = GizmoMode::Rotate;
+        if (pillButton("Rotate", g.mode == GizmoMode::Rotate, "Rotate (E)")) g.mode = GizmoMode::Rotate;
         ImGui::SameLine();
-        if (btn("Scale", g.mode == GizmoMode::Scale, "Scale (R)")) g.mode = GizmoMode::Scale;
+        if (pillButton("Scale", g.mode == GizmoMode::Scale, "Scale (R)")) g.mode = GizmoMode::Scale;
         ImGui::SameLine();
-        if (btn(g.localAxes ? "Local" : "World", g.localAxes, "Toggle Local / World gizmo axes")) g.localAxes = !g.localAxes;
+        if (pillButton(g.localAxes ? "Local" : "World", g.localAxes, "Toggle Local / World gizmo axes")) g.localAxes = !g.localAxes;
         ImGui::SameLine();
-        if (btn(g.snapEnabled ? "Snap: ON" : "Snap: OFF", g.snapEnabled, "Toggle Gizmo grid/angle snapping")) g.snapEnabled = !g.snapEnabled;
+        if (pillButton(g.snapEnabled ? "Snap: ON" : "Snap: OFF", g.snapEnabled, "Toggle Gizmo grid/angle snapping")) g.snapEnabled = !g.snapEnabled;
         ImGui::SameLine();
-        if (btn(decorPlaceMode ? "Click: Place" : "Click: Select", decorPlaceMode, "Toggle left-click between Select (Shift+click places) and Place"))
+        if (pillButton(decorPlaceMode ? "Click: Place" : "Click: Select", decorPlaceMode, "Toggle left-click between Select (Shift+click places) and Place"))
             decorPlaceMode = !decorPlaceMode;
     }
     ImGui::End();
+    ImGui::PopStyleVar(5);
 }
 
 int StampTool::pickDecoration(const client::Ray& ray, std::span<const glm::mat4> decMats, glm::vec3* hitPos) const

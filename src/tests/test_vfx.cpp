@@ -429,6 +429,12 @@ TEST_CASE("The shipped effects load, every sprite exists, and every ability and 
         CHECK_MESSAGE(abilityEffect(defs, a.id, "impact"), a.id);
     for (const auto& s : content->combat.statuses())
         CHECK_MESSAGE(statusEffect(defs, s.id, s.harmful), s.id);
+    for (const auto& b : content->blocks)
+        if (b.particles) CHECK_MESSAGE(defs.effect(b.particles->effect), b.name << " -> " << b.particles->effect);
+    const auto campfireId = content->blockRegistry.find("campfire");
+    REQUIRE(campfireId);
+    REQUIRE(content->blockRegistry.def(*campfireId).particles);
+    CHECK(content->blockRegistry.def(*campfireId).particles->effect == "block.campfire");
 
     // Every shipped effect plays and ends (or loops) without tripping anything.
     auto shared = std::make_shared<VfxDefs>(defs);

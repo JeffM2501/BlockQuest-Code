@@ -16,22 +16,27 @@ glm::vec3 ViewCamera::forward() const
     return glm::normalize(glm::vec3(std::sin(yaw) * std::cos(pitch), std::sin(pitch), -std::cos(yaw) * std::cos(pitch)));
 }
 
-glm::vec3 ViewCamera::right() const { return glm::normalize(glm::cross(forward(), glm::vec3(0, 1, 0))); }
+glm::vec3 ViewCamera::right() const { return glm::normalize(glm::cross(forward(), upHint)); }
 
 void ViewCamera::orbit(float dYaw, float dPitch)
 {
+    if (orthographic) return;
     yaw += dYaw;
     pitch = std::clamp(pitch + dPitch, -1.55f, 1.55f);
 }
 
 void ViewCamera::pan(float dx, float dy)
 {
-    const float h = 2.0f * distance * std::tan(glm::radians(fovDegrees) * 0.5f);
+    const float h = orthographic ? orthoHeight : 2.0f * distance * std::tan(glm::radians(fovDegrees) * 0.5f);
     const glm::vec3 up = glm::normalize(glm::cross(right(), forward()));
     target += (-right() * dx + up * dy) * h;
 }
 
-void ViewCamera::zoom(float steps) { distance = std::clamp(distance * std::pow(0.85f, steps), 0.1f, 1500.0f); }
+void ViewCamera::zoom(float steps)
+{
+    if (orthographic) orthoHeight = std::clamp(orthoHeight * std::pow(0.85f, steps), 0.2f, 200.0f);
+    else distance = std::clamp(distance * std::pow(0.85f, steps), 0.1f, 1500.0f);
+}
 
 void ViewCamera::fly(const glm::vec3& m)
 {
@@ -43,15 +48,26 @@ void ViewCamera::frame(const glm::vec3& lo, const glm::vec3& hi)
 {
     target = (lo + hi) * 0.5f;
     const float radius = std::max(0.25f, glm::length(hi - lo) * 0.5f);
-    distance = radius / std::sin(glm::radians(fovDegrees) * 0.5f) * 1.1f;
+    if (orthographic) orthoHeight = radius * 2.4f;
+    else distance = radius / std::sin(glm::radians(fovDegrees) * 0.5f) * 1.1f;
 }
 
-glm::mat4 ViewCamera::view() const { return glm::lookAtRH(eye(), target, glm::vec3(0, 1, 0)); }
+glm::mat4 ViewCamera::view() const { return glm::lookAtRH(eye(), target, upHint); }
 
 glm::mat4 ViewCamera::projection(float aspect) const
 {
     const float sx = std::max(lens.z, 0.05f), sy = std::max(lens.w, 0.05f);
-    const glm::mat4 p = glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspect * sx / sy, farPlane, nearPlane); // reversed Z
+    glm::mat4 p;
+    if (orthographic)
+    {
+        const float halfH = orthoHeight * 0.5f;
+        const float halfW = halfH * (aspect * sx / sy);
+        p = glm::orthoRH_ZO(-halfW, halfW, -halfH, halfH, farPlane, nearPlane); // reversed Z
+    }
+    else
+    {
+        p = glm::perspectiveRH_ZO(glm::radians(fovDegrees), aspect * sx / sy, farPlane, nearPlane); // reversed Z
+    }
     glm::mat4 shift(1.0f); // scale and move clip space x / y into the lens rectangle
     shift[0][0] = sx;
     shift[1][1] = sy;

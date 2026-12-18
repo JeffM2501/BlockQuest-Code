@@ -36,6 +36,7 @@ public:
     void showChunks(const VoxelSampler& sampler, const std::vector<ChunkCoord>& chunks, client::Renderer& r, const BlockRegistry& blocks);
     void clear(client::Renderer& r);
     void appendLights(const BlockRegistry& blocks, glm::vec3 eye, float time, std::vector<client::GpuPointLight>& out) const;
+    const std::unordered_map<ChunkCoord, std::vector<MeshParticle>, ChunkCoordHash>& particles() const { return m_particles; }
     // Model blocks (fences): their models, turned and joined as in the game (ClientNodes.cpp).
     void appendModels(const BlockRegistry& blocks, model::ModelLibrary& models, const model::ModelAtlas* atlas, model::ModelDrawList& out);
 
@@ -47,6 +48,7 @@ private:
     i32 m_lo = -1, m_hi = -1;
     u64 m_revision = ~0ull;
     std::unordered_map<ChunkCoord, std::vector<MeshLight>, ChunkCoordHash> m_chunks; // uploaded
+    std::unordered_map<ChunkCoord, std::vector<MeshParticle>, ChunkCoordHash> m_particles;
     std::unordered_map<ChunkCoord, std::vector<MeshNode>, ChunkCoordHash> m_modelBlocks;
     std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_rest;
 };
@@ -76,15 +78,15 @@ public:
     Voxel ink() const;
 
 private:
-    void drawBlocks(EditorContext& ctx);
-    void drawToolbar(EditorContext& ctx);
+    void drawViewportToolbar(EditorContext& ctx);
+    void drawBlocksSubToolbar(EditorContext& ctx, float topY);
     void drawLayers(EditorContext& ctx);
     void drawRegion(EditorContext& ctx);
     void drawSelectedBlock(EditorContext& ctx);
     void drawSettings(EditorContext& ctx);
     void drawMarkers(EditorContext& ctx);
     void drawDecorAndVfx(EditorContext& ctx);
-    void drawDecorGizmoBar(EditorContext& ctx);
+    void drawDecorGizmoBar(EditorContext& ctx, float topY);
     int pickDecoration(const client::Ray& ray, std::span<const glm::mat4> decMats, glm::vec3* hitPos = nullptr) const;
     int pickVfx(const client::Ray& ray, std::span<const glm::mat4> decMats) const;
     void drawProblems(EditorContext& ctx);

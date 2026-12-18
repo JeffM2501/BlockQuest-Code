@@ -21,6 +21,7 @@ struct GizmoView
     bool mouseDown = false;    // left button held
     bool mouseClicked = false; // pressed this frame
     bool allowHover = true;    // false when an ImGui window owns the mouse
+    int id = 0;                // unique ImGuizmo ID when multiple viewports draw gizmos
 };
 
 struct GizmoResult
@@ -51,7 +52,7 @@ public:
 private:
     GizmoResult run(const GizmoView& v, glm::mat4& matrix, int op, const float* localBounds, const float* boundsSnap);
 
-    bool m_wasUsing = false;
+    int m_usingId = -1;
     bool m_styleInit = false;
 };
 

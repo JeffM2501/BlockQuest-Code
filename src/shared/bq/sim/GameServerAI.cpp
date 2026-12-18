@@ -280,7 +280,22 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     params.height = def.size.y;
     if (!cr.settled)
     {
-        for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(cr.body.position, params)); ++i) cr.body.position.y += 1.0f;
+        if (realm.dungeonGen)
+        {
+            if (collision.overlapsSolid(characterBox(cr.body.position, params)))
+            {
+                if (const auto spot = findClearSpawnSpot(realm, cr.body.position, cr.home, params))
+                {
+                    cr.body.position = *spot;
+                    c.position = *spot;
+                    if (flatDistance(cr.home, *spot) > 0.1f && collision.overlapsSolid(characterBox(cr.home, params))) cr.home = *spot;
+                }
+            }
+        }
+        else
+        {
+            for (int i = 0; i < 64 && collision.overlapsSolid(characterBox(cr.body.position, params)); ++i) cr.body.position.y += 1.0f;
+        }
         cr.settled = true;
     }
 

@@ -46,6 +46,7 @@ private:
     void guarded(std::function<void()> action);
     void newDocument();
     void openNewDialog();   // the New <kind> dialog for the active tab
+    void openDuplicateDialog(const std::filesystem::path& source);
     void createFile(const std::filesystem::path& file, const std::filesystem::path& from);
     void frameOpened();     // camera on a just-opened document
     void openFile(const std::filesystem::path& file);
@@ -80,6 +81,7 @@ private:
     bool m_newWindowsDocked = false;
     char m_saveAsName[260] = {};
     bool m_askNew = false;
+    bool m_newIsDuplicate = false;
     char m_newName[128] = {};
     int m_newFrom = -1; // index into m_newTemplates, -1 = blank
     std::vector<std::filesystem::path> m_newTemplates;

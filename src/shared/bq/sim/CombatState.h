@@ -149,6 +149,8 @@ struct CreatureSpawner
     double respawnAt = 0.0;
     // Stage 5: POI and dungeon markers.
     bool fixedY = false;          // stand at position.y (a floor inside a building / dungeon) instead of the terrain top
+    glm::vec3 anchor{0.0f};       // marker origin before spread; fallback if spread lands in a wall
+    bool hasAnchor = false;
     int group = -1;               // its creatures aggro together
     double respawnSeconds = -1.0; // < 0: the creature's own; 0 = never comes back
     std::string room;             // dungeon room tag

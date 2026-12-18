@@ -30,17 +30,17 @@ void Gizmo::beginFrame()
 
 void Gizmo::cancel()
 {
-    if (m_wasUsing || ImGuizmo::IsUsingAny())
+    if (m_usingId >= 0 || ImGuizmo::IsUsingAny())
     {
         ImGuizmo::Enable(false);
         ImGuizmo::Enable(true);
     }
-    m_wasUsing = false;
+    m_usingId = -1;
 }
 
 bool Gizmo::dragging() const
 {
-    return m_wasUsing || ImGuizmo::IsUsingAny();
+    return m_usingId >= 0 || ImGuizmo::IsUsingAny();
 }
 
 GizmoResult Gizmo::manipulate(const GizmoView& v, glm::mat4& matrix)
@@ -61,7 +61,7 @@ GizmoResult Gizmo::manipulate(const GizmoView& v, glm::mat4& matrix, GizmoMode o
         default:
         {
             GizmoResult res;
-            if (m_wasUsing)
+            if (m_usingId >= 0)
             {
                 cancel();
                 res.released = true;
@@ -83,27 +83,43 @@ GizmoResult Gizmo::run(const GizmoView& v, glm::mat4& matrix, int opInt, const f
     const auto op = static_cast<ImGuizmo::OPERATION>(opInt);
     const glm::vec4 rect = (v.rect.z > 1.0f && v.rect.w > 1.0f) ? v.rect : glm::vec4(0.0f, 0.0f, std::max(1.0f, v.size.x), std::max(1.0f, v.size.y));
     const float aspect = rect.z / rect.w;
+    ImGuizmo::PushID(v.id);
+    struct PopId
+    {
+        ~PopId() { ImGuizmo::PopID(); }
+    } popId;
     const glm::mat4 viewMat = v.camera.view();
     // ImGuizmo expects standard near-to-far clip depth for its behind-camera check.
-    const glm::mat4 projMat = glm::perspectiveRH_ZO(glm::radians(v.camera.fovDegrees), aspect, v.camera.nearPlane, v.camera.farPlane);
+    glm::mat4 projMat;
+    if (v.camera.orthographic)
+    {
+        const float halfH = v.camera.orthoHeight * 0.5f;
+        const float halfW = halfH * aspect;
+        projMat = glm::orthoRH_ZO(-halfW, halfW, -halfH, halfH, v.camera.nearPlane, v.camera.farPlane);
+    }
+    else
+    {
+        projMat = glm::perspectiveRH_ZO(glm::radians(v.camera.fovDegrees), aspect, v.camera.nearPlane, v.camera.farPlane);
+    }
 
-    const bool usingBefore = m_wasUsing || ImGuizmo::IsUsingAny();
+    const bool usingOther = ImGuizmo::IsUsingAny() && !ImGuizmo::IsUsing();
+    const bool usingBefore = (m_usingId == v.id) || ImGuizmo::IsUsing();
     const glm::vec4 clip = projMat * viewMat * matrix[3];
     if (clip.z < 0.002f && !usingBefore)
     {
-        if (m_wasUsing)
+        if (m_usingId == v.id)
         {
             res.released = true;
-            m_wasUsing = false;
+            m_usingId = -1;
         }
         return res;
     }
 
-    ImGuizmo::SetOrthographic(false);
+    ImGuizmo::SetOrthographic(v.camera.orthographic);
     ImGuizmo::SetRect(rect.x, rect.y, rect.z, rect.w);
 
     // Block activating handles when clicking over an ImGui window or Alt-orbiting, without greying out on hover.
-    const bool blockActivate = (!v.allowHover || ImGui::GetIO().KeyAlt) && !usingBefore;
+    const bool blockActivate = (!v.allowHover || ImGui::GetIO().KeyAlt || usingOther) && !usingBefore;
     ImGuizmo::Enable(!blockActivate || !ImGui::IsMouseDown(ImGuiMouseButton_Left));
 
     const ImGuizmo::MODE space = (localAxes || op == ImGuizmo::SCALE || op == ImGuizmo::BOUNDS) ? ImGuizmo::LOCAL : ImGuizmo::WORLD;
@@ -135,9 +151,10 @@ GizmoResult Gizmo::run(const GizmoView& v, glm::mat4& matrix, int opInt, const f
 
     const bool usingNow = ImGuizmo::IsUsing();
     res.active = usingNow;
-    res.hovered = usingNow || ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_NONE;
-    res.released = m_wasUsing && !usingNow;
-    m_wasUsing = usingNow;
+    res.hovered = !usingOther && (usingNow || (v.allowHover && ImGuizmo::GetHoveredHandleType() != ImGuizmo::MT_NONE));
+    res.released = (m_usingId == v.id) && !usingNow;
+    if (usingNow) m_usingId = v.id;
+    else if (m_usingId == v.id) m_usingId = -1;
 
     if (manipulated && next != matrix)
     {

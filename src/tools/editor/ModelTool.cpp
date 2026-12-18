@@ -6,7 +6,9 @@
 #include "bq/core/Log.h"
 #include "gpu/Renderer.h"
 
+#include <glm/ext/matrix_clip_space.hpp>
 #include <glm/ext/matrix_transform.hpp>
+#include <glm/gtc/constants.hpp>
 #include <glm/gtc/quaternion.hpp>
 #include <glm/matrix.hpp>
 
@@ -54,6 +56,44 @@ void breakWhenDone(edit::ModelDocument& doc)
     if (ImGui::IsItemDeactivatedAfterEdit()) doc.breakMerge();
 }
 
+bool containsCaseInsensitive(std::string_view haystack, std::string_view needle)
+{
+    if (needle.empty()) return true;
+    auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(),
+        [](char a, char b) { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    return it != haystack.end();
+}
+
+void drawTexturePreview(ImDrawList* dl, ImVec2 origin, float size, const TileImage* img)
+{
+    const ImVec2 end(origin.x + size, origin.y + size);
+    if (img && img->width > 0 && img->height > 0 && !img->rgba.empty())
+    {
+        const float half = size * 0.5f;
+        const ImU32 c0 = IM_COL32(70, 72, 78, 255);
+        const ImU32 c1 = IM_COL32(95, 98, 106, 255);
+        dl->AddRectFilled(origin, ImVec2(origin.x + half, origin.y + half), c0);
+        dl->AddRectFilled(ImVec2(origin.x + half, origin.y), ImVec2(end.x, origin.y + half), c1);
+        dl->AddRectFilled(ImVec2(origin.x, origin.y + half), ImVec2(origin.x + half, end.y), c1);
+        dl->AddRectFilled(ImVec2(origin.x + half, origin.y + half), end, c0);
+
+        const float cellX = size / static_cast<float>(img->width);
+        const float cellY = size / static_cast<float>(img->height);
+        for (i32 y = 0; y < img->height; ++y)
+        {
+            for (i32 x = 0; x < img->width; ++x)
+            {
+                const u8* p = &img->rgba[static_cast<size_t>((y * img->width + x) * 4)];
+                if (p[3] == 0) continue;
+                const ImVec2 a(origin.x + static_cast<float>(x) * cellX, origin.y + static_cast<float>(y) * cellY);
+                const ImVec2 b(origin.x + static_cast<float>(x + 1) * cellX, origin.y + static_cast<float>(y + 1) * cellY);
+                dl->AddRectFilled(a, b, IM_COL32(p[0], p[1], p[2], p[3]));
+            }
+        }
+    }
+    dl->AddRect(origin, end, IM_COL32(255, 255, 255, 80));
+}
+
 glm::vec3 nonZeroScale(const glm::vec3& s)
 {
     auto clampAxis = [](float v)
@@ -95,24 +135,31 @@ bool subtreeLocalBounds(const model::Model& m, const std::vector<glm::mat4>& mat
 
 // ---- textures -----------------------------------------------------------------------------------
 
-void EditorTextures::load(const std::filesystem::path& dir)
+void EditorTextures::load(const std::filesystem::path& dir, const std::filesystem::path& blocksDir)
 {
     folder = dir;
+    blocksFolder = blocksDir;
     images.clear();
     unsaved.clear();
-    std::error_code ec;
-    if (std::filesystem::exists(dir, ec))
-        for (const auto& e : std::filesystem::recursive_directory_iterator(dir, ec))
+    auto scan = [&](const std::filesystem::path& root, std::string_view prefix, std::string_view skipPrefix)
+    {
+        std::error_code ec;
+        if (root.empty() || !std::filesystem::exists(root, ec)) return;
+        for (const auto& e : std::filesystem::recursive_directory_iterator(root, ec))
         {
             if (!e.is_regular_file() || e.path().extension() != ".png") continue;
-            std::string id = std::filesystem::relative(e.path(), dir, ec).replace_extension().generic_string();
-            if (id.starts_with("layers/")) continue; // appearance layers aren't packed into ModelAtlas
+            std::string rel = std::filesystem::relative(e.path(), root, ec).replace_extension().generic_string();
+            if (!skipPrefix.empty() && rel.starts_with(skipPrefix)) continue;
+            std::string id = std::string(prefix) + rel;
             std::vector<u8> bytes;
             std::string err;
             if (!readFileBytes(e.path(), bytes)) continue;
             if (auto img = decodePng(bytes, id, &err)) images[id] = std::move(*img);
             else BQ_LOG_WARN("editor", "{}: {}", e.path().string(), err);
         }
+    };
+    scan(dir, "", "layers/"); // appearance layers aren't packed into ModelAtlas
+    scan(blocksDir, "blocks/", "");
     dirty = true;
 }
 
@@ -131,7 +178,10 @@ std::string EditorTextures::save(const std::string& id)
     auto it = images.find(id);
     if (it == images.end()) return "no texture '" + id + "'";
     const auto png = model::encodePng(it->second.width, it->second.height, it->second.rgba);
-    if (auto err = writeFileAtomic(folder / (id + ".png"), png); !err.empty()) return err;
+    const std::filesystem::path target = (id.starts_with("blocks/") && !blocksFolder.empty())
+        ? (blocksFolder / (id.substr(7) + ".png"))
+        : (folder / (id + ".png"));
+    if (auto err = writeFileAtomic(target, png); !err.empty()) return err;
     unsaved.erase(id);
     return {};
 }
@@ -526,6 +576,28 @@ void ModelTool::buildScene(EditorContext& ctx, client::FrameView& view)
     for (const auto& [socketName, gear] : m_gear) drawGear(m, mats, socketName, gear);
     for (const auto& gear : m_wear) drawGear(m, mats, gear.socket, gear);
     view.models = &m_draw;
+
+    if (m_quadView)
+    {
+        if (!m_orthoInit) initOrthoCameras();
+        const auto slots = quadSlots(ctx);
+        view.subViews.reserve(4);
+        for (int q = 0; q < 4; ++q)
+        {
+            const client::ViewCamera* src = quadCamera(ctx, q);
+            if (!src || slots[q].rect.z < 1.0f || slots[q].rect.w < 1.0f) continue;
+            client::ViewCamera cam = *src;
+            cam.lens = {0.0f, 0.0f, 1.0f, 1.0f};
+            const float aspect = slots[q].rect.z / slots[q].rect.w;
+            client::SubView sv;
+            sv.rect = slots[q].rect;
+            sv.viewProj = cam.viewProj(aspect);
+            const glm::mat4 skyProj = glm::perspectiveRH_ZO(glm::radians(cam.fovDegrees), aspect, cam.farPlane, cam.nearPlane);
+            sv.skyInvViewProj = glm::inverse(skyProj * glm::lookAtRH(glm::vec3(0.0f), cam.forward(), cam.upHint));
+            sv.cameraPos = cam.eye();
+            view.subViews.push_back(sv);
+        }
+    }
 }
 
 void ModelTool::drawViewportToolbar(EditorContext& ctx)
@@ -629,6 +701,12 @@ void ModelTool::drawViewportToolbar(EditorContext& ctx)
             ImGui::EndPopup();
         }
 
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+        if (toolButton("Quad", m_quadView, "Quad viewport mode\nShow Top, Perspective, Front, and Side views"))
+            toggleQuadView();
+
         // Viewport right-click context popup (hosted by the toolbar window so it never spawns a debug window).
         if (m_openViewportCtx)
         {
@@ -646,48 +724,143 @@ void ModelTool::drawViewportToolbar(EditorContext& ctx)
     ImGui::PopStyleVar(5);
 }
 
-void ModelTool::drawViewport(EditorContext& ctx)
+void ModelTool::initOrthoCameras()
 {
-    shortcuts(ctx);
+    auto setup = [](client::ViewCamera& cam, float yaw, float pitch, glm::vec3 upHint)
+    {
+        cam = client::ViewCamera{};
+        cam.orthographic = true;
+        cam.yaw = yaw;
+        cam.pitch = pitch;
+        cam.upHint = upHint;
+        cam.distance = 200.0f;
+        cam.nearPlane = 0.1f;
+        cam.farPlane = 1000.0f;
+        cam.orthoHeight = 3.2f;
+        cam.target = {0.0f, 0.9f, 0.0f};
+    };
+    setup(m_orthoTop, 0.0f, -glm::half_pi<float>(), {0.0f, 0.0f, -1.0f});
+    setup(m_orthoFront, glm::pi<float>(), 0.0f, {0.0f, 1.0f, 0.0f});
+    setup(m_orthoSide, -glm::half_pi<float>(), 0.0f, {0.0f, 1.0f, 0.0f});
 
-    // Short right-click (no orbit drag or WASD fly) in the 3D view opens the node or viewport context menu.
-    const ImGuiIO& io = ImGui::GetIO();
-    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ctx.viewportMouse && (!ctx.gizmo || !ctx.gizmo->dragging()))
+    glm::vec3 lo, hi;
+    if (focusBounds(lo, hi))
     {
-        m_rmbArmed = true;
-        m_rmbDownPos = {io.MousePos.x, io.MousePos.y};
+        m_orthoTop.frame(lo, hi);
+        m_orthoFront.frame(lo, hi);
+        m_orthoSide.frame(lo, hi);
     }
-    if (m_rmbArmed)
+    m_orthoInit = true;
+}
+
+void ModelTool::toggleQuadView()
+{
+    m_quadView = !m_quadView;
+    m_dragQuad = -1;
+    if (m_quadView && !m_orthoInit) initOrthoCameras();
+}
+
+void ModelTool::frameCamera(client::ViewCamera& cam)
+{
+    glm::vec3 lo, hi;
+    if (!focusBounds(lo, hi)) return;
+    cam.frame(lo, hi);
+    if (m_quadView)
     {
-        const glm::vec2 cur{io.MousePos.x, io.MousePos.y};
-        if (glm::length(cur - m_rmbDownPos) > 4.0f || ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_S) ||
-            ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E))
-            m_rmbArmed = false;
+        if (!m_orthoInit) initOrthoCameras();
+        m_orthoTop.frame(lo, hi);
+        m_orthoFront.frame(lo, hi);
+        m_orthoSide.frame(lo, hi);
     }
-    if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+}
+
+std::array<ModelTool::QuadSlot, 4> ModelTool::quadSlots(const EditorContext& ctx) const
+{
+    const glm::vec4 r = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, std::max(1.0f, ctx.view.size.x), std::max(1.0f, ctx.view.size.y));
+    const float hw = std::floor(r.z * 0.5f);
+    const float hh = std::floor(r.w * 0.5f);
+    return {{
+        {QuadKind::Top, "Top (Ortho)", {r.x, r.y, hw, hh}},
+        {QuadKind::Perspective, "Perspective", {r.x + hw, r.y, r.z - hw, hh}},
+        {QuadKind::Front, "Front (Ortho)", {r.x, r.y + hh, hw, r.w - hh}},
+        {QuadKind::Side, "Side (Ortho)", {r.x + hw, r.y + hh, r.z - hw, r.w - hh}},
+    }};
+}
+
+client::ViewCamera* ModelTool::quadCamera(EditorContext& ctx, int q)
+{
+    switch (q)
     {
-        if (m_rmbArmed && ctx.viewportMouse && ctx.camera)
+        case 0: return &m_orthoTop;
+        case 1: return ctx.camera;
+        case 2: return &m_orthoFront;
+        case 3: return &m_orthoSide;
+        default: return ctx.camera;
+    }
+}
+
+int ModelTool::quadAt(const std::array<QuadSlot, 4>& slots, glm::vec2 pos) const
+{
+    for (int i = 0; i < 4; ++i)
+    {
+        const glm::vec4& r = slots[i].rect;
+        if (pos.x >= r.x && pos.x < r.x + r.z && pos.y >= r.y && pos.y < r.y + r.w) return i;
+    }
+    return -1;
+}
+
+void ModelTool::drawQuadGrid(const EditorContext& subCtx, QuadKind kind) const
+{
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const glm::mat4& vp = subCtx.view.viewProj;
+    const glm::vec2& sz = subCtx.view.size;
+    constexpr int kHalf = 16;
+
+    for (int i = -kHalf; i <= kHalf; ++i)
+    {
+        const float f = static_cast<float>(i);
+        const ImU32 col = i == 0 ? IM_COL32(255, 255, 255, 70) : (i % 4 == 0 ? IM_COL32(255, 255, 255, 45) : IM_COL32(255, 255, 255, 22));
+        glm::vec3 a0(0.0f), b0(0.0f), a1(0.0f), b1(0.0f);
+        if (kind == QuadKind::Top || kind == QuadKind::Perspective)
         {
-            const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
-            const i32 hit = pickNode(ray.origin, ray.dir);
-            if (hit >= 0)
-            {
-                selected = hit;
-                selectedSocket = -1;
-            }
-            m_ctxNode = hit;
-            m_openViewportCtx = true;
+            a0 = {f, 0.0f, -kHalf};
+            b0 = {f, 0.0f, kHalf};
+            a1 = {-kHalf, 0.0f, f};
+            b1 = {kHalf, 0.0f, f};
         }
-        m_rmbArmed = false;
+        else if (kind == QuadKind::Front)
+        {
+            a0 = {f, -kHalf, 0.0f};
+            b0 = {f, kHalf, 0.0f};
+            a1 = {-kHalf, f, 0.0f};
+            b1 = {kHalf, f, 0.0f};
+        }
+        else
+        {
+            a0 = {0.0f, f, -kHalf};
+            b0 = {0.0f, f, kHalf};
+            a1 = {0.0f, -kHalf, f};
+            b1 = {0.0f, kHalf, f};
+        }
+        glm::vec2 sa, sb;
+        if (client::projectSegment(vp, a0, b0, sz, sa, sb)) dl->AddLine(iv(sa), iv(sb), col);
+        if (client::projectSegment(vp, a1, b1, sz, sa, sb)) dl->AddLine(iv(sa), iv(sb), col);
     }
 
-    drawViewportToolbar(ctx);
+    auto axisLine = [&](glm::vec3 dir, ImU32 col)
+    {
+        glm::vec2 sa, sb;
+        if (client::projectSegment(vp, glm::vec3(0.0f), dir * 2.0f, sz, sa, sb)) dl->AddLine(iv(sa), iv(sb), col, 2.0f);
+    };
+    if (kind != QuadKind::Side) axisLine({1, 0, 0}, IM_COL32(230, 70, 70, 200));
+    if (kind != QuadKind::Top) axisLine({0, 1, 0}, IM_COL32(90, 210, 90, 200));
+    if (kind != QuadKind::Front) axisLine({0, 0, 1}, IM_COL32(80, 130, 240, 200));
+}
+
+void ModelTool::drawViewportScene(
+    EditorContext& ctx, const std::vector<glm::mat4>& mats, int gizmoId, bool& boundsActive, bool& gizmoHovered, bool& gizmoActive)
+{
     const auto& m = doc.state();
-    if (selected >= static_cast<i32>(m.nodes.size())) selected = -1;
-    if (selectedSocket >= static_cast<int>(m.sockets.size())) selectedSocket = -1;
-    if (m_renamingNode >= static_cast<i32>(m.nodes.size())) m_renamingNode = -1;
-    std::vector<glm::mat4> mats;
-    evaluateEditedModel(m, mats);
 
     if (m_showHeight)
     {
@@ -727,6 +900,9 @@ void ModelTool::drawViewport(EditorContext& ctx)
     const GizmoMode mode = ctx.gizmo->mode;
     if (mode != GizmoMode::Bounds || selected < 0 || selected != m_boundsNode || selectedSocket >= 0 || pivotMode) m_boundsDragging = false;
 
+    GizmoView gv = ctx.view;
+    gv.id = gizmoId;
+
     GizmoResult r;
     if (mode == GizmoMode::Select)
     {
@@ -738,7 +914,7 @@ void ModelTool::drawViewport(EditorContext& ctx)
         {
             const auto& s = m.sockets[static_cast<size_t>(selectedSocket)];
             glm::mat4 w = model::socketMatrix(s, mats);
-            r = ctx.gizmo->manipulate(ctx.view, w, mode);
+            r = ctx.gizmo->manipulate(gv, w, mode);
             if (r.changed)
             {
                 const auto t = decompose(glm::inverse(mats[static_cast<size_t>(s.node)]) * w);
@@ -748,7 +924,7 @@ void ModelTool::drawViewport(EditorContext& ctx)
                 doc.setSocket(static_cast<size_t>(selectedSocket), ns, kKeySocket + static_cast<u64>(selectedSocket));
             }
         }
-        else ctx.gizmo->cancel();
+        else if (!m_quadView) ctx.gizmo->cancel();
     }
     else if (selected >= 0)
     {
@@ -757,7 +933,7 @@ void ModelTool::drawViewport(EditorContext& ctx)
         if (pivotMode)
         {
             glm::mat4 world = nodeMat;
-            r = ctx.gizmo->manipulate(ctx.view, world, GizmoMode::Move);
+            r = ctx.gizmo->manipulate(gv, world, GizmoMode::Move);
             if (r.changed && std::abs(glm::determinant(nodeMat)) > 1e-8f) movePivot(glm::vec3(glm::inverse(nodeMat) * world[3]));
         }
         else if (mode == GizmoMode::Bounds)
@@ -786,8 +962,8 @@ void ModelTool::drawViewport(EditorContext& ctx)
                 if (m_boundsValid)
                 {
                     glm::mat4 boxWorld = nodeMat * m_boundsBase;
-                    r = ctx.gizmo->manipulateBounds(ctx.view, boxWorld, kUnitBounds, &m_boundsSnapScale.x);
-                    m_boundsDragging = r.active;
+                    r = ctx.gizmo->manipulateBounds(gv, boxWorld, kUnitBounds, &m_boundsSnapScale.x);
+                    boundsActive |= r.active;
                     if (r.changed)
                     {
                         const glm::mat4 newNodeWorld = boxWorld * glm::inverse(m_boundsBase);
@@ -802,14 +978,14 @@ void ModelTool::drawViewport(EditorContext& ctx)
                         doc.setNode(selected, updated, kKeyNode + static_cast<u64>(selected));
                     }
                 }
-                else ctx.gizmo->cancel();
+                else if (!m_quadView) ctx.gizmo->cancel();
             }
-            else ctx.gizmo->cancel();
+            else if (!m_quadView) ctx.gizmo->cancel();
         }
         else
         {
             glm::mat4 world = nodeMat;
-            r = ctx.gizmo->manipulate(ctx.view, world, mode);
+            r = ctx.gizmo->manipulate(gv, world, mode);
             if (r.changed)
             {
                 const i32 parent = node.parent;
@@ -826,15 +1002,232 @@ void ModelTool::drawViewport(EditorContext& ctx)
     else ctx.gizmo->cancel();
 
     if (r.released) doc.breakMerge();
+    gizmoHovered = r.hovered;
+    gizmoActive = r.active;
 
     // Click a shape to select it.
-    if (ctx.view.mouseClicked && ctx.viewportMouse && !r.hovered && !r.active && ctx.camera && !ImGui::GetIO().KeyAlt)
+    if (ctx.view.mouseClicked && ctx.viewportMouse && !r.hovered && !r.active && !ImGui::GetIO().KeyAlt)
     {
-        const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+        const client::Ray ray = ctx.view.camera.ray(ctx.view.mouse, ctx.view.size);
         const i32 hit = pickNode(ray.origin, ray.dir);
         selected = hit;
         selectedSocket = -1;
     }
+}
+
+void ModelTool::drawViewport(EditorContext& ctx)
+{
+    shortcuts(ctx);
+
+    const ImGuiIO& io = ImGui::GetIO();
+    if (!m_quadView)
+    {
+        // Short right-click (no orbit drag or WASD fly) in the 3D view opens the node or viewport context menu.
+        if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && ctx.viewportMouse && (!ctx.gizmo || !ctx.gizmo->dragging()))
+        {
+            m_rmbArmed = true;
+            m_rmbDownPos = {io.MousePos.x, io.MousePos.y};
+        }
+        if (m_rmbArmed)
+        {
+            const glm::vec2 cur{io.MousePos.x, io.MousePos.y};
+            if (glm::length(cur - m_rmbDownPos) > 4.0f || ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) || ImGui::IsKeyDown(ImGuiKey_S) ||
+                ImGui::IsKeyDown(ImGuiKey_D) || ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E))
+                m_rmbArmed = false;
+        }
+        if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+        {
+            if (m_rmbArmed && ctx.viewportMouse && ctx.camera)
+            {
+                const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+                const i32 hit = pickNode(ray.origin, ray.dir);
+                if (hit >= 0)
+                {
+                    selected = hit;
+                    selectedSocket = -1;
+                }
+                m_ctxNode = hit;
+                m_openViewportCtx = true;
+            }
+            m_rmbArmed = false;
+        }
+
+        drawViewportToolbar(ctx);
+        const auto& m = doc.state();
+        if (selected >= static_cast<i32>(m.nodes.size())) selected = -1;
+        if (selectedSocket >= static_cast<int>(m.sockets.size())) selectedSocket = -1;
+        if (m_renamingNode >= static_cast<i32>(m.nodes.size())) m_renamingNode = -1;
+        std::vector<glm::mat4> mats;
+        evaluateEditedModel(m, mats);
+
+        bool boundsActive = false, gizmoHovered = false, gizmoActive = false;
+        drawViewportScene(ctx, mats, 0, boundsActive, gizmoHovered, gizmoActive);
+        m_boundsDragging = boundsActive;
+        return;
+    }
+
+    if (!m_orthoInit) initOrthoCameras();
+    const auto slots = quadSlots(ctx);
+    const int hoveredQuad = ctx.viewportMouse ? quadAt(slots, ctx.view.mouse) : -1;
+
+    if (hoveredQuad >= 0 && (ImGui::IsMouseClicked(ImGuiMouseButton_Left) || ImGui::IsMouseClicked(ImGuiMouseButton_Middle) ||
+                                ImGui::IsMouseClicked(ImGuiMouseButton_Right) || io.MouseWheel != 0.0f))
+        m_activeQuad = hoveredQuad;
+
+    const bool anyNavDown =
+        ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Right) || (ImGui::IsMouseDown(ImGuiMouseButton_Left) && io.KeyAlt);
+    if (m_dragQuad < 0 && anyNavDown && hoveredQuad >= 0 && (!ctx.gizmo || !ctx.gizmo->dragging())) m_dragQuad = hoveredQuad;
+    if (!anyNavDown) m_dragQuad = -1;
+
+    // Zoom in the hovered quadrant.
+    if (hoveredQuad >= 0 && io.MouseWheel != 0.0f)
+        if (client::ViewCamera* cam = quadCamera(ctx, hoveredQuad)) cam->zoom(io.MouseWheel);
+
+    // Drag navigation: perspective orbits/pans; orthographic views only pan (no rotate).
+    if (m_dragQuad >= 0 && (!ctx.gizmo || !ctx.gizmo->dragging()) && (io.MouseDelta.x != 0.0f || io.MouseDelta.y != 0.0f))
+    {
+        if (client::ViewCamera* cam = quadCamera(ctx, m_dragQuad))
+        {
+            const float qh = std::max(1.0f, slots[m_dragQuad].rect.w);
+            if (slots[m_dragQuad].kind == QuadKind::Perspective)
+            {
+                if (ImGui::IsMouseDown(ImGuiMouseButton_Right) || (ImGui::IsMouseDown(ImGuiMouseButton_Left) && io.KeyAlt))
+                    cam->orbit(io.MouseDelta.x * 0.008f, -io.MouseDelta.y * 0.008f);
+                else if (ImGui::IsMouseDown(ImGuiMouseButton_Middle))
+                    cam->pan(io.MouseDelta.x / qh, io.MouseDelta.y / qh);
+            }
+            else if (ImGui::IsMouseDown(ImGuiMouseButton_Middle) || ImGui::IsMouseDown(ImGuiMouseButton_Right) ||
+                (ImGui::IsMouseDown(ImGuiMouseButton_Left) && io.KeyAlt))
+            {
+                cam->pan(io.MouseDelta.x / qh, io.MouseDelta.y / qh);
+            }
+        }
+    }
+
+    // Fly (WASD/QE) in the perspective quadrant when holding RMB.
+    if (m_dragQuad == 1 && ImGui::IsMouseDown(ImGuiMouseButton_Right) && !io.WantTextInput && ctx.camera)
+    {
+        glm::vec3 move(0.0f);
+        if (ImGui::IsKeyDown(ImGuiKey_W)) move.z += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_S)) move.z -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_D)) move.x += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_A)) move.x -= 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_E)) move.y += 1.0f;
+        if (ImGui::IsKeyDown(ImGuiKey_Q)) move.y -= 1.0f;
+        if (move != glm::vec3(0.0f))
+        {
+            const float speed = std::max(2.0f, ctx.camera->distance) * (io.KeyShift ? 3.0f : 1.0f);
+            ctx.camera->fly(glm::normalize(move) * speed * io.DeltaTime);
+        }
+    }
+
+    // F frames the hovered/active quadrant.
+    if (!io.WantTextInput && !io.KeyCtrl && ImGui::IsKeyPressed(ImGuiKey_F, false))
+    {
+        const int targetQ = hoveredQuad >= 0 ? hoveredQuad : m_activeQuad;
+        glm::vec3 lo, hi;
+        if (focusBounds(lo, hi))
+            if (client::ViewCamera* cam = quadCamera(ctx, targetQ)) cam->frame(lo, hi);
+    }
+
+    // Short right-click opens the node or viewport context menu in the clicked quadrant.
+    if (ImGui::IsMouseClicked(ImGuiMouseButton_Right) && hoveredQuad >= 0 && (!ctx.gizmo || !ctx.gizmo->dragging()))
+    {
+        m_rmbArmed = true;
+        m_rmbDownPos = {io.MousePos.x, io.MousePos.y};
+        m_ctxQuad = hoveredQuad;
+    }
+    if (m_rmbArmed)
+    {
+        const glm::vec2 cur{io.MousePos.x, io.MousePos.y};
+        if (glm::length(cur - m_rmbDownPos) > 4.0f || (m_ctxQuad == 1 && (ImGui::IsKeyDown(ImGuiKey_W) || ImGui::IsKeyDown(ImGuiKey_A) ||
+                                                                              ImGui::IsKeyDown(ImGuiKey_S) || ImGui::IsKeyDown(ImGuiKey_D) ||
+                                                                              ImGui::IsKeyDown(ImGuiKey_Q) || ImGui::IsKeyDown(ImGuiKey_E))))
+            m_rmbArmed = false;
+    }
+    if (ImGui::IsMouseReleased(ImGuiMouseButton_Right))
+    {
+        if (m_rmbArmed && m_ctxQuad >= 0 && m_ctxQuad < 4)
+        {
+            if (client::ViewCamera* src = quadCamera(ctx, m_ctxQuad))
+            {
+                const glm::vec4& qr = slots[m_ctxQuad].rect;
+                const glm::vec2 sz{std::max(1.0f, ctx.view.size.x), std::max(1.0f, ctx.view.size.y)};
+                client::ViewCamera cam = *src;
+                cam.lens = {(qr.x + qr.z * 0.5f) / sz.x * 2.0f - 1.0f, 1.0f - (qr.y + qr.w * 0.5f) / sz.y * 2.0f, qr.z / sz.x, qr.w / sz.y};
+                const client::Ray ray = cam.ray(ctx.view.mouse, ctx.view.size);
+                const i32 hit = pickNode(ray.origin, ray.dir);
+                if (hit >= 0)
+                {
+                    selected = hit;
+                    selectedSocket = -1;
+                }
+                m_ctxNode = hit;
+                m_openViewportCtx = true;
+            }
+        }
+        m_rmbArmed = false;
+        m_ctxQuad = -1;
+    }
+
+    drawViewportToolbar(ctx);
+    const auto& m = doc.state();
+    if (selected >= static_cast<i32>(m.nodes.size())) selected = -1;
+    if (selectedSocket >= static_cast<int>(m.sockets.size())) selectedSocket = -1;
+    if (m_renamingNode >= static_cast<i32>(m.nodes.size())) m_renamingNode = -1;
+    std::vector<glm::mat4> mats;
+    evaluateEditedModel(m, mats);
+
+    ImDrawList* dl = ImGui::GetBackgroundDrawList();
+    const glm::vec2 sz{std::max(1.0f, ctx.view.size.x), std::max(1.0f, ctx.view.size.y)};
+    const float winAspect = sz.x / sz.y;
+    bool anyBoundsActive = false;
+
+    for (int q = 0; q < 4; ++q)
+    {
+        const glm::vec4& qr = slots[q].rect;
+        if (qr.z < 2.0f || qr.w < 2.0f) continue;
+        client::ViewCamera* src = quadCamera(ctx, q);
+        if (!src) continue;
+
+        client::ViewCamera cam = *src;
+        cam.lens = {(qr.x + qr.z * 0.5f) / sz.x * 2.0f - 1.0f, 1.0f - (qr.y + qr.w * 0.5f) / sz.y * 2.0f, qr.z / sz.x, qr.w / sz.y};
+
+        EditorContext subCtx = ctx;
+        subCtx.camera = src;
+        subCtx.viewRect = qr;
+        subCtx.view.camera = cam;
+        subCtx.view.viewProj = cam.viewProj(winAspect);
+        subCtx.view.rect = qr;
+        subCtx.view.id = q;
+        subCtx.viewportMouse = ctx.viewportMouse && (q == hoveredQuad);
+        subCtx.view.allowHover = subCtx.viewportMouse;
+        subCtx.view.mouseDown = ImGui::IsMouseDown(ImGuiMouseButton_Left) && ((ctx.gizmo && ctx.gizmo->dragging()) || subCtx.viewportMouse);
+        subCtx.view.mouseClicked = ctx.view.mouseClicked && subCtx.viewportMouse;
+
+        dl->PushClipRect(ImVec2(qr.x, qr.y), ImVec2(qr.x + qr.z, qr.y + qr.w), true);
+        drawQuadGrid(subCtx, slots[q].kind);
+        bool qHovered = false, qActive = false;
+        drawViewportScene(subCtx, mats, q, anyBoundsActive, qHovered, qActive);
+
+        // Quadrant title pill.
+        const ImVec2 ts = ImGui::CalcTextSize(slots[q].title);
+        const ImVec2 p0(qr.x + 8.0f, qr.y + 8.0f);
+        const ImVec2 p1(p0.x + ts.x + 12.0f, p0.y + ts.y + 6.0f);
+        dl->AddRectFilled(p0, p1, q == m_activeQuad ? IM_COL32(36, 76, 130, 200) : IM_COL32(22, 24, 30, 185), 4.0f);
+        dl->AddText(ImVec2(p0.x + 6.0f, p0.y + 3.0f), IM_COL32(235, 240, 250, 240), slots[q].title);
+        dl->PopClipRect();
+    }
+    m_boundsDragging = anyBoundsActive;
+
+    // Quad dividers and active quadrant border.
+    const glm::vec4 full = (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, sz.x, sz.y);
+    const float sx = slots[0].rect.x + slots[0].rect.z;
+    const float sy = slots[0].rect.y + slots[0].rect.w;
+    dl->AddLine(ImVec2(sx, full.y), ImVec2(sx, full.y + full.w), IM_COL32(255, 255, 255, 70), 2.0f);
+    dl->AddLine(ImVec2(full.x, sy), ImVec2(full.x + full.z, sy), IM_COL32(255, 255, 255, 70), 2.0f);
+    const glm::vec4& ar = slots[m_activeQuad].rect;
+    dl->AddRect(ImVec2(ar.x + 1.0f, ar.y + 1.0f), ImVec2(ar.x + ar.z - 1.0f, ar.y + ar.w - 1.0f), IM_COL32(80, 150, 240, 140), 0.0f, 0, 1.5f);
 }
 
 // ---- panels -------------------------------------------------------------------------------------
@@ -856,9 +1249,10 @@ void ModelTool::drawPanels(EditorContext& ctx)
 
 bool ModelTool::drawAddPrimitiveItems(i32 parent)
 {
-    constexpr std::array<std::pair<const char*, model::Primitive>, 6> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
+    constexpr std::array<std::pair<const char*, model::Primitive>, 9> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
         {"Cylinder", model::Primitive::Cylinder}, {"Sphere", model::Primitive::Sphere}, {"Plane", model::Primitive::Plane},
-        {"Empty (pivot only)", model::Primitive::None}}};
+        {"3-Sided Pyramid", model::Primitive::TriPyramid}, {"4-Sided Pyramid", model::Primitive::Pyramid},
+        {"Half Cylinder", model::Primitive::HalfCylinder}, {"Empty (pivot only)", model::Primitive::None}}};
     for (const auto& [label, p] : prims)
         if (ImGui::MenuItem(label))
         {
@@ -1284,12 +1678,15 @@ void ModelTool::drawNode(EditorContext& ctx)
         }
 
         ImGui::SeparatorText("Shape");
+        static constexpr const char* kPrimLabels[] = {
+            "None", "Box", "Wedge", "Cylinder", "Sphere", "Plane", "3-Sided Pyramid", "4-Sided Pyramid", "Half Cylinder"};
         int prim = static_cast<int>(n.primitive);
-        if (ImGui::Combo("Primitive", &prim, "None\0Box\0Wedge\0Cylinder\0Sphere\0Plane\0"))
+        if (ImGui::Combo("Primitive", &prim, kPrimLabels, IM_ARRAYSIZE(kPrimLabels)))
         {
             const auto next = static_cast<model::Primitive>(prim);
             if (next == model::Primitive::Plane) n.size.y = 0.0f;
             else if (n.primitive == model::Primitive::Plane && n.size.y < 1e-4f) n.size.y = 0.25f;
+            if (next == model::Primitive::TriPyramid) n.size.z = n.size.x;
             n.primitive = next;
             changed = true;
         }
@@ -1304,13 +1701,29 @@ void ModelTool::drawNode(EditorContext& ctx)
                     changed = true;
                 }
             }
+            else if (n.primitive == model::Primitive::TriPyramid)
+            {
+                float radius = n.size.x * 0.5f;
+                float height = n.size.y;
+                if (ImGui::DragFloat("Radius", &radius, 0.005f, 0.0f, 100.0f, "%.3f"))
+                {
+                    n.size.x = n.size.z = radius * 2.0f;
+                    changed = true;
+                }
+                breakWhenDone(doc);
+                if (ImGui::DragFloat("Height", &height, 0.005f, 0.0f, 100.0f, "%.3f"))
+                {
+                    n.size.y = height;
+                    changed = true;
+                }
+            }
             else if (ImGui::DragFloat3("Size", &n.size.x, 0.005f, 0.0f, 100.0f, "%.3f"))
                 changed = true;
             breakWhenDone(doc);
             if (ImGui::DragFloat3("Offset", &n.offset.x, 0.005f, -100.0f, 100.0f, "%.3f")) changed = true;
             breakWhenDone(doc);
             ImGui::TextDisabled("Offset: the shape's centre from the pivot.");
-            if (n.primitive == model::Primitive::Cylinder || n.primitive == model::Primitive::Sphere)
+            if (n.primitive == model::Primitive::Cylinder || n.primitive == model::Primitive::Sphere || n.primitive == model::Primitive::HalfCylinder)
             {
                 int seg = n.segments;
                 if (ImGui::SliderInt("Segments", &seg, 3, 64))
@@ -1371,24 +1784,91 @@ void ModelTool::drawFaces(EditorContext& ctx, model::ModelNode& n)
         breakWhenDone(doc);
         auto& t = n.faceTexture[f];
         const bool mirrorBack = isPlane && f == 3 && t.texture < 0 && n.faceTexture[2].texture >= 0;
-        const std::string current = t.texture >= 0 && static_cast<size_t>(t.texture) < m.textures.size() ? m.textures[static_cast<size_t>(t.texture)] :
-                                                                                                           (mirrorBack ? "(same as front)" : "(none)");
-        if (ImGui::BeginCombo("Texture", current.c_str()))
+        const char* noneLabel = isPlane && f == 3 && n.faceTexture[2].texture >= 0 ? "(same as front)" : "(none)";
+        const std::string current = t.texture >= 0 && static_cast<size_t>(t.texture) < m.textures.size() ? m.textures[static_cast<size_t>(t.texture)] : noneLabel;
+        const TileImage* curImg = nullptr;
+        if (ctx.textures)
         {
-            if (ImGui::Selectable(isPlane && f == 3 && n.faceTexture[2].texture >= 0 ? "(same as front)" : "(none)", t.texture < 0))
+            const std::string* previewId = nullptr;
+            if (t.texture >= 0 && static_cast<size_t>(t.texture) < m.textures.size()) previewId = &m.textures[static_cast<size_t>(t.texture)];
+            else if (mirrorBack && static_cast<size_t>(n.faceTexture[2].texture) < m.textures.size())
+                previewId = &m.textures[static_cast<size_t>(n.faceTexture[2].texture)];
+            if (previewId)
             {
-                t.texture = -1;
-                changed = true;
+                if (auto it = ctx.textures->images.find(*previewId); it != ctx.textures->images.end()) curImg = &it->second;
             }
+        }
+
+        const float btnThumb = ImGui::GetFrameHeight();
+        const ImVec2 btnThumbPos = ImGui::GetCursorScreenPos();
+        ImGui::Dummy(ImVec2(btnThumb, btnThumb));
+        drawTexturePreview(ImGui::GetWindowDrawList(), btnThumbPos, btnThumb, curImg);
+        ImGui::SameLine();
+        const float btnW = std::max(60.0f, ImGui::CalcItemWidth() - btnThumb - ImGui::GetStyle().ItemSpacing.x);
+        if (ImGui::Button(std::format("{}##tex_btn", current).c_str(), ImVec2(btnW, 0.0f))) ImGui::OpenPopup("##tex_picker");
+        ImGui::SameLine();
+        ImGui::TextUnformatted("Texture");
+
+        if (ImGui::BeginPopup("##tex_picker"))
+        {
+            if (ImGui::IsWindowAppearing())
+            {
+                m_faceTexFilter[0] = 0;
+                ImGui::SetKeyboardFocusHere();
+            }
+            ImGui::SetNextItemWidth(280.0f);
+            ImGui::InputTextWithHint("##filter", "Filter textures...", m_faceTexFilter, sizeof(m_faceTexFilter));
+
+            struct TexEntry
+            {
+                std::string id;
+                const TileImage* img = nullptr;
+                bool isNone = false;
+            };
+            std::vector<TexEntry> entries;
+            entries.push_back({noneLabel, nullptr, true});
             if (ctx.textures)
+            {
                 for (const auto& [id, img] : ctx.textures->images)
-                    if (ImGui::Selectable(id.c_str(), t.texture >= 0 && id == current))
+                {
+                    if (containsCaseInsensitive(id, m_faceTexFilter)) entries.push_back({id, &img, false});
+                }
+            }
+
+            constexpr float kRowH = 24.0f;
+            constexpr float kPreview = 20.0f;
+            if (ImGui::BeginListBox("##texlist", ImVec2(280.0f, 260.0f)))
+            {
+                ImDrawList* dl = ImGui::GetWindowDrawList();
+                const ImU32 textCol = ImGui::GetColorU32(ImGuiCol_Text);
+                const float textOffsetY = (kRowH - ImGui::GetTextLineHeight()) * 0.5f;
+                const float previewOffsetY = (kRowH - kPreview) * 0.5f;
+
+                ImGuiListClipper clipper;
+                clipper.Begin(static_cast<int>(entries.size()), kRowH);
+                while (clipper.Step())
+                {
+                    for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row)
                     {
-                        const i32 idx = doc.addTexture(id);
-                        t.texture = static_cast<i16>(idx);
-                        changed = true;
+                        const auto& entry = entries[static_cast<size_t>(row)];
+                        const bool isSelected = entry.isNone ? (t.texture < 0) : (t.texture >= 0 && entry.id == current);
+                        ImGui::PushID(row);
+                        const ImVec2 rowPos = ImGui::GetCursorScreenPos();
+                        if (ImGui::Selectable("##item", isSelected, 0, ImVec2(0.0f, kRowH)))
+                        {
+                            if (entry.isNone) t.texture = -1;
+                            else t.texture = static_cast<i16>(doc.addTexture(entry.id));
+                            changed = true;
+                            ImGui::CloseCurrentPopup();
+                        }
+                        drawTexturePreview(dl, ImVec2(rowPos.x + 2.0f, rowPos.y + previewOffsetY), kPreview, entry.img);
+                        dl->AddText(ImVec2(rowPos.x + kPreview + 8.0f, rowPos.y + textOffsetY), textCol, entry.id.c_str());
+                        ImGui::PopID();
                     }
-            ImGui::EndCombo();
+                }
+                ImGui::EndListBox();
+            }
+            ImGui::EndPopup();
         }
         if (t.texture >= 0)
         {
@@ -2136,7 +2616,7 @@ void ModelTool::drawTextures(EditorContext& ctx)
     auto& tex = *ctx.textures;
     if (ImGui::Begin("Textures"))
     {
-        ImGui::TextDisabled("assets/textures/models: 16 x 16 or 32 x 32 PNGs (alpha < 50%% cuts out).");
+        ImGui::TextDisabled("assets/textures/models (16/32 px) + blocks (64 px); alpha < 50%% cuts out.");
         ImGui::SetNextItemWidth(130);
         ImGui::InputTextWithHint("##new", "new texture id", m_newTexName, sizeof(m_newTexName));
         ImGui::SameLine();
@@ -2161,9 +2641,9 @@ void ModelTool::drawTextures(EditorContext& ctx)
         ImGui::SameLine();
         if (ImGui::SmallButton("Reload from disk"))
         {
-            tex.load(tex.folder);
+            tex.load(tex.folder, tex.blocksFolder);
             m_paintUndo.clear();
-            ctx.status(std::format("Reloaded {} model textures", tex.images.size()));
+            ctx.status(std::format("Reloaded {} model & block textures", tex.images.size()));
         }
         ImGui::SetNextItemWidth(-1.0f);
         ImGui::InputTextWithHint("##texfilter", "filter textures", m_texFilter, sizeof(m_texFilter));
@@ -2323,7 +2803,8 @@ void ModelTool::drawPainter(EditorContext& ctx)
         if (ImGui::Button("Save texture"))
         {
             const auto err = tex.save(m_paintId);
-            ctx.status(err.empty() ? "Saved textures/models/" + m_paintId + ".png" : err);
+            const std::string rel = m_paintId.starts_with("blocks/") ? ("textures/" + m_paintId + ".png") : ("textures/models/" + m_paintId + ".png");
+            ctx.status(err.empty() ? "Saved " + rel : err);
         }
         ImGui::EndDisabled();
         if (selected >= 0 && doc.state().nodes[static_cast<size_t>(selected)].primitive != model::Primitive::None)

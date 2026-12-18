@@ -38,10 +38,19 @@ float3 hoverGlow(float3 n, float3 world, float3 glowColor)
 float4 main(PSIn i) : SV_Target0
 {
     float3 albedo = pow(i.color.rgb, 2.2);
+    float alpha = i.color.a;
     if ((i.textured & 1u) != 0u)
     {
         const float4 t = ((i.textured & 4u) != 0u) ? g_compTex.Sample(g_compSampler, i.uv) : g_tex.Sample(g_sampler, i.uv);
-        if (t.a < 0.5) discard;
+        if (i.color.a >= 0.999)
+        {
+            if (t.a < 0.5) discard;
+        }
+        else
+        {
+            alpha *= t.a;
+            if (alpha < 0.004) discard;
+        }
         albedo *= t.rgb;
     }
     const float3 n = normalize(i.normal);
@@ -52,5 +61,5 @@ float4 main(PSIn i) : SV_Target0
     const float d = length(i.world - u_camPos.xyz);
     const float fog = saturate((d - u_fogColor.w) / max(u_camPos.w - u_fogColor.w, 1.0));
     color = lerp(color, u_fogColor.rgb, fog * fog);
-    return float4(color, 1.0);
+    return float4(color, alpha);
 }
