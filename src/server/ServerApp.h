@@ -47,6 +47,9 @@ private:
     double m_ioMaxMs = 0.0, m_runTime = 0.0;
     u64 m_socialBytes = 0; // milestone 13: social traffic, the whole run
     double m_playerSeconds = 0.0, m_socialWorst = 0.0;
+    // Stage 13 milestone 13: market searches over the whole run, their time and MarketState bytes.
+    u64 m_marketSearches = 0, m_marketBytes = 0;
+    double m_marketSearchMs = 0.0, m_marketSearchMaxMs = 0.0, m_marketWorst = 0.0;
     std::filesystem::path m_dataDir;
 };
 

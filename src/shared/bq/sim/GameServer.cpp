@@ -131,6 +131,12 @@ bool GameServer::start()
     // Milestone 13: the dev vendors stand before anyone connects. Placing them plans the roads
     // around spawn (seconds), which on the first tick held up the first logins past their timeout.
     placeDevVendors();
+    if (m_cfg.marketSeed > 0) // Stage 13 milestone 13 (--market-load): a large market to search, topped up to the seed
+    {
+        const auto held = std::count_if(m_listings.begin(), m_listings.end(), [](const auto& l)
+        { return l.second.seller == "#load_sellers"; });
+        if (held < m_cfg.marketSeed) debugSeedMarket(m_cfg.marketSeed - static_cast<int>(held));
+    }
     return m_host.start(m_cfg.host);
 }
 
@@ -543,6 +549,10 @@ void GameServer::tick(u64 tickIndex, double now)
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;
         s.snapshotBytes = m_snapshotBytes;
         s.socialBytes = m_socialBytes;
+        s.marketSearches = m_marketSearches; // Stage 13 milestone 13
+        s.marketSearchMs = m_marketSearchMs;
+        s.marketSearchMaxMs = m_marketSearchMaxMs;
+        s.marketBytes = m_marketBytes;
         std::tie(s.goldMade, s.goldSunk) = m_gold.takeSecond(); // Stage 13 milestone 11
         u64 streamed = m_streamBytesRetired;
         for (const auto& [_, r] : m_realms)
@@ -569,6 +579,9 @@ void GameServer::tick(u64 tickIndex, double now)
         m_simAcc = m_replAcc = m_streamAcc = 0;
         m_snapshotBytes = 0;
         m_socialBytes = 0;
+        m_marketSearches = 0;
+        m_marketSearchMs = m_marketSearchMaxMs = 0.0;
+        m_marketBytes = 0;
         m_streamBytesAtSecond = streamed;
         m_trafficAtSecond = tr;
         m_knownAcc = 0;

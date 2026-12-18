@@ -131,6 +131,36 @@ int main(int argc, char** argv)
         c.nextMail = 10.0 + unit(rng) * 10.0;
     }
     u64 whoAsked = 0, lettersSent = 0;
+    // Stage 13 milestone 13. --market (with a server started with --market-load, which lets Broker 0
+    // be used from anywhere): each bot searches every 3-6 s, lists something from its bag every
+    // 15-30 s and buys a row it found every 8-16 s; every 20 s, 16 bots race to buy one listing.
+    const bool market = cli.has("market");
+    struct MarketBot
+    {
+        double nextSearch = 0.0, nextList = 0.0, nextBuy = 0.0;
+    };
+    std::vector<MarketBot> mkt(static_cast<size_t>(count));
+    for (auto& m : mkt)
+    {
+        m.nextSearch = 5.0 + unit(rng) * 3.0;
+        m.nextList = 8.0 + unit(rng) * 15.0;
+        m.nextBuy = 12.0 + unit(rng) * 8.0;
+    }
+    enum class MarketAsk : u8 { Search, List, Buy, Race };
+    struct MarketPending
+    {
+        size_t bot = 0;
+        const sim::BotClient* client = nullptr; // the object asked (a reconnect replaces it)
+        u32 id = 0;
+        MarketAsk ask = MarketAsk::Search;
+        int race = -1;
+        double at = 0.0;
+    };
+    std::vector<MarketPending> marketPending;
+    std::vector<int> raceWins; // winners per race
+    double nextRace = static_cast<double>(count) / joinRate + 15.0;
+    u64 searchesSent = 0, searchesOk = 0, listed = 0, bought = 0, raceLost = 0, slowed = 0, marketRefused = 0;
+    static const char* kQueries[] = {"", "", "ore", "iron", "ingot", "potion", "hide", "sword", "plank", "herb", "ring", "cloth"};
     struct Expect { int level = 0; u64 gold = 0; u32 items = 0; bool checked = false; };
     std::vector<std::optional<Expect>> expect(static_cast<size_t>(count));
     std::vector<double> lostAt(static_cast<size_t>(count), -1.0);
@@ -297,6 +327,108 @@ int main(int argc, char** argv)
                 }
             }
 
+        if (market)
+        {
+            for (int i = 0; i < started; ++i)
+            {
+                auto& b = *bots[static_cast<size_t>(i)];
+                auto& m = mkt[static_cast<size_t>(i)];
+                if (!b.connected() || !b.character() || !b.haveInventory()) continue;
+                const auto ask = [&](MarketAsk kind, u32 id)
+                { marketPending.push_back({static_cast<size_t>(i), &b, id, kind, -1, now}); };
+                if (now >= m.nextSearch)
+                {
+                    m.nextSearch = now + 3.0 + unit(rng) * 3.0;
+                    const char* q = kQueries[static_cast<size_t>(unit(rng) * std::size(kQueries)) % std::size(kQueries)];
+                    const int page = unit(rng) < 0.7f ? 0 : 1 + static_cast<int>(unit(rng) * 3.0f);
+                    const int sort = static_cast<int>(unit(rng) * 3.0f) % 3;
+                    ask(MarketAsk::Search, b.sendAction(net::ActionKind::MarketSearch, {0, page, sort}, {q}));
+                    ++searchesSent;
+                }
+                if (now >= m.nextList)
+                {
+                    m.nextList = now + 15.0 + unit(rng) * 15.0;
+                    std::vector<int> full;
+                    for (int s = 0; s < kInventorySlots; ++s)
+                        if (std::holds_alternative<ItemStack>(b.inventory().at(s))) full.push_back(s);
+                    if (!full.empty())
+                    {
+                        const int s = full[static_cast<size_t>(unit(rng) * static_cast<float>(full.size())) % full.size()];
+                        const u32 have = std::get<ItemStack>(b.inventory().at(s)).count;
+                        const int n = static_cast<int>(std::min<u32>(have, 1 + static_cast<u32>(unit(rng) * 5.0f)));
+                        ask(MarketAsk::List, b.sendAction(net::ActionKind::MarketList, {0, s, n, 5 + static_cast<int>(unit(rng) * 295.0f), 1}));
+                    }
+                }
+                if (now >= m.nextBuy)
+                {
+                    m.nextBuy = now + 8.0 + unit(rng) * 8.0;
+                    if (b.market() && b.market()->view == 1)
+                    {
+                        std::vector<const net::MarketRow*> rows;
+                        for (const auto& r : b.market()->rows)
+                            if (!r.mine && r.where.empty() && r.price <= b.gold()) rows.push_back(&r);
+                        if (!rows.empty())
+                        {
+                            const auto* r = rows[static_cast<size_t>(unit(rng) * static_cast<float>(rows.size())) % rows.size()];
+                            ask(MarketAsk::Buy, b.sendAction(net::ActionKind::MarketBuy, {0, static_cast<i32>(r->id), static_cast<i32>(r->price)}));
+                        }
+                    }
+                }
+            }
+            // The race: the first Broker row some bot sees, bought by 16 others in the same frame.
+            if (now >= nextRace && started == count)
+            {
+                nextRace = now + 20.0;
+                const net::MarketRow* target = nullptr;
+                for (int i = 0; i < count && !target; ++i)
+                {
+                    const auto& b = *bots[static_cast<size_t>(i)];
+                    if (b.connected() && b.market() && b.market()->view == 1)
+                        for (const auto& r : b.market()->rows)
+                            if (r.where.empty() && r.price <= 4000)
+                            {
+                                target = &r;
+                                break;
+                            }
+                }
+                if (target)
+                {
+                    const net::MarketRow row = *target;
+                    const int race = static_cast<int>(raceWins.size());
+                    raceWins.push_back(0);
+                    int racers = 0;
+                    const int from = static_cast<int>(unit(rng) * static_cast<float>(count)) % count;
+                    for (int k = 0; k < count && racers < 16; ++k)
+                    {
+                        auto& b = *bots[static_cast<size_t>((from + k) % count)];
+                        if (!b.connected() || b.config().name == row.seller || b.gold() < row.price) continue;
+                        const u32 id = b.sendAction(net::ActionKind::MarketBuy, {0, static_cast<i32>(row.id), static_cast<i32>(row.price)});
+                        marketPending.push_back({static_cast<size_t>((from + k) % count), &b, id, MarketAsk::Race, race, now});
+                        ++racers;
+                    }
+                }
+            }
+            // Answers.
+            std::erase_if(marketPending, [&](const MarketPending& q)
+            {
+                const auto& b = *bots[q.bot];
+                if (&b != q.client || now - q.at > 30.0) return true; // reconnected, or never answered
+                const auto r = b.result(q.id);
+                if (!r) return false;
+                if (r->ok)
+                {
+                    if (q.ask == MarketAsk::Search) ++searchesOk;
+                    else if (q.ask == MarketAsk::List) ++listed;
+                    else if (q.ask == MarketAsk::Buy) ++bought;
+                    else ++raceWins[static_cast<size_t>(q.race)];
+                }
+                else if (r->message == "You're sending those too fast: wait a moment") ++slowed;
+                else if (q.ask == MarketAsk::Race && r->message == "Already sold") ++raceLost;
+                else ++marketRefused;
+                return true;
+            });
+        }
+
         if (reconnect)
             for (int i = 0; i < started; ++i)
             {
@@ -430,6 +562,21 @@ int main(int argc, char** argv)
             static_cast<double>(friendsHeld) / nb, roster, whoAsked, whos, lettersSent, letters, static_cast<double>(rosters) / nb,
             static_cast<double>(lists) / nb, static_cast<double>(mailboxes) / nb);
     }
+    std::string marketLine;
+    if (market)
+    {
+        long long states = 0;
+        for (auto& b : bots) states += b->marketStates();
+        const auto won = std::count_if(raceWins.begin(), raceWins.end(), [](int w)
+        { return w == 1; });
+        const auto doubled = std::count_if(raceWins.begin(), raceWins.end(), [](int w)
+        { return w > 1; });
+        marketLine = std::format("market: {} searches ({} answered, {} market windows received), {} listed, {} bought, "
+                                 "{} slowed down, {} other refusals | races: {} ({} won once, {} lost to the winner)\n",
+            searchesSent, searchesOk, states, listed, bought, slowed, marketRefused, raceWins.size(), won, raceLost);
+        marketLine += std::format("{} market races: {} races, {} sold twice (target 0, and at least one race)\n",
+            doubled == 0 && !raceWins.empty() ? "PASS" : "FAIL", raceWins.size(), doubled);
+    }
     for (auto& b : bots) b->stop();
     total.casts += retired.casts;
     total.hitsDealt += retired.hitsDealt;
@@ -454,7 +601,7 @@ int main(int argc, char** argv)
         total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
         total.hitsTaken, total.deaths, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
-    std::string full = report + communityLine;
+    std::string full = report + communityLine + marketLine;
     if (reconnect)
     {
         const bool ok = reconnected > 0 && lostProgress == 0;

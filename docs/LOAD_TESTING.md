@@ -75,6 +75,27 @@ and how many rosters, friend lists and mailboxes each bot received.
 scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -Community -Social -Port 27120
 ```
 
+### Market
+
+Stage 13 adds `-Market` (with the server's `--market-load`, and `--starter-kit` for goods to sell):
+- the server starts with 10 000 listings from "Load Sellers" (`--market-seed N`): stacks of every
+  item with a value and a fifth gear, at 0.8 to 2 times their value. A restart on the same data
+  folder tops the seeded listings up to the number again;
+- Broker 0 works from anywhere, and players are topped up to 5 000 gold as they log in;
+- each bot searches every 3-6 s (a word from a short list, or none; a page and an order), lists
+  a few of a stack from its bag every 15-30 s, and buys a row from its last search every 8-16 s;
+- every 20 s, 16 bots buy one listing in the same frame: one wins, the rest are told "Already
+  sold".
+
+The server summary adds a `market search` line (average ≤ 1 ms, slowest ≤ 10 ms, over the whole
+run) and a `market per player` line (the `MarketState`s sent: ≤ 1 KB/s average, ≤ 8 KB/s worst
+second). The bot summary adds a `market` line (searches, listings, purchases, refusals by the
+allowance and others, races) and `market races` (PASS when no race sold a listing twice).
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -Market -Port 27130
+```
+
 **Stage 6B: `-Final`, the Stage 6 gate.**
 - **Setup:**
   - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);
@@ -143,6 +164,8 @@ One row per second:
 - `gold_made` and `gold_sunk` (Stage 13): gold the server made and sank that second, the money
   supply's flow ([SOCIAL.md](SOCIAL.md#gold-in-and-out)). Sum them over an hour to compare with
   the `economy` log line.
+- `market_searches`, `market_search_ms` (all of them), `market_search_max_ms` and
+  `market_bytes` (the `MarketState`s sent) (Stage 13 milestone 13).
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 

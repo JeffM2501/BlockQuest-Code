@@ -11,7 +11,7 @@ any Broker, and NPC buyers and sellers keep it stocked and priced within limits 
 Proceeds and unsold goods come back by mail, every sale is all or nothing, and only one buyer
 gets an item. Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 12 are done.
+> **In progress.** The plan was approved on 2026-12-16. Milestones 1 to 13 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.2
 (layered economy). The plan's Stage 12 was split ([STAGE_12.md](STAGE_12.md#notes-for-stage-13)):
@@ -143,7 +143,7 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 | 10 | The NPC market: reference prices, NPC sellers and buyers on a tick, the basket and limits, the off flag, `/market tick` | done |
 | 11 | Gold in and out: gold made and sunk per hour in the log and the server CSV, a Dev `/economy` summary | done |
 | 12 | Lua and the Editor: events (`OnMarketSale`, `OnListingExpired`), `bq.market` (read prices, post as a named NPC seller), vendor `prefers` and the basket in the Editor; the self-test checks the new data | done |
-| 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | planned |
+| 13 | Scale: 128 bots listing, searching and buying over ENet; rate limits on search and listing; the buy race; search cost on a large market | done |
 | 14 | Playtest and wrap-up (`STAGE_13_PLAYTEST.md`, docs) | planned |
 
 ## Milestone 1: Trade kinds and specialty stores
@@ -391,6 +391,50 @@ shop's shelf, milestone 2), v15 `market_listings` and `market_sales` (price hist
 - **Self-test:** both tabs open, save and reopen the shipped files with no problems, and refuse
   bad data.
 - **Tests:** over ENet (port 27344) the Lua functions and events. Still v20; no schema change.
+
+## Milestone 13: Scale
+
+> **Done.** How it works: [SOCIAL.md](../SOCIAL.md#market-limits); the load test:
+> [LOAD_TESTING.md](../LOAD_TESTING.md#market).
+
+- **Allowances:** searches (and recent prices) 5 at once, refilling one a second; listings (at a
+  Broker, a stall or a Consigner) 10 at once, refilling one every 2 s (`game.json` `market`
+  `search_burst`, `search_every`, `list_burst`, `list_every`). A refused request costs nothing.
+- **Search cost:** listings come and go through `putListing` and `dropListing`, which keep flat
+  search rows with each item's name, kinds, tier, slot and key worked out once, and each seller's
+  Broker listing count. A search walks the rows and orders only up to the page asked for. On
+  10 000 listings in the Dev build the average search went from 0.77 ms (with the details cached
+  per listing in a hash map) to 0.21 ms; the first version, which worked them out every search,
+  took about 10 ms for the first search of a large market.
+- **The buy race** needed no change: one thread, so the first buyer wins and the rest are told
+  "Already sold". The tests and the load test race many buyers for one listing and check no gold
+  is lost or made but the Broker's cut.
+- **Measured:** `market_searches`, `market_search_ms`, `market_search_max_ms` and `market_bytes`
+  in the stats CSV, and `market search` and `market per player` target lines in the summary.
+- **Load test (`--market-load` on the server, `--market` on the bots):** 10 000 seeded listings,
+  the market from anywhere, gold to buy with; bots search, list and buy, and 16 race for one
+  listing every 20 s.
+
+Results, 128 bots for 120 s, Release, `-Port 27130` (dev machine):
+
+| | without `-Market` | with `-Market` | target |
+|---|---|---|---|
+| tick avg / p99 | 8.44 / 19.68 ms | 9.71 / 20.43 ms | ≤ 10 / ≤ 25 |
+| downstream per player | 16.40 KB/s | 17.04 KB/s | ≤ 32 |
+| market search avg / slowest | | 0.30 / 1.35 ms (4 317 searches) | ≤ 1 / ≤ 10 |
+| market per player | | 0.71 KB/s, worst second 1.10 | ≤ 1.0, ≤ 8.0 |
+| market | | 3 286 searches, 525 listed, 866 bought, 0 slowed down; 6 races, none sold twice | |
+
+The first run, before the flat rows, missed two targets: search 1.21 ms average and the tick
+11.20 ms (the market took 3 ms a tick in `messages`; now 1.06).
+
+- **Tests:** `test_economy.cpp` on port 27345 (32 players over 10 000 listings): every listing
+  found, pages in order, the price and gear filters, 31 searches at once, both allowances, two buy
+  races (a player's listing and an NPC's), and `--market-load`. Still v20; no schema change.
+- **Also:** the economy tests' harness crashed under doctest `-s` (its error message read
+  `errors.front()` of an empty list); fixed.
+- **Changed:** the milestone 6 search test searches back to back, so it raises its own search
+  allowance; the allowance is tested on its own.
 
 **Art (for the art agent):** the new town parts start as copies of existing ones to restyle:
 `pawn_shop`, `stall_alchemist`, `warehouse`, `broker_office`, `stall_steward`, and `bazaar_stall` (keep its

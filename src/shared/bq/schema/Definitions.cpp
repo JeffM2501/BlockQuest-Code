@@ -333,6 +333,10 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             m.consignCut = mj.value("consign_cut", m.consignCut);
             m.consignDays = mj.value("consign_days", m.consignDays);
             m.consignMax = mj.value("consign_max", m.consignMax);
+            m.searchBurst = mj.value("search_burst", m.searchBurst);
+            m.searchEvery = mj.value("search_every", m.searchEvery);
+            m.listBurst = mj.value("list_burst", m.listBurst);
+            m.listEvery = mj.value("list_every", m.listEvery);
             if (mj.contains("days"))
             {
                 m.days.clear();
@@ -357,6 +361,10 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
             if (!(m.consignCut >= 0.0 && m.consignCut <= 0.5)) return bad("consign_cut must be 0..0.5");
             if (m.consignDays < 1 || m.consignDays > 30) return bad("consign_days must be 1..30");
             if (m.consignMax < 1 || m.consignMax > 50) return bad("consign_max must be 1..50");
+            if (m.searchBurst < 1 || m.searchBurst > 100) return bad("search_burst must be 1..100");
+            if (!(m.searchEvery >= 0.0 && m.searchEvery <= 60.0)) return bad("search_every must be 0..60");
+            if (m.listBurst < 1 || m.listBurst > 200) return bad("list_burst must be 1..200");
+            if (!(m.listEvery >= 0.0 && m.listEvery <= 600.0)) return bad("list_every must be 0..600");
             if (mj.contains("npc"))
             { // milestone 10: the NPC market
                 const auto& nj = mj["npc"];
