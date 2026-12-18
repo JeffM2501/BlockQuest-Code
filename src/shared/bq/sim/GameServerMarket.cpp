@@ -273,11 +273,12 @@ net::ActionResult GameServer::runMarketAction(Player& p, const net::PlayerAction
             }
             const u64 cut = static_cast<u64>(std::floor(static_cast<double>(l.price) * cfg.cut));
             const u64 proceeds = l.price - std::min(cut, l.price);
-            if (l.seller != kNpcSeller) // the Merchant Guild's takings leave the economy (milestone 10)
+            if (!npcSeller(l.seller)) // an NPC's takings leave the economy (milestones 10, 12)
                 marketLetter(l.seller, std::format("Sold: {}", name),
                     std::format("{} bought your {} for {} gold. The Broker kept {} gold.", p.name, name, l.price, cut), proceeds, {});
-            if (l.seller == kNpcSeller) m_gold.sunk("npc_market", l.price); // milestone 11
+            if (npcSeller(l.seller)) m_gold.sunk("npc_market", l.price); // milestone 11
             else m_gold.sunk("market_cuts", cut);
+            marketSaleEvent(l, npcSeller(l.seller) ? l.price : cut, &p, p.name); // milestone 12
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -421,7 +422,8 @@ void GameServer::sweepMarket()
     {
         const persist::ListingRecord l = m_listings.at(id);
         const std::string name = marketName(l.item, m_content.items);
-        if (l.seller == kNpcSeller) // milestone 10: the Merchant Guild's unsold goods just go
+        listingExpiredEvent(l); // milestone 12
+        if (npcSeller(l.seller)) // milestones 10, 12: an NPC's unsold goods just go
         {
             m_marketOps.listings.push_back({true, l});
             m_listings.erase(id);
@@ -906,6 +908,7 @@ net::ActionResult GameServer::runBazaarAction(Player& p, const net::PlayerAction
                     l.price, cut),
                 proceeds, {}, kBazaar);
             m_gold.sunk("market_cuts", cut);
+            marketSaleEvent(l, npcSeller(l.seller) ? l.price : cut, &p, p.name); // milestone 12
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -1144,6 +1147,7 @@ net::ActionResult GameServer::runConsignAction(Player& p, const net::PlayerActio
                 std::format("{} bought your {} from the Consigner in {} for {} gold. The Consigner kept {} gold.", p.name, name, town, l.price, cut), proceeds, {},
                 kConsigner);
             m_gold.sunk("market_cuts", cut);
+            marketSaleEvent(l, npcSeller(l.seller) ? l.price : cut, &p, p.name); // milestone 12
             persist::SaleRecord s{keyOf(l.item), unitsOf(l.item), l.price, now, l.channel};
             auto& kept = m_sales[s.key];
             kept.push_back(s);
@@ -1253,7 +1257,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
     std::vector<Bargain> bargains;
     for (const auto& [id, l] : m_listings)
     {
-        if (l.channel != 0 || l.seller == kNpcSeller || !std::holds_alternative<ItemStack>(l.item)) continue;
+        if (l.channel != 0 || npcSeller(l.seller) || !std::holds_alternative<ItemStack>(l.item)) continue;
         const double ref = referencePrice(keyOf(l.item));
         if (ref <= 0.0) continue;
         const double ratio = static_cast<double>(l.price) / unitsOf(l.item) / ref;
@@ -1276,6 +1280,7 @@ GameServer::NpcMarketRun GameServer::runNpcMarket()
         marketLetter(l.seller, std::format("Sold: {}", name),
             std::format("The {} bought your {} for {} gold. The Broker kept {} gold.", n.seller, name, l.price, cut), proceeds, {});
         m_gold.made("npc_market", proceeds); // new gold (milestone 11); the Broker's cut never existed
+        marketSaleEvent(l, cut, nullptr, n.seller);                       // milestone 12
         m_marketOps.listings.push_back({true, l});
         m_listings.erase(bg.id);
         ++run.bought;
@@ -1342,6 +1347,49 @@ std::vector<std::string> GameServer::economySummary() const
     out.push_back(std::format("Online purses: {} gold across {} player{}. The Merchant Guild has spent {} of {} gold today.", held, m_players.size(),
         m_players.size() == 1 ? "" : "s", m_npcDay.gold, m_content.config.market.npc.dailyGold));
     return out;
+}
+
+// ---- Market events (milestone 12; docs/SOCIAL.md#scripting-the-market) -------------------------
+
+namespace
+{
+
+const char* channelName(int channel) { return channel == 1 ? "stall" : channel == 2 ? "consign" :
+                                                                                      "broker"; }
+
+// The item fields of a market event: a stack's item, variant and count, or a gear template.
+void putItem(script::ScriptTable& t, const SlotContent& c)
+{
+    if (const auto* g = std::get_if<GearInstance>(&c))
+    {
+        t["item"] = g->gear;
+        t["variant"] = std::string();
+        t["count"] = 1.0;
+        t["gear"] = true;
+        return;
+    }
+    const auto* st = std::get_if<ItemStack>(&c);
+    t["item"] = st ? st->item : std::string();
+    t["variant"] = st ? st->variant : std::string();
+    t["count"] = st ? static_cast<double>(std::max<u32>(1, st->count)) : 1.0;
+    t["gear"] = false;
+}
+
+} // namespace
+
+void GameServer::marketSaleEvent(const persist::ListingRecord& l, u64 cut, const Player* buyer, const std::string& buyerName)
+{
+    script::ScriptTable t{{"listing", static_cast<double>(l.id)}, {"channel", std::string(channelName(l.channel))}, {"price", static_cast<double>(l.price)},
+        {"cut", static_cast<double>(cut)}, {"seller", l.sellerName}, {"buyer", static_cast<double>(buyer ? buyer->id : 0)}, {"buyer_name", buyerName}};
+    putItem(t, l.item);
+    m_events.emit(GameEvent::OnMarketSale, std::move(t));
+}
+
+void GameServer::listingExpiredEvent(const persist::ListingRecord& l)
+{
+    script::ScriptTable t{{"listing", static_cast<double>(l.id)}, {"channel", std::string(channelName(l.channel))}, {"seller", l.sellerName}};
+    putItem(t, l.item);
+    m_events.emit(GameEvent::OnListingExpired, std::move(t));
 }
 
 } // namespace bq::sim

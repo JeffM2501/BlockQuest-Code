@@ -10,10 +10,13 @@
 #include "bq/persist/CharacterStore.h"
 #include "bq/persist/Database.h"
 #include "bq/schema/Definitions.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/world/BlockRegistry.h"
+
+#include <sol/sol.hpp>
 
 #include <algorithm>
 #include <cstdio>
@@ -22,6 +25,7 @@
 #include <functional>
 #include <memory>
 #include <optional>
+#include <set>
 #include <thread>
 #include <string>
 #include <vector>
@@ -2000,6 +2004,134 @@ TEST_CASE("economy: gold made and sunk on a live server, and /economy (Stage 13 
     CHECK(ledger.lastHour().madeTotal() == 2000);
     CHECK(h.server->economySummary().size() == 4);
     CHECK(ledger.total().madeTotal() == 2000);
+}
+
+TEST_CASE("economy: Lua's bq.market and the market events (Stage 13 milestone 12, ENet)")
+{
+    Harness h(27344, kBrokerJson);
+    auto& a = h.addBot("Seller", {200.5f, 2.5f});
+    auto& b = h.addBot("Buyer", {201.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId broker = h.server->debugSpawnVendor("test_broker", {200.5f, 4.5f});
+    REQUIRE(broker);
+    const i32 bid = static_cast<i32>(broker);
+    h.settle(1.0);
+    REQUIRE(h.server->scripts());
+    script::ScriptHost& lua = *h.server->scripts();
+    sol::table out = lua.lua().create_table();
+    lua.lua()["out"] = out;
+    auto run = [&](const std::string& src)
+    {
+        const auto err = lua.runString(src, "test");
+        CHECK_MESSAGE(!err, src << ": " << err.value_or(""));
+        return !err;
+    };
+    auto refused = [&](const std::string& src)
+    { return lua.runString(src, "test").has_value(); };
+    REQUIRE(run(R"(
+        out.sales, out.expired = {}, {}
+        bq.events.on('OnMarketSale', function(e) out.sales[#out.sales + 1] = e end)
+        bq.events.on('OnListingExpired', function(e) out.expired[#out.expired + 1] = e end)
+    )"));
+
+    // Reference prices: the basket's, nil outside it.
+    REQUIRE(run(R"(out.coal = bq.market.reference('coal'); out.hilt = bq.market.reference('hilt', 'oak'); out.none = bq.market.reference('warden_core'))"));
+    CHECK(out.get<double>("coal") == doctest::Approx(h.content->items.valueOf("coal") * 1.5));
+    CHECK(out.get<double>("hilt") == doctest::Approx(h.content->items.valueOf("hilt", "oak") * 1.5));
+    CHECK(out.get<sol::object>("none").get_type() == sol::type::lua_nil);
+
+    // Posting as an NPC seller; bad arguments are errors.
+    REQUIRE(run(R"(out.id, out.why = bq.market.post('Temple Stores', 'minor_healing_potion', 5, 60))"));
+    const i64 posted = static_cast<i64>(out.get<double>("id"));
+    REQUIRE(h.server->listings().contains(posted));
+    CHECK(h.server->listings().at(posted).sellerName == "Temple Stores");
+    CHECK(sim::GameServer::npcSeller(h.server->listings().at(posted).seller));
+    CHECK(refused("bq.market.post('Temple Stores', 'no_such_item', 1, 10)"));
+    CHECK(refused("bq.market.post('Temple Stores', 'coal', 0, 10)"));
+    CHECK(refused("bq.market.post('Temple Stores', 'coal', 1, 0)"));
+    CHECK(refused("bq.market.post('', 'coal', 1, 10)"));
+    CHECK(refused("bq.market.post('Temple Stores', 'coal', 1, 10, {days = 40})"));
+    REQUIRE(run(R"(out.mine = #bq.market.listings('Temple Stores'); out.all = #bq.market.listings())"));
+    CHECK(out.get<int>("mine") == 1);
+    CHECK(out.get<int>("all") == 1);
+
+    // A player buys it at a Broker: OnMarketSale, the whole price sinks, and the sale is history.
+    h.server->debugGiveGold(a.entityId(), 100);
+    h.server->debugGiveGold(b.entityId(), 500);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.gold() >= 100 && b.gold() >= 500; }));
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"healing"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && !b.market()->rows.empty(); }));
+    CHECK(b.market()->rows[0].seller == "Temple Stores");
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(posted), 60}).ok);
+    h.settle(0.2);
+    sol::table sales = out["sales"];
+    REQUIRE(sales.size() == 1);
+    sol::table sale = sales[1];
+    CHECK(sale.get<std::string>("channel") == "broker");
+    CHECK(sale.get<std::string>("item") == "minor_healing_potion");
+    CHECK(sale.get<int>("count") == 5);
+    CHECK(sale.get<int>("price") == 60);
+    CHECK(sale.get<int>("cut") == 60);
+    CHECK(sale.get<std::string>("seller") == "Temple Stores");
+    CHECK(sale.get<double>("buyer") == static_cast<double>(b.entityId()));
+    CHECK(sale.get<std::string>("buyer_name") == "Buyer");
+    CHECK_FALSE(sale.get<bool>("gear"));
+    CHECK(h.server->goldLedger().total().sunk.at("npc_market") == 60);
+    REQUIRE(run(R"(out.history = bq.market.sales('minor_healing_potion'))"));
+    sol::table history = out["history"];
+    REQUIRE(history.size() == 1);
+    CHECK(history.get<sol::table>(1).get<double>("price") == 60.0);
+
+    // A sale between players: the cut is the Broker's.
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 2, 200, 3}).ok);
+    REQUIRE(h.act(b, net::ActionKind::MarketSearch, {bid, 0}, {"hide"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.market() && b.market()->view == 1 && !b.market()->rows.empty(); }));
+    REQUIRE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(b.market()->rows[0].id), 200}).ok);
+    h.settle(0.2);
+    REQUIRE(sales.size() == 2);
+    CHECK(sales.get<sol::table>(2).get<int>("cut") == 10);
+    CHECK(sales.get<sol::table>(2).get<std::string>("seller") == "Seller");
+
+    // Cancelling: an NPC's listing, never a player's.
+    REQUIRE(run(R"(out.id2 = bq.market.post('Temple Stores', 'coal', 20, 50, {days = 1}))"));
+    REQUIRE(run(R"(out.id3 = bq.market.post('Temple Stores', 'coal', 20, 55, {days = 1}))"));
+    REQUIRE(h.act(a, net::ActionKind::MarketList, {bid, bagSlot(a.inventory(), "hide"), 1, 100, 1}).ok);
+    i64 playerListing = 0;
+    for (const auto& [id, l] : h.server->listings())
+        if (l.sellerName == "Seller") playerListing = id;
+    REQUIRE(playerListing);
+    lua.lua()["pl"] = static_cast<double>(playerListing);
+    REQUIRE(run(R"(out.c1 = bq.market.cancel(out.id2); out.c2 = bq.market.cancel(pl); out.c3 = bq.market.cancel(out.id2))"));
+    CHECK(out.get<bool>("c1"));
+    CHECK_FALSE(out.get<bool>("c2"));
+    CHECK_FALSE(out.get<bool>("c3"));
+
+    // Expiry: OnListingExpired for the NPC's (which just goes) and the player's (back by mail).
+    h.server->ageMarket(2 * 86400);
+    h.settle(0.3);
+    sol::table expired = out["expired"];
+    REQUIRE(expired.size() == 2);
+    std::set<std::string> who;
+    for (size_t i = 1; i <= expired.size(); ++i) who.insert(expired.get<sol::table>(i).get<std::string>("seller"));
+    CHECK(who == std::set<std::string>{"Seller", "Temple Stores"});
+    CHECK(h.server->listings().empty());
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return letter(a, "Expired: Hide").has_value(); }));
+
+    // Nobody can join under a market NPC's name.
+    sim::BotConfig cfg;
+    cfg.port = 27344;
+    cfg.name = "#merchant_guild";
+    cfg.contentHash = h.content->contentHash;
+    h.bots.push_back(std::make_unique<sim::BotClient>(cfg));
+    REQUIRE(h.bots.back()->start());
+    auto& impostor = *h.bots.back();
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return impostor.state() == net::ConnectionState::Rejected; }));
+    CHECK(impostor.rejection()->reason == net::DisconnectReason::NameTaken);
 }
 
 TEST_CASE("economy: a rented stall and its goods survive a restart (Stage 13 milestone 7, ENet)")

@@ -194,6 +194,9 @@ public:
     NpcMarketRun runNpcMarket();
     double referencePrice(const std::string& key) const; // gold per unit (0: not in the basket)
     static constexpr const char* kNpcSeller = "#merchant_guild"; // its listings' seller account
+    // Milestone 12: listings by NPCs (the Guild, bq.market.post) have a seller account starting
+    // with '#', which no player's can: their takings sink and they vanish unsold.
+    static bool npcSeller(const std::string& account) { return !account.empty() && account[0] == '#'; }
     // Milestone 11, gold in and out (docs/SOCIAL.md#gold-in-and-out): the server logs each hour's
     // tally; Dev `/economy` shows it.
     const GoldLedger& goldLedger() const { return m_gold; }
@@ -744,6 +747,10 @@ private:
     // bq.places, in GameServerQuestEvents.cpp.
     void bindQuestEventApi();
     void bindCommunityApi(); // Stage 12 milestone 12: bq.mail.send, bq.company.* (GameServerCommunityApi.cpp)
+    void bindMarketApi();    // Stage 13 milestone 12: bq.market.* (GameServerMarketApi.cpp)
+    // Milestone 12: OnMarketSale and OnListingExpired. `buyer` null: an NPC bought it.
+    void marketSaleEvent(const persist::ListingRecord& l, u64 cut, const Player* buyer, const std::string& buyerName);
+    void listingExpiredEvent(const persist::ListingRecord& l);
     // Creatures leaving at the end of the tick: bq.despawn, and overworld script spawns whose
     // summoner is gone (out of combat).
     void despawnScripted(std::vector<net::NetId>& out);

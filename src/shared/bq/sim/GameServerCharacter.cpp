@@ -140,6 +140,8 @@ void GameServer::openDatabase()
 std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::ConnectedClient& c)
 {
     const std::string key = persist::foldName(c.name);
+    // Stage 13: '#' starts the accounts of NPC sellers (the Merchant Guild, bq.market.post).
+    if (npcSeller(key)) return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} is kept for the market", c.name)};
     auto it = m_accounts.find(key);
     const bool claimed = it != m_accounts.end() && !it->second.keyHash.empty();
     // The key first: a stranger learns only that the name is taken, not whether its owner is online.

@@ -335,6 +335,35 @@ bq.events.on("OnQuestCompleted", function(e)
 end)
 ```
 
+## Scripting the market
+
+Stage 13 milestone 12 (`GameServerMarketApi.cpp`); listed with the rest in
+[ENGINEERING_GUIDE.md, section 4](ENGINEERING_GUIDE.md#4-lua-scripting-reference).
+
+- **`bq.market.reference(item [, variant])`**: the Merchant Guild's reference price for a unit,
+  or `nil` for an item outside its basket. **`bq.market.sales(item [, variant])`**: its newest
+  sales (`{count, price, at, channel}`, at most 20, oldest first).
+- **`bq.market.post(seller, item, count, price [, {variant, days}])`** puts goods up at the
+  Brokers as a named NPC seller ("Temple Stores"): no fee; when a player buys, the whole price
+  sinks (`npc_market` in the gold ledger); unsold, it just goes. Bad arguments are errors.
+  **`bq.market.cancel(id)`** takes an NPC's listing down; **`bq.market.listings([seller])`**
+  lists them.
+- **NPC sellers' accounts** start with `#` (the Guild's is `#merchant_guild`), so nobody can
+  join with a name that starts with `#`.
+- **Events:** `OnMarketSale` for every sale (Broker, stall, Consigner, and the Guild buying),
+  with the item, price, the `cut` that sank, the seller's name and the buyer; `OnListingExpired`
+  when a listing runs out.
+
+```lua
+-- The temple keeps a few potions on the market, a little under the going price.
+bq.events.on("OnMarketSale", function(e)
+  if e.seller == "Temple Stores" then
+    local ref = bq.market.reference("minor_healing_potion") or 20
+    bq.market.post("Temple Stores", "minor_healing_potion", 5, math.floor(ref * 5 * 0.9))
+  end
+end)
+```
+
 ## Limits and scale
 
 Stage 12 milestone 13 (`GameServerSocial.cpp`):
@@ -744,6 +773,12 @@ heal and Lua entity query:
 Bystanders can still heal duellists.
 
 ## Tests
+
+`test_economy.cpp` (Stage 13 milestone 12, scripting the market): over ENet (port 27344)
+`bq.market.reference` in and outside the basket, `post` and its refusals, `listings`, a player
+buying a script's listing (`OnMarketSale` with the whole price as the cut, sunk), `sales`, a sale
+between players, `cancel` (an NPC's, not a player's), `OnListingExpired` for an NPC's and a
+player's listing, and a `#` name refused. The Editor's self-test covers the Market and Vendors tabs.
 
 `test_economy.cpp` (Stage 13 milestone 11, gold in and out): the ledger's sums, its text and its
 hours; over ENet (port 27343) Dev gold made, a listing fee and a sale's cut sunk (the rest of the

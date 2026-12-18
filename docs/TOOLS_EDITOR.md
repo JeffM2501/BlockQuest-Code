@@ -1,14 +1,16 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation**, **VFX**, **Town**, **Quests** and **UI**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX**, **Town**, **Quests**, **UI**, **Market** and **Vendors**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
 - particle effects: `assets/vfx/*.json` ([VFX.md](VFX.md));
 - town types: `assets/data/towns/types/*.town.json` ([TOWNS.md](TOWNS.md));
 - quests: `assets/data/quests/*.json` ([QUESTS.md](QUESTS.md));
-- the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md)).
+- the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md));
+- the NPC market's basket: `assets/data/market/*.json`, and vendors: `assets/data/vendors/*.json`
+  ([SOCIAL.md](SOCIAL.md#the-npc-market)).
 
 Formats and the editing rules are in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md). Why it is
 one app sharing the client's renderer: [ADR-0026](decisions/ADR-0026-one-editor-app-and-clientcore.md).
@@ -44,6 +46,7 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
 | `--effect ID`, `--time T`, `--move`, `--pause` | with `--open` on an effect file: select an effect, run its preview T seconds, move the emitter, pause (for screenshots) |
 | `--seed N`, `--layout` | with `--open` on a town type: the world seed, and **Find a site** at once (for screenshots) |
 | `--ui-screen NAME`, `--ui-select ID` | with `--open assets/ui/theme.json`: the UI tab's screen, and the first node with that id selected (for screenshots) |
+| `--vendor ID` | with `--open` on a vendors file: that vendor selected (for screenshots) |
 | `--new` | open the tab's **New** dialog at start (for screenshots) |
 | `--no-save-layout` | start from the default layout and leave `cache/editor/imgui.ini` and the recent list untouched (screenshots, smoke tests) |
 | `--width W --height H` | window size (default 1600×900) |
@@ -62,7 +65,9 @@ Debug and Dev builds are console apps (log in the console); Release is a windowe
   Preview beside the Timeline; the Town tab's Town layout beside the Outliner, Town type beside
   Node, and its Town map in the middle; the Quests tab's Quest list beside the Outliner, Quest
 beside Node, Quest problems and Quest chains beside Layers and its Quest preview in the middle; the UI tab's UI screens beside Files, UI tree beside the
-Outliner, UI node beside Node and UI theme beside Layers). The 3D view is centred in the space the
+Outliner, UI node beside Node and UI theme beside Layers; the Market and Vendors tabs' Basket and
+Vendor list beside the Outliner, Basket entry and Trade terms beside Node, and their problems
+beside Layers). The 3D view is centred in the space the
 panels leave free; the UI and Quests tabs draw their previews there instead.
 - **Menu bar:** File, Edit, View, then the tool tabs and the open file's name (`*` = unsaved).
 - **Files** window: every file of the current tab's kind under its folder, with a filter. Double
@@ -438,6 +443,31 @@ and what each is attached to. The Files window lists the quest files.
 the server and client to play an edit. `--open assets/data/quests/FILE.json --quest ID` opens on a
 quest.
 
+## Market tab
+
+Stage 13. Edits the NPC market's basket, `assets/data/market/npc_market.json`
+([SOCIAL.md](SOCIAL.md#the-npc-market)).
+
+| Panel | Has |
+|---|---|
+| Basket | every entry: item, lot, daily volume, its value, its reference price to start (value × `ref_start`) and what a lot posts for (× `sell_min`..`sell_max`, from `game.json`); add an item (a part also needs its material), remove, move up and down |
+| Basket entry | the selected entry's lot (1..1000) and daily volume (1..100000) |
+| Market problems | what the game would refuse it for, with the game's reader |
+
+## Vendors tab
+
+Stage 13. Edits a vendors file's trade terms, `assets/data/vendors/*.json`
+([SOCIAL.md](SOCIAL.md#merchants)). Other keys (what it sells, its flags) pass through.
+
+| Panel | Has |
+|---|---|
+| Vendor list | the file's vendors by name, with their id and flags (bank, broker, bazaar, stall, consign, repairs) |
+| Trade terms | sell rate and markup; **Prefers**: a tick for every kind it can name (item categories, gear kinds, material categories and every item tag) and the prefer rate. Service vendors (bank, Broker, Bazaar, stall, Consigner) have none |
+| Vendor problems | what the game would refuse it for: every item, loot and vendor file with this one in its place, through the game's checks, and each vendor's creature an npc |
+
+Saving writes one line of keys per vendor and one line per item it sells (hand alignment in the
+file isn't kept). **Save** refuses a file the game would reject.
+
 ## UI tab
 
 Edits the whole game UI at once ([GAME_UI.md](GAME_UI.md)): the theme, `assets/ui/theme.json`,
@@ -523,6 +553,11 @@ one step.
   the ledger; the guildmaster charters and talks about the world guilds; the Leader may do
   everything with no vault limit; the company settings in range; every world guild has people
   and its halls are stamps; the Community windows' screens exist;
+- the Market tab: the shipped basket opens with no problems and survives save and reopen; an item
+  already in it, a lot over 1000 and an unknown item are refused, and undo takes them back;
+- the Vendors tab: `vendors.json` opens with no problems, survives save and reopen, and as saved
+  reads back the same with the game's reader; prefers offers gear kinds and item tags; a valid
+  kind is fine, an unknown kind and a creature that isn't an npc are refused;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
   quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.

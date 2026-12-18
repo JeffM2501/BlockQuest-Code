@@ -220,6 +220,11 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.company.of(player)` | `{id, name, tag, motd, gold, hall, leader, rank, members}` or `nil` | by entity id or name; `members` = `{ {name, rank, player} }` |
 | `bq.company.find(name or tag)` | the same, without `rank`, or `nil` | |
 | `bq.company.log(company, text)` | `true` if it exists | a line in its log, 1..120 bytes |
+| `bq.market.reference(item [, variant])` | gold per unit, or `nil` | the Merchant Guild's reference price; `nil` outside its basket ([SOCIAL.md](SOCIAL.md#scripting-the-market)) |
+| `bq.market.sales(item [, variant])` | `{ {count, price, at, channel}, ... }` | the newest sales (≤ 20), oldest first; gear by its template id |
+| `bq.market.post(seller, item, count, price [, {variant, days}])` | listing id, or `nil, why` | a Broker listing by a named NPC seller (1..32 bytes): no fee, its takings sink, unsold it just goes; `days` 1..30 (default `market.npc.list_days`); at most 200 up per seller |
+| `bq.market.cancel(listing)` | `true` if it went | an NPC's listing only |
+| `bq.market.listings([seller])` | `{ {id, seller, channel, item, variant, count, price, expires}, ... }` | NPC sellers' listings (that seller's, or all) |
 | `bq.quests.info(quest)` | `{id, name, level, repeatable, objectives = { {kind, target, count, text} } }` or `nil` | |
 
 ### 4.3 Events (`bq.events.on`)
@@ -254,6 +259,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnMailReceived` | `player` (0 = offline), `to, from, subject, gold, items, returned, mail` | a letter arrives: sent, returned or from `bq.mail.send` ([SOCIAL.md](SOCIAL.md#scripting)) |
 | `OnCompanyChanged` | `company, name, tag, change, member, by` | `chartered`, `joined`, `left`, `removed`, `disbanded`, `promoted`, `demoted`, `leader`, `motd`, `hall_leased`, `hall_released` or `hall_lapsed` |
 | `OnFriendOnline` | `player, friend, name` | `player` is told that `friend` (`name`) came online |
+| `OnMarketSale` | `listing, channel, item, variant, count, gear, price, cut, seller, buyer, buyer_name` | a sale at a Broker, stall or Consigner (`channel` `broker`, `stall`, `consign`), or the Merchant Guild buying (`buyer` 0); `cut` is what sank (an NPC seller's whole price); gear: `item` is its template, `gear` true ([SOCIAL.md](SOCIAL.md#scripting-the-market)) |
+| `OnListingExpired` | `listing, channel, item, variant, count, gear, seller` | a listing ran out unsold (a player's goes back by mail, an NPC's just goes) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
