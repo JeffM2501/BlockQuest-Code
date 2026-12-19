@@ -12,7 +12,8 @@
 #include "bq/worldgen/WorldPreview.h"
 #include "ui/UiHelpers.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
+#include <raylib.h>
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 
@@ -33,26 +34,26 @@ namespace
 
 std::filesystem::path layoutFile(const std::filesystem::path& cacheRoot) { return cacheRoot / "client" / "ui_layout.json"; }
 
-ui::Key mapKey(SDL_Keycode k)
+ui::Key mapKey(int k)
 {
     switch (k)
     {
-        case SDLK_RETURN:
-        case SDLK_KP_ENTER: return ui::Key::Enter;
-        case SDLK_ESCAPE: return ui::Key::Escape;
-        case SDLK_TAB: return ui::Key::Tab;
-        case SDLK_BACKSPACE: return ui::Key::Backspace;
-        case SDLK_DELETE: return ui::Key::Delete;
-        case SDLK_LEFT: return ui::Key::Left;
-        case SDLK_RIGHT: return ui::Key::Right;
-        case SDLK_UP: return ui::Key::Up;
-        case SDLK_DOWN: return ui::Key::Down;
-        case SDLK_HOME: return ui::Key::Home;
-        case SDLK_END: return ui::Key::End;
-        case SDLK_A: return ui::Key::A;
-        case SDLK_C: return ui::Key::C;
-        case SDLK_V: return ui::Key::V;
-        case SDLK_X: return ui::Key::X;
+        case KEY_ENTER:
+        case KEY_KP_ENTER: return ui::Key::Enter;
+        case KEY_ESCAPE: return ui::Key::Escape;
+        case KEY_TAB: return ui::Key::Tab;
+        case KEY_BACKSPACE: return ui::Key::Backspace;
+        case KEY_DELETE: return ui::Key::Delete;
+        case KEY_LEFT: return ui::Key::Left;
+        case KEY_RIGHT: return ui::Key::Right;
+        case KEY_UP: return ui::Key::Up;
+        case KEY_DOWN: return ui::Key::Down;
+        case KEY_HOME: return ui::Key::Home;
+        case KEY_END: return ui::Key::End;
+        case KEY_A: return ui::Key::A;
+        case KEY_C: return ui::Key::C;
+        case KEY_V: return ui::Key::V;
+        case KEY_X: return ui::Key::X;
         default: return ui::Key::None;
     }
 }
@@ -64,13 +65,11 @@ void ClientApp::initGameUi()
     if (auto s = m_cli.get("ui-scale")) m_uiScaleOverride = std::clamp(std::stof(*s), 0.5f, 3.0f);
     m_ui.getClipboard = []
     {
-        char* t = SDL_GetClipboardText();
-        std::string s = t ? t : "";
-        SDL_free(t);
-        return s;
+        const char* t = GetClipboardText();
+        return std::string(t ? t : "");
     };
     m_ui.setClipboard = [](const std::string& s)
-    { SDL_SetClipboardText(s.c_str()); };
+    { SetClipboardText(s.c_str()); };
     std::string err;
     m_uiReady = m_ui.load(m_assets.vfs, &err);
     if (!m_uiReady)
@@ -148,46 +147,43 @@ bool ClientApp::uiWantsText() const
     return (m_imguiReady && ImGui::GetIO().WantTextInput) || (m_uiReady && m_ui.wantsKeyboard());
 }
 
-bool ClientApp::routeUiEvent(const SDL_Event& ev)
+bool ClientApp::routeUiEvent(const InputEvent& ev)
 {
     if (!m_uiReady || m_bench.active) return false;
-    if (m_imguiReady && ImGui::GetIO().WantCaptureMouse && (ev.type == SDL_EVENT_MOUSE_BUTTON_DOWN || ev.type == SDL_EVENT_MOUSE_WHEEL))
+    if (m_imguiReady && ImGui::GetIO().WantCaptureMouse && (ev.type == InputEvent::Type::MouseDown || ev.type == InputEvent::Type::MouseWheel))
         return false; // a Dev window is on top
-    const float d = SDL_GetWindowPixelDensity(m_window);
+    const float d = m_windowReady ? static_cast<float>(GetRenderWidth()) / std::max(1, GetScreenWidth()) : 1.0f;
     if (worldMapEvent(ev, d)) return true; // panning, zooming and pins on the world map
     switch (ev.type)
     {
-        case SDL_EVENT_MOUSE_MOTION:
+        case InputEvent::Type::MouseMove:
             if (m_mouseLook) return false;
-            m_ui.mouseMove({ev.motion.x * d, ev.motion.y * d});
+            m_ui.mouseMove({ev.pos.x * d, ev.pos.y * d});
             return false; // the game still tracks the cursor
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case InputEvent::Type::MouseDown:
         {
             if (m_mouseLook) return false;
-            m_ui.mouseMove({ev.button.x * d, ev.button.y * d});
-            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
-                                                                                                           2;
+            m_ui.mouseMove({ev.pos.x * d, ev.pos.y * d});
+            const int b = ev.button == 1 ? 0 : ev.button == 3 ? 1 : 2;
             return m_ui.mouseButton(b, true);
         }
-        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case InputEvent::Type::MouseUp:
         {
-            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
-                                                                                                           2;
+            const int b = ev.button == 1 ? 0 : ev.button == 3 ? 1 : 2;
             const bool used = m_ui.mouseButton(b, false);
             return used && !m_mouseLook;
         }
-        case SDL_EVENT_MOUSE_WHEEL:
+        case InputEvent::Type::MouseWheel:
             if (m_mouseLook) return false;
             return m_ui.mouseWheel(ev.wheel.y);
-        case SDL_EVENT_KEY_DOWN:
+        case InputEvent::Type::KeyDown:
         {
             if (!m_ui.wantsKeyboard()) return false;
-            const SDL_Keymod mod = SDL_GetModState();
-            m_ui.key({mapKey(ev.key.key), (mod & SDL_KMOD_SHIFT) != 0, (mod & SDL_KMOD_CTRL) != 0});
+            m_ui.key({mapKey(ev.key), (ev.mods & ModShift) != 0, (ev.mods & ModCtrl) != 0});
             return true;
         }
-        case SDL_EVENT_KEY_UP: return m_ui.wantsKeyboard();
-        case SDL_EVENT_TEXT_INPUT: return m_ui.text(ev.text.text);
+        case InputEvent::Type::KeyUp: return m_ui.wantsKeyboard();
+        case InputEvent::Type::TextInput: return m_ui.text(ev.text);
         default: return false;
     }
 }
@@ -215,8 +211,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         }
     }
 #endif
-    int w = 0, h = 0;
-    if (m_window) SDL_GetWindowSizeInPixels(m_window, &w, &h);
+    int w = m_windowReady ? GetRenderWidth() : 0, h = m_windowReady ? GetRenderHeight() : 0;
     if (w <= 0 || h <= 0)
     {
         w = 1600;
@@ -262,10 +257,9 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
 
     // Text input follows the game UI's focus (ImGui manages its own while a Dev field has it).
     const bool wantText = m_ui.wantsKeyboard();
-    if (wantText != m_uiTextInput && m_window && !(m_imguiReady && ImGui::GetIO().WantTextInput))
+    if (wantText != m_uiTextInput && m_windowReady && !(m_imguiReady && ImGui::GetIO().WantTextInput))
     {
-        if (wantText) SDL_StartTextInput(m_window);
-        else SDL_StopTextInput(m_window);
+        setTextInputActive(wantText);
         m_uiTextInput = wantText;
     }
 }
@@ -371,10 +365,9 @@ void ClientApp::openMenu(const std::string& title, MenuItems items)
         b->enabled = static_cast<bool>(fn);
         box->add(std::move(b));
     }
-    float mx = 0.0f, my = 0.0f;
-    if (m_window) SDL_GetMouseState(&mx, &my);
-    const float d = m_window ? SDL_GetWindowPixelDensity(m_window) : 1.0f;
-    box->offset = glm::vec2(mx, my) * d / m_ui.scale() + glm::vec2(4.0f, 4.0f);
+    const Vector2 mp = m_windowReady ? GetMousePosition() : Vector2{0.0f, 0.0f};
+    const float d = m_windowReady ? static_cast<float>(GetRenderWidth()) / std::max(1, GetScreenWidth()) : 1.0f;
+    box->offset = glm::vec2(mp.x, mp.y) * d / m_ui.scale() + glm::vec2(4.0f, 4.0f);
     m_ui.show("menu", true);
 }
 
@@ -671,7 +664,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             o.heals = true;
             o.healReadyIn = 23;
             m_game.questOffer = o;
-            m_game.questOfferAt = static_cast<double>(SDL_GetTicks()) / 1000.0;
+            m_game.questOfferAt = GetTime();
             m_game.questPick.clear();
         }
         m_game.dialogue.reset();

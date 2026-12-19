@@ -54,16 +54,47 @@ project "sqlite"
               "SQLITE_OMIT_DEPRECATED", "SQLITE_DQS=0" }
 
 if os.target() == "windows" then
+project "raylib"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "raylib/src")
+    files {
+        path.join(dir, "rcore.c"),
+        path.join(dir, "rshapes.c"),
+        path.join(dir, "rtextures.c"),
+        path.join(dir, "rtext.c"),
+        path.join(dir, "rmodels.c"),
+        path.join(dir, "raudio.c"),
+        path.join(dir, "rglfw.c"),
+    }
+    includedirs {
+        dir,
+        path.join(dir, "external/glfw/include"),
+    }
+    defines {
+        "PLATFORM_DESKTOP_GLFW",
+        "GRAPHICS_API_OPENGL_43",
+    }
+    filter "configurations:Debug"
+        defines { "RLGL_ENABLE_OPENGL_DEBUG_CONTEXT" }
+    filter {}
+
 project "imgui"
     kind "StaticLib"
     bq_vendored_warnings()
     local dir = path.join(BQ.ExtDir, "imgui")
     files {
         path.join(dir, "*.cpp"), path.join(dir, "*.h"),
-        path.join(dir, "backends/imgui_impl_sdl3.*"),
-        path.join(dir, "backends/imgui_impl_sdlgpu3*"),
+        path.join(dir, "backends/imgui_impl_glfw.*"),
+        path.join(dir, "backends/imgui_impl_opengl3.*"),
+        path.join(dir, "backends/imgui_impl_opengl3_loader.h"),
     }
-    includedirs { dir, path.join(dir, "backends"), path.join(BQ.ExtDir, "SDL3/include") }
+    includedirs {
+        dir,
+        path.join(dir, "backends"),
+        path.join(BQ.ExtDir, "raylib/src/external/glfw/include"),
+    }
 
 project "imguizmo"
     kind "StaticLib"

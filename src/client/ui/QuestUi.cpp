@@ -11,7 +11,7 @@
 #include <cmath>
 #include <format>
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 
 namespace bq::client
 {
@@ -288,7 +288,7 @@ void ClientApp::updateQuestUi()
             if (ui::Node* b = r->find("quest.heal"))
             {
                 b->visible = o.heals;
-                const double wait = o.healReadyIn - (static_cast<double>(SDL_GetTicks()) / 1000.0 - g.questOfferAt);
+                const double wait = o.healReadyIn - (GetTime() - g.questOfferAt);
                 b->enabled = wait <= 0.0;
                 b->text = wait <= 0.0 ? std::string("Heal") : std::format("Heal ({}s)", static_cast<int>(std::ceil(wait)));
             }

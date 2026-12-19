@@ -6,7 +6,8 @@
 #include "bq/core/Log.h"
 #include "bq/worldgen/WorldPreview.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
+#include <raylib.h>
 
 #include <algorithm>
 #include <array>
@@ -616,7 +617,7 @@ void TownTool::testInGame(EditorContext& ctx)
         ctx.status("Save the town type first (Ctrl+S): the game reads it from disk");
         return;
     }
-    const char* base = SDL_GetBasePath();
+    const char* base = GetApplicationDirectory();
     const std::filesystem::path exe = std::filesystem::path(base ? base : "") / ".." / "Client" / "Client.exe";
     if (!std::filesystem::exists(exe))
     {
@@ -625,16 +626,11 @@ void TownTool::testInGame(EditorContext& ctx)
     }
     const std::vector<std::string> args = {exe.lexically_normal().string(), "--no-connect", "--loose-assets", "--assets",
         ctx.assets->paths.assetsRoot.string(), "--seed", std::to_string(seed), "--only-town", doc.id()};
-    std::vector<const char*> argv;
-    for (const auto& a : args) argv.push_back(a.c_str());
-    argv.push_back(nullptr);
-    SDL_Process* proc = SDL_CreateProcess(argv.data(), false);
-    if (!proc)
+    if (!client::launchProcess(args))
     {
-        ctx.status(std::string("Couldn't start the client: ") + SDL_GetError());
+        ctx.status("Couldn't start the client");
         return;
     }
-    SDL_DestroyProcess(proc); // the client keeps running on its own
     ctx.status("Started the client in a " + doc.id() + " town (seed " + std::to_string(seed) + ")");
     BQ_LOG_INFO("editor", "test in game: town {}", doc.id());
 }

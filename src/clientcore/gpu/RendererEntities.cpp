@@ -1,20 +1,8 @@
 #include "gpu/Renderer.h"
+#include "gpu/GlInterop.h"
 #include "gpu/RendererInternal.h"
 
-#include "bq/core/Clock.h"
-#include "bq/core/Log.h"
-#include "bq/vfs/Vfs.h"
-
-#include <SDL3/SDL.h>
-#include <imgui.h>
-#include <imgui_impl_sdlgpu3.h>
-
-#include <glm/geometric.hpp>
-
-#include <algorithm>
-#include <cmath>
-#include <cstring>
-#include <utility>
+#include <cstddef>
 
 namespace bq::client
 {
@@ -24,34 +12,33 @@ using namespace rdetail;
 bool Renderer::createAvatarResources()
 {
     const auto cube = makeCube();
-    const u32 bytes = static_cast<u32>(cube.size() * sizeof(CubeVertex));
-    SDL_GPUBufferCreateInfo bi{};
-    bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-    bi.size = bytes;
-    m_cube = SDL_CreateGPUBuffer(m_device, &bi);
-    bi.size = sizeof(AvatarInstance) * kMaxAvatarInstances;
-    m_instances = SDL_CreateGPUBuffer(m_device, &bi);
-    SDL_GPUTransferBufferCreateInfo ti{};
-    ti.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-    ti.size = sizeof(AvatarInstance) * kMaxAvatarInstances;
-    m_instanceUpload = SDL_CreateGPUTransferBuffer(m_device, &ti);
-    ti.size = bytes;
-    SDL_GPUTransferBuffer* tb = SDL_CreateGPUTransferBuffer(m_device, &ti);
-    if (!m_cube || !m_instances || !m_instanceUpload || !tb)
+    glGenBuffers(1, &m_cube);
+    glBindBuffer(GL_ARRAY_BUFFER, m_cube);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(cube.size() * sizeof(CubeVertex)), cube.data(), GL_STATIC_DRAW);
+
+    glGenBuffers(1, &m_instances);
+    glBindBuffer(GL_ARRAY_BUFFER, m_instances);
+    glBufferData(GL_ARRAY_BUFFER, static_cast<GLsizeiptr>(sizeof(AvatarInstance) * kMaxAvatarInstances), nullptr, GL_DYNAMIC_DRAW);
+
+    glGenVertexArrays(1, &m_avatarVao);
+    glBindVertexArray(m_avatarVao);
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_cube);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(CubeVertex), reinterpret_cast<void*>(offsetof(CubeVertex, pos)));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(CubeVertex), reinterpret_cast<void*>(offsetof(CubeVertex, normal)));
+
+    glBindBuffer(GL_ARRAY_BUFFER, m_instances);
+    for (u32 i = 0; i < 4; ++i)
     {
-        BQ_LOG_ERROR("gpu", "avatar buffers failed: {}", SDL_GetError());
-        return false;
+        glEnableVertexAttribArray(2 + i);
+        glVertexAttribPointer(2 + i, 4, GL_FLOAT, GL_FALSE, sizeof(AvatarInstance), reinterpret_cast<void*>(static_cast<uintptr_t>(i * 16)));
+        glVertexAttribDivisor(2 + i, 1);
     }
-    std::memcpy(SDL_MapGPUTransferBuffer(m_device, tb, false), cube.data(), bytes);
-    SDL_UnmapGPUTransferBuffer(m_device, tb);
-    SDL_GPUCommandBuffer* cmd = SDL_AcquireGPUCommandBuffer(m_device);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTransferBufferLocation src{tb, 0};
-    SDL_GPUBufferRegion dst{m_cube, 0, bytes};
-    SDL_UploadToGPUBuffer(copy, &src, &dst, false);
-    SDL_EndGPUCopyPass(copy);
-    SDL_SubmitGPUCommandBuffer(cmd);
-    SDL_ReleaseGPUTransferBuffer(m_device, tb);
+
+    glBindVertexArray(0);
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
     return true;
 }
 

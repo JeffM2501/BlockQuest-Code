@@ -4,7 +4,7 @@
 
 #include "bq/model/ModelDraw.h"
 
-#include <SDL3/SDL_dialog.h>
+#include "Platform.h"
 #include <glm/gtc/quaternion.hpp>
 #include <imgui.h>
 
@@ -299,17 +299,11 @@ void GltfImporter::draw(EditorContext& ctx, AnimTool& tool)
     ImGui::SameLine();
     if (ImGui::Button("Browse..."))
     {
-        static const SDL_DialogFileFilter kFilters[] = {{"glTF", "glb;gltf"}};
-        m_dialogFolder = m_file.empty() ? std::string() : m_file.parent_path().string();
-        SDL_ShowOpenFileDialog(
-            [](void* self, const char* const* files, int)
-            {
-                if (!files || !files[0]) return;
-                auto* me = static_cast<GltfImporter*>(self);
-                std::lock_guard lock(me->m_dialogMutex);
-                me->m_dialogResult = files[0];
-            },
-            this, nullptr, kFilters, 1, m_dialogFolder.empty() ? nullptr : m_dialogFolder.c_str(), false);
+        if (auto picked = client::openFileDialog("Open glTF", "glTF (*.glb;*.gltf)", "*.glb;*.gltf"))
+        {
+            std::lock_guard lock(m_dialogMutex);
+            m_dialogResult = *picked;
+        }
     }
     ImGui::EndDisabled();
     drawProgress();

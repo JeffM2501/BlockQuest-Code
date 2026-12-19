@@ -8,7 +8,6 @@
 #include "bq/items/Crafting.h"
 #include "bq/sim/GameServer.h"
 
-#include <SDL3/SDL.h>
 #include <imgui.h>
 
 #include <glm/geometric.hpp>

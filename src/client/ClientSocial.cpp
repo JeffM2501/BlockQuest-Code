@@ -15,7 +15,7 @@
 #include <format>
 #include <sstream>
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 
 namespace bq::client
 {
@@ -362,7 +362,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     g.questPick = m->entries.empty() ? std::string() : m->entries.front().quest; // Stage 10: a binder may have no quests
                     g.questReward = -1;
                     g.questOffer = std::move(*m);
-                    g.questOfferAt = static_cast<double>(SDL_GetTicks()) / 1000.0; // Stage 11: the priest's wait counts from here
+                    g.questOfferAt = GetTime(); // Stage 11: the priest's wait counts from here
                     g.vendor.reset(); // one window at a time with the giver
                     sfx("quest.offer");
                     setMouseLook(false);

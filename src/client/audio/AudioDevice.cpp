@@ -2,67 +2,66 @@
 
 #include "bq/core/Log.h"
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 
 namespace bq::client
 {
 
+namespace
+{
+// RAYLIB-GAP: SetAudioStreamCallback has no userdata pointer, so we keep a process-wide pointer.
+audio::AudioEngine* g_audioEngine = nullptr;
+AudioStream g_audioStream{};
+} // namespace
+
 bool AudioDevice::open(audio::AudioEngine& engine)
 {
     close();
-    if (!SDL_InitSubSystem(SDL_INIT_AUDIO))
+    InitAudioDevice();
+    if (!IsAudioDeviceReady())
     {
-        BQ_LOG_WARN("audio", "no audio (SDL audio failed: {})", SDL_GetError());
+        BQ_LOG_WARN("audio", "no audio (raylib InitAudioDevice failed)");
         return false;
     }
-    m_subsystem = true;
-    m_engine = &engine;
-    SDL_AudioSpec spec{};
-    spec.format = SDL_AUDIO_F32;
-    spec.channels = 2;
-    spec.freq = static_cast<int>(kRate);
-    m_stream = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, &AudioDevice::callback, this);
-    if (!m_stream)
+    m_deviceReady = true;
+    g_audioEngine = &engine;
+    SetAudioStreamBufferSizeDefault(1024);
+    g_audioStream = LoadAudioStream(kRate, 32, 2);
+    if (g_audioStream.buffer == nullptr)
     {
-        BQ_LOG_WARN("audio", "no audio device ({})", SDL_GetError());
+        BQ_LOG_WARN("audio", "no audio stream (LoadAudioStream failed)");
         close();
         return false;
     }
-    const SDL_AudioDeviceID dev = SDL_GetAudioStreamDevice(m_stream);
-    const char* name = SDL_GetAudioDeviceName(dev);
-    m_name = name ? name : "default";
-    SDL_AudioSpec devSpec{};
-    int frames = 0;
-    SDL_GetAudioDeviceFormat(dev, &devSpec, &frames);
-    BQ_LOG_INFO("audio", "output: {} ({} Hz, {} ch, {} frame buffer; mixing at {} Hz stereo)", m_name, devSpec.freq, devSpec.channels, frames, kRate);
-    SDL_ResumeAudioStreamDevice(m_stream);
+    SetAudioStreamCallback(g_audioStream, &AudioDevice::callback);
+    PlayAudioStream(g_audioStream);
+    m_open = true;
+    m_name = "raudio default";
+    BQ_LOG_INFO("audio", "output: {} (mixing at {} Hz stereo float)", m_name, kRate);
     return true;
 }
 
 void AudioDevice::close()
 {
-    if (m_stream)
+    if (m_open)
     {
-        SDL_DestroyAudioStream(m_stream); // also stops the callback and closes the device
-        m_stream = nullptr;
+        StopAudioStream(g_audioStream);
+        UnloadAudioStream(g_audioStream);
+        g_audioStream = {};
+        m_open = false;
     }
-    if (m_subsystem)
+    g_audioEngine = nullptr;
+    if (m_deviceReady)
     {
-        SDL_QuitSubSystem(SDL_INIT_AUDIO);
-        m_subsystem = false;
+        CloseAudioDevice();
+        m_deviceReady = false;
     }
-    m_engine = nullptr;
 }
 
-void AudioDevice::callback(void* userdata, SDL_AudioStream* stream, int additional, int /*total*/)
+void AudioDevice::callback(void* bufferData, unsigned int frames)
 {
-    auto* self = static_cast<AudioDevice*>(userdata);
-    if (additional <= 0 || !self->m_engine) return;
-    const size_t frames = static_cast<size_t>(additional) / (2 * sizeof(float));
-    if (frames == 0) return;
-    if (self->m_buffer.size() < frames * 2) self->m_buffer.resize(frames * 2);
-    self->m_engine->mix(self->m_buffer.data(), frames);
-    SDL_PutAudioStreamData(stream, self->m_buffer.data(), static_cast<int>(frames * 2 * sizeof(float)));
+    if (!g_audioEngine || frames == 0) return;
+    g_audioEngine->mix(static_cast<float*>(bufferData), static_cast<size_t>(frames));
 }
 
 } // namespace bq::client

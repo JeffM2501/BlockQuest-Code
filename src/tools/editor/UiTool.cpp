@@ -6,7 +6,8 @@
 #include "bq/edit/VfxDocument.h"
 #include "gpu/Renderer.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
+#include <raylib.h>
 #include <imgui.h>
 
 #include <algorithm>
@@ -881,7 +882,7 @@ void UiTool::loadSamples()
 
 void UiTool::refreshSamples(EditorContext& ctx)
 {
-    const char* base = SDL_GetBasePath();
+    const char* base = GetApplicationDirectory();
     const std::filesystem::path exe = std::filesystem::path(base ? base : "") / ".." / "Client" / "Client.exe";
     if (!std::filesystem::exists(exe))
     {
@@ -891,20 +892,15 @@ void UiTool::refreshSamples(EditorContext& ctx)
     const auto dir = sampleDir();
     const std::vector<std::string> args = {exe.lexically_normal().string(), "--loose-assets", "--assets", ctx.assets->paths.assetsRoot.string(),
         "--no-audio", "--ui-screenshot", (dir / "png").string(), "--ui-dump", dir.string()};
-    std::vector<const char*> argv;
-    for (const auto& a : args) argv.push_back(a.c_str());
-    argv.push_back(nullptr);
-    m_sampleProc = SDL_CreateProcess(argv.data(), false);
-    m_sampleStatus = m_sampleProc ? "Making the sample (the client runs offline)..." : std::string("Couldn't start the client: ") + SDL_GetError();
+    const bool ok = client::launchProcess(args, &m_sampleProc);
+    m_sampleStatus = ok ? "Making the sample (the client runs offline)..." : "Couldn't start the client";
 }
 
 void UiTool::pollSamples()
 {
     if (!m_sampleProc) return;
     int code = 0;
-    if (!SDL_WaitProcess(m_sampleProc, false, &code)) return;
-    SDL_DestroyProcess(m_sampleProc);
-    m_sampleProc = nullptr;
+    if (!client::pollProcess(m_sampleProc, code)) return;
     loadSamples();
     if (code != 0) m_sampleStatus = std::format("The client failed (exit {}); see its log", code);
     m_builtFor.clear(); // graft again

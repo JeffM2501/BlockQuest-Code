@@ -3,11 +3,12 @@
 
 #include "EmbeddedAssets.h"
 #include "ImGuiGlue.h"
+#include "Platform.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/render/AtlasPacker.h"
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 #include <glm/ext/matrix_transform.hpp>
 #include <glm/gtc/constants.hpp>
 #include <glm/geometric.hpp>
@@ -76,13 +77,14 @@ int EditorApp::run()
     }
     if (m_cli.has("new")) openNewDialog(); // for screenshots of the dialog
 
-    u64 last = SDL_GetTicksNS();
-    const u64 start = last;
+    double last = GetTime();
+    const double start = last;
     const int quitAfter = m_cli.getIntOr("quit-after", 0); // seconds; smoke tests
     u64 frames = 0;
     while (m_running)
     {
-        if (quitAfter > 0 && SDL_GetTicksNS() - start > static_cast<u64>(quitAfter) * 1000000000ull)
+        if (WindowShouldClose()) requestQuit();
+        if (quitAfter > 0 && GetTime() - start > static_cast<double>(quitAfter))
         {
             BQ_LOG_INFO("editor", "quit after {} s, {} frames", quitAfter, frames);
             break;
@@ -91,10 +93,9 @@ int EditorApp::run()
         if (frames == 20)
             if (auto shot = m_cli.get("screenshot")) m_renderer.captureNextFrame(*shot); // after the layout settles
         m_mouseLeftClicked = false;
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) handleEvent(ev);
-        const u64 now = SDL_GetTicksNS();
-        const float dt = std::min(0.1f, static_cast<float>(now - last) * 1e-9f);
+        for (const client::InputEvent& ev : client::pollInputEvents()) handleEvent(ev);
+        const double now = GetTime();
+        const float dt = std::min(0.1f, static_cast<float>(now - last));
         last = now;
         frame(dt);
     }
@@ -130,25 +131,23 @@ bool EditorApp::initContent()
 
 bool EditorApp::initWindow()
 {
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
+    unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI | FLAG_VSYNC_HINT;
+    if (m_cli.has("hidden")) flags |= FLAG_WINDOW_HIDDEN;
+    SetConfigFlags(flags);
+    InitWindow(m_cli.getIntOr("width", 1600), m_cli.getIntOr("height", 900), "BlockQuest Editor");
+    if (!IsWindowReady())
     {
-        BQ_LOG_ERROR("editor", "SDL_Init failed: {}", SDL_GetError());
+        BQ_LOG_ERROR("editor", "raylib InitWindow failed");
         return false;
     }
-    m_sdlReady = true;
-    m_window = SDL_CreateWindow("BlockQuest Editor", m_cli.getIntOr("width", 1600), m_cli.getIntOr("height", 900),
-        SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_cli.has("hidden") ? SDL_WINDOW_HIDDEN : 0));
-    if (!m_window)
-    {
-        BQ_LOG_ERROR("editor", "SDL_CreateWindow failed: {}", SDL_GetError());
-        return false;
-    }
+    SetExitKey(0);
+    m_windowReady = true;
 #if defined(BQ_DEBUG)
     const bool gpuDebug = !m_cli.has("no-gpu-debug");
 #else
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
-    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content->blockRegistry, true)) return false;
+    if (!m_renderer.init(m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content->blockRegistry, true)) return false;
     m_renderer.loadColorGrade(m_assets.vfs); // the same grade as the game
     std::string err;
     if (auto atlas = buildBlockAtlas(m_assets.vfs, m_renderer.maxTextureSize(), &err))
@@ -164,10 +163,10 @@ bool EditorApp::initWindow()
     m_iniPath = (dir / "imgui.ini").string();
     // --no-save-layout (screenshots, smoke tests): the default layout, and neither imgui.ini nor
     // the recent-files list is read or written.
-    if (!client::imguiInit(m_window, m_renderer, m_cli.has("no-save-layout") ? nullptr : m_iniPath.c_str(), true)) return false;
+    if (!client::imguiInit(m_cli.has("no-save-layout") ? nullptr : m_iniPath.c_str(), true)) return false;
     m_imguiReady = true;
     loadRecent();
-    SDL_SetWindowTitle(m_window, std::format("BlockQuest Editor [{}]", m_renderer.driverName()).c_str());
+    SetWindowTitle(std::format("BlockQuest Editor [{}]", m_renderer.driverName()).c_str());
     BQ_LOG_INFO("editor", "ready: assets at {}", m_assets.paths.assetsRoot.string());
     return true;
 }
@@ -176,69 +175,60 @@ void EditorApp::shutdown()
 {
     if (m_imguiReady)
     {
-        client::imguiShutdown(m_renderer);
+        client::imguiShutdown();
         m_imguiReady = false;
     }
     m_renderer.shutdown();
-    if (m_window)
+    if (m_windowReady)
     {
-        SDL_DestroyWindow(m_window);
-        m_window = nullptr;
-    }
-    if (m_sdlReady)
-    {
-        SDL_Quit();
-        m_sdlReady = false;
+        CloseWindow();
+        m_windowReady = false;
     }
 }
 
 // ---- input -------------------------------------------------------------------------------------
 
-void EditorApp::handleEvent(const SDL_Event& ev)
+void EditorApp::handleEvent(const client::InputEvent& ev)
 {
-    client::imguiProcessEvent(ev);
     const ImGuiIO& io = ImGui::GetIO();
     switch (ev.type)
     {
-        case SDL_EVENT_QUIT:
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED: requestQuit(); break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (ev.button.button == SDL_BUTTON_LEFT && !imguiOwnsMouse()) m_mouseLeftClicked = true;
+        case client::InputEvent::Type::MouseDown:
+            if (ev.button == 1 && !imguiOwnsMouse()) m_mouseLeftClicked = true;
             break;
-        case SDL_EVENT_MOUSE_WHEEL:
+        case client::InputEvent::Type::MouseWheel:
             if (!imguiOwnsMouse() && !tool().handlesCamera()) m_camera.zoom(ev.wheel.y);
             break;
-        case SDL_EVENT_MOUSE_MOTION:
+        case client::InputEvent::Type::MouseMove:
             if (!imguiOwnsMouse() && !m_gizmo.dragging() && !tool().handlesCamera())
             {
-                const SDL_MouseButtonFlags b = ev.motion.state;
                 const float h = std::max(1.0f, io.DisplaySize.y);
-                if ((b & SDL_BUTTON_RMASK) || ((b & SDL_BUTTON_LMASK) && (SDL_GetModState() & SDL_KMOD_ALT)))
-                    m_camera.orbit(ev.motion.xrel * 0.008f, -ev.motion.yrel * 0.008f);
-                else if (b & SDL_BUTTON_MMASK) m_camera.pan(ev.motion.xrel / h, ev.motion.yrel / h);
+                if (IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || (IsMouseButtonDown(MOUSE_BUTTON_LEFT) && (ev.mods & client::ModAlt)))
+                    m_camera.orbit(ev.delta.x * 0.008f, -ev.delta.y * 0.008f);
+                else if (IsMouseButtonDown(MOUSE_BUTTON_MIDDLE)) m_camera.pan(ev.delta.x / h, ev.delta.y / h);
             }
             break;
-        case SDL_EVENT_KEY_DOWN:
+        case client::InputEvent::Type::KeyDown:
         {
             if (io.WantTextInput) break;
-            const bool ctrl = (ev.key.mod & SDL_KMOD_CTRL) != 0, shift = (ev.key.mod & SDL_KMOD_SHIFT) != 0;
-            const SDL_Keycode k = ev.key.key;
-            if (ctrl && k == SDLK_N) openNewDialog();
-            else if (ctrl && k == SDLK_S) save(shift);
-            else if (ctrl && k == SDLK_Z && !shift) tool().undo();
-            else if (ctrl && (k == SDLK_Y || (k == SDLK_Z && shift))) tool().redo();
-            else if (!ctrl && k == SDLK_F)
+            const bool ctrl = (ev.mods & client::ModCtrl) != 0, shift = (ev.mods & client::ModShift) != 0;
+            const int k = ev.key;
+            if (ctrl && k == KEY_N) openNewDialog();
+            else if (ctrl && k == KEY_S) save(shift);
+            else if (ctrl && k == KEY_Z && !shift) tool().undo();
+            else if (ctrl && (k == KEY_Y || (k == KEY_Z && shift))) tool().redo();
+            else if (!ctrl && k == KEY_F)
             {
                 if (!tool().handlesCamera()) tool().frameCamera(m_camera);
             }
-            else if (!ctrl && !(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK))
+            else if (!ctrl && !IsMouseButtonDown(MOUSE_BUTTON_RIGHT))
             {
-                if (k == SDLK_Q) m_gizmo.mode = GizmoMode::Select;
-                else if (k == SDLK_W) m_gizmo.mode = GizmoMode::Move;
-                else if (k == SDLK_E) m_gizmo.mode = GizmoMode::Rotate;
-                else if (k == SDLK_R) m_gizmo.mode = GizmoMode::Scale;
-                else if (k == SDLK_B) m_gizmo.mode = GizmoMode::Bounds;
-                else if (k == SDLK_X) m_gizmo.localAxes = !m_gizmo.localAxes;
+                if (k == KEY_Q) m_gizmo.mode = GizmoMode::Select;
+                else if (k == KEY_W) m_gizmo.mode = GizmoMode::Move;
+                else if (k == KEY_E) m_gizmo.mode = GizmoMode::Rotate;
+                else if (k == KEY_R) m_gizmo.mode = GizmoMode::Scale;
+                else if (k == KEY_B) m_gizmo.mode = GizmoMode::Bounds;
+                else if (k == KEY_X) m_gizmo.localAxes = !m_gizmo.localAxes;
             }
             break;
         }
@@ -249,17 +239,16 @@ void EditorApp::handleEvent(const SDL_Event& ev)
 void EditorApp::cameraInput(float dt)
 {
     // Hold the right button and use WASD / Q E to fly, Shift to go faster.
-    if (!(SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_RMASK) || ImGui::GetIO().WantTextInput) return;
-    const bool* keys = SDL_GetKeyboardState(nullptr);
+    if (!IsMouseButtonDown(MOUSE_BUTTON_RIGHT) || ImGui::GetIO().WantTextInput) return;
     glm::vec3 m(0.0f);
-    if (keys[SDL_SCANCODE_W]) m.z += 1.0f;
-    if (keys[SDL_SCANCODE_S]) m.z -= 1.0f;
-    if (keys[SDL_SCANCODE_D]) m.x += 1.0f;
-    if (keys[SDL_SCANCODE_A]) m.x -= 1.0f;
-    if (keys[SDL_SCANCODE_E]) m.y += 1.0f;
-    if (keys[SDL_SCANCODE_Q]) m.y -= 1.0f;
+    if (IsKeyDown(KEY_W)) m.z += 1.0f;
+    if (IsKeyDown(KEY_S)) m.z -= 1.0f;
+    if (IsKeyDown(KEY_D)) m.x += 1.0f;
+    if (IsKeyDown(KEY_A)) m.x -= 1.0f;
+    if (IsKeyDown(KEY_E)) m.y += 1.0f;
+    if (IsKeyDown(KEY_Q)) m.y -= 1.0f;
     if (m == glm::vec3(0.0f)) return;
-    const float speed = std::max(2.0f, m_camera.distance) * (keys[SDL_SCANCODE_LSHIFT] ? 3.0f : 1.0f);
+    const float speed = std::max(2.0f, m_camera.distance) * (IsKeyDown(KEY_LEFT_SHIFT) ? 3.0f : 1.0f);
     m_camera.fly(glm::normalize(m) * speed * dt);
 }
 
@@ -277,7 +266,7 @@ client::FrameView EditorApp::buildFrameView(glm::vec2 size)
     v.sunIntensity = 1.23f; // the game's noon sun is 1.12; a little brighter to read shapes
     v.fogStart = 600.0f;
     v.fogEnd = 1500.0f;
-    v.time = static_cast<float>(SDL_GetTicks()) * 0.001f;
+    v.time = static_cast<float>(GetTime());
     return v;
 }
 
@@ -432,9 +421,9 @@ void EditorApp::frame(float dt)
     drawModals();
 
     ImGui::Render();
-    if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), tool().uiDrawList(), tool().uiAtlas()) &&
-        (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
-        SDL_Delay(16);
+    BeginDrawing();
+    m_renderer.renderFrame(view, ImGui::GetDrawData(), tool().uiDrawList(), tool().uiAtlas());
+    EndDrawing();
 }
 
 // ---- menus, files, status ----------------------------------------------------------------------

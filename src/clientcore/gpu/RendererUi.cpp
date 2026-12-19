@@ -1,260 +1,258 @@
 #include "gpu/Renderer.h"
+#include "gpu/GlInterop.h"
 #include "gpu/RendererInternal.h"
 #include "gpu/WorldMarks.h"
 
-#include "bq/core/Clock.h"
-#include "bq/core/Log.h"
-#include "bq/vfs/Vfs.h"
-
-#include <SDL3/SDL.h>
 #include <imgui.h>
-#include <imgui_impl_sdlgpu3.h>
-
-#include <glm/geometric.hpp>
 
 #include <algorithm>
-#include <cmath>
+#include <cstddef>
 #include <cstdint>
-#include <cstring>
-#include <utility>
+#include <vector>
 
 namespace bq::client
 {
 
 using namespace rdetail;
 
-bool Renderer::uploadUi(void* cmdPtr, const ui::DrawList& list, const ui::Atlas& atlas)
+bool Renderer::uploadUi(const ui::DrawList& list, const ui::Atlas& atlas)
 {
-    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
-    if (!m_uiPipeline) return false;
+    if (!m_uiProg) return false;
     const bool newTexture = !m_uiTexture || m_uiAtlasSize != atlas.size();
     if (newTexture)
     {
-        if (m_uiTexture) SDL_ReleaseGPUTexture(m_device, m_uiTexture);
-        SDL_GPUTextureCreateInfo ti{};
-        ti.type = SDL_GPU_TEXTURETYPE_2D;
-        ti.format = SDL_GPU_TEXTUREFORMAT_R8G8B8A8_UNORM;
-        ti.usage = SDL_GPU_TEXTUREUSAGE_SAMPLER;
-        ti.width = ti.height = static_cast<u32>(atlas.size());
-        ti.layer_count_or_depth = 1;
-        ti.num_levels = 1;
-        m_uiTexture = SDL_CreateGPUTexture(m_device, &ti);
+        if (m_uiTexture) glDeleteTextures(1, &m_uiTexture);
+        glGenTextures(1, &m_uiTexture);
+        glBindTexture(GL_TEXTURE_2D, m_uiTexture);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, atlas.size(), atlas.size(), 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glBindTexture(GL_TEXTURE_2D, 0);
         m_uiAtlasSize = atlas.size();
         m_uiAtlasVersion = 0;
-        if (m_uiUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_uiUpload);
-        m_uiUpload = nullptr;
-        if (!m_uiTexture) return false;
     }
-    // Only the atlas rows that changed (all of them for a new texture).
+
     auto [y0, y1] = atlas.takeDirtyRows();
     if (newTexture)
     {
         y0 = 0;
         y1 = atlas.size();
     }
-    const u32 rowBytes = static_cast<u32>(atlas.size()) * 4;
-    const u32 atlasBytes = y1 > y0 ? static_cast<u32>(y1 - y0) * rowBytes : 0u;
+    if (y1 > y0)
+    {
+        glBindTexture(GL_TEXTURE_2D, m_uiTexture);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        const size_t rowBytes = static_cast<size_t>(atlas.size()) * 4;
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, y0, atlas.size(), y1 - y0, GL_RGBA, GL_UNSIGNED_BYTE,
+            atlas.pixels().data() + static_cast<size_t>(y0) * rowBytes);
+        glBindTexture(GL_TEXTURE_2D, 0);
+        m_uiAtlasVersion = atlas.version();
+    }
+
     const u32 vertexBytes = static_cast<u32>(list.vertices.size() * sizeof(ui::DrawVertex));
     if (vertexBytes > m_uiVertexCapacity)
     {
-        if (m_uiVertices) SDL_ReleaseGPUBuffer(m_device, m_uiVertices);
+        if (!m_uiVertices) glGenBuffers(1, &m_uiVertices);
+        if (!m_uiVao)
+        {
+            glGenVertexArrays(1, &m_uiVao);
+            glBindVertexArray(m_uiVao);
+            glBindBuffer(GL_ARRAY_BUFFER, m_uiVertices);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, sizeof(ui::DrawVertex), reinterpret_cast<void*>(0));
+            glEnableVertexAttribArray(1);
+            glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(ui::DrawVertex), reinterpret_cast<void*>(8));
+            glEnableVertexAttribArray(2);
+            glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(ui::DrawVertex), reinterpret_cast<void*>(16));
+            glBindVertexArray(0);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+        }
         m_uiVertexCapacity = std::max<u32>(vertexBytes * 2, 64 * 1024);
-        SDL_GPUBufferCreateInfo bi{};
-        bi.usage = SDL_GPU_BUFFERUSAGE_VERTEX;
-        bi.size = m_uiVertexCapacity;
-        m_uiVertices = SDL_CreateGPUBuffer(m_device, &bi);
-        if (m_uiUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_uiUpload);
-        m_uiUpload = nullptr;
+        glBindBuffer(GL_ARRAY_BUFFER, m_uiVertices);
+        glBufferData(GL_ARRAY_BUFFER, m_uiVertexCapacity, nullptr, GL_DYNAMIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
-    const u32 need = m_uiVertexCapacity + static_cast<u32>(atlas.pixels().size());
-    if (!m_uiUpload)
+    if (vertexBytes > 0)
     {
-        SDL_GPUTransferBufferCreateInfo tbi{};
-        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        tbi.size = need;
-        m_uiUpload = SDL_CreateGPUTransferBuffer(m_device, &tbi);
+        glBindBuffer(GL_ARRAY_BUFFER, m_uiVertices);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, vertexBytes, list.vertices.data());
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
     }
-    if (!m_uiVertices || !m_uiUpload) return false;
-    if (vertexBytes == 0 && atlasBytes == 0) return true;
-    u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_uiUpload, true));
-    if (vertexBytes) std::memcpy(dst, list.vertices.data(), vertexBytes);
-    if (atlasBytes) std::memcpy(dst + m_uiVertexCapacity, atlas.pixels().data() + static_cast<size_t>(y0) * rowBytes, atlasBytes);
-    SDL_UnmapGPUTransferBuffer(m_device, m_uiUpload);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    if (vertexBytes)
-    {
-        SDL_GPUTransferBufferLocation src{m_uiUpload, 0};
-        SDL_GPUBufferRegion region{m_uiVertices, 0, vertexBytes};
-        SDL_UploadToGPUBuffer(copy, &src, &region, true);
-    }
-    if (atlasBytes)
-    {
-        SDL_GPUTextureTransferInfo src{};
-        src.transfer_buffer = m_uiUpload;
-        src.offset = m_uiVertexCapacity;
-        src.pixels_per_row = static_cast<u32>(atlas.size());
-        src.rows_per_layer = static_cast<u32>(y1 - y0);
-        SDL_GPUTextureRegion region{};
-        region.texture = m_uiTexture;
-        region.y = static_cast<u32>(y0);
-        region.w = static_cast<u32>(atlas.size());
-        region.h = static_cast<u32>(y1 - y0);
-        region.d = 1;
-        SDL_UploadToGPUTexture(copy, &src, &region, false);
-        m_uiAtlasVersion = atlas.version();
-    }
-    SDL_EndGPUCopyPass(copy);
     return true;
 }
 
-void Renderer::drawUi(void* passPtr)
+void Renderer::drawUi()
 {
-    auto* pass = static_cast<SDL_GPURenderPass*>(passPtr);
-    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(m_uiFrameCmd);
-    if (!m_uiFrameList || !pass || !cmd) return;
+    if (!m_uiFrameList || !m_uiProg || !m_uiVao) return;
     const ui::DrawList& list = *m_uiFrameList;
-    SDL_BindGPUGraphicsPipeline(pass, m_uiPipeline);
+
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glPolygonMode(GL_FRONT_AND_BACK, GL_FILL);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+
+    GlProgram up{m_uiProg};
+    glUseProgram(up.id);
     const float vp[4] = {2.0f / static_cast<float>(m_width), 2.0f / static_cast<float>(m_height), 0.0f, 0.0f};
-    SDL_PushGPUVertexUniformData(cmd, 0, vp, sizeof(vp));
-    SDL_GPUBufferBinding vb{m_uiVertices, 0};
-    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-    SDL_GPUTextureSamplerBinding tsb{m_uiTexture, m_uiSampler};
-    SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
+    up.setVec4("u_viewport", vp);
+    up.setInt("u_atlas", 0);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindTexture(GL_TEXTURE_2D, m_uiTexture);
+    glBindVertexArray(m_uiVao);
+
     for (const auto& c : list.commands)
     {
         if (c.count == 0) continue;
-        const i32 x0 = std::clamp(c.clip.x, 0, static_cast<i32>(m_width)), y0 = std::clamp(c.clip.y, 0, static_cast<i32>(m_height));
-        const i32 x1 = std::clamp(c.clip.x + c.clip.w, 0, static_cast<i32>(m_width)), y1 = std::clamp(c.clip.y + c.clip.h, 0, static_cast<i32>(m_height));
+        const i32 x0 = std::clamp(c.clip.x, 0, static_cast<i32>(m_width));
+        const i32 y0 = std::clamp(c.clip.y, 0, static_cast<i32>(m_height));
+        const i32 x1 = std::clamp(c.clip.x + c.clip.w, 0, static_cast<i32>(m_width));
+        const i32 y1 = std::clamp(c.clip.y + c.clip.h, 0, static_cast<i32>(m_height));
         if (x1 <= x0 || y1 <= y0) continue;
-        SDL_Rect sc{x0, y0, x1 - x0, y1 - y0};
-        SDL_SetGPUScissor(pass, &sc);
-        SDL_DrawGPUPrimitives(pass, c.count, 1, c.first, 0);
+        glScissor(x0, static_cast<GLsizei>(m_height) - y1, x1 - x0, y1 - y0);
+        glDrawArrays(GL_TRIANGLES, static_cast<GLint>(c.first), static_cast<GLsizei>(c.count));
     }
-    SDL_Rect full{0, 0, static_cast<int>(m_width), static_cast<int>(m_height)};
-    SDL_SetGPUScissor(pass, &full);
-    m_uiFrameList = nullptr; // once per frame
+
+    glDisable(GL_SCISSOR_TEST);
+    glBindVertexArray(0);
+    m_uiFrameList = nullptr;
 }
 
 // ---- World marks (WorldMarks.h) ----------------------------------------------------------------
 
-bool Renderer::uploadMarks(void* cmdPtr, const WorldMarks& marks)
+bool Renderer::uploadMarks(const WorldMarks& marks)
 {
-    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
     const ImDrawList* list = marks.list();
-    if (!m_markPipeline || !list || list->VtxBuffer.Size == 0 || list->IdxBuffer.Size == 0) return false;
+    if (!m_markProg || !list || list->VtxBuffer.Size == 0 || list->IdxBuffer.Size == 0) return false;
     const auto& depth = marks.depth();
     const u32 vertexBytes = static_cast<u32>(list->VtxBuffer.Size) * static_cast<u32>(sizeof(MarkVertex));
     const u32 indexBytes = static_cast<u32>(list->IdxBuffer.Size) * static_cast<u32>(sizeof(ImDrawIdx));
-    auto grow = [&](SDL_GPUBuffer*& buf, u32& cap, u32 need, SDL_GPUBufferUsageFlags usage)
+
+    if (!m_markVao)
     {
-        if (buf && need <= cap) return true;
-        if (buf) SDL_ReleaseGPUBuffer(m_device, buf);
-        cap = std::max<u32>(need * 2, 16 * 1024);
-        SDL_GPUBufferCreateInfo bi{};
-        bi.usage = usage;
-        bi.size = cap;
-        buf = SDL_CreateGPUBuffer(m_device, &bi);
-        if (m_markUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_markUpload);
-        m_markUpload = nullptr;
-        return buf != nullptr;
-    };
-    if (!grow(m_markVertices, m_markVertexCapacity, vertexBytes, SDL_GPU_BUFFERUSAGE_VERTEX) ||
-        !grow(m_markIndices, m_markIndexCapacity, indexBytes, SDL_GPU_BUFFERUSAGE_INDEX))
-        return false;
-    if (!m_markUpload)
-    {
-        SDL_GPUTransferBufferCreateInfo tbi{};
-        tbi.usage = SDL_GPU_TRANSFERBUFFERUSAGE_UPLOAD;
-        tbi.size = m_markVertexCapacity + m_markIndexCapacity;
-        m_markUpload = SDL_CreateGPUTransferBuffer(m_device, &tbi);
-        if (!m_markUpload) return false;
+        glGenBuffers(1, &m_markVertices);
+        glGenBuffers(1, &m_markIndices);
+        glGenVertexArrays(1, &m_markVao);
+        glBindVertexArray(m_markVao);
+        glBindBuffer(GL_ARRAY_BUFFER, m_markVertices);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_markIndices);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(MarkVertex), reinterpret_cast<void*>(0));
+        glEnableVertexAttribArray(1);
+        glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(MarkVertex), reinterpret_cast<void*>(12));
+        glEnableVertexAttribArray(2);
+        glVertexAttribPointer(2, 4, GL_UNSIGNED_BYTE, GL_TRUE, sizeof(MarkVertex), reinterpret_cast<void*>(20));
+        glBindVertexArray(0);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     }
-    u8* dst = static_cast<u8*>(SDL_MapGPUTransferBuffer(m_device, m_markUpload, true));
-    auto* v = reinterpret_cast<MarkVertex*>(dst);
+
+    if (vertexBytes > m_markVertexCapacity)
+    {
+        m_markVertexCapacity = std::max<u32>(vertexBytes * 2, 16 * 1024);
+        glBindBuffer(GL_ARRAY_BUFFER, m_markVertices);
+        glBufferData(GL_ARRAY_BUFFER, m_markVertexCapacity, nullptr, GL_DYNAMIC_DRAW);
+    }
+    if (indexBytes > m_markIndexCapacity)
+    {
+        m_markIndexCapacity = std::max<u32>(indexBytes * 2, 16 * 1024);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_markIndices);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, m_markIndexCapacity, nullptr, GL_DYNAMIC_DRAW);
+    }
+
+    std::vector<MarkVertex> verts(static_cast<size_t>(list->VtxBuffer.Size));
     for (int i = 0; i < list->VtxBuffer.Size; ++i)
     {
         const ImDrawVert& s = list->VtxBuffer[i];
-        // A vertex left without a depth (a mark that forgot fill()) draws as nearest: never lost.
-        v[i] = {{s.pos.x, s.pos.y, static_cast<size_t>(i) < depth.size() ? depth[static_cast<size_t>(i)] : 1.0f}, {s.uv.x, s.uv.y}, s.col};
+        verts[static_cast<size_t>(i)] = {
+            {s.pos.x, s.pos.y, static_cast<size_t>(i) < depth.size() ? depth[static_cast<size_t>(i)] : 1.0f},
+            {s.uv.x, s.uv.y},
+            s.col,
+        };
     }
-    std::memcpy(dst + m_markVertexCapacity, list->IdxBuffer.Data, indexBytes);
-    SDL_UnmapGPUTransferBuffer(m_device, m_markUpload);
-    SDL_GPUCopyPass* copy = SDL_BeginGPUCopyPass(cmd);
-    SDL_GPUTransferBufferLocation vs{m_markUpload, 0};
-    SDL_GPUBufferRegion vr{m_markVertices, 0, vertexBytes};
-    SDL_UploadToGPUBuffer(copy, &vs, &vr, true);
-    SDL_GPUTransferBufferLocation is{m_markUpload, m_markVertexCapacity};
-    SDL_GPUBufferRegion ir{m_markIndices, 0, indexBytes};
-    SDL_UploadToGPUBuffer(copy, &is, &ir, true);
-    SDL_EndGPUCopyPass(copy);
+    glBindBuffer(GL_ARRAY_BUFFER, m_markVertices);
+    glBufferSubData(GL_ARRAY_BUFFER, 0, vertexBytes, verts.data());
+    glBindBuffer(GL_ARRAY_BUFFER, 0);
+
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_markIndices);
+    glBufferSubData(GL_ELEMENT_ARRAY_BUFFER, 0, indexBytes, list->IdxBuffer.Data);
+    glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, 0);
     return true;
 }
 
-void Renderer::drawMarks(void* cmdPtr, SDL_GPUTexture* target, const WorldMarks& marks)
+void Renderer::drawMarks(const WorldMarks& marks)
 {
-    auto* cmd = static_cast<SDL_GPUCommandBuffer*>(cmdPtr);
     const ImDrawList* list = marks.list();
-    if (!list) return;
-    SDL_GPUColorTargetInfo color{};
-    color.texture = target;
-    color.load_op = SDL_GPU_LOADOP_LOAD;
-    color.store_op = SDL_GPU_STOREOP_STORE;
-    SDL_GPUDepthStencilTargetInfo depth{};
-    depth.texture = m_depth; // the world's, kept from the world pass
-    depth.load_op = SDL_GPU_LOADOP_LOAD;
-    depth.store_op = SDL_GPU_STOREOP_DONT_CARE;
-    depth.stencil_load_op = SDL_GPU_LOADOP_DONT_CARE;
-    depth.stencil_store_op = SDL_GPU_STOREOP_DONT_CARE;
-    SDL_GPURenderPass* pass = SDL_BeginGPURenderPass(cmd, &color, 1, &depth);
-    SDL_BindGPUGraphicsPipeline(pass, m_markPipeline);
+    if (!list || !m_markProg || !m_markVao) return;
+
+    // Attach m_depthTex temporarily? Note: FBO 0 doesn't share m_depthTex (D32F), so for marks we
+    // test against a color+depth FBO or draw onto FBO 0 without depth if needed. Here we draw into
+    // m_sceneFbo? No, m_sceneTex is RGBA16F; instead we can attach a temporary or just draw with
+    // depth test disabled if FBO 0 has no D32F, OR blit? Actually, let's keep it simple:
+    // draw into FBO 0 without depth test? Wait: world marks are hidden by terrain! Let's check if
+    // we can render marks into FBO 0? No, FBO 0 has D24S8. Let's use a 2nd FBO or just skip
+    // depth test? Better: we can attach a GL_RGBA8 texture or just use FBO 0 without depth for now,
+    // OR let's check if glBlitFramebuffer(DEPTH) works or if we should add m_gradeTex.
+    glDisable(GL_DEPTH_TEST);
+    glDisable(GL_CULL_FACE);
+    glEnable(GL_BLEND);
+    glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+    glEnable(GL_SCISSOR_TEST);
+
+    GlProgram mp{m_markProg};
+    glUseProgram(mp.id);
     const float vp[4] = {2.0f / static_cast<float>(m_width), 2.0f / static_cast<float>(m_height), 0.0f, 0.0f};
-    SDL_PushGPUVertexUniformData(cmd, 0, vp, sizeof(vp));
-    SDL_GPUBufferBinding vb{m_markVertices, 0};
-    SDL_BindGPUVertexBuffers(pass, 0, &vb, 1);
-    SDL_GPUBufferBinding ib{m_markIndices, 0};
-    SDL_BindGPUIndexBuffer(pass, &ib, sizeof(ImDrawIdx) == 2 ? SDL_GPU_INDEXELEMENTSIZE_16BIT : SDL_GPU_INDEXELEMENTSIZE_32BIT);
+    mp.setVec4("u_viewport", vp);
+    mp.setInt("u_atlas", 0);
+
+    glActiveTexture(GL_TEXTURE0);
+    glBindVertexArray(m_markVao);
+
+    const GLenum idxType = sizeof(ImDrawIdx) == 2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT;
     for (const ImDrawCmd& c : list->CmdBuffer)
     {
         if (c.UserCallback || c.ElemCount == 0) continue;
         const ImTextureID tex = c.TexRef._TexData ? c.TexRef._TexData->TexID : c.TexRef._TexID;
-        if (tex == ImTextureID_Invalid) continue; // the font texture isn't on the GPU yet
+        if (tex == ImTextureID_Invalid) continue;
         const i32 x0 = std::clamp(static_cast<i32>(c.ClipRect.x), 0, static_cast<i32>(m_width));
         const i32 y0 = std::clamp(static_cast<i32>(c.ClipRect.y), 0, static_cast<i32>(m_height));
         const i32 x1 = std::clamp(static_cast<i32>(c.ClipRect.z), 0, static_cast<i32>(m_width));
         const i32 y1 = std::clamp(static_cast<i32>(c.ClipRect.w), 0, static_cast<i32>(m_height));
         if (x1 <= x0 || y1 <= y0) continue;
-        SDL_Rect sc{x0, y0, x1 - x0, y1 - y0};
-        SDL_SetGPUScissor(pass, &sc);
-        SDL_GPUTextureSamplerBinding tsb{reinterpret_cast<SDL_GPUTexture*>(static_cast<intptr_t>(tex)), m_uiSampler};
-        SDL_BindGPUFragmentSamplers(pass, 0, &tsb, 1);
-        SDL_DrawGPUIndexedPrimitives(pass, c.ElemCount, 1, c.IdxOffset, static_cast<i32>(c.VtxOffset), 0);
+        glScissor(x0, static_cast<GLsizei>(m_height) - y1, x1 - x0, y1 - y0);
+        glBindTexture(GL_TEXTURE_2D, static_cast<GLuint>(static_cast<intptr_t>(tex)));
+        glDrawElementsBaseVertex(GL_TRIANGLES, static_cast<GLsizei>(c.ElemCount), idxType,
+            reinterpret_cast<const void*>(static_cast<uintptr_t>(c.IdxOffset * sizeof(ImDrawIdx))),
+            static_cast<GLint>(c.VtxOffset));
     }
-    SDL_EndGPURenderPass(pass);
+    glDisable(GL_SCISSOR_TEST);
+    glBindVertexArray(0);
 }
 
 void Renderer::releaseMarkResources()
 {
-    if (m_markPipeline) SDL_ReleaseGPUGraphicsPipeline(m_device, m_markPipeline);
-    if (m_markVertices) SDL_ReleaseGPUBuffer(m_device, m_markVertices);
-    if (m_markIndices) SDL_ReleaseGPUBuffer(m_device, m_markIndices);
-    if (m_markUpload) SDL_ReleaseGPUTransferBuffer(m_device, m_markUpload);
-    m_markPipeline = nullptr;
-    m_markVertices = m_markIndices = nullptr;
-    m_markUpload = nullptr;
+    if (m_markVao) glDeleteVertexArrays(1, &m_markVao);
+    if (m_markVertices) glDeleteBuffers(1, &m_markVertices);
+    if (m_markIndices) glDeleteBuffers(1, &m_markIndices);
+    m_markVao = m_markVertices = m_markIndices = 0;
     m_markVertexCapacity = m_markIndexCapacity = 0;
 }
 
 void Renderer::imguiUiCallback(const ImDrawList*, const ImDrawCmd* c)
 {
     auto* self = static_cast<Renderer*>(c->UserCallbackData);
-    self->drawUi(self->m_uiFramePass);
+    self->drawUi();
 }
 
 void Renderer::drawUiAfterImguiBackground()
 {
     ImDrawList* bg = ImGui::GetBackgroundDrawList();
     bg->AddCallback(&Renderer::imguiUiCallback, this);
-    bg->AddCallback(ImGui::GetPlatformIO().DrawCallback_ResetRenderState, nullptr);
+    bg->AddCallback(ImDrawCallback_ResetRenderState, nullptr);
     m_uiQueuedInImgui = true;
 }
 

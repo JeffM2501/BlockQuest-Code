@@ -12,7 +12,7 @@
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/PlayerSim.h"
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 #include <imgui.h>
 
 #include <glm/vec4.hpp>
@@ -34,10 +34,10 @@ constexpr double kToastSeconds = 4.0;
 
 int barSlotForKey(int key)
 {
-    if (key >= SDLK_1 && key <= SDLK_9) return key - SDLK_1;
-    if (key == SDLK_0) return 9;
-    if (key == SDLK_MINUS) return 10;
-    if (key == SDLK_EQUALS) return 11;
+    if (key >= KEY_ONE && key <= KEY_NINE) return key - KEY_ONE;
+    if (key == KEY_ZERO) return 9;
+    if (key == KEY_MINUS) return 10;
+    if (key == KEY_EQUAL) return 11;
     return -1;
 }
 constexpr i32 kStationReach = 4;       // matches the server
@@ -210,48 +210,48 @@ void ClientApp::onGameplayKey(int key)
         useBarSlot(slot, key);
         return;
     }
-    if (key == SDLK_E)
+    if (key == KEY_E)
     {
         if (!interactWithNpc()) interact(true);
         return;
     }
-    if (key == SDLK_X)
+    if (key == KEY_X)
     {
         pickupTarget();
         return;
     }
-    if (key == SDLK_B) // the crafting menu: placeable stations
+    if (key == KEY_B) // the crafting menu: placeable stations
     {
         m_game.showBuild = !m_game.showBuild;
         if (!m_game.showBuild) m_game.armedItem.clear();
         return;
     }
-    if (key == SDLK_I)
+    if (key == KEY_I)
     {
         m_game.showInventory = !m_game.showInventory;
         if (m_game.showInventory) setMouseLook(false);
     }
-    else if (key == SDLK_C)
+    else if (key == KEY_C)
     {
         m_game.showCrafting = !m_game.showCrafting;
         if (m_game.showCrafting) setMouseLook(false);
     }
-    else if (key == SDLK_K)
+    else if (key == KEY_K)
     {
         m_game.showActions = !m_game.showActions;
         if (m_game.showActions) setMouseLook(false);
     }
-    else if (key == SDLK_J)
+    else if (key == KEY_J)
     {
         m_game.showQuests = !m_game.showQuests;
         if (m_game.showQuests) setMouseLook(false);
     }
-    else if (key == SDLK_G) // Stage 12: the company window
+    else if (key == KEY_G) // Stage 12: the company window
     {
         m_game.showCompany = !m_game.showCompany;
         if (m_game.showCompany) setMouseLook(false);
     }
-    else if (key == SDLK_O) // Stage 12: the Social window; it asks who is online when it opens
+    else if (key == KEY_O) // Stage 12: the Social window; it asks who is online when it opens
     {
         m_game.showSocial = !m_game.showSocial;
         if (m_game.showSocial)
@@ -264,7 +264,7 @@ void ClientApp::onGameplayKey(int key)
 
 void ClientApp::onGameplayKeyUp(int key)
 {
-    if (m_game.holdingUse && (key == SDLK_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
+    if (m_game.holdingUse && (key == KEY_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
     {
         m_game.holdingUse = false;
         m_game.heldBarKey = 0;
@@ -305,14 +305,14 @@ void ClientApp::onGameplayMouse(int button)
     // WoW-style. Left click selects what's under the cursor (it never attacks), or places the
     // prop armed from the crafting menu against the targeted face (shift keeps it armed). Right
     // click on an enemy selects it and starts Auto Attack; on townsfolk it talks.
-    if (button == SDL_BUTTON_RIGHT)
+    if (button == 3)
     {
         if (!m_game.softTarget) return;
         if (isHostile(m_game.softTarget)) startAutoAttack(m_game.softTarget);
         else if (!interactWithNpc()) m_game.currentTarget = m_game.softTarget;
         return;
     }
-    if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
+    if (button != 1 || !m_game.haveInventory) return;
     if (m_game.armedItem.empty())
     {
         if (m_game.softTarget) m_game.currentTarget = m_game.softTarget;
@@ -423,8 +423,8 @@ void ClientApp::useBarSlot(int slot, int key)
     }
     else if (s.id == "attack") toggleAutoAttack();
     else if (s.id == "pickup") pickupTarget();
-    else if (s.id == "inventory") onGameplayKey(SDLK_I);
-    else if (s.id == "crafting") onGameplayKey(SDLK_C);
+    else if (s.id == "inventory") onGameplayKey(KEY_I);
+    else if (s.id == "crafting") onGameplayKey(KEY_C);
     else if (s.id == "fly") toggleFly();
     else if (s.id == "camera") toggleCamera();
 }

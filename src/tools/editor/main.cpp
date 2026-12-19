@@ -10,7 +10,6 @@
 
 #include "bq/core/Log.h"
 
-#include <SDL3/SDL_main.h> // WinMain for the Release (windowed) build
 
 int main(int argc, char** argv)
 {

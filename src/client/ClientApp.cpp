@@ -2,13 +2,14 @@
 
 #include "EmbeddedAssets.h"
 #include "ImGuiGlue.h"
+#include "Platform.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
 #include "bq/world/Water.h"
 #include "bq/worldgen/WorldPreview.h"
 
-#include <SDL3/SDL.h>
+#include <raylib.h>
 #include <imgui.h>
 
 #include <glm/ext/matrix_clip_space.hpp>
@@ -174,19 +175,7 @@ bool ClientApp::init()
         return m_uiReady;
     }
 
-    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS))
-    {
-        BQ_LOG_ERROR("client", "SDL_Init failed: {}", SDL_GetError());
-        return false;
-    }
-    m_sdlReady = true;
     const int w = m_cli.getIntOr("width", 1280), h = m_cli.getIntOr("height", 720);
-    m_window = SDL_CreateWindow("BlockQuest", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_cli.has("hidden") ? SDL_WINDOW_HIDDEN : 0));
-    if (!m_window)
-    {
-        BQ_LOG_ERROR("client", "SDL_CreateWindow failed: {}", SDL_GetError());
-        return false;
-    }
 #if defined(BQ_DEBUG)
     const bool gpuDebug = !m_cli.has("no-gpu-debug");
 #else
@@ -200,10 +189,24 @@ bool ClientApp::init()
     m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr(m_bench.observe ? "bench-observe" : "bench", 60)));
     m_bench.minPlayers = static_cast<u32>(std::max(0, m_cli.getIntOr("bench-min-players", 32)));
     const bool vsync = !m_bench.active && !m_cli.has("no-vsync") && !m_cli.has("uncapped");
-    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
+
+    unsigned int flags = FLAG_WINDOW_RESIZABLE | FLAG_WINDOW_HIGHDPI;
+    if (m_cli.has("hidden")) flags |= FLAG_WINDOW_HIDDEN;
+    if (vsync) flags |= FLAG_VSYNC_HINT;
+    SetConfigFlags(flags);
+    InitWindow(w, h, "BlockQuest");
+    if (!IsWindowReady())
+    {
+        BQ_LOG_ERROR("client", "raylib InitWindow failed");
+        return false;
+    }
+    SetExitKey(0);
+    m_windowReady = true;
+
+    if (!m_renderer.init(m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
         return false;
     m_renderer.loadColorGrade(m_assets.vfs);
-    SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
+    SetWindowTitle(std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
     rebuildAtlas(true);
     initGameplayClient();
     initModels();
@@ -215,7 +218,7 @@ bool ClientApp::init()
     m_textureWatch->startBackground(); // scans off the main thread (no hitch every half second)
 #endif
 
-    if (!imguiInit(m_window, m_renderer)) // no imgui.ini dropped into the working dir
+    if (!imguiInit()) // no imgui.ini dropped into the working dir
     {
         BQ_LOG_ERROR("client", "Dear ImGui failed to start");
         return false;
@@ -235,7 +238,7 @@ bool ClientApp::init()
 
     parseEndpoint(m_cli.getOr("connect", "127.0.0.1"), m_host, m_port);
     if (m_port == net::kDefaultPort) m_port = m_content.config.defaultPort;
-    m_playerName = m_cli.getOr("name", std::format("dev{}", SDL_GetTicks() % 1000));
+    m_playerName = m_cli.getOr("name", std::format("dev{}", static_cast<u64>(GetTime() * 1000.0) % 1000));
     m_protocolVersion = static_cast<u32>(m_cli.getIntOr("protocol-override", static_cast<int>(net::kProtocolVersion)));
     // Debug/screenshot helpers: --sun <elevation radians> --yaw/--pitch <degrees> --hide-overlay
     if (m_cli.has("sun")) m_sunElevation = std::stof(m_cli.getOr("sun", "0.85"));
@@ -608,8 +611,12 @@ void ClientApp::setMouseLook(bool on)
     if (!on) m_lmbLook = m_rmbLook = false;
     if (on == m_mouseLook) return;
     m_mouseLook = on;
-    SDL_SetWindowRelativeMouseMode(m_window, on);
-    if (!on) SDL_WarpMouseInWindow(m_window, m_lookCursorX, m_lookCursorY);
+    if (on) DisableCursor();
+    else
+    {
+        EnableCursor();
+        SetMousePosition(static_cast<int>(m_lookCursorX), static_cast<int>(m_lookCursorY));
+    }
     ImGuiIO& io = ImGui::GetIO();
     if (on) io.ConfigFlags |= ImGuiConfigFlags_NoMouse;
     else io.ConfigFlags &= ~ImGuiConfigFlags_NoMouse;
@@ -636,17 +643,16 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
         return k;
     }
     if (!gameKeysEnabled()) return k;
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
-    const float lr = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    k.fwd = (IsKeyDown(KEY_W) ? 1.0f : 0.0f) - (IsKeyDown(KEY_S) ? 1.0f : 0.0f);
+    const float lr = (IsKeyDown(KEY_D) ? 1.0f : 0.0f) - (IsKeyDown(KEY_A) ? 1.0f : 0.0f);
     if (m_lmbLook && m_rmbLook && k.fwd == 0.0f) k.fwd = 1.0f; // both buttons: run forward
     constexpr float kTurnRate = 3.2f;                                         // rad/s (~180 deg/s)
     if (m_rmbLook || (m_player.climbing && !m_player.climbAuto)) k.side = lr; // steering or climbing: A/D strafe / sidestep
     else m_yaw += lr * kTurnRate * dt;                                        // otherwise A/D turn
-    k.jump = keys[SDL_SCANCODE_SPACE];
-    k.flyDown = keys[SDL_SCANCODE_LCTRL] || m_holdDive;
-    k.sprint = keys[SDL_SCANCODE_LSHIFT];
-    k.block = keys[SDL_SCANCODE_Q];
+    k.jump = IsKeyDown(KEY_SPACE);
+    k.flyDown = IsKeyDown(KEY_LEFT_CONTROL) || m_holdDive;
+    k.sprint = IsKeyDown(KEY_LEFT_SHIFT);
+    k.block = IsKeyDown(KEY_Q);
     // The camera swings back behind the character once it moves, unless the left button holds it.
     if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f))
     {
@@ -656,35 +662,27 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
     return k;
 }
 
-void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
+void ClientApp::handleEvent(const InputEvent& ev, bool& /*running*/)
 {
-    imguiProcessEvent(ev);
     // The game UI sees input first; what it uses doesn't reach the game.
-    if (routeUiEvent(ev) && ev.type != SDL_EVENT_QUIT && ev.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
+    if (routeUiEvent(ev)) return;
     struct
     {
         bool WantCaptureMouse, WantTextInput;
     } io{uiWantsMouse(), uiWantsText()};
     switch (ev.type)
     {
-        case SDL_EVENT_QUIT: running = false; break;
-        case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-            if (ev.window.windowID == SDL_GetWindowID(m_window)) running = false;
-            break;
-        case SDL_EVENT_WINDOW_FOCUS_LOST:
-            setMouseLook(false);
-            break;
-        case SDL_EVENT_MOUSE_MOTION:
+        case InputEvent::Type::MouseMove:
             if (m_mouseLook)
             {
                 constexpr float sens = 0.0022f;
-                m_lookTravel += std::abs(ev.motion.xrel) + std::abs(ev.motion.yrel);
-                if (m_rmbLook) m_yaw += ev.motion.xrel * sens; // steer: the character turns with the view
-                else m_camYawOffset = std::remainder(m_camYawOffset + ev.motion.xrel * sens, 2.0f * kPi); // orbit
-                m_pitch = std::clamp(m_pitch - ev.motion.yrel * sens, -1.55f, 1.55f);
+                m_lookTravel += std::abs(ev.delta.x) + std::abs(ev.delta.y);
+                if (m_rmbLook) m_yaw += ev.delta.x * sens; // steer: the character turns with the view
+                else m_camYawOffset = std::remainder(m_camYawOffset + ev.delta.x * sens, 2.0f * kPi); // orbit
+                m_pitch = std::clamp(m_pitch - ev.delta.y * sens, -1.55f, 1.55f);
             }
             break;
-        case SDL_EVENT_MOUSE_WHEEL:
+        case InputEvent::Type::MouseWheel:
             // Scroll back from first person to leave the head; scroll forward past the closest
             // distance to return to it.
             if ((m_mouseLook || !io.WantCaptureMouse) && !m_cameraOverride && !m_bench.active)
@@ -709,21 +707,21 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                 }
             }
             break;
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+        case InputEvent::Type::MouseDown:
             // Presses in the world (not on a window) start looking. While looking ImGui gets no
             // mouse, so a second button always reaches us.
             if (m_bench.active || (!m_mouseLook && io.WantCaptureMouse)) break;
-            if (ev.button.button == SDL_BUTTON_RIGHT && !m_game.armedItem.empty())
+            if (ev.button == 3 && !m_game.armedItem.empty())
             { // right click cancels placing
                 m_game.armedItem.clear();
                 break;
             }
             if (!m_mouseLook)
             {
-                m_lookCursorX = ev.button.x;
-                m_lookCursorY = ev.button.y;
+                m_lookCursorX = ev.pos.x;
+                m_lookCursorY = ev.pos.y;
             } // the cursor returns here
-            if (ev.button.button == SDL_BUTTON_RIGHT)
+            if (ev.button == 3)
             {
                 if (!m_lmbLook) m_lookTravel = 0.0f;
                 m_rmbLook = true;
@@ -731,91 +729,91 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                 m_camYawOffset = 0.0f;
                 setMouseLook(true);
             }
-            else if (ev.button.button == SDL_BUTTON_LEFT)
+            else if (ev.button == 1)
             {
                 m_lmbLook = true;
                 m_lookTravel = 0.0f;
                 setMouseLook(true);
             }
             break;
-        case SDL_EVENT_MOUSE_BUTTON_UP:
+        case InputEvent::Type::MouseUp:
         {
             // A press that barely moved is a click: left selects (or places the armed prop), right
             // attacks an enemy or talks to townsfolk (WoW-style).
-            const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
-            const bool rclick = ev.button.button == SDL_BUTTON_RIGHT && m_rmbLook && !m_lmbLook && m_lookTravel < 6.0f;
-            if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
-            if (ev.button.button == SDL_BUTTON_LEFT) m_lmbLook = false;
+            const bool click = ev.button == 1 && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
+            const bool rclick = ev.button == 3 && m_rmbLook && !m_lmbLook && m_lookTravel < 6.0f;
+            if (ev.button == 3) m_rmbLook = false;
+            if (ev.button == 1) m_lmbLook = false;
             if (m_mouseLook && !m_lmbLook && !m_rmbLook) setMouseLook(false);
-            if (click) onGameplayMouse(SDL_BUTTON_LEFT);
-            if (rclick) onGameplayMouse(SDL_BUTTON_RIGHT);
+            if (click) onGameplayMouse(1);
+            if (rclick) onGameplayMouse(3);
             break;
         }
-        case SDL_EVENT_KEY_UP:
-            onGameplayKeyUp(static_cast<int>(ev.key.key));
+        case InputEvent::Type::KeyUp:
+            onGameplayKeyUp(ev.key);
             break;
-        case SDL_EVENT_KEY_DOWN:
-            if (ev.key.repeat) break;
-            if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.dialogue) m_game.dialogue.reset();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
-            else if (ev.key.key == SDLK_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;
-            else if (ev.key.key == SDLK_ESCAPE && m_game.bank) closeBankWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.vault) closeVaultWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.commission) m_game.commission.reset();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.showSocial) m_game.showSocial = false;
-            else if (ev.key.key == SDLK_ESCAPE && m_game.showCompany) m_game.showCompany = false;
-            else if (ev.key.key == SDLK_ESCAPE && m_game.showMail) closeMailWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.market) closeBrokerWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.bazaar) closeBazaarWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.consign) closeConsignWindow();
-            else if (ev.key.key == SDLK_ESCAPE && m_game.company.clerk && m_game.company.clerk != m_game.hallHidden)
+        case InputEvent::Type::KeyDown:
+            if (ev.repeat) break;
+            if (ev.key == KEY_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
+            else if (ev.key == KEY_ESCAPE && m_game.dialogue) m_game.dialogue.reset();
+            else if (ev.key == KEY_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
+            else if (ev.key == KEY_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;
+            else if (ev.key == KEY_ESCAPE && m_game.bank) closeBankWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.vault) closeVaultWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.commission) m_game.commission.reset();
+            else if (ev.key == KEY_ESCAPE && m_game.showSocial) m_game.showSocial = false;
+            else if (ev.key == KEY_ESCAPE && m_game.showCompany) m_game.showCompany = false;
+            else if (ev.key == KEY_ESCAPE && m_game.showMail) closeMailWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.market) closeBrokerWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.bazaar) closeBazaarWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.consign) closeConsignWindow();
+            else if (ev.key == KEY_ESCAPE && m_game.company.clerk && m_game.company.clerk != m_game.hallHidden)
                 m_game.hallHidden = m_game.company.clerk;
-            else if (ev.key.key == SDLK_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
+            else if (ev.key == KEY_ESCAPE && m_game.company.registrar && m_game.company.registrar != m_game.charterHidden && m_game.company.id == 0)
                 m_game.charterHidden = m_game.company.registrar;
-            else if (ev.key.key == SDLK_ESCAPE && m_game.caravan)
+            else if (ev.key == KEY_ESCAPE && m_game.caravan)
             {
                 sendAction(net::ActionKind::CaravanClose);
                 m_game.caravan.reset();
             }
-            else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
-            else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
-            else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
-            else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
-            else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
-            else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
-            else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
-            else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
-            else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
-            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
+            else if (ev.key == KEY_ESCAPE && m_mouseLook) setMouseLook(false);
+            else if (ev.key == KEY_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
+            else if (ev.key == KEY_TAB && !io.WantTextInput && m_online) cycleTarget();
+            else if ((ev.key == KEY_ENTER || ev.key == KEY_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
+            else if (ev.key == KEY_SLASH && !io.WantTextInput && m_online) openChat("/");
+            else if (ev.key == KEY_F1) m_showOverlay = !m_showOverlay;
+            else if (ev.key == KEY_F3) m_showDebug = !m_showDebug;
+            else if (ev.key == KEY_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
+            else if ((ev.key == KEY_V || ev.key == KEY_F5) && !io.WantTextInput) toggleCamera();
+            else if (!io.WantTextInput && (ev.key == KEY_I || ev.key == KEY_C || ev.key == KEY_K || ev.key == KEY_J || ((ev.key == KEY_O || ev.key == KEY_G) && m_online))) onGameplayKey(ev.key);
+            else if (!io.WantTextInput && ev.key == KEY_M && m_online && (ev.mods & ModShift))
             {
                 m_map.shown = !m_map.shown; // Shift+M: the minimap
                 saveUiLayout();
             }
-            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online) toggleWorldMap(); // M: the world map
-            else if (!io.WantTextInput && m_game.dialogue && ev.key.key >= SDLK_1 && ev.key.key <= SDLK_9)
+            else if (!io.WantTextInput && ev.key == KEY_M && m_online) toggleWorldMap(); // M: the world map
+            else if (!io.WantTextInput && m_game.dialogue && ev.key >= KEY_ONE && ev.key <= KEY_NINE)
             { // Stage 11: in a conversation, 1-9 pick an answer (not the action bar)
-                const auto n = static_cast<size_t>(ev.key.key - SDLK_1);
+                const auto n = static_cast<size_t>(ev.key - KEY_ONE);
                 if (n < m_game.dialogue->choices.size())
                     sendAction(net::ActionKind::DialogueChoose, {static_cast<i32>(m_game.dialogue->entity), static_cast<i32>(m_game.dialogue->choices[n].index)});
             }
-            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
-                onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
+            else if (!io.WantTextInput && (ev.key == KEY_E || ev.key == KEY_X || (ev.key >= KEY_ZERO && ev.key <= KEY_NINE) || ev.key == KEY_MINUS || ev.key == KEY_EQUAL))
+                onGameplayKey(ev.key);
+            else if (!io.WantTextInput && ev.key == KEY_LEFT_ALT) m_game.dodgeQueued = true;
             else if (!io.WantTextInput)
             {
-                if (ev.key.key == SDLK_F) toggleFly();
-                else if (ev.key.key == SDLK_P && m_online)
+                if (ev.key == KEY_F) toggleFly();
+                else if (ev.key == KEY_P && m_online)
                 {
                     // P: the character window; Shift+P: straight to its Skills tab (Stage 10).
-                    const std::string tab = (SDL_GetModState() & SDL_KMOD_SHIFT) ? "skills" : "character";
+                    const std::string tab = (ev.mods & ModShift) ? "skills" : "character";
                     m_game.showCharacter = !(m_game.showCharacter && m_uiCache.charTab == tab);
                     m_uiCache.charTab = tab;
                     if (m_game.showCharacter) setMouseLook(false);
                 }
-                else if (ev.key.key == SDLK_P) teleportToPoi(1);
-                else if (ev.key.key == SDLK_O) teleportToPoi(-1);
+                else if (ev.key == KEY_P) teleportToPoi(1);
+                else if (ev.key == KEY_O) teleportToPoi(-1);
             }
             break;
         default: break;
@@ -842,13 +840,11 @@ glm::vec3 ClientApp::viewForward() const
 
 glm::vec2 ClientApp::targetScreenPoint() const
 {
-    int w = 1, h = 1;
-    SDL_GetWindowSize(m_window, &w, &h);
+    const int w = std::max(GetScreenWidth(), 1), h = std::max(GetScreenHeight(), 1);
     if (!m_thirdPerson || m_cameraOverride || m_aimCentre) return {static_cast<float>(w) * 0.5f, static_cast<float>(h) * 0.5f};
     if (m_mouseLook) return {m_lookCursorX, m_lookCursorY};
-    float x = 0.0f, y = 0.0f;
-    SDL_GetMouseState(&x, &y);
-    return {x, y};
+    const Vector2 mp = GetMousePosition();
+    return {mp.x, mp.y};
 }
 
 glm::vec3 ClientApp::rawFeet() const
@@ -891,9 +887,7 @@ void ClientApp::noteStep(const CharacterState& before, const CharacterState& aft
 glm::vec3 ClientApp::aimDirection() const
 {
     // Ray through targetScreenPoint (same projection as buildFrameView).
-    int w = 1, h = 1;
-    SDL_GetWindowSize(m_window, &w, &h);
-    h = std::max(h, 1);
+    const int w = std::max(GetScreenWidth(), 1), h = std::max(GetScreenHeight(), 1);
     const glm::vec2 sp = targetScreenPoint();
     const float t = std::tan(glm::radians(m_fov) * 0.5f), aspect = static_cast<float>(w) / static_cast<float>(h);
     const float nx = sp.x / static_cast<float>(w) * 2.0f - 1.0f, ny = 1.0f - sp.y / static_cast<float>(h) * 2.0f;
@@ -1138,7 +1132,7 @@ void ClientApp::drawDebugWindow(float frameMs)
 
     if (ImGui::CollapsingHeader("GPU memory", ImGuiTreeNodeFlags_DefaultOpen))
     {
-        const u64 nowMs = SDL_GetTicks();
+        const u64 nowMs = static_cast<u64>(GetTime() * 1000.0);
         if (m_vramAtMs == 0 || nowMs - m_vramAtMs >= 500)
         {
             m_vram = queryVideoMemory(m_renderer.deviceName());
@@ -1535,7 +1529,8 @@ int ClientApp::run()
     double prevSections[6] = {};
     const char* sectionNames[6] = {"events", "sim", "world", "upload", "ui", "render"};
     bool running = true;
-    while (running && !m_quitRequested)
+    bool wasFocused = true;
+    while (running && !m_quitRequested && !WindowShouldClose())
     {
         double sections[6] = {};
         auto mark = Clock::now();
@@ -1545,8 +1540,10 @@ int ClientApp::run()
             sections[i] = Seconds(n - mark).count() * 1000.0;
             mark = n;
         };
-        SDL_Event ev;
-        while (SDL_PollEvent(&ev)) handleEvent(ev, running);
+        const bool focused = IsWindowFocused();
+        if (wasFocused && !focused) setMouseLook(false);
+        wasFocused = focused;
+        for (const InputEvent& ev : pollInputEvents()) handleEvent(ev, running);
         const auto now = Clock::now();
         const float dt = static_cast<float>(Seconds(now - last).count());
         last = now;
@@ -1637,9 +1634,9 @@ int ClientApp::run()
 
         if (m_compositeCache.hasDirtyUploads()) m_renderer.uploadCompositeSlots(m_compositeCache.takeDirtyUploads());
         const bool drawUi = m_uiReady && !m_hideUi;
-        if (!m_renderer.renderFrame(view, ImGui::GetDrawData(), drawUi ? &m_uiDraw : nullptr, drawUi ? &m_ui.atlas() : nullptr) &&
-            (SDL_GetWindowFlags(m_window) & SDL_WINDOW_MINIMIZED))
-            SDL_Delay(16);
+        BeginDrawing();
+        m_renderer.renderFrame(view, ImGui::GetDrawData(), drawUi ? &m_uiDraw : nullptr, drawUi ? &m_ui.atlas() : nullptr);
+        EndDrawing();
         lap(5);
         std::copy(std::begin(sections), std::end(sections), std::begin(prevSections));
     }
@@ -1660,18 +1657,13 @@ void ClientApp::shutdown()
     m_world.reset(); // waits for its jobs
     m_jobs.reset();
     m_marks.release(); // before ImGui's context goes: the list is registered with it
-    imguiShutdown(m_renderer);
+    imguiShutdown();
     m_imguiReady = false;
     m_renderer.shutdown();
-    if (m_window)
+    if (m_windowReady)
     {
-        SDL_DestroyWindow(m_window);
-        m_window = nullptr;
-    }
-    if (m_sdlReady)
-    {
-        SDL_Quit();
-        m_sdlReady = false;
+        CloseWindow();
+        m_windowReady = false;
     }
 }
 

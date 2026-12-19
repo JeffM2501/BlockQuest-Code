@@ -6,7 +6,7 @@
 #include "GameText.h"
 #include "ui/UiHelpers.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,7 +53,7 @@ void ClientApp::bindInventoryUi()
             { // out of the open company vault (Stage 12 milestone 10)
                 if (!Inventory::isBag(ref)) return;
                 u32 n = 0;
-                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                if (currentKeyMods() & ModShift)
                     if (const auto* st = std::get_if<ItemStack>(&vaultAt(src))) n = std::max<u32>(1, st->count / 2);
                 sendAction(net::ActionKind::CompanyVaultMove, {src, ref, static_cast<i32>(n)});
             }
@@ -61,14 +61,14 @@ void ClientApp::bindInventoryUi()
             { // out of the open bank (Stage 9)
                 if (!Inventory::isBag(ref)) return;
                 u32 n = 0;
-                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                if (currentKeyMods() & ModShift)
                     if (const auto* st = std::get_if<ItemStack>(&bankAt(src))) n = std::max<u32>(1, st->count / 2);
                 sendAction(net::ActionKind::BankMove, {src, ref, static_cast<i32>(n)});
             }
             else if (Inventory::isBag(src) && Inventory::isBag(ref))
             {
                 u32 n = 0;
-                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                if (currentKeyMods() & ModShift)
                     if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(src))) n = std::max<u32>(1, st->count / 2);
                 sendAction(net::ActionKind::Move, {src, ref, static_cast<i32>(n)});
             }

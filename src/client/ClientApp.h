@@ -44,8 +44,10 @@
 #include <unordered_map>
 #include <unordered_set>
 
-struct SDL_Window;
-union SDL_Event;
+namespace bq::client
+{
+struct InputEvent;
+}
 
 namespace bq::script
 {
@@ -70,7 +72,7 @@ private:
     void spawnAt(float x, float z);
     void teleportToPoi(int direction);
 
-    void handleEvent(const SDL_Event& ev, bool& running);
+    void handleEvent(const InputEvent& ev, bool& running);
     // MMO-style mouse: the cursor is free for the UI. Holding a mouse button in the world hides it
     // and turns the view: left button orbits the camera alone, right button steers the character
     // (it turns to face the camera), both buttons run forward. setMouseLook(false) ends both.
@@ -260,7 +262,7 @@ private:
     void initGameUi();
     void bindGameUi();                          // after every (re)load: hook buttons and lists
     void updateGameUi(const FrameView& view, double t);
-    bool routeUiEvent(const SDL_Event& ev);     // true: the game UI used it
+    bool routeUiEvent(const InputEvent& ev);     // true: the game UI used it
     void saveUiLayout();
     bool uiWantsMouse() const;
     bool uiWantsText() const;
@@ -315,7 +317,7 @@ private:
     void updateArtificerUi();
     void updateWorldMap(double t);
     void toggleWorldMap();
-    bool worldMapEvent(const SDL_Event& ev, float density); // true: the map used it
+    bool worldMapEvent(const InputEvent& ev, float density); // true: the map used it
     void drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r);
     const WorldGenerator* worldMapGenerator();
     void bindSocialUi();
@@ -397,11 +399,11 @@ private:
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
     GameContent m_content;
-    SDL_Window* m_window = nullptr;
+    bool m_windowReady = false;
     Renderer m_renderer;
     net::ClientConnection m_net;
     bool m_imguiReady = false;
-    bool m_sdlReady = false;
+
 
     // World (the job system must outlive the world that submits to it).
     std::unique_ptr<JobSystem> m_jobs;

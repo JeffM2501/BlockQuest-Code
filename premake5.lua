@@ -148,7 +148,7 @@ project "Tests"
 -- Client: SDL3 + SDL_GPU game client (Windows).
 -------------------------------------------------------------------------------
 -------------------------------------------------------------------------------
--- ClientCore: client-side code shared by Client and Editor (Stage 7): the SDL_GPU
+-- ClientCore: client-side code shared by Client and Editor (Stage 7): the raylib/GL4.3
 -- renderer, embedded fallback shaders, ImGui glue.
 -------------------------------------------------------------------------------
 if os.target() == "windows" then
@@ -165,7 +165,14 @@ project "ClientCore"
         path.join(BQ.CodeDir, "embedded"),
     }
     bq_use_shared_deps()
-    externalincludedirs { path.join(BQ.ExtDir, "SDL3/include") } -- headers only; the apps link SDL3
+    externalincludedirs {
+        path.join(BQ.ExtDir, "raylib/src"),
+        path.join(BQ.ExtDir, "raylib/src/external/glfw/include"),
+    }
+    defines {
+        "PLATFORM_DESKTOP_GLFW",
+        "GRAPHICS_API_OPENGL_43",
+    }
     bq_use_imgui()
 end
 
@@ -185,7 +192,7 @@ project "Client"
     links { "ClientCore", "Shared", "imgui" }
     bq_use_shared_deps()
     bq_link_shared_deps()
-    bq_use_sdl3()
+    bq_use_raylib()
     bq_use_imgui()
     debugdir (BQ.CodeDir)
 
@@ -215,7 +222,7 @@ project "Editor"
     links { "ClientCore", "Shared", "imgui", "imguizmo" }
     bq_use_shared_deps()
     bq_link_shared_deps()
-    bq_use_sdl3()
+    bq_use_raylib()
     bq_use_imgui()
     bq_use_imguizmo()
     debugdir (BQ.CodeDir)

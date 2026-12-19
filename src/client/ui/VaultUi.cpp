@@ -7,7 +7,7 @@
 
 #include "ui/UiHelpers.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
 
 #include <algorithm>
 #include <format>
@@ -116,7 +116,7 @@ void ClientApp::bindVaultUi()
                 if (src < 0 || src == ref || !(Inventory::isBag(src) || isVaultRef(src))) return;
                 const SlotContent& c = Inventory::isBag(src) ? m_game.inv.at(src) : vaultAt(src);
                 u32 n = 0;
-                if (SDL_GetModState() & SDL_KMOD_SHIFT)
+                if (currentKeyMods() & ModShift)
                     if (const auto* st = std::get_if<ItemStack>(&c)) n = std::max<u32>(1, st->count / 2);
                 sendAction(net::ActionKind::CompanyVaultMove, {src, ref, static_cast<i32>(n)});
             };

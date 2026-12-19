@@ -15,7 +15,6 @@
 #include <string>
 #include <vector>
 
-struct SDL_Process;
 
 namespace bq::editor
 {
@@ -121,7 +120,7 @@ private:
     std::string m_iconFilter;
     bool m_useSamples = true;
     std::map<std::string, std::unique_ptr<ui::Node>> m_samples; // by screen name
-    SDL_Process* m_sampleProc = nullptr;
+    void* m_sampleProc = nullptr;
     std::string m_sampleStatus;
     bool m_sampleTried = false;
     EditorContext* m_ctxForSamples = nullptr; // this frame's, for the Refresh button

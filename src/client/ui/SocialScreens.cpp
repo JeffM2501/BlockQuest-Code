@@ -5,7 +5,7 @@
 
 #include "ui/UiHelpers.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
 
 #include <algorithm>
 #include <charconv>
@@ -354,7 +354,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                                     m_game.tradeCounts.resize(m_game.tradeSlots.size(), 0);
                                     u32& c = m_game.tradeCounts[static_cast<size_t>(at)];
                                     const int cur = c == 0 ? static_cast<int>(full) : static_cast<int>(c);
-                                    const int next = std::clamp(cur + d * ((SDL_GetModState() & SDL_KMOD_SHIFT) ? 10 : 1), 1, static_cast<int>(full));
+                                    const int next = std::clamp(cur + d * ((currentKeyMods() & ModShift) ? 10 : 1), 1, static_cast<int>(full));
                                     c = next >= static_cast<int>(full) ? 0u : static_cast<u32>(next);
                                     sendTradeOffer();
                                 };
@@ -511,7 +511,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             const auto& it = v.items[i];
                             // The price as shown goes too: the pawn shop's resale shelf (Stage 13) can change under you.
                             auto b = uih::button("Buy", [this, vid, i, price = it.price]
-                            { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (SDL_GetModState() & SDL_KMOD_SHIFT) ? 5 : 1, static_cast<i32>(price)}); }, "tab");
+                            { sendAction(net::ActionKind::VendorBuy, {vid, static_cast<i32>(i), (currentKeyMods() & ModShift) ? 5 : 1, static_cast<i32>(price)}); }, "tab");
                             b->enabled = have >= it.price && it.stock != 0 && it.locked.empty();
                             if (!it.locked.empty()) b->tooltip = it.locked; // Stage 11: a standing tier first
                             std::string extra = it.stock >= 0 ? std::format("{} left", it.stock) : "";
@@ -536,7 +536,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             if (v.payBonus) rate = std::min(1.0, *rate + v.payBonus / 100.0); // the Artificer: more for standing
                             const u32 each = sellPriceEach(db, c, *rate);
                             auto b = uih::button("Sell", [this, vid, s]
-                            { sendAction(net::ActionKind::VendorSell, {vid, s, (SDL_GetModState() & SDL_KMOD_SHIFT) ? 1 : 0}); }, "tab");
+                            { sendAction(net::ActionKind::VendorSell, {vid, s, (currentKeyMods() & ModShift) ? 1 : 0}); }, "tab");
                             b->tooltip = "Sells the whole stack (shift: just one)";
                             // Stage 13: where it would fetch more (docs/SOCIAL.md#merchants).
                             std::string more;

@@ -15,8 +15,10 @@
 #include <string>
 #include <vector>
 
-struct SDL_Window;
-union SDL_Event;
+namespace bq::client
+{
+struct InputEvent;
+}
 
 namespace bq::editor
 {
@@ -32,7 +34,7 @@ private:
     bool initWindow();
     void shutdown();
     void frame(float dt);
-    void handleEvent(const SDL_Event& ev);
+    void handleEvent(const client::InputEvent& ev);
     void cameraInput(float dt);
     void drawMenu();
     void drawFiles();
@@ -60,8 +62,7 @@ private:
     CommandLine m_cli;
     vfs::AssetSystem m_assets;
     std::optional<GameContent> m_content;
-    SDL_Window* m_window = nullptr;
-    bool m_sdlReady = false, m_imguiReady = false;
+    bool m_windowReady = false, m_imguiReady = false;
     client::Renderer m_renderer;
     client::ViewCamera m_camera;
     Gizmo m_gizmo;

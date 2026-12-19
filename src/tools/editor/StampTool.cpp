@@ -10,7 +10,8 @@
 #include "bq/worldgen/TownData.h"
 #include "gpu/Renderer.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
+#include <raylib.h>
 #include <glm/common.hpp>
 #include <glm/geometric.hpp>
 #include <glm/gtc/matrix_inverse.hpp>
@@ -2848,7 +2849,7 @@ void StampTool::testInGame(EditorContext& ctx)
         return;
     }
     std::vector<std::string> args;
-    const char* base = SDL_GetBasePath();
+    const char* base = GetApplicationDirectory();
     const std::filesystem::path exe = std::filesystem::path(base ? base : "") / ".." / "Client" / "Client.exe";
     if (!std::filesystem::exists(exe))
     {
@@ -2884,16 +2885,11 @@ void StampTool::testInGame(EditorContext& ctx)
     }
     else args.insert(args.end(), {"--only-stamp", meta.id});
 
-    std::vector<const char*> argv;
-    for (const auto& a : args) argv.push_back(a.c_str());
-    argv.push_back(nullptr);
-    SDL_Process* proc = SDL_CreateProcess(argv.data(), false);
-    if (!proc)
+    if (!client::launchProcess(args))
     {
-        ctx.status(std::string("Couldn't start the client: ") + SDL_GetError());
+        ctx.status("Couldn't start the client");
         return;
     }
-    SDL_DestroyProcess(proc); // the client keeps running on its own
     ctx.status(meta.isDungeonRoom() ? "Started the client in the room's dungeon" : meta.isTownPart() ? "Started the client in a " + args.back() + " town" :
                                                                                                        "Started the client next to '" + meta.id + "'");
     BQ_LOG_INFO("editor", "test in game: {}", args.back());

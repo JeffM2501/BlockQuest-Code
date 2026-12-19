@@ -51,14 +51,21 @@ function bq_link_shared_deps()
     filter {}
 end
 
-function bq_use_sdl3()
-    local sdl = path.join(BQ.ExtDir, "SDL3")
-    externalincludedirs { path.join(sdl, "include") }
-    libdirs { path.join(sdl, "lib/x64") }
-    links { "SDL3" }
-    postbuildcommands {
-        '{COPYFILE} "' .. path.join(sdl, "lib/x64/SDL3.dll") .. '" "%{cfg.targetdir}"',
+function bq_use_raylib()
+    local rl = path.join(BQ.ExtDir, "raylib/src")
+    externalincludedirs {
+        rl,
+        path.join(rl, "external/glfw/include"),
     }
+    defines {
+        "PLATFORM_DESKTOP_GLFW",
+        "GRAPHICS_API_OPENGL_43",
+    }
+    links { "raylib", "opengl32", "gdi32", "user32", "shell32" }
+    -- raylib static lib embeds stb_image/stb_vorbis (also in stb.lib) and defines CloseWindow (also in user32.lib).
+    filter "action:vs*"
+        linkoptions { "/FORCE:MULTIPLE" }
+    filter {}
 end
 
 function bq_use_imgui()

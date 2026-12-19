@@ -13,7 +13,8 @@
 #include "bq/worldgen/TownPlanner.h"
 #include "bq/worldgen/WorldGenerator.h"
 
-#include <SDL3/SDL.h>
+#include "Platform.h"
+#include <raylib.h>
 
 #include <algorithm>
 #include <chrono>
@@ -92,7 +93,7 @@ void ClientApp::bindWorldMap()
     m_worldMap.dirty = true; // a reloaded theme lost the image
 }
 
-bool ClientApp::worldMapEvent(const SDL_Event& ev, float density)
+bool ClientApp::worldMapEvent(const InputEvent& ev, float density)
 {
     auto& wm = m_worldMap;
     if (!wm.shown || m_mouseLook) return false;
@@ -106,31 +107,30 @@ bool ClientApp::worldMapEvent(const SDL_Event& ev, float density)
     const float mpl = kZooms[std::clamp(wm.zoom, 0, kZoomCount - 1)] * static_cast<float>(kImageW) / std::max(1.0f, r.w); // metres per logical pixel
     switch (ev.type)
     {
-        case SDL_EVENT_MOUSE_WHEEL:
+        case InputEvent::Type::MouseWheel:
         {
-            float mx = 0.0f, my = 0.0f;
-            SDL_GetMouseState(&mx, &my);
-            if (!over(mx, my) || ev.wheel.y == 0.0f) return false;
+            const Vector2 m = GetMousePosition();
+            if (!over(m.x, m.y) || ev.wheel.y == 0.0f) return false;
             wm.zoom = std::clamp(wm.zoom + (ev.wheel.y > 0.0f ? -1 : 1), 0, kZoomCount - 1);
             wm.dirty = true;
             saveUiLayout();
             return true;
         }
-        case SDL_EVENT_MOUSE_BUTTON_DOWN:
-            if (!over(ev.button.x, ev.button.y)) return false;
-            if (ev.button.button == SDL_BUTTON_LEFT)
+        case InputEvent::Type::MouseDown:
+            if (!over(ev.pos.x, ev.pos.y)) return false;
+            if (ev.button == 1)
             {
                 wm.dragging = true;
                 wm.follow = false;
-                wm.dragFrom = {ev.button.x * density / s, ev.button.y * density / s};
+                wm.dragFrom = {ev.pos.x * density / s, ev.pos.y * density / s};
                 wm.dragCx = wm.cx;
                 wm.dragCz = wm.cz;
                 return true;
             }
-            if (ev.button.button == SDL_BUTTON_RIGHT)
+            if (ev.button == 3)
             {
                 // A pin: remove the one under the cursor, else place one there.
-                const glm::vec2 at{ev.button.x * density / s, ev.button.y * density / s};
+                const glm::vec2 at{ev.pos.x * density / s, ev.pos.y * density / s};
                 const glm::vec2 mid{r.x + r.w * 0.5f, r.y + r.h * 0.5f};
                 auto toScreen = [&](float wx, float wz)
                 { return mid + glm::vec2(wx - wm.cx, wz - wm.cz) / mpl; };
@@ -146,18 +146,18 @@ bool ClientApp::worldMapEvent(const SDL_Event& ev, float density)
                 return true;
             }
             return true;
-        case SDL_EVENT_MOUSE_MOTION:
+        case InputEvent::Type::MouseMove:
             if (!wm.dragging) return false;
             {
-                const glm::vec2 at{ev.motion.x * density / s, ev.motion.y * density / s};
+                const glm::vec2 at{ev.pos.x * density / s, ev.pos.y * density / s};
                 const glm::vec2 d = (at - wm.dragFrom) * mpl;
                 wm.cx = wm.dragCx - d.x;
                 wm.cz = wm.dragCz - d.y;
                 wm.dirty = true;
             }
             return false; // the UI still tracks the cursor
-        case SDL_EVENT_MOUSE_BUTTON_UP:
-            if (!wm.dragging || ev.button.button != SDL_BUTTON_LEFT) return false;
+        case InputEvent::Type::MouseUp:
+            if (!wm.dragging || ev.button != 1) return false;
             wm.dragging = false;
             return true;
         default: return false;
