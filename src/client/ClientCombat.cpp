@@ -394,7 +394,7 @@ void ClientApp::updateSoftTarget()
     float best = 60.0f;
     for (const auto& [id, e] : m_remotes.entities())
     {
-        if (e.state & net::kStateDead) continue;
+        if ((e.state & net::kStateDead) && !(e.current.flags & net::kEntityLootable)) continue;
         glm::vec3 size{0.6f, 1.8f, 0.6f};
         if (e.kind == net::EntityKind::Creature)
             if (const CreatureDef* d = m_content.combat.creatureByHash(e.archetype)) size = d->size;

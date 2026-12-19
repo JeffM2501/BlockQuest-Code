@@ -5,6 +5,7 @@
 #include "bq/combat/Combat.h"
 #include "bq/net/CombatMessages.h"
 #include "bq/net/GameMessages.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/physics/CharacterController.h"
 
 #include <glm/vec3.hpp>
@@ -23,6 +24,15 @@ inline constexpr u32 kWaterFlowHz = 4;              // WaterFlow ticks per secon
 inline constexpr size_t kWaterFlowBudget = 512;     // cells each realm looks at per flow tick
 inline constexpr double kDodgeStaminaCost = 25.0;
 inline constexpr double kBlockStaminaPerHit = 8.0;
+inline constexpr double kCorpseLootSeconds = 60.0; // how long a lootable corpse lingers before despawning
+
+struct LootPool
+{
+    u32 gold = 0;
+    std::vector<net::LootItem> items;
+    u32 nextId = 1;
+    bool empty() const { return gold == 0 && items.empty(); }
+};
 
 struct Combatant
 {
@@ -113,6 +123,9 @@ struct Creature
     bool folk = false;               // a townsfolk walker: has a FolkWalker component (docs/TOWNS.md)
     bool wanderer = false;           // a wandering biome mob: roams with no fixed home, despawns away from players
     net::NetId leader = 0;           // wanderers that spawned together follow the first of them
+    LootPool loot;                   // v22: rolled on death; players loot it from the corpse
+    net::NetId lootOwner = 0;        // killer/top damager (and their party)
+    double lootedAt = -1.0;          // when the corpse was emptied
 };
 
 // A pedestrian or farm worker (docs/TOWNS.md, "Townsfolk"): walks its town's TownLife graph.

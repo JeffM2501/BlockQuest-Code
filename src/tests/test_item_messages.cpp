@@ -112,4 +112,22 @@ TEST_CASE("item messages: malformed packets are rejected")
     CHECK_FALSE(decodeBlockUpdate(truncated));
     CHECK(peekType(Packet{29}) == MessageType::ActionBarState); // v5
     CHECK(peekType(Packet{30}) == std::nullopt);
+    CHECK(peekType(Packet{90}) == MessageType::LootState); // v22
+
+    LootState ls;
+    ls.source = LootSource::Creature;
+    ls.entity = 42;
+    ls.title = "Wolf";
+    ls.gold = 15;
+    ls.items.push_back({1, ItemStack{"wolf_pelt", {}, 2}});
+    auto d = decodeLootState(encode(ls));
+    REQUIRE(d);
+    CHECK(d->source == LootSource::Creature);
+    CHECK(d->entity == 42);
+    CHECK(d->title == "Wolf");
+    CHECK(d->gold == 15);
+    REQUIRE(d->items.size() == 1);
+    CHECK(d->items[0].id == 1);
+    CHECK(std::get<ItemStack>(d->items[0].content).item == "wolf_pelt");
+    CHECK(std::get<ItemStack>(d->items[0].content).count == 2);
 }

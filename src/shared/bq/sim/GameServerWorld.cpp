@@ -124,6 +124,35 @@ std::string GameServer::rollLootInto(Player& p, const LootTable& table)
     return got;
 }
 
+LootPool GameServer::rollLootPool(const LootTable& table)
+{
+    LootPool pool;
+    if (table.goldMax > 0) pool.gold = rollCount(table.goldMin, table.goldMax);
+    u32 totalWeight = 0;
+    for (const auto& e : table.entries) totalWeight += e.weight;
+    if (totalWeight == 0 || table.entries.empty()) return pool;
+    const u32 rolls = rollCount(table.rollsMin, table.rollsMax);
+    for (u32 r = 0; r < rolls; ++r)
+    {
+        if (pool.items.size() >= net::kMaxLootItems) break;
+        u32 pick = rollCount(0, totalWeight - 1);
+        const LootEntry* e = &table.entries.front();
+        for (const auto& cand : table.entries)
+        {
+            if (pick < cand.weight)
+            {
+                e = &cand;
+                break;
+            }
+            pick -= cand.weight;
+        }
+        const u32 n = rollCount(e->min, e->max);
+        if (n == 0) continue;
+        pool.items.push_back({pool.nextId++, ItemStack{e->item, e->variant, n}});
+    }
+    return pool;
+}
+
 bool GameServer::inReach(const Player& p, const glm::ivec3& cell) const
 {
     const glm::vec3 eye = p.sim.state.position + glm::vec3(0.0f, m_simCfg.params.eyeHeight, 0.0f);
@@ -427,12 +456,35 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (v.isEmpty() || !def.loot) return fail(a, "Nothing to use there");
             const LootTable* table = db.lootTable(def.loot->table);
             if (!table) return fail(a, "Empty");
-            const std::string got = rollLootInto(p, *table);
-            const auto opened = blocks.find(def.loot->opened);
-            const Voxel openedV = Voxel::make(opened ? *opened : 0, v.shape(), v.height(), v.orientation());
-            editVoxel(realm, cell, openedV);
-            realm.timers.push_back({cell, openedV, v, m_now + def.loot->refillSeconds * m_cfg.timerScale});
-            return done(a, got.empty() ? "The chest is empty (bag full?)" : "Looted: " + got);
+            const u64 key = packCell(cell);
+            auto it = realm.blockLoot.find(key);
+            if (it == realm.blockLoot.end())
+                it = realm.blockLoot.emplace(key, Realm::BlockLoot{cell, rollLootPool(*table)}).first;
+            auto& bl = it->second;
+            if (bl.pool.empty())
+            {
+                finishLootBlock(realm, cell);
+                return done(a, "The chest is empty");
+            }
+            const bool autoLoot = a.intAt(3, 1) != 0;
+            if (autoLoot)
+            {
+                std::string got;
+                bool anyFull = false;
+                takeAllFromPool(p, bl.pool, got, anyFull);
+                if (bl.pool.empty())
+                {
+                    finishLootBlock(realm, cell);
+                    refreshLootWatchers(realm.id, net::LootSource::Block, 0, cell);
+                    return done(a, got.empty() ? "The chest is empty" : "Looted: " + got);
+                }
+                p.openLoot = {net::LootSource::Block, 0, cell};
+                refreshLootWatchers(realm.id, net::LootSource::Block, 0, cell);
+                return done(a, got.empty() ? "Bag is full" : "Looted: " + got + " (bag full)");
+            }
+            p.openLoot = {net::LootSource::Block, 0, cell};
+            sendLootState(p);
+            return done(a);
         }
         case net::ActionKind::PlaceProp:
         {
@@ -491,6 +543,269 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
         default: break;
     }
     return fail(a, "unknown action");
+}
+
+// ---- corpse and chest loot dialog (v22) --------------------------------------------------------
+
+void GameServer::finishLootBlock(Realm& realm, const glm::ivec3& cell)
+{
+    realm.blockLoot.erase(packCell(cell));
+    const Voxel v = realm.world->voxelAt(cell.x, cell.y, cell.z);
+    const BlockDef& def = m_content.blockRegistry.def(v.material());
+    if (v.isEmpty() || !def.loot) return;
+    const auto opened = m_content.blockRegistry.find(def.loot->opened);
+    const Voxel openedV = Voxel::make(opened ? *opened : 0, v.shape(), v.height(), v.orientation());
+    editVoxel(realm, cell, openedV);
+    realm.timers.push_back({cell, openedV, v, m_now + def.loot->refillSeconds * m_cfg.timerScale});
+}
+
+bool GameServer::takeLootFromPool(Player& p, LootPool& pool, u32 itemId, std::string& gotOut, std::string& errOut)
+{
+    const ItemDatabase& db = m_content.items;
+    if (itemId == 0)
+    {
+        if (pool.gold == 0)
+        {
+            errOut = "No gold left";
+            return false;
+        }
+        giveGold(p, pool.gold, "loot");
+        gotOut = std::to_string(pool.gold) + " gold";
+        pool.gold = 0;
+        return true;
+    }
+    auto it = std::find_if(pool.items.begin(), pool.items.end(), [itemId](const net::LootItem& li) { return li.id == itemId; });
+    if (it == pool.items.end())
+    {
+        errOut = "Already looted";
+        return false;
+    }
+    if (auto* st = std::get_if<ItemStack>(&it->content))
+    {
+        const u32 n = st->count;
+        const u32 left = p.inv.add(*st, db);
+        if (left == n)
+        {
+            errOut = "Bag is full";
+            return false;
+        }
+        gotOut = std::to_string(n - left) + " x " + db.displayName(st->item, st->variant);
+        if (left == 0) pool.items.erase(it);
+        else st->count = left;
+        return true;
+    }
+    if (const auto* g = std::get_if<GearInstance>(&it->content))
+    {
+        if (!p.inv.addGear(*g))
+        {
+            errOut = "Bag is full";
+            return false;
+        }
+        const GearDef* gd = db.gear(g->gear);
+        gotOut = gd ? gd->name : g->gear;
+        pool.items.erase(it);
+        return true;
+    }
+    errOut = "Nothing there";
+    return false;
+}
+
+void GameServer::takeAllFromPool(Player& p, LootPool& pool, std::string& gotOut, bool& anyFull)
+{
+    gotOut.clear();
+    anyFull = false;
+    if (pool.gold > 0)
+    {
+        std::string g, err;
+        if (takeLootFromPool(p, pool, 0, g, err)) gotOut = g;
+    }
+    for (size_t i = 0; i < pool.items.size();)
+    {
+        const u32 id = pool.items[i].id;
+        const size_t before = pool.items.size();
+        std::string g, err;
+        if (takeLootFromPool(p, pool, id, g, err))
+        {
+            if (!g.empty()) gotOut += (gotOut.empty() ? "" : ", ") + g;
+            if (pool.items.size() == before)
+            { // partial stack left: bag filled up
+                anyFull = true;
+                ++i;
+            }
+        }
+        else
+        {
+            anyFull = true;
+            ++i;
+        }
+    }
+}
+
+std::string GameServer::canLootCorpse(const Player& p, const Combatant& c, const Creature& cr)
+{
+    if (c.alive()) return "It is still alive";
+    if (c.realm != p.realm) return "Not here";
+    if (glm::length(p.sim.state.position - c.position) > kReach + 1.5f) return "Too far away";
+    if (cr.lootOwner != 0 && cr.lootOwner != p.id)
+    {
+        const Player* owner = playerByEntity(cr.lootOwner);
+        const bool sameParty = p.party != 0 && owner && owner->party == p.party;
+        if (owner && !sameParty) return "Someone else's kill";
+    }
+    return {};
+}
+
+void GameServer::sendLootState(Player& p)
+{
+    net::LootState msg;
+    if (p.openLoot.source == net::LootSource::Creature)
+    {
+        const Combatant* c = combatantOf(p.openLoot.entity);
+        const Creature* cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
+        if (c && cr && !c->alive() && !cr->loot.empty())
+        {
+            msg.source = net::LootSource::Creature;
+            msg.entity = p.openLoot.entity;
+            msg.title = cr->def ? cr->def->name : "Corpse";
+            msg.gold = cr->loot.gold;
+            msg.items = cr->loot.items;
+        }
+        else p.openLoot = {};
+    }
+    else if (p.openLoot.source == net::LootSource::Block)
+    {
+        auto& r = realmOf(p);
+        const Voxel v = r.world->voxelAt(p.openLoot.cell.x, p.openLoot.cell.y, p.openLoot.cell.z);
+        const BlockDef& def = m_content.blockRegistry.def(v.material());
+        const auto it = r.blockLoot.find(packCell(p.openLoot.cell));
+        if (!v.isEmpty() && def.loot && it != r.blockLoot.end() && !it->second.pool.empty())
+        {
+            msg.source = net::LootSource::Block;
+            msg.x = p.openLoot.cell.x;
+            msg.y = p.openLoot.cell.y;
+            msg.z = p.openLoot.cell.z;
+            msg.title = def.name;
+            if (!msg.title.empty()) msg.title[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(msg.title[0])));
+            msg.gold = it->second.pool.gold;
+            msg.items = it->second.pool.items;
+        }
+        else p.openLoot = {};
+    }
+    m_host.send(p.clientId, net::Channel::Control, net::encode(msg), true);
+}
+
+void GameServer::refreshLootWatchers(u32 realmId, net::LootSource source, net::NetId entity, const glm::ivec3& cell)
+{
+    for (auto& [_, p] : m_players)
+    {
+        if (p.realm != realmId || p.openLoot.source != source) continue;
+        if (source == net::LootSource::Creature && p.openLoot.entity != entity) continue;
+        if (source == net::LootSource::Block && p.openLoot.cell != cell) continue;
+        sendLootState(p);
+    }
+}
+
+net::ActionResult GameServer::runLootAction(Player& p, const net::PlayerAction& a)
+{
+    switch (a.kind)
+    {
+        case net::ActionKind::LootClose:
+            p.openLoot = {};
+            sendLootState(p);
+            return done(a);
+        case net::ActionKind::LootCreature:
+        {
+            const auto id = static_cast<net::NetId>(a.intAt(0));
+            const bool autoLoot = a.intAt(1, 1) != 0;
+            Combatant* c = combatantOf(id);
+            Creature* cr = m_reg.try_get<Creature>(entityOf(id));
+            if (!c || !cr) return fail(a, "No corpse there");
+            if (const std::string why = canLootCorpse(p, *c, *cr); !why.empty()) return fail(a, why);
+            if (cr->loot.empty()) return fail(a, "Nothing to loot");
+            if (autoLoot)
+            {
+                std::string got;
+                bool anyFull = false;
+                takeAllFromPool(p, cr->loot, got, anyFull);
+                if (cr->loot.empty())
+                {
+                    cr->lootedAt = m_now;
+                    refreshLootWatchers(p.realm, net::LootSource::Creature, id, {});
+                    return done(a, got.empty() ? "Nothing to loot" : "Looted: " + got);
+                }
+                p.openLoot = {net::LootSource::Creature, id, {}};
+                refreshLootWatchers(p.realm, net::LootSource::Creature, id, {});
+                return done(a, got.empty() ? "Bag is full" : "Looted: " + got + " (bag full)");
+            }
+            p.openLoot = {net::LootSource::Creature, id, {}};
+            sendLootState(p);
+            return done(a);
+        }
+        case net::ActionKind::LootTake:
+        case net::ActionKind::LootAll:
+        {
+            if (p.openLoot.empty()) return fail(a, "Nothing open to loot");
+            LootPool* pool = nullptr;
+            Combatant* c = nullptr;
+            Creature* cr = nullptr;
+            Realm& realm = realmOf(p);
+            if (p.openLoot.source == net::LootSource::Creature)
+            {
+                c = combatantOf(p.openLoot.entity);
+                cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
+                if (!c || !cr)
+                {
+                    p.openLoot = {};
+                    sendLootState(p);
+                    return fail(a, "Corpse is gone");
+                }
+                if (const std::string why = canLootCorpse(p, *c, *cr); !why.empty()) return fail(a, why);
+                pool = &cr->loot;
+            }
+            else if (p.openLoot.source == net::LootSource::Block)
+            {
+                if (!inReach(p, p.openLoot.cell)) return fail(a, "Too far away");
+                const auto it = realm.blockLoot.find(packCell(p.openLoot.cell));
+                if (it == realm.blockLoot.end())
+                {
+                    p.openLoot = {};
+                    sendLootState(p);
+                    return fail(a, "Nothing left");
+                }
+                pool = &it->second.pool;
+            }
+            if (!pool || pool->empty())
+            {
+                p.openLoot = {};
+                sendLootState(p);
+                return fail(a, "Nothing left");
+            }
+            std::string got;
+            if (a.kind == net::ActionKind::LootTake)
+            {
+                std::string err;
+                if (!takeLootFromPool(p, *pool, static_cast<u32>(a.intAt(0, -1)), got, err)) return fail(a, err);
+            }
+            else
+            {
+                bool anyFull = false;
+                takeAllFromPool(p, *pool, got, anyFull);
+                if (got.empty() && anyFull) return fail(a, "Bag is full");
+            }
+            const auto src = p.openLoot.source;
+            const auto ent = p.openLoot.entity;
+            const auto cell = p.openLoot.cell;
+            if (pool->empty())
+            {
+                if (src == net::LootSource::Creature && cr) cr->lootedAt = m_now;
+                else if (src == net::LootSource::Block) finishLootBlock(realm, cell);
+            }
+            refreshLootWatchers(p.realm, src, ent, cell);
+            return done(a, got.empty() ? "Nothing left" : "Looted: " + got);
+        }
+        default: break;
+    }
+    return fail(a, "unknown loot action");
 }
 
 // ---- persistence (docs/PERSISTENCE.md) --------------------------------------------------------
