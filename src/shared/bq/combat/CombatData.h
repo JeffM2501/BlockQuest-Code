@@ -57,7 +57,7 @@ struct ProgressionDef
     // a branch's row r opens once (r - 1) × talent_row_points are spent in that branch.
     int talentFrom = 10;
     int talentEvery = 1;
-    int talentRowPoints = 3;
+    int talentRowPoints = 2;
     int talentPoints(int level) const; // points a character of this level has
     double globalCooldown = 1.0;  // seconds
     std::vector<u32> xpToNext;    // XP needed to go from level i+1 to i+2 (size levelCap - 1)

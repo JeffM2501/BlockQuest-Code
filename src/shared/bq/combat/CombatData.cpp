@@ -574,6 +574,15 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
                     if (d.ability.empty() && (d.cost != 0.0 || d.cooldown != 0.0 || d.power != 0.0)) errors.push_back(tw + ": cost, cooldown and power need an ability");
                     if (!d.grants.empty() && !ability(d.grants)) errors.push_back(tw + ": unknown ability '" + d.grants + "' to grant");
                 }
+                // Every row must be reachable: the ranks in the rows below it add up to what it needs.
+                for (const auto& d : b.talents)
+                {
+                    int below = 0;
+                    for (const auto& o : b.talents)
+                        if (o.row < d.row) below += o.ranks;
+                    if (const int need = (d.row - 1) * p.talentRowPoints; below < need)
+                        errors.push_back(std::format("talent {}: row {} needs {} points in branch {}, but its rows below hold {}", d.id, d.row, need, b.id, below));
+                }
             }
         }
     }

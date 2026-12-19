@@ -32,8 +32,8 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come
 | Rogue (stamina) | (milestone 7) | |
 
 \* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
-with the Rogue). The Fighter's line is complete ([below](#the-fighter)); the Mage's, Healer's and
-Rogue's entries get their abilities in milestones 5-7.
+with the Rogue). The Fighter's and Mage's lines are complete ([The Fighter](#the-fighter),
+[The Mage](#the-mage)); the Healer's and Rogue's entries get their abilities in milestones 6-7.
 
 Level cap 30. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
@@ -93,6 +93,41 @@ Flurry and Inner Calm) and Oath (health, armour, healing, the Paladin's Lay on H
 Judgement). Path of Nature has Oak (armour, health, Barkskin, Wild Mending), Hunt (crit, the
 Ranger's Aimed Shot and Hunter's Mark, Shoot) and Trail (climbing, sprinting, Hamstring, stamina).
 
+## The Mage
+
+Stage 14 milestone 5. Mana; spells, a blade for the Path of Might, a bow for the Path of
+Discipline. Abilities in `assets/data/abilities/mage.json`:
+
+| Level | Line | Abilities |
+|---|---|---|
+| 1-8 | Mage | Arcane Bolt 1, Blink 2, **Frost Bolt** 3 (chills), Flame Burst 4, Mana Shield 6, **Meditate** 8 (2.5× mana regeneration for 8 s) |
+| 10, 14 | School of Fire | Ignite, Meteor |
+| 20, 24 | Pyromancer | **Fire Storm** (a 3 s channelled ground storm that burns), **Combustion** (40% more spell power for 10 s) |
+| 10, 14 | School of Frost | Frost Nova, Ice Lance |
+| 20, 24 | Frostweaver | **Blizzard** (a 3 s channelled ground storm that chills), **Ice Block** (invulnerable and rooted for 4 s) |
+| 10, 14 | School of Arcana | Arcane Barrage, Spell Echo |
+| 20, 24 | Arcanist | **Arcane Blast** (2 s cast, 2.2× coefficient), **Arcane Power** (25% more spell power, 10% more damage for 12 s) |
+| 10, 14 | Path of Might | **Spellstrike** (magic melee arc), **Arcane Armour** (+15 armour and ward for 30 s) |
+| 20, 24 | Spellsword | **Flame Blade** (20% more damage for 10 s), **Blade Nova** (magic damage and a chill within 4 m) |
+| 10, 14 | Path of Discipline | **Arcane Shot** (a magic arrow), **Frost Arrow** (chills); both need a bow |
+| 20, 24 | Arcane Archer | **Starfall Arrows** (a ground volley after 1 s), **Seeker Arrow** (1 s draw, 2× coefficient); both need a bow |
+
+**The second school:** each School's talent tree has a branch for each other school, tagged
+`exclusive: "second_school"`, so points in one lock the other. A branch teaches two **lesser
+spells** at rows 1 and 3, weaker than that school's own:
+
+| School | Lesser spells |
+|---|---|
+| Fire | Scorch (a small burning bolt), Fire Ward (absorbs damage for 10 s) |
+| Frost | Frost Snap (a targeted chill), Frost Armour (20% more armour, +10 ward for 30 s) |
+| Arcana | Arcane Spark (a quick bolt, no cast time), Mana Surge (2× mana regeneration for 10 s) |
+
+Its other rows add spell power and mana, and strengthen the two spells.
+
+**Talent trees** (`talents.json`): Fire has Flame, Cinder and Hearth; Frost has Ice, Rime and
+Stillness; Arcana has Force, Flow and Weave; Path of Might has Edge, Mail and Flame; Path of
+Discipline has Aim, Frost and Quiver. Each row 4 or 5 strengthens a specialization's ability.
+
 ## The Rogue
 
 Stage 14 milestone 3. Stamina, like the Fighter; fights with fists, daggers or bows. Its
@@ -136,8 +171,8 @@ character's tier 2 class (its Path, House or School), in `assets/data/classes/ta
 
 - **A tree** has 1-6 branches. Each branch has talents in rows 1-5, each with 1-3 ranks; a rank
   costs a point.
-- **Rows:** row r of a branch opens once (r - 1) × 3 points (`talent_row_points`) are in that
-  branch.
+- **Rows:** row r of a branch opens once (r - 1) × 2 points (`talent_row_points`) are in that
+  branch. The load refuses a branch whose rows below can't hold that many ranks.
 - **Exclusive branches:** branches sharing an `exclusive` tag lock each other once one has a
   point. A Mage's second school (milestone 5) works this way.
 - **What a rank does:**
@@ -151,8 +186,10 @@ character's tier 2 class (its Path, House or School), in `assets/data/classes/ta
 - **Saving:** talents are saved (`characters.talents`, schema v17). At login, a set that no longer
   fits (the tree changed, too many points for the level) is emptied: the points come back. A Dev
   change of tier 2, a new class or a Dev level drop does the same.
-- **Shipped trees:** the Fighter's three Paths, three branches of five talents each
-  ([The Fighter](#the-fighter)). The other trees come with their classes' milestones.
+- **Shipped trees:** the Fighter's three Paths and the Mage's two Paths have three branches of
+  five talents; the Mage's three Schools add two second-school branches
+  ([The Fighter](#the-fighter), [The Mage](#the-mage)). The Healer's and Rogue's trees come with
+  their milestones.
 
 **Resets at the Guildmaster:** "I'd like to rethink my training" (the dialogue's `respec` action)
 opens the Talents tab with three resets while you stay within 8 m (Dev servers: anywhere):

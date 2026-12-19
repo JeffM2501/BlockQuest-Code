@@ -744,3 +744,100 @@ TEST_CASE("Fighter over the network: Sunder, Execute, Hunter's Mark, Lay on Hand
     h.pumpUntil(0.3, []
     { return false; });
 }
+
+TEST_CASE("Mage over the network: a second school's spell, Combustion, Fire Storm and Ice Block (Stage 14 milestone 5, ENet)")
+{
+    Harness h(27351, true);
+    auto& m = h.addBot("Ilse", 27351, {0.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return m.character() && m.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(m.position().x, m.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = m.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return m.result(id).has_value(); }));
+        return *m.result(id);
+    };
+    auto knowsNow = [&](const char* ability)
+    {
+        const auto& k = m.character()->abilities;
+        return std::find(k.begin(), k.end(), ItemDatabase::hashId(ability)) != k.end();
+    };
+    auto castOk = [&](const char* ability, glm::vec3 dir, net::NetId hint = 0)
+    {
+        const u32 seq = m.sendCast(ability, eyeOf(m), glm::normalize(dir), hint);
+        REQUIRE(h.pumpUntil(6.0, [&]
+        { return castEvent(m, seq, net::CastPhase::Complete) || castEvent(m, seq, net::CastPhase::Rejected); }));
+        if (const auto* rej = castEvent(m, seq, net::CastPhase::Rejected)) FAIL(ability << " rejected: " << rej->reason);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+    const net::NetId mid = m.entityId();
+    sim::Combatant* mc = h.server->combatantOf(mid);
+    REQUIRE(mc);
+
+    CHECK(act(net::ActionKind::ChooseClass, {}, {"mage"}).ok);
+    CHECK(act(net::ActionKind::SetLevel, {24}).ok);
+    CHECK(act(net::ActionKind::ChooseSpec, {}, {"mage_fire"}).ok);
+    CHECK(act(net::ActionKind::ChooseSpec, {}, {"pyromancer"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return knowsNow("combustion"); }));
+
+    // A second school: a point in Fire's Frost branch teaches Frost Snap and locks Arcana's.
+    CHECK_FALSE(knowsNow("frost_snap"));
+    CHECK(act(net::ActionKind::TalentLearn, {}, {"fire_frost_lesser1"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return knowsNow("frost_snap"); }));
+    CHECK(act(net::ActionKind::TalentLearn, {}, {"fire_arcana_lesser1"}).message == "You chose Frost (second school): only one of these");
+    CHECK_FALSE(knowsNow("arcane_spark"));
+
+    const net::NetId dummy = h.server->spawnCreature("training_dummy", m.position() + glm::vec3(0.0f, 0.3f, -3.0f), 3.14159f);
+    REQUIRE(dummy != 0);
+    m.setYaw(0.0f);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return m.knows(dummy); }));
+    settle(1.0);
+    const sim::Combatant* dc = h.server->combatantOf(dummy);
+    REQUIRE(dc);
+    castOk("frost_snap", {0.0f, -0.15f, -1.0f}, dummy);
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return dc->statuses.has("chilled"); }));
+
+    // Combustion: 40% more spell power.
+    auto spellPower = [&]
+    { return mc->stats.at("spell_power"); };
+    settle(1.1);
+    const double sp = spellPower();
+    castOk("combustion", {0, 0, -1});
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return mc->statuses.has("combustion"); }));
+    settle(0.2);
+    CHECK(spellPower() == doctest::Approx(sp * 1.4));
+
+    // Fire Storm: three ticks where it's aimed (at the dummy's feet), each burning.
+    settle(1.1);
+    const size_t before = eventsWith(m, dummy, "fire_storm");
+    castOk("fire_storm", {0.0f, -1.6f, -3.0f});
+    CHECK(h.pumpUntil(2.0, [&]
+    { return eventsWith(m, dummy, "fire_storm") >= before + 3; }));
+    CHECK(dc->statuses.has("burning"));
+
+    // A Frostweaver's Ice Block: nothing hurts, nothing moves.
+    CHECK(act(net::ActionKind::ChooseSpec, {}, {"mage_frost"}).ok);
+    CHECK(act(net::ActionKind::ChooseSpec, {}, {"frostweaver"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return knowsNow("ice_block") && !knowsNow("frost_snap"); })); // the Fire tree's talents went with it
+    castOk("ice_block", {0, 0, -1});
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return mc->statuses.invulnerable(); }));
+    CHECK(mc->statuses.rooted());
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
+}

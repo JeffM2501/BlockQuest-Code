@@ -379,6 +379,9 @@ TEST_CASE("Talents: points, rows, ranks, exclusive branches and what they do (St
     CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "grants": "nope" } ] } ] } ])"));
     CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "bolt" } ] } ] } ])"));       // an ability's id
     CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" }, { "id": "x" } ] } ] } ])"));
+    // Rows must be reachable: row 2 needs 2 points (the default), which one rank below can't give.
+    CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" }, { "id": "y", "row": 2 } ] } ] } ])"));
+    CHECK_FALSE(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x", "ranks": 2 }, { "id": "y", "row": 2 } ] } ] } ])"));
     CHECK(bad(R"([ { "class": "f", "branches": [ { "id": "b", "talents": [ { "id": "x" } ] } ] },
                    { "class": "f", "branches": [ { "id": "c", "talents": [ { "id": "y" } ] } ] } ])"));              // two trees
 }
@@ -481,7 +484,7 @@ TEST_CASE("Talents over the network: learning, the Guildmaster's resets, doublin
         const double armorWith = armor();
 
         // Learning: rows open with points in the branch; ranks stop at the top.
-        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_cleaving_blows"}).message == "Spend 3 points in Brawn first");
+        CHECK(act(net::ActionKind::TalentLearn, {}, {"might_cleaving_blows"}).message == "Spend 2 points in Brawn first");
         CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).message == "Heavy Hands (rank 2 of 3)");
         CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).ok);
         CHECK(act(net::ActionKind::TalentLearn, {}, {"might_heavy_hands"}).message == "Heavy Hands is at its top rank");
@@ -525,7 +528,7 @@ TEST_CASE("Talents over the network: learning, the Guildmaster's resets, doublin
         CHECK(b.character()->respecs == 1);
         CHECK(act(net::ActionKind::TalentReset, {0, 200}).message == "You have no talents to reset");
         CHECK(act(net::ActionKind::TalentReset, {1, 800}).message == "You haven't chosen a specialization");
-        REQUIRE(act(net::ActionKind::TalentLearn, {}, {"might_hardy"}).message == "Spend 6 points in Iron first");
+        REQUIRE(act(net::ActionKind::TalentLearn, {}, {"might_hardy"}).message == "Spend 4 points in Iron first");
         REQUIRE(act(net::ActionKind::TalentLearn, {}, {"might_thick_skin"}).ok);
         CHECK(act(net::ActionKind::TalentReset, {0, 100}).message == "It costs 200 gold now");
         CHECK(act(net::ActionKind::TalentReset, {0, 200}).ok);
@@ -777,4 +780,93 @@ TEST_CASE("Fighter: the base kit, three Paths, five specializations and their tr
     CHECK(knows(db, "fighter", "knight", 24, "shield_wall"));
     CHECK(db.status("sundered")->maxStacks == 3);
     CHECK(db.status("marked")->harmful);
+}
+
+TEST_CASE("Mage: the base kit, three Schools, two Paths, five specializations, their trees and the second school (Stage 14 milestone 5)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    auto levelsOf = [&](const ClassDef* c)
+    {
+        std::vector<int> out;
+        for (const auto& g : c->abilities) out.push_back(g.level);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using L = std::vector<int>;
+    CHECK(levelsOf(db.cls("mage")) == L{1, 2, 3, 4, 6, 8});
+    CHECK(db.progression().talentRowPoints == 2);
+
+    std::vector<std::string> lineAbilities{"strike", "shoot", "bolt"};
+    const std::vector<std::string> lesser{"scorch", "fire_ward", "frost_snap", "frost_armor", "arcane_spark", "mana_surge"};
+    for (const ClassDef* path : db.specializations("mage"))
+    {
+        INFO(path->id);
+        CHECK(levelsOf(path) == L{10, 14});
+        for (const ClassDef* spec : db.specializations(path->id))
+        {
+            INFO(spec->id);
+            CHECK(levelsOf(spec) == L{20, 24});
+            for (const AbilityDef* a : db.knownAbilities("mage", spec->id, 30)) lineAbilities.push_back(a->id);
+        }
+        const TalentTree* tree = db.talentTree(path->id);
+        REQUIRE(tree);
+        // A School's tree: its own three branches and one for each other school, which lock each other.
+        const bool school = path->id == "mage_fire" || path->id == "mage_frost" || path->id == "mage_arcana";
+        CHECK(tree->branches.size() == (school ? 5u : 3u));
+        int seconds = 0;
+        for (const auto& b : tree->branches)
+        {
+            CHECK(b.talents.size() == 5);
+            if (!b.exclusive.empty())
+            {
+                ++seconds;
+                CHECK(b.exclusive == "second_school");
+                int grants = 0;
+                for (const auto& t : b.talents)
+                    if (!t.grants.empty())
+                    {
+                        ++grants;
+                        CHECK(std::find(lesser.begin(), lesser.end(), t.grants) != lesser.end());
+                    }
+                CHECK(grants == 2);
+            }
+        }
+        CHECK(seconds == (school ? 2 : 0));
+    }
+    // Fire's tree teaches Frost's and Arcana's lesser spells, never its own.
+    CHECK(db.talent("fire_frost_lesser1").talent->grants == "frost_snap");
+    CHECK(db.talent("fire_arcana_lesser2").talent->grants == "mana_surge");
+    CHECK_FALSE(db.talent("fire_fire_lesser1").talent);
+    // A talent changes only abilities a Mage can have, its lesser spells included.
+    for (const auto& l : lesser) lineAbilities.push_back(l);
+    for (const ClassDef* path : db.specializations("mage"))
+        for (const auto& b : db.talentTree(path->id)->branches)
+            for (const auto& t : b.talents)
+                if (!t.ability.empty())
+                {
+                    INFO(t.id << " changes " << t.ability);
+                    CHECK(std::find(lineAbilities.begin(), lineAbilities.end(), t.ability) != lineAbilities.end());
+                }
+
+    // The second school: points in Frost lock Arcana; two points open Frost's second row.
+    TalentRanks t{{"fire_frost_lesser1", 1}};
+    CHECK(db.talentGrants(t).front()->id == "frost_snap");
+    CHECK(db.talentBlocker("mage_fire", t, 30, "fire_arcana_lesser1") == "You chose Frost (second school): only one of these");
+    CHECK(db.talentBlocker("mage_fire", t, 30, "fire_frost_study") == "Spend 2 points in Frost (second school) first");
+    t["fire_frost_lesser1"] = 2;
+    CHECK(db.talentBlocker("mage_fire", t, 30, "fire_frost_study").empty());
+    // The lesser spells are weaker than the School's own.
+    CHECK(db.ability("scorch")->coeff < db.ability("meteor")->coeff);
+    CHECK(db.ability("frost_snap")->coeff < db.ability("ice_lance")->coeff);
+    CHECK(db.ability("arcane_spark")->coeff < db.ability("arcane_bolt")->coeff);
+
+    // Every shipped branch's rows can be reached (the load check), and the Paths' bows need a bow.
+    for (const char* id : {"arcane_shot", "frost_arrow", "starfall_arrows", "seeker_arrow"}) CHECK(db.ability(id)->weapon == "bow");
+    CHECK(db.status("ice_block")->invulnerable);
+    CHECK(db.status("ice_block")->root);
 }

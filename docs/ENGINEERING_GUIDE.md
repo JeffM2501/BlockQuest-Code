@@ -947,7 +947,7 @@ under different base classes share a core. Errors: `unknown kit`, `a tier 1 clas
 | `parent` | class id | | tier 2+: one tier lower |
 | `unlock_level` | ≥ `spec_level` for tier 2, ≥ `spec2_level` for tier 3 | 1 | |
 | `kit` | kit id | | tier 2+: a shared kit it adds |
-| `progression.talent_from`, `talent_every`, `talent_row_points` | 1..cap, 1..10, 0..10 | 10, 1, 3 | talents ([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#talents)) |
+| `progression.talent_from`, `talent_every`, `talent_row_points` | 1..cap, 1..10, 0..10 | 10, 1, 2 | talents ([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#talents)) |
 
 **Talent trees** (`talent_trees` in any classes file; the shipped ones are in
 `assets/data/classes/talents.json`): `{class, branches: [{id, name, exclusive, talents: [...]}]}`,
@@ -955,7 +955,9 @@ one tree per tier 2 class, 1-6 branches of 1-12 talents. A talent: `id` (unique,
 id), `name`, `description`, `row` 1..5, `ranks` 1..3, `stats` (per rank), `ability` with `cost`,
 `cooldown` and `power` (per rank, -0.9..2; they need the ability), `grants` (an ability). Errors
 name the tree or talent: `talent trees belong to tier 2 classes`, `one tree per class`,
-`row must be 1..5`, `unknown ability`, `cost, cooldown and power need an ability`.
+`row must be 1..5`, `unknown ability`, `cost, cooldown and power need an ability`, and
+`row 4 needs 6 points in branch b, but its rows below hold 5` (every row must be reachable: the
+ranks of the rows below it add up to (row - 1) × `talent_row_points`).
 | `resource` | `stamina`, `mana`, `none` | `stamina` | |
 | `color` | colour | | |
 | `stats`, `per_level` | stat maps | | stats at level 1, and added per level above 1 |

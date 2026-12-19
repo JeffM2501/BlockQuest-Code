@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-4 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-5 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -110,7 +110,7 @@ The project owner doesn't need today's classes kept, so the tree is designed fre
 **Talents:**
 - **One point a level from 10:** 21 points at 30 (`progression.talent_from` 10, `talent_every` 1).
 - **A tree per tier 2 entry:** three branches of five talents, each with 1-3 ranks. A branch's
-  next row opens after 3 points in it. Talents add stats, change an ability (cost, cooldown,
+  next row opens after 2 points in it (3 at first; see milestone 5). Talents add stats, change an ability (cost, cooldown,
   range, a status's duration or stacks) or add a keystone (a script hook).
 - **A Mage's second school:** each School's tree has an extra branch per other school (Fire's
   tree has a Frost branch and an Arcana branch). Points there grant two or three of that school's
@@ -157,7 +157,7 @@ deepest choice, and the tiers above it follow from the data.
 | 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | done |
 | 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | done |
 | 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | done |
-| 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
+| 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | done |
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
@@ -227,7 +227,8 @@ climbing data test reads the new entries.
 ## Milestone 2: Talents
 
 **Data:**
-- **`progression` settings:** `talent_from` 10, `talent_every` 1, `talent_row_points` 3.
+- **`progression` settings:** `talent_from` 10, `talent_every` 1, `talent_row_points` 3 (2 since
+  milestone 5).
 - **`talent_trees`:** in `assets/data/classes/talents.json`, one per tier 2 class. A talent has a
   row, 1-3 ranks, stats per rank, changes to one ability's cost, cooldown and power per rank, and
   an ability it grants; branches with the same `exclusive` tag lock each other.
@@ -369,6 +370,57 @@ destroyed, so every saved talent was lost. It now keeps the object.
   - A Ranger's Hunter's Mark makes Strike land 15% harder.
   - A Paladin's Lay on Hands heals itself, and Judgement stuns.
   - A Monk's Flurry lands three blows.
+
+## Milestone 5: The Mage
+
+**Data** (the whole list is in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#the-mage)):
+- **The base kit:** Arcane Bolt 1, Blink 2, **Frost Bolt** 3, Flame Burst 4, Mana Shield 6,
+  **Meditate** 8.
+- **The Schools** keep milestone 1's spells. Their specializations get two each at 20 and 24:
+  - Pyromancer: Fire Storm, Combustion.
+  - Frostweaver: Blizzard, Ice Block.
+  - Arcanist: Arcane Blast, Arcane Power.
+- **The Paths:**
+  - Might: Spellstrike and Arcane Armour; the Spellsword adds Flame Blade and Blade Nova.
+  - Discipline: Arcane Shot and Frost Arrow (bows); the Arcane Archer adds Starfall Arrows and
+    Seeker Arrow.
+- **Lesser spells:** Scorch and Fire Ward, Frost Snap and Frost Armour, Arcane Spark and Mana
+  Surge.
+- **Statuses:** `meditating`, `combustion`, `ice_block` (invulnerable and rooted), `arcane_power`,
+  `arcane_armor`, `flame_blade`, `fire_ward`, `frost_armor`, `mana_surge`.
+- **Talent trees:**
+  - Each School has three branches of its own, plus a branch for each other school
+    (`exclusive: "second_school"`). That branch teaches its two lesser spells at rows 1 and 3.
+  - The two Paths have three branches each.
+
+**Found and fixed: rows 4 and 5 couldn't be reached.**
+- A row opened after 3 points a row in its branch, but the shipped branches hold 7 ranks in rows
+  1-3, so row 4 (9 points) and row 5 (12) were out of reach in every tree.
+- `talent_row_points` is now 2 (the default too). The branches' rows 1-4 hold 9 or 10 ranks, so
+  row 5 (8 points) opens.
+- The load now refuses a row that the rows below can't reach, naming it.
+
+**Code:** the reachable-rows check in `CombatDatabase::validate`, and the default.
+
+**Not in it:** the new spells reuse the default effects and existing icons.
+
+**Tests:**
+- **`test_classes`:**
+  - Ability levels for every Mage line.
+  - Every School's tree has its two second-school branches, each granting two lesser spells.
+    Fire's grants Frost's and Arcana's spells, never Fire's own.
+  - The lock and the row rule between the second-school branches.
+  - Talents name only abilities a Mage can have.
+  - The lesser spells are weaker than the Schools' own.
+  - Unreachable rows are refused (bad data).
+  - The milestone 2 network test now expects 2 points a row.
+- **`test_combat_loopback`, over ENet (port 27351):**
+  - A Pyromancer learns Fire's Frost talent and can cast Frost Snap, which chills; Arcana's
+    branch is then refused.
+  - Combustion adds 40% spell power.
+  - Fire Storm ticks three times and burns.
+  - After a Dev change to Frostweaver, the Fire talents (and Frost Snap) are gone, and Ice Block
+    makes the Mage invulnerable and rooted.
 
 ## Art for the art agent
 
