@@ -77,7 +77,8 @@ TEST_CASE("items: shipped data loads and validates")
 {
     const auto& d = db();
     CHECK(d.materials().size() == 13);     // + gravesteel and warden (Stage 5), wolf leather (Stage 8)
-    CHECK(d.gearTemplates().size() == 13); // + bow and staff (Stage 4), Warden's Edge (Stage 5)
+    CHECK(d.gearTemplates().size() == 14); // + bow and staff (Stage 4), Warden's Edge (Stage 5), dagger (Stage 14)
+    CHECK(d.gear("dagger")->weapon == "dagger");
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");

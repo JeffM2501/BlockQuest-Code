@@ -129,6 +129,7 @@ public:
     const std::vector<ActiveStatus>& active() const { return m_active; }
     bool has(std::string_view id) const;
     bool stunned() const, rooted() const, silenced() const, invulnerable() const;
+    bool hidden() const; // Stage 14: a stealth status is on
     EntityRef taunter() const; // caster of the newest taunt (0 = none)
     double reflect() const;    // summed reflect fraction of active statuses
     // Stat modifiers: flat per stack, then percent per stack.

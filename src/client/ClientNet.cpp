@@ -136,7 +136,11 @@ void ClientApp::handleNetMessages(double now)
                 if (auto e = net::decodeEntitySpawn(p)) m_remotes.spawn(*e, now);
                 break;
             case net::MessageType::EntityDespawn:
-                if (auto e = net::decodeEntityDespawn(p)) m_remotes.despawn(e->id);
+                if (auto e = net::decodeEntityDespawn(p))
+                {
+                    m_remotes.despawn(e->id);
+                    m_game.statuses.erase(e->id); // a spawn sends them afresh (Stage 14)
+                }
                 break;
             case net::MessageType::ColumnInfo:
                 if (auto c = net::decodeColumnInfo(p)) m_world->authorize(*c);
@@ -330,7 +334,8 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             const float bodyYaw = m_player.climbing ? ea->climbYaw : m_yaw; // climbers face the wall (smoothly around corners)
             if (drawSelf)
             {
-                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look, 0xFFFFFFFFu, {}, selfLook);
+                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look,
+                    isHiddenEntity(me) ? kHiddenTint : 0xFFFFFFFFu, {}, selfLook);
                 anchorModel(me, *ea, world(feet, bodyYaw, 1.0f), feet, bodyYaw, 1.8f);
                 if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
             }
@@ -439,7 +444,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             // Climbers face their wall, smoothly turning around corners.
             const float bodyYaw = climbing ? ea->climbYaw : s.yaw;
             if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color, remoteLook ? &*remoteLook : nullptr),
-                    lookPtr, hitNow ? 0xFF6050FFu : 0xFFFFFFFFu, {}, remoteLook ? &*remoteLook : nullptr))
+                    lookPtr, (hitNow ? 0xFF6050FFu : 0xFFFFFFFFu) & (isHiddenEntity(id) ? kHiddenTint : 0xFFFFFFFFu), {}, remoteLook ? &*remoteLook : nullptr))
                 break;
             anchorModel(id, *ea, world(s.position, bodyYaw, 1.0f), s.position, bodyYaw, 1.8f);
             if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);

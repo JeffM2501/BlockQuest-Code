@@ -202,6 +202,8 @@ private:
     void startAutoAttack(net::NetId target);
     void updateAutoAttack(double now);
     bool isHostile(net::NetId id) const; // a living creature that isn't townsfolk
+    bool isHiddenEntity(net::NetId id) const; // Stage 14: a hidden status is on it (drawn faint)
+    static constexpr u32 kHiddenTint = 0xFFFFFF60u; // RGBA: hidden players draw at about 40%
     void updateSoftTarget();
     void updateHover();
     void cycleTarget();               // Tab: next enemy in front of you, nearest first

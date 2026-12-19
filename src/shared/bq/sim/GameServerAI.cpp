@@ -23,6 +23,8 @@ constexpr double kGuardScanInterval = 0.5; // Stage 11: guards look round for mo
 constexpr double kStaffWalkSpeed = 2.2;    // Stage 11: staff with no move_speed of their own
 constexpr double kRepathInterval = 1.0;
 constexpr double kWalkerRetry = 3.0; // a walker with a partial or no path searches again this much later
+constexpr float kHiddenNotice = 3.0f;      // Stage 14: creatures notice a hidden player this close
+constexpr float kHiddenNoticeAlert = 5.0f; // ... or this close in front, for alert creatures
 constexpr float kRepathMove = 2.0f;       // target moved this far from the path's end: new path
 constexpr double kNoProgressLeash = 8.0;  // seconds without getting closer before giving up
 constexpr float kWaypointReach = 0.6f;
@@ -310,7 +312,15 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         // Players, and (Stage 11) creatures it's hostile to: guards and the monsters they fight. npcs pick no fights.
         if (!t || t->id == c.id || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr;
         if (m_noAggro && t->isPlayer) return nullptr;
-        if (glm::length(t->position - c.position) > maxDist) return nullptr;
+        const float d = glm::length(t->position - c.position);
+        if (d > maxDist) return nullptr;
+        // Stage 14: a hidden player is noticed only close up (alert creatures: a little further in front).
+        if (t->statuses.hidden() && d > kHiddenNotice)
+        {
+            const glm::vec3 to = t->position - c.position;
+            const bool inFront = d > 1e-3f && glm::dot(yawForward(c.yaw), to / d) > 0.5f;
+            if (!(def.alert && inFront && d <= kHiddenNoticeAlert)) return nullptr;
+        }
         return t;
     };
     const float aggro = def.dummy ? static_cast<float>(def.attackRange + 0.5) : static_cast<float>(def.aggroRadius);

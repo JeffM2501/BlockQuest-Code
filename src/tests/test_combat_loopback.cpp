@@ -11,6 +11,7 @@
 
 #include <glm/geometric.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <functional>
 #include <memory>
@@ -438,4 +439,162 @@ TEST_CASE("Debug no-aggro prevents hostile mobs from attacking the player")
         h.server->shutdown();
     }
     std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Rogue over the network: Hide, what notices it, who sees it, Smoke Bomb and Backstab (Stage 14 milestone 3, ENet)")
+{
+    Harness h(27349, true);
+    auto& v = h.addBot("Vex", 27349, {0.5f, 0.5f});
+    auto& o = h.addBot("Ori", 27349, {2.5f, 0.5f});
+    auto& s = h.addBot("Sly", 27349, {-1.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return v.character() && o.character() && s.character() && v.entityId() && o.entityId() && s.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(v.position().x, v.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return b.result(id).has_value(); }));
+        return *b.result(id);
+    };
+    auto castOk = [&](sim::BotClient& b, const char* ability, glm::vec3 dir = {0, 0, -1})
+    {
+        const u32 seq = b.sendCast(ability, eyeOf(b), glm::normalize(dir));
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return castEvent(b, seq, net::CastPhase::Complete) || castEvent(b, seq, net::CastPhase::Rejected); }));
+        if (const auto* rej = castEvent(b, seq, net::CastPhase::Rejected)) FAIL(ability << " rejected: " << rej->reason);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+
+    CHECK(act(v, net::ActionKind::ChooseClass, {}, {"rogue"}).ok);
+    CHECK(act(v, net::ActionKind::SetLevel, {8}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto& k = v.character()->abilities;
+        return v.character()->level == 8 && std::find(k.begin(), k.end(), ItemDatabase::hashId("smoke_bomb")) != k.end();
+    }));
+    CHECK(act(v, net::ActionKind::PartyInvite, {}, {"ori"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return o.partyInvite().has_value(); }));
+    CHECK(act(o, net::ActionKind::PartyRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return v.party() && v.party()->members.size() == 2; }));
+
+    const net::NetId vid = v.entityId();
+    const glm::vec3 home = v.position();
+    const sim::Combatant* vc = h.server->combatantOf(vid);
+    REQUIRE(vc);
+    auto moveSpeed = [&]
+    {
+        const auto it = vc->stats.find("move_speed");
+        return it == vc->stats.end() ? 0.0 : it->second;
+    };
+    const double speed = moveSpeed();
+    auto hidden = [&]
+    { return vc->statuses.hidden(); };
+
+    // Hide: hidden, at 70% speed.
+    castOk(v, "hide");
+    REQUIRE(h.pumpUntil(1.0, hidden));
+    settle(0.2);
+    CHECK(moveSpeed() == doctest::Approx(speed * 0.7));
+
+    // A stranger 20 m away loses sight of you; your party doesn't. Within 8 m the stranger sees
+    // you again, with the status that draws you faint.
+    h.server->debugTeleport(s.entityId(), home + glm::vec3(20.0f, 1.0f, 0.0f));
+    h.server->debugTeleport(o.entityId(), home + glm::vec3(-20.0f, 1.0f, 0.0f));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return !s.knows(vid); }));
+    settle(0.3);
+    CHECK(o.knows(vid));
+    h.server->debugTeleport(s.entityId(), home + glm::vec3(6.0f, 1.0f, 0.0f));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const net::StatusUpdate* st = s.statusesOf(vid);
+        return s.knows(vid) && st && std::any_of(st->statuses.begin(), st->statuses.end(), [](const net::StatusEntry& e)
+        { return e.status == ItemDatabase::hashId("hidden"); });
+    }));
+    CHECK(hidden()); // seeing isn't noticing: it's still on
+    h.server->debugTeleport(s.entityId(), home + glm::vec3(0.0f, 1.0f, 30.0f));
+
+    // A brute 8 m away doesn't notice you (it would at 12); 2 m away it does, and its blow ends Hide.
+    const glm::vec3 brutePos = home + glm::vec3(0.0f, 0.3f, -8.0f);
+    const net::NetId brute = h.server->spawnCreature("brute", brutePos, 0.0f);
+    REQUIRE(brute != 0);
+    settle(2.5);
+    auto bruteHits = [&]
+    {
+        size_t n = 0;
+        for (const auto& e : v.combatEvents())
+            if (e.source == brute && e.target == vid) ++n;
+        return n;
+    };
+    CHECK(bruteHits() == 0);
+    CHECK(hidden());
+    h.server->debugTeleport(vid, h.server->combatantOf(brute)->position + glm::vec3(0.0f, 0.7f, 2.0f));
+    REQUIRE(h.pumpUntil(12.0, [&]
+    { return !hidden(); }));
+    CHECK(bruteHits() > 0);
+    // Hide is ready again 10 s after it ended, not after it was cast.
+    REQUIRE(h.pumpUntil(2.0, [&]
+    {
+        for (const auto& c : v.character()->cooldowns)
+            if (c.ability == ItemDatabase::hashId("hide") && c.remaining > 8.0f) return true;
+        return false;
+    }));
+
+    // Smoke Bomb dazes it.
+    settle(1.1);
+    castOk(v, "smoke_bomb");
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return h.server->combatantOf(brute)->statuses.has("dazed"); }));
+    h.server->debugKill(brute, vid);
+
+    // Backstab: two and a half times as hard from behind as in front (crits taken out). Creatures
+    // face what they're fighting (a dummy, whoever is nearest), so from behind means while
+    // someone else holds its attention: Ori, on the far side of the second dummy. Poison Blade poisons.
+    h.server->debugTeleport(vid, home + glm::vec3(0.0f, 0.5f, 0.0f));
+    settle(0.5);
+    const glm::vec3 at = v.position();
+    const net::NetId facing = h.server->spawnCreature("training_dummy", at + glm::vec3(0.0f, 0.3f, -2.0f), 3.14159f); // looks at you
+    REQUIRE(facing != 0);
+    v.setYaw(0.0f);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return v.knows(facing); }));
+    settle(1.0);
+    auto backstabOn = [&](net::NetId target)
+    {
+        for (const auto& e : v.combatEvents())
+            if (e.source == vid && e.target == target && e.what == ItemDatabase::hashId("backstab"))
+                return static_cast<double>(e.amount) / (e.kind == static_cast<u8>(HitKind::Crit) ? kCritMultiplier : 1.0);
+        return 0.0;
+    };
+    castOk(v, "backstab", {0, 0, -1});
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return backstabOn(facing) > 0.0; }));
+    const double front = backstabOn(facing);
+    h.server->debugTeleport(o.entityId(), at + glm::vec3(0.0f, 0.5f, 3.2f));
+    settle(0.5);
+    const net::NetId away = h.server->spawnCreature("training_dummy", at + glm::vec3(0.0f, 0.3f, 2.0f), 0.0f); // turns to Ori: its back to you
+    REQUIRE(away != 0);
+    v.setYaw(3.14159f);
+    settle(8.2); // Backstab's cooldown
+    castOk(v, "backstab", {0, 0, 1});
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return backstabOn(away) > 0.0; }));
+    INFO("front " << front << ", behind " << backstabOn(away));
+    CHECK(backstabOn(away) / front == doctest::Approx(2.5).epsilon(0.02));
+    settle(1.1);
+    castOk(v, "poison_blade", {0, 0, 1});
+    CHECK(h.pumpUntil(1.0, [&]
+    { return h.server->combatantOf(away)->statuses.has("poisoned"); }));
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
 }

@@ -241,6 +241,28 @@ void GameServer::handleAction(Player& p, const net::PlayerAction& a)
     }
     net::ActionResult r = runAction(p, a);
     if (request && r.ok) p.socialTokens -= 1.0;
+    // Stage 14: dealing with the world or someone in it ends hiding.
+    if (r.ok)
+        switch (a.kind)
+        {
+            case net::ActionKind::GatherStart:
+            case net::ActionKind::UseBlock:
+            case net::ActionKind::PlaceProp:
+            case net::ActionKind::PickupProp:
+            case net::ActionKind::Talk:
+            case net::ActionKind::Bind:
+            case net::ActionKind::TradeRequest:
+            case net::ActionKind::DuelRequest:
+            case net::ActionKind::VendorOpen:
+            case net::ActionKind::BankOpen:
+            case net::ActionKind::CaravanOpen:
+            case net::ActionKind::PriestHeal:
+            case net::ActionKind::CompanyVaultOpen:
+            case net::ActionKind::MarketOpen:
+            case net::ActionKind::BazaarOpen:
+            case net::ActionKind::ConsignOpen: breakHidden(p.id); break;
+            default: break;
+        }
     if (!r.ok) BQ_LOG_DEBUG("server", "{}: {} failed: {}", p.name, net::nameOf(a.kind), r.message);
     m_host.send(p.clientId, net::Channel::Control, net::encode(r), true);
 }

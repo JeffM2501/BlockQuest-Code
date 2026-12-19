@@ -33,10 +33,13 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
     m_forgotten.clear();
 
     const float leaveRadius = cfg.aoiRadius + cfg.hysteresis;
+    // Stage 14: a hidden player is out of sight beyond hiddenRadius, except to their own party.
+    auto unseen = [&](const ReplicatedEntity& e)
+    { return e.hidden && !(m_party && e.party == m_party) && flatDistance(e.position, centre) > cfg.hiddenRadius; };
     for (auto it = m_known.begin(); it != m_known.end();)
     {
         auto e = entities.find(it->first);
-        if (e == entities.end() || flatDistance(e->second.position, centre) > leaveRadius)
+        if (e == entities.end() || flatDistance(e->second.position, centre) > leaveRadius || unseen(e->second))
         {
             out.reliable.push_back(net::encode(net::EntityDespawn{it->first}));
             it = m_known.erase(it);
@@ -50,7 +53,8 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
     {
         if (id == m_self || m_known.contains(id)) return;
         const auto& e = entities.at(id);
-        if (flatDistance(e.position, centre) > cfg.aoiRadius) return;
+        if (flatDistance(e.position, centre) > cfg.aoiRadius || unseen(e)) return;
+        out.spawned.push_back(id);
         out.reliable.push_back(net::encode(net::EntitySpawn{id, e.kind, e.name, e.color, e.position, e.yaw, e.archetype, e.level, e.health, e.state, e.appearanceSeed}));
         if (e.appearance && !e.appearance->empty()) out.reliable.push_back(*e.appearance); // gear, right after the spawn
         Known k;

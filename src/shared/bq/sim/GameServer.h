@@ -904,6 +904,9 @@ private:
     // Statuses that ended: their onExpire runs at the next safe point (flushEndedStatuses), not
     // from inside a registry loop. reason: expired, broken, removed, died.
     void statusesEnded(net::NetId bearer, const std::vector<ActiveStatus>& gone, const char* reason);
+    // Stage 14: ends every hidden status on it (attacking, being hit, casting, interacting).
+    void breakHidden(net::NetId id);
+    net::Packet statusPacket(const Combatant& c) const; // its StatusUpdate
     size_t purgeStatuses(Combatant& c, bool harmful, const char* reason);
     void flushEndedStatuses();
     // onDamageDealt / onDamageTaken of the attacker's and defender's statuses; returns the amount.

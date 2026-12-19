@@ -465,6 +465,9 @@ def gear_parts():
     p["blade"] = part([m("blade", (0, 0.11, 0), "box", (0.03, 0.62, 0.11), (0, 0.31, 0), tex="gear/metal_blade"),
                        m("tip", (0, 0.73, 0), "box", (0.03, 0.078, 0.078), euler=(45, 0, 0), tex="gear/metal_blade"),
                        m("fuller", (0, 0.14, 0), "box", (0.034, 0.48, 0.02), (0, 0.24, 0), slot="accent", tex="gear/metal_guard")])
+    # Stage 14: a stand-in for the Rogue's dagger until the art agent's model replaces it.
+    p["dagger_blade"] = part([m("blade", (0, 0.1, 0), "box", (0.025, 0.24, 0.08), (0, 0.12, 0), tex="gear/metal_blade"),
+                              m("tip", (0, 0.34, 0), "box", (0.025, 0.057, 0.057), euler=(45, 0, 0), tex="gear/metal_blade")])
     p["warden_blade"] = part([m("blade", (0, 0.13, 0), "box", (0.05, 0.8, 0.16), (0, 0.4, 0), tex="gear/warden_blade"),
                               m("tip", (0, 0.93, 0), "box", (0.05, 0.113, 0.113), euler=(45, 0, 0), tex="gear/warden_blade"),
                               m("fuller", (0, 0.18, 0), "box", (0.054, 0.62, 0.03), (0, 0.31, 0), slot="accent", tex="gear/gem_facet")])

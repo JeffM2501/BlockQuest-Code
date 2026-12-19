@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1 and 2 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-3 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -155,7 +155,7 @@ deepest choice, and the tiers above it follow from the data.
 |---|---|---|
 | 1 | The three-tier tree: tier 2 at 10 and tier 3 at 20, level cap 30, shared kits (`kit`), today's specialisations removed (saved ones cleared at login), protocol v21, the Character window's choices | done |
 | 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | done |
-| 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | planned |
+| 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | done |
 | 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | planned |
 | 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
@@ -275,6 +275,54 @@ destroyed, so every saved talent was lost. It now keeps the object.
   - The path is chosen again.
   - Walking away ends the offer.
   - After a restart, the talent, the path, the three resets and the gold are as they were.
+
+## Milestone 3: The Rogue
+
+**Data:**
+- **The class:** `rogue` (stamina; 30 health, 25 stamina, 5% crit) with Stab 1, Backstab 2,
+  Poison Blade 3, Hide 4, Evade 6 and Smoke Bomb 8 (`abilities/rogue.json`).
+- **Scripts:** `backstab.lua` (2.5× within 60° of behind) and `smoke_bomb.lua` (`bq.dropThreat`).
+- **Statuses:** `hidden` (the new `hidden` flag, 70% speed, up to 10 minutes), `evading`
+  (invulnerable 1.5 s) and `poisoned` (stacks 5).
+- **Daggers:** the `dagger` template (`weapon: "dagger"`) and the `dagger_blade` part, with a stand-in
+  model from `scripts/make_starter_models.py` (`--only parts/dagger_blade`) until the art agent's.
+- **Creatures:** town guards and the four wolves are `alert`.
+
+**Code:**
+- **Rules:**
+  - `dagger` is a weapon kind, and a dagger counts as `melee`.
+  - `StatusDef::hidden` and `StatusSet::hidden()`; `CreatureDef::alert`.
+- **Creatures** notice hidden players within 3 m, or 5 m in front if alert.
+- **Hide ends** (`breakHidden`) on a landed blow either way, on a cast that doesn't hide, and on
+  dealing with the world. Its cooldown restarts when it ends (`statusesEnded`).
+- **Lua:** `bq.entity` gains `yaw` and `hidden`; new `bq.dropThreat`.
+- **Replication:**
+  - `ReplicatedEntity` gains `hidden` and `party`, and `ClientView` the viewer's party: hidden
+    players outside it are dropped beyond 8 m.
+  - A spawned entity's statuses follow its spawn. Before, statuses arrived only on a change, so a
+    buff on a foe you walked up to wasn't shown.
+- **The client:**
+  - Hidden players (and yourself) draw at about 40% through the existing see-through model pass.
+  - It forgets an entity's statuses when it despawns.
+
+**Not in it:**
+- **Dual wielding:** two daggers would need an off-hand weapon slot rule; not done.
+- **Bots:** they still pick from three classes; milestone 12 adds the Rogue.
+- **The look:** the Rogue's starter look and the real dagger model are the art agent's.
+
+**Tests:**
+- **`test_classes`:**
+  - The class and its abilities, the statuses, alert creatures, bad data, and dagger stats
+    against a sword.
+  - The view filter: hidden at 20 m, at 8 m, for the party, after leaving it.
+- **`test_combat_loopback`, over ENet (port 27349):**
+  - Hide slows you.
+  - A stranger loses you at 20 m and sees you, faint, at 6 m; your party keeps you.
+  - A brute at 8 m doesn't notice you; at 2 m it does, and its blow ends Hide.
+  - Hide's cooldown restarts; Smoke Bomb dazes.
+  - Backstab hits 2.5× from behind a dummy whose attention Ori holds.
+  - Poison Blade poisons.
+- **`test_items`:** counts the new gear template.
 
 ## Art for the art agent
 

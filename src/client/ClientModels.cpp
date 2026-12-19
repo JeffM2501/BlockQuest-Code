@@ -365,7 +365,8 @@ void ClientApp::appendFirstPerson(FrameView& view)
     }
     else
         slots[static_cast<size_t>(model::MaterialSlot::Primary)] = sim::playerColorFor(m_playerName);
-    appendModelAvatar(ea, w, slots, look, 0xFFFFFFFFu, m_firstPersonMask, selfLook);
+    const net::NetId me = m_online && m_net.welcome() ? m_net.welcome()->entityId : 0;
+    appendModelAvatar(ea, w, slots, look, me && isHiddenEntity(me) ? kHiddenTint : 0xFFFFFFFFu, m_firstPersonMask, selfLook);
 }
 
 void ClientApp::animateCast(const net::CastEvent& e, const AbilityDef* a)

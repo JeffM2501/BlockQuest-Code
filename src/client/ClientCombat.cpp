@@ -282,6 +282,17 @@ bool ClientApp::isHostile(net::NetId id) const
     return d && !d->npc;
 }
 
+bool ClientApp::isHiddenEntity(net::NetId id) const
+{
+    const auto it = m_game.statuses.find(id);
+    if (it == m_game.statuses.end()) return false;
+    return std::any_of(it->second.update.statuses.begin(), it->second.update.statuses.end(), [&](const net::StatusEntry& s)
+    {
+        const StatusDef* d = m_content.combat.statusByHash(s.status);
+        return d && d->hidden;
+    });
+}
+
 void ClientApp::startAutoAttack(net::NetId target)
 {
     m_game.currentTarget = target;

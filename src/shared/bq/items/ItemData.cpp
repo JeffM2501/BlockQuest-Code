@@ -287,8 +287,8 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.tool = g.value("tool", std::string());
             d.weapon = g.value("weapon", std::string());
             if (d.weapon.empty() && d.slot == EquipSlot::Weapon) d.weapon = "melee";
-            if (!d.weapon.empty() && d.weapon != "melee" && d.weapon != "bow" && d.weapon != "staff" && d.weapon != "shield")
-                err("gear " + d.id + ": weapon must be melee, bow, staff or shield");
+            if (!d.weapon.empty() && d.weapon != "melee" && d.weapon != "bow" && d.weapon != "staff" && d.weapon != "shield" && d.weapon != "dagger")
+                err("gear " + d.id + ": weapon must be melee, dagger, bow, staff or shield");
             d.script = g.value("script", std::string());
             d.icon = g.value("icon", std::string());
             m_gear.push_back(std::move(d));

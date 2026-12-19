@@ -277,6 +277,14 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     }
     dst->vitals.health = std::max(0.0, dst->vitals.health - amount);
     dst->lastHostile = m_now;
+    // Stage 14: a blow that lands ends hiding, for both sides.
+    if (r.kind != HitKind::Dodged && r.kind != HitKind::Immune)
+    {
+        breakHidden(dstId);
+        if (src && srcId != dstId) breakHidden(srcId);
+        dst = combatantOf(dstId);
+        if (!dst) return r;
+    }
     if (amount > 0.0 && dst->isPlayer)
         if (Player* hit = playerByEntity(dstId); hit && hit->cast.ability && hit->cast.ability->breakOnDamage)
         { // Stage 10: recall and anything like it stops when you're hurt
@@ -394,7 +402,31 @@ void GameServer::statusHook(net::NetId bearer, const ActiveStatus& a, const char
 void GameServer::statusesEnded(net::NetId bearer, const std::vector<ActiveStatus>& gone, const char* reason)
 {
     for (const ActiveStatus& a : gone)
+    {
         if (a.def && !a.def->script.empty()) m_endedStatuses.push_back({bearer, a, reason});
+        // Stage 14: an ability that hides you is ready again only its cooldown after you're seen.
+        if (a.def && a.def->hidden)
+            if (Player* p = playerByEntity(bearer))
+                for (const AbilityDef* ab : p->known)
+                    if (ab->cooldown > 0.0 && std::find(ab->selfStatuses.begin(), ab->selfStatuses.end(), a.def->id) != ab->selfStatuses.end())
+                    {
+                        double& until = p->cooldownUntil[ab];
+                        until = std::max(until, m_now + ab->cooldown * talentModOf(bearer, *ab).cooldown);
+                        p->characterSent = false;
+                    }
+    }
+}
+
+void GameServer::breakHidden(net::NetId id)
+{
+    Combatant* c = combatantOf(id);
+    if (!c || !c->statuses.hidden()) return;
+    std::vector<std::string> ids;
+    for (const ActiveStatus& a : c->statuses.active())
+        if (a.def->hidden) ids.push_back(a.def->id);
+    std::vector<ActiveStatus> gone;
+    for (const auto& s : ids) c->statuses.remove(s, 0, &gone);
+    statusesEnded(id, gone, "broken");
 }
 
 size_t GameServer::purgeStatuses(Combatant& c, bool harmful, const char* reason)
@@ -909,6 +941,15 @@ void GameServer::activatePoiSpawners()
 
 // ---- replication of combat traffic ------------------------------------------------------------
 
+net::Packet GameServer::statusPacket(const Combatant& c) const
+{
+    net::StatusUpdate u;
+    u.entity = c.id;
+    for (const auto& a : c.statuses.active())
+        u.statuses.push_back({ItemDatabase::hashId(a.def->id), static_cast<u8>(std::clamp(a.stacks, 1, 255)), static_cast<f32>(a.remaining), static_cast<f32>(a.def->duration)});
+    return net::encode(u);
+}
+
 void GameServer::sendCombatTraffic()
 {
     // Status sets that changed go to the owner and everyone who can see the entity.
@@ -917,11 +958,7 @@ void GameServer::sendCombatTraffic()
     {
         if (c.statusVersionSent == c.statuses.version()) continue;
         c.statusVersionSent = c.statuses.version();
-        net::StatusUpdate u;
-        u.entity = c.id;
-        for (const auto& a : c.statuses.active())
-            u.statuses.push_back({ItemDatabase::hashId(a.def->id), static_cast<u8>(std::clamp(a.stacks, 1, 255)), static_cast<f32>(a.remaining), static_cast<f32>(a.def->duration)});
-        statusPackets.emplace_back(c.id, net::encode(u));
+        statusPackets.emplace_back(c.id, statusPacket(c));
     }
     for (auto& [_, p] : m_players)
     {

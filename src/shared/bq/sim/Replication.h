@@ -28,6 +28,7 @@ struct ReplicationConfig
     size_t budgetBytes = 1100;     // per client per tick, entity updates only
     double refreshSeconds = 1.0;   // unchanged entities are re-sent this often
     float cellSize = 32.0f;
+    float hiddenRadius = 8.0f;     // Stage 14: hidden players are sent to others only this close (or to their party)
 };
 
 struct ReplicatedEntity
@@ -46,6 +47,9 @@ struct ReplicatedEntity
     u8 health = 255;
     u8 state = 0;
     u32 appearanceSeed = 0;
+    // Stage 14: a hidden player (docs/CLASSES_AND_ABILITIES.md#hidden) and their party (0 = none).
+    bool hidden = false;
+    u32 party = 0;
 };
 
 // Uniform grid over x/z, rebuilt every tick (cheap for hundreds of entities).
@@ -86,6 +90,7 @@ struct ReplicationOutput
 {
     std::vector<net::Packet> reliable; // spawns / despawns, in order
     net::Packet snapshot;
+    std::vector<net::NetId> spawned;   // entities spawned this update (their statuses follow)
 };
 
 class ClientView
@@ -98,6 +103,8 @@ public:
         const net::Snapshot& selfHeader, double now, const ReplicationConfig& cfg);
     // Entity removed from the world: the next update despawns it if it was known.
     void forget(net::NetId id) { m_forgotten.push_back(id); }
+    // Stage 14: the viewer's party, who see its hidden members at any distance (0 = none).
+    void setParty(u32 party) { m_party = party; }
 
     u32 clientId() const { return m_clientId; }
     net::NetId self() const { return m_self; }
@@ -116,6 +123,7 @@ private:
     };
     u32 m_clientId;
     net::NetId m_self;
+    u32 m_party = 0;
     std::unordered_map<net::NetId, Known> m_known;
     std::vector<net::NetId> m_forgotten;
     ClientViewStats m_stats;

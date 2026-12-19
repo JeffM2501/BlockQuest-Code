@@ -282,6 +282,14 @@ bool StatusSet::silenced() const
         return a.def->silence || a.def->stun;
     });
 }
+bool StatusSet::hidden() const
+{
+    return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)
+    {
+        return a.def->hidden;
+    });
+}
+
 bool StatusSet::invulnerable() const
 {
     return std::any_of(m_active.begin(), m_active.end(), [](const ActiveStatus& a)

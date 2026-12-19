@@ -55,6 +55,10 @@ and partial steps. Result: 0 corrections, 0 m error, and no lost input.
 - **Grid:** a 32 m spatial grid, rebuilt each tick.
 - **Interest radius:** a client knows entities within `aoi_radius` (128 m). They enter with a
   reliable `EntitySpawn` and leave with `EntityDespawn` only beyond 128 + 16 m (hysteresis).
+  - **Statuses:** a `StatusUpdate` with what's on the entity follows its spawn (Stage 14), then
+    one each time its set changes. Clients forget an entity's statuses when it despawns.
+  - **Hidden players** (Stage 14) are sent to others only within 8 m (`hiddenRadius`), or to
+    their own party at any distance ([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#hidden)).
 - **Snapshot contents:** one unreliable `Snapshot` per tick carries the client's own state plus as
   many 12-byte entity updates as fit in **`snapshot_budget_bytes`** (1100).
   - **Order:** a per-(client, entity) priority accumulator grows by `1 + 24 / max(distance, 4)`

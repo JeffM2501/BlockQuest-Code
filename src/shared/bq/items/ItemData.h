@@ -91,7 +91,7 @@ struct GearDef
     StatMap stats;
     std::string tool;   // "pick", "axe", "" (gathering tool kind)
     std::string script; // optional assets:/scripts/... hook module
-    std::string weapon; // Stage 4: "melee", "bow", "staff", "shield" (abilities may require one); defaults by slot
+    std::string weapon; // Stage 4: "melee", "dagger" (Stage 14), "bow", "staff", "shield" (abilities may require one); defaults by slot
     std::string icon;   // RPG Awesome icon name for slots; empty = initials
 };
 

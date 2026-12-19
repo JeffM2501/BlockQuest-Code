@@ -134,6 +134,7 @@ struct StatusDef
     } stacking = Stacking::Refresh;
     int maxStacks = 1;
     bool stun = false, root = false, silence = false, taunt = false, invulnerable = false;
+    bool hidden = false;         // Stage 14: stealth (creatures notice within 3 m, players outside the party beyond 8 m don't see you; docs/CLASSES_AND_ABILITIES.md#hidden)
     double absorb = 0.0;         // shield points (absorbs damage before health)
     double absorbCoeff = 0.0;    // × caster's spell_power / healing_power
     double reflect = 0.0;        // fraction of direct damage taken sent back to the attacker (magic)
@@ -168,7 +169,7 @@ struct AbilityDef
     double threat = 1.0;         // taunt-free aggro weight
     std::vector<std::string> statuses;     // applied to whatever it hits
     std::vector<std::string> selfStatuses; // applied to the caster on cast
-    std::string weapon;          // required equipped weapon kind ("melee", "bow", "staff", "shield"; "" = any)
+    std::string weapon;          // required equipped weapon kind ("melee" (daggers too), "dagger", "bow", "staff", "shield"; "" = any)
     std::string script;          // Lua hooks: canCast, onCast, onHit, modifyDamage
     u32 color = 0xCCCCCCFF;
     std::string anim;            // Stage 7: the clip casters play ("" = attack, shoot or cast by kind)
@@ -218,6 +219,7 @@ struct CreatureDef
     // Stage 11 (docs/QUESTS.md#escort-and-defend): never picks a fight or fights back, but its
     // faction's enemies can attack it (escorted travellers, things to defend). Not an npc.
     bool passive = false;
+    bool alert = false;           // Stage 14: notices hidden players within 5 m in front (else 3 m)
     bool guard = false;           // Stage 11: an npc that fights its faction's enemies and players Hostile to it (docs/FACTIONS.md#guards)
     std::string faction;          // Stage 11 (docs/FACTIONS.md): assets:/data/factions; "" = none (fights players unless npc)
     bool binds = false;           // Stage 10: an npc players bind their respawn point at (innkeepers, priests)

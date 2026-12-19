@@ -187,7 +187,7 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.hasAffix(id, affix)` | equipped pieces with it | |
 | `bq.message(id, text)` | — | a toast for that player |
 | `bq.item(id)` | `{id, name, category, max_stack}` or `nil` | |
-| `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z}` or `nil` | players and creatures; creatures also have `creature` (its data id), `summoner` and `target` (0 = none) |
+| `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z, yaw, hidden}` or `nil` | players and creatures; `yaw` in radians (facing `sin yaw, -cos yaw` in x, z); creatures also have `creature` (its data id), `summoner` and `target` (0 = none) |
 | `bq.damage(src, dst, amount [, "physical"\|"magic"])` | amount dealt | 0..100000; can't be blocked |
 | `bq.heal(src, dst, amount)` | amount healed | 0..100000 |
 | `bq.applyStatus(dst, status [, caster])` | `true` if applied | unknown status is an error |
@@ -196,6 +196,7 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.hasStatus(id, status)` | boolean | |
 | `bq.entitiesInRadius(id, radius [, "enemy"\|"ally"\|"any"])` | `{ids}` | relative to `id`; radius ≤ 30; same realm |
 | `bq.knockback(id, from, strength)` | — | creatures only; strength ≤ 12 |
+| `bq.dropThreat(creature, from)` | — | the creature forgets `from`: its threat, and its target if that was `from` (Stage 14: Smoke Bomb) |
 | `bq.now()` | server seconds | |
 | `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | phase 1..16 | the boss frame shows it |
 | `bq.say(creature, text)` | — | a yell to its realm (in the overworld, to players within 60 m), ≤ 160 characters |
@@ -565,7 +566,7 @@ A recipe names it in `station`. To let players carry and place one, add an item 
 { "id": "wolf", "model": "wolf", "clips": ["wolf"], "name": "Wolf", "faction": "wild_beasts", "level": 2,
   "health": 90, "armor": 5, "damage": 9,
   "attack_range": 1.8, "attack_arc": 90, "windup": 0.45, "attack_interval": 1.6,
-  "move_speed": 5.0, "aggro_radius": 14, "leash_radius": 32,
+  "move_speed": 5.0, "aggro_radius": 14, "alert": true, "leash_radius": 32,
   "xp": 40, "respawn_seconds": 30, "loot": "wolf_drops",
   "size": [0.6, 0.9, 1.2], "color": "#7B7F86" }
 ```
@@ -608,6 +609,7 @@ own folder makes a missing clip use the wolf's own stand-in instead ([ART_GUIDE.
 | `dummy`, `reset_after`, `hits_back` | bool, s, bool | `false`, 8, `false` | training dummies |
 | `npc` | bool | `false` | townsfolk: no AI, can't be hurt (vendors) |
 | `heals` | bool | `false` | a priest: its dialog offers Heal (needs `npc`; Stage 11; [FACTIONS.md](FACTIONS.md#priests)) |
+| `alert` | bool | `false` | Stage 14: notices a [hidden](CLASSES_AND_ABILITIES.md#hidden) player 5 m in front (else 3 m) |
 | `guard` | bool | `false` | an `npc` that fights its faction's enemies and players Hostile to its faction (Stage 11; [FACTIONS.md](FACTIONS.md#guards)) |
 | `passive` | bool | `false` | never picks a fight or fights back, but its faction's enemies can attack it: escorted and defended creatures (not an `npc` or dummy; Stage 11; [QUESTS.md](QUESTS.md#escort-and-defend)) |
 | `faction` | faction id | `""` | who it fights (Stage 11, [FACTIONS.md](FACTIONS.md)); none: players, unless `npc` |
@@ -830,7 +832,7 @@ refers to its slots by name. Adding parts to `accepts` is safe.
 | `parts` | `[{name, accepts: [part ids], optional = false}]`, ≥ 1 | required | |
 | `stats` | stat map | | |
 | `tool` | `pick`, `axe` | `""` | gathering tool kind |
-| `weapon` | `melee`, `bow`, `staff`, `shield` | | abilities can require a kind |
+| `weapon` | `melee`, `dagger`, `bow`, `staff`, `shield` | | abilities can require a kind; a dagger counts as `melee` too |
 | `script` | path | | gear hooks ([4.4](#44-hook-modules)) |
 | `icon` | RPG Awesome name | | |
 
@@ -909,7 +911,7 @@ refuses when no enemy is near:
 | `heals` | bool | `false` | |
 | `threat` | number | 1 | aggro weight |
 | `statuses`, `self_statuses` | status ids | | applied to targets / the caster |
-| `weapon` | `melee`, `bow`, `staff`, `shield` | any | the equipped weapon kind it needs |
+| `weapon` | `melee`, `dagger`, `bow`, `staff`, `shield` | any | the equipped weapon kind it needs (`melee`: fists, a melee weapon or a dagger) |
 | `script` | path | | ability hooks ([4.4](#44-hook-modules)) |
 | `color` | colour | | |
 | `anim` | clip name | `attack`, `shoot` or `cast` by kind | ([ART_GUIDE.md](ART_GUIDE.md#5-animations)) |
@@ -977,6 +979,7 @@ other statuses:
 | `tick_interval`, `tick_power`, `tick_coeff`, `tick_type`, `tick_heals` | 0, 0, 0, `magic`, `false` | damage or healing over time; interval 0 or ≥ 0.25 s |
 | `stacking`, `max_stacks` | `refresh`, 1 | `refresh`, `stack` or `per_caster`; 1..20 stacks |
 | `stun`, `root`, `silence`, `taunt`, `invulnerable` | `false` | |
+| `hidden` | `false` | Stage 14: stealth ([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#hidden)); `status X: hidden must not be harmful` |
 | `absorb`, `absorb_coeff` | 0 | a shield, plus × the caster's spell or healing power |
 | `reflect` | 0 | 0..2 of the direct damage taken, sent back |
 | `color` | | |

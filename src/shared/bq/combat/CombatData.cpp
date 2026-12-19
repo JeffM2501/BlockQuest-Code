@@ -249,6 +249,12 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.silence = s.value("silence", false);
             d.taunt = s.value("taunt", false);
             d.invulnerable = s.value("invulnerable", false);
+            d.hidden = s.value("hidden", false);
+            if (d.hidden && d.harmful)
+            {
+                err("status " + d.id + ": hidden must not be harmful");
+                continue;
+            }
             d.absorb = s.value("absorb", 0.0);
             d.absorbCoeff = s.value("absorb_coeff", 0.0);
             d.reflect = std::clamp(s.value("reflect", 0.0), 0.0, 2.0);
@@ -381,6 +387,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             if (d.artificer && !d.npc) err("creature " + d.id + ": artificer needs npc");
             d.org = c.value("org", std::string());
             if (!d.org.empty() && !d.npc) err("creature " + d.id + ": org needs npc");
+            d.alert = c.value("alert", false);
             d.guard = c.value("guard", false);
             if (d.guard && !d.npc) err("creature " + d.id + ": guard needs npc");
             d.passive = c.value("passive", false);
@@ -581,8 +588,8 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
         for (const auto* list : {&a.statuses, &a.selfStatuses})
             for (const auto& s : *list)
                 if (!status(s)) errors.push_back("ability " + a.id + ": unknown status '" + s + "'");
-        if (!a.weapon.empty() && a.weapon != "melee" && a.weapon != "bow" && a.weapon != "staff" && a.weapon != "shield")
-            errors.push_back("ability " + a.id + ": weapon must be melee, bow, staff or shield");
+        if (!a.weapon.empty() && a.weapon != "melee" && a.weapon != "bow" && a.weapon != "staff" && a.weapon != "shield" && a.weapon != "dagger")
+            errors.push_back("ability " + a.id + ": weapon must be melee, dagger, bow, staff or shield");
     }
     for (const auto& c : m_creatures)
     {

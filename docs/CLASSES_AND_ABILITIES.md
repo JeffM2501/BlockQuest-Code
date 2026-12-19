@@ -14,7 +14,7 @@ its default and the load error a mistake gives, is in the Engineering Guide:
 
 ## Tree
 
-Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue comes in its milestone 3):
+Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come in its milestone 7):
 
 | Starter (tier 1, pick on first join) | Path, House or School (tier 2, level 10) | Specialization (tier 3, level 20) |
 |---|---|---|
@@ -29,6 +29,7 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue comes in its
 | Healer (mana) | House of Light | Cleric, Divine Paladin\* |
 | | House of Nature | Druid, Wild Paladin\* |
 | | Elementalists | Shaman |
+| Rogue (stamina) | (milestone 7) | |
 
 \* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
 with the Rogue). Many of the new entries have no abilities of their own yet: milestones 4-7 add
@@ -52,6 +53,41 @@ database ([PERSISTENCE.md](PERSISTENCE.md); ADR-0018 for what a character holds,
 for the database). Dev servers (`--dev-commands`) allow
 changing class and specialization, setting the level and resetting; `--start-level N` sets new
 characters' level.
+
+## The Rogue
+
+Stage 14 milestone 3. Stamina, like the Fighter; fights with fists, daggers or bows. Its
+abilities (`assets/data/abilities/rogue.json`):
+
+| Level | Ability | What it does |
+|---|---|---|
+| 1 | Stab | a quick melee thrust (3 s) |
+| 2 | Backstab | a melee strike, 2.5 times as hard from behind (within 60° of straight behind; `scripts/abilities/backstab.lua`). Creatures face what they fight, so it pays while someone else holds its attention |
+| 3 | Poison Blade | a melee nick that applies Poisoned (magic damage each second, stacks 5 times) |
+| 4 | Hide | [hidden](#hidden) until broken; ready again 10 s after it ends |
+| 6 | Evade | Evading: nothing hits you for 1.5 s (off the global cooldown) |
+| 8 | Smoke Bomb | dazes everything within 5 m, which loses track of you (`bq.dropThreat`): Hide then |
+
+**Daggers** (`gear.json` `dagger`, `weapon: "dagger"`): a one-hand weapon of a Dagger Blade
+(metal) and a hilt or hide wrap. An iron dagger does about half a sword's damage but swings a
+third faster, with a little crit. Daggers count as melee weapons: Strike and every ability that
+needs `melee` work with one. The blade's model is a stand-in until the art agent's.
+
+### Hidden
+
+A status with `hidden: true` (Hide's `hidden`):
+- **Movement:** 70% speed (`percent.move_speed` -0.3).
+- **Creatures** notice a hidden player only within 3 m, or 5 m in front of an `alert` creature
+  (guards and wolves), against their usual `aggro_radius` (12-18 m). One already chasing you
+  loses you when you're further than that.
+- **Players** outside your party don't receive you in snapshots beyond 8 m
+  (`ReplicationConfig::hiddenRadius`): you vanish from their screen. Nearer, and to your party
+  at any distance, you're drawn faint (about 40%), yourself included.
+- **Ends** when you attack or cast (anything but Hide), when a blow lands on you (a dodge doesn't
+  count), and when you deal with the world: gathering, using a block, placing or picking up a
+  prop, talking, binding, trade and duel requests, and opening a vendor, bank, caravan, healer,
+  vault, market, bazaar or consignment window. It lasts at most 10 minutes.
+- **Cooldown:** an ability that hides you restarts its cooldown when the status ends.
 
 ## Talents
 

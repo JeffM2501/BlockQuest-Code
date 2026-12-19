@@ -239,6 +239,13 @@ void GameServer::beginAbility(Caster& cs, const AbilityDef& a, const net::CastRe
 {
     Combatant& c = *cs.me;
     ActiveCast& cast = cs.cast();
+    // Stage 14: casting ends hiding, unless it's what hides you.
+    if (c.statuses.hidden() && std::none_of(a.selfStatuses.begin(), a.selfStatuses.end(), [&](const std::string& s)
+    {
+        const StatusDef* d = m_content.combat.status(s);
+        return d && d->hidden;
+    }))
+        breakHidden(cs.id);
     if (a.globalCooldown) cs.gcd() = m_now + m_content.combat.progression().globalCooldown;
     if (a.castTime > 0.0)
     {
@@ -712,6 +719,8 @@ void GameServer::bindCombatApi()
         t["x"] = c->position.x;
         t["y"] = c->position.y;
         t["z"] = c->position.z;
+        t["yaw"] = c->yaw; // Stage 14: facing (sin yaw, -cos yaw) in x, z
+        t["hidden"] = c->statuses.hidden();
         // Stage 11: a creature's id in the data, who spawned it (bq.spawnCreature's summoner, 0 =
         // none) and who it's fighting (0 = nobody).
         if (const Creature* cr = m_reg.try_get<Creature>(entityOf(c->id)))
@@ -786,6 +795,21 @@ void GameServer::bindCombatApi()
             if (glm::length(t.position - me->position) <= std::clamp(radius, 0.0, 30.0)) out[n++] = t.id;
         }
         return out;
+    });
+    // bq.dropThreat(creature, fromId): the creature forgets fromId (its threat, and its target if
+    // that's fromId) and looks again. Stage 14 (Smoke Bomb).
+    bq.set_function("dropThreat", [this](double id, double from)
+    {
+        const entt::entity e = entityOf(static_cast<net::NetId>(id));
+        Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
+        if (!cr) return;
+        const auto who = static_cast<net::NetId>(from);
+        cr->threat.erase(who);
+        if (cr->target == who)
+        {
+            cr->target = 0;
+            cr->path.clear();
+        }
     });
     // bq.knockback(id, fromId, strength): pushes a creature away from another entity.
     bq.set_function("knockback", [this](double id, double from, double strength)

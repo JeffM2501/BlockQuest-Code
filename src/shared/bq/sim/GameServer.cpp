@@ -430,7 +430,9 @@ void GameServer::tick(u64 tickIndex, double now)
             r.level = static_cast<u8>(std::clamp(c->level, 1, 255));
             r.health = c->healthByte();
             r.state = c->stateBits(now);
+            r.hidden = c->statuses.hidden(); // Stage 14
         }
+        r.party = p.party;
         entities.emplace(p.id, std::move(r));
         gridFor(p.realm).insert(p.id, s.position);
     }
@@ -479,8 +481,14 @@ void GameServer::tick(u64 tickIndex, double now)
         head.self.dodgeCooldown = ps.dodgeCooldown;
         head.self.dodgeDirX = static_cast<i8>(std::lround(ps.dodgeDir.x * 127.0f));
         head.self.dodgeDirZ = static_cast<i8>(std::lround(ps.dodgeDir.y * 127.0f));
+        p.view->setParty(p.party);
         auto out = p.view->update(entities, gridFor(p.realm), head, now, m_repl);
         for (const auto& r : out.reliable) m_host.send(p.clientId, net::Channel::Control, r, true);
+        // Stage 14: what's on an entity coming into view (a hidden player drawn faint, buffs on a foe);
+        // later changes reach everyone who sees it (sendCombatTraffic).
+        for (net::NetId id : out.spawned)
+            if (const Combatant* c = combatantOf(id); c && !c->statuses.active().empty())
+                m_host.send(p.clientId, net::Channel::Control, statusPacket(*c), true);
         m_host.send(p.clientId, net::Channel::State, out.snapshot, false);
         m_snapshotBytes += out.snapshot.size();
         m_knownAcc += p.view->stats().known;

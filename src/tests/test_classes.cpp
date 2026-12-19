@@ -6,9 +6,11 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/items/ActionBar.h"
+#include "bq/items/Crafting.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
+#include "bq/sim/Replication.h"
 #include "bq/vfs/AssetSystem.h"
 
 #include <algorithm>
@@ -561,4 +563,132 @@ TEST_CASE("Talents over the network: learning, the Guildmaster's resets, doublin
         h.server->shutdown();
     }
     std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Rogue: the class, daggers, Hide's data and its checks (Stage 14 milestone 3)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+
+    // The fourth base class: stamina, abilities at 1-8.
+    const ClassDef* rogue = db.cls("rogue");
+    REQUIRE(rogue);
+    CHECK(rogue->tier == 1);
+    CHECK(rogue->resource == ResourceKind::Stamina);
+    CHECK(knows(db, "rogue", "", 1, "stab"));
+    CHECK_FALSE(knows(db, "rogue", "", 1, "backstab"));
+    CHECK(knows(db, "rogue", "", 2, "backstab"));
+    CHECK(knows(db, "rogue", "", 3, "poison_blade"));
+    CHECK(knows(db, "rogue", "", 4, "hide"));
+    CHECK(knows(db, "rogue", "", 6, "evade"));
+    CHECK(knows(db, "rogue", "", 8, "smoke_bomb"));
+    for (const char* id : {"stab", "backstab", "poison_blade"}) CHECK(db.ability(id)->weapon == "melee"); // fists too, like the Fighter
+
+    // Hidden: a stealth status that slows you; Hide applies it; guards and wolves are alert.
+    const StatusDef* hidden = db.status("hidden");
+    REQUIRE(hidden);
+    CHECK(hidden->hidden);
+    CHECK_FALSE(hidden->harmful);
+    CHECK(hidden->percent.at("move_speed") == doctest::Approx(-0.3));
+    CHECK(db.ability("hide")->selfStatuses == std::vector<std::string>{"hidden"});
+    CHECK(db.ability("hide")->cooldown == doctest::Approx(10.0));
+    CHECK(db.status("evading")->invulnerable);
+    CHECK(db.status("poisoned")->maxStacks == 5);
+    CHECK(db.creature("town_guard")->alert);
+    CHECK(db.creature("wolf")->alert);
+    CHECK_FALSE(db.creature("brute")->alert);
+    StatusSet set;
+    CHECK_FALSE(set.hidden());
+    set.apply(*hidden, 1, 0.0, 1);
+    CHECK(set.hidden());
+
+    // Bad data: a hidden status must be a helpful one; an ability may need a dagger.
+    {
+        std::vector<std::string> e;
+        parseClasses(R"({"statuses": [ { "id": "veil", "name": "Veil", "hidden": true } ]})", e);
+        CHECK(std::any_of(e.begin(), e.end(), [](const std::string& s)
+        { return s.find("hidden must not be harmful") != std::string::npos; }));
+        e.clear();
+        parseClasses(R"({"abilities": [ { "id": "shiv", "kind": "melee_arc", "weapon": "dagger" }, { "id": "zap", "kind": "melee_arc", "weapon": "wand" } ]})", e);
+        CHECK(e.size() == 1);
+        CHECK(std::any_of(e.begin(), e.end(), [](const std::string& s)
+        { return s.find("ability zap: weapon must be melee, dagger") != std::string::npos; }));
+    }
+
+    // Daggers: a one-hand weapon that swings faster for less than a sword, and counts as melee.
+    const ItemDatabase& items = content->items;
+    const GearDef* dagger = items.gear("dagger");
+    REQUIRE(dagger);
+    CHECK(dagger->weapon == "dagger");
+    CHECK(dagger->slot == EquipSlot::Weapon);
+    const GearInstance d{1, "dagger", {{"blade", "dagger_blade", "iron"}, {"hilt", "hilt", "oak"}}};
+    const GearInstance s{2, "sword", {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "iron"}}};
+    const StatMap ds = gearStats(d, items), ss = gearStats(s, items);
+    CHECK(ds.at("damage") < ss.at("damage"));
+    CHECK(ds.at("attack_speed") > ss.at("attack_speed"));
+    Inventory inv;
+    inv.set(kEquipBase + 0, d);
+    CHECK(hasWeaponFor(inv, items, "melee"));
+    CHECK(hasWeaponFor(inv, items, "dagger"));
+    CHECK_FALSE(hasWeaponFor(inv, items, "bow"));
+    CHECK(std::string(basicAttackFor(inv, items)) == "strike");
+    inv.set(kEquipBase + 0, s);
+    CHECK_FALSE(hasWeaponFor(inv, items, "dagger"));
+}
+
+TEST_CASE("Rogue: hidden players leave others' views beyond 8 m, but not their party's (Stage 14 milestone 3)")
+{
+    sim::ReplicationConfig cfg;
+    const net::NetId viewer = 1, rogue = 2, bystander = 3;
+    std::unordered_map<net::NetId, sim::ReplicatedEntity> entities;
+    auto place = [&](net::NetId id, glm::vec3 at, bool hidden, u32 party)
+    {
+        sim::ReplicatedEntity e{id, at, 0.0f, 0, "e", 0xFFFFFFFFu, nullptr};
+        e.hidden = hidden;
+        e.party = party;
+        entities[id] = e;
+    };
+    auto update = [&](sim::ClientView& v, u32 party)
+    {
+        sim::SpatialGrid grid(cfg.cellSize);
+        for (const auto& [id, e] : entities) grid.insert(id, e.position);
+        net::Snapshot head;
+        head.selfPosition = entities.at(viewer).position;
+        v.setParty(party);
+        return v.update(entities, grid, head, 1.0, cfg);
+    };
+    place(viewer, {0, 0, 0}, false, 0);
+    place(rogue, {20, 0, 0}, false, 0);
+    place(bystander, {30, 0, 0}, false, 0);
+    sim::ClientView v(1, viewer);
+    auto out = update(v, 0);
+    CHECK(v.knows(rogue));
+    CHECK(std::find(out.spawned.begin(), out.spawned.end(), rogue) != out.spawned.end()); // its statuses follow the spawn
+
+    // Hidden at 20 m: gone. At 8 m (and nearer): back. Its party sees it anywhere in range.
+    place(rogue, {20, 0, 0}, true, 7);
+    update(v, 0);
+    CHECK_FALSE(v.knows(rogue));
+    CHECK(v.knows(bystander));
+    place(rogue, {8, 0, 0}, true, 7);
+    out = update(v, 0);
+    CHECK(v.knows(rogue));
+    CHECK(out.spawned == std::vector<net::NetId>{rogue});
+    place(rogue, {9, 0, 0}, true, 7);
+    update(v, 0);
+    CHECK_FALSE(v.knows(rogue));
+    update(v, 7); // the viewer joins its party
+    CHECK(v.knows(rogue));
+    place(rogue, {60, 0, 0}, true, 7);
+    update(v, 7);
+    CHECK(v.knows(rogue));
+    update(v, 0); // and leaves
+    CHECK_FALSE(v.knows(rogue));
+    place(rogue, {60, 0, 0}, false, 7); // seen again
+    update(v, 0);
+    CHECK(v.knows(rogue));
 }

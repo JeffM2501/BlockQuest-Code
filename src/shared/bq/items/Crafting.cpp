@@ -204,7 +204,7 @@ bool hasWeaponFor(const Inventory& inv, const ItemDatabase& db, std::string_view
         return gd ? gd->weapon : std::string();
     };
     const std::string main = kindAt(kEquipBase + 0), off = kindAt(kEquipBase + 1);
-    if (weapon == "melee") return main.empty() || main == "melee";
+    if (weapon == "melee") return main.empty() || main == "melee" || main == "dagger"; // Stage 14: daggers are melee weapons too
     if (weapon == "shield") return off == "shield";
     return main == weapon;
 }
