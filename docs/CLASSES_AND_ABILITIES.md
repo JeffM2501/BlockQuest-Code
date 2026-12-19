@@ -32,8 +32,8 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come
 | Rogue (stamina) | (milestone 7) | |
 
 \* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
-with the Rogue). The Fighter's and Mage's lines are complete ([The Fighter](#the-fighter),
-[The Mage](#the-mage)); the Healer's and Rogue's entries get their abilities in milestones 6-7.
+with the Rogue). The Fighter's, Mage's and Healer's lines are complete ([The Fighter](#the-fighter),
+[The Mage](#the-mage), [The Healer](#the-healer)); the Rogue's Paths come in milestone 7.
 
 Level cap 30. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
@@ -84,8 +84,7 @@ Stage 14 milestone 4. Stamina; sword and shield, or fists, or a bow for the Rang
 **Shared cores:** a shared specialization's two core abilities come from its kit at 20 and 24;
 its base class adds a third at 28. Lay on Hands, Consecration and Hunter's Mark cost no stamina or
 mana, so they fit every class that shares them; Aimed Shot costs stamina (Fighters and Rogues). The
-Healer's Divine Paladin still has its own two at 20 and 24 from milestone 1 as well; milestone 6
-sorts that out.
+Healer's Paladins add theirs at 28 too ([The Healer](#the-healer)).
 
 **Talent trees** (`talents.json`): Path of Might has Brawn, Iron and Fury (milestone 2). Path of
 Discipline has Blade (crit, Lunge, attack speed), Poise (sprinting, Riposte, stamina, the Monk's
@@ -127,6 +126,27 @@ Its other rows add spell power and mana, and strengthen the two spells.
 **Talent trees** (`talents.json`): Fire has Flame, Cinder and Hearth; Frost has Ice, Rime and
 Stillness; Arcana has Force, Flow and Weave; Path of Might has Edge, Mail and Flame; Path of
 Discipline has Aim, Frost and Quiver. Each row 4 or 5 strengthens a specialization's ability.
+
+## The Healer
+
+Stage 14 milestone 6. Mana; heals, wards and a little holy, nature or storm damage. Abilities in
+`assets/data/abilities/healer.json`:
+
+| Level | Line | Abilities |
+|---|---|---|
+| 1-8 | Healer | Smite and Heal 1, Renew 2, **Flash Heal** 3 (instant, small), Purify 4, Second Wind 6, **Sanctuary** 8 (you and allies within 8 m take 15% less damage for 8 s) |
+| 10, 14 | House of Light | Holy Shield, Prayer of Healing |
+| 20, 24 | Cleric | **Greater Heal** (2.5 s cast, a very large heal), **Divine Hymn** (3 s channel healing allies within 10 m each second) |
+| 20, 24, 28 | Divine Paladin | the Paladin core (Lay on Hands, Consecration), then Spirit Ward at 28 |
+| 10, 14, 16 | House of Nature | Entangle, Rejuvenate, Sure Grip |
+| 20, 24 | Druid | **Wild Growth** (a heal over 10 s on allies within 10 m), **Regrowth** (a heal, then 9 s more) |
+| 20, 24, 28 | Wild Paladin | the Paladin core, then Retribution at 28 |
+| 10, 14 | Elementalists | **Healing Rain** (3 s channel at a point, healing allies under it), **Lightning Bolt** |
+| 20, 24 | Shaman | **Earth Shield** (an absorb and +10 armour on an ally for 15 s), **Thunderstorm** (magic damage and a daze within 6 m) |
+
+**Talent trees** (`talents.json`): House of Light has Grace, Ward and Choir; House of Nature has
+Bloom, Thorn and Wander; Elementalists have Water, Stone and Storm. Each row 4 or 5 strengthens a
+specialization's ability.
 
 ## The Rogue
 
@@ -186,10 +206,10 @@ character's tier 2 class (its Path, House or School), in `assets/data/classes/ta
 - **Saving:** talents are saved (`characters.talents`, schema v17). At login, a set that no longer
   fits (the tree changed, too many points for the level) is emptied: the points come back. A Dev
   change of tier 2, a new class or a Dev level drop does the same.
-- **Shipped trees:** the Fighter's three Paths and the Mage's two Paths have three branches of
-  five talents; the Mage's three Schools add two second-school branches
-  ([The Fighter](#the-fighter), [The Mage](#the-mage)). The Healer's and Rogue's trees come with
-  their milestones.
+- **Shipped trees:** the Fighter's three Paths, the Mage's two Paths and the Healer's three
+  Houses have three branches of five talents; the Mage's three Schools add two second-school
+  branches ([The Fighter](#the-fighter), [The Mage](#the-mage), [The Healer](#the-healer)). The
+  Rogue's trees come with milestone 7.
 
 **Resets at the Guildmaster:** "I'd like to rethink my training" (the dialogue's `respec` action)
 opens the Talents tab with three resets while you stay within 8 m (Dev servers: anywhere):

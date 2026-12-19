@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-5 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-6 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -158,7 +158,7 @@ deepest choice, and the tiers above it follow from the data.
 | 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | done |
 | 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | done |
 | 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | done |
-| 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
+| 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | done |
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
@@ -354,7 +354,7 @@ destroyed, so every saved talent was lost. It now keeps the object.
 
 **Not in it:**
 - **The Divine Paladin:** it now has the core's two abilities as well as its own two at 20 and 24.
-  Milestone 6 reworks it.
+  Milestone 6 reworks it (done: its own is Spirit Ward, at 28).
 - **The Rogue's Ranger:** its own ability at 28 comes with milestone 7.
 - **Effects and icons:** the new abilities reuse the default effects and existing icons.
 
@@ -421,6 +421,40 @@ destroyed, so every saved talent was lost. It now keeps the object.
   - Fire Storm ticks three times and burns.
   - After a Dev change to Frostweaver, the Fire talents (and Frost Snap) are gone, and Ice Block
     makes the Mage invulnerable and rooted.
+
+## Milestone 6: The Healer
+
+**Data** (the whole list is in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#the-healer)):
+- **The base kit:** Smite and Heal 1, Renew 2, **Flash Heal** 3, Purify 4, Second Wind 6,
+  **Sanctuary** 8.
+- **The Houses:**
+  - Light and Nature keep milestone 1's abilities (Nature's Sure Grip stays at 16, for climbing).
+  - Elementalists: Healing Rain 10 (a channelled heal on the ground) and Lightning Bolt 14.
+- **The specializations:**
+  - Cleric: Greater Heal, Divine Hymn.
+  - Druid: Wild Growth, Regrowth.
+  - Shaman: Earth Shield, Thunderstorm.
+- **The Paladins:** the shared core at 20 and 24, then the Healer's own at 28: Spirit Ward for the
+  Divine Paladin and Retribution for the Wild Paladin. Before, the Divine Paladin had both at 20
+  and 24 on top of the core.
+- **Statuses:** `sanctuary`, `wild_growth`, `regrowing`, `earth_shield`.
+- **Talent trees:** House of Light (Grace, Ward, Choir), House of Nature (Bloom, Thorn, Wander)
+  and Elementalists (Water, Stone, Storm), five talents a branch.
+
+**Code:** none.
+
+**Not in it:** the new spells reuse the default effects and existing icons.
+
+**Tests:**
+- **`test_classes`:**
+  - Ability levels for every Healer line, the Paladins' 28s included.
+  - Talents name only abilities a Healer can have.
+  - Every tier 2 and tier 3 class of the Fighter, Mage and Healer now grants abilities.
+- **`test_combat_loopback`, over ENet (port 27352):**
+  - A Cleric's Greater Heal heals for more than 60, and Divine Hymn ticks three times.
+  - A Druid's Wild Growth applies.
+  - A Shaman's Healing Rain heals three times at its feet, Earth Shield applies, and Thunderstorm
+    dazes.
 
 ## Art for the art agent
 

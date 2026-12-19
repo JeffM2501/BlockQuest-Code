@@ -870,3 +870,70 @@ TEST_CASE("Mage: the base kit, three Schools, two Paths, five specializations, t
     CHECK(db.status("ice_block")->invulnerable);
     CHECK(db.status("ice_block")->root);
 }
+
+TEST_CASE("Healer: the base kit, three Houses, five specializations and their trees (Stage 14 milestone 6)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    auto levelsOf = [&](const ClassDef* c)
+    {
+        std::vector<int> out;
+        for (const auto& g : c->abilities) out.push_back(g.level);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using L = std::vector<int>;
+    CHECK(levelsOf(db.cls("healer")) == L{1, 1, 2, 3, 4, 6, 8});
+
+    std::vector<std::string> lineAbilities{"strike", "shoot", "bolt"};
+    for (const ClassDef* house : db.specializations("healer"))
+    {
+        INFO(house->id);
+        // The House of Nature keeps Sure Grip at 16 (climbing, Stage 9).
+        CHECK(levelsOf(house) == (house->id == "healer_nature" ? L{10, 14, 16} : L{10, 14}));
+        const TalentTree* tree = db.talentTree(house->id);
+        REQUIRE(tree);
+        CHECK(tree->branches.size() == 3);
+        for (const auto& b : tree->branches) CHECK(b.talents.size() == 5);
+        for (const ClassDef* spec : db.specializations(house->id))
+        {
+            INFO(spec->id);
+            L levels = levelsOf(spec);
+            if (!spec->kit.empty())
+            {
+                for (int l : levelsOf(db.kit(spec->kit))) levels.push_back(l);
+                std::sort(levels.begin(), levels.end());
+            }
+            CHECK(levels == (spec->kit.empty() ? L{20, 24} : L{20, 24, 28}));
+            for (const AbilityDef* a : db.knownAbilities("healer", spec->id, 30)) lineAbilities.push_back(a->id);
+        }
+    }
+    for (const ClassDef* house : db.specializations("healer"))
+        for (const auto& b : db.talentTree(house->id)->branches)
+            for (const auto& t : b.talents)
+                if (!t.ability.empty())
+                {
+                    INFO(t.id << " changes " << t.ability);
+                    CHECK(std::find(lineAbilities.begin(), lineAbilities.end(), t.ability) != lineAbilities.end());
+                }
+
+    // The Paladins: the shared core at 20 and 24, then each base class's own at 28. The Divine
+    // Paladin no longer has four abilities at 20-24 (milestone 4's leftover).
+    CHECK(knows(db, "healer", "divine_paladin", 20, "lay_on_hands"));
+    CHECK_FALSE(knows(db, "healer", "divine_paladin", 27, "spirit_ward"));
+    CHECK(knows(db, "healer", "divine_paladin", 28, "spirit_ward"));
+    CHECK_FALSE(knows(db, "healer", "divine_paladin", 30, "retribution"));
+    CHECK(knows(db, "healer", "wild_paladin", 28, "retribution"));
+    CHECK_FALSE(knows(db, "healer", "wild_paladin", 30, "spirit_ward"));
+    // Every tier 2 and tier 3 class under the three base classes now grants abilities.
+    for (const char* base : {"fighter", "mage", "healer"})
+        for (const ClassDef* t2 : db.specializations(base))
+        {
+            CHECK_MESSAGE(!t2->abilities.empty(), t2->id);
+            for (const ClassDef* t3 : db.specializations(t2->id)) CHECK_MESSAGE(!t3->abilities.empty(), t3->id);
+        }
+}

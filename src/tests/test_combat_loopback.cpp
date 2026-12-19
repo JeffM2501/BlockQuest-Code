@@ -841,3 +841,98 @@ TEST_CASE("Mage over the network: a second school's spell, Combustion, Fire Stor
     h.pumpUntil(0.3, []
     { return false; });
 }
+
+TEST_CASE("Healer over the network: Greater Heal, Divine Hymn, Wild Growth, Healing Rain, Earth Shield and Thunderstorm (Stage 14 milestone 6, ENet)")
+{
+    Harness h(27352, true);
+    auto& m = h.addBot("Mira", 27352, {0.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return m.character() && m.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(m.position().x, m.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = m.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return m.result(id).has_value(); }));
+        return *m.result(id);
+    };
+    auto knowsNow = [&](const char* ability)
+    {
+        const auto& k = m.character()->abilities;
+        return std::find(k.begin(), k.end(), ItemDatabase::hashId(ability)) != k.end();
+    };
+    auto castOk = [&](const char* ability, glm::vec3 dir)
+    {
+        const u32 seq = m.sendCast(ability, eyeOf(m), glm::normalize(dir));
+        REQUIRE(h.pumpUntil(6.0, [&]
+        { return castEvent(m, seq, net::CastPhase::Complete) || castEvent(m, seq, net::CastPhase::Rejected); }));
+        if (const auto* rej = castEvent(m, seq, net::CastPhase::Rejected)) FAIL(ability << " rejected: " << rej->reason);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+    auto become = [&](std::vector<const char*> choices, const char* expect)
+    {
+        for (const char* c : choices) CHECK_MESSAGE(act(net::ActionKind::ChooseSpec, {}, {c}).ok, c);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return knowsNow(expect); }));
+        settle(1.1);
+    };
+    const net::NetId mid = m.entityId();
+    sim::Combatant* mc = h.server->combatantOf(mid);
+    REQUIRE(mc);
+    const glm::vec3 sky{0.0f, 1.0f, 0.0f}; // nobody pointed at: heals land on yourself
+    auto healsOnMe = [&](const char* what)
+    { return eventsWith(m, mid, what); };
+
+    CHECK(act(net::ActionKind::ChooseClass, {}, {"healer"}).ok);
+    CHECK(act(net::ActionKind::SetLevel, {24}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return m.character()->level == 24 && knowsNow("sanctuary") && knowsNow("flash_heal"); }));
+
+    // A Cleric's Greater Heal, then Divine Hymn's three ticks.
+    become({"healer_light", "cleric"}, "divine_hymn");
+    mc->vitals.health = mc->vitals.maxHealth * 0.2;
+    double low = mc->vitals.health;
+    castOk("greater_heal", sky);
+    CHECK(mc->vitals.health > low + 60.0);
+    settle(1.1);
+    mc->vitals.health = mc->vitals.maxHealth * 0.2;
+    castOk("divine_hymn", sky);
+    CHECK(h.pumpUntil(2.0, [&]
+    { return healsOnMe("divine_hymn") >= 3; }));
+
+    // A Druid's Wild Growth.
+    become({"healer_nature", "druid"}, "wild_growth");
+    castOk("wild_growth", sky);
+    CHECK(h.pumpUntil(1.0, [&]
+    { return mc->statuses.has("wild_growth"); }));
+
+    // An Elementalist's Healing Rain at its own feet; a Shaman's Earth Shield and Thunderstorm.
+    become({"healer_elements", "shaman"}, "thunderstorm");
+    mc->vitals.health = mc->vitals.maxHealth * 0.2;
+    low = mc->vitals.health;
+    castOk("healing_rain", {0.0f, -1.0f, -0.05f});
+    CHECK(h.pumpUntil(2.0, [&]
+    { return healsOnMe("healing_rain") >= 3; }));
+    CHECK(mc->vitals.health > low);
+    settle(1.1);
+    castOk("earth_shield", sky);
+    CHECK(h.pumpUntil(1.0, [&]
+    { return mc->statuses.has("earth_shield"); }));
+    const net::NetId dummy = h.server->spawnCreature("training_dummy", m.position() + glm::vec3(0.0f, 0.3f, -3.0f), 3.14159f);
+    REQUIRE(dummy != 0);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return m.knows(dummy); }));
+    settle(1.1);
+    castOk("thunderstorm", {0, 0, -1});
+    CHECK(h.pumpUntil(1.0, [&]
+    { return h.server->combatantOf(dummy)->statuses.has("dazed"); }));
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
+}
