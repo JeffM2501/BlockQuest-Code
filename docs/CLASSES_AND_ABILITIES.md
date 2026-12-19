@@ -14,7 +14,7 @@ its default and the load error a mistake gives, is in the Engineering Guide:
 
 ## Tree
 
-Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come in its milestone 7):
+Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md)):
 
 | Starter (tier 1, pick on first join) | Path, House or School (tier 2, level 10) | Specialization (tier 3, level 20) |
 |---|---|---|
@@ -29,11 +29,13 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come
 | Healer (mana) | House of Light | Cleric, Divine Paladin\* |
 | | House of Nature | Druid, Wild Paladin\* |
 | | Elementalists | Shaman |
-| Rogue (stamina) | (milestone 7) | |
+| Rogue (stamina) | Thieves Guild | Thief, Assassin |
+| | Defenders of the Wilds | Ranger\* |
+| | Path of Discipline | Archer |
 
-\* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
-with the Rogue). The Fighter's, Mage's and Healer's lines are complete ([The Fighter](#the-fighter),
-[The Mage](#the-mage), [The Healer](#the-healer)); the Rogue's Paths come in milestone 7.
+\* Shared kits: the three Paladins add `paladin_core`, the two Rangers `ranger_core`. Every line is
+complete ([The Fighter](#the-fighter), [The Mage](#the-mage), [The Healer](#the-healer),
+[The Rogue](#the-rogue)).
 
 Level cap 30. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
@@ -150,8 +152,8 @@ specialization's ability.
 
 ## The Rogue
 
-Stage 14 milestone 3. Stamina, like the Fighter; fights with fists, daggers or bows. Its
-abilities (`assets/data/abilities/rogue.json`):
+Stage 14 milestones 3 and 7. Stamina, like the Fighter; fights with fists, daggers or bows. Its
+base abilities (`assets/data/abilities/rogue.json`):
 
 | Level | Ability | What it does |
 |---|---|---|
@@ -166,6 +168,22 @@ abilities (`assets/data/abilities/rogue.json`):
 (metal) and a hilt or hide wrap. An iron dagger does about half a sword's damage but swings a
 third faster, with a little crit. Daggers count as melee weapons: Strike and every ability that
 needs `melee` work with one. The blade's model is a stand-in until the art agent's.
+
+**The Paths and specializations** (milestone 7, also in `rogue.json`; bow abilities need a bow):
+
+| Level | Line | Abilities |
+|---|---|---|
+| 10, 14 | Thieves Guild | **Garrote** (a melee cut that bleeds), **Cheap Shot** (a melee blow that stuns for 1.5 s) |
+| 20, 24 | Thief | **Fan of Knives** (damage to everything within 5 m), **Shadowstep** (an 8 m dash that strikes where it lands) |
+| 20, 24 | Assassin | **Eviscerate** (the Rogue's hardest melee blow), **Vanish** (Evading and [hidden](#hidden) at once; once a minute, off the global cooldown) |
+| 10, 14 | Defenders of the Wilds | **Snare Trap** (pins everything within 3 m of where you aim for 2 s), **Thorn Arrow** (an arrow that bleeds) |
+| 20, 24, 28 | Ranger | the Ranger core (Aimed Shot, Hunter's Mark), then **Venom Arrow** at 28 (an arrow that poisons) |
+| 10, 14 | Path of Discipline | **Quick Shot** (a light arrow, ready every 3 s), **Crippling Shot** (an arrow that hamstrings) |
+| 20, 24 | Archer | **Rain of Arrows** (3 s channel at a point, hitting everything within 5 m each second), **Steady Aim** (+15% crit and 10% more damage for 12 s; the `steady_aim` status) |
+
+**Talent trees** (`talents.json`): Thieves Guild has Knife, Dirty Tricks and Shadow; Defenders of
+the Wilds have Thicket, Thorn and Trail; Path of Discipline has Draw, Quiver and Skirmish. Five
+talents a branch; each row 4 or 5 that names a specialization's ability says which one.
 
 ### Hidden
 
@@ -206,10 +224,10 @@ character's tier 2 class (its Path, House or School), in `assets/data/classes/ta
 - **Saving:** talents are saved (`characters.talents`, schema v17). At login, a set that no longer
   fits (the tree changed, too many points for the level) is emptied: the points come back. A Dev
   change of tier 2, a new class or a Dev level drop does the same.
-- **Shipped trees:** the Fighter's three Paths, the Mage's two Paths and the Healer's three
-  Houses have three branches of five talents; the Mage's three Schools add two second-school
-  branches ([The Fighter](#the-fighter), [The Mage](#the-mage), [The Healer](#the-healer)). The
-  Rogue's trees come with milestone 7.
+- **Shipped trees:** the Fighter's three Paths, the Mage's two Paths, the Healer's three Houses
+  and the Rogue's three Paths have three branches of five talents; the Mage's three Schools add
+  two second-school branches ([The Fighter](#the-fighter), [The Mage](#the-mage),
+  [The Healer](#the-healer), [The Rogue](#the-rogue)).
 
 **Resets at the Guildmaster:** "I'd like to rethink my training" (the dialogue's `respec` action)
 opens the Talents tab with three resets while you stay within 8 m (Dev servers: anywhere):

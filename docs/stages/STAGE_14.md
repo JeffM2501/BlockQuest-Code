@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-6 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-7 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -159,7 +159,7 @@ deepest choice, and the tiers above it follow from the data.
 | 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | done |
 | 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | done |
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | done |
-| 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
+| 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | done |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
@@ -455,6 +455,46 @@ destroyed, so every saved talent was lost. It now keeps the object.
   - A Druid's Wild Growth applies.
   - A Shaman's Healing Rain heals three times at its feet, Earth Shield applies, and Thunderstorm
     dazes.
+
+## Milestone 7: The Rogue's Paths
+
+**Data** (the whole list is in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#the-rogue),
+all in `abilities/rogue.json`):
+- **The Paths:**
+  - Thieves Guild (`rogue_thieves`): Garrote 10 (bleeds), Cheap Shot 14 (stuns).
+  - Defenders of the Wilds (`rogue_wilds`): Snare Trap 10 (pins where you aim), Thorn Arrow 14
+    (bleeds).
+  - Path of Discipline (`rogue_discipline`): Quick Shot 10, Crippling Shot 14 (hamstrings).
+- **The specializations:**
+  - Thief: Fan of Knives 20, Shadowstep 24 (a dash).
+  - Assassin: Eviscerate 20, Vanish 24 (Evading and hidden at once).
+  - Ranger (`rogue_ranger`): the shared `ranger_core` at 20 and 24, then Venom Arrow at 28 (poisons).
+  - Archer: Rain of Arrows 20 (a channel at a point), Steady Aim 24.
+- **Statuses:** `steady_aim` (+15% crit, 10% more damage). The rest reuse `bleeding`, `stunned`,
+  `pinned`, `hamstrung`, `poisoned`, `evading` and `hidden`.
+- **Talent trees:** Thieves Guild (Knife, Dirty Tricks, Shadow), Defenders of the Wilds (Thicket,
+  Thorn, Trail) and Path of Discipline (Draw, Quiver, Skirmish), five talents a branch.
+
+**Code:** none.
+
+**Not in it:**
+- **`dot_resist`** isn't a stat yet, so the Thicket branch's Antidote gives ward instead.
+- **Effects and icons:** the new abilities reuse the default effects and existing icons.
+
+**Tests:**
+- **`test_classes`:**
+  - The three Paths, their ability levels (10 and 14), and 20 and 24 for each specialization
+    (plus 28 for the Ranger).
+  - Each tree has three branches of five, one talent per row.
+  - Talents name only abilities a Rogue can have.
+  - The Rogue's Ranger shares the core with the Fighter's, and each has only its own 28.
+  - Every tier 2 and tier 3 class of all four base classes grants abilities.
+- **`test_combat_loopback`, over ENet (port 27353):**
+  - A Thief's Garrote bleeds, Cheap Shot stuns, and Fan of Knives hits.
+  - An Assassin's Eviscerate lands, and Vanish leaves it hidden and evading.
+  - An Archer's bow abilities are refused without a bow. With one, Crippling Shot hamstrings, Steady
+    Aim applies, and Rain of Arrows hits three times.
+  - The Rogue's Ranger has the core but not Pinning Shot. Snare Trap pins, and Venom Arrow poisons.
 
 ## Art for the art agent
 
