@@ -101,6 +101,21 @@ void ClientApp::bindHud()
     if (ui::Node* root = m_ui.screen("respawn"))
         if (ui::Node* b = root->find("respawn.now")) b->onClick = [this]
         { sendAction(net::ActionKind::Respawn); };
+    if (ui::Node* root = m_ui.screen("loot"))
+    {
+        if (ui::Node* b = root->find("loot.close")) b->onClick = [this]
+        {
+            m_game.loot.reset();
+            sendAction(net::ActionKind::LootClose);
+        };
+        if (ui::Node* b = root->find("loot.all")) b->onClick = [this]
+        { sendAction(net::ActionKind::LootAll); };
+        if (ui::Node* c = root->find("loot.auto")) c->onClick = [this, c]
+        {
+            m_game.autoLoot = c->checked;
+            saveUiLayout();
+        };
+    }
 }
 
 void ClientApp::updateHud(const FrameView& view, double t)
@@ -246,7 +261,9 @@ void ClientApp::updateHud(const FrameView& view, double t)
         const CreatureDef* cd = creature ? cdb.creatureByHash(e.archetype) : nullptr;
         set("target.name", [&](ui::Node& n)
         {
-            n.text = std::format("{}  ({}){}{}", e.name, e.level, (e.state & net::kStateDead) ? "  - dead" : "", m_game.currentTarget ? "" : "   (hover)");
+            const bool dead = (e.state & net::kStateDead) != 0;
+            const bool lootable = dead && (e.current.flags & net::kEntityLootable);
+            n.text = std::format("{}  ({}){}{}", e.name, e.level, lootable ? "  - dead (loot)" : dead ? "  - dead" : "", m_game.currentTarget ? "" : "   (hover)");
             // Green: leaves you alone (npcs, factions neutral to players; Stage 11); orange: fights you.
             // A guard fights you once you're at a tier with no service with its faction (Hostile).
             bool peaceful = cd && (cd->npc || (!cd->faction.empty() && !m_content.factions.hostileToPlayers(m_content.factions.index(cd->faction))));
@@ -467,6 +484,61 @@ void ClientApp::updateHud(const FrameView& view, double t)
 
     // ---- death ----
     m_ui.show("respawn", m_game.haveSelf && (s.state & net::kStateDead));
+
+    // ---- loot dialog ----
+    m_ui.show("loot", m_game.loot.has_value());
+    if (m_game.loot)
+        if (ui::Node* lr = m_ui.screen("loot"))
+        {
+            const net::LootState& loot = *m_game.loot;
+            if (ui::Node* title = lr->find("loot.title")) title->text = loot.title.empty() ? "Loot" : loot.title;
+            if (ui::Node* cb = lr->find("loot.auto")) cb->checked = m_game.autoLoot;
+            if (ui::Node* allBtn = lr->find("loot.all")) allBtn->enabled = loot.gold > 0 || !loot.items.empty();
+            if (ui::Node* list = lr->find("loot.items"))
+            {
+                std::string key = std::format("{}|{}|{},{},{}|{}", static_cast<int>(loot.source), loot.entity, loot.x, loot.y, loot.z, loot.gold);
+                for (const auto& it : loot.items)
+                {
+                    u32 cnt = 1;
+                    if (const auto* st = std::get_if<ItemStack>(&it.content)) cnt = st->count;
+                    key += std::format(";{}:{}", it.id, cnt);
+                }
+                if (uih::changed(*list, key))
+                {
+                    if (loot.gold > 0)
+                    {
+                        auto row = uih::row(8);
+                        row->fillW = true;
+                        auto takeGold = [this]
+                        { sendAction(net::ActionKind::LootTake, {0}); };
+                        auto icon = uih::node(ui::NodeType::Icon);
+                        icon->icon = "coins";
+                        icon->color = 0xE6C775FF;
+                        icon->size = {28, 28};
+                        row->add(std::move(icon));
+                        row->add(uih::label(std::format("{} gold", loot.gold), "bold", 0xF0D888FF));
+                        row->onClick = takeGold;
+                        list->add(std::move(row));
+                    }
+                    for (const auto& it : loot.items)
+                    {
+                        auto row = uih::row(8);
+                        row->fillW = true;
+                        auto takeItem = [this, id = it.id]
+                        { sendAction(net::ActionKind::LootTake, {static_cast<i32>(id)}); };
+                        auto slot = uih::node(ui::NodeType::Slot, "slot");
+                        slot->size = {36, 36};
+                        fillSlot(*slot, it.content);
+                        slot->onClick = takeItem;
+                        row->add(std::move(slot));
+                        const auto desc = describeSlot(it.content);
+                        row->add(uih::label(desc.empty() ? "Item" : desc.front(), "small"));
+                        row->onClick = takeItem;
+                        list->add(std::move(row));
+                    }
+                }
+            }
+        }
 
     // ---- floating combat text (drawn under the windows, over the world) ----
     m_ui.worldLayer = [this, view, now, me](ui::DrawList& out)

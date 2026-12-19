@@ -757,6 +757,11 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
             if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.loot)
+            {
+                m_game.loot.reset();
+                sendAction(net::ActionKind::LootClose);
+            }
             else if (ev.key.key == SDLK_ESCAPE && m_game.dialogue) m_game.dialogue.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_game.questOffer) m_game.questOffer.reset();
             else if (ev.key.key == SDLK_ESCAPE && m_worldMap.shown) m_worldMap.shown = false;

@@ -473,6 +473,13 @@ private:
         Bank bank;                    // Stage 9 (GameServerBank.cpp): saved with the inventory rows
         net::NetId bankOpen = 0;      // the banker whose bank window is open
         net::NetId caravanOpen = 0;   // Stage 10: the Caravan Master whose travel window is open
+        struct OpenLoot
+        {
+            net::LootSource source = net::LootSource::None;
+            net::NetId entity = 0;
+            glm::ivec3 cell{0};
+            bool empty() const { return source == net::LootSource::None; }
+        } openLoot;
         struct SkillProgress
         {
             SkillSet set;             // Stage 10 (GameServerSkills.cpp): saved in character_skills
@@ -875,6 +882,14 @@ private:
     u32 rollCount(u32 min, u32 max);
     void message(Player& p, std::string text);
     std::string rollLootInto(Player& p, const LootTable& table);
+    LootPool rollLootPool(const LootTable& table);
+    net::ActionResult runLootAction(Player& p, const net::PlayerAction& a);
+    void sendLootState(Player& p);
+    void refreshLootWatchers(u32 realmId, net::LootSource source, net::NetId entity, const glm::ivec3& cell);
+    void finishLootBlock(Realm& realm, const glm::ivec3& cell);
+    bool takeLootFromPool(Player& p, LootPool& pool, u32 itemId, std::string& gotOut, std::string& errOut);
+    void takeAllFromPool(Player& p, LootPool& pool, std::string& gotOut, bool& anyFull);
+    std::string canLootCorpse(const Player& p, const Combatant& c, const Creature& cr);
 
     // Combat (GameServerCombat.cpp; docs/COMBAT.md).
     struct HitSpec
@@ -1174,6 +1189,12 @@ private:
         std::unique_ptr<WaterFlow> water;
         std::vector<Timer> timers;
         std::unordered_map<u64, Prop> props;       // by packed cell
+        struct BlockLoot
+        {
+            glm::ivec3 cell{0};
+            LootPool pool;
+        };
+        std::unordered_map<u64, BlockLoot> blockLoot; // by packed cell (v22: unemptied chests)
         // Shared harvest nodes (Stage 10; docs/SKILLS.md#shared-nodes): by packed cell, the
         // accounts that harvested a node since its first pull. Its expiry is a Timer (node -> depleted).
         struct SharedNode

@@ -95,6 +95,7 @@ void ClientApp::initGameUi()
             m_map.shown = j.value("minimap", true);
             m_map.zoom = j.value("minimap_zoom", 0);
             m_worldMap.zoom = j.value("worldmap_zoom", 1);
+            m_game.autoLoot = j.value("auto_loot", false);
             m_worldMap.pins.clear();
             if (const auto pins = j.value("map_pins", nlohmann::json::object()); pins.contains(m_playerName) && pins[m_playerName].is_array())
                 for (const auto& p : pins[m_playerName])
@@ -120,6 +121,7 @@ void ClientApp::saveUiLayout()
     j["minimap"] = m_map.shown;
     j["minimap_zoom"] = m_map.zoom;
     j["worldmap_zoom"] = m_worldMap.zoom;
+    j["auto_loot"] = m_game.autoLoot;
     const auto path = layoutFile(m_assets.paths.cacheRoot);
     // World map pins are per character: keep the other characters' pins from the file.
     nlohmann::json pins = nlohmann::json::object();
@@ -254,7 +256,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
+                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "loot", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
             m_ui.show(s, false);
     }
     m_ui.layout();

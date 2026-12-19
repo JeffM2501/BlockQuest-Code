@@ -264,6 +264,16 @@ TEST_CASE("Loopback gathering: deplete, replicate, regrow; tools; chests; props"
     REQUIRE(pumpUntil(5.0, [&]
     { return at(chest).material() == *reg.find("chest"); }));
 
+    // ---- loot chest dialog (autoLoot = 0): chest stays closed until emptied via LootAll/LootTake
+    r = act(a, net::ActionKind::UseBlock, {chest.x, chest.y, chest.z, 0});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(at(chest).material() == *reg.find("chest"));
+    r = act(a, net::ActionKind::LootAll, {});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(at(chest).material() == *reg.find("chest_open"));
+    REQUIRE(pumpUntil(5.0, [&]
+    { return at(chest).material() == *reg.find("chest"); }));
+
     // ---- gate: E opens it (walk-through), E closes it; left open, it closes by itself, but
     // not on someone standing in it.
     const glm::ivec3 gate{fx + 1, fy, fz + 2};

@@ -176,6 +176,20 @@ TEST_CASE("Loopback gameplay: craft, equip and affix; stats and appearance repli
     { return b.appearanceOf(aid) && b.appearanceOf(aid)->light != 0; }));
     CHECK(b.appearanceOf(aid)->lightRadius == doctest::Approx(6.0));
 
+    // Multi-quantity crafting (Refine + CraftPart), and atomic rejection when asking for too many.
+    const u32 logsBefore = a.inventory().count("oak_log");
+    const u32 planksBefore = a.inventory().count("planks");
+    r = act(net::ActionKind::Refine, {3}, {"oak_planks"});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(a.inventory().count("oak_log") == logsBefore - 3);
+    CHECK(a.inventory().count("planks") >= planksBefore + 12);
+    r = act(net::ActionKind::CraftPart, {2}, {"hilt", "oak"});
+    CHECK_MESSAGE(r.ok, r.message);
+    CHECK(a.inventory().count("hilt", "oak") >= 2);
+    const u32 logsAfter = a.inventory().count("oak_log");
+    CHECK_FALSE(act(net::ActionKind::Refine, {999}, {"oak_planks"}).ok);
+    CHECK(a.inventory().count("oak_log") == logsAfter);
+
     // Bad requests fail cleanly and change nothing.
     const u32 before = a.inventory().count("coal");
     CHECK_FALSE(act(net::ActionKind::Move, {0, 99, 0}, {}).ok);

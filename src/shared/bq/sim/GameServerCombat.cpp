@@ -538,13 +538,11 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         for (Player* p : sharers) grantXp(*p, cr->def->xp);
     reputationForKill(sharers, *cr->def); // Stage 11 (docs/FACTIONS.md#reputation)
     questKill(fought, partyOnly, playerByEntity(credit), *cr->def);
-    if (Player* p = playerByEntity(credit))
+    if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot))
     {
-        if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot))
-        {
-            const std::string got = rollLootInto(*p, *table);
-            if (!got.empty()) message(*p, cr->def->name + " dropped: " + got);
-        }
+        cr->loot = rollLootPool(*table);
+        cr->lootOwner = credit;
+        cr->lootedAt = -1.0;
     }
     m_events.emit(GameEvent::OnCreatureKilled, {{"player", static_cast<double>(credit)}, {"creature", cr->def->id}, {"x", static_cast<double>(at.x)}, {"y", static_cast<double>(at.y)}, {"z", static_cast<double>(at.z)}});
     auto& spawners = realm(realmId).spawners;
@@ -689,14 +687,47 @@ void GameServer::tickCombat(double now, u32 tick)
     {
         regenerate(c.vitals, c.stats, dt, c.inCombat(now));
         c.history.record(tick, c.position, c.yaw);
-        if (!c.isPlayer && !c.alive() && c.diedAt >= 0.0 && now - c.diedAt > 3.0) despawn.push_back(c.id);
+        if (!c.isPlayer && !c.alive() && c.diedAt >= 0.0)
+        {
+            const Creature* cr = m_reg.try_get<Creature>(e);
+            const bool hasLoot = cr && !cr->loot.empty();
+            const double goneAfter = hasLoot ? (kCorpseLootSeconds * m_cfg.timerScale) : 3.0;
+            const double refTime = (!hasLoot && cr && cr->lootedAt >= 0.0) ? std::max(c.diedAt, cr->lootedAt) : c.diedAt;
+            if (now - refTime > goneAfter) despawn.push_back(c.id);
+        }
     }
     despawnScripted(despawn); // Stage 11: bq.despawn, and script spawns left behind
     for (net::NetId id : despawn)
     {
+        const u32 rId = combatantOf(id) ? combatantOf(id)->realm : kOverworld;
         removeCombatant(id);
         m_removedEntities.push_back(id);
         for (auto& [_, p] : m_players) p.view->forget(id);
+        refreshLootWatchers(rId, net::LootSource::Creature, id, {});
+    }
+    // Close loot dialogs if the player walked out of reach.
+    for (auto& [_, p] : m_players)
+    {
+        if (p.openLoot.empty()) continue;
+        bool keep = false;
+        if (p.openLoot.source == net::LootSource::Creature)
+        {
+            const Combatant* c = combatantOf(p.openLoot.entity);
+            const Creature* cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
+            keep = c && cr && !c->alive() && !cr->loot.empty() && c->realm == p.realm &&
+                glm::length(p.sim.state.position - c->position) <= kReach + 1.5f;
+        }
+        else if (p.openLoot.source == net::LootSource::Block)
+        {
+            const auto& r = realmOf(p);
+            const Voxel v = r.world->voxelAt(p.openLoot.cell.x, p.openLoot.cell.y, p.openLoot.cell.z);
+            keep = !v.isEmpty() && m_content.blockRegistry.def(v.material()).loot && inReach(p, p.openLoot.cell);
+        }
+        if (!keep)
+        {
+            p.openLoot = {};
+            sendLootState(p);
+        }
     }
     tickPatrols(now); // Stage 11: patrolling guards come back
     for (auto& [_, r] : m_realms)

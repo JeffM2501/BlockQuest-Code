@@ -34,14 +34,14 @@ enum class ActionKind : u8
     Equip = 2,       // ints: bag slot
     Unequip = 3,     // ints: equipment ref (kEquipBase + i)
     Discard = 4,     // ints: slot, count (0 = all)
-    Refine = 10,     // strs: recipe id
-    CraftPart = 11,  // strs: part id, material id
-    Assemble = 12,   // strs: gear id; ints: bag slot per part slot (-1 = empty optional)
+    Refine = 10,     // strs: recipe id, [add-in item ids...]; ints: [quantity, default 1]
+    CraftPart = 11,  // strs: part id, material id; ints: [quantity, default 1]
+    Assemble = 12,   // strs: gear id; ints: bag slot per part slot (-1 = empty optional), [quantity, default 1]
     Upgrade = 13,    // ints: gear ref
     Affix = 14,      // ints: gear ref, rune slot
     GatherStart = 20, // ints: x, y, z
     GatherStop = 21,
-    UseBlock = 22,    // ints: x, y, z (open a loot chest)
+    UseBlock = 22,    // ints: x, y, z, [autoLoot: 1/0, default 1] (open a loot chest / use block)
     PlaceProp = 23,   // ints: bag slot, x, y, z
     PickupProp = 24,  // ints: x, y, z
     Talk = 25,        // ints: npc entity id: its quests, else its shop               (v15)
@@ -168,6 +168,11 @@ enum class ActionKind : u8
     // Stage 14 milestone 2: talents (docs/CLASSES_AND_ABILITIES.md#talents).
     TalentLearn = 179,   // strs: talent id: one more rank (v21)
     TalentReset = 180,   // ints: what (0 talents, 1 talents and the tier 3 choice, 2 everything from tier 2), the gold you saw: at the Guildmaster offering resets (Dev: anywhere) (v21)
+    // v22: corpse and chest loot dialog.
+    LootCreature = 181,  // ints: creature entity id, [autoLoot: 1/0, default 1]
+    LootTake = 182,      // ints: loot item id (0 = gold, >0 = item id) from currently open loot
+    LootAll = 183,       // take all gold and items from currently open loot
+    LootClose = 184,     // close currently open loot dialog
 };
 const char* nameOf(ActionKind k);
 
@@ -280,6 +285,27 @@ struct BankState
     std::vector<InventorySlotUpdate> slots; // non-empty slots; ref = kBankBase + index
 };
 
+// v22: currently open loot dialog (corpse or lootable block). source == None closes it.
+enum class LootSource : u8 { None = 0, Creature = 1, Block = 2 };
+
+struct LootItem
+{
+    u32 id = 0; // unique per entry in the current loot pool (0 is reserved for gold)
+    SlotContent content;
+};
+
+inline constexpr size_t kMaxLootItems = 32;
+
+struct LootState
+{
+    LootSource source = LootSource::None;
+    NetId entity = 0;
+    i32 x = 0, y = 0, z = 0;
+    std::string title;
+    u32 gold = 0;
+    std::vector<LootItem> items;
+};
+
 // Build an appearance from an inventory's equipment.
 EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius);
 
@@ -293,6 +319,7 @@ Packet encode(const EntityAppearance& m);
 Packet encode(const ServerMessage& m);
 Packet encode(const ActionBarState& m);
 Packet encode(const BankState& m);
+Packet encode(const LootState& m);
 
 std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p);
 std::optional<ActionResult> decodeActionResult(std::span<const u8> p);
@@ -304,5 +331,6 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p);
 std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
 std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p);
 std::optional<BankState> decodeBankState(std::span<const u8> p);
+std::optional<LootState> decodeLootState(std::span<const u8> p);
 
 } // namespace bq::net

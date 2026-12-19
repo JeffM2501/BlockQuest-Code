@@ -338,6 +338,18 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 if (!g.questSel.empty() && !g.quests.find(g.questSel)) g.questSel.clear();
             }
             return true;
+        case net::MessageType::LootState:
+            if (auto m = net::decodeLootState(p))
+            {
+                if (m->source == net::LootSource::None) g.loot.reset();
+                else
+                {
+                    if (!g.loot) sfx("ui.open");
+                    g.loot = std::move(*m);
+                    setMouseLook(false);
+                }
+            }
+            return true;
         case net::MessageType::DialogueState: // Stage 11: an npc's dialogue (docs/DIALOGUE.md)
             if (auto m = net::decodeDialogueState(p))
             {

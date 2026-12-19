@@ -248,6 +248,10 @@ const char* nameOf(ActionKind k)
         case ActionKind::DevEconomy: return "dev_economy";
         case ActionKind::TalentLearn: return "talent_learn";
         case ActionKind::TalentReset: return "talent_reset";
+        case ActionKind::LootCreature: return "loot_creature";
+        case ActionKind::LootTake: return "loot_take";
+        case ActionKind::LootAll: return "loot_all";
+        case ActionKind::LootClose: return "loot_close";
     }
     return "unknown";
 }
@@ -672,6 +676,54 @@ std::optional<BankState> decodeBankState(std::span<const u8> p)
         const u16 index = r->u16v();
         if (index >= m.tabs * kBankTabSlots || !readSlotContent(*r, s.content) || std::holds_alternative<std::monostate>(s.content)) return std::nullopt;
         s.ref = kBankBase + index;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- LootState (v22) ------------------------------------------------------------------------
+Packet encode(const LootState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::LootState);
+    w.u8v(static_cast<u8>(m.source));
+    w.u16v(m.entity);
+    w.i32v(m.x);
+    w.i32v(m.y);
+    w.i32v(m.z);
+    w.str(m.title);
+    w.u32v(m.gold);
+    const size_t n = std::min<size_t>(m.items.size(), kMaxLootItems);
+    w.u16v(static_cast<u16>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u32v(m.items[i].id);
+        writeSlotContent(w, m.items[i].content);
+    }
+    return p;
+}
+
+std::optional<LootState> decodeLootState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::LootState);
+    if (!r) return std::nullopt;
+    LootState m;
+    const u8 src = r->u8v();
+    if (src > static_cast<u8>(LootSource::Block)) return std::nullopt;
+    m.source = static_cast<LootSource>(src);
+    m.entity = r->u16v();
+    m.x = r->i32v();
+    m.y = r->i32v();
+    m.z = r->i32v();
+    m.title = r->str();
+    m.gold = r->u32v();
+    const u16 n = r->u16v();
+    if (n > kMaxLootItems) return std::nullopt;
+    m.items.resize(n);
+    for (auto& it : m.items)
+    {
+        it.id = r->u32v();
+        if (it.id == 0 || !readSlotContent(*r, it.content) || std::holds_alternative<std::monostate>(it.content)) return std::nullopt;
     }
     if (!finished(*r)) return std::nullopt;
     return m;

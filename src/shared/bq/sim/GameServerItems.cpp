@@ -247,6 +247,9 @@ void GameServer::handleAction(Player& p, const net::PlayerAction& a)
         {
             case net::ActionKind::GatherStart:
             case net::ActionKind::UseBlock:
+            case net::ActionKind::LootCreature:
+            case net::ActionKind::LootTake:
+            case net::ActionKind::LootAll:
             case net::ActionKind::PlaceProp:
             case net::ActionKind::PickupProp:
             case net::ActionKind::Talk:
@@ -357,14 +360,42 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             }
             if (static_cast<int>(addIns.size()) > r->addInSlots)
                 return fail(a, r->name + " takes " + (r->addInSlots == 0 ? std::string("no add-ins") : "at most " + std::to_string(r->addInSlots) + " add-in" + (r->addInSlots == 1 ? "" : "s")));
-            auto res = refine(inv, db, *r, addIns);
-            if (!res.ok) return fail(a, res.error);
-            crafted(r->outputs.front().item, r->id, r->station, "refine");
-            std::string extra;
-            if (rollPerk(m_content.skills.yieldChance(skillAbove(p, r->skill, r->minLevel))) && inv.add({r->outputs.front().item, {}, 1}, db) == 0)
-                extra = " (+1 " + db.displayName(r->outputs.front().item) + ")";
-            awardSkill(p, r->skill, r->xp, r->minLevel);
-            return done(a, "Crafted " + res.produced + extra);
+            const int qty = std::clamp(a.intAt(0, 1), 1, 999);
+            Inventory probe = inv;
+            for (int i = 0; i < qty; ++i)
+            {
+                auto pr = refine(probe, db, *r, addIns);
+                if (!pr.ok) return fail(a, pr.error);
+            }
+            std::string produced;
+            int bonusCount = 0;
+            for (int i = 0; i < qty; ++i)
+            {
+                auto res = refine(inv, db, *r, addIns);
+                if (!res.ok) return fail(a, res.error);
+                produced = res.produced;
+                crafted(r->outputs.front().item, r->id, r->station, "refine");
+                if (rollPerk(m_content.skills.yieldChance(skillAbove(p, r->skill, r->minLevel))))
+                {
+                    Inventory check = inv;
+                    if (check.add({r->outputs.front().item, {}, 1}, db) == 0)
+                    {
+                        bool fitsRest = true;
+                        for (int rem = i + 1; rem < qty && fitsRest; ++rem)
+                            fitsRest = refine(check, db, *r, addIns).ok;
+                        if (fitsRest && inv.add({r->outputs.front().item, {}, 1}, db) == 0) ++bonusCount;
+                    }
+                }
+                awardSkill(p, r->skill, r->xp, r->minLevel);
+            }
+            if (qty == 1)
+            {
+                const std::string extra = bonusCount > 0 ? " (+1 " + db.displayName(r->outputs.front().item) + ")" : "";
+                return done(a, "Crafted " + produced + extra);
+            }
+            const u32 totalMade = r->outputs.front().count * static_cast<u32>(qty);
+            const std::string extra = bonusCount > 0 ? " (+" + std::to_string(bonusCount) + " " + db.displayName(r->outputs.front().item) + ")" : "";
+            return done(a, "Crafted " + std::to_string(totalMade) + " x " + produced + extra);
         }
         case net::ActionKind::CraftPart:
         {
@@ -375,33 +406,82 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             const int need = m ? m_content.skills.tierLevel(m->tier) : 1;
             if (s)
                 if (auto e = skillGate(p, s->id, need); !e.empty()) return fail(a, e);
-            auto res = craftPart(inv, db, a.strAt(0), a.strAt(1));
-            if (!res.ok) return fail(a, res.error);
-            crafted(a.strAt(0), "part", "workbench", "part");
-            std::string extra;
-            if (s)
+            const int qty = std::clamp(a.intAt(0, 1), 1, 999);
+            Inventory probe = inv;
+            for (int i = 0; i < qty; ++i)
             {
-                if (rollPerk(m_content.skills.yieldChance(skillAbove(p, s->id, need))) && inv.add({a.strAt(0), a.strAt(1), 1}, db) == 0) extra = " (+1)";
-                awardSkill(p, s->id, m_content.skills.partXpPerTier() * static_cast<u32>(std::max(1, m->tier)), need);
+                auto pr = craftPart(probe, db, a.strAt(0), a.strAt(1));
+                if (!pr.ok) return fail(a, pr.error);
             }
-            return done(a, "Crafted " + res.produced + extra);
+            std::string produced;
+            int bonusCount = 0;
+            for (int i = 0; i < qty; ++i)
+            {
+                auto res = craftPart(inv, db, a.strAt(0), a.strAt(1));
+                if (!res.ok) return fail(a, res.error);
+                produced = res.produced;
+                crafted(a.strAt(0), "part", "workbench", "part");
+                if (s)
+                {
+                    if (rollPerk(m_content.skills.yieldChance(skillAbove(p, s->id, need))))
+                    {
+                        Inventory check = inv;
+                        if (check.add({a.strAt(0), a.strAt(1), 1}, db) == 0)
+                        {
+                            bool fitsRest = true;
+                            for (int rem = i + 1; rem < qty && fitsRest; ++rem)
+                                fitsRest = craftPart(check, db, a.strAt(0), a.strAt(1)).ok;
+                            if (fitsRest && inv.add({a.strAt(0), a.strAt(1), 1}, db) == 0) ++bonusCount;
+                        }
+                    }
+                    awardSkill(p, s->id, m_content.skills.partXpPerTier() * static_cast<u32>(std::max(1, m->tier)), need);
+                }
+            }
+            if (qty == 1) return done(a, "Crafted " + produced + (bonusCount > 0 ? " (+1)" : ""));
+            return done(a, "Crafted " + std::to_string(qty) + " x " + produced + (bonusCount > 0 ? " (+" + std::to_string(bonusCount) + ")" : ""));
         }
         case net::ActionKind::Assemble:
         {
             if (auto e = needStation("workbench"); !e.empty()) return fail(a, e);
+            const GearDef* gd = db.gear(a.strAt(0));
+            std::vector<int> partSlots = a.ints;
+            int qty = 1;
+            if (gd && a.ints.size() == gd->parts.size() + 1)
+            {
+                qty = std::clamp(a.ints.back(), 1, kInventorySlots);
+                partSlots.pop_back();
+            }
+            Inventory probe = inv;
+            for (int i = 0; i < qty; ++i)
+            {
+                auto pr = assemble(probe, db, a.strAt(0), partSlots, m_nextGearUid + static_cast<u64>(i), 0);
+                if (!pr.ok) return fail(a, pr.error);
+            }
             // Stage 10 perk (docs/SKILLS.md): skilled in the first part's material, the gear may
             // come out a masterwork, already +1.
-            bool masterwork = false;
-            if (const GearDef* gd = db.gear(a.strAt(0)); gd && !a.ints.empty() && Inventory::isBag(a.ints.front()))
-                if (const auto* st = std::get_if<ItemStack>(&inv.at(a.ints.front())))
+            const SkillDef* mwSkill = nullptr;
+            int mwTierLevel = 1;
+            if (gd && !partSlots.empty() && Inventory::isBag(partSlots.front()))
+                if (const auto* st = std::get_if<ItemStack>(&inv.at(partSlots.front())))
                     if (const MaterialDef* m = db.material(st->variant))
-                        if (const SkillDef* s = m_content.skills.partSkill(nameOf(m->category)))
-                            masterwork = rollPerk(m_content.skills.masterworkChance(skillAbove(p, s->id, m_content.skills.tierLevel(m->tier))));
-            auto res = assemble(inv, db, a.strAt(0), a.ints, m_nextGearUid, masterwork ? 1 : 0);
-            if (!res.ok) return fail(a, res.error);
-            ++m_nextGearUid;
-            crafted(a.strAt(0), "assemble", "workbench", "assemble");
-            return done(a, "Assembled " + res.produced + (masterwork ? " - a masterwork (+1)" : ""));
+                    {
+                        mwSkill = m_content.skills.partSkill(nameOf(m->category));
+                        mwTierLevel = m_content.skills.tierLevel(m->tier);
+                    }
+            std::string produced;
+            int masterworks = 0;
+            for (int i = 0; i < qty; ++i)
+            {
+                const bool masterwork = mwSkill && rollPerk(m_content.skills.masterworkChance(skillAbove(p, mwSkill->id, mwTierLevel)));
+                auto res = assemble(inv, db, a.strAt(0), partSlots, m_nextGearUid, masterwork ? 1 : 0);
+                if (!res.ok) return fail(a, res.error);
+                ++m_nextGearUid;
+                if (masterwork) ++masterworks;
+                produced = res.produced;
+                crafted(a.strAt(0), "assemble", "workbench", "assemble");
+            }
+            if (qty == 1) return done(a, "Assembled " + produced + (masterworks > 0 ? " - a masterwork (+1)" : ""));
+            return done(a, "Assembled " + std::to_string(qty) + " x " + produced + (masterworks > 0 ? " (" + std::to_string(masterworks) + " masterwork)" : ""));
         }
         case net::ActionKind::Upgrade:
         {
@@ -629,6 +709,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::PlaceProp:
         case net::ActionKind::PickupProp:
             return runWorldAction(p, a);
+        case net::ActionKind::LootCreature:
+        case net::ActionKind::LootTake:
+        case net::ActionKind::LootAll:
+        case net::ActionKind::LootClose:
+            return runLootAction(p, a);
     }
     return fail(a, "unknown action");
 }

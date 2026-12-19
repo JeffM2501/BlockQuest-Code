@@ -61,6 +61,7 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         k.sentPos = e.position; // the spawn carries the current state
         k.sentYaw = e.yaw;
         k.sentFlags = e.flags;
+        if ((e.state & net::kStateDead) && (e.flags & net::kEntityLootable)) k.sentFlags = 0; // EntitySpawn has no flags byte; send kEntityLootable on the next snapshot
         k.sentHealth = e.health;
         k.sentState = e.state;
         k.sentAt = now;
@@ -111,6 +112,7 @@ ReplicationOutput ClientView::update(const std::unordered_map<net::NetId, Replic
         k.sentPos = e.position;
         k.sentYaw = e.yaw;
         k.sentFlags = e.flags;
+        if ((e.state & net::kStateDead) && (e.flags & net::kEntityLootable)) k.sentFlags = 0; // EntitySpawn has no flags byte; send kEntityLootable on the next snapshot
         k.sentHealth = e.health;
         k.sentState = e.state;
         k.sentAt = now;

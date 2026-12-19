@@ -277,6 +277,15 @@ void ClientApp::onGameplayKeyUp(int key)
 // Clicked on the bar: the gather runs to the end unless you move away (the server cancels).
 void ClientApp::interact(bool hold)
 {
+    const bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
+    const i32 autoFlag = (m_game.autoLoot && !alt) ? 1 : 0;
+    if (m_game.hoverMob)
+        if (const auto it = m_remotes.entities().find(m_game.hoverMob);
+            it != m_remotes.entities().end() && (it->second.state & net::kStateDead) && (it->second.current.flags & net::kEntityLootable))
+        {
+            sendAction(net::ActionKind::LootCreature, {static_cast<i32>(m_game.hoverMob), autoFlag});
+            return;
+        }
     const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
     if (!t) return;
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
@@ -286,7 +295,8 @@ void ClientApp::interact(bool hold)
         sendAction(net::ActionKind::CompanyVaultOpen, {t->cell.x, t->cell.y, t->cell.z});
         return;
     }
-    if (def.loot || def.toggle || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
+    if (def.loot) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z, autoFlag});
+    else if (def.toggle || m_content.quests.blockMatters(def.name)) sendAction(net::ActionKind::UseBlock, {t->cell.x, t->cell.y, t->cell.z});
     else if (def.gather)
     {
         sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});
@@ -304,18 +314,52 @@ void ClientApp::onGameplayMouse(int button)
 {
     // WoW-style. Left click selects what's under the cursor (it never attacks), or places the
     // prop armed from the crafting menu against the targeted face (shift keeps it armed). Right
-    // click on an enemy selects it and starts Auto Attack; on townsfolk it talks.
+    // click on an enemy selects it and starts Auto Attack; on a dead lootable mob it loots;
+    // on townsfolk it talks. Clicking a lootable chest loots it (Alt+click forces the loot dialog).
+    const bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
+    const i32 autoFlag = (m_game.autoLoot && !alt) ? 1 : 0;
     if (button == SDL_BUTTON_RIGHT)
     {
-        if (!m_game.softTarget) return;
-        if (isHostile(m_game.softTarget)) startAutoAttack(m_game.softTarget);
-        else if (!interactWithNpc()) m_game.currentTarget = m_game.softTarget;
+        if (m_game.softTarget)
+        {
+            const auto it = m_remotes.entities().find(m_game.softTarget);
+            if (it != m_remotes.entities().end() && (it->second.state & net::kStateDead))
+            {
+                m_game.currentTarget = m_game.softTarget;
+                if (it->second.current.flags & net::kEntityLootable)
+                    sendAction(net::ActionKind::LootCreature, {static_cast<i32>(m_game.softTarget), autoFlag});
+                return;
+            }
+            if (isHostile(m_game.softTarget)) startAutoAttack(m_game.softTarget);
+            else if (!interactWithNpc()) m_game.currentTarget = m_game.softTarget;
+            return;
+        }
+        if (m_game.target)
+        {
+            const BlockDef& def = m_content.blockRegistry.def(m_game.target->voxel.material());
+            if (def.loot)
+                sendAction(net::ActionKind::UseBlock, {m_game.target->cell.x, m_game.target->cell.y, m_game.target->cell.z, autoFlag});
+        }
         return;
     }
     if (button != SDL_BUTTON_LEFT || !m_game.haveInventory) return;
     if (m_game.armedItem.empty())
     {
-        if (m_game.softTarget) m_game.currentTarget = m_game.softTarget;
+        if (m_game.softTarget)
+        {
+            m_game.currentTarget = m_game.softTarget;
+            if (alt)
+                if (const auto it = m_remotes.entities().find(m_game.softTarget);
+                    it != m_remotes.entities().end() && (it->second.state & net::kStateDead) && (it->second.current.flags & net::kEntityLootable))
+                    sendAction(net::ActionKind::LootCreature, {static_cast<i32>(m_game.softTarget), 0});
+            return;
+        }
+        if (m_game.target)
+        {
+            const BlockDef& def = m_content.blockRegistry.def(m_game.target->voxel.material());
+            if (def.loot)
+                sendAction(net::ActionKind::UseBlock, {m_game.target->cell.x, m_game.target->cell.y, m_game.target->cell.z, autoFlag});
+        }
         return;
     }
     if (!m_game.target)
@@ -541,7 +585,8 @@ void ClientApp::updateHover()
     const auto& t = m_game.target;
     if (m_game.softTarget)
         if (const auto it = m_remotes.entities().find(m_game.softTarget);
-            it != m_remotes.entities().end() && it->second.kind == net::EntityKind::Creature && !(it->second.state & net::kStateDead))
+            it != m_remotes.entities().end() && it->second.kind == net::EntityKind::Creature &&
+            (!(it->second.state & net::kStateDead) || (it->second.current.flags & net::kEntityLootable)))
         {
             // A creature wins unless a solid block is in the way: flowers and grass the ray
             // clips near the eye don't hide it.
@@ -694,7 +739,11 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             outline(at, IM_COL32(120, 255, 140, 200));
         }
         std::string hint;
-        if (m_game.hoverLoot) hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + (def.name == "company_vault" ? std::string("the company vault") : def.name);
+        if (m_game.hoverLoot)
+        {
+            if (def.loot) hint = "Click / E: loot " + def.name;
+            else hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + (def.name == "company_vault" ? std::string("the company vault") : def.name);
+        }
         else if (m_game.hoverHarvest)
             hint = "Hold E: gather " + def.name +
                 (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
@@ -704,6 +753,17 @@ void ClientApp::drawGameplayHud(const FrameView& view)
             const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
             const glm::vec2 at = targetScreenPoint();
             dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 255, 255, 220), hint.c_str());
+        }
+    }
+    if (m_game.hoverMob && m_game.armedItem.empty())
+    {
+        if (const auto it = m_remotes.entities().find(m_game.hoverMob);
+            it != m_remotes.entities().end() && (it->second.state & net::kStateDead) && (it->second.current.flags & net::kEntityLootable))
+        {
+            const std::string hint = "Right-click / E: loot " + it->second.name;
+            const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
+            const glm::vec2 at = targetScreenPoint();
+            dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 225, 130, 230), hint.c_str());
         }
     }
     // Armed but pointing at nothing placeable: say what's armed next to the cursor.

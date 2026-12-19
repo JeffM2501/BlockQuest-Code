@@ -681,6 +681,8 @@ private:
         int questReward = -1;             // Stage 11: the choose_one reward picked in the dialog (-1 = none yet)
         std::optional<net::QuestOffer> questOffer; // the open quest dialog
         std::optional<net::DialogueState> dialogue; // Stage 11: the npc's line and answers (docs/DIALOGUE.md)
+        std::optional<net::LootState> loot;         // v22: loot dialog for a corpse or lootable block
+        bool autoLoot = false;                      // v22: saved with the UI layout
         double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)
         std::string questPick;            // the quest the dialog shows
         bool showQuests = false;          // the quest log (J)
@@ -765,6 +767,9 @@ private:
         double chatTickAt = 0.0;  // when chatOpen last moved
         u32 partyVersion = 0;
         std::string craftTab = "refine";
+        std::map<std::string, float> craftScroll; // list id -> scrollY, kept across selections and crafts
+        int craftMaxAvailable = 1;                // max craftable count for the active tab's Max button
+        bool craftHaveMats = false;               // filter: only items the bag has materials/parts for
         std::string charTab = "character"; // or "skills" (Stage 10), "reputation" (Stage 11), "guilds" (Stage 12)
         int craftSel = -1;
         std::string questDialogKey, questLogKey, questTrackerKey;
