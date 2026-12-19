@@ -692,3 +692,89 @@ TEST_CASE("Rogue: hidden players leave others' views beyond 8 m, but not their p
     update(v, 0);
     CHECK(v.knows(rogue));
 }
+
+TEST_CASE("Fighter: the base kit, three Paths, five specializations and their trees (Stage 14 milestone 4)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    auto levelsOf = [&](const ClassDef* c)
+    {
+        std::vector<int> out;
+        for (const auto& g : c->abilities) out.push_back(g.level);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using L = std::vector<int>;
+
+    // The base kit: six abilities from 1 to 8, Hamstring new at 3.
+    CHECK(levelsOf(db.cls("fighter")) == L{1, 2, 3, 4, 6, 8});
+    CHECK(knows(db, "fighter", "", 3, "hamstring"));
+
+    // Each Path grants two abilities, at 10 and 14, and owns a tree of three branches of five.
+    std::vector<std::string> lineAbilities{"strike", "shoot"}; // everything a Fighter can use, for the trees
+    for (const ClassDef* path : db.specializations("fighter"))
+    {
+        INFO(path->id);
+        CHECK(levelsOf(path) == L{10, 14});
+        const TalentTree* tree = db.talentTree(path->id);
+        REQUIRE(tree);
+        CHECK(tree->branches.size() == 3);
+        for (const auto& b : tree->branches)
+        {
+            CHECK(b.talents.size() == 5);
+            for (int row = 1; row <= 5; ++row)
+                CHECK(std::count_if(b.talents.begin(), b.talents.end(), [&](const TalentDef& d)
+                { return d.row == row; }) == 1);
+        }
+        // Every specialization grants 20 and 24, from itself or its shared kit; a shared one adds
+        // its own third at 28.
+        for (const ClassDef* spec : db.specializations(path->id))
+        {
+            INFO(spec->id);
+            L levels = levelsOf(spec);
+            if (!spec->kit.empty())
+            {
+                for (int l : levelsOf(db.kit(spec->kit))) levels.push_back(l);
+                std::sort(levels.begin(), levels.end());
+            }
+            CHECK(levels == (spec->kit.empty() ? L{20, 24} : L{20, 24, 28}));
+            for (const AbilityDef* a : db.knownAbilities("fighter", spec->id, 30)) lineAbilities.push_back(a->id);
+        }
+    }
+    // A talent changes only abilities a Fighter can have.
+    for (const ClassDef* path : db.specializations("fighter"))
+        for (const auto& b : db.talentTree(path->id)->branches)
+            for (const auto& t : b.talents)
+                if (!t.ability.empty())
+                {
+                    INFO(t.id << " changes " << t.ability);
+                    CHECK(std::find(lineAbilities.begin(), lineAbilities.end(), t.ability) != lineAbilities.end());
+                }
+
+    // The shared cores: every Paladin lays on hands and consecrates; the Fighter's adds Judgement.
+    CHECK(knows(db, "fighter", "paladin", 20, "lay_on_hands"));
+    CHECK(knows(db, "fighter", "paladin", 24, "consecration"));
+    CHECK_FALSE(knows(db, "fighter", "paladin", 27, "judgement"));
+    CHECK(knows(db, "fighter", "paladin", 28, "judgement"));
+    CHECK(knows(db, "healer", "wild_paladin", 20, "lay_on_hands"));
+    CHECK_FALSE(knows(db, "healer", "wild_paladin", 30, "judgement"));
+    CHECK(knows(db, "fighter", "ranger", 24, "hunters_mark"));
+    CHECK(knows(db, "fighter", "ranger", 28, "pinning_shot"));
+    CHECK(db.ability("aimed_shot")->weapon == "bow");
+    // Kit abilities cost no stamina or mana, so they fit every class that shares them...
+    for (const char* id : {"lay_on_hands", "consecration", "hunters_mark"}) CHECK(db.ability(id)->resource == ResourceKind::None);
+    // ...except the Ranger's Aimed Shot: Fighters and Rogues both run on stamina.
+    CHECK(db.ability("aimed_shot")->resource == ResourceKind::Stamina);
+
+    // The kept abilities stay where milestone 1 put them, and the Paths' new ones are theirs.
+    CHECK(knows(db, "fighter", "fighter_might", 14, "execute"));
+    CHECK_FALSE(knows(db, "fighter", "fighter_discipline", 30, "execute"));
+    CHECK(knows(db, "fighter", "monk", 24, "inner_calm"));
+    CHECK(knows(db, "fighter", "knight", 24, "shield_wall"));
+    CHECK(db.status("sundered")->maxStacks == 3);
+    CHECK(db.status("marked")->harmful);
+}

@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-3 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-4 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -156,7 +156,7 @@ deepest choice, and the tiers above it follow from the data.
 | 1 | The three-tier tree: tier 2 at 10 and tier 3 at 20, level cap 30, shared kits (`kit`), today's specialisations removed (saved ones cleared at login), protocol v21, the Character window's choices | done |
 | 2 | Talents: points, trees per tier 2 entry (data and the server), the Talents window, the Guildmaster's resets for gold | done |
 | 3 | The Rogue: the class, daggers (template, model from the art agent), its abilities 1-8, Hide (the hidden status, creature notice, snapshots, drawing faint) | done |
-| 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | planned |
+| 4 | Fighter: the reworked base kit, its three Paths and their talent trees (Path of Might's came with milestone 2), and Mercenary, Knight, Paladin (with the shared Paladin core), Monk and Ranger (with the shared Ranger core) | done |
 | 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | planned |
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | planned |
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | planned |
@@ -323,6 +323,52 @@ destroyed, so every saved talent was lost. It now keeps the object.
   - Backstab hits 2.5× from behind a dummy whose attention Ori holds.
   - Poison Blade poisons.
 - **`test_items`:** counts the new gear template.
+
+## Milestone 4: The Fighter
+
+**Data** (the whole list is in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#the-fighter)):
+- **The base kit:** Cleave 1, Shield Bash 2, **Hamstring** 3 (new), Charge 4, War Cry 6,
+  Endurance 8.
+- **The Paths:**
+  - Might: Sunder 10, Execute 14 (`execute.lua`).
+  - Discipline keeps Riposte and Lunge.
+  - Nature: Barkskin 10, Wild Mending 14.
+- **The specializations:**
+  - Mercenary and Knight keep milestone 1's abilities.
+  - Monk: Flurry 20 (a channelled melee arc), Inner Calm 24.
+  - Paladin: the Fighter's Judgement at 28.
+  - Ranger: the Fighter's Pinning Shot at 28.
+- **The shared cores** (`abilities/kits.json`):
+  - `paladin_core`: Lay on Hands 20, Consecration 24.
+  - `ranger_core`: Aimed Shot 20, Hunter's Mark 24.
+  - All but Aimed Shot cost no resource, so they fit every class sharing them.
+- **Statuses:** `hamstrung`, `sundered` (stacks 3), `inner_calm`, `barkskin`, `wild_mending`,
+  `pinned` and `marked` (15% more damage taken).
+- **Talent trees:**
+  - Path of Discipline: Blade, Poise and Oath.
+  - Path of Nature: Oak, Hunt and Trail.
+  - Five talents a branch. The specializations' abilities are in the last rows, as in Might's Fury.
+
+**Code:** none. Everything is data and one script.
+
+**Not in it:**
+- **The Divine Paladin:** it now has the core's two abilities as well as its own two at 20 and 24.
+  Milestone 6 reworks it.
+- **The Rogue's Ranger:** its own ability at 28 comes with milestone 7.
+- **Effects and icons:** the new abilities reuse the default effects and existing icons.
+
+**Tests:**
+- **`test_classes`:**
+  - Ability levels: base kit 1-8; each Path 10 and 14; each specialization 20 and 24, plus 28
+    for the shared ones.
+  - Each Path has three branches of five, one talent per row.
+  - Every talent that changes an ability names one a Fighter can have.
+  - The shared cores reach the Healer's Paladins, but Judgement doesn't.
+- **`test_combat_loopback`, over ENet (port 27350):**
+  - Sunder sunders, and Execute hits three times as hard below 30%.
+  - A Ranger's Hunter's Mark makes Strike land 15% harder.
+  - A Paladin's Lay on Hands heals itself, and Judgement stuns.
+  - A Monk's Flurry lands three blows.
 
 ## Art for the art agent
 

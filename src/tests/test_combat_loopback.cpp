@@ -598,3 +598,149 @@ TEST_CASE("Rogue over the network: Hide, what notices it, who sees it, Smoke Bom
     h.pumpUntil(0.3, []
     { return false; });
 }
+
+TEST_CASE("Fighter over the network: Sunder, Execute, Hunter's Mark, Lay on Hands, Judgement and Flurry (Stage 14 milestone 4, ENet)")
+{
+    Harness h(27350, true);
+    auto& f = h.addBot("Tor", 27350, {0.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return f.character() && f.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(f.position().x, f.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = f.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return f.result(id).has_value(); }));
+        return *f.result(id);
+    };
+    auto knowsNow = [&](const char* ability)
+    {
+        const auto& k = f.character()->abilities;
+        return std::find(k.begin(), k.end(), ItemDatabase::hashId(ability)) != k.end();
+    };
+    auto become = [&](int level, std::vector<const char*> choices, const char* expect)
+    {
+        CHECK(act(net::ActionKind::SetLevel, {level}).ok);
+        for (const char* c : choices)
+        {
+            const auto r = act(net::ActionKind::ChooseSpec, {}, {c});
+            CHECK_MESSAGE(r.ok, c << ": " << r.message);
+        }
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return f.character()->level == level && knowsNow(expect); }));
+    };
+    auto castOk = [&](const char* ability, net::NetId hint = 0)
+    {
+        const u32 seq = f.sendCast(ability, eyeOf(f), glm::normalize(glm::vec3(0.0f, -0.2f, -1.0f)), hint);
+        REQUIRE(h.pumpUntil(4.0, [&]
+        { return castEvent(f, seq, net::CastPhase::Complete) || castEvent(f, seq, net::CastPhase::Rejected); }));
+        if (const auto* rej = castEvent(f, seq, net::CastPhase::Rejected)) FAIL(ability << " rejected: " << rej->reason);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+    const net::NetId fid = f.entityId();
+    // The last blow of `what` on `target`, with crits taken out (0 = none since `after`).
+    auto lastHit = [&](net::NetId target, const char* what, size_t after)
+    {
+        double amount = 0.0;
+        const auto& ev = f.combatEvents();
+        for (size_t i = after; i < ev.size(); ++i)
+            if (ev[i].source == fid && ev[i].target == target && ev[i].what == ItemDatabase::hashId(what))
+                amount = static_cast<double>(ev[i].amount) / (ev[i].kind == static_cast<u8>(HitKind::Crit) ? kCritMultiplier : 1.0);
+        return amount;
+    };
+
+    CHECK(act(net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    become(14, {"fighter_might"}, "execute");
+    CHECK(knowsNow("hamstring"));
+    const net::NetId dummy = h.server->spawnCreature("training_dummy", f.position() + glm::vec3(0.0f, 0.3f, -2.0f), 3.14159f);
+    REQUIRE(dummy != 0);
+    f.setYaw(0.0f);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return f.knows(dummy); }));
+    settle(1.0);
+    sim::Combatant* dc = h.server->combatantOf(dummy);
+    REQUIRE(dc);
+
+    // Sunder splits its armour.
+    castOk("sunder");
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return dc->statuses.has("sundered"); }));
+
+    // Execute: three times as hard below 30% health.
+    settle(1.1);
+    size_t mark = f.combatEvents().size();
+    castOk("execute");
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return lastHit(dummy, "execute", mark) > 0.0; }));
+    const double full = lastHit(dummy, "execute", mark);
+    settle(10.1);
+    dc->vitals.health = dc->vitals.maxHealth * 0.2;
+    mark = f.combatEvents().size();
+    castOk("execute");
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return lastHit(dummy, "execute", mark) > 0.0; }));
+    INFO("full " << full << ", low " << lastHit(dummy, "execute", mark));
+    CHECK(lastHit(dummy, "execute", mark) / full == doctest::Approx(3.0).epsilon(0.02));
+
+    // A Ranger's Hunter's Mark: everyone's blows land 15% harder.
+    become(24, {"fighter_nature", "ranger"}, "hunters_mark");
+    CHECK(knowsNow("aimed_shot"));
+    CHECK(knowsNow("barkskin"));
+    CHECK_FALSE(knowsNow("execute"));
+    settle(1.1);
+    mark = f.combatEvents().size();
+    castOk("strike");
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return lastHit(dummy, "strike", mark) > 0.0; }));
+    const double plain = lastHit(dummy, "strike", mark);
+    settle(1.1);
+    castOk("hunters_mark", dummy);
+    REQUIRE(h.pumpUntil(1.0, [&]
+    { return dc->statuses.has("marked"); }));
+    settle(1.1);
+    mark = f.combatEvents().size();
+    castOk("strike");
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return lastHit(dummy, "strike", mark) > 0.0; }));
+    INFO("plain " << plain << ", marked " << lastHit(dummy, "strike", mark));
+    CHECK(lastHit(dummy, "strike", mark) / plain == doctest::Approx(1.15).epsilon(0.02));
+
+    // A Paladin lays on hands (on itself, with nobody pointed at) and passes Judgement at 28.
+    become(28, {"fighter_discipline", "paladin"}, "judgement");
+    sim::Combatant* fc = h.server->combatantOf(fid);
+    REQUIRE(fc);
+    settle(1.1);
+    fc->vitals.health = fc->vitals.maxHealth * 0.3;
+    const double low = fc->vitals.health;
+    const u32 seq = f.sendCast("lay_on_hands", eyeOf(f), {0, 1, 0}); // at the sky: nobody
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return castEvent(f, seq, net::CastPhase::Complete) || castEvent(f, seq, net::CastPhase::Rejected); }));
+    CHECK(fc->vitals.health > low + 50.0);
+    settle(1.1);
+    castOk("judgement");
+    CHECK(h.pumpUntil(1.0, [&]
+    { return dc->statuses.has("stunned"); }));
+
+    // A Monk's Flurry lands three blows.
+    become(28, {"fighter_discipline", "monk"}, "flurry");
+    settle(1.6);
+    mark = f.combatEvents().size();
+    castOk("flurry");
+    CHECK(h.pumpUntil(2.5, [&]
+    {
+        size_t n = 0;
+        const auto& ev = f.combatEvents();
+        for (size_t i = mark; i < ev.size(); ++i)
+            if (ev[i].source == fid && ev[i].target == dummy && ev[i].what == ItemDatabase::hashId("flurry")) ++n;
+        return n >= 3;
+    }));
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
+}

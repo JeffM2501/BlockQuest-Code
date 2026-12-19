@@ -32,8 +32,8 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md); the Rogue's Paths come
 | Rogue (stamina) | (milestone 7) | |
 
 \* Shared kits: the three Paladins add `paladin_core`, the Ranger `ranger_core` (more Rangers come
-with the Rogue). Many of the new entries have no abilities of their own yet: milestones 4-7 add
-them.
+with the Rogue). The Fighter's line is complete ([below](#the-fighter)); the Mage's, Healer's and
+Rogue's entries get their abilities in milestones 5-7.
 
 Level cap 30. XP comes from kills (creature `xp`); levels heal you. Each class grants abilities at
 set levels; every character also knows the weapon basics **Strike** (melee; fists work),
@@ -53,6 +53,45 @@ database ([PERSISTENCE.md](PERSISTENCE.md); ADR-0018 for what a character holds,
 for the database). Dev servers (`--dev-commands`) allow
 changing class and specialization, setting the level and resetting; `--start-level N` sets new
 characters' level.
+
+## The Fighter
+
+Stage 14 milestone 4. Stamina; sword and shield, or fists, or a bow for the Ranger. Abilities in
+`assets/data/abilities/fighter.json`, the shared cores' in `kits.json`:
+
+| Level | Line | Ability | What it does |
+|---|---|---|---|
+| 1 | Fighter | Cleave | a wide melee sweep |
+| 2 | | Shield Bash | stuns the enemy in front briefly |
+| 3 | | Hamstring | Hamstrung: half speed for 4 s |
+| 4 | | Charge | rush 8 m and daze what you reach |
+| 6 | | War Cry | 20% more damage for 8 s |
+| 8 | | Endurance | 30 more stamina, cheaper sprinting for 20 s |
+| 10 | Path of Might | Sunder | Sundered: 10% less armour for 10 s, stacking 3 times |
+| 14 | | Execute | three times as hard below 30% health (`scripts/abilities/execute.lua`) |
+| 20, 24 | Mercenary | Whirlwind, Rage | a moving spin; more damage, less armour |
+| 20, 24 | Knight | Taunt, Shield Wall | forces an enemy onto you; half damage for 6 s |
+| 10 | Path of Discipline | Riposte | parry for 1.5 s, striking back |
+| 14 | | Lunge | dart forward, leaving a bleed |
+| 20, 24 | Monk | Flurry, Inner Calm | three blows in 1.5 s (stand still); 20% less damage and a heal over 10 s |
+| 20, 24 | Paladin (core) | Lay on Hands, Consecration | a great heal within 6 m, once a minute; holy damage within 4 m |
+| 28 | Paladin (Fighter) | Judgement | a heavy blow that stuns |
+| 10 | Path of Nature | Barkskin | 30% more armour for 12 s |
+| 14 | | Wild Mending | a heal every 2 s for 12 s |
+| 20, 24 | Ranger (core) | Aimed Shot, Hunter's Mark | a 1.5 s bow shot at 1.6× coefficient; the target takes 15% more from everyone for 15 s |
+| 28 | Ranger (Fighter) | Pinning Shot | a bow shot that roots for 2 s |
+
+**Shared cores:** a shared specialization's two core abilities come from its kit at 20 and 24;
+its base class adds a third at 28. Lay on Hands, Consecration and Hunter's Mark cost no stamina or
+mana, so they fit every class that shares them; Aimed Shot costs stamina (Fighters and Rogues). The
+Healer's Divine Paladin still has its own two at 20 and 24 from milestone 1 as well; milestone 6
+sorts that out.
+
+**Talent trees** (`talents.json`): Path of Might has Brawn, Iron and Fury (milestone 2). Path of
+Discipline has Blade (crit, Lunge, attack speed), Poise (sprinting, Riposte, stamina, the Monk's
+Flurry and Inner Calm) and Oath (health, armour, healing, the Paladin's Lay on Hands and
+Judgement). Path of Nature has Oak (armour, health, Barkskin, Wild Mending), Hunt (crit, the
+Ranger's Aimed Shot and Hunter's Mark, Shoot) and Trail (climbing, sprinting, Hamstring, stamina).
 
 ## The Rogue
 
@@ -112,8 +151,8 @@ character's tier 2 class (its Path, House or School), in `assets/data/classes/ta
 - **Saving:** talents are saved (`characters.talents`, schema v17). At login, a set that no longer
   fits (the tree changed, too many points for the level) is emptied: the points come back. A Dev
   change of tier 2, a new class or a Dev level drop does the same.
-- **Shipped trees:** Path of Might (the Fighter) has Brawn, Iron and Fury, five talents each. The
-  other trees come with their classes' milestones.
+- **Shipped trees:** the Fighter's three Paths, three branches of five talents each
+  ([The Fighter](#the-fighter)). The other trees come with their classes' milestones.
 
 **Resets at the Guildmaster:** "I'd like to rethink my training" (the dialogue's `respec` action)
 opens the Talents tab with three resets while you stay within 8 m (Dev servers: anywhere):
