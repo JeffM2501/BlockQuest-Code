@@ -136,9 +136,10 @@ struct Builder
     // fade with depth). Water reaching the top of the padded volume is assumed to go on up.
     u32 wetCode(glm::ivec3 nb) const
     {
-        if (!liquidAt(nb)) return 0;
+        const Voxel nv = in.at(nb.x, nb.y, nb.z);
+        if (!reg.liquid(nv) || reg.emissive(nv.material())) return 0;
         i32 y = nb.y;
-        while (y < kChunkSize && liquidAt({nb.x, y + 1, nb.z})) ++y;
+        while (y < kChunkSize && in.at(nb.x, y + 1, nb.z).material() == nv.material()) ++y;
         const bool beyond = y == kChunkSize;
         const float surface = static_cast<float>(y) + (beyond ? 1.0f : water::topMetres(in.at(nb.x, y, nb.z), false));
         if (surface <= 0.0f) return 0;
@@ -473,33 +474,39 @@ struct Builder
         }
     }
 
-    // ---- liquids: surfaces against air and see-through blocks, steps down to lower water -------
-    bool liquidAt(glm::ivec3 p) const { return reg.liquid(in.at(p.x, p.y, p.z)); }
+    // ---- liquids: surfaces against air and see-through blocks, steps down to lower liquid ------
+    bool sameLiquid(glm::ivec3 p, MaterialId mat) const
+    {
+        const Voxel v = in.at(p.x, p.y, p.z);
+        return !v.isEmpty() && v.material() == mat;
+    }
     bool hidesWater(glm::ivec3 p) const
     {
         const Voxel v = in.at(p.x, p.y, p.z);
         return !v.isEmpty() && reg.opaqueCube(v.material()) && shapeGeom(v).isFullCube();
     }
     // The surface's corner heights in 1/8 m (index x + 2 * z); a sloped source's low corners dip
-    // to -1/8, level with the water a block down.
-    std::array<int, 4> waterCorners(glm::ivec3 p) const
+    // to -1/8, level with the liquid a block down.
+    std::array<int, 4> waterCorners(glm::ivec3 p, MaterialId mat) const
     {
         const glm::ivec3 up = p + glm::ivec3(0, 1, 0);
-        return water::cornerEighths(in.at(p.x, p.y, p.z), liquidAt(up), in.at(up.x, up.y, up.z));
+        return water::cornerEighths(in.at(p.x, p.y, p.z), sameLiquid(up, mat), in.at(up.x, up.y, up.z));
     }
 
     void liquid(glm::ivec3 c, MaterialId mat)
     {
         m_water = true;
+        const size_t before = out.waterIndices.size();
         const glm::ivec3 base = c * 8;
-        const std::array<int, 4> top = waterCorners(c);
+        const std::array<int, 4> top = waterCorners(c, mat);
         // A vertex at a corner's height (the bottom chunk's dips stop at its floor).
         auto at = [&](int x, int z, int h)
         { return base + glm::ivec3(x, base.y + h < 0 ? -base.y : h, z); };
         const int skyv = sky(c);
         int ao[4] = {3, 3, 3, 3};
         const glm::ivec3 up = c + glm::ivec3(0, 1, 0);
-        if (!liquidAt(up) && !hidesWater(up))
+        const bool topOpen = !sameLiquid(up, mat) && !hidesWater(up);
+        if (topOpen)
         {
             if (top[0] == top[1] && top[1] == top[2] && top[2] == top[3])
             {
@@ -535,10 +542,10 @@ struct Builder
         {
             const glm::ivec3 nb = c + s.dir;
             int loA = 0, loB = 0;
-            if (liquidAt(nb))
+            if (sameLiquid(nb, mat))
             {
-                // A step down to lower water shows its face; level or higher shows nothing.
-                const std::array<int, 4> n = waterCorners(nb);
+                // A step down to lower liquid shows its face; level or higher shows nothing.
+                const std::array<int, 4> n = waterCorners(nb, mat);
                 loA = std::max(0, n[static_cast<size_t>(s.ja)]);
                 loB = std::max(0, n[static_cast<size_t>(s.jb)]);
             }
@@ -566,12 +573,19 @@ struct Builder
             }
         }
         const glm::ivec3 down = c + glm::ivec3(0, -1, 0);
-        if (!liquidAt(down) && !hidesWater(down))
+        if (!sameLiquid(down, mat) && !hidesWater(down))
         {
             glm::ivec3 p[4] = {base, base + glm::ivec3(8, 0, 0), base + glm::ivec3(8, 0, 8), base + glm::ivec3(0, 0, 8)};
             quad(p, ao, static_cast<int>(Face::NegY), skyv, mat);
         }
         m_water = false;
+        if (reg.emissive(mat) && out.waterIndices.size() > before)
+        {
+            const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                static_cast<float>(in.coord.z * kChunkSize));
+            const float lightY = topOpen ? water::topMetres(in.at(c.x, c.y, c.z), false) + 0.25f : 0.5f;
+            out.lights.push_back({origin + glm::vec3(c) + glm::vec3(0.5f, lightY, 0.5f), mat});
+        }
     }
 
     // ---- gather nodes with a model: note the faces open to the air ----------------------------
@@ -633,16 +647,20 @@ struct Builder
                 {
                     const Voxel v = in.at(x, y, z);
                     if (v.isEmpty()) continue;
+                    const BlockRender r = reg.render(v.material());
                     if (reg.hasParticles(v.material()))
                     {
-                        const BlockDef& def = reg.def(v.material());
-                        const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
-                            static_cast<float>(in.coord.z * kChunkSize));
-                        const glm::vec3 pos = origin + glm::vec3(static_cast<float>(x) + 0.5f + def.particles->offset[0],
-                            static_cast<float>(y) + def.particles->offset[1], static_cast<float>(z) + 0.5f + def.particles->offset[2]);
-                        out.particles.push_back({pos, v.material()});
+                        const bool buriedLiquid = r == BlockRender::Liquid && (sameLiquid({x, y + 1, z}, v.material()) || hidesWater({x, y + 1, z}));
+                        if (!buriedLiquid)
+                        {
+                            const BlockDef& def = reg.def(v.material());
+                            const glm::vec3 origin(static_cast<float>(in.coord.x * kChunkSize), static_cast<float>(in.coord.y * kChunkSize),
+                                static_cast<float>(in.coord.z * kChunkSize));
+                            const float yOff = r == BlockRender::Liquid ? water::topMetres(v, false) : def.particles->offset[1];
+                            const glm::vec3 pos = origin + glm::vec3(static_cast<float>(x) + 0.5f + def.particles->offset[0], static_cast<float>(y) + yOff, static_cast<float>(z) + 0.5f + def.particles->offset[2]);
+                            out.particles.push_back({pos, v.material()});
+                        }
                     }
-                    const BlockRender r = reg.render(v.material());
                     if (r == BlockRender::Post)
                     {
                         post({x, y, z}, v.material());

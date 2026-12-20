@@ -4,6 +4,7 @@
 // events, onion skins, a layered preview over another clip and the nodes a model lacks.
 #include "EditorTool.h"
 #include "GltfImport.h"
+#include "QuadViewport.h"
 
 #include "bq/edit/AnimDocument.h"
 #include "bq/model/ModelDraw.h"
@@ -36,6 +37,8 @@ public:
     void drawViewport(EditorContext& ctx) override;
     void buildScene(EditorContext& ctx, client::FrameView& view) override;
     bool focusBounds(glm::vec3& lo, glm::vec3& hi) const override;
+    bool handlesCamera() const override { return m_quad.enabled; }
+    void frameCamera(client::ViewCamera& cam) override { m_quad.frame(*this, cam); }
     void applyOptions(const CommandLine& cli) override; // --time T (seconds), --select NODE, --curves, --onion
 
     // The model the clip plays on (headless callers and the self-test set it directly).
@@ -75,6 +78,8 @@ private:
     bool isSelected(size_t track, float t) const;
     void dropMissingSelection();
 
+    void drawViewportToolbar(EditorContext& ctx);
+    void drawViewportScene(EditorContext& ctx, const std::vector<glm::mat4>& mats, int gizmoId);
     void drawClipPanel(EditorContext& ctx);
     void drawKeyPanel(EditorContext& ctx);
     void drawEventsPanel(EditorContext& ctx);
@@ -87,6 +92,7 @@ private:
     std::filesystem::path m_assetsRoot;
     model::ModelDrawList m_draw;
     GltfImporter m_import;
+    QuadViewport m_quad;
 
     // Timeline view.
     bool m_curves = false;

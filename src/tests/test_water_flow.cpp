@@ -161,3 +161,54 @@ TEST_CASE_FIXTURE(FlowWorld, "water flow: the per-tick budget holds and unloaded
     CHECK(level(2, 1, 0) == 2);
     CHECK(level(3, 1, 0) == -1); // its column isn't loaded
 }
+
+TEST_CASE_FIXTURE(FlowWorld, "lava flow: spreads with a smaller range (2 cells) than water and drains cleanly")
+{
+    const MaterialId lavaId = *tw.blocks.find("lava");
+    const Voxel lavaSource = Voxel::make(lavaId);
+    CHECK(tw.blocks.flowRange(lavaId) == 2);
+    CHECK(tw.blocks.flowRange(*tw.blocks.find("water")) == 3);
+
+    for (int z = -6; z <= 6; ++z)
+        for (int x = -6; x <= 10; ++x) put(x, 0, z, stone());
+    for (int z = -3; z <= 3; ++z)
+    {
+        for (int x = -3; x <= 0; ++x) put(x, 1, z, lavaSource);
+        put(1, 1, z, stone());
+    }
+
+    // Open the wall: lava spills 2 cells sideways (levels 1 and 2), stopping short of cell 3.
+    edit(1, 1, 0, Voxel::air());
+    settle();
+    CHECK(at(1, 1, 0).material() == lavaId);
+    CHECK(level(1, 1, 0) == 1);
+    CHECK(at(2, 1, 0).material() == lavaId);
+    CHECK(level(2, 1, 0) == 2);
+    CHECK(level(3, 1, 0) == -1); // shorter range than water
+    CHECK(level(2, 1, 1) == -1); // water reaches (2, 1, +-1) at level 3; lava stops at level 2
+    CHECK(level(2, 1, -1) == -1);
+
+    // Close the wall: the lava spill drains away completely.
+    edit(1, 1, 0, stone());
+    settle();
+    for (int z = -6; z <= 6; ++z)
+        for (int x = 1; x <= 10; ++x) CHECK(level(x, 1, z) == -1);
+    CHECK(at(0, 1, 0) == lavaSource);
+
+    // Falling lava drops straight down and spreads 2 cells where it lands.
+    put(7, 5, 0, stone());
+    edit(7, 4, 0, lavaSource);
+    settle();
+    for (int y = 1; y <= 3; ++y) CHECK(level(7, y, 0) == 1);
+    CHECK(level(8, 2, 0) == -1); // no mid-air sheets
+    CHECK(level(8, 1, 0) == 1);
+    CHECK(level(9, 1, 0) == 2);
+    CHECK(level(8, 1, 1) == 2);  // diagonal fan at Manhattan distance 2
+    CHECK(level(8, 1, -1) == 2);
+    CHECK(level(9, 1, 1) == -1);
+    CHECK(level(10, 1, 0) == -1);
+    edit(7, 4, 0, Voxel::air());
+    settle();
+    for (int y = 1; y <= 4; ++y)
+        for (int x = 4; x <= 10; ++x) CHECK(level(x, y, 0) == -1);
+}

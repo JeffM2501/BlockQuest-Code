@@ -98,8 +98,8 @@ const char* markerName(StampMarkerType t)
         case StampMarkerType::LootChest: return "loot_chest";
         case StampMarkerType::NpcAnchor: return "npc_anchor";
         case StampMarkerType::CraftingStation: return "crafting_station";
-        case StampMarkerType::DungeonPortal: return "dungeon_portal";
         case StampMarkerType::Custom: return "custom";
+        case StampMarkerType::Interactive: return "interactive";
     }
     return "?";
 }
@@ -1074,10 +1074,20 @@ FrameView ClientApp::buildFrameView(float time)
             if (eye.y - static_cast<float>(c.y) < water::surfaceMetres(w, waterAbove, eye.x - static_cast<float>(c.x), eye.z - static_cast<float>(c.z)))
             {
                 v.underwater = true;
-                const glm::vec3 deep = glm::vec3(0.05f, 0.18f, 0.28f) * (0.25f + 0.75f * day);
-                v.horizon = v.zenith = deep;
-                v.fogStart = -18.0f; // the fog is quadratic: starting behind the eye tints even the nearest things
-                v.fogEnd = 12.0f;
+                const BlockDef& ldef = m_content.blockRegistry.def(w.material());
+                if (ldef.light)
+                {
+                    v.horizon = v.zenith = glm::vec3(ldef.light->color[0], ldef.light->color[1] * 0.45f, ldef.light->color[2] * 0.25f);
+                    v.fogStart = -8.0f;
+                    v.fogEnd = 4.5f;
+                }
+                else
+                {
+                    const glm::vec3 deep = glm::vec3(0.05f, 0.18f, 0.28f) * (0.25f + 0.75f * day);
+                    v.horizon = v.zenith = deep;
+                    v.fogStart = -18.0f; // the fog is quadratic: starting behind the eye tints even the nearest things
+                    v.fogEnd = 12.0f;
+                }
             }
         }
     }
@@ -1305,6 +1315,13 @@ void ClientApp::drawDebugWindow(float frameMs)
             {
                 for (const auto& m : nearest->markers())
                     ImGui::BulletText("%s '%s' at %d, %d, %d", markerName(m.type), m.tag.c_str(), m.pos.x, m.pos.y, m.pos.z);
+                ImGui::TreePop();
+            }
+            if (!nearest->stamp->meta.zones.empty() && ImGui::TreeNode("Zones"))
+            {
+                for (const auto& z : nearest->zones())
+                    ImGui::BulletText("%.*s '%s' [%d,%d,%d]..[%d,%d,%d]", static_cast<int>(stampZoneTypeName(z.type).size()),
+                        stampZoneTypeName(z.type).data(), z.tag.c_str(), z.min.x, z.min.y, z.min.z, z.max.x, z.max.y, z.max.z);
                 ImGui::TreePop();
             }
         }

@@ -303,7 +303,23 @@ TEST_CASE("Guides: stamp markers, clip names, sockets and data folders match the
             CHECK_MESSAGE(t, "the marker table lists '" << codes[0] << "', which isn't a marker type");
             if (t) covered.insert(*t);
         }
-        CHECK(covered.size() == 7); // MobSpawn .. Interactive
+        CHECK(covered.size() == 6); // MobSpawn .. Interactive
+    }
+
+    SUBCASE("every zone type has a row in the Art Guide, and every row is a zone type")
+    {
+        std::set<StampZoneType> covered;
+        const auto rows = tableRows(section(w.art, "## 3."), "| Zone |");
+        REQUIRE_FALSE(rows.empty());
+        for (const auto& row : rows)
+        {
+            const auto codes = firstCellCodes(row);
+            REQUIRE(codes.size() == 1);
+            const auto t = stampZoneTypeFromString(codes[0]);
+            CHECK_MESSAGE(t, "the zone table lists '" << codes[0] << "', which isn't a zone type");
+            if (t) covered.insert(*t);
+        }
+        CHECK(covered.size() == 3); // DungeonEntry, DungeonExit, Custom
     }
 
     SUBCASE("the clip table lists exactly the clip roles the game plays")

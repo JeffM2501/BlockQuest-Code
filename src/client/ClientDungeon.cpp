@@ -94,7 +94,7 @@ bool ClientApp::handleDungeonMessage(net::MessageType type, const net::Packet& p
             {
                 const bool wasCleared = g.encounter && g.encounter->cleared;
                 g.encounter = *m;
-                if (m->cleared && !wasCleared) toast(g.realmName + " cleared! An exit portal opened where the boss fell.");
+                if (m->cleared && !wasCleared) toast(g.realmName + " cleared! The exit area is now open.");
             }
             return true;
         case net::MessageType::CreatureYell:

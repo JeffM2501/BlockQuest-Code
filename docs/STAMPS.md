@@ -67,7 +67,7 @@ the sentinel voxel `kStampKeepVoxel` (material 4095, shape Empty).
 ### Markers
 
 Markers are gameplay anchors: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`,
-`dungeon_portal`, `custom`, `interactive` (Stage 5). `pos` is a local voxel inside `size`. Placed
+`custom`, `interactive` (Stage 5). `pos` is a local voxel inside `size`. Placed
 markers are transformed (rotated + translated) to world positions with `PlacedStamp::markers()`.
 Stage 1 lists them in the client's F3 Debug window ("Points of interest → Markers"). Since Stage 6A an
 `npc_anchor` whose `tag` is a vendor id (`assets/data/vendors`) gets that merchant standing on it
@@ -80,9 +80,15 @@ What the markers do:
 | `mob_spawn` | Stage 5: its `tag` names a spawn table (`assets/data/spawns`). The POI's creatures form one aggro group (AI_AND_NAVIGATION.md) |
 | `loot_chest` | becomes a chest block (Stage 3) |
 | `crafting_station` | a tag naming a station block places it (Stage 3) |
-| `dungeon_portal` | Stage 5: its `tag` is a dungeon id. Standing there joins the portal's group (DUNGEONS.md) |
 | `interactive` | Stage 5: levers and similar props scripts find by tag (`bq.markers`). A `lever…` tag places a lever in dungeon rooms |
-| `custom` | free-form tags for scripts (dungeon rooms: `spawn`, `pillar_N`, `reward`, `exit`) |
+| `custom` | free-form tags for scripts (`return` on dungeon entrances; dungeon rooms: `spawn`, `pillar_N`, `reward`) |
+
+### Zones
+
+Zones (`zones[]`) are 3D voxel volumes `{ "type", "min": [x, y, z], "max": [x, y, z], "tag" }` (inclusive local voxel bounds inside `size`), transformed into world space with `PlacedStamp::zones()`:
+- `dungeon_entry`: `tag` names a dungeon id. Standing inside the waiting room joins the entry group countdown (DUNGEONS.md).
+- `dungeon_exit`: inside a `dungeon_room`. Active immediately when `tag` is empty, or once the boss is defeated when `tag` is `"cleared"`; standing inside runs a per-player exit countdown.
+- `custom`: free-form named volume.
 
 **Dungeon rooms.** Stamps with `"type": "dungeon_room"` and a `room` object (role, doorways) live in
 `assets/stamps/dungeon/`. They are never placed in the overworld and don't count toward the
@@ -164,7 +170,7 @@ between their bands. The 44 shipped parts live in `assets/stamps/towns/` and are
 | `ruined_tower` | ruin | mossy walls of uneven height, partial broken tops, an interior ramp stair onto the wall walk, torches |
 | `shrine` | shrine | stepped platform of 50% slabs, ramp ring with outer corners, torch circle, glowing crystal |
 | `outpost` | outpost | plank house with a thatch hip roof (ramps + outer corners), lantern, sunken fire pit lined with ramps + inner corners |
-| `crypt_entrance` (Stage 5) | dungeon_entrance | ruined mausoleum with a broken slab roof, a portal frame and the crypt portal, skeletons guarding it |
+| `crypt_entrance` (Stage 5) | dungeon_entrance | ruined mausoleum with a broken slab roof, a vestibule guarded by skeletons and an inner waiting chamber (`dungeon_entry` zone) into the crypt |
 | `wolf_den` (Stage 8) | camp | the guides' worked example: a slate and stone mound in forests, ramps rounding its top, a 3 × 2 entrance, wolves and a chest inside |
 
 ## Viewing them

@@ -37,7 +37,8 @@ inline const char* kTestBlocksJson = R"({"blocks":[
   {"id":8,"name":"torch","solid":false,"render":"post","light":{"radius":8}},
   {"id":9,"name":"water","render":"liquid"},
   {"id":10,"name":"sand"},
-  {"id":11,"name":"gravel"}
+  {"id":11,"name":"gravel"},
+  {"id":12,"name":"lava","render":"liquid","flow_range":2,"contact_damage":30,"light":{"radius":12}}
 ]})";
 
 // 7 x 4 x 5 hut: floor, walls with a doorway, a ramp roof and a torch. Anchor sits on the floor.

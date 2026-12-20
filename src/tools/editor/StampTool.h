@@ -20,7 +20,7 @@
 namespace bq::editor
 {
 
-enum class StampMode : u8 { Place, Erase, Paint, Pick, Select, Marker, Door, Anchor, Decor, Vfx };
+enum class StampMode : u8 { Place, Erase, Paint, Pick, Select, Marker, Zone, Door, Anchor, Decor, Vfx };
 enum class StampBrush : u8 { Voxel, Line, Box, HollowBox, Flood };
 enum class StampInk : u8 { Block, Air, Keep }; // what Place puts down
 
@@ -84,6 +84,7 @@ private:
     void drawSelectedBlock(EditorContext& ctx);
     void drawSettings(EditorContext& ctx);
     void drawMarkers(EditorContext& ctx);
+    void drawZones(EditorContext& ctx);
     void drawDecorAndVfx(EditorContext& ctx);
     void drawDecorGizmoBar(EditorContext& ctx, float topY);
     int pickDecoration(const client::Ray& ray, std::span<const glm::mat4> decMats, glm::vec3* hitPos = nullptr) const;
@@ -121,6 +122,9 @@ public:
     int markerType = 0;
     char markerTag[64] = {};
     int selectedMarker = -1;
+    int zoneType = 0;
+    char zoneTag[64] = {};
+    int selectedZone = -1;
     int selectedDecor = -1;
     int selectedCollider = -1;
     int selectedVfx = -1;

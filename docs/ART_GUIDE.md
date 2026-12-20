@@ -219,9 +219,18 @@ stamp, then join a local server there:
 | `loot_chest` | — | becomes a chest |
 | `npc_anchor` | a vendor id, or an NPC creature id | that merchant stands there; an NPC creature (a town guard, a priest) just stands there |
 | `crafting_station` | a station block name | places the station |
-| `dungeon_portal` | a dungeon id | the portal into that dungeon |
 | `interactive` | e.g. `lever…` | levers and props that scripts find by tag |
-| `custom` | free | for scripts (dungeon rooms use `spawn`, `pillar_N`, `reward`, `exit`) |
+| `custom` | free | for scripts (`return` outside a dungeon waiting room; dungeon rooms use `spawn`, `pillar_N`, `reward`) |
+
+### Zones
+
+Use **Zone** mode (`Z`) or the **Zones** panel to define 3D trigger volumes (`min`..`max` voxel cells):
+
+| Zone | Tag | In game |
+|---|---|---|
+| `dungeon_entry` | a dungeon id | an architectural waiting room in an overworld stamp where players gather to enter an instance |
+| `dungeon_exit` | empty, or `cleared` | an exit waiting area inside a dungeon room (`cleared` activates once the boss dies) |
+| `custom` | free | named volume for scripts |
 
 ### How the game places stamps
 

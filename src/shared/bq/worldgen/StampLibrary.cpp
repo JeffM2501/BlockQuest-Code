@@ -260,6 +260,13 @@ StampLoadResult loadStamp(std::string_view jsonText, const BlockRegistry& blocks
                 res.error = stamp.meta.id + ": marker outside the stamp bounds";
                 return res;
             }
+    for (const auto& z : stamp.meta.zones)
+        for (int a = 0; a < 3; ++a)
+            if (z.min[a] < 0 || z.max[a] >= stamp.meta.size[a] || z.min[a] > z.max[a])
+            {
+                res.error = stamp.meta.id + ": zone outside the stamp bounds";
+                return res;
+            }
     res.stamp = std::move(stamp);
     return res;
 }

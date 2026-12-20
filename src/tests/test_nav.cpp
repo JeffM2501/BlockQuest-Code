@@ -290,3 +290,35 @@ TEST_CASE_FIXTURE(NavFixture, "nav: deep water isn't a floor; shallow water is, 
     const auto wade = nav.findPath(at(2, 1, 10), at(16, 1, 10));
     CHECK(wade.found);
 }
+
+TEST_CASE_FIXTURE(NavFixture, "nav: deep lava blocks paths; shallow lava is avoided when dry ground goes around")
+{
+    const MaterialId lavaId = *tw.blocks.find("lava");
+    const Voxel deepLava = Voxel::make(lavaId);
+    const Voxel shallowLava = Voxel::make(lavaId, VoxelShape::Partial, HeightLevel::Half); // level 2: 0.375 m
+    plane(0, 0, 20, 20);
+
+    // Deep lava trench: impassable.
+    for (i32 z = 0; z <= 20; ++z)
+    {
+        src.grid.set(10, 0, z, deepLava);
+        src.grid.set(10, -1, z, stone());
+    }
+    CHECK(nav.floors(10, 10).empty());
+    CHECK_FALSE(nav.findPath(at(2, 1, 10), at(18, 1, 10)).found);
+
+    // Restore flat floor, put a small 2x3 shallow lava puddle across the direct line at z = 9..11.
+    for (i32 z = 0; z <= 20; ++z) src.grid.set(10, 0, z, stone());
+    for (i32 z = 9; z <= 11; ++z)
+        for (i32 x = 9; x <= 10; ++x) src.grid.set(x, 1, z, shallowLava);
+    ++src.version;
+    nav.clear();
+    CHECK_FALSE(nav.walkableLine(at(5, 1, 10), at(15, 1, 10)));
+    const auto detour = nav.findPath(at(5, 1, 10), at(15, 1, 10));
+    REQUIRE(detour.found);
+    // Detour goes around z < 9 or z > 11 instead of walking straight through z = 10.
+    bool wentAround = false;
+    for (const auto& pt : detour.points)
+        if (pt.z < 9.0f || pt.z > 12.0f) wentAround = true;
+    CHECK(wentAround);
+}

@@ -27,14 +27,30 @@ inline constexpr u16 kStampFormatVersion = 1;
 inline constexpr Voxel kStampKeepVoxel{0xFFFu};
 
 // Interactive (Stage 5): a lever, door or plate that scripts find by tag (bq.findMarker).
-enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, DungeonPortal, Custom, Interactive };
+enum class StampMarkerType : u8 { MobSpawn, LootChest, NpcAnchor, CraftingStation, Custom, Interactive };
 
 struct StampMarker
 {
     StampMarkerType type = StampMarkerType::Custom;
     glm::ivec3 pos{0};     // local voxel coords
-    std::string tag;       // e.g. spawner table id, chest loot table, portal target
+    std::string tag;       // e.g. spawner table id, chest loot table
 };
+
+// Trigger / gameplay volume inside a stamp (e.g. dungeon entry and exit waiting rooms).
+enum class StampZoneType : u8 { DungeonEntry, DungeonExit, Custom };
+
+struct StampZone
+{
+    StampZoneType type = StampZoneType::Custom;
+    glm::ivec3 min{0};     // inclusive local voxel coords
+    glm::ivec3 max{0};     // inclusive local voxel coords (min <= max)
+    std::string tag;       // dungeon_entry: dungeon id; dungeon_exit: "" (always) or "cleared" (after boss kill)
+
+    friend bool operator==(const StampZone&, const StampZone&) = default;
+};
+
+std::string_view stampZoneTypeName(StampZoneType t);
+std::optional<StampZoneType> stampZoneTypeFromString(std::string_view s);
 
 // Optional dynamic point light carried by a stamp decoration (candles, braziers, sconces).
 struct StampLight
@@ -154,6 +170,7 @@ struct StampMeta
     StampBlendRules blend;
     StampPlacementRules placement;
     std::vector<StampMarker> markers;
+    std::vector<StampZone> zones;
     std::vector<StampDecoration> decorations;
     std::vector<StampVfx> vfx;
     std::optional<RoomInfo> room; // dungeon rooms only

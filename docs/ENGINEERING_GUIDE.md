@@ -428,6 +428,8 @@ For a boss with phases, adds and telegraphed attacks, read
 | `particles` | `{effect, offset [x,y,z]}` or string | `[0, 0.5, 0]` | looping particle effect (`assets/vfx/*.json`) at cell floor centre + `offset` |
 | `replaceable` | bool | `false` | decoration: raycasts pass through, props replace it; must not be `solid` |
 | `climbable` | bool | `false` | players can climb its sides for stamina ([CLIMBING.md](CLIMBING.md)); must be `solid` |
+| `flow_range` | 0..3 | `3` | `liquid` blocks: how many cells flowing liquid spreads horizontally from its feed (water 3, lava 2) |
+| `contact_damage` | ≥ 0 | `0` | exact environmental damage per second dealt to players and mobs touching the block |
 | `gather` | object | none | a gatherable node (below) |
 | `loot` | `{table, opened, refill_seconds = 600}` | none | a chest: E rolls `table` (a loot table id) and the block becomes `opened` |
 
@@ -1055,14 +1057,14 @@ To place a merchant, put an `npc_anchor` marker in a stamp with the vendor's id 
 | `id`, `name`, `level`, `max_players` | |
 | `rooms` `{min, max}`, `treasure_rooms` | rooms in a layout, the entrance, boss and treasure included |
 | `pool` | room stamp ids per role |
-| `wall_block`, `chest_block`, `portal_block`, `barrier_block` | the blocks used for walls, chests, portals and the boss seal |
+| `wall_block`, `chest_block`, `barrier_block` | the blocks used for walls, chests and the boss seal |
 | `boss` | the creature whose death clears it |
 | `rewards` | loot tables every player rolls when the boss dies |
 | `script` | dungeon hooks ([4.4](#44-hook-modules)) |
 
-- **Rooms** are stamps of type `dungeon_room` ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps)).
-- **The entrance** is an overworld stamp with a `dungeon_portal` marker tagged with the dungeon id.
-- **Testing:** `--dungeon-portal crypt` puts a portal at spawn. The client's `--dungeon <room>`
+- **Rooms** are stamps of type `dungeon_room` ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps)). Entrance rooms define a `dungeon_exit` zone; boss rooms can define a `dungeon_exit` zone tagged `"cleared"`.
+- **The entrance** is an overworld stamp with a `dungeon_entry` zone tagged with the dungeon id.
+- **Testing:** `--dungeon-portal crypt` puts a stone waiting room near spawn. The client's `--dungeon <room>`
   walks a layout offline.
 - **Layouts and encounters:** [DUNGEONS.md](DUNGEONS.md).
 

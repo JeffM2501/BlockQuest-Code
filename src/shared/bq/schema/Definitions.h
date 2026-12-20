@@ -335,6 +335,8 @@ struct BlockDef
     std::array<std::string, kTextureFaces> faceTextures;
     bool replaceable = false;    // decoration (grass, flowers): raycasts pass through, props replace it
     bool climbable = false;      // players can climb its side faces for stamina (docs/CLIMBING.md); solid only
+    int flowRange = 3;           // render "liquid": max horizontal cells flowing liquid spreads from its feed (0..3)
+    float contactDamage = 0.0f;  // exact environmental damage per second dealt to players and creatures touching it
     std::optional<GatherDef> gather;
     std::optional<LootSourceDef> loot;
     std::optional<BlockToggle> toggle;

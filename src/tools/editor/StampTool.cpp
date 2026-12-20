@@ -33,12 +33,13 @@ namespace
 constexpr std::array<const char*, 8> kStampTypes = {"camp", "ruin", "shrine", "outpost", "village", "dungeon_entrance", "dungeon_room", "town_part"};
 constexpr std::array<const char*, 5> kRoomRoles = {"entrance", "corridor", "combat", "treasure", "boss"};
 constexpr std::array<const char*, 4> kOrientNames = {"N", "E", "S", "W"};
-constexpr std::array<StampMarkerType, 7> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
-    StampMarkerType::CraftingStation, StampMarkerType::DungeonPortal, StampMarkerType::Interactive, StampMarkerType::Custom};
+constexpr std::array<StampMarkerType, 6> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
+    StampMarkerType::CraftingStation, StampMarkerType::Interactive, StampMarkerType::Custom};
+constexpr std::array<StampZoneType, 3> kZoneTypes = {StampZoneType::DungeonEntry, StampZoneType::DungeonExit, StampZoneType::Custom};
 
 // Merge keys for settings typed or dragged in panels (one undo step per field edit).
 constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
-              kKeyTown = 0x53540006, kKeyMarker = 0x53540100, kKeyDecor = 0x53540200, kKeyVfx = 0x53540300;
+              kKeyTown = 0x53540006, kKeyMarker = 0x53540100, kKeyDecor = 0x53540200, kKeyVfx = 0x53540300, kKeyZone = 0x53540400;
 
 bool isRampShape(VoxelShape s) { return s == VoxelShape::Ramp || s == VoxelShape::InnerCorner || s == VoxelShape::OuterCorner; }
 
@@ -63,6 +64,7 @@ ImU32 modeColor(StampMode m)
         case StampMode::Paint: return IM_COL32(110, 170, 255, 255);
         case StampMode::Pick: return IM_COL32(255, 255, 255, 255);
         case StampMode::Select: return IM_COL32(250, 220, 90, 255);
+        case StampMode::Zone: return IM_COL32(190, 130, 255, 255);
         default: return IM_COL32(120, 220, 255, 255);
     }
 }
@@ -178,7 +180,7 @@ bool containsCaseInsensitive(std::string_view haystack, std::string_view needle)
 {
     if (needle.empty()) return true;
     auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b)
-        { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
     return it != haystack.end();
 }
 
@@ -530,7 +532,8 @@ void StampTool::applyClick(EditorContext& ctx, const edit::StampPick& pick)
         }
         case StampMode::Decor:
         {
-            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+            auto snap = [&](float v)
+            { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
             glm::vec3 p(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y), snap(static_cast<float>(c.z) + 0.5f));
             p = glm::clamp(p, glm::vec3(0.0f), glm::vec3(doc.size()));
             if (ImGui::GetIO().KeyShift && selectedDecor >= 0 && selectedDecor < static_cast<int>(doc.state().meta.decorations.size()))
@@ -551,7 +554,8 @@ void StampTool::applyClick(EditorContext& ctx, const edit::StampPick& pick)
         }
         case StampMode::Vfx:
         {
-            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+            auto snap = [&](float v)
+            { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
             glm::vec3 p(snap(static_cast<float>(c.x) + 0.5f), static_cast<float>(c.y) + 0.5f, snap(static_cast<float>(c.z) + 0.5f));
             p = glm::clamp(p, glm::vec3(0.0f), glm::vec3(doc.size()));
             if (ImGui::GetIO().KeyShift && selectedVfx >= 0 && selectedVfx < static_cast<int>(doc.state().meta.vfx.size()))
@@ -576,6 +580,14 @@ void StampTool::applyClick(EditorContext& ctx, const edit::StampPick& pick)
 
 void StampTool::applyDrag(glm::ivec3 a, glm::ivec3 b)
 {
+    if (mode == StampMode::Zone)
+    {
+        auto [lo, hi] = ordered(a, b);
+        if (lo.y == hi.y) hi.y = std::min(lo.y + 2, std::max(0, doc.size().y - 1));
+        if (doc.addZone({kZoneTypes[static_cast<size_t>(zoneType)], lo, hi, zoneTag}))
+            selectedZone = static_cast<int>(doc.state().meta.zones.size()) - 1;
+        return;
+    }
     if (mode == StampMode::Paint)
     {
         if (inkKind == StampInk::Block) doc.paint(a, b, block);
@@ -651,9 +663,10 @@ void StampTool::shortcuts(EditorContext& ctx)
     }
     if (!io.KeyCtrl && !ImGui::IsMouseDown(ImGuiMouseButton_Right))
     {
-        constexpr std::array<std::pair<ImGuiKey, StampMode>, 10> keys = {{{ImGuiKey_1, StampMode::Place}, {ImGuiKey_2, StampMode::Erase},
+        constexpr std::array<std::pair<ImGuiKey, StampMode>, 11> keys = {{{ImGuiKey_1, StampMode::Place}, {ImGuiKey_2, StampMode::Erase},
             {ImGuiKey_3, StampMode::Paint}, {ImGuiKey_4, StampMode::Pick}, {ImGuiKey_5, StampMode::Select}, {ImGuiKey_6, StampMode::Marker},
-            {ImGuiKey_7, StampMode::Door}, {ImGuiKey_8, StampMode::Anchor}, {ImGuiKey_9, StampMode::Decor}, {ImGuiKey_0, StampMode::Vfx}}};
+            {ImGuiKey_Z, StampMode::Zone}, {ImGuiKey_7, StampMode::Door}, {ImGuiKey_8, StampMode::Anchor}, {ImGuiKey_9, StampMode::Decor},
+            {ImGuiKey_0, StampMode::Vfx}}};
         for (const auto& [k, m] : keys)
             if (ImGui::IsKeyPressed(k, false)) mode = m;
     }
@@ -717,6 +730,20 @@ void StampTool::drawViewport(EditorContext& ctx)
         wireAabb(ctx, p + glm::vec3(0.2f), p + glm::vec3(0.8f), col, sel ? 2.5f : 1.5f);
         label(ctx, p + glm::vec3(0.5f, 1.0f, 0.5f), col, std::format("{} {}", edit::markerTypeName(m.type), m.tag).c_str());
     }
+    for (size_t i = 0; i < s.meta.zones.size(); ++i)
+    {
+        const auto& z = s.meta.zones[i];
+        const bool sel = static_cast<int>(i) == selectedZone;
+        const ImU32 baseCol = z.type == StampZoneType::DungeonEntry ? IM_COL32(190, 130, 255, 230) :
+            z.type == StampZoneType::DungeonExit                    ? IM_COL32(90, 235, 190, 230) :
+                                                                      IM_COL32(240, 200, 100, 220);
+        const ImU32 col = sel ? IM_COL32(255, 240, 120, 255) : baseCol;
+        const glm::vec3 lo = glm::vec3(z.min), hi = glm::vec3(z.max + 1);
+        wireAabb(ctx, lo + glm::vec3(0.03f), hi - glm::vec3(0.03f), col, sel ? 2.6f : 1.8f);
+        fillQuadY(ctx, lo.y + 0.03f, {lo.x + 0.05f, lo.z + 0.05f}, {hi.x - 0.05f, hi.z - 0.05f}, (col & 0x00FFFFFFu) | (sel ? 0x50000000u : 0x2E000000u));
+        label(ctx, {(lo.x + hi.x) * 0.5f, hi.y + 0.15f, (lo.z + hi.z) * 0.5f}, col,
+            z.tag.empty() ? std::string(stampZoneTypeName(z.type)).c_str() : std::format("{} ({})", stampZoneTypeName(z.type), z.tag).c_str());
+    }
     const auto decMats = evaluateDecorations(s.meta.decorations);
     for (size_t i = 0; i < s.meta.decorations.size(); ++i)
     {
@@ -755,7 +782,8 @@ void StampTool::drawViewport(EditorContext& ctx)
                 const ImU32 ccol = csel ? IM_COL32(255, 190, 60, 255) :
                     sel                 ? IM_COL32(80, 240, 220, 230) :
                                           IM_COL32(70, 200, 190, 130);
-                drawWireCollider(ctx, decMats[i], d.colliders[ci], ccol, csel ? 2.5f : sel ? 2.0f : 1.2f);
+                drawWireCollider(ctx, decMats[i], d.colliders[ci], ccol, csel ? 2.5f : sel ? 2.0f :
+                                                                                             1.2f);
             }
         }
     }
@@ -838,9 +866,9 @@ void StampTool::drawViewport(EditorContext& ctx)
                 if (selectedCollider >= 0 && selectedCollider < static_cast<int>(curD.colliders.size()))
                 {
                     DecorationCollider col = curD.colliders[static_cast<size_t>(selectedCollider)];
-                    const glm::vec3 dimScale = col.type == CollisionShapeType::Box    ? col.size :
-                        col.type == CollisionShapeType::Sphere                        ? glm::vec3(col.radius * 2.0f) :
-                                                                                        glm::vec3(col.radius * 2.0f, col.height, col.radius * 2.0f);
+                    const glm::vec3 dimScale = col.type == CollisionShapeType::Box ? col.size :
+                        col.type == CollisionShapeType::Sphere                     ? glm::vec3(col.radius * 2.0f) :
+                                                                                     glm::vec3(col.radius * 2.0f, col.height, col.radius * 2.0f);
                     glm::mat4 world = decW * colliderLocalMatrix(col);
                     if (gm == GizmoMode::Scale) world = world * glm::scale(glm::mat4(1.0f), dimScale);
                     const GizmoResult gr = ctx.gizmo->manipulate(ctx.view, world, gm);
@@ -881,8 +909,7 @@ void StampTool::drawViewport(EditorContext& ctx)
                     if (gr.changed)
                     {
                         StampDecoration d = curD;
-                        const glm::mat4 parentW = (d.parent >= 0 && static_cast<size_t>(d.parent) < decMats.size())
-                            ? decMats[static_cast<size_t>(d.parent)] : glm::mat4(1.0f);
+                        const glm::mat4 parentW = (d.parent >= 0 && static_cast<size_t>(d.parent) < decMats.size()) ? decMats[static_cast<size_t>(d.parent)] : glm::mat4(1.0f);
                         const glm::mat4 newLocal = glm::inverse(parentW) * world;
                         decomposeDecorationMatrix(newLocal, d.pos, d.yaw, d.pitch, d.roll, d.scale);
                         if (d.parent < 0) d.pos = glm::clamp(d.pos, glm::vec3(0.0f), glm::vec3(size));
@@ -901,8 +928,7 @@ void StampTool::drawViewport(EditorContext& ctx)
                 if (gr.changed)
                 {
                     StampVfx v = curV;
-                    const glm::mat4 parentW = (v.parent >= 0 && static_cast<size_t>(v.parent) < decMats.size())
-                        ? decMats[static_cast<size_t>(v.parent)] : glm::mat4(1.0f);
+                    const glm::mat4 parentW = (v.parent >= 0 && static_cast<size_t>(v.parent) < decMats.size()) ? decMats[static_cast<size_t>(v.parent)] : glm::mat4(1.0f);
                     const glm::mat4 newLocal = glm::inverse(parentW) * world;
                     float dp = 0.0f, dr = 0.0f, ds = 1.0f;
                     decomposeDecorationMatrix(newLocal, v.pos, v.yaw, dp, dr, ds);
@@ -920,19 +946,35 @@ void StampTool::drawViewport(EditorContext& ctx)
             glm::vec3 decorHitPos(0.0f);
             const int hitDec = pickDecoration(ray, decMats, &decorHitPos);
             const int hitVfx = pickVfx(ray, decMats);
-            auto snap = [&](float v) { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
+            auto snap = [&](float v)
+            { return decorSnap > 0.0f ? std::round(v / decorSnap) * decorSnap : v; };
 
             if (!wantPlace)
             {
-                if (mode == StampMode::Vfx && hitVfx >= 0) { selectedVfx = hitVfx; selectedDecor = -1; selectedCollider = -1; }
+                if (mode == StampMode::Vfx && hitVfx >= 0)
+                {
+                    selectedVfx = hitVfx;
+                    selectedDecor = -1;
+                    selectedCollider = -1;
+                }
                 else if (hitDec >= 0)
                 {
                     if (selectedDecor != hitDec) selectedCollider = -1;
                     selectedDecor = hitDec;
                     selectedVfx = -1;
                 }
-                else if (hitVfx >= 0) { selectedVfx = hitVfx; selectedDecor = -1; selectedCollider = -1; }
-                else { selectedDecor = -1; selectedVfx = -1; selectedCollider = -1; }
+                else if (hitVfx >= 0)
+                {
+                    selectedVfx = hitVfx;
+                    selectedDecor = -1;
+                    selectedCollider = -1;
+                }
+                else
+                {
+                    selectedDecor = -1;
+                    selectedVfx = -1;
+                    selectedCollider = -1;
+                }
             }
             else if (mode == StampMode::Decor && newDecorModel[0])
             {
@@ -988,7 +1030,7 @@ void StampTool::drawViewport(EditorContext& ctx)
     }
 
     const auto cell = cursorCell(m_pick);
-    const bool dragBrush = mode == StampMode::Select ||
+    const bool dragBrush = mode == StampMode::Select || mode == StampMode::Zone ||
         ((mode == StampMode::Place || mode == StampMode::Erase || mode == StampMode::Paint) &&
             (brush == StampBrush::Line || brush == StampBrush::Box || brush == StampBrush::HollowBox));
     if (cell)
@@ -1046,6 +1088,7 @@ void StampTool::drawViewport(EditorContext& ctx)
     if (m_dragging)
     {
         auto [lo, hi] = ordered(m_dragStart, dragEnd);
+        if (mode == StampMode::Zone && lo.y == hi.y) hi.y = std::min(lo.y + 2, std::max(0, doc.size().y - 1));
         if (mode == StampMode::Select)
         {
             hasSelection = true;
@@ -1258,6 +1301,7 @@ void StampTool::drawPanels(EditorContext& ctx)
     drawSettings(ctx);
     drawSelectedBlock(ctx);
     drawMarkers(ctx);
+    drawZones(ctx);
     drawDecorAndVfx(ctx);
     drawProblems(ctx);
     drawPreview(ctx);
@@ -1271,7 +1315,8 @@ void drawStampModeIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, StampMode m, ImU32 
     const float cx = (p0.x + p1.x) * 0.5f;
     const float cy = (p0.y + p1.y) * 0.5f;
     const float r = (p1.x - p0.x) * 0.34f;
-    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+    auto pt = [&](float x, float y)
+    { return ImVec2(cx + x * r, cy + y * r); };
 
     switch (m)
     {
@@ -1328,6 +1373,12 @@ void drawStampModeIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, StampMode m, ImU32 
             dl->AddPolyline(tip, 3, col, ImDrawFlags_None, 1.6f);
             break;
         }
+        case StampMode::Zone:
+        {
+            dl->AddRect(pt(-0.78f, -0.64f), pt(0.78f, 0.64f), col, 2.0f, 0, 1.6f);
+            dl->AddRectFilled(pt(-0.56f, -0.42f), pt(0.56f, 0.42f), (col & 0x00FFFFFFu) | 0x55000000u, 1.0f);
+            break;
+        }
         case StampMode::Door:
         {
             const ImVec2 frame[4] = {pt(-0.58f, 0.88f), pt(-0.58f, -0.85f), pt(0.58f, -0.85f), pt(0.58f, 0.88f)};
@@ -1370,7 +1421,8 @@ void drawStampBrushIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, StampBrush b, ImU3
     const float cx = (p0.x + p1.x) * 0.5f;
     const float cy = (p0.y + p1.y) * 0.5f;
     const float r = (p1.x - p0.x) * 0.34f;
-    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+    auto pt = [&](float x, float y)
+    { return ImVec2(cx + x * r, cy + y * r); };
 
     switch (b)
     {
@@ -1400,7 +1452,8 @@ void drawShapeIcon(ImDrawList* dl, ImVec2 p0, ImVec2 p1, VoxelShape s, ImU32 col
     const float cx = (p0.x + p1.x) * 0.5f;
     const float cy = (p0.y + p1.y) * 0.5f;
     const float r = (p1.x - p0.x) * 0.34f;
-    auto pt = [&](float x, float y) { return ImVec2(cx + x * r, cy + y * r); };
+    auto pt = [&](float x, float y)
+    { return ImVec2(cx + x * r, cy + y * r); };
 
     switch (s)
     {
@@ -1533,13 +1586,14 @@ void StampTool::drawViewportToolbar(EditorContext& ctx)
             StampMode m;
             const char* tip;
         };
-        constexpr std::array<ModeDef, 10> modes = {{
+        constexpr std::array<ModeDef, 11> modes = {{
             {"Place", StampMode::Place, "Place (1)\nClick to place. Line and box brushes: drag from corner to corner. R turns ramps and model blocks."},
             {"Erase", StampMode::Erase, "Erase (2)\nClick a block to set it back to \"keep terrain\". Hold Ctrl and drag to erase a stroke."},
             {"Paint", StampMode::Paint, "Paint (3)\nChanges the block of existing cells and keeps their shapes."},
             {"Pick", StampMode::Pick, "Pick (4)\nClick a block to take its block, shape and orientation."},
             {"Select", StampMode::Select, "Select (5)\nDrag a box. Ctrl+C / Ctrl+X / Ctrl+V, Delete, or the Region panel."},
             {"Marker", StampMode::Marker, "Marker (6)\nClick to add a marker (Markers panel). Shift+click moves the selected one."},
+            {"Zone", StampMode::Zone, "Zone (Z)\nDrag across a floor to define a 3D trigger zone (dungeon entry / exit waiting room)."},
             {"Door", StampMode::Door, "Door (7)\nDungeon rooms: click the bottom centre of a 3 x 3 opening; R sets the side it faces."},
             {"Anchor", StampMode::Anchor, "Anchor (8)\nClick the cell that sits on the terrain surface."},
             {"Decor", StampMode::Decor, "Decor (9)\nClick a prop to select & transform with the 3D Gizmo (Q/W/E/R). Shift+click places a new prop."},
@@ -1550,7 +1604,8 @@ void StampTool::drawViewportToolbar(EditorContext& ctx)
             if (i > 0) ImGui::SameLine();
             const StampMode m = modes[i].m;
             if (iconButton(std::format("##mode_{}", i).c_str(), 28.0f, mode == m, m_previewOn, modes[i].tip,
-                    [m](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawStampModeIcon(dl, p0, p1, m, col); }))
+                    [m](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col)
+            { drawStampModeIcon(dl, p0, p1, m, col); }))
                 mode = m;
         }
 
@@ -1578,7 +1633,8 @@ void StampTool::drawViewportToolbar(EditorContext& ctx)
             if (i > 0) ImGui::SameLine();
             const StampBrush b = brushes[i].b;
             if (iconButton(std::format("##brush_{}", i).c_str(), 28.0f, brush == b, m_previewOn || !usesBrush, brushes[i].tip,
-                    [b](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawStampBrushIcon(dl, p0, p1, b, col); }))
+                    [b](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col)
+            { drawStampBrushIcon(dl, p0, p1, b, col); }))
                 brush = b;
         }
         ImGui::EndDisabled();
@@ -1708,7 +1764,8 @@ void StampTool::drawBlocksSubToolbar(EditorContext& ctx, float topY)
                 const auto& sh = shapes[i];
                 ImGui::BeginDisabled(!sh.allowed);
                 if (iconButton(std::format("##shape_{}", i).c_str(), 24.0f, shape == sh.s, !sh.allowed, sh.tip,
-                        [s = sh.s](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col) { drawShapeIcon(dl, p0, p1, s, col); }))
+                        [s = sh.s](ImDrawList* dl, ImVec2 p0, ImVec2 p1, ImU32 col)
+                { drawShapeIcon(dl, p0, p1, s, col); }))
                     shape = sh.s;
                 ImGui::EndDisabled();
             }
@@ -2155,6 +2212,91 @@ void StampTool::drawMarkers(EditorContext&)
     ImGui::End();
 }
 
+void StampTool::drawZones(EditorContext&)
+{
+    if (ImGui::Begin("Zones"))
+    {
+        ImGui::BeginDisabled(m_previewOn);
+        const auto typeName = [](int i)
+        { return std::string(stampZoneTypeName(kZoneTypes[static_cast<size_t>(i)])); };
+        if (ImGui::BeginCombo("New type", typeName(zoneType).c_str()))
+        {
+            for (int i = 0; i < static_cast<int>(kZoneTypes.size()); ++i)
+                if (ImGui::Selectable(typeName(i).c_str(), zoneType == i)) zoneType = i;
+            ImGui::EndCombo();
+        }
+        ImGui::InputText("New tag", zoneTag, sizeof(zoneTag));
+        if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::DungeonEntry)
+            ImGui::TextDisabled("Tag = dungeon id (e.g. crypt)");
+        else if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::DungeonExit)
+            ImGui::TextDisabled("Tag = empty (always active) or 'cleared' (after boss dies)");
+        if (ImGui::Button("Draw zone (Z)")) mode = StampMode::Zone;
+        if (hasSelection)
+        {
+            ImGui::SameLine();
+            if (ImGui::Button("From selection"))
+            {
+                auto [lo, hi] = ordered(selA, selB);
+                if (doc.addZone({kZoneTypes[static_cast<size_t>(zoneType)], lo, hi, zoneTag}))
+                    selectedZone = static_cast<int>(doc.state().meta.zones.size()) - 1;
+            }
+        }
+        ImGui::Separator();
+        const auto& zones = doc.state().meta.zones;
+        if (selectedZone >= static_cast<int>(zones.size())) selectedZone = -1;
+        for (size_t i = 0; i < zones.size(); ++i)
+        {
+            const auto& zn = zones[i];
+            if (ImGui::Selectable(std::format("{}  [{},{},{}]..[{},{},{}]  {}##{}", stampZoneTypeName(zn.type), zn.min.x, zn.min.y, zn.min.z,
+                                      zn.max.x, zn.max.y, zn.max.z, zn.tag, i)
+                                      .c_str(),
+                    selectedZone == static_cast<int>(i)))
+                selectedZone = static_cast<int>(i);
+        }
+        if (selectedZone >= 0)
+        {
+            ImGui::SeparatorText("Selected");
+            StampZone zn = zones[static_cast<size_t>(selectedZone)];
+            const u64 key = kKeyZone + static_cast<u64>(selectedZone) * 8;
+            int type = static_cast<int>(std::find(kZoneTypes.begin(), kZoneTypes.end(), zn.type) - kZoneTypes.begin());
+            if (ImGui::BeginCombo("Type", typeName(type).c_str()))
+            {
+                for (int i = 0; i < static_cast<int>(kZoneTypes.size()); ++i)
+                    if (ImGui::Selectable(typeName(i).c_str(), type == i))
+                    {
+                        zn.type = kZoneTypes[static_cast<size_t>(i)];
+                        doc.setZone(static_cast<size_t>(selectedZone), zn);
+                    }
+                ImGui::EndCombo();
+            }
+            if (ImGui::InputInt3("Min", &zn.min.x)) doc.setZone(static_cast<size_t>(selectedZone), zn, key);
+            breakWhenDone(doc);
+            if (ImGui::InputInt3("Max", &zn.max.x)) doc.setZone(static_cast<size_t>(selectedZone), zn, key + 1);
+            breakWhenDone(doc);
+            char tag[64];
+            std::snprintf(tag, sizeof(tag), "%s", zn.tag.c_str());
+            if (ImGui::InputText("Tag", tag, sizeof(tag)))
+            {
+                zn.tag = tag;
+                doc.setZone(static_cast<size_t>(selectedZone), zn, key + 2);
+            }
+            breakWhenDone(doc);
+            if (hasSelection && ImGui::Button("Set bounds from selection"))
+            {
+                std::tie(zn.min, zn.max) = ordered(selA, selB);
+                doc.setZone(static_cast<size_t>(selectedZone), zn);
+            }
+            if (ImGui::Button("Delete zone"))
+            {
+                doc.removeZone(static_cast<size_t>(selectedZone));
+                selectedZone = -1;
+            }
+        }
+        ImGui::EndDisabled();
+    }
+    ImGui::End();
+}
+
 void StampTool::drawDecorGizmoBar(EditorContext& ctx, float topY)
 {
     if (!ctx.gizmo) return;
@@ -2216,7 +2358,11 @@ int StampTool::pickDecoration(const client::Ray& ray, std::span<const glm::mat4>
         {
             if (std::abs(ld[a]) < 1e-8f)
             {
-                if (lo[a] < bmin[a] || lo[a] > bmax[a]) { tmax = -1.0f; break; }
+                if (lo[a] < bmin[a] || lo[a] > bmax[a])
+                {
+                    tmax = -1.0f;
+                    break;
+                }
             }
             else
             {
@@ -2296,7 +2442,8 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
     };
     auto floatToRgba = [](const float c[4]) -> u32
     {
-        auto b = [](float v) { return static_cast<u32>(std::clamp(std::lround(v * 255.0f), 0l, 255l)); };
+        auto b = [](float v)
+        { return static_cast<u32>(std::clamp(std::lround(v * 255.0f), 0l, 255l)); };
         return (b(c[0]) << 24) | (b(c[1]) << 16) | (b(c[2]) << 8) | b(c[3]);
     };
 
@@ -2486,7 +2633,11 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
                     if (const model::Model* pm = m_models->model(d.model))
                     {
                         if (const model::Socket* ts = pm->findSocket("top")) child.pos = ts->position;
-                        else { topY = pm->boundsMax.y; child.pos = {0.0f, topY, 0.0f}; }
+                        else
+                        {
+                            topY = pm->boundsMax.y;
+                            child.pos = {0.0f, topY, 0.0f};
+                        }
                     }
                     else child.pos = {0.0f, topY, 0.0f};
                 if (doc.addDecoration(child)) selectedDecor = static_cast<int>(doc.state().meta.decorations.size()) - 1;
@@ -2514,29 +2665,59 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
                 char nbuf[64], mbuf[96];
                 std::snprintf(nbuf, sizeof(nbuf), "%s", d.name.c_str());
                 std::snprintf(mbuf, sizeof(mbuf), "%s", d.model.c_str());
-                if (ImGui::InputText("Name##sel", nbuf, sizeof(nbuf))) { d.name = nbuf; changed = true; }
-                if (ImGui::InputText("Model##sel", mbuf, sizeof(mbuf))) { d.model = mbuf; changed = true; }
+                if (ImGui::InputText("Name##sel", nbuf, sizeof(nbuf)))
+                {
+                    d.name = nbuf;
+                    changed = true;
+                }
+                if (ImGui::InputText("Model##sel", mbuf, sizeof(mbuf)))
+                {
+                    d.model = mbuf;
+                    changed = true;
+                }
                 if (ImGui::DragFloat3(d.parent >= 0 ? "Local pos##sel" : "Pos##sel", &d.pos.x, 0.02f)) changed = true;
                 float rot[3] = {d.yaw, d.pitch, d.roll};
-                if (ImGui::DragFloat3("Yaw/Pitch/Roll", rot, 1.0f)) { d.yaw = rot[0]; d.pitch = rot[1]; d.roll = rot[2]; changed = true; }
+                if (ImGui::DragFloat3("Yaw/Pitch/Roll", rot, 1.0f))
+                {
+                    d.yaw = rot[0];
+                    d.pitch = rot[1];
+                    d.roll = rot[2];
+                    changed = true;
+                }
                 if (ImGui::DragFloat("Scale##sel", &d.scale, 0.02f, 0.05f, 10.0f, "%.2f")) changed = true;
                 float col[4];
                 rgbaToFloat(d.tint, col);
-                if (ImGui::ColorEdit4("Tint##sel", col)) { d.tint = floatToRgba(col); changed = true; }
+                if (ImGui::ColorEdit4("Tint##sel", col))
+                {
+                    d.tint = floatToRgba(col);
+                    changed = true;
+                }
 
                 ImGui::SeparatorText("Attached VFX & Light");
                 if (ImGui::BeginCombo("VFX##sel", d.vfx.empty() ? "(none)" : d.vfx.c_str()))
                 {
-                    if (ImGui::Selectable("(none)", d.vfx.empty())) { d.vfx.clear(); changed = true; }
+                    if (ImGui::Selectable("(none)", d.vfx.empty()))
+                    {
+                        d.vfx.clear();
+                        changed = true;
+                    }
                     for (const auto& vn : m_vfxNames)
-                        if (ImGui::Selectable(vn.c_str(), d.vfx == vn)) { d.vfx = vn; changed = true; }
+                        if (ImGui::Selectable(vn.c_str(), d.vfx == vn))
+                        {
+                            d.vfx = vn;
+                            changed = true;
+                        }
                     ImGui::EndCombo();
                 }
                 if (!d.vfx.empty())
                 {
                     char sbuf[64];
                     std::snprintf(sbuf, sizeof(sbuf), "%s", d.vfxSocket.c_str());
-                    if (ImGui::InputText("VFX socket", sbuf, sizeof(sbuf))) { d.vfxSocket = sbuf; changed = true; }
+                    if (ImGui::InputText("VFX socket", sbuf, sizeof(sbuf)))
+                    {
+                        d.vfxSocket = sbuf;
+                        changed = true;
+                    }
                     if (ImGui::DragFloat3("VFX offset", &d.vfxOffset.x, 0.02f)) changed = true;
                 }
                 bool hasLight = d.light.has_value();
@@ -2550,7 +2731,12 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
                 {
                     float lc[4];
                     rgbaToFloat(d.light->color, lc);
-                    if (ImGui::ColorEdit3("Light color", lc)) { lc[3] = 1.0f; d.light->color = floatToRgba(lc); changed = true; }
+                    if (ImGui::ColorEdit3("Light color", lc))
+                    {
+                        lc[3] = 1.0f;
+                        d.light->color = floatToRgba(lc);
+                        changed = true;
+                    }
                     if (ImGui::DragFloat("Light radius", &d.light->radius, 0.1f, 0.5f, 32.0f)) changed = true;
                     if (ImGui::DragFloat("Light intensity", &d.light->intensity, 0.05f, 0.0f, 8.0f)) changed = true;
                     if (ImGui::DragFloat3("Light offset", &d.light->offset.x, 0.02f)) changed = true;
@@ -2732,7 +2918,11 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
                 if (ImGui::BeginCombo("Effect##vsel", v.effect.c_str()))
                 {
                     for (const auto& vn : m_vfxNames)
-                        if (ImGui::Selectable(vn.c_str(), v.effect == vn)) { v.effect = vn; changed = true; }
+                        if (ImGui::Selectable(vn.c_str(), v.effect == vn))
+                        {
+                            v.effect = vn;
+                            changed = true;
+                        }
                     ImGui::EndCombo();
                 }
                 if (ImGui::DragFloat3(v.parent >= 0 ? "Local pos##vsel" : "Pos##vsel", &v.pos.x, 0.02f)) changed = true;
@@ -2740,7 +2930,11 @@ void StampTool::drawDecorAndVfx(EditorContext& ctx)
                 if (ImGui::DragFloat("Radius##vsel", &v.radius, 0.05f, 0.1f, 20.0f)) changed = true;
                 float col[4];
                 rgbaToFloat(v.tint, col);
-                if (ImGui::ColorEdit4("Tint##vsel", col)) { v.tint = floatToRgba(col); changed = true; }
+                if (ImGui::ColorEdit4("Tint##vsel", col))
+                {
+                    v.tint = floatToRgba(col);
+                    changed = true;
+                }
                 if (changed) doc.setVfx(static_cast<size_t>(selectedVfx), v, key);
                 breakWhenDone(doc);
             }
@@ -2903,7 +3097,7 @@ bool containsCaseInsensitive(std::string_view haystack, std::string_view needle)
 {
     if (needle.empty()) return true;
     auto it = std::search(haystack.begin(), haystack.end(), needle.begin(), needle.end(), [](char a, char b)
-        { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
+    { return std::tolower(static_cast<unsigned char>(a)) == std::tolower(static_cast<unsigned char>(b)); });
     return it != haystack.end();
 }
 

@@ -28,6 +28,22 @@ struct WorldMarker
     std::string tag;
 };
 
+struct WorldZone
+{
+    StampZoneType type = StampZoneType::Custom;
+    glm::ivec3 min{0}; // inclusive world voxel coordinates
+    glm::ivec3 max{0}; // inclusive world voxel coordinates
+    std::string tag;
+
+    bool contains(const glm::vec3& pos, float margin = 0.0f) const
+    {
+        return pos.x >= static_cast<float>(min.x) - margin && pos.x < static_cast<float>(max.x + 1) + margin &&
+            pos.y >= static_cast<float>(min.y) - 0.25f - margin && pos.y < static_cast<float>(max.y + 1) + margin &&
+            pos.z >= static_cast<float>(min.z) - margin && pos.z < static_cast<float>(max.z + 1) + margin;
+    }
+    glm::vec3 centre() const { return (glm::vec3(min) + glm::vec3(max + 1)) * 0.5f; }
+};
+
 struct WorldDecoration
 {
     std::string model;
@@ -76,6 +92,7 @@ struct PlacedStamp
     // leveling band.
     float blendWeight(i32 x, i32 z) const;
     std::vector<WorldMarker> markers() const;
+    std::vector<WorldZone> zones() const;
     std::vector<WorldDecoration> decorations() const;
     std::vector<WorldVfx> vfx() const;
     // A local stamp voxel position in world coordinates (rotated and translated).

@@ -149,7 +149,7 @@ is in [ENGINEERING_GUIDE.md, 5.2](ENGINEERING_GUIDE.md#52-creatures-and-ai). The
   optional `respawn_seconds`. Each creature gets its own spawner.
 - **Overworld POIs.** POIs within 96 m of a player activate once:
   - their spawners join the overworld;
-  - their `dungeon_portal` markers become portals;
+  - their `dungeon_entry` zones become dungeon waiting rooms;
   - the whole POI is one aggro group.
 
   The real server does this by default; `--no-poi-creatures` turns off the creatures (not the

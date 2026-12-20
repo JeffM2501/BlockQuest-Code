@@ -431,7 +431,8 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
                 if (!primary) return fail(a, "Nothing to use there");
                 std::vector<ToggleTarget> targets{*primary};
                 const int pairDy = (def.name == "door" || def.name == "door_open") ? 1 :
-                    (def.name == "door_top" || def.name == "door_top_open") ? -1 : 0;
+                    (def.name == "door_top" || def.name == "door_top_open")        ? -1 :
+                                                                                     0;
                 if (pairDy != 0)
                 {
                     const glm::ivec3 otherCell = cell + glm::ivec3(0, pairDy, 0);
@@ -502,7 +503,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
             if (sinkableTerrain(realm, {at.x, at.y - 1, at.z})) at.y -= 1;
             if (!inReach(p, at)) return fail(a, "Too far away");
             const Voxel there = sinkableTerrain(realm, at) ? Voxel::air() : world.voxelAt(at.x, at.y, at.z);
-            if (blocks.liquid(there)) return fail(a, "Can't place that in water");
+            if (blocks.liquid(there)) return fail(a, "Can't place that in " + blocks.def(there.material()).name);
             if (!there.isEmpty() && !blocks.def(there.material()).replaceable) return fail(a, "Something is in the way");
             const Voxel replaced = world.voxelAt(at.x, at.y, at.z);
             const Voxel below = world.voxelAt(at.x, at.y - 1, at.z);
@@ -574,7 +575,8 @@ bool GameServer::takeLootFromPool(Player& p, LootPool& pool, u32 itemId, std::st
         pool.gold = 0;
         return true;
     }
-    auto it = std::find_if(pool.items.begin(), pool.items.end(), [itemId](const net::LootItem& li) { return li.id == itemId; });
+    auto it = std::find_if(pool.items.begin(), pool.items.end(), [itemId](const net::LootItem& li)
+    { return li.id == itemId; });
     if (it == pool.items.end())
     {
         errOut = "Already looted";

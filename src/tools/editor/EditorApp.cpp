@@ -354,7 +354,7 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
     ImGui::DockBuilderDockWindow("Table preview", centre);
-    for (const char* w : {"Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
+    for (const char* w : {"Region", "Markers", "Zones", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
              "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains", "Table problems###TableProblems",
              "Market problems", "Vendor problems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);

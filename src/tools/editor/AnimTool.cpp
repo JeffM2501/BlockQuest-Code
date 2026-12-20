@@ -151,8 +151,7 @@ void AnimTool::loadPendingModel(EditorContext& ctx)
     {
         setModel(std::move(*r.model), id);
         if (!m_pendingSelect.empty()) selected = m_model.findNode(std::exchange(m_pendingSelect, {}));
-        glm::vec3 lo, hi;
-        if (ctx.camera && focusBounds(lo, hi)) ctx.camera->frame(lo, hi);
+        if (ctx.camera) frameCamera(*ctx.camera);
     }
     else if (ctx.status) ctx.status(id + ".bqmodel: " + r.error);
 }
@@ -306,25 +305,80 @@ void AnimTool::shortcuts(EditorContext&)
 void AnimTool::buildScene(EditorContext& ctx, client::FrameView& view)
 {
     m_draw.clear();
-    if (m_model.nodes.empty()) return;
-    model::Pose pose;
-    poseAt(time, pose);
-    std::vector<glm::mat4> mats;
-    model::evaluate(m_model, &pose, mats);
-    model::appendModel(m_draw, m_model, mats, glm::mat4(1.0f), m_model.slotColors, ctx.textures ? &ctx.textures->atlas : nullptr);
-    m_import.appendSkeleton(m_draw, *this);
-    view.models = &m_draw;
+    if (!m_model.nodes.empty())
+    {
+        model::Pose pose;
+        poseAt(time, pose);
+        std::vector<glm::mat4> mats;
+        model::evaluate(m_model, &pose, mats);
+        model::appendModel(m_draw, m_model, mats, glm::mat4(1.0f), m_model.slotColors, ctx.textures ? &ctx.textures->atlas : nullptr);
+        m_import.appendSkeleton(m_draw, *this);
+        view.models = &m_draw;
+    }
+    if (m_quad.enabled) m_quad.buildSubViews(ctx, view, *this);
 }
 
-void AnimTool::drawViewport(EditorContext& ctx)
+void AnimTool::drawViewportToolbar(EditorContext& ctx)
 {
-    if (m_model.nodes.empty()) return;
-    if (selected >= static_cast<i32>(m_model.nodes.size())) selected = -1;
-    model::Pose pose;
-    poseAt(time, pose);
-    std::vector<glm::mat4> mats;
-    model::evaluate(m_model, &pose, mats);
+    if (!ctx.gizmo) return;
+    const glm::vec4 rect =
+        (ctx.viewRect.z > 1.0f && ctx.viewRect.w > 1.0f) ? ctx.viewRect : glm::vec4(0.0f, 0.0f, ctx.view.size.x, ctx.view.size.y);
+    ImGui::SetNextWindowPos(ImVec2(rect.x + rect.z * 0.5f, rect.y + 10.0f), ImGuiCond_Always, ImVec2(0.5f, 0.0f));
+    ImGui::SetNextWindowBgAlpha(0.86f);
 
+    const ImGuiWindowFlags flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_AlwaysAutoResize |
+        ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoFocusOnAppearing | ImGuiWindowFlags_NoDocking | ImGuiWindowFlags_NoNav;
+
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 4.0f);
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(4.0f, 4.0f));
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, ImVec2(8.0f, 4.0f));
+
+    if (ImGui::Begin("##anim_viewport_toolbar", nullptr, flags))
+    {
+        Gizmo& g = *ctx.gizmo;
+        if (viewportToolbarButton("Select", g.mode == GizmoMode::Select, "Select tool (Q)\nPick nodes in the 3D view without a transform gizmo"))
+            g.mode = GizmoMode::Select;
+        ImGui::SameLine();
+        if (viewportToolbarButton("Translate", g.mode == GizmoMode::Move, "Translate tool (W)\nMove the selected node and key its position"))
+            g.mode = GizmoMode::Move;
+        ImGui::SameLine();
+        if (viewportToolbarButton("Rotate", g.mode == GizmoMode::Rotate, "Rotate tool (E)\nRotate the selected node and key its rotation"))
+            g.mode = GizmoMode::Rotate;
+        ImGui::SameLine();
+        if (viewportToolbarButton("Scale", g.mode == GizmoMode::Scale, "Scale tool (R)\nScale the selected node and key its scale"))
+            g.mode = GizmoMode::Scale;
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+
+        const bool spaceEditable = g.mode == GizmoMode::Move || g.mode == GizmoMode::Rotate;
+        ImGui::BeginDisabled(!spaceEditable);
+        const char* spaceLabel = (!spaceEditable && g.mode != GizmoMode::Select) ? "Local##space" : (g.localAxes ? "Local##space" : "World##space");
+        if (viewportToolbarButton(spaceLabel, g.localAxes && spaceEditable, "Coordinate space: World / Local (X)\nApplies to Translate and Rotate (Scale is always Local)"))
+            g.localAxes = !g.localAxes;
+        ImGui::EndDisabled();
+
+        ImGui::SameLine();
+        const std::string snapTip = std::format("Snap transforms (right-click for steps)\nMove: {:.2f} m   Rotate: {:.0f} deg   Scale: {:.2f}",
+            g.moveSnap, g.rotateSnap, g.scaleSnap);
+        if (viewportToolbarButton("Snap", g.snapEnabled, snapTip.c_str())) g.snapEnabled = !g.snapEnabled;
+        drawSnapStepsPopup(g);
+
+        ImGui::SameLine();
+        ImGui::TextDisabled("|");
+        ImGui::SameLine();
+        if (viewportToolbarButton("Quad", m_quad.enabled, "Quad viewport mode\nShow Top, Perspective, Front, and Side views"))
+            m_quad.toggle(*this);
+    }
+    ImGui::End();
+    ImGui::PopStyleVar(5);
+}
+
+void AnimTool::drawViewportScene(EditorContext& ctx, const std::vector<glm::mat4>& mats, int gizmoId)
+{
     // Onion skins: the pose a step before (blue) and after (orange) as wireframes.
     if (m_onion)
         for (int side = -1; side <= 1; side += 2)
@@ -352,8 +406,10 @@ void AnimTool::drawViewport(EditorContext& ctx)
     if (ctx.gizmo && selected >= 0 && !playing)
     {
         // Posing with the gizmo sets a key at the playhead on the channel it changes.
+        GizmoView gv = ctx.view;
+        gv.id = gizmoId;
         glm::mat4 world = mats[static_cast<size_t>(selected)];
-        r = ctx.gizmo->manipulate(ctx.view, world);
+        r = ctx.gizmo->manipulate(gv, world);
         if (r.changed)
         {
             const i32 parent = m_model.nodes[static_cast<size_t>(selected)].parent;
@@ -373,12 +429,42 @@ void AnimTool::drawViewport(EditorContext& ctx)
         }
         if (r.released) doc.breakMerge();
     }
+    else if (ctx.gizmo && !m_quad.enabled) ctx.gizmo->cancel();
 
-    if (ctx.view.mouseClicked && ctx.viewportMouse && !r.hovered && !r.active && ctx.camera && !ImGui::GetIO().KeyAlt)
+    if (ctx.view.mouseClicked && ctx.viewportMouse && !r.hovered && !r.active && !ImGui::GetIO().KeyAlt)
     {
-        const client::Ray ray = ctx.camera->ray(ctx.view.mouse, ctx.view.size);
+        const client::Ray ray = ctx.view.camera.ray(ctx.view.mouse, ctx.view.size);
         selected = model::pickPrimitive(m_model, mats, ray.origin, ray.dir);
     }
+}
+
+void AnimTool::drawViewport(EditorContext& ctx)
+{
+    if (selected >= static_cast<i32>(m_model.nodes.size())) selected = -1;
+
+    std::vector<glm::mat4> mats;
+    if (!m_model.nodes.empty())
+    {
+        model::Pose pose;
+        poseAt(time, pose);
+        model::evaluate(m_model, &pose, mats);
+    }
+
+    if (!m_quad.enabled)
+    {
+        drawViewportToolbar(ctx);
+        if (!m_model.nodes.empty()) drawViewportScene(ctx, mats, 0);
+        return;
+    }
+
+    const auto quadSlots = m_quad.slots(ctx);
+    const int hoveredQuad = m_quad.handleNavigation(ctx, quadSlots, *this);
+    drawViewportToolbar(ctx);
+
+    m_quad.renderQuads(ctx, quadSlots, hoveredQuad, [&](EditorContext& subCtx, int q)
+    {
+        if (!m_model.nodes.empty()) drawViewportScene(subCtx, mats, q);
+    });
 }
 
 // ---- panels -------------------------------------------------------------------------------------
