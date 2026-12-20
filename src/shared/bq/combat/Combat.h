@@ -113,11 +113,19 @@ struct StatusTick
     int stacks = 1;
 };
 
+// Damage over time (Stage 14 milestone 8): `dot_resist` shortens a harmful status that ticks
+// damage by that fraction, capped at kMaxDotResist. Damage per tick, heals, stuns and roots are
+// untouched.
+inline constexpr double kMaxDotResist = 0.6;
+bool ticksDamage(const StatusDef& def);
+double dotDurationScale(const StatMap& bearerStats); // 1 - clamp(dot_resist, 0, kMaxDotResist)
+
 class StatusSet
 {
 public:
     // Apply or refresh / stack per the status's rules. Returns true if anything changed.
-    bool apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel);
+    // `durationScale` multiplies the duration it starts or refreshes with (dot_resist).
+    bool apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel, double durationScale = 1.0);
     // caster 0 = every instance. `gone` (optional) gets what was removed, for status scripts.
     bool remove(std::string_view id, EntityRef caster = 0, std::vector<ActiveStatus>* gone = nullptr);
     // Remove all harmful (or all helpful) statuses; returns how many went.

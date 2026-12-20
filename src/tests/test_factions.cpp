@@ -7,6 +7,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/Crafting.h"
 #include "bq/items/GearRoller.h"
 #include "bq/net/FactionMessages.h"
 #include "bq/net/QuestMessages.h"
@@ -1625,6 +1626,107 @@ TEST_CASE("Artificers over the network: a voucher for rolled gear of the slot an
         h.server->combatantOf(ar)->position += glm::vec3(30.0f, 0.0f, 0.0f);
         r = h.act(a, net::ActionKind::Commission, {static_cast<i32>(ar), weapon, arcane, -1});
         CHECK_FALSE(r.ok);
+        h.bots.clear();
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
+}
+
+TEST_CASE("Gear sets over the network: a seal buys a set piece from the Artificer, and two worn give the bonus (Stage 14 milestone 9, ENet)")
+{
+    const ItemDatabase& db = shipped().items;
+    i32 vigilant = -1;
+    for (size_t i = 0; i < db.sets().size(); ++i)
+        if (db.sets()[i].id == "vigilant") vigilant = static_cast<i32>(i);
+    REQUIRE(vigilant >= 0);
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_gear_sets";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(27355, dir);
+        auto& a = h.addBot("Setter", {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.connected() && a.haveReputation() && a.self().maxHealth > 0; }));
+        REQUIRE(h.act(a, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+        REQUIRE(h.act(a, net::ActionKind::SetLevel, {19}).ok);
+        h.pumpUntil(1.0, []
+        { return false; });
+        const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
+        const net::NetId ar = h.server->spawnCreature("artificer", me + glm::vec3(2.0f, 0.0f, 0.0f));
+        REQUIRE(ar);
+        const i32 artificer = static_cast<i32>(ar), guardF = static_cast<i32>(GearFocus::Guard);
+        const i32 helm = static_cast<i32>(EquipSlot::Helm), boots = static_cast<i32>(EquipSlot::Boots), ring = static_cast<i32>(EquipSlot::Ring);
+        Inventory* inv = h.server->inventoryOf(a.entityId());
+        auto setSlots = [&]
+        {
+            std::vector<int> out;
+            for (int i = 0; i < kInventorySlots; ++i)
+                if (const auto* g = std::get_if<GearInstance>(&a.inventory().at(i)); g && !g->affixes.empty() && g->affixes.front() == "vigilant") out.push_back(i);
+            return out;
+        };
+
+        // Below the set's level; then without a seal; then a slot the set has no piece for.
+        auto r = h.act(a, net::ActionKind::Commission, {artificer, helm, guardF, -1, vigilant});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "The Vigilant set needs level 20");
+        REQUIRE(h.act(a, net::ActionKind::SetLevel, {20}).ok);
+        r = h.act(a, net::ActionKind::Commission, {artificer, helm, guardF, -1, vigilant});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "You need Seal of the Vigilant");
+        inv->add(ItemStack{"vigilant_seal", {}, 2}, db);
+        inv->add(ItemStack{"artificer_voucher", {}, 1}, db);
+        r = h.act(a, net::ActionKind::Commission, {artificer, ring, guardF, -1, vigilant});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "The Vigilant set has no piece for that slot");
+        r = h.act(a, net::ActionKind::Commission, {artificer, helm, guardF, -1, 99});
+        CHECK_FALSE(r.ok);
+        CHECK(r.message == "Unknown set");
+        CHECK(inv->count("vigilant_seal") == 2);
+
+        // A helm and boots of the Vigilant, each for a seal; the voucher stays.
+        r = h.act(a, net::ActionKind::Commission, {artificer, helm, guardF, -1, vigilant});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        CHECK(r.message.find(" of the Vigilant") != std::string::npos);
+        r = h.act(a, net::ActionKind::Commission, {artificer, boots, guardF, -1, vigilant});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        CHECK(inv->count("vigilant_seal") == 0);
+        CHECK(inv->count("artificer_voucher") == 1);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return setSlots().size() == 2; }));
+        // Without a set it still takes the voucher.
+        r = h.act(a, net::ActionKind::Commission, {artificer, ring, guardF, -1, -1});
+        REQUIRE_MESSAGE(r.ok, r.message);
+        CHECK(inv->count("artificer_voucher") == 0);
+
+        // Wearing both: the 2-piece bonus (6 armour), on the server and in the client's stats.
+        const sim::Combatant* c = h.server->combatantOf(a.entityId());
+        REQUIRE(c);
+        const double bare = c->stats.at("armor");
+        StatMap own;
+        for (int slot : setSlots())
+        {
+            const auto& g = std::get<GearInstance>(a.inventory().at(slot));
+            for (const auto& [k, v] : gearStats(g, db)) own[k] += v;
+        }
+        // Equipping moves things, so look again each time.
+        for (int i = 0; i < 2; ++i)
+        {
+            const auto slots = setSlots();
+            REQUIRE(!slots.empty());
+            const auto e = h.act(a, net::ActionKind::Equip, {slots.front()});
+            REQUIRE_MESSAGE(e.ok, e.message);
+            REQUIRE(h.pumpUntil(3.0, [&]
+            { return setSlots().size() == slots.size() - 1; }));
+        }
+        CHECK(setPieces(*inv, db).at("vigilant") == 2);
+        const double want = bare + own["armor"] + 6.0;
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return std::abs(c->stats.at("armor") - want) < 1e-6; }));
+        REQUIRE(h.pumpUntil(3.0, [&]
+        {
+            const auto it = a.playerStats().find("armor");
+            return it != a.playerStats().end() && std::abs(it->second - want) < 1e-3;
+        }));
         h.bots.clear();
         h.server->shutdown();
     }

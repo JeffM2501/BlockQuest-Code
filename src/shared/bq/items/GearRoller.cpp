@@ -20,7 +20,7 @@ const std::array<FocusInfo, kGearFocusCount>& focusTable()
 {
     static const std::array<FocusInfo, kGearFocusCount> t = {{
         {"might", "Might", "damage, attack speed, critical hits", {"damage", "attack_speed", "crit_chance"}},
-        {"guard", "Guard", "armour, health, blocking, ward", {"armor", "max_health", "block_power", "ward"}},
+        {"guard", "Guard", "armour, health, blocking, ward, DoT resist", {"armor", "max_health", "block_power", "ward", "dot_resist"}},
         {"arcane", "Arcane", "spell power, mana, healing", {"spell_power", "max_mana", "mana_regen", "healing_power"}},
         {"swift", "Swift", "speed, stamina, jumping, climbing", {"move_speed", "jump_power", "max_stamina", "stamina_regen", "sprint_cost", "climb_cost"}},
         {"craft", "Craft", "gathering, light", {"gather_speed", "light_radius"}},
@@ -125,6 +125,13 @@ std::optional<GearInstance> rollGear(const ItemDatabase& db, const GearRoll& rol
         return std::nullopt;
     };
     if (roll.focus.empty() || roll.focus.size() > 2 || (roll.focus.size() == 2 && roll.focus[0] == roll.focus[1])) return fail("Pick one or two different focuses");
+    if (!roll.set.empty())
+    { // Stage 14: a set piece
+        const SetDef* s = db.set(roll.set);
+        const AffixDef* a = s ? db.affix(s->affix) : nullptr;
+        if (!a) return fail("Unknown set");
+        if (std::find(a->slots.begin(), a->slots.end(), roll.slot) == a->slots.end()) return fail("The " + s->name + " set has no piece for that slot");
+    }
     const int level = std::clamp(roll.level, 1, 100);
     const int cap = rollTierCap(level);
     Rng rng{roll.seed ^ (static_cast<u64>(roll.slot) << 56) ^ (static_cast<u64>(level) << 40)};
@@ -179,8 +186,10 @@ std::optional<GearInstance> rollGear(const ItemDatabase& db, const GearRoll& rol
 
     // Affixes allowed in the slot, those touching the focus first, no two alike.
     std::vector<const AffixDef*> onFocus, others;
+    if (!roll.set.empty()) g.affixes.push_back(db.set(roll.set)->affix); // checked above
     for (const auto& a : db.affixes())
     {
+        if (db.setOfAffix(a.id)) continue; // Stage 14: set affixes come only with their set
         if (!a.slots.empty() && std::find(a.slots.begin(), a.slots.end(), roll.slot) == a.slots.end()) continue;
         const bool hit = std::any_of(focus.begin(), focus.end(), [&](GearFocus f)
         { return affixTouches(a, f); });

@@ -108,7 +108,7 @@ the Cooker and the tests:
 2. `data/blocks/*.json`, the block registry
 3. `data/items`, `data/loot`, `data/vendors`: one item database. **Any file in these folders may
    hold any of the sections** (`items`, `materials`, `parts`, `gear`, `affixes`, `recipes`,
-   `loot_tables`, `vendors`). The folders only keep things tidy.
+   `loot_tables`, `vendors`, `sets`). The folders only keep things tidy.
 4. `data/classes`, `data/abilities`, `data/statuses`, `data/creatures`, `data/spawns`: one combat
    database, with the same rule (`progression`, `classes`, `abilities`, `statuses`, `creatures`,
    `spawn_tables`).
@@ -284,6 +284,7 @@ missing ones. `ctx` describes the situation. `values` holds the numbers a hook m
 | Module (named by) | Hook | When | `ctx` | `values` / return |
 |---|---|---|---|---|
 | gear (`gear.script`), affix (`affixes.script`) | `modifyStats(ctx, stats)` | the wearer's stats are recomputed | `gear, upgrade` | change `stats.<name>` |
+| set bonus (`sets.bonuses.<n>.script`, Stage 14) | `modifyStats(ctx, stats)`, `tooltip` | the bonus is worn, after the gear and affix hooks | `set, pieces, bonus` | change `stats.<name>` |
 | | `gatherTime(ctx, values)` | a gather starts | `player, item, node, tool` | `values.seconds` |
 | | `onGather(ctx, values)` | per drop, before it's given | same | `values.count` |
 | | `onDamageDealt(ctx, values)` | the wearer deals direct damage | `player, target, ability` | `values.amount` (read) |
@@ -840,15 +841,20 @@ refers to its slots by name. Adding parts to `accepts` is safe.
 
 **`affixes`**: `id`, `name`, `flat` and `percent` stat maps, `glow` colour (the wearer lights up
 with `light_radius`), `script`, and `slots` (the gear slots it may go on). Pair each affix with a
-rune item: `{"category": "rune", "affix": "<id>"}`.
+rune item: `{"category": "rune", "affix": "<id>"}`, unless it is a set's.
+
+**`sets`** (Stage 14; [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#gear-sets)): `id`, `name`,
+`affix` (an affix with `slots`, in no other set and on no rune), `seal` (an item; the Artificer
+takes it for a piece), `level` (default 20) and `bonuses`, an object keyed by pieces worn (1-9):
+`{"2": {"flat": {...}, "percent": {...}, "script": "..."}}`.
 
 **The stat formula:**
 
 ```
 gear   = (gear.stats + Σ parts (part.stats × material.multiplier + material.bonus)) × (1 + 0.08 × upgrade)
          + Σ affix.flat
-player = (game.json player_stats + class stats + Σ gear) × (1 + Σ affix.percent)
-         then the modifyStats hooks of equipped gear and affixes
+player = (game.json player_stats + class stats + Σ gear + Σ set.flat) × (1 + Σ affix.percent + Σ set.percent)
+         then the modifyStats hooks of equipped gear and affixes, then of the set bonuses worn
 ```
 
 **How to test it:**
@@ -1226,7 +1232,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 **Stat names** (base values): `move_speed` 1, `jump_power` 1, `gather_speed` 1, `light_radius` 0,
 `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1, `max_stamina` 100, `max_mana` 100,
 `stamina_regen` 12, `mana_regen` 3, `spell_power` 0, `healing_power` 0, `crit_chance` 0.05,
-`block_power` 0.4, `ward` 0, `sprint_cost` 1, `climb_cost` 1. Statuses also use `damage_done` and
+`block_power` 0.4, `ward` 0, `sprint_cost` 1, `climb_cost` 1, `dot_resist` 0 (Stage 14; it counts up to
+0.6, [COMBAT.md](COMBAT.md#damage-over-time)). Statuses also use `damage_done` and
 `damage_taken` (fractions: 0.2 = 20 % more). Final values are clamped: `move_speed` 0.2–3,
 `jump_power` 0.5–2, `gather_speed` 0.1–10, `sprint_cost` and `climb_cost` 0.1–3.
 

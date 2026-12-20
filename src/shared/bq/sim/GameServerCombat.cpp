@@ -370,7 +370,8 @@ bool GameServer::applyStatus(net::NetId dstId, const StatusDef& def, net::NetId 
     if (def.harmful && dst->statuses.invulnerable()) return false;
     const bool refreshed = std::any_of(dst->statuses.active().begin(), dst->statuses.active().end(), [&](const ActiveStatus& a)
     { return a.def == &def && (def.stacking != StatusDef::Stacking::PerCaster || a.caster == casterId); });
-    if (!dst->statuses.apply(def, casterId, power, level)) return false;
+    const double scale = ticksDamage(def) ? dotDurationScale(dst->stats) : 1.0; // dot_resist
+    if (!dst->statuses.apply(def, casterId, power, level, scale)) return false;
     if (!def.script.empty())
         for (const ActiveStatus& a : dst->statuses.active())
             if (a.def == &def && (def.stacking != StatusDef::Stacking::PerCaster || a.caster == casterId))

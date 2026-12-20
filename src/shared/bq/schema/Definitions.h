@@ -234,7 +234,9 @@ struct GameConfig
         {"mana_regen", 3.0}, {"spell_power", 0.0}, {"healing_power", 0.0},
         {"crit_chance", 0.05}, {"block_power", 0.4}, {"ward", 0.0},
         // Multipliers on the stamina movement costs (docs/CLIMBING.md); clamped to 0.1 .. 3.
-        {"sprint_cost", 1.0}, {"climb_cost", 1.0}};
+        {"sprint_cost", 1.0}, {"climb_cost", 1.0},
+        // Stage 14: shortens damage over time (0..0.6 counts; docs/CLASSES_AND_ABILITIES.md).
+        {"dot_resist", 0.0}};
 };
 
 // ---- blocks/*.json ----------------------------------------------------------------

@@ -290,3 +290,48 @@ TEST_CASE("Combat data: classes, abilities, progression and validation")
     CHECK(bad(R"({ "creatures": [ { "id": "c", "windup": 2, "attack_interval": 1 } ] })"));
     CHECK(bad("not json"));
 }
+
+TEST_CASE("Combat: dot_resist shortens damage over time, and nothing else (Stage 14 milestone 8)")
+{
+    std::vector<std::string> errors;
+    const auto db = parseDb(R"({
+        "statuses": [
+          { "id": "burn", "duration": 8, "tick_interval": 1, "tick_power": 5, "stacking": "stack", "max_stacks": 3 },
+          { "id": "sting", "duration": 6, "tick_interval": 1, "tick_coeff": 0.5 },
+          { "id": "renew", "harmful": false, "duration": 6, "tick_interval": 1, "tick_power": 8, "tick_heals": true },
+          { "id": "stun", "duration": 2, "stun": true },
+          { "id": "root", "duration": 2, "root": true },
+          { "id": "slow", "duration": 3, "percent": { "move_speed": -0.4 } }
+        ]
+    })",
+        errors);
+    REQUIRE(errors.empty());
+
+    CHECK(ticksDamage(*db.status("burn")));
+    CHECK(ticksDamage(*db.status("sting"))); // a coefficient alone counts
+    CHECK_FALSE(ticksDamage(*db.status("renew")));
+    CHECK_FALSE(ticksDamage(*db.status("stun")));
+    CHECK_FALSE(ticksDamage(*db.status("root")));
+    CHECK_FALSE(ticksDamage(*db.status("slow")));
+
+    CHECK(dotDurationScale({}) == doctest::Approx(1.0));
+    CHECK(dotDurationScale({{"dot_resist", 0.25}}) == doctest::Approx(0.75));
+    CHECK(dotDurationScale({{"dot_resist", 0.9}}) == doctest::Approx(1.0 - kMaxDotResist)); // capped
+    CHECK(dotDurationScale({{"dot_resist", -0.5}}) == doctest::Approx(1.0));                // never longer
+
+    // The scale sets the duration, and a refresh or a new stack uses it again; ticks still come
+    // every second for the same damage.
+    StatusSet set;
+    CHECK(set.apply(*db.status("burn"), 7, 10.0, 3, 0.75));
+    REQUIRE(set.active().size() == 1);
+    CHECK(set.active()[0].remaining == doctest::Approx(6.0));
+    CHECK(set.active()[0].nextTick == doctest::Approx(1.0));
+    std::vector<StatusTick> ticks;
+    std::vector<ActiveStatus> expired;
+    set.update(3.0, ticks, expired);
+    set.apply(*db.status("burn"), 7, 10.0, 3, 0.75);
+    CHECK(set.active()[0].stacks == 2);
+    CHECK(set.active()[0].remaining == doctest::Approx(6.0));
+    set.apply(*db.status("stun"), 7, 0.0, 3); // the default scale
+    CHECK(set.active()[1].remaining == doctest::Approx(2.0));
+}

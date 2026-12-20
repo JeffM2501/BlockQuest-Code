@@ -936,3 +936,215 @@ TEST_CASE("Healer over the network: Greater Heal, Divine Hymn, Wild Growth, Heal
     h.pumpUntil(0.3, []
     { return false; });
 }
+
+TEST_CASE("Rogue's Paths over the network: Garrote, Cheap Shot, Fan of Knives, Vanish, bows, Rain of Arrows, Snare Trap and Venom Arrow (Stage 14 milestone 7, ENet)")
+{
+    Harness h(27353, true);
+    auto& r = h.addBot("Rook", 27353, {0.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return r.character() && r.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(r.position().x, r.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = r.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return r.result(id).has_value(); }));
+        return *r.result(id);
+    };
+    auto knowsNow = [&](const char* ability)
+    {
+        const auto& k = r.character()->abilities;
+        return std::find(k.begin(), k.end(), ItemDatabase::hashId(ability)) != k.end();
+    };
+    const net::NetId rid = r.entityId();
+    sim::Combatant* rc = h.server->combatantOf(rid);
+    REQUIRE(rc);
+    auto castOk = [&](const char* ability, glm::vec3 dir = {0, 0, -1})
+    {
+        rc->vitals.stamina = rc->vitals.maxStamina;
+        const u32 seq = r.sendCast(ability, eyeOf(r), glm::normalize(dir));
+        REQUIRE(h.pumpUntil(6.0, [&]
+        { return castEvent(r, seq, net::CastPhase::Complete) || castEvent(r, seq, net::CastPhase::Rejected); }));
+        if (const auto* rej = castEvent(r, seq, net::CastPhase::Rejected)) FAIL(ability << " rejected: " << rej->reason);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+    auto become = [&](std::vector<const char*> choices, const char* expect)
+    {
+        for (const char* c : choices) CHECK_MESSAGE(act(net::ActionKind::ChooseSpec, {}, {c}).ok, c);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return knowsNow(expect); }));
+        settle(1.1);
+    };
+
+    CHECK(act(net::ActionKind::ChooseClass, {}, {"rogue"}).ok);
+    CHECK(act(net::ActionKind::SetLevel, {28}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return r.character()->level == 28 && knowsNow("smoke_bomb"); }));
+
+    const glm::vec3 at = r.position() + glm::vec3(0.0f, 0.3f, -2.0f);
+    const net::NetId dummy = h.server->spawnCreature("training_dummy", at, 3.14159f);
+    REQUIRE(dummy != 0);
+    r.setYaw(0.0f);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return r.knows(dummy); }));
+    settle(1.0);
+    sim::Combatant* dc = h.server->combatantOf(dummy);
+    REQUIRE(dc);
+    auto dummyHas = [&](const char* status)
+    { return h.pumpUntil(1.5, [&]
+      { return dc->statuses.has(status); }); };
+    const glm::vec3 toDummy = at + glm::vec3(0.0f, 0.9f, 0.0f) - eyeOf(r);
+    const glm::vec3 toGround = at - glm::vec3(0.0f, 0.3f, 0.0f) - eyeOf(r);
+
+    // A Thief: Garrote bleeds, Cheap Shot stuns, Fan of Knives hits all around.
+    become({"rogue_thieves", "thief"}, "shadowstep");
+    castOk("garrote");
+    CHECK(dummyHas("bleeding"));
+    settle(1.1);
+    castOk("cheap_shot");
+    CHECK(dummyHas("stunned"));
+    settle(1.1);
+    castOk("fan_of_knives");
+    CHECK(h.pumpUntil(1.5, [&]
+    { return eventsWith(r, dummy, "fan_of_knives") > 0; }));
+
+    // An Assassin: Eviscerate lands, and Vanish hides it and makes it untouchable.
+    become({"rogue_thieves", "assassin"}, "vanish");
+    CHECK_FALSE(knowsNow("fan_of_knives"));
+    castOk("eviscerate");
+    CHECK(h.pumpUntil(1.5, [&]
+    { return eventsWith(r, dummy, "eviscerate") > 0; }));
+    settle(1.1);
+    castOk("vanish");
+    CHECK(h.pumpUntil(1.0, [&]
+    { return rc->statuses.hidden() && rc->statuses.has("evading"); }));
+
+    // The bow abilities need a bow: refused empty-handed, then given one.
+    become({"rogue_discipline", "archer"}, "steady_aim");
+    {
+        const u32 seq = r.sendCast("crippling_shot", eyeOf(r), glm::normalize(toDummy));
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return castEvent(r, seq, net::CastPhase::Rejected) != nullptr; }));
+        CHECK(castEvent(r, seq, net::CastPhase::Rejected)->reason.find("bow") != std::string::npos);
+    }
+    Inventory* inv = h.server->inventoryOf(rid);
+    REQUIRE(inv);
+    inv->set(kEquipBase + 0, GearInstance{9001, "bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}}});
+    settle(1.1);
+    castOk("crippling_shot", toDummy);
+    CHECK(dummyHas("hamstrung"));
+    settle(1.1);
+    castOk("steady_aim", {0.0f, 1.0f, 0.0f});
+    CHECK(h.pumpUntil(1.0, [&]
+    { return rc->statuses.has("steady_aim"); }));
+    settle(1.1);
+    castOk("rain_of_arrows", toGround);
+    CHECK(h.pumpUntil(4.0, [&]
+    { return eventsWith(r, dummy, "rain_of_arrows") >= 3; }));
+
+    // The Rogue's Ranger: the shared core, Snare Trap pins, Venom Arrow poisons.
+    become({"rogue_wilds", "rogue_ranger"}, "venom_arrow");
+    CHECK(knowsNow("aimed_shot"));
+    CHECK(knowsNow("hunters_mark"));
+    CHECK_FALSE(knowsNow("pinning_shot"));
+    castOk("snare_trap", toGround);
+    CHECK(dummyHas("pinned"));
+    settle(1.1);
+    castOk("venom_arrow", toDummy);
+    CHECK(dummyHas("poisoned"));
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
+}
+
+TEST_CASE("Damage over time over the network: a Paladin's poison runs out a quarter sooner (Stage 14 milestone 8, ENet)")
+{
+    Harness h(27354, true);
+    auto& r = h.addBot("Rook", 27354, {0.5f, 0.5f});
+    auto& p = h.addBot("Pell", 27354, {2.5f, 0.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return r.character() && r.entityId() && p.character() && p.entityId(); }));
+    REQUIRE(h.pumpUntil(20.0, [&]
+    { return h.server->world().columnReadyAt(r.position().x, r.position().z); }));
+    h.pumpUntil(0.6, []
+    { return false; });
+    auto act = [&](sim::BotClient& b, net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = b.sendAction(kind, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return b.result(id).has_value(); }));
+        return *b.result(id);
+    };
+    auto settle = [&](double seconds)
+    { h.pumpUntil(seconds, []
+      { return false; }); };
+    auto knows = [&](sim::BotClient& b, const char* ability)
+    {
+        const auto& k = b.character()->abilities;
+        return std::find(k.begin(), k.end(), ItemDatabase::hashId(ability)) != k.end();
+    };
+    const net::NetId pid = p.entityId();
+    sim::Combatant* pc = h.server->combatantOf(pid);
+    REQUIRE(pc);
+    auto dotResist = [&]
+    {
+        const auto it = pc->stats.find("dot_resist");
+        return it == pc->stats.end() ? 0.0 : it->second;
+    };
+
+    // A plain Fighter has none; a Paladin has the core's 0.25, and its own client is told.
+    CHECK(act(r, net::ActionKind::ChooseClass, {}, {"rogue"}).ok);
+    CHECK(act(r, net::ActionKind::SetLevel, {8}).ok);
+    CHECK(act(p, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    CHECK(act(p, net::ActionKind::SetLevel, {24}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return knows(r, "poison_blade") && p.character()->level == 24; }));
+    settle(0.3);
+    CHECK(dotResist() == doctest::Approx(0.0));
+    CHECK(act(p, net::ActionKind::ChooseSpec, {}, {"fighter_discipline"}).ok);
+    CHECK(act(p, net::ActionKind::ChooseSpec, {}, {"paladin"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return knows(p, "lay_on_hands"); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return dotResist() == doctest::Approx(0.25); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto& s = p.playerStats();
+        const auto it = s.find("dot_resist");
+        return it != s.end() && it->second == doctest::Approx(0.25f);
+    }));
+
+    // A duel, then Poison Blade: 8 seconds of poison last 6 on the Paladin.
+    CHECK(act(r, net::ActionKind::DuelRequest, {}, {"Pell"}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return p.duel().phase == net::DuelPhase::Incoming; }));
+    CHECK(act(p, net::ActionKind::DuelRespond, {1}).ok);
+    REQUIRE(h.pumpUntil(6.0, [&]
+    { return r.duel().phase == net::DuelPhase::Active && p.duel().phase == net::DuelPhase::Active; }));
+    h.server->debugTeleport(pid, r.position() + glm::vec3(0.0f, 0.5f, -1.5f));
+    settle(0.5);
+    const glm::vec3 dir = glm::normalize(p.position() + glm::vec3(0.0f, 1.0f, 0.0f) - eyeOf(r));
+    const u32 seq = r.sendCast("poison_blade", eyeOf(r), dir, pid);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return castEvent(r, seq, net::CastPhase::Complete) || castEvent(r, seq, net::CastPhase::Rejected); }));
+    if (const auto* rej = castEvent(r, seq, net::CastPhase::Rejected)) FAIL("poison_blade rejected: " << rej->reason);
+    const ActiveStatus* poison = nullptr;
+    REQUIRE(h.pumpUntil(1.5, [&]
+    {
+        for (const ActiveStatus& a : pc->statuses.active())
+            if (a.def->id == "poisoned") poison = &a;
+        return poison != nullptr;
+    }));
+    CHECK(poison->remaining <= 6.0 + 1e-6);
+    CHECK(poison->remaining > 5.0);
+
+    for (auto& b : h.bots) b->stop();
+    h.pumpUntil(0.3, []
+    { return false; });
+}

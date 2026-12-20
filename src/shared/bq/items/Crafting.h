@@ -7,12 +7,15 @@
 //              the material's refined item
 //   assemble   gear template + one part per part slot (from bag slots) -> a unique GearInstance
 //   upgrade    +1 level (max 5), costing (2 + level) units of the gear's first part's material
-//   applyAffix consume a rune -> add its affix (max 2, no duplicates, slot restrictions)
+//   applyAffix consume a rune -> add its affix (max 2, no duplicates, slot restrictions, never a
+//              set's affix)
 //
 // Stats:  gear   = (gear.base + sum over parts(part.stats * material.multiplier + material.bonus))
 //                  * (1 + 0.08 * upgrade) + sum(affix.flat)
-//         player = (base + sum(gear)) * (1 + sum(affix.percent)), then Lua modifyStats hooks of
-//                  gear and affix scripts, in equipment order.
+//         player = (base + sum(gear) + sum(set.flat)) * (1 + sum(affix.percent) + sum(set.percent)),
+//                  then Lua modifyStats hooks of gear and affix scripts, in equipment order, then
+//                  of set bonuses (Stage 14: each bonus whose piece count is worn).
+#include <map>
 #include "bq/items/Inventory.h"
 
 #include <string>
@@ -46,7 +49,9 @@ u32 upgradeCost(const GearInstance& g);
 
 // Stats of one piece of gear (before percent modifiers and scripts).
 StatMap gearStats(const GearInstance& g, const ItemDatabase& db);
-// Final player stats from base + equipment (+ optional Lua hooks).
+// Stage 14: the worn, unbroken pieces of each set (set id -> pieces); sets with none are left out.
+std::map<std::string, int> setPieces(const Inventory& inv, const ItemDatabase& db);
+// Final player stats from base + equipment and set bonuses (+ optional Lua hooks).
 StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts = nullptr);
 // Glow colour of the brightest glowing affix among equipped gear (0 = none).
 u32 playerGlow(const Inventory& inv, const ItemDatabase& db);

@@ -22,13 +22,20 @@ inline constexpr i32 kMinTerrainY = kWorldMinY + 8;
 inline constexpr i32 kMaxTerrainY = kWorldMaxY - 24;
 
 // A creature that wanders this biome (biomes.json "mobs"; docs/AI_AND_NAVIGATION.md). Its odds
-// are its weight over the sum of the list's weights; `count` creatures spawn together.
+// are its weight over the sum of the list's weights; `count` creatures spawn together. Stage 14:
+// an entry may need the spot to be remote (`min_distance` metres from the world's centre) or, in
+// the cave list, deep (`min_depth` metres under the surface); the others' weights share the odds.
 struct BiomeMob
 {
     std::string creature;
     float weight = 1.0f;
     i32 countMin = 1, countMax = 1;
+    float minDistance = 0.0f, minDepth = 0.0f;
+    bool fits(float distance, float depth) const { return distance >= minDistance && depth >= minDepth; }
 };
+// The entry a roll in [0, 1) picks by weight among those that fit a spot `distance` metres from the
+// world's centre and `depth` metres under the surface (0 on it); null when none has weight.
+const BiomeMob* pickBiomeMob(const std::vector<BiomeMob>& list, float distance, float depth, double roll);
 
 struct BiomeDef
 {

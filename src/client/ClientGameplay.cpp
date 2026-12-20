@@ -564,6 +564,22 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
             if (m_uiScripts && !ad->script.empty())
                 for (auto& line : m_uiScripts->callHookStrings(ad->script, "tooltip", {})) out.push_back("  " + line);
         }
+        // Stage 14: its set, how many pieces of it you wear, and the bonuses (those you have marked).
+        for (const auto& a : g->affixes)
+            if (const SetDef* set = db.setOfAffix(a))
+            {
+                const auto worn = setPieces(m_game.inv, db);
+                const int n = worn.contains(set->id) ? worn.at(set->id) : 0;
+                out.push_back(std::format("{} set: you wear {}", set->name, n));
+                for (const auto& b : set->bonuses)
+                {
+                    out.push_back(std::format("  {} pieces{}", b.pieces, n >= b.pieces ? " (active)" : ""));
+                    statLines(out, b.flat, "    ");
+                    for (const auto& [k, v] : b.percent) out.push_back("    " + statLabel(k) + ": " + (v >= 0.0 ? "+" : "") + formatStat(v * 100.0) + "%");
+                    if (m_uiScripts && !b.script.empty())
+                        for (auto& line : m_uiScripts->callHookStrings(b.script, "tooltip", {})) out.push_back("    " + line);
+                }
+            }
         if (m_uiScripts && gd && !gd->script.empty())
             for (auto& line : m_uiScripts->callHookStrings(gd->script, "tooltip", {{"upgrade", static_cast<double>(g->upgrade)}})) out.push_back(line);
     }

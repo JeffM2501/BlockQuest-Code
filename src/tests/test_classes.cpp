@@ -7,6 +7,7 @@
 #include "bq/game/GameContent.h"
 #include "bq/items/ActionBar.h"
 #include "bq/items/Crafting.h"
+#include "bq/items/GearRoller.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
@@ -936,4 +937,155 @@ TEST_CASE("Healer: the base kit, three Houses, five specializations and their tr
             CHECK_MESSAGE(!t2->abilities.empty(), t2->id);
             for (const ClassDef* t3 : db.specializations(t2->id)) CHECK_MESSAGE(!t3->abilities.empty(), t3->id);
         }
+}
+
+TEST_CASE("Rogue: three Paths, four specializations and their trees (Stage 14 milestone 7)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    auto levelsOf = [&](const ClassDef* c)
+    {
+        std::vector<int> out;
+        for (const auto& g : c->abilities) out.push_back(g.level);
+        std::sort(out.begin(), out.end());
+        return out;
+    };
+    using L = std::vector<int>;
+
+    std::vector<std::string> paths;
+    for (const ClassDef* p : db.specializations("rogue")) paths.push_back(p->id);
+    std::sort(paths.begin(), paths.end());
+    CHECK(paths == std::vector<std::string>{"rogue_discipline", "rogue_thieves", "rogue_wilds"});
+
+    std::vector<std::string> lineAbilities{"strike", "shoot", "bolt"};
+    for (const ClassDef* path : db.specializations("rogue"))
+    {
+        INFO(path->id);
+        CHECK(levelsOf(path) == L{10, 14});
+        const TalentTree* tree = db.talentTree(path->id);
+        REQUIRE(tree);
+        CHECK(tree->branches.size() == 3);
+        for (const auto& b : tree->branches)
+        {
+            CHECK(b.talents.size() == 5);
+            for (int row = 1; row <= 5; ++row)
+                CHECK(std::count_if(b.talents.begin(), b.talents.end(), [&](const TalentDef& t)
+                { return t.row == row; }) == 1);
+        }
+        for (const ClassDef* spec : db.specializations(path->id))
+        {
+            INFO(spec->id);
+            L levels = levelsOf(spec);
+            if (!spec->kit.empty())
+            {
+                for (int l : levelsOf(db.kit(spec->kit))) levels.push_back(l);
+                std::sort(levels.begin(), levels.end());
+            }
+            CHECK(levels == (spec->kit.empty() ? L{20, 24} : L{20, 24, 28}));
+            for (const AbilityDef* a : db.knownAbilities("rogue", spec->id, 30)) lineAbilities.push_back(a->id);
+        }
+    }
+    // Every talent that changes an ability names one a Rogue can have.
+    for (const ClassDef* path : db.specializations("rogue"))
+        for (const auto& b : db.talentTree(path->id)->branches)
+            for (const auto& t : b.talents)
+                if (!t.ability.empty())
+                {
+                    INFO(t.id << " changes " << t.ability);
+                    CHECK(std::find(lineAbilities.begin(), lineAbilities.end(), t.ability) != lineAbilities.end());
+                }
+
+    CHECK(knows(db, "rogue", "thief", 20, "fan_of_knives"));
+    CHECK(knows(db, "rogue", "thief", 24, "shadowstep"));
+    CHECK(knows(db, "rogue", "thief", 24, "garrote"));
+    CHECK(knows(db, "rogue", "assassin", 24, "vanish"));
+    CHECK_FALSE(knows(db, "rogue", "assassin", 30, "fan_of_knives"));
+    CHECK(knows(db, "rogue", "archer", 20, "rain_of_arrows"));
+    CHECK(knows(db, "rogue", "archer", 20, "quick_shot"));
+    CHECK_FALSE(knows(db, "rogue", "archer", 30, "garrote"));
+
+    // The Rogue's Ranger shares the core with the Fighter's, and has its own at 28.
+    const ClassDef* rr = db.cls("rogue_ranger");
+    REQUIRE(rr);
+    CHECK(rr->kit == db.cls("ranger")->kit);
+    CHECK(knows(db, "rogue", "rogue_ranger", 20, "aimed_shot"));
+    CHECK(knows(db, "rogue", "rogue_ranger", 24, "hunters_mark"));
+    CHECK_FALSE(knows(db, "rogue", "rogue_ranger", 27, "venom_arrow"));
+    CHECK(knows(db, "rogue", "rogue_ranger", 28, "venom_arrow"));
+    CHECK_FALSE(knows(db, "rogue", "rogue_ranger", 30, "pinning_shot"));
+    CHECK_FALSE(knows(db, "fighter", "ranger", 30, "venom_arrow"));
+    CHECK(knows(db, "rogue", "rogue_ranger", 20, "snare_trap"));
+
+    // Every tier 2 and tier 3 class of all four base classes now grants abilities.
+    for (const char* base : {"fighter", "mage", "healer", "rogue"})
+        for (const ClassDef* t2 : db.specializations(base))
+        {
+            CHECK_MESSAGE(!t2->abilities.empty(), t2->id);
+            for (const ClassDef* t3 : db.specializations(t2->id)) CHECK_MESSAGE(!t3->abilities.empty(), t3->id);
+        }
+}
+
+TEST_CASE("Damage over time: the Paladins' passive, talents and the Fortitude affix (Stage 14 milestone 8)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    const ItemDatabase& items = content->items;
+
+    // Every player has the stat, at 0.
+    REQUIRE(content->config.playerStats.contains("dot_resist"));
+    CHECK(content->config.playerStats.at("dot_resist") == 0.0);
+
+    // The Paladin core gives 0.25, and all three Paladins have the core.
+    const ClassDef* core = db.kit("paladin_core");
+    REQUIRE(core);
+    CHECK(core->baseStats.at("dot_resist") == doctest::Approx(0.25));
+    for (const char* p : {"paladin", "divine_paladin", "wild_paladin"})
+    {
+        INFO(p);
+        REQUIRE(db.cls(p));
+        CHECK(db.cls(p)->kit == "paladin_core");
+    }
+
+    // Talents that give it, in three trees.
+    int talents = 0;
+    for (const char* tree : {"fighter_might", "healer_light", "rogue_wilds"})
+    {
+        INFO(tree);
+        bool found = false;
+        for (const auto& b : db.talentTree(tree)->branches)
+            for (const auto& t : b.talents)
+                if (t.stats.contains("dot_resist"))
+                {
+                    found = true;
+                    ++talents;
+                    CHECK(t.stats.at("dot_resist") > 0.0);
+                    CHECK(t.stats.at("dot_resist") * t.ranks <= 0.3);
+                }
+        CHECK(found);
+    }
+    CHECK(talents == 3);
+
+    // "of Fortitude": armour only, named after the gear, and it rolls under the Guard focus.
+    const AffixDef* fort = items.affix("fortitude");
+    REQUIRE(fort);
+    CHECK(fort->name == "of Fortitude");
+    CHECK(fort->flat.at("dot_resist") == doctest::Approx(0.1));
+    CHECK(std::find(fort->slots.begin(), fort->slots.end(), EquipSlot::Weapon) == fort->slots.end());
+    CHECK(std::find(fort->slots.begin(), fort->slots.end(), EquipSlot::Chest) != fort->slots.end());
+    CHECK(affixTouches(*fort, GearFocus::Guard));
+    GearInstance helm{1, "helm", {}};
+    helm.affixes = {"fortitude", "stalwart"};
+    const std::string name = gearName(helm, items);
+    INFO(name);
+    CHECK(name.starts_with("Stalwart Helm"));
+    CHECK(name.ends_with("of Fortitude"));
+    CHECK(gearStats(helm, items).at("dot_resist") == doctest::Approx(0.1));
 }

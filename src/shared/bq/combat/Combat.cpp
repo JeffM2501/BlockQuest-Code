@@ -152,14 +152,26 @@ bool payMoveStamina(Vitals& v, bool exhausted, MoveEffort effort, const StatMap&
 
 // ---- status effects ---------------------------------------------------------------------------
 
-bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel)
+bool ticksDamage(const StatusDef& def)
 {
+    return def.harmful && !def.tickHeals && def.tickInterval > 0.0 && (def.tickPower > 0.0 || def.tickCoeff > 0.0);
+}
+
+double dotDurationScale(const StatMap& bearerStats)
+{
+    const auto it = bearerStats.find("dot_resist");
+    return 1.0 - std::clamp(it == bearerStats.end() ? 0.0 : it->second, 0.0, kMaxDotResist);
+}
+
+bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower, int casterLevel, double durationScale)
+{
+    const double duration = def.duration * durationScale;
     auto make = [&]
     {
         ActiveStatus a;
         a.def = &def;
         a.caster = caster;
-        a.remaining = def.duration;
+        a.remaining = duration;
         a.nextTick = def.tickInterval;
         a.casterPower = casterPower;
         a.casterLevel = casterLevel;
@@ -170,7 +182,7 @@ bool StatusSet::apply(const StatusDef& def, EntityRef caster, double casterPower
     {
         if (a.def != &def) continue;
         if (def.stacking == StatusDef::Stacking::PerCaster && a.caster != caster) continue;
-        a.remaining = def.duration;
+        a.remaining = duration;
         a.caster = caster;
         a.casterPower = std::max(a.casterPower, casterPower);
         a.casterLevel = casterLevel;

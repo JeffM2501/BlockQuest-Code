@@ -17,6 +17,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <map>
 #include <memory>
 #include <optional>
 #include <set>
@@ -140,6 +141,13 @@ bool inList(const std::vector<BiomeMob>& list, const std::string& creature)
     { return m.creature == creature; });
 }
 
+// Stage 14: is it in the list for a spot this far out and this deep (with some slack for followers)?
+bool fitsList(const std::vector<BiomeMob>& list, const std::string& creature, float distance, float depth)
+{
+    return std::any_of(list.begin(), list.end(), [&](const BiomeMob& m)
+    { return m.creature == creature && m.fits(distance + 8.0f, depth + 4.0f); });
+}
+
 } // namespace
 
 TEST_CASE("wandering mobs: biome tables and settings are read and checked")
@@ -190,6 +198,105 @@ TEST_CASE("wandering mobs: biome tables and settings are read and checked")
     }
 }
 
+TEST_CASE("wandering mobs: remote and deep creatures for levels 21-30 (Stage 14 milestone 10)")
+{
+    // min_distance and min_depth are read and checked.
+    auto biomes = parseBiomes(R"({"biomes":[{"name":"a","climate":[0,0],
+        "mobs":{"surface":[{"creature":"wolf","weight":3},{"creature":"ogre","min_distance":500}],
+                "cave":[{"creature":"skeleton"},{"creature":"troll","weight":2,"min_depth":30}]}}]})");
+    REQUIRE(biomes);
+    const BiomeDef& b = (*biomes)[0];
+    CHECK(b.surfaceMobs[0].minDistance == 0.0f);
+    CHECK(b.surfaceMobs[1].minDistance == doctest::Approx(500.0f));
+    CHECK(b.caveMobs[1].minDepth == doctest::Approx(30.0f));
+    std::string err;
+    CHECK_FALSE(parseBiomes(R"({"biomes":[{"name":"a","climate":[0,0],"mobs":{"surface":[{"creature":"wolf","min_depth":10}]}}]})", &err));
+    CHECK(err.find("min_depth is for the cave list") != std::string::npos);
+    CHECK_FALSE(parseBiomes(R"({"biomes":[{"name":"a","climate":[0,0],"mobs":{"cave":[{"creature":"wolf","min_distance":-1}]}}]})", &err));
+    CHECK(err.find("must be >= 0") != std::string::npos);
+
+    // The pick: entries that don't fit the spot are left out, and the others share the odds.
+    const auto& s = b.surfaceMobs;
+    CHECK(pickBiomeMob(s, 100.0f, 0.0f, 0.0)->creature == "wolf");
+    CHECK(pickBiomeMob(s, 100.0f, 0.0f, 0.99)->creature == "wolf");
+    CHECK(pickBiomeMob(s, 100.0f, 0.0f, 1.0)->creature == "wolf");
+    CHECK(pickBiomeMob(s, 600.0f, 0.0f, 0.5)->creature == "wolf");  // 3 of 4
+    CHECK(pickBiomeMob(s, 600.0f, 0.0f, 0.8)->creature == "ogre");  // the last quarter
+    CHECK(pickBiomeMob(s, 500.0f, 0.0f, 0.99)->creature == "ogre"); // from exactly min_distance
+    const auto& c = b.caveMobs;
+    CHECK(pickBiomeMob(c, 0.0f, 10.0f, 0.9)->creature == "skeleton");
+    CHECK(pickBiomeMob(c, 0.0f, 40.0f, 0.2)->creature == "skeleton"); // 1 of 3
+    CHECK(pickBiomeMob(c, 0.0f, 40.0f, 0.5)->creature == "troll");
+    const std::vector<BiomeMob> onlyRemote{BiomeMob{"ogre", 1.0f, 1, 1, 500.0f, 0.0f}};
+    CHECK(pickBiomeMob(onlyRemote, 100.0f, 0.0f, 0.5) == nullptr);
+    CHECK(pickBiomeMob({}, 0.0f, 0.0f, 0.5) == nullptr);
+
+    // The shipped levels: the cap is 30, with an XP step for every level under it.
+    const ProgressionDef& prog = content().combat.progression();
+    CHECK(prog.levelCap == 30);
+    CHECK(prog.xpToNext.size() == 29);
+    CHECK(prog.xpFor(29) > prog.xpFor(20));
+    CHECK(prog.xpFor(30) == 0);
+
+    // Creatures for every level 21 to 30 but 29, each placed somewhere remote or deep, with loot
+    // that drops seals, and tougher than the level 18 Mountain Reaver.
+    const CreatureDef* reaver = content().combat.creature("mountain_reaver");
+    REQUIRE(reaver);
+    const std::map<std::string, int> fresh{{"rime_stalker", 21}, {"storm_archer", 22}, {"tomb_guardian", 23}, {"storm_reaver", 24}, {"glacier_ogre", 25},
+        {"dune_sorcerer", 26}, {"deep_troll", 27}, {"deep_wight", 28}, {"bone_colossus", 30}};
+    std::set<int> levels;
+    for (const auto& [id, level] : fresh)
+    {
+        CAPTURE(id);
+        const CreatureDef* cr = content().combat.creature(id);
+        REQUIRE(cr);
+        CHECK(cr->level == level);
+        CHECK_FALSE(cr->npc);
+        CHECK(cr->xp > reaver->xp);
+        CHECK(cr->health > 540);
+        levels.insert(cr->level);
+        const LootTable* t = content().items.lootTable(cr->loot);
+        REQUIRE(t);
+        for (const auto& set : content().items.sets())
+            CHECK(std::any_of(t->entries.begin(), t->entries.end(), [&](const LootEntry& e)
+            { return e.item == set.seal; }));
+        bool placed = false;
+        for (const auto& biome : content().worldgen.biomes)
+        {
+            for (const auto& m : biome.surfaceMobs)
+                if (m.creature == id)
+                {
+                    placed = true;
+                    CHECK(m.minDistance >= 600.0f);
+                }
+            for (const auto& m : biome.caveMobs)
+                if (m.creature == id)
+                {
+                    placed = true;
+                    CHECK(m.minDepth >= 24.0f);
+                }
+        }
+        CHECK(placed);
+    }
+    CHECK(levels.size() == 9);
+    // Melee ones grow with level.
+    const CreatureDef* troll = content().combat.creature("deep_troll");
+    const CreatureDef* colossus = content().combat.creature("bone_colossus");
+    CHECK(troll->damage > reaver->damage);
+    CHECK(colossus->health > troll->health);
+    CHECK(colossus->armor > troll->armor);
+    // No level 21+ creature near the start or in shallow caves.
+    for (const auto& biome : content().worldgen.biomes)
+    {
+        for (const auto& m : biome.surfaceMobs)
+            if (content().combat.creature(m.creature)->level > 20) CHECK(m.minDistance >= 600.0f);
+        for (const auto& m : biome.caveMobs)
+            if (content().combat.creature(m.creature)->level > 20) CHECK(m.minDepth >= 24.0f);
+        // Every cave list has the deep ones.
+        CHECK(inList(biome.caveMobs, "bone_colossus"));
+    }
+}
+
 TEST_CASE("wandering mobs: they spawn near a player in the wild, never by a town, and leave when nobody is near")
 {
     WorldGenerator gen(1337, content().worldgen, content().blockRegistry, content().stamps);
@@ -225,6 +332,13 @@ TEST_CASE("wandering mobs: they spawn near a player in the wild, never by a town
             for (int dz = -1; dz <= 1 && !fromNearby; ++dz)
                 fromNearby = inList(content().worldgen.biomes[static_cast<size_t>(gen.biomeAt(static_cast<i32>(m.position.x) + dx * 4, static_cast<i32>(m.position.z) + dz * 4))].surfaceMobs, m.creature);
         CHECK(fromNearby);
+        // Stage 14: level 21+ creatures only this far out.
+        bool fits = false;
+        for (int dx = -1; dx <= 1 && !fits; ++dx)
+            for (int dz = -1; dz <= 1 && !fits; ++dz)
+                fits = fitsList(content().worldgen.biomes[static_cast<size_t>(gen.biomeAt(static_cast<i32>(m.position.x) + dx * 4, static_cast<i32>(m.position.z) + dz * 4))].surfaceMobs,
+                    m.creature, glm::length(glm::vec2(m.position.x, m.position.z)), 0.0f);
+        CHECK(fits);
         groups.insert(m.group);
     }
     // A group's followers name its leader.
@@ -316,5 +430,12 @@ TEST_CASE("wandering mobs: a player in a cave meets cave mobs in the caves aroun
             for (int dz = -1; dz <= 1 && !fromNearby; ++dz)
                 fromNearby = inList(content().worldgen.biomes[static_cast<size_t>(gen.biomeAt(mx + dx * 4, mz + dz * 4))].caveMobs, m.creature);
         CHECK(fromNearby);
+        // Stage 14: deep creatures only this deep.
+        bool fits = false;
+        for (int dx = -1; dx <= 1 && !fits; ++dx)
+            for (int dz = -1; dz <= 1 && !fits; ++dz)
+                fits = fitsList(content().worldgen.biomes[static_cast<size_t>(gen.biomeAt(mx + dx * 4, mz + dz * 4))].caveMobs, m.creature,
+                    glm::length(glm::vec2(m.position.x, m.position.z)), gen.surfaceHeight(mx, mz) - m.position.y);
+        CHECK(fits);
     }
 }
