@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-8 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-9 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -161,7 +161,7 @@ deepest choice, and the tiers above it follow from the data.
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | done |
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | done |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | done |
-| 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
+| 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | done |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
 | 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | planned |
 | 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | planned |
@@ -519,7 +519,7 @@ The rules are in [COMBAT.md](../COMBAT.md#damage-over-time).
 
 **Not in it:**
 - **Creatures** have no `dot_resist` of their own. The stat works on them if a status gives it.
-- **Gear sets** (milestone 9) don't give it yet.
+- **Gear sets** (milestone 9) didn't give it yet. Milestone 9's Vigilant set gives 0.1 for four pieces.
 
 **Tests:**
 - **`test_combat`:** which statuses tick damage (heals, stuns, roots and slows don't), the scale
@@ -531,6 +531,53 @@ The rules are in [COMBAT.md](../COMBAT.md#damage-over-time).
 - **`test_combat_loopback`, over ENet (port 27354):**
   - A Fighter has none. As a Paladin it has 0.25, on the server and in its own client's stats.
   - In a duel, a Rogue's Poison Blade (8 s) lasts 6 s on it.
+
+## Milestone 9: Gear sets
+
+The rules are in [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#gear-sets).
+
+**Code:**
+- **Data:** a `sets` section (`SetDef`: `affix`, `seal`, `level`, `bonuses` keyed by pieces worn,
+  each `flat`, `percent` and an optional `script`). `ItemDatabase::set`, `sets` and `setOfAffix`.
+  Load errors: an unknown or shared affix, one without `slots`, an unknown seal, a bad level, no
+  bonuses, a bad piece count, and a rune that names a set affix.
+- **The stat pipeline:** `setPieces` counts the worn, unbroken pieces of each set; `playerStats`
+  adds every reached bonus's flat stats before percentages and its percent with the affixes', then
+  runs bonus scripts' `modifyStats` after the gear and affix hooks.
+- **The roller:** `GearRoll::set` puts the set's affix first (an error for a slot the set lacks);
+  ordinary rolls never pick a set affix. `applyAffix` refuses one.
+- **The Artificer:** `Commission` takes an optional fifth int, the set's index. From the set's
+  level it takes the seal in place of the voucher. Its window gains a Set row (None and the four,
+  each with the seals you hold); a set greys out the slots it has no piece for.
+- **The tooltip:** a set piece lists its set, the pieces you wear and each bonus, marked
+  "(active)" when reached.
+- **No protocol bump:** the set rides as an extra int, and the client works out the bonuses from
+  its own data.
+
+**Data** (`assets/data/items/sets.json`):
+- **Four sets,** one per base class: Vigilant, Magus, Devout and Shadow (the table in
+  ITEMS_AND_CRAFTING.md), each with its affix and a seal.
+- **Seals** drop from the Barrow King (level 20), one in 14 per roll for each.
+- **The Artificer's window** (`assets/ui/screens/artificer.json`) gains the Set row.
+
+**Not in it:**
+- **Gear drops:** loot only carries stacks, so creatures drop seals and the Artificer makes the
+  pieces.
+- **More level 20 creatures:** the Barrow King is the only one today. Milestone 10's tougher
+  creatures should drop seals too.
+- **Scripted bonuses:** the hook is there, but no shipped set uses one; milestone 11 adds them.
+- **Icons:** the seals reuse existing icons (eye-shield, crystal-ball, ankh, hood).
+
+**Tests:**
+- **`test_items`:**
+  - On small data: parsing and sorted bonuses, every load error, pieces worn (broken ones don't
+    count), the 2 and 4 piece bonuses with flat before percent, runes refused, the roller with
+    and without a set, and its refusals.
+  - The shipped sets: four or more Artificer slots each, known stats, seals, the Barrow King's
+    loot, names, and four Vigilant pieces' stats.
+- **`test_factions`, over ENet (port 27355):** the level, seal, slot and set refusals; a Vigilant
+  helm and boots for two seals, an ordinary ring still for a voucher; wearing both gives 6 armour
+  on the server and in the client's stats.
 
 ## Art for the art agent
 

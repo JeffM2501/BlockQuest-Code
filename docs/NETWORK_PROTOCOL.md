@@ -256,7 +256,7 @@ refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs t
 | SetSkill | 123 | Dev: ints: level; strs: skill id (`""` = every skill) (v17; [SKILLS.md](SKILLS.md#requirements)) |
 | PriestHeal | 125 | priest entity (its creature `heals`): full health and mana, harmful statuses lifted, once per `priests.cooldown_seconds` (v18; [FACTIONS.md](FACTIONS.md#priests)) |
 | DialogueChoose | 126 | npc entity, choice index (from `DialogueState`): say that answer; refused if it isn't on the node or its condition no longer holds (v18; [DIALOGUE.md](DIALOGUE.md)) |
-| Commission | 127 | Artificer entity (its creature `artificer`), `EquipSlot`, focus, second focus (-1 = none): one voucher for a piece of rolled gear at the player's level (v18; [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
+| Commission | 127 | Artificer entity (its creature `artificer`), `EquipSlot`, focus, second focus (-1 = none), and optionally a set (an index into the item database's sets; -1 or absent = none; Stage 14): one voucher, or the set's seal, for a piece of rolled gear at the player's level (v18; [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#rolled-gear)) |
 | FriendAdd, FriendRemove, IgnoreAdd, IgnoreRemove | 128-131 | strs: a player's name, online or not (v19; [SOCIAL.md](SOCIAL.md#friends-and-ignore)) |
 | CompanyMotd | 147 | strs: the message of the day in up to four 64-byte pieces, joined in order (≤200 bytes; none clears it; the rank table's `motd`) (v19) |
 | CompanyDeposit | 148 | ints: gold: from your gold into the company purse (any member) (v19) |

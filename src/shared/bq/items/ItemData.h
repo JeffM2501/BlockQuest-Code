@@ -9,6 +9,7 @@
 //              tool kind, optional Lua script
 //   items      stackable items: raw/refined materials, runes (-> affix), props (-> block)
 //   affixes    flat / percent stat modifiers, optional glow, optional Lua script
+//   sets       gear sets (Stage 14): a set affix, a seal item, bonuses for 2 and 4 pieces worn
 //   recipes    simple input -> output recipes (refining) at a station
 #include "bq/core/Types.h"
 #include "bq/schema/Definitions.h"
@@ -155,6 +156,25 @@ struct AffixDef
     std::vector<std::string> focus;
 };
 
+// A gear set (Stage 14 milestone 9; docs/ITEMS_AND_CRAFTING.md#gear-sets). Its pieces are gear with
+// its affix; worn pieces count once each (broken ones don't), and every bonus whose `pieces` is
+// reached adds its stats (and runs its script's modifyStats). Pieces come from the Artificer, for the
+// set's seal (a stackable item level `level` creatures drop) in place of a voucher.
+struct SetBonus
+{
+    int pieces = 2;
+    StatMap flat, percent;
+    std::string script; // optional assets:/scripts/... module with modifyStats (and tooltip)
+};
+struct SetDef
+{
+    std::string id, name;
+    std::string affix; // the affix its pieces carry
+    std::string seal;  // the item the Artificer takes for a piece
+    int level = 20;    // the character level a piece needs commissioning at
+    std::vector<SetBonus> bonuses; // by pieces, fewest first
+};
+
 struct ItemAmount
 {
     std::string item;
@@ -269,6 +289,10 @@ public:
     const RecipeDef* recipe(std::string_view id) const;
     const LootTable* lootTable(std::string_view id) const;
     const VendorDef* vendor(std::string_view id) const;
+    const SetDef* set(std::string_view id) const;
+    // The set whose affix this is (Stage 14), or null.
+    const SetDef* setOfAffix(std::string_view affixId) const;
+    const std::vector<SetDef>& sets() const { return m_sets; }
     const std::vector<VendorDef>& vendors() const { return m_vendors; }
     // A consumable with its variant's bonuses added (Stage 10); unknown variant ids add nothing.
     ConsumableDef consumable(const StackItemDef& item, std::string_view variant) const;
@@ -310,6 +334,7 @@ private:
     std::vector<RecipeDef> m_recipes;
     std::vector<LootTable> m_loot;
     std::vector<VendorDef> m_vendors;
+    std::vector<SetDef> m_sets;
     std::unordered_map<u32, size_t> m_gearHash, m_partHash, m_materialHash, m_affixHash;
 };
 

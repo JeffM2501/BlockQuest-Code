@@ -27,6 +27,7 @@ An overview of the sections (full field tables in the guide):
 | `items` | stackable items | `category` (material, refined, rune, prop, misc, consumable), `max_stack`, `color`, `affix` (runes), `place_block` (props), `consumable` (consumables, below), `value` (gold; Stage 6A, defaults by category), `icon` |
 | `affixes` | modifiers | `flat` and `percent` stats, `glow` colour, `script`, allowed `slots`, `focus` (Stage 11: the [rolled-gear](#rolled-gear) focuses a scripted affix counts for) |
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
+| `sets` | gear sets (Stage 14) | `name`, `affix` (its pieces'), `seal` (the item the Artificer takes), `level` (20), `bonuses` by pieces worn (`"2": {flat, percent, script}`); see [Gear sets](#gear-sets) |
 | `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
 | `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
 
@@ -181,8 +182,9 @@ shows the variant's name.
 ```
 gear   = (gear.stats + Σ parts (part.stats × material.multiplier + material.bonus)) × (1 + 0.08 × upgrade)
          + Σ affix.flat
-player = (game.json player_stats + Σ gear) × (1 + Σ affix.percent)
-         then Lua modifyStats hooks of equipped gear and affix scripts (equipment order)
+player = (game.json player_stats + Σ gear + Σ set.flat) × (1 + Σ affix.percent + Σ set.percent)
+         then Lua modifyStats hooks of equipped gear and affix scripts (equipment order),
+         then of the set bonuses worn (Stage 14, below)
          then clamps: move_speed 0.2–3, jump_power 0.5–2, gather_speed 0.1–10
 ```
 
@@ -273,6 +275,38 @@ items (valid parts and materials, the tier cap, upgrades, affix counts and slots
 for the same seed) and checks that the focus steers the template, gem and affixes;
 `test_factions.cpp` commissions over ENet (port 27314): the dialog flag, each refusal, a staff
 for an Arcane weapon at level 12, a full bag, and range.
+
+## Gear sets
+
+Stage 14 milestone 9. A set (`assets/data/items/sets.json`) is a **set affix** ("of the Vigilant")
+and **bonuses** for how many pieces carrying it are worn: one each, broken ones not counted
+(`setPieces`). Every bonus whose `pieces` is reached adds its `flat` stats before percentages and
+its `percent` to them; a bonus `script` gets `modifyStats` (context `set`, `pieces`, `bonus`)
+after the gear and affix hooks, and `tooltip`.
+
+- **Where pieces come from:** only the Artificer. Commission with a set picked (from the set's
+  `level`, 20) takes the set's **seal** in place of the voucher; the piece carries the set's affix
+  first and, from level 10, one more rolled affix. Only the set affix's slots can be made
+  ("The Vigilant set has no piece for that slot"; below the level: "The Vigilant set needs level
+  20"). Seals drop from level 20 creatures: today the Barrow King (`barrow_king_spoils`, one in 14
+  per roll).
+- **Never otherwise:** the roller doesn't pick set affixes for ordinary pieces, runes can't name
+  them (load error), and `applyAffix` refuses them.
+- **The tooltip** names the set, the pieces you wear, and each bonus, "(active)" when reached.
+
+| Set | Affix (each piece) | Slots | 2 pieces | 4 pieces |
+|---|---|---|---|---|
+| Vigilant (Fighter) | +2 armour, +10 health | off hand, helm, chest, legs, boots | +6 armour | +10 % health, +0.1 DoT resist |
+| Magus (Mage) | +2 spell power, +10 mana | weapon, helm, chest, ring, amulet | +6 spell power | +25 % mana regen, +0.03 crit |
+| Devout (Healer) | +3 healing power, +10 mana | off hand, helm, chest, legs, amulet | +6 healing power | +25 health, +20 % mana regen |
+| Shadow (Rogue) | +0.01 crit, +1 damage | weapon, helm, chest, legs, boots, ring | +0.04 crit | +8 % attack speed, +5 % move speed |
+
+Tests: `test_items.cpp` (small data: parsing, the sorted bonuses, every load error, pieces worn and
+broken, the 2 and 4 piece bonuses with flat before percent, runes, the roller; and the shipped
+sets: slots, stats, seals, the Barrow King's loot, names, four Vigilant pieces);
+`test_factions.cpp` over ENet (port 27355): the level, seal, slot and set refusals, two Vigilant
+pieces for two seals, an ordinary piece still for a voucher, and the 2-piece armour on the server
+and in the client's stats.
 
 ## Shipped content notes
 

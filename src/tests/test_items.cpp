@@ -11,6 +11,7 @@
 
 #include <algorithm>
 #include <memory>
+#include <map>
 #include <set>
 
 using namespace bq;
@@ -82,7 +83,7 @@ TEST_CASE("items: shipped data loads and validates")
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");
-    CHECK(d.affixes().size() == 17); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing); six stat affixes (Stage 11); fortitude (Stage 14)
+    CHECK(d.affixes().size() == 21); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing); six stat affixes (Stage 11); fortitude, four set affixes (Stage 14)
     CHECK(d.material("warden")->category == MaterialCategory::Relic);
     CHECK(d.material("steel")->tier == 3);
     CHECK(d.materialForItem("iron_ingot")->id == "iron");
@@ -518,6 +519,200 @@ TEST_CASE("items: the gear roller makes ordinary gear for every slot, focus and 
     bad.validate(nullptr, errors);
     CHECK(std::any_of(errors.begin(), errors.end(), [](const std::string& e)
     { return e.find("unknown focus 'luck'") != std::string::npos; }));
+}
+
+TEST_CASE("items: gear sets: data, pieces worn, bonuses, the roller and runes (Stage 14 milestone 9)")
+{
+    // Small data: a set of two bonuses on an armour affix, and a rune that names it.
+    ItemDatabase d;
+    std::vector<std::string> errors;
+    d.parse(R"({
+        "materials": [ { "id": "iron", "category": "metal" } ],
+        "parts":     [ { "id": "shell", "categories": ["metal"], "stats": { "armor": 1 } } ],
+        "gear":      [ { "id": "helm", "slot": "helm", "parts": [ { "name": "shell", "accepts": ["shell"] } ] },
+                       { "id": "boots", "slot": "boots", "parts": [ { "name": "shell", "accepts": ["shell"] } ] },
+                       { "id": "chest", "slot": "chest", "parts": [ { "name": "shell", "accepts": ["shell"] } ] },
+                       { "id": "legs", "slot": "legs", "parts": [ { "name": "shell", "accepts": ["shell"] } ] },
+                       { "id": "ring", "slot": "ring", "parts": [ { "name": "shell", "accepts": ["shell"] } ] } ],
+        "affixes":   [ { "id": "warded", "name": "of the Ward", "flat": { "armor": 1 }, "slots": ["helm", "boots", "chest", "legs"] },
+                       { "id": "hale", "name": "Hale", "flat": { "max_health": 5 } } ],
+        "items":     [ { "id": "ward_seal", "category": "misc" },
+                       { "id": "rune_ward", "category": "rune", "affix": "warded" } ],
+        "sets":      [ { "id": "ward", "name": "Ward", "affix": "warded", "seal": "ward_seal",
+                         "bonuses": { "4": { "percent": { "max_health": 0.5 }, "flat": { "max_health": 20 } },
+                                      "2": { "flat": { "armor": 10 } } } } ]
+    })",
+        "sets.json", errors);
+    CHECK(errors.empty());
+    std::vector<std::string> checks;
+    d.validate(nullptr, checks);
+    REQUIRE(checks.size() == 1); // the rune
+    CHECK(checks[0].find("rune 'rune_ward': 'warded' is a set affix") != std::string::npos);
+    const SetDef* s = d.set("ward");
+    REQUIRE(s);
+    CHECK(s->level == 20);
+    CHECK(s->seal == "ward_seal");
+    REQUIRE(s->bonuses.size() == 2);
+    CHECK(s->bonuses[0].pieces == 2); // sorted
+    CHECK(s->bonuses[1].pieces == 4);
+    CHECK(d.setOfAffix("warded") == s);
+    CHECK(d.setOfAffix("hale") == nullptr);
+    CHECK(d.setOfAffix("") == nullptr);
+
+    // Pieces worn: one per piece, broken ones left out; bonuses from 2 and 4.
+    const StatMap base{{"armor", 0.0}, {"max_health", 100.0}};
+    auto piece = [](const char* gear, std::vector<std::string> affixes)
+    { return makeGear(gear, {{"shell", "shell", "iron"}}, 0, std::move(affixes)); };
+    Inventory inv;
+    CHECK(setPieces(inv, d).empty());
+    inv.set(kEquipBase + equipIndexFor(EquipSlot::Helm), piece("helm", {"warded", "hale"}));
+    CHECK(setPieces(inv, d).at("ward") == 1);
+    CHECK(playerStats(base, inv, d)["armor"] == doctest::Approx(2.0)); // 1 shell + 1 affix
+    inv.set(kEquipBase + equipIndexFor(EquipSlot::Boots), piece("boots", {"warded"}));
+    CHECK(setPieces(inv, d).at("ward") == 2);
+    CHECK(playerStats(base, inv, d)["armor"] == doctest::Approx(14.0)); // 2 x 2 + 10
+    CHECK(playerStats(base, inv, d)["max_health"] == doctest::Approx(105.0));
+    inv.set(kEquipBase + equipIndexFor(EquipSlot::Chest), piece("chest", {"warded"}));
+    GearInstance legs = piece("legs", {"warded"});
+    legs.durability = 0;
+    inv.set(kEquipBase + equipIndexFor(EquipSlot::Legs), legs);
+    CHECK(setPieces(inv, d).at("ward") == 3); // the broken legs don't count
+    CHECK(playerStats(base, inv, d)["max_health"] == doctest::Approx(105.0));
+    legs.durability = kMaxDurability;
+    inv.set(kEquipBase + equipIndexFor(EquipSlot::Legs), legs);
+    CHECK(setPieces(inv, d).at("ward") == 4);
+    const StatMap four = playerStats(base, inv, d);
+    CHECK(four.at("max_health") == doctest::Approx((100.0 + 5.0 + 20.0) * 1.5)); // the flat bonus before the percent
+    CHECK(four.at("armor") == doctest::Approx(4 * 2.0 + 10.0));
+
+    // Runes can't put a set affix on; the roller never picks one, unless asked for the set.
+    inv.set(0, piece("ring", {}));
+    inv.set(1, ItemStack{"rune_ward", {}, 1});
+    const CraftResult r = applyAffix(inv, d, 0, 1);
+    CHECK_FALSE(r.ok);
+    CHECK(r.error == "of the Ward comes only from the Artificer");
+    for (u64 seed = 1; seed <= 20; ++seed)
+    {
+        const auto plain = rollGear(d, {EquipSlot::Helm, 20, {GearFocus::Guard}, seed});
+        REQUIRE(plain);
+        CHECK(std::find(plain->affixes.begin(), plain->affixes.end(), "warded") == plain->affixes.end());
+        GearRoll roll{EquipSlot::Helm, 20, {GearFocus::Guard}, seed};
+        roll.set = "ward";
+        const auto made = rollGear(d, roll);
+        REQUIRE(made);
+        REQUIRE(made->affixes.size() == 2);
+        CHECK(made->affixes[0] == "warded");
+        CHECK(made->affixes[1] == "hale");
+        CHECK(gearName(*made, d).find(" of the Ward") != std::string::npos); // before any "+2"
+        roll.level = 5; // one affix below level 10: the set's
+        CHECK(rollGear(d, roll)->affixes == std::vector<std::string>{"warded"});
+    }
+    std::string why;
+    GearRoll ring{EquipSlot::Ring, 20, {GearFocus::Guard}, 1};
+    ring.set = "ward";
+    CHECK_FALSE(rollGear(d, ring, &why));
+    CHECK(why == "The Ward set has no piece for that slot");
+    ring.set = "nope";
+    CHECK_FALSE(rollGear(d, ring, &why));
+    CHECK(why == "Unknown set");
+
+    // Bad sets.
+    ItemDatabase bad;
+    std::vector<std::string> e;
+    bad.parse(R"({
+        "affixes": [ { "id": "a", "slots": ["helm"] }, { "id": "anywhere" } ],
+        "items":   [ { "id": "seal", "category": "misc" } ],
+        "sets": [ { "id": "s1", "affix": "a", "seal": "seal", "bonuses": { "2": {} } },
+                  { "id": "s2", "affix": "a", "seal": "seal", "bonuses": { "2": {} } },
+                  { "id": "s3", "affix": "ghost", "seal": "no_seal", "level": 0 },
+                  { "id": "s4", "affix": "anywhere", "seal": "seal", "bonuses": { "2": {} } },
+                  { "id": "s5", "affix": "a", "bonuses": { "two": {} } },
+                  { "id": "s6", "affix": "a", "bonuses": { "12": {} } } ]
+    })",
+        "bad.json", e);
+    bad.validate(nullptr, e);
+    auto has = [&](const std::string& needle)
+    { return std::any_of(e.begin(), e.end(), [&](const std::string& x)
+      { return x.find(needle) != std::string::npos; }); };
+    CHECK(has("set 's2': affix 'a' belongs to another set"));
+    CHECK(has("set 's3': unknown affix 'ghost'"));
+    CHECK(has("set 's3': unknown seal item 'no_seal'"));
+    CHECK(has("set 's3': level must be 1..100"));
+    CHECK(has("set 's3': needs at least one bonus"));
+    CHECK(has("set 's4': its affix 'anywhere' must name its slots"));
+    CHECK(has("set s5: bonus 'two' must be a piece count 1..9"));
+    CHECK(has("set s6: bonus '12' must be a piece count 1..9"));
+    CHECK_FALSE(has("set 's1'"));
+}
+
+TEST_CASE("items: the four shipped gear sets (Stage 14 milestone 9)")
+{
+    const ItemDatabase& d = db();
+    REQUIRE(d.sets().size() == 4);
+    const std::map<std::string, std::string> names{{"vigilant", "of the Vigilant"}, {"magus", "of the Magus"}, {"devout", "of the Devout"}, {"shadow", "of the Shadow"}};
+    for (const auto& s : d.sets())
+    {
+        CAPTURE(s.id);
+        REQUIRE(names.contains(s.id));
+        CHECK(s.level == 20);
+        const AffixDef* a = d.affix(s.affix);
+        REQUIRE(a);
+        CHECK(a->name == names.at(s.id));
+        // Four or more slots the Artificer makes, so four pieces can be worn.
+        int slots = 0;
+        for (EquipSlot slot : a->slots) slots += std::find(kRollSlots.begin(), kRollSlots.end(), slot) != kRollSlots.end() ? 1 : 0;
+        CHECK(slots >= 4);
+        REQUIRE(s.bonuses.size() == 2);
+        CHECK(s.bonuses[0].pieces == 2);
+        CHECK(s.bonuses[1].pieces == 4);
+        for (const auto& b : s.bonuses)
+        {
+            CHECK(!(b.flat.empty() && b.percent.empty()));
+            for (const auto& [k, v] : b.flat) CHECK_MESSAGE(GameConfig{}.playerStats.contains(k), k);
+            for (const auto& [k, v] : b.percent) CHECK_MESSAGE(GameConfig{}.playerStats.contains(k), k);
+        }
+        const StackItemDef* seal = d.item(s.seal);
+        REQUIRE(seal);
+        CHECK(seal->category == ItemCategory::Misc);
+        CHECK(!seal->icon.empty());
+        // The Barrow King (level 20) drops the seal.
+        const LootTable* t = d.lootTable("barrow_king_spoils");
+        REQUIRE(t);
+        CHECK(std::any_of(t->entries.begin(), t->entries.end(), [&](const LootEntry& e)
+        { return e.item == s.seal; }));
+        // A piece for each of its slots, named "... of the Vigilant".
+        for (EquipSlot slot : a->slots)
+        {
+            GearRoll roll{slot, 20, {GearFocus::Guard}, 7};
+            roll.set = s.id;
+            const auto g = rollGear(d, roll);
+            REQUIRE(g);
+            CHECK(g->affixes.front() == s.affix);
+            CHECK(gearName(*g, d).find(" " + names.at(s.id)) != std::string::npos);
+        }
+    }
+
+    // Four Vigilant pieces: 6 armour, then 10% more health and 0.1 DoT resist.
+    const StatMap base = GameConfig{}.playerStats;
+    Inventory inv;
+    StatMap gear; // the pieces' own stats, summed
+    int worn = 0;
+    for (EquipSlot slot : {EquipSlot::Helm, EquipSlot::Chest, EquipSlot::Legs, EquipSlot::Boots})
+    {
+        GearRoll roll{slot, 20, {GearFocus::Guard}, 3};
+        roll.set = "vigilant";
+        GearInstance g = *rollGear(d, roll);
+        g.affixes.resize(1); // the set's affix alone
+        for (const auto& [k, v] : gearStats(g, d)) gear[k] += v;
+        inv.set(kEquipBase + equipIndexFor(slot), g);
+        ++worn;
+        CAPTURE(worn);
+        const StatMap now = playerStats(base, inv, d);
+        CHECK(now.at("armor") == doctest::Approx(base.at("armor") + gear["armor"] + (worn >= 2 ? 6.0 : 0.0)));
+        CHECK(now.at("dot_resist") == doctest::Approx(gear["dot_resist"] + (worn >= 4 ? 0.1 : 0.0)));
+        CHECK(now.at("max_health") == doctest::Approx((base.at("max_health") + gear["max_health"]) * (worn >= 4 ? 1.1 : 1.0)));
+    }
+    CHECK(setPieces(inv, d).at("vigilant") == 4);
 }
 
 TEST_CASE("PartDef: data-driven per-body-type model resolution")

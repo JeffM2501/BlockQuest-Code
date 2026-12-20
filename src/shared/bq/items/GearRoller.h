@@ -38,6 +38,7 @@ struct GearRoll
     int level = 1;                 // 1..100
     std::vector<GearFocus> focus;  // 1 or 2, different
     u64 seed = 0;
+    std::string set; // Stage 14: a set id: the piece carries the set's affix first
 };
 
 // The piece (uid 0, full durability), or nullopt with `error` set when nothing can be made for
@@ -50,7 +51,9 @@ struct GearRoll
 //             lowest there is if the part has nothing under the cap), those whose bonus touches
 //             the focus preferred
 //   upgrade   0 .. min(5, level / 6)
-//   affixes   1 (2 from level 10), allowed in the slot, those touching the focus first
+//   affixes   1 (2 from level 10), allowed in the slot, those touching the focus first, never a
+//             set's; with `set`, its affix is the first (an error if the set has no piece for
+//             the slot)
 std::optional<GearInstance> rollGear(const ItemDatabase& db, const GearRoll& roll, std::string* error = nullptr);
 
 // Does an affix touch a focus (its "focus" list, else its flat and percent stats)?

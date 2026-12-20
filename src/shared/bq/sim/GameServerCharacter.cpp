@@ -415,7 +415,9 @@ net::ActionResult GameServer::runPriestHeal(Player& p, const net::PlayerAction& 
 }
 
 // Stage 11 (docs/ITEMS_AND_CRAFTING.md#rolled-gear): an Artificer takes one voucher and makes a
-// piece of gear for the slot and focuses the player picked, at the player's level.
+// piece of gear for the slot and focuses the player picked, at the player's level. Stage 14: with
+// a set (int 4, an index into the sets; -1 none), it takes the set's seal in place of the voucher
+// and the piece carries the set's affix.
 net::ActionResult GameServer::runCommission(Player& p, const net::PlayerAction& a)
 {
     const auto id = static_cast<net::NetId>(a.intAt(0));
@@ -437,7 +439,15 @@ net::ActionResult GameServer::runCommission(Player& p, const net::PlayerAction& 
     if (roll.focus.empty()) return fail(a, "Pick one or two focuses");
     if (roll.focus.size() == 2 && roll.focus[0] == roll.focus[1]) roll.focus.pop_back();
     const ItemDatabase& db = m_content.items;
-    const std::string& voucher = m_content.config.artificer.voucher;
+    std::string voucher = m_content.config.artificer.voucher;
+    if (const i32 si = a.intAt(4, -1); si >= 0)
+    {
+        if (si >= static_cast<i32>(db.sets().size())) return fail(a, "Unknown set");
+        const SetDef& s = db.sets()[static_cast<size_t>(si)];
+        if (p.level < s.level) return fail(a, std::format("The {} set needs level {}", s.name, s.level));
+        roll.set = s.id;
+        voucher = s.seal;
+    }
     if (p.inv.count(voucher) == 0) return fail(a, "You need " + db.displayName(voucher));
     roll.level = p.level;
     roll.seed = (static_cast<u64>(rollCount(0, 0xFFFFFFFEu)) << 32) | rollCount(0, 0xFFFFFFFEu); // (rollCount spans max - min + 1)

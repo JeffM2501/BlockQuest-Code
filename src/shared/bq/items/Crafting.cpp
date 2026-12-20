@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <map>
+#include <set>
 
 namespace bq
 {
@@ -122,6 +123,7 @@ CraftResult applyAffix(Inventory& inv, const ItemDatabase& db, int gearRef, int 
     if (!runeDef || runeDef->category != ItemCategory::Rune) return CraftResult::fail("select a rune");
     const AffixDef* a = db.affix(runeDef->affix);
     if (!a) return CraftResult::fail("unknown affix");
+    if (db.setOfAffix(a->id)) return CraftResult::fail(a->name + " comes only from the Artificer"); // Stage 14
     if (static_cast<int>(g->affixes.size()) >= kMaxAffixes) return CraftResult::fail("already has " + std::to_string(kMaxAffixes) + " affixes");
     if (std::find(g->affixes.begin(), g->affixes.end(), a->id) != g->affixes.end()) return CraftResult::fail("already " + a->name);
     const GearDef* gd = db.gear(g->gear);
@@ -156,6 +158,19 @@ StatMap gearStats(const GearInstance& g, const ItemDatabase& db)
     return s;
 }
 
+std::map<std::string, int> setPieces(const Inventory& inv, const ItemDatabase& db)
+{
+    std::map<std::string, int> out;
+    if (db.sets().empty()) return out;
+    for (const GearInstance* g : inv.equipped())
+    {
+        std::set<std::string> counted; // a piece counts once for a set
+        for (const auto& id : g->affixes)
+            if (const SetDef* s = db.setOfAffix(id); s && counted.insert(s->id).second) ++out[s->id];
+    }
+    return out;
+}
+
 StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts)
 {
     StatMap total = base, percent;
@@ -167,6 +182,18 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
             if (const AffixDef* a = db.affix(id))
                 for (const auto& [k, v] : a->percent) percent[k] += v;
     }
+    // Stage 14: set bonuses, each whose piece count is worn.
+    const auto pieces = setPieces(inv, db);
+    std::vector<std::pair<const SetDef*, const SetBonus*>> active;
+    for (const auto& [id, n] : pieces)
+        if (const SetDef* s = db.set(id))
+            for (const auto& b : s->bonuses)
+                if (n >= b.pieces)
+                {
+                    for (const auto& [k, v] : b.flat) total[k] += v;
+                    for (const auto& [k, v] : b.percent) percent[k] += v;
+                    active.emplace_back(s, &b);
+                }
     for (auto& [k, v] : total) v *= 1.0 + (percent.contains(k) ? percent.at(k) : 0.0);
     if (scripts)
     {
@@ -178,6 +205,12 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
             for (const auto& id : g->affixes)
                 if (const AffixDef* a = db.affix(id); a && !a->script.empty()) scripts->callHook(a->script, "modifyStats", ctx, total);
         }
+        for (const auto& [s, b] : active)
+            if (!b->script.empty())
+            {
+                const script::ScriptTable ctx{{"set", s->id}, {"pieces", static_cast<double>(pieces.at(s->id))}, {"bonus", static_cast<double>(b->pieces)}};
+                scripts->callHook(b->script, "modifyStats", ctx, total);
+            }
     }
     // Keep movement sane whatever scripts do.
     if (total.contains("move_speed")) total["move_speed"] = std::clamp(total["move_speed"], 0.2, 3.0);

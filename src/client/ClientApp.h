@@ -662,6 +662,7 @@ private:
             std::string name;
             int slot = -1;          // index into kRollSlots
             std::vector<int> focus; // GearFocus values, at most 2
+            int set = -1;           // Stage 14: index into the item database's sets (-1: no set)
         };
         std::optional<Commission> commission;
         SkillSet skills;                    // Stage 10: gathering and crafting skills (docs/SKILLS.md)

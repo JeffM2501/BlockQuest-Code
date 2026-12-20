@@ -386,6 +386,49 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             }
             m_affixes.push_back(std::move(d));
         }
+        // Stage 14 milestone 9: gear sets, "bonuses": {"2": {flat, percent, script}, "4": {...}}.
+        for (const auto& s : j.value("sets", json::array()))
+        {
+            SetDef d;
+            d.id = s.at("id").get<std::string>();
+            d.name = s.value("name", d.id);
+            d.affix = s.value("affix", std::string());
+            d.seal = s.value("seal", std::string());
+            d.level = s.value("level", d.level);
+            if (s.contains("bonuses") && !s["bonuses"].is_object())
+            {
+                err("set " + d.id + ": bonuses must be an object of piece counts (\"2\": {...})");
+                continue;
+            }
+            bool ok = true;
+            const json bonuses = s.value("bonuses", json::object());
+            for (const auto& [k, b] : bonuses.items())
+            {
+                SetBonus bonus;
+                try
+                {
+                    bonus.pieces = std::stoi(k);
+                }
+                catch (const std::exception&)
+                {
+                    bonus.pieces = 0;
+                }
+                if (bonus.pieces < 1 || bonus.pieces > kEquipSlots || std::to_string(bonus.pieces) != k || !b.is_object())
+                {
+                    err("set " + d.id + ": bonus '" + k + "' must be a piece count 1.." + std::to_string(kEquipSlots) + " with an object");
+                    ok = false;
+                    break;
+                }
+                bonus.flat = stats(b, "flat");
+                bonus.percent = stats(b, "percent");
+                bonus.script = b.value("script", std::string());
+                d.bonuses.push_back(std::move(bonus));
+            }
+            if (!ok) continue;
+            std::sort(d.bonuses.begin(), d.bonuses.end(), [](const SetBonus& a, const SetBonus& b)
+            { return a.pieces < b.pieces; });
+            m_sets.push_back(std::move(d));
+        }
         for (const auto& r : j.value("recipes", json::array()))
         {
             RecipeDef d;
@@ -616,6 +659,24 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
             if (i.consumable) errors.push_back("item '" + i.id + "': a recipe scroll can't also be a consumable");
         }
     }
+    // Stage 14: sets name an affix no other set or rune uses, and a seal item.
+    std::set<std::string> setIds, setAffixes;
+    for (const auto& s : m_sets)
+    {
+        if (!setIds.insert(s.id).second) errors.push_back("set '" + s.id + "': duplicate id");
+        const AffixDef* a = affix(s.affix);
+        if (!a) errors.push_back("set '" + s.id + "': unknown affix '" + s.affix + "'");
+        else if (!setAffixes.insert(s.affix).second) errors.push_back("set '" + s.id + "': affix '" + s.affix + "' belongs to another set");
+        else if (a->slots.empty()) errors.push_back("set '" + s.id + "': its affix '" + s.affix + "' must name its slots");
+        if (!item(s.seal)) errors.push_back("set '" + s.id + "': unknown seal item '" + s.seal + "'");
+        if (s.level < 1 || s.level > 100) errors.push_back("set '" + s.id + "': level must be 1..100");
+        if (s.bonuses.empty()) errors.push_back("set '" + s.id + "': needs at least one bonus");
+        for (size_t i = 1; i < s.bonuses.size(); ++i)
+            if (s.bonuses[i].pieces == s.bonuses[i - 1].pieces) errors.push_back("set '" + s.id + "': two bonuses for " + std::to_string(s.bonuses[i].pieces) + " pieces");
+    }
+    for (const auto& i : m_items)
+        if (i.category == ItemCategory::Rune && setAffixes.contains(i.affix))
+            errors.push_back("rune '" + i.id + "': '" + i.affix + "' is a set affix (sets come from the Artificer)");
     std::set<std::string> lootIds;
     for (const auto& t : m_loot)
     {
@@ -721,6 +782,15 @@ const StackItemDef* ItemDatabase::item(std::string_view id) const { return findB
 const AffixDef* ItemDatabase::affix(std::string_view id) const { return findById(m_affixes, id); }
 const RecipeDef* ItemDatabase::recipe(std::string_view id) const { return findById(m_recipes, id); }
 const VendorDef* ItemDatabase::vendor(std::string_view id) const { return findById(m_vendors, id); }
+const SetDef* ItemDatabase::set(std::string_view id) const { return findById(m_sets, id); }
+
+const SetDef* ItemDatabase::setOfAffix(std::string_view affixId) const
+{
+    if (affixId.empty()) return nullptr;
+    for (const auto& s : m_sets)
+        if (s.affix == affixId) return &s;
+    return nullptr;
+}
 
 u32 ItemDatabase::valueOf(std::string_view itemId, std::string_view variant) const
 {
