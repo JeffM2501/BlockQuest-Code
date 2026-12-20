@@ -86,6 +86,14 @@ GameServer::Player* GameServer::playerByEntity(net::NetId id)
 }
 
 const Inventory* GameServer::inventoryOf(net::NetId id) const { return const_cast<GameServer*>(this)->inventoryOf(id); }
+
+double GameServer::threatOn(net::NetId creature, net::NetId attacker) const
+{
+    const Creature* c = m_reg.try_get<Creature>(entityOf(creature));
+    if (!c) return 0.0;
+    const auto it = c->threat.find(attacker);
+    return it == c->threat.end() ? 0.0 : it->second;
+}
 Inventory* GameServer::inventoryOf(net::NetId id)
 {
     Player* p = playerByEntity(id);

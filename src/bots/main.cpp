@@ -466,6 +466,7 @@ int main(int argc, char** argv)
                 if (now - lostAt[k] < 3.0) continue; // give the server time to come back
                 const auto s = slot->stats();
                 retired.casts += s.casts;
+                retired.hides += s.hides;
                 retired.hitsDealt += s.hitsDealt;
                 retired.deaths += s.deaths;
                 slot->stop();
@@ -527,6 +528,7 @@ int main(int argc, char** argv)
         total.blockUpdates += s.blockUpdates;
         total.actionFailures += s.actionFailures;
         total.casts += s.casts;
+        total.hides += s.hides;
         total.castsRejected += s.castsRejected;
         total.hitsDealt += s.hitsDealt;
         total.hitsTaken += s.hitsTaken;
@@ -579,6 +581,7 @@ int main(int argc, char** argv)
     }
     for (auto& b : bots) b->stop();
     total.casts += retired.casts;
+    total.hides += retired.hides;
     total.hitsDealt += retired.hitsDealt;
     total.deaths += retired.deaths;
 
@@ -591,7 +594,7 @@ int main(int argc, char** argv)
         "chunk stream: {} generate tokens, {} hash infos, {} chunk datas ({} bad), {} columns unloaded\n"
         "walked {:.0f} m total ({:.1f} m/bot), {} input commands, {} server corrections\n"
         "gathering: {} started, {} done, {} cancelled, {} failed actions | {} block updates received\n"
-        "combat: {} casts ({} rejected), {} hits dealt, {} hits taken, {} deaths\n"
+        "combat: {} casts ({} rejected), {} hits dealt, {} hits taken, {} deaths, {} hides (Rogues)\n"
         "dungeons: {} bots in {} instances at the end\n"
         "social: {} parties, {} chat lines sent, {} trades completed\n",
         connected, failed, seconds_ / n, down / n, up / n,
@@ -600,7 +603,7 @@ int main(int argc, char** argv)
         total.spawns, total.generateTokens, total.hashInfos, total.chunkDatas, total.badChunks, total.unloadedColumns,
         total.distanceWalked, total.distanceWalked / n, total.commands, total.corrections, total.gathersStarted, total.gathersDone,
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
-        total.hitsTaken, total.deaths, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
+        total.hitsTaken, total.deaths, total.hides, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
     std::string full = report + communityLine + marketLine;
     if (reconnect)
     {

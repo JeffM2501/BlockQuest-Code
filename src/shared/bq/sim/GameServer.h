@@ -164,6 +164,7 @@ struct ServerSecond
     u32 marketSearches = 0;
     double marketSearchMs = 0.0, marketSearchMaxMs = 0.0;
     u64 marketBytes = 0;
+    u32 hiddenPlayers = 0; // Stage 14 milestone 12: players hidden at the end of the second
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -248,6 +249,7 @@ public:
     const Bank* bankOf(net::NetId id) const; // Stage 9: a player's bank (tests)
     const StatMap* statsOf(net::NetId id) const;
     const ActionBar* actionBarOf(net::NetId id) const;
+    double threatOn(net::NetId creature, net::NetId attacker) const; // Stage 14: 0 if none (balance tests)
     // Combat test access (Stage 4).
     const Combatant* combatantOf(net::NetId id) const;
     Combatant* combatantOf(net::NetId id);

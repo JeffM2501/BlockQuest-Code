@@ -70,6 +70,7 @@ struct BotStats
     u64 inventoryUpdates = 0, actionResults = 0, actionFailures = 0, appearances = 0, blockUpdates = 0;
     u64 gathersStarted = 0, gathersDone = 0, gathersCancelled = 0;
     u64 casts = 0, castsRejected = 0, hitsDealt = 0, hitsTaken = 0, deaths = 0;
+    u64 hides = 0; // Stage 14 milestone 12: Rogue bots' hides that went off
     u64 wireSent = 0, wireReceived = 0, datagramsSent = 0, datagramsReceived = 0;
     double connectedSeconds = 0.0;
     size_t maxKnown = 0;
@@ -271,6 +272,9 @@ private:
     std::unordered_map<net::NetId, glm::vec3> m_entityPos;
     std::unordered_map<net::NetId, u8> m_entityState;
     double m_nextCast = 0.0;
+    double m_nextHide = 0.0, m_hideUntil = 0.0; // Stage 14: a Rogue bot's next hide, and how long it holds
+    u32 m_hideSeq = 0;
+    bool m_hideRetry = false;
     bool m_classChosen = false, m_wasDead = false;
     int m_rotation = 0;
     net::NetId m_dodgedWindupOf = 0;

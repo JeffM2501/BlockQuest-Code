@@ -81,11 +81,16 @@ bool ServerApp::init()
     if (!m_cli.has("no-save"))
     {
         gc.dataDir = m_cli.has("data-dir") ? std::filesystem::path(m_cli.getOr("data-dir", "")) : m_assets.paths.cacheRoot / "server" / std::format("world_{}", m_worldSeed);
-        gc.legacyCharacterDir = m_assets.paths.cacheRoot / "server" / "characters";
+        // Stage 14 milestone 12: load tests start from new characters (--no-legacy-import), not the
+        // Stage 4 bot files, so their bots choose classes and start at --start-level.
+        if (!m_cli.has("no-legacy-import")) gc.legacyCharacterDir = m_assets.paths.cacheRoot / "server" / "characters";
     }
     // The arena is test content (load tests run Release), so every build accepts it.
     gc.combatArena = m_cli.has("combat-arena");
     gc.arenaCreatures = std::clamp(m_cli.getIntOr("arena-creatures", 0), 0, 256);
+    // Stage 14 milestone 12: with the arena, load tests start characters higher in any build, so
+    // classes have their kits (Dev builds accept --start-level on its own, below).
+    if (gc.combatArena) gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
     gc.communityLoad = m_cli.has("community-load"); // Stage 12 load test: likewise
     gc.marketLoad = m_cli.has("market-load");       // Stage 13 load test: the market from anywhere, and a large one
     gc.marketSeed = gc.marketLoad ? std::clamp(m_cli.getIntOr("market-seed", 10000), 0, 200000) : 0;
@@ -125,7 +130,7 @@ bool ServerApp::init()
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
                      "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
                      "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes,gold_made,gold_sunk,"
-                     "market_searches,market_search_ms,market_search_max_ms,market_bytes\n";
+                     "market_searches,market_search_ms,market_search_max_ms,market_bytes,hidden_players\n";
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
@@ -181,11 +186,11 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
-            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{},{},{:.3f},{:.3f},{}\n", s.time,
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{},{},{:.3f},{:.3f},{},{}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
                 s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes, s.goldMade, s.goldSunk,
-                s.marketSearches, s.marketSearchMs, s.marketSearchMaxMs, s.marketBytes);
+                s.marketSearches, s.marketSearchMs, s.marketSearchMaxMs, s.marketBytes, s.hiddenPlayers);
         // Milestone 13: social traffic over the whole run, the join burst included (rosters, lists, mail).
         if (s.players > 0)
         {

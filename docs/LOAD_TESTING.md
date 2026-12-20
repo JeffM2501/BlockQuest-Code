@@ -166,6 +166,7 @@ One row per second:
   the `economy` log line.
 - `market_searches`, `market_search_ms` (all of them), `market_search_max_ms` and
   `market_bytes` (the `MarketState`s sent) (Stage 13 milestone 13).
+- `hidden_players`: players hidden at the end of the second (Stage 14 milestone 12).
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 
@@ -180,6 +181,14 @@ Stage 4 adds `-Combat`: the server builds the combat arena plus a ring of 40 dum
 (`--combat-arena --arena-creatures 40`, accepted by Release servers too), and bots pick a class,
 walk to the nearest creature, attack and dodge its telegraphs (`--combat`). The bot summary adds a
 combat line (casts, rejected casts, hits dealt and taken, deaths).
+
+Stage 14 milestone 12: bots take all four classes (a quarter each, by seed) and characters start at
+level 10 (`--start-level 10`), so each has its kit. Every 20 s a Rogue hides and holds its attacks
+for 4 s, then strikes, which ends it (bots fight dummies that never die, so waiting for a far
+target would never hide them); the bot summary counts the hides, and the server CSV
+the hidden players each second. Hidden players are sent to others only within 8 m
+([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#hidden)), so the replication filter is under
+load too.
 
 ```powershell
 scripts\run_load_test.ps1 -Bots 128 -Seconds 90 -Combat

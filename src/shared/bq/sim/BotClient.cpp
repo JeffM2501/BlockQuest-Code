@@ -333,7 +333,12 @@ void BotClient::handle(const net::Packet& p)
         case net::MessageType::CastEvent:
             if (auto c = net::decodeCastEvent(p))
             {
-                if (c->caster == m_entityId && c->phase == net::CastPhase::Rejected) ++m_stats.castsRejected;
+                if (c->caster == m_entityId && c->phase == net::CastPhase::Rejected)
+                {
+                    ++m_stats.castsRejected;
+                    if (c->seq == m_hideSeq) m_nextHide = m_hideUntil = 0.0, m_hideRetry = true; // try again soon
+                }
+                if (c->caster == m_entityId && c->phase == net::CastPhase::Complete && c->seq == m_hideSeq) ++m_stats.hides;
                 if (!m_cfg.combat) m_castEvents.push_back(*c);
             }
             break;
@@ -449,8 +454,8 @@ bool BotClient::thinkCombat(double now)
     // Pick a class once the server has said we need one.
     if (m_character && (m_character->flags & net::kCharNeedsClass) && !m_classChosen)
     {
-        static const char* kClasses[] = {"fighter", "mage", "healer"};
-        sendAction(net::ActionKind::ChooseClass, {}, {kClasses[m_cfg.seed % 3]});
+        static const char* kClasses[] = {"fighter", "mage", "healer", "rogue"}; // Stage 14: the Rogue too
+        sendAction(net::ActionKind::ChooseClass, {}, {kClasses[m_cfg.seed % 4]});
         m_classChosen = true;
     }
     const bool dead = m_self.state & net::kStateDead;
@@ -484,6 +489,20 @@ bool BotClient::thinkCombat(double now)
     }
     if (!foe) return false;
     const glm::vec3 at = m_entityPos[foe];
+    // Stage 14: every 20 s a Rogue hides and holds its attacks for 4 s (its next strike ends it), so
+    // load tests carry hidden players. It waits for its cast slot (the global cooldown), and a refused
+    // hide (cooldown, stamina) is tried again 2 s later.
+    if (m_character && m_character->cls == ItemDatabase::hashId("rogue") && now >= m_nextHide && now >= m_nextCast)
+    {
+        if (m_hideRetry) m_nextHide = now + 2.0, m_hideRetry = false;
+        else
+        {
+            m_hideSeq = sendCast("hide", m_position + glm::vec3(0.0f, 1.62f, 0.0f), {0.0f, 0.0f, -1.0f});
+            m_nextHide = now + 20.0;
+            m_hideUntil = now + 4.0;
+            m_nextCast = now + 1.2;
+        }
+    }
     const glm::vec2 d{at.x - m_position.x, at.z - m_position.z};
     m_yaw = std::atan2(d.x, -d.y);
     const bool ranged = m_character && m_character->cls == ItemDatabase::hashId("mage");
@@ -498,14 +517,14 @@ bool BotClient::thinkCombat(double now)
     }
     if (!(m_entityState[foe] & net::kStateWindup)) m_dodgedWindupOf = 0;
     // Rotation: the basic attack, then the class's first ability, alternating.
-    if (now >= m_nextCast && best <= want + 1.0f)
+    if (now >= m_nextCast && now >= m_hideUntil && best <= want + 1.0f)
     {
         const char* ability = "strike";
         if (m_character && m_character->abilities.size() > 3 && (m_rotation++ % 2))
         {
             // Known list: the three weapon basics first, then class abilities in grant order.
             const u32 h = m_character->abilities[3];
-            static const char* kFirst[] = {"cleave", "arcane_bolt", "smite"};
+            static const char* kFirst[] = {"cleave", "arcane_bolt", "smite", "stab"};
             for (const char* id : kFirst)
                 if (ItemDatabase::hashId(id) == h) ability = id;
         }

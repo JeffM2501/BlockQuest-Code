@@ -268,6 +268,85 @@ Tests: `test_classes.cpp` (the script's load errors; over ENet, port 27356, Sain
 minute, and Cutthroat's bonus only below 30%, against a player without them); the Editor's
 self-test loads each keystone and set bonus script and checks its hooks.
 
+## Balance
+
+Stage 14 milestone 12. `test_balance.cpp` puts every specialisation against a training dummy on a
+real server over ENet, with the server's clock run faster than real time (about 25 s for all of
+them):
+
+```
+Tests.exe -tc="Balance: every*" --no-skip
+```
+
+- **Each specialisation** is one bot: its tier 2 at level 10, the specialisation at 20, then 30.
+- **Talents:** every point spent, branch by branch, row by row.
+- **No gear but a plain weapon:** the one most of its own abilities want (a bow for an Archer,
+  a staff for a caster), and a shield if anything needs one.
+- **20 s of casting:** what it knows that deals damage, long cooldowns first, the basic attack
+  between; Dash abilities and Recall are left out.
+- **Healers** do a second 20 s of healing on themselves, held at 30% health.
+- **The report** (`cache/logs/balance_stage14.md`) gives damage, threat and healing a second,
+  casts, refusals and the abilities used.
+- **The bands it checks:**
+  - Damage dealers: between 0.6 and 1.6 × their median.
+  - Healers: healing between 0.75 and 1.33 × theirs, and damage at least 0.2 × the damage
+    dealers'.
+  - Every specialisation does more damage at each level.
+- **Always run:** a quick version (the Cleric at 10 and 20, 6 s each) runs with the rest of the
+  tests.
+
+**What it measures and what it doesn't:**
+- **A single target that stands still:** ground and self AoEs hit it once, so AoE classes do
+  better in a crowd than here.
+- **Mechanics it can't use:**
+  - From behind (Backstab), hidden openers, combo points.
+  - Taunts as threat tools.
+  - Buffs on yourself (War Cry, Steady Aim) aren't cast. Marks on the target (Hunter's Mark)
+    are, and count only for what they add to later hits.
+- **Threat** is the dummy's threat on the bot, gains only. A Smoke Bomb drops it, so Rogues
+  show their raw damage.
+
+**Tuned in milestone 12** (from the first report: the Fighter's specialisations fell to about 0.56 ×
+the median at 20, the Pyromancer rose to about 1.7 × at 30):
+
+| Change | Was | Now |
+|---|---|---|
+| Fighter `per_level` damage | 1 | 1.2 |
+| Paladin `per_level` damage | none | 0.2 |
+| Ranger core (kit) `per_level` damage | none | 0.3 |
+| Flurry (Monk) | 5 + 0.5 × damage | 10 + 1.0 × damage |
+| Quick Shot (Archer) | 8 + 0.8 × damage | 10 + 1.0 × damage |
+| Meteor | 30 + 2.0 × spell power | 26 + 1.5 × spell power |
+| Fire Storm | 10 + 0.8 × spell power | 9 + 0.7 × spell power |
+| Pyromancer `per_level` spell power | 0.4 | 0.2 |
+
+Damage a second (× the damage dealers' median at that level), and healing for healers:
+
+| Specialisation | 10 | 20 | 30 |
+|---|---|---|---|
+| Mercenary | 65 (1.05) | 136 (1.06) | 162 (0.96) |
+| Knight | 62 (1.00) | 103 (0.80) | 141 (0.84) |
+| Paladin | 53 (0.84) | 85 (0.66) | 129 (0.77) |
+| Monk | 53 (0.85) | 102 (0.79) | 128 (0.76) |
+| Ranger (Fighter) | 51 (0.82) | 85 (0.66) | 148 (0.88) |
+| Pyromancer | 69 (1.10) | 179 (1.40) | 261 (1.55) |
+| Frostweaver | 59 (0.94) | 191 (1.49) | 220 (1.31) |
+| Arcanist | 69 (1.10) | 151 (1.17) | 191 (1.14) |
+| Spellsword | 66 (1.05) | 128 (1.00) | 168 (1.00) |
+| Arcane Archer | 53 (0.85) | 126 (0.98) | 184 (1.10) |
+| Cleric | 22, heals 49 | 30, heals 76 | 39, heals 94 |
+| Divine Paladin | 22, heals 50 | 29, heals 79 | 40, heals 101 |
+| Druid | 26, heals 47 | 37, heals 82 | 45, heals 110 |
+| Wild Paladin | 26, heals 46 | 34, heals 80 | 46, heals 104 |
+| Shaman | 27, heals 38 | 49, heals 72 | 70, heals 90 |
+| Thief | 72 (1.15) | 148 (1.15) | 189 (1.12) |
+| Assassin | 68 (1.09) | 179 (1.39) | 234 (1.39) |
+| Ranger (Rogue) | 56 (0.90) | 97 (0.75) | 153 (0.91) |
+| Archer | 45 (0.72) | 99 (0.77) | 119 (0.71) |
+
+Runs differ by a few percent (critical hits, and when casts land). The Pyromancer at 30 is the
+closest to its band (1.51 to 1.55 × over four runs).
+
 ## How an ability goes off
 
 The server validates every cast (ADR-0017, `GameServer::castBlocker`): the caster is alive, not

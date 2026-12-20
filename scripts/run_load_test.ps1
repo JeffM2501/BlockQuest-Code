@@ -5,7 +5,8 @@
 # Stage 3: -Gather makes bots walk to resource nodes and gather them (actions, gather timers,
 # BlockUpdate fan-out, regrow); -DemoGear dresses every player in a full gear set (appearance data).
 # Stage 4: -Combat builds the combat arena plus a ring of creatures, and bots pick a class and fight
-# them (casts, projectiles, statuses, combat events, creature AI).
+# them (casts, projectiles, statuses, combat events, creature AI). Stage 14: all four classes, from
+# level 10; Rogues hide every 20 s (the server CSV's hidden_players).
 # Stage 5: -Dungeon puts a crypt portal near spawn; every other bot walks into it (portal groups of up
 # to 5 share an instance) and fights there, the rest fight in the overworld.
 # Stage 6A: -Social makes bots form parties of four, chat and trade. -Restart stops the server
@@ -58,13 +59,14 @@ $ErrorActionPreference = 'Continue'
 
 # The DoD is N bots *plus* real clients, so leave room above the bot count.
 $firstRun = if ($Restart) { [int]($Seconds / 2) } else { $Seconds + 15 }
-$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', $firstRun,
+$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', $firstRun, '--no-legacy-import',
     '--max-players', ($Bots + 8), '--data-dir', "$prefix-data",
     '--stats-warmup', $Warmup, '--stats-csv', "$prefix-server.csv", '--summary-out', "$prefix-server-summary.txt")
 if ($StreamFull) { $serverArgs += '--stream-full' }
 if ($Gather) { $serverArgs += '--starter-kit' }
 if ($DemoGear) { $serverArgs += '--demo-gear' }
-if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40) }
+# Stage 14: characters start at level 10, so classes have their kits and Rogues can hide.
+if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40, '--start-level', 10) }
 if ($Dungeon) { $serverArgs += @('--dungeon-portal', 'crypt') }
 if ($Community) { $serverArgs += '--community-load' }
 if ($Market) { $serverArgs += '--market-load'; if (-not $Gather) { $serverArgs += '--starter-kit' } }

@@ -551,6 +551,8 @@ void GameServer::tick(u64 tickIndex, double now)
             s.streamMs = m_streamAcc / static_cast<double>(sorted.size());
         }
         s.players = static_cast<u32>(m_players.size());
+        for (const auto& [_, p] : m_players)
+            if (const Combatant* c = combatantOf(p.id); c && c->statuses.hidden()) ++s.hiddenPlayers;
         const auto tr = m_host.traffic();
         s.wireSent = tr.wireBytesSent - m_trafficAtSecond.wireBytesSent;
         s.wireReceived = tr.wireBytesReceived - m_trafficAtSecond.wireBytesReceived;

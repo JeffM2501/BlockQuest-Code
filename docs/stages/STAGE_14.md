@@ -164,7 +164,7 @@ deepest choice, and the tiers above it follow from the data.
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | done |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | done |
 | 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | done |
-| 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | planned |
+| 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | done |
 | 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
@@ -308,7 +308,7 @@ destroyed, so every saved talent was lost. It now keeps the object.
 
 **Not in it:**
 - **Dual wielding:** two daggers would need an off-hand weapon slot rule; not done.
-- **Bots:** they still pick from three classes; milestone 12 adds the Rogue.
+- **Bots:** they still pick from three classes; milestone 12 adds the Rogue (done).
 - **The look:** the Rogue's starter look and the real dagger model are the art agent's.
 
 **Tests:**
@@ -638,7 +638,8 @@ The rules are in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#keystone
 Vigilant and Devout 4-piece scripts (`assets/scripts/talents/`, `assets/scripts/sets/`).
 
 **Not in it:**
-- **A keystone for every tree:** four ship, one a class; more come with balance (milestone 12).
+- **A keystone for every tree:** four ship, one a class. Milestone 12 measured without them
+  mattering much (they're conditional); more are for later.
 - **Editing Lua in the Editor:** the tab names scripts and checks they're there; they're edited
   as files.
 
@@ -650,6 +651,58 @@ Vigilant and Devout 4-piece scripts (`assets/scripts/talents/`, `assets/scripts/
 - **Editor self-test:** classes, talents and sets open with no problems, save and reopen the same
   through the game's readers; bad rows, scripts, set bonuses and affixes are refused and undo;
   every keystone and set bonus script loads with its hooks.
+
+## Milestone 12: Balance and scale
+
+The rules are in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#balance) and
+[LOAD_TESTING.md](../LOAD_TESTING.md).
+
+**The balance test (`test_balance.cpp`):**
+- **What it runs:** every specialisation's bot against a training dummy at 10 (its tier 2), 20 and
+  30, over ENet. The server's clock runs flat out, so all 19 take about 25 s.
+- **Its report:** damage, threat and healing a second, and the bands each role must sit in.
+- **When it runs:** the full sweep is skipped in the normal run (`--no-skip` to run it); a quick
+  Cleric version always runs.
+- **The first report's outliers:** the Fighter's specialisations at about 0.56 × the median at 20,
+  and the Pyromancer at about 1.7 × at 30. Eight numbers changed (the table in
+  CLASSES_AND_ABILITIES.md), and every specialisation is now in its band.
+
+**Bots:**
+- **Classes:** they take all four, a quarter each.
+- **Hiding:** every 20 s a Rogue hides, holds its attacks for 4 s, then strikes. It waits for the
+  global cooldown, and a refused hide is tried again 2 s later.
+- **Counts:** the bot summary counts the hides, and the server CSV has `hidden_players`.
+
+**Load test (`run_load_test.ps1 -Combat`):**
+- **Start level:** characters start at level 10 (`--start-level 10`, now accepted by Release
+  servers with the arena on).
+- **New characters:** the server leaves out the Stage 4 bot files (`--no-legacy-import`). Before
+  this, every new data folder took them in, so load-test bots logged in as the same old Fighters,
+  Mages and Healers and never chose a class.
+- **`GameServer::threatOn`** reads a creature's threat on a player (for the balance test).
+
+**128 bots, 90 s, `-Combat`, Release (dev machine):**
+
+| Target | Result |
+|---|---|
+| tick average | 9.03 ms (≤ 10) |
+| tick p99 | 21.23 ms (≤ 25), max 40.8 |
+| downstream per player | 16.6 KB/s (≤ 32) |
+| upstream per player | 3.1 KB/s (≤ 4) |
+| classes | 32 of each, level 10 |
+| hides | 137 went off; 10 players hidden in an average second, 22 at most |
+
+**Not in it:**
+- **Group balance:** tanks holding threat against several players, healers healing others, and
+  AoE against crowds. The test is one player against one dummy.
+- **Gear:** every bot fights with a plain weapon.
+- **PvP:** duels between classes. The dummy measures output, not who wins.
+
+**Tests:**
+- **`test_balance`:**
+  - The quick Cleric sweep (damage, threat and healing, all growing from 10 to 20).
+  - The full sweep (skipped).
+  - Four combat bots take four classes, the Rogue hides and comes out to fight (ports 27357-27359).
 
 ## Art for the art agent
 
