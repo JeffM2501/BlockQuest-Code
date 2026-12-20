@@ -90,6 +90,7 @@ Packet encode(const PortalGroup& m)
     w.f32v(m.countdown);
     w.u8v(m.members);
     w.u8v(m.maxMembers);
+    w.u8v(static_cast<u8>((m.heroic ? 1 : 0) | (m.canHeroic ? 2 : 0)));
     return p;
 }
 
@@ -103,7 +104,10 @@ std::optional<PortalGroup> decodePortalGroup(std::span<const u8> p)
     m.countdown = r->f32v();
     m.members = r->u8v();
     m.maxMembers = r->u8v();
-    if (!finished(*r) || !shortId(m.dungeonId) || m.name.size() > 96 || !std::isfinite(m.countdown) || m.countdown > 600.0f || m.members > m.maxMembers)
+    const u8 flags = r->u8v();
+    m.heroic = (flags & 1) != 0;
+    m.canHeroic = (flags & 2) != 0;
+    if (!finished(*r) || flags > 3 || !shortId(m.dungeonId) || m.name.size() > 96 || !std::isfinite(m.countdown) || m.countdown > 600.0f || m.members > m.maxMembers)
         return std::nullopt;
     return m;
 }

@@ -6,6 +6,7 @@
 #include "bq/vfs/Vfs.h"
 
 #include <algorithm>
+#include <format>
 
 namespace bq
 {
@@ -27,6 +28,60 @@ std::string standingPaysError(const GameContent& content, const VendorDef& v)
     const double pays = std::max({v.sellRate, v.preferRate, v.bulk ? v.bulk->sellRate : 0.0}) + most;
     if (pays > 1.0 || v.markup * (1.0 - most) <= pays)
         return "vendor " + v.id + ": with standing_pays, its best rate plus the largest standing discount must be at most 1 and below markup x (1 - that discount)";
+    return {};
+}
+
+std::string dungeonContentError(const GameContent& content, const DungeonDatabase& dungeons, const vfs::Vfs* vfs)
+{
+    for (const DungeonDef& d : dungeons.dungeons())
+    {
+        const std::string what = "dungeon " + d.id + ": ";
+        const CreatureDef* boss = content.combat.creature(d.boss);
+        if (!boss) return what + "boss '" + d.boss + "' names no creature";
+        if (!boss->boss) return what + "boss '" + d.boss + "' is not a boss creature (\"boss\": true)";
+        if (boss->level < d.level || boss->level > d.level + kDungeonBossAbove)
+            return what + std::format("the boss is level {}; a level {} dungeon's boss must be {} to {}", boss->level, d.level, d.level, d.level + kDungeonBossAbove);
+        for (const auto& t : d.rewards)
+            if (!content.items.lootTable(t)) return what + "reward '" + t + "' names no loot table";
+        for (const auto& t : d.heroicRewards)
+            if (!content.items.lootTable(t)) return what + "Heroic reward '" + t + "' names no loot table";
+        if (vfs && !d.script.empty() && !vfs->exists(d.script)) return what + "script '" + d.script + "' not found";
+        bool bossSpawned = false;
+        for (const auto& [role, rooms] : d.pool)
+            for (const auto& roomId : rooms)
+            {
+                const CookedStamp* s = content.stamps.find(roomId);
+                if (!s) continue; // DungeonDatabase::validate names it
+                for (const auto& m : s->meta.markers)
+                {
+                    if (m.type != StampMarkerType::MobSpawn) continue;
+                    const SpawnTableDef* t = content.combat.spawnTable(m.tag);
+                    if (!t) continue; // the mob_spawn check names it
+                    for (const auto& e : t->entries)
+                    {
+                        const CreatureDef* c = content.combat.creature(e.creature);
+                        if (!c) continue;
+                        if (c->id == d.boss)
+                        {
+                            bossSpawned |= role == "boss";
+                            continue;
+                        }
+                        if (c->level < d.level - kDungeonMobBelow || c->level > d.level + kDungeonMobAbove)
+                            return what + std::format("room '{}' spawns {} (level {}); a level {} dungeon's creatures must be {} to {}", roomId, c->id, c->level, d.level, d.level - kDungeonMobBelow, d.level + kDungeonMobAbove);
+                    }
+                }
+            }
+        if (!bossSpawned) return what + "no boss room spawns its boss '" + d.boss + "' (a mob_spawn whose spawn table has it)";
+        bool entrance = false;
+        for (const auto& s : content.stamps.stamps())
+            if (s.meta.isStandalonePoi() && s.meta.placement.weight > 0.0f)
+                for (const auto& z : s.meta.zones) entrance |= z.type == StampZoneType::DungeonEntry && z.tag == d.id;
+        if (!entrance) return what + "no overworld stamp has a dungeon_entry zone for it, so nothing leads in";
+    }
+    for (const auto& s : content.stamps.stamps())
+        for (const auto& z : s.meta.zones)
+            if (z.type == StampZoneType::DungeonEntry && !dungeons.find(z.tag))
+                return "stamp " + s.meta.id + ": dungeon_entry zone names no dungeon '" + z.tag + "'";
     return {};
 }
 
@@ -93,6 +148,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         for (const auto& m : s.meta.markers)
             if (m.type == StampMarkerType::MobSpawn && !content.combat.spawnTable(m.tag))
                 return fail("stamp " + s.meta.id + ": mob_spawn tag '" + m.tag + "' names no spawn table (assets:/data/spawns)");
+    if (std::string why = dungeonContentError(content, content.dungeons, &vfs); !why.empty()) return fail(std::move(why));
     // Towns: an npc_anchor names a vendor, or an NPC creature that just stands there (guards).
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)

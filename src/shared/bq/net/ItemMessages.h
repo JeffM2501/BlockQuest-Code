@@ -173,6 +173,8 @@ enum class ActionKind : u8
     LootTake = 182,      // ints: loot item id (0 = gold, >0 = item id) from currently open loot
     LootAll = 183,       // take all gold and items from currently open loot
     LootClose = 184,     // close currently open loot dialog
+    // v23 (Stage 15): in a dungeon's waiting room: ints: 1 Heroic / 0 normal (docs/DUNGEONS.md#heroic)
+    PortalMode = 185,
 };
 const char* nameOf(ActionKind k);
 

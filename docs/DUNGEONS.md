@@ -46,7 +46,7 @@ One server process hosts the overworld (realm 0) and every running instance as *
 
 - **Where entry zones come from:**
   - a `dungeon_entry` zone in an overworld POI (`zones: [{ "type": "dungeon_entry", "min": [...], "max": [...], "tag": "<dungeon_id>" }]`), registered when the POI activates (an optional `custom` `"return"` marker places returning players outside the waiting room);
-  - `--dungeon-portal <id>` (play tests, load tests), which builds an open-front stone waiting room a few metres north-west of spawn.
+  - `--dungeon-portal <id>` (play tests, load tests), which builds an open-front stone waiting room a few metres north-west of spawn. A list (`crypt,stronghold`) or `all` builds one per dungeon, 8 m apart going west from x = -8 (Stage 15).
 - **Forming a group:**
   - Stepping into the `dungeon_entry` zone joins its open group, or starts one, with a 10 s
     countdown (`portalWindow`). The client shows "Entering … in N".
@@ -101,6 +101,19 @@ in [ENGINEERING_GUIDE.md, 5.7](ENGINEERING_GUIDE.md#57-other-systems). Validatio
 - treasure rooms exist if `treasure_rooms` is above 0;
 - every pooled stamp is a `dungeon_room` of that role;
 - the blocks exist.
+
+**With the rest of the content** (Stage 15, `dungeonContentError` in `GameContent.cpp`), the game
+refuses to load unless:
+- **The boss:** `boss` is a creature with `"boss": true`, at the dungeon's `level` up to 5 above.
+  A `mob_spawn` in one of its boss rooms has a spawn table with the boss in it.
+- **Creatures:** every other creature its rooms can spawn is from 2 below its level to 3 above.
+  The Crypt (6) spawns 6 and 7, and the Bone Warden is 10.
+- **Rewards and script:** `rewards` and `heroic_rewards` are loot tables, and `script` is there.
+- **Entrances:** an overworld stamp (with a placement weight) has a `dungeon_entry` zone tagged
+  with its id. Every `dungeon_entry` zone names a dungeon.
+
+**Level:** the dungeon's `level` is shown on the world map beside its portals ("The Sunken Crypt,
+6") and in the waiting room's countdown ("Entering The Sunken Crypt (level 6) in 5...").
 
 ## Layouts (`assembleDungeon`, ADR-0021)
 
@@ -172,6 +185,144 @@ The rewards for each player:
   **Warden's Edge** sword;
 - two rolls on `warden_spoils`: Gravesteel ingots, the **Lifedrinker** rune, rubies, a hilt.
 
+## The Bandit Stronghold (Stage 15)
+
+`stronghold`, level 12, up to 5 players. Its entrance (`stronghold_entrance`, a log-and-stone
+gatehouse guarded by bandits) stands in plains, forest and hills.
+
+**Rooms** (`assets/stamps/dungeon/stronghold_*`): the Crypt's nine room shapes (same doors, floors
+and stairs) in a bandit fort's materials. They are stand-ins until the art agent restyles them in
+the Stamp Builder.
+
+| Role | Rooms |
+|---|---|
+| entrance | gate |
+| corridor | passage, ramp (a guard on the landing), crossing |
+| combat | barracks (two guards), watch hall (firebrands on the ledge), mess hall (the elite) |
+| treasure | strongroom (two `stronghold_chest` chests and a guard) |
+| boss | lord's hall |
+
+**Creatures** (faction `bandits`, loot `stronghold_trash`):
+
+| Creature | Level | Fights |
+|---|---|---|
+| Stronghold Cutthroat | 11 | melee |
+| Stronghold Crossbowman | 12 | Crossbow Bolt, 20 a shot every 2.6 s from range |
+| Stronghold Firebrand | 12 | Fire Flask: a 2.5 m circle that burns, 1.4 s to step out |
+| Stronghold Brute | 13 | heavy melee (an ork) |
+
+**Spawn tables:** `stronghold_guard` (cutthroats and crossbowmen), `stronghold_firebrands`,
+`stronghold_elite` (a brute, cutthroats and a firebrand), `stronghold_boss`.
+
+### Varrick the Bandit Lord (`scripts/bosses/bandit_lord.lua`)
+
+Level 15, 3 300 health.
+
+| Phase | When | What happens |
+|---|---|---|
+| 1 | Pull | Heavy blows and **Lord's Sweep**, a 1.3 s red circle around him that dazes |
+| 2 | Below 66% | "Guards! To me!": a cutthroat at two pillars and a crossbowman at the other two |
+| 3 | Below 33% | Enrage, the guard again, and a **Powder Keg** at each player every 6 s (1.8 s to move, dazes) |
+
+**Rewards:** two or three rolls on `bandit_lord_spoils` (steel ingots, the Steady and Lifedrinker
+runes, rubies and sapphires, 90-160 gold). The strongroom's chests roll `stronghold_chest`.
+
+## The Frozen Barrow (Stage 15)
+
+`barrow`, level 18. Its entrance (`barrow_entrance`, a slate tomb) stands in snow and mountains.
+Its rooms (`stamps/dungeon/barrow_*`: tomb door, passage, descent, crossing, burial hall, gallery,
+shrine, hoard, throne) are the Crypt's shapes in slate, as stand-ins for the art agent.
+
+| Creature | Level | Fights |
+|---|---|---|
+| Barrow Thrall | 17 | melee |
+| Barrow Bowman | 18 | Rime Arrow, 24 a shot, chills |
+| Rime Priest | 18 | Rime Burst: a 2.5 m circle that chills, 1.4 s to step out |
+| Barrow Knight | 19 | heavy melee |
+
+### The Frost Wight (`scripts/bosses/frost_wight.lua`)
+
+Level 21, 4 400 health.
+
+| Phase | When | What happens |
+|---|---|---|
+| 1 | Pull | Heavy blows and **Wight's Cleave**, a 1.3 s red circle around it that chills |
+| 2 | Below 66% | "Shards of the barrow, rise!": an **Ice Shard** (level 19, 260 health) at each pillar. A shard that dies **shatters**: a circle where it fell, 0.8 s to step off |
+| 3 | Below 33% | Enrage, the shards again, and **Frozen Floor** under each player every 5 s (1.5 s to move; it holds you 3 s) |
+
+A dead shard can't cast, so the Wight remembers where each of its shards stood and casts the
+shatter there when one is gone from its summons.
+
+**Rewards:** `frost_wight_spoils` (gravesteel, sapphires, runes, 140-240 gold); the hoard's
+chests roll `barrow_chest`.
+
+## The Dwarven Depths (Stage 15)
+
+`depths`, level 24. Its entrance (`depths_entrance`, a basalt mine head) stands in mountains and
+hills. Its rooms (`stamps/dungeon/depths_*`: gate, tunnel, shaft, crossing, workshop, foundry
+gallery, hall, vault, forge) are the Crypt's shapes in basalt and granite.
+
+| Creature | Level | Fights |
+|---|---|---|
+| Deep Miner | 23 | melee |
+| Depths Crossbowman | 24 | Heavy Bolt, 30 a shot |
+| Forge Priest | 24 | Magma Flask: a 2.5 m circle that burns |
+| Iron Sentinel | 25 | heavy melee |
+
+### The Forge Golem (`scripts/bosses/forge_golem.lua`)
+
+Level 27, 5 600 health.
+
+| Phase | When | What happens |
+|---|---|---|
+| 1 | Pull | Heavy blows and **Forge Slam**, a 1.3 s red circle that dazes |
+| 2 | Below 66% | "THE FORGE WAKES.": **Molten Floor** under each player every 6 s (1.6 s to move, burns) |
+| 3 | Below 33% | Enrage, an **Iron Sentinel** at two pillars, and the floor runs molten every 4 s, two pools at each player |
+
+**Rewards:** `forge_golem_spoils` (steel, gravesteel, rubies, runes, 200-320 gold); the vault's
+chests roll `depths_chest`.
+
+## Heroic
+
+Stage 15 milestone 4. Any dungeon can be run in Heroic by a group whose members are all level 30.
+
+**Choosing it:**
+- In the waiting room, the countdown has a **Heroic** button (action `PortalMode`, 1 Heroic, 0
+  normal). It shows only when everyone in the group is 30. A party's leader chooses for the party;
+  a group with no party in it lets anyone choose. Everyone in the group is told.
+- A Heroic group takes only level 30s: a lower player stepping in starts a group of their own, a
+  leader doesn't bring them along, and they can't join their party inside a Heroic instance.
+- The countdown and the dungeon's banner say "(Heroic)".
+
+**Creatures** (all of them, summons included): raised to level 30. With `k` = 30 / their level,
+their health is × `k` × 1.5, their armour and ward × `k`, and everything they deal × `k` (a
+`damage_done` of `k` − 1, so fixed ability power scales too). Creatures already 30 or above only
+get the 1.5 health.
+
+**The boss's extra mechanic:** boss hooks get `ctx.heroic`. Each boss starts its last phase's
+floor hazard early:
+
+| Boss | Heroic |
+|---|---|
+| The Bone Warden | Bone Storm from phase 2, a circle at each player every 7 s |
+| Varrick | Powder Kegs from phase 2, one at each player every 8 s |
+| The Frost Wight | Frozen Floor from phase 2, every 7 s |
+| The Forge Golem | Molten Floor from the pull, every 8 s |
+
+**Rewards:** the normal `rewards` every time. `heroic_rewards` too, **once a day per character
+per dungeon** (UTC days, saved in `heroic_lockouts`): a second Heroic clear that day says "You've
+had ...'s Heroic rewards today. They return at midnight UTC." Each dungeon's are two tables:
+- `<boss>_heroic`: three rolls of the four set seals and gravesteel ingots, and 300-450 gold;
+- `<boss>_heroic_rune`: the boss's rune, found nowhere else. Its affix has `"heroic": true`, so
+  rolled gear never gets it.
+
+| Rune | Affix | Slots |
+|---|---|---|
+| Gravewarden's (Bone Warden) | +6 healing power, +20 mana | offhand, helm, chest, legs, amulet |
+| Varrick's | +3 damage, +2% crit | weapon, helm, ring, amulet |
+| Rimebound (Frost Wight) | +6 spell power, +20 mana | weapon, offhand, helm, ring, amulet |
+| Forgeborn (Forge Golem) | +5 armour, +30 health | offhand, helm, chest, legs, boots |
+
 ## Lua API for encounters
 
 See SCRIPTING.md:
@@ -185,17 +336,33 @@ See SCRIPTING.md:
 
 - `test_dungeon_layout.cpp`:
   - the data loads;
-  - 150 seeds are deterministic, joined door to door and never overlap, with the boss room last;
+  - the content checks above, on the shipped data and on a crypt changed one key at a time (Stage 15);
+  - for every dungeon (Stage 15), 150 seeds are deterministic, joined door to door and never overlap, with the boss room last;
   - generator hash parity;
   - unused doors are walled;
   - every room is reachable on foot;
-  - bad room stamps and dungeon definitions are rejected.
+  - bad room stamps and dungeon definitions are rejected;
+  - the Bandit Stronghold's, Frozen Barrow's and Dwarven Depths' data, and that worlds place their
+    entrances;
+  - every dungeon's Heroic rewards and rune, and `heroic_lockouts` saved and loaded.
 - `test_dungeon_loopback.cpp`, with bots over ENet:
   - a portal group shares an instance and a latecomer gets their own;
   - realms don't see each other;
   - leaving returns to the portal;
   - empty instances close;
-  - the Warden's pull, seal, phase 2 adds, wipe reset, kill, rewards and `OnDungeonCleared`.
+  - the Warden's pull, seal, phase 2 adds, wipe reset, kill, rewards and `OnDungeonCleared`;
+  - every dungeon (Stage 15, `--dungeon-portal all`, port 27360): walk into its waiting room, its
+    boss notices you in the boss room, its death clears it and pays out, and the boss room's exit
+    returns you beside that waiting room;
+  - Varrick (port 27361): the pull, the guard at two thirds, the enrage and powder at one third,
+    and the kill's rewards;
+  - the Frost Wight (port 27362): four shards, a killed shard shattering where it fell, the
+    enrage and Frozen Floor, and the kill;
+  - the Forge Golem (port 27363): Molten Floor from two thirds, the enrage, two sentinels and two
+    pools a player from one third, and the kill;
+  - Heroic (port 27364): refused outside a waiting room and below level 30; at 30 every creature is
+    30 and the Wight has 1.5 × its scaled health; Frozen Floor in phase 2; the rune; and a second
+    clear the same day without the Heroic rewards.
 - `test_dungeon_messages.cpp`:
   - the v7 messages round-trip;
   - the realm gate drops in-flight old-realm traffic.

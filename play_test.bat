@@ -24,6 +24,8 @@ rem   commands: /market tick, /economy (docs\stages\STAGE_13_PLAYTEST.md).
 rem Stage 14: four classes (the Rogue is new), paths at 10, specialisations at 20, cap 30. P: Talents
 rem   tab; F3 Dev panel: Level 30, Reset class. "gear" adds a dagger, bow, staff and set seals for the
 rem   Artificer; the Guildmaster resets talents (docs\stages\STAGE_14_PLAYTEST.md).
+rem Stage 15: a waiting room for every dungeon stands north-west of spawn, 8 m apart going west
+rem   (--dungeon-portal all); the world map names each dungeon's portals with its level.
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
 rem   play_test.bat gear     also join fully equipped (and the Stage 14 weapons and seals)
 rem   play_test.bat fresh    empty inventory, gather everything yourself
@@ -54,7 +56,7 @@ if errorlevel 1 (
 )
 
 echo Starting server...
-start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal crypt --debug-paths --dev-vendors --dev-broker --no-aggro %KIT%
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal all --debug-paths --dev-vendors --dev-broker --no-aggro %KIT%
 
 rem Give the server a moment to load content and open the port.
 timeout /t 3 /nobreak >nul

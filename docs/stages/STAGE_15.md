@@ -1,0 +1,359 @@
+# Stage 15: Content
+
+**Definition of Done:** there is something to do between level 10 and 30, alone and together.
+- **Dungeons:** four, from level 6 to 24, each with a boss. A **Heroic** mode scales them for
+  groups at level 30.
+- **Overworld:** named **rare creatures** wander the biomes. **World bosses** rise on a
+  schedule, are announced to the server, scale for up to 20 players and reward everyone who
+  fought.
+- **Groups:** a party can choose **group loot**: a designated looter fills a loot box, members
+  vote, and the server rolls among the voters. A **raid** of up to 20 joins parties for bosses.
+  **Ready checks** and **target markers** help them work together.
+- **Travel and pastimes:** a **mount** bought at a town's stables carries you faster. **Fishing**
+  feeds cooking and has its own skill.
+- **Achievements** record kills, finds and firsts, with titles to wear.
+
+Everything survives a server restart.
+
+> **In progress.** The plan was approved on 2026-12-20, with the proposed defaults and the open
+> questions' proposed answers.
+
+Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo):
+- **§5.1** PvE endgame, world bosses and group loot.
+- **§5.2** Mounts, boats and fishing.
+- Stage 14 left content to this stage. Online Readiness is **Stage 16**.
+
+## What's there now
+
+- **Dungeons** ([DUNGEONS.md](../DUNGEONS.md)): one, **the Sunken Crypt** (level 6, up to 5
+  players), assembled from room stamps per run, with the Bone Warden boss. Entrances are
+  overworld stamps (`crypt_entrance`) with a `dungeon_entry` marker; `--dungeon-portal crypt` puts
+  one at spawn for tests.
+- **Bosses:** the Bone Warden (a scripted encounter) and the Barrow King (level 20). He is a
+  biome quest chain's foe, not respawning, and drops the set seals.
+- **Creatures to 30:** Stage 14 added nine level 21-30 wanderers far out and deep down.
+  Nothing has a long-respawn "rare" role.
+- **Loot:** lootable corpses and chests with a loot window (protocol v22, another agent's
+  work). The killer's party may loot a corpse, first come first served.
+- **Parties:** up to 5 (`kMaxPartySize`). No raids, ready checks or markers.
+- **Horses:** a `horse` model and a town horse creature (`npc`, it wanders by stables). No
+  mounts.
+- **Water:** flowing water, swimming and breath ([WATER.md](../WATER.md)). Nothing to catch.
+- **Skills:** mining, woodcutting, foraging, smithing, carpentry, tailoring, enchanting, cooking
+  and alchemy ([SKILLS.md](../SKILLS.md)).
+- **Saves:** schema v17, protocol v22.
+
+## Proposed defaults (change in the data files)
+
+**Dungeons** (`assets/data/dungeons/`):
+
+| Dungeon | Level | Where its entrances are | Boss |
+|---|---|---|---|
+| The Sunken Crypt | 6 | everywhere (today's) | the Bone Warden |
+| Bandit Stronghold | 12 | grassland and forest | the Bandit Lord (calls guards, throws bombs) |
+| Frozen Barrow | 18 | snow and mountains | the Frost Wight (freezes the floor, adds that shatter) |
+| Dwarven Depths | 24 | mountains and hills (a mine head; milestone 1) | the Forge Golem (a molten floor, phases at 66 and 33%) |
+
+- **Built like the Crypt:** a dungeon is a room pool, a layout and a boss script. Each needs its
+  room stamps: an entrance, 3 corridors, 3 combat rooms, a treasure room and a boss arena.
+- **Heroic:** any dungeon at 30, chosen in the waiting room by a party whose members are all 30.
+  Creatures are raised to level 30 and get +50% health. The boss adds one mechanic (the boss
+  script's `heroic` flag). Rewards drop at 30: seals, gravesteel, and one item made only in
+  Heroic per boss.
+- **Lockout:** none for normal runs. Heroic rewards are once a day per character per dungeon,
+  saved.
+
+**Rare creatures:**
+- **What they are:** a creature with `rare: true`, a place list (biomes, distance, depth) and a
+  respawn of 1-3 hours (`respawn_min`, `respawn_max`). At most one of each is alive.
+- **How they show:** a gold name and a "rare" marker on the minimap when seen.
+- **Loot:** its own table with one unique item (a weapon or trinket with a fixed affix) at 1 in 5.
+- **Eight to start**, two per band (8-12, 13-18, 19-24, 25-30), reusing models.
+
+**World bosses:**
+- **Two:** the **Elder Dragon** (mountains) and the **Ancient Golem** (desert). They need new
+  models from the art agent; until then, scaled stand-ins.
+- **When:** each rises every 4-6 hours (`schedule` in `world_bosses.json`) at one of its places.
+  The server announces it 5 minutes before and when it rises, with where.
+- **Scaling:** its health scales with the players who hit it in its first minute, 1 to 20.
+  `health × (0.4 + 0.6 × fighters / 10)`, capped at 20 fighters.
+- **Credit:** everyone who dealt damage, healed a fighter or took a hit from it, and is within
+  60 m when it dies. Each gets their own loot roll, by mail if their bag is full, and the kill
+  counts for achievements.
+- **Leash:** it won't leave its arena. If everyone leaves for 2 minutes, it heals and the timer
+  starts again.
+
+**Groups:**
+- **Loot modes** (the party leader picks; the party window shows it):
+  - **Free for all:** today's corpse looting.
+  - **Personal:** each member gets their own roll on every kill they took part in, shown only to
+    them.
+  - **Group** (the default for new parties): only the designated looter (the leader, or a member
+    they choose) loots. Items of `uncommon` or better go to the **group loot box**. Gold is split
+    evenly at once.
+- **The group loot box:** a window that opens for every member in range (60 m) with the items.
+  - Each member votes **Need**, **Greed** or **Pass** on each, within 60 s.
+  - When all have voted or the time is up, the server rolls 1-100 among Need voters, else among
+    Greed voters. The winner gets it, or by mail if their bag is full.
+  - Rolls are posted to party chat. Opening it, voting and rolling **don't make you stand up**
+    (sitting, resting and meditating continue).
+- **Raids:** a leader turns their party into a raid of up to 4 parties (20 players). Each party
+  keeps its own members, chat and markers. Raid chat and the raid window show everyone. World
+  bosses count a raid as one group for credit and loot mode.
+- **Ready check:** the leader starts one; each member answers Ready or Not within 30 s, and the
+  answers show in the party window.
+- **Target markers:** the leader or an assistant puts one of six markers (skull, cross, star,
+  moon, square, diamond) over a creature, seen by the party or raid.
+
+**Mounts:**
+- **Owning:** a mount is an item (a "Bridle": `mount` category) used from the bag or the bar.
+- **Summoning:** 2 s, out of combat. Mounted, you move at +60% (a Riding Horse) or +100% (a
+  Warhorse). You can't attack, cast, gather or climb. Being hit, attacking, swimming or entering
+  a dungeon dismounts you.
+- **Drawing:** the rider sits on a horse model, with a new riding clip from the art agent.
+  Other players see you mounted.
+- **Where from:**
+  - **Stables** in towns (a new town part with a Stablemaster): a Riding Horse for 800 gold, a
+    Warhorse at level 20 for 4 000 (a gold sink, `mounts` in `/economy`).
+  - A rare drop: one dungeon boss's Heroic.
+  - A Friendly-standing reward from one faction.
+- **Boats:** not in this stage (see open questions).
+
+**Fishing:**
+- **A new skill:** `fishing`, 1-100 like the others.
+- **The rod:** a new gear template, `fishing_rod`, crafted at the workbench, held as a weapon.
+- **Casting:** cast at water within 12 m. After 4-15 s a bite: press the use key within 1 s to
+  hook it. Then a short reel: hold to pull and release when the line strains, 3-8 s.
+- **Fish:** each biome's water and depth has a table (`assets/data/fishing/*.json`): fish by
+  skill level, plus junk and rare finds (a bottle with a rumour, a seal at 25+). Fish are
+  ingredients for new cooking recipes that give buffs.
+- **XP:** fishing skill XP per catch; nothing for adventure levels.
+
+**Achievements:**
+- **Data:** `assets/data/achievements.json`: id, name, text, category, points, an optional
+  title, and a counter (an event and a target).
+- **Kinds:**
+  - Kill a boss or a rare.
+  - Complete a dungeon (normal and Heroic).
+  - Discover N places or every town.
+  - Finish N quests.
+  - Reach a skill level.
+  - Catch N fish or a rare fish.
+  - Reach level 30.
+  - A world boss kill.
+- **Rewards:** points and titles. A title shows under your name, chosen in the Character window.
+- **About 60 to start.**
+- **The window:** a new Achievements tab with categories, progress bars and completed dates.
+  The server announces an achievement to your party.
+
+**Versions:**
+- **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box, raids, ready checks, markers, mounts, fishing and
+  achievements.
+- **Schema:**
+  - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
+  - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
+  - Rare and world boss timers are in memory: a restart rolls them again.
+
+## Milestones
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Dungeons in the world: the checks that tie a dungeon to its boss, creatures' levels, rewards and entrances; its level on the world map and in the countdown; waiting rooms for every dungeon in play tests; tests that every dungeon assembles and can be cleared | done |
+| 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | done |
+| 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | done |
+| 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v18, protocol v23) | done |
+| 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | planned |
+| 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | planned |
+| 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | planned |
+| 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
+| 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
+| 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
+| 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v19) | planned |
+| 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | planned |
+| 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | planned |
+| 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
+
+Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
+suite green, and a commit when the project owner asks.
+
+## Milestone 1: Dungeons in the world
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#dungeon-data-assetsdatadungeonsidjson).
+
+**Already there:**
+- **Entrances by biome:** an entrance stamp's `placement.biomes` and `weight` choose where it
+  stands, like any other place.
+- **The map:** the world map and minimap mark every dungeon portal.
+- So the new dungeons need only their entrance stamps.
+
+**Changed from the plan:**
+- **The Dwarven Depths' entrance** is a mine head on the surface of mountains and hills, not a
+  cave 24 m down. Overworld places are only placed on the surface; one underground would need its
+  own placement code, for one entrance.
+- **A dungeon's level** doesn't set its creatures' levels. A creature has one level everywhere, so
+  each dungeon has its own creatures at its level (as the Crypt has), and the load checks hold
+  them to it.
+
+**Code:**
+- **`dungeonContentError`** (`GameContent.cpp`): when the game loads, it checks each dungeon's
+  boss, rewards, script, creature levels and overworld entrances, and that every `dungeon_entry`
+  zone names a dungeon. The bands are `kDungeonMobBelow` 2, `kDungeonMobAbove` 3 and
+  `kDungeonBossAbove` 5.
+- **The level shown:** the world map labels portals with the dungeon's name and level, and the
+  waiting room's countdown names the level.
+- **`--dungeon-portal`:** takes a list (`crypt,stronghold`) or `all`. Each dungeon gets a stone
+  waiting room near spawn, 8 m apart going west. `play_test.bat` uses `all`.
+
+**Found:** the Crypt already fits the bands: creatures at 6 and 7, the Bone Warden at 10.
+
+**Not in it:**
+- **The stamp check failure:** milestone 13 of Stage 14 found `crypt_entrance` failing the Editor's
+  stamp check. Its three lava cells touch the stamp's edge, so they would spill in game. That's
+  the asset commit "lava", left for its owner.
+
+**Tests:**
+- **`test_dungeon_layout`:**
+  - The content checks: the shipped data passes. A crypt changed one key at a time is refused for
+    an unknown boss, a boss that isn't one, a boss or creatures off its level, an unknown reward,
+    no boss room with its boss, and no entrance. An entrance whose dungeon is gone is refused too.
+  - The layout and reachability tests run for every dungeon.
+- **`test_dungeon_loopback`, over ENet (port 27360):** with `--dungeon-portal all`, a player walks
+  into each waiting room, finds the boss, kills it (a Dev kill), sees "cleared!", and leaves by the
+  boss room's exit.
+
+## Milestone 2: The Bandit Stronghold
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#the-bandit-stronghold-stage-15).
+
+**Data (assets):**
+- **The dungeon:** `dungeons/stronghold.json`, level 12, 7-9 rooms, one treasure room.
+- **Rooms:** nine room stamps, `stamps/dungeon/stronghold_*`, from the Crypt's shapes in cobblestone,
+  dark planks and logs. Reusing the shapes keeps doors, stairs and paths known to work. The art
+  agent restyles them (see Art).
+- **The entrance:** `stamps/stronghold_entrance`, the crypt entrance's shape as a gatehouse, in plains,
+  forest and hills. It has no lava, so it doesn't have the crypt entrance's spill problem.
+- **Creatures:** Cutthroat 11, Crossbowman 12, Firebrand 12, Brute 13, and Varrick the Bandit Lord
+  15 (a boss), on the level 11-14 curve.
+- **Abilities:** Crossbow Bolt, Fire Flask (burns), Lord's Sweep and Powder Keg (both daze).
+- **Spawn and loot tables, and two blocks:** `stronghold_chest` and `stronghold_chest_open` (ids
+  99 and 100), so its chests roll their own table.
+- **Scripts:** `bosses/bandit_lord.lua` (phases at 66% and 33%) and `dungeons/stronghold.lua`.
+
+**Code:** none. The tests were changed:
+- The content check test reads the other shipped dungeons, so their entrances still name a dungeon.
+- The every-dungeon test starts each walk just south of its waiting room, so it doesn't cross another.
+
+**Not in it:**
+- **A unique reward:** the boss drops steel, runes and gems. The Crypt's Warden's Core makes a part;
+  the Stronghold has nothing of its own yet.
+- **Bombs as objects:** Powder Keg is a ground circle, like Bone Storm. A thrown keg with a fuse
+  would need projectiles that land and wait.
+
+**Tests:**
+- **`test_dungeon_layout`:** the Stronghold's data, nine rooms, the boss, and its entrance placed in
+  generated worlds; every dungeon's layout tests now include it.
+- **`test_dungeon_loopback`:**
+  - The every-dungeon test enters and clears it (port 27360).
+  - Varrick, over ENet (port 27361): his pull line, "Guards! To me!" with two cutthroats and two
+    crossbowmen, then the enrage and powder, and the kill's rewards.
+
+## Milestone 3: The Frozen Barrow and the Dwarven Depths
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#the-frozen-barrow-stage-15).
+
+**Data (assets), for each:**
+- **The dungeon:** `dungeons/barrow.json` (level 18) and `dungeons/depths.json` (level 24).
+- **Rooms and entrance:** nine rooms from the Crypt's shapes, and an entrance from the crypt
+  entrance's shape, in their own materials (slate; basalt and granite).
+- **Creatures:** four each, on the level curve. Plus the boss, and the Barrow's Ice Shard.
+- **Abilities:** Rime Arrow, Rime Burst, Wight's Cleave, Shatter, Frozen Floor, Heavy Bolt, Magma
+  Flask, Forge Slam and Molten Floor.
+- **Tables:** spawn and loot tables, and chest blocks 101-104.
+- **Scripts:** the boss's and the dungeon's.
+- **Factions:** the Depths' dwarves, sentinels and Golem are all `bandits`, so they don't fight
+  each other.
+
+**Code:** none.
+
+**Changed from the plan:** the Frost Wight is level 21 (the plan's table named no level). A
+level 18 dungeon's boss may be 18-23.
+
+**Not in it:**
+- **Looks:** the Depths' dwarves are scaled-down humans, and the Golem and Sentinels are stone
+  orks. Real models are for the art agent.
+- **Unique rewards,** as for the Stronghold.
+
+**Tests:**
+- **`test_dungeon_layout`:** both dungeons' data, nine rooms, the bosses, and their entrances
+  placed in generated worlds.
+- **`test_dungeon_loopback`:**
+  - The every-dungeon test enters and clears them both (port 27360).
+  - The Frost Wight (port 27362): shards, a killed shard shattering where it fell, the enrage,
+    Frozen Floor, and the kill.
+  - The Forge Golem (port 27363): Molten Floor from two thirds, the enrage, sentinels and two
+    pools a player, and the kill.
+  - Both keep the level 1 test player at full health, so the boss keeps a target.
+- **`test_stamps`:** every overworld place still appears within 1 km of spawn, except the Barrow's
+  entrance. Snow and mountains start 1.4 km out in that world, so it is checked within 2 km.
+
+## Milestone 4: Heroic
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#heroic).
+
+**Code:**
+- **Choosing it:** action `PortalMode` and `PortalGroup`'s flags (protocol v23). The waiting
+  room's Heroic button, for a group of level 30s, chosen by a party's leader.
+- **Groups:** a Heroic group takes only 30s.
+- **Creatures:** an instance's creatures are raised to 30 with more health (`spawnCreatureAt`).
+- **Boss hooks:** they get `ctx.heroic`.
+- **Rewards:** `heroic_rewards` once a day per character per dungeon, saved in `heroic_lockouts`
+  (schema v18).
+- **Affixes:** an affix with `heroic` is never rolled.
+
+**Data (assets):**
+- **Rewards:** each dungeon's `heroic_rewards`, eight loot tables.
+- **Runes:** four Heroic runes and their affixes.
+- **Bosses:** the four boss scripts' Heroic mechanic.
+
+**Changed from the plan:**
+- **Versions:** Heroic is schema v18 and protocol v23. The plan had v19, with achievements at v18;
+  now achievements take v19, and group loot takes the next protocol version.
+- **Normal rewards:** a Heroic clear gives them every time, and the Heroic tables once a day.
+- **The Heroic item:** each boss's is a rune (its own affix) and drops every time, within the
+  daily lockout.
+
+**Tests:**
+- **`test_dungeon_loopback`, Heroic (port 27364):**
+  - Refused outside a waiting room, and below level 30.
+  - A normal run's creatures stay at their own levels.
+  - At 30, every creature is 30, and the Wight's health is scaled.
+  - Frozen Floor comes in phase 2.
+  - The clear gives the rune.
+  - A second Heroic clear the same day gives the normal rewards only.
+- **`test_dungeon_layout`:** every dungeon's Heroic tables, its rune's affix marked `heroic`, and
+  `heroic_lockouts` saved and loaded.
+
+## Art for the art agent
+
+- **Dungeon room stamps:** the Stronghold (palisades, tents, a keep), the Barrow (ice, burial
+  mounds) and the Depths (dwarven halls, forges, lava). Milestones 2-3 build working rooms from
+  existing blocks first.
+- **Bosses:** the Bandit Lord, Frost Wight and Forge Golem looks; the Elder Dragon and the
+  Ancient Golem models with clips (they're the largest models yet).
+- **Mounts:** a riding clip for the humanoid, horse saddles and colours (a Warhorse look).
+- **Fishing:** the rod model, a bobber, fish icons, and a cast and reel clip.
+- **Towns:** a stables part.
+- **Icons** for markers, achievements, the Need, Greed and Pass buttons, and the rares' items.
+
+## Open questions
+
+- **Boats** (§5.2): today's water is rivers and lakes, so a boat would cross little. Proposed:
+  not in this stage.
+- **Heroic lockout:** rewards once a day per dungeon (proposed), once a week, or none.
+- **World boss timing:** every 4-6 hours, or fixed times of day so players can plan to be there.
+- **Mount prices:** 800 and 4 000 gold. Milestone 9 checks them against the gold a character
+  has at 10 and 20 (`/economy`).
+- **Group loot as the default** for new parties (proposed), or free for all as today.
+- **Achievement points:** shown on `/who` and the profile, or private.
+- **Scope:** fourteen milestones. Fishing (10) or achievements (11) could move to a later stage
+  if this is too much.

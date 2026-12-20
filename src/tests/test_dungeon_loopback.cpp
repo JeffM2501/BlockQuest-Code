@@ -11,6 +11,7 @@
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
+#include <algorithm>
 #include <glm/geometric.hpp>
 
 #include <functional>
@@ -34,7 +35,7 @@ struct Harness
     u64 tick = 0;
     u16 port;
 
-    explicit Harness(u16 p, bool portal = true) : port(p)
+    explicit Harness(u16 p, bool portal = true, const char* portals = "crypt") : port(p)
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
@@ -48,7 +49,7 @@ struct Harness
         cfg.allowDebugSpawn = true;
         cfg.devCommands = true;
         cfg.vfs = &assets.vfs;
-        if (portal) cfg.dungeonPortal = "crypt";
+        if (portal) cfg.dungeonPortal = portals;
         cfg.portalWindow = 1.5;
         cfg.exitWindow = 1.2;
         cfg.instanceLinger = 1.0;
@@ -479,4 +480,347 @@ TEST_CASE("Trigger zones: fire OnTriggerEnter and OnTriggerExit for players and 
     CHECK(seen[3].tag == "test_gate");
     CHECK(seen[3].kind == "mob");
     CHECK(seen[3].entity == static_cast<double>(mob));
+}
+
+TEST_CASE("Dungeon loopback: every dungeon's waiting room (--dungeon-portal all) leads in, and its boss's death clears it and pays out (Stage 15 milestone 1)")
+{
+    Harness h(27360, true, "all");
+    const auto& dungeons = h.content->dungeons.dungeons();
+    REQUIRE_FALSE(dungeons.empty());
+    auto& a = h.addBot("delver", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(1.5);
+    for (size_t i = 0; i < dungeons.size(); ++i)
+    {
+        const DungeonDef& def = dungeons[i];
+        CAPTURE(def.id);
+        // The rooms stand 8 m apart going west; walk into this one's middle.
+        const glm::vec3 portal{-7.5f - 8.0f * static_cast<float>(i), 0.0f, 8.5f};
+        // From just south of it, so the walk doesn't cross another dungeon's waiting room.
+        h.server->debugTeleport(a.entityId(), {portal.x, a.position().y, 13.5f});
+        h.settle(0.5);
+        a.setGoal(portal);
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.realm() != 0; }));
+        a.setGoal(std::nullopt);
+        const DungeonLayout* L = h.server->layoutOf(a.realm());
+        REQUIRE(L);
+        const DungeonRoom& bossRoom = L->rooms[static_cast<size_t>(L->bossRoom)];
+        const auto& bossRooms = def.pool.at("boss");
+        CHECK(std::find(bossRooms.begin(), bossRooms.end(), bossRoom.stamp->meta.id) != bossRooms.end()); // this dungeon's
+        const DungeonRoom::Door* entry = nullptr;
+        for (const auto& d : bossRoom.doors)
+            if (d.used) entry = &d;
+        REQUIRE(entry);
+        glm::ivec3 inward{0};
+        switch (entry->dir)
+        {
+            case Orientation::North: inward = {0, 0, 1}; break;
+            case Orientation::South: inward = {0, 0, -1}; break;
+            case Orientation::East: inward = {-1, 0, 0}; break;
+            case Orientation::West: inward = {1, 0, 0}; break;
+        }
+        h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+        // Its boss is there and notices; its death clears the dungeon and everyone is paid.
+        REQUIRE(h.pumpUntil(15.0, [&]
+        { return a.encounter() && a.encounter()->sealed && a.encounter()->boss != 0; }));
+        const CreatureDef* boss = h.content->combat.creature(def.boss);
+        REQUIRE(boss);
+        CHECK(a.encounter()->name == boss->name);
+        h.server->debugKill(a.encounter()->boss, a.entityId());
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return a.encounter()->cleared; }));
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return sawMessage(a, def.name + " cleared!"); }));
+        // Out through the boss room's exit, back by this waiting room.
+        const WorldZone* bossExit = nullptr;
+        for (const auto& dz : L->zones)
+            if (dz.room == L->bossRoom && dz.zone.type == StampZoneType::DungeonExit && dz.zone.tag == "cleared") bossExit = &dz.zone;
+        REQUIRE(bossExit);
+        h.server->debugTeleport(a.entityId(), {bossExit->centre().x, static_cast<float>(bossExit->min.y) + 0.05f, bossExit->centre().z});
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return a.realm() == 0; }));
+        CHECK(flat(a.position(), portal) < 5.0f);
+        h.settle(0.5);
+    }
+}
+
+TEST_CASE("Dungeon loopback: Varrick the Bandit Lord calls his guard at two thirds, enrages and throws powder at one third (Stage 15 milestone 2)")
+{
+    Harness h(27361, true, "stronghold");
+    auto& a = h.addBot("raider", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(1.5);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    const DungeonLayout* L = h.server->layoutOf(a.realm());
+    REQUIRE(L);
+    const DungeonRoom& hall = L->rooms[static_cast<size_t>(L->bossRoom)];
+    CHECK(hall.stamp->meta.id == "stronghold_lord_hall");
+    const DungeonRoom::Door* entry = nullptr;
+    for (const auto& d : hall.doors)
+        if (d.used) entry = &d;
+    REQUIRE(entry);
+    glm::ivec3 inward{0};
+    switch (entry->dir)
+    {
+        case Orientation::North: inward = {0, 0, 1}; break;
+        case Orientation::South: inward = {0, 0, -1}; break;
+        case Orientation::East: inward = {-1, 0, 0}; break;
+        case Orientation::West: inward = {1, 0, 0}; break;
+    }
+    h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
+    CHECK(a.encounter()->name == "Varrick the Bandit Lord");
+    const net::NetId boss = a.encounter()->boss;
+    auto yelled = [&](const std::string& part)
+    {
+        for (const auto& y : a.yells())
+            if (y.creature == boss && y.text.find(part) != std::string::npos) return true;
+        return false;
+    };
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return yelled("die in my hall"); }));
+    auto count = [&](const char* creature)
+    {
+        const u32 arch = ItemDatabase::hashId(creature);
+        size_t n = 0;
+        for (net::NetId id : a.knownCreatures()) n += a.archetypeOf(id) == arch;
+        return n;
+    };
+
+    // Below two thirds: two cutthroats and two crossbowmen at the pillars.
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.encounter()->phase == 2 && yelled("Guards!"); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return count("stronghold_cutthroat") >= 2 && count("stronghold_crossbowman") >= 2; }));
+
+    // Below a third: enraged, the guard again, and powder kegs.
+    bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.encounter()->phase == 3 && yelled("powder"); }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+
+    // The kill clears it and pays out.
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.encounter()->cleared; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return sawMessage(a, "The Bandit Stronghold cleared! You receive:"); }));
+}
+
+namespace
+{
+
+// Into the dev waiting room at kPortal, then just inside the boss room's door; returns the boss.
+net::NetId enterBossRoom(Harness& h, sim::BotClient& a, bool heroic = false)
+{
+    h.settle(1.5);
+    a.setGoal(kPortal);
+    if (heroic) // Stage 15: choose Heroic as soon as the waiting room counts us
+    {
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return a.portalGroup() && a.portalGroup()->canHeroic; }));
+        const u32 req = a.sendAction(net::ActionKind::PortalMode, {1});
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return a.result(req).has_value(); }));
+        REQUIRE_MESSAGE(a.result(req)->ok, a.result(req)->message);
+    }
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    const DungeonLayout* L = h.server->layoutOf(a.realm());
+    REQUIRE(L);
+    const DungeonRoom& hall = L->rooms[static_cast<size_t>(L->bossRoom)];
+    const DungeonRoom::Door* entry = nullptr;
+    for (const auto& d : hall.doors)
+        if (d.used) entry = &d;
+    REQUIRE(entry);
+    glm::ivec3 inward{0};
+    switch (entry->dir)
+    {
+        case Orientation::North: inward = {0, 0, 1}; break;
+        case Orientation::South: inward = {0, 0, -1}; break;
+        case Orientation::East: inward = {-1, 0, 0}; break;
+        case Orientation::West: inward = {1, 0, 0}; break;
+    }
+    h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
+    return a.encounter()->boss;
+}
+
+size_t castsOf(const sim::BotClient& a, net::NetId caster, const char* ability)
+{
+    const u32 id = ItemDatabase::hashId(ability);
+    size_t n = 0;
+    for (const auto& e : a.castEvents()) n += e.caster == caster && e.ability == id && e.phase == net::CastPhase::Complete;
+    return n;
+}
+
+// The test player is level 1 against a level 20+ boss: keep it standing so the boss keeps aiming at it.
+bool alive(Harness& h, const sim::BotClient& a)
+{
+    if (sim::Combatant* me = h.server->combatantOf(a.entityId())) me->vitals.health = me->vitals.maxHealth;
+    return true;
+}
+
+size_t countKnown(const sim::BotClient& a, const char* creature)
+{
+    const u32 arch = ItemDatabase::hashId(creature);
+    size_t n = 0;
+    for (net::NetId id : a.knownCreatures()) n += a.archetypeOf(id) == arch;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Dungeon loopback: the Frost Wight raises ice shards that shatter where they fall, then freezes the floor (Stage 15 milestone 3)")
+{
+    Harness h(27362, true, "barrow");
+    auto& a = h.addBot("thane", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    const net::NetId boss = enterBossRoom(h, a);
+    CHECK(a.encounter()->name == "The Frost Wight");
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    // Below two thirds: four shards at the pillars.
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && countKnown(a, "ice_shard") >= 4; }));
+    // Kill one: it shatters where it fell (the Wight casts it there).
+    net::NetId shard = 0;
+    const u32 shardArch = ItemDatabase::hashId("ice_shard");
+    for (net::NetId id : a.knownCreatures())
+        if (a.archetypeOf(id) == shardArch) shard = id;
+    REQUIRE(shard != 0);
+    const glm::vec3 fell = h.server->combatantOf(shard)->position;
+    h.server->debugKill(shard, a.entityId());
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "shatter") >= 1; }));
+    const u32 shatter = ItemDatabase::hashId("shatter");
+    for (const auto& e : a.castEvents())
+        if (e.ability == shatter) CHECK(glm::length(glm::vec2(e.point.x - fell.x, e.point.z - fell.z)) < 1.5f);
+    // Below a third: enraged, and the floor freezes under the player.
+    bc = h.server->combatantOf(boss);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 3; }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "frozen_floor") >= 1; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Frozen Barrow cleared! You receive:"); }));
+}
+
+TEST_CASE("Dungeon loopback: the Forge Golem floods the floor with molten metal, then calls its sentinels (Stage 15 milestone 3)")
+{
+    Harness h(27363, true, "depths");
+    auto& a = h.addBot("delver", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    const net::NetId boss = enterBossRoom(h, a);
+    CHECK(a.encounter()->name == "The Forge Golem");
+    CHECK(castsOf(a, boss, "molten_floor") == 0);
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    // Below two thirds: molten pools under the player.
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && castsOf(a, boss, "molten_floor") >= 1; }));
+    // Below a third: enraged, two sentinels, and two pools a player.
+    bc = h.server->combatantOf(boss);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    const size_t before = castsOf(a, boss, "molten_floor");
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 3 && countKnown(a, "iron_sentinel") >= 2; }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "molten_floor") >= before + 2; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Dwarven Depths cleared! You receive:"); }));
+}
+
+TEST_CASE("Dungeon loopback: Heroic: level 30 only, creatures raised to 30, the boss's extra mechanic, rewards once a day (Stage 15 milestone 4)")
+{
+    Harness h(27364, true, "barrow");
+    auto& a = h.addBot("valka", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    auto act = [&](net::ActionKind k, std::vector<i32> ints, std::vector<std::string> strs = {}) -> net::ActionResult
+    {
+        const u32 req = a.sendAction(k, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(req).has_value(); }));
+        return *a.result(req);
+    };
+    // Only in a waiting room, and only for level 30s.
+    auto r = act(net::ActionKind::PortalMode, {1});
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("waiting room") != std::string::npos);
+    h.settle(1.0);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.portalGroup().has_value(); }));
+    CHECK_FALSE(a.portalGroup()->canHeroic);
+    r = act(net::ActionKind::PortalMode, {1});
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("level 30") != std::string::npos);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    for (net::NetId id : h.server->creatures()) // a normal run: creatures at their own levels
+        if (const auto* c = h.server->combatantOf(id); c && c->realm == a.realm()) CHECK(c->level < 30);
+    CHECK(act(net::ActionKind::LeaveInstance, {}).ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.realm() == 0; }));
+    REQUIRE(act(net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    REQUIRE(act(net::ActionKind::SetLevel, {30}).ok);
+
+    // Heroic: every creature at 30, the Wight with more health; it freezes the floor from phase 2.
+    net::NetId boss = enterBossRoom(h, a, true);
+    size_t creatures = 0;
+    for (net::NetId id : h.server->creatures())
+        if (const auto* c = h.server->combatantOf(id); c && c->realm == a.realm())
+        {
+            ++creatures;
+            CHECK(c->level == 30);
+        }
+    CHECK(creatures > 4);
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    CHECK(bc->vitals.maxHealth == doctest::Approx(4400.0 * 30.0 / 21.0 * 1.5).epsilon(0.01));
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && castsOf(a, boss, "frozen_floor") >= 1; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Frozen Barrow (Heroic) cleared! You receive:"); }));
+    h.settle(0.5);
+    CHECK(a.inventory().count("rune_rimebound") == 1);
+    CHECK_FALSE(sawMessage(a, "Heroic rewards today"));
+
+    // Again the same day: the normal rewards, not the Heroic ones.
+    CHECK(act(net::ActionKind::LeaveInstance, {}).ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.realm() == 0; }));
+    boss = enterBossRoom(h, a, true);
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "You've had The Frozen Barrow's Heroic rewards today"); }));
+    h.settle(0.5);
+    CHECK(a.inventory().count("rune_rimebound") == 1);
 }

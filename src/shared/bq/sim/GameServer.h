@@ -93,7 +93,7 @@ struct GameServerConfig
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
     bool wanderingMobs = false; // biome mobs spawn near players and roam (on in the real server; docs/AI_AND_NAVIGATION.md)
-    std::string dungeonPortal;  // Dev / play tests: a waiting-room entrance to this dungeon near world spawn
+    std::string dungeonPortal;  // Dev / play tests: waiting rooms near world spawn: a dungeon id, a list ("a,b") or "all" (Stage 15)
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
     double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
     int maxInstances = 32;
@@ -405,6 +405,7 @@ private:
         std::string account;          // folded name: the accounts / characters key
         u64 gold = 0;
         bool saveDirty = false;       // character row changed since the last flush
+        std::map<std::string, i64> heroicDays; // Stage 15: dungeon -> the day (unix days) its Heroic rewards were taken (heroic_lockouts)
         bool inventorySaveDirty = false;
         bool inventorySaved = false;  // the saved record has inventory rows (else the starter kit stands)
         // Stage 6A social (GameServerSocial.cpp) and economy (GameServerEconomy.cpp).
@@ -1012,16 +1013,26 @@ private:
         double launchAt = 0.0;
         double nextUpdate = 0.0;
         std::vector<u32> pulled;  // party members brought along by their leader (may stand farther off)
+        bool heroic = false;      // Stage 15: chosen in the waiting room (docs/DUNGEONS.md#heroic)
     };
     std::vector<Portal> m_portals;
     std::vector<PortalGroup> m_portalGroups;
     bool m_devPortalPlaced = false;
+    // Stage 15 Heroic (docs/DUNGEONS.md#heroic).
+    static constexpr int kHeroicLevel = 30;
+    static constexpr double kHeroicHealth = 1.5; // on top of the level's scaling
+    PortalGroup* portalGroupOf(u32 clientId);
+    bool heroicReady(const PortalGroup& g); // every member is level kHeroicLevel
+    bool mayChoosePortalMode(const Player& p, const PortalGroup& g);
+    bool choosePortalMode(Player& p, bool heroic, std::string* why);
+    static i32 devPortalX(size_t i) { return -8 - 8 * static_cast<i32>(i); } // --dungeon-portal rooms, west of spawn
     void tickDungeons(double now);
     void tickPortals(double now);
     void tickTriggers();
     void placeDevPortal();
-    // A new instance of `def`; nullopt-equivalent 0 if it couldn't be made.
-    u32 createInstance(const DungeonDef& def);
+    void placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z); // an open-front stone room facing south
+    // A new instance of `def` (Heroic: creatures at level 30 with more health); 0 if it couldn't be made.
+    u32 createInstance(const DungeonDef& def, bool heroic = false);
     void populateInstance(Realm& r);
     void destroyRealm(u32 id);
     void movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos);
@@ -1242,6 +1253,7 @@ private:
         const DungeonGenerator* dungeonGen = nullptr;
         double createdAt = 0.0, emptySince = -1.0;
         bool cleared = false;
+        bool heroic = false;        // Stage 15: creatures at kHeroicLevel, Heroic rewards (docs/DUNGEONS.md#heroic)
         std::unordered_map<std::string, int> roomGroups; // room tag -> spawn group
         std::unordered_set<std::string> roomsCleared;
         // The boss encounter.

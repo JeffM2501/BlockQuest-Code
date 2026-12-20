@@ -125,6 +125,15 @@ net::NetId GameServer::spawnCreatureAt(Realm& r, const CreatureDef& def, const g
     c.baseStats = {{"max_health", def.health}, {"armor", def.armor}, {"ward", def.ward}, {"damage", def.damage},
         {"max_stamina", 0.0}, {"max_mana", 0.0}, {"crit_chance", 0.0}, {"move_speed", 1.0},
         {"spell_power", def.spellPower}, {"healing_power", def.healingPower}};
+    if (r.heroic) // Stage 15: raised to level 30, its stats along the level, and more health (docs/DUNGEONS.md#heroic)
+    {
+        const double k = std::max(1.0, static_cast<double>(kHeroicLevel) / std::max(1, def.level));
+        c.level = std::max(def.level, kHeroicLevel);
+        c.baseStats["max_health"] = def.health * k * kHeroicHealth;
+        c.baseStats["armor"] = def.armor * k;
+        c.baseStats["ward"] = def.ward * k;
+        c.baseStats["damage_done"] = k - 1.0; // every blow and spell, fixed ability power included
+    }
     refreshCombatStats(c, nullptr);
     c.vitals.health = c.vitals.maxHealth;
     Creature& cr = m_reg.emplace<Creature>(e);

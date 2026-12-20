@@ -154,6 +154,7 @@ struct AffixDef
     // Stage 11: the gear roller's stat focuses it counts for ("might", ...; GearRoller.h). Empty:
     // worked out from flat and percent. Scripted affixes name theirs.
     std::vector<std::string> focus;
+    bool heroic = false; // Stage 15: only from its Heroic rune; the gear roller never picks it (docs/DUNGEONS.md#heroic)
 };
 
 // A gear set (Stage 14 milestone 9; docs/ITEMS_AND_CRAFTING.md#gear-sets). Its pieces are gear with

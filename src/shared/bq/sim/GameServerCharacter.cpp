@@ -211,6 +211,9 @@ void GameServer::loadCharacter(Player& p)
         for (const auto& [faction, s] : rec->reputation) // factions the data dropped (or no longer tracks) are forgotten
             if (const FactionDef* f = m_content.factions.find(faction); f && f->reputation && s != 0)
                 p.reputation.standing[faction] = m_content.factions.clampStanding(s);
+        const i64 day = static_cast<i64>(std::time(nullptr)) / 86400; // Stage 15: Heroic rewards taken today
+        for (const auto& [dungeon, d] : rec->heroicLockouts)
+            if (d >= day && m_content.dungeons.find(dungeon)) p.heroicDays[dungeon] = d;
         // Stage 12: accounts that no longer exist (a fresh database) drop out of the lists.
         for (const auto& acc : rec->friends)
             if (m_accounts.contains(acc) && acc != p.account && p.friends.size() < net::kMaxFriends) p.friends.push_back(acc);
@@ -345,6 +348,9 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     r.reputation.assign(p.reputation.standing.begin(), p.reputation.standing.end());
     r.friends = p.friends;
     r.ignores = p.ignores;
+    const i64 day = static_cast<i64>(std::time(nullptr)) / 86400; // Stage 15: only today's lockouts matter
+    for (const auto& [dungeon, d] : p.heroicDays)
+        if (d >= day) r.heroicLockouts.emplace_back(dungeon, d);
     for (int i = 0; i < p.bank.slots(); ++i)
         if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;

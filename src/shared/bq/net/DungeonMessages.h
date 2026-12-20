@@ -38,6 +38,8 @@ struct PortalGroup
     f32 countdown = -1.0f;
     u8 members = 0;
     u8 maxMembers = 5;
+    bool heroic = false;   // v23: the group goes in Heroic (docs/DUNGEONS.md#heroic)
+    bool canHeroic = false; // v23: every member is level 30, and you may choose (a party's leader, or anyone)
     bool exiting() const { return maxMembers == 0 && countdown >= 0.0f; }
 };
 

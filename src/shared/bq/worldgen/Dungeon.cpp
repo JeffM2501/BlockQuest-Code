@@ -45,6 +45,7 @@ void DungeonDatabase::parse(std::string_view text, const std::string& sourceName
             def.chestBlock = d.value("chest_block", def.chestBlock);
             def.barrierBlock = d.value("barrier_block", def.barrierBlock);
             for (const auto& r : d.value("rewards", json::array())) def.rewards.push_back(r.get<std::string>());
+            for (const auto& r : d.value("heroic_rewards", json::array())) def.heroicRewards.push_back(r.get<std::string>());
             def.boss = d.value("boss", std::string());
             def.script = d.value("script", std::string());
             if (def.roomsMin < 3 || def.roomsMax < def.roomsMin || def.roomsMax > 24 || def.treasureRooms < 0 || def.treasureRooms > def.roomsMin - 3 ||

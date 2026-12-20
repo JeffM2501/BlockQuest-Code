@@ -40,6 +40,8 @@ struct DungeonDef
     std::string chestBlock = "chest";
     std::string barrierBlock = "barrier";
     std::vector<std::string> rewards; // loot tables every player in the instance gets when the boss dies
+    // Stage 15: loot tables a Heroic clear adds, once a day per character (docs/DUNGEONS.md#heroic)
+    std::vector<std::string> heroicRewards;
     std::string boss;                 // creature id of the boss (its death clears the dungeon)
     std::string script;               // Lua: encounter hooks (docs/DUNGEONS.md)
 };
