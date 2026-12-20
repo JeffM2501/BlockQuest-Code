@@ -11,6 +11,7 @@
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
+#include <algorithm>
 #include <glm/geometric.hpp>
 
 #include <functional>
@@ -34,7 +35,7 @@ struct Harness
     u64 tick = 0;
     u16 port;
 
-    explicit Harness(u16 p, bool portal = true) : port(p)
+    explicit Harness(u16 p, bool portal = true, const char* portals = "crypt") : port(p)
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
@@ -48,7 +49,7 @@ struct Harness
         cfg.allowDebugSpawn = true;
         cfg.devCommands = true;
         cfg.vfs = &assets.vfs;
-        if (portal) cfg.dungeonPortal = "crypt";
+        if (portal) cfg.dungeonPortal = portals;
         cfg.portalWindow = 1.5;
         cfg.exitWindow = 1.2;
         cfg.instanceLinger = 1.0;
@@ -407,4 +408,65 @@ TEST_CASE("Dungeon loopback: mobs never spawn or settle above the dungeon roof")
     REQUIRE(mc);
     CHECK(mc->position.y < static_cast<float>(kDungeonRockMax));
     CHECK(L->roomAt(mc->position) >= 0);
+}
+
+TEST_CASE("Dungeon loopback: every dungeon's waiting room (--dungeon-portal all) leads in, and its boss's death clears it and pays out (Stage 15 milestone 1)")
+{
+    Harness h(27360, true, "all");
+    const auto& dungeons = h.content->dungeons.dungeons();
+    REQUIRE_FALSE(dungeons.empty());
+    auto& a = h.addBot("delver", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(1.5);
+    for (size_t i = 0; i < dungeons.size(); ++i)
+    {
+        const DungeonDef& def = dungeons[i];
+        CAPTURE(def.id);
+        // The rooms stand 8 m apart going west; walk into this one's middle.
+        const glm::vec3 portal{-7.5f - 8.0f * static_cast<float>(i), 0.0f, 8.5f};
+        a.setGoal(portal);
+        REQUIRE(h.pumpUntil(20.0, [&]
+        { return a.realm() != 0; }));
+        a.setGoal(std::nullopt);
+        const DungeonLayout* L = h.server->layoutOf(a.realm());
+        REQUIRE(L);
+        const DungeonRoom& bossRoom = L->rooms[static_cast<size_t>(L->bossRoom)];
+        const auto& bossRooms = def.pool.at("boss");
+        CHECK(std::find(bossRooms.begin(), bossRooms.end(), bossRoom.stamp->meta.id) != bossRooms.end()); // this dungeon's
+        const DungeonRoom::Door* entry = nullptr;
+        for (const auto& d : bossRoom.doors)
+            if (d.used) entry = &d;
+        REQUIRE(entry);
+        glm::ivec3 inward{0};
+        switch (entry->dir)
+        {
+            case Orientation::North: inward = {0, 0, 1}; break;
+            case Orientation::South: inward = {0, 0, -1}; break;
+            case Orientation::East: inward = {-1, 0, 0}; break;
+            case Orientation::West: inward = {1, 0, 0}; break;
+        }
+        h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+        // Its boss is there and notices; its death clears the dungeon and everyone is paid.
+        REQUIRE(h.pumpUntil(15.0, [&]
+        { return a.encounter() && a.encounter()->sealed && a.encounter()->boss != 0; }));
+        const CreatureDef* boss = h.content->combat.creature(def.boss);
+        REQUIRE(boss);
+        CHECK(a.encounter()->name == boss->name);
+        h.server->debugKill(a.encounter()->boss, a.entityId());
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return a.encounter()->cleared; }));
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return sawMessage(a, def.name + " cleared!"); }));
+        // Out through the boss room's exit, back by this waiting room.
+        const WorldZone* bossExit = nullptr;
+        for (const auto& dz : L->zones)
+            if (dz.room == L->bossRoom && dz.zone.type == StampZoneType::DungeonExit && dz.zone.tag == "cleared") bossExit = &dz.zone;
+        REQUIRE(bossExit);
+        h.server->debugTeleport(a.entityId(), {bossExit->centre().x, static_cast<float>(bossExit->min.y) + 0.05f, bossExit->centre().z});
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return a.realm() == 0; }));
+        CHECK(flat(a.position(), portal) < 5.0f);
+        h.settle(0.5);
+    }
 }

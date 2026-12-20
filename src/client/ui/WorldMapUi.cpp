@@ -316,7 +316,14 @@ void ClientApp::drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r)
             {
                 if (!poi.stamp) continue;
                 const glm::vec2 c{static_cast<float>(poi.minX) + poi.sizeX * 0.5f, static_cast<float>(poi.minZ) + poi.sizeZ * 0.5f};
-                if (poi.stamp->meta.type == "dungeon_entrance") wm.portals.push_back(c);
+                if (poi.stamp->meta.type == "dungeon_entrance")
+                {
+                    std::string portalLabel;
+                    for (const auto& z : poi.stamp->meta.zones)
+                        if (const DungeonDef* d = z.type == StampZoneType::DungeonEntry ? m_content.dungeons.find(z.tag) : nullptr)
+                            portalLabel = std::format("{}, {}", d->name, d->level);
+                    wm.portals.push_back({c, std::move(portalLabel)});
+                }
                 wm.places.push_back({c, poi.stamp->meta.id});
             }
             if (placer.towns().enabled())
@@ -326,12 +333,18 @@ void ClientApp::drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r)
                             wm.places.push_back({{static_cast<float>(site->centerX) + 0.5f, static_cast<float>(site->centerZ) + 0.5f}, site->def->id});
         }
     }
-    for (const glm::vec2& w : wm.portals)
+    for (const auto& portal : wm.portals)
     {
+        const glm::vec2 w = portal.at;
         if (!ex.explored(mapCellOf(w.x, w.y))) continue;
         const glm::vec2 p = toMap(w.x, w.y);
         if (!inside(p, 6.0f)) continue;
         if (!icon(p, "player-teleport", 0xB79CFFFFu)) dot(p, 4.0f, 0xB79CFFFFu);
+        if (!portal.label.empty()) // Stage 15: which dungeon, and its level
+        {
+            m_ui.drawText(out, "small", p + glm::vec2(11.0f, -6.0f), portal.label, 0x000000D0u);
+            m_ui.drawText(out, "small", p + glm::vec2(10.0f, -7.0f), portal.label, 0xD8C8FFFFu);
+        }
     }
 
     // The bind point (under the towns: binders stand in town squares).

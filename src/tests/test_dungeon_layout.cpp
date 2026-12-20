@@ -110,121 +110,168 @@ TEST_CASE("dungeon: the crypt's data and room stamps load")
     for (const auto& p : gen.placer().placementsTouching(-2048, -2048, 2048, 2048)) CHECK_FALSE(p.stamp->meta.isDungeonRoom());
 }
 
+TEST_CASE("dungeon: what a dungeon names fits together: boss, rewards, creature levels, entrances (Stage 15 milestone 1)")
+{
+    const auto& c = content();
+    CHECK(dungeonContentError(c, c.dungeons, nullptr).empty());
+    // The crypt with one thing changed at a time.
+    auto withCrypt = [&](const std::string& change) -> std::string
+    {
+        std::string json = R"({ "dungeons": [ { "id": "crypt", "name": "The Sunken Crypt", "level": 6, "max_players": 5,
+            "rooms": { "min": 7, "max": 9 }, "treasure_rooms": 1,
+            "pool": { "entrance": ["crypt_antechamber"], "corridor": ["crypt_hall", "crypt_stairs", "crypt_junction"],
+                      "combat": ["crypt_ossuary", "crypt_ledge_hall", "crypt_chapel"], "treasure": ["crypt_vault"], "boss": ["crypt_boss_arena"] },
+            "wall_block": "crypt_stone", "chest_block": "crypt_chest", "barrier_block": "barrier",
+            "boss": "bone_warden", "rewards": ["warden_core_drop", "warden_spoils"] CHANGE } ] })";
+        json.replace(json.find("CHANGE"), 6, change);
+        DungeonDatabase db;
+        std::vector<std::string> errors;
+        db.parse(json, "test", errors);
+        REQUIRE_MESSAGE(errors.empty(), (errors.empty() ? std::string() : errors.front()));
+        return dungeonContentError(c, db, nullptr);
+    };
+    CHECK(withCrypt("").empty());
+    auto refused = [&](const std::string& change, const std::string& part)
+    {
+        const std::string why = withCrypt(change);
+        CHECK_MESSAGE(why.find(part) != std::string::npos, change << " -> " << why);
+    };
+    // A later key wins in the parser's JSON, so each change overrides the line above.
+    refused(R"(, "boss": "wraith_lord")", "names no creature");
+    refused(R"(, "boss": "skeleton")", "is not a boss creature");
+    refused(R"(, "level": 12)", "a level 12 dungeon's boss must be 12 to 17");
+    refused(R"(, "level": 9)", "spawns skeleton (level 6); a level 9 dungeon's creatures must be 7 to 12");
+    refused(R"(, "rewards": ["no_such_table"])", "reward 'no_such_table' names no loot table");
+    refused(R"(, "pool": { "entrance": ["crypt_antechamber"], "corridor": ["crypt_hall"], "boss": ["crypt_chapel"] })", "no boss room spawns its boss");
+    refused(R"(, "id": "nowhere")", "no overworld stamp has a dungeon_entry zone");
+    // With the crypt gone, the crypt entrance's zone names no dungeon.
+    {
+        DungeonDatabase none;
+        CHECK(dungeonContentError(c, none, nullptr).find("crypt_entrance: dungeon_entry zone names no dungeon 'crypt'") != std::string::npos);
+    }
+}
+
 TEST_CASE("dungeon: layouts are deterministic, joined door to door, never overlap, boss last")
 {
     const auto& c = content();
-    const DungeonDef& def = *c.dungeons.find("crypt");
-    std::set<std::string> shapes;
-    for (u64 seed = 1; seed <= 150; ++seed)
+    for (const DungeonDef& def : c.dungeons.dungeons()) // Stage 15: every dungeon, not just the crypt
     {
-        CAPTURE(seed);
-        std::string err;
-        const auto L = assembleDungeon(def, c.stamps, seed, &err);
-        REQUIRE_MESSAGE(L, err);
-        const auto again = assembleDungeon(def, c.stamps, seed);
-        REQUIRE(again);
-        REQUIRE(again->rooms.size() == L->rooms.size());
-        std::string shape;
-        for (size_t i = 0; i < L->rooms.size(); ++i)
+        CAPTURE(def.id);
+        std::set<std::string> shapes;
+        for (u64 seed = 1; seed <= 150; ++seed)
         {
-            CHECK(again->rooms[i].stamp == L->rooms[i].stamp);
-            CHECK(again->rooms[i].min == L->rooms[i].min);
-            shape += L->rooms[i].stamp->meta.id + std::to_string(L->rooms[i].placed.rotation) + ";";
-        }
-        shapes.insert(shape);
+            CAPTURE(seed);
+            std::string err;
+            const auto L = assembleDungeon(def, c.stamps, seed, &err);
+            REQUIRE_MESSAGE(L, err);
+            const auto again = assembleDungeon(def, c.stamps, seed);
+            REQUIRE(again);
+            REQUIRE(again->rooms.size() == L->rooms.size());
+            std::string shape;
+            for (size_t i = 0; i < L->rooms.size(); ++i)
+            {
+                CHECK(again->rooms[i].stamp == L->rooms[i].stamp);
+                CHECK(again->rooms[i].min == L->rooms[i].min);
+                shape += L->rooms[i].stamp->meta.id + std::to_string(L->rooms[i].placed.rotation) + ";";
+            }
+            shapes.insert(shape);
 
-        const int n = static_cast<int>(L->rooms.size());
-        CHECK(n >= def.roomsMin);
-        CHECK(n <= def.roomsMax);
-        CHECK(L->rooms[0].role == "entrance");
-        REQUIRE(L->bossRoom > 0);
-        CHECK(L->rooms[static_cast<size_t>(L->bossRoom)].role == "boss");
-        int treasure = 0, maxDepth = 0;
-        for (const auto& r : L->rooms)
-        {
-            treasure += r.role == "treasure";
-            if (r.role != "treasure") maxDepth = std::max(maxDepth, r.depth);
+            const int n = static_cast<int>(L->rooms.size());
+            CHECK(n >= def.roomsMin);
+            CHECK(n <= def.roomsMax);
+            CHECK(L->rooms[0].role == "entrance");
+            REQUIRE(L->bossRoom > 0);
+            CHECK(L->rooms[static_cast<size_t>(L->bossRoom)].role == "boss");
+            int treasure = 0, maxDepth = 0;
+            for (const auto& r : L->rooms)
+            {
+                treasure += r.role == "treasure";
+                if (r.role != "treasure") maxDepth = std::max(maxDepth, r.depth);
+            }
+            CHECK(treasure == def.treasureRooms);
+            CHECK(L->rooms[static_cast<size_t>(L->bossRoom)].depth == maxDepth); // the end of the chain
+            for (int i = 0; i < n; ++i)
+                for (int j = i + 1; j < n; ++j)
+                {
+                    const auto& a = L->rooms[static_cast<size_t>(i)];
+                    const auto& b = L->rooms[static_cast<size_t>(j)];
+                    const bool overlap = a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y && a.min.z < b.max.z && b.min.z < a.max.z;
+                    CHECK_FALSE(overlap);
+                }
+            // Every used door faces a used door of another room, cell to cell.
+            int used = 0;
+            for (const auto& r : L->rooms)
+                for (const auto& d : r.doors)
+                {
+                    if (!d.used) continue;
+                    ++used;
+                    bool matched = false;
+                    for (const auto& o : L->rooms)
+                        for (const auto& od : o.doors)
+                            matched |= od.used && od.cell == d.cell + dirVec(d.dir) && od.dir == rotateCW(d.dir, 2);
+                    CHECK(matched);
+                }
+            CHECK(used == 2 * (n - 1)); // a tree: n - 1 connections
         }
-        CHECK(treasure == def.treasureRooms);
-        CHECK(L->rooms[static_cast<size_t>(L->bossRoom)].depth == maxDepth); // the end of the chain
-        for (int i = 0; i < n; ++i)
-            for (int j = i + 1; j < n; ++j)
-            {
-                const auto& a = L->rooms[static_cast<size_t>(i)];
-                const auto& b = L->rooms[static_cast<size_t>(j)];
-                const bool overlap = a.min.x < b.max.x && b.min.x < a.max.x && a.min.y < b.max.y && b.min.y < a.max.y && a.min.z < b.max.z && b.min.z < a.max.z;
-                CHECK_FALSE(overlap);
-            }
-        // Every used door faces a used door of another room, cell to cell.
-        int used = 0;
-        for (const auto& r : L->rooms)
-            for (const auto& d : r.doors)
-            {
-                if (!d.used) continue;
-                ++used;
-                bool matched = false;
-                for (const auto& o : L->rooms)
-                    for (const auto& od : o.doors)
-                        matched |= od.used && od.cell == d.cell + dirVec(d.dir) && od.dir == rotateCW(d.dir, 2);
-                CHECK(matched);
-            }
-        CHECK(used == 2 * (n - 1)); // a tree: n - 1 connections
+        CHECK(shapes.size() > (def.id == "crypt" ? 20u : 5u)); // seeds really do give different layouts
     }
-    CHECK(shapes.size() > 20); // seeds really do give different crypts
 }
 
 TEST_CASE("dungeon: generated voxels are identical everywhere, unused doors are walled, every room is reachable")
 {
     const auto& c = content();
-    const DungeonDef& def = *c.dungeons.find("crypt");
-    for (u64 seed : {3ull, 17ull, 99ull})
+    for (const DungeonDef& def : c.dungeons.dungeons()) // Stage 15: every dungeon, not just the crypt
     {
-        CAPTURE(seed);
-        auto L = assembleDungeon(def, c.stamps, seed);
-        REQUIRE(L);
-        const DungeonGenerator a(def, *L, c.blockRegistry), b(def, *L, c.blockRegistry);
-        const ColumnCoord spawnCol{floorDiv(floorToInt(L->spawn.x), kChunkSize), floorDiv(floorToInt(L->spawn.z), kChunkSize)};
-        CHECK(sim::hashColumn(a.generateColumn(spawnCol)) == sim::hashColumn(b.generateColumn(spawnCol)));
-        // Arriving players spawn outside the entrance room's exit waiting zone.
-        for (const auto& dz : L->zones)
-            if (dz.room == 0 && dz.zone.type == StampZoneType::DungeonExit) CHECK_FALSE(dz.zone.contains(L->spawn));
-
-        GenSource src(a);
-        const glm::ivec3 sp{floorToInt(L->spawn.x), floorToInt(L->spawn.y), floorToInt(L->spawn.z)};
-        CHECK(src.voxelAt(sp.x, sp.y, sp.z).isEmpty());
-        CHECK(src.voxelAt(sp.x, sp.y + 1, sp.z).isEmpty());
-        CHECK_FALSE(src.voxelAt(sp.x, sp.y - 1, sp.z).isEmpty());
-        CHECK(a.surfaceHeight(sp.x, sp.z) + 1.0f == doctest::Approx(L->spawn.y));
-
-        for (const auto& r : L->rooms)
-            for (const auto& d : r.doors)
-                if (!d.used)
-                    for (const auto& cell : DungeonGenerator::doorCells(d)) CHECK(src.voxelAt(cell.x, cell.y, cell.z) == a.wall());
-
-        nav::NavGrid navGrid(src, c.blockRegistry);
-        nav::PathQuery q;
-        q.maxNodes = 20000;
-        q.maxRadius = 400.0f;
-        for (size_t i = 1; i < L->rooms.size(); ++i)
+        CAPTURE(def.id);
+        for (u64 seed : {3ull, 17ull, 99ull})
         {
-            const auto& r = L->rooms[i];
-            CAPTURE(r.tag);
-            // Somewhere standable inside the room, near its centre.
-            std::optional<glm::vec3> goal;
-            for (int ring = 0; ring < 6 && !goal; ++ring)
-                for (int dz = -ring; dz <= ring && !goal; ++dz)
-                    for (int dx = -ring; dx <= ring && !goal; ++dx)
-                    {
-                        const i32 x = (r.min.x + r.max.x) / 2 + dx, z = (r.min.z + r.max.z) / 2 + dz;
-                        for (float f : navGrid.floors(x, z))
-                            if (f > static_cast<float>(r.min.y) && f < static_cast<float>(r.max.y) - 1.0f)
-                            {
-                                goal = glm::vec3(static_cast<float>(x) + 0.5f, f, static_cast<float>(z) + 0.5f);
-                                break;
-                            }
-                    }
-            REQUIRE(goal);
-            CHECK(navGrid.findPath(L->spawn, *goal, q).found);
+            CAPTURE(seed);
+            auto L = assembleDungeon(def, c.stamps, seed);
+            REQUIRE(L);
+            const DungeonGenerator a(def, *L, c.blockRegistry), b(def, *L, c.blockRegistry);
+            const ColumnCoord spawnCol{floorDiv(floorToInt(L->spawn.x), kChunkSize), floorDiv(floorToInt(L->spawn.z), kChunkSize)};
+            CHECK(sim::hashColumn(a.generateColumn(spawnCol)) == sim::hashColumn(b.generateColumn(spawnCol)));
+            // Arriving players spawn outside the entrance room's exit waiting zone.
+            for (const auto& dz : L->zones)
+                if (dz.room == 0 && dz.zone.type == StampZoneType::DungeonExit) CHECK_FALSE(dz.zone.contains(L->spawn));
+
+            GenSource src(a);
+            const glm::ivec3 sp{floorToInt(L->spawn.x), floorToInt(L->spawn.y), floorToInt(L->spawn.z)};
+            CHECK(src.voxelAt(sp.x, sp.y, sp.z).isEmpty());
+            CHECK(src.voxelAt(sp.x, sp.y + 1, sp.z).isEmpty());
+            CHECK_FALSE(src.voxelAt(sp.x, sp.y - 1, sp.z).isEmpty());
+            CHECK(a.surfaceHeight(sp.x, sp.z) + 1.0f == doctest::Approx(L->spawn.y));
+
+            for (const auto& r : L->rooms)
+                for (const auto& d : r.doors)
+                    if (!d.used)
+                        for (const auto& cell : DungeonGenerator::doorCells(d)) CHECK(src.voxelAt(cell.x, cell.y, cell.z) == a.wall());
+
+            nav::NavGrid navGrid(src, c.blockRegistry);
+            nav::PathQuery q;
+            q.maxNodes = 20000;
+            q.maxRadius = 400.0f;
+            for (size_t i = 1; i < L->rooms.size(); ++i)
+            {
+                const auto& r = L->rooms[i];
+                CAPTURE(r.tag);
+                // Somewhere standable inside the room, near its centre.
+                std::optional<glm::vec3> goal;
+                for (int ring = 0; ring < 6 && !goal; ++ring)
+                    for (int dz = -ring; dz <= ring && !goal; ++dz)
+                        for (int dx = -ring; dx <= ring && !goal; ++dx)
+                        {
+                            const i32 x = (r.min.x + r.max.x) / 2 + dx, z = (r.min.z + r.max.z) / 2 + dz;
+                            for (float f : navGrid.floors(x, z))
+                                if (f > static_cast<float>(r.min.y) && f < static_cast<float>(r.max.y) - 1.0f)
+                                {
+                                    goal = glm::vec3(static_cast<float>(x) + 0.5f, f, static_cast<float>(z) + 0.5f);
+                                    break;
+                                }
+                        }
+                REQUIRE(goal);
+                CHECK(navGrid.findPath(L->spawn, *goal, q).found);
+            }
         }
     }
 }

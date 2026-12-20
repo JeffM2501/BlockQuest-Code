@@ -39,7 +39,9 @@ void ClientApp::updateDungeonUi(const FrameView&, double t)
         const int secs = static_cast<int>(std::ceil(left));
         set("dg.portal.text", [&](ui::Node& n)
         {
-            n.text = g.portal->exiting() ? std::format("Leaving {} in {}...   (step out of the exit area to stay)", g.portal->name, secs) : std::format("Entering {} in {}...   {} / {} in the waiting room (others can still step in)", g.portal->name, secs, g.portal->members, g.portal->maxMembers);
+            const DungeonDef* d = m_content.dungeons.find(g.portal->dungeonId); // Stage 15: name its level
+            const std::string level = d ? std::format(" (level {})", d->level) : std::string();
+            n.text = g.portal->exiting() ? std::format("Leaving {} in {}...   (step out of the exit area to stay)", g.portal->name, secs) : std::format("Entering {}{} in {}...   {} / {} in the waiting room (others can still step in)", g.portal->name, level, secs, g.portal->members, g.portal->maxMembers);
         });
     }
     set("dg.banner", [&](ui::Node& n)

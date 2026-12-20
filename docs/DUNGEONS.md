@@ -46,7 +46,7 @@ One server process hosts the overworld (realm 0) and every running instance as *
 
 - **Where entry zones come from:**
   - a `dungeon_entry` zone in an overworld POI (`zones: [{ "type": "dungeon_entry", "min": [...], "max": [...], "tag": "<dungeon_id>" }]`), registered when the POI activates (an optional `custom` `"return"` marker places returning players outside the waiting room);
-  - `--dungeon-portal <id>` (play tests, load tests), which builds an open-front stone waiting room a few metres north-west of spawn.
+  - `--dungeon-portal <id>` (play tests, load tests), which builds an open-front stone waiting room a few metres north-west of spawn. A list (`crypt,stronghold`) or `all` builds one per dungeon, 8 m apart going west from x = -8 (Stage 15).
 - **Forming a group:**
   - Stepping into the `dungeon_entry` zone joins its open group, or starts one, with a 10 s
     countdown (`portalWindow`). The client shows "Entering … in N".
@@ -101,6 +101,19 @@ in [ENGINEERING_GUIDE.md, 5.7](ENGINEERING_GUIDE.md#57-other-systems). Validatio
 - treasure rooms exist if `treasure_rooms` is above 0;
 - every pooled stamp is a `dungeon_room` of that role;
 - the blocks exist.
+
+**With the rest of the content** (Stage 15, `dungeonContentError` in `GameContent.cpp`), the game
+refuses to load unless:
+- **The boss:** `boss` is a creature with `"boss": true`, at the dungeon's `level` up to 5 above.
+  A `mob_spawn` in one of its boss rooms has a spawn table with the boss in it.
+- **Creatures:** every other creature its rooms can spawn is from 2 below its level to 3 above.
+  The Crypt (6) spawns 6 and 7, and the Bone Warden is 10.
+- **Rewards and script:** `rewards` are loot tables, and `script` is there.
+- **Entrances:** an overworld stamp (with a placement weight) has a `dungeon_entry` zone tagged
+  with its id. Every `dungeon_entry` zone names a dungeon.
+
+**Level:** the dungeon's `level` is shown on the world map beside its portals ("The Sunken Crypt,
+6") and in the waiting room's countdown ("Entering The Sunken Crypt (level 6) in 5...").
 
 ## Layouts (`assembleDungeon`, ADR-0021)
 
@@ -185,7 +198,8 @@ See SCRIPTING.md:
 
 - `test_dungeon_layout.cpp`:
   - the data loads;
-  - 150 seeds are deterministic, joined door to door and never overlap, with the boss room last;
+  - the content checks above, on the shipped data and on a crypt changed one key at a time (Stage 15);
+  - for every dungeon (Stage 15), 150 seeds are deterministic, joined door to door and never overlap, with the boss room last;
   - generator hash parity;
   - unused doors are walled;
   - every room is reachable on foot;
@@ -195,7 +209,10 @@ See SCRIPTING.md:
   - realms don't see each other;
   - leaving returns to the portal;
   - empty instances close;
-  - the Warden's pull, seal, phase 2 adds, wipe reset, kill, rewards and `OnDungeonCleared`.
+  - the Warden's pull, seal, phase 2 adds, wipe reset, kill, rewards and `OnDungeonCleared`;
+  - every dungeon (Stage 15, `--dungeon-portal all`, port 27360): walk into its waiting room, its
+    boss notices you in the boss room, its death clears it and pays out, and the boss room's exit
+    returns you beside that waiting room.
 - `test_dungeon_messages.cpp`:
   - the v7 messages round-trip;
   - the realm gate drops in-flight old-realm traffic.

@@ -93,7 +93,8 @@ minimap). `screens/worldmap.json`, `client/ui/WorldMapUi.cpp`, tiles in `bq/ui/W
   pixel; the zoom is saved in `ui_layout.json`. In a dungeon it shows the world outside.
 - **Markers:**
   - **Towns** whose centre is explored: a square and the town's name, gold once visited.
-  - **Dungeon portals** in explored cells, from the same placement query as the minimap.
+  - **Dungeon portals** in explored cells, from the same placement query as the minimap, with the
+    dungeon's name and level (Stage 15).
   - **The bind point**, with the name of where you're bound.
   - **Quests:** a gold `!` on every place a Visit objective still wants (by stamp id, or a town
     type for its square) in explored ground, and the `!` / `?` of NPCs in sight, as over their

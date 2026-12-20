@@ -56,6 +56,13 @@ std::string vendorFaction(const GameContent& content, const VendorDef& vendor);
 // keep a standing, and even at the best tier its best rate plus that tier's discount must be at
 // most 1 and below markup x (1 - the discount), so buying and selling back never makes gold.
 std::string standingPaysError(const GameContent& content, const VendorDef& vendor);
+// Stage 15 milestone 1 (docs/DUNGEONS.md#dungeon-data): what a dungeon names must fit together.
+// Its boss is a boss creature that its boss rooms spawn; its rewards are loot tables; its script
+// is there; its rooms' creatures are near its level; an overworld stamp leads into it; and every
+// dungeon_entry zone names a dungeon. "" when it all fits. vfs may be null (no script check).
+std::string dungeonContentError(const GameContent& content, const DungeonDatabase& dungeons, const vfs::Vfs* vfs);
+// How far a dungeon's creatures may sit from its level: rooms level-2..level+3, boss level..level+5.
+inline constexpr int kDungeonMobBelow = 2, kDungeonMobAbove = 3, kDungeonBossAbove = 5;
 
 // Returns nullopt (with `error`) if game.json is missing or any definition file is invalid.
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error = nullptr);

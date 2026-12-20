@@ -817,7 +817,12 @@ private:
         double nextCompose = 0.0;
         const WorldGenerator* gen = nullptr;
         u64 worldResets = 0;
-        std::vector<glm::vec2> portals; // dungeon portal centres around portalsAt (the minimap's placements query)
+        struct Portal
+        {
+            glm::vec2 at{0.0f};
+            std::string label; // Stage 15: the dungeon's name and level ("The Sunken Crypt, 6")
+        };
+        std::vector<Portal> portals;    // dungeon portals around portalsAt (the minimap's placements query)
         glm::ivec3 portalsAt{INT32_MIN};  // x, z bucket and zoom they were gathered for
         struct Place
         {

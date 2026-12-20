@@ -93,7 +93,7 @@ struct GameServerConfig
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
     bool wanderingMobs = false; // biome mobs spawn near players and roam (on in the real server; docs/AI_AND_NAVIGATION.md)
-    std::string dungeonPortal;  // Dev / play tests: a waiting-room entrance to this dungeon near world spawn
+    std::string dungeonPortal;  // Dev / play tests: waiting rooms near world spawn: a dungeon id, a list ("a,b") or "all" (Stage 15)
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
     double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
     int maxInstances = 32;
@@ -1015,9 +1015,11 @@ private:
     std::vector<Portal> m_portals;
     std::vector<PortalGroup> m_portalGroups;
     bool m_devPortalPlaced = false;
+    static i32 devPortalX(size_t i) { return -8 - 8 * static_cast<i32>(i); } // --dungeon-portal rooms, west of spawn
     void tickDungeons(double now);
     void tickPortals(double now);
     void placeDevPortal();
+    void placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z); // an open-front stone room facing south
     // A new instance of `def`; nullopt-equivalent 0 if it couldn't be made.
     u32 createInstance(const DungeonDef& def);
     void populateInstance(Realm& r);

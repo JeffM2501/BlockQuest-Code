@@ -235,27 +235,49 @@ void GameServer::leaveInstance(Player& p)
 
 void GameServer::placeDevPortal()
 {
-    const DungeonDef* def = m_content.dungeons.find(m_cfg.dungeonPortal);
-    if (!def)
+    // Stage 15: a list ("crypt,stronghold") or "all" puts a waiting room per dungeon, 8 m apart
+    // going west from (-8, 8).
+    std::vector<const DungeonDef*> defs;
+    if (m_cfg.dungeonPortal == "all")
+        for (const auto& d : m_content.dungeons.dungeons()) defs.push_back(&d);
+    else
     {
-        BQ_LOG_WARN("server", "--dungeon-portal: unknown dungeon '{}'", m_cfg.dungeonPortal);
-        m_devPortalPlaced = true;
-        return;
+        std::string_view rest = m_cfg.dungeonPortal;
+        while (!rest.empty())
+        {
+            const size_t comma = rest.find(',');
+            const std::string id(rest.substr(0, comma));
+            rest = comma == std::string_view::npos ? std::string_view{} : rest.substr(comma + 1);
+            if (const DungeonDef* d = m_content.dungeons.find(id)) defs.push_back(d);
+            else BQ_LOG_WARN("server", "--dungeon-portal: unknown dungeon '{}'", id);
+        }
     }
     Realm& w = realm(kOverworld);
-    const i32 x = -8, z = 8;
-    if (!w.world->loaded({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}))
+    bool ready = true;
+    for (size_t i = 0; i < defs.size(); ++i)
     {
-        w.world->require({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}, m_now);
-        return;
+        const i32 x = devPortalX(i), z = 8;
+        if (!w.world->loaded({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}))
+        {
+            w.world->require({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)}, m_now);
+            ready = false;
+        }
     }
+    if (!ready) return;
     m_devPortalPlaced = true;
+    for (size_t i = 0; i < defs.size(); ++i) placeDevWaitingRoom(*defs[i], devPortalX(i), 8);
+}
+
+void GameServer::placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z)
+{
+    const DungeonDef* def = &dungeon;
+    Realm& w = realm(kOverworld);
     const i32 ground = static_cast<i32>(std::floor(m_generator->surfaceHeight(x, z))) + 1;
     const auto brick = m_content.blockRegistry.find("stone_bricks");
     const auto mossy = m_content.blockRegistry.find("mossy_cobblestone").value_or(brick.value_or(1));
     const auto torch = m_content.blockRegistry.find("torch");
     if (!brick) return;
-    // An open-front stone waiting room centred at (-8, ground, 8), facing south toward spawn.
+    // An open-front stone waiting room centred at (x, ground, z), facing south toward spawn.
     for (i32 dz = -3; dz <= 3; ++dz)
         for (i32 dx = -3; dx <= 3; ++dx)
         {
