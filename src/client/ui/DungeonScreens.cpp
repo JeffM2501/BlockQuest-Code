@@ -36,10 +36,10 @@ void ClientApp::updateDungeonUi(const FrameView&, double t)
     if (g.portal)
     {
         const float left = std::max(0.0f, g.portal->countdown - static_cast<float>(now - g.portalAt));
+        const int secs = static_cast<int>(std::ceil(left));
         set("dg.portal.text", [&](ui::Node& n)
         {
-            n.text = std::format("Entering {} in {}...   {} / {} in the group (others can still step in)", g.portal->name, static_cast<int>(std::ceil(left)),
-                g.portal->members, g.portal->maxMembers);
+            n.text = g.portal->exiting() ? std::format("Leaving {} in {}...   (step out of the exit area to stay)", g.portal->name, secs) : std::format("Entering {} in {}...   {} / {} in the waiting room (others can still step in)", g.portal->name, secs, g.portal->members, g.portal->maxMembers);
         });
     }
     set("dg.banner", [&](ui::Node& n)

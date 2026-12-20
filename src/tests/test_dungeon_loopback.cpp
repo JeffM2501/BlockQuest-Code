@@ -50,6 +50,7 @@ struct Harness
         cfg.vfs = &assets.vfs;
         if (portal) cfg.dungeonPortal = "crypt";
         cfg.portalWindow = 1.5;
+        cfg.exitWindow = 1.2;
         cfg.instanceLinger = 1.0;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
@@ -142,7 +143,16 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     { return !c.knows(a.entityId()) && !c.knows(b.entityId()); }));
     CHECK_FALSE(a.knows(c.entityId()));
 
-    // Charlie, after the window closed, gets an instance of his own.
+    // Charlie steps into the waiting room and immediately steps back out: his countdown cancels.
+    c.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(8.0, [&]
+    { return c.portalGroup().has_value(); }));
+    c.setGoal(glm::vec3{-7.5f, 0.0f, 13.5f});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return !c.portalGroup().has_value(); }));
+    CHECK(c.realm() == 0);
+
+    // Charlie steps back in and stays: after the window closes, he gets an instance of his own.
     c.setGoal(kPortal);
     REQUIRE(h.pumpUntil(8.0, [&]
     { return c.realm() != 0; }));
@@ -152,16 +162,41 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     CHECK_FALSE(c.knows(a.entityId()));
     CHECK(h.server->realmCount() == 3);
 
-    // Leaving: back in the overworld, a couple of metres from the portal.
+    // Exiting via the entrance room's exit waiting zone: stepping in starts a per-player countdown,
+    // stepping out cancels it, and staying inside returns Bravo to the overworld outside the waiting room.
+    const WorldZone* entranceExit = nullptr;
+    for (const auto& dz : layout->zones)
+        if (dz.room == 0 && dz.zone.type == StampZoneType::DungeonExit) entranceExit = &dz.zone;
+    REQUIRE(entranceExit);
+    const glm::vec3 exitSpot{entranceExit->centre().x, static_cast<float>(entranceExit->min.y) + 0.05f, entranceExit->centre().z};
+    h.server->debugTeleport(b.entityId(), exitSpot);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.portalGroup().has_value() && b.portalGroup()->exiting(); }));
+    // Bravo steps back out to spawn: exit countdown cancels, and Alpha was never affected.
+    h.server->debugTeleport(b.entityId(), layout->spawn + glm::vec3(0.0f, 0.05f, 0.0f));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return !b.portalGroup().has_value(); }));
+    CHECK(b.realm() == inst);
+    CHECK_FALSE(a.portalGroup().has_value());
+    // Bravo steps back into the exit waiting room and waits out the countdown.
+    h.server->debugTeleport(b.entityId(), exitSpot);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return b.realm() == 0; }));
+    CHECK(glm::length(glm::vec2(b.position().x - kPortal.x, b.position().z - kPortal.z)) < 4.0f);
+
+    // Charlie leaves first while Alpha is still inside inst; Charlie's empty instance closes after the linger time.
+    c.sendAction(net::ActionKind::LeaveInstance);
+    REQUIRE(h.pumpUntil(6.0, [&]
+    { return h.server->realmCount() == 2; }));
+
+    // Alpha leaves via the UI button: back in the overworld, outside the waiting room, and inst closes too.
     const u32 req = a.sendAction(net::ActionKind::LeaveInstance);
     REQUIRE(h.pumpUntil(5.0, [&]
     { return a.result(req).has_value() && a.realm() == 0; }));
     CHECK(a.result(req)->ok);
     CHECK(glm::length(glm::vec2(a.position().x - kPortal.x, a.position().z - kPortal.z)) < 4.0f);
-    // Charlie leaves too; his empty instance closes after the linger time.
-    c.sendAction(net::ActionKind::LeaveInstance);
     REQUIRE(h.pumpUntil(6.0, [&]
-    { return h.server->realmCount() == 2; }));
+    { return h.server->realmCount() == 1; }));
 }
 
 TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets on a wipe and pays out on the kill")
@@ -251,6 +286,17 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
     const Inventory* inv = h.server->inventoryOf(a.entityId());
     REQUIRE(inv);
     CHECK(inv->count("warden_core") == 1);
+
+    // Once cleared, the boss room's exit waiting zone is active and returns the hero to the overworld.
+    const WorldZone* bossExit = nullptr;
+    for (const auto& dz : L->zones)
+        if (dz.room == L->bossRoom && dz.zone.type == StampZoneType::DungeonExit && dz.zone.tag == "cleared") bossExit = &dz.zone;
+    REQUIRE(bossExit);
+    h.server->debugTeleport(a.entityId(), {bossExit->centre().x, static_cast<float>(bossExit->min.y) + 0.05f, bossExit->centre().z});
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.portalGroup().has_value() && a.portalGroup()->exiting(); }));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.realm() == 0; }));
 }
 
 TEST_CASE("Creature AI loopback: archers keep their distance and shoot; groups aggro together; out-of-reach targets get leashed")

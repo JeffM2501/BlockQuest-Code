@@ -1,10 +1,10 @@
 # Instanced dungeons (Stage 5)
 
-A dungeon portal in an overworld POI (the `crypt_entrance` stamp) leads into an instance: a private
+A waiting-room zone in an overworld POI (the `crypt_entrance` stamp) leads into an instance: a private
 copy of a dungeon, assembled from room stamps with a fresh seed. Players fight through rooms of
 creatures to a Lua-scripted boss whose death pays out rare materials. Code:
 - `bq/worldgen/Dungeon` (data, layout, generator);
-- `bq/sim/GameServerDungeons.cpp` (portals, realms, encounter, Lua);
+- `bq/sim/GameServerDungeons.cpp` (entry/exit waiting zones, realms, encounter, Lua);
 - `src/client/ClientDungeon.cpp` (messages, yells, nav paths) and `src/client/ui/DungeonScreens.cpp` (the screens).
 
 ## Realms (ADR-0019)
@@ -42,26 +42,25 @@ One server process hosts the overworld (realm 0) and every running instance as *
 - It closes `instanceLinger` (60 s) after its last player leaves.
 - At most `maxInstances` (32) run at once; past that, the portal refuses with a message.
 
-## Portals and groups
+## Waiting zones and groups
 
-- **Where portals come from:**
-  - a `dungeon_portal` marker in an overworld POI, whose `tag` is the dungeon id (registered when
-    the POI activates);
-  - `--dungeon-portal <id>` (play tests, load tests), which builds a frame a few metres north-west
-    of spawn.
+- **Where entry zones come from:**
+  - a `dungeon_entry` zone in an overworld POI (`zones: [{ "type": "dungeon_entry", "min": [...], "max": [...], "tag": "<dungeon_id>" }]`), registered when the POI activates (an optional `custom` `"return"` marker places returning players outside the waiting room);
+  - `--dungeon-portal <id>` (play tests, load tests), which builds an open-front stone waiting room a few metres north-west of spawn.
 - **Forming a group:**
-  - Stepping within 1.6 m of the marker joins the portal's open group, or starts one, with a 10 s
+  - Stepping into the `dungeon_entry` zone joins its open group, or starts one, with a 10 s
     countdown (`portalWindow`). The client shows "Entering … in N".
-  - Walking 3 m away, dying or disconnecting leaves the group.
+  - Walking out of the zone, dying or disconnecting leaves the group and cancels the countdown.
   - A full group (the dungeon's `max_players`, 5) starts another.
 - **Launch:** at 0, the group's members enter **one new instance** together.
 - **Parties (Stage 6A, SOCIAL.md):** a leader brings members within 25 m into the group; party
   members join their party's group; a member stepping in while the party is inside goes straight
   to its instance; `JoinInstance` works for party members.
 - **Getting out:**
-  - Leaving returns you to just in front of the portal you came through. There are three ways:
-    walk into the exit portal in the entrance room, use the **Leave dungeon** button
-    (`LeaveInstance`), or step into the portal that opens where the boss fell.
+  - Leaving returns you to outside the waiting room you came through. There are three ways:
+    stand inside the entrance room's `dungeon_exit` waiting zone for 5 s (`exitWindow`; stepping out
+    cancels), use the **Leave dungeon** button (`LeaveInstance`), or stand inside the boss room's
+    `dungeon_exit` (`"tag": "cleared"`) waiting zone once the boss has been defeated.
   - Dying inside respawns you at the dungeon's entrance (or press Respawn).
 - **Dev:** `JoinInstance <player>` puts you in that player's instance (servers with
   `--dev-commands`).
@@ -81,13 +80,13 @@ Room stamps are ordinary stamps with `"type": "dungeon_room"` and a `room` objec
   - A door is a 3 × 3 opening on the matching outer edge (N = -z, E = +x, S = +z, W = -x).
   - `pos` is the bottom-centre voxel, at the first air layer above the floor.
   - Loading checks that each door is on its edge and its opening fits.
-- **Markers inside rooms:**
+- **Markers and zones inside rooms:**
   - `mob_spawn` (spawn table tag);
   - `loot_chest` (becomes the dungeon's chest block);
-  - `dungeon_portal` (the entrance's exit portal);
   - `interactive` (a `lever…` tag places a lever);
-  - `custom`: `spawn` (entrance: where players arrive); in the boss room, `pillar_1..4` (where
-    adds appear), `reward` and `exit` (the portal that opens on the kill).
+  - `custom`: `spawn` (entrance: where players arrive, outside its exit zone); in the boss room,
+    `pillar_1..4` (where adds appear) and `reward`;
+  - `zones`: `dungeon_exit` (entrance room: always active; boss room with `"tag": "cleared"`: active once the boss dies).
 - **Authoring:** in the Editor's Stamp Builder ([ART_GUIDE.md](ART_GUIDE.md#3-poi-stamps),
   [TOOLS_EDITOR.md](TOOLS_EDITOR.md)): set the
   type to `dungeon_room`, pick the role, and place doorways in Door mode. Bodies are text layers
@@ -96,9 +95,9 @@ Room stamps are ordinary stamps with `"type": "dungeon_room"` and a `room` objec
 
 ## Dungeon data (`assets/data/dungeons/<id>.json`)
 
-The fields (`rooms`, `treasure_rooms`, `pool`, the four blocks, `boss`, `rewards`, `script`) are
+The fields (`rooms`, `treasure_rooms`, `pool`, the three blocks, `boss`, `rewards`, `script`) are
 in [ENGINEERING_GUIDE.md, 5.7](ENGINEERING_GUIDE.md#57-other-systems). Validation checks that:
-- an entrance and a boss room exist;
+- an entrance and a boss room exist, and every entrance room defines a `dungeon_exit` zone;
 - treasure rooms exist if `treasure_rooms` is above 0;
 - every pooled stamp is a `dungeon_room` of that role;
 - the blocks exist.
@@ -117,7 +116,7 @@ in [ENGINEERING_GUIDE.md, 5.7](ENGINEERING_GUIDE.md#57-other-systems). Validatio
    attempt)`. If an attempt fails, the assembler retries, up to 16 attempts.
 6. `DungeonGenerator` fills the band with `wall_block` and carves the rooms in, then:
    - walls up every door nothing joined;
-   - places chests, portal blocks and levers at their markers.
+   - places chests and levers at their markers.
 
 The crypt (`crypt`) has 9 rooms:
 - entrance: antechamber;
@@ -155,7 +154,7 @@ Client.exe --dungeon crypt --dungeon-seed 3
 - the dungeon is cleared and the seal opens;
 - `OnBossDefeated` and `OnDungeonCleared` fire;
 - every player in the instance rolls each `rewards` table;
-- an exit portal opens at the boss room's `exit` marker.
+- any `dungeon_exit` zone tagged `"cleared"` in the boss room activates.
 
 **Room cleared.** When the last spawned creature of a room dies (script summons don't count),
 `OnRoomCleared` fires.

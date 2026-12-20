@@ -307,6 +307,7 @@ TEST_CASE("Real assets: every shipped stamp opens and saves back the same voxels
         CHECK_MESSAGE(a.id == b.id, path);
         CHECK_MESSAGE(a.anchor == b.anchor, path);
         CHECK_MESSAGE(a.markers.size() == b.markers.size(), path);
+        CHECK_MESSAGE(a.zones == b.zones, path);
         CHECK_MESSAGE(a.blend.foundationBlock == b.blend.foundationBlock, path);
         CHECK_MESSAGE(a.placement.biomes == b.placement.biomes, path);
         CHECK_MESSAGE(a.room.has_value() == b.room.has_value(), path);
@@ -762,4 +763,72 @@ TEST_CASE("StampDocument::replaceMaterial replaces matching blocks and preserves
     CHECK(d.at({0, 0, 0}) == Voxel::make(f.planks));
     CHECK(d.at({1, 0, 0}) == Voxel::make(f.planks, VoxelShape::Partial, HeightLevel::Half));
     CHECK(d.at({2, 0, 0}) == ramp(f.planks, Orientation::East));
+}
+
+TEST_CASE("Stamp zones: round-trip, clipboard transforms, resize, validation, and PlacedStamp rotations")
+{
+    Fixture f;
+    StampDocument d(f.w.blocks);
+    d.newStamp("waiting_hall", {10, 5, 8});
+    d.fillBox({0, 0, 0}, {9, 0, 7}, Voxel::make(f.stone));
+    // Reversed corners get normalized on addZone.
+    REQUIRE(d.addZone({StampZoneType::DungeonEntry, {6, 3, 5}, {2, 1, 1}, "crypt"}));
+    REQUIRE(d.state().meta.zones.size() == 1);
+    CHECK(d.state().meta.zones[0].min == glm::ivec3(2, 1, 1));
+    CHECK(d.state().meta.zones[0].max == glm::ivec3(6, 3, 5));
+    CHECK(d.validate().empty());
+
+    // Round-trip through JSON save/open.
+    const auto saved = d.save();
+    REQUIRE_MESSAGE(saved.error.empty(), saved.error);
+    StampDocument loaded(f.w.blocks);
+    REQUIRE(loaded.open(saved.json).empty());
+    CHECK(loaded.state().meta.zones == d.state().meta.zones);
+
+    // Clipboard copy + CW rotation: 10 x 5 x 8 -> 8 x 5 x 10, (x, z) -> (8 - 1 - z, x).
+    const StampClipboard cb = loaded.copy({0, 0, 0}, {9, 4, 7});
+    REQUIRE(cb.zones.size() == 1);
+    const StampClipboard rot = rotateClipboard(cb, 1);
+    CHECK(rot.zones[0].min == glm::ivec3(7 - 5, 1, 2));
+    CHECK(rot.zones[0].max == glm::ivec3(7 - 1, 3, 6));
+    const StampClipboard mir = mirrorClipboard(cb, true); // across X: 9 - x
+    CHECK(mir.zones[0].min.x == 9 - 6);
+    CHECK(mir.zones[0].max.x == 9 - 2);
+
+    // PlacedStamp transforms zones cleanly across all 4 rotations.
+    CookedStamp cooked;
+    cooked.meta = loaded.state().meta;
+    cooked.body = loaded.state().body;
+    for (int r = 0; r < 4; ++r)
+    {
+        PlacedStamp ps;
+        ps.stamp = &cooked;
+        ps.minX = 40;
+        ps.minZ = -20;
+        ps.groundY = 12;
+        ps.rotation = r;
+        ps.sizeX = r % 2 ? cooked.meta.size.z : cooked.meta.size.x;
+        ps.sizeZ = r % 2 ? cooked.meta.size.x : cooked.meta.size.z;
+        const auto wz = ps.zones();
+        REQUIRE(wz.size() == 1);
+        CHECK(wz[0].type == StampZoneType::DungeonEntry);
+        CHECK(wz[0].tag == "crypt");
+        // Zone volume stays 5 x 3 x 5 = 75 cells in every rotation.
+        const glm::ivec3 ext = wz[0].max - wz[0].min + 1;
+        CHECK(ext.x * ext.y * ext.z == 75);
+        CHECK(wz[0].contains(wz[0].centre()));
+        CHECK_FALSE(wz[0].contains(wz[0].centre() + glm::vec3(20.0f, 0.0f, 0.0f)));
+    }
+
+    // Validation catches missing tag on dungeon_entry and entrance room without dungeon_exit.
+    REQUIRE(d.setZone(0, {StampZoneType::DungeonEntry, {2, 1, 1}, {6, 3, 5}, ""}));
+    CHECK_FALSE(d.validate().empty());
+    REQUIRE(d.removeZone(0));
+    StampMeta rm = d.state().meta;
+    rm.type = "dungeon_room";
+    rm.room = RoomInfo{"entrance", {{glm::ivec3(5, 1, 7), Orientation::South}}};
+    d.setMeta(rm);
+    CHECK_FALSE(d.validate().empty());
+    REQUIRE(d.addZone({StampZoneType::DungeonExit, {2, 1, 1}, {6, 3, 3}, ""}));
+    CHECK(d.validate().empty());
 }

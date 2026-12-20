@@ -123,6 +123,7 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         tool.doc.fillBox({1, 1, 1}, {5, 3, 5}, Voxel::air());
         tool.doc.setVoxel({3, 4, 3}, Voxel::make(planks, VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
         tool.doc.addMarker({StampMarkerType::LootChest, {3, 1, 3}, "selftest"});
+        tool.doc.addZone({StampZoneType::Custom, {1, 1, 1}, {5, 3, 5}, "waiting"});
         const auto file = dir / "stamps" / "selftest_hut" / "selftest_hut.stamp.json";
         const auto err = tool.saveFile(file);
         c.check(err.empty(), "stamp saves" + (err.empty() ? "" : ": " + err));
@@ -137,7 +138,11 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         std::string libErr;
         const bool loaded = lib.load(v, blocks, &libErr);
         c.check(loaded && lib.find("selftest_hut"), "the game's StampLibrary loads the saved stamp" + (libErr.empty() ? "" : ": " + libErr));
-        if (const auto* st = lib.find("selftest_hut")) c.check(st->meta.markers.size() == 1, "the stamp's marker survives");
+        if (const auto* st = lib.find("selftest_hut"))
+        {
+            c.check(st->meta.markers.size() == 1, "the stamp's marker survives");
+            c.check(st->meta.zones.size() == 1 && st->meta.zones[0].tag == "waiting", "the stamp's zone survives");
+        }
 
         // A big stamp saves a binary body the library also reads.
         StampTool big(content);

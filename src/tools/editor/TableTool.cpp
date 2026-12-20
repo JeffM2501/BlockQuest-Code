@@ -172,8 +172,8 @@ std::vector<std::string> optionsForField(const GameContent* content, const vfs::
         for (const auto& s : content->combat.statuses()) out.push_back(s.id);
     }
     else if (key == "block" || key == "wall_block" || key == "chest_block" || key == "portal_block" ||
-             key == "barrier_block" || key == "surface" || key == "subsurface" || key == "depleted" ||
-             key == "opened" || key == "to" || key == "foundation_block")
+        key == "barrier_block" || key == "surface" || key == "subsurface" || key == "depleted" ||
+        key == "opened" || key == "to" || key == "foundation_block")
     {
         for (const auto& b : content->blocks) out.push_back(b.name);
     }
@@ -272,9 +272,17 @@ bool drawJsonValueEditor(const char* label, const std::string& keyName, TableJso
             for (size_t i = 0; i < val.size(); ++i)
             {
                 ImGui::PushID(static_cast<int>(i));
-                if (ImGui::SmallButton("^") && i > 0) { moveIdx = static_cast<int>(i); moveDelta = -1; }
+                if (ImGui::SmallButton("^") && i > 0)
+                {
+                    moveIdx = static_cast<int>(i);
+                    moveDelta = -1;
+                }
                 ImGui::SameLine();
-                if (ImGui::SmallButton("v") && i + 1 < val.size()) { moveIdx = static_cast<int>(i); moveDelta = 1; }
+                if (ImGui::SmallButton("v") && i + 1 < val.size())
+                {
+                    moveIdx = static_cast<int>(i);
+                    moveDelta = 1;
+                }
                 ImGui::SameLine();
                 if (ImGui::SmallButton("X")) removeIdx = static_cast<int>(i);
                 ImGui::SameLine();
@@ -721,9 +729,17 @@ void TableTool::drawSpawnTableEditor(EditorContext& ctx, const TableJson& row)
         ImGui::TextDisabled("%.0f%%", pct);
 
         ImGui::SameLine();
-        if (ImGui::SmallButton("^") && i > 0) { moveIdx = static_cast<int>(i); moveDelta = -1; }
+        if (ImGui::SmallButton("^") && i > 0)
+        {
+            moveIdx = static_cast<int>(i);
+            moveDelta = -1;
+        }
         ImGui::SameLine();
-        if (ImGui::SmallButton("v") && i + 1 < entries.size()) { moveIdx = static_cast<int>(i); moveDelta = 1; }
+        if (ImGui::SmallButton("v") && i + 1 < entries.size())
+        {
+            moveIdx = static_cast<int>(i);
+            moveDelta = 1;
+        }
         ImGui::SameLine();
         if (ImGui::SmallButton("X") && entries.size() > 1) removeIdx = static_cast<int>(i);
 
@@ -823,9 +839,7 @@ void TableTool::drawEntryPanel(EditorContext& ctx)
                 std::string removeKey;
                 const std::string scope = std::format("{}/{}", m_arrayKey, m_selected);
 
-                const std::string prevRender = (m_arrayKey == "blocks" && edited.contains("render") && edited["render"].is_string())
-                    ? edited["render"].get<std::string>()
-                    : std::string();
+                const std::string prevRender = (m_arrayKey == "blocks" && edited.contains("render") && edited["render"].is_string()) ? edited["render"].get<std::string>() : std::string();
 
                 for (auto it = edited.begin(); it != edited.end(); ++it)
                 {
@@ -852,6 +866,7 @@ void TableTool::drawEntryPanel(EditorContext& ctx)
                         {
                             edited.erase("model");
                             edited.erase("connect");
+                            if (curRender != "liquid") edited.erase("flow_range");
                             if (curRender == "post" && !edited.contains("post_size")) edited["post_size"] = TableJson::array({0.2, 0.7});
                             if (curRender == "liquid") edited["solid"] = false;
                         }
@@ -879,29 +894,49 @@ void TableTool::drawEntryPanel(EditorContext& ctx)
                                 changed = true;
                             }
                         };
-                        offerField("render", "cube / post / cross / liquid / model / none", [] { return TableJson("cube"); });
-                        offerField("model", "path under assets/models (for render=model)", [] { return TableJson(""); });
-                        offerField("connect", "auto-connecting model (for render=model)", [] { return TableJson{{"model", ""}, {"group", ""}, {"solid", true}}; });
-                        offerField("post_size", "[width, height] (for render=post)", [] { return TableJson::array({0.2, 0.7}); });
-                        offerField("textures", "face textures { all / top / side / bottom }", [] { return TableJson{{"all", ""}}; });
-                        offerField("debug_color", "hex color #RRGGBB", [] { return TableJson("#808080"); });
-                        offerField("solid", "blocks movement (bool)", [] { return TableJson(true); });
-                        offerField("allow_partial", "allow partial height shapes (bool)", [] { return TableJson(true); });
-                        offerField("allow_ramp", "allow ramp shapes (bool)", [] { return TableJson(true); });
-                        offerField("tint_noise", "per-cell color variation 0..0.5", [] { return TableJson(0.0); });
-                        offerField("replaceable", "grass/plants replaced when building (bool)", [] { return TableJson(false); });
-                        offerField("climbable", "ladder/vine surface (bool)", [] { return TableJson(false); });
-                        offerField("light", "emitted point light", [] { return TableJson{{"color", TableJson::array({1.0, 0.85, 0.6})}, {"radius", 6.0}, {"intensity", 1.0}, {"flicker", 0.0}}; });
-                        offerField("particles", "particle effect", [] { return TableJson{{"effect", ""}, {"offset", TableJson::array({0.0, 0.5, 0.0})}}; });
+                        offerField("render", "cube / post / cross / liquid / model / none", []
+                        { return TableJson("cube"); });
+                        offerField("model", "path under assets/models (for render=model)", []
+                        { return TableJson(""); });
+                        offerField("connect", "auto-connecting model (for render=model)", []
+                        { return TableJson{{"model", ""}, {"group", ""}, {"solid", true}}; });
+                        offerField("post_size", "[width, height] (for render=post)", []
+                        { return TableJson::array({0.2, 0.7}); });
+                        offerField("textures", "face textures { all / top / side / bottom }", []
+                        { return TableJson{{"all", ""}}; });
+                        offerField("debug_color", "hex color #RRGGBB", []
+                        { return TableJson("#808080"); });
+                        offerField("solid", "blocks movement (bool)", []
+                        { return TableJson(true); });
+                        offerField("allow_partial", "allow partial height shapes (bool)", []
+                        { return TableJson(true); });
+                        offerField("allow_ramp", "allow ramp shapes (bool)", []
+                        { return TableJson(true); });
+                        offerField("tint_noise", "per-cell color variation 0..0.5", []
+                        { return TableJson(0.0); });
+                        offerField("replaceable", "grass/plants replaced when building (bool)", []
+                        { return TableJson(false); });
+                        offerField("climbable", "ladder/vine surface (bool)", []
+                        { return TableJson(false); });
+                        offerField("flow_range", "liquid horizontal spread 0..3 (for render=liquid)", []
+                        { return TableJson(3); });
+                        offerField("contact_damage", "damage per second when touched", []
+                        { return TableJson(20.0); });
+                        offerField("light", "emitted point light", []
+                        { return TableJson{{"color", TableJson::array({1.0, 0.85, 0.6})}, {"radius", 6.0}, {"intensity", 1.0}, {"flicker", 0.0}}; });
+                        offerField("particles", "particle effect", []
+                        { return TableJson{{"effect", ""}, {"offset", TableJson::array({0.0, 0.5, 0.0})}}; });
                         offerField("gather", "resource node settings",
                             []
-                            {
-                                return TableJson{{"skill", ""}, {"xp", 5}, {"min_level", 1}, {"seconds", 1.5}, {"tool", ""}, {"tool_required", false},
-                                    {"depleted", "air"}, {"regrow_seconds", 120.0},
-                                    {"drops", TableJson::array({TableJson{{"item", ""}, {"min", 1}, {"max", 1}, {"chance", 1.0}}})}};
-                            });
-                        offerField("loot", "chest loot table & opened block", [] { return TableJson{{"table", ""}, {"opened", ""}, {"refill_seconds", 600.0}}; });
-                        offerField("toggle", "switch to another block on use", [] { return TableJson{{"to", ""}, {"revert_seconds", 0.0}, {"hint", ""}}; });
+                        {
+                            return TableJson{{"skill", ""}, {"xp", 5}, {"min_level", 1}, {"seconds", 1.5}, {"tool", ""}, {"tool_required", false},
+                                {"depleted", "air"}, {"regrow_seconds", 120.0},
+                                {"drops", TableJson::array({TableJson{{"item", ""}, {"min", 1}, {"max", 1}, {"chance", 1.0}}})}};
+                        });
+                        offerField("loot", "chest loot table & opened block", []
+                        { return TableJson{{"table", ""}, {"opened", ""}, {"refill_seconds", 600.0}}; });
+                        offerField("toggle", "switch to another block on use", []
+                        { return TableJson{{"to", ""}, {"revert_seconds", 0.0}, {"hint", ""}}; });
                         ImGui::EndCombo();
                     }
                 }
@@ -919,13 +954,13 @@ void TableTool::drawEntryPanel(EditorContext& ctx)
                     TableJson init;
                     switch (m_newFieldType)
                     {
-                    case 0: init = ""; break;
-                    case 1: init = 0; break;
-                    case 2: init = 0.0; break;
-                    case 3: init = false; break;
-                    case 4: init = TableJson::array(); break;
-                    case 5: init = TableJson::object(); break;
-                    default: init = ""; break;
+                        case 0: init = ""; break;
+                        case 1: init = 0; break;
+                        case 2: init = 0.0; break;
+                        case 3: init = false; break;
+                        case 4: init = TableJson::array(); break;
+                        case 5: init = TableJson::object(); break;
+                        default: init = ""; break;
                     }
                     edited[m_newFieldName] = std::move(init);
                     m_newFieldName[0] = '\0';

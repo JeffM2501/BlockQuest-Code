@@ -123,6 +123,19 @@ std::vector<WorldMarker> PlacedStamp::markers() const
     return out;
 }
 
+std::vector<WorldZone> PlacedStamp::zones() const
+{
+    std::vector<WorldZone> out;
+    if (!stamp) return out;
+    out.reserve(stamp->meta.zones.size());
+    for (const auto& z : stamp->meta.zones)
+    {
+        const glm::ivec3 a = toWorld(z.min), b = toWorld(z.max);
+        out.push_back({z.type, glm::min(a, b), glm::max(a, b), z.tag});
+    }
+    return out;
+}
+
 glm::mat4 PlacedStamp::worldMatrix() const
 {
     const float sx = static_cast<float>(stamp->meta.size.x);
@@ -130,7 +143,11 @@ glm::mat4 PlacedStamp::worldMatrix() const
     const int r = ((rotation % 4) + 4) % 4;
     float tx = 0.0f, tz = 0.0f;
     if (r == 1) tx = sz;
-    else if (r == 2) { tx = sx; tz = sz; }
+    else if (r == 2)
+    {
+        tx = sx;
+        tz = sz;
+    }
     else if (r == 3) tz = sx;
     return glm::translate(glm::mat4(1.0f), {static_cast<float>(minX) + tx, static_cast<float>(baseY()), static_cast<float>(minZ) + tz}) *
         glm::rotate(glm::mat4(1.0f), -glm::half_pi<float>() * static_cast<float>(r), glm::vec3(0.0f, 1.0f, 0.0f));

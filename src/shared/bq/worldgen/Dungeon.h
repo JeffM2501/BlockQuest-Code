@@ -38,7 +38,6 @@ struct DungeonDef
     std::map<std::string, std::vector<std::string>> pool; // role -> room stamp ids
     std::string wallBlock = "stone";
     std::string chestBlock = "chest";
-    std::string portalBlock = "portal";
     std::string barrierBlock = "barrier";
     std::vector<std::string> rewards; // loot tables every player in the instance gets when the boss dies
     std::string boss;                 // creature id of the boss (its death clears the dungeon)
@@ -88,6 +87,12 @@ struct DungeonMarker
     int room = 0;
 };
 
+struct DungeonZone
+{
+    WorldZone zone;
+    int room = 0;
+};
+
 struct DungeonLayout
 {
     u64 seed = 0;
@@ -95,6 +100,7 @@ struct DungeonLayout
     std::vector<DungeonRoom> rooms; // rooms[0] is the entrance; the boss room is `bossRoom`
     int bossRoom = -1;
     std::vector<DungeonMarker> markers;
+    std::vector<DungeonZone> zones;
     glm::vec3 spawn{0.0f};          // where arriving players stand (feet)
     glm::ivec3 min{0}, max{0};
     int roomAt(const glm::vec3& feet) const; // -1 if outside every room
@@ -128,7 +134,7 @@ private:
     const DungeonDef& m_def;
     DungeonLayout m_layout;
     const BlockRegistry& m_blocks;
-    Voxel m_wall, m_chest, m_portal, m_barrier, m_lever;
+    Voxel m_wall, m_chest, m_barrier, m_lever;
 };
 
 } // namespace bq

@@ -37,6 +37,11 @@ TEST_CASE("v7 dungeon messages round-trip and reject garbage")
     REQUIRE(pgb);
     CHECK(pgb->members == 2);
     CHECK(pgb->countdown == doctest::Approx(7.5f));
+    CHECK_FALSE(pgb->exiting());
+    PortalGroup exitPg{"crypt", "The Sunken Crypt", 4.0f, 0, 0};
+    auto exitBack = decodePortalGroup(encode(exitPg));
+    REQUIRE(exitBack);
+    CHECK(exitBack->exiting());
     pg.members = 9; // more than the maximum
     CHECK_FALSE(decodePortalGroup(encode(pg)));
 

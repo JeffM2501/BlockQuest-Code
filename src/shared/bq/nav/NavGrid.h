@@ -48,6 +48,7 @@ struct NavConfig
     float dropCost = 0.5f;    // extra cost per metre dropped
     float maxWade = 0.5f;     // water deeper than this over a floor isn't walkable (WATER.md)
     float wadeCost = 2.0f;    // extra cost of stepping into shallower water
+    float hazardCost = 12.0f; // extra cost of stepping onto a damaging floor or shallow lava
 };
 
 // Where the voxels come from. ServerWorld adapts to this (fast path through its chunks); tests
@@ -125,7 +126,8 @@ private:
         // row (centres 1 m apart in height) still meet edge to edge.
         std::array<std::array<i16, 4>, kMaxFloors> edge{};
         u8 count = 0;
-        u8 wet = 0; // bit i: floor i is under (shallow) water
+        u8 wet = 0;    // bit i: floor i is under (shallow) liquid
+        u8 hazard = 0; // bit i: floor i (or the shallow liquid over it) deals contact damage
     };
     struct Column
     {

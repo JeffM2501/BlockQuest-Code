@@ -250,7 +250,8 @@ TEST_CASE("Blocks with particles and emissive model blocks emit mesh entries")
          "light":{"color":[1.0,0.55,0.22],"radius":14.0,"intensity":2.4,"flicker":0.6},
          "particles":{"effect":"block.campfire","offset":[0.0,0.25,0.0]}},
         {"id":2,"name":"smoke_stone","particles":"block.smoke"}
-    ]})").items);
+    ]})")
+            .items);
     const MaterialId campfire = *blocks.find("campfire");
     const MaterialId smokeStone = *blocks.find("smoke_stone");
     test::GridSampler grid;
@@ -609,4 +610,46 @@ TEST_CASE("Model block definitions are checked")
     CHECK(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","toggle":{"to":"b","revert_seconds":-1}})"));
     CHECK_FALSE(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":{"group":"fence"}})")); // joins, draws nothing
     CHECK_FALSE(bad(R"({"id":1,"name":"a","render":"model","model":"props/x","connect":{"model":"props/y"}})"));
+    CHECK(bad(R"({"id":1,"name":"a","flow_range":2})"));                                 // flow_range requires render liquid
+    CHECK(bad(R"({"id":1,"name":"a","render":"liquid","flow_range":4})"));               // flow_range max is 3
+    CHECK(bad(R"({"id":1,"name":"a","render":"liquid","flow_range":-1})"));              // flow_range min is 0
+    CHECK(bad(R"({"id":1,"name":"a","contact_damage":-5})"));                            // negative contact_damage
+    CHECK_FALSE(bad(R"({"id":1,"name":"lava","render":"liquid","flow_range":2,"contact_damage":30})"));
+}
+
+TEST_CASE("Emissive liquids (lava) emit lights and surface particles without buried duplicates or water caustics")
+{
+    const BlockRegistry blocks(parseBlockDefs(R"({"blocks":[
+        {"id":0,"name":"air","solid":false,"render":"none"},
+        {"id":1,"name":"stone"},
+        {"id":2,"name":"lava","render":"liquid","flow_range":2,"contact_damage":30,
+         "light":{"color":[1.0,0.45,0.12],"radius":12.0,"intensity":2.2},
+         "particles":{"effect":"block.lava","offset":[0.0,0.85,0.0]}}
+    ]})")
+            .items);
+    const MaterialId stone = *blocks.find("stone");
+    const MaterialId lava = *blocks.find("lava");
+    test::GridSampler grid;
+    // A 1 x 2 x 1 stone pit: buried lava at y = 1 (surrounded by stone and covered by lava at y = 2),
+    // and surface lava at y = 2 open to the air at the top.
+    for (i32 y = 0; y <= 2; ++y)
+        for (i32 z = 4; z <= 6; ++z)
+            for (i32 x = 4; x <= 6; ++x)
+                if (y == 0 || x != 5 || z != 5) grid.set(x, y, z, Voxel::make(stone));
+    grid.set(5, 1, 5, water::make(lava, 0)); // buried: no exposed faces
+    grid.set(5, 2, 5, water::make(lava, 0)); // exposed top face
+
+    const ChunkMesh m = meshChunk(MeshInput::fromSampler(grid, blocks, {0, 0, 0}), blocks);
+    REQUIRE_FALSE(m.waterIndices.empty());
+    // Only the exposed surface cell emits a point light and particles; the buried cell does not.
+    REQUIRE(m.lights.size() == 1);
+    CHECK(m.lights[0].material == lava);
+    CHECK(m.lights[0].position.x == doctest::Approx(5.5f));
+    CHECK(m.lights[0].position.z == doctest::Approx(5.5f));
+    CHECK(m.lights[0].position.y > 2.875f); // slightly above the lava surface so adjacent banks are lit
+    REQUIRE(m.particles.size() == 1);
+    CHECK(m.particles[0].material == lava);
+    CHECK(m.particles[0].position.y == doctest::Approx(2.875f));
+    // Stone faces touching lava do not receive underwater sunlight caustics.
+    for (u32 idx : m.indices) CHECK(decodeVertex(m.vertices[idx]).waterTop == 0);
 }

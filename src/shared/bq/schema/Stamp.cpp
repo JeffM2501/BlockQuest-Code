@@ -46,9 +46,27 @@ std::optional<StampMarkerType> stampMarkerTypeFromString(std::string_view s)
     if (s == "loot_chest") return StampMarkerType::LootChest;
     if (s == "npc_anchor") return StampMarkerType::NpcAnchor;
     if (s == "crafting_station") return StampMarkerType::CraftingStation;
-    if (s == "dungeon_portal") return StampMarkerType::DungeonPortal;
     if (s == "custom") return StampMarkerType::Custom;
     if (s == "interactive") return StampMarkerType::Interactive;
+    return std::nullopt;
+}
+
+std::string_view stampZoneTypeName(StampZoneType t)
+{
+    switch (t)
+    {
+        case StampZoneType::DungeonEntry: return "dungeon_entry";
+        case StampZoneType::DungeonExit: return "dungeon_exit";
+        case StampZoneType::Custom: return "custom";
+    }
+    return "custom";
+}
+
+std::optional<StampZoneType> stampZoneTypeFromString(std::string_view s)
+{
+    if (s == "dungeon_entry") return StampZoneType::DungeonEntry;
+    if (s == "dungeon_exit") return StampZoneType::DungeonExit;
+    if (s == "custom") return StampZoneType::Custom;
     return std::nullopt;
 }
 
@@ -173,6 +191,47 @@ StampParseResult parseStampMeta(std::string_view jsonText)
             }
             mk.tag = mj.value("tag", std::string());
             m.markers.push_back(std::move(mk));
+        }
+    }
+    if (j.contains("zones"))
+    {
+        if (!j["zones"].is_array())
+        {
+            res.error = m.id + ": 'zones' must be an array";
+            return res;
+        }
+        for (const auto& zj : j["zones"])
+        {
+            if (!zj.is_object())
+            {
+                res.error = m.id + ": each zone must be an object";
+                return res;
+            }
+            StampZone zn;
+            auto type = stampZoneTypeFromString(zj.value("type", std::string()));
+            if (!type)
+            {
+                res.error = m.id + ": unknown zone type";
+                return res;
+            }
+            zn.type = *type;
+            if (!readIVec3(zj, "min", zn.min) || !readIVec3(zj, "max", zn.max))
+            {
+                res.error = m.id + ": zone 'min' and 'max' must be [x,y,z]";
+                return res;
+            }
+            if (zn.min.x > zn.max.x || zn.min.y > zn.max.y || zn.min.z > zn.max.z)
+            {
+                res.error = m.id + ": zone 'min' must be <= 'max'";
+                return res;
+            }
+            zn.tag = zj.value("tag", std::string());
+            if (zn.type == StampZoneType::DungeonEntry && zn.tag.empty())
+            {
+                res.error = m.id + ": dungeon_entry zone needs a dungeon id 'tag'";
+                return res;
+            }
+            m.zones.push_back(std::move(zn));
         }
     }
     if (j.contains("decorations"))
@@ -528,7 +587,8 @@ void decomposeDecorationMatrix(const glm::mat4& m, glm::vec3& pos, float& yaw, f
         if (std::abs(r) < 1e-3f || std::abs(r - 360.0f) < 1e-3f) r = 0.0f;
         return r;
     };
-    auto tidy = [](float deg) { return std::abs(deg) < 1e-3f ? 0.0f : deg; };
+    auto tidy = [](float deg)
+    { return std::abs(deg) < 1e-3f ? 0.0f : deg; };
     yaw = wrap(-glm::degrees(ay));
     pitch = tidy(glm::degrees(ax));
     roll = tidy(glm::degrees(az));

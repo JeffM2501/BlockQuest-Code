@@ -48,7 +48,8 @@ The full authoring reference is [STAMPS.md](STAMPS.md).
 | `size` `[x, y, z]`, `anchor` `[x, y, z]` | bounds; `anchor.y` is the layer that sits at ground level |
 | `blend` | `foundation_depth`, `leveling_radius` (0–16), `use_ramps`, `foundation_block` |
 | `placement` | `biomes` (empty = any), `weight`, `max_slope` (metres across the footprint) |
-| `markers[]` | `{type, pos, tag}`; type: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`, `dungeon_portal`, `custom` |
+| `markers[]` | `{type, pos, tag}`; type: `mob_spawn`, `loot_chest`, `npc_anchor`, `crafting_station`, `interactive`, `custom` |
+| `zones[]` | `{type, min, max, tag}` (inclusive voxel bounds); type: `dungeon_entry`, `dungeon_exit`, `custom` |
 | `palette`, `layers` | text-layer body (ADR-0008) |
 | `body_file` | optional binary `.bqstamp` body instead of layers |
 

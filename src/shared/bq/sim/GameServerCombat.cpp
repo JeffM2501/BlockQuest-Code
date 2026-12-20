@@ -6,6 +6,7 @@
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
+#include "bq/world/Water.h"
 #include "bq/worldgen/Noise.h"
 
 #include <glm/geometric.hpp>
@@ -491,7 +492,9 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
             {
                 cancelGather(p->second, "You died");
                 wearOnDeath(p->second);
-                const std::string how = std::string_view(cause) == "drowned" ? "You drowned" : "You died";
+                const std::string how = std::string_view(cause) == "drowned" ? "You drowned" :
+                    std::string_view(cause) == "lava"                        ? "You burned in lava" :
+                                                                               "You died";
                 message(p->second, how + ". Respawning in " + std::to_string(static_cast<int>(kPlayerRespawnSeconds)) + " s (or press Respawn).");
             }
         m_events.emit(GameEvent::OnPlayerDied, {{"player", static_cast<double>(victimId)}, {"killer", static_cast<double>(killerId)}, {"cause", std::string(cause)}});
@@ -567,6 +570,7 @@ void GameServer::respawnPlayer(Player& p)
     c->vitals.mana = c->vitals.maxMana;
     c->diedAt = -1.0;
     c->lastHostile = -1e9;
+    c->nextContactDamage = -1e9;
     auto& s = p.sim.state;
     s = {};
     // Stage 10: the overworld sends you back to where you bound (an inn or temple); dungeons keep
@@ -634,6 +638,7 @@ void GameServer::tickCombat(double now, u32 tick)
         tickCreature(c, cr, now, collision);
         ++m_creatureTicks;
     }
+    tickContactDamage(now);
     mark(SimPart::CombatCreatures);
 
     // Statuses: ticks (damage / healing over time) and expiry, for everyone.
@@ -800,8 +805,11 @@ void GameServer::tickBreath(Player& p, Combatant& c, double dt)
     }
     const glm::vec3 feet = p.sim.state.position;
     const float eye = feet.y + p.params.eyeHeight;
-    const VoxelCollision collision(*realmOf(c).world, &m_content.blockRegistry);
-    const auto surface = collision.waterSurface(feet.x, feet.z, eye, eye + 0.01f);
+    const Realm& r = realmOf(c);
+    const Voxel eyeVoxel = r.world->voxelAt(floorToInt(feet.x), floorToInt(eye), floorToInt(feet.z));
+    const VoxelCollision collision(*r.world, &m_content.blockRegistry);
+    const auto surface = m_content.blockRegistry.contactDamage(eyeVoxel.material()) > 0.0f ? std::nullopt :
+                                                                                             collision.waterSurface(feet.x, feet.z, eye, eye + 0.01f);
     const bool underwater = surface && *surface > eye;
     if (!underwater)
     {
@@ -821,6 +829,90 @@ void GameServer::tickBreath(Player& p, Combatant& c, double dt)
     h.what = ItemDatabase::hashId("drowned");
     h.cause = "drowned";
     applyHit(0, c.id, h);
+}
+
+// Damaging blocks (lava): players and mobs touching any cell with contact_damage > 0 take exact
+// environmental hits immediately on contact and every kContactDamageInterval seconds thereafter.
+void GameServer::tickContactDamage(double now)
+{
+    const BlockRegistry& blocks = m_content.blockRegistry;
+    struct Due
+    {
+        net::NetId id;
+        MaterialId material;
+        float dps;
+    };
+    std::vector<Due> due;
+    for (auto [e, c] : m_reg.view<Combatant>().each())
+    {
+        if (!c.alive() || (c.npc && !c.guard)) continue;
+        const Realm& r = realmOf(c);
+        if (!r.world->columnReadyAt(c.position.x, c.position.z)) continue;
+
+        const float hx = std::max(0.05f, c.size.x * 0.5f - 1e-3f);
+        const float hz = std::max(0.05f, c.size.z * 0.5f - 1e-3f);
+        const float bodyMinX = c.position.x - hx, bodyMaxX = c.position.x + hx;
+        const float bodyMinY = c.position.y + 1e-3f, bodyMaxY = c.position.y + std::max(0.05f, c.size.y - 1e-3f);
+        const float bodyMinZ = c.position.z - hz, bodyMaxZ = c.position.z + hz;
+
+        constexpr float kSolidSkin = 0.02f;
+        const i32 x0 = floorToInt(bodyMinX - kSolidSkin), x1 = floorToInt(bodyMaxX + kSolidSkin);
+        const i32 y0 = std::max(kWorldMinY, floorToInt(c.position.y - kSolidSkin));
+        const i32 y1 = std::min(kWorldMaxY - 1, floorToInt(bodyMaxY + kSolidSkin));
+        const i32 z0 = floorToInt(bodyMinZ - kSolidSkin), z1 = floorToInt(bodyMaxZ + kSolidSkin);
+
+        float bestDps = 0.0f;
+        MaterialId bestMat = 0;
+        for (i32 y = y0; y <= y1; ++y)
+            for (i32 z = z0; z <= z1; ++z)
+                for (i32 x = x0; x <= x1; ++x)
+                {
+                    const Voxel v = r.world->voxelAt(x, y, z);
+                    if (v.isEmpty()) continue;
+                    const float dps = blocks.contactDamage(v.material());
+                    if (dps <= bestDps) continue;
+                    const float cellX0 = static_cast<float>(x), cellX1 = cellX0 + 1.0f;
+                    const float cellZ0 = static_cast<float>(z), cellZ1 = cellZ0 + 1.0f;
+                    const float cellY0 = static_cast<float>(y);
+                    if (blocks.liquid(v))
+                    {
+                        if (bodyMaxX <= cellX0 || bodyMinX >= cellX1 || bodyMaxZ <= cellZ0 || bodyMinZ >= cellZ1) continue;
+                        const bool liquidAbove = blocks.liquid(r.world->voxelAt(x, y + 1, z));
+                        const float fx = std::clamp(c.position.x - cellX0, 0.0f, 1.0f);
+                        const float fz = std::clamp(c.position.z - cellZ0, 0.0f, 1.0f);
+                        const float topY = cellY0 + water::surfaceMetres(v, liquidAbove, fx, fz);
+                        if (bodyMaxY <= cellY0 || bodyMinY >= topY) continue;
+                    }
+                    else
+                    {
+                        const ShapeGeom g = blocks.collisionGeom(v);
+                        const float topY = cellY0 + (g.empty ? 1.0f : static_cast<float>(g.maxHeight()) * 0.25f);
+                        if (bodyMaxX + kSolidSkin <= cellX0 || bodyMinX - kSolidSkin >= cellX1 ||
+                            bodyMaxZ + kSolidSkin <= cellZ0 || bodyMinZ - kSolidSkin >= cellZ1 ||
+                            bodyMaxY + kSolidSkin <= cellY0 || c.position.y - kSolidSkin >= topY)
+                            continue;
+                    }
+                    bestDps = dps;
+                    bestMat = v.material();
+                }
+
+        if (bestDps <= 0.0f || now < c.nextContactDamage) continue;
+        if (now - c.nextContactDamage < kContactDamageInterval) c.nextContactDamage += kContactDamageInterval;
+        else c.nextContactDamage = now + kContactDamageInterval;
+        due.push_back({c.id, bestMat, bestDps});
+    }
+
+    for (const auto& d : due)
+    {
+        const std::string& name = blocks.def(d.material).name;
+        HitSpec h;
+        h.power = static_cast<double>(d.dps) * kContactDamageInterval;
+        h.exact = true;
+        h.canBlock = false;
+        h.what = ItemDatabase::hashId(name);
+        h.cause = name.c_str();
+        applyHit(0, d.id, h);
+    }
 }
 
 // ---- arena ------------------------------------------------------------------------------------
@@ -914,14 +1006,32 @@ void GameServer::activatePoiSpawners()
             if (!m_activePois.insert(ps.poiKey()).second) continue; // town parts have their own keys
             const int group = m_nextGroup++;
             size_t before = world.spawners.size();
-            for (const auto& m : ps.markers())
+            const auto markers = ps.markers();
+            std::optional<glm::vec3> customReturn;
+            for (const auto& m : markers)
+                if (m.type == StampMarkerType::Custom && m.tag == "return")
+                    customReturn = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
+            for (const auto& zn : ps.zones())
             {
-                if (m.type == StampMarkerType::DungeonPortal && m_content.dungeons.find(m.tag))
+                if (zn.type != StampZoneType::DungeonEntry || !m_content.dungeons.find(zn.tag)) continue;
+                glm::vec3 ret = customReturn.value_or(glm::vec3(0.0f));
+                if (!customReturn)
                 {
-                    m_portals.push_back({glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f), m.tag});
-                    BQ_LOG_INFO("server", "portal to {} at {}, {}, {}", m.tag, m.pos.x, m.pos.y, m.pos.z);
-                    continue;
+                    const glm::vec3 c = zn.centre();
+                    const float y = static_cast<float>(zn.min.y);
+                    switch (((ps.rotation % 4) + 4) % 4)
+                    {
+                        case 0: ret = {c.x, y, static_cast<float>(zn.max.z + 1) + 1.5f}; break;
+                        case 1: ret = {static_cast<float>(zn.min.x) - 1.5f, y, c.z}; break;
+                        case 2: ret = {c.x, y, static_cast<float>(zn.min.z) - 1.5f}; break;
+                        default: ret = {static_cast<float>(zn.max.x + 1) + 1.5f, y, c.z}; break;
+                    }
                 }
+                m_portals.push_back({zn, zn.tag, ret});
+                BQ_LOG_INFO("server", "dungeon entry zone to {} at [{},{},{}]..[{},{},{}]", zn.tag, zn.min.x, zn.min.y, zn.min.z, zn.max.x, zn.max.y, zn.max.z);
+            }
+            for (const auto& m : markers)
+            {
                 if (m.type == StampMarkerType::NpcAnchor && m_content.items.vendor(m.tag))
                 { // Stage 6A merchants; Stage 11: a post with day and night staff in a living town
                     const VendorDef* vd = m_content.items.vendor(m.tag);

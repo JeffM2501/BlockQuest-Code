@@ -27,7 +27,7 @@ namespace
 
 using ojson = nlohmann::ordered_json;
 
-constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "decorations", "vfx", "room", "town", "palette", "layers", "body_file"};
+constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "zones", "decorations", "vfx", "room", "town", "palette", "layers", "body_file"};
 
 // Palette characters after a block's own initial. Space (keep) and '.' (air) are reserved.
 constexpr std::string_view kPaletteChars =
@@ -102,7 +102,6 @@ std::string_view markerTypeName(StampMarkerType t)
         case StampMarkerType::LootChest: return "loot_chest";
         case StampMarkerType::NpcAnchor: return "npc_anchor";
         case StampMarkerType::CraftingStation: return "crafting_station";
-        case StampMarkerType::DungeonPortal: return "dungeon_portal";
         case StampMarkerType::Custom: return "custom";
         case StampMarkerType::Interactive: return "interactive";
     }
@@ -160,6 +159,14 @@ StampClipboard rotateClipboard(const StampClipboard& c, int turns)
             m.pos = {s.z - 1 - m.pos.z, m.pos.y, m.pos.x};
             r.markers.push_back(m);
         }
+        for (auto z : cur.zones)
+        {
+            const glm::ivec3 a{s.z - 1 - z.min.z, z.min.y, z.min.x};
+            const glm::ivec3 b{s.z - 1 - z.max.z, z.max.y, z.max.x};
+            z.min = glm::min(a, b);
+            z.max = glm::max(a, b);
+            r.zones.push_back(std::move(z));
+        }
         for (auto d : cur.decorations)
         {
             if (d.parent < 0)
@@ -197,6 +204,21 @@ StampClipboard mirrorClipboard(const StampClipboard& c, bool acrossX)
     for (auto& m : r.markers)
         if (acrossX) m.pos.x = s.x - 1 - m.pos.x;
         else m.pos.z = s.z - 1 - m.pos.z;
+    for (auto& z : r.zones)
+    {
+        if (acrossX)
+        {
+            const i32 a = s.x - 1 - z.min.x, b = s.x - 1 - z.max.x;
+            z.min.x = std::min(a, b);
+            z.max.x = std::max(a, b);
+        }
+        else
+        {
+            const i32 a = s.z - 1 - z.min.z, b = s.z - 1 - z.max.z;
+            z.min.z = std::min(a, b);
+            z.max.z = std::max(a, b);
+        }
+    }
     for (auto& d : r.decorations)
     {
         if (d.parent >= 0) continue;
@@ -323,6 +345,17 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
         markers.push_back(mj);
     }
     j["markers"] = markers;
+    if (!m.zones.empty())
+    {
+        ojson zones = ojson::array();
+        for (const auto& zn : m.zones)
+        {
+            ojson zj = {{"type", stampZoneTypeName(zn.type)}, {"min", ivec(zn.min)}, {"max", ivec(zn.max)}};
+            if (!zn.tag.empty()) zj["tag"] = zn.tag;
+            zones.push_back(zj);
+        }
+        j["zones"] = zones;
+    }
     if (!m.decorations.empty())
     {
         ojson decs = ojson::array();
@@ -427,7 +460,7 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
     };
     for (const auto& [k, v] : j.items())
     {
-        if ((k == "markers" || k == "decorations" || k == "vfx") && !v.empty())
+        if ((k == "markers" || k == "zones" || k == "decorations" || k == "vfx") && !v.empty())
         {
             std::string s = "[\n";
             for (size_t i = 0; i < v.size(); ++i) s += "    " + v[i].dump(-1, ' ', false) + (i + 1 < v.size() ? ",\n" : "\n");
@@ -744,6 +777,14 @@ StampClipboard StampDocument::copy(glm::ivec3 a, glm::ivec3 b) const
             mk.pos -= lo;
             c.markers.push_back(mk);
         }
+    for (const auto& z : state().meta.zones)
+        if (glm::all(glm::greaterThanEqual(z.min, lo)) && glm::all(glm::lessThanEqual(z.max, hi)))
+        {
+            StampZone zn = z;
+            zn.min -= lo;
+            zn.max -= lo;
+            c.zones.push_back(std::move(zn));
+        }
     const auto decMats = evaluateDecorations(state().meta.decorations);
     std::vector<i32> decRemap(state().meta.decorations.size(), -1);
     for (size_t i = 0; i < state().meta.decorations.size(); ++i)
@@ -793,8 +834,12 @@ bool StampDocument::cut(glm::ivec3 a, glm::ivec3 b, StampClipboard& out)
             for (i32 x = lo.x; x <= hi.x; ++x) s.body.voxels[index({x, y, z})] = kStampKeepVoxel;
     std::erase_if(s.meta.markers, [&](const StampMarker& m)
     { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
-    std::erase_if(s.meta.decorations, [&](const StampDecoration& d) { return inBoxF(d.pos, lo, hi); });
-    std::erase_if(s.meta.vfx, [&](const StampVfx& v) { return inBoxF(v.pos, lo, hi); });
+    std::erase_if(s.meta.zones, [&](const StampZone& z)
+    { return glm::all(glm::greaterThanEqual(z.min, lo)) && glm::all(glm::lessThanEqual(z.max, hi)); });
+    std::erase_if(s.meta.decorations, [&](const StampDecoration& d)
+    { return inBoxF(d.pos, lo, hi); });
+    std::erase_if(s.meta.vfx, [&](const StampVfx& v)
+    { return inBoxF(v.pos, lo, hi); });
     return true;
 }
 
@@ -816,6 +861,13 @@ bool StampDocument::paste(const StampClipboard& c, glm::ivec3 at, bool skipKeep)
     {
         m.pos += at;
         if (inside(m.pos)) markers.push_back(m);
+    }
+    std::vector<StampZone> zones;
+    for (auto z : c.zones)
+    {
+        z.min += at;
+        z.max += at;
+        if (inside(z.min) && inside(z.max)) zones.push_back(std::move(z));
     }
     std::vector<StampDecoration> decs;
     const i32 baseDec = static_cast<i32>(state().meta.decorations.size());
@@ -850,10 +902,11 @@ bool StampDocument::paste(const StampClipboard& c, glm::ivec3 at, bool skipKeep)
             if (insideF(v.pos, size())) vfxs.push_back(std::move(v));
         }
     }
-    if (cells.empty() && markers.empty() && decs.empty() && vfxs.empty()) return false;
+    if (cells.empty() && markers.empty() && zones.empty() && decs.empty() && vfxs.empty()) return false;
     auto& s = edit("Paste");
     for (const auto& [i, v] : cells) s.body.voxels[i] = v;
     s.meta.markers.insert(s.meta.markers.end(), markers.begin(), markers.end());
+    s.meta.zones.insert(s.meta.zones.end(), std::make_move_iterator(zones.begin()), std::make_move_iterator(zones.end()));
     s.meta.decorations.insert(s.meta.decorations.end(), std::make_move_iterator(decs.begin()), std::make_move_iterator(decs.end()));
     s.meta.vfx.insert(s.meta.vfx.end(), std::make_move_iterator(vfxs.begin()), std::make_move_iterator(vfxs.end()));
     return true;
@@ -879,8 +932,12 @@ bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int m
             for (i32 x = lo.x; x <= hi.x; ++x) next.body.voxels[idx({x, y, z})] = kStampKeepVoxel;
     std::erase_if(next.meta.markers, [&](const StampMarker& m)
     { return glm::all(glm::greaterThanEqual(m.pos, lo)) && glm::all(glm::lessThanEqual(m.pos, hi)); });
-    std::erase_if(next.meta.decorations, [&](const StampDecoration& d) { return inBoxF(d.pos, lo, hi); });
-    std::erase_if(next.meta.vfx, [&](const StampVfx& v) { return inBoxF(v.pos, lo, hi); });
+    std::erase_if(next.meta.zones, [&](const StampZone& z)
+    { return glm::all(glm::greaterThanEqual(z.min, lo)) && glm::all(glm::lessThanEqual(z.max, hi)); });
+    std::erase_if(next.meta.decorations, [&](const StampDecoration& d)
+    { return inBoxF(d.pos, lo, hi); });
+    std::erase_if(next.meta.vfx, [&](const StampVfx& v)
+    { return inBoxF(v.pos, lo, hi); });
     for (i32 y = 0; y < c.size.y; ++y)
         for (i32 z = 0; z < c.size.z; ++z)
             for (i32 x = 0; x < c.size.x; ++x)
@@ -893,6 +950,12 @@ bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int m
         m.pos += lo;
         if (inside(m.pos)) next.meta.markers.push_back(m);
     }
+    for (auto z : c.zones)
+    {
+        z.min += lo;
+        z.max += lo;
+        if (inside(z.min) && inside(z.max)) next.meta.zones.push_back(std::move(z));
+    }
     for (auto d : c.decorations)
     {
         d.pos += glm::vec3(lo);
@@ -904,6 +967,7 @@ bool StampDocument::transformRegion(glm::ivec3 a, glm::ivec3 b, int turns, int m
         if (insideF(v.pos, size())) next.meta.vfx.push_back(std::move(v));
     }
     if (next.body.voxels == state().body.voxels && next.meta.markers.size() == state().meta.markers.size() &&
+        next.meta.zones == state().meta.zones &&
         next.meta.decorations.size() == state().meta.decorations.size() && next.meta.vfx.size() == state().meta.vfx.size())
     {
         bool same = true;
@@ -1051,6 +1115,13 @@ bool StampDocument::resize(glm::ivec3 newSize, glm::ivec3 shift)
         m.pos += shift;
         if (in(m.pos)) s.meta.markers.push_back(m);
     }
+    s.meta.zones.clear();
+    for (auto z : old.meta.zones)
+    {
+        z.min = glm::max(z.min + shift, glm::ivec3(0));
+        z.max = glm::min(z.max + shift, newSize - 1);
+        if (glm::all(glm::lessThanEqual(z.min, z.max))) s.meta.zones.push_back(std::move(z));
+    }
     s.meta.decorations.clear();
     std::vector<i32> decRemap(old.meta.decorations.size(), -1);
     for (size_t i = 0; i < old.meta.decorations.size(); ++i)
@@ -1126,6 +1197,34 @@ bool StampDocument::setMarker(size_t i, const StampMarker& m, u64 mergeKey)
     const auto& cur = state().meta.markers[i];
     if (cur.type == m.type && cur.pos == m.pos && cur.tag == m.tag) return false;
     edit("Edit marker", mergeKey).meta.markers[i] = m;
+    return true;
+}
+
+bool StampDocument::addZone(const StampZone& z)
+{
+    StampZone zn = z;
+    std::tie(zn.min, zn.max) = ordered(z.min, z.max);
+    if (!inside(zn.min) || !inside(zn.max)) return false;
+    edit("Add zone").meta.zones.push_back(std::move(zn));
+    return true;
+}
+
+bool StampDocument::removeZone(size_t i)
+{
+    if (i >= state().meta.zones.size()) return false;
+    auto& s = edit("Remove zone");
+    s.meta.zones.erase(s.meta.zones.begin() + static_cast<std::ptrdiff_t>(i));
+    return true;
+}
+
+bool StampDocument::setZone(size_t i, const StampZone& z, u64 mergeKey)
+{
+    if (i >= state().meta.zones.size()) return false;
+    StampZone zn = z;
+    std::tie(zn.min, zn.max) = ordered(z.min, z.max);
+    if (!inside(zn.min) || !inside(zn.max)) return false;
+    if (state().meta.zones[i] == zn) return false;
+    edit("Edit zone", mergeKey).meta.zones[i] = std::move(zn);
     return true;
 }
 
@@ -1336,7 +1435,10 @@ std::vector<StampIssue> StampDocument::validate() const
                     const bool open = nv == kStampKeepVoxel || nv.isEmpty() || (nv.material() < m_blocks->size() && m_blocks->def(nv.material()).replaceable && !m_blocks->solid(nv.material()) && !m_blocks->liquid(nv));
                     if (!open) continue;
                     if (++waterIssues <= 20)
-                        issues.push_back({inside(n) ? "water is open to the side or below: it will spill in game" : "water touches the stamp's edge: it will spill into the terrain", glm::ivec3(x, y, z)});
+                    {
+                        const std::string& name = m_blocks->def(v.material()).name;
+                        issues.push_back({inside(n) ? name + " is open to the side or below: it will spill in game" : name + " touches the stamp's edge: it will spill into the terrain", glm::ivec3(x, y, z)});
+                    }
                     break;
                 }
             }
@@ -1344,6 +1446,17 @@ std::vector<StampIssue> StampDocument::validate() const
     if (!inside(s.meta.anchor)) issues.push_back({"the anchor is outside the stamp", s.meta.anchor});
     for (const auto& m : s.meta.markers)
         if (!inside(m.pos)) issues.push_back({std::format("{} marker is outside the stamp", markerTypeName(m.type)), m.pos});
+    for (const auto& z : s.meta.zones)
+    {
+        if (!inside(z.min) || !inside(z.max) || glm::any(glm::greaterThan(z.min, z.max)))
+            issues.push_back({std::format("{} zone is outside the stamp", stampZoneTypeName(z.type)), z.min});
+        if (z.type == StampZoneType::DungeonEntry && z.tag.empty())
+            issues.push_back({"dungeon_entry zone needs a dungeon id tag", z.min});
+    }
+    if (s.meta.isDungeonRoom() && s.meta.room && s.meta.room->role == "entrance" &&
+        std::none_of(s.meta.zones.begin(), s.meta.zones.end(), [](const StampZone& z)
+    { return z.type == StampZoneType::DungeonExit; }))
+        issues.push_back({"entrance dungeon room needs a dungeon_exit zone", std::nullopt});
     const auto decMats = evaluateDecorations(s.meta.decorations);
     for (size_t i = 0; i < s.meta.decorations.size(); ++i)
     {

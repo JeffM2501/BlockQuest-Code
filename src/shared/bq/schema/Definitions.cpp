@@ -564,6 +564,39 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
                 d.solid = false; // a liquid is never solid; "solid" may be left out
                 d.allowPartial = true; // flowing levels are stored as partial heights
                 d.allowRamp = false;
+                if (b.contains("flow_range"))
+                {
+                    if (!b["flow_range"].is_number_integer())
+                    {
+                        res.errors.push_back(d.name + ": flow_range must be an integer in 0..3");
+                        continue;
+                    }
+                    d.flowRange = b["flow_range"].get<int>();
+                    if (d.flowRange < 0 || d.flowRange > 3)
+                    {
+                        res.errors.push_back(d.name + ": flow_range must be 0..3");
+                        continue;
+                    }
+                }
+            }
+            else if (b.contains("flow_range"))
+            {
+                res.errors.push_back(d.name + ": \"flow_range\" needs \"render\": \"liquid\"");
+                continue;
+            }
+            if (b.contains("contact_damage"))
+            {
+                if (!b["contact_damage"].is_number())
+                {
+                    res.errors.push_back(d.name + ": contact_damage must be a number");
+                    continue;
+                }
+                d.contactDamage = b["contact_damage"].get<float>();
+                if (d.contactDamage < 0.0f || d.contactDamage > 10000.0f)
+                {
+                    res.errors.push_back(d.name + ": contact_damage must be 0..10000");
+                    continue;
+                }
             }
             if (b.contains("post_size") && b["post_size"].is_array() && b["post_size"].size() == 2)
             {

@@ -29,7 +29,8 @@ struct RealmChange
     std::string name; // shown in the HUD
 };
 
-// S->C (reliable): you're standing in a dungeon portal's group. countdown < 0 = you left it.
+// S->C (reliable): you're standing in a dungeon entry or exit waiting zone.
+// countdown < 0 = you left it; maxMembers == 0 = per-player exit countdown inside a dungeon.
 struct PortalGroup
 {
     std::string dungeonId;
@@ -37,6 +38,7 @@ struct PortalGroup
     f32 countdown = -1.0f;
     u8 members = 0;
     u8 maxMembers = 5;
+    bool exiting() const { return maxMembers == 0 && countdown >= 0.0f; }
 };
 
 // S->C (reliable): the dungeon's boss encounter, for the boss frame.

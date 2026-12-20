@@ -353,7 +353,7 @@ void EditorApp::defaultLayout(unsigned dockspace, bool force)
     ImGui::DockBuilderDockWindow("Town map", centre);
     ImGui::DockBuilderDockWindow("Quest preview", centre);
     ImGui::DockBuilderDockWindow("Table preview", centre);
-    for (const char* w : {"Region", "Markers", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
+    for (const char* w : {"Region", "Markers", "Zones", "Terrain preview", "Problems###StampProblems", "Sockets", "Node sets", "Model", "Outfits", "Textures",
              "Pixel painter", "Key", "Events", "Emitter", "UI theme", "Quest problems###QuestProblems", "Quest chains", "Table problems###TableProblems",
              "Market problems", "Vendor problems"})
         ImGui::DockBuilderDockWindow(w, rightBottom);
@@ -492,10 +492,10 @@ void EditorApp::drawMenu()
     {
         if (ImGui::MenuItem("Item Picker"))
             ImGui::DebugStartItemPicker();
-       
+
         ImGui::EndMenu();
     }
-    #endif // debug
+#endif // debug
     ImGui::Separator();
     if (ImGui::BeginTabBar("##tools"))
     {
@@ -527,7 +527,7 @@ void EditorApp::drawFiles()
         return;
     }
 
-    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str())) 
+    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str()))
         openNewDialog();
     ImGui::SameLine();
     static char filter[64] = {};
@@ -539,7 +539,7 @@ void EditorApp::drawFiles()
 
     if (ImGui::BeginChild("FileFrame", size))
     {
-           const auto root = tool().folder(m_assets.paths);
+        const auto root = tool().folder(m_assets.paths);
         const std::string ext = tool().extension();
         std::error_code ec;
         const auto files = listFiles(root, ext);
@@ -768,9 +768,7 @@ void EditorApp::openDuplicateDialog(const std::filesystem::path& source)
     if (!ec && relNoExt.ends_with(ext) && relNoExt.size() > ext.size()) relNoExt.resize(relNoExt.size() - ext.size());
     else relNoExt.clear();
 
-    std::string base = (!relNoExt.empty() && validNewName(relNoExt) && tool().newFilePath(m_assets.paths, relNoExt) == source)
-        ? relNoExt
-        : baseName(source, ext);
+    std::string base = (!relNoExt.empty() && validNewName(relNoExt) && tool().newFilePath(m_assets.paths, relNoExt) == source) ? relNoExt : baseName(source, ext);
     if (!validNewName(base))
     {
         base = std::string("new_") + tool().newKind();

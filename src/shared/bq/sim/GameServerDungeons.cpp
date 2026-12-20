@@ -26,10 +26,8 @@ namespace bq::sim
 namespace
 {
 
-constexpr float kPortalRadius = 1.6f;   // stand this close to a portal's marker to join its group
-constexpr float kPortalLeave = 3.0f;    // walk this far away to leave the group
-constexpr float kPartyPortalPull = 25.0f; // a party leader's group takes members this close to the portal
-constexpr float kExitRadius = 1.2f;     // dungeon exit portals
+constexpr float kPartyPortalPull = 25.0f; // a party leader's group takes members this close to the waiting zone
+constexpr float kZoneStayMargin = 0.15f;  // small horizontal hysteresis so standing on a zone edge doesn't flicker
 
 float flatDistance(const glm::vec3& a, const glm::vec3& b)
 {
@@ -195,6 +193,8 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     m_host.send(p.clientId, net::Channel::Stream, pk, true);
 
     p.realm = realmId;
+    p.exitAt = -1.0;
+    p.exitNextUpdate = 0.0;
     auto& s = p.sim.state;
     s = {};
     s.position = pos;
@@ -218,7 +218,7 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     if (to.dungeon)
     {
         m_events.emit(GameEvent::OnDungeonEntered, {{"player", static_cast<double>(p.id)}, {"dungeon", to.dungeonId}, {"instance", static_cast<double>(to.id)}});
-        message(p, "You enter " + to.dungeon->name + ". (Leave through the portal you came in by, or the Leave button.)");
+        message(p, "You enter " + to.dungeon->name + ". (Step into an exit area or use the Leave button to return.)");
         to.encounterSent = ~0u; // they need the encounter state too
     }
 }
@@ -251,21 +251,40 @@ void GameServer::placeDevPortal()
     }
     m_devPortalPlaced = true;
     const i32 ground = static_cast<i32>(std::floor(m_generator->surfaceHeight(x, z))) + 1;
-    const auto frame = m_content.blockRegistry.find("portal_frame");
-    const auto portal = m_content.blockRegistry.find("portal");
-    if (!frame || !portal) return;
-    // A 3-wide frame facing south (toward spawn), with the portal blocks inside.
-    for (i32 dy = -1; dy <= 3; ++dy)
-        for (i32 dx = -2; dx <= 2; ++dx)
+    const auto brick = m_content.blockRegistry.find("stone_bricks");
+    const auto mossy = m_content.blockRegistry.find("mossy_cobblestone").value_or(brick.value_or(1));
+    const auto torch = m_content.blockRegistry.find("torch");
+    if (!brick) return;
+    // An open-front stone waiting room centred at (-8, ground, 8), facing south toward spawn.
+    for (i32 dz = -3; dz <= 3; ++dz)
+        for (i32 dx = -3; dx <= 3; ++dx)
         {
-            const bool edge = dx == -2 || dx == 2 || dy == -1 || dy == 3;
-            const bool inside = std::abs(dx) <= 1 && dy >= 0 && dy <= 2;
-            editVoxel(w, {x + dx, ground + dy, z}, edge ? Voxel::make(*frame) : inside ? Voxel::make(*portal) :
-                                                                                         Voxel::air());
-            if (dy >= 0) editVoxel(w, {x + dx, ground + dy, z + 1}, Voxel::air()); // clear the approach
+            const i32 wx = x + dx, wz = z + dz;
+            if (dz <= 2) editVoxel(w, {wx, ground - 1, wz}, Voxel::make(*brick));
+            const bool backWall = dz == -3;
+            const bool sideWall = (dx == -3 || dx == 3) && dz <= 1;
+            const bool frontPillar = (dx == -3 || dx == 3) && dz == 2;
+            for (i32 dy = 0; dy <= 2; ++dy)
+            {
+                Voxel v = Voxel::air();
+                if (frontPillar || (backWall && (dx == -3 || dx == 3))) v = Voxel::make(mossy);
+                else if (backWall || sideWall) v = Voxel::make(*brick);
+                editVoxel(w, {wx, ground + dy, wz}, v);
+            }
+            if (dz <= 2)
+                editVoxel(w, {wx, ground + 3, wz},
+                    (backWall || sideWall || frontPillar) ? Voxel::make(*brick) : Voxel::make(*brick, VoxelShape::Partial, HeightLevel::Half));
+            else editVoxel(w, {wx, ground + 3, wz}, Voxel::air());
         }
-    m_portals.push_back({glm::vec3(static_cast<float>(x) + 0.5f, static_cast<float>(ground), static_cast<float>(z) + 0.5f), def->id});
-    BQ_LOG_INFO("server", "dev portal to {} at {}, {}, {}", def->id, x, ground, z);
+    if (torch)
+    {
+        editVoxel(w, {x - 2, ground, z - 2}, Voxel::make(*torch));
+        editVoxel(w, {x + 2, ground, z - 2}, Voxel::make(*torch));
+    }
+    const WorldZone zone{StampZoneType::DungeonEntry, {x - 2, ground, z - 2}, {x + 2, ground + 2, z + 1}, def->id};
+    const glm::vec3 returnPos{static_cast<float>(x) + 0.5f, static_cast<float>(ground), static_cast<float>(z + 3)};
+    m_portals.push_back({zone, def->id, returnPos});
+    BQ_LOG_INFO("server", "dev waiting room to {} at [{},{},{}]..[{},{},{}]", def->id, zone.min.x, zone.min.y, zone.min.z, zone.max.x, zone.max.y, zone.max.z);
 }
 
 void GameServer::tickPortals(double now)
@@ -297,14 +316,16 @@ void GameServer::tickPortals(double now)
             Player* p = playerAt(*it);
             const Combatant* c = p ? combatantOf(p->id) : nullptr;
             const bool pulled = std::find(g.pulled.begin(), g.pulled.end(), *it) != g.pulled.end();
-            const float reach = pulled ? kPartyPortalPull + 5.0f : kPortalLeave;
-            const bool stay = p && p->realm == kOverworld && c && c->alive() && flatDistance(p->sim.state.position, m_portals[g.portal].centre) <= reach;
+            const Portal& portal = m_portals[g.portal];
+            const bool inZone = p && (pulled ? flatDistance(p->sim.state.position, portal.zone.centre()) <= kPartyPortalPull + 5.0f : portal.zone.contains(p->sim.state.position, kZoneStayMargin));
+            const bool stay = p && p->realm == kOverworld && c && c->alive() && inZone;
             if (stay)
             {
                 ++it;
                 continue;
             }
             if (p) send(*p, nullptr);
+            std::erase(g.pulled, *it);
             it = g.members.erase(it);
         }
     std::erase_if(m_portalGroups, [](const PortalGroup& g)
@@ -324,7 +345,7 @@ void GameServer::tickPortals(double now)
         for (size_t i = 0; i < m_portals.size(); ++i)
         {
             const Portal& portal = m_portals[i];
-            if (flatDistance(p.sim.state.position, portal.centre) > kPortalRadius || std::abs(p.sim.state.position.y - portal.centre.y) > 2.5f) continue;
+            if (!portal.zone.contains(p.sim.state.position)) continue;
             const DungeonDef* def = m_content.dungeons.find(portal.dungeonId);
             if (!def) continue;
             const size_t cap = static_cast<size_t>(def->maxPlayers);
@@ -344,7 +365,7 @@ void GameServer::tickPortals(double now)
                         target = o.realm;
                 if (target)
                 {
-                    p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
+                    p.returnPos = portal.returnPos;
                     systemChat(p, "Joining your party in " + def->name);
                     movePlayerToRealm(p, target, realmSpawn(realm(target)));
                     break;
@@ -364,14 +385,14 @@ void GameServer::tickPortals(double now)
             }
             g->members.push_back(clientId);
             g->nextUpdate = 0.0; // tell everyone the new count now
-            p.returnPos = portal.centre + glm::vec3(0.0f, 0.0f, 2.5f);
-            // A party leader brings the members standing near the portal along.
+            p.returnPos = portal.returnPos;
+            // A party leader brings the members standing near the waiting room along.
             if (party && party->leader == p.account)
                 for (auto& [oid, o] : m_players)
                 {
                     if (oid == clientId || o.party != party->id || o.realm != kOverworld || g->members.size() >= cap) continue;
                     const Combatant* oc = combatantOf(o.id);
-                    if (!oc || !oc->alive() || flatDistance(o.sim.state.position, portal.centre) > kPartyPortalPull) continue;
+                    if (!oc || !oc->alive() || flatDistance(o.sim.state.position, portal.zone.centre()) > kPartyPortalPull) continue;
                     bool already = false;
                     for (auto& og : m_portalGroups) already |= std::find(og.members.begin(), og.members.end(), oid) != og.members.end();
                     if (already) continue;
@@ -433,23 +454,56 @@ void GameServer::tickDungeons(double now)
         }
         r->emptySince = -1.0;
         tickEncounter(*r, now);
-        // Exit portals: the entrance's, and the boss room's once the dungeon is cleared.
+        // Exit waiting zones: the entrance room's, and the boss room's once the dungeon is cleared.
+        // Each player standing inside gets their own countdown; stepping out cancels it.
         for (net::NetId pid : players)
         {
             Player* p = playerByEntity(pid);
             if (!p) continue;
-            for (const auto& m : r->dungeonGen->layout().markers)
-            {
-                const bool exitPortal = (m.marker.type == StampMarkerType::DungeonPortal) ||
-                    (r->cleared && m.marker.type == StampMarkerType::Custom && m.marker.tag == "exit");
-                if (!exitPortal) continue;
-                const glm::vec3 c = glm::vec3(m.marker.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
-                if (flatDistance(p->sim.state.position, c) <= kExitRadius && std::abs(p->sim.state.position.y - c.y) < 2.0f &&
-                    now - r->createdAt > 3.0)
+            const Combatant* c = combatantOf(pid);
+            const float margin = p->exitAt >= 0.0 ? kZoneStayMargin : 0.0f;
+            bool inExit = false;
+            if (c && c->alive())
+                for (const auto& z : r->dungeonGen->layout().zones)
                 {
-                    leaveInstance(*p);
-                    break;
+                    if (z.zone.type != StampZoneType::DungeonExit) continue;
+                    if (z.zone.tag == "cleared" && !r->cleared) continue;
+                    if (z.zone.contains(p->sim.state.position, margin))
+                    {
+                        inExit = true;
+                        break;
+                    }
                 }
+            if (!inExit)
+            {
+                if (p->exitAt >= 0.0)
+                {
+                    p->exitAt = -1.0;
+                    m_host.send(p->clientId, net::Channel::Control, net::encode(net::PortalGroup{}), true);
+                }
+                continue;
+            }
+            if (p->exitAt < 0.0)
+            {
+                p->exitAt = now + m_cfg.exitWindow;
+                p->exitNextUpdate = 0.0;
+            }
+            if (now >= p->exitAt)
+            {
+                p->exitAt = -1.0;
+                m_host.send(p->clientId, net::Channel::Control, net::encode(net::PortalGroup{}), true);
+                leaveInstance(*p);
+            }
+            else if (now >= p->exitNextUpdate)
+            {
+                p->exitNextUpdate = now + 1.0;
+                net::PortalGroup m;
+                m.dungeonId = r->dungeonId;
+                m.name = r->dungeon ? r->dungeon->name : r->dungeonId;
+                m.countdown = static_cast<f32>(std::max(0.0, p->exitAt - now));
+                m.members = 0;
+                m.maxMembers = 0;
+                m_host.send(p->clientId, net::Channel::Control, net::encode(m), true);
             }
         }
     }
@@ -612,11 +666,6 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
             }
         message(*p, r.dungeon->name + " cleared! You receive: " + (got.empty() ? std::string("nothing (bag full?)") : got));
     }
-    // An exit portal opens where the Warden fell.
-    const auto portal = m_content.blockRegistry.find(r.dungeon->portalBlock);
-    for (const auto& m : r.dungeonGen->layout().markers)
-        if (m.room == r.dungeonGen->layout().bossRoom && m.marker.type == StampMarkerType::Custom && m.marker.tag == "exit" && portal)
-            for (int dy = 0; dy < 3; ++dy) editVoxel(r, m.marker.pos + glm::ivec3(0, dy, 0), Voxel::make(*portal));
 }
 
 // ---- Lua: boss and dungeon API ----------------------------------------------------------------

@@ -56,10 +56,10 @@ std::optional<Voxel> WaterFlow::desired(const glm::ivec3& c, Voxel cur, const Ge
     if (wet && water::isSource(cur)) return std::nullopt; // sources stay put
     if (!wet && !open(cur)) return std::nullopt;          // solid ground, props, ...
 
-    // Water above: a fall.
+    // Liquid above: a fall.
     if (const auto above = get(c + glm::ivec3(0, 1, 0)); above && m_blocks.liquid(*above)) return water::make(above->material(), 1);
 
-    // Fed from the side by water that rests on something.
+    // Fed from the side by liquid that rests on something, up to its own flow_range.
     int best = INT_MAX;
     MaterialId material = 0;
     for (const auto& s : kSides)
@@ -67,13 +67,15 @@ std::optional<Voxel> WaterFlow::desired(const glm::ivec3& c, Voxel cur, const Ge
         const glm::ivec3 n = c + s;
         const auto nv = get(n);
         if (!nv || !m_blocks.liquid(*nv)) continue;
-        // It spreads only when resting on solid ground or a source (a lake): water over air
-        // falls, and water over flowing water is part of a fall, which never sheets sideways.
+        // It spreads only when resting on solid ground or a source (a lake): liquid over air
+        // falls, and liquid over flowing liquid is part of a fall, which never sheets sideways.
         const auto below = get(n - glm::ivec3(0, 1, 0));
         if (!below || open(*below) || (m_blocks.liquid(*below) && !water::isSource(*below))) continue;
         const auto over = get(n + glm::ivec3(0, 1, 0));
-        const int lvl = over && m_blocks.liquid(*over) ? 0 : water::level(*nv);
-        if (lvl < best)
+        const int lvl = over && over->material() == nv->material() ? 0 : water::level(*nv);
+        const int maxLevel = std::clamp(m_blocks.flowRange(nv->material()), 0, water::kMaxLevel);
+        if (lvl >= maxLevel) continue;
+        if (lvl < best || (lvl == best && nv->material() < material))
         {
             best = lvl;
             material = nv->material();

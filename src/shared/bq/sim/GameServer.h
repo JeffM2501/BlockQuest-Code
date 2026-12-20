@@ -93,8 +93,9 @@ struct GameServerConfig
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
     bool wanderingMobs = false; // biome mobs spawn near players and roam (on in the real server; docs/AI_AND_NAVIGATION.md)
-    std::string dungeonPortal;  // Dev / play tests: a portal to this dungeon a few metres from world spawn
-    double portalWindow = 10.0; // seconds others have to step into the same portal and share the instance
+    std::string dungeonPortal;  // Dev / play tests: a waiting-room entrance to this dungeon near world spawn
+    double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
+    double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
     int maxInstances = 32;
     double instanceLinger = 60.0; // an empty instance is torn down after this long
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
@@ -333,6 +334,8 @@ private:
         net::NetId id = 0;
         u32 realm = kOverworld;
         glm::vec3 returnPos{0.0f};    // overworld spot to go back to when leaving a dungeon
+        double exitAt = -1.0;         // when the dungeon exit-zone countdown finishes (< 0: not in an exit zone)
+        double exitNextUpdate = 0.0;
         std::string name;
         u32 color = 0xFFFFFFFF;
         PlayerSim sim;
@@ -928,6 +931,7 @@ private:
     double statusDamageHooks(net::NetId src, net::NetId dst, double amount, DamageType type, bool overTime);
     void killCombatant(net::NetId victim, net::NetId killer, const char* cause = "");
     void tickBreath(Player& p, Combatant& c, double dt);
+    void tickContactDamage(double now);
     void tickMoveStamina(Player& p, Combatant& c, double dt);
     void respawnPlayer(Player& p);
     void refreshCombatStats(Combatant& c, Player* p);
@@ -942,8 +946,8 @@ private:
     int m_pathBudget = 0;            // A* searches left this tick
     static constexpr int kPathsPerTick = 24;
     void placeCombatArena();
-    // mob_spawn markers of overworld POIs near players become spawners, and their dungeon_portal
-    // markers portals (once per POI).
+    // mob_spawn markers of overworld POIs near players become spawners, and their dungeon_entry
+    // zones become waiting rooms (once per POI).
     void activatePoiSpawners();
     // Townsfolk (GameServerTowns.cpp).
     void activateTowns(const glm::vec3& near);
@@ -989,7 +993,12 @@ private:
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);
     // Dungeons (GameServerDungeons.cpp; docs/DUNGEONS.md).
-    struct Portal { glm::vec3 centre{0.0f}; std::string dungeonId; };
+    struct Portal
+    {
+        WorldZone zone;
+        std::string dungeonId;
+        glm::vec3 returnPos{0.0f};
+    };
     struct PortalGroup
     {
         size_t portal = 0;

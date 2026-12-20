@@ -20,6 +20,7 @@ inline constexpr double kCombatLingerSeconds = 5.0; // "in combat" for this long
 inline constexpr double kPlayerRespawnSeconds = 15.0;
 inline constexpr double kBreathRefillRate = 4.0;     // breath seconds regained per second in air
 inline constexpr double kDrownDamageFraction = 0.1;  // of max health, each second at 0 breath
+inline constexpr double kContactDamageInterval = 0.5; // seconds between environmental block contact damage hits
 inline constexpr u32 kWaterFlowHz = 4;              // WaterFlow ticks per second (docs/WATER.md)
 inline constexpr size_t kWaterFlowBudget = 512;     // cells each realm looks at per flow tick
 inline constexpr double kDodgeStaminaCost = 25.0;
@@ -57,6 +58,7 @@ struct Combatant
     bool dodging = false;
     bool exhausted = false;           // players: ran stamina to 0 sprinting or climbing (docs/CLIMBING.md)
     double diedAt = -1.0;             // < 0 while alive
+    double nextContactDamage = -1e9;  // next time a damaging block (lava) may hit this combatant
     u32 statusVersionSent = ~0u;      // StatusUpdate goes out when statuses.version() moves
     u32 statsVersion = ~0u;           // statuses.version() the stats were last computed for
     // Casting (Stage 4 abilities).

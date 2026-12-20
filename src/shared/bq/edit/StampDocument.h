@@ -42,6 +42,7 @@ struct StampClipboard
     glm::ivec3 size{0};
     std::vector<Voxel> voxels;
     std::vector<StampMarker> markers;
+    std::vector<StampZone> zones;
     std::vector<StampDecoration> decorations;
     std::vector<StampVfx> vfx;
     bool empty() const { return voxels.empty(); }
@@ -164,6 +165,9 @@ public:
     bool addMarker(const StampMarker& m);
     bool removeMarker(size_t index);
     bool setMarker(size_t index, const StampMarker& m, u64 mergeKey = 0);
+    bool addZone(const StampZone& z);
+    bool removeZone(size_t index);
+    bool setZone(size_t index, const StampZone& z, u64 mergeKey = 0);
     bool addDecoration(const StampDecoration& d);
     bool removeDecoration(size_t index);
     bool setDecoration(size_t index, const StampDecoration& d, u64 mergeKey = 0);

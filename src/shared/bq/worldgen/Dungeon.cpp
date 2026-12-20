@@ -43,7 +43,6 @@ void DungeonDatabase::parse(std::string_view text, const std::string& sourceName
                 for (const auto& id : list) def.pool[role].push_back(id.get<std::string>());
             def.wallBlock = d.value("wall_block", def.wallBlock);
             def.chestBlock = d.value("chest_block", def.chestBlock);
-            def.portalBlock = d.value("portal_block", def.portalBlock);
             def.barrierBlock = d.value("barrier_block", def.barrierBlock);
             for (const auto& r : d.value("rewards", json::array())) def.rewards.push_back(r.get<std::string>());
             def.boss = d.value("boss", std::string());
@@ -79,8 +78,11 @@ void DungeonDatabase::validate(const StampLibrary& stamps, const BlockRegistry& 
                 if (!s) errors.push_back("dungeon " + d.id + ": unknown room stamp '" + id + "'");
                 else if (!s->meta.room) errors.push_back("dungeon " + d.id + ": stamp '" + id + "' isn't a dungeon_room");
                 else if (s->meta.room->role != role) errors.push_back("dungeon " + d.id + ": room '" + id + "' is a " + s->meta.room->role + ", not a " + role);
+                else if (role == "entrance" && std::none_of(s->meta.zones.begin(), s->meta.zones.end(), [](const StampZone& z)
+                { return z.type == StampZoneType::DungeonExit; }))
+                    errors.push_back("dungeon " + d.id + ": entrance room '" + id + "' needs a dungeon_exit zone");
             }
-        for (const auto* b : {&d.wallBlock, &d.chestBlock, &d.portalBlock, &d.barrierBlock})
+        for (const auto* b : {&d.wallBlock, &d.chestBlock, &d.barrierBlock})
             if (!blocks.find(*b)) errors.push_back("dungeon " + d.id + ": unknown block '" + *b + "'");
     }
 }
@@ -292,6 +294,7 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
         L.min = glm::min(L.min, r.min);
         L.max = glm::max(L.max, r.max);
         for (const auto& m : r.placed.markers()) L.markers.push_back({m, static_cast<int>(i)});
+        for (const auto& z : r.placed.zones()) L.zones.push_back({z, static_cast<int>(i)});
     }
     const DungeonRoom& e = L.rooms[0];
     L.spawn = {static_cast<float>(e.min.x + e.max.x) * 0.5f, static_cast<float>(e.placed.groundY), static_cast<float>(e.min.z + e.max.z) * 0.5f};
@@ -331,7 +334,6 @@ DungeonGenerator::DungeonGenerator(const DungeonDef& def, DungeonLayout layout, 
     { return Voxel::make(blocks.find(name).value_or(fallback)); };
     m_wall = block(def.wallBlock, 1);
     m_chest = block(def.chestBlock, 1);
-    m_portal = block(def.portalBlock, 0);
     m_barrier = block(def.barrierBlock, 1);
     m_lever = block("lever", 0);
 }
@@ -393,8 +395,6 @@ std::vector<Chunk> DungeonGenerator::generateColumn(ColumnCoord col) const
     {
         const auto& w = m.marker;
         if (w.type == StampMarkerType::LootChest) set(w.pos, m_chest);
-        else if (w.type == StampMarkerType::DungeonPortal)
-            for (int dy = 0; dy < 3; ++dy) set(w.pos + glm::ivec3(0, dy, 0), m_portal);
         else if (w.type == StampMarkerType::Interactive && w.tag.rfind("lever", 0) == 0) set(w.pos, m_lever);
     }
     return chunks;

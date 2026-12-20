@@ -34,9 +34,11 @@ public:
     bool hasParticles(MaterialId id) const { return id < m_defs.size() && m_defs[id].particles.has_value(); }
     // A gather node with a model drawn on its exposed faces (ore pieces; GatherDef::model).
     bool nodeModel(MaterialId id) const { return id < m_defs.size() && m_defs[id].gather && !m_defs[id].gather->model.empty(); }
-    // Liquid (water): not solid, drawn translucent; the voxel shape holds the level.
+    // Liquid (water, lava): not solid, drawn in the liquid pass; the voxel shape holds the level.
     bool liquid(MaterialId id) const { return render(id) == BlockRender::Liquid; }
     bool liquid(Voxel v) const { return !v.isEmpty() && liquid(v.material()); }
+    int flowRange(MaterialId id) const { return id < m_defs.size() ? m_defs[id].flowRange : 0; }
+    float contactDamage(MaterialId id) const { return id < m_defs.size() ? m_defs[id].contactDamage : 0.0f; }
 
     // Geometry used for culling/AO: only cube blocks occlude anything.
     ShapeGeom occluderGeom(Voxel v) const { return opaqueCube(v.material()) ? shapeGeom(v) : ShapeGeom{}; }

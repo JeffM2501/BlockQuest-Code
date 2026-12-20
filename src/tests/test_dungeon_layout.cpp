@@ -87,6 +87,24 @@ TEST_CASE("dungeon: the crypt's data and room stamps load")
             REQUIRE(s->meta.room);
             CHECK(s->meta.room->role == role);
         }
+    // The overworld entrance stamp defines a dungeon_entry waiting zone, and the entrance & boss
+    // room stamps define dungeon_exit waiting zones.
+    const CookedStamp* owEntrance = c.stamps.find("crypt_entrance");
+    REQUIRE(owEntrance);
+    CHECK(std::any_of(owEntrance->meta.zones.begin(), owEntrance->meta.zones.end(),
+        [](const StampZone& z)
+    { return z.type == StampZoneType::DungeonEntry && z.tag == "crypt"; }));
+    const CookedStamp* antechamber = c.stamps.find("crypt_antechamber");
+    REQUIRE(antechamber);
+    CHECK(std::any_of(antechamber->meta.zones.begin(), antechamber->meta.zones.end(),
+        [](const StampZone& z)
+    { return z.type == StampZoneType::DungeonExit && z.tag.empty(); }));
+    const CookedStamp* bossArena = c.stamps.find("crypt_boss_arena");
+    REQUIRE(bossArena);
+    CHECK(std::any_of(bossArena->meta.zones.begin(), bossArena->meta.zones.end(),
+        [](const StampZone& z)
+    { return z.type == StampZoneType::DungeonExit && z.tag == "cleared"; }));
+
     // Dungeon rooms never show up in the overworld.
     const WorldGenerator gen(1234, c.worldgen, c.blockRegistry, c.stamps);
     for (const auto& p : gen.placer().placementsTouching(-2048, -2048, 2048, 2048)) CHECK_FALSE(p.stamp->meta.isDungeonRoom());
@@ -167,6 +185,9 @@ TEST_CASE("dungeon: generated voxels are identical everywhere, unused doors are 
         const DungeonGenerator a(def, *L, c.blockRegistry), b(def, *L, c.blockRegistry);
         const ColumnCoord spawnCol{floorDiv(floorToInt(L->spawn.x), kChunkSize), floorDiv(floorToInt(L->spawn.z), kChunkSize)};
         CHECK(sim::hashColumn(a.generateColumn(spawnCol)) == sim::hashColumn(b.generateColumn(spawnCol)));
+        // Arriving players spawn outside the entrance room's exit waiting zone.
+        for (const auto& dz : L->zones)
+            if (dz.room == 0 && dz.zone.type == StampZoneType::DungeonExit) CHECK_FALSE(dz.zone.contains(L->spawn));
 
         GenSource src(a);
         const glm::ivec3 sp{floorToInt(L->spawn.x), floorToInt(L->spawn.y), floorToInt(L->spawn.z)};

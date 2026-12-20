@@ -73,10 +73,10 @@ void NavGrid::build(ColumnCoord c, Column& out) const
             cell = {};
             std::array<i16, kMaxFloors> f{}, ceil{};
             std::array<std::array<i16, 4>, kMaxFloors> edges{};
-            u8 n = 0, wet = 0;
+            u8 n = 0, wet = 0, hazard = 0;
             i32 ceilQ = kSkyQ;
-            i32 waterQ = -32768; // surface of the water directly above the scan (none: very low)
-            bool prevWater = false;
+            i32 waterQ = -32768; // surface of the liquid directly above the scan (none: very low)
+            bool prevWater = false, prevHazard = false;
             for (i32 y = kWorldMaxY - 1; y >= kWorldMinY && n < kMaxFloors; --y)
             {
                 Voxel v;
@@ -99,10 +99,13 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 {
                     if (!prevWater) waterQ = y * 4 + toQ(water::topMetres(v, false));
                     prevWater = true;
+                    if (m_blocks.contactDamage(v.material()) > 0.0f) prevHazard = true;
                     continue;
                 }
                 const bool underWater = prevWater;
+                const bool underHazard = prevHazard;
                 prevWater = false;
+                prevHazard = false;
                 const ShapeGeom g = m_blocks.collisionGeom(v);
                 if (g.empty)
                 {
@@ -120,6 +123,7 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 if (ceilQ - topQ >= clearanceQ)
                 {
                     if (depthQ > 0) wet |= static_cast<u8>(1u << n);
+                    if ((depthQ > 0 && underHazard) || m_blocks.contactDamage(v.material()) > 0.0f) hazard |= static_cast<u8>(1u << n);
                     f[n] = static_cast<i16>(topQ);
                     ceil[n] = static_cast<i16>(std::min(ceilQ, 32000));
                     auto edgeQ = [&](float x0, float z0, float x1, float z1)
@@ -138,6 +142,7 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 cell.ceiling[i] = ceil[n - 1 - i];
                 cell.edge[i] = edges[n - 1 - i];
                 if (wet & (1u << (n - 1 - i))) cell.wet |= static_cast<u8>(1u << i);
+                if (hazard & (1u << (n - 1 - i))) cell.hazard |= static_cast<u8>(1u << i);
             }
             cell.count = n;
         }
@@ -235,12 +240,17 @@ bool NavGrid::walkableLine(const glm::vec3& a, const glm::vec3& b)
             const Cell* c = cell(floorToInt(x), floorToInt(z));
             if (!c) return false;
             std::optional<float> next;
+            bool nextHazard = false;
             for (u8 k = 0; k < c->count; ++k)
             {
                 const float f = fromQ(c->floor[k]);
-                if (std::abs(f - h) <= step && (!next || std::abs(f - h) < std::abs(*next - h))) next = f;
+                if (std::abs(f - h) <= step && (!next || std::abs(f - h) < std::abs(*next - h)))
+                {
+                    next = f;
+                    nextHazard = (c->hazard & (1u << k)) != 0;
+                }
             }
-            if (!next) return false;
+            if (!next || nextHazard) return false;
             h = *next;
         }
     }
@@ -383,6 +393,7 @@ NavPath NavGrid::findPath(const glm::vec3& from, const glm::vec3& to, const Path
                     }
                     if (diagonal && (!hasFloorNear(cell(x + dx, z), h, h2, stepQ) || !hasFloorNear(cell(x, z + dz), h, h2, stepQ))) continue;
                     if (there->wet & (1u << i)) cost += m_cfg.wadeCost;
+                    if (there->hazard & (1u << i)) cost += m_cfg.hazardCost;
                     const u64 nk = packNode(nx, nz, h2);
                     const float g = rec.g + cost;
                     auto it = recs.find(nk);
