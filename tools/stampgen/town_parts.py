@@ -396,7 +396,7 @@ def town_sign():
     """A signpost by the road into town: a 5 x 2 m board of light planks on two posts, under a dark
     cap. The client writes the town's name on both faces of the board (layers 3-4, the whole
     width; docs/TOWNS.md "Signposts"), so keep the board where it is if you change the look."""
-    p = Part("town_sign", (5, 6, 1), "civic", ("sign",), leveling=1, foundation_depth=2)
+    p = Part("town_sign", (5, 6, 1), "civic", ("sign",), leveling=3, foundation_depth=4)
     p.clear_above(1)
     for x in (0, 4):
         p.set(x, 0, 0, "cobblestone")

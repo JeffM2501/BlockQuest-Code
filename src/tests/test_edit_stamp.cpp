@@ -831,4 +831,19 @@ TEST_CASE("Stamp zones: round-trip, clipboard transforms, resize, validation, an
     CHECK_FALSE(d.validate().empty());
     REQUIRE(d.addZone({StampZoneType::DungeonExit, {2, 1, 1}, {6, 3, 3}, ""}));
     CHECK(d.validate().empty());
+
+    // Trigger zones require a non-empty tag in both validation and parser.
+    REQUIRE(d.addZone({StampZoneType::Trigger, {2, 1, 1}, {6, 3, 3}, "ambush_gate"}));
+    CHECK(d.validate().empty());
+    const auto trigSaved = d.save();
+    REQUIRE_MESSAGE(trigSaved.error.empty(), trigSaved.error);
+    StampDocument trigLoaded(f.w.blocks);
+    REQUIRE(trigLoaded.open(trigSaved.json).empty());
+    CHECK(trigLoaded.state().meta.zones.back().type == StampZoneType::Trigger);
+    CHECK(trigLoaded.state().meta.zones.back().tag == "ambush_gate");
+
+    REQUIRE(d.setZone(1, {StampZoneType::Trigger, {2, 1, 1}, {6, 3, 3}, ""}));
+    CHECK_FALSE(d.validate().empty());
+    const std::string badTriggerJson = R"({"id":"t","type":"custom","size":[4,4,4],"anchor":[0,0,0],"zones":[{"type":"trigger","min":[0,0,0],"max":[1,1,1],"tag":""}]})";
+    CHECK_FALSE(parseStampMeta(badTriggerJson).meta.has_value());
 }

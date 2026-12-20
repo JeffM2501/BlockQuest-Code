@@ -263,6 +263,8 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnFriendOnline` | `player, friend, name` | `player` is told that `friend` (`name`) came online |
 | `OnMarketSale` | `listing, channel, item, variant, count, gear, price, cut, seller, buyer, buyer_name` | a sale at a Broker, stall or Consigner (`channel` `broker`, `stall`, `consign`), or the Merchant Guild buying (`buyer` 0); `cut` is what sank (an NPC seller's whole price); gear: `item` is its template, `gear` true ([SOCIAL.md](SOCIAL.md#scripting-the-market)) |
 | `OnListingExpired` | `listing, channel, item, variant, count, gear, seller` | a listing ran out unsold (a player's goes back by mail, an NPC's just goes) |
+| `OnTriggerEnter` | `tag, entity, kind, stamp, x, y, z, instance` | a living player or mob entered a stamp `trigger` zone (`kind`: `"player"` or `"mob"`) |
+| `OnTriggerExit` | `tag, entity, kind, stamp, x, y, z, instance` | a player or mob left (or died/despawned inside) a stamp `trigger` zone (`kind`: `"player"` or `"mob"`) |
 | `OnChat` | `player, channel, text, drop` | **at once**, before sending: set `text` or `drop = true` |
 | `OnPOIDiscovered` | — | reserved, never fired |
 
@@ -1157,6 +1159,44 @@ NPC, a mob, a block or an item, which offers it. The full reference is
 
 **UI screens** (`assets/ui/screens/*.json`, `assets/ui/theme.json`) are JSON layouts that C++
 binds to game state. They hot-reload in Dev. See [GAME_UI.md](GAME_UI.md).
+
+**Trigger zones** (`zones[]` in a `.stamp.json`, `"type": "trigger"`): 3D voxel volumes attached to
+any stamp (overworld POIs, town parts, or dungeon rooms) that notify server Lua scripts when a
+living player or mob enters or leaves. Every `trigger` zone requires a non-empty `tag` (its hook
+identifier); both `parseStampMeta` and the Editor's validation reject empty tags.
+
+- Registered per realm automatically when an overworld POI/town part activates (`activatePoiSpawners`)
+  or a dungeon instance is populated (`populateInstance`). Zones rotate and translate with the stamp.
+- Checked each server tick against living `Combatant` entities in the same realm:
+  - Entering fires `OnTriggerEnter` once per visit (staying inside does not repeat it).
+  - Leaving, dying, despawning, or changing realms fires `OnTriggerExit` once (using the entity's last
+    recorded position inside the zone if it is no longer present).
+  - Realms with no trigger zones skip the check entirely.
+- Payload fields: `tag` (string), `entity` (entity id), `kind` (`"player"` or `"mob"`), `stamp`
+  (stamp id), `x`, `y`, `z` (world position), and `instance` (realm id: `0` = overworld, `> 0` =
+  dungeon instance).
+
+```lua
+-- assets/scripts/ambush_gate.lua: hook a stamp trigger zone named "ambush_gate"
+bq.events.on("OnTriggerEnter", function(e)
+  if e.tag ~= "ambush_gate" then return end
+  if e.kind == "player" then
+    bq.message(e.entity, "You step across the threshold of " .. e.stamp .. ".")
+  elseif e.kind == "mob" then
+    -- e.entity is a mob; handle creature entry differently if needed
+  end
+end)
+
+bq.events.on("OnTriggerExit", function(e)
+  if e.tag ~= "ambush_gate" then return end
+  if e.kind == "player" then
+    bq.message(e.entity, "You leave the ambush gate.")
+  end
+end)
+```
+
+For placing `trigger` zones in the Stamp Builder, see [ART_GUIDE.md](ART_GUIDE.md#zones). For the
+JSON format, see [STAMPS.md](STAMPS.md#zones).
 
 **Not built yet: world events.** Nothing fires timed world events today. A design would emit a new
 event from the server tick through the event bus (`OnPOIDiscovered` is reserved for that kind of

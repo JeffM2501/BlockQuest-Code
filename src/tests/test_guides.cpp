@@ -319,7 +319,7 @@ TEST_CASE("Guides: stamp markers, clip names, sockets and data folders match the
             CHECK_MESSAGE(t, "the zone table lists '" << codes[0] << "', which isn't a zone type");
             if (t) covered.insert(*t);
         }
-        CHECK(covered.size() == 3); // DungeonEntry, DungeonExit, Custom
+        CHECK(covered.size() == 4); // DungeonEntry, DungeonExit, Trigger, Custom
     }
 
     SUBCASE("the clip table lists exactly the clip roles the game plays")

@@ -511,6 +511,22 @@ TEST_CASE("towns: signposts stand by the roads into every town")
                             byRoad = std::hypot(rx - cx, rz - cz) < r.halfWidth + 5.0f;
                         }
                     CHECK_MESSAGE(byRoad, "a sign at " << cx << ", " << cz << " is nowhere near a road");
+                    // Fully above ground: no mound/terrain/water buries the sign or blocks its faces.
+                    for (i32 z = part.minZ; z < part.minZ + part.sizeZ; ++z)
+                        for (i32 x = part.minX; x < part.minX + part.sizeX; ++x)
+                        {
+                            CHECK_MESSAGE(!w.gen->wetAt(x, z), "sign underwater at " << x << ", " << z);
+                            CHECK_MESSAGE(w.gen->surfaceHeight(x, z) <= static_cast<float>(part.groundY) + 0.01f,
+                                "sign footprint ground " << w.gen->surfaceHeight(x, z) << " > groundY " << part.groundY << " at " << x << ", " << z);
+                        }
+                    for (i32 z = part.minZ - 1; z <= part.minZ + part.sizeZ; ++z)
+                        for (i32 x = part.minX - 1; x <= part.minX + part.sizeX; ++x)
+                        {
+                            if (x >= part.minX && x < part.minX + part.sizeX && z >= part.minZ && z < part.minZ + part.sizeZ) continue;
+                            const float sh = w.gen->surfaceHeight(x, z);
+                            CHECK_MESSAGE(sh <= static_cast<float>(part.groundY) + 0.5f,
+                                "sign neighbour ground " << sh << " > groundY " << part.groundY << " at " << x << ", " << z << " (sign " << part.minX << "," << part.minZ << ")");
+                        }
                 }
             }
         }

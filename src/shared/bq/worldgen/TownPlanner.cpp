@@ -740,6 +740,19 @@ std::shared_ptr<const TownPlan> TownPlanner::layout(const TownSite& site) const
             const double maxSlope = num(a, "max_slope", static_cast<double>(part->meta.placement.maxSlope));
             if (!onPlaza && static_cast<double>(g.hi - g.lo) > maxSlope) return std::string("too steep");
             p.groundY = y ? floorToI32(*y) : floorToI32(static_cast<double>(g.avg) + 0.5);
+            if (!y && !onPlaza && id == "town_sign")
+            {
+                // Keep the signpost fully above ground: sit at least as high as the terrain (and
+                // any town mound) across its footprint and immediate neighbours.
+                float hi = static_cast<float>(p.groundY);
+                for (i32 gz = p.minZ - 1; gz <= p.minZ + p.sizeZ; ++gz)
+                    for (i32 gx = p.minX - 1; gx <= p.minX + p.sizeX; ++gx)
+                    {
+                        const float h = applyMounds(m_shaper.naturalHeight(static_cast<float>(gx), static_cast<float>(gz)), b.plan.mounds, gx, gz);
+                        hi = std::max(hi, h);
+                    }
+                p.groundY = static_cast<i32>(std::ceil(hi));
+            }
         }
         p.stamp = part;
         const i32 bottom = p.baseY() - (underground ? 0 : part->meta.blend.foundationDepth);

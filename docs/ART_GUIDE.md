@@ -230,7 +230,17 @@ Use **Zone** mode (`Z`) or the **Zones** panel to define 3D trigger volumes (`mi
 |---|---|---|
 | `dungeon_entry` | a dungeon id | an architectural waiting room in an overworld stamp where players gather to enter an instance |
 | `dungeon_exit` | empty, or `cleared` | an exit waiting area inside a dungeon room (`cleared` activates once the boss dies) |
+| `trigger` | a hook tag (required) | fires `OnTriggerEnter` / `OnTriggerExit` to Lua scripts when a player or mob enters or leaves |
 | `custom` | free | named volume for scripts |
+
+**Authoring trigger zones.** Select `trigger` in the **Zones** panel (drawn in orange in the
+viewport) and give it a non-empty **Tag** matching what your Lua script checks (for example
+`ambush_gate`). Zones are inclusive voxel bounds (`min`..`max`) that rotate and translate with the
+stamp, and work on overworld POIs, town parts, and dungeon rooms. At runtime the server emits
+`OnTriggerEnter` once when a living player or mob enters and `OnTriggerExit` once when it leaves,
+dies, despawns, or changes realms, with `kind` set to `"player"` or `"mob"`. Empty tags fail
+validation. See [ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#57-other-systems) for a Lua example and
+[STAMPS.md](STAMPS.md#zones) for the JSON fields.
 
 ### How the game places stamps
 

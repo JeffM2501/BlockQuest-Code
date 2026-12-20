@@ -521,10 +521,16 @@ ParseResult<BlockDef> parseBlockDefs(std::string_view jsonText)
             else if (render == "none") d.render = BlockRender::None;
             else if (render == "liquid") d.render = BlockRender::Liquid;
             else if (render == "model") d.render = BlockRender::Model;
+            else if (render == "foliage") d.render = BlockRender::Foliage;
             else
             {
-                res.errors.push_back(d.name + ": render must be cube, post, cross, liquid, model or none");
+                res.errors.push_back(d.name + ": render must be cube, post, cross, liquid, model, foliage or none");
                 continue;
+            }
+            if (d.render == BlockRender::Foliage)
+            {
+                d.allowPartial = false;
+                d.allowRamp = false;
             }
             if (d.render == BlockRender::Model)
             {

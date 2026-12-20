@@ -1452,6 +1452,8 @@ std::vector<StampIssue> StampDocument::validate() const
             issues.push_back({std::format("{} zone is outside the stamp", stampZoneTypeName(z.type)), z.min});
         if (z.type == StampZoneType::DungeonEntry && z.tag.empty())
             issues.push_back({"dungeon_entry zone needs a dungeon id tag", z.min});
+        if (z.type == StampZoneType::Trigger && z.tag.empty())
+            issues.push_back({"trigger zone needs a non-empty tag", z.min});
     }
     if (s.meta.isDungeonRoom() && s.meta.room && s.meta.room->role == "entrance" &&
         std::none_of(s.meta.zones.begin(), s.meta.zones.end(), [](const StampZone& z)

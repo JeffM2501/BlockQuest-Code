@@ -88,6 +88,7 @@ What the markers do:
 Zones (`zones[]`) are 3D voxel volumes `{ "type", "min": [x, y, z], "max": [x, y, z], "tag" }` (inclusive local voxel bounds inside `size`), transformed into world space with `PlacedStamp::zones()`:
 - `dungeon_entry`: `tag` names a dungeon id. Standing inside the waiting room joins the entry group countdown (DUNGEONS.md).
 - `dungeon_exit`: inside a `dungeon_room`. Active immediately when `tag` is empty, or once the boss is defeated when `tag` is `"cleared"`; standing inside runs a per-player exit countdown.
+- `trigger`: requires a non-empty `tag`. Emits `OnTriggerEnter` and `OnTriggerExit` events to server scripts with `{tag, entity, kind, stamp, x, y, z, instance}` (`kind` is `"player"` or `"mob"`) whenever a living player or mob enters or exits the volume.
 - `custom`: free-form named volume.
 
 **Dungeon rooms.** Stamps with `"type": "dungeon_room"` and a `room` object (role, doorways) live in

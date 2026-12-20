@@ -142,6 +142,14 @@ void GameServer::populateInstance(Realm& r)
         addMarkerSpawners(r, *table, glm::vec3(m.marker.pos) + glm::vec3(0.5f, 0.0f, 0.5f), r.roomGroups[room.tag], room.tag);
         for (size_t i = before; i < r.spawners.size(); ++i) r.spawners[i].respawnSeconds = 0.0; // dungeons don't respawn
     }
+    for (const auto& dz : L.zones)
+    {
+        if (dz.zone.type != StampZoneType::Trigger) continue;
+        std::string stampId;
+        if (dz.room >= 0 && static_cast<size_t>(dz.room) < L.rooms.size() && L.rooms[static_cast<size_t>(dz.room)].placed.stamp)
+            stampId = L.rooms[static_cast<size_t>(dz.room)].placed.stamp->meta.id;
+        r.triggerZones.push_back({dz.zone, std::move(stampId), {}});
+    }
 }
 
 void GameServer::destroyRealm(u32 id)
@@ -607,6 +615,87 @@ void GameServer::tickDungeons(double now)
         }
     }
     for (u32 id : doomed) destroyRealm(id);
+}
+
+void GameServer::debugAddTriggerZone(u32 realmId, const WorldZone& zone, const std::string& stampId)
+{
+    auto it = m_realms.find(realmId);
+    if (it == m_realms.end()) return;
+    it->second->triggerZones.push_back({zone, stampId, {}});
+}
+
+void GameServer::tickTriggers()
+{
+    // Collect active combatants grouped by realm only when at least one realm has trigger zones.
+    bool anyZones = false;
+    for (const auto& [_, rPtr] : m_realms)
+        if (!rPtr->triggerZones.empty())
+        {
+            anyZones = true;
+            break;
+        }
+    if (!anyZones) return;
+
+    struct ActiveEntity
+    {
+        net::NetId id = 0;
+        bool isPlayer = false;
+        glm::vec3 pos{0.0f};
+    };
+    std::unordered_map<u32, std::vector<ActiveEntity>> byRealm;
+    for (const auto [e, c] : m_reg.view<const Combatant>().each())
+    {
+        if (!c.alive()) continue;
+        auto rit = m_realms.find(c.realm);
+        if (rit == m_realms.end() || rit->second->triggerZones.empty()) continue;
+        byRealm[c.realm].push_back({c.id, c.isPlayer, c.position});
+    }
+
+    auto emitTrigger = [&](GameEvent ev, const Realm::TriggerZone& tz, u32 realmId, net::NetId id, bool isPlayer, const glm::vec3& pos)
+    {
+        m_events.emit(ev, {
+            {"tag", tz.zone.tag},
+            {"entity", static_cast<double>(id)},
+            {"kind", std::string(isPlayer ? "player" : "mob")},
+            {"stamp", tz.stampId},
+            {"x", static_cast<double>(pos.x)},
+            {"y", static_cast<double>(pos.y)},
+            {"z", static_cast<double>(pos.z)},
+            {"instance", static_cast<double>(realmId)},
+        });
+    };
+
+    for (auto& [realmId, rPtr] : m_realms)
+    {
+        if (rPtr->triggerZones.empty()) continue;
+        const auto it = byRealm.find(realmId);
+        static const std::vector<ActiveEntity> kEmpty;
+        const auto& entities = it != byRealm.end() ? it->second : kEmpty;
+
+        std::unordered_map<net::NetId, Realm::TriggerOccupant> inside;
+        for (auto& tz : rPtr->triggerZones)
+        {
+            inside.clear();
+            for (const auto& ent : entities)
+                if (tz.zone.contains(ent.pos)) inside[ent.id] = {ent.isPlayer, ent.pos};
+
+            // Entities that just entered.
+            for (const auto& [id, occ] : inside)
+            {
+                auto prev = tz.occupants.find(id);
+                if (prev == tz.occupants.end())
+                    emitTrigger(GameEvent::OnTriggerEnter, tz, realmId, id, occ.isPlayer, occ.lastPos);
+            }
+            // Entities that left (or died / despawned / changed realm).
+            for (const auto& [id, prevOcc] : tz.occupants)
+            {
+                if (!inside.contains(id))
+                    emitTrigger(GameEvent::OnTriggerExit, tz, realmId, id, prevOcc.isPlayer, prevOcc.lastPos);
+            }
+            tz.occupants = std::move(inside);
+            inside = {};
+        }
+    }
 }
 
 // ---- the boss encounter -----------------------------------------------------------------------

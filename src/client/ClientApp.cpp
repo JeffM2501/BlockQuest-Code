@@ -20,6 +20,7 @@
 #include <cctype>
 #include <charconv>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -265,8 +266,60 @@ bool ClientApp::init()
     }
     if (m_cli.has("auto-cast-every")) m_autoCastEvery = std::max(0.3, std::stod(m_cli.getOr("auto-cast-every", "2")));
     m_hideUi = m_cli.has("hide-ui"); // screenshots of the world alone
+    if (!m_cli.has("no-discord"))
+    {
+        std::string appId = m_cli.getOr("discord-app-id", "");
+        if (appId.empty())
+        {
+            if (const char* env = std::getenv("BQ_DISCORD_APP_ID")) appId = env;
+        }
+        m_discord.init(std::move(appId));
+    }
     if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
     return true;
+}
+
+DiscordActivity ClientApp::buildDiscordActivity() const
+{
+    DiscordActivity act;
+    if (!online())
+    {
+        act.details = m_game.inDungeon && !m_game.realmName.empty() ? std::format("Previewing {}", m_game.realmName) : "Offline Preview";
+        act.state = "Main Menu";
+        return act;
+    }
+
+    if (m_game.encounter && m_game.encounter->phase > 0 && !m_game.encounter->cleared && !m_game.encounter->name.empty())
+        act.details = std::format("Fighting {}", m_game.encounter->name);
+    else if (m_game.inDungeon && !m_game.realmName.empty())
+        act.details = std::format("In {}", m_game.realmName);
+    else if (!m_map.town.empty())
+        act.details = std::format("In {}", m_map.town);
+    else
+        act.details = "Exploring the World";
+
+    if (m_game.character)
+    {
+        const auto& ch = *m_game.character;
+        const ClassDef* cls = ch.spec != 0 ? m_content.combat.classByHash(ch.spec) : nullptr;
+        if (!cls && ch.cls != 0) cls = m_content.combat.classByHash(ch.cls);
+        if (cls && !cls->name.empty())
+            act.state = std::format("Level {} {}", ch.level, cls->name);
+        else
+            act.state = std::format("Level {}", ch.level);
+    }
+    else
+    {
+        act.state = "Online";
+    }
+
+    if (m_game.party && !m_game.party->members.empty())
+    {
+        act.partyId = std::format("bq-party-{}", m_game.party->partyId);
+        act.partySize = static_cast<int>(m_game.party->members.size());
+        act.partyMax = static_cast<int>(net::kMaxPartySize);
+    }
+    return act;
 }
 
 void ClientApp::rebuildAtlas(bool initial)
@@ -1189,6 +1242,7 @@ void ClientApp::drawDebugWindow(float frameMs)
         const auto& rs = m_renderer.stats();
         ImGui::Text("Chunk meshes: %.1f MB in %u pages (%.0f MB reserved)", mb(rs.gpuBytes), rs.arenaPages,
             static_cast<double>(rs.arenaPages) * 32.0);
+        ImGui::Text("Scene triangles: %.2f M", static_cast<double>(rs.sceneTriangles) / 1e6);
         ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
         ImGui::TextWrapped("The rest: textures, render targets, the swapchain and the driver's own.");
         ImGui::PopStyleColor();
@@ -1657,6 +1711,7 @@ int ClientApp::run()
         if (m_uiReady) m_renderer.drawUiAfterImguiBackground(); // world markers stay under the game UI
         ImGui::Render();
         updateGameUi(view, t);
+        m_discord.update(buildDiscordActivity(), t);
         lap(4);
 
         if (m_compositeCache.hasDirtyUploads()) m_renderer.uploadCompositeSlots(m_compositeCache.takeDirtyUploads());
@@ -1675,6 +1730,7 @@ int ClientApp::run()
 
 void ClientApp::shutdown()
 {
+    m_discord.shutdown();
     shutdownVfx();
     shutdownAudio();
     saveUiLayout();

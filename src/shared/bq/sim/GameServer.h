@@ -264,6 +264,7 @@ public:
     void debugTeleport(net::NetId player, const glm::vec3& pos); // within the player's realm
     void debugKill(net::NetId victim, net::NetId killer);
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
+    void debugAddTriggerZone(u32 realmId, const WorldZone& zone, const std::string& stampId = {});
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
     // Stage 13 tests: a merchant standing on the ground at (x, z) in the overworld; 0 if the id is unknown.
@@ -1047,6 +1048,7 @@ private:
     static i32 devPortalX(size_t i) { return -8 - 8 * static_cast<i32>(i); } // --dungeon-portal rooms, west of spawn
     void tickDungeons(double now);
     void tickPortals(double now);
+    void tickTriggers();
     void placeDevPortal();
     void placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z); // an open-front stone room facing south
     // A new instance of `def` (Heroic: creatures at level 30 with more health); 0 if it couldn't be made.
@@ -1252,6 +1254,18 @@ private:
         std::vector<Projectile> projectiles;
         std::vector<PendingAoe> aoes;
         std::vector<CreatureSpawner> spawners;
+        struct TriggerOccupant
+        {
+            bool isPlayer = false;
+            glm::vec3 lastPos{0.0f};
+        };
+        struct TriggerZone
+        {
+            WorldZone zone;
+            std::string stampId;
+            std::unordered_map<net::NetId, TriggerOccupant> occupants;
+        };
+        std::vector<TriggerZone> triggerZones;
         glm::vec3 spawn{0.5f, 0.0f, 0.5f};         // x / z where (re)spawning players stand; y from the source
         bool overworld() const { return dungeonId.empty(); }
         // Dungeon instances (GameServerDungeons.cpp; docs/DUNGEONS.md).

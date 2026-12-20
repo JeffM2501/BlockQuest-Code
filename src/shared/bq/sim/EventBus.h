@@ -47,6 +47,9 @@ enum class GameEvent : u8
     // Stage 13 (docs/SOCIAL.md#scripting-the-market):
     OnMarketSale,     // {listing, channel, item, variant, count, gear, price, cut, seller, buyer, buyer_name}
     OnListingExpired, // {listing, channel, item, variant, count, gear, seller}
+    // Stamp trigger zones (docs/STAMPS.md, docs/SCRIPTING.md):
+    OnTriggerEnter,   // {tag, entity, kind ("player"|"mob"), stamp, x, y, z, instance}
+    OnTriggerExit,    // {tag, entity, kind ("player"|"mob"), stamp, x, y, z, instance}
     Count,
 };
 

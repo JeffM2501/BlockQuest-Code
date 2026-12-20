@@ -210,7 +210,11 @@ std::string validate(const Model& m)
         if (!finite(n.position) || !finite(n.scale) || !finite(n.size) || !finite(n.offset)) return where + ": a value is not a finite number";
         if (!unitQuat(n.rotation)) return where + ": rotation is not a unit quaternion";
         if (n.size.x < 0.0f || n.size.y < 0.0f || n.size.z < 0.0f) return where + ": negative size";
-        if (n.segments < 3 || n.segments > 64) return where + ": segments must be 3..64";
+        if (isRing(n.primitive))
+        {
+            if (n.segments < 1 || n.segments > 99) return where + ": ring inner ratio must be 1..99";
+        }
+        else if (n.segments < 3 || n.segments > 64) return where + ": segments must be 3..64";
         for (const auto& ft : n.faceTexture)
         {
             if (ft.texture < -1 || ft.texture >= static_cast<i32>(m.textures.size())) return where + ": face texture index out of range";
@@ -397,6 +401,10 @@ std::string_view primitiveName(Primitive p)
         case Primitive::TriPyramid: return "tri_pyramid";
         case Primitive::Pyramid: return "pyramid";
         case Primitive::HalfCylinder: return "half_cylinder";
+        case Primitive::Cone: return "cone";
+        case Primitive::Ring4: return "ring_4";
+        case Primitive::Ring6: return "ring_6";
+        case Primitive::Ring8: return "ring_8";
     }
     return "unknown";
 }
@@ -456,7 +464,8 @@ std::string dumpModelJson(const Model& m)
         {
             nj["size"] = v3(n.size);
             nj["offset"] = v3(n.offset);
-            if (n.primitive == Primitive::Cylinder || n.primitive == Primitive::Sphere || n.primitive == Primitive::HalfCylinder) nj["segments"] = n.segments;
+            if (isRound(n.primitive)) nj["segments"] = n.segments;
+            else if (isRing(n.primitive)) nj["inner_ratio"] = static_cast<float>(n.segments) / 100.0f;
             nj["slot"] = slotName(n.slot);
             if (n.slot == MaterialSlot::Fixed)
             {
@@ -585,7 +594,33 @@ ModelParseResult parseModelJson(std::string_view text)
             else n.size.y = nj["height"].get<float>();
         }
         n.offset = vec3(nj.value("offset", json()), glm::vec3(0.0f), what.c_str());
-        n.segments = static_cast<u8>(std::clamp(nj.value("segments", 12), 3, 64));
+        if (isRing(n.primitive))
+        {
+            float ratio = 0.5f;
+            if (nj.contains("inner_ratio"))
+            {
+                if (!nj["inner_ratio"].is_number()) fail(what + ": inner_ratio must be a number");
+                else ratio = nj["inner_ratio"].get<float>();
+            }
+            else if (nj.contains("inner_radius"))
+            {
+                if (!nj["inner_radius"].is_number()) fail(what + ": inner_radius must be a number");
+                else
+                {
+                    const float outer = n.size.x * 0.5f;
+                    ratio = outer > 1e-6f ? nj["inner_radius"].get<float>() / outer : 0.5f;
+                }
+            }
+            else if (nj.contains("segments"))
+            {
+                ratio = static_cast<float>(nj.value("segments", 50)) / 100.0f;
+            }
+            n.segments = static_cast<u8>(std::clamp(static_cast<int>(std::lround(ratio * 100.0f)), 1, 99));
+        }
+        else
+        {
+            n.segments = static_cast<u8>(std::clamp(nj.value("segments", 12), 3, 64));
+        }
         const auto slot = slotFromName(nj.value("slot", std::string("fixed")));
         if (!slot) fail(what + ": unknown slot");
         n.slot = slot.value_or(MaterialSlot::Fixed);

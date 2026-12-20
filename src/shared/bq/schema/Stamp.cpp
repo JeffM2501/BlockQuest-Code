@@ -57,6 +57,7 @@ std::string_view stampZoneTypeName(StampZoneType t)
     {
         case StampZoneType::DungeonEntry: return "dungeon_entry";
         case StampZoneType::DungeonExit: return "dungeon_exit";
+        case StampZoneType::Trigger: return "trigger";
         case StampZoneType::Custom: return "custom";
     }
     return "custom";
@@ -66,6 +67,7 @@ std::optional<StampZoneType> stampZoneTypeFromString(std::string_view s)
 {
     if (s == "dungeon_entry") return StampZoneType::DungeonEntry;
     if (s == "dungeon_exit") return StampZoneType::DungeonExit;
+    if (s == "trigger") return StampZoneType::Trigger;
     if (s == "custom") return StampZoneType::Custom;
     return std::nullopt;
 }
@@ -229,6 +231,11 @@ StampParseResult parseStampMeta(std::string_view jsonText)
             if (zn.type == StampZoneType::DungeonEntry && zn.tag.empty())
             {
                 res.error = m.id + ": dungeon_entry zone needs a dungeon id 'tag'";
+                return res;
+            }
+            if (zn.type == StampZoneType::Trigger && zn.tag.empty())
+            {
+                res.error = m.id + ": trigger zone needs a non-empty 'tag'";
                 return res;
             }
             m.zones.push_back(std::move(zn));

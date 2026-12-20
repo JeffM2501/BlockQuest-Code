@@ -175,6 +175,7 @@ project "Client"
     files {
         path.join(BQ.SrcDir, "client/**.h"),
         path.join(BQ.SrcDir, "client/**.cpp"),
+        path.join(BQ.SrcDir, "client/**.rc"),
     }
     includedirs {
         path.join(BQ.SrcDir, "shared"),

@@ -23,8 +23,14 @@ namespace bq::model
 inline constexpr u16 kModelFormatVersion = 1;
 inline constexpr size_t kMaxModelNodes = 1024;
 
-enum class Primitive : u8 { None = 0, Box, Wedge, Cylinder, Sphere, Plane, TriPyramid, Pyramid, HalfCylinder };
-inline constexpr u8 kPrimitiveCount = 9;
+enum class Primitive : u8 { None = 0, Box, Wedge, Cylinder, Sphere, Plane, TriPyramid, Pyramid, HalfCylinder, Cone, Ring4, Ring6, Ring8 };
+inline constexpr u8 kPrimitiveCount = 13;
+
+inline bool isRing(Primitive p) { return p == Primitive::Ring4 || p == Primitive::Ring6 || p == Primitive::Ring8; }
+inline bool isRound(Primitive p)
+{
+    return p == Primitive::Cylinder || p == Primitive::Sphere || p == Primitive::HalfCylinder || p == Primitive::Cone;
+}
 
 // Where a node's colour comes from. Fixed uses the node's face colours; the slots take their
 // colour from the model's slot defaults or, in game, from the wearer / crafted material.
@@ -56,7 +62,7 @@ struct ModelNode
     Primitive primitive = Primitive::None;
     glm::vec3 size{1.0f};   // primitive extent (metres) before the node's scale
     glm::vec3 offset{0.0f}; // primitive centre relative to the pivot
-    u8 segments = 12;       // cylinder / sphere sides (3..64)
+    u8 segments = 12;       // cylinder / sphere / cone sides (3..64), or ring inner ratio percent (1..99)
 
     MaterialSlot slot = MaterialSlot::Fixed;
     std::array<u32, kFaceCount> faceColor{0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu, 0xFFFFFFFFu}; // 0xRRGGBBAA

@@ -93,7 +93,7 @@ TEST_CASE("Model reader refuses bad files with a reason")
     m.nodes[2].name = "upper_arm_r";
     CHECK(readModel(writeModel(m)).error.find("duplicate") != std::string::npos);
     m = makeArm();
-    m.nodes[2].primitive = static_cast<Primitive>(9);
+    m.nodes[2].primitive = static_cast<Primitive>(kPrimitiveCount);
     CHECK(readModel(writeModel(m)).error.find("primitive") != std::string::npos);
     m = makeArm();
     m.nodes[1].rotation = glm::quat(2, 0, 0, 0);
@@ -160,6 +160,10 @@ TEST_CASE("Model and clip dumps are readable JSON")
     CHECK(primitiveFromName("tri_pyramid") == Primitive::TriPyramid);
     CHECK(primitiveFromName("pyramid") == Primitive::Pyramid);
     CHECK(primitiveFromName("half_cylinder") == Primitive::HalfCylinder);
+    CHECK(primitiveFromName("cone") == Primitive::Cone);
+    CHECK(primitiveFromName("ring_4") == Primitive::Ring4);
+    CHECK(primitiveFromName("ring_6") == Primitive::Ring6);
+    CHECK(primitiveFromName("ring_8") == Primitive::Ring8);
     CHECK(slotFromName("material") == MaterialSlot::Material);
     CHECK(!primitiveFromName("blob"));
 }
@@ -181,7 +185,11 @@ TEST_CASE("Model JSON imports back to the same model, with defaults and clear er
          "face_textures": [null, null, {"texture": "cloth", "rotation": 1}, null, null, null]},
         {"name": "ear", "parent": "body", "primitive": "tri_pyramid", "radius": 0.15, "height": 0.4},
         {"name": "tooth", "parent": "body", "primitive": "pyramid", "size": [0.06, 0.12, 0.08]},
-        {"name": "arch", "parent": "body", "primitive": "half_cylinder", "size": [0.4, 0.2, 0.4], "segments": 10}
+        {"name": "arch", "parent": "body", "primitive": "half_cylinder", "size": [0.4, 0.2, 0.4], "segments": 10},
+        {"name": "hat", "parent": "body", "primitive": "cone", "radius": 0.2, "height": 0.5, "segments": 16},
+        {"name": "collar", "parent": "body", "primitive": "ring_4", "radius": 0.4, "inner_radius": 0.2, "height": 0.1},
+        {"name": "nut", "parent": "body", "primitive": "ring_6", "radius": 0.3, "inner_ratio": 0.4, "height": 0.1},
+        {"name": "wheel", "parent": "body", "primitive": "ring_8", "radius": 0.5, "inner_radius": 0.35, "height": 0.15}
       ],
       "sockets": [{"name": "chest", "node": "body", "position": [0, 0.5, 0]}],
       "sets": {"upper_body": ["body"]}
@@ -190,7 +198,7 @@ TEST_CASE("Model JSON imports back to the same model, with defaults and clear er
     REQUIRE_MESSAGE(hand.model, hand.error);
     const Model& m = *hand.model;
     CHECK(m.slotColors[static_cast<size_t>(MaterialSlot::Primary)] == 0x102030FFu);
-    REQUIRE(m.nodes.size() == 5);
+    REQUIRE(m.nodes.size() == 9);
     CHECK(m.nodes[1].parent == 0);
     CHECK(m.nodes[1].faceColor[3] == 0xFF8000FFu);
     CHECK(near(m.nodes[1].rotation * glm::vec3(1, 0, 0), {0, 0, -1}));
@@ -201,6 +209,15 @@ TEST_CASE("Model JSON imports back to the same model, with defaults and clear er
     CHECK(m.nodes[4].primitive == Primitive::HalfCylinder);
     CHECK(m.nodes[4].size == glm::vec3(0.4f, 0.2f, 0.4f));
     CHECK(m.nodes[4].segments == 10);
+    CHECK(m.nodes[5].primitive == Primitive::Cone);
+    CHECK(m.nodes[5].size == glm::vec3(0.4f, 0.5f, 0.4f));
+    CHECK(m.nodes[5].segments == 16);
+    CHECK(m.nodes[6].primitive == Primitive::Ring4);
+    CHECK(m.nodes[6].segments == 50);
+    CHECK(m.nodes[7].primitive == Primitive::Ring6);
+    CHECK(m.nodes[7].segments == 40);
+    CHECK(m.nodes[8].primitive == Primitive::Ring8);
+    CHECK(m.nodes[8].segments == 70);
     CHECK(m.textures == std::vector<std::string>{"cloth"});
     CHECK(m.nodes[1].faceTexture[2].rotation == 1);
     CHECK(m.findSocket("chest"));
