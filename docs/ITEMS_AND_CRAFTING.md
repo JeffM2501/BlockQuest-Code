@@ -295,12 +295,16 @@ after the gear and affix hooks, and `tooltip`.
 - **Never otherwise:** the roller doesn't pick set affixes for ordinary pieces, runes can't name
   them (load error), and `applyAffix` refuses them.
 - **The tooltip** names the set, the pieces you wear, and each bonus, "(active)" when reached.
+- **Scripts (milestone 11):** Vigilant's 4-piece bonus also gives +2 armour for every 100 health
+  (`scripts/sets/vigilant_4.lua`), Devout's +2 healing power for every 100 mana
+  (`devout_4.lua`). A bonus script's `onDamageDealt` runs as gear's does. The Editor's Classes tab
+  edits `sets.json` ([TOOLS_EDITOR.md](TOOLS_EDITOR.md#classes-tab)).
 
 | Set | Affix (each piece) | Slots | 2 pieces | 4 pieces |
 |---|---|---|---|---|
-| Vigilant (Fighter) | +2 armour, +10 health | off hand, helm, chest, legs, boots | +6 armour | +10 % health, +0.1 DoT resist |
+| Vigilant (Fighter) | +2 armour, +10 health | off hand, helm, chest, legs, boots | +6 armour | +10 % health, +0.1 DoT resist, +2 armour per 100 health |
 | Magus (Mage) | +2 spell power, +10 mana | weapon, helm, chest, ring, amulet | +6 spell power | +25 % mana regen, +0.03 crit |
-| Devout (Healer) | +3 healing power, +10 mana | off hand, helm, chest, legs, amulet | +6 healing power | +25 health, +20 % mana regen |
+| Devout (Healer) | +3 healing power, +10 mana | off hand, helm, chest, legs, amulet | +6 healing power | +25 health, +20 % mana regen, +2 healing power per 100 mana |
 | Shadow (Rogue) | +0.01 crit, +1 damage | weapon, helm, chest, legs, boots, ring | +0.04 crit | +8 % attack speed, +5 % move speed |
 
 Tests: `test_items.cpp` (small data: parsing, the sorted bonuses, every load error, pieces worn and
@@ -308,7 +312,7 @@ broken, the 2 and 4 piece bonuses with flat before percent, runes, the roller; a
 sets: slots, stats, seals, the Barrow King's loot, names, four Vigilant pieces);
 `test_factions.cpp` over ENet (port 27355): the level, seal, slot and set refusals, two Vigilant
 pieces for two seals, an ordinary piece still for a voucher, and the 2-piece armour on the server
-and in the client's stats.
+and in the client's stats. Milestone 11: the two bonus scripts, only at four pieces (`test_items`).
 
 ## Shipped content notes
 

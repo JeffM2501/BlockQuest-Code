@@ -124,6 +124,7 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<UiTool>(m_assets));
     m_tools.push_back(std::make_unique<MarketTool>(*m_content)); // Stage 13 milestone 12
     m_tools.push_back(std::make_unique<VendorTool>(*m_content, m_assets));
+    m_tools.push_back(std::make_unique<ClassesTool>(*m_content, m_assets)); // Stage 14 milestone 11
     m_tools[0]->newDocument();
     return true;
 }
@@ -492,10 +493,10 @@ void EditorApp::drawMenu()
     {
         if (ImGui::MenuItem("Item Picker"))
             ImGui::DebugStartItemPicker();
-       
+
         ImGui::EndMenu();
     }
-    #endif // debug
+#endif // debug
     ImGui::Separator();
     if (ImGui::BeginTabBar("##tools"))
     {
@@ -527,7 +528,7 @@ void EditorApp::drawFiles()
         return;
     }
 
-    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str())) 
+    if (ImGui::Button(std::format("New {}...", tool().newKind()).c_str()))
         openNewDialog();
     ImGui::SameLine();
     static char filter[64] = {};
@@ -539,7 +540,7 @@ void EditorApp::drawFiles()
 
     if (ImGui::BeginChild("FileFrame", size))
     {
-           const auto root = tool().folder(m_assets.paths);
+        const auto root = tool().folder(m_assets.paths);
         const std::string ext = tool().extension();
         std::error_code ec;
         const auto files = listFiles(root, ext);
@@ -768,9 +769,7 @@ void EditorApp::openDuplicateDialog(const std::filesystem::path& source)
     if (!ec && relNoExt.ends_with(ext) && relNoExt.size() > ext.size()) relNoExt.resize(relNoExt.size() - ext.size());
     else relNoExt.clear();
 
-    std::string base = (!relNoExt.empty() && validNewName(relNoExt) && tool().newFilePath(m_assets.paths, relNoExt) == source)
-        ? relNoExt
-        : baseName(source, ext);
+    std::string base = (!relNoExt.empty() && validNewName(relNoExt) && tool().newFilePath(m_assets.paths, relNoExt) == source) ? relNoExt : baseName(source, ext);
     if (!validNewName(base))
     {
         base = std::string("new_") + tool().newKind();

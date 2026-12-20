@@ -473,6 +473,22 @@ Stage 13. Edits a vendors file's trade terms, `assets/data/vendors/*.json`
 Saving writes one line of keys per vendor and one line per item it sells (hand alignment in the
 file isn't kept). **Save** refuses a file the game would reject.
 
+## Classes tab
+
+Stage 14 milestone 11. Edits a classes file (`assets/data/classes/*.json`: classes, kits, talent
+trees, the progression) or the gear sets (`assets/data/items/sets.json`;
+[CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md), [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#gear-sets)).
+Keys the tab doesn't know pass through. `--class-entry ID` opens on an entry.
+
+| Panel | Has |
+|---|---|
+| Class file | the sections the file has (Classes, Kits, Talents, Sets); the entries by name, talents under their tree and branch, keystones marked; a filter; add (a talent goes into the selected one's branch, on the row picked) and remove |
+| Class entry | every key of the entry: text, numbers and ticks in place; stat maps (`stats`, `per_level`, `flat`, `percent`) as a number a stat, with add and remove; lists and other maps (abilities, bonuses) as JSON text with Apply; a talent's keystone script |
+| Class problems | what the game would refuse it for: the combat data (every classes, abilities, statuses, creatures and spawns file with this one in its place) or the item data, through the game's checks; then every script it names, red when it isn't there |
+
+Saving writes each class, kit and set as a block (its maps and lists a line each), a talent a
+line, and the progression a key a line. **Save** refuses a file the game would reject.
+
 ## UI tab
 
 Edits the whole game UI at once ([GAME_UI.md](GAME_UI.md)): the theme, `assets/ui/theme.json`,

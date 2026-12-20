@@ -91,6 +91,7 @@ struct TalentDef
     std::string ability;         // the ability it changes ("" none)
     double cost = 0.0, cooldown = 0.0, power = 0.0; // per rank, -0.9..2
     std::string grants;          // an ability learned at rank 1 ("" none)
+    std::string script;          // Stage 14 milestone 11: a keystone's hook module ("" none; docs/CLASSES_AND_ABILITIES.md#keystones)
 };
 
 struct TalentBranch

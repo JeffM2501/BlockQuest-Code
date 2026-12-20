@@ -243,6 +243,31 @@ Each reset within a day (`respec_window`, seconds) of the first doubles the next
 the ledger as `respec` ([SOCIAL.md](SOCIAL.md#gold-in-and-out)). The window sends the cost it
 showed, and the server refuses if it changed ("It costs 200 gold now").
 
+### Keystones
+
+Stage 14 milestone 11. A talent with a `script` is a **keystone**: besides its `stats`, a Lua hook
+module does what data can't ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#44-hook-modules)). The
+script must be under `assets:/scripts/` and end in `.lua` (load error otherwise).
+
+- **Hooks:** `modifyStats(ctx, stats)` after the gear, affix and set hooks (then the stat limits
+  apply again); `onDamageDealt` and `onDamageTaken(ctx, values)` beside the status hooks, with
+  `values.amount` to change; `tooltip(ctx)` for the Talents tab. `ctx` has `player`, `talent`,
+  `rank`, and for damage `other`, `type` and `over_time`.
+- **Who runs them:** the server, for each talent learned with a script (refreshed when talents
+  change). The client loads the same modules only for their tooltips; the Talents tab writes
+  "Keystone:" before the description.
+
+| Keystone | Tree, branch | Script |
+|---|---|---|
+| Might Unbound | Fighter, Path of Might, Brawn | below 35% health, 20% more damage |
+| Heart of Flame | Mage, School of Fire, Flame | 15% more magic damage to a burning target |
+| Saintly | Healer, House of Light, Grace | a blow that would leave you below 30% health first heals you for a quarter, once a minute |
+| Cutthroat | Rogue, Thieves Guild, Knife | 25% more physical damage to a target below 30% health |
+
+Tests: `test_classes.cpp` (the script's load errors; over ENet, port 27356, Saintly's heal and its
+minute, and Cutthroat's bonus only below 30%, against a player without them); the Editor's
+self-test loads each keystone and set bonus script and checks its hooks.
+
 ## How an ability goes off
 
 The server validates every cast (ADR-0017, `GameServer::castBlocker`): the caster is alive, not

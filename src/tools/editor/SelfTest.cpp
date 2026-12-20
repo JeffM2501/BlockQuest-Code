@@ -4,6 +4,7 @@
 #include "EditorApp.h"
 
 #include "bq/combat/Factions.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/core/Log.h"
 #include "bq/model/Animation.h"
 #include "bq/model/ModelDraw.h"
@@ -804,6 +805,144 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         vendors.doc.undo();
         c.check(vendors.problems().empty() && vendors.doc.state() == vagain.doc.state(), "undo takes the prefers back");
         c.check(vendors.doc.set("outpost_trader", "creature", "wolf") && !vendors.problems().empty(), "a vendor whose creature isn't an npc is refused");
+    }
+
+    // Stage 14 milestone 11, the Classes tab: the shipped classes, talents and sets open with no
+    // problems and survive save and reopen, reading back the same with the game's readers; bad
+    // edits are refused and undo; every keystone and set bonus script loads with its hooks.
+    {
+        vfs::AssetSystem classAssets;
+        c.check(vfs::initAssetSystem(classAssets, CommandLine{}), "the Classes tab reads the assets");
+        const std::filesystem::path classDir = dir / "classes";
+        for (const char* rel : {"data/classes/classes.json", "data/classes/talents.json", "data/items/sets.json"})
+        {
+            ClassesTool tool(content, classAssets);
+            const auto err = tool.openFile(paths.assetsRoot / rel);
+            c.check(err.empty() && tool.problems().empty(), std::string(rel) + " opens in the Classes tab with no problems" + (err.empty() ? "" : ": " + err) + (tool.problems().empty() ? "" : ": " + tool.problems().front()));
+            const auto out = classDir / std::filesystem::path(rel).filename();
+            const auto saveErr = tool.saveFile(out);
+            ClassesTool again(content, classAssets);
+            c.check(saveErr.empty() && again.openFile(out).empty() && again.doc.state() == tool.doc.state(), std::string(rel) + " survives save and reopen" + saveErr);
+        }
+        {
+            // The saved classes and talents read back the same with the game's reader.
+            std::vector<std::string> errors;
+            CombatDatabase saved;
+            for (const char* f : {"classes.json", "talents.json"})
+            {
+                std::vector<u8> bytes;
+                readFileBytes(classDir / f, bytes);
+                saved.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), f, errors);
+            }
+            bool same = errors.empty() && saved.classes().size() == content.combat.classes().size() && saved.kits().size() == content.combat.kits().size() &&
+                saved.talentTrees().size() == content.combat.talentTrees().size() && saved.progression().levelCap == content.combat.progression().levelCap;
+            for (size_t i = 0; same && i < saved.talentTrees().size(); ++i)
+            {
+                const auto& a = saved.talentTrees()[i];
+                const auto& b = content.combat.talentTrees()[i];
+                same = a.cls == b.cls && a.branches.size() == b.branches.size();
+                for (size_t j = 0; same && j < a.branches.size(); ++j)
+                {
+                    same = a.branches[j].talents.size() == b.branches[j].talents.size();
+                    for (size_t k = 0; same && k < a.branches[j].talents.size(); ++k)
+                    {
+                        const auto& x = a.branches[j].talents[k];
+                        const auto& y = b.branches[j].talents[k];
+                        same = x.id == y.id && x.row == y.row && x.ranks == y.ranks && x.stats == y.stats && x.script == y.script && x.grants == y.grants && x.power == y.power;
+                    }
+                }
+            }
+            c.check(same, "the classes and talents as saved read back the same with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+            ItemDatabase items;
+            std::vector<u8> bytes;
+            readFileBytes(classDir / "sets.json", bytes);
+            items.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "sets.json", errors);
+            bool setsSame = errors.empty() && items.sets().size() == content.items.sets().size();
+            for (size_t i = 0; setsSame && i < items.sets().size(); ++i)
+            {
+                const auto& a = items.sets()[i];
+                const auto& b = content.items.sets()[i];
+                setsSame = a.id == b.id && a.affix == b.affix && a.seal == b.seal && a.bonuses.size() == b.bonuses.size();
+                for (size_t k = 0; setsSame && k < a.bonuses.size(); ++k)
+                    setsSame = a.bonuses[k].pieces == b.bonuses[k].pieces && a.bonuses[k].flat == b.bonuses[k].flat && a.bonuses[k].percent == b.bonuses[k].percent &&
+                        a.bonuses[k].script == b.bonuses[k].script;
+            }
+            c.check(setsSame, "the sets as saved read back the same with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
+        }
+
+        ClassesTool talents(content, classAssets);
+        talents.openFile(paths.assetsRoot / "data" / "classes" / "talents.json");
+        const auto untouched = talents.doc.state();
+        c.check(talents.doc.scripts().size() == 4, "talents.json names four keystone scripts");
+        c.check(talents.doc.talentPlace("might_unbound") == std::pair<std::string, std::string>{"fighter_might", "brawn"}, "a talent knows its tree and branch");
+        c.check(talents.doc.set(edit::ClassSection::Talents, "might_unbound", "row", 9) && !talents.problems().empty() &&
+                !talents.saveFile(classDir / "bad.json").empty(),
+            "a talent on row 9 is refused");
+        talents.doc.undo();
+        c.check(talents.problems().empty(), "undo takes the row back");
+        c.check(talents.doc.set(edit::ClassSection::Talents, "might_unbound", "script", "assets:/scripts/talents/no_such.lua") && !talents.problems().empty() &&
+                talents.problems().back().find("not found") != std::string::npos,
+            "a keystone script that isn't there is refused");
+        talents.doc.undo();
+        c.check(talents.doc.set(edit::ClassSection::Talents, "might_unbound", "script", "scripts/talents/unbound.lua") && !talents.problems().empty(),
+            "a keystone script outside assets:/scripts/ is refused");
+        talents.doc.undo();
+        c.check(talents.doc.addTalent("fighter_might", "brawn", "selftest_talent", 1) && talents.problems().empty() &&
+                talents.doc.talentPlace("selftest_talent").second == "brawn",
+            "a new talent goes into its branch");
+        c.check(!talents.doc.addTalent("fighter_might", "brawn", "might_unbound", 1), "a talent id that exists is refused");
+        c.check(talents.doc.set(edit::ClassSection::Talents, "selftest_talent", "ability", "no_such_ability") && !talents.problems().empty(),
+            "a talent naming an unknown ability is refused");
+        c.check(talents.doc.remove(edit::ClassSection::Talents, "selftest_talent") && talents.problems().empty(), "a talent is removed");
+        while (talents.doc.canUndo()) talents.doc.undo();
+        c.check(talents.doc.state() == untouched, "undo takes every edit back");
+
+        ClassesTool sets(content, classAssets);
+        sets.openFile(paths.assetsRoot / "data" / "items" / "sets.json");
+        c.check(sets.section == edit::ClassSection::Sets && sets.doc.ids(edit::ClassSection::Sets).size() == 4 && sets.doc.scripts().size() == 2,
+            "sets.json opens on its four sets, two with bonus scripts");
+        c.check(sets.doc.set(edit::ClassSection::Sets, "vigilant", "bonuses", edit::ClassJson::parse(R"({"two": {"flat": {"armor": 1}}})")) && !sets.problems().empty(),
+            "a set bonus that isn't a piece count is refused");
+        sets.doc.undo();
+        c.check(sets.doc.set(edit::ClassSection::Sets, "vigilant", "affix", "swift") && !sets.problems().empty(), "a set whose affix has a rune is refused");
+        sets.doc.undo();
+        c.check(sets.problems().empty(), "undo takes the set back");
+
+        ClassesTool classes(content, classAssets);
+        classes.openFile(paths.assetsRoot / "data" / "classes" / "classes.json");
+        c.check(classes.doc.has(edit::ClassSection::Classes) && classes.doc.has(edit::ClassSection::Kits) && classes.doc.entry(edit::ClassSection::Kits, "paladin_core"),
+            "classes.json has its classes and kits");
+        c.check(classes.doc.set(edit::ClassSection::Classes, "fighter", "tier", 7) && !classes.problems().empty(), "a class of tier 7 is refused");
+        classes.doc.undo();
+        c.check(!classes.doc.set(edit::ClassSection::Classes, "fighter", "id", "mage"), "renaming a class to an id it shares is refused");
+        c.check(classes.doc.add(edit::ClassSection::Classes, "selftest_class") && !classes.doc.add(edit::ClassSection::Classes, "selftest_class"),
+            "a class is added once");
+
+        // Every keystone and set bonus script loads, with what it hooks.
+        script::ScriptHost host(classAssets.vfs);
+        int keystones = 0;
+        for (const auto& t : content.combat.talentTrees())
+            for (const auto& b : t.branches)
+                for (const auto& d : b.talents)
+                    if (!d.script.empty())
+                    {
+                        ++keystones;
+                        const bool ok = host.loadScript(d.script) && host.hasHook(d.script, "tooltip") &&
+                            (host.hasHook(d.script, "modifyStats") || host.hasHook(d.script, "onDamageDealt") || host.hasHook(d.script, "onDamageTaken"));
+                        c.check(ok, "keystone " + d.id + " loads " + d.script + " with its hooks");
+                    }
+        c.check(keystones == 4, "four keystones ship");
+        int bonusScripts = 0;
+        for (const auto& set : content.items.sets())
+            for (const auto& b : set.bonuses)
+                if (!b.script.empty())
+                {
+                    ++bonusScripts;
+                    const bool ok = host.loadScript(b.script) && host.hasHook(b.script, "tooltip") &&
+                        (host.hasHook(b.script, "modifyStats") || host.hasHook(b.script, "onDamageDealt"));
+                    c.check(ok, "set " + set.id + " bonus loads " + b.script + " with its hooks");
+                }
+        c.check(bonusScripts == 2, "two set bonus scripts ship");
     }
 
     std::filesystem::remove_all(dir, ec);

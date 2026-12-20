@@ -7,6 +7,7 @@
 #include "bq/core/Sha256.h"
 #include "bq/persist/IoThread.h"
 #include "bq/items/Crafting.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/items/GearRoller.h"
 #include "bq/worldgen/TownPlanner.h"
 
@@ -540,6 +541,9 @@ void GameServer::recomputeKnown(Player& p)
     for (const AbilityDef* a : cdb.talentGrants(p.talents)) // Stage 14: talents that grant an ability
         if (std::find(p.known.begin(), p.known.end(), a) == p.known.end()) p.known.push_back(a);
     p.talentMods.clear();
+    p.keystones.clear();
+    for (const auto& [id, rank] : p.talents)
+        if (const auto t = cdb.talent(id); t.talent && !t.talent->script.empty() && rank > 0) p.keystones.emplace_back(t.talent, rank);
     for (const auto& [id, _] : p.talents)
         if (const auto t = cdb.talent(id); t.talent && !t.talent->ability.empty())
             if (const AbilityDef* a = cdb.ability(t.talent->ability)) p.talentMods[a] = cdb.talentMod(p.talents, a->id);
@@ -582,6 +586,17 @@ void GameServer::dropUnknownBarAbilities(Player& p)
         if (s.kind == BarKind::Ability && std::find_if(p.known.begin(), p.known.end(), [&](const AbilityDef* k)
         { return k->id == s.id; }) == p.known.end())
             s = {}, p.barSent = false;
+}
+
+void GameServer::keystoneStats(Player& p, StatMap& stats)
+{
+    if (!m_scripts || p.keystones.empty()) return;
+    for (const auto& [t, rank] : p.keystones)
+    {
+        const script::ScriptTable ctx{{"player", static_cast<double>(p.id)}, {"talent", t->id}, {"rank", static_cast<double>(rank)}};
+        m_scripts->callHook(t->script, "modifyStats", ctx, stats);
+    }
+    clampPlayerStats(stats);
 }
 
 StatMap GameServer::baseStatsFor(const Player& p) const

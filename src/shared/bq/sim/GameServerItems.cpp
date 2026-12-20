@@ -749,6 +749,7 @@ void GameServer::syncPlayerItems(Player& p)
     {
         p.statsDirty = false;
         p.stats = playerStats(baseStatsFor(p), p.inv, db, m_scripts.get());
+        keystoneStats(p, p.stats); // Stage 14 milestone 11
         if (Combatant* c = combatantOf(p.id))
         {
             // Final stats = these + status modifiers; also scales movement and goes to the owner.

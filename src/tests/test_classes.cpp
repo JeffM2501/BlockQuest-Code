@@ -9,6 +9,7 @@
 #include "bq/items/Crafting.h"
 #include "bq/items/GearRoller.h"
 #include "bq/persist/CharacterStore.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/sim/Replication.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <filesystem>
+#include <format>
 #include <functional>
 #include <map>
 #include <memory>
@@ -1088,4 +1090,115 @@ TEST_CASE("Damage over time: the Paladins' passive, talents and the Fortitude af
     CHECK(name.starts_with("Stalwart Helm"));
     CHECK(name.ends_with("of Fortitude"));
     CHECK(gearStats(helm, items).at("dot_resist") == doctest::Approx(0.1));
+}
+
+TEST_CASE("Keystones: talent scripts parse, and Cutthroat and Saintly change real hits over the network (Stage 14 milestone 11, ENet)")
+{
+    // A talent's script must be a Lua module under assets:/scripts/.
+    {
+        CombatDatabase db;
+        std::vector<std::string> errors;
+        db.parse(R"({"talent_trees": [{"class": "fighter_might", "branches": [{"id": "b", "name": "B", "talents": [
+            {"id": "k1", "name": "K1", "row": 1, "ranks": 1, "description": "", "script": "assets:/scripts/talents/unbound.lua"},
+            {"id": "k2", "name": "K2", "row": 1, "ranks": 1, "description": "", "script": "talents/unbound.lua"},
+            {"id": "k3", "name": "K3", "row": 1, "ranks": 1, "description": "", "script": "assets:/scripts/talents/unbound.txt"}]}]}]})",
+            "test", errors);
+        const auto* tree = db.talentTree("fighter_might");
+        REQUIRE(tree);
+        CHECK(tree->branches.front().talents.front().script == "assets:/scripts/talents/unbound.lua");
+        db.validate(nullptr, errors);
+        int bad = 0;
+        for (const auto& e : errors)
+            if (e.find("script must be an assets:/scripts/") != std::string::npos) ++bad;
+        CHECK(bad == 2);
+    }
+
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_keystones";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    std::filesystem::create_directories(dir);
+    {
+        // A Thieves Guild Rogue with Cutthroat, and a House of Light Healer with Saintly.
+        persist::Database db;
+        REQUIRE(db.open(dir / "game.db"));
+        REQUIRE(persist::store::migrate(db));
+        REQUIRE(persist::store::upsertAccount(db, persist::AccountRecord{"ada", "Ada", {}, {}, 0, 0}));
+        REQUIRE(persist::store::upsertAccount(db, persist::AccountRecord{"bea", "Bea", {}, {}, 0, 0}));
+        persist::CharacterRecord a;
+        a.cls = "rogue";
+        a.spec = "rogue_thieves";
+        a.level = 20;
+        a.talentsJson = R"({"t": {"thieves_keen_edge": 3, "thieves_deep_wire": 2, "thieves_weak_spot": 2, "thieves_open_vein": 2, "thieves_cutthroat": 1}})";
+        persist::CharacterRecord b;
+        b.cls = "healer";
+        b.spec = "healer_light";
+        b.level = 20;
+        b.talentsJson = R"({"t": {"light_blessed": 3, "light_swift_heal": 2, "light_radiance": 2, "light_great_prayer": 2, "light_saint": 1}})";
+        std::vector<persist::store::SaveRow> rows{{"ada", a, true}, {"bea", b, true}};
+        REQUIRE(persist::store::saveCharacters(db, rows));
+    }
+    {
+        Harness h(27356, dir);
+        auto& ada = h.addBot("Ada", 27356);
+        auto& bea = h.addBot("Bea", 27356);
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return ada.character() && ada.entityId() && bea.character() && bea.entityId(); }));
+        auto has = [](const sim::BotClient& bot, const char* talent)
+        {
+            for (const auto& t : bot.character()->talents)
+                if (t.talent == ItemDatabase::hashId(talent)) return t.rank > 0;
+            return false;
+        };
+        REQUIRE(has(ada, "thieves_cutthroat"));
+        REQUIRE(has(bea, "light_saint"));
+        auto act = [&](sim::BotClient& bot, net::ActionKind k, std::vector<i32> ints, std::vector<std::string> strs = {})
+        {
+            const u32 id = bot.sendAction(k, std::move(ints), std::move(strs));
+            REQUIRE(h.pumpUntil(5.0, [&]
+            { return bot.result(id).has_value(); }));
+            return *bot.result(id);
+        };
+        CHECK(act(ada, net::ActionKind::DuelRequest, {}, {"Bea"}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return bea.duel().phase == net::DuelPhase::Incoming; }));
+        CHECK(act(bea, net::ActionKind::DuelRespond, {1}).ok);
+        REQUIRE(h.pumpUntil(6.0, [&]
+        { return ada.duel().phase == net::DuelPhase::Active && bea.duel().phase == net::DuelPhase::Active; }));
+
+        sim::Combatant* ac = h.server->combatantOf(ada.entityId());
+        sim::Combatant* bc = h.server->combatantOf(bea.entityId());
+        REQUIRE(ac);
+        REQUIRE(bc);
+        REQUIRE(h.server->scripts());
+        // One 30-power physical blow from `src` to `dst` at `health` x its max, through the game's
+        // hit path (bq.damage), with no critical: what the target has left after it, x its max.
+        auto blow = [&](sim::BotClient& src, sim::Combatant& from, sim::Combatant& to, sim::BotClient& dst, double health)
+        {
+            from.stats["crit_chance"] = 0.0;
+            to.vitals.health = to.vitals.maxHealth * health;
+            const auto err = h.server->scripts()->runString(std::format("bq.damage({}, {}, 30, 'physical')", src.entityId(), dst.entityId()), "test");
+            CHECK_MESSAGE(!err, err.value_or(""));
+            return to.vitals.health / to.vitals.maxHealth;
+        };
+        const double full = 1.0 - blow(ada, *ac, *bc, bea, 1.0); // the blow, x Bea's max health
+        REQUIRE(full > 0.01);
+        REQUIRE(full < 0.2);
+
+        // Saintly: a blow that would leave Bea below 30% heals her a quarter first, once a minute.
+        CHECK(blow(ada, *ac, *bc, bea, 0.32) == doctest::Approx(0.32 + 0.25 - full));
+        CHECK(blow(ada, *ac, *bc, bea, 0.32) == doctest::Approx(0.32 - full)); // not again so soon
+        CHECK(blow(ada, *ac, *bc, bea, 0.6) == doctest::Approx(0.6 - full));   // and not when it leaves her above
+
+        // Cutthroat: physical blows to a target below 30% are 25% harder.
+        CHECK(blow(ada, *ac, *bc, bea, 0.29) == doctest::Approx(0.29 - full * 1.25));
+        CHECK(blow(ada, *ac, *bc, bea, 0.31) == doctest::Approx(0.31 - full)); // not above it
+        // Bea has no Cutthroat: her blows are the same whatever Ada's health; Ada has no Saintly.
+        const double back = 1.0 - blow(bea, *bc, *ac, ada, 1.0);
+        CHECK(blow(bea, *bc, *ac, ada, 0.2) == doctest::Approx(0.2 - back));
+
+        for (auto& bot : h.bots) bot->stop();
+        h.pumpUntil(0.3, []
+        { return false; });
+    }
+    std::filesystem::remove_all(dir, ec);
 }

@@ -373,6 +373,7 @@ private:
         // current window (its start, unix seconds), and the Guildmaster offering resets (0: none).
         TalentRanks talents;
         std::unordered_map<const AbilityDef*, AbilityTalentMod> talentMods;
+        std::vector<std::pair<const TalentDef*, int>> keystones; // milestone 11: learned talents with a script, and their ranks
         int respecs = 0;
         i64 respecSince = 0;
         net::NetId respecNpc = 0;
@@ -926,6 +927,8 @@ private:
     void flushEndedStatuses();
     // onDamageDealt / onDamageTaken of the attacker's and defender's statuses; returns the amount.
     double statusDamageHooks(net::NetId src, net::NetId dst, double amount, DamageType type, bool overTime);
+    // Stage 14 milestone 11: keystone talents' modifyStats on a player's final stats.
+    void keystoneStats(Player& p, StatMap& stats);
     void killCombatant(net::NetId victim, net::NetId killer, const char* cause = "");
     void tickBreath(Player& p, Combatant& c, double dt);
     void tickMoveStamina(Player& p, Combatant& c, double dt);

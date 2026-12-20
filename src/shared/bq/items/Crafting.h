@@ -51,8 +51,13 @@ u32 upgradeCost(const GearInstance& g);
 StatMap gearStats(const GearInstance& g, const ItemDatabase& db);
 // Stage 14: the worn, unbroken pieces of each set (set id -> pieces); sets with none are left out.
 std::map<std::string, int> setPieces(const Inventory& inv, const ItemDatabase& db);
+// Stage 14: the set bonuses worn (each whose piece count is reached), by set id then pieces.
+std::vector<std::pair<const SetDef*, const SetBonus*>> activeSetBonuses(const Inventory& inv, const ItemDatabase& db);
 // Final player stats from base + equipment and set bonuses (+ optional Lua hooks).
 StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts = nullptr);
+// The limits playerStats keeps movement in (move_speed 0.2-3, jump_power 0.5-2, gather_speed
+// 0.1-10), for hooks that run after it (Stage 14 keystones).
+void clampPlayerStats(StatMap& stats);
 // Glow colour of the brightest glowing affix among equipped gear (0 = none).
 u32 playerGlow(const Inventory& inv, const ItemDatabase& db);
 // Gathering tool kinds the player has in the weapon slot ("pick", "axe" or "").

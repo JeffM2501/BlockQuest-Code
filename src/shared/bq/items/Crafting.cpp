@@ -171,6 +171,16 @@ std::map<std::string, int> setPieces(const Inventory& inv, const ItemDatabase& d
     return out;
 }
 
+std::vector<std::pair<const SetDef*, const SetBonus*>> activeSetBonuses(const Inventory& inv, const ItemDatabase& db)
+{
+    std::vector<std::pair<const SetDef*, const SetBonus*>> out;
+    for (const auto& [id, n] : setPieces(inv, db))
+        if (const SetDef* s = db.set(id))
+            for (const auto& b : s->bonuses)
+                if (n >= b.pieces) out.emplace_back(s, &b);
+    return out;
+}
+
 StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabase& db, script::ScriptHost* scripts)
 {
     StatMap total = base, percent;
@@ -184,16 +194,12 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
     }
     // Stage 14: set bonuses, each whose piece count is worn.
     const auto pieces = setPieces(inv, db);
-    std::vector<std::pair<const SetDef*, const SetBonus*>> active;
-    for (const auto& [id, n] : pieces)
-        if (const SetDef* s = db.set(id))
-            for (const auto& b : s->bonuses)
-                if (n >= b.pieces)
-                {
-                    for (const auto& [k, v] : b.flat) total[k] += v;
-                    for (const auto& [k, v] : b.percent) percent[k] += v;
-                    active.emplace_back(s, &b);
-                }
+    const auto active = activeSetBonuses(inv, db);
+    for (const auto& [s, b] : active)
+    {
+        for (const auto& [k, v] : b->flat) total[k] += v;
+        for (const auto& [k, v] : b->percent) percent[k] += v;
+    }
     for (auto& [k, v] : total) v *= 1.0 + (percent.contains(k) ? percent.at(k) : 0.0);
     if (scripts)
     {
@@ -212,11 +218,16 @@ StatMap playerStats(const StatMap& base, const Inventory& inv, const ItemDatabas
                 scripts->callHook(b->script, "modifyStats", ctx, total);
             }
     }
+    clampPlayerStats(total);
+    return total;
+}
+
+void clampPlayerStats(StatMap& total)
+{
     // Keep movement sane whatever scripts do.
     if (total.contains("move_speed")) total["move_speed"] = std::clamp(total["move_speed"], 0.2, 3.0);
     if (total.contains("jump_power")) total["jump_power"] = std::clamp(total["jump_power"], 0.5, 2.0);
     if (total.contains("gather_speed")) total["gather_speed"] = std::clamp(total["gather_speed"], 0.1, 10.0);
-    return total;
 }
 
 u32 playerGlow(const Inventory& inv, const ItemDatabase& db)

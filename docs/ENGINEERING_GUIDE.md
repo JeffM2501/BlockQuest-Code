@@ -285,6 +285,10 @@ missing ones. `ctx` describes the situation. `values` holds the numbers a hook m
 |---|---|---|---|---|
 | gear (`gear.script`), affix (`affixes.script`) | `modifyStats(ctx, stats)` | the wearer's stats are recomputed | `gear, upgrade` | change `stats.<name>` |
 | set bonus (`sets.bonuses.<n>.script`, Stage 14) | `modifyStats(ctx, stats)`, `tooltip` | the bonus is worn, after the gear and affix hooks | `set, pieces, bonus` | change `stats.<name>` |
+| | `onDamageDealt(ctx, values)` | the wearer deals direct damage, as gear does | `player, target, ability` | `values.amount` (read) |
+| talent keystone (`talent_trees...talents.script`, Stage 14) | `modifyStats(ctx, stats)` | the player's stats are recomputed, after the set hooks | `player, talent, rank` | change `stats.<name>` |
+| | `onDamageDealt(ctx, values)`, `onDamageTaken(ctx, values)` | as for statuses, after them | `+ other, type, over_time` | `values.amount` |
+| | `tooltip(ctx)` | the Talents tab | `rank` | return a string or a list |
 | | `gatherTime(ctx, values)` | a gather starts | `player, item, node, tool` | `values.seconds` |
 | | `onGather(ctx, values)` | per drop, before it's given | same | `values.count` |
 | | `onDamageDealt(ctx, values)` | the wearer deals direct damage | `player, target, ability` | `values.amount` (read) |

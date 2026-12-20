@@ -207,6 +207,7 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
                     d.cooldown = x.value("cooldown", 0.0);
                     d.power = x.value("power", 0.0);
                     d.grants = x.value("grants", std::string());
+                    d.script = x.value("script", std::string());
                     br.talents.push_back(std::move(d));
                 }
                 tree.branches.push_back(std::move(br));
@@ -573,6 +574,8 @@ void CombatDatabase::validate(const ItemDatabase* items, std::vector<std::string
                     if (!d.ability.empty() && !ability(d.ability)) errors.push_back(tw + ": unknown ability '" + d.ability + "'");
                     if (d.ability.empty() && (d.cost != 0.0 || d.cooldown != 0.0 || d.power != 0.0)) errors.push_back(tw + ": cost, cooldown and power need an ability");
                     if (!d.grants.empty() && !ability(d.grants)) errors.push_back(tw + ": unknown ability '" + d.grants + "' to grant");
+                    if (!d.script.empty() && (!d.script.starts_with("assets:/scripts/") || !d.script.ends_with(".lua")))
+                        errors.push_back(tw + ": script must be an assets:/scripts/... .lua module");
                 }
                 // Every row must be reachable: the ranks in the rows below it add up to what it needs.
                 for (const auto& d : b.talents)

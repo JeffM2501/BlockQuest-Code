@@ -294,7 +294,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     if (src) src->lastHostile = m_now;
     m_combatEvents.push_back({srcId, dstId, spec.what, static_cast<u8>(r.kind), static_cast<f32>(r.amount)});
 
-    // Gear and affix scripts react to damage their wearer deals (Lifedrinker).
+    // Gear, affix and set bonus scripts react to damage their wearer deals (Lifedrinker).
     if (src && src->isPlayer && !spec.fromStatus && r.amount > 0.0 && m_scripts)
         if (Player* sp = playerByEntity(srcId))
         {
@@ -307,6 +307,8 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
                 for (const auto& af : gi->affixes)
                     if (const AffixDef* ad = db.affix(af); ad && !ad->script.empty()) scripts.push_back(ad->script);
             }
+            for (const auto& [set, bonus] : activeSetBonuses(sp->inv, db)) // Stage 14 milestone 11
+                if (!bonus->script.empty()) scripts.push_back(bonus->script);
             for (const auto& s : scripts)
                 if (m_scripts->hasHook(s, "onDamageDealt"))
                 {
@@ -470,6 +472,24 @@ double GameServer::statusDamageHooks(net::NetId src, net::NetId dst, double amou
     };
     if (src != dst) run(src, dst, "onDamageDealt");
     run(dst, src, "onDamageTaken");
+    // Stage 14 milestone 11: keystone talents of the players on either side.
+    auto keystones = [&](net::NetId who, net::NetId other, const char* hook)
+    {
+        const Player* p = who ? playerByEntity(who) : nullptr;
+        if (!p) return;
+        const auto list = p->keystones; // a copy: a hook may change the player
+        for (const auto& [t, rank] : list)
+        {
+            if (amount <= 0.0 || !m_scripts->hasHook(t->script, hook)) continue;
+            std::map<std::string, double> v{{"amount", amount}};
+            const script::ScriptTable ctx{{"player", static_cast<double>(who)}, {"other", static_cast<double>(other)}, {"type", kind},
+                {"over_time", overTime ? 1.0 : 0.0}, {"talent", t->id}, {"rank", static_cast<double>(rank)}};
+            m_scripts->callHook(t->script, hook, ctx, v);
+            if (auto it = v.find("amount"); it != v.end() && std::isfinite(it->second)) amount = std::max(0.0, it->second);
+        }
+    };
+    if (src != dst) keystones(src, dst, "onDamageDealt");
+    keystones(dst, src, "onDamageTaken");
     return amount;
 }
 

@@ -163,7 +163,7 @@ deepest choice, and the tiers above it follow from the data.
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | done |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | done |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | done |
-| 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | planned |
+| 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | done |
 | 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | planned |
 | 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | planned |
 
@@ -617,6 +617,39 @@ The rules are in [AI_AND_NAVIGATION.md](../AI_AND_NAVIGATION.md#wandering-mobs).
   - Nothing above level 20 near the start or in shallow caves, and every cave list has the deep
     ones.
   - The spawn tests now check each wanderer fits its spot's distance and depth.
+
+## Milestone 11: Lua and the Editor
+
+The rules are in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#keystones) and
+[TOOLS_EDITOR.md](../TOOLS_EDITOR.md#classes-tab).
+
+**Code:**
+- **Keystones:** a talent's `script`; the server keeps each player's learned keystones and runs
+  their `modifyStats` after the set hooks and `onDamageDealt` / `onDamageTaken` after the status
+  hooks. The stat limits (move, jump, gather) are now `clampPlayerStats`, applied again after the
+  keystones.
+- **Set bonus scripts:** `onDamageDealt` as gear's (their `modifyStats` came in milestone 9);
+  `activeSetBonuses` lists the bonuses worn.
+- **The client** loads set bonus and keystone scripts for tooltips; the Talents tab shows a
+  keystone's.
+- **The Editor's Classes tab** (`ClassesDocument`, `ClassesTool`).
+
+**Data:** four keystones (Might Unbound, Heart of Flame, Saintly, Cutthroat, all row 5) and the
+Vigilant and Devout 4-piece scripts (`assets/scripts/talents/`, `assets/scripts/sets/`).
+
+**Not in it:**
+- **A keystone for every tree:** four ship, one a class; more come with balance (milestone 12).
+- **Editing Lua in the Editor:** the tab names scripts and checks they're there; they're edited
+  as files.
+
+**Tests:**
+- **`test_classes`:** the script's load errors; over ENet (port 27356), Saintly heals a quarter
+  once a minute and Cutthroat adds a quarter below 30%, measured against a 30-power blow, and a
+  player without them gets neither.
+- **`test_items`:** the two set scripts, only at four pieces.
+- **Editor self-test:** classes, talents and sets open with no problems, save and reopen the same
+  through the game's readers; bad rows, scripts, set bonuses and affixes are refused and undo;
+  every keystone and set bonus script loads with its hooks.
 
 ## Art for the art agent
 

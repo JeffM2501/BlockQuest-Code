@@ -715,6 +715,63 @@ TEST_CASE("items: the four shipped gear sets (Stage 14 milestone 9)")
     CHECK(setPieces(inv, d).at("vigilant") == 4);
 }
 
+TEST_CASE("items: set bonus scripts run on the bonus they belong to (Stage 14 milestone 11)")
+{
+    auto& c = content();
+    REQUIRE(c.ok);
+    const ItemDatabase& d = c.db;
+    // Vigilant's and Devout's 4-piece bonuses have scripts; the 2-piece ones don't.
+    std::map<std::string, std::string> scripts;
+    for (const auto& s : d.sets())
+        for (const auto& b : s.bonuses)
+            if (!b.script.empty())
+            {
+                CHECK(b.pieces == 4);
+                scripts[s.id] = b.script;
+            }
+    CHECK(scripts == std::map<std::string, std::string>{{"vigilant", "assets:/scripts/sets/vigilant_4.lua"}, {"devout", "assets:/scripts/sets/devout_4.lua"}});
+
+    script::ScriptHost host(c.assets.vfs);
+    for (const auto& [id, path] : scripts)
+    {
+        REQUIRE(host.loadScript(path));
+        CHECK(host.callHookStrings(path, "tooltip", {}).size() == 1);
+    }
+    // Vigilant: +2 armour for every 100 health, only once four pieces are worn.
+    const StatMap base = GameConfig{}.playerStats;
+    Inventory inv;
+    int worn = 0;
+    for (EquipSlot slot : {EquipSlot::Helm, EquipSlot::Chest, EquipSlot::Legs, EquipSlot::Boots})
+    {
+        GearRoll roll{slot, 20, {GearFocus::Guard}, 3};
+        roll.set = "vigilant";
+        GearInstance g = *rollGear(d, roll);
+        g.affixes.resize(1);
+        inv.set(kEquipBase + equipIndexFor(slot), g);
+        ++worn;
+        CAPTURE(worn);
+        const StatMap plain = playerStats(base, inv, d);
+        const StatMap scripted = playerStats(base, inv, d, &host);
+        CHECK(scripted.at("max_health") == doctest::Approx(plain.at("max_health")));
+        CHECK(scripted.at("armor") == doctest::Approx(plain.at("armor") + (worn >= 4 ? plain.at("max_health") * 0.02 : 0.0)));
+    }
+    // Devout: healing power from mana, the same way.
+    Inventory devout;
+    for (EquipSlot slot : {EquipSlot::Helm, EquipSlot::Chest, EquipSlot::Legs, EquipSlot::Amulet}) // Devout has no boots
+    {
+        GearRoll roll{slot, 20, {GearFocus::Guard}, 5};
+        roll.set = "devout";
+        GearInstance g = *rollGear(d, roll);
+        g.affixes.resize(1);
+        devout.set(kEquipBase + equipIndexFor(slot), g);
+    }
+    REQUIRE(setPieces(devout, d).at("devout") == 4);
+    StatMap caster = base;
+    caster["max_mana"] = 200.0;
+    const StatMap plain = playerStats(caster, devout, d);
+    CHECK(playerStats(caster, devout, d, &host).at("healing_power") == doctest::Approx(plain.at("healing_power") + plain.at("max_mana") * 0.02));
+}
+
 TEST_CASE("PartDef: data-driven per-body-type model resolution")
 {
     ItemDatabase db;

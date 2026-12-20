@@ -67,7 +67,7 @@ void statLines(std::vector<std::string>& out, const StatMap& s, const char* pref
 void ClientApp::initGameplayClient()
 {
     m_baseParams = m_params;
-    // UI-only Lua: tooltip hooks of gear / affix modules and scripts/client. Gameplay effects
+    // UI-only Lua: tooltip hooks of gear / affix / set bonus / keystone modules and scripts/client. Gameplay effects
     // (events, gather hooks) only ever run on the server.
     m_uiScripts = std::make_unique<script::ScriptHost>(m_assets.vfs);
     std::set<std::string> paths;
@@ -75,6 +75,13 @@ void ClientApp::initGameplayClient()
         if (!g.script.empty()) paths.insert(g.script);
     for (const auto& a : m_content.items.affixes())
         if (!a.script.empty()) paths.insert(a.script);
+    for (const auto& s : m_content.items.sets()) // Stage 14: set bonuses and keystone talents
+        for (const auto& b : s.bonuses)
+            if (!b.script.empty()) paths.insert(b.script);
+    for (const auto& t : m_content.combat.talentTrees())
+        for (const auto& br : t.branches)
+            for (const auto& d : br.talents)
+                if (!d.script.empty()) paths.insert(d.script);
     for (const auto& f : m_assets.vfs.list("assets:/scripts/client"))
         if (f.ends_with(".lua")) paths.insert(f);
     size_t ok = 0;

@@ -3,6 +3,7 @@
 // row, and, at a Guildmaster (or on a Dev server), resets for gold.
 #include "ClientApp.h"
 
+#include "bq/script/ScriptHost.h"
 #include "ui/UiHelpers.h"
 
 #include <algorithm>
@@ -78,8 +79,16 @@ void ClientApp::buildTalentsTab(ui::Node& body)
                 row->add(std::move(learn));
                 auto name = uih::label(std::format("{}  {}/{}", d->name, rank, d->ranks), rank > 0 ? "bold" : "small", rank > 0 ? 0xE8C860FF : 0);
                 name->size.x = 190;
+                // Stage 14 milestone 11: a keystone (a scripted talent) says so, and its script's tooltip lines show on hover.
+                if (!d->script.empty() && m_uiScripts)
+                {
+                    std::string tip;
+                    for (const auto& tipLine : m_uiScripts->callHookStrings(d->script, "tooltip", {{"rank", static_cast<double>(rank)}}))
+                        tip += (tip.empty() ? "" : "\n") + tipLine;
+                    name->tooltip = tip;
+                }
                 row->add(std::move(name));
-                row->add(uih::wrapped(std::format("Row {}. {}", d->row, d->description), 300, "small"));
+                row->add(uih::wrapped(std::format("Row {}. {}{}", d->row, d->script.empty() ? "" : "Keystone: ", d->description), 300, "small"));
                 body.add(std::move(row));
             }
         }
