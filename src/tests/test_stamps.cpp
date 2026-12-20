@@ -243,7 +243,13 @@ TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generat
     std::set<std::string> kinds;
     for (const auto& p : pois)
         if (p.stamp->meta.isStandalonePoi()) kinds.insert(p.stamp->meta.id);
-    CHECK(kinds.size() == overworld); // every overworld stamp appears near spawn
+    // Every overworld stamp appears near spawn, except the Frozen Barrow's entrance (Stage 15):
+    // it stands only in snow and mountains, which in this world start further out (1.4 km).
+    CHECK(kinds.size() == overworld - 1);
+    CHECK_FALSE(kinds.contains("barrow_entrance"));
+    bool barrow = false;
+    for (const auto& p : placementsAround(g, 0, 0, 2048)) barrow |= p.stamp->meta.id == "barrow_entrance";
+    CHECK(barrow);
     const auto column = g.generateColumn({0, 0});
     CHECK(column.size() == static_cast<size_t>(kChunkRows));
 }

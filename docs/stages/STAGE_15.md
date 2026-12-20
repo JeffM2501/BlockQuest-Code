@@ -160,7 +160,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 |---|---|---|
 | 1 | Dungeons in the world: the checks that tie a dungeon to its boss, creatures' levels, rewards and entrances; its level on the world map and in the countdown; waiting rooms for every dungeon in play tests; tests that every dungeon assembles and can be cleared | done |
 | 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | done |
-| 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | planned |
+| 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | done |
 | 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v19) | planned |
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | planned |
 | 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v23) | planned |
@@ -256,6 +256,45 @@ The rules are in [DUNGEONS.md](../DUNGEONS.md#the-bandit-stronghold-stage-15).
   - The every-dungeon test enters and clears it (port 27360).
   - Varrick, over ENet (port 27361): his pull line, "Guards! To me!" with two cutthroats and two
     crossbowmen, then the enrage and powder, and the kill's rewards.
+
+## Milestone 3: The Frozen Barrow and the Dwarven Depths
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#the-frozen-barrow-stage-15).
+
+**Data (assets), for each:**
+- **The dungeon:** `dungeons/barrow.json` (level 18) and `dungeons/depths.json` (level 24).
+- **Rooms and entrance:** nine rooms from the Crypt's shapes, and an entrance from the crypt
+  entrance's shape, in their own materials (slate; basalt and granite).
+- **Creatures:** four each, on the level curve. Plus the boss, and the Barrow's Ice Shard.
+- **Abilities:** Rime Arrow, Rime Burst, Wight's Cleave, Shatter, Frozen Floor, Heavy Bolt, Magma
+  Flask, Forge Slam and Molten Floor.
+- **Tables:** spawn and loot tables, and chest blocks 101-104.
+- **Scripts:** the boss's and the dungeon's.
+- **Factions:** the Depths' dwarves, sentinels and Golem are all `bandits`, so they don't fight
+  each other.
+
+**Code:** none.
+
+**Changed from the plan:** the Frost Wight is level 21 (the plan's table named no level). A
+level 18 dungeon's boss may be 18-23.
+
+**Not in it:**
+- **Looks:** the Depths' dwarves are scaled-down humans, and the Golem and Sentinels are stone
+  orks. Real models are for the art agent.
+- **Unique rewards,** as for the Stronghold.
+
+**Tests:**
+- **`test_dungeon_layout`:** both dungeons' data, nine rooms, the bosses, and their entrances
+  placed in generated worlds.
+- **`test_dungeon_loopback`:**
+  - The every-dungeon test enters and clears them both (port 27360).
+  - The Frost Wight (port 27362): shards, a killed shard shattering where it fell, the enrage,
+    Frozen Floor, and the kill.
+  - The Forge Golem (port 27363): Molten Floor from two thirds, the enrage, sentinels and two
+    pools a player, and the kill.
+  - Both keep the level 1 test player at full health, so the boss keeps a target.
+- **`test_stamps`:** every overworld place still appears within 1 km of spawn, except the Barrow's
+  entrance. Snow and mountains start 1.4 km out in that world, so it is checked within 2 km.
 
 ## Art for the art agent
 

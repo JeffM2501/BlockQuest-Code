@@ -172,6 +172,8 @@ between their bands. The 44 shipped parts live in `assets/stamps/towns/` and are
 | `outpost` | outpost | plank house with a thatch hip roof (ramps + outer corners), lantern, sunken fire pit lined with ramps + inner corners |
 | `crypt_entrance` (Stage 5) | dungeon_entrance | ruined mausoleum with a broken slab roof, a vestibule guarded by skeletons and an inner waiting chamber (`dungeon_entry` zone) into the crypt |
 | `stronghold_entrance` (Stage 15) | dungeon_entrance | the crypt entrance's shape as a log-and-stone gatehouse in plains, forest and hills, bandits at the door and a waiting chamber into the Bandit Stronghold |
+| `barrow_entrance` (Stage 15) | dungeon_entrance | the crypt entrance's shape as a slate tomb in snow and mountains, into the Frozen Barrow |
+| `depths_entrance` (Stage 15) | dungeon_entrance | the crypt entrance's shape as a basalt mine head in mountains and hills, into the Dwarven Depths |
 | `wolf_den` (Stage 8) | camp | the guides' worked example: a slate and stone mound in forests, ramps rounding its top, a 3 × 2 entrance, wolves and a chest inside |
 
 ## Viewing them

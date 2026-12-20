@@ -160,7 +160,7 @@ TEST_CASE("dungeon: what a dungeon names fits together: boss, rewards, creature 
     // With the crypt gone, the crypt entrance's zone names no dungeon.
     {
         DungeonDatabase none;
-        CHECK(dungeonContentError(c, none, nullptr).find("crypt_entrance: dungeon_entry zone names no dungeon 'crypt'") != std::string::npos);
+        CHECK(dungeonContentError(c, none, nullptr).find("_entrance: dungeon_entry zone names no dungeon") != std::string::npos);
     }
 }
 
@@ -350,4 +350,45 @@ TEST_CASE("dungeon: the Bandit Stronghold's data, rooms and overworld entrances 
         for (const auto& p : gen.placer().placementsTouching(-4096, -4096, 4096, 4096)) found += p.stamp && p.stamp->meta.id == "stronghold_entrance";
     }
     CHECK(found > 0);
+}
+
+TEST_CASE("dungeon: the Frozen Barrow and the Dwarven Depths: data, rooms and overworld entrances (Stage 15 milestone 3)")
+{
+    const auto& c = content();
+    struct Want
+    {
+        const char* id;
+        const char* name;
+        int level;
+        const char* boss;
+        std::vector<std::string> biomes;
+    };
+    for (const Want& w : {Want{"barrow", "The Frozen Barrow", 18, "frost_wight", {"snow", "mountains"}},
+             Want{"depths", "The Dwarven Depths", 24, "forge_golem", {"mountains", "hills"}}})
+    {
+        CAPTURE(w.id);
+        const DungeonDef* d = c.dungeons.find(w.id);
+        REQUIRE(d);
+        CHECK(d->name == w.name);
+        CHECK(d->level == w.level);
+        CHECK(d->boss == w.boss);
+        CHECK(d->chestBlock == std::string(w.id) + "_chest");
+        size_t rooms = 0;
+        for (const auto& [role, list] : d->pool) rooms += list.size();
+        CHECK(rooms == 9);
+        const CreatureDef* boss = c.combat.creature(w.boss);
+        REQUIRE(boss);
+        CHECK(boss->boss);
+        CHECK_FALSE(boss->script.empty());
+        const CookedStamp* gate = c.stamps.find(std::string(w.id) + "_entrance");
+        REQUIRE(gate);
+        CHECK(gate->meta.placement.biomes == w.biomes);
+        size_t found = 0;
+        for (u64 seed : {1234ull, 1337ull, 99ull, 7ull})
+        {
+            const WorldGenerator gen(seed, c.worldgen, c.blockRegistry, c.stamps);
+            for (const auto& p : gen.placer().placementsTouching(-4096, -4096, 4096, 4096)) found += p.stamp && p.stamp->meta.id == gate->meta.id;
+        }
+        CHECK(found > 0);
+    }
 }

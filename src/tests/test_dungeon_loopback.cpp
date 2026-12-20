@@ -546,3 +546,129 @@ TEST_CASE("Dungeon loopback: Varrick the Bandit Lord calls his guard at two thir
     REQUIRE(h.pumpUntil(2.0, [&]
     { return sawMessage(a, "The Bandit Stronghold cleared! You receive:"); }));
 }
+
+namespace
+{
+
+// Into the dev waiting room at kPortal, then just inside the boss room's door; returns the boss.
+net::NetId enterBossRoom(Harness& h, sim::BotClient& a)
+{
+    h.settle(1.5);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    const DungeonLayout* L = h.server->layoutOf(a.realm());
+    REQUIRE(L);
+    const DungeonRoom& hall = L->rooms[static_cast<size_t>(L->bossRoom)];
+    const DungeonRoom::Door* entry = nullptr;
+    for (const auto& d : hall.doors)
+        if (d.used) entry = &d;
+    REQUIRE(entry);
+    glm::ivec3 inward{0};
+    switch (entry->dir)
+    {
+        case Orientation::North: inward = {0, 0, 1}; break;
+        case Orientation::South: inward = {0, 0, -1}; break;
+        case Orientation::East: inward = {-1, 0, 0}; break;
+        case Orientation::West: inward = {1, 0, 0}; break;
+    }
+    h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
+    return a.encounter()->boss;
+}
+
+size_t castsOf(const sim::BotClient& a, net::NetId caster, const char* ability)
+{
+    const u32 id = ItemDatabase::hashId(ability);
+    size_t n = 0;
+    for (const auto& e : a.castEvents()) n += e.caster == caster && e.ability == id && e.phase == net::CastPhase::Complete;
+    return n;
+}
+
+// The test player is level 1 against a level 20+ boss: keep it standing so the boss keeps aiming at it.
+bool alive(Harness& h, const sim::BotClient& a)
+{
+    if (sim::Combatant* me = h.server->combatantOf(a.entityId())) me->vitals.health = me->vitals.maxHealth;
+    return true;
+}
+
+size_t countKnown(const sim::BotClient& a, const char* creature)
+{
+    const u32 arch = ItemDatabase::hashId(creature);
+    size_t n = 0;
+    for (net::NetId id : a.knownCreatures()) n += a.archetypeOf(id) == arch;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Dungeon loopback: the Frost Wight raises ice shards that shatter where they fall, then freezes the floor (Stage 15 milestone 3)")
+{
+    Harness h(27362, true, "barrow");
+    auto& a = h.addBot("thane", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    const net::NetId boss = enterBossRoom(h, a);
+    CHECK(a.encounter()->name == "The Frost Wight");
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    // Below two thirds: four shards at the pillars.
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && countKnown(a, "ice_shard") >= 4; }));
+    // Kill one: it shatters where it fell (the Wight casts it there).
+    net::NetId shard = 0;
+    const u32 shardArch = ItemDatabase::hashId("ice_shard");
+    for (net::NetId id : a.knownCreatures())
+        if (a.archetypeOf(id) == shardArch) shard = id;
+    REQUIRE(shard != 0);
+    const glm::vec3 fell = h.server->combatantOf(shard)->position;
+    h.server->debugKill(shard, a.entityId());
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "shatter") >= 1; }));
+    const u32 shatter = ItemDatabase::hashId("shatter");
+    for (const auto& e : a.castEvents())
+        if (e.ability == shatter) CHECK(glm::length(glm::vec2(e.point.x - fell.x, e.point.z - fell.z)) < 1.5f);
+    // Below a third: enraged, and the floor freezes under the player.
+    bc = h.server->combatantOf(boss);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 3; }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "frozen_floor") >= 1; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Frozen Barrow cleared! You receive:"); }));
+}
+
+TEST_CASE("Dungeon loopback: the Forge Golem floods the floor with molten metal, then calls its sentinels (Stage 15 milestone 3)")
+{
+    Harness h(27363, true, "depths");
+    auto& a = h.addBot("delver", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    const net::NetId boss = enterBossRoom(h, a);
+    CHECK(a.encounter()->name == "The Forge Golem");
+    CHECK(castsOf(a, boss, "molten_floor") == 0);
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    // Below two thirds: molten pools under the player.
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && castsOf(a, boss, "molten_floor") >= 1; }));
+    // Below a third: enraged, two sentinels, and two pools a player.
+    bc = h.server->combatantOf(boss);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    const size_t before = castsOf(a, boss, "molten_floor");
+    REQUIRE(h.pumpUntil(4.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 3 && countKnown(a, "iron_sentinel") >= 2; }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return alive(h, a) && castsOf(a, boss, "molten_floor") >= before + 2; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Dwarven Depths cleared! You receive:"); }));
+}
