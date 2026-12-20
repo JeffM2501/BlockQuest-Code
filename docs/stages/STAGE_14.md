@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-9 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-10 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -162,7 +162,7 @@ deepest choice, and the tiers above it follow from the data.
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | done |
 | 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | done |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | done |
-| 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
+| 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | done |
 | 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | planned |
 | 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | planned |
 | 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | planned |
@@ -563,8 +563,8 @@ The rules are in [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#gear-sets).
 **Not in it:**
 - **Gear drops:** loot only carries stacks, so creatures drop seals and the Artificer makes the
   pieces.
-- **More level 20 creatures:** the Barrow King is the only one today. Milestone 10's tougher
-  creatures should drop seals too.
+- **More level 20 creatures:** the Barrow King was the only one. Milestone 10's creatures drop
+  seals too.
 - **Scripted bonuses:** the hook is there, but no shipped set uses one; milestone 11 adds them.
 - **Icons:** the seals reuse existing icons (eye-shield, crystal-ball, ankh, hood).
 
@@ -579,12 +579,53 @@ The rules are in [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#gear-sets).
   helm and boots for two seals, an ordinary ring still for a voucher; wearing both gives 6 armour
   on the server and in the client's stats.
 
+## Milestone 10: Levels 21-30
+
+The rules are in [AI_AND_NAVIGATION.md](../AI_AND_NAVIGATION.md#wandering-mobs).
+
+**Already there:** milestone 1 set the cap to 30 and the XP steps (1 770 to 3 840).
+
+**Code:**
+- **Biome mobs:** `min_distance` (metres from the world's centre) and, in cave lists,
+  `min_depth` (metres under the surface). Load errors for negatives and for `min_depth` on the
+  surface.
+- **The pick:** `pickBiomeMob` leaves out the entries the spot doesn't reach and picks by weight
+  among the rest. The spawner measures the spot's distance and, in caves, its depth.
+
+**Data:**
+- **Nine creatures** (`creatures.json`), cloned from the nearest existing ones and on their
+  curve: Rime Stalker (21) and Glacier Ogre (25) in the snow, Storm Archer (22) and Storm Reaver
+  (24) in the mountains, Tomb Guardian (23) and Dune Sorcerer (26) in the desert, from 600 m and
+  1 000 m out; Deep Troll (27), Deep Wight (28) and Bone Colossus (30) in every biome's caves,
+  from 24, 32 and 44 m deep.
+- **Storm Arrow** (`abilities/creatures.json`): 34 damage, so the archer keeps up (bandit
+  arrows do 9 at any level).
+- **Loot:** `remote_drops` and `deep_drops`, gold, gravesteel, gems and the four seals.
+
+**Not in it:**
+- **New models:** they reuse the wolf, humanoid, skeleton and ork models with new colours and
+  sizes. New looks are for the art agent.
+- **Level 29:** no creature is level 29; the Bone Colossus (30) is the toughest.
+- **Dungeons and bosses past 20** are Stage 15's.
+- **Balance:** the numbers follow the curve; milestone 12 duels them against each class.
+
+**Tests:**
+- **`test_wandering`:**
+  - The new keys and their errors, and the pick with and without remote and deep entries.
+  - The shipped cap and XP steps; the nine creatures' levels, loot with seals, places (600 m
+    or 24 m deep at least), and that they outclass the level 18 Mountain Reaver.
+  - Nothing above level 20 near the start or in shallow caves, and every cave list has the deep
+    ones.
+  - The spawn tests now check each wanderer fits its spot's distance and depth.
+
 ## Art for the art agent
 
 - A dagger model (each material), and the Rogue's starter look.
 - Ability effects reuse today's VFX where they fit (tinted); new ones only for Hide (a fade),
   Backstab and Smoke Bomb.
 - Icons for the new abilities and talents.
+- Looks for the level 21-30 creatures (milestone 10), which reuse today's models; and icons for
+  the four set seals (milestone 9).
 
 ## Open questions
 

@@ -288,8 +288,10 @@ after the gear and affix hooks, and `tooltip`.
   `level`, 20) takes the set's **seal** in place of the voucher; the piece carries the set's affix
   first and, from level 10, one more rolled affix. Only the set affix's slots can be made
   ("The Vigilant set has no piece for that slot"; below the level: "The Vigilant set needs level
-  20"). Seals drop from level 20 creatures: today the Barrow King (`barrow_king_spoils`, one in 14
-  per roll).
+  20"). Seals drop from level 20 and higher creatures: the Barrow King (`barrow_king_spoils`, one in
+  14 per roll for each) and, from milestone 10, the level 21-30 creatures (`remote_drops` and
+  `deep_drops`, one in 20 per roll for each;
+  [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#wandering-mobs)).
 - **Never otherwise:** the roller doesn't pick set affixes for ordinary pieces, runes can't name
   them (load error), and `applyAffix` refuses them.
 - **The tooltip** names the set, the pieces you wear, and each bonus, "(active)" when reached.

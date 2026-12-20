@@ -190,9 +190,28 @@ the plains entry's `mobs`):
 | `creature` | a creature id; content loading refuses npcs, dummies and unknown ids |
 | `weight` | the odds: its weight over the sum of the list's weights (default 1) |
 | `count` | how many spawn together, `n` or `[min, max]` (1–8, default 1) |
+| `min_distance` | Stage 14: only where the spot is at least this many metres from the world's centre (default 0) |
+| `min_depth` | Stage 14, `cave` only: only where the spot is at least this many metres under the surface (default 0) |
 
 With the plains table above, a surface spawn is a wolf pack 3 times in 5, bandits 1 in 5 and an
-archer 1 in 5.
+archer 1 in 5. Entries whose `min_distance` or `min_depth` the spot doesn't reach are left out,
+and the rest share the odds (`pickBiomeMob`).
+
+**Levels 21-30 (Stage 14 milestone 10).** The tougher creatures are only far out or deep down:
+
+| Where | Creature (level) | Needs |
+|---|---|---|
+| Snow | Rime Stalker (21), Glacier Ogre (25) | 600 m, 1 000 m |
+| Mountains | Storm Archer (22), Storm Reaver (24) | 600 m, 1 000 m |
+| Desert | Tomb Guardian (23), Dune Sorcerer (26) | 600 m, 1 000 m |
+| Every biome's caves | Deep Troll (27), Deep Wight (28), Bone Colossus (30) | 24 m, 32 m, 44 m deep |
+
+They follow the level 11-18 creatures' curve (melee: health 34 × level + 30, armour 3 × level +
+6, damage 2.3 × level + 4, 13 XP a level; archers about 0.72 of the health and 0.63 of the
+armour; casters 27 health and 3 ward a level, spell power 1.2 a level, 14 XP a level). The Bone
+Colossus has 1.2 × the health and XP. They drop `remote_drops` or `deep_drops`: gold, gravesteel,
+gems and the four [set seals](ITEMS_AND_CRAFTING.md#gear-sets). The Storm Archer shoots Storm
+Arrows (34 damage).
 
 **How they spawn.** Every few seconds (`interval`, randomised ±50 %) the server tries a spawn for
 each overworld player, if fewer than `per_player` × the biome's `density` wanderers are within

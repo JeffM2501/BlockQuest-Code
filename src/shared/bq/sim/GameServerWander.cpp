@@ -152,18 +152,12 @@ bool GameServer::spawnWanderersNear(const Player& p)
         const auto& biomes = m_generator->data().biomes;
         if (bi < 0 || static_cast<size_t>(bi) >= biomes.size()) return false;
         const BiomeDef& biome = biomes[static_cast<size_t>(bi)];
-        const auto& list = inCave ? biome.caveMobs : biome.surfaceMobs;
-        double total = 0.0;
-        for (const auto& m : list) total += static_cast<double>(m.weight);
-        if (total <= 0.0 || biome.mobDensity <= 0.0f) return false;
-        double roll = static_cast<double>(rollCount(0, 9999)) / 10000.0 * total;
-        const BiomeMob* pick = &list.back();
-        for (const auto& m : list)
-            if ((roll -= static_cast<double>(m.weight)) < 0.0)
-            {
-                pick = &m;
-                break;
-            }
+        // Stage 14: entries for remote or deep spots only where the spot is.
+        const float distance = std::sqrt(x * x + z * z);
+        const float depth = inCave ? world.source->surfaceHeight(ix, iz) - static_cast<float>(*y) : 0.0f;
+        if (biome.mobDensity <= 0.0f) return false;
+        const BiomeMob* pick = pickBiomeMob(inCave ? biome.caveMobs : biome.surfaceMobs, distance, depth, static_cast<double>(rollCount(0, 9999)) / 10000.0);
+        if (!pick) return false;
         const CreatureDef* def = m_content.combat.creature(pick->creature);
         if (!def) return false;
 

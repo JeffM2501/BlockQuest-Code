@@ -167,6 +167,23 @@ std::optional<GenParams> parseGenParams(std::string_view jsonText, std::string* 
     }
 }
 
+const BiomeMob* pickBiomeMob(const std::vector<BiomeMob>& list, float distance, float depth, double roll)
+{
+    double total = 0.0;
+    for (const auto& m : list)
+        if (m.fits(distance, depth)) total += static_cast<double>(m.weight);
+    if (total <= 0.0) return nullptr;
+    double left = std::clamp(roll, 0.0, 1.0) * total;
+    const BiomeMob* last = nullptr;
+    for (const auto& m : list)
+    {
+        if (!m.fits(distance, depth) || m.weight <= 0.0f) continue;
+        last = &m;
+        if ((left -= static_cast<double>(m.weight)) < 0.0) return &m;
+    }
+    return last; // a roll of 1
+}
+
 std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std::string* error)
 {
     auto j = nlohmann::json::parse(jsonText, nullptr, false);
@@ -274,7 +291,11 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
                                 if (c.is_array() && c.size() == 2) m.countMin = c[0].get<i32>(), m.countMax = c[1].get<i32>();
                                 else m.countMin = m.countMax = c.get<i32>();
                             }
+                            m.minDistance = e.value("min_distance", m.minDistance); // Stage 14
+                            m.minDepth = e.value("min_depth", m.minDepth);
                             if (m.creature.empty()) bad = std::string("mobs.") + key + ": an entry has no creature";
+                            else if (m.minDistance < 0.0f || m.minDepth < 0.0f) bad = std::string("mobs.") + key + ": " + m.creature + ": min_distance and min_depth must be >= 0";
+                            else if (m.minDepth > 0.0f && list == &d.surfaceMobs) bad = std::string("mobs.surface: ") + m.creature + ": min_depth is for the cave list";
                             else if (m.weight < 0.0f) bad = std::string("mobs.") + key + ": " + m.creature + ": weight must be >= 0";
                             else if (m.countMin < 1 || m.countMax < m.countMin || m.countMax > 8)
                                 bad = std::string("mobs.") + key + ": " + m.creature + ": count must be 1..8 (or [min, max])";
