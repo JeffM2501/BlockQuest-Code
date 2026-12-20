@@ -361,5 +361,6 @@ every request again.
   consumables. `--spawn-stations` puts a workbench, forge, runeforge, campfire and alchemy table
   just ahead of the player.
 - `--demo-gear`: every player joins wearing a full set in one of three material schemes (visual
-  QA, load testing appearance data).
+  QA, load testing appearance data). Stage 14: also a dagger, a bow and a staff in the bag, and four
+  of each set's seal for the Artificer.
 - `--no-hot-reload`: don't watch `assets:/scripts`.

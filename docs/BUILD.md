@@ -41,7 +41,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
-`--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped)
+`--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped, with a dagger, bow, staff and four of each set seal in the bag)
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
 `--no-skill-gates` (anyone gathers and crafts anything, whatever their skill levels; [SKILLS.md](SKILLS.md#requirements))
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests; with it, `--start-level N` works in Release too)

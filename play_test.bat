@@ -21,8 +21,11 @@ rem   (docs\stages\STAGE_12_PLAYTEST.md).
 rem Stage 13: a Broker stands past the Temple Priest (the market: list, search, buy). Towns have a
 rem   pawn shop, an alchemist, a wholesaler, a Broker, a Bazaar with stalls and a Consigner. Dev
 rem   commands: /market tick, /economy (docs\stages\STAGE_13_PLAYTEST.md).
+rem Stage 14: four classes (the Rogue is new), paths at 10, specialisations at 20, cap 30. P: Talents
+rem   tab; F3 Dev panel: Level 30, Reset class. "gear" adds a dagger, bow, staff and set seals for the
+rem   Artificer; the Guildmaster resets talents (docs\stages\STAGE_14_PLAYTEST.md).
 rem   play_test.bat          players join with the starter kit (materials, stations, runes)
-rem   play_test.bat gear     also join fully equipped
+rem   play_test.bat gear     also join fully equipped (and the Stage 14 weapons and seals)
 rem   play_test.bat fresh    empty inventory, gather everything yourself
 rem Close the client, then close the server window (or press Ctrl+C in it).
 setlocal

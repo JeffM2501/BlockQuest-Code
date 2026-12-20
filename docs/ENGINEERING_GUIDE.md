@@ -976,7 +976,7 @@ ranks of the rows below it add up to (row - 1) × `talent_row_points`).
 | `abilities` | `[{level = 1, ability}]` | | granted at that level |
 
 **Testing:**
-- Use the F3 Dev commands **+1 level**, **Level 10** and **Level 20**.
+- Use the F3 Dev commands **+1 level**, **Level 10**, **Level 20** and **Level 30**.
 - `play_test.bat`'s combat arena puts dummies near spawn. The sparring dummy hits back.
 
 ### 5.7 Other systems

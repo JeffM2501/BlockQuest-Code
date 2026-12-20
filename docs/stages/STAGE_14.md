@@ -11,7 +11,8 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-10 are done.
+> **Done** (2026-12-20). The plan was approved on 2026-12-18. Play test:
+> [STAGE_14_PLAYTEST.md](STAGE_14_PLAYTEST.md).
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -165,7 +166,7 @@ deepest choice, and the tiers above it follow from the data.
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | done |
 | 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | done |
 | 12 | Balance and scale: a test that duels each specialisation against a dummy at 10, 20 and 30 and reports damage, healing and threat; bots of all four classes; the load test with hidden players | done |
-| 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | planned |
+| 13 | Playtest and wrap-up (`STAGE_14_PLAYTEST.md`, docs) | done |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
 suite green, and a commit when the project owner asks.
@@ -703,6 +704,56 @@ The rules are in [CLASSES_AND_ABILITIES.md](../CLASSES_AND_ABILITIES.md#balance)
   - The quick Cleric sweep (damage, threat and healing, all growing from 10 to 20).
   - The full sweep (skipped).
   - Four combat bots take four classes, the Rogue hides and comes out to fight (ports 27357-27359).
+
+## Milestone 13: wrap-up
+
+**Play test:** [STAGE_14_PLAYTEST.md](STAGE_14_PLAYTEST.md) checks the Definition of Done by hand
+with new characters. It covers:
+- **Classes:** the class picker, the Rogue's kit, and Hide against players and creatures.
+- **Choices:** paths and talents at 10, specialisations at 20 and the cap at 30.
+- **Shared kits:** the Ranger from the Fighter and the Rogue, and the Divine Paladin.
+- **Talents:** a Mage's second school, and resets at the Guildmaster.
+- **Combat:** DoT resist, gear sets from the Artificer, the level 21-30 creatures and keystones.
+- **Saves** and **the Editor's Classes tab.**
+
+**Wire and save versions:**
+- **Protocol:** v21 covers the stage, as planned. It is now v22, from another agent's lootable
+  corpses.
+- **Schema:** v17 (`characters.talents`), as planned.
+- **Old saves:** a Stage 13 save loads, with its specialisation cleared and the path choice open
+  (`test_classes`).
+
+**Found while wrapping up:**
+- **No way to level 30 quickly.** The Dev panel stopped at **Level 20**. It now has **Level 30**.
+- **No class's weapon or seals at spawn.** The Rogue needs a dagger, the Archer a bow and the Mage
+  a staff. Set pieces need seals from level 20 creatures, one in 14 per roll.
+  - `--demo-gear` (`play_test.bat gear`) now also puts a dagger, a bow and a staff in the bag,
+    and four of each set's seal.
+
+**`play_test.bat`:** its notes name Level 30, the gear kit's additions and this play test.
+
+**The open questions keep the proposed answers**, which the data can change:
+- **Defenders of the Wilds** is both the Healer's House of Nature and the Rogue's Guild.
+- **Talent points:** one a level from 10.
+- **Hidden in PvP:** players outside the party see a hidden player within 8 m.
+- **Resets:** 5 / 20 / 40 gold × level, doubling within a day.
+
+## Notes for Stage 15
+
+**Stage 15: Content** (mounts, fishing, more dungeons, world bosses and group loot); Online
+Readiness is Stage 16. Left from this stage:
+- **Art:** listed under [Art for the art agent](#art-for-the-art-agent): the dagger model, the
+  Rogue's look, effects for Hide, Backstab and Smoke Bomb, ability and talent icons, the level
+  21-30 creatures' looks and the seals' icons.
+- **Keystones:** four trees have one (milestone 11); the others' row 5 is stats.
+- **Dual wielding:** two daggers need an off-hand weapon rule (milestone 3).
+- **Group balance:** tanks against several players, healing others and AoE against crowds aren't
+  measured; `test_balance` is one player against one dummy (milestone 12).
+- **Content past 20:** the level 21-30 creatures are wanderers only. Dungeons and bosses for them
+  are Stage 15's.
+- **A stamp check fails:** since the asset commit "lava", `crypt_entrance.stamp.json` uses marker
+  types the Editor's stamp check refuses (`test_edit_stamp`, "every shipped stamp opens"). It
+  isn't this stage's: the stamp's owner should fix the data or the check.
 
 ## Art for the art agent
 

@@ -216,6 +216,11 @@ void GameServer::initPlayerItems(Player& p)
         inv.set(kEquipBase + 5, gear("boots", {{"soles", "boot_soles", "leather"}}, {"swift"}));
         inv.set(kEquipBase + 6, gear("ring", {{"band", "band", metal}, {"gem", "gem_setting", gem}}));
         inv.set(kEquipBase + 8, gear("amulet", {{"chain", "chain", metal}, {"pendant", "pendant", gem}}, k == 2 ? std::vector<std::string>{"glowing"} : std::vector<std::string>{}));
+        // Stage 14: every class's weapon in the bag, and four of each set's seal (a 4-piece set from the Artificer).
+        inv.addGear(gear("dagger", {{"blade", "dagger_blade", metal}, {"hilt", "hilt", "oak"}}));
+        inv.addGear(gear("bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}}));
+        inv.addGear(gear("staff", {{"shaft", "staff_shaft", "oak"}}));
+        for (const char* seal : {"vigilant_seal", "magus_seal", "devout_seal", "shadow_seal"}) inv.add({seal, {}, 4}, m_content.items);
     }
     p.statsDirty = true;
     p.inventorySent = false;
