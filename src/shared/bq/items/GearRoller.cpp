@@ -190,6 +190,7 @@ std::optional<GearInstance> rollGear(const ItemDatabase& db, const GearRoll& rol
     for (const auto& a : db.affixes())
     {
         if (db.setOfAffix(a.id)) continue; // Stage 14: set affixes come only with their set
+        if (a.heroic) continue;            // Stage 15: Heroic affixes come only from their runes
         if (!a.slots.empty() && std::find(a.slots.begin(), a.slots.end(), roll.slot) == a.slots.end()) continue;
         const bool hit = std::any_of(focus.begin(), focus.end(), [&](GearFocus f)
         { return affixTouches(a, f); });

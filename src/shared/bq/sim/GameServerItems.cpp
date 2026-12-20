@@ -592,6 +592,12 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
+        case net::ActionKind::PortalMode: // Stage 15 (docs/DUNGEONS.md#heroic)
+        {
+            std::string why;
+            if (!choosePortalMode(p, a.intAt(0) != 0, &why)) return fail(a, why);
+            return {a.requestId, true, {}};
+        }
         case net::ActionKind::LeaveInstance:
             if (realmOf(p).overworld()) return {a.requestId, false, "You're not in a dungeon"};
             leaveInstance(p);

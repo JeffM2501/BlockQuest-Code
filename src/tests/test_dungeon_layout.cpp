@@ -5,6 +5,8 @@
 
 #include "bq/game/GameContent.h"
 #include "bq/nav/NavGrid.h"
+#include "bq/persist/CharacterStore.h"
+#include "bq/persist/Database.h"
 #include "bq/sim/ServerWorld.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/worldgen/Dungeon.h"
@@ -391,4 +393,51 @@ TEST_CASE("dungeon: the Frozen Barrow and the Dwarven Depths: data, rooms and ov
         }
         CHECK(found > 0);
     }
+}
+
+TEST_CASE("dungeon: Heroic rewards, runes and the lockout save (Stage 15 milestone 4)")
+{
+    const auto& c = content();
+    for (const auto& d : c.dungeons.dungeons())
+    {
+        CAPTURE(d.id);
+        REQUIRE(d.heroicRewards.size() == 2);
+        // The second table is the boss's Heroic rune, whose affix the gear roller never picks.
+        const LootTable* rune = c.items.lootTable(d.heroicRewards[1]);
+        REQUIRE(rune);
+        REQUIRE(rune->entries.size() == 1);
+        const StackItemDef* item = c.items.item(rune->entries[0].item);
+        REQUIRE(item);
+        const AffixDef* affix = c.items.affix(item->affix);
+        REQUIRE(affix);
+        CHECK(affix->heroic);
+    }
+    // A Heroic reward that names no table is refused.
+    std::vector<std::string> errors;
+    std::string text = R"({ "dungeons": [ { "id": "x", "name": "X", "level": 6, "rooms": { "min": 7, "max": 9 }, "boss": "bone_warden",
+        "pool": {}, "heroic_rewards": ["no_such_table"] } ] })";
+    DungeonDatabase bad;
+    bad.parse(text, "x.json", errors);
+    REQUIRE(bad.find("x"));
+    CHECK(bad.find("x")->heroicRewards == std::vector<std::string>{"no_such_table"});
+
+    // The save: heroic_lockouts (schema v18).
+    persist::Database pdb;
+    REQUIRE(pdb.open(":memory:"));
+    REQUIRE(persist::store::migrate(pdb));
+    CHECK(persist::kGameSchemaVersion >= 18);
+    REQUIRE(persist::store::upsertAccount(pdb, {"hero", "Hero", "", "", 0, 0}));
+    persist::CharacterRecord rec;
+    rec.heroicLockouts = {{"barrow", 20807}, {"crypt", 20806}};
+    const persist::store::SaveRow row{"hero", rec, false};
+    REQUIRE(persist::store::saveCharacters(pdb, std::span(&row, 1)));
+    auto back = persist::store::loadCharacter(pdb, "hero");
+    REQUIRE(back);
+    CHECK(back->heroicLockouts == rec.heroicLockouts);
+    rec.heroicLockouts = {{"depths", 20808}}; // a later save replaces them
+    const persist::store::SaveRow row2{"hero", rec, false};
+    REQUIRE(persist::store::saveCharacters(pdb, std::span(&row2, 1)));
+    back = persist::store::loadCharacter(pdb, "hero");
+    REQUIRE(back);
+    CHECK(back->heroicLockouts == rec.heroicLockouts);
 }

@@ -19,6 +19,8 @@
 
 #include <algorithm>
 #include <cmath>
+#include <ctime>
+#include <format>
 
 namespace bq::sim
 {
@@ -34,6 +36,9 @@ float flatDistance(const glm::vec3& a, const glm::vec3& b)
     const float dx = a.x - b.x, dz = a.z - b.z;
     return std::sqrt(dx * dx + dz * dz);
 }
+
+// Heroic lockouts are by UTC day (docs/DUNGEONS.md#heroic).
+i64 heroicToday() { return static_cast<i64>(std::time(nullptr)) / 86400; }
 
 } // namespace
 
@@ -92,7 +97,7 @@ void GameServer::dungeonHook(const Realm& r, const char* hook, const std::map<st
 
 // ---- realms -----------------------------------------------------------------------------------
 
-u32 GameServer::createInstance(const DungeonDef& def)
+u32 GameServer::createInstance(const DungeonDef& def, bool heroic)
 {
     size_t instances = 0;
     for (const auto& [_, r] : m_realms) instances += r->overworld() ? 0 : 1;
@@ -113,8 +118,9 @@ u32 GameServer::createInstance(const DungeonDef& def)
     r.dungeonGen = g;
     r.createdAt = m_now;
     r.spawn = g->layout().spawn;
+    r.heroic = heroic;
     populateInstance(r);
-    BQ_LOG_INFO("server", "dungeon {} instance {} (seed {}, {} rooms, {} spawners)", def.id, id, seed, g->layout().rooms.size(), r.spawners.size());
+    BQ_LOG_INFO("server", "dungeon {}{} instance {} (seed {}, {} rooms, {} spawners)", def.id, heroic ? " (Heroic)" : "", id, seed, g->layout().rooms.size(), r.spawners.size());
     return id;
 }
 
@@ -187,7 +193,7 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     rc.dungeonId = to.dungeonId;
     rc.seed = to.overworld() ? m_generator->seed() : to.seed;
     rc.spawn = pos;
-    rc.name = to.dungeon ? to.dungeon->name : std::string();
+    rc.name = to.dungeon ? to.dungeon->name + (to.heroic ? " (Heroic)" : "") : std::string();
     const net::Packet pk = net::encode(rc);
     m_host.send(p.clientId, net::Channel::Control, pk, true);
     m_host.send(p.clientId, net::Channel::Stream, pk, true);
@@ -327,6 +333,8 @@ void GameServer::tickPortals(double now)
             m.countdown = static_cast<f32>(std::max(0.0, g->launchAt - now));
             m.members = static_cast<u8>(std::min<size_t>(g->members.size(), 255));
             m.maxMembers = static_cast<u8>(def ? def->maxPlayers : 5);
+            m.heroic = g->heroic;
+            m.canHeroic = heroicReady(*g) && mayChoosePortalMode(p, *g);
         }
         m_host.send(p.clientId, net::Channel::Control, net::encode(m), true);
     };
@@ -383,7 +391,7 @@ void GameServer::tickPortals(double now)
                 u32 target = 0;
                 for (const auto& [_, o] : m_players)
                     if (o.party == party->id && o.realm != kOverworld && realm(o.realm).dungeonId == portal.dungeonId &&
-                        playersInRealm(o.realm).size() < cap)
+                        playersInRealm(o.realm).size() < cap && (!realm(o.realm).heroic || c->level >= kHeroicLevel))
                         target = o.realm;
                 if (target)
                 {
@@ -394,12 +402,14 @@ void GameServer::tickPortals(double now)
                 }
             }
             // Join the group your party is in, else any open group, else start one.
+            // Heroic groups take only level 30s (Stage 15).
             PortalGroup* g = nullptr;
+            const bool thirty = c->level >= kHeroicLevel;
             for (auto& og : m_portalGroups)
-                if (og.portal == i && og.members.size() < cap && std::any_of(og.members.begin(), og.members.end(), inParty)) g = &og;
+                if (og.portal == i && og.members.size() < cap && (!og.heroic || thirty) && std::any_of(og.members.begin(), og.members.end(), inParty)) g = &og;
             if (!g)
                 for (auto& og : m_portalGroups)
-                    if (og.portal == i && og.members.size() < cap && !party) g = &og;
+                    if (og.portal == i && og.members.size() < cap && (!og.heroic || thirty) && !party) g = &og;
             if (!g)
             {
                 m_portalGroups.push_back({i, {}, now + m_cfg.portalWindow, 0.0});
@@ -415,6 +425,7 @@ void GameServer::tickPortals(double now)
                     if (oid == clientId || o.party != party->id || o.realm != kOverworld || g->members.size() >= cap) continue;
                     const Combatant* oc = combatantOf(o.id);
                     if (!oc || !oc->alive() || flatDistance(o.sim.state.position, portal.zone.centre()) > kPartyPortalPull) continue;
+                    if (g->heroic && oc->level < kHeroicLevel) continue; // Stage 15
                     bool already = false;
                     for (auto& og : m_portalGroups) already |= std::find(og.members.begin(), og.members.end(), oid) != og.members.end();
                     if (already) continue;
@@ -443,7 +454,7 @@ void GameServer::tickPortals(double now)
             continue;
         }
         const DungeonDef* def = m_content.dungeons.find(m_portals[g.portal].dungeonId);
-        const u32 inst = def ? createInstance(*def) : 0;
+        const u32 inst = def ? createInstance(*def, g.heroic && heroicReady(g)) : 0;
         for (u32 id : g.members)
         {
             Player* p = playerAt(id);
@@ -454,6 +465,72 @@ void GameServer::tickPortals(double now)
         }
         it = m_portalGroups.erase(it);
     }
+}
+
+// ---- Heroic (Stage 15 milestone 4; docs/DUNGEONS.md#heroic) -----------------------------------
+
+GameServer::PortalGroup* GameServer::portalGroupOf(u32 clientId)
+{
+    for (auto& g : m_portalGroups)
+        if (std::find(g.members.begin(), g.members.end(), clientId) != g.members.end()) return &g;
+    return nullptr;
+}
+
+bool GameServer::heroicReady(const PortalGroup& g)
+{
+    for (u32 id : g.members)
+    {
+        const auto it = m_players.find(id);
+        const Combatant* c = it == m_players.end() ? nullptr : combatantOf(it->second.id);
+        if (!c || c->level < kHeroicLevel) return false;
+    }
+    return !g.members.empty();
+}
+
+// A party's leader chooses for it; a group with no party in it lets anyone choose.
+bool GameServer::mayChoosePortalMode(const Player& p, const PortalGroup& g)
+{
+    if (!p.party) return true;
+    const Party* party = partyOf(p);
+    if (!party || party->leader == p.account) return true;
+    for (u32 id : g.members)
+        if (const auto it = m_players.find(id); it != m_players.end() && &it->second != &p && it->second.party == p.party) return false;
+    return true;
+}
+
+bool GameServer::choosePortalMode(Player& p, bool heroic, std::string* why)
+{
+    PortalGroup* g = portalGroupOf(p.clientId);
+    if (!g)
+    {
+        *why = "Step into a dungeon's waiting room first";
+        return false;
+    }
+    if (!mayChoosePortalMode(p, *g))
+    {
+        *why = "Your party's leader chooses";
+        return false;
+    }
+    if (heroic)
+        for (u32 id : g->members)
+        {
+            const auto it = m_players.find(id);
+            const Combatant* c = it == m_players.end() ? nullptr : combatantOf(it->second.id);
+            if (!c || c->level < kHeroicLevel)
+            {
+                *why = std::format("Heroic is for level {} only ({} is level {})", kHeroicLevel, it == m_players.end() ? std::string("someone") : it->second.name, c ? c->level : 0);
+                return false;
+            }
+        }
+    if (g->heroic == heroic) return true;
+    g->heroic = heroic;
+    g->nextUpdate = 0.0;
+    const DungeonDef* def = m_content.dungeons.find(m_portals[g->portal].dungeonId);
+    const std::string dname = def ? def->name : m_portals[g->portal].dungeonId;
+    for (u32 id : g->members)
+        if (auto it = m_players.find(id); it != m_players.end())
+            systemChat(it->second, p.name + (heroic ? " chose Heroic: " : " chose normal: ") + dname);
+    return true;
 }
 
 // ---- per tick ---------------------------------------------------------------------------------
@@ -675,18 +752,37 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
     m_events.emit(GameEvent::OnBossDefeated, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}, {"boss", static_cast<double>(victim)}});
     m_events.emit(GameEvent::OnDungeonCleared, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}});
     dungeonHook(r, "onCleared", {});
+    const std::string name = r.dungeon->name + (r.heroic ? " (Heroic)" : "");
     for (net::NetId pid : playersInRealm(r.id))
     {
         Player* p = playerByEntity(pid);
         if (!p) continue;
         std::string got;
-        for (const auto& tableId : r.dungeon->rewards)
-            if (const LootTable* t = m_content.items.lootTable(tableId))
+        auto roll = [&](const std::vector<std::string>& tables)
+        {
+            for (const auto& tableId : tables)
+                if (const LootTable* t = m_content.items.lootTable(tableId))
+                {
+                    const std::string g = rollLootInto(*p, *t);
+                    if (!g.empty()) got += (got.empty() ? "" : ", ") + g;
+                }
+        };
+        roll(r.dungeon->rewards);
+        // Stage 15: Heroic rewards once a day per character per dungeon (heroic_lockouts).
+        bool locked = false;
+        if (r.heroic)
+        {
+            i64& day = p->heroicDays[r.dungeonId];
+            locked = day == heroicToday();
+            if (!locked)
             {
-                const std::string g = rollLootInto(*p, *t);
-                if (!g.empty()) got += (got.empty() ? "" : ", ") + g;
+                day = heroicToday();
+                p->saveDirty = true;
+                roll(r.dungeon->heroicRewards);
             }
-        message(*p, r.dungeon->name + " cleared! You receive: " + (got.empty() ? std::string("nothing (bag full?)") : got));
+        }
+        message(*p, name + " cleared! You receive: " + (got.empty() ? std::string("nothing (bag full?)") : got));
+        if (locked) message(*p, "You've had " + r.dungeon->name + "'s Heroic rewards today. They return at midnight UTC.");
     }
 }
 

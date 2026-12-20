@@ -53,6 +53,7 @@ void GameServer::creatureHook(const Combatant& c, const Creature& cr, const char
     if (!m_scripts || cr.def->script.empty() || !m_scripts->hasHook(cr.def->script, hook)) return;
     script::ScriptTable ctx{{"creature", static_cast<double>(c.id)}, {"id", cr.def->id}, {"phase", static_cast<double>(cr.phase)},
         {"health", c.vitals.maxHealth > 0.0 ? c.vitals.health / c.vitals.maxHealth : 0.0}};
+    if (const auto it = m_realms.find(cr.instance); it != m_realms.end()) ctx["heroic"] = it->second->heroic; // Stage 15
     for (const auto& [k, v] : args) ctx[k] = v;
     std::map<std::string, double> out;
     m_scripts->callHook(cr.def->script, hook, ctx, out);

@@ -147,11 +147,11 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   The server announces an achievement to your party.
 
 **Versions:**
-- **Protocol v23:** loot modes and the box, raids, ready checks, markers, mounts, fishing and
+- **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box, raids, ready checks, markers, mounts, fishing and
   achievements.
 - **Schema:**
-  - **v18:** `character_achievements` (id, progress, completed at) and `characters.title`.
-  - **v19:** `heroic_lockouts` (character, dungeon, day).
+  - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
+  - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
   - Rare and world boss timers are in memory: a restart rolls them again.
 
 ## Milestones
@@ -161,14 +161,14 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 1 | Dungeons in the world: the checks that tie a dungeon to its boss, creatures' levels, rewards and entrances; its level on the world map and in the countdown; waiting rooms for every dungeon in play tests; tests that every dungeon assembles and can be cleared | done |
 | 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | done |
 | 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | done |
-| 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v19) | planned |
+| 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v18, protocol v23) | done |
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | planned |
-| 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v23) | planned |
+| 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | planned |
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | planned |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
-| 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v18) | planned |
+| 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v19) | planned |
 | 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | planned |
 | 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | planned |
 | 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
@@ -295,6 +295,43 @@ level 18 dungeon's boss may be 18-23.
   - Both keep the level 1 test player at full health, so the boss keeps a target.
 - **`test_stamps`:** every overworld place still appears within 1 km of spawn, except the Barrow's
   entrance. Snow and mountains start 1.4 km out in that world, so it is checked within 2 km.
+
+## Milestone 4: Heroic
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#heroic).
+
+**Code:**
+- **Choosing it:** action `PortalMode` and `PortalGroup`'s flags (protocol v23). The waiting
+  room's Heroic button, for a group of level 30s, chosen by a party's leader.
+- **Groups:** a Heroic group takes only 30s.
+- **Creatures:** an instance's creatures are raised to 30 with more health (`spawnCreatureAt`).
+- **Boss hooks:** they get `ctx.heroic`.
+- **Rewards:** `heroic_rewards` once a day per character per dungeon, saved in `heroic_lockouts`
+  (schema v18).
+- **Affixes:** an affix with `heroic` is never rolled.
+
+**Data (assets):**
+- **Rewards:** each dungeon's `heroic_rewards`, eight loot tables.
+- **Runes:** four Heroic runes and their affixes.
+- **Bosses:** the four boss scripts' Heroic mechanic.
+
+**Changed from the plan:**
+- **Versions:** Heroic is schema v18 and protocol v23. The plan had v19, with achievements at v18;
+  now achievements take v19, and group loot takes the next protocol version.
+- **Normal rewards:** a Heroic clear gives them every time, and the Heroic tables once a day.
+- **The Heroic item:** each boss's is a rune (its own affix) and drops every time, within the
+  daily lockout.
+
+**Tests:**
+- **`test_dungeon_loopback`, Heroic (port 27364):**
+  - Refused outside a waiting room, and below level 30.
+  - A normal run's creatures stay at their own levels.
+  - At 30, every creature is 30, and the Wight's health is scaled.
+  - Frozen Floor comes in phase 2.
+  - The clear gives the rune.
+  - A second Heroic clear the same day gives the normal rewards only.
+- **`test_dungeon_layout`:** every dungeon's Heroic tables, its rune's affix marked `heroic`, and
+  `heroic_lockouts` saved and loaded.
 
 ## Art for the art agent
 

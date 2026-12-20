@@ -551,10 +551,19 @@ namespace
 {
 
 // Into the dev waiting room at kPortal, then just inside the boss room's door; returns the boss.
-net::NetId enterBossRoom(Harness& h, sim::BotClient& a)
+net::NetId enterBossRoom(Harness& h, sim::BotClient& a, bool heroic = false)
 {
     h.settle(1.5);
     a.setGoal(kPortal);
+    if (heroic) // Stage 15: choose Heroic as soon as the waiting room counts us
+    {
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return a.portalGroup() && a.portalGroup()->canHeroic; }));
+        const u32 req = a.sendAction(net::ActionKind::PortalMode, {1});
+        REQUIRE(h.pumpUntil(2.0, [&]
+        { return a.result(req).has_value(); }));
+        REQUIRE_MESSAGE(a.result(req)->ok, a.result(req)->message);
+    }
     REQUIRE(h.pumpUntil(10.0, [&]
     { return a.realm() != 0; }));
     a.setGoal(std::nullopt);
@@ -671,4 +680,75 @@ TEST_CASE("Dungeon loopback: the Forge Golem floods the floor with molten metal,
     h.server->debugKill(boss, a.entityId());
     REQUIRE(h.pumpUntil(5.0, [&]
     { return sawMessage(a, "The Dwarven Depths cleared! You receive:"); }));
+}
+
+TEST_CASE("Dungeon loopback: Heroic: level 30 only, creatures raised to 30, the boss's extra mechanic, rewards once a day (Stage 15 milestone 4)")
+{
+    Harness h(27364, true, "barrow");
+    auto& a = h.addBot("valka", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    auto act = [&](net::ActionKind k, std::vector<i32> ints, std::vector<std::string> strs = {}) -> net::ActionResult
+    {
+        const u32 req = a.sendAction(k, std::move(ints), std::move(strs));
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return a.result(req).has_value(); }));
+        return *a.result(req);
+    };
+    // Only in a waiting room, and only for level 30s.
+    auto r = act(net::ActionKind::PortalMode, {1});
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("waiting room") != std::string::npos);
+    h.settle(1.0);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.portalGroup().has_value(); }));
+    CHECK_FALSE(a.portalGroup()->canHeroic);
+    r = act(net::ActionKind::PortalMode, {1});
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("level 30") != std::string::npos);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    for (net::NetId id : h.server->creatures()) // a normal run: creatures at their own levels
+        if (const auto* c = h.server->combatantOf(id); c && c->realm == a.realm()) CHECK(c->level < 30);
+    CHECK(act(net::ActionKind::LeaveInstance, {}).ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.realm() == 0; }));
+    REQUIRE(act(net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
+    REQUIRE(act(net::ActionKind::SetLevel, {30}).ok);
+
+    // Heroic: every creature at 30, the Wight with more health; it freezes the floor from phase 2.
+    net::NetId boss = enterBossRoom(h, a, true);
+    size_t creatures = 0;
+    for (net::NetId id : h.server->creatures())
+        if (const auto* c = h.server->combatantOf(id); c && c->realm == a.realm())
+        {
+            ++creatures;
+            CHECK(c->level == 30);
+        }
+    CHECK(creatures > 4);
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    CHECK(bc->vitals.maxHealth == doctest::Approx(4400.0 * 30.0 / 21.0 * 1.5).epsilon(0.01));
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return alive(h, a) && a.encounter()->phase == 2 && castsOf(a, boss, "frozen_floor") >= 1; }));
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "The Frozen Barrow (Heroic) cleared! You receive:"); }));
+    h.settle(0.5);
+    CHECK(a.inventory().count("rune_rimebound") == 1);
+    CHECK_FALSE(sawMessage(a, "Heroic rewards today"));
+
+    // Again the same day: the normal rewards, not the Heroic ones.
+    CHECK(act(net::ActionKind::LeaveInstance, {}).ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.realm() == 0; }));
+    boss = enterBossRoom(h, a, true);
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return sawMessage(a, "You've had The Frozen Barrow's Heroic rewards today"); }));
+    h.settle(0.5);
+    CHECK(a.inventory().count("rune_rimebound") == 1);
 }

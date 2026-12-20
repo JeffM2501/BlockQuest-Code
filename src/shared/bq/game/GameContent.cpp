@@ -43,6 +43,8 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
             return what + std::format("the boss is level {}; a level {} dungeon's boss must be {} to {}", boss->level, d.level, d.level, d.level + kDungeonBossAbove);
         for (const auto& t : d.rewards)
             if (!content.items.lootTable(t)) return what + "reward '" + t + "' names no loot table";
+        for (const auto& t : d.heroicRewards)
+            if (!content.items.lootTable(t)) return what + "Heroic reward '" + t + "' names no loot table";
         if (vfs && !d.script.empty() && !vfs->exists(d.script)) return what + "script '" + d.script + "' not found";
         bool bossSpawned = false;
         for (const auto& [role, rooms] : d.pool)

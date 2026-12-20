@@ -252,6 +252,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::LootTake: return "loot_take";
         case ActionKind::LootAll: return "loot_all";
         case ActionKind::LootClose: return "loot_close";
+        case ActionKind::PortalMode: return "portal_mode";
     }
     return "unknown";
 }

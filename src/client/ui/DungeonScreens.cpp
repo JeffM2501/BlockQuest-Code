@@ -14,8 +14,15 @@ namespace bq::client
 void ClientApp::bindDungeonUi()
 {
     if (ui::Node* r = m_ui.screen("dungeon"))
+    {
         if (ui::Node* b = r->find("dg.leave")) b->onClick = [this]
         { sendAction(net::ActionKind::LeaveInstance); };
+        // Stage 15: Heroic or normal, for a group of level 30s (docs/DUNGEONS.md#heroic).
+        if (ui::Node* b = r->find("dg.portal.heroic")) b->onClick = [this]
+        {
+            if (m_game.portal) sendAction(net::ActionKind::PortalMode, {m_game.portal->heroic ? 0 : 1});
+        };
+    }
 }
 
 void ClientApp::updateDungeonUi(const FrameView&, double t)
@@ -40,10 +47,17 @@ void ClientApp::updateDungeonUi(const FrameView&, double t)
         set("dg.portal.text", [&](ui::Node& n)
         {
             const DungeonDef* d = m_content.dungeons.find(g.portal->dungeonId); // Stage 15: name its level
-            const std::string level = d ? std::format(" (level {})", d->level) : std::string();
+            const std::string level = g.portal->heroic ? std::string(" (Heroic, level 30)") : d ? std::format(" (level {})", d->level) :
+                                                                                                  std::string();
             n.text = g.portal->exiting() ? std::format("Leaving {} in {}...   (step out of the exit area to stay)", g.portal->name, secs) : std::format("Entering {}{} in {}...   {} / {} in the waiting room (others can still step in)", g.portal->name, level, secs, g.portal->members, g.portal->maxMembers);
         });
     }
+    set("dg.portal.heroic", [&](ui::Node& n)
+    {
+        n.visible = g.portal && !g.portal->exiting() && (g.portal->canHeroic || g.portal->heroic);
+        n.enabled = g.portal && g.portal->canHeroic;
+        n.text = g.portal && g.portal->heroic ? "Normal" : "Heroic";
+    });
     set("dg.banner", [&](ui::Node& n)
     {
         n.visible = g.inDungeon && now < g.realmBanner;

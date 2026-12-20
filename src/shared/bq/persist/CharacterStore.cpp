@@ -236,6 +236,15 @@ CREATE INDEX IF NOT EXISTS bazaar_stalls_renter ON bazaar_stalls(renter);
 constexpr const char* kSchemaV17 = R"SQL(
 ALTER TABLE characters ADD COLUMN talents TEXT NOT NULL DEFAULT '';
 )SQL";
+// Stage 15: Heroic dungeon rewards taken, by UTC day (docs/DUNGEONS.md#heroic).
+constexpr const char* kSchemaV18 = R"SQL(
+CREATE TABLE IF NOT EXISTS heroic_lockouts (
+    account TEXT NOT NULL,
+    dungeon TEXT NOT NULL,
+    day     INTEGER NOT NULL,
+    PRIMARY KEY (account, dungeon)
+);
+)SQL";
 constexpr const char* kSchemaV13Members = R"SQL(
 ALTER TABLE company_members ADD COLUMN out_day INTEGER NOT NULL DEFAULT 0;
 ALTER TABLE company_members ADD COLUMN gold_out INTEGER NOT NULL DEFAULT 0;
@@ -478,6 +487,7 @@ bool migrate(Database& db)
             if (cols.getText(1) == "talents") has = true;
         if (!has && !db.exec(kSchemaV17)) return false;
     }
+    if (v < 18 && !db.exec(kSchemaV18)) return false; // Stage 15: Heroic lockouts
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -583,6 +593,9 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     auto ig = db.prepare("SELECT ignored FROM ignores WHERE account = ?1 ORDER BY seq;");
     ig.bind(1, accountKey);
     while (ig.step()) c.ignores.push_back(ig.getText(0));
+    auto hl = db.prepare("SELECT dungeon, day FROM heroic_lockouts WHERE account = ?1 ORDER BY dungeon;");
+    hl.bind(1, accountKey);
+    while (hl.step()) c.heroicLockouts.emplace_back(hl.getText(0), hl.getInt(1));
     return c;
 }
 
@@ -608,6 +621,8 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     auto addRep = db.prepare("INSERT OR REPLACE INTO character_reputation (account, faction, standing) VALUES (?1, ?2, ?3);");
     auto clearFriends = db.prepare("DELETE FROM friends WHERE account = ?1;");
     auto addFriend = db.prepare("INSERT OR IGNORE INTO friends (account, friend, seq) VALUES (?1, ?2, ?3);");
+    auto clearHeroic = db.prepare("DELETE FROM heroic_lockouts WHERE account = ?1;");
+    auto addHeroic = db.prepare("INSERT OR REPLACE INTO heroic_lockouts (account, dungeon, day) VALUES (?1, ?2, ?3);");
     auto clearIgnores = db.prepare("DELETE FROM ignores WHERE account = ?1;");
     auto addIgnore = db.prepare("INSERT OR IGNORE INTO ignores (account, ignored, seq) VALUES (?1, ?2, ?3);");
     auto add = db.prepare(
@@ -674,6 +689,15 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             addIgnore.reset();
             addIgnore.bind(1, key).bind(2, c.ignores[i]).bind(3, static_cast<i64>(i));
             if (!addIgnore.run()) return false;
+        }
+        clearHeroic.reset();
+        clearHeroic.bind(1, key);
+        if (!clearHeroic.run()) return false;
+        for (const auto& [dungeon, day] : c.heroicLockouts)
+        {
+            addHeroic.reset();
+            addHeroic.bind(1, key).bind(2, dungeon).bind(3, day);
+            if (!addHeroic.run()) return false;
         }
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();

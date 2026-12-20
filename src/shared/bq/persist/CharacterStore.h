@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 17; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents
+inline constexpr int kGameSchemaVersion = 18; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts
 
 struct AccountRecord
 {
@@ -55,6 +55,7 @@ struct CharacterRecord
     std::vector<std::pair<std::string, i32>> reputation; // v7: character_reputation (faction id, standing != 0)
     std::vector<std::string> friends;                    // v8: friends (folded account names, in the order added)
     std::vector<std::string> ignores;                    // v8: ignores (folded account names, in the order added)
+    std::vector<std::pair<std::string, i64>> heroicLockouts; // v18: heroic_lockouts (dungeon id, unix day its Heroic rewards were taken)
     // Non-empty slots by ref: bag, equipment, and the bank (kBankBase + index, same table).
     std::vector<std::pair<int, SlotContent>> inventory;
 };

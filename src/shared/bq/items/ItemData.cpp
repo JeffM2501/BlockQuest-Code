@@ -379,6 +379,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             if (a.contains("glow")) d.glow = color(a, "glow", 0xFFFFFFFF);
             d.script = a.value("script", std::string());
             for (const auto& f : a.value("focus", json::array())) d.focus.push_back(f.get<std::string>());
+            d.heroic = a.value("heroic", false);
             for (const auto& s : a.value("slots", json::array()))
             {
                 auto slot = equipSlotFromString(s.get<std::string>());

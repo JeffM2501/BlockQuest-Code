@@ -108,7 +108,7 @@ refuses to load unless:
   A `mob_spawn` in one of its boss rooms has a spawn table with the boss in it.
 - **Creatures:** every other creature its rooms can spawn is from 2 below its level to 3 above.
   The Crypt (6) spawns 6 and 7, and the Bone Warden is 10.
-- **Rewards and script:** `rewards` are loot tables, and `script` is there.
+- **Rewards and script:** `rewards` and `heroic_rewards` are loot tables, and `script` is there.
 - **Entrances:** an overworld stamp (with a placement weight) has a `dungeon_entry` zone tagged
   with its id. Every `dungeon_entry` zone names a dungeon.
 
@@ -282,6 +282,47 @@ Level 27, 5 600 health.
 **Rewards:** `forge_golem_spoils` (steel, gravesteel, rubies, runes, 200-320 gold); the vault's
 chests roll `depths_chest`.
 
+## Heroic
+
+Stage 15 milestone 4. Any dungeon can be run in Heroic by a group whose members are all level 30.
+
+**Choosing it:**
+- In the waiting room, the countdown has a **Heroic** button (action `PortalMode`, 1 Heroic, 0
+  normal). It shows only when everyone in the group is 30. A party's leader chooses for the party;
+  a group with no party in it lets anyone choose. Everyone in the group is told.
+- A Heroic group takes only level 30s: a lower player stepping in starts a group of their own, a
+  leader doesn't bring them along, and they can't join their party inside a Heroic instance.
+- The countdown and the dungeon's banner say "(Heroic)".
+
+**Creatures** (all of them, summons included): raised to level 30. With `k` = 30 / their level,
+their health is × `k` × 1.5, their armour and ward × `k`, and everything they deal × `k` (a
+`damage_done` of `k` − 1, so fixed ability power scales too). Creatures already 30 or above only
+get the 1.5 health.
+
+**The boss's extra mechanic:** boss hooks get `ctx.heroic`. Each boss starts its last phase's
+floor hazard early:
+
+| Boss | Heroic |
+|---|---|
+| The Bone Warden | Bone Storm from phase 2, a circle at each player every 7 s |
+| Varrick | Powder Kegs from phase 2, one at each player every 8 s |
+| The Frost Wight | Frozen Floor from phase 2, every 7 s |
+| The Forge Golem | Molten Floor from the pull, every 8 s |
+
+**Rewards:** the normal `rewards` every time. `heroic_rewards` too, **once a day per character
+per dungeon** (UTC days, saved in `heroic_lockouts`): a second Heroic clear that day says "You've
+had ...'s Heroic rewards today. They return at midnight UTC." Each dungeon's are two tables:
+- `<boss>_heroic`: three rolls of the four set seals and gravesteel ingots, and 300-450 gold;
+- `<boss>_heroic_rune`: the boss's rune, found nowhere else. Its affix has `"heroic": true`, so
+  rolled gear never gets it.
+
+| Rune | Affix | Slots |
+|---|---|---|
+| Gravewarden's (Bone Warden) | +6 healing power, +20 mana | offhand, helm, chest, legs, amulet |
+| Varrick's | +3 damage, +2% crit | weapon, helm, ring, amulet |
+| Rimebound (Frost Wight) | +6 spell power, +20 mana | weapon, offhand, helm, ring, amulet |
+| Forgeborn (Forge Golem) | +5 armour, +30 health | offhand, helm, chest, legs, boots |
+
 ## Lua API for encounters
 
 See SCRIPTING.md:
@@ -302,7 +343,8 @@ See SCRIPTING.md:
   - every room is reachable on foot;
   - bad room stamps and dungeon definitions are rejected;
   - the Bandit Stronghold's, Frozen Barrow's and Dwarven Depths' data, and that worlds place their
-    entrances.
+    entrances;
+  - every dungeon's Heroic rewards and rune, and `heroic_lockouts` saved and loaded.
 - `test_dungeon_loopback.cpp`, with bots over ENet:
   - a portal group shares an instance and a latecomer gets their own;
   - realms don't see each other;
@@ -317,7 +359,10 @@ See SCRIPTING.md:
   - the Frost Wight (port 27362): four shards, a killed shard shattering where it fell, the
     enrage and Frozen Floor, and the kill;
   - the Forge Golem (port 27363): Molten Floor from two thirds, the enrage, two sentinels and two
-    pools a player from one third, and the kill.
+    pools a player from one third, and the kill;
+  - Heroic (port 27364): refused outside a waiting room and below level 30; at 30 every creature is
+    30 and the Wight has 1.5 × its scaled health; Frozen Floor in phase 2; the rune; and a second
+    clear the same day without the Heroic rewards.
 - `test_dungeon_messages.cpp`:
   - the v7 messages round-trip;
   - the realm gate drops in-flight old-realm traffic.
