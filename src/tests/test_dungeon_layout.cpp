@@ -21,15 +21,25 @@ using namespace bq;
 namespace
 {
 
+vfs::AssetSystem& assets()
+{
+    static vfs::AssetSystem a;
+    static bool ready = false;
+    if (!ready)
+    {
+        REQUIRE(vfs::initAssetSystem(a, CommandLine{}));
+        ready = true;
+    }
+    return a;
+}
+
 const GameContent& content()
 {
     static std::optional<GameContent> c;
-    static vfs::AssetSystem assets;
     if (!c)
     {
-        REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
-        c = loadGameContent(assets.vfs, &err);
+        c = loadGameContent(assets().vfs, &err);
         REQUIRE_MESSAGE(c, err);
     }
     return *c;
@@ -127,6 +137,9 @@ TEST_CASE("dungeon: what a dungeon names fits together: boss, rewards, creature 
         DungeonDatabase db;
         std::vector<std::string> errors;
         db.parse(json, "test", errors);
+        // The other shipped dungeons as they are, so their entrances still name a dungeon.
+        for (const auto& path : assets().vfs.list("assets:/data/dungeons"))
+            if (path.ends_with(".json") && !path.ends_with("/crypt.json")) db.parse(assets().vfs.readText(path).value_or(""), path, errors);
         REQUIRE_MESSAGE(errors.empty(), (errors.empty() ? std::string() : errors.front()));
         return dungeonContentError(c, db, nullptr);
     };
@@ -308,4 +321,33 @@ TEST_CASE("dungeon: bad room stamps and dungeon definitions are rejected")
     }
     CHECK(roleError);
     CHECK(blockError);
+}
+
+TEST_CASE("dungeon: the Bandit Stronghold's data, rooms and overworld entrances (Stage 15 milestone 2)")
+{
+    const auto& c = content();
+    const DungeonDef* d = c.dungeons.find("stronghold");
+    REQUIRE(d);
+    CHECK(d->name == "The Bandit Stronghold");
+    CHECK(d->level == 12);
+    CHECK(d->boss == "bandit_lord");
+    CHECK(d->chestBlock == "stronghold_chest");
+    size_t rooms = 0;
+    for (const auto& [role, list] : d->pool) rooms += list.size();
+    CHECK(rooms == 9);
+    const CreatureDef* lord = c.combat.creature("bandit_lord");
+    REQUIRE(lord);
+    CHECK(lord->boss);
+    CHECK_FALSE(lord->script.empty());
+    // Its entrance stands in grassland and forest, and some world has one within 4 km of spawn.
+    const CookedStamp* gate = c.stamps.find("stronghold_entrance");
+    REQUIRE(gate);
+    CHECK(gate->meta.placement.biomes == std::vector<std::string>{"plains", "forest", "hills"});
+    size_t found = 0;
+    for (u64 seed : {1234ull, 1337ull, 99ull})
+    {
+        const WorldGenerator gen(seed, c.worldgen, c.blockRegistry, c.stamps);
+        for (const auto& p : gen.placer().placementsTouching(-4096, -4096, 4096, 4096)) found += p.stamp && p.stamp->meta.id == "stronghold_entrance";
+    }
+    CHECK(found > 0);
 }

@@ -425,6 +425,9 @@ TEST_CASE("Dungeon loopback: every dungeon's waiting room (--dungeon-portal all)
         CAPTURE(def.id);
         // The rooms stand 8 m apart going west; walk into this one's middle.
         const glm::vec3 portal{-7.5f - 8.0f * static_cast<float>(i), 0.0f, 8.5f};
+        // From just south of it, so the walk doesn't cross another dungeon's waiting room.
+        h.server->debugTeleport(a.entityId(), {portal.x, a.position().y, 13.5f});
+        h.settle(0.5);
         a.setGoal(portal);
         REQUIRE(h.pumpUntil(20.0, [&]
         { return a.realm() != 0; }));
@@ -469,4 +472,77 @@ TEST_CASE("Dungeon loopback: every dungeon's waiting room (--dungeon-portal all)
         CHECK(flat(a.position(), portal) < 5.0f);
         h.settle(0.5);
     }
+}
+
+TEST_CASE("Dungeon loopback: Varrick the Bandit Lord calls his guard at two thirds, enrages and throws powder at one third (Stage 15 milestone 2)")
+{
+    Harness h(27361, true, "stronghold");
+    auto& a = h.addBot("raider", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(1.5);
+    a.setGoal(kPortal);
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.realm() != 0; }));
+    a.setGoal(std::nullopt);
+    const DungeonLayout* L = h.server->layoutOf(a.realm());
+    REQUIRE(L);
+    const DungeonRoom& hall = L->rooms[static_cast<size_t>(L->bossRoom)];
+    CHECK(hall.stamp->meta.id == "stronghold_lord_hall");
+    const DungeonRoom::Door* entry = nullptr;
+    for (const auto& d : hall.doors)
+        if (d.used) entry = &d;
+    REQUIRE(entry);
+    glm::ivec3 inward{0};
+    switch (entry->dir)
+    {
+        case Orientation::North: inward = {0, 0, 1}; break;
+        case Orientation::South: inward = {0, 0, -1}; break;
+        case Orientation::East: inward = {-1, 0, 0}; break;
+        case Orientation::West: inward = {1, 0, 0}; break;
+    }
+    h.server->debugTeleport(a.entityId(), glm::vec3(entry->cell + inward * 3) + glm::vec3(0.5f, 0.05f, 0.5f));
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return a.encounter() && a.encounter()->sealed && a.encounter()->phase >= 1; }));
+    CHECK(a.encounter()->name == "Varrick the Bandit Lord");
+    const net::NetId boss = a.encounter()->boss;
+    auto yelled = [&](const std::string& part)
+    {
+        for (const auto& y : a.yells())
+            if (y.creature == boss && y.text.find(part) != std::string::npos) return true;
+        return false;
+    };
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return yelled("die in my hall"); }));
+    auto count = [&](const char* creature)
+    {
+        const u32 arch = ItemDatabase::hashId(creature);
+        size_t n = 0;
+        for (net::NetId id : a.knownCreatures()) n += a.archetypeOf(id) == arch;
+        return n;
+    };
+
+    // Below two thirds: two cutthroats and two crossbowmen at the pillars.
+    sim::Combatant* bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    bc->vitals.health = bc->vitals.maxHealth * 0.6;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.encounter()->phase == 2 && yelled("Guards!"); }));
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return count("stronghold_cutthroat") >= 2 && count("stronghold_crossbowman") >= 2; }));
+
+    // Below a third: enraged, the guard again, and powder kegs.
+    bc = h.server->combatantOf(boss);
+    REQUIRE(bc);
+    bc->vitals.health = bc->vitals.maxHealth * 0.3;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.encounter()->phase == 3 && yelled("powder"); }));
+    CHECK(h.server->combatantOf(boss)->statuses.has("enraged"));
+
+    // The kill clears it and pays out.
+    h.server->debugKill(boss, a.entityId());
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.encounter()->cleared; }));
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return sawMessage(a, "The Bandit Stronghold cleared! You receive:"); }));
 }

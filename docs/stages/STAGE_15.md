@@ -159,7 +159,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Dungeons in the world: the checks that tie a dungeon to its boss, creatures' levels, rewards and entrances; its level on the world map and in the countdown; waiting rooms for every dungeon in play tests; tests that every dungeon assembles and can be cleared | done |
-| 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | planned |
+| 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | done |
 | 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | planned |
 | 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v19) | planned |
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | planned |
@@ -220,6 +220,42 @@ The rules are in [DUNGEONS.md](../DUNGEONS.md#dungeon-data-assetsdatadungeonsidj
 - **`test_dungeon_loopback`, over ENet (port 27360):** with `--dungeon-portal all`, a player walks
   into each waiting room, finds the boss, kills it (a Dev kill), sees "cleared!", and leaves by the
   boss room's exit.
+
+## Milestone 2: The Bandit Stronghold
+
+The rules are in [DUNGEONS.md](../DUNGEONS.md#the-bandit-stronghold-stage-15).
+
+**Data (assets):**
+- **The dungeon:** `dungeons/stronghold.json`, level 12, 7-9 rooms, one treasure room.
+- **Rooms:** nine room stamps, `stamps/dungeon/stronghold_*`, from the Crypt's shapes in cobblestone,
+  dark planks and logs. Reusing the shapes keeps doors, stairs and paths known to work. The art
+  agent restyles them (see Art).
+- **The entrance:** `stamps/stronghold_entrance`, the crypt entrance's shape as a gatehouse, in plains,
+  forest and hills. It has no lava, so it doesn't have the crypt entrance's spill problem.
+- **Creatures:** Cutthroat 11, Crossbowman 12, Firebrand 12, Brute 13, and Varrick the Bandit Lord
+  15 (a boss), on the level 11-14 curve.
+- **Abilities:** Crossbow Bolt, Fire Flask (burns), Lord's Sweep and Powder Keg (both daze).
+- **Spawn and loot tables, and two blocks:** `stronghold_chest` and `stronghold_chest_open` (ids
+  99 and 100), so its chests roll their own table.
+- **Scripts:** `bosses/bandit_lord.lua` (phases at 66% and 33%) and `dungeons/stronghold.lua`.
+
+**Code:** none. The tests were changed:
+- The content check test reads the other shipped dungeons, so their entrances still name a dungeon.
+- The every-dungeon test starts each walk just south of its waiting room, so it doesn't cross another.
+
+**Not in it:**
+- **A unique reward:** the boss drops steel, runes and gems. The Crypt's Warden's Core makes a part;
+  the Stronghold has nothing of its own yet.
+- **Bombs as objects:** Powder Keg is a ground circle, like Bone Storm. A thrown keg with a fuse
+  would need projectiles that land and wait.
+
+**Tests:**
+- **`test_dungeon_layout`:** the Stronghold's data, nine rooms, the boss, and its entrance placed in
+  generated worlds; every dungeon's layout tests now include it.
+- **`test_dungeon_loopback`:**
+  - The every-dungeon test enters and clears it (port 27360).
+  - Varrick, over ENet (port 27361): his pull line, "Guards! To me!" with two cutthroats and two
+    crossbowmen, then the enrage and powder, and the kill's rewards.
 
 ## Art for the art agent
 

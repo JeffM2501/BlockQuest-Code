@@ -185,6 +185,48 @@ The rewards for each player:
   **Warden's Edge** sword;
 - two rolls on `warden_spoils`: Gravesteel ingots, the **Lifedrinker** rune, rubies, a hilt.
 
+## The Bandit Stronghold (Stage 15)
+
+`stronghold`, level 12, up to 5 players. Its entrance (`stronghold_entrance`, a log-and-stone
+gatehouse guarded by bandits) stands in plains, forest and hills.
+
+**Rooms** (`assets/stamps/dungeon/stronghold_*`): the Crypt's nine room shapes (same doors, floors
+and stairs) in a bandit fort's materials. They are stand-ins until the art agent restyles them in
+the Stamp Builder.
+
+| Role | Rooms |
+|---|---|
+| entrance | gate |
+| corridor | passage, ramp (a guard on the landing), crossing |
+| combat | barracks (two guards), watch hall (firebrands on the ledge), mess hall (the elite) |
+| treasure | strongroom (two `stronghold_chest` chests and a guard) |
+| boss | lord's hall |
+
+**Creatures** (faction `bandits`, loot `stronghold_trash`):
+
+| Creature | Level | Fights |
+|---|---|---|
+| Stronghold Cutthroat | 11 | melee |
+| Stronghold Crossbowman | 12 | Crossbow Bolt, 20 a shot every 2.6 s from range |
+| Stronghold Firebrand | 12 | Fire Flask: a 2.5 m circle that burns, 1.4 s to step out |
+| Stronghold Brute | 13 | heavy melee (an ork) |
+
+**Spawn tables:** `stronghold_guard` (cutthroats and crossbowmen), `stronghold_firebrands`,
+`stronghold_elite` (a brute, cutthroats and a firebrand), `stronghold_boss`.
+
+### Varrick the Bandit Lord (`scripts/bosses/bandit_lord.lua`)
+
+Level 15, 3 300 health.
+
+| Phase | When | What happens |
+|---|---|---|
+| 1 | Pull | Heavy blows and **Lord's Sweep**, a 1.3 s red circle around him that dazes |
+| 2 | Below 66% | "Guards! To me!": a cutthroat at two pillars and a crossbowman at the other two |
+| 3 | Below 33% | Enrage, the guard again, and a **Powder Keg** at each player every 6 s (1.8 s to move, dazes) |
+
+**Rewards:** two or three rolls on `bandit_lord_spoils` (steel ingots, the Steady and Lifedrinker
+runes, rubies and sapphires, 90-160 gold). The strongroom's chests roll `stronghold_chest`.
+
 ## Lua API for encounters
 
 See SCRIPTING.md:
@@ -203,7 +245,8 @@ See SCRIPTING.md:
   - generator hash parity;
   - unused doors are walled;
   - every room is reachable on foot;
-  - bad room stamps and dungeon definitions are rejected.
+  - bad room stamps and dungeon definitions are rejected;
+  - the Bandit Stronghold's data, and that worlds place its entrance.
 - `test_dungeon_loopback.cpp`, with bots over ENet:
   - a portal group shares an instance and a latecomer gets their own;
   - realms don't see each other;
@@ -212,7 +255,9 @@ See SCRIPTING.md:
   - the Warden's pull, seal, phase 2 adds, wipe reset, kill, rewards and `OnDungeonCleared`;
   - every dungeon (Stage 15, `--dungeon-portal all`, port 27360): walk into its waiting room, its
     boss notices you in the boss room, its death clears it and pays out, and the boss room's exit
-    returns you beside that waiting room.
+    returns you beside that waiting room;
+  - Varrick (port 27361): the pull, the guard at two thirds, the enrage and powder at one third,
+    and the kill's rewards.
 - `test_dungeon_messages.cpp`:
   - the v7 messages round-trip;
   - the realm gate drops in-flight old-realm traffic.
