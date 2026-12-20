@@ -17,6 +17,8 @@
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
+#include "ServerTestUtil.h"
+
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -473,6 +475,10 @@ TEST_CASE("Bots: combat bots take all four classes, and Rogues hide now and then
     { return b->character()->cls == ItemDatabase::hashId("rogue"); });
     REQUIRE(sim.run(30.0, [&]
     { return sim.server->world().columnReadyAt(rogue->position().x, rogue->position().z); }));
+    // Nothing between the bots and the dummy 30 m north of the Rogue.
+    const int rx = static_cast<int>(std::floor(rogue->position().x)), rz = static_cast<int>(std::floor(rogue->position().z));
+    REQUIRE(sim.run(20.0, [&]
+    { return test::clearTrees(*sim.server, sim.content->blockRegistry, rx - 12, rz - 40, rx + 12, rz + 8).has_value(); }));
 
     // A dummy 30 m off: the Rogue hides, holds 4 s, and comes out to fight; everyone casts.
     REQUIRE(sim.server->spawnCreature("training_dummy", rogue->position() + glm::vec3(0.0f, 0.3f, -30.0f), 0.0f) != 0);

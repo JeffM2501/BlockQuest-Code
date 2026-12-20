@@ -9,6 +9,8 @@
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
+#include "ServerTestUtil.h"
+
 #include <glm/geometric.hpp>
 
 #include <algorithm>
@@ -229,6 +231,8 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     { return f.character() && m.character() && hl.character(); }));
     REQUIRE(h.pumpUntil(20.0, [&]
     { return h.server->world().columnReadyAt(f.position().x, f.position().z); }));
+    REQUIRE(h.pumpUntil(20.0, [&] // nothing between the three
+    { return test::clearTrees(*h.server, h.content->blockRegistry, -8, -8, 8, 8).has_value(); }));
     h.pumpUntil(0.6, []
     {
         return false;

@@ -18,6 +18,8 @@
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
+#include "ServerTestUtil.h"
+
 #include <sol/sol.hpp>
 
 #include <algorithm>
@@ -588,6 +590,8 @@ TEST_CASE("Priests: heal and cure from the dialog, once per cooldown (milestone 
         REQUIRE(h.act(a, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
         h.pumpUntil(1.0, []
         { return false; });
+        REQUIRE(h.pumpUntil(20.0, [&] // the wolf must reach us
+        { return test::clearTrees(*h.server, h.content->blockRegistry, -8, -8, 8, 8).has_value(); }));
         const glm::vec3 me = h.server->combatantOf(a.entityId())->position;
         const net::NetId pr = h.server->spawnCreature("priest_npc", me + glm::vec3(2.0f, 0.0f, 0.0f));
         REQUIRE(pr);
