@@ -8,6 +8,8 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
+#include "bq/items/GearRoller.h"
+#include "bq/schema/Definitions.h"
 #include "bq/worldgen/TownPlanner.h"
 
 #include <glm/geometric.hpp>
@@ -68,6 +70,12 @@ void GameServer::tickWanderers(double now)
     }
     for (net::NetId id : gone)
     {
+        for (auto& [_, rs] : m_rares) // Stage 15: a rare that wandered off may come back any time
+            if (rs.alive == id)
+            {
+                rs.alive = 0;
+                rs.readyAt = now;
+            }
         removeCombatant(id);
         m_removedEntities.push_back(id);
         for (auto& [_, p] : m_players) p.view->forget(id);
@@ -156,6 +164,19 @@ bool GameServer::spawnWanderersNear(const Player& p)
         const float distance = std::sqrt(x * x + z * z);
         const float depth = inCave ? world.source->surfaceHeight(ix, iz) - static_cast<float>(*y) : 0.0f;
         if (biome.mobDensity <= 0.0f) return false;
+        // Stage 15: now and then a rare that's ready and belongs here, alone.
+        if (const CreatureDef* rare = readyRareAt(biome.name, distance, inCave, depth))
+        {
+            const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+            const net::NetId id = spawnCreatureAt(world, *rare, glm::vec3(ix, *y, iz) + glm::vec3(0.5f, 0.0f, 0.5f), yaw, -1);
+            if (!id) return false;
+            Creature& cr = m_reg.get<Creature>(entityOf(id));
+            cr.wanderer = true;
+            cr.group = m_nextGroup++;
+            m_rares[rare->id].alive = id;
+            BQ_LOG_INFO("server", "rare {} appears at {}, {}, {} ({}{})", rare->id, ix, *y, iz, biome.name, inCave ? ", cave" : "");
+            return true;
+        }
         const BiomeMob* pick = pickBiomeMob(inCave ? biome.caveMobs : biome.surfaceMobs, distance, depth, static_cast<double>(rollCount(0, 9999)) / 10000.0);
         if (!pick) return false;
         const CreatureDef* def = m_content.combat.creature(pick->creature);
@@ -193,6 +214,75 @@ bool GameServer::spawnWanderersNear(const Player& p)
         return leader != 0;
     }
     return false;
+}
+
+// ---- rare creatures (Stage 15 milestone 5; docs/COMBAT.md#rare-creatures) ----------------------
+
+const CreatureDef* GameServer::readyRareAt(const std::string& biome, float distance, bool cave, float depth)
+{
+    std::vector<const CreatureDef*> ready;
+    for (const auto& def : m_content.combat.creatures())
+    {
+        if (!def.rare) continue;
+        const RareDef& r = *def.rare;
+        RareState& st = m_rares[def.id];
+        if (st.readyAt < 0.0) // first look since the server started: a while yet
+            st.readyAt = m_now + r.respawnMin * m_cfg.rareTimerScale * static_cast<double>(rollCount(250, 1000)) / 1000.0;
+        if (st.alive)
+        {
+            const Combatant* c = combatantOf(st.alive);
+            if (c && c->alive()) continue;
+            if (!c) st.alive = 0; // gone some other way
+            else continue;        // dead: its kill set the timer
+        }
+        if (m_now < st.readyAt) continue;
+        if (r.cave != cave || (cave && depth < r.minDepth)) continue;
+        if (distance < r.minDistance || (r.maxDistance > 0.0f && distance > r.maxDistance)) continue;
+        if (std::find(r.biomes.begin(), r.biomes.end(), biome) == r.biomes.end()) continue;
+        ready.push_back(&def);
+    }
+    if (ready.empty() || static_cast<double>(rollCount(0, 9999)) / 10000.0 >= m_cfg.rareChance) return nullptr;
+    return ready[rollCount(0, static_cast<u32>(ready.size() - 1))];
+}
+
+void GameServer::onRareKilled(const CreatureDef& def, Creature& cr, net::NetId credit)
+{
+    const RareDef& r = *def.rare;
+    RareState& st = m_rares[def.id];
+    st.alive = 0;
+    const double span = (r.respawnMax - r.respawnMin) * static_cast<double>(rollCount(0, 1000)) / 1000.0;
+    st.readyAt = m_now + (r.respawnMin + span) * m_cfg.rareTimerScale;
+    BQ_LOG_INFO("server", "rare {} killed; back in {:.0f} s at the earliest", def.id, st.readyAt - m_now);
+    // Its unique gear, now and then, with the rest of its loot.
+    const double chance = m_cfg.rareUniqueChance >= 0.0 ? m_cfg.rareUniqueChance : r.uniqueChance;
+    if (r.uniqueAffix.empty() || static_cast<double>(rollCount(0, 9999)) / 10000.0 >= chance) return;
+    GearRoll roll;
+    roll.slot = equipSlotFromString(r.uniqueSlot).value_or(EquipSlot::Ring);
+    roll.level = def.level;
+    for (const auto& f : r.uniqueFocus)
+        if (auto gf = gearFocusFromString(f)) roll.focus.push_back(*gf);
+    roll.affix = r.uniqueAffix;
+    roll.seed = (static_cast<u64>(rollCount(0, 0xFFFFFFFEu)) << 32) | rollCount(0, 0xFFFFFFFEu);
+    std::string why;
+    auto made = rollGear(m_content.items, roll, &why);
+    if (!made)
+    {
+        BQ_LOG_WARN("server", "rare {}: no unique ({})", def.id, why);
+        return;
+    }
+    made->uid = m_nextGearUid++;
+    if (cr.loot.items.size() >= net::kMaxLootItems) cr.loot.items.pop_back();
+    cr.loot.items.push_back({cr.loot.nextId++, *made});
+    if (!cr.lootOwner) cr.lootOwner = credit;
+    cr.lootedAt = -1.0;
+    BQ_LOG_INFO("server", "rare {} dropped {}", def.id, gearName(*made, m_content.items));
+}
+
+GameServer::RareInfo GameServer::rareInfo(const std::string& creature) const
+{
+    const auto it = m_rares.find(creature);
+    if (it == m_rares.end()) return {};
+    return {it->second.alive, it->second.readyAt < 0.0 ? -1.0 : it->second.readyAt - m_now};
 }
 
 std::vector<GameServer::WandererInfo> GameServer::wanderers() const

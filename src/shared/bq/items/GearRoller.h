@@ -39,6 +39,7 @@ struct GearRoll
     std::vector<GearFocus> focus;  // 1 or 2, different
     u64 seed = 0;
     std::string set; // Stage 14: a set id: the piece carries the set's affix first
+    std::string affix; // Stage 15: an affix the piece carries first (a rare's unique; checked by the caller)
 };
 
 // The piece (uid 0, full durability), or nullopt with `error` set when nothing can be made for

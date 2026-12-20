@@ -434,6 +434,31 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.patrolRadius = c.value("patrol_radius", 0.0);
             d.elite = c.value("elite", false);
             d.boss = c.value("boss", false);
+            if (auto rr = c.find("rare"); rr != c.end() && rr->is_object()) // Stage 15
+            {
+                RareDef r;
+                for (const auto& b : rr->value("biomes", json::array())) r.biomes.push_back(b.get<std::string>());
+                r.minDistance = rr->value("min_distance", 0.0f);
+                r.maxDistance = rr->value("max_distance", 0.0f);
+                r.cave = rr->value("cave", false);
+                r.minDepth = rr->value("min_depth", 0.0f);
+                r.respawnMin = rr->value("respawn_min", r.respawnMin);
+                r.respawnMax = rr->value("respawn_max", std::max(r.respawnMin, r.respawnMax));
+                if (auto u = rr->find("unique"); u != rr->end() && u->is_object())
+                {
+                    r.uniqueAffix = u->value("affix", std::string());
+                    r.uniqueSlot = u->value("slot", std::string());
+                    for (const auto& f : u->value("focus", json::array())) r.uniqueFocus.push_back(f.get<std::string>());
+                    r.uniqueChance = u->value("chance", r.uniqueChance);
+                }
+                if (r.biomes.empty() || r.respawnMin <= 0.0 || r.respawnMax < r.respawnMin || r.uniqueChance < 0.0 || r.uniqueChance > 1.0 ||
+                    (r.maxDistance > 0.0f && r.maxDistance <= r.minDistance))
+                {
+                    err("creature " + d.id + ": rare needs biomes, 0 < respawn_min <= respawn_max, max_distance above min_distance (or 0), unique.chance 0..1");
+                    continue;
+                }
+                d.rare = std::move(r);
+            }
             d.model = c.value("model", std::string());
             d.scale = c.value("scale", 1.0);
             for (const auto& f : c.value("clips", json::array())) d.clips.push_back(f.get<std::string>());

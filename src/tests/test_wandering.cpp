@@ -7,6 +7,8 @@
 #include "bq/core/Clock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/items/GearRoller.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
@@ -62,7 +64,7 @@ struct WanderHarness
     double nextTick = 0.0;
     u64 tick = 0;
 
-    WanderHarness(u16 port, glm::vec2 spawn)
+    WanderHarness(u16 port, glm::vec2 spawn, const std::function<void(sim::GameServerConfig&)>& tweak = {})
     {
         sim::GameServerConfig cfg;
         cfg.host.port = port;
@@ -74,6 +76,7 @@ struct WanderHarness
         cfg.startHour = 10.0;
         cfg.townFolk = false;
         cfg.wanderingMobs = true;
+        if (tweak) tweak(cfg);
         server = std::make_unique<sim::GameServer>(content(), 1337, jobs, cfg);
         REQUIRE(server->start());
         sim::BotConfig b;
@@ -438,4 +441,166 @@ TEST_CASE("wandering mobs: a player in a cave meets cave mobs in the caves aroun
                     glm::length(glm::vec2(m.position.x, m.position.z)), gen.surfaceHeight(mx, mz) - m.position.y);
         CHECK(fits);
     }
+}
+
+// ---- rare creatures (Stage 15 milestone 5; docs/COMBAT.md#rare-creatures) -----------------------
+
+TEST_CASE("rare creatures: eight, two per band, places and uniques checked; unique affixes are never rolled")
+{
+    const auto& c = content();
+    std::map<int, int> bands; // 8-12, 13-18, 19-24, 25-30
+    std::vector<const CreatureDef*> rares;
+    for (const auto& d : c.combat.creatures())
+        if (d.rare)
+        {
+            CAPTURE(d.id);
+            rares.push_back(&d);
+            CHECK(d.level >= 8);
+            CHECK(d.level <= 30);
+            ++bands[d.level <= 12 ? 0 : d.level <= 18 ? 1 :
+                    d.level <= 24                     ? 2 :
+                                                        3];
+            CHECK(d.rare->respawnMin == doctest::Approx(3600.0));
+            CHECK(d.rare->respawnMax == doctest::Approx(10800.0));
+            CHECK(d.rare->uniqueChance == doctest::Approx(0.2));
+            CHECK(c.items.lootTable(d.loot) != nullptr);
+            // Its unique: the roller puts the affix first.
+            GearRoll roll;
+            roll.slot = *equipSlotFromString(d.rare->uniqueSlot);
+            roll.level = d.level;
+            for (const auto& f : d.rare->uniqueFocus) roll.focus.push_back(*gearFocusFromString(f));
+            roll.affix = d.rare->uniqueAffix;
+            roll.seed = 42;
+            std::string why;
+            const auto g = rollGear(c.items, roll, &why);
+            REQUIRE_MESSAGE(g, why);
+            REQUIRE_FALSE(g->affixes.empty());
+            CHECK(g->affixes[0] == d.rare->uniqueAffix);
+        }
+    CHECK(rares.size() == 8);
+    for (int b = 0; b < 4; ++b) CHECK(bands[b] == 2);
+    CHECK(rareContentError(c).empty());
+    // Ordinary rolled gear never gets a unique or Heroic affix.
+    for (u64 seed = 1; seed <= 300; ++seed)
+    {
+        GearRoll roll;
+        roll.slot = kRollSlots[seed % kRollSlots.size()];
+        roll.level = 30;
+        roll.focus = {static_cast<GearFocus>(seed % 4)};
+        roll.seed = seed;
+        if (auto g = rollGear(c.items, roll, nullptr))
+            for (const auto& a : g->affixes)
+            {
+                const AffixDef* ad = c.items.affix(a);
+                REQUIRE(ad);
+                CHECK_FALSE(ad->unique);
+                CHECK_FALSE(ad->heroic);
+            }
+    }
+    // The checks: a biome that doesn't exist, an affix that isn't unique.
+    GameContent bad = c;
+    auto edit = [&](const std::string& id, const std::function<void(RareDef&)>& fn)
+    {
+        bad = c;
+        for (auto& d : const_cast<std::vector<CreatureDef>&>(bad.combat.creatures()))
+            if (d.id == id) fn(*d.rare);
+        return rareContentError(bad);
+    };
+    CHECK(edit("greyjaw", [](RareDef& r)
+    { r.biomes = {"lava_sea"}; })
+              .find("is not a biome") != std::string::npos);
+    CHECK(edit("greyjaw", [](RareDef& r)
+    { r.uniqueAffix = "swift"; })
+              .find("needs \"unique\": true") != std::string::npos);
+    CHECK(edit("greyjaw", [](RareDef& r)
+    { r.uniqueSlot = "chest"; })
+              .find("not allowed in chest") != std::string::npos);
+}
+
+namespace
+{
+
+// A spot in the wild whose surroundings (out past the spawn ring) are all in `biomes`.
+std::optional<glm::vec2> biomeSpot(const WorldGenerator& gen, const std::vector<std::string>& biomes)
+{
+    const auto& w = content().config.wandering;
+    auto in = [&](float x, float z)
+    {
+        const auto& b = content().worldgen.biomes[static_cast<size_t>(gen.biomeAt(static_cast<i32>(x), static_cast<i32>(z)))];
+        return std::find(biomes.begin(), biomes.end(), b.name) != biomes.end() && !gen.wetAt(static_cast<i32>(x), static_cast<i32>(z));
+    };
+    for (int ring = 0; ring < 60; ++ring)
+        for (int k = 0; k < 16; ++k)
+        {
+            const float a = static_cast<float>(k) * 0.3927f, r = 150.0f + static_cast<float>(ring) * 64.0f;
+            const float x = std::cos(a) * r, z = std::sin(a) * r;
+            if (!in(x, z) || townNear(gen, x, z, static_cast<float>(w.spawnMax + w.townMargin + 32.0))) continue;
+            bool all = true;
+            for (int j = 0; j < 12 && all; ++j)
+                for (float d : {static_cast<float>(w.spawnMin), static_cast<float>(w.spawnMax)})
+                    all = all && in(x + std::cos(j * 0.5236f) * d, z + std::sin(j * 0.5236f) * d);
+            if (all) return glm::vec2(x, z);
+        }
+    return std::nullopt;
+}
+
+} // namespace
+
+TEST_CASE("rare creatures: one appears in its biome, at most one at a time; a kill starts its timer and may drop its unique")
+{
+    WorldGenerator gen(1337, content().worldgen, content().blockRegistry, content().stamps);
+    const auto spot = biomeSpot(gen, {"forest", "plains"});
+    REQUIRE(spot);
+    INFO("spot " << spot->x << ", " << spot->y);
+    WanderHarness h(27365, *spot, [](sim::GameServerConfig& cfg)
+    {
+        cfg.rareChance = 1.0;
+        cfg.rareTimerScale = 0.001; // 3.6 .. 10.8 s
+        cfg.rareUniqueChance = 1.0;
+    });
+    auto& b = *h.bot;
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return b.connected() && b.self().maxHealth > 0; }));
+    // Greyjaw: ready within 3.6 s, then the next wandering spawn is it.
+    const double interval = content().config.wandering.interval;
+    REQUIRE(h.pumpUntil(interval * 4.0 + 10.0, [&]
+    { return h.server->rareInfo("greyjaw").alive != 0; }));
+    const net::NetId rare = h.server->rareInfo("greyjaw").alive;
+    CHECK(h.server->rareInfo("hrimfang").alive == 0); // snow only
+    REQUIRE(h.pumpUntil(5.0, [&]
+    {
+        const auto& known = b.knownCreatures();
+        return std::find(known.begin(), known.end(), rare) != known.end();
+    }));
+    CHECK(b.archetypeOf(rare) == ItemDatabase::hashId("greyjaw"));
+    // At most one: more spawns come, but no second Greyjaw.
+    h.pumpUntil(interval * 2.0, []
+    { return false; });
+    size_t greyjaws = 0;
+    for (const auto& m : h.server->wanderers()) greyjaws += m.creature == "greyjaw";
+    CHECK(greyjaws == 1);
+    // The kill: its timer starts (1-3 hours, scaled), and its unique is in the corpse.
+    const glm::vec3 at = h.server->combatantOf(rare)->position;
+    h.server->debugKill(rare, b.entityId());
+    const auto info = h.server->rareInfo("greyjaw");
+    CHECK(info.alive == 0);
+    CHECK(info.readyIn >= 3.5);
+    CHECK(info.readyIn <= 10.9);
+    h.server->debugTeleport(b.entityId(), at + glm::vec3(1.0f, 0.5f, 0.0f));
+    h.pumpUntil(1.0, []
+    { return false; });
+    const u32 open = b.sendAction(net::ActionKind::LootCreature, {static_cast<i32>(rare), 0});
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.result(open).has_value(); }));
+    REQUIRE_MESSAGE(b.result(open)->ok, b.result(open)->message);
+    const u32 all = b.sendAction(net::ActionKind::LootAll);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return b.result(all).has_value(); }));
+    bool unique = false;
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        for (int i = 0; i < kInventorySlots; ++i)
+            if (const auto* g = std::get_if<GearInstance>(&b.inventory().at(i)); g && !g->affixes.empty() && g->affixes[0] == "greyjaws") unique = true;
+        return unique;
+    }));
 }

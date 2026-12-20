@@ -380,6 +380,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.script = a.value("script", std::string());
             for (const auto& f : a.value("focus", json::array())) d.focus.push_back(f.get<std::string>());
             d.heroic = a.value("heroic", false);
+            d.unique = a.value("unique", false);
             for (const auto& s : a.value("slots", json::array()))
             {
                 auto slot = equipSlotFromString(s.get<std::string>());

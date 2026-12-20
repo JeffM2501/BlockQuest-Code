@@ -129,6 +129,52 @@ Targets: a taunt wins, then highest threat (damage × ability threat), then the 
 `--arena-creatures N` adds a ring of N more for load tests; `--dev-commands` enables the
 SpawnCreature / SetLevel / ResetClass / ReturnToSpawn actions (Character window, P).
 
+## Rare creatures
+
+Stage 15 milestone 5. Named creatures that wander their biomes alone, rarely. The data is a
+creature with a `rare` object (`assets/data/creatures/creatures.json`):
+
+```json
+"rare": { "biomes": ["mountains"], "min_distance": 400, "respawn_min": 3600, "respawn_max": 10800,
+  "unique": { "affix": "unburied", "slot": "offhand", "focus": ["guard"], "chance": 0.2 } }
+```
+
+**Where and when** (`GameServerWander.cpp`, with the [wandering mobs](AI_AND_NAVIGATION.md#wandering-mobs)):
+- **Places:** `biomes`, the distance from the world's centre (`min_distance`, `max_distance`; 0 = no
+  limit), and `cave` with `min_depth` for the caves under those biomes.
+- **Appearing:** when a wandering group would spawn at a spot that fits a ready rare, the rare
+  comes instead, alone, 15% of the time (`GameServerConfig::rareChance`).
+- **At most one of each** is out. One that wanders off with nobody near may come back at once.
+- **The timer:** a kill makes it wait `respawn_min` to `respawn_max` seconds (1 to 3 hours). After
+  a server start each rare first waits a quarter to all of `respawn_min`. The timers are in memory:
+  a restart rolls them again.
+
+**How they show:** a gold name with "Rare" by the level, always on its nameplate, and a gold crown
+on the [minimap](GAME_UI.md#the-minimap) while it's in view. The client knows from its own copy of
+the creature data, so the protocol is unchanged.
+
+**Loot:** its own table (`<id>_spoils`), and 1 time in 5 its **unique**: gear rolled at its level
+for the slot and focuses, carrying its affix first. A unique affix has `"unique": true`, so rolled
+gear never gets it. The piece lies in the corpse with the rest of the loot.
+
+**The checks** (`rareContentError`): its biomes exist; it isn't an npc, boss or dummy; its unique
+affix is a `unique` affix allowed in a gear slot it names, with one or two known focuses.
+
+| Rare | Level | Where | Unique |
+|---|---|---|---|
+| Old Greyjaw (wolf) | 9 | forest, plains | Greyjaw's ring: +2% crit, +5% move speed |
+| Gutrot the Hoarder (gobo) | 11 | hills | Gutrot's amulet: +25 health, +2 armour |
+| Sarnak the Sun-Touched (skeleton) | 15 | desert | Sun-Touched weapon: +5 spell power, +15% mana regen |
+| Hrimfang (wolf) | 17 | snow | Hrimfang's weapon: +3 damage, +5% attack speed |
+| Sir Mordrane the Unburied (skeleton) | 21 | mountains, 400 m out | Unburied offhand: +4 armour, +8% DoT resist |
+| Vesk Stormcaller (human) | 23 | mountains, 600 m out | Stormcaller's amulet: +6 spell power, +2% crit |
+| Grumhold Stonebelly (ork) | 27 | caves under any biome, 24 m down | Stonebelly's ring: +40 health, +3 armour |
+| The Pale Matron (skeleton) | 29 | desert, 1000 m out | Pale Matron's amulet: +7 healing power, +25 mana |
+
+Each is its base creature (dire wolf, gobo, sun priest, frost wolf, barrow knight, storm archer,
+deep troll, dune sorcerer) at its level: three times the health, a quarter more damage, four times
+the XP, and 1.2 times the size.
+
 ## Client feedback
 
 Drawn by the game UI since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is only for Dev debug

@@ -155,6 +155,7 @@ struct AffixDef
     // worked out from flat and percent. Scripted affixes name theirs.
     std::vector<std::string> focus;
     bool heroic = false; // Stage 15: only from its Heroic rune; the gear roller never picks it (docs/DUNGEONS.md#heroic)
+    bool unique = false; // Stage 15: only on a rare creature's unique gear; never rolled (docs/COMBAT.md#rare-creatures)
 };
 
 // A gear set (Stage 14 milestone 9; docs/ITEMS_AND_CRAFTING.md#gear-sets). Its pieces are gear with

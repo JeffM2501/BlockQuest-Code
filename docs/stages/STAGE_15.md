@@ -162,7 +162,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 2 | Bandit Stronghold (12): rooms, creatures, the Bandit Lord's script, rewards | done |
 | 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | done |
 | 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v18, protocol v23) | done |
-| 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | planned |
+| 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | done |
 | 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | planned |
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | planned |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
@@ -332,6 +332,39 @@ The rules are in [DUNGEONS.md](../DUNGEONS.md#heroic).
   - A second Heroic clear the same day gives the normal rewards only.
 - **`test_dungeon_layout`:** every dungeon's Heroic tables, its rune's affix marked `heroic`, and
   `heroic_lockouts` saved and loaded.
+
+## Milestone 5: Rare creatures
+
+The rules are in [COMBAT.md](../COMBAT.md#rare-creatures).
+
+**Code:**
+- **Data:** a creature's `rare` object (`RareDef`), and `rareContentError`.
+- **Server:** rares come through the wandering-mob spawner (`readyRareAt`). A kill starts the
+  timer and may put the unique in the corpse (`onRareKilled`).
+- **Gear:** `GearRoll::affix` gives a piece its affix first. Affixes marked `unique` are never
+  rolled.
+- **Client:** a gold name with "Rare", always shown, and a gold crown on the minimap.
+
+**Data (assets):** eight rares, each with its spoils table and unique affix.
+
+**Changed from the plan:**
+- **The data:** `rare` is one object (places, timer, unique), not `rare: true` beside other keys.
+- **The unique** is rolled gear carrying a fixed affix, dropped 1 time in 5. Its table entry isn't
+  a loot table row, because loot tables hold only stackable items.
+- **First appearance:** after a restart a rare first waits a quarter to all of `respawn_min`, so a
+  restart doesn't put all eight out at once.
+- **The minimap crown** shows while the rare is in view. It isn't remembered after.
+- **Protocol:** unchanged. The client reads `rare` from its own creature data.
+
+**Tests (`test_wandering`):**
+- **Data:** eight rares, two per band; each unique rolls with its affix first; 300 rolled pieces
+  get no unique or Heroic affix; the checks refuse a bad biome, an affix that isn't unique, and a
+  slot the affix doesn't allow.
+- **Live (port 27365):** Old Greyjaw appears in a forest or plains spot, and only one of it.
+  Killing it starts its timer (1-3 hours, scaled), and its unique is looted from the corpse.
+- **A flaky test fixed (`test_dungeon_loopback`):** the boss tests' level 1 player could die in one
+  tick to an enraged boss. The Forge Golem test then failed about 2 runs in 5. The player now gets
+  a million health while those tests wait.
 
 ## Art for the art agent
 

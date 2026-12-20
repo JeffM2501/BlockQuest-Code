@@ -178,6 +178,19 @@ struct AbilityDef
     bool breakOnDamage = false;  // Stage 10: taking damage interrupts the cast
 };
 
+// Stage 15: a rare creature's places, timer and unique drop (docs/COMBAT.md#rare-creatures).
+struct RareDef
+{
+    std::vector<std::string> biomes;          // where it may appear (biome names)
+    float minDistance = 0.0f, maxDistance = 0.0f; // metres from the world's centre (max 0 = no limit)
+    bool cave = false;                        // in the caves under those biomes, at least `minDepth` down
+    float minDepth = 0.0f;
+    double respawnMin = 3600.0, respawnMax = 10800.0; // seconds after a kill before it may appear again
+    std::string uniqueAffix, uniqueSlot;      // its unique gear: the affix (`unique`) and the slot
+    std::vector<std::string> uniqueFocus;     // the gear roller's focuses for the rest of the piece
+    double uniqueChance = 0.2;
+};
+
 struct CreatureDef
 {
     std::string id, name;
@@ -227,6 +240,7 @@ struct CreatureDef
     bool heals = false;           // Stage 11: an npc that heals and cures players for free (priests; docs/FACTIONS.md#priests)
     bool caravan = false;         // Stage 10: a Caravan Master (npc): travel to visited towns for gold
     bool artificer = false;       // Stage 11: makes rolled gear for a voucher (npc; docs/ITEMS_AND_CRAFTING.md#rolled-gear)
+    std::optional<RareDef> rare;  // Stage 15: a rare creature (docs/COMBAT.md#rare-creatures)
     // Stage 11: the organization an npc works for (a faction id, e.g. "temple"); any of its members
     // gives and takes the organization's quests (docs/QUESTS.md#organizations). "" = none.
     std::string org;

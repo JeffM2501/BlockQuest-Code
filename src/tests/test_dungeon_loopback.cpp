@@ -596,10 +596,15 @@ size_t castsOf(const sim::BotClient& a, net::NetId caster, const char* ability)
     return n;
 }
 
-// The test player is level 1 against a level 20+ boss: keep it standing so the boss keeps aiming at it.
+// The test player is level 1 against a level 20+ boss: keep it standing so the boss keeps aiming at
+// it. A huge pool, so even an enraged boss's blows and pools landing in one tick can't kill it.
 bool alive(Harness& h, const sim::BotClient& a)
 {
-    if (sim::Combatant* me = h.server->combatantOf(a.entityId())) me->vitals.health = me->vitals.maxHealth;
+    if (sim::Combatant* me = h.server->combatantOf(a.entityId()))
+    {
+        me->vitals.maxHealth = std::max(me->vitals.maxHealth, 1.0e6);
+        me->vitals.health = me->vitals.maxHealth;
+    }
     return true;
 }
 

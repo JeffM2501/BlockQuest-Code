@@ -83,7 +83,7 @@ TEST_CASE("items: shipped data loads and validates")
     CHECK(d.gear("bow")->weapon == "bow");
     CHECK(d.gear("sword")->weapon == "melee"); // weapons default to melee
     CHECK(d.gear("shield")->weapon == "shield");
-    CHECK(d.affixes().size() == 25); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing); six stat affixes (Stage 11); fortitude, four set affixes (Stage 14); four Heroic rune affixes (Stage 15)
+    CHECK(d.affixes().size() == 33); // + lifedrinker (Stage 5); enduring, tireless, climbers, fleet (climbing); six stat affixes (Stage 11); fortitude, four set affixes (Stage 14); four Heroic rune affixes (Stage 15); eight rare unique affixes (Stage 15)
     CHECK(d.material("warden")->category == MaterialCategory::Relic);
     CHECK(d.material("steel")->tier == 3);
     CHECK(d.materialForItem("iron_ingot")->id == "iron");

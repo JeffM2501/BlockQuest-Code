@@ -360,6 +360,7 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
         return false;
     };
     const net::NetId me = m_net.welcome() ? m_net.welcome()->entityId : 0;
+    const u32 crown = m_ui.iconCodepoint("crown");
     for (const auto& [id, e] : m_remotes.entities())
     {
         if (id == me) continue;
@@ -371,6 +372,17 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
         if (e.kind == net::EntityKind::Creature)
         {
             if (e.state & net::kStateDead) continue;
+            // Stage 15: a rare is a gold crown (docs/COMBAT.md#rare-creatures).
+            const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
+            if (def && def->rare && crown)
+            {
+                std::string s;
+                ui::appendUtf8(s, crown);
+                const glm::vec2 sz = m_ui.measure("icons", s);
+                m_ui.drawText(out, "icons", p - sz * 0.5f + glm::vec2(1.0f), s, 0x000000D0u);
+                m_ui.drawText(out, "icons", p - sz * 0.5f, s, 0xFFCD3CFFu);
+                continue;
+            }
             dot(p, 2.2f, 0xE0483CFFu);
         }
         else dot(p, party ? 3.2f : 2.6f, party ? 0x5CDC6CFFu : 0x8CC8FFFFu);

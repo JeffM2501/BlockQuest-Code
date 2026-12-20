@@ -577,6 +577,7 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         cr->lootOwner = credit;
         cr->lootedAt = -1.0;
     }
+    if (cr->def->rare) onRareKilled(*cr->def, *cr, credit); // Stage 15
     m_events.emit(GameEvent::OnCreatureKilled, {{"player", static_cast<double>(credit)}, {"creature", cr->def->id}, {"x", static_cast<double>(at.x)}, {"y", static_cast<double>(at.y)}, {"z", static_cast<double>(at.z)}});
     auto& spawners = realm(realmId).spawners;
     if (Realm& r = realm(realmId); r.dungeonGen) onDungeonCreatureKilled(r, victimId, *cr);

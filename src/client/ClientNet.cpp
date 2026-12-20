@@ -598,8 +598,10 @@ void ClientApp::drawNameTags(const FrameView& view)
         const glm::vec3 p = e.current.position + glm::vec3(0.0f, top, 0.0f);
         const float d = glm::length(p - view.cameraPos);
         if (d > 48.0f) continue;
-        // Creatures and townsfolk at full health show no nameplate unless under the crosshair or targeted.
-        if (e.kind == net::EntityKind::Creature && e.health >= 255 && !(e.state & net::kStateDead) && id != m_game.softTarget &&
+        // Creatures and townsfolk at full health show no nameplate unless under the crosshair or targeted
+        // (Stage 15: rares always do).
+        const CreatureDef* cdef = e.kind == net::EntityKind::Creature ? m_content.combat.creatureByHash(e.archetype) : nullptr;
+        if (e.kind == net::EntityKind::Creature && !(cdef && cdef->rare) && e.health >= 255 && !(e.state & net::kStateDead) && id != m_game.softTarget &&
             id != m_game.currentTarget)
             continue;
         const glm::vec4 clip = view.viewProj * glm::vec4(p, 1.0f);
@@ -622,7 +624,9 @@ void ClientApp::drawNameTags(const FrameView& view)
     { // far first, near on top
         const sim::RemoteEntity& e = *it->e;
         const bool creature = e.kind == net::EntityKind::Creature;
-        std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + ")" : *it->name;
+        const CreatureDef* cdef = creature ? m_content.combat.creatureByHash(e.archetype) : nullptr;
+        const bool rare = cdef && cdef->rare; // Stage 15: a gold name and "Rare"
+        std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + (rare ? ", Rare)" : ")") : *it->name;
         if (!creature) // Stage 12: a player's company tag before their name
             if (auto a = m_game.appearances.find(e.id); a != m_game.appearances.end() && !a->second.tag.empty()) label = "<" + a->second.tag + "> " + label;
         const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
@@ -637,8 +641,8 @@ void ClientApp::drawNameTags(const FrameView& view)
                 creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
         else if (e.id == m_game.softTarget)
             dl->AddRect({a.x - 1.0f, a.y - 1.0f}, {a.x + ts.x + 9.0f, a.y + ts.y + 5.0f + (bar ? bh + 5.0f : 0.0f)}, IM_COL32(255, 220, 90, 180), 3.0f);
-        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : creature ? IM_COL32(255, 190, 150, 240) :
-                                                                                                    IM_COL32(255, 255, 255, 230);
+        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : rare ? IM_COL32(255, 205, 60, 255) : creature ? IM_COL32(255, 190, 150, 240) :
+                                                                                                                                       IM_COL32(255, 255, 255, 230);
         dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
         if (bar)
         {

@@ -187,10 +187,11 @@ std::optional<GearInstance> rollGear(const ItemDatabase& db, const GearRoll& rol
     // Affixes allowed in the slot, those touching the focus first, no two alike.
     std::vector<const AffixDef*> onFocus, others;
     if (!roll.set.empty()) g.affixes.push_back(db.set(roll.set)->affix); // checked above
+    if (!roll.affix.empty() && std::find(g.affixes.begin(), g.affixes.end(), roll.affix) == g.affixes.end()) g.affixes.push_back(roll.affix); // Stage 15: a rare's unique
     for (const auto& a : db.affixes())
     {
         if (db.setOfAffix(a.id)) continue; // Stage 14: set affixes come only with their set
-        if (a.heroic) continue;            // Stage 15: Heroic affixes come only from their runes
+        if (a.heroic || a.unique) continue; // Stage 15: Heroic and unique affixes come only from their runes and rares
         if (!a.slots.empty() && std::find(a.slots.begin(), a.slots.end(), roll.slot) == a.slots.end()) continue;
         const bool hit = std::any_of(focus.begin(), focus.end(), [&](GearFocus f)
         { return affixTouches(a, f); });

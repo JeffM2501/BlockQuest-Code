@@ -61,6 +61,9 @@ std::string standingPaysError(const GameContent& content, const VendorDef& vendo
 // is there; its rooms' creatures are near its level; an overworld stamp leads into it; and every
 // dungeon_entry zone names a dungeon. "" when it all fits. vfs may be null (no script check).
 std::string dungeonContentError(const GameContent& content, const DungeonDatabase& dungeons, const vfs::Vfs* vfs);
+// Stage 15 milestone 5 (docs/COMBAT.md#rare-creatures): a rare's biomes exist, and its unique's
+// affix is a `unique` affix allowed in its slot, with known focuses. "" when it all fits.
+std::string rareContentError(const GameContent& content);
 // How far a dungeon's creatures may sit from its level: rooms level-2..level+3, boss level..level+5.
 inline constexpr int kDungeonMobBelow = 2, kDungeonMobAbove = 3, kDungeonBossAbove = 5;
 

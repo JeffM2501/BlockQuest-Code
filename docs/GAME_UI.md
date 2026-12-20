@@ -305,7 +305,8 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 - **Markers.** Drawn by the image node's `onDraw` hook, on top of the picture:
   - the player: a gold arrow pointing where the character faces;
   - party members: green, kept on the map's edge when they're further away;
-  - other players: blue; creatures: red; the current target: a yellow ring;
+  - other players: blue; creatures: red; a rare creature: a gold crown (Stage 15, while it's in
+    view; [COMBAT.md](COMBAT.md#rare-creatures)); the current target: a yellow ring;
   - points of interest (overworld): dungeon entrances get the portal icon, villages and outposts
     a gold square, everything else a tan one.
 - **Art.** Nothing to replace: the frame uses the `hud` style, and the colours come from the block

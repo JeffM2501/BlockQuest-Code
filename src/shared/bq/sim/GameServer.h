@@ -93,6 +93,10 @@ struct GameServerConfig
     // Stage 5.
     bool poiCreatures = false;  // mob_spawn markers in overworld POIs spawn creatures (on in the real server)
     bool wanderingMobs = false; // biome mobs spawn near players and roam (on in the real server; docs/AI_AND_NAVIGATION.md)
+    // Stage 15 rare creatures (docs/COMBAT.md#rare-creatures), with the wandering mobs.
+    double rareChance = 0.15;       // per wandering-mob spawn at a spot where a ready rare may appear
+    double rareTimerScale = 1.0;    // scales rare respawn timers (tests use small values)
+    double rareUniqueChance = -1.0; // >= 0: overrides every rare's unique chance (tests)
     std::string dungeonPortal;  // Dev / play tests: waiting rooms near world spawn: a dungeon id, a list ("a,b") or "all" (Stage 15)
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
     double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
@@ -325,6 +329,13 @@ public:
         net::NetId leader = 0; // 0: it leads (or wanders alone)
     };
     std::vector<WandererInfo> wanderers() const;
+    // Stage 15 rares (tests): the one out (0: none) and seconds until it may appear (< 0 if it hasn't been rolled).
+    struct RareInfo
+    {
+        net::NetId alive = 0;
+        double readyIn = -1.0;
+    };
+    RareInfo rareInfo(const std::string& creature) const;
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
@@ -995,6 +1006,15 @@ private:
     // nobody is near.
     void tickWanderers(double now);
     bool spawnWanderersNear(const Player& p);
+    // Stage 15 rares: one that is ready and may appear at this spot (rolls rareChance), or null.
+    const CreatureDef* readyRareAt(const std::string& biome, float distance, bool cave, float depth);
+    void onRareKilled(const CreatureDef& def, Creature& cr, net::NetId credit);
+    struct RareState
+    {
+        net::NetId alive = 0;  // the one that is out (0: none)
+        double readyAt = -1.0; // when it may appear again (< 0: not rolled yet)
+    };
+    std::unordered_map<std::string, RareState> m_rares;
     bool nearTown(float x, float z, float margin) const;
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);

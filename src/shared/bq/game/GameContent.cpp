@@ -2,6 +2,7 @@
 
 #include "bq/core/Hash.h"
 #include "bq/core/Log.h"
+#include "bq/items/GearRoller.h"
 #include "bq/model/Model.h"
 #include "bq/vfs/Vfs.h"
 
@@ -85,6 +86,34 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
     return {};
 }
 
+std::string rareContentError(const GameContent& content)
+{
+    for (const auto& c : content.combat.creatures())
+    {
+        if (!c.rare) continue;
+        const RareDef& r = *c.rare;
+        const std::string what = "creature " + c.id + ": rare: ";
+        for (const auto& b : r.biomes)
+            if (std::none_of(content.worldgen.biomes.begin(), content.worldgen.biomes.end(), [&](const BiomeDef& d)
+                    { return d.name == b; }))
+                return what + "biome '" + b + "' is not a biome";
+        if (c.npc || c.boss || c.dummy) return what + "an npc, boss or dummy can't be rare";
+        if (r.uniqueAffix.empty()) continue;
+        const AffixDef* a = content.items.affix(r.uniqueAffix);
+        if (!a) return what + "unique affix '" + r.uniqueAffix + "' is not an affix";
+        if (!a->unique) return what + "unique affix '" + r.uniqueAffix + "' needs \"unique\": true";
+        const auto slot = equipSlotFromString(r.uniqueSlot);
+        if (!slot || std::find(kRollSlots.begin(), kRollSlots.end(), *slot) == kRollSlots.end())
+            return what + "unique slot '" + r.uniqueSlot + "' is not a gear slot";
+        if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), *slot) == a->slots.end())
+            return what + "unique affix '" + r.uniqueAffix + "' is not allowed in " + r.uniqueSlot;
+        if (r.uniqueFocus.empty() || r.uniqueFocus.size() > 2) return what + "unique needs one or two focuses";
+        for (const auto& f : r.uniqueFocus)
+            if (!gearFocusFromString(f)) return what + "unique focus '" + f + "' is not a focus";
+    }
+    return {};
+}
+
 std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* error)
 {
     auto fail = [&](std::string msg) -> std::optional<GameContent>
@@ -149,6 +178,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
             if (m.type == StampMarkerType::MobSpawn && !content.combat.spawnTable(m.tag))
                 return fail("stamp " + s.meta.id + ": mob_spawn tag '" + m.tag + "' names no spawn table (assets:/data/spawns)");
     if (std::string why = dungeonContentError(content, content.dungeons, &vfs); !why.empty()) return fail(std::move(why));
+    if (std::string why = rareContentError(content); !why.empty()) return fail(std::move(why));
     // Towns: an npc_anchor names a vendor, or an NPC creature that just stands there (guards).
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
