@@ -231,7 +231,7 @@ and given runes like any other. The same arguments and seed give the same piece.
 | Focus | Stats |
 |---|---|
 | Might | `damage`, `attack_speed`, `crit_chance` |
-| Guard | `armor`, `max_health`, `block_power`, `ward` |
+| Guard | `armor`, `max_health`, `block_power`, `ward`, `dot_resist` |
 | Arcane | `spell_power`, `max_mana`, `mana_regen`, `healing_power` |
 | Swift | `move_speed`, `jump_power`, `max_stamina`, `stamina_regen`, `sprint_cost`, `climb_cost` |
 | Craft | `gather_speed`, `light_radius` |
@@ -263,6 +263,10 @@ runes, gems and affixed gear ([SOCIAL.md](SOCIAL.md#merchants)).
 Stage 11 also added six stat affixes so every focus has some: **Keen** (+0.04 crit), **Brutal**
 (+3 damage), **Stalwart** (+3 armour), **Hale** (+20 health), **Sage's** (+4 spell power) and
 **Wellspring** (+25 % mana regen). No runes give them yet; only the roller does.
+
+Stage 14 milestone 8 added **of Fortitude** (+0.1 `dot_resist`, [COMBAT.md](COMBAT.md#damage-over-time))
+for the off hand, helm, chest, legs and boots; it counts for Guard. An affix whose name starts
+with "of " goes after the gear's name (a Stalwart Iron Helm of Fortitude), the others before.
 
 Tests: `test_items.cpp` rolls every slot, focus pair and a spread of levels against the shipped
 items (valid parts and materials, the tier cap, upgrades, affix counts and slots, the same piece

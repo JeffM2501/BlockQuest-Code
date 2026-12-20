@@ -33,7 +33,8 @@ Three tiers (Stage 14, [STAGE_14.md](stages/STAGE_14.md)):
 | | Defenders of the Wilds | Ranger\* |
 | | Path of Discipline | Archer |
 
-\* Shared kits: the three Paladins add `paladin_core`, the two Rangers `ranger_core`. Every line is
+\* Shared kits: the three Paladins add `paladin_core` (with 0.25 `dot_resist`, which shortens
+[damage over time](COMBAT.md#damage-over-time)), the two Rangers `ranger_core`. Every line is
 complete ([The Fighter](#the-fighter), [The Mage](#the-mage), [The Healer](#the-healer),
 [The Rogue](#the-rogue)).
 

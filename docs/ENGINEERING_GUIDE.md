@@ -1224,7 +1224,8 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 **Stat names** (base values): `move_speed` 1, `jump_power` 1, `gather_speed` 1, `light_radius` 0,
 `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1, `max_stamina` 100, `max_mana` 100,
 `stamina_regen` 12, `mana_regen` 3, `spell_power` 0, `healing_power` 0, `crit_chance` 0.05,
-`block_power` 0.4, `ward` 0, `sprint_cost` 1, `climb_cost` 1. Statuses also use `damage_done` and
+`block_power` 0.4, `ward` 0, `sprint_cost` 1, `climb_cost` 1, `dot_resist` 0 (Stage 14; it counts up to
+0.6, [COMBAT.md](COMBAT.md#damage-over-time)). Statuses also use `damage_done` and
 `damage_taken` (fractions: 0.2 = 20 % more). Final values are clamped: `move_speed` 0.2–3,
 `jump_power` 0.5–2, `gather_speed` 0.1–10, `sprint_cost` and `climb_cost` 0.1–3.
 

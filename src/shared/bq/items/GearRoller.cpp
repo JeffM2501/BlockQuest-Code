@@ -20,7 +20,7 @@ const std::array<FocusInfo, kGearFocusCount>& focusTable()
 {
     static const std::array<FocusInfo, kGearFocusCount> t = {{
         {"might", "Might", "damage, attack speed, critical hits", {"damage", "attack_speed", "crit_chance"}},
-        {"guard", "Guard", "armour, health, blocking, ward", {"armor", "max_health", "block_power", "ward"}},
+        {"guard", "Guard", "armour, health, blocking, ward, DoT resist", {"armor", "max_health", "block_power", "ward", "dot_resist"}},
         {"arcane", "Arcane", "spell power, mana, healing", {"spell_power", "max_mana", "mana_regen", "healing_power"}},
         {"swift", "Swift", "speed, stamina, jumping, climbing", {"move_speed", "jump_power", "max_stamina", "stamina_regen", "sprint_cost", "climb_cost"}},
         {"craft", "Craft", "gathering, light", {"gather_speed", "light_radius"}},

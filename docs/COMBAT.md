@@ -20,6 +20,7 @@ cast. Creatures also have a `Creature` brain.
 | `armor` / `ward` | physical / magic mitigation |
 | `crit_chance` | ×1.5 damage or healing |
 | `block_power` | fraction of a blocked physical hit removed (0.4 base, max 0.9) |
+| `dot_resist` (0) | shortens [damage over time](#damage-over-time) by that fraction (counts up to 0.6) |
 | `attack_speed` | divides weapon basic-attack cooldowns |
 | `damage_done`, `damage_taken` | multipliers from statuses (`+0.2` = 20% more) |
 
@@ -84,6 +85,20 @@ damage/healing over time, stun, root, silence, taunt, invulnerable, absorb shiel
 Stacking: `refresh`, `stack` (up to `max_stacks`) or `per_caster`. Ticks scale with the caster's
 power at application. `StatusUpdate` goes to the owner and anyone who can see the entity when
 the set changes.
+
+### Damage over time
+
+Stage 14 milestone 8. A status **ticks damage** when it's harmful, has a `tick_interval`, and has
+a `tick_power` or `tick_coeff` without `tick_heals` (Bleeding, Poisoned, Burning). The bearer's
+`dot_resist` shortens it by that fraction when it's applied, refreshed or stacked
+(`ticksDamage`, `dotDurationScale`, `StatusSet::apply`'s `durationScale`): 8 s of poison last 6 s
+at 0.25. It counts up to 0.6 (`kMaxDotResist`); below 0 is 0. The damage per tick and the time
+between ticks don't change, and heals over time, stuns, roots and slows are untouched.
+
+Where it comes from: the Paladin core (all three Paladins) 0.25; the talents Hardy (Path of Might,
+0.05 a rank), Bulwark (House of Light, 0.1 a rank) and Antidote (Defenders of the Wilds, 0.1 a
+rank); and the **of Fortitude** affix on armour, 0.1
+([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md)). The Character window lists it as "DoT resist".
 
 ## Death and respawn
 

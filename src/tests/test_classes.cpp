@@ -7,6 +7,7 @@
 #include "bq/game/GameContent.h"
 #include "bq/items/ActionBar.h"
 #include "bq/items/Crafting.h"
+#include "bq/items/GearRoller.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
@@ -1026,4 +1027,65 @@ TEST_CASE("Rogue: three Paths, four specializations and their trees (Stage 14 mi
             CHECK_MESSAGE(!t2->abilities.empty(), t2->id);
             for (const ClassDef* t3 : db.specializations(t2->id)) CHECK_MESSAGE(!t3->abilities.empty(), t3->id);
         }
+}
+
+TEST_CASE("Damage over time: the Paladins' passive, talents and the Fortitude affix (Stage 14 milestone 8)")
+{
+    vfs::AssetSystem assets;
+    REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+    std::string err;
+    auto content = loadGameContent(assets.vfs, &err);
+    REQUIRE_MESSAGE(content, err);
+    const CombatDatabase& db = content->combat;
+    const ItemDatabase& items = content->items;
+
+    // Every player has the stat, at 0.
+    REQUIRE(content->config.playerStats.contains("dot_resist"));
+    CHECK(content->config.playerStats.at("dot_resist") == 0.0);
+
+    // The Paladin core gives 0.25, and all three Paladins have the core.
+    const ClassDef* core = db.kit("paladin_core");
+    REQUIRE(core);
+    CHECK(core->baseStats.at("dot_resist") == doctest::Approx(0.25));
+    for (const char* p : {"paladin", "divine_paladin", "wild_paladin"})
+    {
+        INFO(p);
+        REQUIRE(db.cls(p));
+        CHECK(db.cls(p)->kit == "paladin_core");
+    }
+
+    // Talents that give it, in three trees.
+    int talents = 0;
+    for (const char* tree : {"fighter_might", "healer_light", "rogue_wilds"})
+    {
+        INFO(tree);
+        bool found = false;
+        for (const auto& b : db.talentTree(tree)->branches)
+            for (const auto& t : b.talents)
+                if (t.stats.contains("dot_resist"))
+                {
+                    found = true;
+                    ++talents;
+                    CHECK(t.stats.at("dot_resist") > 0.0);
+                    CHECK(t.stats.at("dot_resist") * t.ranks <= 0.3);
+                }
+        CHECK(found);
+    }
+    CHECK(talents == 3);
+
+    // "of Fortitude": armour only, named after the gear, and it rolls under the Guard focus.
+    const AffixDef* fort = items.affix("fortitude");
+    REQUIRE(fort);
+    CHECK(fort->name == "of Fortitude");
+    CHECK(fort->flat.at("dot_resist") == doctest::Approx(0.1));
+    CHECK(std::find(fort->slots.begin(), fort->slots.end(), EquipSlot::Weapon) == fort->slots.end());
+    CHECK(std::find(fort->slots.begin(), fort->slots.end(), EquipSlot::Chest) != fort->slots.end());
+    CHECK(affixTouches(*fort, GearFocus::Guard));
+    GearInstance helm{1, "helm", {}};
+    helm.affixes = {"fortitude", "stalwart"};
+    const std::string name = gearName(helm, items);
+    INFO(name);
+    CHECK(name.starts_with("Stalwart Helm"));
+    CHECK(name.ends_with("of Fortitude"));
+    CHECK(gearStats(helm, items).at("dot_resist") == doctest::Approx(0.1));
 }

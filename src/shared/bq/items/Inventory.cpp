@@ -255,7 +255,7 @@ std::string gearName(const GearInstance& g, const ItemDatabase& db)
     if (!g.parts.empty())
         if (const MaterialDef* m = db.material(g.parts.front().material)) name = m->name + " " + name;
     for (const auto& a : g.affixes)
-        if (const AffixDef* ad = db.affix(a)) name = ad->name + " " + name;
+        if (const AffixDef* ad = db.affix(a)) name = ad->name.starts_with("of ") ? name + " " + ad->name : ad->name + " " + name; // "of Fortitude" goes after
     if (g.upgrade > 0) name += " +" + std::to_string(g.upgrade);
     return name;
 }

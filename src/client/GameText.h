@@ -16,6 +16,7 @@ inline const char* const kBarKeys[kActionBarSlots] = {"1", "2", "3", "4", "5", "
 
 inline std::string statLabel(const std::string& key)
 {
+    if (key == "dot_resist") return "DoT resist"; // shortens bleeds, poisons and burns
     std::string s = key;
     std::replace(s.begin(), s.end(), '_', ' ');
     if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));

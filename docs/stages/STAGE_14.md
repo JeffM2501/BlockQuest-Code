@@ -11,7 +11,7 @@ choices for gold. Paladins and talents can **shorten damage over time**. **Gear 
 bonuses for 2 and 4 pieces worn. Existing characters keep what they earned. Everything survives
 a server restart.
 
-> **In progress.** The plan was approved on 2026-12-18. Milestones 1-7 are done.
+> **In progress.** The plan was approved on 2026-12-18. Milestones 1-8 are done.
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo) §4.5 (class
 and build depth). The plan's Classes and Content stage is split: this is classes, talents, stats
@@ -160,7 +160,7 @@ deepest choice, and the tiers above it follow from the data.
 | 5 | Mage: the reworked base kit, the three Schools and the five talent trees, the second school through talents, Path of Might and Path of Discipline, and the five specialisations | done |
 | 6 | Healer: the reworked base kit, its three Houses and Elementalists and their talent trees, and Cleric, Divine and Wild Paladin, Druid and Shaman | done |
 | 7 | The Rogue's Paths and their talent trees: Thieves Guild (Thief, Assassin), Defenders of the Wilds (Ranger) and Path of Discipline (Archer) | done |
-| 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | planned |
+| 8 | Damage over time: the `dot_resist` stat, the Paladins' passive, talents, the "of Fortitude" affix; the Character window shows it | done |
 | 9 | Gear sets: `sets.json`, the set affixes, 2- and 4-piece bonuses in the stat pipeline, the tooltip, four sets in loot and commissions | planned |
 | 10 | Levels 21-30: the XP curve, tougher creatures in remote biomes and deep caves, their loot | planned |
 | 11 | Lua and the Editor: talent keystones and set bonuses as scripts; a Classes tab (classes, kits, talents, sets); the self-test checks them | planned |
@@ -478,7 +478,8 @@ all in `abilities/rogue.json`):
 **Code:** none.
 
 **Not in it:**
-- **`dot_resist`** isn't a stat yet, so the Thicket branch's Antidote gives ward instead.
+- **`dot_resist`** wasn't a stat yet, so the Thicket branch's Antidote gave ward. Milestone 8
+  made it `dot_resist`.
 - **Effects and icons:** the new abilities reuse the default effects and existing icons.
 
 **Tests:**
@@ -495,6 +496,41 @@ all in `abilities/rogue.json`):
   - An Archer's bow abilities are refused without a bow. With one, Crippling Shot hamstrings, Steady
     Aim applies, and Rain of Arrows hits three times.
   - The Rogue's Ranger has the core but not Pinning Shot. Snare Trap pins, and Venom Arrow poisons.
+
+## Milestone 8: Damage over time
+
+The rules are in [COMBAT.md](../COMBAT.md#damage-over-time).
+
+**Code:**
+- **The stat:** `dot_resist`, 0 for every player (`player_stats`), counted up to 0.6
+  (`kMaxDotResist`).
+- **Statuses:** `ticksDamage` says whether a status ticks damage. `StatusSet::apply` takes a
+  `durationScale` for the duration it starts, refreshes or stacks with.
+  `GameServer::applyStatus` passes `dotDurationScale` of the bearer's stats for those statuses.
+- **Gear names:** an affix named "of ..." goes after the gear's name (`gearName`).
+- **The gear roller:** the Guard focus counts `dot_resist`.
+- **The Character window:** lists it as "DoT resist" (`statLabel`).
+
+**Data:**
+- **The Paladin core:** 0.25.
+- **Talents:** Hardy (Path of Might) gains 0.05 a rank, Bulwark (House of Light) 0.1, and Antidote
+  (Defenders of the Wilds) is 0.1 a rank in place of milestone 7's ward.
+- **The affix:** `fortitude`, "of Fortitude", +0.1 on the off hand, helm, chest, legs and boots.
+
+**Not in it:**
+- **Creatures** have no `dot_resist` of their own. The stat works on them if a status gives it.
+- **Gear sets** (milestone 9) don't give it yet.
+
+**Tests:**
+- **`test_combat`:** which statuses tick damage (heals, stuns, roots and slows don't), the scale
+  and its cap, and the scaled duration on apply, refresh and stack, with ticks unchanged.
+- **`test_classes`:**
+  - Every player has the stat at 0, and the Paladin core 0.25 for all three Paladins.
+  - The three talents.
+  - The affix: armour only, Guard, named "Stalwart Helm of Fortitude", and its stat.
+- **`test_combat_loopback`, over ENet (port 27354):**
+  - A Fighter has none. As a Paladin it has 0.25, on the server and in its own client's stats.
+  - In a duel, a Rogue's Poison Blade (8 s) lasts 6 s on it.
 
 ## Art for the art agent
 
