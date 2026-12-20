@@ -939,10 +939,12 @@ void ModelTool::drawPanels(EditorContext& ctx)
 
 bool ModelTool::drawAddPrimitiveItems(i32 parent)
 {
-    constexpr std::array<std::pair<const char*, model::Primitive>, 9> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
+    constexpr std::array<std::pair<const char*, model::Primitive>, 13> prims = {{{"Box", model::Primitive::Box}, {"Wedge", model::Primitive::Wedge},
         {"Cylinder", model::Primitive::Cylinder}, {"Sphere", model::Primitive::Sphere}, {"Plane", model::Primitive::Plane},
         {"3-Sided Pyramid", model::Primitive::TriPyramid}, {"4-Sided Pyramid", model::Primitive::Pyramid},
-        {"Half Cylinder", model::Primitive::HalfCylinder}, {"Empty (pivot only)", model::Primitive::None}}};
+        {"Half Cylinder", model::Primitive::HalfCylinder}, {"Cone", model::Primitive::Cone},
+        {"4-Sided Ring", model::Primitive::Ring4}, {"6-Sided Ring", model::Primitive::Ring6},
+        {"8-Sided Ring", model::Primitive::Ring8}, {"Empty (pivot only)", model::Primitive::None}}};
     for (const auto& [label, p] : prims)
         if (ImGui::MenuItem(label))
         {
@@ -1368,15 +1370,17 @@ void ModelTool::drawNode(EditorContext& ctx)
         }
 
         ImGui::SeparatorText("Shape");
-        static constexpr const char* kPrimLabels[] = {
-            "None", "Box", "Wedge", "Cylinder", "Sphere", "Plane", "3-Sided Pyramid", "4-Sided Pyramid", "Half Cylinder"};
+        static constexpr const char* kPrimLabels[] = {"None", "Box", "Wedge", "Cylinder", "Sphere", "Plane", "3-Sided Pyramid", "4-Sided Pyramid",
+            "Half Cylinder", "Cone", "4-Sided Ring", "6-Sided Ring", "8-Sided Ring"};
         int prim = static_cast<int>(n.primitive);
         if (ImGui::Combo("Primitive", &prim, kPrimLabels, IM_ARRAYSIZE(kPrimLabels)))
         {
             const auto next = static_cast<model::Primitive>(prim);
             if (next == model::Primitive::Plane) n.size.y = 0.0f;
             else if (n.primitive == model::Primitive::Plane && n.size.y < 1e-4f) n.size.y = 0.25f;
-            if (next == model::Primitive::TriPyramid) n.size.z = n.size.x;
+            if (next == model::Primitive::TriPyramid || model::isRing(next)) n.size.z = n.size.x;
+            if (model::isRing(next) && !model::isRing(n.primitive)) n.segments = 50;
+            else if (!model::isRing(next) && model::isRing(n.primitive)) n.segments = 12;
             n.primitive = next;
             changed = true;
         }
@@ -1407,13 +1411,37 @@ void ModelTool::drawNode(EditorContext& ctx)
                     changed = true;
                 }
             }
+            else if (model::isRing(n.primitive))
+            {
+                float outer = n.size.x * 0.5f;
+                float inner = outer * (static_cast<float>(n.segments) / 100.0f);
+                float height = n.size.y;
+                if (ImGui::DragFloat("Outer Radius", &outer, 0.005f, 0.005f, 100.0f, "%.3f"))
+                {
+                    n.size.x = n.size.z = outer * 2.0f;
+                    changed = true;
+                }
+                breakWhenDone(doc);
+                if (ImGui::DragFloat("Inner Radius", &inner, 0.005f, 0.001f, std::max(0.001f, outer * 0.99f), "%.3f"))
+                {
+                    const float ratio = outer > 1e-6f ? inner / outer : 0.5f;
+                    n.segments = static_cast<u8>(std::clamp(static_cast<int>(std::lround(ratio * 100.0f)), 1, 99));
+                    changed = true;
+                }
+                breakWhenDone(doc);
+                if (ImGui::DragFloat("Height", &height, 0.005f, 0.0f, 100.0f, "%.3f"))
+                {
+                    n.size.y = height;
+                    changed = true;
+                }
+            }
             else if (ImGui::DragFloat3("Size", &n.size.x, 0.005f, 0.0f, 100.0f, "%.3f"))
                 changed = true;
             breakWhenDone(doc);
             if (ImGui::DragFloat3("Offset", &n.offset.x, 0.005f, -100.0f, 100.0f, "%.3f")) changed = true;
             breakWhenDone(doc);
             ImGui::TextDisabled("Offset: the shape's centre from the pivot.");
-            if (n.primitive == model::Primitive::Cylinder || n.primitive == model::Primitive::Sphere || n.primitive == model::Primitive::HalfCylinder)
+            if (model::isRound(n.primitive))
             {
                 int seg = n.segments;
                 if (ImGui::SliderInt("Segments", &seg, 3, 64))

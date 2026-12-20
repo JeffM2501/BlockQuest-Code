@@ -36,6 +36,8 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnFriendOnline: return "OnFriendOnline";
         case GameEvent::OnMarketSale: return "OnMarketSale";
         case GameEvent::OnListingExpired: return "OnListingExpired";
+        case GameEvent::OnTriggerEnter: return "OnTriggerEnter";
+        case GameEvent::OnTriggerExit: return "OnTriggerExit";
         case GameEvent::Count: break;
     }
     return "?";

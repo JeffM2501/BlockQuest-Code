@@ -216,11 +216,13 @@ void Renderer::drawParticles(void* passPtr, void* cmdPtr, const FrameView& view,
     {
         bind(m_particleAlphaPipeline, 1.0f, m_particleAdd);
         SDL_DrawGPUPrimitives(pass, 6, m_particleAlpha, 0, 0);
+        m_stats.sceneTriangles += static_cast<u64>(m_particleAlpha) * 2;
     }
     if (m_particleAdd)
     {
         bind(m_particleAddPipeline, 0.0f, 0);
         SDL_DrawGPUPrimitives(pass, 6, m_particleAdd, 0, 0);
+        m_stats.sceneTriangles += static_cast<u64>(m_particleAdd) * 2;
     }
 }
 

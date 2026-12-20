@@ -408,3 +408,75 @@ TEST_CASE("Dungeon loopback: mobs never spawn or settle above the dungeon roof")
     CHECK(mc->position.y < static_cast<float>(kDungeonRockMax));
     CHECK(L->roomAt(mc->position) >= 0);
 }
+
+TEST_CASE("Trigger zones: fire OnTriggerEnter and OnTriggerExit for players and mobs")
+{
+    Harness h(27235, false);
+    struct Seen
+    {
+        std::string event, tag, kind, stamp;
+        double entity = 0.0;
+    };
+    std::vector<Seen> seen;
+    auto record = [&](const char* name, const script::ScriptTable& e)
+    {
+        auto str = [&](const char* k) { return std::get<std::string>(e.at(k)); };
+        seen.push_back({name, str("tag"), str("kind"), str("stamp"), std::get<double>(e.at("entity"))});
+    };
+    h.server->events().subscribe(sim::GameEvent::OnTriggerEnter, [&](const script::ScriptTable& e) { record("enter", e); });
+    h.server->events().subscribe(sim::GameEvent::OnTriggerExit, [&](const script::ScriptTable& e) { record("exit", e); });
+
+    auto& a = h.addBot("walker", {-20.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(0.4);
+    h.server->setNoAggro(true);
+
+    const glm::vec3 pPos = h.server->combatantOf(a.entityId())->position;
+    const glm::ivec3 zMin{floorToInt(pPos.x) + 10, floorToInt(pPos.y) - 2, floorToInt(pPos.z) - 2};
+    const glm::ivec3 zMax{zMin.x + 4, zMin.y + 6, zMin.z + 4};
+    const WorldZone wz{StampZoneType::Trigger, zMin, zMax, "test_gate"};
+    h.server->debugAddTriggerZone(sim::GameServer::kOverworld, wz, "test_stamp");
+
+    // 1. Player enters and stays for several ticks -> exactly one enter event with kind == "player".
+    const glm::vec3 inside = wz.centre();
+    const glm::vec3 outside = pPos;
+    h.server->debugTeleport(a.entityId(), {inside.x, pPos.y + 0.5f, inside.z});
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return seen.size() >= 1; }));
+    h.settle(0.3);
+    REQUIRE(seen.size() == 1);
+    CHECK(seen[0].event == "enter");
+    CHECK(seen[0].tag == "test_gate");
+    CHECK(seen[0].kind == "player");
+    CHECK(seen[0].stamp == "test_stamp");
+    CHECK(seen[0].entity == static_cast<double>(a.entityId()));
+
+    // 2. Player leaves -> exactly one exit event with kind == "player".
+    h.server->debugTeleport(a.entityId(), outside);
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return seen.size() >= 2; }));
+    REQUIRE(seen.size() == 2);
+    CHECK(seen[1].event == "exit");
+    CHECK(seen[1].tag == "test_gate");
+    CHECK(seen[1].kind == "player");
+    CHECK(seen[1].entity == static_cast<double>(a.entityId()));
+
+    // 3. Mob enters -> enter event with kind == "mob"; mob dies inside -> exit event with kind == "mob".
+    const net::NetId mob = h.server->spawnCreature("wolf", {inside.x, pPos.y + 0.5f, inside.z}, 0.0f, sim::GameServer::kOverworld);
+    REQUIRE(mob);
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return seen.size() >= 3; }));
+    CHECK(seen[2].event == "enter");
+    CHECK(seen[2].tag == "test_gate");
+    CHECK(seen[2].kind == "mob");
+    CHECK(seen[2].entity == static_cast<double>(mob));
+
+    h.server->debugKill(mob, a.entityId());
+    REQUIRE(h.pumpUntil(2.0, [&]
+    { return seen.size() >= 4; }));
+    CHECK(seen[3].event == "exit");
+    CHECK(seen[3].tag == "test_gate");
+    CHECK(seen[3].kind == "mob");
+    CHECK(seen[3].entity == static_cast<double>(mob));
+}

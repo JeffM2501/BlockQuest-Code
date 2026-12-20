@@ -269,9 +269,69 @@ void GameServer::placeStarterStations(Player& p)
             break;
         }
     }
+    // Testing gear chest beside the stations, pre-stocked with weapons, shields and armor.
+    if (const auto chestId = blocks.find("chest"))
+    {
+        const i32 cx = floorToInt(pos.x) + (static_cast<int>(std::size(kStations)) - 2) * 2;
+        const i32 cz = floorToInt(pos.z) - 3;
+        for (i32 y = floorToInt(pos.y) + 4; y >= floorToInt(pos.y) - 8; --y)
+        {
+            const Voxel v = realm.world->voxelAt(cx, y, cz);
+            if (v.isEmpty() || blocks.def(v.material()).replaceable) continue;
+            const glm::ivec3 cell = sinkableTerrain(realm, {cx, y, cz}) ? glm::ivec3{cx, y, cz} : glm::ivec3{cx, y + 1, cz};
+            if (editVoxel(realm, cell, Voxel::make(*chestId)))
+            {
+                LootPool pool;
+                auto addGear = [&](const char* id, std::vector<GearPartInstance> parts)
+                {
+                    if (pool.items.size() >= net::kMaxLootItems) return;
+                    GearInstance g;
+                    g.uid = m_nextGearUid++;
+                    g.gear = id;
+                    g.parts = std::move(parts);
+                    pool.items.push_back({pool.nextId++, std::move(g)});
+                };
+                // Weapons
+                addGear("sword", {{"blade", "blade", "copper"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "copper"}});
+                addGear("sword", {{"blade", "blade", "iron"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "iron"}});
+                addGear("sword", {{"blade", "blade", "steel"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "steel"}});
+                addGear("sword", {{"blade", "blade", "gravesteel"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "gravesteel"}});
+                addGear("dagger", {{"blade", "dagger_blade", "iron"}, {"hilt", "hilt", "oak"}});
+                addGear("dagger", {{"blade", "dagger_blade", "steel"}, {"hilt", "hilt", "oak"}});
+                addGear("dagger", {{"blade", "dagger_blade", "gravesteel"}, {"hilt", "hilt", "oak"}});
+                addGear("bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}});
+                addGear("bow", {{"limbs", "bow_limbs", "pine"}, {"string", "bowstring", "linen"}});
+                addGear("staff", {{"shaft", "staff_shaft", "oak"}, {"focus", "focus_gem", "ruby"}});
+                addGear("staff", {{"shaft", "staff_shaft", "pine"}, {"focus", "focus_gem", "sapphire"}});
+                addGear("staff", {{"shaft", "staff_shaft", "oak"}, {"focus", "focus_gem", "amethyst"}});
+                addGear("wardens_edge", {{"blade", "warden_blade", "warden"}, {"hilt", "hilt", "oak"}, {"guard", "guard", "steel"}});
+                addGear("axe", {{"head", "axe_head", "iron"}, {"haft", "haft", "oak"}});
+                addGear("axe", {{"head", "axe_head", "steel"}, {"haft", "haft", "pine"}});
+                // Shields & armor
+                addGear("shield", {{"face", "shield_face", "oak"}, {"rim", "rim", "iron"}});
+                addGear("shield", {{"face", "shield_face", "iron"}, {"rim", "rim", "steel"}});
+                addGear("shield", {{"face", "shield_face", "steel"}, {"rim", "rim", "gravesteel"}});
+                addGear("helm", {{"shell", "helm_shell", "leather"}});
+                addGear("helm", {{"shell", "helm_shell", "iron"}, {"lining", "lining", "leather"}});
+                addGear("helm", {{"shell", "helm_shell", "steel"}, {"lining", "lining", "linen"}});
+                addGear("chestplate", {{"plate", "chest_plate", "leather"}});
+                addGear("chestplate", {{"plate", "chest_plate", "iron"}});
+                addGear("chestplate", {{"plate", "chest_plate", "steel"}, {"lining", "lining", "leather"}});
+                addGear("greaves", {{"guards", "leg_guards", "leather"}});
+                addGear("greaves", {{"guards", "leg_guards", "iron"}});
+                addGear("greaves", {{"guards", "leg_guards", "steel"}});
+                addGear("boots", {{"soles", "boot_soles", "leather"}});
+                addGear("boots", {{"soles", "boot_soles", "wolf_leather"}});
+                addGear("boots", {{"soles", "boot_soles", "steel"}, {"lining", "lining", "leather"}});
+                realm.blockLoot[packCell(cell)] = Realm::BlockLoot{cell, std::move(pool)};
+                ++placed;
+            }
+            break;
+        }
+    }
     if (placed > 0)
     {
-        message(p, "Play test: a workbench, forge, runeforge, campfire, alchemy table and mailbox are just ahead of you");
+        message(p, "Play test: a workbench, forge, runeforge, campfire, alchemy table, mailbox and gear chest are just ahead of you");
         BQ_LOG_INFO("server", "{}: placed {} play-test stations", p.name, placed);
     }
 }

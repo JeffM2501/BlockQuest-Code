@@ -1,0 +1,4 @@
+#include "resource.h"
+
+// Primary application icon (Explorer, taskbar, Alt-Tab).
+IDI_BLOCKQUEST_ICON ICON "blockquest.ico"

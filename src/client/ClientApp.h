@@ -1,4 +1,5 @@
 #pragma once
+#include "DiscordPresence.h"
 #include "audio/AudioDevice.h"
 #include "bq/audio/AudioEngine.h"
 #include "bq/vfx/ParticleSystem.h"
@@ -88,6 +89,7 @@ private:
     void drawOverlay(float frameMs);     // F1 stats strip (and calls drawDebugWindow)
     void drawDebugWindow(float frameMs); // F3: every debug readout, option and Dev command
     void finishBench();
+    DiscordActivity buildDiscordActivity() const;
 
     // Camera (rendering only: the simulated character is never changed here).
     // eyePosition is the player's head (smoothed over steps); cameraPosition is where the view is
@@ -710,6 +712,7 @@ private:
         std::string questSel;             // selected in the log
     } m_game;
 
+    DiscordPresence m_discord;
     // Audio (ClientAudio.cpp). The engine is null when audio is off (--no-audio, no device).
     std::unique_ptr<audio::AudioEngine> m_audio;
     AudioDevice m_audioDevice;
@@ -740,6 +743,7 @@ private:
     struct VfxArea { double at = 0.0; glm::vec3 point{0.0f}; std::string ability; glm::vec3 tint{1.0f}; float radius = 1.0f; };
     std::vector<VfxArea> m_vfxAreas; // ground AoEs waiting to land
     std::unordered_set<net::NetId> m_vfxDead;
+    std::unordered_map<net::NetId, vfx::EffectHandle> m_lootFx; // looping shimmer on dead mobs with loot
     std::string m_vfxDemoName; // --vfx NAME
     u32 m_vfxDemoTint = 0xFF8040FFu;
     float m_vfxDemoRadius = 3.0f;

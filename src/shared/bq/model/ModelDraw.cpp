@@ -207,6 +207,57 @@ void halfCylinder(Builder& b, int seg)
     b.quad({-0.5f, -h, 0.0f}, {0.5f, -h, 0.0f}, {0.5f, h, 0.0f}, {-0.5f, h, 0.0f}, {0, 0, 1}, 4);
 }
 
+void cone(Builder& b, int seg)
+{
+    const float h = 0.5f;
+    const glm::vec3 apex(0.0f, h, 0.0f);
+    auto at = [&](int i)
+    {
+        const float a = glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(seg);
+        return glm::vec2(std::sin(a), -std::cos(a)) * 0.5f; // starts north, turns east
+    };
+    for (int i = 0; i < seg; ++i)
+    {
+        const glm::vec2 p0 = at(i), p1 = at(i + 1);
+        const glm::vec3 n0 = glm::normalize(glm::vec3(p0.x, 0.25f, p0.y));
+        const glm::vec3 n1 = glm::normalize(glm::vec3(p1.x, 0.25f, p1.y));
+        const glm::vec3 mid = glm::normalize(n0 + n1);
+        const u32 f = dominantFace(mid);
+        b.tri(b.vertex({p0.x, -h, p0.y}, n0, f), b.vertex({p1.x, -h, p1.y}, n1, f), b.vertex(apex, mid, f), mid);
+        b.tri(b.vertex({0, -h, 0}, {0, -1, 0}, 3), b.vertex({p0.x, -h, p0.y}, {0, -1, 0}, 3), b.vertex({p1.x, -h, p1.y}, {0, -1, 0}, 3), {0, -1, 0});
+    }
+}
+
+void ring(Builder& b, int sides, int innerPct)
+{
+    const float h = 0.5f;
+    const float ratio = static_cast<float>(std::clamp(innerPct, 1, 99)) / 100.0f;
+    // Align flat faces with the axes for 4- and 8-sided rings. For Ring4, scale out so outer
+    // corners sit at (+-0.5, +-0.5): a unit box with a square hole punched through the Y axis.
+    const float phase = (sides == 4 || sides == 8) ? glm::pi<float>() / static_cast<float>(sides) : 0.0f;
+    const float rOut = (sides == 4) ? 0.5f / std::cos(phase) : 0.5f;
+    auto at = [&](int i, float r)
+    {
+        const float a = phase + glm::two_pi<float>() * static_cast<float>(i) / static_cast<float>(sides);
+        return glm::vec2(std::sin(a), -std::cos(a)) * r;
+    };
+    for (int i = 0; i < sides; ++i)
+    {
+        const glm::vec2 o0 = at(i, rOut), o1 = at(i + 1, rOut);
+        const glm::vec2 i0 = o0 * ratio, i1 = o1 * ratio;
+        const glm::vec2 mid = (o0 + o1) * 0.5f;
+        const glm::vec3 no = glm::normalize(glm::vec3(mid.x, 0.0f, mid.y));
+        const glm::vec3 ni = -no;
+        const u32 fo = dominantFace(no);
+        const u32 fi = dominantFace(ni);
+        // Outer wall, inner wall, top cap (+Y), bottom cap (-Y).
+        b.quad({o0.x, -h, o0.y}, {o1.x, -h, o1.y}, {o1.x, h, o1.y}, {o0.x, h, o0.y}, no, fo);
+        b.quad({i1.x, -h, i1.y}, {i0.x, -h, i0.y}, {i0.x, h, i0.y}, {i1.x, h, i1.y}, ni, fi);
+        b.quad({o0.x, h, o0.y}, {o1.x, h, o1.y}, {i1.x, h, i1.y}, {i0.x, h, i0.y}, {0, 1, 0}, 2);
+        b.quad({o1.x, -h, o1.y}, {o0.x, -h, o0.y}, {i0.x, -h, i0.y}, {i1.x, -h, i1.y}, {0, -1, 0}, 3);
+    }
+}
+
 u32 packColor(u32 c, u32 tint)
 {
     if (tint == 0xFFFFFFFFu) return c;
@@ -256,6 +307,10 @@ PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments)
         case Primitive::TriPyramid: triPyramid(b); break;
         case Primitive::Pyramid: pyramid(b); break;
         case Primitive::HalfCylinder: halfCylinder(b, seg); break;
+        case Primitive::Cone: cone(b, seg); break;
+        case Primitive::Ring4: ring(b, 4, segments); break;
+        case Primitive::Ring6: ring(b, 6, segments); break;
+        case Primitive::Ring8: ring(b, 8, segments); break;
         default: break;
     }
     return std::move(b.m);

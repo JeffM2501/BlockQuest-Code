@@ -191,6 +191,7 @@ i32 ModelDocument::addNode(i32 parent, Primitive primitive, std::string_view nam
     n.primitive = primitive;
     if (primitive == Primitive::Plane) n.size = glm::vec3(0.25f, 0.0f, 0.25f);
     else if (primitive != Primitive::None) n.size = glm::vec3(0.25f);
+    if (isRing(primitive)) n.segments = 50;
     auto& m = edit("Add node");
     m.nodes.push_back(std::move(n));
     return static_cast<i32>(m.nodes.size() - 1);

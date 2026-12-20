@@ -229,6 +229,53 @@ std::optional<std::vector<BiomeDef>> parseBiomes(std::string_view jsonText, std:
             d.treeDensity = b.value("tree_density", d.treeDensity);
             d.treeLog = b.value("tree_log", d.treeLog);
             d.treeLeaves = b.value("tree_leaves", d.treeLeaves);
+            if (b.contains("trees"))
+            {
+                if (!b["trees"].is_array())
+                {
+                    if (error) *error = "biomes.json: " + d.name + ": trees must be a list";
+                    return std::nullopt;
+                }
+                for (const auto& t : b["trees"])
+                {
+                    TreeVariant tv;
+                    const std::string st = t.value("style", std::string("oak"));
+                    if (st == "oak") tv.style = TreeStyle::Oak;
+                    else if (st == "pine") tv.style = TreeStyle::Pine;
+                    else if (st == "spruce") tv.style = TreeStyle::Spruce;
+                    else if (st == "beech") tv.style = TreeStyle::Beech;
+                    else if (st == "maple") tv.style = TreeStyle::Maple;
+                    else if (st == "eucalyptus") tv.style = TreeStyle::Eucalyptus;
+                    else if (st == "scrub") tv.style = TreeStyle::Scrub;
+                    else
+                    {
+                        if (error) *error = "biomes.json: " + d.name + ": unknown tree style '" + st + "'";
+                        return std::nullopt;
+                    }
+                    tv.log = t.value("log", d.treeLog);
+                    tv.leaves = t.value("leaves", d.treeLeaves);
+                    tv.weight = t.value("weight", tv.weight);
+                    if (t.contains("height"))
+                    {
+                        const auto& ht = t["height"];
+                        if (ht.is_array() && ht.size() == 2)
+                        {
+                            tv.heightMin = ht[0].get<i32>();
+                            tv.heightMax = ht[1].get<i32>();
+                        }
+                        else
+                        {
+                            tv.heightMin = tv.heightMax = ht.get<i32>();
+                        }
+                    }
+                    if (tv.weight < 0.0f || tv.heightMin < 2 || tv.heightMax < tv.heightMin || tv.heightMax > 18)
+                    {
+                        if (error) *error = "biomes.json: " + d.name + ": tree weight must be >= 0 and height in 2..18";
+                        return std::nullopt;
+                    }
+                    d.trees.push_back(std::move(tv));
+                }
+            }
             d.lakeWeight = b.value("lake_weight", d.lakeWeight);
             d.streamWeight = b.value("stream_weight", d.streamWeight);
             d.streamWidth = b.value("stream_width", d.streamWidth);
@@ -394,8 +441,22 @@ bool WorldGenData::resolve(const BlockRegistry& blocks, std::string* error)
         if (!need(b.subsurface, b.subsurfaceId, "biome " + b.name)) return false;
         if (b.treeDensity > 0)
         {
-            if (!need(b.treeLog, b.treeLogId, "biome " + b.name)) return false;
-            if (!need(b.treeLeaves, b.treeLeavesId, "biome " + b.name)) return false;
+            if (b.trees.empty())
+            {
+                if (!need(b.treeLog, b.treeLogId, "biome " + b.name)) return false;
+                if (!need(b.treeLeaves, b.treeLeavesId, "biome " + b.name)) return false;
+            }
+            else
+            {
+                // Still resolve defaults if present so legacy fields stay valid.
+                if (auto id = blocks.find(b.treeLog)) b.treeLogId = *id;
+                if (auto id = blocks.find(b.treeLeaves)) b.treeLeavesId = *id;
+                for (auto& tv : b.trees)
+                {
+                    if (!need(tv.log, tv.logId, "biome " + b.name + " tree")) return false;
+                    if (!need(tv.leaves, tv.leavesId, "biome " + b.name + " tree")) return false;
+                }
+            }
         }
     }
     if (!lootChestBlock.empty() && !need(lootChestBlock, lootChestId, "features.json loot_chest_block")) return false;

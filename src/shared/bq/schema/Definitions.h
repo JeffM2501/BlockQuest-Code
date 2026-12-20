@@ -245,7 +245,8 @@ struct GameConfig
 // Liquid blocks (water) are drawn translucent in their own pass; the voxel's shape says the level:
 // Full = a source, Partial 75 / 50 / 25 % = flowing water 1, 2 or 3 cells from its feed (WATER.md).
 // Model: drawn as a model (`BlockDef::model`) instead of faces; see ENGINEERING_GUIDE 5.1, "Model blocks".
-enum class BlockRender : u8 { None, Cube, Post, Cross, Liquid, Model };
+// Foliage: non-cube organic leaf cluster (tapered, jittered puff); never solid or harvest-blocking.
+enum class BlockRender : u8 { None, Cube, Post, Cross, Liquid, Model, Foliage };
 
 // Texture faces (world space). Slope = the angled face of ramps/corners; Cross = plant sprites.
 enum class TextureFace : u8 { East = 0, West = 1, Top = 2, Bottom = 3, South = 4, North = 5, Slope = 6, Cross = 7 };

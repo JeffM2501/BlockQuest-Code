@@ -2,6 +2,7 @@
 //   Client [--connect host:port] [--name NAME] [--no-connect] [--assets DIR] [--cache DIR]
 //          [--gpu-driver direct3d12|vulkan] [--gpu-debug|--no-gpu-debug] [--width W --height H]
 //          [--quit-after SECONDS] [--protocol-override N] [--log debug]
+//          [--discord-app-id ID] [--no-discord]
 #include "ClientApp.h"
 
 #include "bq/core/Log.h"

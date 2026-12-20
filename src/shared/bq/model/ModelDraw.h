@@ -45,16 +45,17 @@ struct PrimitiveMesh
 // 1 x 1 quad in xz, both sides (+Y front, -Y back) with matching UVs so alpha-cutout textures line
 // up on both sides. TriPyramid: 3-sided pyramid (radius 0.5, height 1). Pyramid: 4-sided pyramid
 // (1 x 1 x 1). HalfCylinder: half of a cylinder along y (-Z side, flat +Z cut), `segments` sides.
+// Cone: along y, apex at +Y, base radius 0.5, `segments` sides. Ring4 / Ring6 / Ring8: hollow
+// prism along y with a hole of inner radius ratio `segments`% (1..99) of outer radius.
 // Curved surfaces use the face their normal points at most.
 PrimitiveMesh buildPrimitiveMesh(Primitive p, u8 segments);
 u32 dominantFace(const glm::vec3& n);
 // The texture axes of a face seen from outside: u to the right, v down. Top: north is up.
 void faceAxes(u32 face, glm::vec3& right, glm::vec3& down);
-// Which meshes differ: cylinders, spheres and half-cylinders by segment count.
+// Which meshes differ: round primitives by segment count, rings by inner ratio percent.
 inline u16 meshKey(Primitive p, u8 segments)
 {
-    const bool round = p == Primitive::Cylinder || p == Primitive::Sphere || p == Primitive::HalfCylinder;
-    return static_cast<u16>((static_cast<u16>(p) << 8) | (round ? segments : 0));
+    return static_cast<u16>((static_cast<u16>(p) << 8) | (isRound(p) || isRing(p) ? segments : 0));
 }
 
 // ---- face textures ------------------------------------------------------------------------------

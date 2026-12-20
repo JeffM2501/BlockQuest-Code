@@ -37,6 +37,18 @@ struct BiomeMob
 // world's centre and `depth` metres under the surface (0 on it); null when none has weight.
 const BiomeMob* pickBiomeMob(const std::vector<BiomeMob>& list, float distance, float depth, double roll);
 
+// Growth form of a procedurally generated tree (biomes.json "trees").
+enum class TreeStyle : u8 { Oak, Pine, Spruce, Beech, Maple, Eucalyptus, Scrub };
+
+struct TreeVariant
+{
+    TreeStyle style = TreeStyle::Oak;
+    std::string log = "log", leaves = "leaves";
+    float weight = 1.0f;
+    i32 heightMin = 4, heightMax = 6;
+    MaterialId logId = 0, leavesId = 0;
+};
+
 struct BiomeDef
 {
     std::string name;
@@ -52,6 +64,7 @@ struct BiomeDef
     i32 subsurfaceDepth = 3;
     float treeDensity = 0.0f; // trees per column (0..0.1)
     std::string treeLog = "log", treeLeaves = "leaves";
+    std::vector<TreeVariant> trees; // optional weighted species/shape list; falls back to treeLog/treeLeaves/Oak
     float lakeWeight = 1.0f;   // multiplies water.lake_chance for lakes centred in this biome (0 = none)
     float streamWeight = 1.0f; // multiplies water.stream_chance for springs in this biome
     // Streams springing in this biome (0 / negative = use world.json water settings).

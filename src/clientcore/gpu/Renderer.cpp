@@ -473,6 +473,7 @@ void Renderer::drawWorldPass(void* passPtr, void* cmdPtr, const FrameView& view,
             SDL_DrawGPUIndexedPrimitives(pass, d.mesh->indexCount, 1, 0, 0, 0);
             ++m_stats.drawn;
             m_stats.triangles += d.mesh->indexCount / 3;
+            m_stats.sceneTriangles += d.mesh->indexCount / 3;
         }
     }
     if (avatarCount > 0)
@@ -491,6 +492,7 @@ void Renderer::drawWorldPass(void* passPtr, void* cmdPtr, const FrameView& view,
         SDL_GPUBufferBinding vbs[2] = {{m_cube, 0}, {m_instances, 0}};
         SDL_BindGPUVertexBuffers(pass, 0, vbs, 2);
         SDL_DrawGPUPrimitives(pass, 36, avatarCount, 0, 0);
+        m_stats.sceneTriangles += static_cast<u64>(avatarCount) * 12;
     }
     m_stats.avatars = avatarCount;
     drawModels(pass, cmd, view);
@@ -524,6 +526,7 @@ void Renderer::drawWorldPass(void* passPtr, void* cmdPtr, const FrameView& view,
             SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_32BIT);
             SDL_DrawGPUIndexedPrimitives(pass, d.mesh->waterCount, 1, d.mesh->indexCount, 0, 0);
             m_stats.triangles += d.mesh->waterCount / 3;
+            m_stats.sceneTriangles += d.mesh->waterCount / 3;
         }
     }
     // Particles after water and translucent models, so effects show above/through them.
@@ -649,6 +652,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
     m_stats.meshes = static_cast<u32>(m_meshes.size());
     m_stats.drawn = m_stats.culled = 0;
     m_stats.triangles = 0;
+    m_stats.sceneTriangles = 0;
     // The harvested node's jiggle (voxel.vert.hlsl, DrawUniforms), pushed with every chunk's origin.
     const float jig[8] = {view.jiggleCell.x + 0.5f, view.jiggleCell.y + 0.5f, view.jiggleCell.z + 0.5f, view.jiggleBlock ? 1.0f : 0.0f,
         view.jiggleScale.x, view.jiggleScale.y, view.jiggleScale.z, static_cast<float>(view.jiggleMaterial)};

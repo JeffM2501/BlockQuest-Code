@@ -94,6 +94,7 @@ void ClientApp::setVfxQuality(int level)
     m_castFx.clear();
     m_projectileFx.clear();
     m_statusFx.clear();
+    m_lootFx.clear();
     m_blockFx.clear();
     m_stampFx.clear();
     m_vfxDemo = 0;
@@ -385,15 +386,47 @@ void ClientApp::updateVfx(FrameView& view, double now, float dt)
             if (const VfxAnchor* a = vfxAnchor(id); a && now - a->seen <= kAnchorTimeout) vfxStatuses(id, sv.update);
 
     // Deaths: a puff when an entity's dead bit appears.
+    // Loot shimmer: looping sparkle on dead mobs that still hold loot.
     if (m_online)
     {
+        std::unordered_set<net::NetId> lootNow;
         for (const auto& [id, e] : m_remotes.entities())
         {
             const bool dead = e.state & net::kStateDead;
             if (dead && m_vfxDead.insert(id).second)
                 if (const VfxAnchor* a = vfxAnchor(id)) playVfx("entity.death", a->feet + glm::vec3(0.0f, 0.5f, 0.0f));
             if (!dead) m_vfxDead.erase(id);
+
+            const bool lootable = dead && (e.current.flags & net::kEntityLootable);
+            if (!lootable) continue;
+            const VfxAnchor* a = vfxAnchor(id);
+            const glm::vec3 pos = a ? a->feet : e.current.position;
+            auto it = m_lootFx.find(id);
+            if (it == m_lootFx.end() || !m_vfx->alive(it->second))
+            {
+                const vfx::EffectHandle h = playVfx("entity.loot", pos);
+                if (h) m_lootFx[id] = h;
+            }
+            else
+            {
+                m_vfx->setTransform(it->second, pos);
+            }
+            lootNow.insert(id);
         }
+        for (auto it = m_lootFx.begin(); it != m_lootFx.end();)
+        {
+            if (lootNow.contains(it->first)) ++it;
+            else
+            {
+                m_vfx->stop(it->second);
+                it = m_lootFx.erase(it);
+            }
+        }
+    }
+    else if (!m_lootFx.empty())
+    {
+        for (auto& [_, h] : m_lootFx) m_vfx->stop(h);
+        m_lootFx.clear();
     }
 
     // Blocks with particle effects near the camera.

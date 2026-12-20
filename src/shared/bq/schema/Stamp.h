@@ -36,15 +36,15 @@ struct StampMarker
     std::string tag;       // e.g. spawner table id, chest loot table
 };
 
-// Trigger / gameplay volume inside a stamp (e.g. dungeon entry and exit waiting rooms).
-enum class StampZoneType : u8 { DungeonEntry, DungeonExit, Custom };
+// Trigger / gameplay volume inside a stamp (e.g. dungeon entry and exit waiting rooms, script hooks).
+enum class StampZoneType : u8 { DungeonEntry, DungeonExit, Trigger, Custom };
 
 struct StampZone
 {
     StampZoneType type = StampZoneType::Custom;
     glm::ivec3 min{0};     // inclusive local voxel coords
     glm::ivec3 max{0};     // inclusive local voxel coords (min <= max)
-    std::string tag;       // dungeon_entry: dungeon id; dungeon_exit: "" (always) or "cleared" (after boss kill)
+    std::string tag;       // dungeon_entry: dungeon id; dungeon_exit: "" (always) or "cleared" (after boss kill); trigger: script hook tag
 
     friend bool operator==(const StampZone&, const StampZone&) = default;
 };

@@ -35,7 +35,7 @@ constexpr std::array<const char*, 5> kRoomRoles = {"entrance", "corridor", "comb
 constexpr std::array<const char*, 4> kOrientNames = {"N", "E", "S", "W"};
 constexpr std::array<StampMarkerType, 6> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
     StampMarkerType::CraftingStation, StampMarkerType::Interactive, StampMarkerType::Custom};
-constexpr std::array<StampZoneType, 3> kZoneTypes = {StampZoneType::DungeonEntry, StampZoneType::DungeonExit, StampZoneType::Custom};
+constexpr std::array<StampZoneType, 4> kZoneTypes = {StampZoneType::DungeonEntry, StampZoneType::DungeonExit, StampZoneType::Trigger, StampZoneType::Custom};
 
 // Merge keys for settings typed or dragged in panels (one undo step per field edit).
 constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
@@ -736,6 +736,7 @@ void StampTool::drawViewport(EditorContext& ctx)
         const bool sel = static_cast<int>(i) == selectedZone;
         const ImU32 baseCol = z.type == StampZoneType::DungeonEntry ? IM_COL32(190, 130, 255, 230) :
             z.type == StampZoneType::DungeonExit                    ? IM_COL32(90, 235, 190, 230) :
+            z.type == StampZoneType::Trigger                        ? IM_COL32(255, 145, 70, 230) :
                                                                       IM_COL32(240, 200, 100, 220);
         const ImU32 col = sel ? IM_COL32(255, 240, 120, 255) : baseCol;
         const glm::vec3 lo = glm::vec3(z.min), hi = glm::vec3(z.max + 1);
@@ -2230,6 +2231,8 @@ void StampTool::drawZones(EditorContext&)
             ImGui::TextDisabled("Tag = dungeon id (e.g. crypt)");
         else if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::DungeonExit)
             ImGui::TextDisabled("Tag = empty (always active) or 'cleared' (after boss dies)");
+        else if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::Trigger)
+            ImGui::TextDisabled("Tag = script hook name (OnTriggerEnter / OnTriggerExit)");
         if (ImGui::Button("Draw zone (Z)")) mode = StampMode::Zone;
         if (hasSelection)
         {

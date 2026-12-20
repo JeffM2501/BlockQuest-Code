@@ -399,6 +399,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickQuests(now);
     tickConsumables(now);
     mark(SimPart::Quests);
+    tickTriggers();
     m_events.dispatch(m_scripts.get());
     if (m_scripts && m_cfg.scriptHotReload && tickIndex % 20 == 0) m_scripts->pollHotReload();
     mark(SimPart::Scripts);

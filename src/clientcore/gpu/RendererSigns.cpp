@@ -217,6 +217,7 @@ void Renderer::drawSigns(void* passPtr, void* cmdPtr, const FrameView& view, u32
         SDL_GPUTextureSamplerBinding tex{it->second, m_signSampler};
         SDL_BindGPUFragmentSamplers(pass, 0, &tex, 1);
         SDL_DrawGPUPrimitives(pass, 6, 1, 0, 0);
+        m_stats.sceneTriangles += 2;
     }
 }
 

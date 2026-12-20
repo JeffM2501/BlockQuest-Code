@@ -1034,6 +1034,13 @@ void GameServer::activatePoiSpawners()
                     customReturn = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
             for (const auto& zn : ps.zones())
             {
+                if (zn.type == StampZoneType::Trigger)
+                {
+                    const std::string stampId = ps.stamp ? ps.stamp->meta.id : std::string();
+                    world.triggerZones.push_back({zn, stampId, {}});
+                    BQ_LOG_INFO("server", "trigger zone '{}' ({}) at [{},{},{}]..[{},{},{}]", zn.tag, stampId, zn.min.x, zn.min.y, zn.min.z, zn.max.x, zn.max.y, zn.max.z);
+                    continue;
+                }
                 if (zn.type != StampZoneType::DungeonEntry || !m_content.dungeons.find(zn.tag)) continue;
                 glm::vec3 ret = customReturn.value_or(glm::vec3(0.0f));
                 if (!customReturn)

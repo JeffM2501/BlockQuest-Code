@@ -14,7 +14,7 @@ namespace bq
 namespace
 {
 
-constexpr i32 kMargin = 4;                       // grid border around the column (trees + slopes)
+constexpr i32 kMargin = 5;                       // grid border around the column (trees + slopes)
 constexpr i32 kGrid = kChunkSize + 2 * kMargin;  // 40 x 40 height samples per column
 
 inline i32 roundToInt(float v) { return static_cast<i32>(std::floor(v + 0.5f)); }
@@ -524,42 +524,240 @@ std::vector<Chunk> WorldGenerator::generateColumn(ColumnCoord col) const
     };
 
     // ---- 5. Trees (roots may sit in the margin so canopies cross chunk borders) -------------
-    struct Tree { i32 lx, lz, base, trunk; u64 hash; const BiomeDef* biome; };
+    struct Tree { i32 lx, lz, base, trunk; u64 hash; TreeStyle style; MaterialId logId, leavesId; };
     std::vector<Tree> trees;
-    for (i32 gz = kMargin - 2; gz <= kMargin + kChunkSize + 1; ++gz)
-        for (i32 gx = kMargin - 2; gx <= kMargin + kChunkSize + 1; ++gx)
+    for (i32 gz = kMargin - 4; gz <= kMargin + kChunkSize + 3; ++gz)
+        for (i32 gx = kMargin - 4; gx <= kMargin + kChunkSize + 3; ++gx)
         {
             const size_t g = static_cast<size_t>(gz * kGrid + gx);
             const auto& b = biomes[static_cast<size_t>(biome[g])];
-            if (b.treeDensity <= 0.0f || nearPoi[g] || !gentle[g] || surface[g] != quarters[g] || (quarters[g] & 3) != 0) continue;
+            if (b.treeDensity <= 0.0f || nearPoi[g]) continue;
+            // Allow trees on flat ground AND gentle-to-moderate slopes (like mountain/hill sides),
+            // just skip ramps and wet/adjacent-wet cells.
+            if (!shape[g].isEmpty()) continue;
+            const bool gentleFlat = gentle[g] && surface[g] == quarters[g] && (quarters[g] & 3) == 0;
+            if (!gentleFlat)
+            {
+                const i32 sx = quarters[g + 1] - quarters[g - 1];
+                const i32 sz = quarters[g + kGrid] - quarters[g - kGrid];
+                if (std::abs(sx) > 8 || std::abs(sz) > 8) continue; // skip sheer cliffs
+            }
             if (wet(g) || wet(g - 1) || wet(g + 1) || wet(g - kGrid) || wet(g + kGrid)) continue;
             const i32 wx = bx - kMargin + gx, wz = bz - kMargin + gz;
             if (nearEntrance(wx, wz)) continue;
             const u64 h = gen::hashCoords(m_seedTrees, wx, wz);
             if (gen::hashToUnit(h) >= b.treeDensity) continue;
-            trees.push_back({gx - kMargin, gz - kMargin, quarters[g] / 4, 4 + static_cast<i32>((h >> 8) % 3u), h, &b});
+
+            // Pick a tree variant from the biome's weighted list (or legacy defaults).
+            TreeStyle style = TreeStyle::Oak;
+            MaterialId logId = b.treeLogId;
+            MaterialId leavesId = b.treeLeavesId;
+            i32 hMin = 4, hMax = 6;
+            if (!b.trees.empty())
+            {
+                float total = 0.0f;
+                for (const auto& tv : b.trees) total += tv.weight;
+                const TreeVariant* picked = &b.trees[0];
+                if (total > 0.0f)
+                {
+                    float roll = static_cast<float>(gen::hashToUnit(gen::mix64(h ^ 0xA51B5E3ull))) * total;
+                    for (const auto& tv : b.trees)
+                    {
+                        if (tv.weight <= 0.0f) continue;
+                        picked = &tv;
+                        if ((roll -= tv.weight) < 0.0f) break;
+                    }
+                }
+                style = picked->style;
+                logId = picked->logId;
+                leavesId = picked->leavesId;
+                hMin = picked->heightMin;
+                hMax = picked->heightMax;
+            }
+            const i32 span = std::max(1, hMax - hMin + 1);
+            const i32 trunk = hMin + static_cast<i32>((h >> 8) % static_cast<u64>(span));
+            const i32 base = floorDiv(quarters[g], 4);
+            trees.push_back({gx - kMargin, gz - kMargin, base, trunk, h, style, logId, leavesId});
         }
     auto inChunk = [](i32 lx, i32 lz)
     { return lx >= 0 && lz >= 0 && lx < kChunkSize && lz < kChunkSize; };
-    for (const auto& t : trees)
-        if (inChunk(t.lx, t.lz))
-            for (i32 y = 0; y < t.trunk; ++y)
-                if (buf.get(t.lx, t.base + y, t.lz).isEmpty()) buf.set(t.lx, t.base + y, t.lz, Voxel::make(t.biome->treeLogId));
+    auto placeLog = [&](i32 lx, i32 wy, i32 lz, MaterialId logId)
+    {
+        if (inChunk(lx, lz) && buf.get(lx, wy, lz).isEmpty()) buf.set(lx, wy, lz, Voxel::make(logId));
+    };
+    auto placeLeaf = [&](i32 lx, i32 wy, i32 lz, MaterialId leavesId)
+    {
+        if (inChunk(lx, lz) && buf.get(lx, wy, lz).isEmpty()) buf.set(lx, wy, lz, Voxel::make(leavesId));
+    };
+    auto blob = [&](i32 cx, i32 cy, i32 cz, i32 rx, i32 ry, i32 rz, u64 seed, MaterialId leavesId, float trim = 0.25f)
+    {
+        for (i32 dy = -ry; dy <= ry; ++dy)
+            for (i32 dz = -rz; dz <= rz; ++dz)
+                for (i32 dx = -rx; dx <= rx; ++dx)
+                {
+                    const float nx = static_cast<float>(dx) / std::max(1.0f, static_cast<float>(rx) + 0.35f);
+                    const float ny = static_cast<float>(dy) / std::max(1.0f, static_cast<float>(ry) + 0.35f);
+                    const float nz = static_cast<float>(dz) / std::max(1.0f, static_cast<float>(rz) + 0.35f);
+                    const float d2 = nx * nx + ny * ny + nz * nz;
+                    if (d2 > 1.0f) continue;
+                    const u64 lh = gen::mix64(seed ^ (static_cast<u64>(dx + 8) * 73856093u) ^ (static_cast<u64>(dy + 8) * 19349663u) ^ (static_cast<u64>(dz + 8) * 83492791u));
+                    if (d2 > 1.0f - trim && gen::hashToUnit(lh) < 0.45f) continue;
+                    placeLeaf(cx + dx, cy + dy, cz + dz, leavesId);
+                }
+    };
+
+    // Pass 1: trunks and branches (always take priority over leaves).
     for (const auto& t : trees)
     {
-        const i32 crown = t.base + t.trunk - 1;
-        for (i32 dy = -2; dy <= 1; ++dy)
+        const i32 dirX = (t.hash & 1u) ? 1 : -1;
+        const i32 dirZ = (t.hash & 2u) ? 1 : -1;
+        switch (t.style)
         {
-            const i32 r = dy >= 0 ? 1 : 2;
-            for (i32 dz = -r; dz <= r; ++dz)
-                for (i32 dx = -r; dx <= r; ++dx)
+            case TreeStyle::Oak:
+            case TreeStyle::Maple:
+            {
+                for (i32 y = 0; y < t.trunk; ++y) placeLog(t.lx, t.base + y, t.lz, t.logId);
+                // Optional spreading limb on taller oaks/maples.
+                if (t.trunk >= 5 && ((t.hash >> 16) % 3u) != 0u)
                 {
-                    if (r == 2 && std::abs(dx) == 2 && std::abs(dz) == 2 && ((t.hash >> (20 + (dx + 2) + (dz + 2) * 5)) & 1u)) continue;
-                    if (dy == 1 && std::abs(dx) == 1 && std::abs(dz) == 1) continue;
-                    const i32 lx = t.lx + dx, lz = t.lz + dz;
-                    if (!inChunk(lx, lz)) continue;
-                    if (buf.get(lx, crown + dy, lz).isEmpty()) buf.set(lx, crown + dy, lz, Voxel::make(t.biome->treeLeavesId));
+                    const i32 by = t.base + t.trunk - 2;
+                    placeLog(t.lx + dirX, by, t.lz, t.logId);
+                    placeLog(t.lx + dirX, by + 1, t.lz, t.logId);
                 }
+                if (t.style == TreeStyle::Maple && t.trunk >= 6)
+                {
+                    const i32 by = t.base + t.trunk - 3;
+                    placeLog(t.lx, by, t.lz + dirZ, t.logId);
+                }
+                break;
+            }
+            case TreeStyle::Beech:
+            {
+                // Graceful trunk with a gentle lean near the top.
+                const i32 lean = ((t.hash >> 14) % 3u == 0u) ? dirX : 0;
+                for (i32 y = 0; y < t.trunk; ++y)
+                {
+                    const i32 ox = (lean != 0 && y >= t.trunk * 2 / 3) ? lean : 0;
+                    placeLog(t.lx + ox, t.base + y, t.lz, t.logId);
+                }
+                break;
+            }
+            case TreeStyle::Eucalyptus:
+            {
+                // Tall slender curving trunk.
+                i32 ox = 0, oz = 0;
+                for (i32 y = 0; y < t.trunk; ++y)
+                {
+                    if (y == t.trunk / 2) ox = dirX;
+                    if (y == t.trunk * 3 / 4 && ((t.hash >> 18) & 1u)) oz = dirZ;
+                    placeLog(t.lx + ox, t.base + y, t.lz + oz, t.logId);
+                }
+                break;
+            }
+            case TreeStyle::Pine:
+            case TreeStyle::Spruce:
+            case TreeStyle::Scrub:
+            default:
+                for (i32 y = 0; y < t.trunk; ++y) placeLog(t.lx, t.base + y, t.lz, t.logId);
+                break;
+        }
+    }
+
+    // Pass 2: canopies shaped by each tree's species/style.
+    for (const auto& t : trees)
+    {
+        const i32 top = t.base + t.trunk;
+        const i32 dirX = (t.hash & 1u) ? 1 : -1;
+        const i32 dirZ = (t.hash & 2u) ? 1 : -1;
+        switch (t.style)
+        {
+            case TreeStyle::Oak:
+            {
+                // Broad, slightly asymmetric multi-lobe rounded crown.
+                blob(t.lx, top - 1, t.lz, 2, 2, 2, t.hash ^ 11u, t.leavesId, 0.3f);
+                if (t.trunk >= 5 && ((t.hash >> 16) % 3u) != 0u)
+                    blob(t.lx + dirX, top, t.lz, 2, 1, 2, t.hash ^ 29u, t.leavesId, 0.35f);
+                if ((t.hash >> 22) & 1u)
+                    blob(t.lx - dirX, top - 1, t.lz + dirZ, 1, 1, 1, t.hash ^ 53u, t.leavesId, 0.25f);
+                break;
+            }
+            case TreeStyle::Maple:
+            {
+                // Full, wide layered dome with warm spreading lobes.
+                blob(t.lx, top - 1, t.lz, 3, 2, 3, t.hash ^ 17u, t.leavesId, 0.35f);
+                blob(t.lx, top + 1, t.lz, 2, 1, 2, t.hash ^ 31u, t.leavesId, 0.3f);
+                blob(t.lx + dirX, top - 2, t.lz + dirZ, 2, 1, 2, t.hash ^ 61u, t.leavesId, 0.4f);
+                break;
+            }
+            case TreeStyle::Beech:
+            {
+                // High airy rounded canopy perched on a tall smooth trunk.
+                const i32 ox = ((t.hash >> 14) % 3u == 0u) ? dirX : 0;
+                blob(t.lx + ox, top - 1, t.lz, 3, 2, 3, t.hash ^ 23u, t.leavesId, 0.4f);
+                blob(t.lx + ox, top + 1, t.lz, 2, 1, 2, t.hash ^ 41u, t.leavesId, 0.3f);
+                break;
+            }
+            case TreeStyle::Eucalyptus:
+            {
+                // Sparse high tuft(s) at the tip of the curving trunk.
+                const i32 ox = dirX;
+                const i32 oz = ((t.hash >> 18) & 1u) ? dirZ : 0;
+                blob(t.lx + ox, top, t.lz + oz, 2, 2, 2, t.hash ^ 37u, t.leavesId, 0.4f);
+                blob(t.lx + ox - dirX, top - 2, t.lz + oz, 1, 1, 1, t.hash ^ 71u, t.leavesId, 0.3f);
+                break;
+            }
+            case TreeStyle::Pine:
+            {
+                // Classic tiered evergreen cone starting well up the trunk.
+                const i32 start = std::max(2, t.trunk / 3);
+                const i32 crownH = (top + 1) - (t.base + start);
+                for (i32 y = t.base + start; y <= top + 1; ++y)
+                {
+                    const i32 rel = y - (t.base + start);
+                    const float frac = crownH > 0 ? static_cast<float>(rel) / static_cast<float>(crownH) : 1.0f;
+                    // Alternating wider/narrower bough tiers tapering to a tip.
+                    i32 r = std::max(0, static_cast<i32>(std::round((1.0f - frac) * 2.8f)));
+                    if (rel % 2 == 1 && r > 1) --r;
+                    if (y == top + 1) r = 0;
+                    for (i32 dz = -r; dz <= r; ++dz)
+                        for (i32 dx = -r; dx <= r; ++dx)
+                        {
+                            if (r >= 2 && std::abs(dx) == r && std::abs(dz) == r) continue;
+                            if (r >= 2 && std::abs(dx) + std::abs(dz) > r + 1) continue;
+                            placeLeaf(t.lx + dx, y, t.lz + dz, t.leavesId);
+                        }
+                }
+                break;
+            }
+            case TreeStyle::Spruce:
+            {
+                // Tall, narrow, drooping spire whorls.
+                const i32 start = 2;
+                const i32 crownH = (top + 2) - (t.base + start);
+                for (i32 y = t.base + start; y <= top + 2; ++y)
+                {
+                    const i32 rel = y - (t.base + start);
+                    const float frac = crownH > 0 ? static_cast<float>(rel) / static_cast<float>(crownH) : 1.0f;
+                    i32 r = (rel % 2 == 0) ? std::max(1, static_cast<i32>(std::round((1.0f - frac) * 2.3f))) : std::max(0, static_cast<i32>(std::round((1.0f - frac) * 1.2f)));
+                    if (y >= top + 1) r = 0;
+                    for (i32 dz = -r; dz <= r; ++dz)
+                        for (i32 dx = -r; dx <= r; ++dx)
+                        {
+                            if (r >= 2 && std::abs(dx) + std::abs(dz) > r) continue;
+                            if (r == 1 && std::abs(dx) == 1 && std::abs(dz) == 1) continue;
+                            placeLeaf(t.lx + dx, y, t.lz + dz, t.leavesId);
+                        }
+                }
+                break;
+            }
+            case TreeStyle::Scrub:
+            {
+                // Small gnarled desert/dryland shrub-tree with a sparse flat crown.
+                blob(t.lx, top, t.lz, 2, 1, 2, t.hash ^ 47u, t.leavesId, 0.55f);
+                if ((t.hash >> 20) & 1u)
+                    placeLeaf(t.lx + dirX, top - 1, t.lz, t.leavesId);
+                break;
+            }
         }
     }
 

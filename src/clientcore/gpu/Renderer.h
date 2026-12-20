@@ -144,7 +144,8 @@ struct RenderStats
     u32 arenaPages = 0; // mesh arena pages of kArenaPageBytes (32 MB) each, reserved whether full or not
     u32 drawn = 0;
     u32 culled = 0;
-    u64 triangles = 0;
+    u64 triangles = 0;      // chunk + water triangles drawn this frame
+    u64 sceneTriangles = 0; // all world-pass triangles (chunks, water, avatars, models, signs, particles)
     u64 gpuBytes = 0;
     u32 uploadsLastFrame = 0;
     u32 avatars = 0;

@@ -349,6 +349,7 @@ void Renderer::drawModelGroups(void* passPtr, void* cmdPtr, const FrameView& vie
         SDL_GPUBufferBinding ib{it->second.indices, 0};
         SDL_BindGPUIndexBuffer(pass, &ib, SDL_GPU_INDEXELEMENTSIZE_16BIT);
         SDL_DrawGPUIndexedPrimitives(pass, it->second.indexCount, g.count, 0, 0, 0);
+        m_stats.sceneTriangles += static_cast<u64>(it->second.indexCount / 3) * g.count;
     }
 }
 

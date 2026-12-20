@@ -474,6 +474,99 @@ struct Builder
         }
     }
 
+    // ---- foliage: non-cube organic faceted leaf clusters -------------------------------------
+    // Each exposed leaf cell emits a slightly oversized, jittered 10-vertex staggered antiprism
+    // (top apex + 4 axis upper points + 4 diagonal lower points + bottom apex = 16 triangles).
+    // Adjacent clusters overlap organically so canopies read as lush rounded puffs rather than cubes.
+    void foliage(glm::ivec3 c, MaterialId mat)
+    {
+        auto isFoliage = [&](i32 dx, i32 dy, i32 dz)
+        {
+            const Voxel nb = in.at(c.x + dx, c.y + dy, c.z + dz);
+            return !nb.isEmpty() && reg.render(nb.material()) == BlockRender::Foliage;
+        };
+        // Skip interior cells completely buried inside thick canopies.
+        if (isFoliage(1, 0, 0) && isFoliage(-1, 0, 0) && isFoliage(0, 1, 0) && isFoliage(0, -1, 0) && isFoliage(0, 0, 1) && isFoliage(0, 0, -1))
+            return;
+
+        // Fast deterministic world-space hash per cell so chunk borders agree on jitter/scale.
+        const i64 wx = static_cast<i64>(in.coord.x) * kChunkSize + c.x;
+        const i64 wy = static_cast<i64>(in.coord.y) * kChunkSize + c.y;
+        const i64 wz = static_cast<i64>(in.coord.z) * kChunkSize + c.z;
+        u64 h = static_cast<u64>(wx) * 0x9E3779B97F4A7C15ull ^ static_cast<u64>(wy) * 0xBF58476D1CE4E5B9ull ^
+            static_cast<u64>(wz) * 0x94D049BB133111EBull;
+        h ^= h >> 30;
+        h *= 0xBF58476D1CE4E5B9ull;
+        h ^= h >> 27;
+        h *= 0x94D049BB133111EBull;
+        h ^= h >> 31;
+
+        auto clampP = [](glm::ivec3 p)
+        { return glm::ivec3(std::clamp(p.x, 0, 511), std::clamp(p.y, 0, 511), std::clamp(p.z, 0, 511)); };
+
+        const i32 jx = static_cast<i32>(h % 3u) - 1;
+        const i32 jy = static_cast<i32>((h >> 4) % 3u) - 1;
+        const i32 jz = static_cast<i32>((h >> 8) % 3u) - 1;
+        const glm::ivec3 ctr = c * 8 + glm::ivec3(4 + jx, 4 + jy, 4 + jz);
+
+        // Oversized half-extents (1/8 m units): 1.5..2.0 m wide, 1.25..1.5 m tall.
+        const i32 rx = 6 + static_cast<i32>((h >> 12) % 3u);
+        const i32 rz = 6 + static_cast<i32>((h >> 16) % 3u);
+        const i32 ry = 5 + static_cast<i32>((h >> 20) % 2u);
+        const i32 rlx = std::max(4, rx * 2 / 3);
+        const i32 rlz = std::max(4, rz * 2 / 3);
+        const i32 yUp = std::max(1, ry / 2);
+        const i32 yLo = -std::max(1, ry / 3);
+
+        const glm::ivec3 top = clampP(ctr + glm::ivec3(static_cast<i32>((h >> 24) % 3u) - 1, ry, static_cast<i32>((h >> 26) % 3u) - 1));
+        const glm::ivec3 bot = clampP(ctr + glm::ivec3(static_cast<i32>((h >> 28) % 3u) - 1, -ry, static_cast<i32>((h >> 30) % 3u) - 1));
+        const glm::ivec3 uRing[4] = {
+            clampP(ctr + glm::ivec3(0, yUp, -rz)),  // N
+            clampP(ctr + glm::ivec3(rx, yUp, 0)),   // E
+            clampP(ctr + glm::ivec3(0, yUp, rz)),   // S
+            clampP(ctr + glm::ivec3(-rx, yUp, 0)),  // W
+        };
+        const glm::ivec3 lRing[4] = {
+            clampP(ctr + glm::ivec3(rlx, yLo, -rlz)),  // NE
+            clampP(ctr + glm::ivec3(rlx, yLo, rlz)),   // SE
+            clampP(ctr + glm::ivec3(-rlx, yLo, rlz)),  // SW
+            clampP(ctr + glm::ivec3(-rlx, yLo, -rlz)), // NW
+        };
+
+        const int skyv = std::max(sky(c), 9); // keep outer foliage lush instead of pitch black
+        const glm::vec3 fctr(ctr);
+
+        auto emitTri = [&](glm::ivec3 a, glm::ivec3 b, glm::ivec3 d, int aoA, int aoB, int aoD)
+        {
+            glm::vec3 n = glm::cross(glm::vec3(b - a), glm::vec3(d - a));
+            const float lenSq = glm::dot(n, n);
+            if (lenSq < 1e-4f) return;
+            const glm::vec3 outDir = glm::vec3(a + b + d) * (1.0f / 3.0f) - fctr;
+            if (glm::dot(n, outDir) < 0.0f)
+            {
+                std::swap(b, d);
+                std::swap(aoB, aoD);
+                n = -n;
+            }
+            const int ni = closestNormal(n / std::sqrt(lenSq));
+            glm::ivec3 p[3] = {a, b, d};
+            int ao[3] = {aoA, aoB, aoD};
+            tri(p, ao, ni, skyv, mat);
+        };
+
+        for (int i = 0; i < 4; ++i)
+        {
+            const int next = (i + 1) & 3;
+            // Upper crown cap: sunlit top.
+            emitTri(top, uRing[i], uRing[next], 3, 3, 3);
+            // Middle belt: interlocking angled facets.
+            emitTri(uRing[i], lRing[i], uRing[next], 3, 2, 3);
+            emitTri(uRing[next], lRing[i], lRing[next], 3, 2, 2);
+            // Lower underside: softly shaded.
+            emitTri(bot, lRing[next], lRing[i], 1, 2, 2);
+        }
+    }
+
     // ---- liquids: surfaces against air and see-through blocks, steps down to lower liquid ------
     bool sameLiquid(glm::ivec3 p, MaterialId mat) const
     {
@@ -676,6 +769,10 @@ struct Builder
                     else if (r == BlockRender::Model)
                     {
                         modelBlock({x, y, z}, v);
+                    }
+                    else if (r == BlockRender::Foliage)
+                    {
+                        foliage({x, y, z}, v.material());
                     }
                     else if (r == BlockRender::Cube)
                     {

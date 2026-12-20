@@ -75,6 +75,24 @@ TEST_CASE("Primitive meshes are closed-ish, outward-wound and use the six faces"
     const auto halfCyl = buildPrimitiveMesh(Primitive::HalfCylinder, 8);
     checkMesh(halfCyl, "half_cylinder");
     CHECK(halfCyl.indices.size() == (4 * 8 + 2) * 3); // arc + caps + flat cut
+    const auto coneMesh = buildPrimitiveMesh(Primitive::Cone, 8);
+    checkMesh(coneMesh, "cone");
+    CHECK(coneMesh.indices.size() == 3 * 2 * 8); // side + base cap
+    const auto ring4 = buildPrimitiveMesh(Primitive::Ring4, 50);
+    checkMesh(ring4, "ring_4");
+    CHECK(ring4.indices.size() == 3 * 8 * 4);
+    const auto ring6 = buildPrimitiveMesh(Primitive::Ring6, 40);
+    checkMesh(ring6, "ring_6");
+    CHECK(ring6.indices.size() == 3 * 8 * 6);
+    const auto ring8 = buildPrimitiveMesh(Primitive::Ring8, 60);
+    checkMesh(ring8, "ring_8");
+    CHECK(ring8.indices.size() == 3 * 8 * 8);
+    // Ring4 has outer corners at (+-0.5, +-0.5) and inner corners scaled by inner ratio (0.5 -> +-0.25).
+    for (const auto& v : ring4.vertices)
+    {
+        const float maxXZ = std::max(std::abs(v.pos.x), std::abs(v.pos.z));
+        CHECK((maxXZ == doctest::Approx(0.5f) || maxXZ == doctest::Approx(0.25f)));
+    }
     CHECK(buildPrimitiveMesh(Primitive::None, 0).indices.empty());
 
     CHECK(meshKey(Primitive::Box, 12) == meshKey(Primitive::Box, 30));
@@ -82,6 +100,10 @@ TEST_CASE("Primitive meshes are closed-ish, outward-wound and use the six faces"
     CHECK(meshKey(Primitive::Pyramid, 12) == meshKey(Primitive::Pyramid, 30));
     CHECK(meshKey(Primitive::Cylinder, 12) != meshKey(Primitive::Cylinder, 16));
     CHECK(meshKey(Primitive::HalfCylinder, 12) != meshKey(Primitive::HalfCylinder, 16));
+    CHECK(meshKey(Primitive::Cone, 12) != meshKey(Primitive::Cone, 16));
+    CHECK(meshKey(Primitive::Ring4, 30) != meshKey(Primitive::Ring4, 60));
+    CHECK(meshKey(Primitive::Ring6, 30) != meshKey(Primitive::Ring6, 60));
+    CHECK(meshKey(Primitive::Ring8, 30) != meshKey(Primitive::Ring8, 60));
 }
 
 TEST_CASE("Face texture axes read left to right and top to bottom from outside")
