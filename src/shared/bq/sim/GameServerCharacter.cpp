@@ -214,6 +214,12 @@ void GameServer::loadCharacter(Player& p)
         const i64 day = static_cast<i64>(std::time(nullptr)) / 86400; // Stage 15: Heroic rewards taken today
         for (const auto& [dungeon, d] : rec->heroicLockouts)
             if (d >= day && m_content.dungeons.find(dungeon)) p.heroicDays[dungeon] = d;
+        // Stage 15: achievements the data dropped are forgotten.
+        for (const auto& sa : rec->achievements)
+            if (const AchievementDef* d = m_content.achievements.find(sa.id); d && (sa.progress > 0 || sa.completed > 0))
+                p.achievements[sa.id] = {std::min(sa.progress, d->n), sa.completed};
+        if (const AchievementDef* t = m_content.achievements.byTitle(rec->title))
+            if (auto it = p.achievements.find(t->id); it != p.achievements.end() && it->second.completed) p.title = rec->title;
         // Stage 12: accounts that no longer exist (a fresh database) drop out of the lists.
         for (const auto& acc : rec->friends)
             if (m_accounts.contains(acc) && acc != p.account && p.friends.size() < net::kMaxFriends) p.friends.push_back(acc);
@@ -351,6 +357,9 @@ persist::CharacterRecord GameServer::recordOf(const Player& p) const
     const i64 day = static_cast<i64>(std::time(nullptr)) / 86400; // Stage 15: only today's lockouts matter
     for (const auto& [dungeon, d] : p.heroicDays)
         if (d >= day) r.heroicLockouts.emplace_back(dungeon, d);
+    for (const auto& [id, a] : p.achievements)
+        if (a.progress > 0 || a.completed > 0) r.achievements.push_back({id, a.progress, a.completed});
+    r.title = p.title;
     for (int i = 0; i < p.bank.slots(); ++i)
         if (!std::holds_alternative<std::monostate>(p.bank.at(kBankBase + i))) r.inventory.emplace_back(kBankBase + i, p.bank.at(kBankBase + i));
     return r;

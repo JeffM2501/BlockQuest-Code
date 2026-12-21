@@ -193,6 +193,8 @@ enum class ActionKind : u8
     FishHook = 198,      // a bite: hook it (within the hook window)
     FishReel = 199,      // ints: 1 pulling / 0 easing off
     FishStop = 200,      // reel the line in (a cast, a bite or a fish on the line)
+    // Stage 15 milestone 11 (v28; docs/ACHIEVEMENTS.md#titles).
+    SetTitle = 201,      // strs: a title an achievement of yours gives ("" wears none)
 };
 const char* nameOf(ActionKind k);
 
@@ -280,6 +282,7 @@ struct EntityAppearance
     std::vector<AppearanceSlot> slots;
     std::optional<model::CharacterLook> look; // v14: player layered face/hair/accessory look
     std::string tag; // Stage 12: a player's company tag ("" = none, <= 4), shown before the name on nameplates
+    std::string title; // v28 (Stage 15): the title they wear ("" = none, <= 24), shown under the name
     u32 mount = 0;   // v26 (Stage 15): the riding status's id hash, 0 = on foot (docs/ITEMS_AND_CRAFTING.md#mounts)
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };

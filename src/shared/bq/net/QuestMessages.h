@@ -90,4 +90,24 @@ std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p);
 std::optional<QuestOffer> decodeQuestOffer(std::span<const u8> p);
 std::optional<DialogueState> decodeDialogueState(std::span<const u8> p);
 
+// Achievements (v28, Stage 15 milestone 11; docs/ACHIEVEMENTS.md). Both sides load the same
+// achievements data, so entries carry ids. `full` at join (every achievement with progress or
+// done), then only the ones that changed; the title worn comes every time.
+inline constexpr size_t kMaxAchievementEntries = 1000;
+struct AchievementState
+{
+    bool full = false;
+    std::string title; // "" = none, <= 24
+    struct Entry
+    {
+        std::string id;   // <= 64
+        u32 progress = 0; // the count, or the value reached
+        i64 completed = 0; // unix seconds, 0 = not yet
+        friend bool operator==(const Entry&, const Entry&) = default;
+    };
+    std::vector<Entry> entries;
+};
+Packet encode(const AchievementState& m);
+std::optional<AchievementState> decodeAchievementState(std::span<const u8> p);
+
 } // namespace bq::net

@@ -97,7 +97,7 @@ depends only on content, not on the coordinate or the storage mode.
 | `PlayerStats` | 24 | Control, owner | `u8 n (≤64), n × {str stat, f32 value}`: final stats |
 | `GatherProgress` | 25 | Control, owner | `i32 x, y, z, f32 progress, f32 seconds, u8 state (0 active, 1 done, 2 cancelled), str message` |
 | `BlockUpdate` | 26 | Stream | `i32 x, y, z, u32 voxel` (17 bytes) |
-| `EntityAppearance` | 27 | Control | `u16 id, u32 glow RGBA, f32 glowRadius, u8 n (≤9), n × {u8 slot, u32 gear, u8 upgrade, u8 np, np × {u32 part, u32 material}}`, then the look (v14) and `str tag` (≤4, a player's company tag for the nameplate, v19) |
+| `EntityAppearance` | 27 | Control | `u16 id, u32 glow RGBA, f32 glowRadius, u8 n (≤9), n × {u8 slot, u32 gear, u8 upgrade, u8 np, np × {u32 part, u32 material}}`, then the look (v14) and `str tag` (≤4, a player's company tag for the nameplate, v19), `u32 mount` (v26) and `str title` (≤24, the title worn, v28) |
 | `ServerMessage` | 28 | Control | `str text (≤512)`: a toast |
 | `ActionBarState` | 29 | Control, owner | `u8 n (= 12), n × {u8 kind (0 empty, 1 action, 2 item), str id}` (v5): the whole bar, on join and after each accepted edit; an empty slot has an empty id |
 
@@ -382,3 +382,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 25 | 15 | raids: `RaidState` (92), the `Raid` chat channel (6), `PartyInvite` gains a raid flag (byte), `PartyMember` flag 16 (raid assistant), actions `RaidForm` .. `RaidAssist` (188-193); ready checks: `ReadyCheckState` (93), actions `ReadyCheck` and `ReadyAnswer` (194-195); target markers: `MarkerState` (94), action `SetMarker` (196) ([SOCIAL.md](SOCIAL.md#raids)) |
 | 26 | 15 | mounts: `EntityAppearance` gains `u32 mount` at the end (the riding status's id hash, 0 = on foot) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#mounts)) |
 | 27 | 15 | fishing: `FishingState` (100: `u8 phase`, `f32` bobber x, y, z, tension, progress, time left, `u8 pulling`), actions `FishCast`, `FishHook`, `FishReel`, `FishStop` (197-200) ([SKILLS.md](SKILLS.md#fishing)) |
+| 28 | 15 | achievements and titles: `AchievementState` (101: `u8 full`, `str title` (≤24), `u16 n`, n × {`str id`, `u32 progress`, `u64 completed` unix seconds}), action `SetTitle` (201, strs: the title or ""), `EntityAppearance` gains `str title` (≤24) after `mount` ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |

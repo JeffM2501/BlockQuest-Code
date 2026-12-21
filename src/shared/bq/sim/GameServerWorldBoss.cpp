@@ -245,6 +245,7 @@ void GameServer::onWorldBossKilled(const CreatureDef& def, Creature& cr, const g
         }
         systemChat(*p, std::format("{} is slain! Your share: {}", def.name, got.empty() ? std::string("nothing this time") : got));
         m_events.emit(GameEvent::OnWorldBossKilled, {{"player", static_cast<double>(p->id)}, {"boss", def.id}});
+        achieve(*p, "world_boss", def.id);
     }
     announce(std::format("{} has fallen! {} {} shared the spoils.", def.name, credited.size(), credited.size() == 1 ? "hero" : "heroes"));
     BQ_LOG_INFO("server", "world boss {} killed; {} credited", def.id, credited.size());

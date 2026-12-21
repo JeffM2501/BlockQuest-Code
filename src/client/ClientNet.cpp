@@ -671,9 +671,16 @@ void ClientApp::drawNameTags(const FrameView& view)
         const CreatureDef* cdef = creature ? m_content.combat.creatureByHash(e.archetype) : nullptr;
         const bool rare = cdef && cdef->rare; // Stage 15: a gold name and "Rare"
         std::string label = creature ? *it->name + "  (" + std::to_string(e.level) + (rare ? ", Rare)" : ")") : *it->name;
+        std::string title; // Stage 15: the title they wear, on a line under the name
         if (!creature) // Stage 12: a player's company tag before their name
-            if (auto a = m_game.appearances.find(e.id); a != m_game.appearances.end() && !a->second.tag.empty()) label = "<" + a->second.tag + "> " + label;
-        const ImVec2 ts = ImGui::CalcTextSize(label.c_str());
+            if (auto a = m_game.appearances.find(e.id); a != m_game.appearances.end())
+            {
+                if (!a->second.tag.empty()) label = "<" + a->second.tag + "> " + label;
+                title = a->second.title;
+            }
+        const ImVec2 nameSize = ImGui::CalcTextSize(label.c_str());
+        const ImVec2 titleSize = title.empty() ? ImVec2{0.0f, 0.0f} : ImGui::CalcTextSize(title.c_str());
+        const ImVec2 ts{std::max(nameSize.x, titleSize.x), nameSize.y + titleSize.y};
         // Health bar under the name: always for creatures, for players once they're hurt.
         const bool bar = creature || e.health < 255;
         const float bw = std::max(ts.x, 70.0f), bh = 5.0f;
@@ -688,7 +695,8 @@ void ClientApp::drawNameTags(const FrameView& view)
         const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : rare ? IM_COL32(255, 205, 60, 255) :
             creature                                                                          ? IM_COL32(255, 190, 150, 240) :
                                                                                                 IM_COL32(255, 255, 255, 230);
-        dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
+        dl->AddText({a.x + 4.0f + (ts.x - nameSize.x) * 0.5f, a.y + 2.0f}, nameCol, label.c_str());
+        if (!title.empty()) dl->AddText({a.x + 4.0f + (ts.x - titleSize.x) * 0.5f, a.y + 2.0f + nameSize.y}, IM_COL32(225, 200, 120, 230), title.c_str());
         if (bar)
         {
             const ImVec2 b0{it->pos.x - bw * 0.5f, a.y + ts.y + 5.0f};

@@ -203,6 +203,7 @@ void GameServer::finishGather(Player& p)
         if (count > left) got += (got.empty() ? "+" : ", +") + std::to_string(count - left) + " " + db.displayName(d.item);
         m_events.emit(GameEvent::OnItemGathered, {{"player", static_cast<double>(p.id)}, {"item", d.item}, {"count", static_cast<double>(count - left)}, {"node", def.name}, {"x", static_cast<double>(g.cell.x)}, {"y", static_cast<double>(g.cell.y)}, {"z", static_cast<double>(g.cell.z)}});
         questProgress(p, ObjectiveKind::Gather, d.item, count - left);
+        achieve(p, "gather", d.item, {}, count - left);
     }
     awardSkill(p, def.gather->skill, def.gather->xp, def.gather->minLevel); // Stage 10 (docs/SKILLS.md)
     const auto depletedId = m_content.blockRegistry.find(def.gather->depleted);

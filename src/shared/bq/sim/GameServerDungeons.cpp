@@ -1005,6 +1005,7 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
             }
         }
         message(*p, name + " cleared! You receive: " + (got.empty() ? std::string("nothing (bag full?)") : got));
+        achieve(*p, "dungeon", r.dungeonId, r.heroic ? std::vector<std::string>{"heroic"} : std::vector<std::string>{}); // Stage 15
         if (locked) message(*p, "You've had " + r.dungeon->name + "'s Heroic rewards today. They return at midnight UTC.");
     }
 }

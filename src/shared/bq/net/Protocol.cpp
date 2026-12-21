@@ -99,7 +99,7 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
     const bool dungeon = t >= static_cast<u8>(MessageType::RealmChange) && t <= static_cast<u8>(MessageType::DebugPath);
     const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::WorldTime);
-    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::FishingState); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25), character-select lobby (Milestone 3), fishing (v27)
+    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::AchievementState); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25), character-select lobby (Milestone 3), fishing (v27), achievements (v28)
     if (!handshake && !game && !items && !combat && !dungeon && !social && !quests) return std::nullopt;
     return static_cast<MessageType>(t);
 }

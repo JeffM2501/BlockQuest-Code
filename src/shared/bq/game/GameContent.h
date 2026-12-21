@@ -5,6 +5,7 @@
 #include "bq/items/ItemData.h"
 #include "bq/items/NpcMarket.h"
 #include "bq/model/AppearanceCatalog.h"
+#include "bq/quest/Achievements.h"
 #include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
 #include "bq/schema/Definitions.h"
@@ -44,6 +45,7 @@ struct GameContent
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)
+    AchievementDatabase achievements; // assets:/data/achievements (Stage 15 milestone 11, docs/ACHIEVEMENTS.md)
     NpcMarketData npcMarket;   // assets:/data/market/npc_market.json (Stage 13 milestone 10; none: an empty basket)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.
@@ -66,6 +68,10 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
 // Stage 15 milestone 5 (docs/COMBAT.md#rare-creatures): a rare's biomes exist, and its unique's
 // affix is a `unique` affix allowed in its slot, with known focuses. "" when it all fits.
 std::string rareContentError(const GameContent& content);
+// Stage 15 milestone 11 (docs/ACHIEVEMENTS.md#data): what an achievement's `of` names exists
+// (a creature, dungeon, quest, item or skill, or a tag its kind knows) and stat targets are
+// reachable. "" when it all fits.
+std::string achievementContentError(const GameContent& content);
 // How far a dungeon's creatures may sit from its level: rooms level-2..level+3, boss level..level+5.
 inline constexpr int kDungeonMobBelow = 2, kDungeonMobAbove = 3, kDungeonBossAbove = 5;
 

@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 27; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing
+inline constexpr u32 kProtocolVersion = 28; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -130,6 +130,7 @@ enum class MessageType : u8
     CharacterDelete = 98,       // C->S: delete one of the player's characters
     CharacterActionResult = 99, // S->C: result of create/delete/select
     FishingState = 100,         // v27 (Stage 15): S->C: your fishing line (ItemMessages.h)
+    AchievementState = 101,     // v28 (Stage 15): S->C: your achievements and title (QuestMessages.h)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

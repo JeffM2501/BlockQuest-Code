@@ -52,6 +52,7 @@ enum class GameEvent : u8
     OnTriggerExit,    // {tag, entity, kind ("player"|"mob"), stamp, x, y, z, instance}
     OnWorldBossKilled, // {player, boss}: once per credited player (Stage 15; docs/COMBAT.md#world-bosses)
     OnFishCaught,     // {player, item ("" for a bottle), rare (0/1), table} (Stage 15; docs/SKILLS.md#fishing)
+    OnAchievementEarned, // {player, achievement, points} (Stage 15; docs/ACHIEVEMENTS.md)
     Count,
 };
 

@@ -40,6 +40,7 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnTriggerExit: return "OnTriggerExit";
         case GameEvent::OnWorldBossKilled: return "OnWorldBossKilled";
         case GameEvent::OnFishCaught: return "OnFishCaught";
+        case GameEvent::OnAchievementEarned: return "OnAchievementEarned";
         case GameEvent::Count: break;
     }
     return "?";

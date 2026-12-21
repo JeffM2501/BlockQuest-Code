@@ -252,6 +252,7 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnBossDefeated` | `dungeon, instance, boss` | the boss dies |
 | `OnWorldBossKilled` | `player, boss` | a world boss dies: once for each credited player ([COMBAT.md](COMBAT.md#world-bosses)) |
 | `OnFishCaught` | `player, item` (`""` for a bottle), `rare` (0/1), `table` | a fish (or junk, or a bottle) is landed ([SKILLS.md](SKILLS.md#fishing)) |
+| `OnAchievementEarned` | `player, achievement, points` | a player completes an achievement ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
 | `OnDungeonCleared` | `dungeon, instance` | after the boss |
 | `OnNpcInteracted` | `player, npc` | a player talks to an NPC (its quests or its shop) |
 | `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |
@@ -1124,6 +1125,10 @@ give. Gather nodes and recipes name their own `skill` and `xp`. The full referen
 
 **Fishing** (`assets/data/fishing/*.json`, Stage 15): the timings of a cast, a bite and the reel,
 and the catch tables by biome and water depth. See [SKILLS.md](SKILLS.md#fishing).
+
+**Achievements** (`assets/data/achievements/*.json`, Stage 15): categories and achievements, each
+counting kills, dungeons, quests, catches, gathering or crafting, or watching a level, skill or
+travel stat; some give a title. See [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 
 **Factions** (`assets/data/factions/factions.json`, Stage 11): each faction's attitude to players
 and the factions it fights; creatures name theirs. The full reference is

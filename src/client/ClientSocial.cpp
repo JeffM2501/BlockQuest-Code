@@ -239,6 +239,14 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     else g.reputation[s.faction] = s.standing;
             }
             return true;
+        case net::MessageType::AchievementState: // Stage 15 (docs/ACHIEVEMENTS.md)
+            if (auto m = net::decodeAchievementState(p))
+            {
+                if (m->full) g.achievements.clear();
+                for (auto& e : m->entries) g.achievements[e.id] = e;
+                g.title = m->title;
+            }
+            return true;
         case net::MessageType::CaravanState: // Stage 10 (ui/TravelUi.cpp)
             if (auto m = net::decodeCaravanState(p))
             {

@@ -367,6 +367,10 @@ public:
     WorldBossInfo worldBossInfo(const std::string& creature) const;
     const StatusDef* mountOf(net::NetId player) const; // Stage 15: the riding status, or null on foot
     net::FishPhase fishingPhaseOf(net::NetId player) const; // Stage 15: None when not fishing
+    // Stage 15 milestone 11 (docs/ACHIEVEMENTS.md): a player's progress on an achievement and when
+    // it was done (0 = not yet), and the title they wear. {0, 0} / "" for unknown players.
+    std::pair<u32, i64> achievementOf(net::NetId player, std::string_view id) const;
+    std::string titleOf(net::NetId player) const;
     void debugRiseWorldBoss(const std::string& creature, double inSeconds); // schedules its rise (tests, Dev)
     void debugHit(net::NetId src, net::NetId dst, double power, bool heal = false); // a plain blow or heal (tests)
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
@@ -474,6 +478,18 @@ private:
         Fishing fishing;                   // Stage 15 milestone 10
         net::FishingState fishingSent;
         double fishingSentAt = 0.0;
+        // Stage 15 milestone 11 (GameServerAchievements.cpp): progress by achievement id
+        // (character_achievements), what changed since the last AchievementState, and the title worn.
+        struct AchievementProgress
+        {
+            u32 progress = 0;
+            i64 completed = 0; // unix seconds, 0 = not yet
+        };
+        std::map<std::string, AchievementProgress, std::less<>> achievements;
+        std::vector<std::string> achievementsChanged;
+        bool achievementsSent = false, titleChanged = false;
+        double achievementStatsAt = 0.0;
+        std::string title;
         bool readyCheckOpen = false;
         double partyInviteAt = -1.0;
         u32 partySent = ~0u;          // party version last sent
@@ -1173,6 +1189,13 @@ private:
     void sendFishing(Player& p, bool now);
     void landFish(Player& p);
     void readBottle(Player& p);
+    // Stage 15 achievements (GameServerAchievements.cpp; docs/ACHIEVEMENTS.md).
+    void achieve(Player& p, std::string_view kind, std::string_view subject, const std::vector<std::string>& tags = {}, u32 n = 1);
+    void achieveAll(const std::vector<Player*>& players, std::string_view kind, std::string_view subject, const std::vector<std::string>& tags = {});
+    void checkStatAchievements(Player& p);
+    void completeAchievement(Player& p, const AchievementDef& d);
+    net::ActionResult setTitle(Player& p, const net::PlayerAction& a);
+    void tickAchievements(double now);
     bool nearTown(float x, float z, float margin) const;
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);

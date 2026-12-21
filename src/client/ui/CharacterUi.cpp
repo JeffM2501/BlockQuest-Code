@@ -6,6 +6,7 @@
 #include "ui/UiHelpers.h"
 
 #include <algorithm>
+#include <chrono>
 #include <format>
 
 namespace bq::client
@@ -27,7 +28,7 @@ void ClientApp::bindCharacterUi()
     {
         if (ui::Node* b = r->find("char.close")) b->onClick = [this]
         { m_game.showCharacter = false; };
-        for (const char* t : {"character", "talents", "skills", "reputation", "guilds"}) // Stage 10: tabs (Stage 11: reputation; 12: guilds; 14: talents)
+        for (const char* t : {"character", "talents", "skills", "reputation", "guilds", "achievements"}) // Stage 10: tabs (Stage 11: reputation; 12: guilds; 14: talents; 15: achievements)
             if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->onClick = [this, t]
             { m_uiCache.charTab = t; };
         if (ui::Node* body = r->find("char.body")) body->userText.clear();
@@ -97,7 +98,7 @@ void ClientApp::updateCharacterUi()
             ui::Node& body = *r->find("char.body");
             ui::Node& look = *r->find("char.look");
             const bool skillsTab = m_uiCache.charTab != "character"; // Skills or Reputation: no face preview
-            for (const char* t : {"character", "talents", "skills", "reputation", "guilds"})
+            for (const char* t : {"character", "talents", "skills", "reputation", "guilds", "achievements"})
                 if (ui::Node* b = r->find(std::string("char.tab.") + t)) b->style = m_uiCache.charTab == t ? "tab_active" : "tab";
             if (ui::Node* side = r->find("char.side")) side->visible = !skillsTab;
             // Two columns that scroll past this height, so the window fits the screen: it starts
@@ -113,6 +114,7 @@ void ClientApp::updateCharacterUi()
                 if (m_uiCache.charTab == "reputation") buildReputationTab(body);
                 else if (m_uiCache.charTab == "talents") buildTalentsTab(body);
                 else if (m_uiCache.charTab == "guilds") buildGuildsTab(body);
+                else if (m_uiCache.charTab == "achievements") buildAchievementsTab(body);
                 else buildSkillsTab(body);
             }
             else
@@ -525,6 +527,97 @@ void ClientApp::buildReputationTab(ui::Node& body)
         row->add(uih::bar(std::clamp(fill, 0.0f, 1.0f), color, text, {240, 14}));
         body.add(std::move(row));
         if (!f->description.empty()) body.add(uih::wrapped(f->description, 500, "small"));
+    }
+}
+
+// The Achievements tab (Stage 15 milestone 11; docs/ACHIEVEMENTS.md): points, the title worn
+// (any earned title, or none), then one category at a time with progress bars and the dates
+// they were done.
+void ClientApp::buildAchievementsTab(ui::Node& body)
+{
+    const AchievementDatabase& adb = m_content.achievements;
+    if (m_uiCache.achCategory.empty() && !adb.categories().empty()) m_uiCache.achCategory = adb.categories().front().id;
+    std::string key = "achievements|" + m_uiCache.achCategory + "|" + m_game.title;
+    for (const auto& [id, e] : m_game.achievements) key += std::format("|{}:{}:{}", id, e.progress, e.completed);
+    if (!uih::changed(body, key)) return;
+    if (adb.empty())
+    {
+        body.add(uih::label("No achievements in this game's data.", "small"));
+        return;
+    }
+    auto done = [&](const AchievementDef& d)
+    {
+        auto it = m_game.achievements.find(d.id);
+        return it != m_game.achievements.end() && it->second.completed > 0;
+    };
+    u32 points = 0, total = 0, count = 0;
+    for (const auto& d : adb.all())
+    {
+        total += d.points;
+        if (done(d)) points += d.points, ++count;
+    }
+    body.add(uih::label(std::format("{} points   {} of {} done", points, count, adb.all().size()), "heading"));
+
+    // Titles: wear one you've earned, or none. Everyone near sees it under your name.
+    auto titles = uih::row(4);
+    titles->add(uih::label("Title:", "bold"));
+    titles->add(uih::button("None", [this]
+    { sendAction(net::ActionKind::SetTitle, {}, {std::string()}); }, m_game.title.empty() ? "tab_active" : "tab"));
+    size_t earned = 0;
+    for (const auto& d : adb.all())
+    {
+        if (d.title.empty() || !done(d)) continue;
+        if (++earned > 8) break; // the rest wrap onto the next rows
+        titles->add(uih::button(d.title, [this, t = d.title]
+        { sendAction(net::ActionKind::SetTitle, {}, {t}); }, m_game.title == d.title ? "tab_active" : "tab"));
+    }
+    body.add(std::move(titles));
+    if (earned > 8)
+    {
+        auto more = uih::row(4);
+        size_t i = 0;
+        for (const auto& d : adb.all())
+            if (!d.title.empty() && done(d) && ++i > 8)
+                more->add(uih::button(d.title, [this, t = d.title]
+                { sendAction(net::ActionKind::SetTitle, {}, {t}); }, m_game.title == d.title ? "tab_active" : "tab"));
+        body.add(std::move(more));
+    }
+    if (earned == 0) body.add(uih::wrapped("Some achievements give a title to wear under your name.", 500, "small"));
+
+    auto cats = uih::row(4);
+    for (const auto& c : adb.categories())
+    {
+        u32 n = 0, of = 0;
+        for (const auto& d : adb.all())
+            if (d.category == c.id) ++of, n += done(d) ? 1 : 0;
+        cats->add(uih::button(std::format("{} {}/{}", c.name, n, of), [this, id = c.id]
+        { m_uiCache.achCategory = id; }, m_uiCache.achCategory == c.id ? "tab_active" : "tab"));
+    }
+    body.add(std::move(cats));
+
+    for (const auto& d : adb.all())
+    {
+        if (d.category != m_uiCache.achCategory) continue;
+        auto it = m_game.achievements.find(d.id);
+        const u32 progress = it == m_game.achievements.end() ? 0 : it->second.progress;
+        const i64 when = it == m_game.achievements.end() ? 0 : it->second.completed;
+        auto row = uih::row(10);
+        row->cross = ui::Align::Center;
+        auto name = uih::label(d.name, "bold", when ? 0xB8860BFF : 0);
+        name->size.x = 190;
+        row->add(std::move(name));
+        auto pts = uih::label(std::format("{} pts", d.points), "small");
+        pts->size.x = 50;
+        row->add(std::move(pts));
+        if (when)
+        {
+            const auto day = std::chrono::floor<std::chrono::days>(std::chrono::sys_seconds{std::chrono::seconds{when}});
+            row->add(uih::bar(1.0f, 0xD4AF37FF, std::format("Done {:%Y-%m-%d}", day), {220, 14}));
+        }
+        else if (d.n > 1) row->add(uih::bar(static_cast<float>(progress) / static_cast<float>(d.n), 0x4F8FB8FF, std::format("{} / {}", progress, d.n), {220, 14}));
+        else row->add(uih::bar(0.0f, 0x4F8FB8FF, "Not yet", {220, 14}));
+        body.add(std::move(row));
+        body.add(uih::wrapped(d.title.empty() ? d.text : d.text + "  Title: " + d.title, 500, "small"));
     }
 }
 

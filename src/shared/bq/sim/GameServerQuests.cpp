@@ -295,6 +295,7 @@ std::string GameServer::completeQuest(Player& p, const QuestDef& q, bool takeIte
     const std::string got = rewardText(reward, db);
     message(p, "Quest complete: " + q.name + (got.empty() ? std::string() : " (" + got + ")"));
     m_events.emit(GameEvent::OnQuestCompleted, {{"player", static_cast<double>(p.id)}, {"quest", q.id}});
+    achieve(p, "quest", q.id, q.bounty ? std::vector<std::string>{"bounty"} : std::vector<std::string>{});
     BQ_LOG_INFO("server", "{} completed quest {}", p.name, q.id);
     return {};
 }

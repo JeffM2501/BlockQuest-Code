@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 19; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership
+inline constexpr int kGameSchemaVersion = 20; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles
 
 struct AccountRecord
 {
@@ -66,6 +66,15 @@ struct CharacterRecord
     std::vector<std::string> friends;                    // v8: friends (folded account names, in the order added)
     std::vector<std::string> ignores;                    // v8: ignores (folded account names, in the order added)
     std::vector<std::pair<std::string, i64>> heroicLockouts; // v18: heroic_lockouts (dungeon id, unix day its Heroic rewards were taken)
+    struct Achievement
+    {
+        std::string id;
+        u32 progress = 0;
+        i64 completed = 0; // unix seconds, 0 = not yet
+        friend bool operator==(const Achievement&, const Achievement&) = default;
+    };
+    std::vector<Achievement> achievements; // v20: character_achievements (progress > 0 or completed)
+    std::string title;                     // v20: characters.title, the title worn ("" = none)
     // Non-empty slots by ref: bag, equipment, and the bank (kBankBase + index, same table).
     std::vector<std::pair<int, SlotContent>> inventory;
 };

@@ -149,10 +149,12 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 **Versions:**
 - **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box (milestone 6). **v25:**
   raids, ready checks and markers (milestone 7). **v26:** mounts (milestone 9). **v27:** fishing
-  (milestone 10). Later milestones take the next versions.
+  (milestone 10). **v28:** achievements and titles (milestone 11). Later milestones take the next
+  versions.
 - **Schema:**
   - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
-  - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
+  - **v19:** the Master Server's player accounts (another agent's work), so achievements took
+    **v20:** `character_achievements` (id, progress, completed at) and `characters.title`.
   - Rare and world boss timers are in memory: a restart rolls them again.
 
 ## Milestones
@@ -168,8 +170,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | done |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | done |
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | done |
-| 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
-| 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v19) | planned |
+| 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | done |
+| 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v20) | done |
 | 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | planned |
 | 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | planned |
 | 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
@@ -531,6 +533,50 @@ The rules are in [SKILLS.md](../SKILLS.md#fishing).
   gets away, a catch lands and gives Fishing XP, pulling too hard snaps the line, and moving or
   `FishStop` brings the line in.
 
+## Milestone 11: Achievements and titles
+
+The rules are in [ACHIEVEMENTS.md](../ACHIEVEMENTS.md).
+
+**Code:**
+- **Data:** `assets/data/achievements/achievements.json`, read by `AchievementDatabase`: seven
+  categories and 70 achievements, 21 with titles. At load, what each names is checked against the
+  creatures, dungeons, quests, items and skills.
+- **Server (`GameServerAchievements.cpp`):**
+  - The systems report what happens: kills (for everyone sharing them), dungeon clears (normal and
+    Heroic), world boss credit, quests, catches, gathering and crafting.
+  - Level, skill, towns and explored map are checked once a second.
+  - Completing one tells the player and their party, and emits `OnAchievementEarned`.
+  - `SetTitle` wears an earned title.
+- **Protocol v28:** `AchievementState` (101), `SetTitle` (201), and the title in `EntityAppearance`.
+- **Schema v20:** `character_achievements` and `characters.title`.
+- **Client:**
+  - An Achievements tab in the Character window, with points, title buttons, categories, progress
+    bars and completed dates.
+  - Players' titles under their names.
+
+**Changed from the plan:**
+- **The file** is a folder, `assets/data/achievements/*.json`, like the other data, not one
+  `achievements.json` at the data root.
+- **Counters** aren't written as an event and a target. Each achievement has a `kind` (what is
+  counted, or which stat is watched), `of` (which ones) and `n`. The server reports to it directly,
+  because several events carry no player (a dungeon cleared, a boss defeated).
+- **"Every town"** is "visit N towns", because the world has no end.
+- **Points stay private** (shown in the window only), which settles the open question.
+- **Placeholders:** there are no achievement icons yet.
+
+**Tests (`test_achievements`):**
+- **Data:**
+  - The data loads with about 60 achievements, some in every category, at least 10 titles, and one for each dungeon
+    (normal and Heroic), each boss, rare and world boss, and level 30.
+  - Matching, bad data refused, and the content checks.
+  - The v28 messages round-trip.
+  - Schema v20 saves and upgrades.
+- **Live (port 27371):**
+  - A kill completes First Blood for both party members, each hearing of the other's.
+  - Counts go on (Monster Slayer at 1 of 100), and a rare counts for its own and for "any rare".
+  - An unearned title is refused. Levels complete level 5, 10 and 20, whose title is then worn and
+    seen by the party member, and taken off again.
+
 ## Art for the art agent
 
 - **Dungeon room stamps:** the Stronghold (palisades, tents, a keep), the Barrow (ice, burial
@@ -552,6 +598,7 @@ The rules are in [SKILLS.md](../SKILLS.md#fishing).
 - **Mount prices:** 800 and 4 000 gold. Milestone 9 checks them against the gold a character
   has at 10 and 20 (`/economy`).
 - **Group loot as the default** for new parties (done that way in milestone 6), or free for all as today.
-- **Achievement points:** shown on `/who` and the profile, or private.
+- **Achievement points:** shown on `/who` and the profile, or private. Private for now: only the
+  Achievements tab shows them (milestone 11).
 - **Scope:** fourteen milestones. Fishing (10) or achievements (11) could move to a later stage
   if this is too much.

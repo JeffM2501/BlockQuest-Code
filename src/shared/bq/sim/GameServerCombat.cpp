@@ -581,6 +581,14 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         for (Player* p : sharers) grantXp(*p, cr->def->xp);
     reputationForKill(sharers, *cr->def); // Stage 11 (docs/FACTIONS.md#reputation)
     questKill(fought, partyOnly, playerByEntity(credit), *cr->def);
+    { // Stage 15: achievements count the kill for everyone who shares it
+        std::vector<std::string> tags;
+        if (cr->def->rare) tags.emplace_back("rare");
+        if (cr->def->boss) tags.emplace_back("boss");
+        if (cr->def->elite) tags.emplace_back("elite");
+        if (cr->def->worldBoss) tags.emplace_back("world_boss");
+        achieveAll(sharers, "kill", cr->def->id, tags);
+    }
     const LootTable* lootTable = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot);
     cr->personal.clear();
     if (lootTable)

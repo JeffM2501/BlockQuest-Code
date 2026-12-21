@@ -1083,7 +1083,7 @@ TEST_CASE("Company chat, tags and the message of the day: codecs (Stage 12 miles
     REQUIRE(da);
     CHECK(da->tag == "LAMP");
     auto bad = net::encode(a);
-    bad.back() = 'X'; // still four letters: fine
+    bad[bad.size() - 1 - 4 - 2] = 'X'; // the tag's last letter (the mount u32 and an empty title follow): still four letters, fine
     CHECK(net::decodeEntityAppearance(bad));
     bad.pop_back(); // cut short
     CHECK_FALSE(net::decodeEntityAppearance(bad));

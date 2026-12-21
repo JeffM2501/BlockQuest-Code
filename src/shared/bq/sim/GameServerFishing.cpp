@@ -189,6 +189,7 @@ void GameServer::landFish(Player& p)
     if (c.rumor) readBottle(p);
     awardSkill(p, "fishing", c.xp, c.skill);
     m_events.emit(GameEvent::OnFishCaught, {{"player", static_cast<double>(p.id)}, {"item", c.item}, {"rare", c.rare ? 1.0 : 0.0}, {"table", table}});
+    if (!c.item.empty()) achieve(p, "fish", c.item, c.rare ? std::vector<std::string>{"rare"} : std::vector<std::string>{});
 }
 
 void GameServer::readBottle(Player& p)

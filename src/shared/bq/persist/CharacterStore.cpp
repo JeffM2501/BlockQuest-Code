@@ -342,6 +342,21 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 )SQL";
 
+// v20 (Stage 15 milestone 11): achievements' progress and when they were done
+// (docs/ACHIEVEMENTS.md), and the title a character wears.
+constexpr const char* kSchemaV20 = R"SQL(
+CREATE TABLE IF NOT EXISTS character_achievements (
+    account     TEXT NOT NULL,
+    achievement TEXT NOT NULL,
+    progress    INTEGER NOT NULL DEFAULT 0,
+    completed   INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (account, achievement)
+);
+)SQL";
+constexpr const char* kSchemaV20Title = R"SQL(
+ALTER TABLE characters ADD COLUMN title TEXT NOT NULL DEFAULT '';
+)SQL";
+
 // v19: Master Server player accounts and multi-character ownership (Milestone 3).
 constexpr const char* kSchemaV19 = R"SQL(
 CREATE TABLE IF NOT EXISTS player_accounts (
@@ -513,6 +528,15 @@ bool migrate(Database& db)
         if (!has && !db.exec(kSchemaV19Owner)) return false;
         if (!db.exec(kSchemaV19)) return false;
     }
+    if (v < 20) // Stage 15 milestone 11: achievements and titles
+    {
+        bool has = false;
+        auto cols = db.prepare("PRAGMA table_info(characters);");
+        while (cols.step())
+            if (cols.getText(1) == "title") has = true;
+        if (!has && !db.exec(kSchemaV20Title)) return false;
+        if (!db.exec(kSchemaV20)) return false;
+    }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -681,6 +705,7 @@ bool deleteCharacterForPlayer(Database& db, std::string_view playerId, std::stri
     if (!cleanup("DELETE FROM friends WHERE account = ?1 OR friend = ?1;")) return fail("Failed to delete friends");
     if (!cleanup("DELETE FROM ignores WHERE account = ?1 OR ignored = ?1;")) return fail("Failed to delete ignores");
     if (!cleanup("DELETE FROM heroic_lockouts WHERE account = ?1;")) return fail("Failed to delete lockouts");
+    if (!cleanup("DELETE FROM character_achievements WHERE account = ?1;")) return fail("Failed to delete achievements");
     if (!cleanup("DELETE FROM accounts WHERE name = ?1;")) return fail("Failed to delete character");
 
     if (!t.commit()) return fail("Failed to commit character deletion");
@@ -691,7 +716,7 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
 {
     auto s = db.prepare(
         "SELECT class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, inventory_saved, look, quests, bank_tabs, "
-        "has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents FROM characters WHERE account = ?1;");
+        "has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents, title FROM characters WHERE account = ?1;");
     s.bind(1, accountKey);
     if (!s.step()) return std::nullopt;
     CharacterRecord c;
@@ -719,6 +744,7 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     c.explored = s.getBlob(21);
     c.townsVisited = s.getText(22);
     c.talentsJson = s.getText(23);
+    c.title = s.getText(24);
 
     auto inv = db.prepare(
         "SELECT slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability FROM inventory WHERE account = ?1 ORDER BY slot;");
@@ -763,6 +789,10 @@ std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view acco
     auto hl = db.prepare("SELECT dungeon, day FROM heroic_lockouts WHERE account = ?1 ORDER BY dungeon;");
     hl.bind(1, accountKey);
     while (hl.step()) c.heroicLockouts.emplace_back(hl.getText(0), hl.getInt(1));
+    auto ac = db.prepare("SELECT achievement, progress, completed FROM character_achievements WHERE account = ?1 ORDER BY achievement;");
+    ac.bind(1, accountKey);
+    while (ac.step())
+        c.achievements.push_back({ac.getText(0), static_cast<u32>(std::clamp<i64>(ac.getInt(1), 0, 0xFFFFFFFFll)), std::max<i64>(0, ac.getInt(2))});
     return c;
 }
 
@@ -774,11 +804,11 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     if (!t.active()) return false;
     auto up = db.prepare(
         "INSERT INTO characters (account, class, spec, level, xp, gold, has_pos, x, y, z, yaw, action_bar, "
-        "inventory_saved, saved_at, look, quests, bank_tabs, has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents) "
-        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26) "
+        "inventory_saved, saved_at, look, quests, bank_tabs, has_bind, bind_x, bind_y, bind_z, bind_name, recall_ready_at, explored, towns_visited, talents, title) "
+        "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18, ?19, ?20, ?21, ?22, ?23, ?24, ?25, ?26, ?27) "
         "ON CONFLICT(account) DO UPDATE SET class = ?2, spec = ?3, level = ?4, xp = ?5, gold = ?6, has_pos = ?7, x = ?8, "
         "y = ?9, z = ?10, yaw = ?11, action_bar = ?12, inventory_saved = ?13, saved_at = ?14, look = ?15, quests = ?16, bank_tabs = ?17, "
-        "has_bind = ?18, bind_x = ?19, bind_y = ?20, bind_z = ?21, bind_name = ?22, recall_ready_at = ?23, explored = ?24, towns_visited = ?25, talents = ?26;");
+        "has_bind = ?18, bind_x = ?19, bind_y = ?20, bind_z = ?21, bind_name = ?22, recall_ready_at = ?23, explored = ?24, towns_visited = ?25, talents = ?26, title = ?27;");
     auto clear = db.prepare("DELETE FROM inventory WHERE account = ?1;");
     auto clearSkills = db.prepare("DELETE FROM character_skills WHERE account = ?1;");
     auto addSkill = db.prepare("INSERT INTO character_skills (account, skill, xp) VALUES (?1, ?2, ?3);");
@@ -791,6 +821,8 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
     auto clearHeroic = db.prepare("DELETE FROM heroic_lockouts WHERE account = ?1;");
     auto addHeroic = db.prepare("INSERT OR REPLACE INTO heroic_lockouts (account, dungeon, day) VALUES (?1, ?2, ?3);");
     auto clearIgnores = db.prepare("DELETE FROM ignores WHERE account = ?1;");
+    auto clearAch = db.prepare("DELETE FROM character_achievements WHERE account = ?1;");
+    auto addAch = db.prepare("INSERT OR REPLACE INTO character_achievements (account, achievement, progress, completed) VALUES (?1, ?2, ?3, ?4);");
     auto addIgnore = db.prepare("INSERT OR IGNORE INTO ignores (account, ignored, seq) VALUES (?1, ?2, ?3);");
     auto add = db.prepare(
         "INSERT INTO inventory (account, slot, item, variant, count, gear_uid, gear, parts, affixes, upgrade, durability) "
@@ -808,7 +840,7 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
         up.bind(17, static_cast<i64>(c.bankTabs));
         up.bind(18, static_cast<i64>(c.hasBind ? 1 : 0)).bind(19, static_cast<double>(c.bindX)).bind(20, static_cast<double>(c.bindY));
         up.bind(21, static_cast<double>(c.bindZ)).bind(22, c.bindName).bind(23, c.recallReadyAt);
-        up.bind(24, std::span<const u8>(c.explored)).bind(25, c.townsVisited).bind(26, c.talentsJson);
+        up.bind(24, std::span<const u8>(c.explored)).bind(25, c.townsVisited).bind(26, c.talentsJson).bind(27, c.title);
         if (!up.run()) return false;
         clearSkills.reset();
         clearSkills.bind(1, key);
@@ -865,6 +897,15 @@ bool saveCharacters(Database& db, std::span<const SaveRow> rows, std::span<const
             addHeroic.reset();
             addHeroic.bind(1, key).bind(2, dungeon).bind(3, day);
             if (!addHeroic.run()) return false;
+        }
+        clearAch.reset();
+        clearAch.bind(1, key);
+        if (!clearAch.run()) return false;
+        for (const auto& a : c.achievements)
+        {
+            addAch.reset();
+            addAch.bind(1, key).bind(2, a.id).bind(3, static_cast<i64>(a.progress)).bind(4, a.completed);
+            if (!addAch.run()) return false;
         }
         if (!c.inventorySaved || !row.writeInventory) continue;
         clear.reset();

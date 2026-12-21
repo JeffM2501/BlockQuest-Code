@@ -152,6 +152,10 @@ public:
         return it == m_reputation.end() ? 0 : it->second;
     }
     bool haveReputation() const { return m_haveReputation; }
+    // Stage 15: achievements with progress or done (AchievementState), and the title worn.
+    const std::map<std::string, net::AchievementState::Entry>& achievements() const { return m_achievements; }
+    const std::string& title() const { return m_title; }
+    u32 achievementStates() const { return m_achievementStates; }
     const net::FriendsState& friends() const { return m_friends; } // Stage 12: friends and ignore list
     int friendsStates() const { return m_friendsStates; }
     const net::WhoList& who() const { return m_who; } // the last WhoList
@@ -259,6 +263,9 @@ private:
     bool m_haveSkills = false;
     std::set<std::string> m_recipes;
     std::map<std::string, i32> m_reputation;
+    std::map<std::string, net::AchievementState::Entry> m_achievements;
+    std::string m_title;
+    u32 m_achievementStates = 0;
     net::FriendsState m_friends; // Stage 12: the latest FriendsState
     int m_friendsStates = 0;     // how many arrived
     net::WhoList m_who;

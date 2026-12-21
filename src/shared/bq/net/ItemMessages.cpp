@@ -268,6 +268,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::FishHook: return "fish_hook";
         case ActionKind::FishReel: return "fish_reel";
         case ActionKind::FishStop: return "fish_stop";
+        case ActionKind::SetTitle: return "set_title";
     }
     return "unknown";
 }
@@ -537,6 +538,7 @@ Packet encode(const EntityAppearance& m)
     }
     w.str(m.tag.substr(0, 4));
     w.u32v(m.mount);
+    w.str(m.title.substr(0, 24));
     return p;
 }
 
@@ -603,7 +605,8 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
     }
     m.tag = r->str();
     m.mount = r->u32v();
-    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4) return std::nullopt;
+    m.title = r->str();
+    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4 || m.title.size() > 24) return std::nullopt;
     return m;
 }
 

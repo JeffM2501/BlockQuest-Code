@@ -211,4 +211,43 @@ std::optional<DialogueState> decodeDialogueState(std::span<const u8> p)
     return m;
 }
 
+Packet encode(const AchievementState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::AchievementState);
+    w.u8v(m.full ? 1 : 0);
+    w.str(m.title.substr(0, 24));
+    const size_t n = std::min(m.entries.size(), kMaxAchievementEntries);
+    w.u16v(static_cast<u16>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.str(m.entries[i].id.substr(0, 64));
+        w.u32v(m.entries[i].progress);
+        w.u64v(static_cast<u64>(m.entries[i].completed));
+    }
+    return p;
+}
+
+std::optional<AchievementState> decodeAchievementState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::AchievementState);
+    if (!r) return std::nullopt;
+    AchievementState m;
+    const u8 full = r->u8v();
+    m.title = r->str();
+    const u16 n = r->u16v();
+    if (!r->ok() || full > 1 || m.title.size() > 24 || n > kMaxAchievementEntries) return std::nullopt;
+    m.full = full == 1;
+    m.entries.resize(n);
+    for (auto& e : m.entries)
+    {
+        e.id = r->str();
+        e.progress = r->u32v();
+        e.completed = static_cast<i64>(r->u64v());
+        if (!r->ok() || e.id.empty() || e.id.size() > 64 || e.completed < 0) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
 } // namespace bq::net

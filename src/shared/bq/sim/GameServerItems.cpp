@@ -291,6 +291,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
     {
         m_events.emit(GameEvent::OnItemCrafted, {{"player", static_cast<double>(p.id)}, {"item", item}, {"recipe", recipe}, {"station", station}, {"kind", std::string(kind)}});
         questProgress(p, ObjectiveKind::Craft, item, 1);
+        achieve(p, "craft", item);
     };
     auto needStation = [&](const std::string& block) -> std::string
     {
@@ -607,6 +608,8 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::FishReel:
         case net::ActionKind::FishStop:
             return runFishingAction(p, a);
+        case net::ActionKind::SetTitle: // Stage 15 (docs/ACHIEVEMENTS.md#titles)
+            return setTitle(p, a);
         case net::ActionKind::PartyLootMode: // Stage 15 (docs/SOCIAL.md#loot-modes)
         case net::ActionKind::LootVote:
             return runPartyLootAction(p, a);
@@ -813,6 +816,7 @@ void GameServer::syncPlayerItems(Player& p)
         look.look = p.look;
         if (const persist::CompanyRecord* c = companyOf(p.account)) look.tag = c->tag; // Stage 12: on the nameplate
         if (const StatusDef* m = mountOf(p.id)) look.mount = ItemDatabase::hashId(m->id); // Stage 15: riding
+        look.title = p.title; // Stage 15: under the name
         if (look != p.appearanceData || p.appearance.empty())
         {
             p.appearanceData = std::move(look);

@@ -88,6 +88,34 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
     return {};
 }
 
+std::string achievementContentError(const GameContent& content)
+{
+    const auto& items = content.items;
+    for (const auto& d : content.achievements.all())
+    {
+        const std::string what = "achievement " + d.id + ": ";
+        for (const auto& o : d.of)
+        {
+            bool ok = false;
+            if (d.kind == "kill") ok = content.combat.creature(o) || o == "rare" || o == "boss" || o == "elite" || o == "world_boss";
+            else if (d.kind == "dungeon") ok = content.dungeons.find(o) || o == "heroic";
+            else if (d.kind == "world_boss")
+            {
+                const CreatureDef* c = content.combat.creature(o);
+                ok = c && c->worldBoss;
+            }
+            else if (d.kind == "quest") ok = content.quests.find(o) || o == "bounty";
+            else if (d.kind == "fish") ok = items.item(o) || o == "rare";
+            else if (d.kind == "gather" || d.kind == "craft") ok = items.item(o) || items.gear(o) || items.part(o);
+            else if (d.kind == "skill") ok = content.skills.find(o) != nullptr;
+            if (!ok) return what + "'" + o + "' is nothing a " + d.kind + " achievement can count";
+        }
+        if (d.kind == "level" && d.n > static_cast<u32>(content.combat.progression().levelCap)) return what + "n is above the level cap";
+        if (d.kind == "skill" && d.n > static_cast<u32>(std::max(1, content.skills.maxLevel()))) return what + "n is above the skills' max level";
+    }
+    return {};
+}
+
 std::string rareContentError(const GameContent& content)
 {
     for (const auto& c : content.combat.creatures()) // Stage 15 world bosses (docs/COMBAT.md#world-bosses)
@@ -297,6 +325,9 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         const CreatureDef* c = content.combat.creature(v.creature);
         if (!c || !c->npc) return fail("vendor '" + v.id + "': creature '" + v.creature + "' must exist and be an npc");
     }
+
+    if (!content.achievements.load(vfs, &err)) return fail(err);
+    if (const std::string why = achievementContentError(content); !why.empty()) return fail(why);
 
     // Models the data names must load (Stage 7). Clients draw boxes for "" only.
     {

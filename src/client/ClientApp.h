@@ -293,6 +293,7 @@ private:
     void updateCharacterUi();
     void buildSkillsTab(ui::Node& body); // Stage 10: the character window's Skills tab (ui/CharacterUi.cpp)
     void buildReputationTab(ui::Node& body); // Stage 11: its Reputation tab
+    void buildAchievementsTab(ui::Node& body); // Stage 15: its Achievements tab (docs/ACHIEVEMENTS.md)
     void buildGuildsTab(ui::Node& body);     // Stage 12 milestone 11: its World Guilds tab (ui/GuildsUi.cpp)
     void buildTalentsTab(ui::Node& body);    // Stage 14 milestone 2: its Talents tab (ui/TalentsUi.cpp)
     void bindDungeonUi();
@@ -705,6 +706,8 @@ private:
         bool haveSkills = false;            // the full SkillState arrived
         std::set<std::string> recipes;      // Stage 10: recipes learned from scrolls (RecipeState); basic ones aren't listed
         std::map<std::string, i32> reputation; // Stage 11: standing per faction (RepState); missing = 0
+        std::map<std::string, net::AchievementState::Entry> achievements; // Stage 15: progress or done (AchievementState)
+        std::string title;                     // Stage 15: the title worn
         net::FriendsState friends;             // Stage 12: friends and ignore list (FriendsState; docs/SOCIAL.md#friends-and-ignore)
         net::MapView worldMap;            // Stage 10: explored cells, visited towns, bind point (the world map)
         int bankTab = 0;
@@ -812,7 +815,8 @@ private:
         std::map<std::string, float> craftScroll; // list id -> scrollY, kept across selections and crafts
         int craftMaxAvailable = 1;                // max craftable count for the active tab's Max button
         bool craftHaveMats = false;               // filter: only items the bag has materials/parts for
-        std::string charTab = "character"; // or "skills" (Stage 10), "reputation" (Stage 11), "guilds" (Stage 12)
+        std::string charTab = "character"; // or "skills" (Stage 10), "reputation" (Stage 11), "guilds" (Stage 12), "achievements" (Stage 15)
+        std::string achCategory;           // Stage 15: the achievement category shown ("" = the first)
         int craftSel = -1;
         std::string questDialogKey, questLogKey, questTrackerKey;
     } m_uiCache;

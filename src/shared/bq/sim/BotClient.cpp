@@ -223,6 +223,15 @@ void BotClient::handle(const net::Packet& p)
                 m_haveReputation = true;
             }
             break;
+        case net::MessageType::AchievementState: // Stage 15
+            if (auto m = net::decodeAchievementState(p))
+            {
+                if (m->full) m_achievements.clear();
+                for (auto& e : m->entries) m_achievements[e.id] = e;
+                m_title = m->title;
+                ++m_achievementStates;
+            }
+            break;
         case net::MessageType::CaravanState:
             if (auto m = net::decodeCaravanState(p))
             {
