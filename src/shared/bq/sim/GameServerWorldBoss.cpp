@@ -50,6 +50,14 @@ void GameServer::announce(const std::string& text)
 void GameServer::findWorldBossPlaces(const CreatureDef& def, WorldBossState& st)
 {
     st.placesFound = true;
+    if (m_cfg.worldBossLoad) // the load test: the first world boss by the crowd at spawn, no other
+    {
+        const CreatureDef* first = nullptr;
+        for (const CreatureDef& c : m_content.combat.creatures())
+            if (c.worldBoss && !first) first = &c;
+        if (first == &def) st.places.emplace_back(0.5f, realm(kOverworld).source->surfaceHeight(0, 25) + 1.0f, 25.5f);
+        return;
+    }
     const WorldBossDef& wb = *def.worldBoss;
     const auto& biomes = m_generator->data().biomes;
     const float minD = std::max(wb.minDistance, 64.0f);
@@ -94,7 +102,7 @@ void GameServer::tickWorldBosses(double now)
         if (st.places.empty()) continue;
         if (st.riseAt < 0.0 && !st.alive)
         {
-            st.riseAt = now + wb.respawnMin * (0.25 + 0.75 * static_cast<double>(rollCount(0, 1000)) / 1000.0) * scale;
+            st.riseAt = m_cfg.worldBossLoad ? now + 30.0 : now + wb.respawnMin * (0.25 + 0.75 * static_cast<double>(rollCount(0, 1000)) / 1000.0) * scale;
             st.place = static_cast<int>(rollCount(0, static_cast<u32>(st.places.size() - 1)));
             st.warned = false;
         }
@@ -119,12 +127,14 @@ void GameServer::tickWorldBosses(double now)
             st.credit.clear();
             if (Combatant* c = combatantOf(id))
             {
-                st.baseHealth = c->baseStats["max_health"];
+                // The load test's bots have no gear or talents: a tenth of its health, so it dies and rises again.
+                st.baseHealth = c->baseStats["max_health"] * (m_cfg.worldBossLoad ? 0.1 : 1.0);
                 c->baseStats["max_health"] = st.baseHealth * scaleFor(1);
                 refreshCombatStats(*c, nullptr);
                 c->vitals.health = c->vitals.maxHealth;
             }
             announce(std::format("{} has risen {}!", def.name, where));
+            ++m_worldBossRises;
             if (const Combatant* rc = combatantOf(id)) // Stage 15 milestone 12: scripts
                 if (const Creature* rcr = m_reg.try_get<Creature>(entityOf(id))) creatureHook(*rc, *rcr, "onRise", {});
             m_events.emit(GameEvent::OnWorldBossRisen, {{"boss", static_cast<double>(id)}, {"creature", def.id}, {"x", static_cast<double>(place.x)}, {"y", static_cast<double>(place.y)}, {"z", static_cast<double>(place.z)}});
@@ -267,7 +277,8 @@ void GameServer::onWorldBossKilled(const CreatureDef& def, Creature& cr, const g
         }
     const WorldBossDef& wb = *def.worldBoss;
     const double span = (wb.respawnMax - wb.respawnMin) * static_cast<double>(rollCount(0, 1000)) / 1000.0;
-    st.riseAt = m_now + (wb.respawnMin + span) * m_cfg.worldBossTimerScale;
+    st.riseAt = m_cfg.worldBossLoad ? m_now + 60.0 : m_now + (wb.respawnMin + span) * m_cfg.worldBossTimerScale;
+    ++m_worldBossKills;
     st.place = st.places.empty() ? 0 : static_cast<int>(rollCount(0, static_cast<u32>(st.places.size() - 1)));
     st.warned = false;
     st.alive = 0;

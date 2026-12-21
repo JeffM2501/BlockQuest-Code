@@ -975,6 +975,8 @@ void GameServer::placeCombatArena()
     // A training ground a little east of world spawn: four dummies in a row and two brute
     // spawners further out, all facing spawn.
     m_arenaPlaced = true;
+    // Stage 15 milestone 13: the world boss load test keeps the crowd's only fight the boss.
+    if (m_cfg.worldBossLoad) return;
     struct Spot { const char* creature; float x, z; };
     const Spot spots[] = {{"training_dummy", 10.5f, -4.5f}, {"armored_dummy", 13.5f, -4.5f}, {"warded_dummy", 16.5f, -4.5f},
         {"sparring_dummy", 19.5f, -4.5f}, {"brute", 22.5f, 8.5f}, {"brute", 28.5f, 2.5f}};

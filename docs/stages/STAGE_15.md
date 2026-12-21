@@ -173,7 +173,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | done |
 | 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v20) | done |
 | 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | done |
-| 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | planned |
+| 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | done |
 | 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
@@ -612,6 +612,54 @@ The rules are in [ACHIEVEMENTS.md](../ACHIEVEMENTS.md).
     the game's reader. It refuses bad edits, and undo takes them back.
   - The Tables tab lists the Stronghold's dungeon and every rare and world boss, and refuses a
     boss that isn't one and a rare in an unknown biome.
+
+## Milestone 13: Balance and scale
+
+**Encounters** ([DUNGEONS.md#balance](../DUNGEONS.md#balance)):
+- **`test_encounters.cpp`:** groups of bots at each encounter's level fight every dungeon boss,
+  normal and Heroic, and both world bosses at 10 and 20 fighters. Per five: a tank, a healer and
+  three damage dealers, with talents and the level's gear; past five, a raid of parties. They play
+  to a plan (the tank opens, the rest watch threat, step out of telegraphs, take the adds, heal).
+  Each encounter is fought five times; the medians are checked against bands and written to
+  `cache/logs/balance_stage15.md`.
+- **Shared code:** the balance test's simulation helpers moved to `src/tests/BalanceSim.h`.
+- **Tuning:** boss health went up 1.8 to 4 times (groups had killed them in 20-40 s); the world
+  bosses hit harder. Each dungeon boss calls two adds in phase 2 and two at the other pillars in
+  phase 3, where it called four and four. Varrick's Heroic kegs come every 10 s. The skeleton
+  archer's arrow no longer bleeds. Every encounter now wins four or five runs of five, in 1-2.5
+  minutes for dungeon bosses and 3-6 for world bosses, with at most two deaths.
+
+**Fixed on the way:** a portal group's launch moved only every other member into the instance (it
+walked the member list while moving players took them off it). Groups of five now go in together.
+
+**The load test** ([LOAD_TESTING.md#world-boss](../LOAD_TESTING.md#world-boss)):
+- `run_load_test.ps1 -WorldBoss` (the server's `--world-boss-load`): the Elder Dragon rises 25 m
+  from spawn 30 s in, with a tenth of its health, and 60 s after each kill; no arena creatures and
+  no wandering mobs, so the bots near spawn fight it. Characters are level 30.
+- The server summary's new `world boss` line: rises, kills, fighters, and the tick while it is up.
+  The CSV gets `world_bosses_up` and `world_boss_fighters`.
+- **Result (Release, 128 bots, 300 s): PASS.** Three rises, two kills (58 and 53 players
+  credited), up to 54 fighters; the tick while it was up averaged 6.1 ms (p99 9.4).
+
+**Prices:**
+- **Fish:** the Innkeeper sells River Perch and Speckled Trout, and already bought fish at its
+  food rate. **The rod isn't sold:** vendors stock only stack items, and the rod is gear built
+  from parts.
+- **Mounts:** nothing measures a character's gold by level in play. From the data, quests alone
+  pay about 1 800 gold by level 10 and 3 700 by 20, before loot, dungeon gold and sales: the
+  Riding Horse (800) is in reach at 10 and the Warhorse (4 000) is a real sink at 20. The prices
+  stay.
+
+**Changed from the plan:**
+- The world boss in the load test has a tenth of its health: the load bots have no gear or
+  talents and couldn't kill a full one, and a kill is what tests credit and rolls for 50+ players.
+- About 55 of the 128 bots fight it; the rest wander further than the bots' 60 m.
+
+**Tests:**
+- `test_encounters` (port 27373): a group of five clears the Crypt's boss at level 6, in 30-240 s
+  with at most two deaths. The full sweep (port 27374) is skipped in the normal run.
+- `test_dungeon_loopback`: the Warden's and Varrick's phase 2 adds, the Wight's shards and its
+  Heroic health follow the new data.
 
 ## Art for the art agent
 

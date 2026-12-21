@@ -52,6 +52,9 @@ private:
     // Stage 13 milestone 13: market searches over the whole run, their time and MarketState bytes.
     u64 m_marketSearches = 0, m_marketBytes = 0;
     double m_marketSearchMs = 0.0, m_marketSearchMaxMs = 0.0, m_marketWorst = 0.0;
+    // Stage 15 milestone 13: world bosses over the whole run; tick times while one is up, after the warm-up.
+    u32 m_worldBossRises = 0, m_worldBossKills = 0, m_worldBossMaxFighters = 0;
+    std::vector<double> m_worldBossTicks;
     std::filesystem::path m_dataDir;
 };
 

@@ -214,10 +214,13 @@ nearby to fight together (`GameServerWorldBoss.cpp`). The data is a boss creatur
   with `GameServerConfig::worldBosses`). `worldBossTimerScale` (`--world-boss-scale`) scales the
   timers, the warning and the 2 minutes, for tests and play tests.
 
-| World boss | Level | Where | Its blow | Loot |
-|---|---|---|---|---|
-| The Elder Dragon (wolf stand-in, red, 4×) | 30 | mountains, 300-3000 m | Dragonfire: a 6 m circle of fire 1.6 s after it marks it, burning | `elder_dragon_hoard`: gems, steel, rare runes, seals |
-| The Ancient Golem (forge golem stand-in, 3.2×) | 30 | desert, 300-3000 m | Earthshaker: a 7 m circle 1.8 s after, dazing | `ancient_golem_spoils`: gems, gravesteel, rare runes, seals |
+Health is at ten fighters (the scaling above: 46% for one, 160% for twenty). Bot raids of 10 and 20
+take them in 4-8 minutes (Stage 15 milestone 13, [DUNGEONS.md#balance](DUNGEONS.md#balance)).
+
+| World boss | Level | Health | Damage | Where | Its blow | Loot |
+|---|---|---|---|---|---|---|
+| The Elder Dragon (wolf stand-in, red, 4×) | 30 | 160 000 | 180 | mountains, 300-3000 m | Dragonfire: a 6 m circle of fire 1.6 s after it marks it, burning | `elder_dragon_hoard`: gems, steel, rare runes, seals |
+| The Ancient Golem (forge golem stand-in, 3.2×) | 30 | 150 000 | 160 | desert, 300-3000 m | Earthshaker: a 7 m circle 1.8 s after, dazing | `ancient_golem_spoils`: gems, gravesteel, rare runes, seals |
 
 ## Client feedback
 

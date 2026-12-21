@@ -95,6 +95,7 @@ bool ServerApp::init()
     gc.communityLoad = m_cli.has("community-load"); // Stage 12 load test: likewise
     gc.marketLoad = m_cli.has("market-load");       // Stage 13 load test: the market from anywhere, and a large one
     gc.marketSeed = gc.marketLoad ? std::clamp(m_cli.getIntOr("market-seed", 10000), 0, 200000) : 0;
+    gc.worldBossLoad = m_cli.has("world-boss-load"); // Stage 15 load test: a world boss by the crowd
     gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
     gc.wanderingMobs = !m_cli.has("no-wandering-mobs"); // biome mobs roam near players (docs/AI_AND_NAVIGATION.md)
     gc.worldBosses = !m_cli.has("no-world-bosses");     // Stage 15 (docs/COMBAT.md#world-bosses)
@@ -160,7 +161,8 @@ bool ServerApp::init()
             m_csv << "time,players,ticks,tick_avg_ms,tick_p99_ms,tick_max_ms,sim_ms,replication_ms,stream_ms,"
                      "wire_sent,wire_received,datagrams_sent,datagrams_received,snapshot_bytes,stream_bytes,"
                      "columns_loaded,generating,avg_entities_known,max_oldest_update_s,social_bytes,gold_made,gold_sunk,"
-                     "market_searches,market_search_ms,market_search_max_ms,market_bytes,hidden_players\n";
+                     "market_searches,market_search_ms,market_search_max_ms,market_bytes,hidden_players,"
+                     "world_bosses_up,world_boss_fighters\n";
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
@@ -218,11 +220,15 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
-            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{},{},{:.3f},{:.3f},{},{}\n", s.time,
+            m_csv << std::format("{:.1f},{},{},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{:.3f},{},{},{},{},{},{},{},{},{:.1f},{:.2f},{},{},{},{},{:.3f},{:.3f},{},{},{},{}\n", s.time,
                 s.players, s.ticks, s.tickAvgMs, s.tickP99Ms, s.tickMaxMs, s.simMs, s.replicationMs, s.streamMs,
                 s.wireSent, s.wireReceived, s.datagramsSent, s.datagramsReceived, s.snapshotBytes, s.streamBytes,
                 s.columnsLoaded, s.generating, s.avgEntitiesKnown, s.maxOldestUpdate, s.socialBytes, s.goldMade, s.goldSunk,
-                s.marketSearches, s.marketSearchMs, s.marketSearchMaxMs, s.marketBytes, s.hiddenPlayers);
+                s.marketSearches, s.marketSearchMs, s.marketSearchMaxMs, s.marketBytes, s.hiddenPlayers, s.worldBossesUp, s.worldBossFighters);
+        m_worldBossRises += s.worldBossRises; // Stage 15 milestone 13
+        m_worldBossKills += s.worldBossKills;
+        m_worldBossMaxFighters = std::max(m_worldBossMaxFighters, s.worldBossFighters);
+        if (s.worldBossesUp > 0 && s.time >= m_warmup) m_worldBossTicks.insert(m_worldBossTicks.end(), s.tickSamples.begin(), s.tickSamples.end());
         // Milestone 13: social traffic over the whole run, the join burst included (rosters, lists, mail).
         if (s.players > 0)
         {
@@ -342,6 +348,19 @@ void ServerApp::writeSummary()
         const double market = static_cast<double>(m_marketBytes) / 1024.0 / m_playerSeconds;
         extra += std::format("{} market per player avg {:.3f} KB/s (target <= 1.0), worst second {:.2f} KB/s (target <= 8.0), {:.0f} KB in all\n",
             passFail(market <= 1.0 && m_marketWorst <= 8.0), market, m_marketWorst, static_cast<double>(m_marketBytes) / 1024.0);
+    }
+    if (m_worldBossRises > 0)
+    {
+        // Stage 15 milestone 13: the server's tick while a world boss is up, against the same targets.
+        std::vector<double> wbTicks = m_worldBossTicks;
+        std::sort(wbTicks.begin(), wbTicks.end());
+        double wbSum = 0.0;
+        for (double v : wbTicks) wbSum += v;
+        const double avg = wbTicks.empty() ? 0.0 : wbSum / static_cast<double>(wbTicks.size());
+        const double p99 = wbTicks.empty() ? 0.0 : wbTicks[std::min(wbTicks.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(wbTicks.size())))];
+        extra += std::format("{} world boss: {} rise(s), {} kill(s), up to {} fighters; tick while up avg {:.2f} ms (target <= {:.1f}), p99 {:.2f} ms (target <= {:.1f}), {:.0f} s up\n",
+            passFail(!wbTicks.empty() && avg <= t.tickAvgMs && p99 <= t.tickP99Ms), m_worldBossRises, m_worldBossKills, m_worldBossMaxFighters, avg, t.tickAvgMs, p99,
+            t.tickP99Ms, static_cast<double>(wbTicks.size()) / std::max(1.0, static_cast<double>(m_tickRate)));
     }
     if (!m_dataDir.empty()) extra += std::format("{} I/O thread slowest job {:.1f} ms (target <= 250)\n", passFail(m_ioMaxMs <= 250.0), m_ioMaxMs);
     if (m_memAt2Min > 0 && m_runTime >= 180.0)

@@ -117,6 +117,11 @@ struct GameServerConfig
     // marketSeed listings from "Load Sellers" (docs/LOAD_TESTING.md#market).
     bool marketLoad = false;
     int marketSeed = 0;
+    // Stage 15 milestone 13 load test (--world-boss-load): the first world boss rises 25 m from
+    // spawn 30 s after the start, with a tenth of its health, and 60 s after each kill; the others
+    // stay down. No arena creatures
+    // (docs/LOAD_TESTING.md#world-boss).
+    bool worldBossLoad = false;
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
@@ -174,6 +179,9 @@ struct ServerSecond
     double marketSearchMs = 0.0, marketSearchMaxMs = 0.0;
     u64 marketBytes = 0;
     u32 hiddenPlayers = 0; // Stage 14 milestone 12: players hidden at the end of the second
+    // Stage 15 milestone 13: world bosses up at the end of the second, their fighters (counted for
+    // scaling), and rises and kills this second.
+    u32 worldBossesUp = 0, worldBossFighters = 0, worldBossRises = 0, worldBossKills = 0;
     u32 columnsLoaded = 0, generating = 0;
     double avgEntitiesKnown = 0.0;
     double maxOldestUpdate = 0.0;
@@ -1169,6 +1177,7 @@ private:
         std::set<net::NetId> credit;   // hit it, healed one of them, or were hit by it
     };
     std::map<std::string, WorldBossState> m_worldBosses;
+    u32 m_worldBossRises = 0, m_worldBossKills = 0; // this second (ServerSecond)
     double m_worldBossTickAt = 0.0;
     void tickWorldBosses(double now);
     void findWorldBossPlaces(const CreatureDef& def, WorldBossState& st);

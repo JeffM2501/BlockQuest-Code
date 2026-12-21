@@ -16,6 +16,9 @@
 # (each befriends the next 100), and has bots ask /who and mail each other (free, from anywhere).
 # Stage 13: -Market starts the server with 10 000 listings and lets bots use the market from
 # anywhere; bots search, list, buy, and race 16 at a time for one listing.
+# Stage 15: -WorldBoss (implies -Combat, characters at level 30) raises the first world boss 25 m
+# from spawn 30 s in, and again 60 s after each kill; the hub crowd fights it. The server summary
+# adds a world boss line: rises, kills, fighters, and the tick while it is up.
 param(
     [int]$Bots = 128,
     [int]$Seconds = 120,
@@ -30,6 +33,7 @@ param(
     [switch]$Restart,
     [switch]$Community,
     [switch]$Market,
+    [switch]$WorldBoss,
     # Stage 6B: the Stage 6 gate. 128 bots for 10 minutes with everything on, a restart halfway, and
     # an observer client running the game UI. Also writes cache/logs/loadtest_stage6.txt.
     [switch]$Final,
@@ -40,6 +44,7 @@ param(
     [int]$Port = 27015,
     [int]$Warmup = 20
 )
+if ($WorldBoss) { $Combat = $true }
 if ($Final) {
     $Bots = 128; $Seconds = 600
     $Combat = $true; $Dungeon = $true; $Social = $true; $Restart = $true; $WithClient = -not $NoClient
@@ -66,7 +71,8 @@ if ($StreamFull) { $serverArgs += '--stream-full' }
 if ($Gather) { $serverArgs += '--starter-kit' }
 if ($DemoGear) { $serverArgs += '--demo-gear' }
 # Stage 14: characters start at level 10, so classes have their kits and Rogues can hide.
-if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40, '--start-level', 10) }
+if ($Combat) { $serverArgs += @('--combat-arena', '--arena-creatures', 40, '--start-level', $(if ($WorldBoss) { 30 } else { 10 })) }
+if ($WorldBoss) { $serverArgs += @('--world-boss-load', '--no-wandering-mobs') }
 if ($Dungeon) { $serverArgs += @('--dungeon-portal', 'crypt') }
 if ($Community) { $serverArgs += '--community-load' }
 if ($Market) { $serverArgs += '--market-load'; if (-not $Gather) { $serverArgs += '--starter-kit' } }

@@ -250,7 +250,7 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
     REQUIRE(h.pumpUntil(3.0, [&]
     { return !a.yells().empty(); }));
 
-    // Below two thirds: phase 2, archers at the pillars.
+    // Below two thirds: phase 2, archers at two of the pillars (Stage 15 balance).
     sim::Combatant* bc = h.server->combatantOf(boss);
     REQUIRE(bc);
     bc->vitals.health = bc->vitals.maxHealth * 0.6;
@@ -264,7 +264,7 @@ TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets 
         return n;
     };
     REQUIRE(h.pumpUntil(3.0, [&]
-    { return archers() >= 4; }));
+    { return archers() >= 2; }));
 
     // A wipe: the hero leaves the room (here: is moved out). The encounter resets and the adds go.
     h.server->debugTeleport(a.entityId(), L->spawn + glm::vec3(0.0f, 0.05f, 0.0f));
@@ -594,14 +594,14 @@ TEST_CASE("Dungeon loopback: Varrick the Bandit Lord calls his guard at two thir
         return n;
     };
 
-    // Below two thirds: two cutthroats and two crossbowmen at the pillars.
+    // Below two thirds: a cutthroat and a crossbowman at two of the pillars (Stage 15 balance).
     sim::Combatant* bc = h.server->combatantOf(boss);
     REQUIRE(bc);
     bc->vitals.health = bc->vitals.maxHealth * 0.6;
     REQUIRE(h.pumpUntil(3.0, [&]
     { return a.encounter()->phase == 2 && yelled("Guards!"); }));
     REQUIRE(h.pumpUntil(3.0, [&]
-    { return count("stronghold_cutthroat") >= 2 && count("stronghold_crossbowman") >= 2; }));
+    { return count("stronghold_cutthroat") >= 1 && count("stronghold_crossbowman") >= 1; }));
 
     // Below a third: enraged, the guard again, and powder kegs.
     bc = h.server->combatantOf(boss);
@@ -700,10 +700,10 @@ TEST_CASE("Dungeon loopback: the Frost Wight raises ice shards that shatter wher
     CHECK(a.encounter()->name == "The Frost Wight");
     sim::Combatant* bc = h.server->combatantOf(boss);
     REQUIRE(bc);
-    // Below two thirds: four shards at the pillars.
+    // Below two thirds: shards at two of the pillars (Stage 15 balance; four in Heroic).
     bc->vitals.health = bc->vitals.maxHealth * 0.6;
     REQUIRE(h.pumpUntil(3.0, [&]
-    { return alive(h, a) && a.encounter()->phase == 2 && countKnown(a, "ice_shard") >= 4; }));
+    { return alive(h, a) && a.encounter()->phase == 2 && countKnown(a, "ice_shard") >= 2; }));
     // Kill one: it shatters where it fell (the Wight casts it there).
     net::NetId shard = 0;
     const u32 shardArch = ItemDatabase::hashId("ice_shard");
@@ -807,7 +807,9 @@ TEST_CASE("Dungeon loopback: Heroic: level 30 only, creatures raised to 30, the 
     CHECK(creatures > 4);
     sim::Combatant* bc = h.server->combatantOf(boss);
     REQUIRE(bc);
-    CHECK(bc->vitals.maxHealth == doctest::Approx(4400.0 * 30.0 / 21.0 * 1.5).epsilon(0.01));
+    const CreatureDef* wight = h.content->combat.creature("frost_wight");
+    REQUIRE(wight);
+    CHECK(bc->vitals.maxHealth == doctest::Approx(wight->health * 30.0 / 21.0 * 1.5).epsilon(0.01));
     bc->vitals.health = bc->vitals.maxHealth * 0.6;
     REQUIRE(h.pumpUntil(5.0, [&]
     { return alive(h, a) && a.encounter()->phase == 2 && castsOf(a, boss, "frozen_floor") >= 1; }));

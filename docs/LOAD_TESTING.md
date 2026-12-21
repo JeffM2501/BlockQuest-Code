@@ -96,6 +96,29 @@ allowance and others, races) and `market races` (PASS when no race sold a listin
 scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -Market -Port 27130
 ```
 
+### World boss
+
+Stage 15 milestone 13 adds `-WorldBoss` (with the server's `--world-boss-load`). It implies
+`-Combat`, with characters at level 30:
+- the first world boss (the Elder Dragon) has one place, 25 m from spawn, where the crowd is. It
+  rises 30 s after the start and 60 s after each kill, with a tenth of its health (the load bots
+  have no gear or talents), so it dies, every fighter gets a roll, and it rises again; the other
+  world bosses stay down;
+- no arena creatures and no wandering mobs (`--no-wandering-mobs`): the combat bots fight the
+  nearest creature within 60 m, so every bot that wanders within 60 m of it (about 55 of the 128)
+  joins in and it scales to 20 fighters (the most). Dead bots respawn at spawn and walk back.
+
+The server summary adds a `world boss` line: rises, kills, the most fighters it counted, and the
+tick while it was up (after the warm-up) against the normal tick targets.
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 300 -WorldBoss -Port 27140
+```
+
+Stage 15 milestone 13 result (Release, 128 bots, 300 s): PASS. Three rises and two kills (58 and
+53 players credited, each with their own roll), up to 54 fighters; the tick while it was up
+averaged 6.1 ms (p99 9.4, max 22.0); downstream 12.8 KB/s and upstream 2.7 KB/s per player.
+
 **Stage 6B: `-Final`, the Stage 6 gate.**
 - **Setup:**
   - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);
@@ -167,6 +190,8 @@ One row per second:
 - `market_searches`, `market_search_ms` (all of them), `market_search_max_ms` and
   `market_bytes` (the `MarketState`s sent) (Stage 13 milestone 13).
 - `hidden_players`: players hidden at the end of the second (Stage 14 milestone 12).
+- `world_bosses_up`, `world_boss_fighters`: world bosses up at the end of the second and the
+  fighters they count for scaling (Stage 15 milestone 13).
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 

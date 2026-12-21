@@ -493,7 +493,10 @@ void GameServer::tickPortals(double now)
         const DungeonDef* def = m_content.dungeons.find(m_portals[g.portal].dungeonId);
         const u32 inst = def && !m_portals[g.portal].consumed ?
             createInstance(*def, g.heroic && heroicReady(g), m_portals[g.portal].themeTags, g.portal) : 0;
-        for (u32 id : g.members)
+        // A copy: moving a player takes them out of every portal group, this one's list included
+        // (Stage 15 milestone 13: iterating the list itself skipped every other member).
+        const std::vector<u32> members = g.members;
+        for (u32 id : members)
         {
             Player* p = playerAt(id);
             if (!p) continue;

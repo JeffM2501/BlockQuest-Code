@@ -7,6 +7,7 @@
 #include "bq/script/ScriptHost.h"
 
 #include <algorithm>
+#include <utility>
 #include <cmath>
 
 namespace bq::sim
@@ -561,6 +562,14 @@ void GameServer::tick(u64 tickIndex, double now)
         s.players = static_cast<u32>(m_players.size());
         for (const auto& [_, p] : m_players)
             if (const Combatant* c = combatantOf(p.id); c && c->statuses.hidden()) ++s.hiddenPlayers;
+        for (const auto& [_, st] : m_worldBosses)
+            if (st.alive)
+            {
+                ++s.worldBossesUp;
+                s.worldBossFighters += static_cast<u32>(st.fighters.size());
+            }
+        s.worldBossRises = std::exchange(m_worldBossRises, 0);
+        s.worldBossKills = std::exchange(m_worldBossKills, 0);
         const auto tr = m_host.traffic();
         s.wireSent = tr.wireBytesSent - m_trafficAtSecond.wireBytesSent;
         s.wireReceived = tr.wireBytesReceived - m_trafficAtSecond.wireBytesReceived;

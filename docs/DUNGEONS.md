@@ -174,11 +174,13 @@ Client.exe --dungeon crypt --dungeon-seed 3
 
 ### The Bone Warden (`scripts/bosses/bone_warden.lua`)
 
+Level 10, 4 400 health (Stage 15 balance; [Balance](#balance)).
+
 | Phase | When | What happens |
 |---|---|---|
 | 1 | Pull | Cleaving melee swing (telegraphed) and **Cleaving Slam**, a 1.5 s red circle under a player |
-| 2 | Below 66% | "Rise, my archers!": a skeleton archer at each of the four pillars |
-| 3 | Below 33% | Enrage, more archers, **Bone Aegis** (85% less damage) until every archer is dead, and **Bone Storm**: two circles at each player every 5 s |
+| 2 | Below 66% | "Rise, my archers!": a skeleton archer at two of the four pillars |
+| 3 | Below 33% | Enrage, archers at the other two pillars, **Bone Aegis** (85% less damage) until every archer is dead, and **Bone Storm**: two circles at each player every 5 s |
 
 The rewards for each player:
 - a guaranteed **Warden's Core**: the relic material for the Warden's Blade part of the
@@ -216,13 +218,13 @@ the Stamp Builder.
 
 ### Varrick the Bandit Lord (`scripts/bosses/bandit_lord.lua`)
 
-Level 15, 3 300 health.
+Level 15, 7 200 health.
 
 | Phase | When | What happens |
 |---|---|---|
 | 1 | Pull | Heavy blows and **Lord's Sweep**, a 1.3 s red circle around him that dazes |
-| 2 | Below 66% | "Guards! To me!": a cutthroat at two pillars and a crossbowman at the other two |
-| 3 | Below 33% | Enrage, the guard again, and a **Powder Keg** at each player every 6 s (1.8 s to move, dazes) |
+| 2 | Below 66% | "Guards! To me!": a cutthroat and a crossbowman at two of the pillars |
+| 3 | Below 33% | Enrage, the guard at the other two pillars, and a **Powder Keg** at each player every 6 s (1.8 s to move, dazes) |
 
 **Rewards:** two or three rolls on `bandit_lord_spoils` (steel ingots, the Steady and Lifedrinker
 runes, rubies and sapphires, 90-160 gold). The strongroom's chests roll `stronghold_chest`.
@@ -242,13 +244,13 @@ shrine, hoard, throne) are the Crypt's shapes in slate, as stand-ins for the art
 
 ### The Frost Wight (`scripts/bosses/frost_wight.lua`)
 
-Level 21, 4 400 health.
+Level 21, 13 000 health.
 
 | Phase | When | What happens |
 |---|---|---|
 | 1 | Pull | Heavy blows and **Wight's Cleave**, a 1.3 s red circle around it that chills |
-| 2 | Below 66% | "Shards of the barrow, rise!": an **Ice Shard** (level 19, 260 health) at each pillar. A shard that dies **shatters**: a circle where it fell, 0.8 s to step off |
-| 3 | Below 33% | Enrage, the shards again, and **Frozen Floor** under each player every 5 s (1.5 s to move; it holds you 3 s) |
+| 2 | Below 66% | "Shards of the barrow, rise!": an **Ice Shard** (level 19, 260 health) at two of the pillars. A shard that dies **shatters**: a circle where it fell, 0.8 s to step off |
+| 3 | Below 33% | Enrage, shards at the other two pillars, and **Frozen Floor** under each player every 5 s (1.5 s to move; it holds you 3 s) |
 
 A dead shard can't cast, so the Wight remembers where each of its shards stood and casts the
 shatter there when one is gone from its summons.
@@ -271,7 +273,7 @@ gallery, hall, vault, forge) are the Crypt's shapes in basalt and granite.
 
 ### The Forge Golem (`scripts/bosses/forge_golem.lua`)
 
-Level 27, 5 600 health.
+Level 27, 19 000 health.
 
 | Phase | When | What happens |
 |---|---|---|
@@ -305,8 +307,8 @@ floor hazard early:
 | Boss | Heroic |
 |---|---|
 | The Bone Warden | Bone Storm from phase 2, a circle at each player every 7 s |
-| Varrick | Powder Kegs from phase 2, one at each player every 8 s |
-| The Frost Wight | Frozen Floor from phase 2, every 7 s |
+| Varrick | Powder Kegs from phase 2, one at each player every 10 s |
+| The Frost Wight | Frozen Floor from phase 2, every 7 s, and a shard at every pillar in phases 2 and 3 |
 | The Forge Golem | Molten Floor from the pull, every 8 s |
 
 **Rewards:** the normal `rewards` every time. `heroic_rewards` too, **once a day per character
@@ -322,6 +324,60 @@ had ...'s Heroic rewards today. They return at midnight UTC." Each dungeon's are
 | Varrick's | +3 damage, +2% crit | weapon, helm, ring, amulet |
 | Rimebound (Frost Wight) | +6 spell power, +20 mana | weapon, offhand, helm, ring, amulet |
 | Forgeborn (Forge Golem) | +5 armour, +30 health | offhand, helm, chest, legs, boots |
+
+## Balance
+
+Stage 15 milestone 13. `test_encounters.cpp` fights every dungeon boss, normal and Heroic, and
+both world bosses with groups of bots at the encounter's level, five times each, and writes
+`cache/logs/balance_stage15.md`:
+
+```powershell
+cache\build\bin\Dev-x64\Tests\Tests.exe -tc="Encounters: every*" --no-skip
+```
+
+`BQ_ENCOUNTER_ONLY=<dungeon or creature id>` runs one encounter, `BQ_ENCOUNTER_RUNS=n` sets the
+runs (default 5), and `BQ_ENCOUNTER_DEBUG=1` traces the fight every 5 s and prints the damage
+taken by source and each bot's rotation and refusals.
+
+**The groups:**
+- per five: a tank (Fighter, Might, Knight at 20), a healer (Cleric or Druid), and three damage
+  dealers from Pyromancer, Assassin, Frostweaver, Mercenary, Archer and Ranger;
+- talents, and gear of the level's metal: copper, oak and leather below 10; iron to 15; steel,
+  pine and wolf leather to 21; gravesteel from 22. Tanks carry a shield;
+- groups of five or fewer are a party; more is a raid of parties;
+- they play to a plan: the tank opens alone for 3 s, damage dealers hold back on the boss above
+  80% of the tank's threat, ranged and healers stand 7-9 m off, everyone steps out of telegraphs,
+  melee take the adds, and the healer keeps the tank above 90% and the others above 80%.
+
+**The bands** (the median of the five runs): most runs won; a dungeon boss in 1 to 4 minutes
+(Heroic 1 to 5: Heroic is harder by its mechanics, not its length); a world boss in 2 to 10; at
+most two deaths in a group of five, or a quarter of a raid.
+
+| Encounter | Level | Fighters | Wins | Time | Deaths |
+|---|---|---|---|---|---|
+| The Sunken Crypt | 6 | 5 | 4 of 5 | 76 s | 1 |
+| The Sunken Crypt (Heroic) | 30 | 5 | 5 of 5 | 75 s | 1 |
+| The Bandit Stronghold | 12 | 5 | 5 of 5 | 64 s | 1 |
+| The Bandit Stronghold (Heroic) | 30 | 5 | 5 of 5 | 75 s | 0 |
+| The Frozen Barrow | 18 | 5 | 5 of 5 | 67 s | 0 |
+| The Frozen Barrow (Heroic) | 30 | 5 | 5 of 5 | 96 s | 1 |
+| The Dwarven Depths | 24 | 5 | 4 of 5 | 82 s | 0 |
+| The Dwarven Depths (Heroic) | 30 | 5 | 4 of 5 | 139 s | 2 |
+| The Elder Dragon | 30 | 10 | 5 of 5 | 235 s | 0 |
+| The Elder Dragon | 30 | 20 | 5 of 5 | 181 s | 0 |
+| The Ancient Golem | 30 | 10 | 5 of 5 | 370 s | 0 |
+| The Ancient Golem | 30 | 20 | 5 of 5 | 160 s | 0 |
+
+**What changed to get there:** the bosses had a third to a half of the health they needed (groups
+killed them in 20-40 s), and two waves of four adds wiped groups. Boss health: the Warden 2 400 →
+4 400, Varrick 3 300 → 7 200, the Wight 4 400 → 13 000, the Golem 5 600 → 19 000, the Elder
+Dragon 40 000 → 160 000, the Ancient Golem 48 000 → 150 000. The Wight's damage 58 → 50; the
+world bosses' 120 → 180 and 110 → 160. Each dungeon boss calls two adds in phase 2 and two more at
+the other pillars in phase 3, not four and four (the Wight keeps four a phase in Heroic).
+Varrick's Heroic kegs come every 10 s, not 8. The skeleton archer's Bone Arrow no longer bleeds.
+
+Bots aren't players: they don't interrupt, kite or use cooldowns well. The bands are a floor
+that bosses must clear, and play tests set the feel.
 
 ## Lua API for encounters
 
@@ -356,13 +412,17 @@ See SCRIPTING.md:
     returns you beside that waiting room;
   - Varrick (port 27361): the pull, the guard at two thirds, the enrage and powder at one third,
     and the kill's rewards;
-  - the Frost Wight (port 27362): four shards, a killed shard shattering where it fell, the
+  - the Frost Wight (port 27362): its shards, a killed shard shattering where it fell, the
     enrage and Frozen Floor, and the kill;
   - the Forge Golem (port 27363): Molten Floor from two thirds, the enrage, two sentinels and two
     pools a player from one third, and the kill;
   - Heroic (port 27364): refused outside a waiting room and below level 30; at 30 every creature is
     30 and the Wight has 1.5 × its scaled health; Frozen Floor in phase 2; the rune; and a second
     clear the same day without the Heroic rewards.
+- `test_encounters.cpp` (Stage 15 milestone 13; [Balance](#balance)):
+  - a group of five clears the Crypt's boss at level 6 (port 27373);
+  - skipped in the normal run (`--no-skip`, port 27374): every dungeon boss, normal and Heroic,
+    and both world bosses at 10 and 20 fighters, five times each, against the bands.
 - `test_dungeon_messages.cpp`:
   - the v7 messages round-trip;
   - the realm gate drops in-flight old-realm traffic.
