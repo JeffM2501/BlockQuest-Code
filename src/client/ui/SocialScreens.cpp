@@ -74,6 +74,14 @@ void ClientApp::bindSocialUi()
         if (ui::Node* b = r->find("party.leave")) b->onClick = [this]
         { sendAction(net::ActionKind::PartyLeave); };
         if (ui::Node* m = r->find("party.members")) m->userText.clear();
+        if (ui::Node* b = r->find("party.loot")) b->onClick = [this]
+        { // Stage 15: the leader cycles Group -> Personal -> Free for all
+            if (!m_game.party) return;
+            const auto next = m_game.party->lootMode == net::LootMode::Group ? net::LootMode::Personal :
+                m_game.party->lootMode == net::LootMode::Personal                ? net::LootMode::FreeForAll :
+                                                                                  net::LootMode::Group;
+            sendAction(net::ActionKind::PartyLootMode, {static_cast<i32>(next)});
+        };
     }
     if (ui::Node* r = m_ui.screen("party_invite"))
     {
@@ -213,7 +221,12 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             bool iLead = false;
             for (const auto& m : g.party->members) iLead |= m.leader && m.name == m_playerName;
             std::string key = iLead ? "L" : "M";
-            for (const auto& m : g.party->members) key += m.name + (m.online ? "1" : "0") + (m.leader ? "L" : "") + (m.inDungeon ? "D" : "") + std::to_string(m.level) + ";";
+            for (const auto& m : g.party->members) key += m.name + (m.online ? "1" : "0") + (m.leader ? "L" : "") + (m.looter ? "T" : "") + (m.inDungeon ? "D" : "") + std::to_string(m.level) + ";";
+            if (ui::Node* lb = r->find("party.loot"))
+            {
+                lb->text = net::nameOf(g.party->lootMode);
+                lb->enabled = iLead;
+            }
             if (uih::changed(list, key))
                 for (const auto& m : g.party->members)
                 {
@@ -236,10 +249,20 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                             openMenu(n, {{"Make leader", online ? std::function<void()>([this, n]
                             { sendAction(net::ActionKind::PartyPromote, {}, {n}); }) :
                                                                   nullptr},
+                                            {"Make looter", online ? std::function<void()>([this, n]
+                            { sendAction(net::ActionKind::PartyLootMode, {static_cast<i32>(net::LootMode::Group)}, {n}); }) :
+                                                                  nullptr},
                                             {"Remove from party", [this, n]
                             { sendAction(net::ActionKind::PartyKick, {}, {n}); }}});
                         };
+                    else if (iLead && m.looter == false && g.party->lootMode == net::LootMode::Group)
+                        name->onRightClick = [this, n = m.name]
+                        {
+                            openMenu(n, {{"Loot for the group yourself", [this, n]
+                            { sendAction(net::ActionKind::PartyLootMode, {static_cast<i32>(net::LootMode::Group)}, {n}); }}});
+                        };
                     head->add(std::move(name));
+                    if (m.looter) head->add(uih::label("(looter)", "small", 0xE6C775FF));
                     if (m.inDungeon) head->add(uih::label("(dungeon)", "small"));
                     if (!m.online) head->add(uih::label("(offline)", "small"));
                     box->add(std::move(head));

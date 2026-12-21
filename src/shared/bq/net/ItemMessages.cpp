@@ -253,6 +253,8 @@ const char* nameOf(ActionKind k)
         case ActionKind::LootAll: return "loot_all";
         case ActionKind::LootClose: return "loot_close";
         case ActionKind::PortalMode: return "portal_mode";
+        case ActionKind::PartyLootMode: return "party_loot_mode";
+        case ActionKind::LootVote: return "loot_vote";
     }
     return "unknown";
 }
@@ -725,6 +727,64 @@ std::optional<LootState> decodeLootState(std::span<const u8> p)
     {
         it.id = r->u32v();
         if (it.id == 0 || !readSlotContent(*r, it.content) || std::holds_alternative<std::monostate>(it.content)) return std::nullopt;
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+// ---- GroupLootState (v24) -----------------------------------------------------------------------
+Packet encode(const GroupLootState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::GroupLootState);
+    const size_t nb = std::min(m.boxes.size(), kMaxGroupLootBoxes);
+    w.u8v(static_cast<u8>(nb));
+    for (size_t b = 0; b < nb; ++b)
+    {
+        const GroupLootBox& box = m.boxes[b];
+        w.u32v(box.id);
+        w.str(box.title);
+        w.f32v(box.timeLeft);
+        w.u8v(box.voters);
+        const size_t n = std::min(box.items.size(), kMaxLootItems);
+        w.u8v(static_cast<u8>(n));
+        for (size_t i = 0; i < n; ++i)
+        {
+            w.u32v(box.items[i].id);
+            writeSlotContent(w, box.items[i].content);
+            w.u8v(static_cast<u8>(box.items[i].mine));
+            w.u8v(box.items[i].votes);
+        }
+    }
+    return p;
+}
+
+std::optional<GroupLootState> decodeGroupLootState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::GroupLootState);
+    if (!r) return std::nullopt;
+    GroupLootState m;
+    const u8 nb = r->u8v();
+    if (nb > kMaxGroupLootBoxes) return std::nullopt;
+    m.boxes.resize(nb);
+    for (auto& box : m.boxes)
+    {
+        box.id = r->u32v();
+        box.title = r->str();
+        box.timeLeft = r->f32v();
+        box.voters = r->u8v();
+        const u8 n = r->u8v();
+        if (n > kMaxLootItems || box.id == 0) return std::nullopt;
+        box.items.resize(n);
+        for (auto& it : box.items)
+        {
+            it.id = r->u32v();
+            if (it.id == 0 || !readSlotContent(*r, it.content) || std::holds_alternative<std::monostate>(it.content)) return std::nullopt;
+            const u8 v = r->u8v();
+            if (v > static_cast<u8>(LootVote::Need)) return std::nullopt;
+            it.mine = static_cast<LootVote>(v);
+            it.votes = r->u8v();
+        }
     }
     if (!finished(*r)) return std::nullopt;
     return m;

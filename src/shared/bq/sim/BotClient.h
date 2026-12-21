@@ -126,6 +126,8 @@ public:
     void sendChat(net::ChatChannel ch, const std::string& text, const std::string& target = {});
     const std::vector<net::ChatMessage>& chat() const { return m_chat; }
     const std::optional<net::PartyState>& party() const { return m_party; }
+    const std::vector<net::GroupLootBox>& groupLoot() const { return m_groupLoot; } // Stage 15: open group loot boxes
+    u32 groupLootUpdates() const { return m_groupLootUpdates; }
     const std::optional<net::PartyInvite>& partyInvite() const { return m_partyInvite; }
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
@@ -234,6 +236,8 @@ private:
     std::vector<net::CreatureYell> m_yells;
     std::vector<net::ChatMessage> m_chat;
     std::optional<net::PartyState> m_party;
+    std::vector<net::GroupLootBox> m_groupLoot;
+    u32 m_groupLootUpdates = 0;
     std::optional<net::PartyInvite> m_partyInvite;
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;

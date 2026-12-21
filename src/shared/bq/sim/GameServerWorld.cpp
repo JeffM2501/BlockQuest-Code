@@ -708,11 +708,19 @@ std::string GameServer::canLootCorpse(const Player& p, const Combatant& c, const
     if (c.alive()) return "It is still alive";
     if (c.realm != p.realm) return "Not here";
     if (glm::length(p.sim.state.position - c.position) > kReach + 1.5f) return "Too far away";
+    if (!cr.personal.empty()) // Stage 15: a Personal-mode party's kill: each loots their own pool
+    {
+        const auto it = cr.personal.find(p.id);
+        return it != cr.personal.end() && !it->second.empty() ? std::string() : std::string("Nothing here for you");
+    }
     if (cr.lootOwner != 0 && cr.lootOwner != p.id)
     {
         const Player* owner = playerByEntity(cr.lootOwner);
         const bool sameParty = p.party != 0 && owner && owner->party == p.party;
         if (owner && !sameParty) return "Someone else's kill";
+        // Stage 15: in Group mode only the designated looter loots (lootOwner is them).
+        if (const Party* party = owner ? partyOf(*owner) : nullptr; party && party->lootMode == net::LootMode::Group)
+            return owner->name + " loots for the group";
     }
     return {};
 }
@@ -723,14 +731,15 @@ void GameServer::sendLootState(Player& p)
     if (p.openLoot.source == net::LootSource::Creature)
     {
         const Combatant* c = combatantOf(p.openLoot.entity);
-        const Creature* cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
-        if (c && cr && !c->alive() && !cr->loot.empty())
+        Creature* cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
+        const LootPool* pool = cr ? corpsePool(p, *cr) : nullptr;
+        if (c && cr && !c->alive() && pool && !pool->empty())
         {
             msg.source = net::LootSource::Creature;
             msg.entity = p.openLoot.entity;
             msg.title = cr->def ? cr->def->name : "Corpse";
-            msg.gold = cr->loot.gold;
-            msg.items = cr->loot.items;
+            msg.gold = pool->gold;
+            msg.items = pool->items;
         }
         else p.openLoot = {};
     }
@@ -783,13 +792,14 @@ net::ActionResult GameServer::runLootAction(Player& p, const net::PlayerAction& 
             Creature* cr = m_reg.try_get<Creature>(entityOf(id));
             if (!c || !cr) return fail(a, "No corpse there");
             if (const std::string why = canLootCorpse(p, *c, *cr); !why.empty()) return fail(a, why);
-            if (cr->loot.empty()) return fail(a, "Nothing to loot");
+            LootPool* pool = corpsePool(p, *cr);
+            if (!pool || pool->empty()) return fail(a, "Nothing to loot");
             if (autoLoot)
             {
                 std::string got;
                 bool anyFull = false;
-                takeAllFromPool(p, cr->loot, got, anyFull);
-                if (cr->loot.empty())
+                takeAllFromPool(p, *pool, got, anyFull);
+                if (cr->lootEmpty())
                 {
                     cr->lootedAt = m_now;
                     refreshLootWatchers(p.realm, net::LootSource::Creature, id, {});
@@ -822,7 +832,7 @@ net::ActionResult GameServer::runLootAction(Player& p, const net::PlayerAction& 
                     return fail(a, "Corpse is gone");
                 }
                 if (const std::string why = canLootCorpse(p, *c, *cr); !why.empty()) return fail(a, why);
-                pool = &cr->loot;
+                pool = corpsePool(p, *cr);
             }
             else if (p.openLoot.source == net::LootSource::Block)
             {
@@ -859,7 +869,7 @@ net::ActionResult GameServer::runLootAction(Player& p, const net::PlayerAction& 
             const auto cell = p.openLoot.cell;
             if (pool->empty())
             {
-                if (src == net::LootSource::Creature && cr) cr->lootedAt = m_now;
+                if (src == net::LootSource::Creature && cr && cr->lootEmpty()) cr->lootedAt = m_now;
                 else if (src == net::LootSource::Block) finishLootBlock(realm, cell);
             }
             refreshLootWatchers(p.realm, src, ent, cell);

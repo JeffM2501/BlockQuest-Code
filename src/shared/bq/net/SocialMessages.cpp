@@ -193,6 +193,17 @@ std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p)
 
 // ---- parties ----------------------------------------------------------------------------------
 
+const char* nameOf(LootMode m)
+{
+    switch (m)
+    {
+        case LootMode::FreeForAll: return "Free for all";
+        case LootMode::Personal: return "Personal";
+        case LootMode::Group: return "Group";
+    }
+    return "?";
+}
+
 Packet encode(const PartyState& m)
 {
     Packet p;
@@ -205,11 +216,12 @@ Packet encode(const PartyState& m)
         const auto& mb = m.members[i];
         w.str(mb.name.substr(0, kMaxPlayerNameLength));
         w.u16v(mb.entity);
-        w.u8v(static_cast<u8>((mb.online ? 1 : 0) | (mb.leader ? 2 : 0) | (mb.inDungeon ? 4 : 0)));
+        w.u8v(static_cast<u8>((mb.online ? 1 : 0) | (mb.leader ? 2 : 0) | (mb.inDungeon ? 4 : 0) | (mb.looter ? 8 : 0)));
         w.u8v(mb.level);
         w.u32v(mb.cls);
         w.u8v(mb.health);
     }
+    w.u8v(static_cast<u8>(m.lootMode));
     return p;
 }
 
@@ -231,12 +243,16 @@ std::optional<PartyState> decodePartyState(std::span<const u8> p)
         mb.online = flags & 1;
         mb.leader = flags & 2;
         mb.inDungeon = flags & 4;
+        mb.looter = flags & 8;
         mb.level = r->u8v();
         mb.cls = r->u32v();
         mb.health = r->u8v();
-        if (flags > 7 || !nameOk(mb.name) || mb.level == 0) return std::nullopt;
+        if (flags > 15 || !nameOk(mb.name) || mb.level == 0) return std::nullopt;
         leaders += mb.leader ? 1 : 0;
     }
+    const u8 mode = r->u8v();
+    if (mode > static_cast<u8>(LootMode::Group)) return std::nullopt;
+    m.lootMode = static_cast<LootMode>(mode);
     if (!finished(*r) || (n > 0 && leaders != 1) || (n == 0) != (m.partyId == 0)) return std::nullopt;
     return m;
 }

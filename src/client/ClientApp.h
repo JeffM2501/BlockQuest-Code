@@ -685,6 +685,8 @@ private:
         std::optional<net::QuestOffer> questOffer; // the open quest dialog
         std::optional<net::DialogueState> dialogue; // Stage 11: the npc's line and answers (docs/DIALOGUE.md)
         std::optional<net::LootState> loot;         // v22: loot dialog for a corpse or lootable block
+        std::vector<net::GroupLootBox> groupLoot;    // v24 (Stage 15): the party's loot boxes to vote on
+        double groupLootAt = 0.0;                   // when they came (their timeLeft counts from here)
         bool autoLoot = false;                      // v22: saved with the UI layout
         double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)
         std::string questPick;            // the quest the dialog shows

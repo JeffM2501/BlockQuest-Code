@@ -540,6 +540,52 @@ void ClientApp::updateHud(const FrameView& view, double t)
             }
         }
 
+    // ---- group loot box (Stage 15; docs/SOCIAL.md#the-group-loot-box) ----
+    m_ui.show("grouploot", !m_game.groupLoot.empty());
+    if (!m_game.groupLoot.empty())
+        if (ui::Node* gr = m_ui.screen("grouploot"))
+            if (ui::Node* list = gr->find("grouploot.boxes"))
+            {
+                const double since = now - m_game.groupLootAt;
+                std::string key;
+                for (const auto& b : m_game.groupLoot)
+                {
+                    key += std::format("{}|{}|", b.id, static_cast<int>(std::max(0.0, b.timeLeft - since)));
+                    for (const auto& it : b.items) key += std::format("{}:{}:{};", it.id, static_cast<int>(it.mine), it.votes);
+                }
+                if (uih::changed(*list, key))
+                    for (const auto& b : m_game.groupLoot)
+                    {
+                        const int left = static_cast<int>(std::ceil(std::max(0.0, b.timeLeft - since)));
+                        list->add(uih::label(std::format("{}   ({} s)", b.title, left), "bold", 0xF0D888FF));
+                        for (const auto& it : b.items)
+                        {
+                            auto row = uih::row(6);
+                            row->fillW = true;
+                            auto slot = uih::node(ui::NodeType::Slot, "slot");
+                            slot->size = {36, 36};
+                            fillSlot(*slot, it.content);
+                            row->add(std::move(slot));
+                            auto col = uih::column(2);
+                            const auto desc = describeSlot(it.content);
+                            col->add(uih::label(desc.empty() ? "Item" : desc.front(), "small"));
+                            col->add(uih::label(std::format("{} of {} voted", it.votes, b.voters), "small", 0xA0A0A0FF));
+                            row->add(std::move(col));
+                            auto spacer = uih::node(ui::NodeType::Spacer);
+                            spacer->fillW = true;
+                            row->add(std::move(spacer));
+                            for (const auto& [vote, text] : {std::pair{net::LootVote::Need, "Need"}, std::pair{net::LootVote::Greed, "Greed"}, std::pair{net::LootVote::Pass, "Pass"}})
+                            {
+                                auto btn = uih::button(it.mine == vote ? std::format("[{}]", text) : std::string(text), [this, box = b.id, item = it.id, vote]
+                                { sendAction(net::ActionKind::LootVote, {static_cast<i32>(box), static_cast<i32>(item), static_cast<i32>(vote)}); }, "tab");
+                                btn->checked = it.mine == vote;
+                                row->add(std::move(btn));
+                            }
+                            list->add(std::move(row));
+                        }
+                    }
+            }
+
     // ---- floating combat text (drawn under the windows, over the world) ----
     m_ui.worldLayer = [this, view, now, me](ui::DrawList& out)
     {

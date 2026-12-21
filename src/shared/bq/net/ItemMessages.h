@@ -175,6 +175,9 @@ enum class ActionKind : u8
     LootClose = 184,     // close currently open loot dialog
     // v23 (Stage 15): in a dungeon's waiting room: ints: 1 Heroic / 0 normal (docs/DUNGEONS.md#heroic)
     PortalMode = 185,
+    // v24 (Stage 15): party loot (docs/SOCIAL.md#loot-modes).
+    PartyLootMode = 186, // leader: ints: LootMode; strs: [the looter's name] (Group; "" = the leader)
+    LootVote = 187,      // ints: group loot box id, item id, LootVote (Pass, Greed or Need)
 };
 const char* nameOf(ActionKind k);
 
@@ -308,6 +311,34 @@ struct LootState
     std::vector<LootItem> items;
 };
 
+// v24 (Stage 15): the group loot box (docs/SOCIAL.md#the-group-loot-box). A party in Group mode
+// puts a kill's better items in a box; every member near it votes on each, and the server rolls.
+// Sent to each voter whenever a box of theirs changes, whole (no boxes = none open).
+enum class LootVote : u8 { None = 0, Pass = 1, Greed = 2, Need = 3 };
+inline constexpr size_t kMaxGroupLootBoxes = 8;
+
+struct GroupLootEntry
+{
+    u32 id = 0; // unique in its box
+    SlotContent content;
+    LootVote mine = LootVote::None;
+    u8 votes = 0; // voters who have voted on it
+};
+
+struct GroupLootBox
+{
+    u32 id = 0;
+    std::string title; // the creature's name
+    f32 timeLeft = 0.0f; // seconds when sent
+    u8 voters = 0;
+    std::vector<GroupLootEntry> items;
+};
+
+struct GroupLootState
+{
+    std::vector<GroupLootBox> boxes;
+};
+
 // Build an appearance from an inventory's equipment.
 EntityAppearance appearanceOf(NetId id, const Inventory& inv, u32 light, f32 lightRadius);
 
@@ -322,6 +353,7 @@ Packet encode(const ServerMessage& m);
 Packet encode(const ActionBarState& m);
 Packet encode(const BankState& m);
 Packet encode(const LootState& m);
+Packet encode(const GroupLootState& m);
 
 std::optional<PlayerAction> decodePlayerAction(std::span<const u8> p);
 std::optional<ActionResult> decodeActionResult(std::span<const u8> p);
@@ -334,5 +366,6 @@ std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
 std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p);
 std::optional<BankState> decodeBankState(std::span<const u8> p);
 std::optional<LootState> decodeLootState(std::span<const u8> p);
+std::optional<GroupLootState> decodeGroupLootState(std::span<const u8> p);
 
 } // namespace bq::net

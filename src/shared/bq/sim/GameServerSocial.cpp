@@ -227,6 +227,12 @@ void GameServer::onSocialJoin(Player& p)
     p.friendsDirty = true;
     p.mailDirty = true;
     p.companyDirty = true;
+    for (const auto& [_, box] : m_lootBoxes) // Stage 15: back in time to vote
+        if (std::find(box.voters.begin(), box.voters.end(), p.account) != box.voters.end())
+        {
+            sendGroupLoot(p.account);
+            break;
+        }
     if (m_cfg.communityLoad && !p.account.empty() && !companyOf(p.account)) loadTestJoin(p);
     if (m_cfg.marketLoad && !p.account.empty() && p.gold < 5000) giveGold(p, 5000 - p.gold, "dev"); // Stage 13 milestone 13: gold to buy with
     if (const persist::CompanyRecord* c = companyOf(p.account)) // their roster shows them online
@@ -346,12 +352,15 @@ void GameServer::sendPartyStates()
         }
         net::PartyState st;
         st.partyId = party->id;
+        st.lootMode = party->lootMode;
+        const std::string looter = partyLooter(*party);
         for (const auto& acc : party->members)
         {
             net::PartyMember m;
             auto nameIt = party->names.find(acc);
             m.name = nameIt != party->names.end() ? nameIt->second : acc;
             m.leader = party->leader == acc;
+            m.looter = party->lootMode == net::LootMode::Group && looter == acc;
             m.online = !party->offlineSince.contains(acc);
             if (const Player* o = m.online ? playerByName(acc) : nullptr)
             {

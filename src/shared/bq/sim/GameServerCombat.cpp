@@ -571,13 +571,16 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         for (Player* p : sharers) grantXp(*p, cr->def->xp);
     reputationForKill(sharers, *cr->def); // Stage 11 (docs/FACTIONS.md#reputation)
     questKill(fought, partyOnly, playerByEntity(credit), *cr->def);
-    if (const LootTable* table = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot))
+    const LootTable* lootTable = cr->def->loot.empty() ? nullptr : m_content.items.lootTable(cr->def->loot);
+    cr->personal.clear();
+    if (lootTable)
     {
-        cr->loot = rollLootPool(*table);
+        cr->loot = rollLootPool(*lootTable);
         cr->lootOwner = credit;
         cr->lootedAt = -1.0;
     }
     if (cr->def->rare) onRareKilled(*cr->def, *cr, credit); // Stage 15
+    partyLoot(*cr, lootTable, credit, realmId, at);         // Stage 15: Personal pools, or Group's split and loot box
     m_events.emit(GameEvent::OnCreatureKilled, {{"player", static_cast<double>(credit)}, {"creature", cr->def->id}, {"x", static_cast<double>(at.x)}, {"y", static_cast<double>(at.y)}, {"z", static_cast<double>(at.z)}});
     auto& spawners = realm(realmId).spawners;
     if (Realm& r = realm(realmId); r.dungeonGen) onDungeonCreatureKilled(r, victimId, *cr);
@@ -726,7 +729,7 @@ void GameServer::tickCombat(double now, u32 tick)
         if (!c.isPlayer && !c.alive() && c.diedAt >= 0.0)
         {
             const Creature* cr = m_reg.try_get<Creature>(e);
-            const bool hasLoot = cr && !cr->loot.empty();
+            const bool hasLoot = cr && !cr->lootEmpty();
             const double goneAfter = hasLoot ? (kCorpseLootSeconds * m_cfg.timerScale) : 3.0;
             const double refTime = (!hasLoot && cr && cr->lootedAt >= 0.0) ? std::max(c.diedAt, cr->lootedAt) : c.diedAt;
             if (now - refTime > goneAfter) despawn.push_back(c.id);
@@ -750,7 +753,7 @@ void GameServer::tickCombat(double now, u32 tick)
         {
             const Combatant* c = combatantOf(p.openLoot.entity);
             const Creature* cr = m_reg.try_get<Creature>(entityOf(p.openLoot.entity));
-            keep = c && cr && !c->alive() && !cr->loot.empty() && c->realm == p.realm &&
+            keep = c && cr && !c->alive() && !cr->lootEmpty() && c->realm == p.realm &&
                 glm::length(p.sim.state.position - c->position) <= kReach + 1.5f;
         }
         else if (p.openLoot.source == net::LootSource::Block)

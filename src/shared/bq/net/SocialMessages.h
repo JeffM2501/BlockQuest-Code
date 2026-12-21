@@ -60,6 +60,10 @@ struct ChatMessage
     std::string tag;    // Stage 12: the sender's company tag ("" = none), <= 4
 };
 
+// v24 (Stage 15): who loots a party's kills (docs/SOCIAL.md#loot-modes). New parties use Group.
+enum class LootMode : u8 { FreeForAll = 0, Personal = 1, Group = 2 };
+const char* nameOf(LootMode m);
+
 // S->C (reliable): your party, after every change (no members = not in a party).
 struct PartyMember
 {
@@ -71,11 +75,13 @@ struct PartyMember
     u8 level = 1;
     u32 cls = 0;        // class hash (spec if chosen)
     u8 health = 255;    // 0..255 of max
+    bool looter = false; // v24: the party's designated looter (in Group mode)
 };
 struct PartyState
 {
     u32 partyId = 0;
     std::vector<PartyMember> members;
+    LootMode lootMode = LootMode::Group; // v24
 };
 
 // S->C (reliable): someone invites you to their party (answer with PartyRespond).

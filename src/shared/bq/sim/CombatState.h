@@ -128,6 +128,14 @@ struct Creature
     LootPool loot;                   // v22: rolled on death; players loot it from the corpse
     net::NetId lootOwner = 0;        // killer/top damager (and their party)
     double lootedAt = -1.0;          // when the corpse was emptied
+    std::unordered_map<net::NetId, LootPool> personal; // Stage 15: a Personal-mode party's own pools, by player
+    bool lootEmpty() const
+    {
+        if (!loot.empty()) return false;
+        for (const auto& [_, pool] : personal)
+            if (!pool.empty()) return false;
+        return true;
+    }
 };
 
 // A pedestrian or farm worker (docs/TOWNS.md, "Townsfolk"): walks its town's TownLife graph.

@@ -385,6 +385,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickDungeons(now);
     mark(SimPart::Abilities);
     tickSocial(now);
+    tickGroupLoot(now); // Stage 15
     tickEconomy(now);
     mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts
@@ -440,7 +441,7 @@ void GameServer::tick(u64 tickIndex, double now)
     for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
     {
         ReplicatedEntity r{c.id, c.position, c.yaw, static_cast<u8>(cr.body.onGround ? net::kEntityOnGround : 0), cr.def->name, cr.def->color, nullptr};
-        if (!c.alive() && !cr.loot.empty()) r.flags |= net::kEntityLootable;
+        if (!c.alive() && !cr.lootEmpty()) r.flags |= net::kEntityLootable; // Stage 15: any pool (Personal pools show to all)
         r.kind = net::EntityKind::Creature;
         r.archetype = ItemDatabase::hashId(cr.def->id);
         r.level = static_cast<u8>(std::clamp(c.level, 1, 255));

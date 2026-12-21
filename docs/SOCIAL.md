@@ -409,7 +409,7 @@ on return. If the leader drops, the lead passes to the next online member.
 `(dungeon)` / `(offline)`.
 
 **XP.** When a creature dies, party members within 40 m of anyone who earned XP from it get the
-same XP, whether or not they hit it. Loot stays personal.
+same XP, whether or not they hit it. Loot follows the party's loot mode (below).
 
 **Quests.** Party members within 40 m share quest progress for objectives marked `party` (by
 default kills, visits, talks and uses; [QUESTS.md](QUESTS.md#party-progress)).
@@ -423,6 +423,53 @@ default kills, visits, talks and uses; [QUESTS.md](QUESTS.md#party-progress)).
 - **From the overworld,** **Join in dungeon** on the party frame (`/join name`, `JoinInstance`)
   takes a member straight to a party mate's instance.
 - Players with no party still share instances through the 10 s portal window (DUNGEONS.md).
+
+### Loot modes
+
+Stage 15 (protocol v24). The leader picks how the party's kills are looted, with the **Loot**
+button under the party frame (it cycles Group, Personal, Free for all), or the `PartyLootMode`
+action. Changes are announced in party chat.
+
+**Who counts.** The kill's credit goes to a party member (the killer, or the top damager). The
+members **near the kill** are those online in the same realm within 60 m of it, the credited one
+first. A party with nobody else near loots as free for all.
+
+| Mode | What happens |
+|---|---|
+| **Group** (new parties) | Only the designated looter may loot the corpse. The kill's gold is split evenly at once among the members near (the looter gets the odd coins). The better items go to the **group loot box**; the rest stay in the corpse for the looter. |
+| **Personal** | Each member near gets their own roll of the creature's loot table, in a pool on the corpse only they can loot. The credited member's pool is the one rolled at the kill, so a rare's unique stays there. |
+| **Free for all** | As before: the killer's party loots the corpse, first come first served. |
+
+**The looter** is the leader unless the leader names another member: right-click them in the party
+frame and choose **Make looter** (`PartyLootMode` with their name). The party frame marks them
+`(looter)`. A looter who leaves or goes offline hands it back to the leader. If the looter isn't
+near the kill, the credited member loots it instead.
+
+**Better items** go to the box: all gear, runes, recipe scrolls, and stacks worth 25 gold or more
+each. Items have no rarity tiers, so this stands in for "uncommon or better".
+
+**Not saved.** The loot mode and looter aren't saved with the party: after a server restart a
+restored party loots as a Group again, with the leader looting.
+
+### The group loot box
+
+- **Who votes.** A box opens for every member near the kill (60 m): a window lists each item with
+  **Need**, **Greed** and **Pass**, how many have voted, and the seconds left. Party chat says what
+  dropped.
+- **Voting.** Each voter votes on each item. A vote may change until the box closes.
+- **Closing.** A box closes when every voter has voted on every item, or after 60 s
+  (`groupLootSeconds`).
+- **Rolling.** Per item, the server rolls 1-100 for each Need voter. If there are none, it rolls
+  for the Greed voters. The highest roll wins; a tie goes to whoever rolled it first (voters in
+  order: the credited member first). The rolls and the winner are posted to party chat.
+- **Everyone passes** (or nobody votes): the item goes to the looter.
+- **Mail when full.** The winner gets it in their bag, or by mail ("Group loot") if their bag is
+  full or they're offline.
+- **Late or away.** Voters who leave the party or log out still win what they rolled for. A voter
+  who logs back in sees their open boxes again.
+- **Limits.** A party has at most 8 boxes open; a ninth rolls the oldest early.
+- **Sitting.** Opening the box and voting don't move you or end any state. Sitting, resting and
+  meditating don't exist yet; when they come, voting must not end them.
 
 ## Gold
 

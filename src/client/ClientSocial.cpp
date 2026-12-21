@@ -350,6 +350,15 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 }
             }
             return true;
+        case net::MessageType::GroupLootState: // Stage 15 (docs/SOCIAL.md#the-group-loot-box)
+            if (auto m = net::decodeGroupLootState(p))
+            {
+                if (m->boxes.size() > g.groupLoot.size()) sfx("ui.open");
+                g.groupLoot = std::move(m->boxes);
+                g.groupLootAt = m_frameTime;
+                if (!g.groupLoot.empty()) setMouseLook(false);
+            }
+            return true;
         case net::MessageType::DialogueState: // Stage 11: an npc's dialogue (docs/DIALOGUE.md)
             if (auto m = net::decodeDialogueState(p))
             {

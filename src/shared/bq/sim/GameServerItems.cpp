@@ -592,6 +592,9 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
+        case net::ActionKind::PartyLootMode: // Stage 15 (docs/SOCIAL.md#loot-modes)
+        case net::ActionKind::LootVote:
+            return runPartyLootAction(p, a);
         case net::ActionKind::PortalMode: // Stage 15 (docs/DUNGEONS.md#heroic)
         {
             std::string why;

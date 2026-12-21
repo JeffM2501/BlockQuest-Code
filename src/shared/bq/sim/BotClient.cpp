@@ -131,6 +131,13 @@ void BotClient::handle(const net::Packet& p)
                 else m_party = std::move(*m);
             }
             break;
+        case net::MessageType::GroupLootState:
+            if (auto m = net::decodeGroupLootState(p))
+            {
+                m_groupLoot = std::move(m->boxes);
+                ++m_groupLootUpdates;
+            }
+            break;
         case net::MessageType::PartyInvite:
             if (auto m = net::decodePartyInvite(p)) m_partyInvite = *m;
             break;

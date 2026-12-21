@@ -163,7 +163,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 3 | Frozen Barrow (18) and Dwarven Depths (24): rooms, creatures, the Frost Wight and Forge Golem, rewards | done |
 | 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v18, protocol v23) | done |
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | done |
-| 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | planned |
+| 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | done |
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | planned |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
@@ -366,6 +366,40 @@ The rules are in [COMBAT.md](../COMBAT.md#rare-creatures).
   tick to an enraged boss. The Forge Golem test then failed about 2 runs in 5. The player now gets
   a million health while those tests wait.
 
+## Milestone 6: Group loot
+
+The rules are in [SOCIAL.md](../SOCIAL.md#loot-modes).
+
+**Code:**
+- **Protocol v24:** the loot mode and looter in `PartyState`, `GroupLootState` (91), and actions
+  `PartyLootMode` (186) and `LootVote` (187).
+- **Server (`GameServerGroupLoot.cpp`):**
+  - `partyLoot` runs after a kill's loot roll: Personal pools (`Creature::personal`), or Group's
+    gold split and loot box.
+  - Votes, the 60 s timeout, rolls in party chat, and `giveOrMail`.
+  - `corpsePool` gives each player the pool they loot.
+- **Client:** the group loot window (`grouploot.json`), and the party frame's Loot button,
+  `(looter)` mark and **Make looter** menu item.
+
+**Changed from the plan:**
+- **"Uncommon or better":** items have no rarity tiers. The box takes gear, runes, recipe scrolls
+  and stacks worth 25 gold or more each.
+- **The box opens at the kill,** not when the looter opens the corpse. The common items stay in
+  the corpse for the looter.
+- **Personal mode:** every member near the kill (60 m) gets a pool, not only those who hit it. The
+  lootable glow shows to everyone; only your own pool opens.
+- **Not saved:** a restored party loots as a Group again. Saving it would need a schema version.
+- **Not standing up:** there's no sitting, resting or meditating yet. Voting changes no state, so it
+  holds. Whatever adds them later must keep voting from ending them.
+
+**Tests (`test_group_loot`):**
+- **Protocol:** the party's loot mode and looter, and the box, round trip; a bad vote is refused.
+- **Live (port 27366):** Group is the default and only the leader changes it; Old Greyjaw's gold is
+  split; its unique goes to the box; only the looter loots the corpse; Need beats Greed and the
+  box closes once all have voted; a late vote is refused; with no votes, the box times out to the
+  looter, by mail when their bag is full; another member can be the looter; in Personal mode each
+  member loots their own pool.
+
 ## Art for the art agent
 
 - **Dungeon room stamps:** the Stronghold (palisades, tents, a keep), the Barrow (ice, burial
@@ -386,7 +420,7 @@ The rules are in [COMBAT.md](../COMBAT.md#rare-creatures).
 - **World boss timing:** every 4-6 hours, or fixed times of day so players can plan to be there.
 - **Mount prices:** 800 and 4 000 gold. Milestone 9 checks them against the gold a character
   has at 10 and 20 (`/economy`).
-- **Group loot as the default** for new parties (proposed), or free for all as today.
+- **Group loot as the default** for new parties (done that way in milestone 6), or free for all as today.
 - **Achievement points:** shown on `/who` and the profile, or private.
 - **Scope:** fourteen milestones. Fishing (10) or achievements (11) could move to a later stage
   if this is too much.

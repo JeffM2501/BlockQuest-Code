@@ -97,6 +97,7 @@ struct GameServerConfig
     double rareChance = 0.15;       // per wandering-mob spawn at a spot where a ready rare may appear
     double rareTimerScale = 1.0;    // scales rare respawn timers (tests use small values)
     double rareUniqueChance = -1.0; // >= 0: overrides every rare's unique chance (tests)
+    double groupLootSeconds = 60.0; // Stage 15: how long a group loot box takes votes (docs/SOCIAL.md#the-group-loot-box)
     std::string dungeonPortal;  // Dev / play tests: waiting rooms near world spawn: a dungeon id, a list ("a,b") or "all" (Stage 15)
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
     double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
@@ -267,6 +268,9 @@ public:
     void debugAddTriggerZone(u32 realmId, const WorldZone& zone, const std::string& stampId = {});
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
+    // Stage 15 tests: fill every free bag slot with `item`; the items mailed to a player (by name).
+    void debugFillBag(net::NetId player, const std::string& item);
+    std::vector<SlotContent> debugMailedItems(std::string_view name) const;
     // Stage 13 tests: a merchant standing on the ground at (x, z) in the overworld; 0 if the id is unknown.
     net::NetId debugSpawnVendor(const std::string& vendorId, glm::vec2 xz);
     // Milestone 13: n listings from "Load Sellers" (an NPC seller): stacks of every item and a few
@@ -595,6 +599,8 @@ private:
         std::unordered_map<std::string, std::string> names; // account -> display name
         std::unordered_map<std::string, double> offlineSince;
         std::string leader;
+        net::LootMode lootMode = net::LootMode::Group; // Stage 15 (docs/SOCIAL.md#loot-modes); not saved: a restart restores Group
+        std::string looter;                            // account of the designated looter ("" or gone = the leader)
         u32 version = 1;
         bool restored = false; // loaded after a restart: kept with nobody online until kRestoredPartyKeep
     };
@@ -909,6 +915,36 @@ private:
     bool takeLootFromPool(Player& p, LootPool& pool, u32 itemId, std::string& gotOut, std::string& errOut);
     void takeAllFromPool(Player& p, LootPool& pool, std::string& gotOut, bool& anyFull);
     std::string canLootCorpse(const Player& p, const Combatant& c, const Creature& cr);
+    // Stage 15 party loot (GameServerGroupLoot.cpp; docs/SOCIAL.md#loot-modes).
+    LootPool* corpsePool(const Player& p, Creature& cr); // what p loots from it (their own pool in Personal mode); null if nothing for them
+    // After a kill credited to a party member: Personal pools, or Group's gold split and loot box.
+    void partyLoot(Creature& cr, const LootTable* table, net::NetId credit, u32 realmId, const glm::vec3& at);
+    bool groupLootWorthy(const SlotContent& c) const; // goes to the box: gear, runes, recipe scrolls, items worth 25 gold or more
+    std::string partyLooter(const Party& party) const; // the designated looter if still a member, else the leader
+    net::ActionResult runPartyLootAction(Player& p, const net::PlayerAction& a);
+    void tickGroupLoot(double now);
+    void resolveGroupLoot(u32 boxId);
+    void sendGroupLoot(const std::string& account);
+    void partyNotice(u32 partyId, const std::string& text); // a line in party chat from "Loot"
+    // In their bag if they're online and it fits, else by mail.
+    void giveOrMail(const std::string& account, SlotContent item, const std::string& subject);
+    struct LootBox
+    {
+        u32 id = 0;
+        u32 party = 0;
+        std::string title;
+        double closesAt = 0.0;
+        std::vector<std::string> voters; // accounts near the kill
+        std::string looter;              // gets what everyone passes on
+        struct Entry
+        {
+            net::LootItem item;
+            std::unordered_map<std::string, net::LootVote> votes;
+        };
+        std::vector<Entry> items;
+    };
+    std::map<u32, LootBox> m_lootBoxes;
+    u32 m_nextLootBox = 1;
 
     // Combat (GameServerCombat.cpp; docs/COMBAT.md).
     struct HitSpec
