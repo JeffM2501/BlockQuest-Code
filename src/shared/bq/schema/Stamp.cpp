@@ -58,6 +58,7 @@ std::string_view stampZoneTypeName(StampZoneType t)
         case StampZoneType::DungeonEntry: return "dungeon_entry";
         case StampZoneType::DungeonExit: return "dungeon_exit";
         case StampZoneType::Trigger: return "trigger";
+        case StampZoneType::NoAggro: return "no_aggro";
         case StampZoneType::Custom: return "custom";
     }
     return "custom";
@@ -68,6 +69,7 @@ std::optional<StampZoneType> stampZoneTypeFromString(std::string_view s)
     if (s == "dungeon_entry") return StampZoneType::DungeonEntry;
     if (s == "dungeon_exit") return StampZoneType::DungeonExit;
     if (s == "trigger") return StampZoneType::Trigger;
+    if (s == "no_aggro") return StampZoneType::NoAggro;
     if (s == "custom") return StampZoneType::Custom;
     return std::nullopt;
 }
@@ -120,6 +122,23 @@ StampParseResult parseStampMeta(std::string_view jsonText)
     }
     m.id = j["id"].get<std::string>();
     m.type = j.value("type", std::string("custom"));
+    if (j.contains("tags"))
+    {
+        if (!j["tags"].is_array())
+        {
+            res.error = m.id + ": 'tags' must be an array of strings";
+            return res;
+        }
+        for (const auto& t : j["tags"])
+        {
+            if (!t.is_string())
+            {
+                res.error = m.id + ": 'tags' entries must be strings";
+                return res;
+            }
+            m.tags.push_back(t.get<std::string>());
+        }
+    }
     if (!readIVec3(j, "size", m.size))
     {
         res.error = m.id + ": 'size' must be [x,y,z]";
@@ -161,6 +180,52 @@ StampParseResult parseStampMeta(std::string_view jsonText)
         {
             res.error = m.id + ": placement weight and max_slope must be >= 0";
             return res;
+        }
+        if (pj.contains("unique"))
+        {
+            if (!pj["unique"].is_boolean())
+            {
+                res.error = m.id + ": placement 'unique' must be a boolean";
+                return res;
+            }
+            m.placement.unique = pj["unique"].get<bool>();
+        }
+        if (pj.contains("min_distance"))
+        {
+            if (!pj["min_distance"].is_number())
+            {
+                res.error = m.id + ": placement 'min_distance' must be a number";
+                return res;
+            }
+            m.placement.minDistance = pj["min_distance"].get<float>();
+            if (m.placement.minDistance < 0.0f)
+            {
+                res.error = m.id + ": placement 'min_distance' must be >= 0";
+                return res;
+            }
+        }
+        if (pj.contains("min_distance_from_tags"))
+        {
+            if (!pj["min_distance_from_tags"].is_object())
+            {
+                res.error = m.id + ": placement 'min_distance_from_tags' must be an object mapping tag -> distance";
+                return res;
+            }
+            for (const auto& [tag, val] : pj["min_distance_from_tags"].items())
+            {
+                if (!val.is_number())
+                {
+                    res.error = m.id + ": placement min_distance_from_tags['" + tag + "'] must be a number";
+                    return res;
+                }
+                const float d = val.get<float>();
+                if (d < 0.0f)
+                {
+                    res.error = m.id + ": placement min_distance_from_tags['" + tag + "'] must be >= 0";
+                    return res;
+                }
+                m.placement.minDistanceFromTags[tag] = d;
+            }
         }
     }
     for (int a = 0; a < 3; ++a)
@@ -233,10 +298,80 @@ StampParseResult parseStampMeta(std::string_view jsonText)
                 res.error = m.id + ": dungeon_entry zone needs a dungeon id 'tag'";
                 return res;
             }
+            if (zn.type == StampZoneType::DungeonEntry && zj.contains("theme_tags"))
+            {
+                if (!zj["theme_tags"].is_array())
+                {
+                    res.error = m.id + ": dungeon_entry zone 'theme_tags' must be an array of strings";
+                    return res;
+                }
+                for (const auto& t : zj["theme_tags"])
+                {
+                    if (!t.is_string())
+                    {
+                        res.error = m.id + ": dungeon_entry zone 'theme_tags' entries must be strings";
+                        return res;
+                    }
+                    zn.themeTags.push_back(t.get<std::string>());
+                }
+            }
+            if (zn.type == StampZoneType::DungeonEntry && zj.contains("single_use"))
+            {
+                if (!zj["single_use"].is_boolean())
+                {
+                    res.error = m.id + ": dungeon_entry zone 'single_use' must be a boolean";
+                    return res;
+                }
+                zn.singleUse = zj["single_use"].get<bool>();
+            }
             if (zn.type == StampZoneType::Trigger && zn.tag.empty())
             {
                 res.error = m.id + ": trigger zone needs a non-empty 'tag'";
                 return res;
+            }
+            if (zn.type == StampZoneType::NoAggro && zn.tag.empty())
+            {
+                res.error = m.id + ": no_aggro zone needs a non-empty 'tag'";
+                return res;
+            }
+            if (zn.type == StampZoneType::NoAggro)
+            {
+                if (zj.contains("enabled"))
+                {
+                    if (!zj["enabled"].is_boolean())
+                    {
+                        res.error = m.id + ": no_aggro zone 'enabled' must be a boolean";
+                        return res;
+                    }
+                    zn.enabled = zj["enabled"].get<bool>();
+                }
+                if (zj.contains("no_aggro"))
+                {
+                    if (!zj["no_aggro"].is_boolean())
+                    {
+                        res.error = m.id + ": no_aggro zone 'no_aggro' must be a boolean";
+                        return res;
+                    }
+                    zn.noAggro = zj["no_aggro"].get<bool>();
+                }
+                if (zj.contains("non_attackable"))
+                {
+                    if (!zj["non_attackable"].is_boolean())
+                    {
+                        res.error = m.id + ": no_aggro zone 'non_attackable' must be a boolean";
+                        return res;
+                    }
+                    zn.nonAttackable = zj["non_attackable"].get<bool>();
+                }
+                if (zj.contains("immobile"))
+                {
+                    if (!zj["immobile"].is_boolean())
+                    {
+                        res.error = m.id + ": no_aggro zone 'immobile' must be a boolean";
+                        return res;
+                    }
+                    zn.immobile = zj["immobile"].get<bool>();
+                }
             }
             m.zones.push_back(std::move(zn));
         }
@@ -479,7 +614,24 @@ StampParseResult parseStampMeta(std::string_view jsonText)
                     "] must be on the " + dir + " edge with its 3 x 3 opening inside the room";
                 return res;
             }
-            room.doors.push_back(d);
+            if (dj.contains("theme_tags"))
+            {
+                if (!dj["theme_tags"].is_array())
+                {
+                    res.error = m.id + ": door 'theme_tags' must be an array of strings";
+                    return res;
+                }
+                for (const auto& t : dj["theme_tags"])
+                {
+                    if (!t.is_string())
+                    {
+                        res.error = m.id + ": door 'theme_tags' entries must be strings";
+                        return res;
+                    }
+                    d.themeTags.push_back(t.get<std::string>());
+                }
+            }
+            room.doors.push_back(std::move(d));
         }
         if (room.doors.empty())
         {
@@ -519,6 +671,11 @@ StampParseResult parseStampMeta(std::string_view jsonText)
     }
     res.meta = std::move(m);
     return res;
+}
+
+bool StampMeta::hasTag(std::string_view tag) const
+{
+    return std::find(tags.begin(), tags.end(), tag) != tags.end();
 }
 
 std::vector<u8> StampBody::serialize() const

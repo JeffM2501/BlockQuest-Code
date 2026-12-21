@@ -95,6 +95,10 @@ void GameServer::creatureAggro(Combatant& c, Creature& cr, net::NetId target)
     {
         if (const Combatant* t = combatantOf(target); t && t->isPlayer) return;
     }
+    if (noAggroFlagsAt(c.realm, c.position).noAggro)
+    {
+        if (const Combatant* t = combatantOf(target); t && t->isPlayer) return;
+    }
     cr.state = AiState::Combat;
     cr.target = target;
     cr.threat[target] += 1.0;
@@ -306,13 +310,14 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     if (def.dummy && !c.inCombat(now) && now - c.lastHostile > def.resetAfter) c.vitals.health = c.vitals.maxHealth;
 
     // ---- target ----
+    const NoAggroFlags zf = noAggroFlagsAt(c.realm, c.position);
     const glm::vec3 eye = c.position + glm::vec3(0.0f, c.size.y * 0.85f, 0.0f);
     auto valid = [&](net::NetId id, float maxDist) -> const Combatant*
     {
         const Combatant* t = combatantOf(id);
         // Players, and (Stage 11) creatures it's hostile to: guards and the monsters they fight. npcs pick no fights.
         if (!t || t->id == c.id || !t->alive() || t->realm != c.realm || !hostile(c, *t)) return nullptr;
-        if (m_noAggro && t->isPlayer) return nullptr;
+        if ((m_noAggro || zf.noAggro) && t->isPlayer) return nullptr;
         const float d = glm::length(t->position - c.position);
         if (d > maxDist) return nullptr;
         // Stage 14: a hidden player is noticed only close up (alert creatures: a little further in front).
@@ -447,7 +452,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         {
             Combatant* victim = combatantOf(vid);
             if (!victim || !victim->alive() || victim->realm != c.realm || !hostile(c, *victim)) continue;
-            if (m_noAggro && victim->isPlayer) continue;
+            if ((m_noAggro || zf.noAggro) && victim->isPlayer) continue;
             if (std::abs(victim->position.y - c.position.y) > 2.5f) continue;
             if (!insideArc(c.position, cr.windupYaw, victim->position, static_cast<float>(def.attackRange + 0.4), static_cast<float>(def.attackArc))) continue;
             HitSpec h;
@@ -478,7 +483,7 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
     // Stage 11: shift staff (npcs that stand by default) walk to and from their posts at a stroll.
     const double moveSpeed = def.moveSpeed > 0.0 ? def.moveSpeed : cr.folk ? kStaffWalkSpeed :
                                                                              0.0;
-    const bool canMove = moveSpeed > 0.0 && !stunned && !rooted && !windingUp && !cr.cast.ability;
+    const bool canMove = moveSpeed > 0.0 && !stunned && !rooted && !zf.immobile && !windingUp && !cr.cast.ability;
     if (target)
     {
         const float d = flatDistance(c.position, target->position);
@@ -579,14 +584,14 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
         }
         if (def.dummy) c.yaw = cr.homeYaw;
     }
-    if (!(moving && (canMove || cr.evading)))
+    if (zf.immobile || !(moving && (canMove || cr.evading)))
     {
         in.move = {0.0f, 0.0f};
         in.jump = false;
     }
     params.walkSpeed = params.sprintSpeed = static_cast<float>(moveSpeed * stat(c.stats, "move_speed", 1.0) * (cr.evading ? 1.6 : 1.0));
     const glm::vec3 before = cr.body.position;
-    if (moveSpeed > 0.0 || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, params);
+    if ((!zf.immobile && moveSpeed > 0.0) || !cr.body.onGround) stepCharacter(cr.body, in, static_cast<float>(dt), collision, params);
     cr.lastMoved = flatDistance(before, cr.body.position);
     if (moving && cr.lastMoved < 0.02f) cr.nextRepath = std::min(cr.nextRepath, now + 0.5); // stuck: rethink the path soon
     if (cr.body.position.y < static_cast<float>(kWorldMinY))

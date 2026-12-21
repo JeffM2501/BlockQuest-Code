@@ -65,10 +65,10 @@ void ClientWorld::reset(u64 seed)
     BQ_LOG_INFO("world", "client world reset, seed {}", seed);
 }
 
-bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed)
+bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed, const std::vector<std::string>& themeTags)
 {
     std::string err;
-    auto layout = assembleDungeon(def, m_content.stamps, seed, &err);
+    auto layout = assembleDungeon(def, m_content.stamps, seed, &err, themeTags);
     if (!layout)
     {
         BQ_LOG_ERROR("world", "{}", err);

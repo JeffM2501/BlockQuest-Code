@@ -228,9 +228,10 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
     Combatant* src = srcId ? combatantOf(srcId) : nullptr;
     if (src && src->realm != dst->realm) return std::nullopt; // realms never touch
     if (src && srcId != dstId && (hostile(*src, *dst) == spec.heal)) return std::nullopt; // heal allies, hurt enemies
-    if (m_noAggro && src && !src->isPlayer && dst->isPlayer && !spec.heal) return std::nullopt;
+    if (src && !src->isPlayer && dst->isPlayer && !spec.heal && (m_noAggro || noAggroFlagsAt(src->realm, src->position).noAggro))
+        return std::nullopt;
     Creature* dstCreature = m_reg.try_get<Creature>(entityOf(dstId));
-    if (dstCreature && dstCreature->evading && !spec.heal)
+    if (dstCreature && !spec.heal && (dstCreature->evading || noAggroFlagsAt(dst->realm, dst->position).nonAttackable))
     {
         m_combatEvents.push_back({srcId, dstId, spec.what, static_cast<u8>(HitKind::Immune), 0.0f});
         return HitResult{0.0, HitKind::Immune};
@@ -1064,6 +1065,13 @@ void GameServer::activatePoiSpawners()
                     BQ_LOG_INFO("server", "trigger zone '{}' ({}) at [{},{},{}]..[{},{},{}]", zn.tag, stampId, zn.min.x, zn.min.y, zn.min.z, zn.max.x, zn.max.y, zn.max.z);
                     continue;
                 }
+                if (zn.type == StampZoneType::NoAggro)
+                {
+                    const std::string stampId = ps.stamp ? ps.stamp->meta.id : std::string();
+                    world.noAggroZones.push_back({zn, stampId, zn.enabled});
+                    BQ_LOG_INFO("server", "no_aggro zone '{}' ({}) at [{},{},{}]..[{},{},{}] enabled={}", zn.tag, stampId, zn.min.x, zn.min.y, zn.min.z, zn.max.x, zn.max.y, zn.max.z, zn.enabled);
+                    continue;
+                }
                 if (zn.type != StampZoneType::DungeonEntry || !m_content.dungeons.find(zn.tag)) continue;
                 glm::vec3 ret = customReturn.value_or(glm::vec3(0.0f));
                 if (!customReturn)
@@ -1078,7 +1086,7 @@ void GameServer::activatePoiSpawners()
                         default: ret = {static_cast<float>(zn.max.x + 1) + 1.5f, y, c.z}; break;
                     }
                 }
-                m_portals.push_back({zn, zn.tag, ret});
+                m_portals.push_back({zn, zn.tag, ret, zn.themeTags, zn.singleUse, false});
                 BQ_LOG_INFO("server", "dungeon entry zone to {} at [{},{},{}]..[{},{},{}]", zn.tag, zn.min.x, zn.min.y, zn.min.z, zn.max.x, zn.max.y, zn.max.z);
             }
             for (const auto& m : markers)

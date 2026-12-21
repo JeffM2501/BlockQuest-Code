@@ -140,6 +140,27 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                 }
                 q.turnIn = *t;
             }
+            if (d.contains("turn_in_mode"))
+            {
+                if (!d["turn_in_mode"].is_string())
+                {
+                    err("quest " + q.id + ": turn_in_mode must be 'any' or 'giver_only'");
+                    continue;
+                }
+                const std::string mode = d["turn_in_mode"].get<std::string>();
+                if (mode == "any") q.turnInMode = TurnInMode::Any;
+                else if (mode == "giver_only") q.turnInMode = TurnInMode::GiverOnly;
+                else
+                {
+                    err("quest " + q.id + ": turn_in_mode must be 'any' or 'giver_only'");
+                    continue;
+                }
+            }
+            if (q.turnInMode == TurnInMode::GiverOnly && !q.turnIn)
+            {
+                err("quest " + q.id + ": turn_in_mode 'giver_only' needs a turn_in");
+                continue;
+            }
             for (const auto& r : d.value("requires", json::array())) q.prerequisites.push_back(r.get<std::string>());
             bool bad = false;
             for (const auto& o : d.value("objectives", json::array()))
@@ -773,6 +794,7 @@ std::string QuestLog::toJson() const
         if (std::any_of(a.visited.begin(), a.visited.end(), [](const auto& v)
         { return !v.empty(); })) e["visited"] = a.visited;
         if (a.timeLeft > 0) e["time_left"] = a.timeLeft; // Stage 11
+        if (a.hasGiverPos) e["giver_pos"] = {a.giverX, a.giverZ};
         act.push_back(std::move(e));
     }
     j["active"] = std::move(act);
@@ -818,6 +840,13 @@ QuestLog QuestLog::fromJson(std::string_view text, const QuestDatabase& db)
             {
                 const json t = a.value("time_left", json());
                 aq.timeLeft = t.is_number_unsigned() ? std::clamp(t.get<u32>(), 1u, q->timeLimit) : q->timeLimit;
+            }
+            if (const auto gp = a.find("giver_pos"); gp != a.end() && gp->is_array() && gp->size() == 2 &&
+                (*gp)[0].is_number() && (*gp)[1].is_number())
+            {
+                aq.hasGiverPos = true;
+                aq.giverX = (*gp)[0].get<f32>();
+                aq.giverZ = (*gp)[1].get<f32>();
             }
             log.active.push_back(std::move(aq));
         }

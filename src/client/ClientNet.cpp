@@ -53,6 +53,7 @@ void ClientApp::beginOnlineSession()
     m_sinceSend = 0;
     m_spawned = true;
     m_online = true;
+    m_flow = AppFlow::InGame;
     m_netRates = {};
     m_game.inv = Inventory{};
     m_game.haveInventory = false;
@@ -81,6 +82,24 @@ void ClientApp::endOnlineSession()
     const glm::vec3 keep = m_player.position;
     startWorld(m_world->seed());
     spawnAt(keep.x, keep.z);
+    if (m_startup.enabled)
+    {
+        if (const auto& rej = m_net.rejection())
+        {
+            m_startup.charStatus = std::format("Disconnected: {} ({})", rej->message, net::nameOf(rej->reason));
+            m_startup.charError = true;
+        }
+        else
+        {
+            m_startup.charStatus = "Disconnected from server.";
+            m_startup.charError = false;
+        }
+        m_flow = AppFlow::CharacterSelect;
+    }
+    else
+    {
+        m_flow = AppFlow::OfflinePreview;
+    }
 }
 
 void ClientApp::handleNetMessages(double now)

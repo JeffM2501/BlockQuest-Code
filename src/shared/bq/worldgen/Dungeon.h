@@ -44,6 +44,7 @@ struct DungeonDef
     std::vector<std::string> heroicRewards;
     std::string boss;                 // creature id of the boss (its death clears the dungeon)
     std::string script;               // Lua: encounter hooks (docs/DUNGEONS.md)
+    std::string onGenerateScript;     // optional Lua script run when an instance is generated (onGenerate hook)
 };
 
 class DungeonDatabase
@@ -72,8 +73,10 @@ struct DungeonRoom
         glm::ivec3 cell{0};       // world voxel at the bottom centre of the opening
         Orientation dir = Orientation::North;
         bool used = false;
+        std::vector<std::string> themeTags; // themes allowed to connect at this doorway
     };
     std::vector<Door> doors;
+    std::vector<std::string> activeThemes; // inherited theme constraint for untagged doors
     glm::ivec3 min{0}, max{0};    // world bounds (max exclusive)
     int entryDoor = -1;           // the door it was attached through (sealed during the boss fight)
     bool contains(float x, float y, float z) const
@@ -99,6 +102,7 @@ struct DungeonLayout
 {
     u64 seed = 0;
     int attempts = 0;
+    std::vector<std::string> themeTags; // portal theme filter used when assembling this layout
     std::vector<DungeonRoom> rooms; // rooms[0] is the entrance; the boss room is `bossRoom`
     int bossRoom = -1;
     std::vector<DungeonMarker> markers;
@@ -109,7 +113,10 @@ struct DungeonLayout
 };
 
 // Assemble a layout. Returns nullopt (with `error`) if the pools can't make one in 16 tries.
-std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error = nullptr);
+// If `themeTags` is non-empty, only rooms matching those tags are used (unless a doorway's own
+// themeTags overrides the theme for that transition).
+std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error = nullptr,
+    const std::vector<std::string>& themeTags = {});
 
 // Rock band the rooms are carved into (world y). Rooms sit with layer 0 at y = 0.
 inline constexpr i32 kDungeonRockMin = -16;

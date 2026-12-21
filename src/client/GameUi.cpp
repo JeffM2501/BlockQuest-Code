@@ -100,6 +100,9 @@ void ClientApp::initGameUi()
             if (const auto pins = j.value("map_pins", nlohmann::json::object()); pins.contains(m_playerName) && pins[m_playerName].is_array())
                 for (const auto& p : pins[m_playerName])
                     if (p.is_array() && p.size() == 2 && p[0].is_number() && p[1].is_number()) m_worldMap.pins.push_back({p[0].get<float>(), p[1].get<float>()});
+            m_game.trackedQuest.clear();
+            if (const auto tr = j.value("tracked_quests", nlohmann::json::object()); tr.contains(m_playerName) && tr[m_playerName].is_string())
+                m_game.trackedQuest = tr[m_playerName].get<std::string>();
         }
     }
     bindGameUi();
@@ -135,6 +138,13 @@ void ClientApp::saveUiLayout()
         for (const auto& p : m_worldMap.pins) mine.push_back({p.x, p.z});
     }
     if (!pins.empty()) j["map_pins"] = pins;
+    nlohmann::json tracked = nlohmann::json::object();
+    if (std::ifstream f(path); f)
+        if (const auto old = nlohmann::json::parse(f, nullptr, false); old.is_object() && old.contains("tracked_quests") && old["tracked_quests"].is_object())
+            tracked = old["tracked_quests"];
+    if (m_game.trackedQuest.empty()) tracked.erase(m_playerName);
+    else tracked[m_playerName] = m_game.trackedQuest;
+    if (!tracked.empty()) j["tracked_quests"] = tracked;
     std::error_code ec;
     std::filesystem::create_directories(path.parent_path(), ec);
     std::ofstream(path) << j.dump(2);
@@ -232,6 +242,9 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     for (const char* s : {"hud", "chat", "party"}) m_ui.show(s, live);
     if (live)
     {
+        m_ui.show("login", false);
+        m_ui.show("server_select", false);
+        m_ui.show("character_select", false);
         updateHud(view, t);
         updateInventoryUi();
         updateBankUi();
@@ -258,6 +271,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
                  "party_invite", "raid", "readycheck", "duel", "player", "menu", "quest", "dialogue", "loot", "grouploot", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
             m_ui.show(s, false);
+        updateStartupUi();
     }
     m_ui.layout();
     m_ui.draw(m_uiDraw, t);
@@ -293,6 +307,7 @@ void ClientApp::bindGameUi()
     bindBazaarUi();
     bindConsignUi();
     bindCompanyUi();
+    bindStartupUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -487,6 +502,9 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         for (int i = 0; i < 20; ++i) updateMinimap(1.0 + i);
     }
     const std::vector<std::pair<std::string, std::vector<std::string>>> shots = {
+        {"login", {"login"}},
+        {"server_select", {"server_select"}},
+        {"character_select", {"character_select"}},
         {"hud", {}},
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
@@ -943,6 +961,45 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_worldMap.queueDirty = true;
             for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
         }
+        if (name == "login" || name == "server_select" || name == "character_select")
+        {
+            m_startup.username = "Adventurer";
+            m_startup.accountId = "Adventurer";
+            m_startup.directHost = "127.0.0.1:27015";
+            m_startup.servers = {
+                {"local", "Local Server", "127.0.0.1", 27015, "Local", "Online", "Low", 12},
+                {"eu", "Ironhaven", "eu.blockquest.example", 27015, "EU", "Maintenance", "—", -1},
+                {"na", "Timberwatch", "na.blockquest.example", 27015, "NA", "Online", "Medium", 48},
+            };
+            m_startup.selectedServer = 0;
+            m_startup.serverStatus = "Sample server list (realm directory not yet connected).";
+            m_startup.serverError = false;
+            m_startup.characters = {
+                {"1", "Kaelen", 12, "Fighter", "Timberwatch"},
+                {"2", "Lyra", 7, "Mage", "Oakhaven"},
+            };
+            m_startup.selectedCharacter = 0;
+            m_startup.charStatus.clear();
+            m_startup.charError = false;
+            m_flow = name == "login" ? AppFlow::Login : (name == "server_select" ? AppFlow::ServerSelect : AppFlow::CharacterSelect);
+            bindStartupUi();
+            for (const std::string& s : m_ui.screenNames()) m_ui.show(s, false);
+            for (int pass = 0; pass < 2; ++pass)
+            {
+                updateStartupUi();
+                m_ui.layout();
+                m_ui.draw(m_uiDraw, 1.0);
+            }
+            const auto img = ui::rasterize(m_uiDraw, m_ui.atlas(), w, h, 0x3A5068FF);
+            const auto out = std::filesystem::path(dir) / (name + ".png");
+            if (!ui::writePng(img, out)) return 1;
+            BQ_LOG_INFO("ui", "wrote {}", out.generic_string());
+            continue;
+        }
+        m_flow = AppFlow::InGame;
+        m_ui.show("login", false);
+        m_ui.show("server_select", false);
+        m_ui.show("character_select", false);
         m_game.questSel = name == "quests" ? (m_content.quests.find("the_last_watch") ? "the_last_watch" : "rest_for_the_restless") : "";
         for (int pass = 0; pass < 2; ++pass) // the second pass sees the first one's layout
         {

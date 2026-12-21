@@ -32,6 +32,9 @@ class Vfs;
 enum class QuestSourceKind : u8 { Npc = 0, Creature = 1, Block = 2, Item = 3, Org = 4 };
 const char* nameOf(QuestSourceKind k);
 
+// Who a quest may be turned in to: any matching NPC/org/block, or only the exact giver that handed it out.
+enum class TurnInMode : u8 { Any = 0, GiverOnly = 1 };
+
 // What a quest is attached to: "npc" (a creature with npc: true), "creature" (a mob), "block" or
 // "item" (a stackable item), by id. Stage 11: "org", an organization (a faction id): any npc whose
 // `org` it is gives or takes the quest (docs/QUESTS.md#organizations).
@@ -99,6 +102,8 @@ struct QuestDef
     std::string completeText;  // handing it in
     QuestSource giver;
     std::optional<QuestSource> turnIn; // npc, org or block; none = completes when the objectives are met
+    // "turn_in_mode": "any" (default) or "giver_only" (must return to the exact giver position).
+    TurnInMode turnInMode = TurnInMode::Any;
     int level = 1;                     // lowest level offered at
     std::vector<std::string> prerequisites; // "requires": quests that must be complete first
     std::vector<QuestObjective> objectives;
@@ -184,6 +189,8 @@ struct ActiveQuest
     // once. Empty for every other kind; may be shorter than `progress`.
     std::vector<std::vector<u64>> visited;
     u32 timeLeft = 0; // Stage 11: seconds left on a timed quest (0 = no limit)
+    bool hasGiverPos = false;
+    f32 giverX = 0.0f, giverZ = 0.0f; // world x/z of the NPC or block that gave this quest
     friend bool operator==(const ActiveQuest&, const ActiveQuest&) = default;
 };
 

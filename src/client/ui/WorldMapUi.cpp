@@ -42,6 +42,63 @@ double nowSeconds()
     return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
 }
 
+constexpr float kQuestSearchRadius = 1600.0f; // metres around the player to search for quest areas
+constexpr float kQuestRefreshDist = 128.0f;   // re-search when the player moves this far
+constexpr size_t kMaxExploredAreasPerObj = 5;
+
+bool stampSpawnsCreature(const StampMeta& meta, std::string_view creatureId, const CombatDatabase& combat)
+{
+    for (const auto& m : meta.markers)
+    {
+        if (m.type != StampMarkerType::MobSpawn) continue;
+        if (m.tag == creatureId) return true;
+        if (const SpawnTableDef* st = combat.spawnTable(m.tag))
+            for (const auto& entry : st->entries)
+                if (entry.creature == creatureId) return true;
+    }
+    return false;
+}
+
+bool stampHasNpc(const StampMeta& meta, std::string_view npcId)
+{
+    for (const auto& m : meta.markers)
+        if (m.type == StampMarkerType::NpcAnchor && m.tag == npcId) return true;
+    return false;
+}
+
+// Named lair bosses spawned dynamically by assets/scripts/quests/lairs.lua at matching POIs.
+std::vector<std::string_view> lairStampKinds(std::string_view creatureId)
+{
+    if (creatureId == "bandit_ringleader") return {"camp_small"};
+    if (creatureId == "grey_mother") return {"wolf_den"};
+    if (creatureId == "hill_warlord") return {"outpost", "ruined_tower"};
+    if (creatureId == "sun_king") return {"shrine", "outpost"};
+    if (creatureId == "winter_ogre") return {"ruined_tower", "outpost"};
+    if (creatureId == "barrow_king") return {"ruined_tower"};
+    return {};
+}
+
+bool biomeListHasCreature(const std::vector<BiomeMob>& list, std::string_view creatureId, float distance)
+{
+    for (const auto& bm : list)
+        if (bm.creature == creatureId && distance >= bm.minDistance) return true;
+    return false;
+}
+
+bool dungeonHasCreature(const DungeonDef& d, std::string_view creatureId, const StampLibrary& lib, const CombatDatabase& combat)
+{
+    if (d.boss == creatureId) return true;
+    for (const auto& st : lib.stamps())
+    {
+        if (st.meta.type == "dungeon_room" || st.meta.type == "dungeon_hall" || st.meta.type == "dungeon_boss" ||
+            st.meta.type == "dungeon_entry" || st.meta.id.starts_with(d.id + "_"))
+        {
+            if (stampSpawnsCreature(st.meta, creatureId, combat)) return true;
+        }
+    }
+    return false;
+}
+
 } // namespace
 
 const WorldGenerator* ClientApp::worldMapGenerator() { return m_world ? &m_world->generator() : nullptr; }
@@ -177,6 +234,9 @@ void ClientApp::updateWorldMap(double t)
         wm.tiles.clear();
         wm.portals.clear();
         wm.portalsAt = glm::ivec3(INT32_MIN);
+        wm.questAreas.clear();
+        wm.questAreasSig.clear();
+        wm.questAreasAt = glm::vec2(1e9f);
         wm.queueDirty = true;
         wm.dirty = true;
     }
@@ -224,6 +284,7 @@ void ClientApp::updateWorldMap(double t)
             wm.dirty = true;
         } while (!wm.queue.empty() && nowSeconds() < until);
     }
+    updateQuestAreas(feet);
     if (!wm.shown) return;
 
     ui::Node* root = m_ui.screen("worldmap");
@@ -250,6 +311,225 @@ void ClientApp::updateWorldMap(double t)
     if (ui::Node* n = root->find("wmap.zoom_out")) n->enabled = wm.zoom < kZoomCount - 1;
     if (ui::Node* n = root->find("wmap.clear_pins")) n->enabled = !wm.pins.empty();
     if (ui::Node* n = root->find("wmap.centre")) n->enabled = !wm.follow && !m_game.inDungeon;
+}
+
+void ClientApp::updateQuestAreas(const glm::vec3& feet)
+{
+    auto& wm = m_worldMap;
+    const WorldGenerator* gen = worldMapGenerator();
+    if (!gen || m_game.trackedQuest.empty())
+    {
+        wm.questAreas.clear();
+        wm.questAreasSig.clear();
+        return;
+    }
+    const ActiveQuest* tracked = m_game.quests.find(m_game.trackedQuest);
+    const QuestDef* trackedDef = tracked ? m_content.quests.find(tracked->id) : nullptr;
+    if (!tracked || !trackedDef)
+    {
+        wm.questAreas.clear();
+        wm.questAreasSig.clear();
+        return;
+    }
+
+    // Build a signature of the single tracked quest's progress and turn-in readiness.
+    std::string sig = tracked->id;
+    const bool trackedMet = m_game.quests.objectivesMet(*trackedDef, *tracked, &m_game.inv);
+    sig += trackedMet ? ":1:" : ":0:";
+    if (tracked->hasGiverPos)
+        sig += std::format("G{},{}:", floorToInt(tracked->giverX), floorToInt(tracked->giverZ));
+    for (size_t i = 0; i < trackedDef->objectives.size(); ++i)
+    {
+        sig += std::to_string(m_game.quests.count(*trackedDef, *tracked, i, &m_game.inv));
+        sig += ',';
+    }
+    const glm::vec2 playerXZ{feet.x, feet.z};
+    if (sig == wm.questAreasSig && glm::length(playerXZ - wm.questAreasAt) < kQuestRefreshDist) return;
+    wm.questAreasSig = std::move(sig);
+    wm.questAreasAt = playerXZ;
+    wm.questAreas.clear();
+
+    const StampPlacer& placer = gen->placer();
+    const TownPlanner& towns = placer.towns();
+    const Exploration& ex = m_game.worldMap.explored;
+    const i32 minX = floorToInt(feet.x - kQuestSearchRadius), maxX = floorToInt(feet.x + kQuestSearchRadius);
+    const i32 minZ = floorToInt(feet.z - kQuestSearchRadius), maxZ = floorToInt(feet.z + kQuestSearchRadius);
+
+    // Gather ordinary POIs (pure C++ hash, no Lua) and town sites once.
+    std::vector<PlacedStamp> pois;
+    for (const auto& u : placer.uniquePlacements()) pois.push_back(u);
+    for (i32 rz = placer.regionOf(minZ); rz <= placer.regionOf(maxZ); ++rz)
+        for (i32 rx = placer.regionOf(minX); rx <= placer.regionOf(maxX); ++rx)
+            if (auto p = placer.placementInRegion(rx, rz); p && p->stamp) pois.push_back(*p);
+
+    std::vector<TownSite> townSites;
+    if (towns.enabled())
+        for (i32 tz = towns.regionOf(minZ); tz <= towns.regionOf(maxZ); ++tz)
+            for (i32 tx = towns.regionOf(minX); tx <= towns.regionOf(maxX); ++tx)
+                if (auto site = towns.siteInRegion(tx, tz); site && site->def) townSites.push_back(*site);
+
+    auto addCandidates = [&](std::vector<WorldMapWindow::QuestArea>& cands, const std::string& label, char mark, bool turnIn)
+    {
+        if (cands.empty()) return;
+        std::sort(cands.begin(), cands.end(), [&](const auto& a, const auto& b)
+        { return glm::length(a.at - playerXZ) < glm::length(b.at - playerXZ); });
+        // Always show the nearest matching area (even unexplored), plus up to kMaxExploredAreasPerObj explored ones.
+        size_t added = 0;
+        for (size_t i = 0; i < cands.size(); ++i)
+        {
+            const bool isNearest = (i == 0);
+            const bool isExplored = ex.explored(mapCellOf(cands[i].at.x, cands[i].at.y));
+            if (!isNearest && (!isExplored || added >= kMaxExploredAreasPerObj)) continue;
+            bool dup = false;
+            for (const auto& existing : wm.questAreas)
+                if (existing.label == label && existing.turnIn == turnIn && glm::length(existing.at - cands[i].at) < 24.0f)
+                {
+                    dup = true;
+                    break;
+                }
+            if (dup) continue;
+            cands[i].label = label;
+            cands[i].mark = mark;
+            cands[i].turnIn = turnIn;
+            wm.questAreas.push_back(std::move(cands[i]));
+            ++added;
+        }
+    };
+
+    {
+        const ActiveQuest& a = *tracked;
+        const QuestDef* q = trackedDef;
+        const bool met = trackedMet;
+        if (met)
+        {
+            if (q->turnIn)
+            {
+                std::vector<WorldMapWindow::QuestArea> cands;
+                if (a.hasGiverPos)
+                {
+                    cands.push_back({{a.giverX, a.giverZ}, 20.0f, q->name, '?', true, true});
+                }
+                if (q->turnInMode == TurnInMode::Any || !a.hasGiverPos)
+                {
+                    if (q->turnIn->kind == QuestSourceKind::Npc)
+                    {
+                        for (const auto& p : pois)
+                            if (p.stamp && stampHasNpc(p.stamp->meta, q->turnIn->id))
+                                cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
+                                    std::max(22.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.7f), q->name, '?', true, false});
+                        if (cands.empty())
+                            for (const auto& s : townSites)
+                                cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
+                                    std::max(36.0f, static_cast<float>(s.radius) * 0.6f), q->name, '?', true, true});
+                    }
+                    else if (q->turnIn->kind == QuestSourceKind::Org)
+                    {
+                        for (const auto& s : townSites)
+                            cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
+                                std::max(36.0f, static_cast<float>(s.radius) * 0.6f), q->name, '?', true, true});
+                    }
+                }
+                addCandidates(cands, q->name, '?', true);
+            }
+            return;
+        }
+
+        for (size_t i = 0; i < q->objectives.size(); ++i)
+        {
+            const QuestObjective& o = q->objectives[i];
+            if (m_game.quests.count(*q, a, i, &m_game.inv) >= o.count) continue;
+            std::vector<WorldMapWindow::QuestArea> cands;
+            if (o.kind == ObjectiveKind::Visit)
+            {
+                for (const auto& p : pois)
+                    if (p.stamp && p.stamp->meta.id == o.target)
+                        cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
+                            std::max(24.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.85f), q->name, '!', false, false});
+                for (const auto& s : townSites)
+                    if (s.def && s.def->id == o.target)
+                        cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
+                            std::max(40.0f, static_cast<float>(s.radius) * 0.7f), q->name, '!', false, true});
+                for (const auto& pl : wm.places)
+                    if (pl.id == o.target) cands.push_back({pl.at, 26.0f, q->name, '!', false, false});
+            }
+            else if (o.kind == ObjectiveKind::Kill)
+            {
+                const auto lairKinds = lairStampKinds(o.target);
+                for (const auto& p : pois)
+                {
+                    if (!p.stamp) continue;
+                    const glm::vec2 pc{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f};
+                    const float pr = std::max(28.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.95f);
+                    if (stampSpawnsCreature(p.stamp->meta, o.target, m_content.combat))
+                    {
+                        cands.push_back({pc, pr, q->name, '!', false, false});
+                        continue;
+                    }
+                    if (!lairKinds.empty() && std::find(lairKinds.begin(), lairKinds.end(), p.stamp->meta.id) != lairKinds.end())
+                    {
+                        cands.push_back({pc, std::max(34.0f, pr), q->name, '!', false, false});
+                        continue;
+                    }
+                    if (p.stamp->meta.type == "dungeon_entrance")
+                    {
+                        for (const auto& z : p.stamp->meta.zones)
+                        {
+                            if (z.type != StampZoneType::DungeonEntry) continue;
+                            if (const DungeonDef* d = m_content.dungeons.find(z.tag);
+                                d && dungeonHasCreature(*d, o.target, placer.library(), m_content.combat))
+                            {
+                                cands.push_back({pc, std::max(30.0f, pr), q->name, '!', false, false});
+                                break;
+                            }
+                        }
+                    }
+                }
+                // Wandering biome mobs: if no POI/lair/dungeon matched, find the nearest matching biome area.
+                if (cands.empty())
+                {
+                    const auto& biomes = gen->data().biomes;
+                    bool foundSurface = false;
+                    glm::vec2 bestPos{0.0f};
+                    float bestDist = 1e9f;
+                    constexpr float kStep = 128.0f;
+                    for (float gz = playerXZ.y - kQuestSearchRadius; gz <= playerXZ.y + kQuestSearchRadius; gz += kStep)
+                    {
+                        for (float gx = playerXZ.x - kQuestSearchRadius; gx <= playerXZ.x + kQuestSearchRadius; gx += kStep)
+                        {
+                            const int bi = gen->biomeAt(floorToInt(gx), floorToInt(gz));
+                            if (bi < 0 || static_cast<size_t>(bi) >= biomes.size()) continue;
+                            const BiomeDef& biome = biomes[static_cast<size_t>(bi)];
+                            const float worldDist = std::hypot(gx, gz);
+                            const bool inSurface = biomeListHasCreature(biome.surfaceMobs, o.target, worldDist);
+                            const bool inCave = !inSurface && biomeListHasCreature(biome.caveMobs, o.target, worldDist);
+                            if (!inSurface && !inCave) continue;
+                            if (foundSurface && !inSurface) continue;
+                            const float d = glm::length(glm::vec2(gx, gz) - playerXZ);
+                            if ((inSurface && !foundSurface) || d < bestDist)
+                            {
+                                foundSurface = foundSurface || inSurface;
+                                bestDist = d;
+                                bestPos = {gx, gz};
+                            }
+                        }
+                    }
+                    if (bestDist < 1e8f) cands.push_back({bestPos, 64.0f, q->name, '!', false, false});
+                }
+            }
+            else if (o.kind == ObjectiveKind::Talk)
+            {
+                for (const auto& p : pois)
+                    if (p.stamp && stampHasNpc(p.stamp->meta, o.target))
+                        cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
+                            std::max(22.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.7f), q->name, '!', false, false});
+                if (cands.empty())
+                    for (const auto& s : townSites)
+                        cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
+                            std::max(36.0f, static_cast<float>(s.radius) * 0.6f), q->name, '!', false, true});
+            }
+            addCandidates(cands, q->name, '!', false);
+        }
+    }
 }
 
 void ClientApp::drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r)
@@ -377,36 +657,112 @@ void ClientApp::drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r)
                 label(p + glm::vec2(0.0f, sz + 3.0f), site->name, visited ? 0xF2E6C8FFu : 0xC8BCA8FFu);
             }
 
-    // Quests (docs/QUESTS.md): places a visit objective still wants, in explored ground, and the
-    // NPCs in sight with a quest to give ('!') or to take back ('?'), as over their heads.
+    auto ring = [&](glm::vec2 c, float radius, float thickness, ui::Color col)
     {
-        std::vector<std::string_view> wanted;
-        for (const auto& a : m_game.quests.active)
-            if (const QuestDef* q = m_content.quests.find(a.id))
-                for (size_t i = 0; i < q->objectives.size(); ++i)
-                    if (q->objectives[i].kind == ObjectiveKind::Visit && (i >= a.progress.size() || a.progress[i] < q->objectives[i].count))
-                        wanted.push_back(q->objectives[i].target);
-        auto mark = [&](glm::vec2 p, char c)
+        constexpr int kSegments = 28;
+        const float rIn = std::max(0.0f, radius - thickness * 0.5f);
+        const float rOut = radius + thickness * 0.5f;
+        for (int i = 0; i < kSegments; ++i)
         {
-            disc(p, 7.5f, 0x000000C0u);
-            disc(p, 6.0f, 0xF2C230FFu);
-            m_ui.drawText(out, "bold", p + glm::vec2(0.0f, -8.0f), std::string(1, c), 0x201808FFu, ui::Align::Center);
+            const float a0 = static_cast<float>(i) / kSegments * 6.2831853f;
+            const float a1 = static_cast<float>(i + 1) / kSegments * 6.2831853f;
+            const glm::vec2 d0{std::cos(a0), std::sin(a0)}, d1{std::cos(a1), std::sin(a1)};
+            m_ui.drawTriangle(out, c + d0 * rIn, c + d0 * rOut, c + d1 * rOut, col);
+            m_ui.drawTriangle(out, c + d0 * rIn, c + d1 * rOut, c + d1 * rIn, col);
+        }
+    };
+    auto filledArea = [&](glm::vec2 c, float radius, ui::Color col)
+    {
+        constexpr int kSegments = 24;
+        for (int i = 0; i < kSegments; ++i)
+        {
+            const float a0 = static_cast<float>(i) / kSegments * 6.2831853f;
+            const float a1 = static_cast<float>(i + 1) / kSegments * 6.2831853f;
+            m_ui.drawTriangle(out, c, c + glm::vec2(std::cos(a0), std::sin(a0)) * radius, c + glm::vec2(std::cos(a1), std::sin(a1)) * radius, col);
+        }
+    };
+    // Quests (docs/QUESTS.md): area circles showing where to go for active objectives and turn-ins,
+    // plus NPCs in sight with a quest to give ('!') or to take back ('?'), as over their heads.
+    {
+        auto mark = [&](glm::vec2 p, char c, bool turnIn)
+        {
+            const ui::Color fill = turnIn ? 0xF2C230FFu : 0x5CC8F2FFu;
+            disc(p, 7.8f, 0x000000C8u);
+            disc(p, 6.2f, fill);
+            m_ui.drawText(out, "bold", p + glm::vec2(0.0f, -8.0f), std::string(1, c), 0x18140CFFu, ui::Align::Center);
         };
-        if (!wanted.empty())
-            for (const auto& place : wm.places)
+        const glm::vec2 playerXZ = m_world ? glm::vec2(rawFeet().x, rawFeet().z) : glm::vec2(cx, cz);
+        std::vector<std::string_view> offscreenShown;
+        std::vector<glm::vec2> drawnTurnIns;
+        for (const auto& qa : wm.questAreas)
+        {
+            const glm::vec2 p = toMap(qa.at.x, qa.at.y);
+            const bool isExplored = ex.explored(mapCellOf(qa.at.x, qa.at.y));
+            const float pxRadius = std::clamp(qa.radius * k, 14.0f, 52.0f);
+            if (inside(p, 8.0f))
             {
-                if (std::find(wanted.begin(), wanted.end(), place.id) == wanted.end() || !ex.explored(mapCellOf(place.at.x, place.at.y))) continue;
-                const glm::vec2 p = toMap(place.at.x, place.at.y);
-                if (inside(p, 8.0f)) mark(p + glm::vec2(0.0f, -14.0f), '!');
+                const ui::Color fillCol = qa.turnIn ? (isExplored ? 0xF2C2302Cu : 0xF2C2301Cu) : (isExplored ? 0x5CC8F230u : 0x5CC8F220u);
+                const ui::Color borderCol = qa.turnIn ? (isExplored ? 0xF2C230D8u : 0xF2C23098u) : (isExplored ? 0x5CC8F2D8u : 0x5CC8F298u);
+                filledArea(p, pxRadius, fillCol);
+                ring(p, pxRadius, 1.8f, borderCol);
+                mark(p, qa.mark, qa.turnIn);
+                if (!qa.label.empty())
+                    label(p + glm::vec2(0.0f, 10.0f), qa.label, qa.turnIn ? 0xFFE9A0FFu : 0xC8F0FFFFu);
+                if (qa.turnIn) drawnTurnIns.push_back(p);
             }
+            else if (std::find(offscreenShown.begin(), offscreenShown.end(), qa.label) == offscreenShown.end())
+            {
+                // Clamp the nearest off-screen area to the edge of the map so the player sees the direction.
+                offscreenShown.push_back(qa.label);
+                const glm::vec2 d = p - mid;
+                const float maxDX = r.w * 0.5f - 18.0f;
+                const float maxDY = r.h * 0.5f - 18.0f;
+                const float tx = std::abs(d.x) > 1e-3f ? maxDX / std::abs(d.x) : 1e9f;
+                const float ty = std::abs(d.y) > 1e-3f ? maxDY / std::abs(d.y) : 1e9f;
+                const float t = std::min(tx, ty);
+                const glm::vec2 edge = mid + d * t;
+                mark(edge, qa.mark, qa.turnIn);
+                const int metres = static_cast<int>(std::round(glm::length(qa.at - playerXZ)));
+                label(edge + glm::vec2(0.0f, 9.5f), std::format("{}m", metres), qa.turnIn ? 0xFFE9A0FFu : 0xC8F0FFFFu);
+            }
+        }
+        // Live NPCs in sight with an available quest ('!') or ready turn-in ('?'),
+        // and live creatures matching the tracked quest's active kill objectives.
+        const ActiveQuest* tracked = !m_game.trackedQuest.empty() ? m_game.quests.find(m_game.trackedQuest) : nullptr;
+        const QuestDef* trackedDef = tracked ? m_content.quests.find(tracked->id) : nullptr;
+        std::vector<std::string_view> trackedKills;
+        if (tracked && trackedDef)
+            for (size_t i = 0; i < trackedDef->objectives.size(); ++i)
+                if (trackedDef->objectives[i].kind == ObjectiveKind::Kill &&
+                    m_game.quests.count(*trackedDef, *tracked, i, &m_game.inv) < trackedDef->objectives[i].count)
+                    trackedKills.push_back(trackedDef->objectives[i].target);
         for (const auto& [id, e] : m_remotes.entities())
         {
             if (e.kind != net::EntityKind::Creature) continue;
             const CreatureDef* def = m_content.combat.creatureByHash(e.archetype);
-            if (!def || !def->npc) continue;
-            const char c = questMark(def->id);
+            if (!def) continue;
             const glm::vec2 p = toMap(e.current.position.x, e.current.position.z);
-            if (c && inside(p, 8.0f)) mark(p, c);
+            if (!inside(p, 8.0f)) continue;
+            if (!def->npc)
+            {
+                if (!(e.state & net::kStateDead) &&
+                    std::find(trackedKills.begin(), trackedKills.end(), def->id) != trackedKills.end())
+                {
+                    ring(p, 5.5f, 1.5f, 0x5CC8F2E8u);
+                    dot(p, 2.8f, 0x5CC8F2FFu);
+                }
+                continue;
+            }
+            const char c = questMark(def->id);
+            if (!c) continue;
+            if (c == '?')
+            {
+                bool nearDrawn = false;
+                for (const auto& prev : drawnTurnIns)
+                    if (glm::length(prev - p) < 12.0f) nearDrawn = true;
+                if (nearDrawn) continue;
+            }
+            mark(p, c, true);
         }
     }
 

@@ -27,6 +27,7 @@ struct RealmChange
     u64 seed = 0;
     glm::vec3 spawn{0.0f};
     std::string name; // shown in the HUD
+    std::vector<std::string> themeTags; // portal theme filter used when assembling the dungeon
 };
 
 // S->C (reliable): you're standing in a dungeon entry or exit waiting zone.

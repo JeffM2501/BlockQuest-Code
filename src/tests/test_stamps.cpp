@@ -253,3 +253,148 @@ TEST_CASE("Real assets: all stamps, biomes and blocks load and the world generat
     const auto column = g.generateColumn({0, 0});
     CHECK(column.size() == static_cast<size_t>(kChunkRows));
 }
+
+TEST_CASE("Stamp tags and placement rules parse and validate")
+{
+    test::TestWorld w(false);
+    auto good = loadStamp(R"({
+        "id": "citadel",
+        "type": "outpost",
+        "tags": ["ancient", "landmark"],
+        "size": [3, 2, 3],
+        "anchor": [1, 0, 1],
+        "placement": {
+            "weight": 1.0,
+            "max_slope": 5,
+            "unique": true,
+            "min_distance": 300,
+            "min_distance_from_tags": { "village": 500, "camp": 200 }
+        },
+        "palette": { "#": "stone" },
+        "layers": [ ["###","###","###"], ["###","###","###"] ]
+    })", w.blocks);
+    REQUIRE_MESSAGE(good.stamp, good.error);
+    CHECK(good.stamp->meta.tags.size() == 2);
+    CHECK(good.stamp->meta.hasTag("ancient"));
+    CHECK(good.stamp->meta.hasTag("landmark"));
+    CHECK_FALSE(good.stamp->meta.hasTag("village"));
+    CHECK(good.stamp->meta.placement.unique);
+    CHECK(good.stamp->meta.placement.minDistance == doctest::Approx(300.0f));
+    REQUIRE(good.stamp->meta.placement.minDistanceFromTags.contains("village"));
+    CHECK(good.stamp->meta.placement.minDistanceFromTags.at("village") == doctest::Approx(500.0f));
+    CHECK(good.stamp->meta.placement.minDistanceFromTags.at("camp") == doctest::Approx(200.0f));
+
+    // Validation errors
+    CHECK_FALSE(loadStamp(R"({"id":"x","tags":"nope","size":[1,1,1],"anchor":[0,0,0],"palette":{"#":"stone"},"layers":[["#"]]})", w.blocks).stamp);
+    CHECK_FALSE(loadStamp(R"({"id":"x","tags":[1],"size":[1,1,1],"anchor":[0,0,0],"palette":{"#":"stone"},"layers":[["#"]]})", w.blocks).stamp);
+    CHECK_FALSE(loadStamp(R"({"id":"x","size":[1,1,1],"anchor":[0,0,0],"placement":{"unique":"yes"},"palette":{"#":"stone"},"layers":[["#"]]})", w.blocks).stamp);
+    CHECK_FALSE(loadStamp(R"({"id":"x","size":[1,1,1],"anchor":[0,0,0],"placement":{"min_distance":-10},"palette":{"#":"stone"},"layers":[["#"]]})", w.blocks).stamp);
+    CHECK_FALSE(loadStamp(R"({"id":"x","size":[1,1,1],"anchor":[0,0,0],"placement":{"min_distance_from_tags":{"a":-1}},"palette":{"#":"stone"},"layers":[["#"]]})", w.blocks).stamp);
+}
+
+TEST_CASE("Unique stamps appear at most once and placement stays order-independent")
+{
+    test::TestWorld w;
+    auto uniq = loadStamp(R"({
+        "id": "world_monument",
+        "type": "shrine",
+        "tags": ["unique_poi", "landmark"],
+        "size": [3, 2, 3],
+        "anchor": [1, 0, 1],
+        "placement": { "weight": 100.0, "max_slope": 20, "unique": true },
+        "palette": { "#": "stone" },
+        "layers": [ ["###","###","###"], ["###","###","###"] ]
+    })", w.blocks);
+    REQUIRE_MESSAGE(uniq.stamp, uniq.error);
+    w.stamps.add(*uniq.stamp);
+
+    const WorldGenerator a(777, w.data, w.blocks, w.stamps);
+    const WorldGenerator b(777, w.data, w.blocks, w.stamps);
+    REQUIRE(a.placer().uniquePlacements().size() == 1);
+
+    int countA = 0, countB = 0;
+    std::vector<std::string> fa, fb;
+    for (i32 rz = -8; rz <= 8; ++rz)
+        for (i32 rx = -8; rx <= 8; ++rx)
+            if (auto p = a.placer().placementInRegion(rx, rz))
+            {
+                if (p->stamp->meta.id == "world_monument") ++countA;
+                fa.push_back(describePlacement(*p));
+            }
+    for (i32 rz = 8; rz >= -8; --rz)
+        for (i32 rx = 8; rx >= -8; --rx)
+            if (auto p = b.placer().placementInRegion(rx, rz))
+            {
+                if (p->stamp->meta.id == "world_monument") ++countB;
+                fb.push_back(describePlacement(*p));
+            }
+    std::reverse(fb.begin(), fb.end());
+    CHECK(countA == 1);
+    CHECK(countB == 1);
+    CHECK(fa == fb);
+}
+
+TEST_CASE("min_distance and min_distance_from_tags are enforced deterministically")
+{
+    test::TestWorld w(false);
+    auto makeStamp = [&](const char* json)
+    {
+        auto r = loadStamp(json, w.blocks);
+        REQUIRE_MESSAGE(r.stamp, r.error);
+        w.stamps.add(*r.stamp);
+    };
+    makeStamp(R"({
+        "id": "watchtower",
+        "type": "outpost",
+        "tags": ["tower"],
+        "size": [3, 2, 3],
+        "anchor": [1, 0, 1],
+        "placement": { "weight": 2.0, "max_slope": 20, "min_distance": 260 },
+        "palette": { "#": "stone" },
+        "layers": [ ["###","###","###"], ["###","###","###"] ]
+    })");
+    makeStamp(R"({
+        "id": "camp_tagged",
+        "type": "camp",
+        "tags": ["camp"],
+        "size": [3, 2, 3],
+        "anchor": [1, 0, 1],
+        "placement": { "weight": 2.0, "max_slope": 20, "min_distance_from_tags": { "camp": 420 } },
+        "palette": { "#": "stone" },
+        "layers": [ ["###","###","###"], ["###","###","###"] ]
+    })");
+
+    const WorldGenerator a(12345, w.data, w.blocks, w.stamps);
+    const WorldGenerator b(12345, w.data, w.blocks, w.stamps);
+
+    std::vector<PlacedStamp> placedA, placedB;
+    for (i32 rz = -6; rz <= 6; ++rz)
+        for (i32 rx = -6; rx <= 6; ++rx)
+            if (auto p = a.placer().placementInRegion(rx, rz)) placedA.push_back(*p);
+    for (i32 rz = 6; rz >= -6; --rz)
+        for (i32 rx = 6; rx >= -6; --rx)
+            if (auto p = b.placer().placementInRegion(rx, rz)) placedB.push_back(*p);
+    std::reverse(placedB.begin(), placedB.end());
+
+    REQUIRE(placedA.size() == placedB.size());
+    for (size_t i = 0; i < placedA.size(); ++i)
+        CHECK(describePlacement(placedA[i]) == describePlacement(placedB[i]));
+    REQUIRE(placedA.size() >= 4);
+
+    auto dist = [](const PlacedStamp& p, const PlacedStamp& q)
+    {
+        return std::hypot((p.minX + p.sizeX * 0.5f) - (q.minX + q.sizeX * 0.5f),
+            (p.minZ + p.sizeZ * 0.5f) - (q.minZ + q.sizeZ * 0.5f));
+    };
+    for (size_t i = 0; i < placedA.size(); ++i)
+        for (size_t j = i + 1; j < placedA.size(); ++j)
+        {
+            const auto& p = placedA[i];
+            const auto& q = placedA[j];
+            const float d = dist(p, q);
+            if (p.stamp->meta.id == "watchtower" || q.stamp->meta.id == "watchtower")
+                CHECK(d >= 260.0f - 1e-2f);
+            if (p.stamp->meta.hasTag("camp") && q.stamp->meta.hasTag("camp"))
+                CHECK(d >= 420.0f - 1e-2f);
+        }
+}

@@ -73,7 +73,7 @@ public:
     void reset(u64 seed);
     // Stage 5: a dungeon instance instead (built locally from the seed the server sent, exactly
     // like terrain). False if the layout can't be assembled. reset() goes back to the overworld.
-    bool resetDungeon(const DungeonDef& def, u64 seed);
+    bool resetDungeon(const DungeonDef& def, u64 seed, const std::vector<std::string>& themeTags = {});
     u64 seed() const { return m_seed; }
     // The overworld generator (biomes, POIs), also while in a dungeon.
     const WorldGenerator& generator() const { return *m_generator; }

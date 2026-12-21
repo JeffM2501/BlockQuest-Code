@@ -329,6 +329,33 @@ TEST_CASE("UI data: every shipped screen and the theme load; bad data is refused
     refused(R"({ "fonts": { "body": { "file": "fonts/AlegreyaSans-Regular.ttf" } }, "styles": { "s": { "frame": "ghost" } } })", okScreen, "unknown image");
 }
 
+TEST_CASE("UI masked text input: loads flag, keeps raw text, blocks copy/cut")
+{
+    Ui ui;
+    loadTest(ui, R"({ "name": "login", "root": { "type": "panel", "children": [
+        { "id": "pw", "type": "input", "style": "input", "masked": true, "text": "Password", "size": [180, 30] } ] } })");
+    std::string clip;
+    ui.setClipboard = [&](const std::string& s) { clip = s; };
+    Node* pw = ui.screen("login")->find("pw");
+    REQUIRE(pw != nullptr);
+    CHECK(pw->masked);
+    ui.setFocus(pw);
+    ui.text("secret");
+    CHECK(pw->edit.text() == "secret");
+    ui.key({Key::A, false, true});
+    ui.key({Key::C, false, true});
+    CHECK(clip.empty()); // Ctrl+C must not leak a masked password
+    ui.key({Key::X, false, true});
+    CHECK(clip.empty());
+    CHECK(pw->edit.text() == "secret");
+    CHECK(ui.dumpScreen("login").find("\"masked\": true") != std::string::npos);
+    ui.show("login", true);
+    ui.layout();
+    DrawList dl;
+    ui.draw(dl, 0.0);
+    CHECK(!dl.vertices.empty());
+}
+
 TEST_CASE("UI drawing: 9-slice frames, text and the scale, rendered in software")
 {
     Ui ui;

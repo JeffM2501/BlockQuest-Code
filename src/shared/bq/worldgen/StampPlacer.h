@@ -34,6 +34,14 @@ struct WorldZone
     glm::ivec3 min{0}; // inclusive world voxel coordinates
     glm::ivec3 max{0}; // inclusive world voxel coordinates
     std::string tag;
+    // NoAggro zone options (ignored for other zone types).
+    bool enabled = true;
+    bool noAggro = true;
+    bool nonAttackable = false;
+    bool immobile = false;
+    // DungeonEntry zone options (ignored for other zone types).
+    std::vector<std::string> themeTags;
+    bool singleUse = false;
 
     bool contains(const glm::vec3& pos, float margin = 0.0f) const
     {
@@ -111,6 +119,8 @@ public:
 
     i32 regionSize() const { return m_regionSize; }
     i32 regionOf(i32 w) const { return floorDiv(w, m_regionSize); }
+    const StampLibrary& library() const { return m_library; }
+    const std::vector<PlacedStamp>& uniquePlacements() const { return m_uniquePlacements; }
 
     // The POI in a region, if any (ordinary POIs only; towns cover whole regions). Cached and
     // thread-safe.
@@ -126,13 +136,26 @@ public:
 
 private:
     std::optional<PlacedStamp> compute(i32 rx, i32 rz) const;
+    std::optional<PlacedStamp> rawPlacement(i32 rx, i32 rz) const;
+    std::optional<PlacedStamp> resolve(i32 rx, i32 rz) const;
+    void initConstraints();
+    void placeUniqueStamps();
+    std::optional<PlacedStamp> tryPlaceStampInRegion(const CookedStamp& chosen, i32 rx, i32 rz, u64 h) const;
+    float relevantCheckDistance(const CookedStamp& s) const;
+    bool hasHigherPriority(const PlacedStamp& a, const PlacedStamp& b) const;
 
     u64 m_seed;
     const TerrainShaper& m_shaper;
     const StampLibrary& m_library;
     i32 m_regionSize;
     i32 m_margin;
+    bool m_hasDistanceConstraints = false;
+    float m_maxAnyMinDistance = 0.0f;
+    std::unordered_map<std::string, float> m_maxIncomingTagDistance;
+    std::vector<PlacedStamp> m_uniquePlacements;
+    std::unordered_map<u64, PlacedStamp> m_uniqueByRegion;
     mutable std::mutex m_mutex;
+    mutable std::unordered_map<u64, std::optional<PlacedStamp>> m_rawCache;
     mutable std::unordered_map<u64, std::optional<PlacedStamp>> m_cache;
     std::unique_ptr<TownPlanner> m_towns;
 };

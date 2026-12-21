@@ -238,6 +238,25 @@ bool ClientApp::init()
     if (m_port == net::kDefaultPort) m_port = m_content.config.defaultPort;
     m_playerName = m_cli.getOr("name", std::format("dev{}", SDL_GetTicks() % 1000));
     m_protocolVersion = static_cast<u32>(m_cli.getIntOr("protocol-override", static_cast<int>(net::kProtocolVersion)));
+    // Startup menus: enabled by default in Release (BQ_SHIPPING), opt-in via --startup-menu in Dev/Debug.
+#if defined(BQ_SHIPPING)
+    m_startup.enabled = true;
+#else
+    m_startup.enabled = m_cli.has("startup-menu") || m_cli.has("start-screen");
+#endif
+    initStartupState();
+    if (m_startup.enabled)
+    {
+        const std::string startScreen = m_cli.getOr("start-screen", "login");
+        if (startScreen == "servers") m_flow = AppFlow::ServerSelect;
+        else if (startScreen == "characters") m_flow = AppFlow::CharacterSelect;
+        else m_flow = AppFlow::Login;
+        bindStartupUi();
+    }
+    else
+    {
+        m_flow = AppFlow::OfflinePreview;
+    }
     // Debug/screenshot helpers: --sun <elevation radians> --yaw/--pitch <degrees> --hide-overlay
     if (m_cli.has("sun")) m_sunElevation = std::stof(m_cli.getOr("sun", "0.85"));
     m_sunFixed = m_cli.has("sun");
@@ -275,7 +294,11 @@ bool ClientApp::init()
         }
         m_discord.init(std::move(appId));
     }
-    if (!m_cli.has("no-connect") && (!m_bench.active || m_bench.observe)) connect();
+    if (!m_startup.enabled && !m_cli.has("no-connect") && (!m_bench.active || m_bench.observe))
+    {
+        m_flow = AppFlow::Connecting;
+        connect();
+    }
     return true;
 }
 
@@ -284,6 +307,24 @@ DiscordActivity ClientApp::buildDiscordActivity() const
     DiscordActivity act;
     if (!online())
     {
+        if (m_flow == AppFlow::Login)
+        {
+            act.details = "At Login";
+            act.state = "BlockQuest";
+            return act;
+        }
+        if (m_flow == AppFlow::ServerSelect)
+        {
+            act.details = "Selecting Server";
+            act.state = "Main Menu";
+            return act;
+        }
+        if (m_flow == AppFlow::CharacterSelect || m_flow == AppFlow::Connecting)
+        {
+            act.details = m_flow == AppFlow::Connecting ? "Connecting" : "Selecting Character";
+            act.state = "Main Menu";
+            return act;
+        }
         act.details = m_game.inDungeon && !m_game.realmName.empty() ? std::format("Previewing {}", m_game.realmName) : "Offline Preview";
         act.state = "Main Menu";
         return act;
@@ -670,7 +711,7 @@ void ClientApp::setMouseLook(bool on)
 
 bool ClientApp::gameKeysEnabled() const
 {
-    return !m_bench.active && !uiWantsText();
+    return !m_bench.active && !uiWantsText() && !isStartupMenu(m_flow);
 }
 
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
@@ -972,6 +1013,12 @@ std::optional<RayHit> ClientApp::targetRay(float reach) const
 
 void ClientApp::updateCamera(float dt)
 {
+    if (isStartupMenu(m_flow))
+    {
+        // Gentle scenic orbit over the local world backdrop while on startup menus.
+        m_camYawOffset = std::remainder(m_camYawOffset + dt * 0.08f, 2.0f * kPi);
+        m_pitch = -0.18f;
+    }
     constexpr float kStepSmoothSeconds = 0.075f;
     m_stepOffset *= std::exp(-dt / kStepSmoothSeconds);
     if (std::abs(m_stepOffset) < 0.001f) m_stepOffset = 0.0f;
@@ -1649,6 +1696,19 @@ int ClientApp::run()
         const bool connected = m_net.state() == net::ConnectionState::Connected && m_net.welcome();
         if (connected && !m_online) beginOnlineSession();
         else if (!connected && m_online) endOnlineSession();
+        else if (m_flow == AppFlow::Connecting)
+        {
+            const auto st = m_net.state();
+            if (st == net::ConnectionState::Rejected || st == net::ConnectionState::Failed)
+            {
+                if (const auto& rej = m_net.rejection())
+                    m_startup.charStatus = std::format("Connection rejected: {} ({})", rej->message, net::nameOf(rej->reason));
+                else
+                    m_startup.charStatus = "Could not connect to server.";
+                m_startup.charError = true;
+                m_flow = m_startup.enabled ? AppFlow::CharacterSelect : AppFlow::OfflinePreview;
+            }
+        }
         m_frameTime = t;
         if (m_online) handleNetMessages(t);
         if (m_textureWatch && t >= m_nextTexturePoll)
@@ -1664,7 +1724,7 @@ int ClientApp::run()
 
         if (m_online) updateOnlinePlayer(dt, t);
         if (m_bench.active) updateBench(dt);
-        else if (!m_online) updatePlayer(dt);
+        else if (!m_online && !isStartupMenu(m_flow)) updatePlayer(dt);
         updateCamera(dt);
         updateAudio(t);
         lap(1);

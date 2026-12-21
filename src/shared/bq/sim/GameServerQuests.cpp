@@ -69,6 +69,28 @@ bool GameServer::questOfferInRange(const Player& p) const
     return false;
 }
 
+bool GameServer::matchesTurnIn(const Player& p, const QuestDef& q, const ActiveQuest& active) const
+{
+    const auto& o = p.quests.offer;
+    if (!q.turnIn || !q.turnIn->reachedBy(o.source, o.id, o.org)) return false;
+    if (q.turnInMode != TurnInMode::GiverOnly || !active.hasGiverPos) return true;
+    constexpr float kGiverMatchRange = 16.0f; // allows slight NPC patrol drift while distinguishing other towns
+    if (o.source == QuestSourceKind::Npc)
+    {
+        const entt::entity e = entityOf(o.entity);
+        if (e == entt::null || !m_reg.valid(e)) return false;
+        const Combatant* c = m_reg.try_get<Combatant>(e);
+        if (!c) return false;
+        return std::hypot(c->position.x - active.giverX, c->position.z - active.giverZ) <= kGiverMatchRange;
+    }
+    if (o.source == QuestSourceKind::Block)
+    {
+        return std::hypot((static_cast<float>(o.cell.x) + 0.5f) - active.giverX,
+                   (static_cast<float>(o.cell.z) + 0.5f) - active.giverZ) <= kGiverMatchRange;
+    }
+    return false;
+}
+
 bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind, bool caravan, bool heals, bool artificer)
 {
     const auto& o = p.quests.offer;
@@ -97,7 +119,8 @@ bool GameServer::sendQuestOffer(Player& p, const std::string& speaker, bool shop
     const bool canTurnIn = o.source == QuestSourceKind::Npc || o.source == QuestSourceKind::Block;
     if (canTurnIn)
         for (const QuestDef* q : db.turnedInAt(o.source, o.id, o.org))
-            if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &p.inv)) add(*q, net::QuestOfferState::TurnIn);
+            if (const ActiveQuest* a = log.find(q->id); a && log.objectivesMet(*q, *a, &p.inv) && matchesTurnIn(p, *q, *a))
+                add(*q, net::QuestOfferState::TurnIn);
     for (const QuestDef* q : db.givenBy(o.source, o.id, o.org))
         if (log.offerBlocker(*q, p.level).empty() && standingBlocker(p, q->requiresFaction, q->requiresTier).empty() && // Stage 11
             contractBlocker(p, *q).empty())
@@ -209,6 +232,27 @@ void GameServer::questFailed(Player& p, const std::string& id, const std::string
 void GameServer::acceptQuest(Player& p, const QuestDef& q)
 {
     p.quests.log.accept(q);
+    if (const auto it = std::find_if(p.quests.log.active.begin(), p.quests.log.active.end(),
+            [&](const ActiveQuest& aq) { return aq.id == q.id; });
+        it != p.quests.log.active.end() && p.quests.offer.open)
+    {
+        const auto& o = p.quests.offer;
+        if (o.source == QuestSourceKind::Npc)
+        {
+            if (const Combatant* c = combatantOf(o.entity))
+            {
+                it->hasGiverPos = true;
+                it->giverX = c->position.x;
+                it->giverZ = c->position.z;
+            }
+        }
+        else if (o.source == QuestSourceKind::Block)
+        {
+            it->hasGiverPos = true;
+            it->giverX = static_cast<float>(o.cell.x) + 0.5f;
+            it->giverZ = static_cast<float>(o.cell.z) + 0.5f;
+        }
+    }
     p.quests.dirty = true;
     p.quests.visitAt = 0.0; // standing in the place already counts at once
     saveCharacter(p, true);
@@ -363,6 +407,7 @@ net::ActionResult GameServer::runQuestAction(Player& p, const net::PlayerAction&
             if (!active) return fail(a, "You're not on that quest");
             if (!q->turnIn) return fail(a, "It completes by itself");
             if (!questOfferInRange(p) || !q->turnIn->reachedBy(offer.source, offer.id, offer.org)) return fail(a, "Hand it in where you were told to");
+            if (!matchesTurnIn(p, *q, *active)) return fail(a, "Return to the one who gave you this quest");
             if (!p.quests.log.objectivesMet(*q, *active, &p.inv)) return fail(a, "It isn't finished yet");
             const int choice = a.intAt(0, -1); // Stage 11: choose_one
             if (!q->reward.chooseOne.empty() && (choice < 0 || choice >= static_cast<int>(q->reward.chooseOne.size()))) return fail(a, "Choose a reward first");
@@ -425,7 +470,7 @@ void GameServer::tickQuests(double now)
             net::QuestLogState m;
             for (const auto& a : qs.log.active)
             {
-                net::QuestLogState::Active e{a.id, {}, a.timeLeft};
+                net::QuestLogState::Active e{a.id, {}, a.timeLeft, a.hasGiverPos, a.giverX, a.giverZ};
                 for (u32 v : a.progress) e.progress.push_back(static_cast<u16>(std::min<u32>(v, 0xFFFF)));
                 m.active.push_back(std::move(e));
             }

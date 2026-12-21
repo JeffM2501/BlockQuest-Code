@@ -344,7 +344,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 QuestLog log;
                 for (const auto& a : m->active)
                 {
-                    ActiveQuest aq{a.id, {}, {}, a.timeLeft};
+                    ActiveQuest aq{a.id, {}, {}, a.timeLeft, a.hasGiverPos, a.giverX, a.giverZ};
                     for (u16 v : a.progress) aq.progress.push_back(v);
                     // An objective moved on: say so (the tracker shows it too).
                     if (const ActiveQuest* old = g.quests.find(a.id))

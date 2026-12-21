@@ -91,6 +91,7 @@ struct Node
     Color color = 0;               // overrides the style's text / fill colour (0 = style)
     float value = 0.0f;            // bars 0..1
     bool wrap = false, checked = false, visible = true, enabled = true;
+    bool masked = false;           // text inputs: draw '*' per character instead of plaintext
     bool draggable = false;        // windows: drag by the title area
     bool passThrough = false;      // never takes the mouse (HUD overlays)
     std::string fontOverride;

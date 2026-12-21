@@ -60,6 +60,9 @@ Packet encode(const RealmChange& m)
     w.u64v(m.seed);
     putVec3(w, m.spawn);
     w.str(m.name);
+    const size_t tagCount = std::min<size_t>(m.themeTags.size(), 16);
+    w.u8v(static_cast<u8>(tagCount));
+    for (size_t i = 0; i < tagCount; ++i) w.str(m.themeTags[i]);
     return p;
 }
 
@@ -75,6 +78,14 @@ std::optional<RealmChange> decodeRealmChange(std::span<const u8> p)
     m.seed = r->u64v();
     m.spawn = getVec3(*r);
     m.name = r->str();
+    const u8 tagCount = r->u8v();
+    if (tagCount > 16) return std::nullopt;
+    for (u8 i = 0; i < tagCount && r->ok(); ++i)
+    {
+        std::string t = r->str();
+        if (!shortId(t)) return std::nullopt;
+        m.themeTags.push_back(std::move(t));
+    }
     if (!finished(*r) || kind > 1 || !finite(m.spawn) || !shortId(m.dungeonId) || m.name.size() > 96) return std::nullopt;
     m.kind = static_cast<RealmKind>(kind);
     if ((m.kind == RealmKind::Dungeon) == m.dungeonId.empty()) return std::nullopt;

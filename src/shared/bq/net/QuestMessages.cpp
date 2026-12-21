@@ -45,6 +45,12 @@ Packet encode(const QuestLogState& m)
         w.u8v(static_cast<u8>(no));
         for (size_t k = 0; k < no; ++k) w.u16v(a.progress[k]);
         w.u32v(a.timeLeft); // v18
+        w.u8v(a.hasGiverPos ? 1 : 0);
+        if (a.hasGiverPos)
+        {
+            w.f32v(a.giverX);
+            w.f32v(a.giverZ);
+        }
     }
     const size_t nd = std::min(m.done.size(), kMaxQuestsDone);
     w.u16v(static_cast<u16>(nd));
@@ -71,6 +77,14 @@ std::optional<QuestLogState> decodeQuestLogState(std::span<const u8> p)
         a.progress.resize(no);
         for (auto& v : a.progress) v = r->u16v();
         a.timeLeft = r->u32v();
+        const u8 hasGiver = r->u8v();
+        if (hasGiver > 1) return std::nullopt;
+        a.hasGiverPos = hasGiver == 1;
+        if (a.hasGiverPos)
+        {
+            a.giverX = r->f32v();
+            a.giverZ = r->f32v();
+        }
         if (!r->ok() || a.timeLeft > 86400) return std::nullopt;
     }
     const u16 nd = r->u16v();

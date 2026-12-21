@@ -31,6 +31,8 @@ struct QuestLogState
         std::string id;
         std::vector<u16> progress; // per objective (collect objectives: the client counts its bag)
         u32 timeLeft = 0;          // v18: seconds left on a timed quest (0 = no limit); the client counts down
+        bool hasGiverPos = false;  // world x/z of the NPC or block that gave this quest (for turn-in markers)
+        f32 giverX = 0.0f, giverZ = 0.0f;
     };
     std::vector<Active> active;
     std::vector<std::string> done;

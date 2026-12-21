@@ -2208,51 +2208,61 @@ def make_warden_armor(cape=False):
 
 
 def make_wolf_fur(belly=False):
-    """Layered painterly wolf fur texture (slot: fixed coat/belly color)."""
-    c = Canvas(32, 32, hex_rgb("#E8E8EC"))
+    """Layered painterly silver-white wolf fur texture (slot: fixed coat/belly color)."""
+    c = Canvas(32, 32, hex_rgb("#F2F4F8"))
     for y in range(32):
         for x in range(32):
-            # Directional fur tufts running down/back
-            tuft = math.sin(x * 0.9 + (y // 4) * 1.7) * 0.08
-            tier = 0.08 if (y % 5 == 0) else (-0.08 if (y % 5 == 4) else 0.0)
-            v = (0.94 if belly else 0.88) + tuft + tier + (h2(x, y, 540) - 0.5) * 0.08
-            c.set(x, y, shade(hex_rgb("#FFFFFF"), clamp(v, 0.55, 1.0)))
+            # Directional jagged fur tufts running down/back
+            wave = math.sin(x * 0.85 + (y // 4) * 1.9) * 0.09 + math.sin(x * 1.7 + y * 0.45) * 0.04
+            tier = 0.09 if (y % 6 in (0, 1)) else (-0.09 if (y % 6 == 5) else 0.0)
+            streak = (h2(x, y // 2, 541) - 0.5) * 0.09
+            base = 0.96 if belly else 0.89
+            v = base + wave + tier + streak + (h2(x, y, 540) - 0.5) * 0.05
+            dark = hex_rgb("#B2B8C4") if belly else hex_rgb("#8C929E")
+            light = hex_rgb("#FFFFFF") if belly else hex_rgb("#F2F4F8")
+            c.set(x, y, mix(dark, light, clamp((v - 0.65) / 0.35, 0.0, 1.0)))
     return c
 
 
 def make_wolf_face():
-    """Fierce wolf front face with bright amber-gold eyes & feathered fur mask."""
+    """Fierce white/silver wolf front face with glowing ice-blue eyes & dark furrowed brows."""
     c = make_wolf_fur(belly=False)
-    # Feathered dark brow mask & tapered pale forehead blaze
-    for y in range(4, 13):
-        for x in range(3, 29):
-            if abs(x - 15.5) < (3.8 - (y - 4) * 0.25):
-                c.blend(x, y, hex_rgb("#FFFFFF"), 0.72)
-            elif y >= 7 + (x % 2):
-                c.blend(x, y, hex_rgb("#7A7E8A"), 0.55)
-    # Bright golden predator eyes
-    for (ex, flip) in [(5, False), (20, True)]:
-        c.rect(ex, 12, ex + 7, 17, hex_rgb("#26242A"))
-        c.rect(ex + 1, 13, ex + 6, 16, hex_rgb("#FFCF48"))
-        px = ex + (3 if not flip else 2)
-        c.rect(px, 13, px + 2, 16, hex_rgb("#201814"))
-        c.set(px, 13, hex_rgb("#FFFFFF"))
-    # Feathered pale cheek & muzzle ruff along lower half
-    for y in range(19, 32):
+    # Tapered bright white forehead blaze + dark charcoal eye-mask shading
+    for y in range(2, 16):
+        for x in range(2, 30):
+            dist = abs(x - 15.5)
+            if dist < max(1.6, 4.4 - (y - 2) * 0.22):
+                c.blend(x, y, hex_rgb("#FFFFFF"), 0.82)
+            elif y >= 8 + (x % 2) and dist < 13.5:
+                c.blend(x, y, hex_rgb("#484E5A"), 0.60)
+    # Deep charcoal brow/socket framing + glowing ice-blue predator eyes
+    for (ex, flip) in [(4, False), (20, True)]:
+        c.rect(ex, 11, ex + 8, 17, hex_rgb("#22252C"))
+        c.rect(ex + 1, 12, ex + 7, 16, hex_rgb("#1E6EFF"))
+        c.rect(ex + 2, 13, ex + 6, 15, hex_rgb("#5CE1FF"))
+        px = ex + (4 if not flip else 3)
+        c.rect(px, 13, px + 2, 15, hex_rgb("#14243E"))
+        c.set(ex + (3 if not flip else 4), 12, hex_rgb("#FFFFFF"))
+    # Pale feathered cheek & muzzle ruff along lower half
+    for y in range(18, 32):
         for x in range(32):
-            ruff = 19 + ((x * 3) % 3)
-            if y >= ruff and 2 <= x <= 29:
-                c.blend(x, y, hex_rgb("#FFFFFF"), 0.65)
+            ruff = 18 + ((x * 3) % 3)
+            if y >= ruff and 1 <= x <= 30:
+                c.blend(x, y, hex_rgb("#F8FAFC"), 0.78)
     return c
 
 
 def make_wolf_paw():
-    """Dark wolf paw with crisp toe & claw divisions at bottom."""
+    """Silver-grey wolf lower leg blending into chunky paw with dark claw divisions."""
     c = make_wolf_fur(belly=False)
-    c.rect(0, 22, 32, 32, hex_rgb("#B0B2BA"))
-    for cx in (8, 16, 24):
-        c.vline(cx, 23, 32, hex_rgb("#484A52"))
-        c.rect(cx - 2, 29, cx, 32, hex_rgb("#F0ECE4"))  # pale claw tips
+    c.rect(0, 21, 32, 32, hex_rgb("#C4C8D0"))
+    for y in range(21, 32):
+        shade_t = (y - 21) / 10.0
+        for x in range(32):
+            c.blend(x, y, hex_rgb("#787E8A"), 0.25 + 0.30 * shade_t)
+    for cx in (7, 16, 25):
+        c.rect(cx - 1, 22, cx + 1, 32, hex_rgb("#242830"))
+        c.rect(cx - 3, 28, cx - 1, 32, hex_rgb("#D8DCE2"))  # toe ridge highlight
     return c
 
 

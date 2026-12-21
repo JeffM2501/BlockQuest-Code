@@ -11,6 +11,7 @@
 #include <glm/mat4x4.hpp>
 #include <glm/vec3.hpp>
 
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -36,15 +37,23 @@ struct StampMarker
     std::string tag;       // e.g. spawner table id, chest loot table
 };
 
-// Trigger / gameplay volume inside a stamp (e.g. dungeon entry and exit waiting rooms, script hooks).
-enum class StampZoneType : u8 { DungeonEntry, DungeonExit, Trigger, Custom };
+// Trigger / gameplay volume inside a stamp (e.g. dungeon entry and exit waiting rooms, script hooks, no-aggro regions).
+enum class StampZoneType : u8 { DungeonEntry, DungeonExit, Trigger, NoAggro, Custom };
 
 struct StampZone
 {
     StampZoneType type = StampZoneType::Custom;
     glm::ivec3 min{0};     // inclusive local voxel coords
     glm::ivec3 max{0};     // inclusive local voxel coords (min <= max)
-    std::string tag;       // dungeon_entry: dungeon id; dungeon_exit: "" (always) or "cleared" (after boss kill); trigger: script hook tag
+    std::string tag;       // dungeon_entry: dungeon id; dungeon_exit: "" or "cleared"; trigger / no_aggro: script tag
+    // NoAggro zone options (ignored for other zone types).
+    bool enabled = true;        // initial active state (scripts can toggle via bq.setNoAggroZone)
+    bool noAggro = true;        // mobs inside do not aggro on players
+    bool nonAttackable = false; // mobs inside are immune to damage / cannot be attacked
+    bool immobile = false;      // mobs inside cannot move
+    // DungeonEntry zone options (ignored for other zone types).
+    std::vector<std::string> themeTags; // if non-empty, only dungeon parts matching these tags are used
+    bool singleUse = false;             // if true, the portal closes permanently once its dungeon is completed
 
     friend bool operator==(const StampZone&, const StampZone&) = default;
 };
@@ -135,6 +144,9 @@ struct StampPlacementRules
     std::vector<std::string> biomes; // empty = any biome
     float weight = 1.0f;             // relative pick chance among eligible stamps
     i32 maxSlope = 3;                // max terrain height range (metres) across the footprint
+    bool unique = false;             // if true, placed at most once in the world
+    float minDistance = 0.0f;        // minimum centre-to-centre distance (m) from any other standalone POI
+    std::map<std::string, float> minDistanceFromTags; // minimum centre-to-centre distance (m) from POIs with a given tag
 };
 
 // Dungeon room stamps (type "dungeon_room", Stage 5): what part they play in a layout and where
@@ -144,6 +156,7 @@ struct RoomDoor
 {
     glm::ivec3 pos{0};
     Orientation dir = Orientation::North;
+    std::vector<std::string> themeTags; // themes allowed to connect at this doorway (empty = inherit / any)
 };
 struct RoomInfo
 {
@@ -165,6 +178,7 @@ struct StampMeta
 {
     std::string id;
     std::string type;          // camp, ruin, shrine, outpost, village, dungeon_entrance
+    std::vector<std::string> tags; // free-form tags for placement distance rules and scripting
     glm::ivec3 size{0};        // voxel bounds
     glm::ivec3 anchor{0};      // ground anchor (local), sits on terrain surface
     StampBlendRules blend;
@@ -179,6 +193,7 @@ struct StampMeta
     bool isTownPart() const { return type == "town_part"; }
     // Placed on its own as an overworld POI (not a dungeon room or a town part).
     bool isStandalonePoi() const { return !isDungeonRoom() && !isTownPart(); }
+    bool hasTag(std::string_view tag) const;
 };
 
 struct StampBody

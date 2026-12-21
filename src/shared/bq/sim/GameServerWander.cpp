@@ -47,6 +47,54 @@ bool GameServer::nearTown(float x, float z, float margin) const
     return false;
 }
 
+const BiomeMob* GameServer::missingQuestMob(const Player& p, const BiomeDef& biome, bool inCave, float distance, float depth, u32* outNeed) const
+{
+    if (p.quests.log.active.empty()) return nullptr;
+    const auto& list = inCave ? biome.caveMobs : biome.surfaceMobs;
+    if (list.empty()) return nullptr;
+    const auto& cfg = m_content.config.wandering;
+    double totalWeight = 0.0;
+    for (const BiomeMob& bm : list)
+        if (bm.fits(distance, depth) && bm.weight > 0.0f) totalWeight += bm.weight;
+    if (totalWeight <= 0.0) return nullptr;
+
+    for (const auto& a : p.quests.log.active)
+    {
+        const QuestDef* q = m_content.quests.find(a.id);
+        if (!q) continue;
+        for (size_t i = 0; i < q->objectives.size(); ++i)
+        {
+            const QuestObjective& o = q->objectives[i];
+            if (o.kind != ObjectiveKind::Kill) continue;
+            const u32 have = p.quests.log.count(*q, a, i, &p.inv);
+            if (have >= o.count) continue;
+            const BiomeMob* match = nullptr;
+            for (const BiomeMob& bm : list)
+                if (bm.creature == o.target && bm.fits(distance, depth))
+                {
+                    match = &bm;
+                    break;
+                }
+            if (!match) continue;
+            const u32 needed = o.count - have;
+            // Count how many living instances of this target are already near the player.
+            u32 aliveNear = 0;
+            for (const auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
+            {
+                if (c.realm != kOverworld || !c.alive() || !cr.def || cr.def->id != o.target) continue;
+                if (glm::length(c.position - p.sim.state.position) <= static_cast<float>(cfg.despawn)) ++aliveNear;
+            }
+            const bool uncommon = (match->weight / totalWeight) < 0.35;
+            if (aliveNear == 0 || (uncommon && aliveNear < needed))
+            {
+                if (outNeed) *outNeed = needed;
+                return match;
+            }
+        }
+    }
+    return nullptr;
+}
+
 void GameServer::tickWanderers(double now)
 {
     if (!m_cfg.wanderingMobs) return;
@@ -94,12 +142,23 @@ void GameServer::tickWanderers(double now)
         const int bi = m_generator->biomeAt(floorToInt(at.x), floorToInt(at.z));
         const float density = bi >= 0 && static_cast<size_t>(bi) < biomes.size() ? biomes[static_cast<size_t>(bi)].mobDensity : 1.0f;
         const int cap = static_cast<int>(std::lround(cfg.perPlayer * static_cast<double>(density)));
-        if (nearby[clientId] >= cap) continue;
-        if (spawnWanderersNear(p)) nearby[clientId] += 1;
+        // Ensure uncommon/missing active kill-quest mobs can still spawn even if common mobs hit the cap.
+        const BiomeMob* questPick = nullptr;
+        u32 questNeed = 0;
+        if (bi >= 0 && static_cast<size_t>(bi) < biomes.size())
+        {
+            const BiomeDef& biome = biomes[static_cast<size_t>(bi)];
+            const bool inCave = at.y < realm(kOverworld).source->surfaceHeight(floorToInt(at.x), floorToInt(at.z)) - static_cast<float>(cfg.caveDepth);
+            const float distance = std::sqrt(at.x * at.x + at.z * at.z);
+            const float depth = inCave ? realm(kOverworld).source->surfaceHeight(floorToInt(at.x), floorToInt(at.z)) - at.y : 0.0f;
+            questPick = missingQuestMob(p, biome, inCave, distance, depth, &questNeed);
+        }
+        if (nearby[clientId] >= cap && !questPick) continue;
+        if (spawnWanderersNear(p, questPick, questNeed)) nearby[clientId] += 1;
     }
 }
 
-bool GameServer::spawnWanderersNear(const Player& p)
+bool GameServer::spawnWanderersNear(const Player& p, const BiomeMob* forced, u32 forcedNeed)
 {
     const auto& cfg = m_content.config.wandering;
     Realm& world = realm(kOverworld);
@@ -163,26 +222,35 @@ bool GameServer::spawnWanderersNear(const Player& p)
         // Stage 14: entries for remote or deep spots only where the spot is.
         const float distance = std::sqrt(x * x + z * z);
         const float depth = inCave ? world.source->surfaceHeight(ix, iz) - static_cast<float>(*y) : 0.0f;
-        if (biome.mobDensity <= 0.0f) return false;
+        if (biome.mobDensity <= 0.0f && !forced) return false;
         // Stage 15: now and then a rare that's ready and belongs here, alone.
-        if (const CreatureDef* rare = readyRareAt(biome.name, distance, inCave, depth))
+        if (!forced)
         {
-            const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
-            const net::NetId id = spawnCreatureAt(world, *rare, glm::vec3(ix, *y, iz) + glm::vec3(0.5f, 0.0f, 0.5f), yaw, -1);
-            if (!id) return false;
-            Creature& cr = m_reg.get<Creature>(entityOf(id));
-            cr.wanderer = true;
-            cr.group = m_nextGroup++;
-            m_rares[rare->id].alive = id;
-            BQ_LOG_INFO("server", "rare {} appears at {}, {}, {} ({}{})", rare->id, ix, *y, iz, biome.name, inCave ? ", cave" : "");
-            return true;
+            if (const CreatureDef* rare = readyRareAt(biome.name, distance, inCave, depth))
+            {
+                const float yaw = static_cast<float>(rollCount(0, 6283)) / 1000.0f;
+                const net::NetId id = spawnCreatureAt(world, *rare, glm::vec3(ix, *y, iz) + glm::vec3(0.5f, 0.0f, 0.5f), yaw, -1);
+                if (!id) return false;
+                Creature& cr = m_reg.get<Creature>(entityOf(id));
+                cr.wanderer = true;
+                cr.group = m_nextGroup++;
+                m_rares[rare->id].alive = id;
+                BQ_LOG_INFO("server", "rare {} appears at {}, {}, {} ({}{})", rare->id, ix, *y, iz, biome.name, inCave ? ", cave" : "");
+                return true;
+            }
         }
-        const BiomeMob* pick = pickBiomeMob(inCave ? biome.caveMobs : biome.surfaceMobs, distance, depth, static_cast<double>(rollCount(0, 9999)) / 10000.0);
+        const BiomeMob* pick = forced;
+        u32 need = forcedNeed;
+        if (!pick) pick = missingQuestMob(p, biome, inCave, distance, depth, &need);
+        if (!pick) pick = pickBiomeMob(inCave ? biome.caveMobs : biome.surfaceMobs, distance, depth, static_cast<double>(rollCount(0, 9999)) / 10000.0);
         if (!pick) return false;
         const CreatureDef* def = m_content.combat.creature(pick->creature);
         if (!def) return false;
 
-        const int count = static_cast<int>(rollCount(static_cast<u32>(pick->countMin), static_cast<u32>(pick->countMax)));
+        const int lo = std::max(1, pick->countMin);
+        const int hi = std::max(lo, pick->countMax);
+        int count = static_cast<int>(rollCount(static_cast<u32>(lo), static_cast<u32>(hi)));
+        if (need > 0 && count > static_cast<int>(need)) count = std::max(lo, static_cast<int>(need));
         const int group = m_nextGroup++;
         net::NetId leader = 0;
         for (int i = 0; i < count; ++i)

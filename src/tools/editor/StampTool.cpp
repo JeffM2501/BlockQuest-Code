@@ -35,7 +35,7 @@ constexpr std::array<const char*, 5> kRoomRoles = {"entrance", "corridor", "comb
 constexpr std::array<const char*, 4> kOrientNames = {"N", "E", "S", "W"};
 constexpr std::array<StampMarkerType, 6> kMarkerTypes = {StampMarkerType::MobSpawn, StampMarkerType::LootChest, StampMarkerType::NpcAnchor,
     StampMarkerType::CraftingStation, StampMarkerType::Interactive, StampMarkerType::Custom};
-constexpr std::array<StampZoneType, 4> kZoneTypes = {StampZoneType::DungeonEntry, StampZoneType::DungeonExit, StampZoneType::Trigger, StampZoneType::Custom};
+constexpr std::array<StampZoneType, 5> kZoneTypes = {StampZoneType::DungeonEntry, StampZoneType::DungeonExit, StampZoneType::Trigger, StampZoneType::NoAggro, StampZoneType::Custom};
 
 // Merge keys for settings typed or dragged in panels (one undo step per field edit).
 constexpr u64 kKeyId = 0x53540001, kKeyAnchor = 0x53540002, kKeyBlend = 0x53540003, kKeyPlacement = 0x53540004, kKeyRoom = 0x53540005,
@@ -67,6 +67,34 @@ ImU32 modeColor(StampMode m)
         case StampMode::Zone: return IM_COL32(190, 130, 255, 255);
         default: return IM_COL32(120, 220, 255, 255);
     }
+}
+
+std::string joinTags(const std::vector<std::string>& tags)
+{
+    std::string out;
+    for (size_t i = 0; i < tags.size(); ++i)
+    {
+        if (i > 0) out += ", ";
+        out += tags[i];
+    }
+    return out;
+}
+
+std::vector<std::string> splitTags(std::string_view csv)
+{
+    std::vector<std::string> out;
+    size_t pos = 0;
+    while (pos < csv.size())
+    {
+        const size_t comma = csv.find(',', pos);
+        std::string_view part = comma == std::string_view::npos ? csv.substr(pos) : csv.substr(pos, comma - pos);
+        while (!part.empty() && (part.front() == ' ' || part.front() == '\t')) part.remove_prefix(1);
+        while (!part.empty() && (part.back() == ' ' || part.back() == '\t')) part.remove_suffix(1);
+        if (!part.empty()) out.emplace_back(part);
+        if (comma == std::string_view::npos) break;
+        pos = comma + 1;
+    }
+    return out;
 }
 
 void drawWireCollider(const EditorContext& ctx, const glm::mat4& decWorld, const DecorationCollider& c, ImU32 col, float thickness)
@@ -737,6 +765,7 @@ void StampTool::drawViewport(EditorContext& ctx)
         const ImU32 baseCol = z.type == StampZoneType::DungeonEntry ? IM_COL32(190, 130, 255, 230) :
             z.type == StampZoneType::DungeonExit                    ? IM_COL32(90, 235, 190, 230) :
             z.type == StampZoneType::Trigger                        ? IM_COL32(255, 145, 70, 230) :
+            z.type == StampZoneType::NoAggro                        ? (z.enabled ? IM_COL32(100, 200, 255, 230) : IM_COL32(120, 150, 170, 160)) :
                                                                       IM_COL32(240, 200, 100, 220);
         const ImU32 col = sel ? IM_COL32(255, 240, 120, 255) : baseCol;
         const glm::vec3 lo = glm::vec3(z.min), hi = glm::vec3(z.max + 1);
@@ -2090,6 +2119,75 @@ void StampTool::drawSettings(EditorContext& ctx)
             breakWhenDone(doc);
             placeChanged |= ImGui::SliderInt("Max slope (m)", &m.placement.maxSlope, 0, 32);
             breakWhenDone(doc);
+            placeChanged |= ImGui::Checkbox("Unique", &m.placement.unique);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Place this stamp at most once in the world.");
+            placeChanged |= ImGui::DragFloat("Min distance (m)", &m.placement.minDistance, 5.0f, 0.0f, 5000.0f, "%.0f");
+            breakWhenDone(doc);
+            if (ImGui::IsItemHovered()) ImGui::SetTooltip("Minimum centre-to-centre distance from any other POI (0 = no limit).");
+
+            // Stamp tags (comma-separated)
+            std::string tagsText;
+            for (size_t i = 0; i < m.tags.size(); ++i)
+            {
+                if (i > 0) tagsText += ", ";
+                tagsText += m.tags[i];
+            }
+            char tagsBuf[256];
+            std::snprintf(tagsBuf, sizeof(tagsBuf), "%s", tagsText.c_str());
+            if (ImGui::InputText("Tags", tagsBuf, sizeof(tagsBuf)))
+            {
+                m.tags.clear();
+                std::string_view sv(tagsBuf);
+                while (!sv.empty())
+                {
+                    const size_t comma = sv.find(',');
+                    std::string_view tok = sv.substr(0, comma);
+                    while (!tok.empty() && (tok.front() == ' ' || tok.front() == '\t')) tok.remove_prefix(1);
+                    while (!tok.empty() && (tok.back() == ' ' || tok.back() == '\t')) tok.remove_suffix(1);
+                    if (!tok.empty()) m.tags.emplace_back(tok);
+                    if (comma == std::string_view::npos) break;
+                    sv.remove_prefix(comma + 1);
+                }
+                placeChanged = true;
+            }
+            breakWhenDone(doc);
+
+            // Minimum distance from specific tags
+            if (ImGui::TreeNode("Min distance from tags"))
+            {
+                std::string toErase;
+                for (auto& [tag, dist] : m.placement.minDistanceFromTags)
+                {
+                    ImGui::PushID(tag.c_str());
+                    ImGui::SetNextItemWidth(100.0f);
+                    placeChanged |= ImGui::DragFloat(tag.c_str(), &dist, 5.0f, 0.0f, 5000.0f, "%.0f m");
+                    breakWhenDone(doc);
+                    ImGui::SameLine();
+                    if (ImGui::SmallButton("x")) toErase = tag;
+                    ImGui::PopID();
+                }
+                if (!toErase.empty())
+                {
+                    m.placement.minDistanceFromTags.erase(toErase);
+                    placeChanged = true;
+                }
+                static char newRuleTag[64] = "";
+                static float newRuleDist = 250.0f;
+                ImGui::SetNextItemWidth(110.0f);
+                ImGui::InputText("##newruletag", newRuleTag, sizeof(newRuleTag));
+                ImGui::SameLine();
+                ImGui::SetNextItemWidth(80.0f);
+                ImGui::DragFloat("##newruledist", &newRuleDist, 5.0f, 0.0f, 5000.0f, "%.0f m");
+                ImGui::SameLine();
+                if (ImGui::SmallButton("Add") && newRuleTag[0] != '\0')
+                {
+                    m.placement.minDistanceFromTags[newRuleTag] = std::max(0.0f, newRuleDist);
+                    newRuleTag[0] = '\0';
+                    placeChanged = true;
+                }
+                ImGui::TreePop();
+            }
+
             ImGui::TextUnformatted("Biomes (none ticked = any):");
             for (const auto& biome : content->worldgen.biomes)
             {
@@ -2128,9 +2226,17 @@ void StampTool::drawSettings(EditorContext& ctx)
                 int dir = static_cast<int>(d.dir);
                 ImGui::SetNextItemWidth(60);
                 if (ImGui::Combo("##dir", &dir, "N\0E\0S\0W\0")) d.dir = static_cast<Orientation>(dir), changed = true;
-                if (changed) doc.setMeta(m, kKeyRoom + i * 7);
                 ImGui::SameLine();
                 if (ImGui::SmallButton("x")) remove = static_cast<int>(i);
+                char themes[128];
+                std::snprintf(themes, sizeof(themes), "%s", joinTags(d.themeTags).c_str());
+                ImGui::SetNextItemWidth(210);
+                if (ImGui::InputText("Theme tags##themes", themes, sizeof(themes)))
+                {
+                    d.themeTags = splitTags(themes);
+                    changed = true;
+                }
+                if (changed) doc.setMeta(m, kKeyRoom + i * 7);
                 ImGui::PopID();
             }
             if (remove >= 0)
@@ -2233,6 +2339,8 @@ void StampTool::drawZones(EditorContext&)
             ImGui::TextDisabled("Tag = empty (always active) or 'cleared' (after boss dies)");
         else if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::Trigger)
             ImGui::TextDisabled("Tag = script hook name (OnTriggerEnter / OnTriggerExit)");
+        else if (kZoneTypes[static_cast<size_t>(zoneType)] == StampZoneType::NoAggro)
+            ImGui::TextDisabled("Tag = script handle (bq.setNoAggroZone(tag, enabled[, instance]))");
         if (ImGui::Button("Draw zone (Z)")) mode = StampMode::Zone;
         if (hasSelection)
         {
@@ -2284,6 +2392,27 @@ void StampTool::drawZones(EditorContext&)
                 doc.setZone(static_cast<size_t>(selectedZone), zn, key + 2);
             }
             breakWhenDone(doc);
+            if (zn.type == StampZoneType::DungeonEntry)
+            {
+                char themes[128];
+                std::snprintf(themes, sizeof(themes), "%s", joinTags(zn.themeTags).c_str());
+                if (ImGui::InputText("Theme tags", themes, sizeof(themes)))
+                {
+                    zn.themeTags = splitTags(themes);
+                    doc.setZone(static_cast<size_t>(selectedZone), zn, key + 7);
+                }
+                breakWhenDone(doc);
+                ImGui::TextDisabled("Comma-separated themes (empty = any room)");
+                if (ImGui::Checkbox("Single use on completion", &zn.singleUse))
+                    doc.setZone(static_cast<size_t>(selectedZone), zn, key + 8);
+            }
+            if (zn.type == StampZoneType::NoAggro)
+            {
+                if (ImGui::Checkbox("Enabled", &zn.enabled)) doc.setZone(static_cast<size_t>(selectedZone), zn, key + 3);
+                if (ImGui::Checkbox("No aggro", &zn.noAggro)) doc.setZone(static_cast<size_t>(selectedZone), zn, key + 4);
+                if (ImGui::Checkbox("Non-attackable", &zn.nonAttackable)) doc.setZone(static_cast<size_t>(selectedZone), zn, key + 5);
+                if (ImGui::Checkbox("Immobile", &zn.immobile)) doc.setZone(static_cast<size_t>(selectedZone), zn, key + 6);
+            }
             if (hasSelection && ImGui::Button("Set bounds from selection"))
             {
                 std::tie(zn.min, zn.max) = ordered(selA, selB);

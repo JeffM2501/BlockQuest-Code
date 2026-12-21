@@ -96,35 +96,49 @@ void GameServer::bindQuestEventApi()
         const i32 ix = static_cast<i32>(std::floor(x)), iz = static_cast<i32>(std::floor(z));
         return {static_cast<double>(w.source->surfaceHeight(ix, iz)), w.source->wetAt(ix, iz)};
     });
-    // bq.places(x, z, radius [, kind]) -> { {kind, town, x, y, z, distance} } nearest first: POIs
-    // and town parts (kind: the stamp id, e.g. "shrine") and towns (kind: the town type,
-    // town = true) whose centre is within radius (<= 1000 m) of (x, z) in the overworld. At most 32.
-    bq.set_function("places", [this](sol::this_state s, double x, double z, double radius, sol::optional<std::string> kind)
+    // bq.places(x, z, radius [, kind]) -> { {kind, type, town, tags, unique, x, y, z, distance} }
+    // nearest first: POIs and town parts (kind: the stamp id, e.g. "shrine") and towns (kind: the
+    // town type, town = true) whose centre is within radius (<= 1000 m) of (x, z) in the overworld.
+    // At most 32.
+    auto collectPlaces = [this](sol::this_state s, double x, double z, double radius,
+                             const std::optional<std::string>& kind, const std::optional<std::string>& tag) -> sol::table
     {
         sol::state_view L(s);
         sol::table out = L.create_table();
         if (!m_generator || !std::isfinite(x) || !std::isfinite(z) || !(radius > 0.0)) return out;
         const double r = std::min(radius, kPlacesReach);
-        struct Found { std::string kind; bool town; double x, y, z, d; };
+        struct Found
+        {
+            std::string kind;
+            std::string type;
+            bool town;
+            bool unique;
+            std::vector<std::string> tags;
+            double x, y, z, d;
+        };
         std::vector<Found> found;
-        auto consider = [&](const std::string& k, bool town, double px, double py, double pz)
+        auto consider = [&](const std::string& k, const std::string& type, bool town, bool unique,
+                            const std::vector<std::string>& tags, double px, double py, double pz)
         {
             if (kind && *kind != k) return;
+            if (tag && std::find(tags.begin(), tags.end(), *tag) == tags.end()) return;
             const double d = std::hypot(px - x, pz - z);
-            if (d <= r) found.push_back({k, town, px, py, pz, d});
+            if (d <= r) found.push_back({k, type, town, unique, tags, px, py, pz, d});
         };
         const i32 x0 = static_cast<i32>(std::floor(x - r)), z0 = static_cast<i32>(std::floor(z - r));
         const i32 x1 = static_cast<i32>(std::ceil(x + r)), z1 = static_cast<i32>(std::ceil(z + r));
         const StampPlacer& placer = m_generator->placer();
         for (const auto& ps : placer.placementsTouching(x0, z0, x1, z1))
             if (ps.stamp)
-                consider(ps.stamp->meta.id, false, ps.minX + ps.sizeX * 0.5, ps.groundY, ps.minZ + ps.sizeZ * 0.5);
-        if (placer.towns().enabled())
+                consider(ps.stamp->meta.id, ps.stamp->meta.type, false, ps.stamp->meta.placement.unique,
+                    ps.stamp->meta.tags, ps.minX + ps.sizeX * 0.5, ps.groundY, ps.minZ + ps.sizeZ * 0.5);
+        if (!tag && placer.towns().enabled())
             for (const auto& plan : placer.towns().plansTouching(x0, z0, x1, z1))
                 if (plan && plan->site.def)
                 {
                     const double cx = plan->site.centerX + 0.5, cz = plan->site.centerZ + 0.5;
-                    consider(plan->site.def->id, true, cx, m_generator->surfaceHeight(plan->site.centerX, plan->site.centerZ), cz);
+                    consider(plan->site.def->id, "town", true, false, {}, cx,
+                        m_generator->surfaceHeight(plan->site.centerX, plan->site.centerZ), cz);
                 }
         std::sort(found.begin(), found.end(), [](const Found& a, const Found& b)
         { return a.d < b.d; });
@@ -134,11 +148,58 @@ void GameServer::bindQuestEventApi()
         {
             sol::table t = L.create_table();
             t["kind"] = f.kind;
+            t["type"] = f.type;
             t["town"] = f.town;
+            t["unique"] = f.unique;
+            sol::table tagsT = L.create_table();
+            for (size_t i = 0; i < f.tags.size(); ++i) tagsT[i + 1] = f.tags[i];
+            t["tags"] = tagsT;
             t["x"] = f.x;
             t["y"] = f.y;
             t["z"] = f.z;
             t["distance"] = f.d;
+            out[n++] = t;
+        }
+        return out;
+    };
+
+    bq.set_function("places", [collectPlaces](sol::this_state s, double x, double z, double radius, sol::optional<std::string> kind)
+    {
+        std::optional<std::string> k;
+        if (kind) k = *kind;
+        return collectPlaces(s, x, z, radius, k, std::nullopt);
+    });
+
+    // bq.placesByTag(x, z, radius, tag) -> { {kind, type, town, tags, unique, x, y, z, distance} }
+    // nearest first: placed POIs within radius (<= 1000 m) of (x, z) whose stamp carries `tag`.
+    bq.set_function("placesByTag", [collectPlaces](sol::this_state s, double x, double z, double radius, const std::string& tag)
+    {
+        if (tag.empty()) return sol::state_view(s).create_table();
+        return collectPlaces(s, x, z, radius, std::nullopt, tag);
+    });
+
+    // bq.stampsWithTag([tag]) -> { {id, type, tags, unique, min_distance, min_distance_from_tags} }
+    // lists loaded stamps matching `tag` (or all loaded stamps when `tag` is omitted/empty).
+    bq.set_function("stampsWithTag", [this](sol::this_state s, sol::optional<std::string> tag)
+    {
+        sol::state_view L(s);
+        sol::table out = L.create_table();
+        if (!m_generator) return out;
+        int n = 1;
+        for (const auto& st : m_generator->placer().library().stamps())
+        {
+            if (tag && !tag->empty() && !st.meta.hasTag(*tag)) continue;
+            sol::table t = L.create_table();
+            t["id"] = st.meta.id;
+            t["type"] = st.meta.type;
+            t["unique"] = st.meta.placement.unique;
+            t["min_distance"] = st.meta.placement.minDistance;
+            sol::table tagsT = L.create_table();
+            for (size_t i = 0; i < st.meta.tags.size(); ++i) tagsT[i + 1] = st.meta.tags[i];
+            t["tags"] = tagsT;
+            sol::table distsT = L.create_table();
+            for (const auto& [dt, dv] : st.meta.placement.minDistanceFromTags) distsT[dt] = dv;
+            t["min_distance_from_tags"] = distsT;
             out[n++] = t;
         }
         return out;

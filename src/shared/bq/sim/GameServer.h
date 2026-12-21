@@ -268,6 +268,16 @@ public:
     void debugKill(net::NetId victim, net::NetId killer);
     bool debugSetVoxel(u32 realmId, const glm::ivec3& cell, Voxel v); // an edit, as if a player made it (water tests)
     void debugAddTriggerZone(u32 realmId, const WorldZone& zone, const std::string& stampId = {});
+    void debugAddNoAggroZone(u32 realmId, const WorldZone& zone, const std::string& stampId = {});
+    struct NoAggroFlags
+    {
+        bool noAggro = false;
+        bool nonAttackable = false;
+        bool immobile = false;
+    };
+    NoAggroFlags noAggroFlagsAt(u32 realmId, const glm::vec3& pos) const;
+    size_t setNoAggroZoneEnabled(u32 realmId, const std::string& tag, bool enabled);
+    std::optional<bool> isNoAggroZoneEnabled(u32 realmId, const std::string& tag) const;
     // Stage 6A test access.
     void debugGiveGold(net::NetId player, u64 amount);
     // Stage 15 tests: fill every free bag slot with `item`; the items mailed to a player (by name).
@@ -808,6 +818,7 @@ private:
     // Sends the dialog for the open offer (or closes it). False when it has nothing to show.
     bool sendQuestOffer(Player& p, const std::string& speaker, bool shop, bool bind = false, bool caravan = false, bool heals = false, bool artificer = false);
     bool questOfferInRange(const Player& p) const;
+    bool matchesTurnIn(const Player& p, const QuestDef& q, const ActiveQuest& active) const;
     // Hands the quest in: takes collect items (unless a script completes it), gives the rewards.
     // "" or why it can't (bag full).
     // `choice`: the choose_one reward picked (Stage 11; ignored when there is none).
@@ -1096,7 +1107,8 @@ private:
     // Wandering mobs (GameServerWander.cpp): biome mobs spawn near players, roam, and leave when
     // nobody is near.
     void tickWanderers(double now);
-    bool spawnWanderersNear(const Player& p);
+    bool spawnWanderersNear(const Player& p, const BiomeMob* forced = nullptr, u32 forcedNeed = 0);
+    const BiomeMob* missingQuestMob(const Player& p, const BiomeDef& biome, bool inCave, float distance, float depth, u32* outNeed = nullptr) const;
     // Stage 15 rares: one that is ready and may appear at this spot (rolls rareChance), or null.
     const CreatureDef* readyRareAt(const std::string& biome, float distance, bool cave, float depth);
     void onRareKilled(const CreatureDef& def, Creature& cr, net::NetId credit);
@@ -1143,6 +1155,9 @@ private:
         WorldZone zone;
         std::string dungeonId;
         glm::vec3 returnPos{0.0f};
+        std::vector<std::string> themeTags;
+        bool singleUse = false;
+        bool consumed = false;
     };
     struct PortalGroup
     {
@@ -1170,7 +1185,8 @@ private:
     void placeDevPortal();
     void placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z); // an open-front stone room facing south
     // A new instance of `def` (Heroic: creatures at level 30 with more health); 0 if it couldn't be made.
-    u32 createInstance(const DungeonDef& def, bool heroic = false);
+    u32 createInstance(const DungeonDef& def, bool heroic = false, const std::vector<std::string>& themeTags = {},
+        std::optional<size_t> sourcePortal = std::nullopt);
     void populateInstance(Realm& r);
     void destroyRealm(u32 id);
     void movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos);
@@ -1384,6 +1400,13 @@ private:
             std::unordered_map<net::NetId, TriggerOccupant> occupants;
         };
         std::vector<TriggerZone> triggerZones;
+        struct NoAggroZone
+        {
+            WorldZone zone;
+            std::string stampId;
+            bool enabled = true;
+        };
+        std::vector<NoAggroZone> noAggroZones;
         glm::vec3 spawn{0.5f, 0.0f, 0.5f};         // x / z where (re)spawning players stand; y from the source
         bool overworld() const { return dungeonId.empty(); }
         // Dungeon instances (GameServerDungeons.cpp; docs/DUNGEONS.md).
@@ -1392,6 +1415,7 @@ private:
         double createdAt = 0.0, emptySince = -1.0;
         bool cleared = false;
         bool heroic = false;        // Stage 15: creatures at kHeroicLevel, Heroic rewards (docs/DUNGEONS.md#heroic)
+        std::optional<size_t> sourcePortal; // index into m_portals that launched this instance, if any
         std::unordered_map<std::string, int> roomGroups; // room tag -> spawn group
         std::unordered_set<std::string> roomsCleared;
         // The boss encounter.

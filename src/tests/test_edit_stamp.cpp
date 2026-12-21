@@ -846,4 +846,40 @@ TEST_CASE("Stamp zones: round-trip, clipboard transforms, resize, validation, an
     CHECK_FALSE(d.validate().empty());
     const std::string badTriggerJson = R"({"id":"t","type":"custom","size":[4,4,4],"anchor":[0,0,0],"zones":[{"type":"trigger","min":[0,0,0],"max":[1,1,1],"tag":""}]})";
     CHECK_FALSE(parseStampMeta(badTriggerJson).meta.has_value());
+
+    // NoAggro zones require a non-empty tag and round-trip their flags.
+    StampZone na{StampZoneType::NoAggro, {1, 1, 1}, {4, 3, 4}, "boss_wait"};
+    na.enabled = true;
+    na.noAggro = true;
+    na.nonAttackable = true;
+    na.immobile = true;
+    REQUIRE(d.setZone(1, na));
+    CHECK(d.validate().empty());
+    const auto naSaved = d.save();
+    REQUIRE_MESSAGE(naSaved.error.empty(), naSaved.error);
+    StampDocument naLoaded(f.w.blocks);
+    REQUIRE(naLoaded.open(naSaved.json).empty());
+    const StampZone& roundTripped = naLoaded.state().meta.zones.back();
+    CHECK(roundTripped.type == StampZoneType::NoAggro);
+    CHECK(roundTripped.tag == "boss_wait");
+    CHECK(roundTripped.enabled);
+    CHECK(roundTripped.noAggro);
+    CHECK(roundTripped.nonAttackable);
+    CHECK(roundTripped.immobile);
+
+    // Defaults when flags omitted in JSON: enabled=true, no_aggro=true, non_attackable=false, immobile=false.
+    const std::string defaultNaJson = R"({"id":"t","type":"custom","size":[4,4,4],"anchor":[0,0,0],"zones":[{"type":"no_aggro","min":[0,0,0],"max":[1,1,1],"tag":"quiet"}]})";
+    const auto defaultNa = parseStampMeta(defaultNaJson);
+    REQUIRE_MESSAGE(defaultNa.meta.has_value(), defaultNa.error);
+    REQUIRE(defaultNa.meta->zones.size() == 1);
+    CHECK(defaultNa.meta->zones[0].enabled);
+    CHECK(defaultNa.meta->zones[0].noAggro);
+    CHECK_FALSE(defaultNa.meta->zones[0].nonAttackable);
+    CHECK_FALSE(defaultNa.meta->zones[0].immobile);
+
+    // Missing tag fails both validation and parser.
+    REQUIRE(d.setZone(1, {StampZoneType::NoAggro, {1, 1, 1}, {4, 3, 4}, ""}));
+    CHECK_FALSE(d.validate().empty());
+    const std::string badNaJson = R"({"id":"t","type":"custom","size":[4,4,4],"anchor":[0,0,0],"zones":[{"type":"no_aggro","min":[0,0,0],"max":[1,1,1],"tag":""}]})";
+    CHECK_FALSE(parseStampMeta(badNaJson).meta.has_value());
 }

@@ -47,6 +47,8 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
         for (const auto& t : d.heroicRewards)
             if (!content.items.lootTable(t)) return what + "Heroic reward '" + t + "' names no loot table";
         if (vfs && !d.script.empty() && !vfs->exists(d.script)) return what + "script '" + d.script + "' not found";
+        if (vfs && !d.onGenerateScript.empty() && !vfs->exists(d.onGenerateScript))
+            return what + "on_generate_script '" + d.onGenerateScript + "' not found";
         bool bossSpawned = false;
         for (const auto& [role, rooms] : d.pool)
             for (const auto& roomId : rooms)

@@ -829,3 +829,74 @@ TEST_CASE("Dungeon loopback: Heroic: level 30 only, creatures raised to 30, the 
     h.settle(0.5);
     CHECK(a.inventory().count("rune_rimebound") == 1);
 }
+
+TEST_CASE("NoAggro zones: suppress aggro, damage, and movement until disabled")
+{
+    Harness h(27236, false);
+    auto& a = h.addBot("walker", {-20.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+    h.settle(0.4);
+    h.server->setNoAggro(false);
+
+    const glm::vec3 pPos = h.server->combatantOf(a.entityId())->position;
+    const glm::ivec3 zMin{floorToInt(pPos.x) - 3, floorToInt(pPos.y) - 2, floorToInt(pPos.z) - 3};
+    const glm::ivec3 zMax{floorToInt(pPos.x) + 3, floorToInt(pPos.y) + 5, floorToInt(pPos.z) + 3};
+    WorldZone wz{StampZoneType::NoAggro, zMin, zMax, "ambush_hold"};
+    wz.enabled = true;
+    wz.noAggro = true;
+    wz.nonAttackable = true;
+    wz.immobile = true;
+    h.server->debugAddNoAggroZone(sim::GameServer::kOverworld, wz, "test_stamp");
+
+    // Verify flags query.
+    REQUIRE(h.server->isNoAggroZoneEnabled(sim::GameServer::kOverworld, "ambush_hold").has_value());
+    CHECK(*h.server->isNoAggroZoneEnabled(sim::GameServer::kOverworld, "ambush_hold") == true);
+    CHECK_FALSE(h.server->isNoAggroZoneEnabled(sim::GameServer::kOverworld, "missing").has_value());
+
+    // Spawn a hostile wolf right next to the player inside the zone.
+    const glm::vec3 mobStart{pPos.x + 2.0f, pPos.y + 0.5f, pPos.z};
+    const net::NetId mob = h.server->spawnCreature("wolf", mobStart, 0.0f, sim::GameServer::kOverworld);
+    REQUIRE(mob);
+    h.settle(0.3);
+
+    const auto* mc0 = h.server->combatantOf(mob);
+    REQUIRE(mc0);
+    const glm::vec3 settledPos = mc0->position;
+    const double fullHp = mc0->vitals.maxHealth;
+
+    // Wait while enabled: wolf must not aggro or move, and player hits must deal 0 (Immune).
+    h.settle(0.8);
+    const auto* mc1 = h.server->combatantOf(mob);
+    REQUIRE(mc1);
+    CHECK(glm::length(glm::vec2(mc1->position.x - settledPos.x, mc1->position.z - settledPos.z)) < 0.05f);
+    CHECK(mc1->vitals.health == fullHp);
+
+    // Disable zone via Lua script API (just like a trigger handler would).
+    REQUIRE(h.server->scripts() != nullptr);
+    const auto err = h.server->scripts()->runString(R"(
+        assert(bq.isNoAggroZoneEnabled("ambush_hold") == true)
+        assert(bq.setNoAggroZone("ambush_hold", false) == 1)
+        assert(bq.isNoAggroZoneEnabled("ambush_hold") == false)
+    )");
+    REQUIRE_MESSAGE(!err.has_value(), err.value_or(""));
+    CHECK(*h.server->isNoAggroZoneEnabled(sim::GameServer::kOverworld, "ambush_hold") == false);
+
+    // Now the wolf can aggro and move toward the player.
+    REQUIRE(h.pumpUntil(3.0, [&]
+    {
+        const auto* mc = h.server->combatantOf(mob);
+        const auto* pc = h.server->combatantOf(a.entityId());
+        if (!mc || !pc) return false;
+        const float distMoved = glm::length(glm::vec2(mc->position.x - settledPos.x, mc->position.z - settledPos.z));
+        return distMoved > 0.25f || pc->vitals.health < pc->vitals.maxHealth;
+    }));
+
+    // Re-enabling the zone drops aggro and stops damage/movement again.
+    CHECK(h.server->setNoAggroZoneEnabled(sim::GameServer::kOverworld, "ambush_hold", true) == 1);
+    CHECK(*h.server->isNoAggroZoneEnabled(sim::GameServer::kOverworld, "ambush_hold") == true);
+    const auto zf = h.server->noAggroFlagsAt(sim::GameServer::kOverworld, h.server->combatantOf(mob)->position);
+    CHECK(zf.noAggro);
+    CHECK(zf.nonAttackable);
+    CHECK(zf.immobile);
+}

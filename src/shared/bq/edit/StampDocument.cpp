@@ -27,7 +27,7 @@ namespace
 
 using ojson = nlohmann::ordered_json;
 
-constexpr std::array kKnownKeys = {"id", "type", "size", "anchor", "blend", "placement", "markers", "zones", "decorations", "vfx", "room", "town", "palette", "layers", "body_file"};
+constexpr std::array kKnownKeys = {"id", "type", "tags", "size", "anchor", "blend", "placement", "markers", "zones", "decorations", "vfx", "room", "town", "palette", "layers", "body_file"};
 
 // Palette characters after a block's own initial. Space (keep) and '.' (air) are reserved.
 constexpr std::string_view kPaletteChars =
@@ -331,12 +331,22 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
     ojson j = ojson::object();
     j["id"] = m.id;
     j["type"] = m.type;
+    if (!m.tags.empty()) j["tags"] = m.tags;
     j["size"] = ivec(b.size);
     j["anchor"] = ivec(m.anchor);
     ojson blend = {{"foundation_depth", m.blend.foundationDepth}, {"leveling_radius", m.blend.levelingRadius}, {"use_ramps", m.blend.useRamps}};
     if (!m.blend.foundationBlock.empty()) blend["foundation_block"] = m.blend.foundationBlock;
     j["blend"] = blend;
-    j["placement"] = {{"biomes", m.placement.biomes}, {"weight", m.placement.weight}, {"max_slope", m.placement.maxSlope}};
+    ojson placement = {{"biomes", m.placement.biomes}, {"weight", m.placement.weight}, {"max_slope", m.placement.maxSlope}};
+    if (m.placement.unique) placement["unique"] = true;
+    if (m.placement.minDistance > 0.0f) placement["min_distance"] = m.placement.minDistance;
+    if (!m.placement.minDistanceFromTags.empty())
+    {
+        ojson dists = ojson::object();
+        for (const auto& [tag, dist] : m.placement.minDistanceFromTags) dists[tag] = dist;
+        placement["min_distance_from_tags"] = dists;
+    }
+    j["placement"] = placement;
     ojson markers = ojson::array();
     for (const auto& mk : m.markers)
     {
@@ -352,6 +362,15 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
         {
             ojson zj = {{"type", stampZoneTypeName(zn.type)}, {"min", ivec(zn.min)}, {"max", ivec(zn.max)}};
             if (!zn.tag.empty()) zj["tag"] = zn.tag;
+            if (zn.type == StampZoneType::DungeonEntry && !zn.themeTags.empty()) zj["theme_tags"] = zn.themeTags;
+            if (zn.type == StampZoneType::DungeonEntry && zn.singleUse) zj["single_use"] = true;
+            if (zn.type == StampZoneType::NoAggro)
+            {
+                if (!zn.enabled) zj["enabled"] = false;
+                if (!zn.noAggro) zj["no_aggro"] = false;
+                if (zn.nonAttackable) zj["non_attackable"] = true;
+                if (zn.immobile) zj["immobile"] = true;
+            }
             zones.push_back(zj);
         }
         j["zones"] = zones;
@@ -434,7 +453,12 @@ StampSaveResult encodeStamp(const StampState& st, const BlockRegistry& blocks, b
     if (m.room)
     {
         ojson doors = ojson::array();
-        for (const auto& d : m.room->doors) doors.push_back({{"pos", ivec(d.pos)}, {"dir", orientName(d.dir)}});
+        for (const auto& d : m.room->doors)
+        {
+            ojson dj = {{"pos", ivec(d.pos)}, {"dir", orientName(d.dir)}};
+            if (!d.themeTags.empty()) dj["theme_tags"] = d.themeTags;
+            doors.push_back(dj);
+        }
         j["room"] = {{"role", m.room->role}, {"doors", doors}};
     }
     if (m.town)
@@ -1454,6 +1478,8 @@ std::vector<StampIssue> StampDocument::validate() const
             issues.push_back({"dungeon_entry zone needs a dungeon id tag", z.min});
         if (z.type == StampZoneType::Trigger && z.tag.empty())
             issues.push_back({"trigger zone needs a non-empty tag", z.min});
+        if (z.type == StampZoneType::NoAggro && z.tag.empty())
+            issues.push_back({"no_aggro zone needs a non-empty tag", z.min});
     }
     if (s.meta.isDungeonRoom() && s.meta.room && s.meta.room->role == "entrance" &&
         std::none_of(s.meta.zones.begin(), s.meta.zones.end(), [](const StampZone& z)

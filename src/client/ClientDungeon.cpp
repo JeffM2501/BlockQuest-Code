@@ -37,7 +37,7 @@ void ClientApp::enterRealm(const net::RealmChange& rc)
         if (const DungeonDef* def = m_content.dungeons.find(rc.dungeonId))
         {
             m_renderer.clearMeshes();
-            built = m_world->resetDungeon(*def, rc.seed);
+            built = m_world->resetDungeon(*def, rc.seed, rc.themeTags);
         }
     if (!built) startWorld(rc.kind == net::RealmKind::Overworld ? rc.seed : m_world->seed());
     if (rc.kind == net::RealmKind::Dungeon && !built) toast("Couldn't build " + rc.dungeonId + " (content mismatch?)", true);

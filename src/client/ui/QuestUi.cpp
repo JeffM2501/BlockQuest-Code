@@ -142,9 +142,21 @@ void ClientApp::bindQuestUi()
     {
         if (ui::Node* b = r->find("quests.close")) b->onClick = [this]
         { m_game.showQuests = false; };
+        if (ui::Node* b = r->find("quests.track")) b->onClick = [this]
+        {
+            if (m_game.questSel.empty()) return;
+            if (m_game.trackedQuest == m_game.questSel) m_game.trackedQuest.clear();
+            else m_game.trackedQuest = m_game.questSel;
+            saveUiLayout();
+        };
         if (ui::Node* b = r->find("quests.abandon")) b->onClick = [this]
         {
             if (m_game.questSel.empty()) return;
+            if (m_game.trackedQuest == m_game.questSel)
+            {
+                m_game.trackedQuest.clear();
+                saveUiLayout();
+            }
             sendAction(net::ActionKind::QuestAbandon, {}, {m_game.questSel});
             m_game.questSel.clear();
         };
@@ -209,7 +221,9 @@ void ClientApp::updateQuestUi()
         const QuestChain* c = db.chainOf(q.id, &chapter);
         return c ? std::format("Chapter {} of {}: {}", chapter, c->quests.size(), c->name) : std::string();
     };
-    const std::string logSig = log.toJson() + collectCounts() + clocks();
+    // Clear tracked quest if it's no longer in the active log.
+    if (!g.trackedQuest.empty() && !log.find(g.trackedQuest)) g.trackedQuest.clear();
+    const std::string logSig = log.toJson() + collectCounts() + clocks() + "|T:" + g.trackedQuest;
     // One objective line: "Kill Wolf   2 / 4".
     auto objectiveRows = [&](ui::Node& into, const QuestDef& q, const ActiveQuest* a, ui::Color ink, ui::Color inkDone, float width)
     {
@@ -400,8 +414,13 @@ void ClientApp::updateQuestUi()
     if (g.showQuests)
         if (ui::Node* r = m_ui.screen("quests"))
         {
-            if (g.questSel.empty() && !log.active.empty()) g.questSel = log.active.front().id;
+            if (g.questSel.empty() && !log.active.empty()) g.questSel = !g.trackedQuest.empty() ? g.trackedQuest : log.active.front().id;
             if (ui::Node* n = r->find("quests.count")) n->text = std::format("{} / {}", log.active.size(), QuestLog::kMaxActive);
+            if (ui::Node* b = r->find("quests.track"))
+            {
+                b->enabled = !g.questSel.empty();
+                b->text = (!g.questSel.empty() && g.trackedQuest == g.questSel) ? "Untrack" : "Track";
+            }
             if (ui::Node* b = r->find("quests.abandon")) b->enabled = !g.questSel.empty();
             const std::string key = g.questSel + "|" + logSig;
             if (ui::Node* list = r->find("quests.list"); list && uih::changed(*list, key))
@@ -416,8 +435,9 @@ void ClientApp::updateQuestUi()
                     const QuestDef* q = db.find(a.id);
                     if (!q) continue;
                     const bool met = log.objectivesMet(*q, a, &g.inv);
+                    const bool tracked = a.id == g.trackedQuest;
                     const std::string clock = a.timeLeft > 0 ? "  (" + clockText(timeLeft(a)) + ")" : std::string(); // Stage 11
-                    auto b = uih::button((met ? "+ " : "") + q->name + clock, [this, id = a.id]
+                    auto b = uih::button((tracked ? "* " : "") + std::string(met ? "+ " : "") + q->name + clock, [this, id = a.id]
                     { m_game.questSel = id; },
                         a.id == g.questSel ? "tab_active" : "tab");
                     b->textAlign = ui::Align::Start;
@@ -465,6 +485,7 @@ void ClientApp::updateQuestUi()
                 if (q)
                 {
                     detail->add(uih::label(q->name, "heading", kGold));
+                    if (a->id == g.trackedQuest) detail->add(uih::label("Tracked on minimap and world map", "small", 0x5CC8F2FFu));
                     if (const std::string ch = chapterText(*q); !ch.empty()) detail->add(uih::wrapped(ch, 396.0f, "small")); // Stage 11
                     detail->add(uih::wrapped(q->text, 396.0f, "muted"));
                     if (a->timeLeft > 0) detail->add(uih::label("Time left: " + clockText(timeLeft(*a)), "bold", kGold));
@@ -475,6 +496,8 @@ void ClientApp::updateQuestUi()
                     }
                     const bool met = log.objectivesMet(*q, *a, &g.inv);
                     std::string next = q->turnIn ? (met ? "Ready: hand it in to " : "Hand it in to ") + sourceName(*q->turnIn) : "Completes when the objectives are met";
+                    if (q->turnIn && q->turnInMode == TurnInMode::GiverOnly)
+                        next += " (original giver only)";
                     detail->add(uih::wrapped(next, 396.0f, "small"));
                     if (const std::string rw = rewardText(*q); !rw.empty())
                     {
@@ -492,27 +515,53 @@ void ClientApp::updateQuestUi()
         if (ui::Node* panel = r->find("qt")) panel->visible = !log.active.empty() && !g.showQuests;
         if (ui::Node* list = r->find("qt.list"); list && uih::changed(*list, logSig))
         {
-            size_t shown = 0;
-            for (const auto& a : log.active)
+            if (!g.trackedQuest.empty())
             {
-                const QuestDef* q = db.find(a.id);
-                if (!q || shown++ >= kTrackerMax) continue;
-                list->add(uih::label(q->name + (a.timeLeft > 0 ? "  " + clockText(timeLeft(a)) : std::string()), "bold", kGold));
-                const bool met = log.objectivesMet(*q, a, &g.inv);
-                if (met && q->turnIn)
-                {
-                    list->add(uih::label("  Return to " + sourceName(*q->turnIn), "small", kDone));
-                    continue;
-                }
-                for (size_t i = 0; i < q->objectives.size(); ++i)
-                {
-                    const QuestObjective& o = q->objectives[i];
-                    const u32 have = log.count(*q, a, i, &g.inv);
-                    const std::string line = std::format("  {} / {}  {}", have, o.count, objectiveText(o, &m_content.items, &m_content.combat));
-                    list->add(uih::label(line, "small", have >= o.count ? kDone : 0));
-                }
+                if (const ActiveQuest* a = log.find(g.trackedQuest))
+                    if (const QuestDef* q = db.find(a->id))
+                    {
+                        list->add(uih::label(q->name + (a->timeLeft > 0 ? "  " + clockText(timeLeft(*a)) : std::string()), "bold", kGold));
+                        const bool met = log.objectivesMet(*q, *a, &g.inv);
+                        if (met && q->turnIn)
+                        {
+                            list->add(uih::label("  Return to " + sourceName(*q->turnIn), "small", kDone));
+                        }
+                        else
+                        {
+                            for (size_t i = 0; i < q->objectives.size(); ++i)
+                            {
+                                const QuestObjective& o = q->objectives[i];
+                                const u32 have = log.count(*q, *a, i, &g.inv);
+                                const std::string line = std::format("  {} / {}  {}", have, o.count, objectiveText(o, &m_content.items, &m_content.combat));
+                                list->add(uih::label(line, "small", have >= o.count ? kDone : 0));
+                            }
+                        }
+                    }
             }
-            if (log.active.size() > kTrackerMax) list->add(uih::label(std::format("  and {} more (J)", log.active.size() - kTrackerMax), "small"));
+            else
+            {
+                size_t shown = 0;
+                for (const auto& a : log.active)
+                {
+                    const QuestDef* q = db.find(a.id);
+                    if (!q || shown++ >= kTrackerMax) continue;
+                    list->add(uih::label(q->name + (a.timeLeft > 0 ? "  " + clockText(timeLeft(a)) : std::string()), "bold", kGold));
+                    const bool met = log.objectivesMet(*q, a, &g.inv);
+                    if (met && q->turnIn)
+                    {
+                        list->add(uih::label("  Return to " + sourceName(*q->turnIn), "small", kDone));
+                        continue;
+                    }
+                    for (size_t i = 0; i < q->objectives.size(); ++i)
+                    {
+                        const QuestObjective& o = q->objectives[i];
+                        const u32 have = log.count(*q, a, i, &g.inv);
+                        const std::string line = std::format("  {} / {}  {}", have, o.count, objectiveText(o, &m_content.items, &m_content.combat));
+                        list->add(uih::label(line, "small", have >= o.count ? kDone : 0));
+                    }
+                }
+                if (log.active.size() > kTrackerMax) list->add(uih::label(std::format("  and {} more (J)", log.active.size() - kTrackerMax), "small"));
+            }
         }
     }
 }

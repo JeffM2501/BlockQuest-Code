@@ -351,6 +351,48 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
         }
     }
 
+    // Quest area markers: translucent circle when inside the minimap, clamped badge on the edge when outside.
+    if (!m_game.inDungeon && !m_worldMap.questAreas.empty())
+    {
+        auto ring = [&](glm::vec2 c, float radius, float thickness, ui::Color col)
+        {
+            constexpr int kSegments = 20;
+            const float rIn = std::max(0.0f, radius - thickness * 0.5f);
+            const float rOut = radius + thickness * 0.5f;
+            for (int i = 0; i < kSegments; ++i)
+            {
+                const float a0 = static_cast<float>(i) / kSegments * 6.2831853f;
+                const float a1 = static_cast<float>(i + 1) / kSegments * 6.2831853f;
+                const glm::vec2 d0{std::cos(a0), std::sin(a0)}, d1{std::cos(a1), std::sin(a1)};
+                m_ui.drawTriangle(out, c + d0 * rIn, c + d0 * rOut, c + d1 * rOut, col);
+                m_ui.drawTriangle(out, c + d0 * rIn, c + d1 * rOut, c + d1 * rIn, col);
+            }
+        };
+        std::vector<std::string_view> edgeShown;
+        for (const auto& qa : m_worldMap.questAreas)
+        {
+            const glm::vec2 p = toMap(qa.at.x, qa.at.y);
+            const ui::Color borderCol = qa.turnIn ? 0xF2C230D0u : 0x5CC8F2D0u;
+            const ui::Color badgeCol = qa.turnIn ? 0xF2C230FFu : 0x5CC8F2FFu;
+            if (inside(p, 6.0f))
+            {
+                const float pxRadius = std::clamp(qa.radius * k, 10.0f, 38.0f);
+                ring(p, pxRadius, 1.4f, borderCol);
+                disc(p, 5.2f, 0x000000C8u);
+                disc(p, 4.0f, badgeCol);
+                m_ui.drawText(out, "small", p + glm::vec2(0.0f, -5.5f), std::string(1, qa.mark), 0x18140CFFu, ui::Align::Center);
+            }
+            else if (std::find(edgeShown.begin(), edgeShown.end(), qa.label) == edgeShown.end())
+            {
+                edgeShown.push_back(qa.label);
+                const glm::vec2 clamped = glm::clamp(p, glm::vec2(r.x + 6.0f, r.y + 6.0f), glm::vec2(r.x + r.w - 6.0f, r.y + r.h - 6.0f));
+                disc(clamped, 5.2f, 0x000000C8u);
+                disc(clamped, 4.0f, badgeCol);
+                m_ui.drawText(out, "small", clamped + glm::vec2(0.0f, -5.5f), std::string(1, qa.mark), 0x18140CFFu, ui::Align::Center);
+            }
+        }
+    }
+
     // Creatures and players. Party members stay on the map's edge when they're further away.
     auto inParty = [&](net::NetId id)
     {
@@ -359,6 +401,14 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
             if (m.entity == id && id != 0) return true;
         return false;
     };
+    const ActiveQuest* tracked = !m_game.trackedQuest.empty() ? m_game.quests.find(m_game.trackedQuest) : nullptr;
+    const QuestDef* trackedDef = tracked ? m_content.quests.find(tracked->id) : nullptr;
+    std::vector<std::string_view> trackedKills;
+    if (tracked && trackedDef)
+        for (size_t i = 0; i < trackedDef->objectives.size(); ++i)
+            if (trackedDef->objectives[i].kind == ObjectiveKind::Kill &&
+                m_game.quests.count(*trackedDef, *tracked, i, &m_game.inv) < trackedDef->objectives[i].count)
+                trackedKills.push_back(trackedDef->objectives[i].target);
     const net::NetId me = m_net.welcome() ? m_net.welcome()->entityId : 0;
     const u32 crown = m_ui.iconCodepoint("crown");
     for (const auto& [id, e] : m_remotes.entities())
@@ -383,6 +433,9 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
                 m_ui.drawText(out, "icons", p - sz * 0.5f, s, 0xFFCD3CFFu);
                 continue;
             }
+            if (!trackedKills.empty() && def &&
+                std::find(trackedKills.begin(), trackedKills.end(), def->id) != trackedKills.end())
+                disc(p, 4.4f, 0x5CC8F2D0u);
             dot(p, 2.2f, 0xE0483CFFu);
         }
         else dot(p, party ? 3.2f : 2.6f, party ? 0x5CDC6CFFu : 0x8CC8FFFFu);

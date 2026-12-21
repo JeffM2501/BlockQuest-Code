@@ -413,33 +413,203 @@ def dummy(color, kind):
 # ---- wolf (Stage 8 worked example, docs/ART_GUIDE.md "Step by step: the wolf") -------------------
 
 def wolf():
-    coat, light, dark, nose = "#8A8E96", "#C4C6CA", "#5A5C64", "#26262A"
+    coat = "#D6DAE2"       # bright silver-grey main coat
+    mid = "#B6BCC8"        # mid-grey shading for limbs / haunches
+    light = "#F2F4F8"      # crisp white/silver mane, ruff, belly & tail tip
+    dark = "#6E7480"       # slate-grey under-fur / paw base
+    claw_col = "#242830"   # dark charcoal claws
+    lip_col = "#2A2D34"    # snarling dark lips & eye socket framing
+    nose_col = "#1D1F25"   # black nose tip
+    eye_col = "#36B8FF"    # glowing ice-blue eyes
+    eye_hi = "#DCF8FF"     # crisp eye glint
+    ear_pink = "#DC8E9C"   # soft pink inner ear
+    tongue_col = "#C82C3C" # rich red snarling tongue
+    tooth_col = "#F6F4EC"  # bright ivory fangs & teeth
+
     b = Builder()
     b.node("root")
-    # The body's pivot is at the hips (the back end, 0.6 m up); the box runs forward along -Z.
-    b.node("body", "root", (0, 0.6, 0.4), "box", (0.45, 0.42, 1.0), (0, 0, -0.45), color=coat, tex="creatures/wolf_fur")
-    b.node("belly", "body", (0, -0.17, -0.45), "box", (0.36, 0.1, 0.8), color=light, tex="creatures/wolf_belly")
-    b.node("neck", "body", (0, 0.14, -0.86), "box", (0.24, 0.3, 0.24), (0, 0.1, -0.06), color=coat, tex="creatures/wolf_fur")
+
+    # ---- Torso & Layered Back / Haunch Fur -----------------------------------------------------
+    # Pivot is at the hips (back end, 0.60 m up); the body box runs forward along -Z.
+    b.node("body", "root", (0, 0.60, 0.40), "box", (0.48, 0.44, 1.00), (0, 0, -0.45), color=coat, tex="creatures/wolf_fur")
+    b.node("belly", "body", (0, -0.17, -0.45), "box", (0.40, 0.12, 0.84), color=light, tex="creatures/wolf_belly")
+    b.node("chest_front", "body", (0, 0.00, -0.84), "box", (0.42, 0.40, 0.16), color=light, tex="creatures/wolf_belly")
+
+    # Spine / back hackle tufts running along upper torso toward hips
+    for i, (z, w, h, ln, tilt) in enumerate((
+        (-0.80, 0.30, 0.11, 0.24, 14),
+        (-0.62, 0.28, 0.10, 0.24, 16),
+        (-0.44, 0.26, 0.08, 0.24, 18),
+        (-0.26, 0.22, 0.07, 0.22, 20),
+        (-0.08, 0.18, 0.06, 0.20, 22),
+    )):
+        b.node(f"hackle_{i}", "body", (0, 0.21, z), "wedge", (w, h, ln), (0, h * 0.32, 0),
+               color=light if i < 3 else coat, euler=(tilt, 0, 0), tex="creatures/wolf_fur")
+
+    # Layered shoulder & flank fur tufts on left and right sides
+    for side, sx in (("l", -1), ("r", 1)):
+        # Broad shoulder ruff overlapping front torso
+        b.node(f"shoulder_fur_{side}", "body", (0.22 * sx, 0.04, -0.76), "wedge",
+               (0.11, 0.26, 0.28), (0.02 * sx, 0, 0.05), color=light,
+               euler=(10, 12 * sx, -10 * sx), tex="creatures/wolf_fur")
+        b.node(f"shoulder_tuft_{side}", "body", (0.23 * sx, -0.06, -0.60), "wedge",
+               (0.08, 0.20, 0.26), (0.01 * sx, 0, 0.04), color=light,
+               euler=(18, 10 * sx, -12 * sx), tex="creatures/wolf_fur")
+        # Flank & hip shaggy fur tufts sweeping over hind quarters
+        b.node(f"flank_tuft_{side}", "body", (0.22 * sx, 0.03, -0.22), "wedge",
+               (0.08, 0.18, 0.28), (0.01 * sx, 0, 0.04), color=coat,
+               euler=(14, 8 * sx, -10 * sx), tex="creatures/wolf_fur")
+        b.node(f"haunch_bulk_{side}", "body", (0.20 * sx, -0.02, -0.08), "box",
+               (0.12, 0.30, 0.34), (0, 0, 0), color=coat, tex="creatures/wolf_fur")
+        b.node(f"haunch_tuft_{side}", "body", (0.23 * sx, -0.10, -0.02), "wedge",
+               (0.08, 0.16, 0.22), (0.01 * sx, 0, 0.04), color=light,
+               euler=(20, 8 * sx, -10 * sx), tex="creatures/wolf_fur")
+
+    # ---- Neck & Shaggy Layered Mane ------------------------------------------------------------
+    b.node("neck", "body", (0, 0.14, -0.86), "box", (0.30, 0.32, 0.28), (0, 0.10, -0.06),
+           color=coat, tex="creatures/wolf_fur")
+
+    # Chest beard / bib hanging forward and down beneath the throat (multi-tier jagged tufts)
+    b.node("mane_chest_c", "neck", (0, -0.18, -0.19), "pyramid", (0.14, 0.28, 0.14), (0, -0.14, 0),
+           color=light, euler=(166, 0, 0), tex="creatures/wolf_belly")
+    b.node("mane_chest_upper", "neck", (0, -0.02, -0.19), "wedge", (0.28, 0.22, 0.18), (0, -0.05, 0),
+           color=light, euler=(164, 0, 0), tex="creatures/wolf_belly")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"mane_chest_{side}", "neck", (0.105 * sx, -0.14, -0.17), "pyramid", (0.12, 0.24, 0.12), (0, -0.12, 0),
+               color=light, euler=(164, -10 * sx, 10 * sx), tex="creatures/wolf_belly")
+        b.node(f"mane_chest_out_{side}", "neck", (0.175 * sx, -0.08, -0.12), "pyramid", (0.10, 0.20, 0.10), (0, -0.10, 0),
+               color=coat, euler=(158, -14 * sx, 16 * sx), tex="creatures/wolf_fur")
+        # Upper & lower side mane ruff sweeping backward around neck
+        b.node(f"mane_side_hi_{side}", "neck", (0.17 * sx, 0.16, -0.04), "wedge", (0.13, 0.24, 0.30), (0.02 * sx, 0, 0.08),
+               color=light, euler=(8, 16 * sx, -12 * sx), tex="creatures/wolf_fur")
+        b.node(f"mane_side_lo_{side}", "neck", (0.195 * sx, 0.02, -0.06), "wedge", (0.13, 0.24, 0.28), (0.02 * sx, 0, 0.07),
+               color=light, euler=(14, 14 * sx, -16 * sx), tex="creatures/wolf_fur")
+        # Cheek/collar ruff flares right under ears
+        b.node(f"mane_collar_{side}", "neck", (0.15 * sx, 0.23, -0.10), "wedge", (0.12, 0.18, 0.24), (0.02 * sx, 0, 0.05),
+               color=light, euler=(-6, 20 * sx, -14 * sx), tex="creatures/wolf_belly")
+
+    # Dorsal mane / nape crest swept dramatically backward
+    b.node("mane_top_0", "neck", (0, 0.30, 0.00), "wedge", (0.26, 0.18, 0.28), (0, 0.06, 0.06),
+           color=light, euler=(18, 0, 0), tex="creatures/wolf_fur")
+    b.node("mane_top_1", "neck", (0, 0.22, 0.14), "wedge", (0.22, 0.16, 0.26), (0, 0.05, 0.05),
+           color=coat, euler=(28, 0, 0), tex="creatures/wolf_fur")
+
+    # ---- Head, Eyes, Brows, Cheek Ruffs, Ears, Snout & Snarling Jaw ----------------------------
     wolf_head_tex = ("creatures/wolf_fur", "creatures/wolf_fur", "creatures/wolf_fur",
                      "creatures/wolf_belly", "creatures/wolf_fur", "creatures/wolf_face")
-    b.node("head", "neck", (0, 0.3, -0.14), "box", (0.3, 0.28, 0.3), (0, 0, -0.1), color=coat, tex=wolf_head_tex)
-    # A wedge is tall at -Z; turned 180 degrees it is tall against the head and thin at the nose.
-    b.node("snout", "head", (0, -0.04, -0.35), "wedge", (0.16, 0.12, 0.2), color=light, euler=(0, 180, 0), tex="creatures/wolf_belly")
-    b.node("nose", "head", (0, -0.075, -0.445), "box", (0.06, 0.05, 0.03), color=nose)
-    b.node("jaw", "head", (0, -0.12, -0.2), "box", (0.13, 0.05, 0.22), (0, -0.02, -0.11), color=light, tex="creatures/wolf_belly")
+    b.node("head", "neck", (0, 0.30, -0.14), "box", (0.34, 0.30, 0.32), (0, 0, -0.10),
+           color=coat, tex=wolf_head_tex)
+
+    # Crown / forehead tufts sweeping back between the ears
+    b.node("crown_tuft_c", "head", (0, 0.17, -0.02), "wedge", (0.16, 0.13, 0.22), (0, 0.03, 0.04),
+           color=light, euler=(16, 0, 0), tex="creatures/wolf_belly")
+    b.node("crown_tuft_back", "head", (0, 0.15, 0.09), "wedge", (0.20, 0.14, 0.22), (0, 0.03, 0.06),
+           color=light, euler=(26, 0, 0), tex="creatures/wolf_fur")
+
+    # 3D glowing ice-blue eyes, dark sockets & fierce furrowed brows on front face (-Z = -0.26)
     for side, sx in (("l", -1), ("r", 1)):
-        b.node(f"ear_{side}", "head", (0.09 * sx, 0.14, 0.02), "wedge", (0.07, 0.12, 0.06), (0, 0.06, 0), color=coat, tex="creatures/wolf_fur")
-        b.node(f"leg_front_{side}", "body", (0.14 * sx, -0.08, -0.82), "box", (0.12, 0.3, 0.13), (0, -0.13, 0), color=coat, tex="creatures/wolf_fur")
-        b.node(f"paw_front_{side}", f"leg_front_{side}", (0, -0.27, 0), "box", (0.1, 0.25, 0.12), (0, -0.125, -0.01), color=dark, tex="creatures/wolf_paw")
-        b.node(f"leg_back_{side}", "body", (0.14 * sx, -0.08, -0.04), "box", (0.13, 0.3, 0.15), (0, -0.13, 0), color=coat, tex="creatures/wolf_fur")
-        b.node(f"paw_back_{side}", f"leg_back_{side}", (0, -0.27, 0.02), "box", (0.1, 0.25, 0.12), (0, -0.125, -0.01), color=dark, tex="creatures/wolf_paw")
-    # The tail leaves the top of the hips and hangs back and down (+X tilts a +Z limb down).
-    b.node("tail", "body", (0, 0.14, 0.04), "box", (0.1, 0.1, 0.46), (0, 0, 0.22), color=coat, euler=(35, 0, 0), tex="creatures/wolf_fur")
-    b.node("tail_tip", "tail", (0, 0, 0.45), "box", (0.08, 0.08, 0.1), color=light, tex="creatures/wolf_belly")
-    b.socket("head", "head", (0, 0.14, -0.1))
-    b.socket("neck", "neck", (0, 0.1, -0.06))
-    b.sets["upper_body"] = ["neck", "head", "snout", "nose", "jaw", "ear_l", "ear_r"]
-    b.sets["lower_body"] = [f"{p}_{s}" for p in ("leg_front", "paw_front", "leg_back", "paw_back") for s in ("l", "r")]
+        b.node(f"eye_socket_{side}", "head", (0.088 * sx, 0.036, -0.260), "box",
+               (0.082, 0.064, 0.018), color=lip_col)
+        b.node(f"eye_{side}", "head", (0.088 * sx, 0.036, -0.268), "box",
+               (0.056, 0.040, 0.014), color=eye_col)
+        b.node(f"eye_glint_{side}", "head", (0.080 * sx, 0.044, -0.274), "box",
+               (0.020, 0.018, 0.010), color=eye_hi)
+        b.node(f"brow_{side}", "head", (0.092 * sx, 0.082, -0.266), "box",
+               (0.114, 0.034, 0.044), color=light, euler=(0, 0, -18 * sx), tex="creatures/wolf_belly")
+
+        # Pointed outer ear + pink inner ear inset
+        b.node(f"ear_{side}", "head", (0.112 * sx, 0.145, -0.01), "wedge",
+               (0.105, 0.19, 0.090), (0, 0.095, 0), color=light,
+               euler=(8, 0, -10 * sx), tex="creatures/wolf_fur")
+        b.node(f"ear_inner_{side}", f"ear_{side}", (0, 0.004, -0.040), "wedge",
+               (0.062, 0.14, 0.026), (0, 0.072, 0), color=ear_pink)
+
+        # Layered cheek ruffs flaring outward and backward
+        b.node(f"cheek_hi_{side}", "head", (0.175 * sx, 0.02, -0.08), "wedge",
+               (0.11, 0.15, 0.22), (0.02 * sx, 0, 0.04), color=light,
+               euler=(6, 30 * sx, -14 * sx), tex="creatures/wolf_belly")
+        b.node(f"cheek_lo_{side}", "head", (0.170 * sx, -0.08, -0.10), "wedge",
+               (0.10, 0.12, 0.20), (0.02 * sx, 0, 0.04), color=light,
+               euler=(14, 24 * sx, -18 * sx), tex="creatures/wolf_belly")
+
+    # Upper snout, nose bridge, black nose tip, dark snarling lips & upper fangs
+    b.node("snout", "head", (0, -0.036, -0.36), "wedge", (0.19, 0.13, 0.22),
+           color=light, euler=(0, 180, 0), tex="creatures/wolf_belly")
+    b.node("nose_bridge", "head", (0, 0.005, -0.335), "box", (0.088, 0.040, 0.175),
+           color=coat, euler=(-14, 0, 0), tex="creatures/wolf_fur")
+    b.node("nose", "head", (0, -0.072, -0.466), "box", (0.086, 0.056, 0.050), color=nose_col)
+    b.node("lip_upper_front", "head", (0, -0.102, -0.456), "box", (0.150, 0.026, 0.036), color=lip_col)
+    b.node("teeth_upper", "head", (0, -0.114, -0.448), "box", (0.086, 0.022, 0.020), color=tooth_col)
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"lip_upper_{side}", "head", (0.084 * sx, -0.098, -0.355), "box",
+               (0.028, 0.030, 0.205), color=lip_col)
+        b.node(f"fang_upper_{side}", "head", (0.056 * sx, -0.114, -0.432), "pyramid",
+               (0.030, 0.068, 0.030), (0, -0.034, 0), color=tooth_col, euler=(180, 0, 0))
+
+    # Open snarling lower jaw with dark lip rim, red tongue, lower fangs & chin beard tuft
+    b.node("jaw", "head", (0, -0.118, -0.22), "box", (0.152, 0.048, 0.225), (0, -0.024, -0.112),
+           color=light, euler=(-22, 0, 0), tex="creatures/wolf_belly")
+    b.node("mouth_inner", "jaw", (0, 0.002, -0.110), "box", (0.130, 0.014, 0.195), color=lip_col)
+    b.node("tongue", "jaw", (0, 0.024, -0.135), "box", (0.092, 0.030, 0.180),
+           color="#D92E42", euler=(-8, 0, 0))
+    b.node("lip_lower_front", "jaw", (0, -0.002, -0.218), "box", (0.146, 0.026, 0.028), color=lip_col)
+    b.node("teeth_lower", "jaw", (0, 0.014, -0.208), "box", (0.078, 0.020, 0.018), color=tooth_col)
+    b.node("chin_tuft", "jaw", (0, -0.052, -0.185), "wedge", (0.110, 0.070, 0.120),
+           color=light, euler=(155, 0, 0), tex="creatures/wolf_belly")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"fang_lower_{side}", "jaw", (0.048 * sx, 0.012, -0.192), "pyramid",
+               (0.026, 0.052, 0.026), (0, 0.026, 0), color=tooth_col)
+
+    # ---- Legs & Chunky Clawed Paws -------------------------------------------------------------
+    for side, sx in (("l", -1), ("r", 1)):
+        # Front leg
+        b.node(f"leg_front_{side}", "body", (0.155 * sx, -0.08, -0.82), "box",
+               (0.142, 0.30, 0.156), (0, -0.13, 0), color=coat, tex="creatures/wolf_fur")
+        b.node(f"elbow_tuft_{side}", f"leg_front_{side}", (0, -0.22, 0.085), "wedge",
+               (0.09, 0.11, 0.09), (0, 0, 0.02), color=light, euler=(160, 0, 0), tex="creatures/wolf_fur")
+        b.node(f"paw_front_{side}", f"leg_front_{side}", (0, -0.27, 0), "box",
+               (0.118, 0.25, 0.132), (0, -0.125, -0.005), color=mid, tex="creatures/wolf_paw")
+        b.node(f"foot_front_{side}", f"paw_front_{side}", (0, -0.208, -0.036), "box",
+               (0.148, 0.084, 0.190), color=coat, tex="creatures/wolf_fur")
+        for ci, cx in enumerate((-0.048, 0.0, 0.048)):
+            b.node(f"claw_front_{side}_{ci}", f"foot_front_{side}", (cx, -0.018, -0.106), "box",
+                   (0.026, 0.046, 0.038), color=claw_col)
+
+        # Back leg
+        b.node(f"leg_back_{side}", "body", (0.155 * sx, -0.08, -0.04), "box",
+               (0.152, 0.30, 0.190), (0, -0.13, 0.01), color=coat, tex="creatures/wolf_fur")
+        b.node(f"hock_tuft_{side}", f"leg_back_{side}", (0, -0.22, 0.108), "wedge",
+               (0.095, 0.11, 0.09), (0, 0, 0.02), color=light, euler=(160, 0, 0), tex="creatures/wolf_fur")
+        b.node(f"paw_back_{side}", f"leg_back_{side}", (0, -0.27, 0.02), "box",
+               (0.118, 0.25, 0.132), (0, -0.125, -0.01), color=mid, tex="creatures/wolf_paw")
+        b.node(f"foot_back_{side}", f"paw_back_{side}", (0, -0.208, -0.040), "box",
+               (0.148, 0.084, 0.190), color=coat, tex="creatures/wolf_fur")
+        for ci, cx in enumerate((-0.048, 0.0, 0.048)):
+            b.node(f"claw_back_{side}_{ci}", f"foot_back_{side}", (cx, -0.018, -0.106), "box",
+                   (0.026, 0.046, 0.038), color=claw_col)
+
+    # ---- Bushy Multi-Layered Tail --------------------------------------------------------------
+    b.node("tail", "body", (0, 0.15, 0.04), "box", (0.18, 0.18, 0.44), (0, 0, 0.22),
+           color=coat, euler=(10, 0, 0), tex="creatures/wolf_fur")
+    b.node("tail_plume_top", "tail", (0, 0.09, 0.20), "wedge", (0.17, 0.13, 0.30), (0, 0, 0),
+           color=light, euler=(16, 0, 0), tex="creatures/wolf_belly")
+    b.node("tail_plume_bot", "tail", (0, -0.09, 0.22), "wedge", (0.15, 0.12, 0.28), (0, 0, 0),
+           color=coat, euler=(164, 0, 0), tex="creatures/wolf_fur")
+    for side, sx in (("l", -1), ("r", 1)):
+        b.node(f"tail_tuft_{side}", "tail", (0.095 * sx, 0.0, 0.22), "wedge", (0.10, 0.17, 0.30),
+               (0.02 * sx, 0, 0), color=light, euler=(0, 18 * sx, -12 * sx), tex="creatures/wolf_fur")
+    b.node("tail_tip", "tail", (0, 0, 0.44), "box", (0.13, 0.13, 0.16), (0, 0, 0.06),
+           color=light, tex="creatures/wolf_belly")
+    b.node("tail_tip_point", "tail_tip", (0, 0.0, 0.14), "pyramid", (0.15, 0.22, 0.15), (0, 0.11, 0),
+           color=light, euler=(90, 0, 0), tex="creatures/wolf_belly")
+
+    b.socket("head", "head", (0, 0.14, -0.10))
+    b.socket("neck", "neck", (0, 0.10, -0.06))
+    b.sets["upper_body"] = b.descendants("neck")
+    b.sets["lower_body"] = (
+        b.descendants("leg_front_l") + b.descendants("leg_front_r") +
+        b.descendants("leg_back_l") + b.descendants("leg_back_r")
+    )
     return b
 
 

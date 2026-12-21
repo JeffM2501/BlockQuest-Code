@@ -143,7 +143,11 @@ std::unique_ptr<Node> nodeFrom(const json& j, std::string& err)
     n->badge = j.value("badge", std::string());
     n->corner = j.value("corner", std::string());
     n->cooldown = j.value("cooldown", 0.0f);
-    if (n->type == NodeType::TextInput) n->edit.maxBytes = j.value("max_length", 200u);
+    if (n->type == NodeType::TextInput)
+    {
+        n->edit.maxBytes = j.value("max_length", 200u);
+        n->masked = j.value("masked", false);
+    }
     for (const auto& c : j.value("children", json::array()))
     {
         auto child = nodeFrom(c, err);
@@ -214,7 +218,11 @@ json nodeJson(const Node& n)
     if (!n.enabled) j["enabled"] = false;
     if (n.passThrough) j["pass_through"] = true;
     j["draggable"] = n.draggable;
-    if (n.type == NodeType::TextInput) j["max_length"] = n.edit.maxBytes;
+    if (n.type == NodeType::TextInput)
+    {
+        j["max_length"] = n.edit.maxBytes;
+        if (n.masked) j["masked"] = true;
+    }
     if (!n.children.empty())
     {
         json kids = json::array();
@@ -1046,10 +1054,10 @@ bool Ui::key(const KeyEvent& k)
             if (k.ctrl) e.selectAll();
             break;
         case Key::C:
-            if (k.ctrl && setClipboard && e.hasSelection()) setClipboard(std::string(e.selection()));
+            if (k.ctrl && setClipboard && e.hasSelection() && !m_focus->masked) setClipboard(std::string(e.selection()));
             break;
         case Key::X:
-            if (k.ctrl && setClipboard && e.hasSelection()) setClipboard(e.cut());
+            if (k.ctrl && setClipboard && e.hasSelection() && !m_focus->masked) setClipboard(e.cut());
             break;
         case Key::V:
             if (k.ctrl && getClipboard) e.insert(getClipboard());
@@ -1343,19 +1351,32 @@ void Ui::drawNode(DrawList& out, Node& n, const Rect& clip, double time)
             if (n.type == NodeType::TextInput)
             {
                 pushClip(out, inner.intersect(clip));
-                const std::string& t = n.edit.text();
+                const std::string& raw = n.edit.text();
+                auto countChars = [](std::string_view sv)
+                {
+                    size_t count = 0;
+                    for (unsigned char c : sv)
+                        if ((c & 0xC0u) != 0x80u) ++count;
+                    return count;
+                };
+                std::string maskedStorage;
+                if (n.masked) maskedStorage.assign(countChars(raw), '*');
+                const std::string& t = n.masked ? maskedStorage : raw;
+                const size_t caretOff = n.masked ? countChars(std::string_view(raw).substr(0, n.edit.caret())) : n.edit.caret();
                 const float y = inner.y + (inner.h - lh) * 0.5f;
-                const float scroll = std::max(0.0f, face->width(std::string_view(t).substr(0, n.edit.caret())) / m_scale - inner.w + 4.0f);
+                const float scroll = std::max(0.0f, face->width(std::string_view(t).substr(0, caretOff)) / m_scale - inner.w + 4.0f);
                 if (n.edit.hasSelection())
                 {
-                    const std::string_view sel = n.edit.selection();
-                    const float sx = face->width(std::string_view(t).substr(0, n.edit.selectionStart())) / m_scale, sw = face->width(sel) / m_scale;
+                    const size_t selStart = n.masked ? countChars(std::string_view(raw).substr(0, n.edit.selectionStart())) : n.edit.selectionStart();
+                    const size_t selLen = n.masked ? countChars(n.edit.selection()) : n.edit.selection().size();
+                    const std::string_view sel = std::string_view(t).substr(selStart, selLen);
+                    const float sx = face->width(std::string_view(t).substr(0, selStart)) / m_scale, sw = face->width(sel) / m_scale;
                     drawRect(out, {x + sx - scroll, y, sw, lh}, color("selection", 0x4A7BD080));
                 }
-                if (t.empty() && &n != m_focus && !n.text.empty()) drawGlyphs(out, *face, {x, y}, n.text, st.textDisabled); // placeholder
+                if (raw.empty() && &n != m_focus && !n.text.empty()) drawGlyphs(out, *face, {x, y}, n.text, st.textDisabled); // placeholder
                 else drawGlyphs(out, *face, {x - scroll, y}, t, textColor);
                 if (&n == m_focus && std::fmod(time, 1.0) < 0.6)
-                    drawRect(out, {x - scroll + face->width(std::string_view(t).substr(0, n.edit.caret())) / m_scale, y + 2.0f, 1.5f, lh - 4.0f}, textColor);
+                    drawRect(out, {x - scroll + face->width(std::string_view(t).substr(0, caretOff)) / m_scale, y + 2.0f, 1.5f, lh - 4.0f}, textColor);
                 pushClip(out, clip);
                 break;
             }

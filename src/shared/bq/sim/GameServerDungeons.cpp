@@ -97,14 +97,15 @@ void GameServer::dungeonHook(const Realm& r, const char* hook, const std::map<st
 
 // ---- realms -----------------------------------------------------------------------------------
 
-u32 GameServer::createInstance(const DungeonDef& def, bool heroic)
+u32 GameServer::createInstance(const DungeonDef& def, bool heroic, const std::vector<std::string>& themeTags,
+    std::optional<size_t> sourcePortal)
 {
     size_t instances = 0;
     for (const auto& [_, r] : m_realms) instances += r->overworld() ? 0 : 1;
     if (instances >= static_cast<size_t>(std::max(0, m_cfg.maxInstances))) return 0;
     const u64 seed = (static_cast<u64>(rollCount(0, 0x7FFFFFFF)) << 31) ^ rollCount(0, 0x7FFFFFFF);
     std::string err;
-    auto layout = assembleDungeon(def, m_content.stamps, seed, &err);
+    auto layout = assembleDungeon(def, m_content.stamps, seed, &err, themeTags);
     if (!layout)
     {
         BQ_LOG_WARN("server", "{}", err);
@@ -119,7 +120,24 @@ u32 GameServer::createInstance(const DungeonDef& def, bool heroic)
     r.createdAt = m_now;
     r.spawn = g->layout().spawn;
     r.heroic = heroic;
+    r.sourcePortal = sourcePortal;
     populateInstance(r);
+    {
+        const std::map<std::string, double> genArgs{
+            {"seed", static_cast<double>(seed)},
+            {"heroic", heroic ? 1.0 : 0.0},
+            {"rooms", static_cast<double>(g->layout().rooms.size())},
+            {"spawners", static_cast<double>(r.spawners.size())},
+        };
+        if (m_scripts && !def.onGenerateScript.empty() && m_scripts->hasHook(def.onGenerateScript, "onGenerate"))
+        {
+            script::ScriptTable ctx{{"dungeon", def.id}, {"instance", static_cast<double>(id)}};
+            for (const auto& [k, v] : genArgs) ctx[k] = v;
+            std::map<std::string, double> out;
+            m_scripts->callHook(def.onGenerateScript, "onGenerate", ctx, out);
+        }
+        dungeonHook(r, "onGenerate", genArgs);
+    }
     BQ_LOG_INFO("server", "dungeon {}{} instance {} (seed {}, {} rooms, {} spawners)", def.id, heroic ? " (Heroic)" : "", id, seed, g->layout().rooms.size(), r.spawners.size());
     return id;
 }
@@ -144,11 +162,20 @@ void GameServer::populateInstance(Realm& r)
     }
     for (const auto& dz : L.zones)
     {
-        if (dz.zone.type != StampZoneType::Trigger) continue;
-        std::string stampId;
-        if (dz.room >= 0 && static_cast<size_t>(dz.room) < L.rooms.size() && L.rooms[static_cast<size_t>(dz.room)].placed.stamp)
-            stampId = L.rooms[static_cast<size_t>(dz.room)].placed.stamp->meta.id;
-        r.triggerZones.push_back({dz.zone, std::move(stampId), {}});
+        if (dz.zone.type == StampZoneType::Trigger)
+        {
+            std::string stampId;
+            if (dz.room >= 0 && static_cast<size_t>(dz.room) < L.rooms.size() && L.rooms[static_cast<size_t>(dz.room)].placed.stamp)
+                stampId = L.rooms[static_cast<size_t>(dz.room)].placed.stamp->meta.id;
+            r.triggerZones.push_back({dz.zone, std::move(stampId), {}});
+        }
+        else if (dz.zone.type == StampZoneType::NoAggro)
+        {
+            std::string stampId;
+            if (dz.room >= 0 && static_cast<size_t>(dz.room) < L.rooms.size() && L.rooms[static_cast<size_t>(dz.room)].placed.stamp)
+                stampId = L.rooms[static_cast<size_t>(dz.room)].placed.stamp->meta.id;
+            r.noAggroZones.push_back({dz.zone, std::move(stampId), dz.zone.enabled});
+        }
     }
 }
 
@@ -202,6 +229,7 @@ void GameServer::movePlayerToRealm(Player& p, u32 realmId, const glm::vec3& pos)
     rc.seed = to.overworld() ? m_generator->seed() : to.seed;
     rc.spawn = pos;
     rc.name = to.dungeon ? to.dungeon->name + (to.heroic ? " (Heroic)" : "") : std::string();
+    rc.themeTags = to.dungeonGen ? to.dungeonGen->layout().themeTags : std::vector<std::string>{};
     const net::Packet pk = net::encode(rc);
     m_host.send(p.clientId, net::Channel::Control, pk, true);
     m_host.send(p.clientId, net::Channel::Stream, pk, true);
@@ -319,7 +347,7 @@ void GameServer::placeDevWaitingRoom(const DungeonDef& dungeon, i32 x, i32 z)
     }
     const WorldZone zone{StampZoneType::DungeonEntry, {x - 2, ground, z - 2}, {x + 2, ground + 2, z + 1}, def->id};
     const glm::vec3 returnPos{static_cast<float>(x) + 0.5f, static_cast<float>(ground), static_cast<float>(z + 3)};
-    m_portals.push_back({zone, def->id, returnPos});
+    m_portals.push_back({zone, def->id, returnPos, {}, false, false});
     BQ_LOG_INFO("server", "dev waiting room to {} at [{},{},{}]..[{},{},{}]", def->id, zone.min.x, zone.min.y, zone.min.z, zone.max.x, zone.max.y, zone.max.z);
 }
 
@@ -383,6 +411,7 @@ void GameServer::tickPortals(double now)
         for (size_t i = 0; i < m_portals.size(); ++i)
         {
             const Portal& portal = m_portals[i];
+            if (portal.consumed) continue;
             if (!portal.zone.contains(p.sim.state.position)) continue;
             const DungeonDef* def = m_content.dungeons.find(portal.dungeonId);
             if (!def) continue;
@@ -462,7 +491,8 @@ void GameServer::tickPortals(double now)
             continue;
         }
         const DungeonDef* def = m_content.dungeons.find(m_portals[g.portal].dungeonId);
-        const u32 inst = def ? createInstance(*def, g.heroic && heroicReady(g)) : 0;
+        const u32 inst = def && !m_portals[g.portal].consumed ?
+            createInstance(*def, g.heroic && heroicReady(g), m_portals[g.portal].themeTags, g.portal) : 0;
         for (u32 id : g.members)
         {
             Player* p = playerAt(id);
@@ -622,6 +652,84 @@ void GameServer::debugAddTriggerZone(u32 realmId, const WorldZone& zone, const s
     auto it = m_realms.find(realmId);
     if (it == m_realms.end()) return;
     it->second->triggerZones.push_back({zone, stampId, {}});
+}
+
+void GameServer::debugAddNoAggroZone(u32 realmId, const WorldZone& zone, const std::string& stampId)
+{
+    auto it = m_realms.find(realmId);
+    if (it == m_realms.end()) return;
+    it->second->noAggroZones.push_back({zone, stampId, zone.enabled});
+}
+
+GameServer::NoAggroFlags GameServer::noAggroFlagsAt(u32 realmId, const glm::vec3& pos) const
+{
+    NoAggroFlags flags;
+    const auto it = m_realms.find(realmId);
+    if (it == m_realms.end() || it->second->noAggroZones.empty()) return flags;
+    for (const auto& nz : it->second->noAggroZones)
+    {
+        if (!nz.enabled || !nz.zone.contains(pos)) continue;
+        flags.noAggro |= nz.zone.noAggro;
+        flags.nonAttackable |= nz.zone.nonAttackable;
+        flags.immobile |= nz.zone.immobile;
+    }
+    return flags;
+}
+
+size_t GameServer::setNoAggroZoneEnabled(u32 realmId, const std::string& tag, bool enabled)
+{
+    auto it = m_realms.find(realmId);
+    if (it == m_realms.end()) return 0;
+    size_t count = 0;
+    bool newlyNoAggro = false;
+    for (auto& nz : it->second->noAggroZones)
+    {
+        if (nz.zone.tag != tag) continue;
+        nz.enabled = enabled;
+        if (enabled && nz.zone.noAggro) newlyNoAggro = true;
+        ++count;
+    }
+    if (newlyNoAggro)
+    {
+        for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
+        {
+            if (c.realm != realmId || !noAggroFlagsAt(realmId, c.position).noAggro) continue;
+            for (auto tit = cr.threat.begin(); tit != cr.threat.end();)
+            {
+                const Combatant* t = combatantOf(tit->first);
+                tit = (!t || t->isPlayer) ? cr.threat.erase(tit) : std::next(tit);
+            }
+            if (const Combatant* t = cr.target ? combatantOf(cr.target) : nullptr; t && t->isPlayer)
+            {
+                cr.target = 0;
+                cr.windupUntil = -1.0;
+                cr.path.clear();
+                if (cr.cast.ability)
+                {
+                    Caster cs = casterFor(c, cr);
+                    interruptCast(cs, "");
+                }
+                if (cr.state == AiState::Combat) cr.state = AiState::Idle;
+            }
+        }
+    }
+    return count;
+}
+
+std::optional<bool> GameServer::isNoAggroZoneEnabled(u32 realmId, const std::string& tag) const
+{
+    const auto it = m_realms.find(realmId);
+    if (it == m_realms.end()) return std::nullopt;
+    bool found = false;
+    bool anyEnabled = false;
+    for (const auto& nz : it->second->noAggroZones)
+    {
+        if (nz.zone.tag != tag) continue;
+        found = true;
+        if (nz.enabled) anyEnabled = true;
+    }
+    if (!found) return std::nullopt;
+    return anyEnabled;
 }
 
 void GameServer::tickTriggers()
@@ -838,6 +946,32 @@ void GameServer::onDungeonCreatureKilled(Realm& r, net::NetId victim, const Crea
     r.bossPhase = 0;
     sealBossRoom(r, false);
     ++r.encounterVersion;
+    if (r.sourcePortal && *r.sourcePortal < m_portals.size())
+    {
+        Portal& portal = m_portals[*r.sourcePortal];
+        if (portal.singleUse && !portal.consumed)
+        {
+            portal.consumed = true;
+            for (auto it = m_portalGroups.begin(); it != m_portalGroups.end();)
+            {
+                if (it->portal != *r.sourcePortal)
+                {
+                    ++it;
+                    continue;
+                }
+                for (u32 cid : it->members)
+                {
+                    if (auto pit = m_players.find(cid); pit != m_players.end())
+                    {
+                        m_host.send(pit->second.clientId, net::Channel::Control, net::encode(net::PortalGroup{}), true);
+                        message(pit->second, "This dungeon has already been cleared and is now sealed.");
+                    }
+                }
+                it = m_portalGroups.erase(it);
+            }
+            BQ_LOG_INFO("server", "single-use dungeon portal {} ({}) consumed on completion", *r.sourcePortal, r.dungeonId);
+        }
+    }
     m_events.emit(GameEvent::OnBossDefeated, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}, {"boss", static_cast<double>(victim)}});
     m_events.emit(GameEvent::OnDungeonCleared, {{"dungeon", r.dungeonId}, {"instance", static_cast<double>(r.id)}});
     dungeonHook(r, "onCleared", {});
@@ -985,6 +1119,21 @@ void GameServer::bindDungeonApi()
         for (const auto [e, t] : m_reg.view<const Combatant>().each())
             if (t.isPlayer && t.alive() && t.realm == c->realm && glm::length(t.position - c->position) <= std::clamp(radius, 0.0, 80.0)) out[n++] = t.id;
         return out;
+    });
+    // bq.setNoAggroZone(tag, enabled [, instance]) -> number of matching zones toggled.
+    bq.set_function("setNoAggroZone", [this](const std::string& tag, bool enabled, sol::optional<double> instance) -> double
+    {
+        const u32 realmId = instance ? static_cast<u32>(*instance) : kOverworld;
+        return static_cast<double>(setNoAggroZoneEnabled(realmId, tag, enabled));
+    });
+    // bq.isNoAggroZoneEnabled(tag [, instance]) -> bool or nil if no matching zone exists.
+    bq.set_function("isNoAggroZoneEnabled", [this](sol::this_state s, const std::string& tag, sol::optional<double> instance) -> sol::object
+    {
+        sol::state_view L(s);
+        const u32 realmId = instance ? static_cast<u32>(*instance) : kOverworld;
+        const auto res = isNoAggroZoneEnabled(realmId, tag);
+        if (!res) return sol::make_object(L, sol::lua_nil);
+        return sol::make_object(L, *res);
     });
     // bq.telegraph(caster, abilityId, x, y, z): a ground AoE of that ability lands at (x, y, z) after
     // its delay, telegraphed to everyone (boss mechanics; no cooldown or cost).

@@ -443,3 +443,207 @@ TEST_CASE("dungeon: Heroic rewards, runes and the lockout save (Stage 15 milesto
     REQUIRE(back);
     CHECK(back->heroicLockouts == rec.heroicLockouts);
 }
+
+TEST_CASE("dungeon: portal and connector theme tags filter room assembly")
+{
+    auto makeRoom = [](std::string id, std::string role, std::vector<std::string> tags, std::vector<RoomDoor> doors) -> CookedStamp
+    {
+        CookedStamp s;
+        s.meta.id = std::move(id);
+        s.meta.type = "dungeon_room";
+        s.meta.tags = std::move(tags);
+        s.meta.size = {5, 5, 5};
+        s.meta.anchor = {2, 1, 2};
+        RoomInfo r;
+        r.role = std::move(role);
+        r.doors = std::move(doors);
+        s.meta.room = std::move(r);
+        s.body.size = s.meta.size;
+        s.body.voxels.assign(5 * 5 * 5, Voxel::air());
+        return s;
+    };
+
+    // Portal theme tag parsing & validation
+    {
+        const std::string portalJson = R"({
+            "id": "desert_portal",
+            "type": "dungeon_entrance",
+            "size": [5, 5, 5],
+            "anchor": [2, 1, 2],
+            "zones": [
+                {"type": "dungeon_entry", "min": [1, 1, 1], "max": [3, 3, 3], "tag": "crypt", "theme_tags": ["desert"]}
+            ]
+        })";
+        auto parsed = parseStampMeta(portalJson);
+        REQUIRE_MESSAGE(parsed.meta.has_value(), parsed.error);
+        REQUIRE(parsed.meta->zones.size() == 1);
+        CHECK(parsed.meta->zones[0].themeTags == std::vector<std::string>{"desert"});
+        CHECK_FALSE(parsed.meta->zones[0].singleUse);
+    }
+
+    // Single-use on completion portal option parsing & validation
+    {
+        const std::string singleUseJson = R"({
+            "id": "single_use_portal",
+            "type": "dungeon_entrance",
+            "size": [5, 5, 5],
+            "anchor": [2, 1, 2],
+            "zones": [
+                {"type": "dungeon_entry", "min": [1, 1, 1], "max": [3, 3, 3], "tag": "crypt", "single_use": true}
+            ]
+        })";
+        auto parsed = parseStampMeta(singleUseJson);
+        REQUIRE_MESSAGE(parsed.meta.has_value(), parsed.error);
+        REQUIRE(parsed.meta->zones.size() == 1);
+        CHECK(parsed.meta->zones[0].singleUse);
+
+        const std::string badSingleUseJson = R"({
+            "id": "bad_portal",
+            "type": "dungeon_entrance",
+            "size": [5, 5, 5],
+            "anchor": [2, 1, 2],
+            "zones": [
+                {"type": "dungeon_entry", "min": [1, 1, 1], "max": [3, 3, 3], "tag": "crypt", "single_use": "yes"}
+            ]
+        })";
+        CHECK_FALSE(parseStampMeta(badSingleUseJson).meta.has_value());
+    }
+
+    // Door connector theme tag parsing & validation
+    {
+        const std::string roomJson = R"({
+            "id": "stone_to_cave",
+            "type": "dungeon_room",
+            "tags": ["stone"],
+            "size": [5, 5, 5],
+            "anchor": [2, 1, 2],
+            "room": {
+                "role": "corridor",
+                "doors": [
+                    {"pos": [2, 1, 0], "dir": "N", "theme_tags": ["cave"]},
+                    {"pos": [2, 1, 4], "dir": "S"}
+                ]
+            }
+        })";
+        auto parsed = parseStampMeta(roomJson);
+        REQUIRE_MESSAGE(parsed.meta.has_value(), parsed.error);
+        REQUIRE(parsed.meta->room.has_value());
+        REQUIRE(parsed.meta->room->doors.size() == 2);
+        CHECK(parsed.meta->room->doors[0].themeTags == std::vector<std::string>{"cave"});
+        CHECK(parsed.meta->room->doors[1].themeTags.empty());
+    }
+
+    // Use case 1: Desert portal only generates dungeons using desert-tagged rooms.
+    {
+        StampLibrary lib;
+        lib.add(makeRoom("ent_desert", "entrance", {"desert"}, {{{2, 1, 0}, Orientation::North, {}}}));
+        lib.add(makeRoom("ent_forest", "entrance", {"forest"}, {{{2, 1, 0}, Orientation::North, {}}}));
+        lib.add(makeRoom("cor_desert", "corridor", {"desert"}, {{{2, 1, 0}, Orientation::North, {}}, {{2, 1, 4}, Orientation::South, {}}}));
+        lib.add(makeRoom("cor_forest", "corridor", {"forest"}, {{{2, 1, 0}, Orientation::North, {}}, {{2, 1, 4}, Orientation::South, {}}}));
+        lib.add(makeRoom("boss_desert", "boss", {"desert"}, {{{2, 1, 4}, Orientation::South, {}}}));
+        lib.add(makeRoom("boss_forest", "boss", {"forest"}, {{{2, 1, 4}, Orientation::South, {}}}));
+
+        DungeonDef def;
+        def.id = "mixed";
+        def.roomsMin = 3;
+        def.roomsMax = 3;
+        def.treasureRooms = 0;
+        def.pool["entrance"] = {"ent_desert", "ent_forest"};
+        def.pool["corridor"] = {"cor_desert", "cor_forest"};
+        def.pool["boss"] = {"boss_desert", "boss_forest"};
+
+        for (u64 seed = 1; seed <= 10; ++seed)
+        {
+            std::string err;
+            auto layout = assembleDungeon(def, lib, seed, &err, {"desert"});
+            REQUIRE_MESSAGE(layout.has_value(), err);
+            CHECK(layout->themeTags == std::vector<std::string>{"desert"});
+            for (const auto& r : layout->rooms)
+                CHECK(r.stamp->meta.hasTag("desert"));
+        }
+
+        // No room matches "snow" -> fails cleanly.
+        CHECK_FALSE(assembleDungeon(def, lib, 1, nullptr, {"snow"}).has_value());
+    }
+
+    // Use case 2: Stone dungeon transitions through a "cave" connector to a rocky cave room,
+    // and subsequent untagged doors continue using the "cave" theme.
+    {
+        StampLibrary lib;
+        lib.add(makeRoom("stone_ent", "entrance", {"stone"}, {{{2, 1, 0}, Orientation::North, {"cave"}}}));
+        lib.add(makeRoom("stone_cor", "corridor", {"stone"}, {{{2, 1, 0}, Orientation::North, {}}, {{2, 1, 4}, Orientation::South, {}}}));
+        lib.add(makeRoom("cave_cor", "corridor", {"cave", "rocky"}, {{{2, 1, 4}, Orientation::South, {}}, {{2, 1, 0}, Orientation::North, {}}}));
+        lib.add(makeRoom("stone_boss", "boss", {"stone"}, {{{2, 1, 4}, Orientation::South, {}}}));
+        lib.add(makeRoom("cave_boss", "boss", {"cave", "rocky"}, {{{2, 1, 4}, Orientation::South, {}}}));
+
+        DungeonDef def;
+        def.id = "transition";
+        def.roomsMin = 3;
+        def.roomsMax = 3;
+        def.treasureRooms = 0;
+        def.pool["entrance"] = {"stone_ent"};
+        def.pool["corridor"] = {"stone_cor", "cave_cor"};
+        def.pool["boss"] = {"stone_boss", "cave_boss"};
+
+        std::string err;
+        auto layout = assembleDungeon(def, lib, 42, &err);
+        REQUIRE_MESSAGE(layout.has_value(), err);
+        REQUIRE(layout->rooms.size() == 3);
+        CHECK(layout->rooms[0].stamp->meta.id == "stone_ent");
+        CHECK(layout->rooms[1].stamp->meta.id == "cave_cor");
+        CHECK(layout->rooms[2].stamp->meta.id == "cave_boss");
+    }
+
+    // Target door constraint: a room whose attaching door requires "stone" only attaches to stone rooms.
+    {
+        StampLibrary lib;
+        lib.add(makeRoom("ent_wood", "entrance", {"wood"}, {{{2, 1, 0}, Orientation::North, {}}}));
+        lib.add(makeRoom("cor_needs_stone", "corridor", {"cave"}, {{{2, 1, 4}, Orientation::South, {"stone"}}, {{2, 1, 0}, Orientation::North, {}}}));
+        lib.add(makeRoom("boss_any", "boss", {}, {{{2, 1, 4}, Orientation::South, {}}}));
+
+        DungeonDef def;
+        def.id = "target_door";
+        def.roomsMin = 3;
+        def.roomsMax = 3;
+        def.treasureRooms = 0;
+        def.pool["entrance"] = {"ent_wood"};
+        def.pool["corridor"] = {"cor_needs_stone"};
+        def.pool["boss"] = {"boss_any"};
+
+        CHECK_FALSE(assembleDungeon(def, lib, 1).has_value());
+    }
+}
+
+TEST_CASE("dungeon: optional on_generate_script parses cleanly")
+{
+    std::vector<std::string> errors;
+    DungeonDatabase db;
+    db.parse(R"({
+        "dungeons": [
+            {
+                "id": "scripted",
+                "name": "Scripted Dungeon",
+                "level": 6,
+                "rooms": { "min": 5, "max": 7 },
+                "treasure_rooms": 0,
+                "pool": {},
+                "boss": "bone_warden",
+                "on_generate_script": "assets:/scripts/dungeons/crypt_gen.lua"
+            },
+            {
+                "id": "plain",
+                "name": "Plain Dungeon",
+                "level": 6,
+                "rooms": { "min": 5, "max": 7 },
+                "treasure_rooms": 0,
+                "pool": {},
+                "boss": "bone_warden"
+            }
+        ]
+    })", "scripted.json", errors);
+    REQUIRE(errors.empty());
+    REQUIRE(db.find("scripted"));
+    CHECK(db.find("scripted")->onGenerateScript == "assets:/scripts/dungeons/crypt_gen.lua");
+    REQUIRE(db.find("plain"));
+    CHECK(db.find("plain")->onGenerateScript.empty());
+}

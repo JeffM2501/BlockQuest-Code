@@ -1,5 +1,6 @@
 #pragma once
 #include "DiscordPresence.h"
+#include "StartupFlow.h"
 #include "audio/AudioDevice.h"
 #include "bq/audio/AudioEngine.h"
 #include "bq/vfx/ParticleSystem.h"
@@ -326,10 +327,21 @@ private:
     void companyCommand(const std::string& args); // "/company ..."
     void bindArtificerUi(); // Stage 11 (ui/ArtificerUi.cpp)
     void updateArtificerUi();
+    // Startup menus (ui/StartupUi.cpp): Login -> Server Select -> Character Select.
+    void initStartupState();
+    void refreshServerList();
+    void submitStartupLogin();
+    void selectStartupServer(int index);
+    void refreshCharacterList();
+    void createStartupCharacter();
+    void enterWorldFromStartup();
+    void bindStartupUi();
+    void updateStartupUi();
     void updateWorldMap(double t);
     void toggleWorldMap();
     bool worldMapEvent(const SDL_Event& ev, float density); // true: the map used it
     void drawWorldMapMarkers(ui::DrawList& out, const ui::Rect& r);
+    void updateQuestAreas(const glm::vec3& feet);
     const WorldGenerator* worldMapGenerator();
     void bindSocialUi();
     void updateSocialUi(const FrameView& view, double t);
@@ -498,6 +510,8 @@ private:
     bool m_quitRequested = false;
 
     // Online session state.
+    AppFlow m_flow = AppFlow::OfflinePreview;
+    StartupState m_startup;
     bool m_online = false;
     sim::Predictor m_predictor;
     sim::EntityInterpolator m_remotes;
@@ -725,6 +739,7 @@ private:
         // Its text box: invite a name (empty), or a note for this member ("note:Name"), or the message of the day ("motd").
         std::string companyEdit;
         std::string questSel;             // selected in the log
+        std::string trackedQuest;         // single quest tracked on the HUD tracker, minimap & world map
     } m_game;
 
     DiscordPresence m_discord;
@@ -849,6 +864,18 @@ private:
             std::string id;               // stamp id, or town type id for a town's square
         };
         std::vector<Place> places;        // POIs, town parts and town squares there (quest visits)
+        struct QuestArea
+        {
+            glm::vec2 at{0.0f};           // world x / z centre of the area
+            float radius = 24.0f;         // area radius in world metres
+            std::string label;            // quest name shown on the map
+            char mark = '!';              // '!' objective area, '?' turn-in area
+            bool turnIn = false;
+            bool exact = false;           // true for live NPCs or town squares
+        };
+        std::vector<QuestArea> questAreas;
+        std::string questAreasSig;        // rebuild when active quest state changes
+        glm::vec2 questAreasAt{1e9f, 1e9f};
         struct Pin
         {
             float x = 0.0f, z = 0.0f;

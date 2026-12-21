@@ -1,5 +1,6 @@
 #include "bq/worldgen/StampPlacer.h"
 
+#include "bq/core/Hash.h"
 #include "bq/world/VoxelShapes.h"
 #include "bq/worldgen/Noise.h"
 #include "bq/worldgen/TownPlanner.h"
@@ -64,6 +65,30 @@ float wrapYaw(float deg)
     float r = std::fmod(deg, 360.0f);
     if (r < 0.0f) r += 360.0f;
     return r;
+}
+
+u64 regionKey(i32 rx, i32 rz) { return (static_cast<u64>(static_cast<u32>(rx)) << 32) | static_cast<u32>(rz); }
+
+float centerDistance(const PlacedStamp& a, const PlacedStamp& b)
+{
+    const float ax = static_cast<float>(a.minX) + static_cast<float>(a.sizeX) * 0.5f;
+    const float az = static_cast<float>(a.minZ) + static_cast<float>(a.sizeZ) * 0.5f;
+    const float bx = static_cast<float>(b.minX) + static_cast<float>(b.sizeX) * 0.5f;
+    const float bz = static_cast<float>(b.minZ) + static_cast<float>(b.sizeZ) * 0.5f;
+    return std::hypot(ax - bx, az - bz);
+}
+
+float requiredDistance(const PlacedStamp& a, const PlacedStamp& b)
+{
+    if (!a.stamp || !b.stamp) return 0.0f;
+    const auto& pa = a.stamp->meta.placement;
+    const auto& pb = b.stamp->meta.placement;
+    float req = std::max(pa.minDistance, pb.minDistance);
+    for (const auto& [tag, d] : pa.minDistanceFromTags)
+        if (b.stamp->meta.hasTag(tag)) req = std::max(req, d);
+    for (const auto& [tag, d] : pb.minDistanceFromTags)
+        if (a.stamp->meta.hasTag(tag)) req = std::max(req, d);
+    return req;
 }
 
 } // namespace
@@ -131,7 +156,7 @@ std::vector<WorldZone> PlacedStamp::zones() const
     for (const auto& z : stamp->meta.zones)
     {
         const glm::ivec3 a = toWorld(z.min), b = toWorld(z.max);
-        out.push_back({z.type, glm::min(a, b), glm::max(a, b), z.tag});
+        out.push_back({z.type, glm::min(a, b), glm::max(a, b), z.tag, z.enabled, z.noAggro, z.nonAttackable, z.immobile, z.themeTags, z.singleUse});
     }
     return out;
 }
@@ -201,18 +226,223 @@ std::vector<WorldVfx> PlacedStamp::vfx() const
 }
 
 StampPlacer::StampPlacer(u64 seed, const TerrainShaper& shaper, const StampLibrary& library)
-    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library), m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2), m_towns(std::make_unique<TownPlanner>(seed, shaper, library, shaper.data().towns, shaper.data().params.towns, m_regionSize)) {}
+    : m_seed(gen::subSeed(seed, 0x57A3B)), m_shaper(shaper), m_library(library), m_regionSize(shaper.data().params.poiRegionSize), m_margin(library.maxReach() + 2), m_towns(std::make_unique<TownPlanner>(seed, shaper, library, shaper.data().towns, shaper.data().params.towns, m_regionSize))
+{
+    initConstraints();
+    placeUniqueStamps();
+}
 
 StampPlacer::~StampPlacer() = default;
 
+void StampPlacer::initConstraints()
+{
+    for (const auto& s : m_library.stamps())
+    {
+        if (!s.meta.isStandalonePoi()) continue;
+        const auto& p = s.meta.placement;
+        if (p.minDistance > 0.0f)
+        {
+            m_hasDistanceConstraints = true;
+            m_maxAnyMinDistance = std::max(m_maxAnyMinDistance, p.minDistance);
+        }
+        for (const auto& [tag, d] : p.minDistanceFromTags)
+        {
+            if (d <= 0.0f) continue;
+            m_hasDistanceConstraints = true;
+            auto& cur = m_maxIncomingTagDistance[tag];
+            cur = std::max(cur, d);
+        }
+    }
+}
+
+float StampPlacer::relevantCheckDistance(const CookedStamp& s) const
+{
+    float d = std::max(s.meta.placement.minDistance, m_maxAnyMinDistance);
+    for (const auto& [tag, req] : s.meta.placement.minDistanceFromTags) d = std::max(d, req);
+    for (const auto& tag : s.meta.tags)
+        if (auto it = m_maxIncomingTagDistance.find(tag); it != m_maxIncomingTagDistance.end()) d = std::max(d, it->second);
+    return d;
+}
+
+bool StampPlacer::hasHigherPriority(const PlacedStamp& a, const PlacedStamp& b) const
+{
+    const bool au = a.stamp && a.stamp->meta.placement.unique;
+    const bool bu = b.stamp && b.stamp->meta.placement.unique;
+    if (au != bu) return au;
+    const u64 pa = gen::mix64(gen::hashCoords(m_seed, a.regionX, a.regionZ) ^ 0xD157A4CEULL);
+    const u64 pb = gen::mix64(gen::hashCoords(m_seed, b.regionX, b.regionZ) ^ 0xD157A4CEULL);
+    if (pa != pb) return pa > pb;
+    if (a.regionZ != b.regionZ) return a.regionZ < b.regionZ;
+    return a.regionX < b.regionX;
+}
+
+std::optional<PlacedStamp> StampPlacer::tryPlaceStampInRegion(const CookedStamp& chosen, i32 rx, i32 rz, u64 h) const
+{
+    const auto& biomes = m_shaper.data().biomes;
+    auto allowedIn = [&](int biome)
+    {
+        const auto& list = chosen.meta.placement.biomes;
+        if (list.empty()) return true;
+        return std::find(list.begin(), list.end(), biomes[static_cast<size_t>(biome)].name) != list.end();
+    };
+    const i32 ox = rx * m_regionSize, oz = rz * m_regionSize;
+
+    PlacedStamp p;
+    p.stamp = &chosen;
+    p.regionX = rx;
+    p.regionZ = rz;
+    p.rotation = static_cast<int>(gen::mix64(h ^ 2u) & 3u);
+    p.sizeX = (p.rotation % 2 == 0) ? chosen.meta.size.x : chosen.meta.size.z;
+    p.sizeZ = (p.rotation % 2 == 0) ? chosen.meta.size.z : chosen.meta.size.x;
+
+    const i32 spanX = m_regionSize - 2 * m_margin - p.sizeX;
+    const i32 spanZ = m_regionSize - 2 * m_margin - p.sizeZ;
+    if (spanX <= 0 || spanZ <= 0) return std::nullopt;
+
+    for (u64 attempt = 0; attempt < 8; ++attempt)
+    {
+        const u64 hc = gen::mix64(h ^ (16u + attempt));
+        p.minX = ox + m_margin + static_cast<i32>(hc % static_cast<u64>(spanX));
+        p.minZ = oz + m_margin + static_cast<i32>((hc >> 32) % static_cast<u64>(spanZ));
+
+        const int biome = m_shaper.biomeAt(static_cast<float>(p.minX + p.sizeX / 2), static_cast<float>(p.minZ + p.sizeZ / 2));
+        if (!allowedIn(biome)) continue;
+
+        // Sample the natural terrain over the footprint (every other cell plus the far edges).
+        float lo = 1e30f, hi = -1e30f, sum = 0.0f;
+        int count = 0;
+        auto sampleAt = [&](i32 x, i32 z)
+        {
+            const float v = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
+            lo = std::min(lo, v);
+            hi = std::max(hi, v);
+            sum += v;
+            ++count;
+        };
+        for (i32 z = 0; z < p.sizeZ; z += 2)
+            for (i32 x = 0; x < p.sizeX; x += 2) sampleAt(p.minX + x, p.minZ + z);
+        sampleAt(p.minX + p.sizeX - 1, p.minZ + p.sizeZ - 1);
+        if (hi - lo > static_cast<float>(chosen.meta.placement.maxSlope)) continue;
+
+        p.groundY = static_cast<i32>(std::floor(sum / static_cast<float>(count) + 0.5f));
+        const i32 bottom = p.baseY() - chosen.meta.blend.foundationDepth;
+        const i32 top = p.baseY() + chosen.meta.size.y;
+        if (bottom < kWorldMinY + 2 || top >= kWorldMaxY - 1) continue;
+        return p;
+    }
+    return std::nullopt;
+}
+
+void StampPlacer::placeUniqueStamps()
+{
+    std::vector<const CookedStamp*> uniques;
+    for (const auto& s : m_library.stamps())
+        if (s.meta.isStandalonePoi() && s.meta.placement.unique) uniques.push_back(&s);
+    if (uniques.empty()) return;
+    std::sort(uniques.begin(), uniques.end(), [](const CookedStamp* a, const CookedStamp* b)
+    { return a->meta.id < b->meta.id; });
+
+    constexpr i32 kMaxSearchRadius = 32;
+    for (const CookedStamp* s : uniques)
+    {
+        const u64 sid = gen::mix64(m_seed ^ fnv1a64(s->meta.id));
+        const i32 startRx = static_cast<i32>(sid % 9u) - 4;
+        const i32 startRz = static_cast<i32>((sid >> 16) % 9u) - 4;
+
+        bool placed = false;
+        for (i32 ring = 0; ring <= kMaxSearchRadius && !placed; ++ring)
+        {
+            for (i32 dz = -ring; dz <= ring && !placed; ++dz)
+            {
+                for (i32 dx = -ring; dx <= ring && !placed; ++dx)
+                {
+                    if (ring > 0 && std::abs(dx) != ring && std::abs(dz) != ring) continue;
+                    const i32 rx = startRx + dx, rz = startRz + dz;
+                    const u64 key = regionKey(rx, rz);
+                    if (m_uniqueByRegion.contains(key)) continue;
+                    if (m_towns->coversPoiRegion(rx, rz)) continue;
+                    const u64 h = gen::mix64(sid ^ gen::hashCoords(m_seed, rx, rz));
+                    auto cand = tryPlaceStampInRegion(*s, rx, rz, h);
+                    if (!cand) continue;
+                    bool ok = true;
+                    for (const auto& existing : m_uniquePlacements)
+                    {
+                        const float req = requiredDistance(*cand, existing);
+                        if (req > 0.0f && centerDistance(*cand, existing) < req)
+                        {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if (!ok) continue;
+                    m_uniquePlacements.push_back(*cand);
+                    m_uniqueByRegion.emplace(key, *cand);
+                    placed = true;
+                }
+            }
+        }
+    }
+}
+
+std::optional<PlacedStamp> StampPlacer::rawPlacement(i32 rx, i32 rz) const
+{
+    const u64 key = regionKey(rx, rz);
+    if (auto it = m_uniqueByRegion.find(key); it != m_uniqueByRegion.end()) return it->second;
+    if (!m_hasDistanceConstraints) return compute(rx, rz);
+    {
+        std::lock_guard lock(m_mutex);
+        if (auto it = m_rawCache.find(key); it != m_rawCache.end()) return it->second;
+    }
+    auto result = compute(rx, rz);
+    std::lock_guard lock(m_mutex);
+    if (m_rawCache.size() > 8192) m_rawCache.clear();
+    m_rawCache.emplace(key, result);
+    return result;
+}
+
+std::optional<PlacedStamp> StampPlacer::resolve(i32 rx, i32 rz) const
+{
+    auto cand = rawPlacement(rx, rz);
+    if (!cand) return std::nullopt;
+    if (cand->stamp && cand->stamp->meta.placement.unique) return cand;
+
+    const float checkDist = cand->stamp ? relevantCheckDistance(*cand->stamp) : 0.0f;
+    if (checkDist <= 0.0f) return cand;
+
+    for (const auto& u : m_uniquePlacements)
+    {
+        const float req = requiredDistance(*cand, u);
+        if (req > 0.0f && centerDistance(*cand, u) < req) return std::nullopt;
+    }
+
+    const i32 regionRange = static_cast<i32>(std::ceil(checkDist / static_cast<float>(m_regionSize))) + 1;
+    for (i32 nrz = rz - regionRange; nrz <= rz + regionRange; ++nrz)
+    {
+        for (i32 nrx = rx - regionRange; nrx <= rx + regionRange; ++nrx)
+        {
+            if (nrx == rx && nrz == rz) continue;
+            if (m_uniqueByRegion.contains(regionKey(nrx, nrz))) continue;
+            auto other = rawPlacement(nrx, nrz);
+            if (!other) continue;
+            const float req = requiredDistance(*cand, *other);
+            if (req <= 0.0f || centerDistance(*cand, *other) >= req) continue;
+            if (!hasHigherPriority(*other, *cand)) continue;
+            if (auto resolved = placementInRegion(nrx, nrz); resolved && centerDistance(*cand, *resolved) < requiredDistance(*cand, *resolved))
+                return std::nullopt;
+        }
+    }
+    return cand;
+}
+
 std::optional<PlacedStamp> StampPlacer::placementInRegion(i32 rx, i32 rz) const
 {
-    const u64 key = (static_cast<u64>(static_cast<u32>(rx)) << 32) | static_cast<u32>(rz);
+    const u64 key = regionKey(rx, rz);
+    if (auto it = m_uniqueByRegion.find(key); it != m_uniqueByRegion.end()) return it->second;
     {
         std::lock_guard lock(m_mutex);
         if (auto it = m_cache.find(key); it != m_cache.end()) return it->second;
     }
-    auto result = compute(rx, rz); // computed outside the lock; identical if two threads race
+    auto result = m_hasDistanceConstraints ? resolve(rx, rz) : compute(rx, rz); // computed outside the lock; identical if two threads race
     std::lock_guard lock(m_mutex);
     if (m_cache.size() > 8192) m_cache.clear();
     m_cache.emplace(key, result);
@@ -390,6 +620,7 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
     auto allowedIn = [&](const CookedStamp& s, int biome)
     {
         if (!s.meta.isStandalonePoi()) return false; // dungeon rooms and town parts only appear in their layouts
+        if (s.meta.placement.unique) return false;   // unique stamps are placed once by placeUniqueStamps()
         const auto& list = s.meta.placement.biomes;
         if (list.empty()) return true;
         return std::find(list.begin(), list.end(), biomes[static_cast<size_t>(biome)].name) != list.end();
@@ -411,51 +642,7 @@ std::optional<PlacedStamp> StampPlacer::compute(i32 rx, i32 rz) const
         if (pick < 0.0f) break;
     }
     if (!chosen) return std::nullopt;
-
-    PlacedStamp p;
-    p.stamp = chosen;
-    p.regionX = rx;
-    p.regionZ = rz;
-    p.rotation = static_cast<int>(gen::mix64(h ^ 2u) & 3u);
-    p.sizeX = (p.rotation % 2 == 0) ? chosen->meta.size.x : chosen->meta.size.z;
-    p.sizeZ = (p.rotation % 2 == 0) ? chosen->meta.size.z : chosen->meta.size.x;
-
-    const i32 spanX = m_regionSize - 2 * m_margin - p.sizeX;
-    const i32 spanZ = m_regionSize - 2 * m_margin - p.sizeZ;
-    if (spanX <= 0 || spanZ <= 0) return std::nullopt;
-
-    for (u64 attempt = 0; attempt < 8; ++attempt)
-    {
-        const u64 hc = gen::mix64(h ^ (16u + attempt));
-        p.minX = ox + m_margin + static_cast<i32>(hc % static_cast<u64>(spanX));
-        p.minZ = oz + m_margin + static_cast<i32>((hc >> 32) % static_cast<u64>(spanZ));
-
-        const int biome = m_shaper.biomeAt(static_cast<float>(p.minX + p.sizeX / 2), static_cast<float>(p.minZ + p.sizeZ / 2));
-        if (!allowedIn(*chosen, biome)) continue;
-
-        // Sample the natural terrain over the footprint (every other cell plus the far edges).
-        float lo = 1e30f, hi = -1e30f, sum = 0.0f;
-        int count = 0;
-        auto sampleAt = [&](i32 x, i32 z)
-        {
-            const float v = m_shaper.naturalHeight(static_cast<float>(x), static_cast<float>(z));
-            lo = std::min(lo, v);
-            hi = std::max(hi, v);
-            sum += v;
-            ++count;
-        };
-        for (i32 z = 0; z < p.sizeZ; z += 2)
-            for (i32 x = 0; x < p.sizeX; x += 2) sampleAt(p.minX + x, p.minZ + z);
-        sampleAt(p.minX + p.sizeX - 1, p.minZ + p.sizeZ - 1);
-        if (hi - lo > static_cast<float>(chosen->meta.placement.maxSlope)) continue;
-
-        p.groundY = static_cast<i32>(std::floor(sum / static_cast<float>(count) + 0.5f));
-        const i32 bottom = p.baseY() - chosen->meta.blend.foundationDepth;
-        const i32 top = p.baseY() + chosen->meta.size.y;
-        if (bottom < kWorldMinY + 2 || top >= kWorldMaxY - 1) continue;
-        return p;
-    }
-    return std::nullopt;
+    return tryPlaceStampInRegion(*chosen, rx, rz, h);
 }
 
 } // namespace bq

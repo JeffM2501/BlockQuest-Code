@@ -24,6 +24,12 @@ TEST_CASE("v7 dungeon messages round-trip and reject garbage")
     CHECK(back->seed == 0x1122334455667788ull);
     CHECK(back->spawn.z == doctest::Approx(-3.5f));
     CHECK(back->name == "The Sunken Crypt");
+    CHECK(back->themeTags.empty());
+    rc.themeTags = {"desert", "cave"};
+    auto backThemed = decodeRealmChange(encode(rc));
+    REQUIRE(backThemed);
+    CHECK(backThemed->themeTags == std::vector<std::string>{"desert", "cave"});
+    rc.themeTags.clear();
     // A dungeon needs an id; the overworld has none.
     rc.dungeonId.clear();
     CHECK_FALSE(decodeRealmChange(encode(rc)));

@@ -48,6 +48,7 @@ void DungeonDatabase::parse(std::string_view text, const std::string& sourceName
             for (const auto& r : d.value("heroic_rewards", json::array())) def.heroicRewards.push_back(r.get<std::string>());
             def.boss = d.value("boss", std::string());
             def.script = d.value("script", std::string());
+            def.onGenerateScript = d.value("on_generate_script", std::string());
             if (def.roomsMin < 3 || def.roomsMax < def.roomsMin || def.roomsMax > 24 || def.treasureRooms < 0 || def.treasureRooms > def.roomsMin - 3 ||
                 def.maxPlayers < 1 || def.maxPlayers > 16)
             {
@@ -151,6 +152,14 @@ bool overlaps(const DungeonRoom& a, const glm::ivec3& mn, const glm::ivec3& mx)
     return a.min.x < mx.x && mn.x < a.max.x && a.min.y < mx.y && mn.y < a.max.y && a.min.z < mx.z && mn.z < a.max.z;
 }
 
+bool matchesAnyTag(const std::vector<std::string>& tags, const std::vector<std::string>& required)
+{
+    if (required.empty()) return true;
+    for (const auto& req : required)
+        if (std::find(tags.begin(), tags.end(), req) != tags.end()) return true;
+    return false;
+}
+
 // Place `stamp` so that its door `doorIndex` sits on world cell `target` facing `facing`.
 std::optional<DungeonRoom> placeRoom(const CookedStamp& stamp, size_t doorIndex, const glm::ivec3& target, Orientation facing)
 {
@@ -173,13 +182,14 @@ std::optional<DungeonRoom> placeRoom(const CookedStamp& stamp, size_t doorIndex,
     p.groundY = target.y - d.pos.y + stamp.meta.anchor.y;
     r.min = {p.minX, p.baseY(), p.minZ};
     r.max = {p.minX + p.sizeX, p.baseY() + stamp.meta.size.y, p.minZ + p.sizeZ};
-    for (const auto& rd : stamp.meta.room->doors) r.doors.push_back({p.toWorld(rd.pos), rotateCW(rd.dir, rotation), false});
+    for (const auto& rd : stamp.meta.room->doors) r.doors.push_back({p.toWorld(rd.pos), rotateCW(rd.dir, rotation), false, rd.themeTags});
     r.entryDoor = static_cast<int>(doorIndex);
     if (r.min.y < kDungeonRockMin + 2 || r.max.y > kDungeonRockMax - 2) return std::nullopt;
     return r;
 }
 
-std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibrary& stamps, u64 seed, int attempt)
+std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibrary& stamps, u64 seed, int attempt,
+    const std::vector<std::string>& themeTags)
 {
     Rng rng{fnv1a64(def.id) ^ (seed * 0x9E3779B97F4A7C15ull) ^ (static_cast<u64>(attempt) << 48)};
     auto poolOf = [&](const std::string& role)
@@ -192,10 +202,13 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
     };
     DungeonLayout L;
     L.seed = seed;
+    L.themeTags = themeTags;
 
     // Entrance at the origin, unrotated.
     {
-        const auto entrances = poolOf("entrance");
+        std::vector<const CookedStamp*> entrances;
+        for (const CookedStamp* s : poolOf("entrance"))
+            if (matchesAnyTag(s->meta.tags, themeTags)) entrances.push_back(s);
         if (entrances.empty()) return std::nullopt;
         const CookedStamp& s = *entrances[static_cast<size_t>(rng.next() % entrances.size())];
         DungeonRoom r;
@@ -209,7 +222,8 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
         r.placed.groundY = s.meta.anchor.y;
         r.min = {r.placed.minX, r.placed.baseY(), r.placed.minZ};
         r.max = {r.placed.minX + r.placed.sizeX, r.placed.baseY() + s.meta.size.y, r.placed.minZ + r.placed.sizeZ};
-        for (const auto& rd : s.meta.room->doors) r.doors.push_back({r.placed.toWorld(rd.pos), rd.dir, false});
+        r.activeThemes = themeTags;
+        for (const auto& rd : s.meta.room->doors) r.doors.push_back({r.placed.toWorld(rd.pos), rd.dir, false, rd.themeTags});
         L.rooms.push_back(std::move(r));
     }
 
@@ -228,15 +242,20 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
         for (int di : freeDoors)
         {
             const DungeonRoom::Door door = L.rooms[static_cast<size_t>(from)].doors[static_cast<size_t>(di)];
+            const std::vector<std::string> required = !door.themeTags.empty() ? door.themeTags : L.rooms[static_cast<size_t>(from)].activeThemes;
+            const std::vector<std::string>& fromTags = L.rooms[static_cast<size_t>(from)].stamp->meta.tags;
             const glm::ivec3 target = door.cell + dirVec(door.dir);
             const Orientation facing = rotateCW(door.dir, 2);
             for (const CookedStamp* s : candidates)
             {
+                if (!matchesAnyTag(s->meta.tags, required)) continue;
                 std::vector<size_t> doorOrder(s->meta.room->doors.size());
                 for (size_t i = 0; i < doorOrder.size(); ++i) doorOrder[i] = i;
                 rng.shuffle(doorOrder);
                 for (size_t sd : doorOrder)
                 {
+                    const RoomDoor& targetDoor = s->meta.room->doors[sd];
+                    if (!matchesAnyTag(fromTags, targetDoor.themeTags)) continue;
                     auto r = placeRoom(*s, sd, target, facing);
                     if (!r) continue;
                     bool clear = true;
@@ -245,6 +264,7 @@ std::optional<DungeonLayout> tryAssemble(const DungeonDef& def, const StampLibra
                     r->doors[sd].used = true;
                     r->parent = from;
                     r->depth = L.rooms[static_cast<size_t>(from)].depth + 1;
+                    r->activeThemes = required;
                     L.rooms[static_cast<size_t>(from)].doors[static_cast<size_t>(di)].used = true;
                     L.rooms.push_back(std::move(*r));
                     return static_cast<int>(L.rooms.size()) - 1;
@@ -314,10 +334,11 @@ int DungeonLayout::roomAt(const glm::vec3& feet) const
     return -1;
 }
 
-std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error)
+std::optional<DungeonLayout> assembleDungeon(const DungeonDef& def, const StampLibrary& stamps, u64 seed, std::string* error,
+    const std::vector<std::string>& themeTags)
 {
     for (int attempt = 0; attempt < 16; ++attempt)
-        if (auto L = tryAssemble(def, stamps, seed, attempt))
+        if (auto L = tryAssemble(def, stamps, seed, attempt, themeTags))
         {
             L->attempts = attempt + 1;
             return L;
