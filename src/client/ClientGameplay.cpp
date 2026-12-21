@@ -392,6 +392,20 @@ void ClientApp::setBarSlot(int slot, BarKind kind, const std::string& id)
     sendAction(net::ActionKind::SetBarSlot, {slot}, {nameOf(kind), kind == BarKind::Empty ? std::string() : id});
 }
 
+std::vector<std::string> ClientApp::mountLines(const StackItemDef& d) const
+{
+    std::vector<std::string> out;
+    const StatusDef* s = d.mount ? m_content.combat.status(d.mount->status) : nullptr;
+    if (!s) return out;
+    const auto it = s->percent.find("move_speed");
+    const int pct = it == s->percent.end() ? 0 : static_cast<int>(std::lround(it->second * 100.0));
+    out.push_back(std::format("  Mount: {} ({}% faster)", s->name, pct));
+    if (d.mount->level > 1) out.push_back(std::format("  Requires level {}", d.mount->level));
+    out.push_back(std::format("  {:.0f} s to summon, out of combat. Being hit, attacking, swimming or a dungeon gets you off", d.mount->castTime));
+    out.push_back("  Double click to ride (again to get off), or put it on the action bar");
+    return out;
+}
+
 std::vector<std::string> ClientApp::consumableLines(const StackItemDef& d, const std::string& variant) const
 {
     std::vector<std::string> out;
@@ -440,6 +454,15 @@ void ClientApp::useBarSlot(int slot, int key)
     {
         const StackItemDef* d = m_content.items.item(s.id);
         if (!d) return;
+        if (d->mount) // Stage 15: a Bridle: ride, or get off
+        {
+            int at = -1;
+            for (int i = 0; i < kInventorySlots && at < 0; ++i)
+                if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(i)); st && st->item == s.id) at = i;
+            if (at < 0) toast("You don't have " + d->name, true);
+            else sendAction(net::ActionKind::UseItem, {at});
+            return;
+        }
         if (d->consumable) // Stage 9: use one (the smallest stack, so partial stacks go first; plain before add-in variants)
         {
             int best = -1;
@@ -549,6 +572,8 @@ std::vector<std::string> ClientApp::describeSlot(const SlotContent& c)
                 for (auto& line : consumableLines(*d, s->variant)) out.push_back(std::move(line));
                 out.push_back("  Double click to use, or put it on the action bar");
             }
+            if (d->mount) // Stage 15
+                for (auto& line : mountLines(*d)) out.push_back(std::move(line));
         }
     }
     else if (const auto* g = std::get_if<GearInstance>(&c))

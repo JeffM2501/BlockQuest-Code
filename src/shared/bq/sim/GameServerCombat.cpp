@@ -345,6 +345,13 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
             if (!dst) return r;
         }
     if (src && srcId != dstId && r.amount > 0.0) worldBossContact(srcId, dstId, false); // Stage 15: world boss credit
+    if (srcId != dstId && r.amount > 0.0 && !spec.fromStatus) // Stage 15: a blow knocks a rider off, and a rider who attacks gets off
+    {
+        dismountEntity(dstId, "You were knocked from your mount");
+        if (srcId) dismountEntity(srcId, nullptr);
+        dst = combatantOf(dstId);
+        if (!dst) return r;
+    }
     if (dstCreature && srcId)
     {
         dstCreature->threat[srcId] += std::max(1.0, r.amount) * spec.threat;

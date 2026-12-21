@@ -152,6 +152,10 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     content.blockRegistry = BlockRegistry(content.blocks);
     if (!content.items.load(vfs, &content.blockRegistry, &err)) return fail(err);
     if (!content.combat.load(vfs, &content.items, &err)) return fail(err);
+    for (const StackItemDef& i : content.items.items()) // Stage 15: a Bridle's status is a mount
+        if (i.mount)
+            if (const StatusDef* s = content.combat.status(i.mount->status); !s || !s->mount)
+                return fail("item '" + i.id + "': mount status '" + i.mount->status + "' is not a status with a mount look");
     for (const StackItemDef& i : content.items.items()) // Stage 9: what a consumable does must exist
         if (i.consumable)
         {

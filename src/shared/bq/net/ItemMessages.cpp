@@ -532,6 +532,7 @@ Packet encode(const EntityAppearance& m)
         w.u32v(l.offHand);
     }
     w.str(m.tag.substr(0, 4));
+    w.u32v(m.mount);
     return p;
 }
 
@@ -597,6 +598,7 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
         m.look = l;
     }
     m.tag = r->str();
+    m.mount = r->u32v();
     if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4) return std::nullopt;
     return m;
 }

@@ -148,7 +148,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 
 **Versions:**
 - **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box (milestone 6). **v25:**
-  raids, ready checks and markers (milestone 7). Later milestones take the next versions.
+  raids, ready checks and markers (milestone 7). **v26:** mounts (milestone 9). Later milestones
+  take the next versions.
 - **Schema:**
   - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
   - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
@@ -166,7 +167,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | done |
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | done |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | done |
-| 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
+| 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | done |
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
 | 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v19) | planned |
 | 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | planned |
@@ -463,6 +464,38 @@ The rules are in [COMBAT.md](../COMBAT.md#world-bosses).
   its health to 0.52; a healer is credited but not a fighter; the kill gives three rolls, a full
   bag's by mail; its timer restarts; the frame goes; and a second rise resets at full health when
   everyone leaves.
+
+## Milestone 9: Mounts
+
+The rules are in [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#mounts).
+
+**Code:**
+- **Data:** the `mount` item category and a Bridle's `mount` block (`MountItemDef`); a status's
+  `mount` look (`MountLook`); four Bridles, their riding statuses, the Stablemaster, the stables,
+  the Frost Wight's Heroic drop and the Artificer's Friendly reward.
+- **Protocol v26:** `EntityAppearance.mount`.
+- **Server (`GameServerMount.cpp`):** summoning through the consumable cast, getting off (a
+  Bridle, a blow, an attack or cast, water, another realm, death), no climbing or gathering, the
+  `mounts` gold sink and the level to buy.
+- **Client:** the mount drawn under the rider and the rider seated; no climbing in prediction;
+  Bridles on the action bar, Ride in the bag's menu, and their tooltips.
+
+**Changed from the plan:**
+- **Riding is a status,** so its speed is a `move_speed` percent and it shows with your buffs.
+- **Attacking gets you off** and the attack goes ahead, rather than being refused.
+- **The stables** are a stand-in (the horse ranch with the Stablemaster at its gate) in walled
+  towns, cities and desert towns. Mountain holds and snow villages have none.
+- **The prices against gold at 10 and 20** aren't checked: nothing measures a character's gold by
+  level yet. Milestone 13's balance runs can. The prices stay 800 and 4 000.
+- **A sitting clip** stands in for the riding clip; the rider's legs don't move.
+
+**Tests (`test_mounts`):**
+- **Data:** four Bridles and their speeds, the Warhorse's level, the Stablemaster's prices, the
+  stables' anchor, the Heroic drop, the Artificer's reward, and the v26 round trip.
+- **Live (port 27369):** the Warhorse is refused at level 1; a Riding Horse costs 800, sunk as
+  `mounts`; summoning takes 2 s, then +60% speed and both players see the mount; no gathering;
+  using it again gets off; an attack gets you off and you can't summon in combat; a blow knocks
+  another rider off.
 
 ## Art for the art agent
 

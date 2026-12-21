@@ -275,6 +275,7 @@ struct EntityAppearance
     std::vector<AppearanceSlot> slots;
     std::optional<model::CharacterLook> look; // v14: player layered face/hair/accessory look
     std::string tag; // Stage 12: a player's company tag ("" = none, <= 4), shown before the name on nameplates
+    u32 mount = 0;   // v26 (Stage 15): the riding status's id hash, 0 = on foot (docs/ITEMS_AND_CRAFTING.md#mounts)
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };
 

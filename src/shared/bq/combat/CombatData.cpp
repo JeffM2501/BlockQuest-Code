@@ -251,6 +251,20 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.taunt = s.value("taunt", false);
             d.invulnerable = s.value("invulnerable", false);
             d.hidden = s.value("hidden", false);
+            if (auto mj = s.find("mount"); mj != s.end() && mj->is_object()) // Stage 15
+            {
+                MountLook m;
+                m.model = mj->value("model", m.model);
+                m.color = color(*mj, "color", m.color);
+                m.saddle = mj->value("saddle", m.saddle);
+                m.scale = mj->value("scale", m.scale);
+                if (d.harmful || m.model.empty() || m.saddle < 0.2f || m.saddle > 4.0f || m.scale < 0.2f || m.scale > 5.0f)
+                {
+                    err("status " + d.id + ": a mount is not harmful, names a model, saddle 0.2..4, scale 0.2..5");
+                    continue;
+                }
+                d.mount = std::move(m);
+            }
             if (d.hidden && d.harmful)
             {
                 err("status " + d.id + ": hidden must not be harmful");
@@ -261,7 +275,8 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
             d.reflect = std::clamp(s.value("reflect", 0.0), 0.0, 2.0);
             d.color = color(s, "color", d.color);
             d.script = s.value("script", std::string());
-            if (d.duration <= 0.0 || d.duration > 600.0)
+            if (d.mount) d.duration = kMountStatusSeconds; // Stage 15: riding lasts until you get off
+            else if (d.duration <= 0.0 || d.duration > 600.0)
             {
                 err("status " + d.id + ": duration must be 0..600 s");
                 continue;

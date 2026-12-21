@@ -90,10 +90,10 @@ void ClientApp::pollModels(double now)
     BQ_LOG_INFO("model", "hot reload: {} file(s) changed ({})", changed.size(), changed.front());
 }
 
-ClientApp::EntityAnim* ClientApp::entityAnim(net::NetId id, const std::string& modelId, const std::vector<std::string>& clips)
+ClientApp::EntityAnim* ClientApp::entityAnim(u32 key, const std::string& modelId, const std::vector<std::string>& clips)
 {
     if (!m_useModels || !m_models || modelId.empty()) return nullptr;
-    EntityAnim& ea = m_entityAnims[id];
+    EntityAnim& ea = m_entityAnims[key];
     if (ea.generation != m_models->generation() || ea.modelId != modelId)
     {
         const model::Model* m = m_models->model(modelId);
@@ -105,8 +105,16 @@ ClientApp::EntityAnim* ClientApp::entityAnim(net::NetId id, const std::string& m
     return ea.anim.model() ? &ea : nullptr;
 }
 
+const MountLook* ClientApp::mountLookOf(net::NetId id) const
+{
+    const auto it = m_game.appearances.find(id);
+    if (it == m_game.appearances.end() || !it->second.mount) return nullptr;
+    const StatusDef* s = m_content.combat.statusByHash(it->second.mount);
+    return s && s->mount ? &*s->mount : nullptr;
+}
+
 void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-    bool climbing, u8 climbDir)
+    bool climbing, u8 climbDir, bool seated)
 {
     const float dt = ea.lastTime < 0.0 ? 0.0f : static_cast<float>(std::clamp(now - ea.lastTime, 0.0, 0.25));
     // Detect corner turns while climbing before updating climbSide so we still know the approach side.
@@ -175,8 +183,9 @@ void ClientApp::animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 
         ea.anim.hit();
     }
     model::AvatarInput in;
-    in.speed = ea.speed;
-    in.airborne = onGround >= 0 ? onGround == 0 : std::abs(ea.climb) > 2.5f;
+    in.speed = seated ? 0.0f : ea.speed;
+    in.airborne = seated ? false : onGround >= 0 ? onGround == 0 :
+                                                   std::abs(ea.climb) > 2.5f;
     in.state = state;
     in.windup = windup;
     in.climbing = climbing;
@@ -396,6 +405,19 @@ void ClientApp::animateCraft(std::string_view clipName)
     const model::Clip* clip = set->find(clipName);
     if (!clip) clip = set->find("interact");
     if (clip) it->second.anim.action(model::ClipRole::Cast, 0.0f, clip);
+}
+
+void ClientApp::seatRider(EntityAnim& ea, bool riding)
+{
+    const model::Clip* clip = nullptr;
+    if (riding && m_models)
+        if (const model::ClipSet* set = m_models->clips(ea.modelId))
+        {
+            clip = set->find("riding_loop");
+            if (!clip) clip = set->find("sitting_idle_loop");
+        }
+    if (riding || ea.seated) ea.anim.setLoopAction(clip);
+    ea.seated = riding;
 }
 
 void ClientApp::updateSelfGatherAnim(EntityAnim& ea)

@@ -109,6 +109,50 @@ gear loads whole, and tooltips and slots show nothing about it.
 shows the percentage, or "Broken". Durability travels in the slot encoding (protocol v16) and is
 saved in `inventory.durability` (schema v5).
 
+### Mounts
+
+Stage 15 milestone 9 (`GameServerMount.cpp`). A mount is a **Bridle**: an item in the `mount`
+category whose `mount` block names a riding status. Using it from the bag or the action bar
+summons the mount; using any Bridle while riding gets off at once. The Bridle is kept.
+
+```json
+{ "id": "bridle_warhorse", "name": "Warhorse Bridle", "category": "mount", "max_stack": 1, "value": 1000,
+  "mount": { "status": "warhorse", "level": 20 } }
+```
+
+The riding status (`assets/data/statuses/statuses.json`) carries the speed and the look. It isn't
+harmful and lasts until you get off (any `duration` is ignored):
+
+```json
+{ "id": "warhorse", "name": "Warhorse", "harmful": false, "percent": { "move_speed": 1.0 },
+  "mount": { "model": "horse", "color": "#3A2A22", "saddle": 1.05, "scale": 1.1 } }
+```
+
+- **Summoning:** `cast_time` seconds (2) standing still, out of combat, on foot in the overworld,
+  not swimming or climbing, at the Bridle's `level`. Moving or being hit interrupts it, as with
+  consumables.
+- **Riding:** `move_speed` goes up by the status's percent. You can't climb (the movement code
+  stops it on both sides) or gather.
+- **Getting off:** using a Bridle; being hit; attacking or casting anything; swimming; entering a
+  dungeon or any realm but the overworld; dying.
+- **Seen by others:** `EntityAppearance.mount` (protocol v26) is the riding status's id hash. The
+  client draws its `model` under the rider in its `color`, at `scale`, and seats the rider
+  `saddle × scale` metres up, playing `riding_loop` (until the art agent makes it,
+  `sitting_idle_loop`). The rider's legs don't walk.
+- **The checks:** a Bridle names a status with a `mount` look; a `mount` look is never harmful.
+
+| Bridle | Speed | Level | Where from |
+|---|---|---|---|
+| Riding Horse | +60% | 1 | the Stablemaster, 800 gold |
+| Warhorse | +100% | 20 | the Stablemaster, 4 000 gold (level 20 to buy) |
+| Frost Charger | +100% | 20 | the Frozen Barrow's Heroic, about 1 in 10 (`frost_wight_heroic_mount`) |
+| Clockwork Strider | +80% | 10 | the Artificer at Friendly, 2 500 gold, one in stock |
+
+**The Stablemaster** stands at the gate of the **stables** (`stamps/towns/stables`, a stand-in
+copied from the horse ranch until the art agent's part comes), in the south-east quarter of every
+walled town, city and desert town. Bridles bought from a store sink their gold as `mounts`
+([SOCIAL.md](SOCIAL.md#gold-in-and-out)). He buys Bridles back at 30% of their value.
+
 ## Instances
 
 | Kind | In a slot | Notes |

@@ -353,6 +353,7 @@ public:
         double maxHealth = 0.0, baseHealth = 0.0;
     };
     WorldBossInfo worldBossInfo(const std::string& creature) const;
+    const StatusDef* mountOf(net::NetId player) const; // Stage 15: the riding status, or null on foot
     void debugRiseWorldBoss(const std::string& creature, double inSeconds); // schedules its rise (tests, Dev)
     void debugHit(net::NetId src, net::NetId dst, double power, bool heal = false); // a plain blow or heal (tests)
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
@@ -1126,6 +1127,13 @@ private:
     void onWorldBossKilled(const CreatureDef& def, Creature& cr, const glm::vec3& at, u32 realmId);
     void worldBossContact(net::NetId src, net::NetId dst, bool heal);
     void announce(const std::string& text); // a system line to everyone online
+    // Stage 15 mounts (GameServerMount.cpp; docs/ITEMS_AND_CRAFTING.md#mounts).
+    std::string mountBlocker(const Player& p, const StackItemDef& d) const;
+    std::optional<net::ActionResult> useMount(Player& p, const net::PlayerAction& a);
+    std::string finishMount(Player& p, const StackItemDef& d);
+    void dismount(Player& p, const char* why);
+    void dismountEntity(net::NetId id, const char* why);
+    void tickMounts();
     bool nearTown(float x, float z, float margin) const;
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);

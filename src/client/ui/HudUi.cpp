@@ -89,9 +89,9 @@ void ClientApp::bindHud()
                     {
                         const auto* st = std::get_if<ItemStack>(&m_game.inv.at(std::stoi(what)));
                         const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
-                        if (d && d->consumable) setBarSlot(i, BarKind::Item, d->id);
+                        if (d && (d->consumable || d->mount)) setBarSlot(i, BarKind::Item, d->id);
                         else if (d && d->category == ItemCategory::Prop) toast("Place stations from the crafting menu on the right (B)", true);
-                        else toast("Only consumables go on the action bar", true);
+                        else toast("Only consumables and mounts go on the action bar", true);
                     }
                 };
                 bar->add(std::move(s));
@@ -102,8 +102,7 @@ void ClientApp::bindHud()
         if (ui::Node* b = root->find("respawn.now")) b->onClick = [this]
         { sendAction(net::ActionKind::Respawn); };
     if (ui::Node* root = m_ui.screen("hud"))
-        if (ui::Node* t = root->find("target")) t->onRightClick = [this]
-        { // Stage 15: target markers (docs/SOCIAL.md#target-markers); the server says who may
+        if (ui::Node* t = root->find("target")) t->onRightClick = [this] { // Stage 15: target markers (docs/SOCIAL.md#target-markers); the server says who may
             const net::NetId id = m_game.currentTarget;
             const auto it = m_remotes.entities().find(id);
             if (!id || it == m_remotes.entities().end() || it->second.kind != net::EntityKind::Creature || !m_game.party) return;
@@ -281,7 +280,9 @@ void ClientApp::updateHud(const FrameView& view, double t)
         {
             const bool dead = (e.state & net::kStateDead) != 0;
             const bool lootable = dead && (e.current.flags & net::kEntityLootable);
-            n.text = std::format("{}  ({}){}{}", e.name, e.level, lootable ? "  - dead (loot)" : dead ? "  - dead" : "", m_game.currentTarget ? "" : "   (hover)");
+            n.text = std::format("{}  ({}){}{}", e.name, e.level, lootable ? "  - dead (loot)" : dead ? "  - dead" :
+                                                                                                        "",
+                m_game.currentTarget ? "" : "   (hover)");
             // Green: leaves you alone (npcs, factions neutral to players; Stage 11); orange: fights you.
             // A guard fights you once you're at a tier with no service with its faction (Hostile).
             bool peaceful = cd && (cd->npc || (!cd->faction.empty() && !m_content.factions.hostileToPlayers(m_content.factions.index(cd->faction))));
@@ -383,6 +384,11 @@ void ClientApp::updateHud(const FrameView& view, double t)
                     icon = d->icon;
                     image = itemIcon(d->id);
                     desc = "Click to arm it, then left click the ground to place it (shift: keep placing).";
+                    if (d->mount) // Stage 15: a Bridle
+                    {
+                        desc.clear();
+                        for (const auto& line : mountLines(*d)) desc += (desc.empty() ? "" : "\n") + line.substr(2);
+                    }
                     if (d->consumable) // Stage 9: what it does, and its cooldown sweep
                     {
                         desc.clear();

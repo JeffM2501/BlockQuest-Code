@@ -69,7 +69,8 @@ std::string validateBarSlot(const BarSlot& s, const ItemDatabase& db, const Comb
             const StackItemDef* d = db.item(s.id);
             if (!d) return "unknown item '" + s.id + "'";
             if (d->category == ItemCategory::Prop) return d->name + " is placed from the crafting menu on the right, not the action bar";
-            if (d->category != ItemCategory::Consumable) return d->name + " can't go on the action bar (only consumables)";
+            if (d->category != ItemCategory::Consumable && d->category != ItemCategory::Mount)
+                return d->name + " can't go on the action bar (only consumables and mounts)";
             return {};
         }
         case BarKind::Ability:

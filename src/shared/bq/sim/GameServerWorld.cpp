@@ -424,6 +424,7 @@ net::ActionResult GameServer::runWorldAction(Player& p, const net::PlayerAction&
         case net::ActionKind::GatherStart:
         {
             if (p.gather.active) cancelGather(p, {});
+            if (mountOf(p.id)) return fail(a, "You can't gather while riding"); // Stage 15
             if (!inReach(p, cell)) return fail(a, "Too far away");
             const Voxel v = world.voxelAt(cell.x, cell.y, cell.z);
             const BlockDef& def = blocks.def(v.material());

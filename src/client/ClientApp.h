@@ -139,14 +139,21 @@ private:
         bool wasClimbing = false;
         u8 lastClimbDir = 0;
         float climbYaw = 0.0f;
+        bool seated = false; // Stage 15: playing the rider's loop
     };
     void initModels();
     void pollModels(double now);
     // The animation state of an entity (0 = our own body), set up for `modelId`; null without a model.
-    EntityAnim* entityAnim(net::NetId id, const std::string& modelId, const std::vector<std::string>& clips);
+    // Keys: the entity's id; kMountAnimKey | id for the mount under a rider (Stage 15).
+    static constexpr u32 kMountAnimKey = 0x10000u;
+    EntityAnim* entityAnim(u32 key, const std::string& modelId, const std::vector<std::string>& clips);
     // Speed, climb and the hit flash, then the animator. `onGround` < 0 = unknown (use the climb).
     void animate(EntityAnim& ea, net::NetId id, const glm::vec3& pos, u8 state, int onGround, float windup, double now, float distance,
-        bool climbing = false, u8 climbDir = 0);
+        bool climbing = false, u8 climbDir = 0, bool seated = false); // seated (Stage 15): a rider, still on its mount
+    // Stage 15: the riding status of an entity's appearance (0 = on foot), and its mount look.
+    const MountLook* mountLookOf(net::NetId id) const;
+    // Stage 15: a rider sits (riding_loop, else sitting_idle_loop until the art agent's clip comes).
+    void seatRider(EntityAnim& ea, bool riding);
     // A model with gear on its sockets; false when the instance budget is full.
     bool appendModelAvatar(EntityAnim& ea, const glm::mat4& world, const std::array<u32, model::kMaterialSlotCount>& slots,
         const net::EntityAppearance* look, u32 tint, std::span<const u8> only = {}, const model::CharacterLook* charLook = nullptr);
@@ -185,6 +192,7 @@ private:
     std::vector<std::string> describeSlot(const SlotContent& c);
     // What a consumable does, for tooltips ("  Restores 60 health", "  Cooldown 30 s (potion)").
     std::vector<std::string> consumableLines(const StackItemDef& d, const std::string& variant = {}) const;
+    std::vector<std::string> mountLines(const StackItemDef& d) const; // Stage 15: a Bridle's tooltip lines
     double itemCooldownLeft(const StackItemDef& d, double* total = nullptr) const; // 0 = ready
     bool stationNearby(const std::string& block) const;
     void onGameplayKey(int key);
@@ -527,7 +535,7 @@ private:
     double m_nextModelPoll = 0.0;
     bool m_useModels = true; // --box-avatars draws the Stage 3 boxes
     model::ModelDrawList m_modelDraw;
-    std::unordered_map<net::NetId, EntityAnim> m_entityAnims; // key 0 = our own body
+    std::unordered_map<u32, EntityAnim> m_entityAnims; // key 0 = our own body; kMountAnimKey | id = a rider's mount
     std::vector<u8> m_firstPersonMask;
     std::unordered_map<const model::Model*, std::vector<glm::mat4>> m_partMats; // gear parts' node matrices
     std::unordered_map<std::string, std::string> m_modelIcons; // slot icon key -> UI image name

@@ -51,6 +51,7 @@ const char* nameOf(ItemCategory c)
         case ItemCategory::Prop: return "prop";
         case ItemCategory::Misc: return "misc";
         case ItemCategory::Consumable: return "consumable";
+        case ItemCategory::Mount: return "mount";
     }
     return "?";
 }
@@ -127,6 +128,7 @@ std::optional<ItemCategory> itemCategory(std::string_view s)
     if (s == "prop") return ItemCategory::Prop;
     if (s == "misc") return ItemCategory::Misc;
     if (s == "consumable") return ItemCategory::Consumable;
+    if (s == "mount") return ItemCategory::Mount;
     return std::nullopt;
 }
 
@@ -312,7 +314,7 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             d.icon = i.value("icon", std::string());
             d.teaches = i.value("teaches", std::string());
             for (const auto& t : i.value("tags", json::array())) d.tags.push_back(t.get<std::string>());
-            static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4, 10}; // material, refined, rune, prop, misc, consumable
+            static constexpr u32 kDefaultValue[] = {2, 8, 60, 20, 4, 10, 200}; // material, refined, rune, prop, misc, consumable, mount
             d.value = i.value("value", kDefaultValue[static_cast<int>(d.category)]);
             if (d.category == ItemCategory::Consumable)
             {
@@ -351,6 +353,26 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
                     }
                     if (bad) continue;
                 }
+            }
+            else if (d.category == ItemCategory::Mount) // Stage 15: a Bridle
+            {
+                const json& mj = i.contains("mount") ? i["mount"] : json();
+                MountItemDef m;
+                m.status = mj.is_object() ? mj.value("status", std::string()) : std::string();
+                m.level = mj.is_object() ? mj.value("level", 1) : 1;
+                m.castTime = mj.is_object() ? mj.value("cast_time", m.castTime) : m.castTime;
+                if (m.status.empty() || m.level < 1 || m.level > 100 || m.castTime < 0.0 || i.contains("consumable") || i.contains("variants"))
+                {
+                    err("item " + d.id + ": a mount needs a mount block with its status, level 1..100 and cast_time >= 0 (and no consumable block)");
+                    continue;
+                }
+                d.mount = std::move(m);
+                d.maxStack = i.value("max_stack", 1u);
+            }
+            else if (i.contains("mount"))
+            {
+                err("item " + d.id + ": a mount block needs \"category\": \"mount\"");
+                continue;
             }
             else if (i.contains("variants"))
             {
@@ -690,7 +712,7 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
         }
     }
     std::set<std::string> vendorIds;
-    static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "consumable", "part", "gear"};
+    static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "consumable", "mount", "part", "gear"};
     for (const auto& v : m_vendors)
     {
         if (!vendorIds.insert(v.id).second) errors.push_back("vendor '" + v.id + "': duplicate id");

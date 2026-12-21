@@ -506,6 +506,9 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 if (const std::string why = standingBlocker(p, vendorFaction(m_content, *def), e.needsTier); !why.empty()) return fail(a, why);
                 if (stock >= 0 && static_cast<u32>(stock) < n) return fail(a, stock == 0 ? "Sold out" : "Only " + std::to_string(stock) + " left");
                 const u32 each = vendorPrice(p, *def, e);
+                const StackItemDef* bridle = e.variant.empty() ? db.item(e.item) : nullptr; // Stage 15: mounts
+                if (bridle && bridle->mount && p.level < bridle->mount->level)
+                    return fail(a, std::format("You need level {} for {}", bridle->mount->level, bridle->name));
                 // Stage 13: a wholesaler takes its bulk discount off everything bought at once.
                 const u64 total = def->bulk ? bulkTotal(each, n, bulkDiscount(e.count * n, def->bulk->per, def->bulk->step, def->bulk->most)) :
                                               static_cast<u64>(each) * n;
@@ -513,7 +516,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                 Inventory copy = p.inv;
                 if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
                 p.inv.add({e.item, e.variant, e.count * n}, db);
-                takeGold(p, total, "vendors");
+                takeGold(p, total, bridle && bridle->mount ? "mounts" : "vendors"); // Stage 15: mounts are their own gold sink
                 if (stock >= 0) stock -= static_cast<i32>(n);
                 result = std::format("Bought {} x {} for {} gold", e.count * n, db.displayName(e.item, e.variant), total);
             }

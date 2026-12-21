@@ -401,7 +401,9 @@ TEST_CASE("dungeon: Heroic rewards, runes and the lockout save (Stage 15 milesto
     for (const auto& d : c.dungeons.dungeons())
     {
         CAPTURE(d.id);
-        REQUIRE(d.heroicRewards.size() == 2);
+        REQUIRE(d.heroicRewards.size() >= 2);
+        // Stage 15 milestone 9: the Frozen Barrow's third table is its Frost Charger.
+        CHECK(d.heroicRewards.size() == (d.id == "barrow" ? 3u : 2u));
         // The second table is the boss's Heroic rune, whose affix the gear roller never picks.
         const LootTable* rune = c.items.lootTable(d.heroicRewards[1]);
         REQUIRE(rune);

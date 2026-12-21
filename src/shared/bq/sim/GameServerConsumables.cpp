@@ -77,6 +77,7 @@ std::string GameServer::finishConsumable(Player& p)
 {
     p.use.active = false;
     const StackItemDef* d = m_content.items.item(p.use.item);
+    if (d && d->mount) return finishMount(p, *d); // Stage 15: a Bridle's summoning
     Combatant* me = combatantOf(p.id);
     if (!d || !d->consumable || !me || !me->alive()) return "You can't do that now";
     // Take one: from the slot it was used from if it is still there (the bag may have moved).

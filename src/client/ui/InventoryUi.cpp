@@ -95,7 +95,7 @@ void ClientApp::bindInventoryUi()
             else if (std::holds_alternative<GearInstance>(m_game.inv.at(ref))) sendAction(net::ActionKind::Equip, {ref});
             else if (const auto* st = std::get_if<ItemStack>(&m_game.inv.at(ref)); st && !m_content.quests.givenBy(QuestSourceKind::Item, st->item).empty())
                 sendAction(net::ActionKind::UseItem, {ref}); // a letter: read it
-            else if (const auto* sd = st ? m_content.items.item(st->item) : nullptr; sd && (sd->consumable || !sd->teaches.empty()))
+            else if (const auto* sd = st ? m_content.items.item(st->item) : nullptr; sd && (sd->consumable || sd->mount || !sd->teaches.empty()))
                 sendAction(net::ActionKind::UseItem, {ref}); // a potion or food: use it; a recipe scroll: learn it
         };
         s->onRightClick = [this, ref]
@@ -113,7 +113,7 @@ void ClientApp::bindInventoryUi()
             {
                 const auto* st = std::get_if<ItemStack>(&c);
                 const StackItemDef* sd = st ? db.item(st->item) : nullptr;
-                if (sd && (sd->category == ItemCategory::Prop || sd->consumable) && m_game.bar)
+                if (sd && (sd->category == ItemCategory::Prop || sd->consumable || sd->mount) && m_game.bar)
                 {
                     const ActionBar& bar = *m_game.bar;
                     const bool onBar = std::find(bar.begin(), bar.end(), BarSlot{BarKind::Item, sd->id}) != bar.end();
@@ -129,6 +129,10 @@ void ClientApp::bindInventoryUi()
                         m_game.armedItem = id;
                     });
                 }
+                if (sd && sd->mount) items.emplace_back("Ride", [this, ref] // Stage 15
+                {
+                    sendAction(net::ActionKind::UseItem, {ref});
+                });
                 if (sd && sd->consumable) items.emplace_back("Use", [this, ref]
                 {
                     sendAction(net::ActionKind::UseItem, {ref});

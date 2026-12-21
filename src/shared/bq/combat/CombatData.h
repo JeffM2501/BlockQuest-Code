@@ -116,6 +116,17 @@ struct AbilityTalentMod
     double cost = 1.0, cooldown = 1.0, power = 1.0;
 };
 
+// Stage 15: what a riding status looks like (docs/ITEMS_AND_CRAFTING.md#mounts).
+struct MountLook
+{
+    std::string model = "horse"; // the model under the rider
+    u32 color = 0x7A4E2CFF;      // its coat (the model's skin slot)
+    float saddle = 1.05f;        // the rider's seat, metres above the ground
+    float scale = 1.0f;
+};
+
+inline constexpr double kMountStatusSeconds = 1.0e7; // a riding status: until you get off
+
 struct StatusDef
 {
     std::string id, name, description;
@@ -141,6 +152,7 @@ struct StatusDef
     double reflect = 0.0;        // fraction of direct damage taken sent back to the attacker (magic)
     u32 color = 0xCCCCCCFF;
     std::string script;          // Lua hooks: onApply, onTick, onDamageDealt, onDamageTaken, onExpire (ENGINEERING_GUIDE 4.4)
+    std::optional<MountLook> mount; // Stage 15: riding (a Bridle's status; not harmful)
 };
 
 struct AbilityDef

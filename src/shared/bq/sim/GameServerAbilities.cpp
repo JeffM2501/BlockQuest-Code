@@ -246,6 +246,7 @@ void GameServer::beginAbility(Caster& cs, const AbilityDef& a, const net::CastRe
         return d && d->hidden;
     }))
         breakHidden(cs.id);
+    dismountEntity(cs.id, nullptr); // Stage 15: attacking or casting gets you off your mount
     if (a.globalCooldown) cs.gcd() = m_now + m_content.combat.progression().globalCooldown;
     if (a.castTime > 0.0)
     {

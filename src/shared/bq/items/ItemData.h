@@ -96,8 +96,8 @@ struct GearDef
     std::string icon;   // RPG Awesome icon name for slots; empty = initials
 };
 
-enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc, Consumable }; // consumable: Stage 9
-const char* nameOf(ItemCategory c); // "material", "refined", "rune", "prop", "misc", "consumable"
+enum class ItemCategory : u8 { Material, Refined, Rune, Prop, Misc, Consumable, Mount }; // consumable: Stage 9; mount: Stage 15
+const char* nameOf(ItemCategory c); // "material", "refined", "rune", "prop", "misc", "consumable", "mount"
 
 // What using a consumable does (Stage 9; docs/ITEMS_AND_CRAFTING.md#consumables).
 struct ConsumableDef
@@ -127,6 +127,15 @@ struct ItemVariant
     std::vector<std::string> applyStatus;
 };
 
+// A Bridle (Stage 15; docs/ITEMS_AND_CRAFTING.md#mounts): using it summons its mount, which is
+// riding `status` (a status with a mount look); using it again, or any Bridle, dismounts.
+struct MountItemDef
+{
+    std::string status;
+    int level = 1;          // to buy it and to ride
+    double castTime = 2.0;  // seconds standing still, out of combat
+};
+
 struct StackItemDef
 {
     std::string id, name;
@@ -138,6 +147,7 @@ struct StackItemDef
     u32 value = 0;          // gold, per item (Stage 6A; defaults by category)
     std::string icon;       // RPG Awesome icon name for slots; empty = initials
     std::optional<ConsumableDef> consumable; // set for (and only for) ItemCategory::Consumable
+    std::optional<MountItemDef> mount;       // set for (and only for) ItemCategory::Mount (Stage 15)
     std::string teaches;    // recipe scrolls (Stage 10): the recipe using it teaches
     std::vector<ItemVariant> variants; // consumables (Stage 10): what recipe add-ins make of it
     std::vector<std::string> tags;     // Stage 13: trade kinds merchants may prefer ("herb", "food")

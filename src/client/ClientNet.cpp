@@ -115,6 +115,7 @@ void ClientApp::handleNetMessages(double now)
                     m_predictor.limits.immobile = s->self.state & (net::kStateDead | net::kStateStunned);
                     m_predictor.limits.canDodge = s->self.stamina >= 25;
                     m_predictor.limits.canSprint = m_predictor.limits.canClimb = !(s->self.state & net::kStateExhausted);
+                    if (m_net.welcome() && mountLookOf(m_net.welcome()->entityId)) m_predictor.limits.canClimb = false; // Stage 15: riders don't climb
                     if (m_world->columnReadyAt(s->selfPosition))
                     {
                         m_predictor.reconcile(s->selfPosition, s->selfVelocity, s->selfFlags, s->lastInputSeq, collision, m_params, allowFly, &s->self);
@@ -247,6 +248,21 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         glm::mat4 m = glm::translate(glm::mat4(1.0f), pos) * glm::rotate(glm::mat4(1.0f), -yaw, glm::vec3(0.0f, 1.0f, 0.0f));
         return scale != 1.0f ? glm::scale(m, glm::vec3(scale)) : m;
     };
+    // Stage 15: a rider's mount, drawn under their feet; returns how high they sit (0 = on foot).
+    static const std::vector<std::string> kMountClips{"wolf"}; // the town horse's clips
+    auto drawMount = [&](net::NetId id, const glm::vec3& feet, float yaw, float distance, u32 tint) -> float
+    {
+        const MountLook* m = mountLookOf(id);
+        if (!m) return 0.0f;
+        if (EntityAnim* ma = entityAnim(kMountAnimKey | id, m->model, kMountClips))
+        {
+            animate(*ma, id, feet, 0, 1, 0.4f, now, distance);
+            auto slots = ma->anim.model()->slotColors;
+            slots[static_cast<size_t>(model::MaterialSlot::Skin)] = m->color | 0xFFu;
+            appendModelAvatar(*ma, world(feet, yaw, m->scale), slots, nullptr, tint, {}, nullptr);
+        }
+        return m->saddle * m->scale;
+    };
     auto playerSlots = [](const model::Model& m, u32 color, const model::CharacterLook* look = nullptr)
     {
         auto slots = m.slotColors;
@@ -329,15 +345,19 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const u32 color = sim::playerColorFor(m_playerName);
         if (EntityAnim* ea = entityAnim(0, selfModel, kDefaultClips))
         {
+            const bool riding = me && mountLookOf(me);
             updateSelfGatherAnim(*ea);
-            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing, m_player.climbDir);
+            seatRider(*ea, riding);
+            animate(*ea, me, feet, m_online ? m_game.self.state : 0, m_player.onGround ? 1 : 0, 0.4f, now, 0.0f, m_player.climbing, m_player.climbDir,
+                riding);
             const float bodyYaw = m_player.climbing ? ea->climbYaw : m_yaw; // climbers face the wall (smoothly around corners)
             if (drawSelf)
             {
-                appendModelAvatar(*ea, world(feet, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look,
-                    isHiddenEntity(me) ? kHiddenTint : 0xFFFFFFFFu, {}, selfLook);
-                anchorModel(me, *ea, world(feet, bodyYaw, 1.0f), feet, bodyYaw, 1.8f);
-                if (look) appendGearBoxes(view.avatars, feet, bodyYaw, *look, false);
+                const u32 tint = isHiddenEntity(me) ? kHiddenTint : 0xFFFFFFFFu;
+                const glm::vec3 seat = feet + glm::vec3(0.0f, riding ? drawMount(me, feet, bodyYaw, 0.0f, tint) : 0.0f, 0.0f);
+                appendModelAvatar(*ea, world(seat, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), color, selfLook), look, tint, {}, selfLook);
+                anchorModel(me, *ea, world(seat, bodyYaw, 1.0f), seat, bodyYaw, 1.8f);
+                if (look) appendGearBoxes(view.avatars, seat, bodyYaw, *look, false);
             }
             else
                 appendFirstPerson(view);
@@ -440,14 +460,18 @@ void ClientApp::buildAvatars(FrameView& view, double now)
             const bool climbing = s.flags & net::kEntityClimbing;
             const u8 climbDir = static_cast<u8>((s.flags & net::kEntityClimbDirMask) >> net::kEntityClimbDirShift);
             const int onGround = (s.flags & (net::kEntityOnGround | net::kEntityFlying)) || climbing ? 1 : 0;
-            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing, climbDir);
+            const bool riding = mountLookOf(id) != nullptr; // Stage 15
+            seatRider(*ea, riding);
+            animate(*ea, id, s.position, e.state, onGround, 0.4f, now, distance, climbing, climbDir, riding);
             // Climbers face their wall, smoothly turning around corners.
             const float bodyYaw = climbing ? ea->climbYaw : s.yaw;
-            if (!appendModelAvatar(*ea, world(s.position, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color, remoteLook ? &*remoteLook : nullptr),
-                    lookPtr, (hitNow ? 0xFF6050FFu : 0xFFFFFFFFu) & (isHiddenEntity(id) ? kHiddenTint : 0xFFFFFFFFu), {}, remoteLook ? &*remoteLook : nullptr))
+            const u32 tint = (hitNow ? 0xFF6050FFu : 0xFFFFFFFFu) & (isHiddenEntity(id) ? kHiddenTint : 0xFFFFFFFFu);
+            const glm::vec3 seat = s.position + glm::vec3(0.0f, riding ? drawMount(id, s.position, bodyYaw, distance, tint) : 0.0f, 0.0f);
+            if (!appendModelAvatar(*ea, world(seat, bodyYaw, 1.0f), playerSlots(*ea->anim.model(), e.color, remoteLook ? &*remoteLook : nullptr),
+                    lookPtr, tint, {}, remoteLook ? &*remoteLook : nullptr))
                 break;
-            anchorModel(id, *ea, world(s.position, bodyYaw, 1.0f), s.position, bodyYaw, 1.8f);
-            if (lookPtr) appendGearBoxes(view.avatars, s.position, bodyYaw, *lookPtr, false);
+            anchorModel(id, *ea, world(seat, bodyYaw, 1.0f), seat, bodyYaw, 1.8f);
+            if (lookPtr) appendGearBoxes(view.avatars, seat, bodyYaw, *lookPtr, false);
             ++m_playersDrawn;
             continue;
         }
@@ -641,8 +665,9 @@ void ClientApp::drawNameTags(const FrameView& view)
                 creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
         else if (e.id == m_game.softTarget)
             dl->AddRect({a.x - 1.0f, a.y - 1.0f}, {a.x + ts.x + 9.0f, a.y + ts.y + 5.0f + (bar ? bh + 5.0f : 0.0f)}, IM_COL32(255, 220, 90, 180), 3.0f);
-        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : rare ? IM_COL32(255, 205, 60, 255) : creature ? IM_COL32(255, 190, 150, 240) :
-                                                                                                                                       IM_COL32(255, 255, 255, 230);
+        const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : rare ? IM_COL32(255, 205, 60, 255) :
+            creature                                                                          ? IM_COL32(255, 190, 150, 240) :
+                                                                                                IM_COL32(255, 255, 255, 230);
         dl->AddText({a.x + 4.0f, a.y + 2.0f}, nameCol, label.c_str());
         if (bar)
         {

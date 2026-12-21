@@ -714,6 +714,7 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             return runVaultAction(p, a);
         case net::ActionKind::UseItem:
             if (auto r = useRecipeScroll(p, a)) return *r;
+            if (auto r = useMount(p, a)) return *r; // Stage 15
             if (auto r = useConsumable(p, a)) return *r;
             return runQuestAction(p, a);
         case net::ActionKind::Bind:
@@ -806,6 +807,7 @@ void GameServer::syncPlayerItems(Player& p)
         auto look = net::appearanceOf(p.id, p.inv, playerGlow(p.inv, db), static_cast<f32>(p.stats["light_radius"]));
         look.look = p.look;
         if (const persist::CompanyRecord* c = companyOf(p.account)) look.tag = c->tag; // Stage 12: on the nameplate
+        if (const StatusDef* m = mountOf(p.id)) look.mount = ItemDatabase::hashId(m->id); // Stage 15: riding
         if (look != p.appearanceData || p.appearance.empty())
         {
             p.appearanceData = std::move(look);

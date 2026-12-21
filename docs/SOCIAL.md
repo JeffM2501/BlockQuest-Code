@@ -829,6 +829,7 @@ balance problem shows (`bq/sim/GoldLedger`).
 | `dev` (Dev gold) | `market_fees`, `market_cuts` (Broker, stall and Consigner cuts) |
 | | `stall_rent`, `travel` (caravans) |
 | | `npc_market` (players buying the Guild's goods) |
+| | `mounts` (Bridles bought from a store; Stage 15, [ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#mounts)) |
 
 Gold moving between players isn't counted: trades, gold in letters, company purses, and market
 sales (the buyer's gold reaches the seller; only the cut is sunk).

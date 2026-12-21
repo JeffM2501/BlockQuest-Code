@@ -362,6 +362,7 @@ void GameServer::tick(u64 tickIndex, double now)
             pc.limits.immobile = !c->alive() || c->statuses.rooted();
             pc.limits.canDodge = c->vitals.stamina >= kDodgeStaminaCost;
             pc.limits.canSprint = pc.limits.canClimb = !c->exhausted;
+            if (mountOf(p.id)) pc.limits.canClimb = false; // Stage 15: riders don't climb
         }
         p.sim.tick(collision, ready, now, pc);
         if (s.position.y < static_cast<float>(kWorldMinY) - 16.0f)
@@ -388,6 +389,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickGroupLoot(now); // Stage 15
     tickRaids(now);     // Stage 15
     tickWorldBosses(now); // Stage 15
+    tickMounts();         // Stage 15
     tickEconomy(now);
     mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts
