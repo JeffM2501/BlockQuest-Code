@@ -1,7 +1,7 @@
 # Stage 16: Online Readiness
 
 **Definition of Done:** a community server can run on the internet safely.
-- **Login:** players sign in through the Master Server (Google or GitHub), and the game server
+- **Login:** players sign in through the Master Server (Google, GitHub or Discord), and the game server
   admits only valid sessions. Nothing secret crosses the network in the clear: game traffic is
   encrypted and the server's identity is checked.
 - **Characters:** an account holds up to 4 characters per server (the server sets it), chosen,
@@ -15,10 +15,13 @@
   account once.
 - **Scale:** 128 bots log in through a local Master Server, encrypted, within the load test's
   targets.
+- **Stage 15's leftovers:** raids and rare and world boss timers survive a restart, a vendor
+  sells the fishing rod, and gold by level is measured.
 
 LAN and Dev play keep working without a Master Server (today's key files).
 
-> **Planned** (2026-12-21), waiting for approval.
+> **Planned** (2026-12-21), waiting for approval. The open questions were answered on
+> 2026-12-21 ([Decisions](#decisions)).
 
 Source: `working _docs/mmorpg-features-plan.md` §5.4 (Real Authentication, Multi-Character
 Slots & Admin Tools), listed there as the last stage. Stage 15 left content complete.
@@ -81,8 +84,8 @@ joined to the game yet.
   direction against replay. About 24 bytes more per packet.
 
 **Login:**
-- **The client:** "Sign in with Google" or "GitHub" opens the system browser at the Master
-  Server. The client polls a one-time login code until the browser finishes (no web view in the
+- **The client:** "Sign in with Google", "GitHub" or "Discord" opens the system browser at the
+  Master Server (Discord is a new provider there). The client polls a one-time login code until the browser finishes (no web view in the
   game). The dev login stays for Dev builds and tests.
 - **The token** goes to the game server only inside the encrypted hello. The game server checks
   it with the Master Server before admitting anyone (a few hundred ms; the client shows
@@ -107,7 +110,7 @@ joined to the game yet.
 |---|---|---|
 | `/kick name [reason]` | mod | disconnects them |
 | `/mute name minutes [reason]` | mod | no chat, mail or trade requests |
-| `/ban name days\|perm [reason]` | admin (mod: up to 3 days) | refused at login; by account, and the last address optionally (`/ban ... ip`) |
+| `/ban name days\|perm [reason]` | admin (mod: up to 3 days) | refused at login; by account and its last address |
 | `/unban name`, `/unmute name` | as above | |
 | `/announce text` | mod | a server-wide banner and chat line |
 | `/tp name`, `/summon name` | mod | go to them, bring them to you |
@@ -120,8 +123,8 @@ joined to the game yet.
 
 **The audit log** (`audit_log` in `game.db`): time, kind, actor, target, and a JSON detail. Kinds:
 trade, market sale, mail sent and taken, vault in and out, character created and deleted, login
-and logout (with address), and every moderator command. Kept 90 days (`--audit-days`). Admins
-search it with `/audit name [kind] [days]` and the console's `audit`.
+and logout (with address), and every moderator command. Kept 90 days (`--audit-days`). Mods and
+admins search it with `/audit name [kind] [days]`, and the console with `audit`.
 
 **The server console:** the server window takes commands: `announce`, `kick`, `ban`, `role`,
 `audit`, `players`, `save`, and `shutdown [minutes]` (counted down to players: 10, 5, 1 minute and
@@ -155,8 +158,9 @@ stay playable in `key` mode.
 | 9 | The audit log and its search | planned |
 | 10 | The server console and announced shutdowns | planned |
 | 11 | Abuse limits: connections, logins, actions and names | planned |
-| 12 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
-| 13 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
+| 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v23) | planned |
+| 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
+| 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
 suite green, and a commit when the project owner asks.
@@ -187,7 +191,8 @@ is skipped, as today: the name is the character.
 Create offers the four classes and the look editor's parts and colours; the character is drawn
 in the select screen with its gear.
 
-**5. Signing in.** A Master Server endpoint pair: start a login code, and poll it. The client
+**5. Signing in.** Discord joins Google and GitHub in the Master Server. A Master Server endpoint
+pair: start a login code, and poll it. The client
 opens the browser with the code, polls every 2 s for up to 5 minutes. The register call sends
 the server's public key; `/servers` lists it.
 
@@ -200,7 +205,8 @@ it against `key_hash` and moves the account to the player. Once moved, the key n
 
 **8. Moderation.** Commands go as actions (like the Dev commands) and are checked on the server
 against the role. A mute and a ban carry an end time and a reason, saved; the banned player is
-told why and until when.
+told why and until when. A ban covers the account and the last address it used; `/unban` lifts
+both.
 
 **9. The audit log.** Written on the I/O thread with the rest of the save. The search returns
 the newest 50 rows matching a name, a kind and an age.
@@ -211,27 +217,36 @@ the tick. `shutdown` counts down, saves and stops.
 **11. Abuse limits.** Kept in memory per address and per account. A limit hit is logged, not
 punished.
 
-**12. Scale.** `run_load_test.ps1 -Master` starts a local Master Server with the dev login and
+**12. Stage 15's leftovers.**
+- **Saved:** raids (their parties, leader and assistants) and each rare's and world boss's next
+  time, place and whether it's up, so a restart doesn't roll a public server's schedule again.
+- **The rod:** a vendor entry may build gear from parts (`"gear"` with its parts and materials);
+  the General Store sells a fishing rod.
+- **Gold by level:** a bot sweep that levels characters through quests and kills and reports their
+  gold at 10, 20 and 30 against the mount prices.
+
+**13. Scale.** `run_load_test.ps1 -Master` starts a local Master Server with the dev login and
 128 bots that sign in through it. The targets stay as they are; the summary adds the login time
 and the bytes encryption adds.
 
 ## Art for the art agent
 
 - **Startup screens:** a background for Login, Server select and Character select, and the
-  Google and GitHub buttons.
+  Google, GitHub and Discord buttons.
 - **Character select:** a backdrop the character stands in front of.
 - **Moderation:** a `[GM]` badge for nameplates and chat.
 
-## Open questions
+## Decisions
 
-- **Encryption library:** Monocypher (small, vendored) or libsodium (bigger, more used). Or none,
-  trusting the token's short life, which leaves chat and play readable on the wire.
-- **Key mode on public servers:** allowed with a flag (proposed), or only for LAN.
-- **Characters per account:** 4 (proposed) or more.
-- **Deleted characters:** kept 30 days from level 10 (proposed), kept always, or gone at once.
-- **Bans by address:** optional per ban (proposed), always, or never (addresses change and are
-  shared).
-- **Sign-in providers:** Google and GitHub (what the Master Server has), and any others.
-- **Who reads the audit log:** admins only (proposed), or mods too.
-- **Stage 15's leftovers** (a rod at a vendor, gold by level, saving raids and boss timers):
-  not in this stage (proposed), or a milestone of their own.
+The open questions, answered by the project owner on 2026-12-21:
+
+| Question | Answer |
+|---|---|
+| Encryption library | **Monocypher** |
+| Key mode on public servers | **Allowed with a flag** (`--auth key`) |
+| Characters per account | **4** per server (`--max-characters`) |
+| Deleted characters | **Kept 30 days from level 10** for an admin to restore; the name is freed at once |
+| Bans by address | **Always:** a ban covers the account and its last address |
+| Sign-in providers | **Google, GitHub and Discord** (Discord is new in the Master Server) |
+| Who reads the audit log | **Mods and admins**, addresses included |
+| Stage 15's leftovers | **A milestone here** (milestone 12) |
