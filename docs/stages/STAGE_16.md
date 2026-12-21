@@ -1,0 +1,237 @@
+# Stage 16: Online Readiness
+
+**Definition of Done:** a community server can run on the internet safely.
+- **Login:** players sign in through the Master Server (Google or GitHub), and the game server
+  admits only valid sessions. Nothing secret crosses the network in the clear: game traffic is
+  encrypted and the server's identity is checked.
+- **Characters:** an account holds up to 4 characters per server (the server sets it), chosen,
+  created (name, class and look) and deleted before entering the world.
+- **Moderation:** players are `player`, `mod` or `admin`. Mods and admins kick, mute, ban,
+  announce, move players and inspect them, from the game or the server console.
+- **Records:** trades, market sales, mail, vault moves, deletions and every moderator action are
+  written to an audit log that admins can search.
+- **Abuse limits:** connections, logins, actions and names are limited.
+- **Old worlds carry over:** characters claimed by a key file can be moved to a Master Server
+  account once.
+- **Scale:** 128 bots log in through a local Master Server, encrypted, within the load test's
+  targets.
+
+LAN and Dev play keep working without a Master Server (today's key files).
+
+> **Planned** (2026-12-21), waiting for approval.
+
+Source: `working _docs/mmorpg-features-plan.md` §5.4 (Real Authentication, Multi-Character
+Slots & Admin Tools), listed there as the last stage. Stage 15 left content complete.
+
+## What's there now
+
+Another agent's "master service" commit (2026-12-20) built the outside pieces; little of it is
+joined to the game yet.
+
+- **The Master Server** (`code/master_server/`, Python, FastAPI, SQLite): Google and GitHub
+  OAuth (`/auth/{provider}/start`, `/callback`), a dev login (`/auth/dev/login`, with
+  `ALLOW_DEV_LOGIN`), sessions (random 32-byte tokens, stored hashed, with an expiry), logout,
+  the server directory (`/servers`), and approved game servers that register, heartbeat and
+  validate tokens with a secret key (`manage_servers.py`). Deployment notes for a Linux VPS
+  behind Caddy. Its own pytest suite. **Not in the docs** (only its README).
+- **The game server** (`--master-url`, `--server-secret`): registers, heartbeats and can
+  validate a token on a background thread (`net::MasterClient`), but **only logs the result**.
+  `ClientHello` has no token field, so no token reaches it.
+- **HTTP** (`net::HttpClient`) uses WinHTTP. **On Linux it's a stub** that always fails, so a
+  Linux server can't use the Master Server.
+- **The client's startup screens** (`StartupFlow.h`, `ui/StartupUi.cpp`): Login, Server select and
+  Character select, on by default in Release or with `--startup-menu`. With `--master-url` it
+  logs in through the dev login and lists the directory; without it, a stub login and a local
+  server. **The character list is local:** names kept in the client's cache, not asked of the
+  server.
+- **Character slots (schema v19):** `player_accounts`, `accounts.owner_player_id`, and
+  `CharacterStore` create, list, count and delete per player, with `--max-characters` (default
+  4). Tested (`test_character_slots`), **not used by the server yet**.
+- **Lobby messages** `CharacterList`, `CharacterSelect`, `CharacterCreate`, `CharacterDelete`
+  and `CharacterActionResult` (types 95-99) and `DisconnectReason::AuthFailed` and
+  `TokenExpired` exist and round-trip. **No server or client code sends them.**
+- **Identity today (ADR-0023):** a name belongs to the first 32-byte key file that used it, sent
+  in the clear. "It is not authentication."
+- **Classes** are picked in the world after joining (Stage 14's picker); looks with `SetLook`.
+- **Limits already there:** chat (5 messages in 5 s), `/who` (once a second), movement input
+  (a burst cap). Nothing limits connections, logins or other actions.
+- **Records already there:** the company log (`company_log`) and market sales (`market_sales`).
+  No audit log.
+- **No roles or moderation.** Dev commands (`--dev-commands`) are all or nothing per server.
+- **Saves:** schema v20, protocol v28.
+
+## Proposed defaults (change before approving)
+
+**Auth modes** (`--auth`):
+
+| Mode | Who | How a player is known |
+|---|---|---|
+| `key` (default without `--master-url`) | LAN, Dev, tests, `play_test.bat` | today's key file per name (ADR-0023), unchanged |
+| `master` (default with `--master-url`) | public servers | a Master Server session token; the player id owns the characters |
+
+**Encryption** (both modes, a new ADR):
+- **Library:** Monocypher 4 (one C file, CC0 or BSD, no build system), vendored in `external/`.
+  Builds the same on Windows and Linux.
+- **Handshake:** X25519 key exchange in the hello. Each server has a long-lived identity key in
+  its data folder (`server_identity.key`) and signs the exchange with it (Monocypher's EdDSA).
+- **Trust:** in `master` mode the client gets the server's public key from the Master Server's
+  directory (registered with it) and refuses a server that doesn't match. A direct connection
+  trusts the first key it sees for that host and port and warns if it changes, as SSH does.
+- **Packets:** every packet after the hello is sealed (XChaCha20-Poly1305), with a counter per
+  direction against replay. About 24 bytes more per packet.
+
+**Login:**
+- **The client:** "Sign in with Google" or "GitHub" opens the system browser at the Master
+  Server. The client polls a one-time login code until the browser finishes (no web view in the
+  game). The dev login stays for Dev builds and tests.
+- **The token** goes to the game server only inside the encrypted hello. The game server checks
+  it with the Master Server before admitting anyone (a few hundred ms; the client shows
+  "Signing in...").
+- **Sessions** last 30 days (the Master Server's setting). Log out in the client revokes it.
+
+**Characters:**
+- **4 per account per server** (`--max-characters`, 1-32). Names are unique per server.
+- **Character select** lists name, class, level and where they are, from the server, with the
+  character drawn.
+- **Create:** name, class (the Stage 14 picker moves here), and look (the layered look editor),
+  before entering the world.
+- **Delete:** type the name to confirm. Characters of level 10 or more are kept 30 days in
+  `deleted_characters` so an admin can restore them; the name is freed at once.
+
+**Roles and moderation:**
+- `player`, `mod`, `admin` per account (Master Server player) on each game server.
+- **The first admin** is set from the server console or command line
+  (`--grant-admin <name>`). Admins then grant roles in game.
+
+| Command | Who | Does |
+|---|---|---|
+| `/kick name [reason]` | mod | disconnects them |
+| `/mute name minutes [reason]` | mod | no chat, mail or trade requests |
+| `/ban name days\|perm [reason]` | admin (mod: up to 3 days) | refused at login; by account, and the last address optionally (`/ban ... ip`) |
+| `/unban name`, `/unmute name` | as above | |
+| `/announce text` | mod | a server-wide banner and chat line |
+| `/tp name`, `/summon name` | mod | go to them, bring them to you |
+| `/inspect name` | mod | level, class, gold, bags, bank, mail, recent audit rows |
+| `/role name player\|mod\|admin` | admin | |
+| `/reload` | admin | reloads scripts (hot reload today) and data that can change live |
+
+- **Mods are seen as moderators:** a `[GM]` tag on their name while they choose (`/gm on`).
+- **Dev commands** stay a server flag (`--dev-commands`), off on public servers.
+
+**The audit log** (`audit_log` in `game.db`): time, kind, actor, target, and a JSON detail. Kinds:
+trade, market sale, mail sent and taken, vault in and out, character created and deleted, login
+and logout (with address), and every moderator command. Kept 90 days (`--audit-days`). Admins
+search it with `/audit name [kind] [days]` and the console's `audit`.
+
+**The server console:** the server window takes commands: `announce`, `kick`, `ban`, `role`,
+`audit`, `players`, `save`, and `shutdown [minutes]` (counted down to players: 10, 5, 1 minute and
+10 s).
+
+**Abuse limits:**
+- **Connections:** 4 at once and 10 a minute per address.
+- **Logins:** a bad or expired token 5 times in 5 minutes from one address blocks it for 5
+  minutes.
+- **Actions:** each player's actions are held to 30 a second, and costly ones (market search,
+  `/who`, mail send) keep their own limits.
+- **Names:** 3-16 letters, no reserved names (GM, Admin, Moderator, NPC names) and none on a word
+  list (`assets/data/names/blocked.txt`).
+
+**Old worlds:** a key-claimed character can be moved to a Master Server account once: sign in,
+then present the old key file on Character select ("Claim a character"). Unclaimed characters
+stay playable in `key` mode.
+
+## Milestones
+
+| # | Milestone | Status |
+|---|---|---|
+| 1 | Encryption: Monocypher, the server identity key, the X25519 handshake, sealed packets, first-use trust for direct connections (protocol v29, an ADR) | planned |
+| 2 | Token login: the hello carries the session token; the server checks it with the Master Server before admitting; `AuthFailed` and `TokenExpired`; `--auth key\|master` | planned |
+| 3 | The character lobby on the server: `CharacterList` after login, select, create and delete over the wire; slots per account; `deleted_characters` (schema v21) | planned |
+| 4 | Create and select screens: name, class and look before entering; the character drawn on select; the in-world class picker kept only for characters without one | planned |
+| 5 | Signing in with Google and GitHub from the client: the browser and a login code; the server's public key in the directory; logout | planned |
+| 6 | Linux: the HTTP client (libcurl), a Linux server with a Master Server over HTTPS; the operator's guide (`docs/SERVER_OPERATIONS.md`) | planned |
+| 7 | Old worlds: claiming a key-file character for a Master Server account | planned |
+| 8 | Roles and moderation: roles, the commands, mutes and bans (schema v22) | planned |
+| 9 | The audit log and its search | planned |
+| 10 | The server console and announced shutdowns | planned |
+| 11 | Abuse limits: connections, logins, actions and names | planned |
+| 12 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
+| 13 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
+
+Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
+suite green, and a commit when the project owner asks.
+
+## Milestone notes
+
+**1. Encryption.**
+- `bq/net/Crypto.h`: key pairs, the exchange, seal and open, wrapping Monocypher.
+- **Where:** the hello and welcome carry the public keys and the signature; after them, the host
+  seals and opens every packet on every channel. ENet stays as it is underneath.
+- **Tests:** a round trip; a tampered, replayed or reordered packet is dropped; a server whose key
+  changed is refused with a clear message; bots and the existing suites run encrypted.
+
+**2. Token login.**
+- `ClientHello` gets the token (in `master` mode) in place of the key. The player waits in a
+  pending state, receiving nothing, until the Master Server answers; a timeout of 10 s refuses
+  them.
+- The Master Server's player id becomes the owner (`player_accounts`, v19). The player's name
+  for chat stays the character's name.
+- **Tests** use `MasterClient`'s injected HTTP function, so no Python runs in the C++ suite. The
+  Master Server's own pytest suite covers its side.
+
+**3. The lobby.** The server sends `CharacterList` after login and enters the world only on
+`CharacterSelect`. Create and delete go through `CharacterStore` (v19). In `key` mode the lobby
+is skipped, as today: the name is the character.
+
+**4. The screens.** The startup screens ask the server for the list instead of the local cache.
+Create offers the four classes and the look editor's parts and colours; the character is drawn
+in the select screen with its gear.
+
+**5. Signing in.** A Master Server endpoint pair: start a login code, and poll it. The client
+opens the browser with the code, polls every 2 s for up to 5 minutes. The register call sends
+the server's public key; `/servers` lists it.
+
+**6. Linux.** `HttpClient` on libcurl (a system package, listed in BUILD.md), HTTPS checked
+against the system's certificates. `SERVER_OPERATIONS.md`: the Master Server on a VPS behind
+Caddy, a game server's secret and flags, backups, updates, and what to watch.
+
+**7. Old worlds.** "Claim a character" on Character select sends the old key; the server checks
+it against `key_hash` and moves the account to the player. Once moved, the key no longer works.
+
+**8. Moderation.** Commands go as actions (like the Dev commands) and are checked on the server
+against the role. A mute and a ban carry an end time and a reason, saved; the banned player is
+told why and until when.
+
+**9. The audit log.** Written on the I/O thread with the rest of the save. The search returns
+the newest 50 rows matching a name, a kind and an age.
+
+**10. The console.** The server reads lines from its standard input on a thread and runs them on
+the tick. `shutdown` counts down, saves and stops.
+
+**11. Abuse limits.** Kept in memory per address and per account. A limit hit is logged, not
+punished.
+
+**12. Scale.** `run_load_test.ps1 -Master` starts a local Master Server with the dev login and
+128 bots that sign in through it. The targets stay as they are; the summary adds the login time
+and the bytes encryption adds.
+
+## Art for the art agent
+
+- **Startup screens:** a background for Login, Server select and Character select, and the
+  Google and GitHub buttons.
+- **Character select:** a backdrop the character stands in front of.
+- **Moderation:** a `[GM]` badge for nameplates and chat.
+
+## Open questions
+
+- **Encryption library:** Monocypher (small, vendored) or libsodium (bigger, more used). Or none,
+  trusting the token's short life, which leaves chat and play readable on the wire.
+- **Key mode on public servers:** allowed with a flag (proposed), or only for LAN.
+- **Characters per account:** 4 (proposed) or more.
+- **Deleted characters:** kept 30 days from level 10 (proposed), kept always, or gone at once.
+- **Bans by address:** optional per ban (proposed), always, or never (addresses change and are
+  shared).
+- **Sign-in providers:** Google and GitHub (what the Master Server has), and any others.
+- **Who reads the audit log:** admins only (proposed), or mods too.
+- **Stage 15's leftovers** (a rod at a vendor, gold by level, saving raids and boss timers):
+  not in this stage (proposed), or a milestone of their own.
