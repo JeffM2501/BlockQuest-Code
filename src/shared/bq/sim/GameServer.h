@@ -120,6 +120,8 @@ struct GameServerConfig
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
+    // Master server / multi-character config (Milestone 2/3).
+    u32 maxCharacters = 4;      // character slots per player on this server
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).

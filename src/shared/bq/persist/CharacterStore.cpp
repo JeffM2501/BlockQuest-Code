@@ -342,6 +342,18 @@ CREATE TABLE IF NOT EXISTS meta (
 );
 )SQL";
 
+// v19: Master Server player accounts and multi-character ownership (Milestone 3).
+constexpr const char* kSchemaV19 = R"SQL(
+CREATE TABLE IF NOT EXISTS player_accounts (
+    player_id    TEXT PRIMARY KEY,
+    display_name TEXT NOT NULL,
+    created      INTEGER NOT NULL,
+    last_login   INTEGER NOT NULL
+);
+ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
+CREATE INDEX IF NOT EXISTS accounts_owner_player ON accounts(owner_player_id);
+)SQL";
+
 i64 unixNow()
 {
     return std::chrono::duration_cast<std::chrono::seconds>(std::chrono::system_clock::now().time_since_epoch()).count();
@@ -488,6 +500,7 @@ bool migrate(Database& db)
         if (!has && !db.exec(kSchemaV17)) return false;
     }
     if (v < 18 && !db.exec(kSchemaV18)) return false; // Stage 15: Heroic lockouts
+    if (v < 19 && !db.exec(kSchemaV19)) return false; // Milestone 3: Master Server player_accounts & multi-character slots
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -497,19 +510,19 @@ bool migrate(Database& db)
 std::vector<AccountRecord> loadAccounts(Database& db)
 {
     std::vector<AccountRecord> out;
-    auto s = db.prepare("SELECT name, display, key_hash, salt, created, last_login FROM accounts;");
+    auto s = db.prepare("SELECT name, display, key_hash, salt, created, last_login, owner_player_id FROM accounts;");
     while (s.step())
-        out.push_back({s.getText(0), s.getText(1), s.getText(2), s.getText(3), s.getInt(4), s.getInt(5)});
+        out.push_back({s.getText(0), s.getText(1), s.getText(2), s.getText(3), s.getInt(4), s.getInt(5), s.getText(6)});
     return out;
 }
 
 bool upsertAccount(Database& db, const AccountRecord& a)
 {
     auto s = db.prepare(
-        "INSERT INTO accounts (name, display, key_hash, salt, created, last_login) VALUES (?1, ?2, ?3, ?4, ?5, ?6) "
-        "ON CONFLICT(name) DO UPDATE SET display = ?2, key_hash = ?3, salt = ?4, last_login = ?6;");
+        "INSERT INTO accounts (name, display, key_hash, salt, created, last_login, owner_player_id) VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7) "
+        "ON CONFLICT(name) DO UPDATE SET display = ?2, key_hash = ?3, salt = ?4, last_login = ?6, owner_player_id = ?7;");
     s.bind(1, a.key).bind(2, a.display).bind(3, a.keyHash).bind(4, a.salt);
-    s.bind(5, a.created ? a.created : unixNow()).bind(6, a.lastLogin);
+    s.bind(5, a.created ? a.created : unixNow()).bind(6, a.lastLogin).bind(7, a.ownerPlayerId);
     return s.run();
 }
 
@@ -518,6 +531,148 @@ bool touchLogin(Database& db, std::string_view key, i64 when)
     auto s = db.prepare("UPDATE accounts SET last_login = ?2 WHERE name = ?1;");
     s.bind(1, key).bind(2, when);
     return s.run();
+}
+
+bool upsertPlayerAccount(Database& db, std::string_view playerId, std::string_view displayName, i64 when)
+{
+    if (playerId.empty()) return false;
+    const i64 ts = when ? when : unixNow();
+    auto s = db.prepare(
+        "INSERT INTO player_accounts (player_id, display_name, created, last_login) VALUES (?1, ?2, ?3, ?3) "
+        "ON CONFLICT(player_id) DO UPDATE SET display_name = ?2, last_login = ?3;");
+    s.bind(1, playerId).bind(2, displayName).bind(3, ts);
+    return s.run();
+}
+
+int countCharactersForPlayer(Database& db, std::string_view playerId)
+{
+    if (playerId.empty()) return 0;
+    auto s = db.prepare("SELECT COUNT(*) FROM accounts WHERE owner_player_id = ?1;");
+    s.bind(1, playerId);
+    return s.step() ? static_cast<int>(s.getInt(0)) : 0;
+}
+
+std::vector<CharacterSlotSummary> listCharactersForPlayer(Database& db, std::string_view playerId)
+{
+    std::vector<CharacterSlotSummary> out;
+    if (playerId.empty()) return out;
+    auto s = db.prepare(
+        "SELECT a.name, a.display, COALESCE(c.class, ''), COALESCE(c.level, 1) "
+        "FROM accounts a LEFT JOIN characters c ON c.account = a.name "
+        "WHERE a.owner_player_id = ?1 ORDER BY a.created ASC, a.name ASC;");
+    s.bind(1, playerId);
+    while (s.step())
+    {
+        CharacterSlotSummary sum;
+        sum.key = s.getText(0);
+        sum.name = s.getText(1);
+        sum.cls = s.getText(2);
+        sum.level = static_cast<int>(std::max<i64>(1, s.getInt(3)));
+        out.push_back(std::move(sum));
+    }
+    return out;
+}
+
+bool createCharacterForPlayer(Database& db, std::string_view playerId, std::string_view displayName, int maxCharacters, std::string* err)
+{
+    auto fail = [&](std::string msg)
+    {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    if (playerId.empty()) return fail("Missing player account");
+    if (maxCharacters < 1) maxCharacters = 1;
+
+    std::string trimmed(displayName);
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.front()))) trimmed.erase(trimmed.begin());
+    while (!trimmed.empty() && std::isspace(static_cast<unsigned char>(trimmed.back()))) trimmed.pop_back();
+    if (trimmed.size() < 2 || trimmed.size() > 32) return fail("Character name must be 2 to 32 characters");
+    for (unsigned char c : trimmed)
+        if (!std::isalnum(c) && c != '_' && c != '-' && c != ' ') return fail("Character name contains invalid characters");
+
+    const std::string key = foldName(trimmed);
+    Transaction t(db);
+    if (!t.active()) return fail("Database transaction failed");
+
+    // Ensure the owning player_accounts row exists.
+    const i64 ts = unixNow();
+    {
+        auto p = db.prepare(
+            "INSERT INTO player_accounts (player_id, display_name, created, last_login) VALUES (?1, ?2, ?3, ?3) "
+            "ON CONFLICT(player_id) DO NOTHING;");
+        p.bind(1, playerId).bind(2, trimmed).bind(3, ts);
+        if (!p.run()) return fail("Failed to ensure player account");
+    }
+
+    // Enforce character slot limit.
+    {
+        auto cnt = db.prepare("SELECT COUNT(*) FROM accounts WHERE owner_player_id = ?1;");
+        cnt.bind(1, playerId);
+        const int current = cnt.step() ? static_cast<int>(cnt.getInt(0)) : 0;
+        if (current >= maxCharacters) return fail("Character limit reached (" + std::to_string(current) + "/" + std::to_string(maxCharacters) + ")");
+    }
+
+    // Reject duplicate character names (case-insensitive).
+    {
+        auto dup = db.prepare("SELECT 1 FROM accounts WHERE name = ?1;");
+        dup.bind(1, key);
+        if (dup.step()) return fail("That character name is already taken");
+    }
+
+    // Create the character's account + initial character row.
+    {
+        auto insA = db.prepare(
+            "INSERT INTO accounts (name, display, key_hash, salt, created, last_login, owner_player_id) "
+            "VALUES (?1, ?2, '', '', ?3, 0, ?4);");
+        insA.bind(1, key).bind(2, trimmed).bind(3, ts).bind(4, playerId);
+        if (!insA.run()) return fail("Failed to create character account");
+    }
+    {
+        auto insC = db.prepare(
+            "INSERT INTO characters (account, class, spec, level, xp, gold, inventory_saved, saved_at) "
+            "VALUES (?1, '', '', 1, 0, 0, 0, ?2);");
+        insC.bind(1, key).bind(2, ts);
+        if (!insC.run()) return fail("Failed to create character row");
+    }
+
+    if (!t.commit()) return fail("Failed to commit new character");
+    return true;
+}
+
+bool deleteCharacterForPlayer(Database& db, std::string_view playerId, std::string_view characterKey, std::string* err)
+{
+    auto fail = [&](std::string msg)
+    {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    if (playerId.empty() || characterKey.empty()) return fail("Invalid character");
+
+    const std::string key = foldName(characterKey);
+    Transaction t(db);
+    if (!t.active()) return fail("Database transaction failed");
+
+    auto check = db.prepare("SELECT owner_player_id FROM accounts WHERE name = ?1;");
+    check.bind(1, key);
+    if (!check.step()) return fail("Character not found");
+    if (check.getText(0) != playerId) return fail("Character does not belong to this account");
+
+    auto cleanup = [&](const char* sql)
+    {
+        auto s = db.prepare(sql);
+        s.bind(1, key);
+        return s.run();
+    };
+    if (!cleanup("DELETE FROM character_skills WHERE account = ?1;")) return fail("Failed to delete skills");
+    if (!cleanup("DELETE FROM character_recipes WHERE account = ?1;")) return fail("Failed to delete recipes");
+    if (!cleanup("DELETE FROM character_reputation WHERE account = ?1;")) return fail("Failed to delete reputation");
+    if (!cleanup("DELETE FROM friends WHERE account = ?1 OR friend = ?1;")) return fail("Failed to delete friends");
+    if (!cleanup("DELETE FROM ignores WHERE account = ?1 OR ignored = ?1;")) return fail("Failed to delete ignores");
+    if (!cleanup("DELETE FROM heroic_lockouts WHERE account = ?1;")) return fail("Failed to delete lockouts");
+    if (!cleanup("DELETE FROM accounts WHERE name = ?1;")) return fail("Failed to delete character");
+
+    if (!t.commit()) return fail("Failed to commit character deletion");
+    return true;
 }
 
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey)

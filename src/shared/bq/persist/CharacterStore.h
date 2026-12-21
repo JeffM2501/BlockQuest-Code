@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 18; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts
+inline constexpr int kGameSchemaVersion = 19; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership
 
 struct AccountRecord
 {
@@ -28,6 +28,16 @@ struct AccountRecord
     std::string keyHash; // hex SHA-256 of salt + client key; empty = unclaimed (imported)
     std::string salt;    // hex
     i64 created = 0, lastLogin = 0; // unix seconds
+    std::string ownerPlayerId; // v19: Master Server player_id (empty for local dev accounts)
+};
+
+// Lightweight character summary returned in CharacterList (Milestone 3).
+struct CharacterSlotSummary
+{
+    std::string key;   // folded character name (unique per server)
+    std::string name;  // display name
+    std::string cls;   // class id (empty if not chosen yet)
+    int level = 1;
 };
 
 struct CharacterRecord
@@ -224,6 +234,13 @@ bool migrate(Database& db);
 std::vector<AccountRecord> loadAccounts(Database& db);
 bool upsertAccount(Database& db, const AccountRecord& a);
 bool touchLogin(Database& db, std::string_view key, i64 when);
+
+// v19: Master Server player accounts and multi-character slots (default maxCharacters = 4).
+bool upsertPlayerAccount(Database& db, std::string_view playerId, std::string_view displayName, i64 when = 0);
+int countCharactersForPlayer(Database& db, std::string_view playerId);
+std::vector<CharacterSlotSummary> listCharactersForPlayer(Database& db, std::string_view playerId);
+bool createCharacterForPlayer(Database& db, std::string_view playerId, std::string_view displayName, int maxCharacters = 4, std::string* err = nullptr);
+bool deleteCharacterForPlayer(Database& db, std::string_view playerId, std::string_view characterKey, std::string* err = nullptr);
 
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey);
 struct SaveRow

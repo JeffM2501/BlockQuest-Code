@@ -45,7 +45,7 @@ end
 function bq_link_shared_deps()
     links { "enet", "lua", "stb", "sqlite" }
     filter "system:windows"
-        links { "ws2_32", "winmm" }
+        links { "ws2_32", "winmm", "winhttp" }
     filter "system:linux"
         links { "pthread", "dl", "m" }
     filter {}

@@ -1,0 +1,377 @@
+#include "bq/net/MasterClient.h"
+
+#include "bq/core/Log.h"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <chrono>
+
+namespace bq::net
+{
+
+using json = nlohmann::json;
+
+namespace
+{
+
+std::string trimTrailingSlash(std::string s)
+{
+    while (!s.empty() && s.back() == '/') s.pop_back();
+    return s;
+}
+
+} // namespace
+
+MasterClient::MasterClient(MasterServerConfig cfg, HttpFn http) : m_cfg(std::move(cfg)), m_http(std::move(http))
+{
+    m_cfg.url = trimTrailingSlash(m_cfg.url);
+    m_cfg.maxCharacters = std::clamp<u32>(m_cfg.maxCharacters, 1, 32);
+    m_cfg.heartbeatSeconds = std::clamp(m_cfg.heartbeatSeconds, 5.0, 300.0);
+    if (!m_http) m_http = httpRequest;
+}
+
+MasterClient::~MasterClient()
+{
+    shutdown();
+}
+
+std::string MasterClient::endpoint(std::string_view path) const
+{
+    return m_cfg.url + std::string(path);
+}
+
+void MasterClient::start(u32 initialOnlinePlayers)
+{
+    if (m_running.exchange(true)) return;
+    m_onlinePlayers.store(initialOnlinePlayers, std::memory_order_relaxed);
+    m_worker = std::thread([this]()
+    { workerLoop(); });
+}
+
+void MasterClient::shutdown()
+{
+    if (!m_running.exchange(false)) return;
+    m_cv.notify_all();
+    if (m_worker.joinable()) m_worker.join();
+    unregisterNow();
+}
+
+u64 MasterClient::validateTokenAsync(std::string token)
+{
+    const u64 id = m_nextRequestId.fetch_add(1, std::memory_order_relaxed);
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pendingValidations.emplace_back(id, std::move(token));
+    }
+    m_cv.notify_one();
+    return id;
+}
+
+std::vector<TokenValidationResult> MasterClient::takeValidationResults()
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    std::vector<TokenValidationResult> out;
+    out.swap(m_completedValidations);
+    return out;
+}
+
+std::string MasterClient::serverId() const
+{
+    std::lock_guard<std::mutex> lock(m_mutex);
+    return m_serverId;
+}
+
+bool MasterClient::registerNow()
+{
+    json payload = {
+        {"name", m_cfg.serverName},
+        {"host", m_cfg.publicHost},
+        {"port", m_cfg.port},
+        {"region", m_cfg.region},
+        {"max_players", m_cfg.maxPlayers},
+        {"online_players", m_onlinePlayers.load(std::memory_order_relaxed)},
+        {"max_characters", m_cfg.maxCharacters},
+    };
+    HttpRequest req;
+    req.method = "POST";
+    req.url = endpoint("/servers/register");
+    req.bearerToken = m_cfg.serverSecret;
+    req.body = payload.dump();
+
+    const HttpResponse res = m_http(req);
+    if (!res.is2xx())
+    {
+        BQ_LOG_WARN("master", "register failed (status {}): {}", res.statusCode, res.error.empty() ? res.body : res.error);
+        m_registered.store(false, std::memory_order_relaxed);
+        return false;
+    }
+
+    try
+    {
+        const json j = json::parse(res.body);
+        const std::string id = j.value("serverId", "");
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_serverId = id;
+        }
+        m_registered.store(true, std::memory_order_relaxed);
+        BQ_LOG_INFO("master", "registered with {} as '{}' (maxCharacters={})", m_cfg.url, id, m_cfg.maxCharacters);
+        return true;
+    }
+    catch (const std::exception& e)
+    {
+        BQ_LOG_WARN("master", "register response parse failed: {}", e.what());
+        m_registered.store(false, std::memory_order_relaxed);
+        return false;
+    }
+}
+
+bool MasterClient::heartbeatNow()
+{
+    json payload = {
+        {"online_players", m_onlinePlayers.load(std::memory_order_relaxed)},
+    };
+    HttpRequest req;
+    req.method = "POST";
+    req.url = endpoint("/servers/heartbeat");
+    req.bearerToken = m_cfg.serverSecret;
+    req.body = payload.dump();
+
+    const HttpResponse res = m_http(req);
+    if (res.is2xx()) return true;
+
+    // Master server may have restarted or purged stale entry: re-register next.
+    if (res.statusCode == 404)
+    {
+        BQ_LOG_WARN("master", "heartbeat returned 404; re-registering");
+        m_registered.store(false, std::memory_order_relaxed);
+        return registerNow();
+    }
+
+    BQ_LOG_WARN("master", "heartbeat failed (status {}): {}", res.statusCode, res.error.empty() ? res.body : res.error);
+    return false;
+}
+
+void MasterClient::unregisterNow()
+{
+    const std::string id = serverId();
+    if (!m_registered.load(std::memory_order_relaxed) || id.empty()) return;
+
+    HttpRequest req;
+    req.method = "DELETE";
+    req.url = endpoint("/servers/" + id);
+    req.bearerToken = m_cfg.serverSecret;
+
+    const HttpResponse res = m_http(req);
+    if (res.is2xx())
+        BQ_LOG_INFO("master", "unregistered '{}' from {}", id, m_cfg.url);
+    else
+        BQ_LOG_WARN("master", "unregister failed (status {}): {}", res.statusCode, res.error.empty() ? res.body : res.error);
+
+    m_registered.store(false, std::memory_order_relaxed);
+}
+
+TokenValidationResult MasterClient::validateTokenSync(const std::string& token, u64 requestId) const
+{
+    TokenValidationResult out;
+    out.requestId = requestId;
+
+    json payload = {{"token", token}};
+    HttpRequest req;
+    req.method = "POST";
+    req.url = endpoint("/auth/validate");
+    req.bearerToken = m_cfg.serverSecret;
+    req.body = payload.dump();
+
+    const HttpResponse res = m_http(req);
+    if (!res.is2xx())
+    {
+        out.error = res.error.empty() ? ("HTTP " + std::to_string(res.statusCode) + ": " + res.body) : res.error;
+        return out;
+    }
+
+    try
+    {
+        const json j = json::parse(res.body);
+        out.valid = j.value("valid", false);
+        if (out.valid)
+        {
+            out.playerId = j.value("playerId", "");
+            out.displayName = j.value("displayName", "");
+            out.expiresAt = j.value("expiresAt", i64{0});
+        }
+    }
+    catch (const std::exception& e)
+    {
+        out.error = std::string("Invalid validate response JSON: ") + e.what();
+    }
+    return out;
+}
+
+void MasterClient::workerLoop()
+{
+    using Clock = std::chrono::steady_clock;
+    registerNow();
+    auto nextHeartbeat = Clock::now() + std::chrono::milliseconds(static_cast<i64>(m_cfg.heartbeatSeconds * 1000.0));
+
+    while (m_running.load(std::memory_order_relaxed))
+    {
+        std::pair<u64, std::string> job;
+        bool hasJob = false;
+        {
+            std::unique_lock<std::mutex> lock(m_mutex);
+            if (m_pendingValidations.empty())
+            {
+                m_cv.wait_until(lock, nextHeartbeat, [this]()
+                { return !m_running.load(std::memory_order_relaxed) || !m_pendingValidations.empty(); });
+            }
+            if (!m_pendingValidations.empty())
+            {
+                job = std::move(m_pendingValidations.front());
+                m_pendingValidations.pop_front();
+                hasJob = true;
+            }
+        }
+
+        if (hasJob)
+        {
+            TokenValidationResult result = validateTokenSync(job.second, job.first);
+            std::lock_guard<std::mutex> lock(m_mutex);
+            m_completedValidations.push_back(std::move(result));
+            continue;
+        }
+
+        if (!m_running.load(std::memory_order_relaxed)) break;
+
+        if (Clock::now() >= nextHeartbeat)
+        {
+            if (m_registered.load(std::memory_order_relaxed))
+                heartbeatNow();
+            else
+                registerNow();
+            nextHeartbeat = Clock::now() + std::chrono::milliseconds(static_cast<i64>(m_cfg.heartbeatSeconds * 1000.0));
+        }
+    }
+}
+
+// ---- Client-facing Master Server API helpers (Milestone 5) ----
+
+std::vector<std::string> fetchAuthProviders(std::string_view masterUrl, MasterClient::HttpFn http)
+{
+    if (!http) http = httpRequest;
+    const std::string base = trimTrailingSlash(std::string(masterUrl));
+    HttpRequest req;
+    req.method = "GET";
+    req.url = base + "/auth/providers";
+    const HttpResponse res = http(req);
+    if (!res.is2xx()) return {};
+    try
+    {
+        const json j = json::parse(res.body);
+        std::vector<std::string> out;
+        if (j.contains("providers") && j["providers"].is_array())
+            for (const auto& item : j["providers"])
+                if (item.is_string()) out.push_back(item.get<std::string>());
+        return out;
+    }
+    catch (const std::exception&)
+    {
+        return {};
+    }
+}
+
+MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClient::HttpFn http)
+{
+    MasterServerListResult out;
+    if (!http) http = httpRequest;
+    const std::string base = trimTrailingSlash(std::string(masterUrl));
+    HttpRequest req;
+    req.method = "GET";
+    req.url = base + "/servers";
+    const HttpResponse res = http(req);
+    if (!res.is2xx())
+    {
+        out.error = res.error.empty() ? ("HTTP " + std::to_string(res.statusCode)) : res.error;
+        return out;
+    }
+    try
+    {
+        const json j = json::parse(res.body);
+        if (j.contains("servers") && j["servers"].is_array())
+        {
+            for (const auto& item : j["servers"])
+            {
+                if (!item.is_object()) continue;
+                RemoteServerInfo info;
+                info.id = item.value("id", "");
+                info.name = item.value("name", info.id);
+                info.host = item.value("host", "127.0.0.1");
+                info.port = static_cast<u16>(std::clamp(item.value("port", 27015), 1, 65535));
+                info.region = item.value("region", "Unknown");
+                info.players = static_cast<u32>(std::max(0, item.value("players", 0)));
+                info.maxPlayers = static_cast<u32>(std::max(1, item.value("maxPlayers", 128)));
+                info.maxCharacters = static_cast<u32>(std::clamp(item.value("maxCharacters", 4), 1, 32));
+                info.status = item.value("status", "Online");
+                out.servers.push_back(std::move(info));
+            }
+        }
+        out.ok = true;
+    }
+    catch (const std::exception& e)
+    {
+        out.error = std::string("Invalid server list JSON: ") + e.what();
+    }
+    return out;
+}
+
+MasterLoginResult masterDevLogin(std::string_view masterUrl, std::string_view userId, std::string_view displayName, MasterClient::HttpFn http)
+{
+    MasterLoginResult out;
+    if (!http) http = httpRequest;
+    const std::string base = trimTrailingSlash(std::string(masterUrl));
+    json payload = {
+        {"user_id", std::string(userId)},
+        {"display_name", std::string(displayName)},
+    };
+    HttpRequest req;
+    req.method = "POST";
+    req.url = base + "/auth/dev/login";
+    req.body = payload.dump();
+    const HttpResponse res = http(req);
+    if (!res.is2xx())
+    {
+        out.error = res.error.empty() ? ("Login failed (HTTP " + std::to_string(res.statusCode) + ")") : res.error;
+        return out;
+    }
+    try
+    {
+        const json j = json::parse(res.body);
+        out.token = j.value("token", "");
+        out.playerId = j.value("playerId", "");
+        out.displayName = j.value("displayName", "");
+        out.expiresAt = j.value("expiresAt", i64{0});
+        out.ok = !out.token.empty() && !out.playerId.empty();
+        if (!out.ok) out.error = "Incomplete login response from Master Server";
+    }
+    catch (const std::exception& e)
+    {
+        out.error = std::string("Invalid login response JSON: ") + e.what();
+    }
+    return out;
+}
+
+bool masterLogout(std::string_view masterUrl, std::string_view token, MasterClient::HttpFn http)
+{
+    if (masterUrl.empty() || token.empty()) return false;
+    if (!http) http = httpRequest;
+    const std::string base = trimTrailingSlash(std::string(masterUrl));
+    HttpRequest req;
+    req.method = "POST";
+    req.url = base + "/auth/logout";
+    req.bearerToken = std::string(token);
+    const HttpResponse res = http(req);
+    return res.is2xx();
+}
+
+} // namespace bq::net

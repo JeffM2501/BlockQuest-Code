@@ -40,6 +40,8 @@ enum class DisconnectReason : u32
     BadMessage = 7,
     NameTaken = 8,     // v8: the name belongs to another account key
     AlreadyOnline = 9, // v8: this character is already in the world
+    AuthFailed = 10,   // Master Server rejected session token
+    TokenExpired = 11, // Master Server session token expired
 };
 const char* nameOf(DisconnectReason r);
 
@@ -121,6 +123,12 @@ enum class MessageType : u8
     RaidState = 92,       // v25 (Stage 15): S->C: your raid: its parties and members (SocialMessages.h)
     ReadyCheckState = 93, // v25: S->C: a ready check and the answers so far (SocialMessages.h)
     MarkerState = 94,     // v25: S->C: the target markers your party or raid sees (SocialMessages.h)
+    // Character-select lobby (Milestone 3).
+    CharacterList = 95,         // S->C: player's character slots + server maxSlots (default 4)
+    CharacterSelect = 96,       // C->S: pick an existing character to enter the world
+    CharacterCreate = 97,       // C->S: create a new character slot
+    CharacterDelete = 98,       // C->S: delete one of the player's characters
+    CharacterActionResult = 99, // S->C: result of create/delete/select
 };
 
 inline constexpr size_t kAccountKeySize = 32;
@@ -159,17 +167,64 @@ struct ServerReject
     std::string message;
 };
 
+struct CharacterEntry
+{
+    std::string key;  // folded character name (unique id on this server)
+    std::string name; // display name
+    std::string cls;  // class id (empty if not chosen yet)
+    u16 level = 1;
+};
+
+struct CharacterList
+{
+    u8 maxSlots = 4;
+    std::vector<CharacterEntry> characters;
+};
+
+struct CharacterSelect
+{
+    std::string key;
+};
+
+struct CharacterCreate
+{
+    std::string name;
+};
+
+struct CharacterDelete
+{
+    std::string key;
+};
+
+struct CharacterActionResult
+{
+    bool ok = false;
+    std::string message;
+};
+
 using Packet = std::vector<u8>;
 
 Packet encode(const ClientHello& m);
 Packet encode(const ServerWelcome& m);
 Packet encode(const ServerReject& m);
+Packet encode(const CharacterList& m);
+Packet encode(const CharacterSelect& m);
+Packet encode(const CharacterCreate& m);
+Packet encode(const CharacterDelete& m);
+Packet encode(const CharacterActionResult& m);
 
 std::optional<MessageType> peekType(std::span<const u8> packet);
 // Protocol version of a ClientHello without decoding the rest, so a server can answer
 // VersionMismatch even when the hello layout changed between versions.
 std::optional<u32> peekHelloVersion(std::span<const u8> packet);
 std::optional<ClientHello> decodeClientHello(std::span<const u8> packet);
+std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet);
+std::optional<ServerReject> decodeServerReject(std::span<const u8> packet);
+std::optional<CharacterList> decodeCharacterList(std::span<const u8> packet);
+std::optional<CharacterSelect> decodeCharacterSelect(std::span<const u8> packet);
+std::optional<CharacterCreate> decodeCharacterCreate(std::span<const u8> packet);
+std::optional<CharacterDelete> decodeCharacterDelete(std::span<const u8> packet);
+std::optional<CharacterActionResult> decodeCharacterActionResult(std::span<const u8> packet);
 std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet);
 std::optional<ServerReject> decodeServerReject(std::span<const u8> packet);
 

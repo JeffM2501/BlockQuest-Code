@@ -21,6 +21,8 @@ const char* nameOf(DisconnectReason r)
         case DisconnectReason::BadMessage: return "BadMessage";
         case DisconnectReason::NameTaken: return "NameTaken";
         case DisconnectReason::AlreadyOnline: return "AlreadyOnline";
+        case DisconnectReason::AuthFailed: return "AuthFailed";
+        case DisconnectReason::TokenExpired: return "TokenExpired";
     }
     return "Unknown";
 }
@@ -97,7 +99,7 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
     const bool dungeon = t >= static_cast<u8>(MessageType::RealmChange) && t <= static_cast<u8>(MessageType::DebugPath);
     const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::WorldTime);
-    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::MarkerState); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25)
+    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::CharacterActionResult); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25), character-select lobby (Milestone 3)
     if (!handshake && !game && !items && !combat && !dungeon && !social && !quests) return std::nullopt;
     return static_cast<MessageType>(t);
 }
@@ -157,6 +159,122 @@ std::optional<ServerReject> decodeServerReject(std::span<const u8> packet)
     m.reason = static_cast<DisconnectReason>(r->u32v());
     m.message = r->str();
     if (!r->ok() || r->remaining() != 0) return std::nullopt;
+    return m;
+}
+
+Packet encode(const CharacterList& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterList);
+    w.u8v(m.maxSlots);
+    const u8 count = static_cast<u8>(m.characters.size() > 32 ? 32 : m.characters.size());
+    w.u8v(count);
+    for (u8 i = 0; i < count; ++i)
+    {
+        const auto& c = m.characters[i];
+        w.str(c.key.substr(0, kMaxPlayerNameLength));
+        w.str(c.name.substr(0, kMaxPlayerNameLength));
+        w.str(c.cls.substr(0, 64));
+        w.u16v(c.level);
+    }
+    return p;
+}
+
+Packet encode(const CharacterSelect& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterSelect);
+    w.str(m.key.substr(0, kMaxPlayerNameLength));
+    return p;
+}
+
+Packet encode(const CharacterCreate& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterCreate);
+    w.str(m.name.substr(0, kMaxPlayerNameLength));
+    return p;
+}
+
+Packet encode(const CharacterDelete& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterDelete);
+    w.str(m.key.substr(0, kMaxPlayerNameLength));
+    return p;
+}
+
+Packet encode(const CharacterActionResult& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterActionResult);
+    w.u8v(m.ok ? 1 : 0);
+    w.str(m.message.substr(0, 256));
+    return p;
+}
+
+std::optional<CharacterList> decodeCharacterList(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterList);
+    if (!r) return std::nullopt;
+    CharacterList m;
+    m.maxSlots = r->u8v();
+    const u8 count = r->u8v();
+    if (count > 32) return std::nullopt;
+    m.characters.reserve(count);
+    for (u8 i = 0; i < count; ++i)
+    {
+        CharacterEntry c;
+        c.key = r->str();
+        c.name = r->str();
+        c.cls = r->str();
+        c.level = r->u16v();
+        if (c.key.size() > kMaxPlayerNameLength || c.name.size() > kMaxPlayerNameLength || c.cls.size() > 64) return std::nullopt;
+        m.characters.push_back(std::move(c));
+    }
+    if (!r->ok() || r->remaining() != 0) return std::nullopt;
+    return m;
+}
+
+std::optional<CharacterSelect> decodeCharacterSelect(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterSelect);
+    if (!r) return std::nullopt;
+    CharacterSelect m;
+    m.key = r->str();
+    if (!r->ok() || r->remaining() != 0 || m.key.size() > kMaxPlayerNameLength) return std::nullopt;
+    return m;
+}
+
+std::optional<CharacterCreate> decodeCharacterCreate(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterCreate);
+    if (!r) return std::nullopt;
+    CharacterCreate m;
+    m.name = r->str();
+    if (!r->ok() || r->remaining() != 0 || m.name.size() > kMaxPlayerNameLength) return std::nullopt;
+    return m;
+}
+
+std::optional<CharacterDelete> decodeCharacterDelete(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterDelete);
+    if (!r) return std::nullopt;
+    CharacterDelete m;
+    m.key = r->str();
+    if (!r->ok() || r->remaining() != 0 || m.key.size() > kMaxPlayerNameLength) return std::nullopt;
+    return m;
+}
+
+std::optional<CharacterActionResult> decodeCharacterActionResult(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterActionResult);
+    if (!r) return std::nullopt;
+    CharacterActionResult m;
+    const u8 ok = r->u8v();
+    m.ok = ok == 1;
+    m.message = r->str();
+    if (!r->ok() || r->remaining() != 0 || ok > 1 || m.message.size() > 256) return std::nullopt;
     return m;
 }
 

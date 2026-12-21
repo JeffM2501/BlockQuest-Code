@@ -640,6 +640,9 @@ void ModelTool::drawViewportToolbar(EditorContext& ctx)
         ImGui::SameLine();
         if (viewportToolbarButton("Quad", m_quad.enabled, "Quad viewport mode\nShow Top, Perspective, Front, and Side views"))
             m_quad.toggle(*this);
+        ImGui::SameLine();
+        if (viewportToolbarButton("Block", m_showBlockBox, "Show single block box (1x1x1 m)\nDraws the unit voxel bounds (X/Z: -0.5..0.5, Y: 0..1)"))
+            m_showBlockBox = !m_showBlockBox;
 
         // Viewport right-click context popup (hosted by the toolbar window so it never spawns a debug window).
         if (m_openViewportCtx)
@@ -671,6 +674,12 @@ void ModelTool::drawViewportScene(
             wireLine(ctx, base + glm::vec3(-0.05f, i * 0.1f, 0), base + glm::vec3(0.05f, i * 0.1f, 0), IM_COL32(255, 255, 255, 140));
         wireLine(ctx, base + glm::vec3(-0.1f, 1.8f, 0), base + glm::vec3(0.1f, 1.8f, 0), IM_COL32(255, 255, 255, 200), 2.0f);
         label(ctx, base + glm::vec3(0.08f, 1.8f, 0), IM_COL32(255, 255, 255, 200), "1.8 m (player)");
+    }
+
+    if (m_showBlockBox)
+    {
+        wireAabb(ctx, glm::vec3(-0.5f, 0.0f, -0.5f), glm::vec3(0.5f, 1.0f, 0.5f), IM_COL32(120, 210, 255, 200), 2.0f);
+        label(ctx, glm::vec3(0.52f, 1.0f, 0.52f), IM_COL32(120, 210, 255, 220), "1x1x1 m (block)");
     }
 
     // Sockets: small axes and their names.
@@ -1789,6 +1798,7 @@ void ModelTool::drawModelPanel(EditorContext&)
             breakWhenDone(doc);
         }
         ImGui::Checkbox("Show the 1.8 m player marker", &m_showHeight);
+        ImGui::Checkbox("Show single block box (1x1x1 m)", &m_showBlockBox);
         if (!m.textures.empty())
         {
             ImGui::SeparatorText("Textures used");

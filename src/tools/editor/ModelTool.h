@@ -120,6 +120,7 @@ private:
     char m_newSocket[32] = "hand_r";
     char m_newSet[32] = "upper_body";
     bool m_showHeight = true;
+    bool m_showBlockBox = false;
     bool m_boundsDragging = false;
     bool m_boundsValid = false;
     i32 m_boundsNode = -1;

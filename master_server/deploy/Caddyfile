@@ -1,0 +1,5 @@
+# Replace auth.yourdomain.com with your real domain name.
+# Caddy automatically obtains and renews a free HTTPS certificate from Let's Encrypt.
+auth.yourdomain.com {
+    reverse_proxy 127.0.0.1:8080
+}

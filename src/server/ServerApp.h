@@ -2,6 +2,7 @@
 #include "bq/core/CommandLine.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/net/MasterClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 #include "bq/worldgen/WorldGenerator.h"
@@ -33,6 +34,7 @@ private:
     u64 m_worldSeed = 0;
     std::unique_ptr<JobSystem> m_jobs;
     std::unique_ptr<sim::GameServer> m_game;
+    std::unique_ptr<net::MasterClient> m_master;
     std::unique_ptr<WorldGenerator> m_previewGen;
     u32 m_tickRate = 20;
 

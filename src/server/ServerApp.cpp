@@ -6,6 +6,7 @@
 #include "bq/worldgen/WorldPreview.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <filesystem>
 #include <format>
 #include <map>
@@ -117,7 +118,34 @@ bool ServerApp::init()
     gc.skillGates = !m_cli.has("no-skill-gates"); // Stage 10: gather and craft anything at any skill level
 #endif
     m_dataDir = gc.dataDir;
+    gc.maxCharacters = static_cast<u32>(std::clamp(m_cli.getIntOr("max-characters", 4), 1, 32));
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
+    BQ_LOG_INFO("server", "max characters per player: {}", gc.maxCharacters);
+
+    // Optional Master Server registration & heartbeat (Milestone 2).
+    if (const auto masterUrl = m_cli.get("master-url"); masterUrl && !masterUrl->empty())
+    {
+        net::MasterServerConfig mc;
+        mc.url = *masterUrl;
+        if (const auto s = m_cli.get("server-secret"); s && !s->empty())
+            mc.serverSecret = *s;
+        else if (const char* env = std::getenv("BQ_SERVER_SECRET"))
+            mc.serverSecret = env;
+        mc.serverName = gc.host.serverName;
+        mc.publicHost = m_cli.getOr("public-host", "127.0.0.1");
+        mc.port = gc.host.port;
+        mc.region = m_cli.getOr("region", "Local");
+        mc.maxPlayers = gc.host.maxPlayers;
+        mc.maxCharacters = gc.maxCharacters;
+        mc.heartbeatSeconds = std::clamp(m_cli.getIntOr("heartbeat-seconds", 30), 5, 300);
+
+        if (mc.serverSecret.empty())
+        {
+            BQ_LOG_ERROR("master", "--master-url is set but no server secret was provided (--server-secret or BQ_SERVER_SECRET)");
+            return false;
+        }
+        m_master = std::make_unique<net::MasterClient>(std::move(mc));
+    }
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
         gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 
@@ -136,7 +164,9 @@ bool ServerApp::init()
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
-    return m_game->start();
+    if (!m_game->start()) return false;
+    if (m_master) m_master->start(static_cast<u32>(m_game->playerCount()));
+    return true;
 }
 
 int ServerApp::writeGenPreview()
@@ -388,12 +418,25 @@ int ServerApp::run()
             lastStatus = now;
             BQ_LOG_INFO("server", "status: tick {}, {} player(s), {} overrun(s)", tickIndex, m_game->playerCount(), overruns);
         }
+        if (m_master)
+        {
+            m_master->setOnlinePlayers(static_cast<u32>(m_game->playerCount()));
+            for (const auto& res : m_master->takeValidationResults())
+            {
+                BQ_LOG_DEBUG("master", "token validation {}: valid={} playerId={}", res.requestId, res.valid, res.playerId);
+            }
+        }
         const double sleepFor = nextTick - secondsSince(start);
         if (sleepFor > 0.002) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }
 
     BQ_LOG_INFO("server", "shutdown requested after {} ticks ({} overruns)", tickIndex, overruns);
     writeSummary();
+    if (m_master)
+    {
+        m_master->shutdown();
+        m_master.reset();
+    }
     m_game->shutdown();
     BQ_LOG_INFO("server", "bye");
     return 0;
