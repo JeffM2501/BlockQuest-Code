@@ -147,8 +147,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
   The server announces an achievement to your party.
 
 **Versions:**
-- **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box, raids, ready checks, markers, mounts, fishing and
-  achievements.
+- **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box (milestone 6). **v25:**
+  raids, ready checks and markers (milestone 7). Later milestones take the next versions.
 - **Schema:**
   - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
   - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
@@ -164,7 +164,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 4 | Heroic mode: the waiting room's choice, scaling, the bosses' extra mechanic, Heroic rewards and daily lockouts (schema v18, protocol v23) | done |
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | done |
 | 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | done |
-| 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | planned |
+| 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | done |
 | 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
@@ -399,6 +399,38 @@ The rules are in [SOCIAL.md](../SOCIAL.md#loot-modes).
   box closes once all have voted; a late vote is refused; with no votes, the box times out to the
   looter, by mail when their bag is full; another member can be the looter; in Personal mode each
   member loots their own pool.
+
+## Milestone 7: Raids, ready checks and target markers
+
+The rules are in [SOCIAL.md](../SOCIAL.md#raids).
+
+**Code:**
+- **Protocol v25:** `RaidState`, `ReadyCheckState` and `MarkerState` (92-94), the `Raid` chat
+  channel, a raid flag on `PartyInvite`, and actions 188-196.
+- **Server (`GameServerRaid.cpp`):** raids over parties (`Party::raid`), ready checks and markers
+  by group, all sent from `tickRaids`. A party that breaks up leaves its raid
+  (`removePartyFromRaid`).
+- **Client:** the raid window (`raid.json`), the ready check window (`readycheck.json`), the
+  party frame's Ready? button and answers, markers over creatures, the target frame's marker
+  menu, raid chat and the slash commands.
+
+**Changed from the plan:**
+- **Protocol v25,** not v24: milestone 6 shipped v24.
+- **Raid invites go to party leaders.** A lone player joins through a party in the raid.
+- **Markers:** both the raid's and each party's. "Each party keeps its own markers" and "seen by
+  the party or raid" are both kept that way.
+- **Stand-in glyphs** for star and square until the marker icons come.
+- **World bosses counting a raid as one group** waits for milestone 8.
+- **Not saved:** raids end with a restart.
+
+**Tests (`test_raids`):**
+- **Protocol:** the raid state, ready checks, markers, raid invites and raid chat round trip; a
+  seventh marker is refused.
+- **Live (port 27367):** only party leaders form raids and join them, and only a party leader can
+  be invited; raid chat reaches both parties while party chat stays in one; the raid leader
+  names an assistant; the assistant's ready check, its answers and its summary; raid and party
+  markers, moving one, and a dead creature losing its own; a party leaving, and a party breaking
+  up, disband a two-party raid.
 
 ## Art for the art agent
 

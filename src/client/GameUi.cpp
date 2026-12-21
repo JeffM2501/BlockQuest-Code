@@ -256,7 +256,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "duel", "player", "menu", "quest", "dialogue", "loot", "grouploot", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
+                 "party_invite", "raid", "readycheck", "duel", "player", "menu", "quest", "dialogue", "loot", "grouploot", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
             m_ui.show(s, false);
     }
     m_ui.layout();

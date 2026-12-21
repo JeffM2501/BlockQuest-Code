@@ -17,7 +17,7 @@ namespace bq::client
 
 namespace
 {
-const char* const kChannels[] = {"Say", "Party", "World", "Company"};
+const char* const kChannels[] = {"Say", "Party", "World", "Company", "Raid"};
 
 ui::Color channelColor(net::ChatChannel c)
 {
@@ -29,6 +29,7 @@ ui::Color channelColor(net::ChatChannel c)
         case net::ChatChannel::World: return 0xFFC878FF;
         case net::ChatChannel::System: return 0xFFEB6EFF;
         case net::ChatChannel::Company: return 0x82DC8CFF;
+        case net::ChatChannel::Raid: return 0xFF7F50FF;
     }
     return 0xFFFFFFFF;
 }
@@ -59,7 +60,7 @@ void ClientApp::bindSocialUi()
                 m_ui.setFocus(nullptr);
             };
         if (ui::Node* ch = r->find("chat.channel")) ch->onClick = [this]
-        { m_game.chatChannel = (m_game.chatChannel + 1) % 4; };
+        { m_game.chatChannel = (m_game.chatChannel + 1) % (m_game.raid ? 5 : 4); }; // Stage 15: Raid while in one
         if (ui::Node* lines = r->find("chat.lines"))
         {
             lines->userText.clear();
@@ -73,6 +74,8 @@ void ClientApp::bindSocialUi()
     {
         if (ui::Node* b = r->find("party.leave")) b->onClick = [this]
         { sendAction(net::ActionKind::PartyLeave); };
+        if (ui::Node* b = r->find("party.check")) b->onClick = [this]
+        { sendAction(net::ActionKind::ReadyCheck); };
         if (ui::Node* m = r->find("party.members")) m->userText.clear();
         if (ui::Node* b = r->find("party.loot")) b->onClick = [this]
         { // Stage 15: the leader cycles Group -> Personal -> Free for all
@@ -83,12 +86,27 @@ void ClientApp::bindSocialUi()
             sendAction(net::ActionKind::PartyLootMode, {static_cast<i32>(next)});
         };
     }
+    if (ui::Node* r = m_ui.screen("raid")) // Stage 15 (docs/SOCIAL.md#raids)
+    {
+        if (ui::Node* b = r->find("raid.check")) b->onClick = [this]
+        { sendAction(net::ActionKind::ReadyCheck); };
+        if (ui::Node* b = r->find("raid.leave")) b->onClick = [this]
+        { sendAction(net::ActionKind::RaidLeave); };
+        if (ui::Node* m = r->find("raid.parties")) m->userText.clear();
+    }
+    if (ui::Node* r = m_ui.screen("readycheck"))
+    {
+        if (ui::Node* b = r->find("rc.ready")) b->onClick = [this]
+        { sendAction(net::ActionKind::ReadyAnswer, {1}); };
+        if (ui::Node* b = r->find("rc.not")) b->onClick = [this]
+        { sendAction(net::ActionKind::ReadyAnswer, {0}); };
+    }
     if (ui::Node* r = m_ui.screen("party_invite"))
     {
         if (ui::Node* b = r->find("invite.accept")) b->onClick = [this]
-        { sendAction(net::ActionKind::PartyRespond, {1}); m_game.partyInvite.clear(); };
+        { sendAction(m_game.partyInviteRaid ? net::ActionKind::RaidRespond : net::ActionKind::PartyRespond, {1}); m_game.partyInvite.clear(); };
         if (ui::Node* b = r->find("invite.decline")) b->onClick = [this]
-        { sendAction(net::ActionKind::PartyRespond, {0}); m_game.partyInvite.clear(); };
+        { sendAction(m_game.partyInviteRaid ? net::ActionKind::RaidRespond : net::ActionKind::PartyRespond, {0}); m_game.partyInvite.clear(); };
     }
     if (ui::Node* r = m_ui.screen("player"))
     {
@@ -159,7 +177,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
     // ---- chat ----
     if (ui::Node* r = m_ui.screen("chat"))
     {
-        if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 3)];
+        if (ui::Node* ch = r->find("chat.channel")) ch->text = kChannels[std::clamp(g.chatChannel, 0, 4)];
         // Idle chat collapses to its input row: no new line, no typing and no cursor over it for
         // kChatIdleSeconds. Any of those opens it again.
         bool busy = m_ui.focus() && m_ui.focus()->id == "chat.input";
@@ -193,6 +211,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                     case net::ChatChannel::Whisper: text = (l.from == m_playerName ? "To " + l.to : who + " whispers") + ": " + l.text; break;
                     case net::ChatChannel::System: text = l.text; break;
                     case net::ChatChannel::Company: text = "[Company] " + (l.from.empty() ? l.text : who + ": " + l.text); break;
+                    case net::ChatChannel::Raid: text = "[Raid] " + who + ": " + l.text; break;
                 }
                 auto line = uih::wrapped(text, 402, "small");
                 line->color = channelColor(l.ch);
@@ -222,6 +241,15 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             for (const auto& m : g.party->members) iLead |= m.leader && m.name == m_playerName;
             std::string key = iLead ? "L" : "M";
             for (const auto& m : g.party->members) key += m.name + (m.online ? "1" : "0") + (m.leader ? "L" : "") + (m.looter ? "T" : "") + (m.inDungeon ? "D" : "") + std::to_string(m.level) + ";";
+            // Stage 15: ready check answers beside the names.
+            auto readyOf = [&](const std::string& name) -> int
+            {
+                if (!g.readyCheck) return -1;
+                for (const auto& a : g.readyCheck->answers)
+                    if (a.name == name) return static_cast<int>(a.answer);
+                return -1;
+            };
+            for (const auto& m : g.party->members) key += std::to_string(readyOf(m.name));
             if (ui::Node* lb = r->find("party.loot"))
             {
                 lb->text = net::nameOf(g.party->lootMode);
@@ -263,6 +291,8 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                         };
                     head->add(std::move(name));
                     if (m.looter) head->add(uih::label("(looter)", "small", 0xE6C775FF));
+                    if (const int rd = readyOf(m.name); rd >= 0)
+                        head->add(uih::label(rd == 1 ? "ready" : rd == 2 ? "not ready" : "...", "small", rd == 1 ? 0x6CC36CFF : rd == 2 ? 0xE05A4FFF : 0xA0A0A0FF));
                     if (m.inDungeon) head->add(uih::label("(dungeon)", "small"));
                     if (!m.online) head->add(uih::label("(offline)", "small"));
                     box->add(std::move(head));
@@ -282,11 +312,79 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                 if (ui::Node* hp = list.find("party.hp." + m.name)) hp->value = static_cast<float>(m.health) / 255.0f;
         }
 
+    // ---- raid (Stage 15; docs/SOCIAL.md#raids) ----
+    m_ui.show("raid", g.raid.has_value());
+    if (g.raid)
+        if (ui::Node* r = m_ui.screen("raid"); r && r->find("raid.parties"))
+        {
+            ui::Node& cols = *r->find("raid.parties");
+            const bool iLead = g.raid->leader == m_playerName;
+            size_t count = 0;
+            for (const auto& ps : g.raid->parties) count += ps.members.size();
+            if (ui::Node* t = r->find("raid.title")) t->text = std::format("Raid  ({}/{})", count, net::kMaxRaidSize);
+            std::string key = g.raid->leader + (iLead ? "L" : "M");
+            for (const auto& ps : g.raid->parties)
+            {
+                key += std::format("|{}:", ps.partyId);
+                for (const auto& m : ps.members) key += m.name + (m.online ? "1" : "0") + (m.leader ? "L" : "") + (m.assistant ? "A" : "") + std::to_string(m.level) + ";";
+            }
+            if (uih::changed(cols, key))
+            {
+                int n = 1;
+                for (const auto& ps : g.raid->parties)
+                {
+                    auto col = uih::column(3);
+                    col->add(uih::label(std::format("Party {}", n++), "small", 0xFF9F70FF));
+                    for (const auto& m : ps.members)
+                    {
+                        auto head = uih::row(4);
+                        const bool raidLead = m.name == g.raid->leader;
+                        auto name = uih::label(std::format("{}{} {}", raidLead ? "* " : "", m.name, m.level), "small", m.online ? 0xEDE3CFFF : 0x808080FF);
+                        if (iLead && m.name != m_playerName && m.online)
+                            name->onRightClick = [this, nm = m.name, assist = m.assistant]
+                            {
+                                openMenu(nm, {{"Make raid leader", [this, nm]
+                                { sendAction(net::ActionKind::RaidPromote, {}, {nm}); }},
+                                                 {assist ? "Remove assistant" : "Make assistant", [this, nm, assist]
+                                { sendAction(net::ActionKind::RaidAssist, {assist ? 0 : 1}, {nm}); }}});
+                            };
+                        head->add(std::move(name));
+                        if (m.assistant) head->add(uih::label("(assist)", "small", 0xC8A0FFFF));
+                        col->add(std::move(head));
+                        if (m.online)
+                        {
+                            auto hp = uih::bar(static_cast<float>(m.health) / 255.0f, 0xB8312FFF, "", {110, 6});
+                            hp->id = "raid.hp." + m.name;
+                            col->add(std::move(hp));
+                        }
+                    }
+                    cols.add(std::move(col));
+                }
+            }
+            for (const auto& ps : g.raid->parties)
+                for (const auto& m : ps.members)
+                    if (ui::Node* hp = cols.find("raid.hp." + m.name)) hp->value = static_cast<float>(m.health) / 255.0f;
+        }
+
+    // ---- ready check: asked until you answer; the answers stay 6 s after it ends ----
+    if (g.readyCheck && g.readyCheck->done && m_frameTime - g.readyCheckAt > 6.0) g.readyCheck.reset();
+    bool asked = false;
+    if (g.readyCheck && !g.readyCheck->done)
+        for (const auto& a : g.readyCheck->answers) asked |= a.name == m_playerName && a.answer == net::ReadyAnswer::Waiting;
+    m_ui.show("readycheck", asked);
+    if (asked)
+        if (ui::Node* r = m_ui.screen("readycheck"))
+        {
+            if (ui::Node* t = r->find("rc.text")) t->text = g.readyCheck->from + " asks: are you ready?";
+            if (ui::Node* t = r->find("rc.time"))
+                t->text = std::format("{} s", static_cast<int>(std::ceil(std::max(0.0, g.readyCheck->timeLeft - (m_frameTime - g.readyCheckAt)))));
+        }
+
     // ---- party invite ----
     if (!g.partyInvite.empty() && m_frameTime - g.partyInviteAt > 60.0) g.partyInvite.clear();
     m_ui.show("party_invite", !g.partyInvite.empty());
     if (ui::Node* r = m_ui.screen("party_invite"))
-        if (ui::Node* t = r->find("invite.text")) t->text = g.partyInvite + " invites you to a party.";
+        if (ui::Node* t = r->find("invite.text")) t->text = g.partyInvite + (g.partyInviteRaid ? " invites your party to their raid." : " invites you to a party.");
 
     // ---- the selected player ----
     const auto sel = m_remotes.entities().find(g.currentTarget);

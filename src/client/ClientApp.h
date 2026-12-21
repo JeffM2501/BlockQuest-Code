@@ -627,6 +627,11 @@ private:
         std::string replyTo;              // last whisper from (/r)
         std::optional<net::PartyState> party;
         std::string partyInvite;          // inviter, empty = none
+        bool partyInviteRaid = false;     // Stage 15: it's a raid invite for your party
+        std::optional<net::RaidState> raid;             // Stage 15 (docs/SOCIAL.md#raids)
+        std::optional<net::ReadyCheckState> readyCheck; // Stage 15: the current or last ready check
+        double readyCheckAt = 0.0;                      // when it came (timeLeft counts from here)
+        std::vector<net::MarkerState::Mark> markers;    // Stage 15: target markers you see
         double partyInviteAt = 0.0;
         std::optional<net::TradeState> trade;
         int tradeGold = 0;

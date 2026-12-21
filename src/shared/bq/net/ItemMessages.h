@@ -178,6 +178,16 @@ enum class ActionKind : u8
     // v24 (Stage 15): party loot (docs/SOCIAL.md#loot-modes).
     PartyLootMode = 186, // leader: ints: LootMode; strs: [the looter's name] (Group; "" = the leader)
     LootVote = 187,      // ints: group loot box id, item id, LootVote (Pass, Greed or Need)
+    // v25 (Stage 15): raids, ready checks and target markers (docs/SOCIAL.md#raids).
+    RaidForm = 188,      // party leader: your party becomes a raid
+    RaidInvite = 189,    // raid leader or assistant: strs: a party leader's name (their party joins)
+    RaidRespond = 190,   // party leader: ints: 1 accept / 0 decline (the newest raid invite)
+    RaidLeave = 191,     // party leader: your party leaves its raid
+    RaidPromote = 192,   // raid leader: strs: a raid member's name: they lead the raid
+    RaidAssist = 193,    // raid leader: strs: name; ints: 1 make assistant / 0 not
+    ReadyCheck = 194,    // party leader, or raid leader or assistant: start a ready check
+    ReadyAnswer = 195,   // ints: 1 ready / 0 not ready
+    SetMarker = 196,     // party leader, or raid leader or assistant: ints: creature, TargetMarker (0 clears)
 };
 const char* nameOf(ActionKind k);
 

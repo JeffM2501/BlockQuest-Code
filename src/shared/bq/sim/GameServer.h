@@ -426,6 +426,10 @@ private:
         // Stage 6A social (GameServerSocial.cpp) and economy (GameServerEconomy.cpp).
         u32 party = 0;
         std::string partyInviteFrom;  // account of the newest pending invite
+        std::string raidInviteFrom;   // Stage 15: account of the newest raid invite (to this party leader)
+        double raidInviteAt = 0.0;
+        std::string raidSent, markersSent; // what the client last got (resent when it differs)
+        bool readyCheckOpen = false;
         double partyInviteAt = -1.0;
         u32 partySent = ~0u;          // party version last sent
         std::string lastWhisperFrom;  // for /r
@@ -599,6 +603,7 @@ private:
         std::unordered_map<std::string, std::string> names; // account -> display name
         std::unordered_map<std::string, double> offlineSince;
         std::string leader;
+        u32 raid = 0;                                  // Stage 15: the raid it's in (0 = none)
         net::LootMode lootMode = net::LootMode::Group; // Stage 15 (docs/SOCIAL.md#loot-modes); not saved: a restart restores Group
         std::string looter;                            // account of the designated looter ("" or gone = the leader)
         u32 version = 1;
@@ -714,6 +719,38 @@ private:
     void leaveParty(Player& p, const char* why);
     void tickSocial(double now);
     void sendPartyStates();
+    net::PartyState partyStateOf(const Party& party);
+    // Stage 15 raids, ready checks and target markers (GameServerRaid.cpp; docs/SOCIAL.md#raids).
+    struct Raid
+    {
+        u32 id = 0;
+        std::vector<u32> parties; // the forming party first
+        std::string leader;       // account
+        std::set<std::string> assistants;
+    };
+    struct ReadyCheck
+    {
+        u32 party = 0, raid = 0; // whose: a raid's (raid != 0) or a party's
+        std::string from;        // display name
+        double endsAt = 0.0;
+        double doneAt = -1.0;    // when it ended (< 0: still running)
+        std::vector<std::pair<std::string, net::ReadyAnswer>> answers; // accounts, in group order
+    };
+    Raid* raidOf(const Player& p);
+    std::vector<Player*> raidMembers(const Raid& r);
+    std::string raidLeader(Raid& r); // fixes it up if the leader has gone
+    bool raidOfficer(const Player& p, Raid& r); // the raid leader or an assistant
+    void removePartyFromRaid(u32 partyId);
+    net::ActionResult runRaidAction(Player& p, const net::PlayerAction& a);
+    void tickRaids(double now);
+    u64 groupKey(const Player& p) const; // the raid's (1 << 32 | id) if in one, else the party's; 0 = none
+    std::unordered_map<u32, Raid> m_raids;
+    u32 m_nextRaid = 1;
+    bool m_raidsDirty = false;
+    double m_raidSendAt = 0.0;
+    std::unordered_map<u64, ReadyCheck> m_readyChecks; // by groupKey
+    // Markers by owner: (1 << 32 | raid) for a raid's, a party id for a party's. Index = TargetMarker.
+    std::unordered_map<u64, std::array<net::NetId, net::kTargetMarkerCount + 1>> m_markers;
     void onSocialJoin(Player& p);
     void onSocialLeave(Player& p);
     std::vector<Player*> partyMembersNear(const Player& p, float radius);

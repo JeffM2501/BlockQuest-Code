@@ -18,6 +18,7 @@ the Social window (Stage 12).
 | Whisper | one player, by name (the sender gets an echo) | `/w name text`, `/r text` replies to the last whisper |
 | World | everyone on the server | `/y text` |
 | Company | your company's members online (Stage 12; members' login notices too) | `/c text`, or Company picked (`/g` stays free for Stage 13) |
+| Raid | everyone in your raid (Stage 15; [Raids](#raids)) | `/ra text`, or Raid picked (offered while you're in a raid) |
 | System | from the server: joins, invites, duel results | — |
 
 - **Company tags:** a player in a company shows as `<TAG> Name` in every channel (the server sends
@@ -423,6 +424,55 @@ default kills, visits, talks and uses; [QUESTS.md](QUESTS.md#party-progress)).
 - **From the overworld,** **Join in dungeon** on the party frame (`/join name`, `JoinInstance`)
   takes a member straight to a party mate's instance.
 - Players with no party still share instances through the 10 s portal window (DUNGEONS.md).
+
+### Raids
+
+Stage 15 (protocol v25). A raid joins up to 4 parties: 20 players.
+
+- **Forming.** A party leader turns their party into a raid (`/raidform`, `RaidForm`), or just
+  invites another party (`/rinvite name`), which forms it first.
+- **Inviting.** The raid leader or an assistant invites another party's **leader**; on Accept
+  their whole party joins. A player in no party can't be invited to a raid: a party leader in the
+  raid invites them into their party (`/invite`), which brings them into the raid.
+- **Each party keeps** its own members, leader, party chat, loot mode and markers. Party chat
+  stays in the party; **raid chat** (`/ra`) reaches everyone.
+- **The raid leader** is the leader of the party that formed it, until they pass it on
+  (`/raidpromote name`, or right-click a member in the raid window). If they leave or go offline,
+  the first party's leader takes over.
+- **Assistants.** The raid leader names them (`/raidassist name`, `/raidassist name off`, or the
+  right-click menu). Assistants invite parties, start ready checks and place the raid's markers.
+- **Leaving.** A party leader takes their party out (`/raidleave`, or Leave in the raid window). A
+  party that breaks up leaves with it. A raid down to one party disbands.
+- **The raid window** (right side of the screen) shows each party in a column: names, levels,
+  health, the raid leader (`*`) and `(assist)`, with a Ready check button.
+- **Not saved.** Raids don't survive a server restart; the parties do.
+- **World bosses** (milestone 8) will count a raid as one group for credit and loot.
+
+### Ready checks
+
+- **Who starts one.** A party leader for their party (the **Ready?** button in the party frame,
+  or `/rc`). In a raid, the raid leader or an assistant, for the whole raid.
+- **Answering.** Everyone online in it gets a window: **Ready** or **Not ready**, within 30 s. The
+  one who started it counts as ready.
+- **The answers** show beside the names in the party frame (ready, not ready, `...`).
+- **The end.** It ends when everyone has answered or after 30 s. Everyone gets a line, e.g.
+  "Ready check: not ready: Abner; no answer: Cass." The answers stay in the party frame for 6 s.
+- One at a time per party or raid.
+
+### Target markers
+
+- **Six symbols:** skull, cross, star, moon, square and diamond, drawn over the creature.
+  Until the art agent's marker icons come, star and square use stand-in glyphs (a sun and a cube).
+- **Placing.** Select a creature and right-click the target frame, or `/mark skull` (`/mark clear`
+  removes it). Only living creatures, not players.
+- **Who places them, and who sees them:**
+  - Not in a raid: the party leader; the party sees them.
+  - In a raid: the raid leader and assistants place the **raid's** markers, seen by the whole
+    raid. Each party leader can still place their **party's** markers, seen by their party.
+  - Where both put a symbol on the same creature, the raid's shows.
+- **One each.** A symbol is on one creature at a time (placing it again moves it), and a creature
+  has one symbol.
+- **Gone** when the creature dies or leaves, or the party or raid breaks up.
 
 ### Loot modes
 

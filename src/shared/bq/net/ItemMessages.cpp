@@ -255,6 +255,15 @@ const char* nameOf(ActionKind k)
         case ActionKind::PortalMode: return "portal_mode";
         case ActionKind::PartyLootMode: return "party_loot_mode";
         case ActionKind::LootVote: return "loot_vote";
+        case ActionKind::RaidForm: return "raid_form";
+        case ActionKind::RaidInvite: return "raid_invite";
+        case ActionKind::RaidRespond: return "raid_respond";
+        case ActionKind::RaidLeave: return "raid_leave";
+        case ActionKind::RaidPromote: return "raid_promote";
+        case ActionKind::RaidAssist: return "raid_assist";
+        case ActionKind::ReadyCheck: return "ready_check";
+        case ActionKind::ReadyAnswer: return "ready_answer";
+        case ActionKind::SetMarker: return "set_marker";
     }
     return "unknown";
 }

@@ -179,6 +179,18 @@ void GameServer::handleChat(Player& p, const net::ChatSend& m)
                 if (o.party == p.party && !ignoring(o, p.account)) sendChat(o, net::ChatChannel::Party, p.name, text, p.id);
             break;
         }
+        case net::ChatChannel::Raid: // Stage 15: everyone in the raid
+        {
+            const Raid* raid = raidOf(p);
+            if (!raid)
+            {
+                systemChat(p, "You're not in a raid.");
+                return;
+            }
+            for (Player* o : raidMembers(*raid))
+                if (!ignoring(*o, p.account)) sendChat(*o, net::ChatChannel::Raid, p.name, text, p.id);
+            break;
+        }
         case net::ChatChannel::Company:
         {
             const persist::CompanyRecord* c = companyOf(p.account);
@@ -326,6 +338,7 @@ void GameServer::leaveParty(Player& p, const char* why)
                 o.partySent = ~0u;
                 systemChat(o, "Your party has disbanded.");
             }
+        removePartyFromRaid(id); // Stage 15
         m_parties.erase(id);
         return;
     }
@@ -339,19 +352,11 @@ void GameServer::leaveParty(Player& p, const char* why)
     ++party->version;
 }
 
-void GameServer::sendPartyStates()
+net::PartyState GameServer::partyStateOf(const Party& party_)
 {
-    for (auto& [_, p] : m_players)
-    {
-        const Party* party = partyOf(p);
-        if (!party)
-        {
-            if (p.partySent != 0) m_host.send(p.clientId, net::Channel::Control, net::encode(net::PartyState{}), true);
-            p.partySent = 0;
-            continue;
-        }
-        net::PartyState st;
-        st.partyId = party->id;
+    const Party* party = &party_;
+    net::PartyState st;
+    st.partyId = party->id;
         st.lootMode = party->lootMode;
         const std::string looter = partyLooter(*party);
         for (const auto& acc : party->members)
@@ -372,7 +377,21 @@ void GameServer::sendPartyStates()
             }
             st.members.push_back(std::move(m));
         }
-        m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
+    return st;
+}
+
+void GameServer::sendPartyStates()
+{
+    for (auto& [_, p] : m_players)
+    {
+        const Party* party = partyOf(p);
+        if (!party)
+        {
+            if (p.partySent != 0) m_host.send(p.clientId, net::Channel::Control, net::encode(net::PartyState{}), true);
+            p.partySent = 0;
+            continue;
+        }
+        m_host.send(p.clientId, net::Channel::Control, net::encode(partyStateOf(*party)), true);
         p.partySent = party->version;
     }
 }
@@ -651,6 +670,7 @@ void GameServer::tickSocial(double now)
                     p.party = 0;
                     systemChat(p, "Your party has disbanded.");
                 }
+            removePartyFromRaid(party.id); // Stage 15
             it = m_parties.erase(it);
         }
         else

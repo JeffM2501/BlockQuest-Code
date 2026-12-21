@@ -101,6 +101,24 @@ void ClientApp::bindHud()
     if (ui::Node* root = m_ui.screen("respawn"))
         if (ui::Node* b = root->find("respawn.now")) b->onClick = [this]
         { sendAction(net::ActionKind::Respawn); };
+    if (ui::Node* root = m_ui.screen("hud"))
+        if (ui::Node* t = root->find("target")) t->onRightClick = [this]
+        { // Stage 15: target markers (docs/SOCIAL.md#target-markers); the server says who may
+            const net::NetId id = m_game.currentTarget;
+            const auto it = m_remotes.entities().find(id);
+            if (!id || it == m_remotes.entities().end() || it->second.kind != net::EntityKind::Creature || !m_game.party) return;
+            MenuItems items;
+            for (u8 i = 1; i <= net::kTargetMarkerCount; ++i)
+            {
+                std::string label = net::nameOf(static_cast<net::TargetMarker>(i));
+                label[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(label[0])));
+                items.push_back({"Mark: " + label, [this, id, i]
+                { sendAction(net::ActionKind::SetMarker, {static_cast<i32>(id), static_cast<i32>(i)}); }});
+            }
+            items.push_back({"Clear marker", [this, id]
+            { sendAction(net::ActionKind::SetMarker, {static_cast<i32>(id), 0}); }});
+            openMenu(it->second.name, std::move(items));
+        };
     if (ui::Node* root = m_ui.screen("loot"))
     {
         if (ui::Node* b = root->find("loot.close")) b->onClick = [this]
@@ -590,6 +608,26 @@ void ClientApp::updateHud(const FrameView& view, double t)
     m_ui.worldLayer = [this, view, now, me](ui::DrawList& out)
     {
         const glm::vec2 logical = m_ui.logicalSize();
+        // Stage 15: target markers over the creatures they're on (stand-in glyphs until the art
+        // agent's marker icons; docs/SOCIAL.md#target-markers).
+        for (const auto& mk : m_game.markers)
+        {
+            const auto it = m_remotes.entities().find(mk.entity);
+            if (it == m_remotes.entities().end()) continue;
+            static constexpr std::pair<const char*, u32> kGlyph[] = {{"", 0}, {"skull", 0xF2F2F2FF}, {"x-mark", 0xE84A3CFF}, {"sun-symbol", 0xF5D33DFF},
+                {"moon-sun", 0x9FD3F5FF}, {"cubes", 0x4A8CF0FF}, {"diamond", 0xC77DF0FF}};
+            const auto& [glyph, color] = kGlyph[std::min<size_t>(static_cast<size_t>(mk.marker), net::kTargetMarkerCount)];
+            const u32 cp = m_ui.iconCodepoint(glyph);
+            if (!cp) continue;
+            if (auto p = projectTo(view, it->second.current.position + glm::vec3(0.0f, 2.9f, 0.0f), logical))
+            {
+                std::string s;
+                ui::appendUtf8(s, cp);
+                const glm::vec2 sz = m_ui.measure("icons", s);
+                m_ui.drawText(out, "icons", glm::vec2(p->x, p->y) - sz * 0.5f + glm::vec2(1.5f), s, 0x000000C0u);
+                m_ui.drawText(out, "icons", glm::vec2(p->x, p->y) - sz * 0.5f, s, color);
+            }
+        }
         for (const auto& f : m_game.floats)
         {
             glm::vec3 at = f.at;

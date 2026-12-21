@@ -128,6 +128,10 @@ public:
     const std::optional<net::PartyState>& party() const { return m_party; }
     const std::vector<net::GroupLootBox>& groupLoot() const { return m_groupLoot; } // Stage 15: open group loot boxes
     u32 groupLootUpdates() const { return m_groupLootUpdates; }
+    // Stage 15 milestone 7: the raid, the ready check and the target markers this bot sees.
+    const std::optional<net::RaidState>& raid() const { return m_raid; }
+    const std::optional<net::ReadyCheckState>& readyCheck() const { return m_readyCheck; }
+    const std::vector<net::MarkerState::Mark>& markers() const { return m_markers; }
     const std::optional<net::PartyInvite>& partyInvite() const { return m_partyInvite; }
     const std::optional<net::TradeState>& trade() const { return m_trade; }
     const std::optional<net::VendorStock>& vendor() const { return m_vendor; }
@@ -238,6 +242,9 @@ private:
     std::optional<net::PartyState> m_party;
     std::vector<net::GroupLootBox> m_groupLoot;
     u32 m_groupLootUpdates = 0;
+    std::optional<net::RaidState> m_raid;
+    std::optional<net::ReadyCheckState> m_readyCheck;
+    std::vector<net::MarkerState::Mark> m_markers;
     std::optional<net::PartyInvite> m_partyInvite;
     std::optional<net::TradeState> m_trade;
     std::optional<net::VendorStock> m_vendor;

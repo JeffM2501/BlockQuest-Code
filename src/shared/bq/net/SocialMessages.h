@@ -38,7 +38,7 @@ inline constexpr size_t kMarketPageRows = 50; // rows in one MarketState page
 inline constexpr size_t kMarketQueryMax = 64; // bytes of a search
 inline constexpr size_t kMarketHistory = 10;  // recent sales shown for one item
 
-enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */ };
+enum class ChatChannel : u8 { Say = 0, Party = 1, Whisper = 2, World = 3, System = 4, Company = 5 /* Stage 12 */, Raid = 6 /* Stage 15, v25 */ };
 const char* nameOf(ChatChannel c);
 
 // C->S (reliable).
@@ -60,6 +60,10 @@ struct ChatMessage
     std::string tag;    // Stage 12: the sender's company tag ("" = none), <= 4
 };
 
+// v25 (Stage 15): raids (docs/SOCIAL.md#raids). Up to 4 parties; each keeps its own members.
+inline constexpr size_t kMaxRaidParties = 4;
+inline constexpr size_t kMaxRaidSize = kMaxRaidParties * 5;
+
 // v24 (Stage 15): who loots a party's kills (docs/SOCIAL.md#loot-modes). New parties use Group.
 enum class LootMode : u8 { FreeForAll = 0, Personal = 1, Group = 2 };
 const char* nameOf(LootMode m);
@@ -76,6 +80,7 @@ struct PartyMember
     u32 cls = 0;        // class hash (spec if chosen)
     u8 health = 255;    // 0..255 of max
     bool looter = false; // v24: the party's designated looter (in Group mode)
+    bool assistant = false; // v25: a raid assistant (RaidState only)
 };
 struct PartyState
 {
@@ -88,6 +93,50 @@ struct PartyState
 struct PartyInvite
 {
     std::string from;
+    bool raid = false; // v25: their raid invites your party (answer with RaidRespond)
+};
+
+// S->C (reliable, v25): your raid, after every change (raidId 0 = not in a raid). Each party is as
+// in PartyState; members carry `assistant`. Health changes are sent at most twice a second.
+struct RaidState
+{
+    u32 raidId = 0;
+    std::string leader; // display name
+    std::vector<PartyState> parties; // the leader's first
+};
+
+// S->C (reliable, v25): a ready check (docs/SOCIAL.md#ready-checks). Sent when it starts, on each
+// answer, and when it ends (`done`). from "" closes the window.
+enum class ReadyAnswer : u8 { Waiting = 0, Ready = 1, NotReady = 2 };
+struct ReadyCheckState
+{
+    std::string from;
+    f32 timeLeft = 0.0f;
+    bool done = false;
+    struct Answer
+    {
+        std::string name;
+        ReadyAnswer answer = ReadyAnswer::Waiting;
+    };
+    std::vector<Answer> answers;
+};
+inline constexpr f32 kReadyCheckSeconds = 30.0f;
+
+// v25: target markers over creatures (docs/SOCIAL.md#target-markers). 0 = none.
+enum class TargetMarker : u8 { None = 0, Skull = 1, Cross = 2, Star = 3, Moon = 4, Square = 5, Diamond = 6 };
+inline constexpr u8 kTargetMarkerCount = 6;
+const char* nameOf(TargetMarker m);
+std::optional<TargetMarker> targetMarkerFromString(std::string_view s);
+
+// S->C (reliable, v25): every marker your party or raid has placed, whole, on each change.
+struct MarkerState
+{
+    struct Mark
+    {
+        NetId entity = 0;
+        TargetMarker marker = TargetMarker::None;
+    };
+    std::vector<Mark> marks;
 };
 
 // S->C (reliable, v19): your friends and ignore list, whole, at join and after any change (yours,
@@ -404,6 +453,9 @@ Packet encode(const ChatSend& m);
 Packet encode(const ChatMessage& m);
 Packet encode(const PartyState& m);
 Packet encode(const PartyInvite& m);
+Packet encode(const RaidState& m);
+Packet encode(const ReadyCheckState& m);
+Packet encode(const MarkerState& m);
 Packet encode(const TradeState& m);
 Packet encode(const VendorStock& m);
 Packet encode(const DuelState& m);
@@ -424,6 +476,9 @@ std::optional<ChatSend> decodeChatSend(std::span<const u8> p);
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p);
 std::optional<PartyState> decodePartyState(std::span<const u8> p);
 std::optional<PartyInvite> decodePartyInvite(std::span<const u8> p);
+std::optional<RaidState> decodeRaidState(std::span<const u8> p);
+std::optional<ReadyCheckState> decodeReadyCheckState(std::span<const u8> p);
+std::optional<MarkerState> decodeMarkerState(std::span<const u8> p);
 std::optional<TradeState> decodeTradeState(std::span<const u8> p);
 std::optional<VendorStock> decodeVendorStock(std::span<const u8> p);
 std::optional<DuelState> decodeDuelState(std::span<const u8> p);

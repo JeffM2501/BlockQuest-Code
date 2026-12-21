@@ -386,6 +386,7 @@ void GameServer::tick(u64 tickIndex, double now)
     mark(SimPart::Abilities);
     tickSocial(now);
     tickGroupLoot(now); // Stage 15
+    tickRaids(now);     // Stage 15
     tickEconomy(now);
     mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts

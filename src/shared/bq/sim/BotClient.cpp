@@ -131,6 +131,23 @@ void BotClient::handle(const net::Packet& p)
                 else m_party = std::move(*m);
             }
             break;
+        case net::MessageType::RaidState:
+            if (auto m = net::decodeRaidState(p))
+            {
+                if (m->raidId == 0) m_raid.reset();
+                else m_raid = std::move(*m);
+            }
+            break;
+        case net::MessageType::ReadyCheckState:
+            if (auto m = net::decodeReadyCheckState(p))
+            {
+                if (m->from.empty()) m_readyCheck.reset();
+                else m_readyCheck = std::move(*m);
+            }
+            break;
+        case net::MessageType::MarkerState:
+            if (auto m = net::decodeMarkerState(p)) m_markers = std::move(m->marks);
+            break;
         case net::MessageType::GroupLootState:
             if (auto m = net::decodeGroupLootState(p))
             {

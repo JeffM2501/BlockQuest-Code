@@ -81,6 +81,7 @@ const char* nameOf(ChatChannel c)
         case ChatChannel::World: return "world";
         case ChatChannel::System: return "system";
         case ChatChannel::Company: return "company";
+        case ChatChannel::Raid: return "raid";
     }
     return "unknown";
 }
@@ -155,7 +156,7 @@ std::optional<ChatSend> decodeChatSend(std::span<const u8> p)
     m.target = r->str();
     m.text = r->str();
     // Clients can't speak on System; text is sanitized by the server, so allow some slack here.
-    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Company) || ch == static_cast<u8>(ChatChannel::System) || !nameOk(m.target) || m.text.size() > kMaxChatLength * 2) return std::nullopt;
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Raid) || ch == static_cast<u8>(ChatChannel::System) || !nameOk(m.target) || m.text.size() > kMaxChatLength * 2) return std::nullopt;
     m.channel = static_cast<ChatChannel>(ch);
     return m;
 }
@@ -184,7 +185,7 @@ std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p)
     m.fromEntity = r->u16v();
     m.text = r->str();
     m.tag = r->str();
-    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Company) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
+    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Raid) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
         m.text.size() > 512 || m.tag.size() > kCompanyTagMax)
         return std::nullopt;
     m.channel = static_cast<ChatChannel>(ch);
@@ -204,10 +205,11 @@ const char* nameOf(LootMode m)
     return "?";
 }
 
-Packet encode(const PartyState& m)
+namespace
 {
-    Packet p;
-    auto w = begin(p, MessageType::PartyState);
+
+void writeParty(BinaryWriter& w, const PartyState& m)
+{
     w.u32v(m.partyId);
     const size_t n = std::min(m.members.size(), kMaxPartySize);
     w.u8v(static_cast<u8>(n));
@@ -216,12 +218,51 @@ Packet encode(const PartyState& m)
         const auto& mb = m.members[i];
         w.str(mb.name.substr(0, kMaxPlayerNameLength));
         w.u16v(mb.entity);
-        w.u8v(static_cast<u8>((mb.online ? 1 : 0) | (mb.leader ? 2 : 0) | (mb.inDungeon ? 4 : 0) | (mb.looter ? 8 : 0)));
+        w.u8v(static_cast<u8>((mb.online ? 1 : 0) | (mb.leader ? 2 : 0) | (mb.inDungeon ? 4 : 0) | (mb.looter ? 8 : 0) | (mb.assistant ? 16 : 0)));
         w.u8v(mb.level);
         w.u32v(mb.cls);
         w.u8v(mb.health);
     }
     w.u8v(static_cast<u8>(m.lootMode));
+}
+
+// Reads what writeParty wrote; false when it's malformed (an empty party has id 0).
+bool readParty(BinaryReader& r, PartyState& m)
+{
+    m.partyId = r.u32v();
+    const u8 n = r.u8v();
+    if (n > kMaxPartySize) return false;
+    m.members.resize(n);
+    int leaders = 0;
+    for (auto& mb : m.members)
+    {
+        mb.name = r.str();
+        mb.entity = r.u16v();
+        const u8 flags = r.u8v();
+        mb.online = flags & 1;
+        mb.leader = flags & 2;
+        mb.inDungeon = flags & 4;
+        mb.looter = flags & 8;
+        mb.assistant = flags & 16;
+        mb.level = r.u8v();
+        mb.cls = r.u32v();
+        mb.health = r.u8v();
+        if (flags > 31 || !nameOk(mb.name) || mb.level == 0) return false;
+        leaders += mb.leader ? 1 : 0;
+    }
+    const u8 mode = r.u8v();
+    if (mode > static_cast<u8>(LootMode::Group)) return false;
+    m.lootMode = static_cast<LootMode>(mode);
+    return r.ok() && (n == 0 || leaders == 1) && (n == 0) == (m.partyId == 0);
+}
+
+} // namespace
+
+Packet encode(const PartyState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::PartyState);
+    writeParty(w, m);
     return p;
 }
 
@@ -230,30 +271,7 @@ std::optional<PartyState> decodePartyState(std::span<const u8> p)
     auto r = open(p, MessageType::PartyState);
     if (!r) return std::nullopt;
     PartyState m;
-    m.partyId = r->u32v();
-    const u8 n = r->u8v();
-    if (n > kMaxPartySize) return std::nullopt;
-    m.members.resize(n);
-    int leaders = 0;
-    for (auto& mb : m.members)
-    {
-        mb.name = r->str();
-        mb.entity = r->u16v();
-        const u8 flags = r->u8v();
-        mb.online = flags & 1;
-        mb.leader = flags & 2;
-        mb.inDungeon = flags & 4;
-        mb.looter = flags & 8;
-        mb.level = r->u8v();
-        mb.cls = r->u32v();
-        mb.health = r->u8v();
-        if (flags > 15 || !nameOk(mb.name) || mb.level == 0) return std::nullopt;
-        leaders += mb.leader ? 1 : 0;
-    }
-    const u8 mode = r->u8v();
-    if (mode > static_cast<u8>(LootMode::Group)) return std::nullopt;
-    m.lootMode = static_cast<LootMode>(mode);
-    if (!finished(*r) || (n > 0 && leaders != 1) || (n == 0) != (m.partyId == 0)) return std::nullopt;
+    if (!readParty(*r, m) || !finished(*r)) return std::nullopt;
     return m;
 }
 
@@ -262,6 +280,7 @@ Packet encode(const PartyInvite& m)
     Packet p;
     auto w = begin(p, MessageType::PartyInvite);
     w.str(m.from.substr(0, kMaxPlayerNameLength));
+    w.u8v(m.raid ? 1 : 0);
     return p;
 }
 
@@ -271,7 +290,135 @@ std::optional<PartyInvite> decodePartyInvite(std::span<const u8> p)
     if (!r) return std::nullopt;
     PartyInvite m;
     m.from = r->str();
-    if (!finished(*r) || m.from.empty() || !nameOk(m.from)) return std::nullopt;
+    const u8 raid = r->u8v();
+    m.raid = raid == 1;
+    if (!finished(*r) || raid > 1 || m.from.empty() || !nameOk(m.from)) return std::nullopt;
+    return m;
+}
+
+// ---- raids, ready checks and markers (v25) ------------------------------------------------------
+
+Packet encode(const RaidState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::RaidState);
+    w.u32v(m.raidId);
+    w.str(m.leader.substr(0, kMaxPlayerNameLength));
+    const size_t n = std::min(m.parties.size(), kMaxRaidParties);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i) writeParty(w, m.parties[i]);
+    return p;
+}
+
+std::optional<RaidState> decodeRaidState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::RaidState);
+    if (!r) return std::nullopt;
+    RaidState m;
+    m.raidId = r->u32v();
+    m.leader = r->str();
+    const u8 n = r->u8v();
+    if (n > kMaxRaidParties || (n == 0) != (m.raidId == 0) || !nameOk(m.leader)) return std::nullopt;
+    m.parties.resize(n);
+    for (auto& party : m.parties)
+        if (!readParty(*r, party) || party.partyId == 0) return std::nullopt;
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+Packet encode(const ReadyCheckState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::ReadyCheckState);
+    w.str(m.from.substr(0, kMaxPlayerNameLength));
+    w.f32v(m.timeLeft);
+    w.u8v(m.done ? 1 : 0);
+    const size_t n = std::min(m.answers.size(), kMaxRaidSize);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.str(m.answers[i].name.substr(0, kMaxPlayerNameLength));
+        w.u8v(static_cast<u8>(m.answers[i].answer));
+    }
+    return p;
+}
+
+std::optional<ReadyCheckState> decodeReadyCheckState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::ReadyCheckState);
+    if (!r) return std::nullopt;
+    ReadyCheckState m;
+    m.from = r->str();
+    m.timeLeft = r->f32v();
+    const u8 done = r->u8v();
+    m.done = done == 1;
+    const u8 n = r->u8v();
+    if (done > 1 || n > kMaxRaidSize || !nameOk(m.from)) return std::nullopt;
+    m.answers.resize(n);
+    for (auto& a : m.answers)
+    {
+        a.name = r->str();
+        const u8 v = r->u8v();
+        if (v > static_cast<u8>(ReadyAnswer::NotReady) || !nameOk(a.name) || a.name.empty()) return std::nullopt;
+        a.answer = static_cast<ReadyAnswer>(v);
+    }
+    if (!finished(*r)) return std::nullopt;
+    return m;
+}
+
+const char* nameOf(TargetMarker m)
+{
+    switch (m)
+    {
+        case TargetMarker::None: return "none";
+        case TargetMarker::Skull: return "skull";
+        case TargetMarker::Cross: return "cross";
+        case TargetMarker::Star: return "star";
+        case TargetMarker::Moon: return "moon";
+        case TargetMarker::Square: return "square";
+        case TargetMarker::Diamond: return "diamond";
+    }
+    return "none";
+}
+
+std::optional<TargetMarker> targetMarkerFromString(std::string_view s)
+{
+    for (u8 i = 0; i <= kTargetMarkerCount; ++i)
+        if (s == nameOf(static_cast<TargetMarker>(i))) return static_cast<TargetMarker>(i);
+    if (s == "clear") return TargetMarker::None;
+    return std::nullopt;
+}
+
+Packet encode(const MarkerState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::MarkerState);
+    const size_t n = std::min<size_t>(m.marks.size(), kTargetMarkerCount);
+    w.u8v(static_cast<u8>(n));
+    for (size_t i = 0; i < n; ++i)
+    {
+        w.u16v(m.marks[i].entity);
+        w.u8v(static_cast<u8>(m.marks[i].marker));
+    }
+    return p;
+}
+
+std::optional<MarkerState> decodeMarkerState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::MarkerState);
+    if (!r) return std::nullopt;
+    MarkerState m;
+    const u8 n = r->u8v();
+    if (n > kTargetMarkerCount) return std::nullopt;
+    m.marks.resize(n);
+    for (auto& mk : m.marks)
+    {
+        mk.entity = r->u16v();
+        const u8 v = r->u8v();
+        if (v == 0 || v > kTargetMarkerCount || mk.entity == 0) return std::nullopt;
+        mk.marker = static_cast<TargetMarker>(v);
+    }
+    if (!finished(*r)) return std::nullopt;
     return m;
 }
 

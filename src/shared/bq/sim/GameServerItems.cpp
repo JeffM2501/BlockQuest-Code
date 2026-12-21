@@ -592,6 +592,16 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ResetClass:
         case net::ActionKind::SetLook:
             return runCharacterAction(p, a);
+        case net::ActionKind::RaidForm: // Stage 15 (docs/SOCIAL.md#raids)
+        case net::ActionKind::RaidInvite:
+        case net::ActionKind::RaidRespond:
+        case net::ActionKind::RaidLeave:
+        case net::ActionKind::RaidPromote:
+        case net::ActionKind::RaidAssist:
+        case net::ActionKind::ReadyCheck:
+        case net::ActionKind::ReadyAnswer:
+        case net::ActionKind::SetMarker:
+            return runRaidAction(p, a);
         case net::ActionKind::PartyLootMode: // Stage 15 (docs/SOCIAL.md#loot-modes)
         case net::ActionKind::LootVote:
             return runPartyLootAction(p, a);

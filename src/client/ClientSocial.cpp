@@ -36,6 +36,7 @@ ImU32 channelColor(net::ChatChannel c)
         case net::ChatChannel::World: return IM_COL32(255, 200, 120, 255);
         case net::ChatChannel::System: return IM_COL32(255, 235, 110, 255);
         case net::ChatChannel::Company: return IM_COL32(130, 220, 140, 255);
+        case net::ChatChannel::Raid: return IM_COL32(255, 127, 80, 255);
     }
     return IM_COL32_WHITE;
 }
@@ -128,10 +129,37 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
             if (auto m = net::decodePartyInvite(p))
             {
                 g.partyInvite = m->from;
+                g.partyInviteRaid = m->raid;
                 g.partyInviteAt = m_frameTime;
                 sfx("ui.notify");
-                addChatLine(net::ChatChannel::System, {}, {}, m->from + " invites you to a party.");
+                addChatLine(net::ChatChannel::System, {}, {}, m->from + (m->raid ? " invites your party to their raid." : " invites you to a party."));
             }
+            return true;
+        case net::MessageType::RaidState: // Stage 15 (docs/SOCIAL.md#raids)
+            if (auto m = net::decodeRaidState(p))
+            {
+                if (m->raidId == 0)
+                {
+                    g.raid.reset();
+                    if (g.chatChannel == 4) g.chatChannel = 1;
+                }
+                else g.raid = std::move(*m);
+            }
+            return true;
+        case net::MessageType::ReadyCheckState:
+            if (auto m = net::decodeReadyCheckState(p))
+            {
+                if (m->from.empty()) g.readyCheck.reset();
+                else
+                {
+                    if (!g.readyCheck || g.readyCheck->done) sfx("ui.notify");
+                    g.readyCheck = std::move(*m);
+                    g.readyCheckAt = m_frameTime;
+                }
+            }
+            return true;
+        case net::MessageType::MarkerState:
+            if (auto m = net::decodeMarkerState(p)) g.markers = std::move(m->marks);
             return true;
         case net::MessageType::TradeState:
             if (auto m = net::decodeTradeState(p))
@@ -418,8 +446,8 @@ void ClientApp::runChatLine(const std::string& raw)
     };
     if (line[0] != '/')
     {
-        static constexpr net::ChatChannel kDefault[] = {net::ChatChannel::Say, net::ChatChannel::Party, net::ChatChannel::World, net::ChatChannel::Company};
-        say(kDefault[std::clamp(m_game.chatChannel, 0, 3)], line);
+        static constexpr net::ChatChannel kDefault[] = {net::ChatChannel::Say, net::ChatChannel::Party, net::ChatChannel::World, net::ChatChannel::Company, net::ChatChannel::Raid};
+        say(kDefault[std::clamp(m_game.chatChannel, 0, 4)], line);
         return;
     }
     auto [cmd, rest] = splitFirst(line.substr(1));
@@ -431,6 +459,20 @@ void ClientApp::runChatLine(const std::string& raw)
     if (cmd == "s" || cmd == "say") say(net::ChatChannel::Say, rest);
     else if (cmd == "p" || cmd == "party") say(net::ChatChannel::Party, rest);
     else if (cmd == "c") say(net::ChatChannel::Company, rest); // Stage 12 (/g waits for Stage 13)
+    else if (cmd == "ra" || cmd == "raid") say(net::ChatChannel::Raid, rest); // Stage 15 (docs/SOCIAL.md#raids)
+    else if (cmd == "raidform") sendAction(net::ActionKind::RaidForm);
+    else if (cmd == "rinvite" || cmd == "raidinvite") sendAction(net::ActionKind::RaidInvite, {}, {arg});
+    else if (cmd == "raidleave") sendAction(net::ActionKind::RaidLeave);
+    else if (cmd == "raidpromote") sendAction(net::ActionKind::RaidPromote, {}, {arg});
+    else if (cmd == "raidassist") sendAction(net::ActionKind::RaidAssist, {tail == "off" ? 0 : 1}, {arg});
+    else if (cmd == "rc" || cmd == "readycheck") sendAction(net::ActionKind::ReadyCheck);
+    else if (cmd == "mark")
+    {
+        const auto m = net::targetMarkerFromString(arg.empty() ? "skull" : arg);
+        if (!m) addChatLine(net::ChatChannel::System, {}, {}, "Markers: skull, cross, star, moon, square, diamond, or clear.");
+        else if (!m_game.currentTarget) addChatLine(net::ChatChannel::System, {}, {}, "Select a creature to mark first.");
+        else sendAction(net::ActionKind::SetMarker, {static_cast<i32>(m_game.currentTarget), static_cast<i32>(*m)});
+    }
     else if (cmd == "y" || cmd == "world") say(net::ChatChannel::World, rest);
     else if (cmd == "w" || cmd == "whisper" || cmd == "tell") say(net::ChatChannel::Whisper, tail, arg);
     else if (cmd == "r" || cmd == "reply")
@@ -444,7 +486,7 @@ void ClientApp::runChatLine(const std::string& raw)
     else if (cmd == "promote") sendAction(net::ActionKind::PartyPromote, {}, {arg});
     else if (cmd == "accept" && !m_game.partyInvite.empty())
     {
-        sendAction(net::ActionKind::PartyRespond, {1});
+        sendAction(m_game.partyInviteRaid ? net::ActionKind::RaidRespond : net::ActionKind::PartyRespond, {1});
         m_game.partyInvite.clear();
     }
     else if (cmd == "trade") sendAction(net::ActionKind::TradeRequest, {}, {arg});
@@ -498,6 +540,8 @@ void ClientApp::runChatLine(const std::string& raw)
         for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
                  "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
                  "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
+                 "/rinvite name (their party joins your raid)   /raidleave   /raidpromote name   /raidassist name [off]   /ra raid chat",
+                 "/rc ready check   /mark skull|cross|star|moon|square|diamond|clear (your target; or right-click the target frame)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
                  "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
                  "/who [name part] [class] [level or 10-15] [<TAG>]   O: the Social window   /mail: your mailbox",
