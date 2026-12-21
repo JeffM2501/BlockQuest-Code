@@ -350,8 +350,12 @@ CREATE TABLE IF NOT EXISTS player_accounts (
     created      INTEGER NOT NULL,
     last_login   INTEGER NOT NULL
 );
-ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
 CREATE INDEX IF NOT EXISTS accounts_owner_player ON accounts(owner_player_id);
+)SQL";
+
+// Added only when missing, so a re-run over a file that already has the column succeeds.
+constexpr const char* kSchemaV19Owner = R"SQL(
+ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
 )SQL";
 
 i64 unixNow()
@@ -500,7 +504,15 @@ bool migrate(Database& db)
         if (!has && !db.exec(kSchemaV17)) return false;
     }
     if (v < 18 && !db.exec(kSchemaV18)) return false; // Stage 15: Heroic lockouts
-    if (v < 19 && !db.exec(kSchemaV19)) return false; // Milestone 3: Master Server player_accounts & multi-character slots
+    if (v < 19) // Milestone 3: Master Server player_accounts & multi-character slots
+    {
+        bool has = false;
+        auto cols = db.prepare("PRAGMA table_info(accounts);");
+        while (cols.step())
+            if (cols.getText(1) == "owner_player_id") has = true;
+        if (!has && !db.exec(kSchemaV19Owner)) return false;
+        if (!db.exec(kSchemaV19)) return false;
+    }
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);

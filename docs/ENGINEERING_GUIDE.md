@@ -204,12 +204,16 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.summons(creature)` | `{ids}` | its living adds |
 | `bq.markers(entity, prefix)` | `{ {x, y, z, tag} }` | dungeon markers of its instance whose tag starts with `prefix` |
 | `bq.playersNear(entity, radius)` | `{ids}` | living players in its realm, radius ≤ 80 |
+| `bq.setNoAggroZone(tag, enabled [, instance])` | zones toggled | turns the no-aggro zones with that tag on or off in the overworld, or in that instance's realm |
+| `bq.isNoAggroZoneEnabled(tag [, instance])` | boolean, or `nil` | `nil` when no zone has that tag |
 | `bq.telegraph(caster, ability, x, y, z)` | `true` | a `ground_aoe` lands there after its delay; ≤ 60 m, 64 pending per realm |
 | `bq.moveTo(creature, x, y, z)` | `true` if it will walk there | moves its home, so it walks there when not fighting; ≤ 60 m away; not npcs, wanderers or dummies ([QUESTS.md](QUESTS.md#escort-and-defend)) |
 | `bq.attack(creature, target)` | `true` if it now fights the target | only a target it's hostile to; it keeps to it until one dies or it leashes; not passive creatures or dummies |
 | `bq.despawn(creature)` | `true` if it will leave | at the end of the tick: no loot, XP or `OnCreatureKilled`; not players. Overworld spawns also leave once their summoner is gone and they're out of a fight |
 | `bq.groundY(x, z)` | `y, wet` | where to stand at (x, z) in the overworld, and whether water covers it |
 | `bq.places(x, z, radius [, kind])` | `{ {kind, town, x, y, z, distance} }` | POIs and town parts (kind: the stamp id) and towns (`town = true`) within radius ≤ 1000 m, nearest first, at most 32 |
+| `bq.placesByTag(x, z, radius, tag)` | `{ {kind, type, town, tags, unique, x, y, z, distance} }` | placed POIs within radius ≤ 1000 m whose stamp carries `tag`, nearest first; an empty tag gives `{}` |
+| `bq.stampsWithTag([tag])` | `{ {id, type, tags, unique, min_distance, min_distance_from_tags} }` | loaded stamps carrying `tag`, or every loaded stamp when it's omitted or empty |
 | `bq.quests.give(player, quest)` | `true` or `false, why` | puts it in the log, skipping `level` and `requires`; not if it's there, done (unless repeatable) or the log is full |
 | `bq.quests.complete(player, quest)` | `true` or `false, why` | hands it in now, wherever they are and whatever the objectives: rewards given, nothing taken |
 | `bq.quests.abandon(player, quest)` | `true` if it was in the log | its progress is forgotten |
