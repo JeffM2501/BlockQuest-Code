@@ -98,7 +98,7 @@ TEST_CASE("item messages: round trips")
 TEST_CASE("item messages: malformed packets are rejected")
 {
     auto pk = encode(PlayerAction{1, ActionKind::Move, {1, 2}, {}});
-    pk[5] = 200; // unknown action kind
+    pk[5] = 250; // unknown action kind
     CHECK_FALSE(decodePlayerAction(pk));
     auto inv = encode(InventoryUpdate{false, {{3, ItemStack{"coal", {}, 4}}}});
     inv.push_back(0); // trailing garbage

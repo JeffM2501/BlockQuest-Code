@@ -366,6 +366,7 @@ public:
     };
     WorldBossInfo worldBossInfo(const std::string& creature) const;
     const StatusDef* mountOf(net::NetId player) const; // Stage 15: the riding status, or null on foot
+    net::FishPhase fishingPhaseOf(net::NetId player) const; // Stage 15: None when not fishing
     void debugRiseWorldBoss(const std::string& creature, double inSeconds); // schedules its rise (tests, Dev)
     void debugHit(net::NetId src, net::NetId dst, double power, bool heal = false); // a plain blow or heal (tests)
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
@@ -373,6 +374,19 @@ public:
 
 private:
     struct Realm;
+    // Stage 15: a player's fishing line (GameServerFishing.cpp).
+    struct Fishing
+    {
+        net::FishPhase phase = net::FishPhase::None;
+        const FishTable* table = nullptr;
+        const FishCatch* catchOn = nullptr; // rolled when hooked
+        glm::vec3 bobber{0.0f}, from{0.0f};
+        double health = 0.0;
+        double at = 0.0;       // Waiting: the bite; Bite: the hook window's end; Reeling: the timeout
+        double tension = 0.0, progress = 0.0;
+        bool pulling = false;
+        double lastTick = 0.0;
+    };
     struct Player
     {
         u32 clientId = 0;
@@ -457,6 +471,9 @@ private:
         double raidInviteAt = 0.0;
         std::string raidSent, markersSent; // what the client last got (resent when it differs)
         net::NetId worldBossShown = 0;     // Stage 15: the world boss whose frame this client has
+        Fishing fishing;                   // Stage 15 milestone 10
+        net::FishingState fishingSent;
+        double fishingSentAt = 0.0;
         bool readyCheckOpen = false;
         double partyInviteAt = -1.0;
         u32 partySent = ~0u;          // party version last sent
@@ -1148,6 +1165,14 @@ private:
     void dismount(Player& p, const char* why);
     void dismountEntity(net::NetId id, const char* why);
     void tickMounts();
+    // Stage 15 fishing (GameServerFishing.cpp; docs/SKILLS.md#fishing).
+    std::string fishBlocker(const Player& p) const;
+    net::ActionResult runFishingAction(Player& p, const net::PlayerAction& a);
+    void tickFishing(double now);
+    void endFishing(Player& p, const std::string& why);
+    void sendFishing(Player& p, bool now);
+    void landFish(Player& p);
+    void readBottle(Player& p);
     bool nearTown(float x, float z, float margin) const;
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);

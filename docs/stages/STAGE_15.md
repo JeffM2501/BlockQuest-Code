@@ -148,8 +148,8 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 
 **Versions:**
 - **Protocol v23:** Heroic (milestone 4). **v24:** loot modes and the box (milestone 6). **v25:**
-  raids, ready checks and markers (milestone 7). **v26:** mounts (milestone 9). Later milestones
-  take the next versions.
+  raids, ready checks and markers (milestone 7). **v26:** mounts (milestone 9). **v27:** fishing
+  (milestone 10). Later milestones take the next versions.
 - **Schema:**
   - **v18:** `heroic_lockouts` (character, dungeon, day). Milestone 4 came first, so it took v18.
   - **v19:** `character_achievements` (id, progress, completed at) and `characters.title`.
@@ -496,6 +496,40 @@ The rules are in [ITEMS_AND_CRAFTING.md](../ITEMS_AND_CRAFTING.md#mounts).
   `mounts`; summoning takes 2 s, then +60% speed and both players see the mount; no gathering;
   using it again gets off; an attack gets you off and you can't summon in combat; a blow knocks
   another rider off.
+
+## Milestone 10: Fishing
+
+The rules are in [SKILLS.md](../SKILLS.md#fishing).
+
+**Code:**
+- **Data:** the `fishing` skill; the `fishing_rod` template (`"tool": "rod"`) and its
+  `fishing_pole` part; eleven fish, two kinds of junk, four catch tables
+  (`assets/data/fishing/fishing.json`, read by `FishingDatabase`); six fish dishes, their buffs and
+  ten campfire recipes.
+- **Protocol v27:** `FishingState` and the actions `FishCast`, `FishHook`, `FishReel`, `FishStop`.
+- **Server (`GameServerFishing.cpp`):** the cast (water within reach, the biome and depth's
+  table), the bite and hook window, the reel (strain and progress), landing the catch for Fishing
+  XP, bottles with a rumour, and the line coming in on moving, a blow, riding or the rod put away.
+  `OnFishCaught` for scripts.
+- **Client (`ClientFishing.cpp`):** E casts at the water under the crosshair, hooks a bite, and
+  held reels; the gather bar shows the wait, the bite and the reel; the bobber and the line are
+  drawn as boxes.
+
+**Changed from the plan:**
+- **Levels 1-50,** like every skill (`max_level`), not 1-100.
+- **The reel** has no fixed 3-8 s: it's 3 s of pulling, longer with the easing off a strong fish
+  needs, and 12 s at most.
+- **The rod** is assembled at the workbench like other gear: a pole and a bowstring for the line.
+- **No vendor sells fish** or rods yet; milestone 13's balance pass can price them.
+- **Placeholders:** the pole is a copy of the staff shaft's model, and the fish and rod share the `fish` icon.
+  There is no cast or reel clip.
+
+**Tests (`test_fishing`):**
+- **Data:** the skill and rod, a table with a beginner's fish and a bottle for every biome and
+  depth, the seals at 25, the dishes and their buffs, bad tables refused, the v27 round trip.
+- **Live (port 27370):** no rod refused, not water refused, too soon scares it off, a missed bite
+  gets away, a catch lands and gives Fishing XP, pulling too hard snaps the line, and moving or
+  `FishStop` brings the line in.
 
 ## Art for the art agent
 

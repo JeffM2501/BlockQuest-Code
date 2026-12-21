@@ -3,7 +3,8 @@
 Stage 10 ([stages/STAGE_10.md](stages/STAGE_10.md)). Harvesting nodes and crafting raise skills
 from level 1 to 50. This page covers the skills, the XP curve and where XP comes from (milestone
 6), and the levels nodes and recipes need, the XP falloff and the perks of a high skill (milestone
-7), and what the game shows of them (milestone 11, [In the game](#in-the-game)).
+7), and what the game shows of them (milestone 11, [In the game](#in-the-game)). Stage 15 adds
+[Fishing](#fishing).
 
 ## The skills
 
@@ -14,6 +15,7 @@ from level 1 to 50. This page covers the skills, the XP curve and where XP comes
 | Mining | gathering | ore nodes (copper, iron, coal, amethyst) |
 | Woodcutting | gathering | trees (oak, pine) |
 | Foraging | gathering | clay, flax, wildflowers |
+| Fishing | gathering | catches from water ([Fishing](#fishing), Stage 15) |
 | Smithing | crafting | smelting, the forge and lantern, metal and relic parts, upgrades |
 | Carpentry | crafting | planks, workbenches, campfires, the alchemy table, wooden parts |
 | Tailoring | crafting | leather, linen, bandages, cloth and hide parts |
@@ -21,7 +23,6 @@ from level 1 to 50. This page covers the skills, the XP curve and where XP comes
 | Cooking | crafting | campfire recipes |
 | Alchemy | crafting | vials and potions |
 
-Fishing waits for Stage 13.
 
 ```json
 {
@@ -146,6 +147,90 @@ regrow timers, so a node pulled before a restart still runs out on time after it
 harvested it is not saved: after a restart, everyone may harvest a still-standing node once more.
 A node whose block is replaced while shared (a script, the editor) starts over.
 
+## Fishing
+
+Stage 15 milestone 10 ([STAGE_15.md](stages/STAGE_15.md)). Code: `bq/skills/Fishing.h`,
+`src/shared/bq/sim/GameServerFishing.cpp`, `src/client/ClientFishing.cpp`.
+
+**The rod.** The `fishing_rod` gear template (`"tool": "rod"`, held as a weapon) is assembled at
+a workbench from a `fishing_pole` (wood, 3 of the material) and a `bowstring` as the line
+(cloth or hide). It does no damage.
+
+**A catch, step by step** (the server decides each step; E does all of it on the client):
+
+1. **Cast:** with the rod held, press E looking at water within `range` (12 m). It can't be done
+   dead, stunned, riding, swimming or climbing, or in a dungeon. The client steps along the view
+   for the first water cell, since raycasts pass through water. The bobber lands on the surface.
+   The biome there and the water's depth (cells of water under the surface) pick the catch table.
+2. **Bite:** 4–15 s later (`bite_min`, `bite_max`) the bobber dips, and the gather bar reads "A
+   bite! Press E". Pressing E before the bite scares the fish off. If no E comes within
+   `hook_window` (1 s, plus 0.25 s for the round trip), it gets away.
+3. **Hook:** what's on the line is rolled from the table's catches that the angler's Fishing level
+   allows, by `weight`.
+4. **Reel:** hold E to pull. `pull_seconds` (3) of pulling lands it, but each second of pulling
+   strains the line `strain_rate` (0.45) × the catch's `strength`. Let go and the strain eases
+   (`ease_rate` 0.6 a second), but the fish takes back `slip_rate` (0.08) of the progress a second.
+   At strain 1 the line snaps. A fish not landed in `reel_timeout` (12 s) gets away.
+5. **Landed:** the item goes in the bag ("You caught Pike!"; with a full bag it's let go), and the
+   catch's `xp` goes to Fishing, with the usual falloff above its `skill`. Fishing gives no
+   adventure XP. `OnFishCaught` fires.
+
+Moving more than `move_tolerance` (1 m), being hit, putting the rod away, or any of the cast's
+blockers brings the line in. So does `FishStop`.
+
+**A bottle** (`"rumor": true`, no item) holds a rumour the angler hasn't heard, from any place
+([DIALOGUE.md](DIALOGUE.md#rumors)). It is learned as if overheard (a lead too, if the rumour has one), and
+`OnRumorHeard` fires. With none left, "the note inside is too faded to read".
+
+```json
+{
+  "config": { "range": 12, "bite_min": 4, "bite_max": 15, "hook_window": 1.0, "pull_seconds": 3,
+              "strain_rate": 0.45, "ease_rate": 0.6, "slip_rate": 0.08, "reel_timeout": 12, "move_tolerance": 1.0 },
+  "tables": [
+    { "id": "shallows", "biomes": ["plains", "forest", "hills"], "min_depth": 1, "max_depth": 2,
+      "catches": [ { "item": "perch", "weight": 30, "skill": 1, "xp": 8, "strength": 0.9 },
+                   { "rumor": true, "weight": 3, "xp": 10, "strength": 0.5, "rare": true } ] }
+  ]
+}
+```
+
+Every file in `assets/data/fishing/` is read. The first table that names the biome and covers the
+depth is used. A catch's `strength` is 0.3..3, and `rare` marks it for `OnFishCaught`.
+
+| Table | Where | Catches (Fishing level) |
+|---|---|---|
+| `shallows` | plains, forest, hills; 1–2 deep | minnow, perch (1), speckled trout (8), river eel (15) |
+| `deep_lakes` | plains, forest, hills; 3+ deep | perch, carp (1), pike (12), sturgeon (30), a seal (25) |
+| `cold_waters` | snow, mountains | icefin (1), trout (8), frost salmon (20), a seal (25) |
+| `oasis` | desert | sand catfish (1), golden carp (18, rare) |
+
+Every table also has an old boot and a tangle of weed (junk, 1 gold), and a bottle. The seals are
+the four set seals ([gear sets](ITEMS_AND_CRAFTING.md#gear-sets)), one weight each.
+
+**Cooking the catch** (at a campfire; the dishes are food, 10 minutes each):
+
+| Recipe | Cooking | From | Dish | Buff |
+|---|---|---|---|---|
+| Grilled Fish | 1 | 3 minnows, or a perch, carp, catfish or icefin | Grilled Fish | Fish Supper: +20 stamina, +10 health |
+| Smoked Trout | 5 | trout, a plank | Smoked Trout | Trout Wits: +5% spell power, +1 mana regen |
+| Eel Stew | 8 | eel, a wildflower | Eel Stew | Eel Ward: +8 armor |
+| Pike Steak | 10 | pike (makes 2) | Pike Steak | Pike Strength: +5% damage |
+| Salmon Fillet | 14 | frost salmon (makes 2) | Salmon Fillet | Salmon Vigor: +40 health, +20% stamina regen |
+| Angler's Feast | 25 | sturgeon, 2 apples, a wildflower (makes 4) | Angler's Feast | +30 health, +3% crit |
+
+**The checks** (the content refuses to load): a table needs an id, biomes, `1 <= min_depth <=
+max_depth` and catches, and at least one catch a level 1 angler can make; a table id appears once;
+a catch needs an item or `rumor`, `weight` ≥ 1, `skill` ≥ 1 and `strength` 0.3..3; every biome
+and item must exist; with any tables there must be a `fishing` skill and a `"tool": "rod"`
+template; the `config` values are bounded.
+
+**On the wire** (protocol v27): `FishCast` (197; the water cell), `FishHook` (198), `FishReel` (199;
+1 pulling, 0 easing off) and `FishStop` (200). `FishingState` (100) carries the phase (none,
+waiting, bite, reeling), the bobber, the strain, the progress, the time left and whether you're
+pulling. It is sent when the phase changes and 10 times a second while reeling. The client shows it
+on the gather bar and draws the bobber and a line of beads from the rod's tip. Nothing about
+fishing is saved but the skill and the catch.
+
 ## In the game
 
 Milestone 11. What the client shows (`src/client/ui/CharacterUi.cpp`, `CraftingUi.cpp`):
@@ -193,5 +278,8 @@ scroll refused, crafted, and known after a restart.
 Milestone 10: variants, names and bonuses, `refine` with add-ins, and over ENet a potion with
 two add-ins, the refusals, and the variant used. Milestone 11 is client UI, checked with the
 offline screenshots.
+`test_fishing.cpp` (Stage 15): the skill, the rod, a table for every biome and depth, the dishes and
+their buffs, the refusals and `FishingState`; over ENet no rod, not water, a cast, too soon, a missed
+bite, a catch giving Fishing XP, a snapped line, and moving and `FishStop` bringing the line in.
 `test_shared_nodes.cpp` (milestone 8): two players on one node, the second try refused, running
 out and regrowing, and a node's lifetime over a restart.

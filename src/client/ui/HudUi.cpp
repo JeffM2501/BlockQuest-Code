@@ -257,8 +257,35 @@ void ClientApp::updateHud(const FrameView& view, double t)
     });
     set("gather", [&](ui::Node& n)
     {
+        const net::FishingState& fish = m_game.fishing; // Stage 15: the fishing line shares the bar
+        if (fish.phase != net::FishPhase::None && !m_game.gather)
+        {
+            n.visible = true;
+            n.color = 0x6FA8DCFF;
+            if (fish.phase == net::FishPhase::Waiting)
+            {
+                n.value = 0.0f;
+                n.text = "Fishing... (E when it bites)";
+            }
+            else if (fish.phase == net::FishPhase::Bite)
+            {
+                n.value = 1.0f;
+                n.color = 0xF0C040FF;
+                n.text = "A bite! Press E";
+            }
+            else
+            {
+                n.value = std::clamp(fish.progress, 0.0f, 1.0f);
+                const float t = std::clamp(fish.tension, 0.0f, 1.0f); // green to red as the line strains
+                const u32 r = static_cast<u32>(80 + 175 * t), g = static_cast<u32>(200 - 150 * t);
+                n.color = (r << 24) | (g << 16) | (60u << 8) | 0xFFu;
+                n.text = std::format("{}  line {:.0f}%  {:.0f}s", fish.pulling ? "Reeling (hold E)" : "Easing off (hold E to reel)", t * 100.0f, fish.timeLeft);
+            }
+            return;
+        }
         n.visible = m_game.gather.has_value();
         if (!n.visible) return;
+        n.color = 0x6CC36CFF; // the layout's (fishing recolours it)
         const double dur = std::max(0.01, static_cast<double>(m_game.gather->seconds));
         n.value = static_cast<float>(std::clamp((now - m_game.gatherStart) / dur, 0.0, 1.0));
         n.text = "Gathering";

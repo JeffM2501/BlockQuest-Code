@@ -386,6 +386,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
     }
 
     if (m_online) addCombatAvatars(view, now);
+    if (m_online) addFishingAvatars(view, now);
     if (!m_online && m_remotes.entities().empty()) return;
     m_remotes.update(now);
     for (const auto& [id, e] : m_remotes.entities())

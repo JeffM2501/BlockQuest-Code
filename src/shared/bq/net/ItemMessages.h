@@ -188,6 +188,11 @@ enum class ActionKind : u8
     ReadyCheck = 194,    // party leader, or raid leader or assistant: start a ready check
     ReadyAnswer = 195,   // ints: 1 ready / 0 not ready
     SetMarker = 196,     // party leader, or raid leader or assistant: ints: creature, TargetMarker (0 clears)
+    // Stage 15 milestone 10: fishing (v27; docs/SKILLS.md#fishing). A rod must be held.
+    FishCast = 197,      // ints: x, y, z of a water cell within reach
+    FishHook = 198,      // a bite: hook it (within the hook window)
+    FishReel = 199,      // ints: 1 pulling / 0 easing off
+    FishStop = 200,      // reel the line in (a cast, a bite or a fish on the line)
 };
 const char* nameOf(ActionKind k);
 
@@ -312,6 +317,25 @@ struct LootItem
 
 inline constexpr size_t kMaxLootItems = 32;
 
+// S->C (v27): your fishing line. Sent when its phase changes and 10 times a second while reeling;
+// phase None ends it (the reason comes as a message).
+enum class FishPhase : u8
+{
+    None,
+    Waiting, // the bobber is in the water
+    Bite,    // hook it now
+    Reeling, // pull, and ease off when the line strains
+};
+struct FishingState
+{
+    FishPhase phase = FishPhase::None;
+    glm::vec3 bobber{0.0f};
+    f32 tension = 0.0f, progress = 0.0f; // 0..1 while reeling (tension 1 snaps the line)
+    f32 timeLeft = 0.0f;                 // the bite's window, or the reel's limit
+    bool pulling = false;
+    friend bool operator==(const FishingState&, const FishingState&) = default;
+};
+
 struct LootState
 {
     LootSource source = LootSource::None;
@@ -377,6 +401,8 @@ std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p);
 std::optional<ActionBarState> decodeActionBarState(std::span<const u8> p);
 std::optional<BankState> decodeBankState(std::span<const u8> p);
 std::optional<LootState> decodeLootState(std::span<const u8> p);
+Packet encode(const FishingState& m);
+std::optional<FishingState> decodeFishingState(std::span<const u8> p);
 std::optional<GroupLootState> decodeGroupLootState(std::span<const u8> p);
 
 } // namespace bq::net

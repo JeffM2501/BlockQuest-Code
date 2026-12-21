@@ -264,6 +264,10 @@ const char* nameOf(ActionKind k)
         case ActionKind::ReadyCheck: return "ready_check";
         case ActionKind::ReadyAnswer: return "ready_answer";
         case ActionKind::SetMarker: return "set_marker";
+        case ActionKind::FishCast: return "fish_cast";
+        case ActionKind::FishHook: return "fish_hook";
+        case ActionKind::FishReel: return "fish_reel";
+        case ActionKind::FishStop: return "fish_stop";
     }
     return "unknown";
 }
@@ -696,6 +700,42 @@ std::optional<BankState> decodeBankState(std::span<const u8> p)
 }
 
 // ---- LootState (v22) ------------------------------------------------------------------------
+Packet encode(const FishingState& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::FishingState);
+    w.u8v(static_cast<u8>(m.phase));
+    w.f32v(m.bobber.x);
+    w.f32v(m.bobber.y);
+    w.f32v(m.bobber.z);
+    w.f32v(m.tension);
+    w.f32v(m.progress);
+    w.f32v(m.timeLeft);
+    w.u8v(m.pulling ? 1u : 0u);
+    return p;
+}
+
+std::optional<FishingState> decodeFishingState(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::FishingState);
+    if (!r) return std::nullopt;
+    FishingState m;
+    const u8 phase = r->u8v();
+    m.bobber.x = r->f32v();
+    m.bobber.y = r->f32v();
+    m.bobber.z = r->f32v();
+    m.tension = r->f32v();
+    m.progress = r->f32v();
+    m.timeLeft = r->f32v();
+    const u8 pulling = r->u8v();
+    if (!finished(*r) || phase > static_cast<u8>(FishPhase::Reeling) || pulling > 1 || !std::isfinite(m.bobber.x) || !std::isfinite(m.bobber.y) ||
+        !std::isfinite(m.bobber.z) || !std::isfinite(m.tension) || !std::isfinite(m.progress) || !std::isfinite(m.timeLeft))
+        return std::nullopt;
+    m.phase = static_cast<FishPhase>(phase);
+    m.pulling = pulling == 1;
+    return m;
+}
+
 Packet encode(const LootState& m)
 {
     Packet p;

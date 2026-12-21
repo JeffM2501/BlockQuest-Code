@@ -602,6 +602,11 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         case net::ActionKind::ReadyAnswer:
         case net::ActionKind::SetMarker:
             return runRaidAction(p, a);
+        case net::ActionKind::FishCast: // Stage 15 (docs/SKILLS.md#fishing)
+        case net::ActionKind::FishHook:
+        case net::ActionKind::FishReel:
+        case net::ActionKind::FishStop:
+            return runFishingAction(p, a);
         case net::ActionKind::PartyLootMode: // Stage 15 (docs/SOCIAL.md#loot-modes)
         case net::ActionKind::LootVote:
             return runPartyLootAction(p, a);

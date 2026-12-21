@@ -236,6 +236,23 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (!content.rumors.load(vfs, &content.combat, &content.quests, &content.factions, &content.items, &err)) return fail(err);
     // Skills (docs/SKILLS.md): what gather nodes, recipes and material categories name must exist.
     if (!content.skills.load(vfs, &err)) return fail(err);
+    if (!content.fishing.load(vfs, &err)) return fail(err);
+    if (!content.fishing.empty()) // Stage 15: what a fish table names must exist
+    {
+        if (!content.skills.find("fishing")) return fail("fishing tables need a fishing skill (assets:/data/skills/skills.json)");
+        if (std::none_of(content.items.gearTemplates().begin(), content.items.gearTemplates().end(), [](const GearDef& g)
+                { return g.tool == "rod"; }))
+            return fail("fishing tables need a gear template with \"tool\": \"rod\"");
+        for (const auto& t : content.fishing.tables())
+        {
+            for (const auto& b : t.biomes)
+                if (std::none_of(content.worldgen.biomes.begin(), content.worldgen.biomes.end(), [&](const BiomeDef& d)
+                        { return d.name == b; }))
+                    return fail("fishing table " + t.id + ": biome '" + b + "' is not a biome");
+            for (const auto& c : t.catches)
+                if (!c.item.empty() && !content.items.item(c.item)) return fail("fishing table " + t.id + ": unknown item '" + c.item + "'");
+        }
+    }
     for (const auto& b : content.blocks)
         if (b.gather && !b.gather->skill.empty() && !content.skills.find(b.gather->skill))
             return fail("block " + b.name + ": gather skill '" + b.gather->skill + "' names no skill (assets:/data/skills/skills.json)");

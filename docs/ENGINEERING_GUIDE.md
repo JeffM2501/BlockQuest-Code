@@ -247,6 +247,7 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts |
 | `OnBossDefeated` | `dungeon, instance, boss` | the boss dies |
 | `OnWorldBossKilled` | `player, boss` | a world boss dies: once for each credited player ([COMBAT.md](COMBAT.md#world-bosses)) |
+| `OnFishCaught` | `player, item` (`""` for a bottle), `rare` (0/1), `table` | a fish (or junk, or a bottle) is landed ([SKILLS.md](SKILLS.md#fishing)) |
 | `OnDungeonCleared` | `dungeon, instance` | after the boss |
 | `OnNpcInteracted` | `player, npc` | a player talks to an NPC (its quests or its shop) |
 | `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |
@@ -1116,6 +1117,9 @@ keep their own textures.
 XP curve (levels 1-50), which skill a part's material category trains, and what upgrades and runes
 give. Gather nodes and recipes name their own `skill` and `xp`. The full reference is
 [SKILLS.md](SKILLS.md).
+
+**Fishing** (`assets/data/fishing/*.json`, Stage 15): the timings of a cast, a bite and the reel,
+and the catch tables by biome and water depth. See [SKILLS.md](SKILLS.md#fishing).
 
 **Factions** (`assets/data/factions/factions.json`, Stage 11): each faction's attitude to players
 and the factions it fights; creatures name theirs. The full reference is

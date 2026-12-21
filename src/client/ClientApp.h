@@ -223,6 +223,11 @@ private:
     u32 viewTick() const;
     void drawCombatHud(const FrameView& view);
     void addCombatAvatars(FrameView& view, double now);
+    // Stage 15 fishing (ClientFishing.cpp; docs/SKILLS.md#fishing).
+    bool holdingRod() const;
+    std::optional<glm::ivec3> waterUnderAim(float range) const;
+    bool fishingKey(bool down); // E pressed (down) or released: true if fishing took it
+    void addFishingAvatars(FrameView& view, double now);
     double abilityCooldownLeft(const AbilityDef& a) const; // max(own cooldown, global cooldown)
     // Stage 5 dungeons (ClientDungeon.cpp).
     void enterRealm(const net::RealmChange& rc);
@@ -572,6 +577,8 @@ private:
         bool showInventory = false, showCrafting = false;
         std::optional<net::GatherProgress> gather;
         double gatherStart = 0.0;
+        net::FishingState fishing; // Stage 15: your fishing line (ClientFishing.cpp)
+        double fishingAt = 0.0;    // when it last changed phase
         std::optional<RayHit> target;     // block under the cursor / crosshair (online)
         std::optional<RayHit> lastTarget; // last world target, kept while the cursor is over a window (bar clicks)
         bool holdingUse = false;          // E (or a bar key bound to Interact) held

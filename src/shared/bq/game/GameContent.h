@@ -8,6 +8,7 @@
 #include "bq/quest/Dialogue.h"
 #include "bq/quest/Quests.h"
 #include "bq/schema/Definitions.h"
+#include "bq/skills/Fishing.h"
 #include "bq/skills/Skills.h"
 #include "bq/world/BlockRegistry.h"
 #include "bq/worldgen/Dungeon.h"
@@ -39,6 +40,7 @@ struct GameContent
     model::AppearanceCatalog appearance; // assets:/data/appearance/layers.json (layered player/mob faces)
     QuestDatabase quests;    // assets:/data/quests (docs/QUESTS.md)
     SkillDatabase skills;    // assets:/data/skills/skills.json (Stage 10, docs/SKILLS.md)
+    FishingDatabase fishing; // assets:/data/fishing/*.json (Stage 15 milestone 10, docs/SKILLS.md#fishing)
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)

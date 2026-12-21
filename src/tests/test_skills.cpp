@@ -138,12 +138,12 @@ TEST_CASE("skills: skills.json, the XP curve, SkillSet, nodes and recipes, Skill
 {
     const GameContent& c = content();
     const SkillDatabase& db = c.skills;
-    REQUIRE(db.skills().size() == 9);
-    for (const char* id : {"mining", "woodcutting", "foraging", "smithing", "carpentry", "tailoring", "enchanting", "cooking", "alchemy"})
+    REQUIRE(db.skills().size() == 10);
+    for (const char* id : {"mining", "woodcutting", "foraging", "fishing", "smithing", "carpentry", "tailoring", "enchanting", "cooking", "alchemy"})
         CHECK_MESSAGE(db.find(id), id);
     CHECK(db.find("mining")->kind == "gathering");
     CHECK(db.find("smithing")->kind == "crafting");
-    CHECK_FALSE(db.find("fishing")); // Stage 13
+    CHECK(db.find("fishing")->kind == "gathering"); // Stage 15 (test_fishing.cpp)
 
     // The curve: 50 XP to level 2, then 10 % more each level; levels 1..50.
     CHECK(db.maxLevel() == 50);
@@ -195,8 +195,8 @@ TEST_CASE("skills: skills.json, the XP curve, SkillSet, nodes and recipes, Skill
     CHECK(s.add(db, "mining", 1) == 2);
     CHECK(s.add(db, "mining", 1) == 0);
     CHECK(s.xp("mining") == 51);
-    CHECK(s.add(db, "fishing", 100) == 0);
-    CHECK(s.xp("fishing") == 0);
+    CHECK(s.add(db, "sailing", 100) == 0);
+    CHECK(s.xp("sailing") == 0);
     CHECK(s.add(db, "cooking", 0xFFFFFFFFu) == 50);
     CHECK(s.xp("cooking") == db.xpCap());
     CHECK(s.add(db, "cooking", 10) == 0);
@@ -424,7 +424,7 @@ TEST_CASE("skills over the network: requirements refuse, a dev command sets leve
     CHECK_FALSE(r.ok);
     CHECK(r.message == "Needs Smithing 2");
     // The dev command (this server has dev commands on) lifts them.
-    CHECK_FALSE(h.act(a, net::ActionKind::SetSkill, {5}, {"fishing"}).ok);
+    CHECK_FALSE(h.act(a, net::ActionKind::SetSkill, {5}, {"sailing"}).ok); // no such skill
     REQUIRE(h.act(a, net::ActionKind::SetSkill, {2}, {"woodcutting"}).ok);
     REQUIRE(h.act(a, net::ActionKind::SetSkill, {2}, {"smithing"}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]

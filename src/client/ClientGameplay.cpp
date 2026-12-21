@@ -167,6 +167,17 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
         case net::MessageType::ActionBarState:
             if (auto b = net::decodeActionBarState(p)) m_game.bar = b->bar;
             return true;
+        case net::MessageType::FishingState:
+            if (auto f = net::decodeFishingState(p))
+            {
+                if (f->phase != m_game.fishing.phase)
+                {
+                    m_game.fishingAt = m_frameTime;
+                    if (f->phase == net::FishPhase::Bite) sfx("gather.done");
+                }
+                m_game.fishing = *f;
+            }
+            return true;
         case net::MessageType::GatherProgress:
             if (auto g = net::decodeGatherProgress(p))
             {
@@ -219,6 +230,7 @@ void ClientApp::onGameplayKey(int key)
     }
     if (key == SDLK_E)
     {
+        if (fishingKey(true)) return;
         if (!interactWithNpc()) interact(true);
         return;
     }
@@ -271,6 +283,7 @@ void ClientApp::onGameplayKey(int key)
 
 void ClientApp::onGameplayKeyUp(int key)
 {
+    if (key == SDLK_E) fishingKey(false);
     if (m_game.holdingUse && (key == SDLK_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
     {
         m_game.holdingUse = false;
@@ -293,8 +306,18 @@ void ClientApp::interact(bool hold)
             sendAction(net::ActionKind::LootCreature, {static_cast<i32>(m_game.hoverMob), autoFlag});
             return;
         }
+    if (holdingRod()) // Stage 15: a rod casts at the water you look at
+        if (const auto water = waterUnderAim(m_content.fishing.config().range))
+        {
+            sendAction(net::ActionKind::FishCast, {water->x, water->y, water->z});
+            return;
+        }
     const auto& t = m_game.target ? m_game.target : m_game.lastTarget;
-    if (!t) return;
+    if (!t)
+    {
+        if (holdingRod()) toast("Look at water within reach to cast", true);
+        return;
+    }
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
     if (def.name == "mailbox") return openMailbox(t->cell); // Stage 12: the mail window
     if (def.name == "company_vault") // milestone 10: the company vault window
