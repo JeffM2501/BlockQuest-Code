@@ -175,6 +175,50 @@ Each is its base creature (dire wolf, gobo, sun priest, frost wolf, barrow knigh
 deep troll, dune sorcerer) at its level: three times the health, a quarter more damage, four times
 the XP, and 1.2 times the size.
 
+## World bosses
+
+Stage 15 milestone 8. Huge creatures that rise on a schedule at one of a few places, for everyone
+nearby to fight together (`GameServerWorldBoss.cpp`). The data is a boss creature with a
+`world_boss` object (`assets/data/creatures/creatures.json`):
+
+```json
+"world_boss": { "biome": "mountains", "min_distance": 300, "max_distance": 3000, "places": 3,
+  "arena": 45, "respawn_min": 14400, "respawn_max": 21600, "warning": 300 }
+```
+
+- **Places:** when the server starts, each finds up to `places` spots in its `biome`, between
+  `min_distance` and `max_distance` from the world's centre (0 = 4 km), away from towns and
+  400 m apart. The same world gets the same places. With none, it never rises (a warning in the
+  log).
+- **The schedule:** after a server start it first rises a quarter to all of `respawn_min` later;
+  after a kill, `respawn_min` to `respawn_max` seconds (4 to 6 hours). Each time at one of its
+  places. Timers are in memory: a restart rolls them again.
+- **Announcements:** to everyone online, `warning` seconds (5 minutes) before it rises, when it
+  rises, when it falls, and when it drives off a group. Each says where.
+- **Scaling:** it rises with the health of one fighter. The players who hit it in the first
+  minute of the fight set its health: `health × (0.4 + 0.6 × fighters / 10)`, 1 to 20 fighters.
+  Damage it has taken stays the same fraction.
+- **Credit:** a player who hits it, heals someone already credited, or is hit by it. When it
+  dies, every credited player within 60 m, and the rest of their party or raid within 60 m (a raid
+  is one group), gets **their own roll** on its loot table: gold, and items to the bag, or by mail
+  when the bag is full. Nothing is left in the corpse. `OnWorldBossKilled {player, boss}` fires for
+  each.
+- **The arena:** its `leash_radius` keeps it within `arena` metres of its place. When no living
+  player is in the arena for 2 minutes during a fight, it heals, forgets its attackers and the
+  fight starts over (its scaling too).
+- **The boss frame:** the dungeon boss frame (`EncounterState`) shows for players within the
+  arena plus 40 m. The protocol is unchanged.
+- **The checks** (`rareContentError`): its biome exists; it's a boss and not rare, an npc or a
+  dummy; it has a loot table; its leash fits in its arena.
+- **Config:** the real server has them (`--no-world-bosses` turns them off; tests leave them off
+  with `GameServerConfig::worldBosses`). `worldBossTimerScale` (`--world-boss-scale`) scales the
+  timers, the warning and the 2 minutes, for tests and play tests.
+
+| World boss | Level | Where | Its blow | Loot |
+|---|---|---|---|---|
+| The Elder Dragon (wolf stand-in, red, 4×) | 30 | mountains, 300-3000 m | Dragonfire: a 6 m circle of fire 1.6 s after it marks it, burning | `elder_dragon_hoard`: gems, steel, rare runes, seals |
+| The Ancient Golem (forge golem stand-in, 3.2×) | 30 | desert, 300-3000 m | Earthshaker: a 7 m circle 1.8 s after, dazing | `ancient_golem_spoils`: gems, gravesteel, rare runes, seals |
+
 ## Client feedback
 
 Drawn by the game UI since Stage 6B ([GAME_UI.md](GAME_UI.md)); Dear ImGui is only for Dev debug

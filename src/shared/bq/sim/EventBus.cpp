@@ -38,6 +38,7 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnListingExpired: return "OnListingExpired";
         case GameEvent::OnTriggerEnter: return "OnTriggerEnter";
         case GameEvent::OnTriggerExit: return "OnTriggerExit";
+        case GameEvent::OnWorldBossKilled: return "OnWorldBossKilled";
         case GameEvent::Count: break;
     }
     return "?";

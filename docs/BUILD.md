@@ -49,6 +49,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--no-legacy-import` (a new data folder doesn't take in the Stage 4 files in `cache/server/characters`; load tests)
 `--dungeon-portal ID` (a portal to that dungeon a few metres north-west of spawn; Stage 15: a list `a,b` or `all` puts one per dungeon, 8 m apart going west) `--no-poi-creatures` (camps and ruins stay empty)
 `--no-wandering-mobs` (no biome mobs roam near players)
+`--no-world-bosses` (Stage 15: no world bosses rise) `--world-boss-scale S` (their timers and warnings times S; `0.01` makes hours into minutes for a play test)
 `--time H` (Dev: start the day clock at hour H, 0–24) `--no-townsfolk` (Dev: towns get no pedestrians or farm workers)
 `--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: two merchants and a banker near spawn) `--dev-broker` (Dev, Stage 13: a Broker past them)
 `--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)

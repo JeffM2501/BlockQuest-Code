@@ -96,6 +96,8 @@ bool ServerApp::init()
     gc.marketSeed = gc.marketLoad ? std::clamp(m_cli.getIntOr("market-seed", 10000), 0, 200000) : 0;
     gc.poiCreatures = !m_cli.has("no-poi-creatures"); // Stage 5: camps and ruins have creatures
     gc.wanderingMobs = !m_cli.has("no-wandering-mobs"); // biome mobs roam near players (docs/AI_AND_NAVIGATION.md)
+    gc.worldBosses = !m_cli.has("no-world-bosses");     // Stage 15 (docs/COMBAT.md#world-bosses)
+    if (m_cli.has("world-boss-scale")) gc.worldBossTimerScale = std::clamp(std::stod(m_cli.getOr("world-boss-scale", "1")), 0.0001, 10.0); // play tests: 0.01 = minutes
     gc.dungeonPortal = m_cli.get("dungeon-portal").value_or("");  // a portal to this dungeon near spawn (play tests)
 #if !defined(BQ_SHIPPING)
     gc.devCommands = m_cli.has("dev-commands");

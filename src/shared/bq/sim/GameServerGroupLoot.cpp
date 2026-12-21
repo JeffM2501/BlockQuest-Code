@@ -25,7 +25,7 @@ namespace
 constexpr float kGroupLootRange = 60.0f; // members this near a kill share it (and vote on its box)
 constexpr u32 kGroupLootMinValue = 25;   // a stack worth this much gold (each) goes to the box
 
-std::string itemName(const ItemDatabase& db, const SlotContent& c)
+std::string itemNameIn(const ItemDatabase& db, const SlotContent& c)
 {
     if (const auto* st = std::get_if<ItemStack>(&c))
         return st->count > 1 ? std::format("{} x {}", st->count, db.displayName(st->item, st->variant)) : db.displayName(st->item, st->variant);
@@ -66,6 +66,11 @@ std::vector<SlotContent> GameServer::debugMailedItems(std::string_view name) con
     for (const auto& [_, m] : m_mail)
         if (m.to == account) out.insert(out.end(), m.items.begin(), m.items.end());
     return out;
+}
+
+std::string GameServer::lootName(const SlotContent& c) const
+{
+    return itemNameIn(m_content.items, c);
 }
 
 LootPool* GameServer::corpsePool(const Player& p, Creature& cr)
@@ -165,7 +170,7 @@ void GameServer::partyLoot(Creature& cr, const LootTable* table, net::NetId cred
     for (Player* m : near) box.voters.push_back(m->account);
     const u32 id = box.id;
     std::string list;
-    for (const auto& e : box.items) list += (list.empty() ? "" : ", ") + itemName(m_content.items, e.item.content);
+    for (const auto& e : box.items) list += (list.empty() ? "" : ", ") + lootName(e.item.content);
     m_lootBoxes[id] = std::move(box);
     partyNotice(party->id, std::format("{} dropped {}: Need, Greed or Pass", m_lootBoxes[id].title, list));
     for (const auto& acc : m_lootBoxes[id].voters) sendGroupLoot(acc);
@@ -247,7 +252,7 @@ void GameServer::resolveGroupLoot(u32 boxId)
     };
     for (auto& e : box.items)
     {
-        const std::string what = itemName(m_content.items, e.item.content);
+        const std::string what = lootName(e.item.content);
         std::vector<std::string> pool;
         net::LootVote kind = net::LootVote::Need;
         for (net::LootVote k : {net::LootVote::Need, net::LootVote::Greed})

@@ -246,6 +246,7 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnRoomCleared` | `dungeon, instance, room` | a room's last creature dies |
 | `OnBossPulled` | `dungeon, instance, boss` | the boss encounter starts |
 | `OnBossDefeated` | `dungeon, instance, boss` | the boss dies |
+| `OnWorldBossKilled` | `player, boss` | a world boss dies: once for each credited player ([COMBAT.md](COMBAT.md#world-bosses)) |
 | `OnDungeonCleared` | `dungeon, instance` | after the boss |
 | `OnNpcInteracted` | `player, npc` | a player talks to an NPC (its quests or its shop) |
 | `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |

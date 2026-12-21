@@ -265,6 +265,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         const double before = dst->vitals.health;
         dst->vitals.health = std::min(dst->vitals.maxHealth, dst->vitals.health + r.amount);
         m_combatEvents.push_back({srcId, dstId, spec.what, static_cast<u8>(r.kind), static_cast<f32>(dst->vitals.health - before)});
+        if (src && srcId != dstId) worldBossContact(srcId, dstId, true); // Stage 15: healing a fighter is world boss credit
         // Healing someone in a fight puts you in it (creatures will come for healers in Stage 5).
         if (src && dst->inCombat(m_now)) src->lastHostile = m_now;
         return r;
@@ -343,6 +344,7 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
             dst = combatantOf(dstId); // (the registry may not move, but keep the pointer honest)
             if (!dst) return r;
         }
+    if (src && srcId != dstId && r.amount > 0.0) worldBossContact(srcId, dstId, false); // Stage 15: world boss credit
     if (dstCreature && srcId)
     {
         dstCreature->threat[srcId] += std::max(1.0, r.amount) * spec.threat;
@@ -580,7 +582,8 @@ void GameServer::killCombatant(net::NetId victimId, net::NetId killerId, const c
         cr->lootedAt = -1.0;
     }
     if (cr->def->rare) onRareKilled(*cr->def, *cr, credit); // Stage 15
-    partyLoot(*cr, lootTable, credit, realmId, at);         // Stage 15: Personal pools, or Group's split and loot box
+    if (cr->def->worldBoss) onWorldBossKilled(*cr->def, *cr, at, realmId); // Stage 15: a roll each for everyone credited
+    else partyLoot(*cr, lootTable, credit, realmId, at);    // Stage 15: Personal pools, or Group's split and loot box
     m_events.emit(GameEvent::OnCreatureKilled, {{"player", static_cast<double>(credit)}, {"creature", cr->def->id}, {"x", static_cast<double>(at.x)}, {"y", static_cast<double>(at.y)}, {"z", static_cast<double>(at.z)}});
     auto& spawners = realm(realmId).spawners;
     if (Realm& r = realm(realmId); r.dungeonGen) onDungeonCreatureKilled(r, victimId, *cr);

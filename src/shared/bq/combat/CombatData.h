@@ -191,6 +191,17 @@ struct RareDef
     double uniqueChance = 0.2;
 };
 
+// Stage 15: a world boss's places, timer and arena (docs/COMBAT.md#world-bosses).
+struct WorldBossDef
+{
+    std::string biome;                             // where its places are
+    float minDistance = 0.0f, maxDistance = 0.0f;  // metres from the world's centre (max 0 = 4 km)
+    int places = 3;                                // places it may rise at, found when the server starts
+    float arena = 40.0f;                           // metres around its place it won't leave
+    double respawnMin = 14400.0, respawnMax = 21600.0; // seconds from a kill to the next rise
+    double warning = 300.0;                        // the announcement this long before it rises
+};
+
 struct CreatureDef
 {
     std::string id, name;
@@ -241,6 +252,7 @@ struct CreatureDef
     bool caravan = false;         // Stage 10: a Caravan Master (npc): travel to visited towns for gold
     bool artificer = false;       // Stage 11: makes rolled gear for a voucher (npc; docs/ITEMS_AND_CRAFTING.md#rolled-gear)
     std::optional<RareDef> rare;  // Stage 15: a rare creature (docs/COMBAT.md#rare-creatures)
+    std::optional<WorldBossDef> worldBoss; // Stage 15: a world boss (docs/COMBAT.md#world-bosses)
     // Stage 11: the organization an npc works for (a faction id, e.g. "temple"); any of its members
     // gives and takes the organization's quests (docs/QUESTS.md#organizations). "" = none.
     std::string org;

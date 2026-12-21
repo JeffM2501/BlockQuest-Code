@@ -165,7 +165,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 5 | Rare creatures: the `rare` role, timers, places and the minimap marker; eight rares and their unique items | done |
 | 6 | Group loot: loot modes, the designated looter, the group loot box with Need, Greed and Pass, rolls, mail when full, not standing up (protocol v24) | done |
 | 7 | Raids, ready checks and target markers: the raid window and chat, up to 20 | done |
-| 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | planned |
+| 8 | World bosses: schedules, announcements, scaling, credit and loot; the Elder Dragon and Ancient Golem with stand-in models | done |
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | planned |
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | planned |
 | 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v19) | planned |
@@ -431,6 +431,38 @@ The rules are in [SOCIAL.md](../SOCIAL.md#raids).
   names an assistant; the assistant's ready check, its answers and its summary; raid and party
   markers, moving one, and a dead creature losing its own; a party leaving, and a party breaking
   up, disband a two-party raid.
+
+## Milestone 8: World bosses
+
+The rules are in [COMBAT.md](../COMBAT.md#world-bosses).
+
+**Code:**
+- **Data:** a `world_boss` object on a creature (`WorldBossDef`), checked with the rares. The
+  Elder Dragon and the Ancient Golem, their abilities (`dragon_flame`, `golem_quake`) and loot
+  tables.
+- **Server (`GameServerWorldBoss.cpp`):** places, the schedule and announcements, scaling by the
+  first minute's fighters, credit from `applyHit`, a roll each at the kill (`giveOrMail`), the
+  empty-arena reset, and the boss frame for players nearby. `OnWorldBossKilled` for each credited
+  player.
+- **Server flags:** `--no-world-bosses` and `--world-boss-scale`.
+- **Client:** none. Announcements are system chat and the dungeon boss frame shows them.
+
+**Changed from the plan:**
+- **No `world_bosses.json`:** the schedule lives on the creature (`world_boss`), like `rare`.
+- **No protocol change:** the boss frame reuses `EncounterState`.
+- **An empty arena restarts the fight,** not the rise timer. It stays up, at full health, until
+  someone kills it.
+- **Stand-ins:** the dragon is the wolf model, red and four times the size; the golem is the
+  Forge Golem's look at 3.2 times.
+- **Achievements** count the kill through `OnWorldBossKilled` in milestone 11.
+
+**Tests (`test_world_bosses`):**
+- **Data:** two world bosses, each a boss with a loot table and the 4-6 hour schedule; the checks
+  catch a missing biome and a missing loot table.
+- **Live (port 27368):** the warning and the rise; the boss frame in its arena; two fighters scale
+  its health to 0.52; a healer is credited but not a fighter; the kill gives three rolls, a full
+  bag's by mail; its timer restarts; the frame goes; and a second rise resets at full health when
+  everyone leaves.
 
 ## Art for the art agent
 

@@ -88,6 +88,17 @@ std::string dungeonContentError(const GameContent& content, const DungeonDatabas
 
 std::string rareContentError(const GameContent& content)
 {
+    for (const auto& c : content.combat.creatures()) // Stage 15 world bosses (docs/COMBAT.md#world-bosses)
+    {
+        if (!c.worldBoss) continue;
+        const std::string what = "creature " + c.id + ": world_boss: ";
+        if (std::none_of(content.worldgen.biomes.begin(), content.worldgen.biomes.end(), [&](const BiomeDef& d)
+        { return d.name == c.worldBoss->biome; }))
+            return what + "biome '" + c.worldBoss->biome + "' is not a biome";
+        if (!c.boss || c.rare || c.npc || c.dummy) return what + "it must be a boss, and not rare, an npc or a dummy";
+        if (c.loot.empty() || !content.items.lootTable(c.loot)) return what + "it needs a loot table (each fighter rolls it)";
+        if (c.leashRadius > c.worldBoss->arena) return what + "its leash_radius is past its arena";
+    }
     for (const auto& c : content.combat.creatures())
     {
         if (!c.rare) continue;
@@ -95,7 +106,7 @@ std::string rareContentError(const GameContent& content)
         const std::string what = "creature " + c.id + ": rare: ";
         for (const auto& b : r.biomes)
             if (std::none_of(content.worldgen.biomes.begin(), content.worldgen.biomes.end(), [&](const BiomeDef& d)
-                    { return d.name == b; }))
+            { return d.name == b; }))
                 return what + "biome '" + b + "' is not a biome";
         if (c.npc || c.boss || c.dummy) return what + "an npc, boss or dummy can't be rare";
         if (r.uniqueAffix.empty()) continue;

@@ -50,6 +50,7 @@ enum class GameEvent : u8
     // Stamp trigger zones (docs/STAMPS.md, docs/SCRIPTING.md):
     OnTriggerEnter,   // {tag, entity, kind ("player"|"mob"), stamp, x, y, z, instance}
     OnTriggerExit,    // {tag, entity, kind ("player"|"mob"), stamp, x, y, z, instance}
+    OnWorldBossKilled, // {player, boss}: once per credited player (Stage 15; docs/COMBAT.md#world-bosses)
     Count,
 };
 

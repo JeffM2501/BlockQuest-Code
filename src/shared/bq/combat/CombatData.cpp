@@ -459,6 +459,25 @@ void CombatDatabase::parse(std::string_view text, const std::string& src, std::v
                 }
                 d.rare = std::move(r);
             }
+            if (auto wb = c.find("world_boss"); wb != c.end() && wb->is_object()) // Stage 15
+            {
+                WorldBossDef w;
+                w.biome = wb->value("biome", std::string());
+                w.minDistance = wb->value("min_distance", 0.0f);
+                w.maxDistance = wb->value("max_distance", 0.0f);
+                w.places = wb->value("places", w.places);
+                w.arena = wb->value("arena", w.arena);
+                w.respawnMin = wb->value("respawn_min", w.respawnMin);
+                w.respawnMax = wb->value("respawn_max", std::max(w.respawnMin, w.respawnMax));
+                w.warning = wb->value("warning", w.warning);
+                if (w.biome.empty() || w.places < 1 || w.arena < 10.0f || w.respawnMin <= 0.0 || w.respawnMax < w.respawnMin || w.warning < 0.0 ||
+                    (w.maxDistance > 0.0f && w.maxDistance <= w.minDistance))
+                {
+                    err("creature " + d.id + ": world_boss needs a biome, places >= 1, arena >= 10, 0 < respawn_min <= respawn_max, warning >= 0, max_distance above min_distance (or 0)");
+                    continue;
+                }
+                d.worldBoss = std::move(w);
+            }
             d.model = c.value("model", std::string());
             d.scale = c.value("scale", 1.0);
             for (const auto& f : c.value("clips", json::array())) d.clips.push_back(f.get<std::string>());

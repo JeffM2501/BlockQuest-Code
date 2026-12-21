@@ -97,6 +97,8 @@ struct GameServerConfig
     double rareChance = 0.15;       // per wandering-mob spawn at a spot where a ready rare may appear
     double rareTimerScale = 1.0;    // scales rare respawn timers (tests use small values)
     double rareUniqueChance = -1.0; // >= 0: overrides every rare's unique chance (tests)
+    bool worldBosses = false;          // Stage 15: world bosses rise on their schedules (on in the real server; docs/COMBAT.md#world-bosses)
+    double worldBossTimerScale = 1.0;  // scales their timers and warnings (tests use small values)
     double groupLootSeconds = 60.0; // Stage 15: how long a group loot box takes votes (docs/SOCIAL.md#the-group-loot-box)
     std::string dungeonPortal;  // Dev / play tests: waiting rooms near world spawn: a dungeon id, a list ("a,b") or "all" (Stage 15)
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
@@ -341,6 +343,18 @@ public:
         double readyIn = -1.0;
     };
     RareInfo rareInfo(const std::string& creature) const;
+    // Stage 15 world bosses (tests): where it is or will be, who's credited, its scaled health.
+    struct WorldBossInfo
+    {
+        net::NetId alive = 0;
+        double riseIn = -1.0; // seconds (< 0: not scheduled, or up)
+        glm::vec3 place{0.0f};
+        size_t places = 0, credit = 0, fighters = 0;
+        double maxHealth = 0.0, baseHealth = 0.0;
+    };
+    WorldBossInfo worldBossInfo(const std::string& creature) const;
+    void debugRiseWorldBoss(const std::string& creature, double inSeconds); // schedules its rise (tests, Dev)
+    void debugHit(net::NetId src, net::NetId dst, double power, bool heal = false); // a plain blow or heal (tests)
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
     script::ScriptHost* scripts() { return m_scripts.get(); }
 
@@ -429,6 +443,7 @@ private:
         std::string raidInviteFrom;   // Stage 15: account of the newest raid invite (to this party leader)
         double raidInviteAt = 0.0;
         std::string raidSent, markersSent; // what the client last got (resent when it differs)
+        net::NetId worldBossShown = 0;     // Stage 15: the world boss whose frame this client has
         bool readyCheckOpen = false;
         double partyInviteAt = -1.0;
         u32 partySent = ~0u;          // party version last sent
@@ -963,6 +978,7 @@ private:
     void resolveGroupLoot(u32 boxId);
     void sendGroupLoot(const std::string& account);
     void partyNotice(u32 partyId, const std::string& text); // a line in party chat from "Loot"
+    std::string lootName(const SlotContent& c) const;       // "3 x Ruby", "Iron Sword"
     // In their bag if they're online and it fits, else by mail.
     void giveOrMail(const std::string& account, SlotContent item, const std::string& subject);
     struct LootBox
@@ -1089,6 +1105,27 @@ private:
         double readyAt = -1.0; // when it may appear again (< 0: not rolled yet)
     };
     std::unordered_map<std::string, RareState> m_rares;
+    // Stage 15 world bosses (GameServerWorldBoss.cpp; docs/COMBAT.md#world-bosses).
+    struct WorldBossState
+    {
+        std::vector<glm::vec3> places;
+        bool placesFound = false;
+        int place = 0;          // where it rises next (or is)
+        double riseAt = -1.0;   // < 0: not scheduled yet (or up)
+        bool warned = false;
+        net::NetId alive = 0;
+        double baseHealth = 0.0; // its max_health before scaling
+        double engagedAt = -1.0, emptySince = -1.0;
+        std::set<net::NetId> fighters; // hit it in its first minute of fighting
+        std::set<net::NetId> credit;   // hit it, healed one of them, or were hit by it
+    };
+    std::map<std::string, WorldBossState> m_worldBosses;
+    double m_worldBossTickAt = 0.0;
+    void tickWorldBosses(double now);
+    void findWorldBossPlaces(const CreatureDef& def, WorldBossState& st);
+    void onWorldBossKilled(const CreatureDef& def, Creature& cr, const glm::vec3& at, u32 realmId);
+    void worldBossContact(net::NetId src, net::NetId dst, bool heal);
+    void announce(const std::string& text); // a system line to everyone online
     bool nearTown(float x, float z, float margin) const;
     void pickWanderTarget(const Combatant& c, Creature& cr, double now);
     void sendWorldTime(u32 clientId);
