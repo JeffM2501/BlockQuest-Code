@@ -45,6 +45,7 @@ give a **title** that a player wears under their name.
 | `fish` | something is landed (not a bottle; [SKILLS.md](SKILLS.md#fishing)) | item id | `rare` |
 | `gather` | resources are gathered (by the count gathered) | item id | |
 | `craft` | something is crafted | item or gear template id | |
+| `script` | a script calls `bq.achievement.add` ([Scripting](#scripting)) | | none: it takes no `of` |
 
 **Stat kinds** look at the character once a second, so they also complete for characters who were
 already there when the achievement was added:
@@ -78,6 +79,17 @@ titles.
 - **Titles:** the `SetTitle` action (201, strs: the title, `""` for none) wears a title from a
   completed achievement and refuses anything else. The title travels in `EntityAppearance`, so
   everyone near sees it under the name.
+
+## Scripting
+
+Stage 15 milestone 12. `bq.achievement` ([ENGINEERING_GUIDE.md](ENGINEERING_GUIDE.md#42-server-functions-bq)):
+- `give(player, id)` completes any achievement now: a quest's reward, a secret found by a trigger.
+- `add(player, id [, n])` counts a `script` achievement. The other kinds are counted by the server
+  only, so `add` refuses them.
+- `get(player, id)`, `points(player)` and `title(player)` read what a player has.
+
+An unknown achievement id is a Lua error, so typos show. A player who has left is not: `give`
+returns `false` and `get` returns `nil`.
 
 ## The window
 

@@ -172,7 +172,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 9 | Mounts: the Bridle items, summoning, speed, dismount rules, drawing the rider; stables and the Stablemaster in towns | done |
 | 10 | Fishing: the skill, the rod, casting, the bite and reel, fish tables per biome, new cooking recipes | done |
 | 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v20) | done |
-| 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | planned |
+| 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | done |
 | 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | planned |
 | 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
 
@@ -576,6 +576,42 @@ The rules are in [ACHIEVEMENTS.md](../ACHIEVEMENTS.md).
   - Counts go on (Monster Slayer at 1 of 100), and a rare counts for its own and for "any rare".
   - An unearned title is refused. Levels complete level 5, 10 and 20, whose title is then worn and
     seen by the party member, and taken off again.
+
+## Milestone 12: Lua and the Editor
+
+**Code:**
+- **Boss hooks** ([ENGINEERING_GUIDE.md](../ENGINEERING_GUIDE.md#44-hook-modules)): a creature's
+  `onPhase` (with `from`) runs when `bq.setPhase` changes its phase; a hook that sets it again is
+  cut off four deep. `onReset` runs when a dungeon boss's encounter resets or a world boss is driven
+  off. `onRise` and `onScale` (with `fighters`) run for world bosses.
+- **Events:** `OnWorldBossRisen`, `OnWorldBossReset`, `OnLootBoxOpened` and `OnLootRolled`.
+- **`bq.achievement`:** `give`, `add`, `get`, `points` and `title`, and a `script` kind that only
+  `add` counts ([ACHIEVEMENTS.md](../ACHIEVEMENTS.md#scripting)).
+- **Editor** ([TOOLS_EDITOR.md](../TOOLS_EDITOR.md)):
+  - A new **Achievements** tab (`AchievementTool`, `edit::AchievementDocument`): categories, the
+    list, the achievement (with `of` offered per kind) and its problems.
+  - The **Tables** tab runs the game's dungeon and rare / world boss checks on dungeons and
+    creatures files, and an **Encounters** panel lists them.
+
+**Changed from the plan:**
+- **Dungeons and rares** got checks and a summary in the Tables tab, which already edits those
+  files, rather than tabs of their own.
+- **No new protocol or schema version:** everything here is on the server and in the Editor.
+
+**Tests:**
+- **`test_achievement_scripts` (port 27372):**
+  - `onPhase` gets the old phase, doesn't run when nothing changes, and is cut off when it keeps
+    setting the phase.
+  - `bq.achievement`: `add` counts a test-only `script` achievement up to `n` and completes it with
+    its title, and `give` completes once. `get`, `points` and `title` read the results. `add`
+    refuses other kinds, and typos are errors.
+- **`test_world_bosses`:** scripts hear the Elder Dragon rise twice and reset once.
+- **`test_group_loot`:** scripts hear the box open and each item's Need roll won by Mate.
+- **The Editor self-test:**
+  - The Achievements tab opens `achievements.json`, saves and reopens it, and reads it back with
+    the game's reader. It refuses bad edits, and undo takes them back.
+  - The Tables tab lists the Stronghold's dungeon and every rare and world boss, and refuses a
+    boss that isn't one and a rare in an unknown biome.
 
 ## Art for the art agent
 

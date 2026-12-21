@@ -8,6 +8,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/net/DungeonMessages.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
@@ -16,6 +17,7 @@
 
 #include <algorithm>
 #include <functional>
+#include <sol/sol.hpp>
 #include <memory>
 #include <thread>
 
@@ -151,6 +153,15 @@ TEST_CASE("world bosses: announced, it rises; health follows its fighters; credi
     REQUIRE(h.pumpUntil(15.0, [&]
     { return a.connected() && b.connected() && c.connected() && a.self().maxHealth > 0 && b.self().maxHealth > 0 && c.self().maxHealth > 0; }));
 
+    // Stage 15 milestone 12: scripts hear it rise and reset (only the dragon: the other boss keeps its own timer).
+    sol::state& lua = h.server->scripts()->lua();
+    lua["wb"] = lua.create_table_with("risen", lua.create_table(), "reset", lua.create_table()); // chunks run in their own environment
+    REQUIRE_FALSE(h.server->scripts()->runString(R"(
+        bq.events.on('OnWorldBossRisen', function(e) if e.creature == 'elder_dragon' then wb.risen[#wb.risen + 1] = e.creature .. ':' .. tostring(e.boss > 0) .. ':' .. tostring(e.x ~= nil and e.z ~= nil) end end)
+        bq.events.on('OnWorldBossReset', function(e) if e.creature == 'elder_dragon' then wb.reset[#wb.reset + 1] = e.creature .. ':' .. tostring(e.boss > 0) end end)
+    )", "test").has_value());
+    sol::table wb = lua["wb"];
+
     // Announced, then risen.
     h.server->debugRiseWorldBoss("elder_dragon", 2.0);
     REQUIRE(h.pumpUntil(5.0, [&]
@@ -158,6 +169,8 @@ TEST_CASE("world bosses: announced, it rises; health follows its fighters; credi
     REQUIRE(h.pumpUntil(3.0, [&]
     { return chatHas(b, "The Elder Dragon has risen"); }));
     auto info = h.server->worldBossInfo("elder_dragon");
+    REQUIRE(wb.get<sol::table>("risen").size() == 1);
+    CHECK(wb.get<sol::table>("risen").get<std::string>(1) == "elder_dragon:true:true");
     CHECK(info.places >= 1);
     CHECK(info.maxHealth == doctest::Approx(info.baseHealth * 0.46));
     const net::NetId boss = info.alive;
@@ -213,6 +226,9 @@ TEST_CASE("world bosses: announced, it rises; health follows its fighters; credi
     REQUIRE(h.pumpUntil(5.0, [&]
     { return chatHas(b, "driven off its attackers"); }));
     CHECK(h.server->worldBossInfo("elder_dragon").credit == 0);
+    CHECK(wb.get<sol::table>("risen").size() == 2);
+    REQUIRE(wb.get<sol::table>("reset").size() == 1);
+    CHECK(wb.get<sol::table>("reset").get<std::string>(1) == "elder_dragon:true");
     const sim::Combatant* bc = h.server->combatantOf(info.alive);
     REQUIRE(bc);
     CHECK(bc->vitals.health == doctest::Approx(bc->vitals.maxHealth));

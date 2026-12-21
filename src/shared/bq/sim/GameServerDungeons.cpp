@@ -853,6 +853,7 @@ void GameServer::resetEncounter(Realm& r)
             cr.body.position = cr.home;
             cr.phase = 1;
             c.position = cr.home;
+            creatureHook(c, cr, "onReset", {}); // Stage 15
         }
     }
     for (net::NetId id : summons)
@@ -1028,11 +1029,22 @@ void GameServer::bindDungeonApi()
         const Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
         return cr ? cr->phase : 0;
     });
+    // Stage 15: a change runs the creature's onPhase hook (ctx.phase the new one, ctx.from the old).
     bq.set_function("setPhase", [this](double id, double phase)
     {
         const entt::entity e = entityOf(static_cast<net::NetId>(id));
         Creature* cr = e == entt::null ? nullptr : m_reg.try_get<Creature>(e);
-        if (cr) cr->phase = std::clamp(static_cast<int>(phase), 1, 16);
+        if (!cr) return;
+        const int from = cr->phase, to = std::clamp(static_cast<int>(phase), 1, 16);
+        cr->phase = to;
+        static int depth = 0; // onPhase setting the phase again: at most 4 deep
+        if (to == from || depth >= 4) return;
+        if (const Combatant* c = combatantOf(static_cast<net::NetId>(id)))
+        {
+            ++depth;
+            creatureHook(*c, *cr, "onPhase", {{"from", static_cast<double>(from)}});
+            --depth;
+        }
     });
     // bq.say(creature, text): a yell everyone in its realm sees (a dungeon instance), or in the
     // overworld those within 60 m (Stage 11: escorts talking to their players).

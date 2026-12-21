@@ -1,7 +1,7 @@
 # The Editor
 
 Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Model**,
-**Animation**, **VFX**, **Town**, **Quests**, **Tables**, **UI**, **Market** and **Vendors**. It saves the exact files the Client and Server load, with no conversion step:
+**Animation**, **VFX**, **Town**, **Quests**, **Tables**, **UI**, **Market**, **Vendors**, **Classes** and **Achievements**. It saves the exact files the Client and Server load, with no conversion step:
 - stamps: `assets/stamps/**/*.stamp.json` (plus a `.bqstamp` body when big; see [STAMPS.md](STAMPS.md));
 - models: `assets/models/<id>.bqmodel`;
 - clips: `assets/animations/<model>/<clip>.bqanim`;
@@ -10,6 +10,7 @@ Stage 7. One app, `Editor`, holds the authoring tools as tabs: **Stamp**, **Mode
 - quests: `assets/data/quests/*.json` ([QUESTS.md](QUESTS.md));
 - data tables and configs: `assets/data/spawns/*.json` and other `assets/data/**/*.json` tables;
 - the game UI: `assets/ui/theme.json` and `assets/ui/screens/*.json` ([GAME_UI.md](GAME_UI.md));
+- achievements: `assets/data/achievements/*.json` ([ACHIEVEMENTS.md](ACHIEVEMENTS.md));
 - the NPC market's basket: `assets/data/market/*.json`, and vendors: `assets/data/vendors/*.json`
   ([SOCIAL.md](SOCIAL.md#the-npc-market)).
 
@@ -109,6 +110,7 @@ panels leave free; the UI and Quests tabs draw their previews there instead.
   | Town | `data/towns/types/<name>.town.json` | its `id`, and a `name` from it (`river_town`: River Town) | any town type |
   | Quests | `data/quests/<name>.json` with one quest | the quest's `id`, and a `name` from it (`cellar_rats`: Cellar Rats) | none: quest ids are global, a copy would repeat them all |
   | Tables | `data/<name>.json` with one spawn table | the first row's `id` | none |
+  | Achievements | `data/achievements/<name>.json`, empty | | none: achievement ids are global |
   | UI | `ui/screens/<name>.json` in the open UI (other unsaved screens stay as they are) | the screen's `name` and root id | any screen |
 
 - **Duplicate...** (File menu for the open file, or right-click a file in **Files**) opens the same
@@ -489,6 +491,33 @@ Keys the tab doesn't know pass through. `--class-entry ID` opens on an entry.
 Saving writes each class, kit and set as a block (its maps and lists a line each), a talent a
 line, and the progression a key a line. **Save** refuses a file the game would reject.
 
+## Achievements tab
+
+Stage 15 milestone 12. Edits an achievements file (`assets/data/achievements/*.json`;
+[ACHIEVEMENTS.md](ACHIEVEMENTS.md)). Keys the tab doesn't know pass through. `--achievement ID`
+opens on one. **New** makes an empty file; there's no copy, since achievement ids are global.
+
+| Panel | Has |
+|---|---|
+| Achievement categories | each category with how many achievements and points it has; add one, rename it, and remove it once it's empty |
+| Achievement list | the chosen category's achievements: name, what it counts, `n`, points and title; add, duplicate (the copy has no title, as titles are unique), remove, and move up or down |
+| Achievement | name, text, category, points, kind (picking another clears `of`), the count or value to reach, `of` (each entry from what that kind can name: ids and tags), and the title |
+| Achievement problems | what the game would refuse it for: every other achievements file and this one through the game's reader, then the content checks (what `of` names, levels and skill levels in range, unique titles) |
+
+Saving writes each category and achievement on one line. **Save** refuses a file the game would
+reject.
+
+## Tables tab: encounters
+
+Stage 15 milestone 12. A dungeons file (`assets/data/dungeons/*.json`) or a creatures file in the
+**Tables** tab also gets the game's own checks, with every other file and this one as they'd load:
+- a dungeon's boss, rooms, rewards, Heroic rewards and entrances;
+- each rare's biomes, timers and unique, and each world boss's biome, places and loot.
+
+What they find shows under **Table problems**. An **Encounters** panel lists the file's dungeons
+(level, players, boss and rewards), rares (biomes, respawn and unique) and world bosses (biome,
+places, arena and timer).
+
 ## UI tab
 
 Edits the whole game UI at once ([GAME_UI.md](GAME_UI.md)): the theme, `assets/ui/theme.json`,
@@ -579,6 +608,13 @@ one step.
 - the Vendors tab: `vendors.json` opens with no problems, survives save and reopen, and as saved
   reads back the same with the game's reader; prefers offers gear kinds and item tags; a valid
   kind is fine, an unknown kind and a creature that isn't an npc are refused;
+- the Achievements tab: `achievements.json` opens with no problems, survives save and reopen, and
+  as saved reads back the same with the game's reader; a kill of an unknown creature, a title
+  another achievement gives, a level achievement with an `of` and a level over the cap are
+  refused; a duplicate drops its title; only an empty category goes; undo takes every edit back;
+- the Tables tab's encounters: `stronghold.json` lists its dungeon, and a boss that is no boss is
+  refused; `creatures.json` lists every rare and world boss, and a rare in an unknown biome is
+  refused;
 - New files: a blank and a copied stamp, a model, a blank and a copied clip, an effects file, a
   quest file, a copied town type and a blank and a copied UI screen (in a copy of `assets/ui`), each named after
   its file, with the original untouched and an existing name refused.

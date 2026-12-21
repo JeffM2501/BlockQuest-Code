@@ -2,7 +2,7 @@
 // Achievements (Stage 15 milestone 11; docs/ACHIEVEMENTS.md). assets:/data/achievements/*.json:
 // categories and achievements. Each achievement is one counter:
 // - a count kind (kill, dungeon, world_boss, quest, fish, gather, craft) adds up what the server
-//   reports, when it matches every entry of `of` (a creature, dungeon, quest or item id, or a
+//   reports (`script`: only bq.achievement.add counts it), when it matches every entry of `of` (a creature, dungeon, quest or item id, or a
 //   tag such as "rare", "boss" or "heroic"; empty = anything);
 // - a stat kind (level, skill, towns, explore) is reached when the character's value is `n`.
 // Completing one gives its points, and its title if it has one.

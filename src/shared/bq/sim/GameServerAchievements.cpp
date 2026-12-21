@@ -13,6 +13,8 @@
 #include <ctime>
 #include <format>
 
+#include <sol/sol.hpp>
+
 namespace bq::sim
 {
 
@@ -117,6 +119,86 @@ net::ActionResult GameServer::setTitle(Player& p, const net::PlayerAction& a)
         p.saveDirty = true;
     }
     return {a.requestId, true, {}};
+}
+
+// ---- scripting (Stage 15 milestone 12) ---------------------------------------------------------
+
+void GameServer::bindAchievementApi()
+{
+    sol::state& lua = m_scripts->lua();
+    sol::table bq = lua["bq"];
+    sol::table ach = lua.create_table();
+    bq["achievement"] = ach;
+    // Every function takes a player's entity id and an achievement id. An unknown achievement is an
+    // error (a typo); an unknown player is not (they may have left).
+    auto defOf = [this](const char* fn, const std::string& id) -> const AchievementDef&
+    {
+        const AchievementDef* d = m_content.achievements.find(id);
+        if (!d) throw sol::error(std::string("bq.achievement.") + fn + ": unknown achievement '" + id + "'");
+        return *d;
+    };
+    // bq.achievement.give(player, id) -> true if it was completed now (false: done already, or no player).
+    ach.set_function("give", [this, defOf](double player, const std::string& id)
+    {
+        const AchievementDef& d = defOf("give", id);
+        Player* p = playerByEntity(static_cast<net::NetId>(player));
+        if (!p) return false;
+        if (auto it = p->achievements.find(d.id); it != p->achievements.end() && it->second.completed) return false;
+        completeAchievement(*p, d);
+        return true;
+    });
+    // bq.achievement.add(player, id [, n = 1]) -> the progress after. Only "script" achievements:
+    // the server counts the other kinds itself.
+    ach.set_function("add", [this, defOf](double player, const std::string& id, sol::optional<double> n) -> double
+    {
+        const AchievementDef& d = defOf("add", id);
+        if (d.kind != "script") throw sol::error("bq.achievement.add: '" + d.id + "' is a " + d.kind + " achievement: only script achievements are added to");
+        const double by = n.value_or(1.0);
+        if (!(by >= 1.0 && by <= 1000000.0)) throw sol::error("bq.achievement.add: n must be 1..1000000");
+        Player* p = playerByEntity(static_cast<net::NetId>(player));
+        if (!p) return 0.0;
+        auto& a = p->achievements[d.id];
+        if (!a.completed)
+        {
+            a.progress = static_cast<u32>(std::min<u64>(static_cast<u64>(a.progress) + static_cast<u64>(by), d.n));
+            p->achievementsChanged.push_back(d.id);
+            p->saveDirty = true;
+            if (a.progress >= d.n) completeAchievement(*p, d);
+        }
+        return static_cast<double>(p->achievements[d.id].progress);
+    });
+    // bq.achievement.get(player, id) -> {progress, n, done, completed (unix seconds, 0 = not yet)} or nil.
+    ach.set_function("get", [this, defOf](sol::this_state s, double player, const std::string& id) -> sol::object
+    {
+        const AchievementDef& d = defOf("get", id);
+        sol::state_view L(s);
+        const Player* p = playerByEntity(static_cast<net::NetId>(player));
+        if (!p) return sol::make_object(L, sol::lua_nil);
+        sol::table t = L.create_table();
+        auto it = p->achievements.find(d.id);
+        t["progress"] = it == p->achievements.end() ? 0.0 : static_cast<double>(it->second.progress);
+        t["n"] = static_cast<double>(d.n);
+        t["completed"] = it == p->achievements.end() ? 0.0 : static_cast<double>(it->second.completed);
+        t["done"] = it != p->achievements.end() && it->second.completed > 0;
+        return t;
+    });
+    // bq.achievement.points(player) -> the points of everything they've done (0 for no player).
+    ach.set_function("points", [this](double player) -> double
+    {
+        const Player* p = playerByEntity(static_cast<net::NetId>(player));
+        if (!p) return 0.0;
+        double sum = 0.0;
+        for (const auto& [id, a] : p->achievements)
+            if (a.completed)
+                if (const AchievementDef* d = m_content.achievements.find(id)) sum += d->points;
+        return sum;
+    });
+    // bq.achievement.title(player) -> the title they wear ("" for none or no player).
+    ach.set_function("title", [this](double player) -> std::string
+    {
+        const Player* p = playerByEntity(static_cast<net::NetId>(player));
+        return p ? p->title : std::string();
+    });
 }
 
 void GameServer::tickAchievements(double now)

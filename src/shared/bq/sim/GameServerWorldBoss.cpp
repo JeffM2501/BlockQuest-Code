@@ -125,6 +125,9 @@ void GameServer::tickWorldBosses(double now)
                 c->vitals.health = c->vitals.maxHealth;
             }
             announce(std::format("{} has risen {}!", def.name, where));
+            if (const Combatant* rc = combatantOf(id)) // Stage 15 milestone 12: scripts
+                if (const Creature* rcr = m_reg.try_get<Creature>(entityOf(id))) creatureHook(*rc, *rcr, "onRise", {});
+            m_events.emit(GameEvent::OnWorldBossRisen, {{"boss", static_cast<double>(id)}, {"creature", def.id}, {"x", static_cast<double>(place.x)}, {"y", static_cast<double>(place.y)}, {"z", static_cast<double>(place.z)}});
             BQ_LOG_INFO("server", "world boss {} rose at ({:.0f}, {:.0f})", def.id, place.x, place.z);
             continue;
         }
@@ -141,6 +144,7 @@ void GameServer::tickWorldBosses(double now)
                 c->baseStats["max_health"] = want;
                 refreshCombatStats(*c, nullptr);
                 c->vitals.health = std::max(1.0, frac * c->vitals.maxHealth);
+                if (const Creature* scr = m_reg.try_get<Creature>(entityOf(st.alive))) creatureHook(*c, *scr, "onScale", {{"fighters", static_cast<double>(st.fighters.size())}});
             }
         }
         // Nobody in the arena for 2 minutes during a fight: it heals and starts over.
@@ -158,8 +162,13 @@ void GameServer::tickWorldBosses(double now)
             c->baseStats["max_health"] = st.baseHealth * scaleFor(1);
             refreshCombatStats(*c, nullptr);
             c->vitals.health = c->vitals.maxHealth;
-            if (Creature* cr = m_reg.try_get<Creature>(entityOf(st.alive))) cr->threat.clear();
+            if (Creature* cr = m_reg.try_get<Creature>(entityOf(st.alive)))
+            {
+                cr->threat.clear();
+                creatureHook(*c, *cr, "onReset", {});
+            }
             announce(std::format("{} has driven off its attackers.", def.name));
+            m_events.emit(GameEvent::OnWorldBossReset, {{"boss", static_cast<double>(st.alive)}, {"creature", def.id}});
         }
         // The boss frame for players near its arena.
         for (auto& [_, p] : m_players)

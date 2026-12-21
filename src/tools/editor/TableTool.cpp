@@ -1,6 +1,7 @@
 #include "TableTool.h"
 
 #include "bq/core/CommandLine.h"
+#include "bq/vfs/Vfs.h"
 
 #include <imgui.h>
 
@@ -483,6 +484,88 @@ void TableTool::refresh()
     m_revSeen = doc.revision();
     const std::string src = path.empty() ? std::string() : path.generic_string();
     doc.validate(m_content, src, m_problems);
+    encounterChecks();
+}
+
+const std::vector<std::string>& TableTool::encounters()
+{
+    refresh();
+    return m_encounters;
+}
+
+void TableTool::encounterChecks()
+{
+    m_encounters.clear();
+    if (!m_vfs || !m_content) return;
+    const auto& root = doc.state();
+    const bool dungeons = root.is_object() && root.contains("dungeons") && root["dungeons"].is_array();
+    bool creatures = root.is_object() && root.contains("creatures") && root["creatures"].is_array();
+    if (!dungeons && !creatures) return;
+    std::string self;
+    if (!path.empty())
+    {
+        std::error_code ec;
+        const std::string rel = std::filesystem::relative(path, m_paths.assetsRoot, ec).generic_string();
+        if (!ec && !rel.empty() && !rel.starts_with("..")) self = "assets:/" + rel;
+    }
+    const std::string text = doc.save(), name = self.empty() ? std::string("this file") : self;
+    std::vector<std::string> errors;
+    if (dungeons)
+    {
+        DungeonDatabase dd;
+        auto files = m_vfs->list("assets:/data/dungeons");
+        std::sort(files.begin(), files.end());
+        for (const auto& f : files)
+            if (f.ends_with(".json") && f != self) dd.parse(m_vfs->readText(f).value_or(""), f, errors);
+        dd.parse(text, name, errors);
+        if (errors.empty()) dd.validate(m_content->stamps, m_content->blockRegistry, errors);
+        if (errors.empty())
+            if (const std::string why = dungeonContentError(*m_content, dd, m_vfs); !why.empty()) errors.push_back(why);
+        std::set<std::string> here;
+        for (const auto& row : root["dungeons"])
+            if (row.is_object() && row.contains("id") && row["id"].is_string()) here.insert(row["id"].get<std::string>());
+        for (const auto& d : dd.dungeons())
+        {
+            if (!here.contains(d.id)) continue;
+            const CreatureDef* boss = m_content->combat.creature(d.boss);
+            m_encounters.push_back(std::format("Dungeon {} ({}): level {}, up to {} players, boss {} (level {}), {} reward table(s), {} Heroic", d.name, d.id, d.level,
+                d.maxPlayers, boss ? boss->name : d.boss, boss ? boss->level : 0, d.rewards.size(), d.heroicRewards.size()));
+        }
+    }
+    if (creatures)
+    {
+        CombatDatabase cdb;
+        for (const char* dir : {"assets:/data/classes", "assets:/data/abilities", "assets:/data/statuses", "assets:/data/creatures", "assets:/data/spawns"})
+            for (const auto& f : m_vfs->list(dir))
+                if (f.ends_with(".json") && f != self) cdb.parse(m_vfs->readText(f).value_or(""), f, errors);
+        cdb.parse(text, name, errors);
+        if (errors.empty()) cdb.validate(&m_content->items, errors);
+        if (errors.empty())
+        {
+            GameContent c = *m_content;
+            c.combat = cdb;
+            if (const std::string why = rareContentError(c); !why.empty()) errors.push_back(why);
+        }
+        std::set<std::string> here;
+        for (const auto& row : root["creatures"])
+            if (row.is_object() && row.contains("id") && row["id"].is_string()) here.insert(row["id"].get<std::string>());
+        for (const auto& cr : cdb.creatures())
+        {
+            if (!here.contains(cr.id)) continue;
+            if (cr.rare)
+            {
+                std::string biomes;
+                for (const auto& b : cr.rare->biomes) biomes += (biomes.empty() ? "" : ", ") + b;
+                m_encounters.push_back(std::format("Rare {} ({}): level {}, {}{}, respawn {:.0f}-{:.0f} min, unique {} in {} at {:.0f}%", cr.name, cr.id, cr.level, biomes,
+                    cr.rare->cave ? " (caves)" : "", cr.rare->respawnMin / 60.0, cr.rare->respawnMax / 60.0, cr.rare->uniqueAffix.empty() ? "none" : cr.rare->uniqueAffix,
+                    cr.rare->uniqueSlot, cr.rare->uniqueChance * 100.0));
+            }
+            if (cr.worldBoss)
+                m_encounters.push_back(std::format("World boss {} ({}): level {}, {} at {} places, arena {:.0f} m, rises every {:.1f}-{:.1f} h", cr.name, cr.id, cr.level,
+                    cr.worldBoss->biome, cr.worldBoss->places, cr.worldBoss->arena, cr.worldBoss->respawnMin / 3600.0, cr.worldBoss->respawnMax / 3600.0));
+        }
+    }
+    for (auto& e : errors) m_problems.push_back(std::move(e));
 }
 
 void TableTool::drawPanels(EditorContext& ctx)
@@ -492,6 +575,19 @@ void TableTool::drawPanels(EditorContext& ctx)
     drawRowsPanel();
     drawEntryPanel(ctx);
     drawProblemsPanel();
+    drawEncountersPanel();
+}
+
+void TableTool::drawEncountersPanel()
+{
+    if (m_encounters.empty()) return; // only for dungeon and creature files with something to show
+    if (ImGui::Begin("Encounters###TableEncounters"))
+    {
+        ImGui::TextWrapped("Checked as the game loads them with every other file: a dungeon's boss, rooms, rewards and entrances; a rare's biomes and unique; "
+                           "a world boss's loot (docs/DUNGEONS.md, docs/COMBAT.md). Problems show under Table problems.");
+        for (const auto& e : m_encounters) ImGui::BulletText("%s", e.c_str());
+    }
+    ImGui::End();
 }
 
 void TableTool::drawViewport(EditorContext& ctx)

@@ -60,6 +60,7 @@ void GameServer::initGameplay()
     bindCombatApi();
     bindDungeonApi();
     bindQuestApi();
+    bindAchievementApi(); // Stage 15
     bindQuestEventApi();
     bindCommunityApi();
     bindMarketApi();

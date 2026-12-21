@@ -8,12 +8,15 @@
 #include "bq/game/GameContent.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/SocialMessages.h"
+#include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
 #include "bq/vfs/AssetSystem.h"
 
 #include <algorithm>
+#include <format>
 #include <functional>
+#include <sol/sol.hpp>
 #include <memory>
 #include <thread>
 
@@ -201,6 +204,15 @@ TEST_CASE("Group loot (Stage 15 milestone 6, ENet): the looter, the gold split, 
         return id;
     };
 
+    // Stage 15 milestone 12: scripts hear the box open and each roll.
+    sol::state& lua = h.server->scripts()->lua();
+    lua["gl"] = lua.create_table_with("opened", lua.create_table(), "rolled", lua.create_table()); // chunks run in their own environment
+    REQUIRE_FALSE(h.server->scripts()->runString(R"(
+        bq.events.on('OnLootBoxOpened', function(e) gl.opened[#gl.opened + 1] = e.creature .. ':' .. e.items .. ':' .. tostring(e.box > 0 and e.party > 0) end)
+        bq.events.on('OnLootRolled', function(e) gl.rolled[#gl.rolled + 1] = e.winner_name .. ':' .. e.vote .. ':' .. tostring(e.item ~= '' and e.winner > 0 and e.roll >= 1 and e.roll <= 100) end)
+    )", "test").has_value());
+    sol::table gl = lua["gl"];
+
     // ---- Group: the gold is split at once, the unique goes to the box, only the looter loots ----
     const u64 leadGold = lead.gold(), mateGold = mate.gold();
     const net::NetId first = kill("greyjaw");
@@ -237,6 +249,10 @@ TEST_CASE("Group loot (Stage 15 milestone 6, ENet): the looter, the gold split, 
     CHECK(uniques(lead, "greyjaws") == 0);
     CHECK(chatHas(lead, "Need rolls for"));
     CHECK(chatHas(lead, "Mate wins it."));
+    REQUIRE(gl.get<sol::table>("opened").size() >= 1);
+    CHECK(gl.get<sol::table>("opened").get<std::string>(1) == std::format("greyjaw:{}:true", box.items.size()));
+    REQUIRE(gl.get<sol::table>("rolled").size() == box.items.size());
+    for (size_t i = 1; i <= box.items.size(); ++i) CHECK(gl.get<sol::table>("rolled").get<std::string>(i) == "Mate:need:true");
     const auto late = h.act(lead, net::ActionKind::LootVote, {static_cast<i32>(box.id), static_cast<i32>(gear->id), static_cast<i32>(net::LootVote::Need)});
     CHECK_FALSE(late.ok);
 

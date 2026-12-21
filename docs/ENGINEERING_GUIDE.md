@@ -198,7 +198,7 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.knockback(id, from, strength)` | — | creatures only; strength ≤ 12 |
 | `bq.dropThreat(creature, from)` | — | the creature forgets `from`: its threat, and its target if that was `from` (Stage 14: Smoke Bomb) |
 | `bq.now()` | server seconds | |
-| `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | phase 1..16 | the boss frame shows it |
+| `bq.getPhase(creature)` / `bq.setPhase(creature, n)` | phase 1..16 | the boss frame shows it; a change runs the creature's `onPhase` hook (one that sets the phase again is cut off four deep) |
 | `bq.say(creature, text)` | — | a yell to its realm (in the overworld, to players within 60 m), ≤ 160 characters |
 | `bq.spawnCreature(id, x, y, z [, summoner])` | entity id | an add in the summoner's realm and room; ≤ 400 creatures per realm |
 | `bq.summons(creature)` | `{ids}` | its living adds |
@@ -232,6 +232,11 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.market.cancel(listing)` | `true` if it went | an NPC's listing only |
 | `bq.market.listings([seller])` | `{ {id, seller, channel, item, variant, count, price, expires}, ... }` | NPC sellers' listings (that seller's, or all) |
 | `bq.quests.info(quest)` | `{id, name, level, repeatable, objectives = { {kind, target, count, text} } }` or `nil` | |
+| `bq.achievement.give(player, id)` | `true` if completed now | any kind: points, title and messages as if earned; `false` if done already or no such player ([ACHIEVEMENTS.md](ACHIEVEMENTS.md#scripting)) |
+| `bq.achievement.add(player, id [, n])` | the progress after | only `script` achievements (the server counts the rest); `n` 1..1000000 (default 1); reaching its `n` completes it |
+| `bq.achievement.get(player, id)` | `{progress, n, done, completed}` or `nil` | `completed` in unix seconds (0: not yet); `nil` for no such player |
+| `bq.achievement.points(player)` | points | of everything they've completed |
+| `bq.achievement.title(player)` | the title worn | `""` for none |
 
 ### 4.3 Events (`bq.events.on`)
 
@@ -253,6 +258,10 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnWorldBossKilled` | `player, boss` | a world boss dies: once for each credited player ([COMBAT.md](COMBAT.md#world-bosses)) |
 | `OnFishCaught` | `player, item` (`""` for a bottle), `rare` (0/1), `table` | a fish (or junk, or a bottle) is landed ([SKILLS.md](SKILLS.md#fishing)) |
 | `OnAchievementEarned` | `player, achievement, points` | a player completes an achievement ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
+| `OnWorldBossRisen` | `boss` (entity), `creature, x, y, z` | a world boss rises ([COMBAT.md](COMBAT.md#world-bosses)) |
+| `OnWorldBossReset` | `boss, creature` | a world boss with no one left in its arena starts over at full health |
+| `OnLootBoxOpened` | `box, party, creature, items` | a party's loot box opens for votes ([SOCIAL.md](SOCIAL.md#the-group-loot-box)) |
+| `OnLootRolled` | `box, party, item, winner` (entity, 0 if offline), `winner_name, vote` (`need`, `greed` or `pass`), `roll` | an item in a loot box is decided |
 | `OnDungeonCleared` | `dungeon, instance` | after the boss |
 | `OnNpcInteracted` | `player, npc` | a player talks to an NPC (its quests or its shop) |
 | `OnTrade` | `a, b, gold_a, gold_b, items_a, items_b` | a trade completes |
@@ -306,10 +315,14 @@ missing ones. `ctx` describes the situation. `values` holds the numbers a hook m
 | | `onCast(ctx, values)` | it goes off | `player, ability, target` | `values.x/y/z` aim point |
 | | `modifyDamage(ctx, values)` | per target, before the hit | same | `values.power`, `values.coeff` |
 | | `onHit(ctx, values)` | per target, after the hit | same | `values.amount` |
-| creature (`creatures.script`) | `onAggro(ctx)` | it starts fighting | `creature, id, phase, health` (0..1), `target` | |
+| creature (`creatures.script`) | `onAggro(ctx)` | it starts fighting | `creature, id, phase, health` (0..1), `heroic` (in a dungeon), `target` | |
 | | `onTick(ctx)` | every 0.5 s while alive | same | |
 | | `onDamaged(ctx)` | it takes damage | `+ source, amount` | |
 | | `onDeath(ctx)` | it dies | `+ killer` | |
+| | `onPhase(ctx)` | `bq.setPhase` changes its phase | `+ from` (`phase` is the new one) | |
+| | `onReset(ctx)` | a dungeon boss's encounter resets, or a world boss is driven off | same | |
+| | `onRise(ctx)` | a world boss rises | same | |
+| | `onScale(ctx)` | a world boss's health follows its fighters | `+ fighters` | |
 | | `chooseAbility(ctx)` | it could cast | `+ target` | `{ "ability_id" }`, `{ "none" }`, or nothing for the weighted pick |
 | dungeon (`dungeons.script`) | `onBossPulled`, `onEncounterReset`, `onRoomCleared`, `onCleared` | encounter moments | `dungeon, instance` | |
 | status (`statuses.script`) | `onApply(ctx)` | it's applied, or refreshed / stacked | `bearer, caster, status, stacks, remaining, refreshed` (0 or 1) | |

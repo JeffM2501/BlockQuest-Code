@@ -910,6 +910,7 @@ private:
     u32 vendorPrice(const Player& p, const VendorDef& vendor, const VendorEntry& e) const;
     void tickReputation();
     void bindQuestApi(); // bq.quests.* (docs/QUESTS.md#scripting)
+    void bindAchievementApi(); // bq.achievement.* (Stage 15; docs/ACHIEVEMENTS.md#scripting)
     // Stage 11 bounty boards (GameServerBounties.cpp): the contracts the board `block` at `cell`
     // posts this rotation, and why a player can't take a contract now ("" = they can).
     std::vector<const QuestDef*> postedContracts(const std::string& block, const glm::ivec3& cell) const;

@@ -171,8 +171,10 @@ void GameServer::partyLoot(Creature& cr, const LootTable* table, net::NetId cred
     const u32 id = box.id;
     std::string list;
     for (const auto& e : box.items) list += (list.empty() ? "" : ", ") + lootName(e.item.content);
+    const size_t count = box.items.size();
     m_lootBoxes[id] = std::move(box);
     partyNotice(party->id, std::format("{} dropped {}: Need, Greed or Pass", m_lootBoxes[id].title, list));
+    m_events.emit(GameEvent::OnLootBoxOpened, {{"box", static_cast<double>(id)}, {"party", static_cast<double>(party->id)}, {"creature", cr.def ? cr.def->id : std::string()}, {"items", static_cast<double>(count)}});
     for (const auto& acc : m_lootBoxes[id].voters) sendGroupLoot(acc);
 }
 
@@ -266,6 +268,7 @@ void GameServer::resolveGroupLoot(u32 boxId)
             }
         }
         std::string winner;
+        u32 best = 0;
         if (pool.empty())
         {
             winner = box.looter;
@@ -274,7 +277,6 @@ void GameServer::resolveGroupLoot(u32 boxId)
         else
         {
             std::string rolls;
-            u32 best = 0;
             for (const auto& acc : pool)
             {
                 const u32 roll = rollCount(1, 100);
@@ -288,6 +290,15 @@ void GameServer::resolveGroupLoot(u32 boxId)
             partyNotice(box.party, std::format("{} rolls for {}: {}. {} wins it.", voteName(kind), what, rolls, nameOfAccount(winner)));
         }
         BQ_LOG_INFO("loot", "group loot {}: {} -> {}", box.id, what, winner);
+        { // Stage 15 milestone 12: scripts
+            std::string itemId;
+            if (const auto* st = std::get_if<ItemStack>(&e.item.content)) itemId = st->item;
+            else if (const auto* g = std::get_if<GearInstance>(&e.item.content)) itemId = g->gear;
+            const Player* w = playerByName(winner);
+            m_events.emit(GameEvent::OnLootRolled, {{"box", static_cast<double>(box.id)}, {"party", static_cast<double>(box.party)}, {"item", itemId},
+                {"winner", static_cast<double>(w ? w->id : 0)}, {"winner_name", nameOfAccount(winner)},
+                {"vote", std::string(pool.empty() ? "pass" : kind == net::LootVote::Need ? "need" : "greed")}, {"roll", static_cast<double>(best)}});
+        }
         giveOrMail(winner, std::move(e.item.content), "Group loot: " + what);
     }
     for (const auto& acc : box.voters) sendGroupLoot(acc);

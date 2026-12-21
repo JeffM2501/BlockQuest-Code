@@ -120,11 +120,16 @@ bool EditorApp::initContent()
     m_tools.push_back(std::make_unique<VfxTool>());
     m_tools.push_back(std::make_unique<TownTool>(*m_content));
     m_tools.push_back(std::make_unique<QuestTool>(*m_content, m_assets.paths));
-    m_tools.push_back(std::make_unique<TableTool>(*m_content, m_assets.paths));
+    {
+        auto tables = std::make_unique<TableTool>(*m_content, m_assets.paths);
+        tables->setVfs(&m_assets.vfs); // Stage 15: dungeon and rare checks
+        m_tools.push_back(std::move(tables));
+    }
     m_tools.push_back(std::make_unique<UiTool>(m_assets));
     m_tools.push_back(std::make_unique<MarketTool>(*m_content)); // Stage 13 milestone 12
     m_tools.push_back(std::make_unique<VendorTool>(*m_content, m_assets));
     m_tools.push_back(std::make_unique<ClassesTool>(*m_content, m_assets)); // Stage 14 milestone 11
+    m_tools.push_back(std::make_unique<AchievementTool>(*m_content, m_assets)); // Stage 15 milestone 12
     m_tools[0]->newDocument();
     return true;
 }

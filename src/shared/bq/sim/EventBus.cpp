@@ -41,6 +41,10 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnWorldBossKilled: return "OnWorldBossKilled";
         case GameEvent::OnFishCaught: return "OnFishCaught";
         case GameEvent::OnAchievementEarned: return "OnAchievementEarned";
+        case GameEvent::OnWorldBossRisen: return "OnWorldBossRisen";
+        case GameEvent::OnWorldBossReset: return "OnWorldBossReset";
+        case GameEvent::OnLootBoxOpened: return "OnLootBoxOpened";
+        case GameEvent::OnLootRolled: return "OnLootRolled";
         case GameEvent::Count: break;
     }
     return "?";

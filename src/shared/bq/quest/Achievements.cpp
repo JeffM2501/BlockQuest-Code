@@ -12,7 +12,7 @@ namespace bq
 
 namespace
 {
-constexpr std::array<std::string_view, 7> kCountKinds{"kill", "dungeon", "world_boss", "quest", "fish", "gather", "craft"};
+constexpr std::array<std::string_view, 8> kCountKinds{"kill", "dungeon", "world_boss", "quest", "fish", "gather", "craft", "script"};
 constexpr std::array<std::string_view, 4> kStatKinds{"level", "skill", "towns", "explore"};
 
 bool printable(std::string_view s)
@@ -88,13 +88,13 @@ bool AchievementDatabase::parse(std::string_view json, std::string_view file, st
             if (!category(d.category)) return fail(what + "category '" + d.category + "' is not a category (define categories first)");
             if (d.points > 100) return fail(what + "points 0..100");
             if (!countKind(d.kind) && !statKind(d.kind))
-                return fail(what + "kind must be kill, dungeon, world_boss, quest, fish, gather, craft, level, skill, towns or explore");
+                return fail(what + "kind must be kill, dungeon, world_boss, quest, fish, gather, craft, script, level, skill, towns or explore");
             if (d.n < 1 || d.n > 1000000) return fail(what + "n 1..1000000");
             if (std::any_of(d.of.begin(), d.of.end(), [](const std::string& s)
             { return s.empty(); }))
                 return fail(what + "an empty 'of'");
             if (d.kind == "skill" && d.of.size() != 1) return fail(what + "a skill achievement names one skill in 'of'");
-            if ((d.kind == "level" || d.kind == "towns" || d.kind == "explore") && !d.of.empty()) return fail(what + "'" + d.kind + "' takes no 'of'");
+            if ((d.kind == "level" || d.kind == "towns" || d.kind == "explore" || d.kind == "script") && !d.of.empty()) return fail(what + "'" + d.kind + "' takes no 'of'");
             if (d.title.size() > kMaxTitleLength || !printable(d.title) || d.title != std::string(d.title.c_str()))
                 return fail(what + "a title is at most 24 printable characters");
             if (!d.title.empty() && byTitle(d.title)) return fail(what + "title '" + d.title + "' is given by two achievements");

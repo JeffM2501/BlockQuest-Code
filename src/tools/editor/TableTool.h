@@ -36,6 +36,11 @@ public:
     int selectedRow() const { return m_selected; }
     const std::string& activeArrayKey() const { return m_arrayKey; }
     const std::vector<std::string>& problems();
+    // Stage 15 milestone 12: with the assets' VFS, a dungeons or creatures file also gets the game's
+    // dungeon and rare / world boss checks (docs/DUNGEONS.md#dungeon-data, docs/COMBAT.md#rare-creatures),
+    // as the other files and this one would load, and the Encounters panel summarises them.
+    void setVfs(const vfs::Vfs* v) { m_vfs = v; m_revSeen = ~0ull; }
+    const std::vector<std::string>& encounters(); // one line per dungeon, rare or world boss in this file
 
 private:
     void refresh();
@@ -43,6 +48,8 @@ private:
     void drawEntryPanel(EditorContext& ctx);
     void drawSpawnTableEditor(EditorContext& ctx, const edit::TableJson& row);
     void drawProblemsPanel();
+    void drawEncountersPanel();
+    void encounterChecks(); // adds to m_problems, fills m_encounters
     void drawPreviewPanel(EditorContext& ctx);
 
     const GameContent* m_content;
@@ -51,6 +58,8 @@ private:
     int m_selected = 0;
     bool m_editRoot = false;
     std::vector<std::string> m_problems;
+    std::vector<std::string> m_encounters;
+    const vfs::Vfs* m_vfs = nullptr;
     u64 m_revSeen = ~0ull;
     char m_filter[64] = {};
     char m_newFieldName[64] = {};

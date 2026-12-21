@@ -950,6 +950,85 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
         c.check(bonusScripts == 2, "two set bonus scripts ship");
     }
 
+    // Stage 15 milestone 12: the Achievements tab, and the Tables tab's dungeon and rare checks. The
+    // shipped files open with no problems and survive save and reopen; bad edits are refused and undo.
+    {
+        vfs::AssetSystem achAssets;
+        c.check(vfs::initAssetSystem(achAssets, CommandLine{}), "the Achievements tab reads the assets");
+        AchievementTool ach(content, achAssets);
+        const auto file = paths.assetsRoot / "data" / "achievements" / "achievements.json";
+        const auto err = ach.openFile(file);
+        c.check(err.empty() && ach.problems().empty() && ach.doc.ids().size() == content.achievements.all().size() &&
+                ach.doc.categories().size() == content.achievements.categories().size() && !ach.selected.empty(),
+            "achievements.json opens with no problems on its first category" + (err.empty() ? "" : ": " + err) + (ach.problems().empty() ? "" : ": " + ach.problems().front()));
+        const auto out = dir / "achievements" / "achievements.json";
+        const auto saveErr = ach.saveFile(out);
+        AchievementTool again(content, achAssets);
+        c.check(saveErr.empty() && again.openFile(out).empty() && again.doc.state() == ach.doc.state(), "the achievements survive save and reopen" + saveErr);
+        {
+            std::vector<u8> bytes;
+            readFileBytes(out, bytes);
+            AchievementDatabase saved;
+            std::string perr;
+            const bool parsed = saved.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "saved", &perr);
+            bool same = parsed && saved.all().size() == content.achievements.all().size();
+            for (size_t i = 0; same && i < saved.all().size(); ++i)
+            {
+                const auto& a = saved.all()[i];
+                const auto* b = content.achievements.find(a.id);
+                same = b && a.kind == b->kind && a.of == b->of && a.n == b->n && a.points == b->points && a.title == b->title && a.category == b->category;
+            }
+            c.check(same, "the achievements as saved read back the same with the game's reader" + (perr.empty() ? "" : ": " + perr));
+        }
+        const auto untouched = ach.doc.state();
+        c.check(ach.doc.add("selftest_ach", "combat") && ach.problems().empty() && !ach.doc.add("selftest_ach", "combat"), "an achievement is added once");
+        c.check(ach.doc.set("selftest_ach", "of", "no_such_beast") && !ach.problems().empty() && !ach.saveFile(dir / "achievements" / "bad.json").empty(),
+            "a kill of an unknown creature is refused");
+        ach.doc.undo();
+        c.check(ach.doc.set("selftest_ach", "of", edit::AchJson::array({"greyjaw", "rare"})) && ach.problems().empty(), "a kill of a named rare is fine");
+        c.check(ach.doc.set("selftest_ach", "title", "Dragonslayer") && !ach.problems().empty(), "a title another achievement gives is refused");
+        ach.doc.undo();
+        c.check(ach.doc.set("selftest_ach", "kind", "level") && !ach.problems().empty(), "a level achievement naming something is refused");
+        c.check(ach.doc.set("selftest_ach", "of", edit::AchJson()) && ach.doc.set("selftest_ach", "n", 99) && !ach.problems().empty(), "a level above the cap is refused");
+        c.check(ach.doc.set("selftest_ach", "kind", "script") && ach.problems().empty(), "a script achievement");
+        c.check(!ach.doc.set("selftest_ach", "id", "kill_1"), "renaming to an id that's taken is refused");
+        c.check(ach.doc.duplicate("rare_10", "selftest_copy") && !ach.doc.entry("selftest_copy")->contains("title") && ach.problems().empty(),
+            "a duplicate drops the title (titles are unique)");
+        c.check(!ach.doc.removeCategory("combat") && ach.doc.addCategory("selftest_cat", "Self-test") && ach.doc.removeCategory("selftest_cat"),
+            "only an empty category is removed");
+        c.check(!edit::achievementOfOptions(content, "kill").empty() && !edit::achievementOfOptions(content, "fish").empty() &&
+                edit::achievementOfOptions(content, "level").empty(),
+            "what `of` can name is offered per kind");
+        while (ach.doc.canUndo()) ach.doc.undo();
+        c.check(ach.doc.state() == untouched, "undo takes every edit back");
+
+        TableTool dungeons(content, paths);
+        dungeons.setVfs(&achAssets.vfs);
+        const auto derr = dungeons.openFile(paths.assetsRoot / "data" / "dungeons" / "stronghold.json");
+        c.check(derr.empty() && dungeons.problems().empty() && dungeons.encounters().size() == 1 && dungeons.encounters().front().find("Bandit") != std::string::npos,
+            "stronghold.json opens with no problems and its dungeon in Encounters" + (dungeons.problems().empty() ? "" : ": " + dungeons.problems().front()));
+        const std::string key = dungeons.doc.primaryArrayKey();
+        c.check(dungeons.doc.setRowField(key, 0, "boss", "wolf") && !dungeons.problems().empty(), "a dungeon whose boss is no boss is refused");
+        dungeons.doc.undo();
+        c.check(dungeons.problems().empty(), "undo takes the boss back");
+
+        TableTool creatures(content, paths);
+        creatures.setVfs(&achAssets.vfs);
+        const auto cerr = creatures.openFile(paths.assetsRoot / "data" / "creatures" / "creatures.json");
+        size_t rares = 0, bosses = 0;
+        for (const auto& e : creatures.encounters()) rares += e.starts_with("Rare ") ? 1 : 0, bosses += e.starts_with("World boss ") ? 1 : 0;
+        size_t wantRares = 0, wantBosses = 0;
+        for (const auto& cr : content.combat.creatures()) wantRares += cr.rare ? 1 : 0, wantBosses += cr.worldBoss ? 1 : 0;
+        c.check(cerr.empty() && creatures.problems().empty() && rares == wantRares && bosses == wantBosses && rares >= 8 && bosses >= 2,
+            "creatures.json lists every rare and world boss in Encounters with no problems" + (creatures.problems().empty() ? "" : ": " + creatures.problems().front()));
+        const int greyjaw = creatures.doc.findRowById("creatures", "greyjaw");
+        auto rare = greyjaw >= 0 ? *creatures.doc.row("creatures", static_cast<size_t>(greyjaw)) : edit::TableJson();
+        if (rare.contains("rare")) rare["rare"]["biomes"] = edit::TableJson::array({"no_such_biome"});
+        c.check(greyjaw >= 0 && creatures.doc.setRow("creatures", static_cast<size_t>(greyjaw), rare) && !creatures.problems().empty(), "a rare in an unknown biome is refused");
+        creatures.doc.undo();
+        c.check(creatures.problems().empty(), "undo takes the biome back");
+    }
+
     std::filesystem::remove_all(dir, ec);
     std::printf("%s: %d failure(s)\n", c.failures ? "SELFTEST FAILED" : "SELFTEST PASSED", c.failures);
     return c.failures ? 1 : 0;

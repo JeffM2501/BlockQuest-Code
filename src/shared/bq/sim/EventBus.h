@@ -53,6 +53,11 @@ enum class GameEvent : u8
     OnWorldBossKilled, // {player, boss}: once per credited player (Stage 15; docs/COMBAT.md#world-bosses)
     OnFishCaught,     // {player, item ("" for a bottle), rare (0/1), table} (Stage 15; docs/SKILLS.md#fishing)
     OnAchievementEarned, // {player, achievement, points} (Stage 15; docs/ACHIEVEMENTS.md)
+    // Stage 15 milestone 12 (docs/COMBAT.md#world-bosses, docs/SOCIAL.md#the-group-loot-box):
+    OnWorldBossRisen, // {boss (entity), creature, x, y, z}
+    OnWorldBossReset, // {boss, creature}: driven off (nobody in its arena), healed
+    OnLootBoxOpened,  // {box, party, creature, items}
+    OnLootRolled,     // {box, party, item, winner (0 = offline), winner_name, vote ("need" | "greed" | "pass"), roll (0 = nobody rolled)}
     Count,
 };
 
