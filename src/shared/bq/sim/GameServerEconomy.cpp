@@ -664,6 +664,12 @@ void GameServer::placeDevVendors()
         const glm::vec2 xz{-18.5f, 4.5f};
         spawnVendor(realm(kOverworld), "broker", {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
     }
+    if (m_cfg.devStables && !m_devStablesPlaced) // Stage 15 play test: mounts without the walk to a town's stables
+    {
+        m_devStablesPlaced = true;
+        const glm::vec2 xz{-21.5f, 4.5f};
+        spawnVendor(realm(kOverworld), "stablemaster", {xz.x, m_generator->surfaceHeight(floorToInt(xz.x), floorToInt(xz.y)) + 1.0f, xz.y}, 0.0f);
+    }
 }
 
 void GameServer::tickEconomy(double now)

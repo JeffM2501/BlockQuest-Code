@@ -109,6 +109,7 @@ struct GameServerConfig
     // Stage 6A.
     bool devVendors = false;    // Dev / play tests: a trader, a shrine keeper and a banker a few metres from world spawn
     bool devBroker = false;     // Dev / play tests (Stage 13): a Broker past them, so the market needs no walk to a town
+    bool devStables = false;    // Dev / play tests (Stage 15): a Stablemaster past the Broker, so mounts need no walk to a town
     // Stage 12 milestone 13 load test (--community-load): players join one company as they log in,
     // up to its size, and letters go from anywhere (docs/LOAD_TESTING.md).
     bool communityLoad = false;
@@ -380,6 +381,9 @@ public:
     std::pair<u32, i64> achievementOf(net::NetId player, std::string_view id) const;
     std::string titleOf(net::NetId player) const;
     void debugRiseWorldBoss(const std::string& creature, double inSeconds); // schedules its rise (tests, Dev)
+    // Dev (the Dev panel's spawn buttons): it rises at `at` in 2 s, its only place until a restart.
+    // False when it's already up.
+    bool debugRiseWorldBossAt(const std::string& creature, const glm::vec3& at);
     void debugHit(net::NetId src, net::NetId dst, double power, bool heal = false); // a plain blow or heal (tests)
     const TownLife* townLife(i32 townRegionX, i32 townRegionZ) const;
     script::ScriptHost* scripts() { return m_scripts.get(); }
@@ -1402,6 +1406,7 @@ private:
     static i64 unixSeconds();
     bool m_devVendorsPlaced = false;
     bool m_devBrokerPlaced = false;
+    bool m_devStablesPlaced = false;
     std::unordered_map<net::NetId, VendorNpc> m_vendors; // loaded timers hold seconds left until the first tick knows the clock
     struct Projectile
     {

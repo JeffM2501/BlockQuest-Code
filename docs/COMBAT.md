@@ -213,6 +213,9 @@ nearby to fight together (`GameServerWorldBoss.cpp`). The data is a boss creatur
 - **Config:** the real server has them (`--no-world-bosses` turns them off; tests leave them off
   with `GameServerConfig::worldBosses`). `worldBossTimerScale` (`--world-boss-scale`) scales the
   timers, the warning and the 2 minutes, for tests and play tests.
+- **Dev:** with Dev commands, the Debug window's spawn button for a world boss raises it 15 m
+  ahead as the real world boss (announced, scaled and credited), that spot its only place until
+  a restart; refused while it's up (Stage 15 milestone 14).
 
 Health is at ten fighters (the scaling above: 46% for one, 160% for twenty). Bot raids of 10 and 20
 take them in 4-8 minutes (Stage 15 milestone 13, [DUNGEONS.md#balance](DUNGEONS.md#balance)).

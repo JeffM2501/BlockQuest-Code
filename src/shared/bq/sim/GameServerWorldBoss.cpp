@@ -312,6 +312,19 @@ void GameServer::debugRiseWorldBoss(const std::string& id, double inSeconds)
     m_worldBossTickAt = 0.0;
 }
 
+bool GameServer::debugRiseWorldBossAt(const std::string& id, const glm::vec3& at)
+{
+    WorldBossState& st = m_worldBosses[id];
+    if (st.alive) return false;
+    st.placesFound = true;
+    st.places = {at};
+    st.place = 0;
+    st.riseAt = m_now + 2.0;
+    st.warned = true; // no "stirs" warning: it's right there
+    m_worldBossTickAt = 0.0;
+    return true;
+}
+
 void GameServer::debugHit(net::NetId src, net::NetId dst, double power, bool heal)
 {
     HitSpec h;

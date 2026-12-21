@@ -88,14 +88,15 @@ Full detail is in [BUILD.md](BUILD.md). The short version, from `code/`:
 
 `play_test.bat`'s server runs with Dev commands on. In the client, **F3** opens the Debug window,
 whose **Dev commands** section sets your level, returns you to spawn and spawns any creature in
-front of you. The server is also started with these flags:
+front of you (Stage 15: a world boss's button raises it 15 m ahead as the real world boss). The server is also started with these flags:
 - `--starter-kit`: materials, stations and runes;
 - `--spawn-stations`: stations at spawn;
 - `--no-skill-gates`: gather and craft anything at skill level 1 (the panel's Skills buttons set levels too);
 - `--combat-arena`: dummies and creatures near spawn;
-- `--dungeon-portal crypt`: the crypt portal;
+- `--dungeon-portal all`: a waiting room for every dungeon;
 - `--dev-vendors`: merchants;
-- `--dev-broker` (Stage 13): a Broker past them.
+- `--dev-broker` (Stage 13): a Broker past them;
+- `--dev-stables` (Stage 15): a Stablemaster past the Broker.
 
 ## 3. The content pipeline
 

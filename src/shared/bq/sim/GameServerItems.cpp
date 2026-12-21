@@ -221,6 +221,7 @@ void GameServer::initPlayerItems(Player& p)
         inv.addGear(gear("dagger", {{"blade", "dagger_blade", metal}, {"hilt", "hilt", "oak"}}));
         inv.addGear(gear("bow", {{"limbs", "bow_limbs", "oak"}, {"string", "bowstring", "linen"}}));
         inv.addGear(gear("staff", {{"shaft", "staff_shaft", "oak"}}));
+        inv.addGear(gear("fishing_rod", {{"pole", "fishing_pole", "oak"}, {"line", "bowstring", "linen"}})); // Stage 15
         for (const char* seal : {"vigilant_seal", "magus_seal", "devout_seal", "shadow_seal"}) inv.add({seal, {}, 4}, m_content.items);
     }
     p.statsDirty = true;
@@ -559,6 +560,16 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             const CreatureDef* def = m_content.combat.creature(a.strAt(0));
             if (!def) return fail(a, "Unknown creature '" + a.strAt(0) + "'");
             const glm::vec3 at = p.sim.state.position + yawForward(p.sim.yaw) * 4.0f + glm::vec3(0.0f, 0.5f, 0.0f);
+            // Stage 15 milestone 14: a world boss rises 15 m ahead as the real thing (announced,
+            // scaled, credited), with that spot as its only place until a restart.
+            if (def->worldBoss)
+            {
+                if (!realmOf(p).overworld()) return fail(a, "World bosses rise only in the overworld");
+                if (!m_cfg.worldBosses) return fail(a, "World bosses are off on this server");
+                if (!debugRiseWorldBossAt(def->id, p.sim.state.position + yawForward(p.sim.yaw) * 15.0f + glm::vec3(0.0f, 0.5f, 0.0f)))
+                    return fail(a, def->name + " is already up");
+                return done(a, def->name + " rises in a moment");
+            }
             spawnCreatureAt(realmOf(p), *def, at, p.sim.yaw + 3.14159265f, -1);
             return done(a, "Spawned " + def->name);
         }

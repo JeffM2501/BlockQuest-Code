@@ -15,8 +15,8 @@
 
 Everything survives a server restart.
 
-> **In progress.** The plan was approved on 2026-12-20, with the proposed defaults and the open
-> questions' proposed answers.
+> **Done** (2026-12-21). The plan was approved on 2026-12-20, with the proposed defaults and the
+> open questions' proposed answers. Play test: [STAGE_15_PLAYTEST.md](STAGE_15_PLAYTEST.md).
 
 Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this repo):
 - **§5.1** PvE endgame, world bosses and group loot.
@@ -174,7 +174,7 @@ Source: `working _docs/mmorpg-features-plan.md` (in the workspace, outside this 
 | 11 | Achievements and titles: data, counters on the server's events, the window, announcements (schema v20) | done |
 | 12 | Lua and the Editor: boss and world boss hooks, `bq.achievement`, loot box events; Editor tabs or panels for dungeons, rares and achievements; the self-test checks them | done |
 | 13 | Balance and scale: the dungeons and bosses fought by bot groups at their levels; the load test with a world boss and 128 bots | done |
-| 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | planned |
+| 14 | Play test and wrap-up (`STAGE_15_PLAYTEST.md`, docs) | done |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
 suite green, and a commit when the project owner asks.
@@ -660,6 +660,61 @@ walked the member list while moving players took them off it). Groups of five no
   with at most two deaths. The full sweep (port 27374) is skipped in the normal run.
 - `test_dungeon_loopback`: the Warden's and Varrick's phase 2 adds, the Wight's shards and its
   Heroic health follow the new data.
+
+## Milestone 14: wrap-up
+
+**Play test:** [STAGE_15_PLAYTEST.md](STAGE_15_PLAYTEST.md) checks the Definition of Done by hand.
+It covers:
+- **Dungeons:** the four, their bosses' phases and rewards, and Heroic with its lockout.
+- **Overworld:** a rare's look, kill and unique; a world boss's rise, scaling, reset, kill and
+  title.
+- **Groups:** group loot, raids, ready checks and target markers, with two to four clients.
+- **Travel and pastimes:** mounts from the Stablemaster, and fishing to the cook pot.
+- **Achievements**, **saves** and **the Editor's** Achievements tab and Encounters panel.
+
+**Found while wrapping up:**
+- **A world boss couldn't be reached in a play test.** It rises 300-3000 m out, an hour or more
+  after the start, and a connected client can't teleport. The Dev panel's spawn button for a world
+  boss now raises it 15 m ahead as the real world boss (announced, scaled, credited), that spot
+  its only place until a restart; refused while it's up (`test_world_bosses`, port 27375).
+- **Mounts needed a walk to a town.** `--dev-stables` puts a Stablemaster past the Broker, and
+  `play_test.bat` passes it.
+- **No rod at spawn.** `--demo-gear` (`play_test.bat gear`) also puts a fishing rod in the bag.
+
+**Wire and save versions:**
+- **Protocol:** v28. The stage took v23 to v28 (Heroic, group loot, raids, mounts, fishing,
+  achievements).
+- **Schema:** v20 (v18 Heroic lockouts, v20 achievements and titles; v19 is another agent's Master
+  Server accounts).
+
+**The open questions keep the proposed answers**, which the data can change:
+- **Boats:** not in this stage.
+- **Heroic lockout:** rewards once a day per dungeon (UTC days).
+- **World boss timing:** every 4-6 hours, at one of a few places.
+- **Mount prices:** 800 and 4 000 gold (milestone 13's estimate from quest gold: in reach at 10;
+  a real sink at 20).
+- **Group loot** is the default for new parties.
+- **Achievement points** are private: only the Achievements tab shows them.
+- **Scope:** all fourteen milestones were done.
+
+## Notes for Stage 16
+
+**Stage 16: Online Readiness.** Left from this stage:
+- **Art:** listed under [Art for the art agent](#art-for-the-art-agent). The world bosses, mounts
+  and fishing use stand-ins: the dragon is a red wolf four times the size, riders sit with the
+  sitting clip, and star and square markers use stand-in glyphs.
+- **The rod isn't sold:** vendors stock only stack items. Selling gear would need a vendor entry
+  that builds a piece from parts.
+- **Gold by level isn't measured** in play; the mount prices rest on quest gold from the data.
+- **Bots aren't players:** the encounter bands are a floor. Interrupts, kiting and cooldown use
+  aren't in the bots' plan, and results vary from run to run (each encounter is fought five
+  times).
+- **World boss load test:** the boss has a tenth of its health there, and about 55 of the 128
+  bots reach it.
+- **Raids and rare and world boss timers aren't saved:** a restart ends raids and rolls the timers
+  again.
+- **The stamp check** still fails (`test_edit_stamp`, `crypt_entrance`), and `test_roads`' long
+  parallel run, both from before this stage.
 
 ## Art for the art agent
 

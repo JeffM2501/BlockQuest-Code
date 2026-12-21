@@ -233,3 +233,30 @@ TEST_CASE("world bosses: announced, it rises; health follows its fighters; credi
     REQUIRE(bc);
     CHECK(bc->vitals.health == doctest::Approx(bc->vitals.maxHealth));
 }
+
+TEST_CASE("world bosses: the Dev panel's spawn button raises one 15 m ahead, as the real thing (Stage 15 milestone 14)")
+{
+    BossHarness h(27375);
+    auto& a = h.addBot("Ajax");
+    REQUIRE(h.pumpUntil(15.0, [&]
+    { return a.connected() && a.self().maxHealth > 0; }));
+
+    const u32 req = a.sendAction(net::ActionKind::SpawnCreature, {}, {"elder_dragon"});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.result(req).has_value(); }));
+    CHECK(a.result(req)->ok);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return chatHas(a, "The Elder Dragon has risen") && h.server->worldBossInfo("elder_dragon").alive != 0; }));
+    const auto info = h.server->worldBossInfo("elder_dragon");
+    CHECK(info.places == 1);
+    const glm::vec3 at = a.position();
+    CHECK(glm::length(glm::vec2(info.place.x - at.x, info.place.z - at.z)) == doctest::Approx(15.0).epsilon(0.15));
+    CHECK(info.maxHealth == doctest::Approx(info.baseHealth * 0.46)); // scaled as a world boss
+
+    // A second press while it's up is refused.
+    const u32 again = a.sendAction(net::ActionKind::SpawnCreature, {}, {"elder_dragon"});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a.result(again).has_value(); }));
+    CHECK_FALSE(a.result(again)->ok);
+    CHECK(a.result(again)->message.find("already up") != std::string::npos);
+}
