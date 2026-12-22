@@ -23,6 +23,7 @@ const char* nameOf(DisconnectReason r)
         case DisconnectReason::AlreadyOnline: return "AlreadyOnline";
         case DisconnectReason::AuthFailed: return "AuthFailed";
         case DisconnectReason::TokenExpired: return "TokenExpired";
+        case DisconnectReason::UntrustedServer: return "UntrustedServer";
     }
     return "Unknown";
 }
@@ -93,7 +94,7 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
 {
     if (packet.empty()) return std::nullopt;
     const u8 t = packet[0];
-    const bool handshake = t >= static_cast<u8>(MessageType::ClientHello) && t <= static_cast<u8>(MessageType::ServerReject);
+    const bool handshake = t >= static_cast<u8>(MessageType::ClientHello) && t <= static_cast<u8>(MessageType::ServerKeyExchange);
     const bool game = t >= static_cast<u8>(MessageType::InputBatch) && t <= static_cast<u8>(MessageType::ServerCorrection);
     const bool items = t >= static_cast<u8>(MessageType::PlayerAction) && t <= static_cast<u8>(MessageType::ActionBarState);
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
@@ -106,9 +107,52 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
 
 std::optional<u32> peekHelloVersion(std::span<const u8> packet)
 {
-    if (peekType(packet) != MessageType::ClientHello || packet.size() < 5) return std::nullopt;
+    const auto t = peekType(packet);
+    if ((t != MessageType::ClientHello && t != MessageType::ClientKeyExchange) || packet.size() < 5) return std::nullopt;
     BinaryReader r(packet.subspan(1, 4));
     return r.u32v();
+}
+
+Packet encode(const ClientKeyExchange& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::ClientKeyExchange);
+    w.u32v(m.protocolVersion);
+    w.bytes(m.ephemeral);
+    return p;
+}
+
+Packet encode(const ServerKeyExchange& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::ServerKeyExchange);
+    w.bytes(m.ephemeral);
+    w.bytes(m.identity);
+    w.bytes(m.signature);
+    return p;
+}
+
+std::optional<ClientKeyExchange> decodeClientKeyExchange(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::ClientKeyExchange);
+    if (!r) return std::nullopt;
+    ClientKeyExchange m;
+    m.protocolVersion = r->u32v();
+    r->bytes(m.ephemeral);
+    if (!r->ok() || r->remaining() != 0) return std::nullopt;
+    return m;
+}
+
+std::optional<ServerKeyExchange> decodeServerKeyExchange(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::ServerKeyExchange);
+    if (!r) return std::nullopt;
+    ServerKeyExchange m;
+    r->bytes(m.ephemeral);
+    r->bytes(m.identity);
+    r->bytes(m.signature);
+    if (!r->ok() || r->remaining() != 0) return std::nullopt;
+    return m;
 }
 
 std::optional<ClientHello> decodeClientHello(std::span<const u8> packet)

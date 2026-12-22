@@ -24,9 +24,12 @@ A peer that sends an unknown message type after the handshake is disconnected wi
 | `ClientHello` | 1 | C→S | `u32 protocolVersion, u64 contentHash, str playerName (≤32), u8 streamRadius, u8 hasDebugSpawn, f32 spawnX, f32 spawnZ, u8 accountKey[32]` (v8) |
 | `ServerWelcome` | 2 | S→C | `u32 clientId, u32 tickRate, u64 serverTick, u64 worldSeed, str serverName, u16 entityId, f32 spawn[3], f32 aoiRadius, u8 streamRadius, u8 allowFly` |
 | `ServerReject` | 3 | S→C | `u32 reason, str message` |
+| `ClientKeyExchange` | 4 | C→S | `u32 protocolVersion, u8 ephemeral[32]` (v29, the client's first message) |
+| `ServerKeyExchange` | 5 | S→C | `u8 ephemeral[32], u8 identity[32], u8 signature[64]` (v29) |
 
-The server reads the protocol version first (`peekHelloVersion`), so a client with a different
-hello layout still gets `VersionMismatch` rather than `BadMessage`. The debug spawn is honoured only
+The server reads the protocol version first (`peekHelloVersion`, from `ClientKeyExchange` or an
+older client's plain `ClientHello`), so a client with a different layout still gets
+`VersionMismatch` rather than `BadMessage`. The debug spawn is honoured only
 by servers started with `--allow-debug-spawn` (the bot harness and tests).
 
 **Account key (v8, ADR-0023).**
@@ -299,12 +302,35 @@ refs are `kBankBase` (1000) + index. Every bank action except `BankOpen` needs t
 |---|---|---|---|
 | `BankState` | 72 | Control, owner | `u16 banker (0 = window closed), u8 tabs, u8 maxTabs (≤4), u32 nextTabPrice (0 = none left), u16 n (≤ tabs × 36), n × {u16 index, slot content}`: the whole bank, on opening and after every change |
 
+## Encryption
+
+Since v29 (Stage 16, [ADR-0031](decisions/ADR-0031-encrypted-game-session.md)) every packet after
+the key exchange is sealed. Code: `bq/net/Crypto.h` over Monocypher.
+
+- **Exchange:** the client's one-use X25519 key; the server's one-use key, its identity key and an
+  EdDSA signature over `"BlockQuest key exchange 1" + u32 version + client key + server key +
+  identity`. Only the two exchange messages and a `ServerReject` before them go in the clear.
+- **Keys:** BLAKE2b keyed with the shared secret over both one-use keys gives 64 bytes: the first 32
+  seal client to server, the rest server to client.
+- **Sealed packet:** `u64 counter` (per channel and direction, from 1), a 16-byte Poly1305 tag,
+  then the XChaCha20 ciphertext of the message. The nonce is the counter and the channel byte.
+  24 bytes more than the message.
+- **Dropped, never acted on:** a packet that fails its tag, comes on another channel, repeats a
+  counter, or is more than 1024 behind the newest on its channel.
+- **Trust:** the server's identity key lives in its data folder (`server_identity.key`). The client
+  remembers each `host:port`'s key the first time (`cache/client/identity/known_servers.txt`) and
+  refuses a changed one with `UntrustedServer`. Tests and bots accept any key; the signature is
+  always checked.
+
 ## Handshake flow
 
 ```
 client                                  server
   | ENet connect ----------------------> |  peer tracked as "pending"
-  | ClientHello ------------------------> |  check version, content hash, capacity
+  | ClientKeyExchange (plain) ----------> |  check version, make keys, sign
+  | <----------------- ServerKeyExchange (plain)  => sealed from here, both ways
+  |   check the signature and the key (known_servers.txt)
+  | ClientHello ------------------------> |  check content hash, capacity
   | <------------------------ ServerWelcome  (ids, spawn, seed, AOI, stream radius)   => active
   |            or ServerReject + ENet disconnect(reason)
   | <-- EntitySpawn... / ColumnInfo... / Snapshot (20 Hz)
@@ -321,7 +347,8 @@ client                                  server
 ## Disconnect reasons
 
 `ClientQuit (1)`, `VersionMismatch (2)`, `ContentMismatch (3)`, `ServerFull (4)`, `Timeout (5)`,
-`ServerShutdown (6)`, `BadMessage (7)`, `NameTaken (8)`, `AlreadyOnline (9)`.
+`ServerShutdown (6)`, `BadMessage (7)`, `NameTaken (8)`, `AlreadyOnline (9)`, `AuthFailed (10)`,
+`TokenExpired (11)`, `UntrustedServer (12)` (v29: the client refused the server's key).
 
 ## Versioning
 
@@ -333,6 +360,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | File | Covers |
 |---|---|
 | `test_net.cpp` | handshake over real ENet: happy path, version mismatch, content mismatch, server full, shutdown |
+| `test_crypto.cpp` | v29 encryption: signatures, the identity key file, sealing (tampered, replayed, late, wrong channel, wrong direction, another session), known servers, an encrypted loopback session, a refused server key, an older client's plain hello answered with `VersionMismatch` |
 | `test_messages.cpp` | round trips of every message, quantisation precision, incremental snapshot building, rejection of truncated or garbage packets |
 | `test_server_loopback.cpp` | a real `GameServer` plus 16 bots over ENet for 8 s |
 | `test_item_messages.cpp` | round trips of every v4 message, appearance built from an inventory, malformed packets rejected |
@@ -383,3 +411,4 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 26 | 15 | mounts: `EntityAppearance` gains `u32 mount` at the end (the riding status's id hash, 0 = on foot) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#mounts)) |
 | 27 | 15 | fishing: `FishingState` (100: `u8 phase`, `f32` bobber x, y, z, tension, progress, time left, `u8 pulling`), actions `FishCast`, `FishHook`, `FishReel`, `FishStop` (197-200) ([SKILLS.md](SKILLS.md#fishing)) |
 | 28 | 15 | achievements and titles: `AchievementState` (101: `u8 full`, `str title` (≤24), `u16 n`, n × {`str id`, `u32 progress`, `u64 completed` unix seconds}), action `SetTitle` (201, strs: the title or ""), `EntityAppearance` gains `str title` (≤24) after `mount` ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
+| 29 | 16 | the encrypted session: `ClientKeyExchange` (4) and `ServerKeyExchange` (5) before the hello, every later packet sealed, `UntrustedServer` (12) ([Encryption](#encryption), ADR-0031) |

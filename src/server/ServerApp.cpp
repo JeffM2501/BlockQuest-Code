@@ -3,6 +3,7 @@
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/core/Platform.h"
+#include "bq/net/Crypto.h"
 #include "bq/worldgen/WorldPreview.h"
 
 #include <algorithm>
@@ -120,6 +121,24 @@ bool ServerApp::init()
     gc.skillGates = !m_cli.has("no-skill-gates"); // Stage 10: gather and craft anything at any skill level
 #endif
     m_dataDir = gc.dataDir;
+    // Stage 16 (ADR-0031): the server's identity key, kept with its world so clients that saw it
+    // before trust it again. --identity-key picks another file; with neither (--no-save) the
+    // server makes a new one each run.
+    if (const auto keyFile = m_cli.has("identity-key") ? std::filesystem::path(m_cli.getOr("identity-key", ""))
+                                                       : (gc.dataDir.empty() ? std::filesystem::path() : gc.dataDir / "server_identity.key");
+        !keyFile.empty())
+    {
+        net::crypto::IdentityKey id;
+        bool created = false;
+        if (!net::crypto::loadOrCreateIdentity(keyFile, id, &created))
+        {
+            BQ_LOG_ERROR("server", "cannot load or make the server identity key {}", keyFile.generic_string());
+            return false;
+        }
+        BQ_LOG_INFO("server", "{} server identity key {} (fingerprint {})", created ? "made a new" : "loaded the",
+            keyFile.generic_string(), net::crypto::fingerprint(id.publicKey));
+        gc.host.identity = id;
+    }
     gc.maxCharacters = static_cast<u32>(std::clamp(m_cli.getIntOr("max-characters", 4), 1, 32));
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "max characters per player: {}", gc.maxCharacters);

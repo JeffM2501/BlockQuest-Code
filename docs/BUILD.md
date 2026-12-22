@@ -52,7 +52,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--no-world-bosses` (Stage 15: no world bosses rise) `--world-boss-scale S` (their timers and warnings times S; `0.01` makes hours into minutes for a play test) `--world-boss-load` (Stage 15 load test: the first world boss by spawn; LOAD_TESTING.md)
 `--time H` (Dev: start the day clock at hour H, 0–24) `--no-townsfolk` (Dev: towns get no pedestrians or farm workers)
 `--debug-paths` (Dev: send creature nav paths to clients; Debug window, View) `--dev-vendors` (Dev: two merchants and a banker near spawn) `--dev-broker` (Dev, Stage 13: a Broker past them) `--dev-stables` (Dev, Stage 15: a Stablemaster past the Broker)
-`--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md)
+`--data-dir DIR` (where the world is saved; default `cache/server/world_<seed>`) `--no-save` (keep nothing; see PERSISTENCE.md) `--identity-key FILE` (the server's identity key; default `server_identity.key` in the data folder, a new one each run with `--no-save`; ADR-0031)
 `--no-hot-reload` (don't watch `assets:/scripts`) `--gen-preview FILE [--radius m]
 [--preview-scale m/px] [--preview-center x,z]` (write a map to `cache/debug/` and exit; the log lists
 the towns in view, and their scripts' logs when there are one or two) `--assets DIR` `--cache DIR` `--log debug`
@@ -61,7 +61,7 @@ the towns in view, and their scripts' logs when there are one or two) `--assets 
 `--gpu-debug` / `--no-gpu-debug` (debug layer is on by default in Debug) `--width/--height`
 `--quit-after N` `--protocol-override N` (to test version rejection) `--assets DIR` `--cache DIR` `--log debug`
 `--ui-scale S` (game UI scale; default from the window height) `--ui-screenshot [DIR]` (draw every game UI screen offline to PNGs and exit, at 1600 × 900 or `--width` × `--height`; `--map-at X,Z` centres its minimap)
-`--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--loose-assets` (Release: read `assets/` instead of the pack)
+`--key-file FILE` (the account key; default `cache/client/identity/<host>_<port>.key`) `--known-servers FILE` (servers' identity keys trusted on first use; default `cache/client/identity/known_servers.txt`; ADR-0031) `--loose-assets` (Release: read `assets/` instead of the pack)
 `--seed N` `--view-radius N` (columns, 3–24) `--no-vsync` (alias `--uncapped`; F2 or the Debug window toggles it at runtime)
 `--spawn x,z` (connected: asks for a debug spawn) `--spawn-poi N` (N-th nearest POI) `--spawn-stamp ID` `--only-stamp ID` (offline: every POI is that stamp, spawn at the nearest; the Editor's Test in game) `--spawn-cave [x,y,z]` (in the nearest cave, or standing in that cell) `--spawn-town ID|any` (offline: at the nearest town of that type within 4 km, where its script puts visitors) `--only-town ID` (offline: every town is that type, in any biome; the Editor's Town tab Test in game) `--spawn-lift M` (start M metres up, flying: overhead screenshots) `--stall-demo` (offline: nearby Bazaar stalls rented and stocked with sample goods, standing at one; [TOWNS.md](TOWNS.md#bazaar-stalls-in-the-world))
 `--dungeon ID [--dungeon-seed N]` (offline: walk a dungeon layout, for checking rooms)

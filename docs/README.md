@@ -79,7 +79,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 
 ## History
 
-- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0030), the why behind
+- [decisions/](decisions/): Architecture Decision Records (ADR-0001 to ADR-0031), the why behind
   the big choices.
 - [stages/](stages/): each stage's scope, Definition of Done, evidence and play-test checklists
   (Stages 0–10).

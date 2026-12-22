@@ -2,9 +2,11 @@
 // Client side of the ENet session layer: connect, handshake, clean disconnect.
 // No SDL here so tests and the Stage 2 headless bot harness can reuse it.
 #include "bq/core/Types.h"
+#include "bq/net/Crypto.h"
 #include "bq/net/NetLibrary.h"
 #include "bq/net/Protocol.h"
 
+#include <functional>
 #include <optional>
 #include <string>
 #include <vector>
@@ -21,6 +23,11 @@ const char* nameOf(ConnectionState s);
 class ClientConnection
 {
 public:
+    // Stage 16 (ADR-0031): asked once the server has proved it holds `serverKey` (its signature
+    // checked). Return a message to refuse the server (the connection ends as Rejected with
+    // UntrustedServer), or nullopt to go on. Unset: any server is accepted (tests, bots).
+    std::function<std::optional<std::string>(const crypto::Key& serverKey)> onCheckServerKey;
+
     ClientConnection();
     ~ClientConnection();
     ClientConnection(const ClientConnection&) = delete;
@@ -36,6 +43,9 @@ public:
     const std::optional<ServerReject>& rejection() const { return m_reject; }
     DisconnectReason lastDisconnectReason() const { return m_lastReason; }
     u32 roundTripMs() const;
+    // The server's identity key, once the key exchange has been checked.
+    const std::optional<crypto::Key>& serverKey() const { return m_serverKey; }
+    u64 droppedSealedPackets() const { return m_secure.droppedCount(); }
 
     // Game messages (after the handshake). Unreliable messages on Channel::State are sequenced.
     bool send(Channel channel, const Packet& packet, bool reliable = true);
@@ -53,6 +63,9 @@ public:
 
 private:
     void handleReceive(std::span<const u8> data, u8 channel);
+    void handleKeyExchange(std::span<const u8> data);
+    bool sendRaw(Channel channel, std::span<const u8> data, bool reliable);
+    void refuse(DisconnectReason reason, std::string message);
     void teardown();
 
     NetLibrary m_lib;
@@ -60,6 +73,9 @@ private:
     _ENetPeer* m_peer = nullptr;
     ConnectionState m_state = ConnectionState::Disconnected;
     ClientHello m_hello;
+    crypto::EphemeralKey m_ephemeral;
+    crypto::SecureChannel m_secure;
+    std::optional<crypto::Key> m_serverKey;
     std::optional<ServerWelcome> m_welcome;
     std::optional<ServerReject> m_reject;
     DisconnectReason m_lastReason = DisconnectReason::Unknown;

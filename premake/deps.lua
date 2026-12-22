@@ -53,6 +53,15 @@ project "sqlite"
     defines { "SQLITE_THREADSAFE=1", "SQLITE_DEFAULT_WAL_SYNCHRONOUS=1", "SQLITE_OMIT_LOAD_EXTENSION",
               "SQLITE_OMIT_DEPRECATED", "SQLITE_DQS=0" }
 
+-- Monocypher 4 (Stage 16, ADR-0031): X25519, EdDSA and XChaCha20-Poly1305 for the encrypted
+-- game session. One C file; CC0 or 2-clause BSD.
+project "monocypher"
+    kind "StaticLib"
+    language "C"
+    bq_vendored_warnings()
+    local dir = path.join(BQ.ExtDir, "monocypher")
+    files { path.join(dir, "monocypher.c"), path.join(dir, "monocypher.h") }
+
 if os.target() == "windows" then
 project "imgui"
     kind "StaticLib"

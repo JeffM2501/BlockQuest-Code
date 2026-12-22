@@ -31,6 +31,7 @@ function bq_use_shared_deps()
         path.join(BQ.ExtDir, "nlohmann/include"),
         path.join(BQ.ExtDir, "stb"),
         path.join(BQ.ExtDir, "sqlite"),
+        path.join(BQ.ExtDir, "monocypher"),
     }
     defines {
         "GLM_FORCE_DEPTH_ZERO_TO_ONE",
@@ -43,7 +44,7 @@ end
 
 -- Libraries Shared depends on; executables must link them too.
 function bq_link_shared_deps()
-    links { "enet", "lua", "stb", "sqlite" }
+    links { "enet", "lua", "stb", "sqlite", "monocypher" }
     filter "system:windows"
         links { "ws2_32", "winmm", "winhttp" }
     filter "system:linux"

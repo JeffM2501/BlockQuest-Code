@@ -14,12 +14,6 @@ namespace
 // Extra ENet slots beyond maxPlayers so a full server can still answer "ServerFull"
 // instead of silently dropping the connection attempt.
 constexpr u32 kSpareSlots = 4;
-
-void sendPacket(ENetPeer* peer, Channel ch, const Packet& p)
-{
-    ENetPacket* packet = enet_packet_create(p.data(), p.size(), ENET_PACKET_FLAG_RELIABLE);
-    enet_peer_send(peer, static_cast<enet_uint8>(ch), packet);
-}
 } // namespace
 
 ServerHost::ServerHost() = default;
@@ -30,6 +24,12 @@ bool ServerHost::start(const ServerHostConfig& config)
 {
     if (!m_lib.ok()) return false;
     m_config = config;
+    if (config.identity) m_identity = *config.identity;
+    else if (!crypto::generateIdentity(m_identity))
+    {
+        BQ_LOG_ERROR("net", "no secure random source: cannot make a server identity key");
+        return false;
+    }
     ENetAddress addr{};
     addr.host = ENET_HOST_ANY;
     if (config.bindLoopbackOnly) enet_address_set_host_ip(&addr, "127.0.0.1");
@@ -40,8 +40,9 @@ bool ServerHost::start(const ServerHostConfig& config)
         BQ_LOG_ERROR("net", "failed to bind UDP port {}", config.port);
         return false;
     }
-    BQ_LOG_INFO("net", "listening on UDP {}:{} (max {} players, protocol v{})",
-        config.bindLoopbackOnly ? "127.0.0.1" : "*", config.port, config.maxPlayers, config.protocolVersion);
+    BQ_LOG_INFO("net", "listening on UDP {}:{} (max {} players, protocol v{}, server key {})",
+        config.bindLoopbackOnly ? "127.0.0.1" : "*", config.port, config.maxPlayers, config.protocolVersion,
+        crypto::fingerprint(m_identity.publicKey));
     return true;
 }
 
@@ -80,7 +81,7 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE:
-                handleReceive(ev.peer, {ev.packet->data, ev.packet->dataLength}, serverTick);
+                handleReceive(ev.peer, {ev.packet->data, ev.packet->dataLength}, ev.channelID, serverTick);
                 enet_packet_destroy(ev.packet);
                 break;
             case ENET_EVENT_TYPE_DISCONNECT:
@@ -102,22 +103,92 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
     for (ENetPeer* peer : stale) reject(peer, DisconnectReason::Timeout, "handshake timeout");
 }
 
-void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 serverTick)
+bool ServerHost::sendTo(ENetPeer* peer, Channel channel, std::span<const u8> data, bool reliable)
+{
+    const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : 0;
+    ENetPacket* p = nullptr;
+    auto sit = m_secure.find(peer);
+    if (sit != m_secure.end() && sit->second.ready())
+    {
+        p = enet_packet_create(nullptr, data.size() + crypto::kSealOverhead, flags);
+        if (p) sit->second.seal(static_cast<u8>(channel), data, {p->data, p->dataLength});
+    }
+    else
+    {
+        p = enet_packet_create(data.data(), data.size(), flags);
+    }
+    if (!p) return false;
+    if (enet_peer_send(peer, static_cast<enet_uint8>(channel), p) != 0)
+    {
+        enet_packet_destroy(p);
+        return false;
+    }
+    return true;
+}
+
+// The first message (ADR-0031): the client's one-use key. Answered with ours, our identity and
+// our signature over both; from then on, both ways are sealed.
+void ServerHost::handleKeyExchange(ENetPeer* peer, std::span<const u8> data)
+{
+    // Check the version first: another version may lay its messages out differently. An older
+    // client's plain ClientHello carries its version in the same place.
+    if (auto v = peekHelloVersion(data); v && *v != m_config.protocolVersion)
+    {
+        reject(peer, DisconnectReason::VersionMismatch,
+            std::format("server protocol v{}, client v{}", m_config.protocolVersion, *v));
+        return;
+    }
+    const auto kx = decodeClientKeyExchange(data);
+    if (!kx)
+    {
+        reject(peer, DisconnectReason::BadMessage, "expected the key exchange (this server encrypts its sessions)");
+        return;
+    }
+    crypto::EphemeralKey mine;
+    if (!crypto::generateEphemeral(mine))
+    {
+        reject(peer, DisconnectReason::BadMessage, "server has no secure random source");
+        return;
+    }
+    const auto keys = crypto::deriveSessionKeys(mine, kx->ephemeral, kx->ephemeral, mine.publicKey, false);
+    if (!keys)
+    {
+        reject(peer, DisconnectReason::BadMessage, "bad key exchange");
+        return;
+    }
+    ServerKeyExchange answer;
+    answer.ephemeral = mine.publicKey;
+    answer.identity = m_identity.publicKey;
+    const auto transcript = crypto::exchangeTranscript(kx->protocolVersion, kx->ephemeral, mine.publicKey, m_identity.publicKey);
+    answer.signature = crypto::sign(m_identity, transcript);
+    sendTo(peer, Channel::Control, encode(answer), true); // plain: the channel isn't started yet
+    m_secure[peer].start(*keys);
+}
+
+void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 channel, u64 serverTick)
 {
     auto it = m_clients.find(peer);
     if (it == m_clients.end()) return;
     ConnectedClient& client = it->second;
 
     if (client.rejected) return;
+    auto sit = m_secure.find(peer);
+    if (sit == m_secure.end() || !sit->second.ready())
+    {
+        handleKeyExchange(peer, raw);
+        return;
+    }
+    Packet opened;
+    if (!sit->second.open(channel, raw, opened))
+    {
+        // Forged, damaged or replayed: dropped, never acted on.
+        ++m_droppedSealed;
+        BQ_LOG_DEBUG("net", "dropped a packet that failed to open ({} bytes, channel {})", raw.size(), channel);
+        return;
+    }
+    const std::span<const u8> data = opened;
     if (!client.active)
     {
-        // Check the version first: a different version may also have a different hello layout.
-        if (auto v = peekHelloVersion(data); v && *v != m_config.protocolVersion)
-        {
-            reject(peer, DisconnectReason::VersionMismatch,
-                std::format("server protocol v{}, client v{}", m_config.protocolVersion, *v));
-            return;
-        }
         auto hello = decodeClientHello(data);
         if (!hello)
         {
@@ -153,7 +224,7 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> data, u64 ser
         welcome.worldSeed = m_config.worldSeed;
         welcome.serverName = m_config.serverName;
         if (onPrepareWelcome) onPrepareWelcome(client, welcome);
-        sendPacket(peer, Channel::Control, encode(welcome));
+        sendTo(peer, Channel::Control, encode(welcome), true);
         BQ_LOG_INFO("net", "handshake ok: client {} '{}' ({} / {} players)", client.clientId, client.name,
             activeClientCount(), m_config.maxPlayers);
         if (onClientJoined) onClientJoined(client);
@@ -177,12 +248,7 @@ bool ServerHost::send(u32 clientId, Channel channel, const Packet& packet, bool 
     if (it == m_peerById.end()) return false;
     auto cit = m_clients.find(it->second);
     if (cit == m_clients.end() || !cit->second.active || cit->second.rejected) return false;
-    ENetPacket* p = enet_packet_create(packet.data(), packet.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
-    if (enet_peer_send(it->second, static_cast<enet_uint8>(channel), p) != 0)
-    {
-        enet_packet_destroy(p);
-        return false;
-    }
+    if (!sendTo(it->second, channel, packet, reliable)) return false;
     cit->second.payloadSent += packet.size();
     ++cit->second.messagesSent;
     return true;
@@ -223,7 +289,7 @@ void ServerHost::flush()
 void ServerHost::reject(ENetPeer* peer, DisconnectReason reason, std::string message)
 {
     BQ_LOG_WARN("net", "rejecting peer: {} ({})", nameOf(reason), message);
-    sendPacket(peer, Channel::Control, encode(ServerReject{reason, std::move(message)}));
+    sendTo(peer, Channel::Control, encode(ServerReject{reason, std::move(message)}), true);
     enet_peer_disconnect_later(peer, static_cast<enet_uint32>(reason));
     // Removed from m_clients when ENet reports the DISCONNECT.
     auto it = m_clients.find(peer);
@@ -236,6 +302,7 @@ void ServerHost::dropClient(ENetPeer* peer, DisconnectReason reason)
     if (it == m_clients.end()) return;
     ConnectedClient c = it->second;
     m_clients.erase(it);
+    m_secure.erase(peer);
     if (c.active) m_peerById.erase(c.clientId);
     if (c.active)
     {
@@ -267,6 +334,7 @@ void ServerHost::shutdown()
         for (auto& [peer, c] : m_clients) enet_peer_reset(peer);
         m_clients.clear();
         m_peerById.clear();
+        m_secure.clear();
     }
     enet_host_flush(m_host);
     enet_host_destroy(m_host);

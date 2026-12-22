@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 28; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles
+inline constexpr u32 kProtocolVersion = 29; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets)
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -42,6 +42,7 @@ enum class DisconnectReason : u32
     AlreadyOnline = 9, // v8: this character is already in the world
     AuthFailed = 10,   // Master Server rejected session token
     TokenExpired = 11, // Master Server session token expired
+    UntrustedServer = 12, // v29: the client refused the server's identity key (ADR-0031)
 };
 const char* nameOf(DisconnectReason r);
 
@@ -51,6 +52,10 @@ enum class MessageType : u8
     ClientHello = 1,
     ServerWelcome = 2,
     ServerReject = 3,
+    // v29 (Stage 16, ADR-0031): the key exchange, the only messages sent unencrypted (with a
+    // ServerReject for a version mismatch or a refused exchange).
+    ClientKeyExchange = 4,
+    ServerKeyExchange = 5,
     // In-session game messages (GameMessages.h).
     InputBatch = 10,
     Snapshot = 11,
@@ -169,6 +174,23 @@ struct ServerReject
     std::string message;
 };
 
+// v29: the client's first message. The version sits where ClientHello's did, so a server can
+// still answer VersionMismatch to any client.
+struct ClientKeyExchange
+{
+    u32 protocolVersion = kProtocolVersion;
+    std::array<u8, 32> ephemeral{}; // the client's one-use X25519 key
+};
+
+// v29: the server's answer: its one-use key, its identity key, and its signature over both
+// one-use keys (crypto::exchangeTranscript). Everything after this is sealed.
+struct ServerKeyExchange
+{
+    std::array<u8, 32> ephemeral{};
+    std::array<u8, 32> identity{};
+    std::array<u8, 64> signature{};
+};
+
 struct CharacterEntry
 {
     std::string key;  // folded character name (unique id on this server)
@@ -209,6 +231,8 @@ using Packet = std::vector<u8>;
 Packet encode(const ClientHello& m);
 Packet encode(const ServerWelcome& m);
 Packet encode(const ServerReject& m);
+Packet encode(const ClientKeyExchange& m);
+Packet encode(const ServerKeyExchange& m);
 Packet encode(const CharacterList& m);
 Packet encode(const CharacterSelect& m);
 Packet encode(const CharacterCreate& m);
@@ -216,12 +240,14 @@ Packet encode(const CharacterDelete& m);
 Packet encode(const CharacterActionResult& m);
 
 std::optional<MessageType> peekType(std::span<const u8> packet);
-// Protocol version of a ClientHello without decoding the rest, so a server can answer
-// VersionMismatch even when the hello layout changed between versions.
+// Protocol version of a ClientHello or ClientKeyExchange without decoding the rest, so a server
+// can answer VersionMismatch even when the layout changed between versions.
 std::optional<u32> peekHelloVersion(std::span<const u8> packet);
 std::optional<ClientHello> decodeClientHello(std::span<const u8> packet);
 std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet);
 std::optional<ServerReject> decodeServerReject(std::span<const u8> packet);
+std::optional<ClientKeyExchange> decodeClientKeyExchange(std::span<const u8> packet);
+std::optional<ServerKeyExchange> decodeServerKeyExchange(std::span<const u8> packet);
 std::optional<CharacterList> decodeCharacterList(std::span<const u8> packet);
 std::optional<CharacterSelect> decodeCharacterSelect(std::span<const u8> packet);
 std::optional<CharacterCreate> decodeCharacterCreate(std::span<const u8> packet);

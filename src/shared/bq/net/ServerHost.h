@@ -2,6 +2,7 @@
 // Server side of the ENet session layer: accepts peers, runs the handshake, tracks clients.
 // Lives in Shared (no SDL) so the dedicated Server and the loopback tests use the same code.
 #include "bq/core/Types.h"
+#include "bq/net/Crypto.h"
 #include "bq/net/NetLibrary.h"
 #include "bq/net/Protocol.h"
 
@@ -29,6 +30,9 @@ struct ServerHostConfig
     std::string serverName = "BlockQuest";
     double helloTimeoutSeconds = 5.0;
     bool bindLoopbackOnly = false;
+    // Stage 16 (ADR-0031): the key the server signs every key exchange with. Unset: a new one
+    // for this run (tests; servers that save load theirs from the data folder).
+    std::optional<crypto::IdentityKey> identity;
 };
 
 struct ConnectedClient
@@ -90,6 +94,10 @@ public:
     // Reliable bytes sent to the client but not yet acknowledged (backpressure for streaming).
     u32 reliableBytesInFlight(u32 clientId) const;
     HostTraffic traffic() const { return m_traffic; }
+    // The server's identity (its public key; clients check it, ADR-0031).
+    const crypto::Key& identityKey() const { return m_identity.publicKey; }
+    // Packets dropped because they failed to open (forged, damaged or replayed), all peers.
+    u64 droppedSealedPackets() const { return m_droppedSealed; }
     void flush();
 
     bool running() const { return m_host != nullptr; }
@@ -98,7 +106,10 @@ public:
     u16 port() const { return m_config.port; }
 
 private:
-    void handleReceive(_ENetPeer* peer, std::span<const u8> data, u64 serverTick);
+    void handleReceive(_ENetPeer* peer, std::span<const u8> data, u8 channel, u64 serverTick);
+    void handleKeyExchange(_ENetPeer* peer, std::span<const u8> data);
+    // Sends on `peer`, sealed once its key exchange is done.
+    bool sendTo(_ENetPeer* peer, Channel channel, std::span<const u8> data, bool reliable);
     void reject(_ENetPeer* peer, DisconnectReason reason, std::string message);
     void dropClient(_ENetPeer* peer, DisconnectReason reason);
 
@@ -108,6 +119,9 @@ private:
     std::unordered_map<_ENetPeer*, ConnectedClient> m_clients;
     std::unordered_map<u32, _ENetPeer*> m_peerById;
     std::vector<ReceivedMessage> m_inbox;
+    crypto::IdentityKey m_identity;
+    std::unordered_map<_ENetPeer*, crypto::SecureChannel> m_secure;
+    u64 m_droppedSealed = 0;
     HostTraffic m_traffic;
     u32 m_lastSent = 0, m_lastReceived = 0, m_lastDgSent = 0, m_lastDgReceived = 0;
     u32 m_nextClientId = 1;

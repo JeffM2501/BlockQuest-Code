@@ -16,6 +16,7 @@ docs, examples, and test suites are stripped.
 | ImGuizmo | 1.92.5 WIP (CedricGuillemet/ImGuizmo `master`, 2026-11-24; `5b473bc3`) | `external/imguizmo` (`ImGuizmo.h`, `ImGuizmo.cpp`) | premake static lib, Editor only | MIT |
 | doctest | 2.5.3 | `external/doctest` | single header, Tests only | MIT |
 | nlohmann/json | 3.12.0 | `external/nlohmann/include` | single header | MIT |
+| Monocypher | 4.0.2 (`monocypher-4.0.2.tar.gz` from monocypher.org; SHA-256 `38d07179…0879c`) | `external/monocypher` (`monocypher.c`, `monocypher.h`, `LICENCE.md`) | premake static lib (C); the encrypted game session (Stage 16, ADR-0031) | CC0 or 2-clause BSD |
 | SQLite | 3.54.1 (`sqlite-amalgamation-3540100.zip`) | `external/sqlite` (`sqlite3.c`, `sqlite3.h`) | premake static lib (C), threadsafe, no extensions (Stage 6A, ADR-0022) | public domain |
 | stb_truetype | 1.27 (ImGui 1.93's bundled `imstb_truetype.h`) | `external/stb/stb_truetype.h` | compiled once in `bq/ui/Font.cpp` (`STBTT_STATIC`), Stage 6B | public domain / MIT |
 | stb_image | 2.34 | `external/stb` (`stb_image.h` + `stb_image_impl.c`) | premake static lib, PNG only, no stdio (Stage 3) | public domain / MIT |

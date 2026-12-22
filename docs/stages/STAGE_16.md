@@ -21,7 +21,8 @@
 LAN and Dev play keep working without a Master Server (today's key files).
 
 > **Planned** (2026-12-21), waiting for approval. The open questions were answered on
-> 2026-12-21 ([Decisions](#decisions)).
+> 2026-12-21 ([Decisions](#decisions)). Approved 2026-12-21. Milestone 1 (encryption) done:
+> protocol v29, [ADR-0031](../decisions/ADR-0031-encrypted-game-session.md).
 
 Source: `working _docs/mmorpg-features-plan.md` §5.4 (Real Authentication, Multi-Character
 Slots & Admin Tools), listed there as the last stage. Stage 15 left content complete.
@@ -147,7 +148,7 @@ stay playable in `key` mode.
 
 | # | Milestone | Status |
 |---|---|---|
-| 1 | Encryption: Monocypher, the server identity key, the X25519 handshake, sealed packets, first-use trust for direct connections (protocol v29, an ADR) | planned |
+| 1 | Encryption: Monocypher, the server identity key, the X25519 handshake, sealed packets, first-use trust for direct connections (protocol v29, an ADR) | done |
 | 2 | Token login: the hello carries the session token; the server checks it with the Master Server before admitting; `AuthFailed` and `TokenExpired`; `--auth key\|master` | planned |
 | 3 | The character lobby on the server: `CharacterList` after login, select, create and delete over the wire; slots per account; `deleted_characters` (schema v21) | planned |
 | 4 | Create and select screens: name, class and look before entering; the character drawn on select; the in-world class picker kept only for characters without one | planned |

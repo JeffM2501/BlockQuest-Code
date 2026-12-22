@@ -5,6 +5,8 @@
 
 #include <enet/enet.h>
 
+#include <monocypher.h>
+
 namespace bq::net
 {
 namespace
@@ -46,6 +48,8 @@ bool ClientConnection::connect(const std::string& host, u16 port, ClientHello he
     m_hello = std::move(hello);
     m_welcome.reset();
     m_reject.reset();
+    m_serverKey.reset();
+    m_secure = crypto::SecureChannel{};
     m_lastReason = DisconnectReason::Unknown;
 
     m_host = enet_host_create(nullptr, 1, static_cast<size_t>(Channel::Count), 0, 0);
@@ -88,10 +92,17 @@ void ClientConnection::service(u32 timeoutMs)
             case ENET_EVENT_TYPE_CONNECT:
             {
                 m_state = ConnectionState::Handshaking;
-                Packet p = encode(m_hello);
-                enet_peer_send(m_peer, static_cast<enet_uint8>(Channel::Control),
-                    enet_packet_create(p.data(), p.size(), ENET_PACKET_FLAG_RELIABLE));
-                BQ_LOG_INFO("net", "transport connected, sent ClientHello (protocol v{})", m_hello.protocolVersion);
+                // Stage 16 (ADR-0031): the key exchange first; the hello goes sealed after it.
+                if (!crypto::generateEphemeral(m_ephemeral))
+                {
+                    refuse(DisconnectReason::BadMessage, "no secure random source on this computer");
+                    break;
+                }
+                ClientKeyExchange kx;
+                kx.protocolVersion = m_hello.protocolVersion;
+                kx.ephemeral = m_ephemeral.publicKey;
+                sendRaw(Channel::Control, encode(kx), true);
+                BQ_LOG_INFO("net", "transport connected, sent the key exchange (protocol v{})", m_hello.protocolVersion);
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE:
@@ -120,8 +131,110 @@ void ClientConnection::service(u32 timeoutMs)
     }
 }
 
-void ClientConnection::handleReceive(std::span<const u8> data, u8 channel)
+bool ClientConnection::sendRaw(Channel channel, std::span<const u8> data, bool reliable)
 {
+    if (!m_peer) return false;
+    const enet_uint32 flags = reliable ? ENET_PACKET_FLAG_RELIABLE : 0;
+    ENetPacket* p = nullptr;
+    if (m_secure.ready())
+    {
+        p = enet_packet_create(nullptr, data.size() + crypto::kSealOverhead, flags);
+        if (p) m_secure.seal(static_cast<u8>(channel), data, {p->data, p->dataLength});
+    }
+    else
+    {
+        p = enet_packet_create(data.data(), data.size(), flags);
+    }
+    if (!p) return false;
+    if (enet_peer_send(m_peer, static_cast<enet_uint8>(channel), p) != 0)
+    {
+        enet_packet_destroy(p);
+        return false;
+    }
+    return true;
+}
+
+// Refused on this side (the server's key, the exchange): shown like a server's rejection.
+void ClientConnection::refuse(DisconnectReason reason, std::string message)
+{
+    BQ_LOG_WARN("net", "refusing the server: {} ({})", nameOf(reason), message);
+    m_reject = ServerReject{reason, std::move(message)};
+    m_lastReason = reason;
+    m_state = ConnectionState::Rejected;
+    if (m_peer)
+    {
+        enet_peer_disconnect(m_peer, static_cast<enet_uint32>(reason));
+        enet_host_flush(m_host);
+    }
+}
+
+void ClientConnection::handleKeyExchange(std::span<const u8> data)
+{
+    const auto type = peekType(data);
+    if (type == MessageType::ServerReject)
+    {
+        // Plain rejections come only before the exchange (a version mismatch). Anyone on the
+        // path could forge one, which is no worse than dropping our packets.
+        m_reject = decodeServerReject(data);
+        m_state = ConnectionState::Rejected;
+        if (m_reject)
+        {
+            m_lastReason = m_reject->reason;
+            BQ_LOG_WARN("net", "rejected by server: {} ({})", nameOf(m_reject->reason), m_reject->message);
+        }
+        return;
+    }
+    if (type != MessageType::ServerKeyExchange)
+    {
+        BQ_LOG_DEBUG("net", "ignoring {} byte message before the key exchange", data.size());
+        return;
+    }
+    const auto kx = decodeServerKeyExchange(data);
+    if (!kx)
+    {
+        refuse(DisconnectReason::BadMessage, "the server's key exchange is malformed");
+        return;
+    }
+    const auto transcript = crypto::exchangeTranscript(m_hello.protocolVersion, m_ephemeral.publicKey, kx->ephemeral, kx->identity);
+    if (!crypto::verify(kx->identity, kx->signature, transcript))
+    {
+        refuse(DisconnectReason::UntrustedServer, "the server's key exchange is not signed by its key");
+        return;
+    }
+    if (onCheckServerKey)
+        if (auto refusal = onCheckServerKey(kx->identity))
+        {
+            refuse(DisconnectReason::UntrustedServer, std::move(*refusal));
+            return;
+        }
+    const auto keys = crypto::deriveSessionKeys(m_ephemeral, kx->ephemeral, m_ephemeral.publicKey, kx->ephemeral, true);
+    crypto_wipe(m_ephemeral.secret.data(), m_ephemeral.secret.size());
+    if (!keys)
+    {
+        refuse(DisconnectReason::BadMessage, "bad key exchange");
+        return;
+    }
+    m_secure.start(*keys);
+    m_serverKey = kx->identity;
+    BQ_LOG_INFO("net", "session encrypted (server key {}), sent ClientHello", crypto::fingerprint(kx->identity));
+    sendRaw(Channel::Control, encode(m_hello), true);
+}
+
+void ClientConnection::handleReceive(std::span<const u8> raw, u8 channel)
+{
+    if (m_state == ConnectionState::Rejected) return;
+    if (!m_secure.ready())
+    {
+        handleKeyExchange(raw);
+        return;
+    }
+    Packet opened;
+    if (!m_secure.open(channel, raw, opened))
+    {
+        BQ_LOG_DEBUG("net", "dropped a packet that failed to open ({} bytes, channel {})", raw.size(), channel);
+        return;
+    }
+    const std::span<const u8> data = opened;
     auto type = peekType(data);
     if (type == MessageType::ServerWelcome)
     {
@@ -158,12 +271,7 @@ void ClientConnection::handleReceive(std::span<const u8> data, u8 channel)
 bool ClientConnection::send(Channel channel, const Packet& packet, bool reliable)
 {
     if (!m_peer || m_state != ConnectionState::Connected) return false;
-    ENetPacket* p = enet_packet_create(packet.data(), packet.size(), reliable ? ENET_PACKET_FLAG_RELIABLE : 0);
-    if (enet_peer_send(m_peer, static_cast<enet_uint8>(channel), p) != 0)
-    {
-        enet_packet_destroy(p);
-        return false;
-    }
+    if (!sendRaw(channel, packet, reliable)) return false;
     m_payloadSent += packet.size();
     return true;
 }

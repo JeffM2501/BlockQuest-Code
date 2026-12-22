@@ -100,11 +100,9 @@ There are no passwords. A name belongs to the first client key that used it.
   - a different key for a claimed name is refused with `NameTaken`;
   - a second connection for a character already in the world is refused with `AlreadyOnline`.
 - Names compare without case (`Keeper` and `KEEPER` are one account).
-- **This is not authentication:**
-  - the key travels unencrypted;
-  - anyone who copies the key file is that player.
-
-  A real login comes later.
+- **This is not authentication:** anyone who copies the key file is that player. Since protocol
+  v29 the key travels inside the encrypted session (ADR-0031), so it can't be read on the wire.
+  A real login through the Master Server comes in Stage 16 milestone 2.
 
 ## Region files (ADR-0024)
 

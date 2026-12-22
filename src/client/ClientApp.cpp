@@ -447,6 +447,26 @@ void ClientApp::connect()
         hello.debugSpawnX = std::stof(spawn->substr(0, spawn->find(','))) + 0.5f;
         hello.debugSpawnZ = std::stof(spawn->substr(spawn->find(',') + 1)) + 0.5f;
     }
+    // Stage 16 (ADR-0031): trust a server's key on first sight and refuse one that changed, like
+    // SSH. The list is cache/client/identity/known_servers.txt (--known-servers overrides).
+    const std::string hostPort = std::format("{}:{}", m_host, m_port);
+    const auto knownFile = m_cli.has("known-servers") ? std::filesystem::path(m_cli.getOr("known-servers", ""))
+                                                      : m_assets.paths.cacheRoot / "client" / "identity" / "known_servers.txt";
+    m_net.onCheckServerKey = [hostPort, knownFile](const net::crypto::Key& key) -> std::optional<std::string>
+    {
+        net::crypto::KnownServers known(knownFile);
+        switch (known.check(hostPort, key))
+        {
+            case net::crypto::KnownServers::Result::Known: return std::nullopt;
+            case net::crypto::KnownServers::Result::New:
+                BQ_LOG_INFO("net", "first connection to {}: remembered its key {}", hostPort, net::crypto::fingerprint(key));
+                return std::nullopt;
+            case net::crypto::KnownServers::Result::Changed: break;
+        }
+        return std::format("{}'s identity key changed (now {}). It may have been reinstalled, or someone may be "
+                           "pretending to be it. If you trust it, remove its line from {} and connect again.",
+            hostPort, net::crypto::fingerprint(key), knownFile.generic_string());
+    };
     m_net.connect(m_host, m_port, hello);
 }
 
