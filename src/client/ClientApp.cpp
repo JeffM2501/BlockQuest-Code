@@ -252,19 +252,37 @@ bool ClientApp::init()
         if (startScreen == "servers") m_flow = AppFlow::ServerSelect;
         else if (startScreen == "characters") m_flow = AppFlow::CharacterSelect;
         else m_flow = AppFlow::Login;
+        // Stage 16 milestone 5: still signed in from last time.
+        if (m_flow == AppFlow::Login && !m_startup.sessionToken.empty())
+        {
+            refreshServerList();
+            m_flow = AppFlow::ServerSelect;
+        }
         bindStartupUi();
+        // --sign-in PROVIDER (Dev, tests): start signing in at once (with --no-browser the page's
+        // address goes to the log instead of the browser).
+        if (const auto p = m_cli.get("sign-in"); p && !p->empty() && m_flow == AppFlow::Login) startBrowserLogin(*p);
         // Stage 16 milestone 4 (Dev, tests): --start-screen characters --connect host:port
         // --session-token T opens that server's character lobby without the login and server screens.
         if (const auto t = m_cli.get("session-token"); t && !t->empty() && startScreen == "characters")
         {
             m_startup.sessionToken = *t;
-            ServerEntry direct;
-            direct.id = std::format("{}:{}", m_host, m_port);
-            direct.name = std::format("Direct ({})", direct.id);
-            direct.host = m_host;
-            direct.port = m_port;
-            m_startup.servers = {direct};
-            selectStartupServer(0);
+            // The directory's entry when the Master Server lists it (its key is checked), else a
+            // direct one.
+            int index = -1;
+            for (size_t i = 0; i < m_startup.servers.size(); ++i)
+                if (m_startup.servers[i].host == m_host && m_startup.servers[i].port == m_port) index = static_cast<int>(i);
+            if (index < 0)
+            {
+                ServerEntry direct;
+                direct.id = std::format("{}:{}", m_host, m_port);
+                direct.name = std::format("Direct ({})", direct.id);
+                direct.host = m_host;
+                direct.port = m_port;
+                m_startup.servers = {direct};
+                index = 0;
+            }
+            selectStartupServer(index);
         }
     }
     else
@@ -468,10 +486,22 @@ void ClientApp::connect(bool autoCharacter)
     // Stage 16 (ADR-0031): trust a server's key on first sight and refuse one that changed, like
     // SSH. The list is cache/client/identity/known_servers.txt (--known-servers overrides).
     const std::string hostPort = std::format("{}:{}", m_host, m_port);
+    // Stage 16 milestone 5: a server the Master Server lists must have the key listed with it.
+    std::string listedKey;
+    for (const auto& s : m_startup.servers)
+        if (s.host == m_host && s.port == m_port && !s.publicKey.empty()) listedKey = s.publicKey;
     const auto knownFile = m_cli.has("known-servers") ? std::filesystem::path(m_cli.getOr("known-servers", ""))
                                                       : m_assets.paths.cacheRoot / "client" / "identity" / "known_servers.txt";
-    m_net.onCheckServerKey = [hostPort, knownFile](const net::crypto::Key& key) -> std::optional<std::string>
+    m_net.onCheckServerKey = [hostPort, knownFile, listedKey](const net::crypto::Key& key) -> std::optional<std::string>
     {
+        if (!listedKey.empty())
+        {
+            if (net::crypto::keyToHex(key) == listedKey) return std::nullopt;
+            return std::format("{} isn't the server the directory lists: its identity key is {}, the listed one {}. "
+                               "Someone may be pretending to be it.",
+                hostPort, net::crypto::fingerprint(key),
+                net::crypto::keyFromHex(listedKey) ? net::crypto::fingerprint(*net::crypto::keyFromHex(listedKey)) : listedKey);
+        }
         net::crypto::KnownServers known(knownFile);
         switch (known.check(hostPort, key))
         {

@@ -127,6 +127,22 @@ players by their Master Server account instead of key files.
   [the character lobby](#the-character-lobby).
 - **Key mode** (`--auth key`, LAN and Dev) is unchanged, but a key file can't take a name a Master
   Server player owns. Moving an old key-file character to an account comes in milestone 7.
+- **Signing in from the game** (milestone 5): the login screen shows a button for each provider
+  `GET /auth/providers` lists (Google, GitHub, Discord; `dev` on development Master Servers). A
+  button calls `POST /auth/login/start`, opens the page it returns in the browser and polls
+  `POST /auth/login/poll` every 2 s off the frame loop, for up to 5 minutes (Cancel stops it). The
+  poll key never goes to the browser. See `master_server/README.md` for the endpoints and the
+  provider setup.
+- **The session is kept** in `cache/client/identity/session.json` (token, player id, name, expiry,
+  and which Master Server) for its 30 days, so the next start goes straight to the server list.
+  Sign Out revokes it (`POST /auth/logout`) and deletes the file; a server answering `AuthFailed`
+  or `TokenExpired` does the same and sends the player back to the login screen with the reason.
+- **Listed servers carry their identity key** (`public_key` on register, `publicKey` in
+  `GET /servers`). The client refuses a listed server whose key isn't the listed one
+  (`UntrustedServer`), before it sends the token; a server the directory lists without a key falls
+  back to the known-servers check (ADR-0031).
+- **Dev options:** `--sign-in PROVIDER` starts signing in at launch; `--no-browser` writes the sign-in
+  page's address to the log instead of opening it, so a test can finish it with an HTTP request.
 
 ## The character lobby
 

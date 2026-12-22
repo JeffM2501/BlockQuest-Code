@@ -983,6 +983,11 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_startup.charStatus.clear();
             m_startup.charError = false;
             m_startup.creating = name == "character_create";
+            if (name == "login") // Stage 16 milestone 5: a Master Server with three providers
+            {
+                m_startup.masterUrl = "https://master.example";
+                m_startup.providers = {"google", "github", "discord"};
+            }
             m_startup.createName = "Mira";
             m_startup.createClass = m_content.combat.starters().empty() ? std::string() : m_content.combat.starters().front()->id;
             if (!m_content.appearance.empty()) m_startup.createLook = m_content.appearance.randomLook("humanoid", 7);

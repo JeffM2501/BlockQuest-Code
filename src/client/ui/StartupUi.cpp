@@ -12,9 +12,13 @@
 
 #include <nlohmann/json.hpp>
 
+#include <SDL3/SDL.h>
+
 #include <algorithm>
 #include <cctype>
 #include <charconv>
+#include <chrono>
+#include <ctime>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -38,6 +42,30 @@ std::filesystem::path charactersFile(const std::filesystem::path& cacheRoot)
 std::filesystem::path serversFile(const std::filesystem::path& cacheRoot)
 {
     return cacheRoot / "client" / "servers.json";
+}
+
+// Stage 16 milestone 5: the Master Server session, kept for its 30 days so the next start skips
+// the login. Logging out deletes it.
+std::filesystem::path sessionFile(const std::filesystem::path& cacheRoot)
+{
+    return cacheRoot / "client" / "identity" / "session.json";
+}
+
+const char* providerLabel(const std::string& provider)
+{
+    if (provider == "google") return "Sign in with Google";
+    if (provider == "github") return "Sign in with GitHub";
+    if (provider == "discord") return "Sign in with Discord";
+    if (provider == "dev") return "Sign in (development)";
+    return "Sign in";
+}
+
+std::string providerName(const std::string& provider)
+{
+    if (provider == "google") return "Google";
+    if (provider == "github") return "GitHub";
+    if (provider == "discord") return "Discord";
+    return "the Master Server";
 }
 
 std::string trim(std::string s)
@@ -208,6 +236,26 @@ void ClientApp::initStartupState()
 {
     loadStartupPrefs(m_assets.paths.cacheRoot, m_startup);
     if (auto u = m_cli.get("master-url"); u && !u->empty()) m_startup.masterUrl = *u;
+    if (!m_startup.masterUrl.empty())
+    {
+        m_startup.providers = net::fetchAuthProviders(m_startup.masterUrl);
+        if (m_startup.providers.empty())
+        {
+            m_startup.loginStatus = std::format("Couldn't reach the login service at {}.", m_startup.masterUrl);
+            m_startup.loginError = true;
+        }
+        // A session from last time, still good for a while.
+        if (std::ifstream f(sessionFile(m_assets.paths.cacheRoot)); f)
+        {
+            const auto j = nlohmann::json::parse(f, nullptr, false);
+            if (j.is_object() && j.value("master", std::string()) == m_startup.masterUrl &&
+                j.value("expiresAt", i64{0}) > static_cast<i64>(std::time(nullptr)) + 3600)
+            {
+                m_startup.sessionToken = j.value("token", std::string());
+                m_startup.accountId = j.value("displayName", std::string());
+            }
+        }
+    }
     if (m_startup.directHost.empty())
         m_startup.directHost = std::format("{}:{}", m_host, m_port);
     refreshServerList();
@@ -234,6 +282,7 @@ void ClientApp::refreshServerList()
                 s.status = r.status;
                 s.population = std::format("{} / {}", r.players, r.maxPlayers);
                 s.pingMs = -1;
+                s.publicKey = r.publicKey;
                 m_startup.servers.push_back(std::move(s));
             }
             m_startup.selectedServer = m_startup.servers.empty() ? -1 : 0;
@@ -288,32 +337,109 @@ void ClientApp::refreshServerList()
     m_startup.serverError = false;
 }
 
+// Stage 16 milestone 5: a provider's sign-in page in the browser; the game polls for the result.
+void ClientApp::startBrowserLogin(const std::string& provider)
+{
+    if (m_startup.browserLogin) return;
+    const auto start = net::masterLoginStart(m_startup.masterUrl, provider);
+    if (!start.ok)
+    {
+        m_startup.loginStatus = start.error;
+        m_startup.loginError = true;
+        return;
+    }
+    StartupState::BrowserLogin login;
+    login.provider = provider;
+    login.code = start.code;
+    login.pollKey = start.pollKey;
+    login.url = start.url;
+    login.every = start.pollSeconds;
+    login.nextPoll = m_frameTime + login.every;
+    login.until = m_frameTime + std::clamp<double>(static_cast<double>(start.expiresAt - static_cast<i64>(std::time(nullptr))), 30.0, 900.0);
+    m_startup.browserLogin = login;
+    // --no-browser (Dev, tests): the page's address in the log instead.
+    if (m_cli.has("no-browser")) BQ_LOG_INFO("client", "sign-in page: {}", start.url);
+    else if (!SDL_OpenURL(start.url.c_str())) BQ_LOG_WARN("client", "couldn't open the browser: {}", SDL_GetError());
+    m_startup.loginStatus = std::format("Finish signing in with {} in your browser. Waiting...", providerName(provider));
+    m_startup.loginError = false;
+}
+
+void ClientApp::pumpBrowserLogin()
+{
+    if (!m_startup.browserLogin) return;
+    auto& login = *m_startup.browserLogin;
+    if (m_startup.loginPoll.valid())
+    {
+        if (m_startup.loginPoll.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+        const net::MasterLoginPoll r = m_startup.loginPoll.get();
+        switch (r.state)
+        {
+            case net::MasterLoginState::Pending: login.nextPoll = m_frameTime + login.every; break;
+            case net::MasterLoginState::Done:
+                m_startup.browserLogin.reset();
+                finishSignIn(r.login);
+                return;
+            case net::MasterLoginState::Expired:
+                m_startup.browserLogin.reset();
+                m_startup.loginStatus = "The sign-in timed out. Try again.";
+                m_startup.loginError = true;
+                return;
+            case net::MasterLoginState::Failed:
+            case net::MasterLoginState::Error:
+                m_startup.browserLogin.reset();
+                m_startup.loginStatus = r.login.error.empty() ? "Sign-in failed. Try again." : r.login.error;
+                m_startup.loginError = true;
+                return;
+        }
+    }
+    if (m_frameTime > login.until)
+    {
+        m_startup.browserLogin.reset();
+        m_startup.loginStatus = "The sign-in timed out. Try again.";
+        m_startup.loginError = true;
+        return;
+    }
+    if (m_frameTime >= login.nextPoll)
+        m_startup.loginPoll = std::async(std::launch::async, [url = m_startup.masterUrl, code = login.code, key = login.pollKey]
+        { return net::masterLoginPoll(url, code, key); });
+}
+
+void ClientApp::finishSignIn(const net::MasterLoginResult& login)
+{
+    m_startup.accountId = login.displayName;
+    m_startup.sessionToken = login.token;
+    m_startup.loginStatus.clear();
+    m_startup.loginError = false;
+    nlohmann::json j = {{"master", m_startup.masterUrl}, {"token", login.token}, {"playerId", login.playerId},
+        {"displayName", login.displayName}, {"expiresAt", login.expiresAt}};
+    const auto path = sessionFile(m_assets.paths.cacheRoot);
+    std::error_code ec;
+    std::filesystem::create_directories(path.parent_path(), ec);
+    std::ofstream(path) << j.dump(2);
+    BQ_LOG_INFO("client", "signed in as {}", login.displayName);
+    refreshServerList();
+    m_flow = AppFlow::ServerSelect;
+}
+
+// Log out: the Master Server revokes the session and this machine forgets it.
+void ClientApp::forgetSession()
+{
+    if (!m_startup.masterUrl.empty() && !m_startup.sessionToken.empty()) net::masterLogout(m_startup.masterUrl, m_startup.sessionToken);
+    std::error_code ec;
+    std::filesystem::remove(sessionFile(m_assets.paths.cacheRoot), ec);
+    m_startup.accountId.clear();
+    m_startup.sessionToken.clear();
+    m_startup.password.clear();
+}
+
+// Without a Master Server (key-mode servers): the account name is only a label.
 void ClientApp::submitStartupLogin()
 {
     if (!m_startup.masterUrl.empty())
     {
-        const std::string user = trim(m_startup.username);
-        if (user.empty())
-        {
-            m_startup.loginStatus = "Please enter an account name.";
-            m_startup.loginError = true;
-            return;
-        }
-        const auto res = net::masterDevLogin(m_startup.masterUrl, user, user);
-        if (!res.ok)
-        {
-            m_startup.loginStatus = res.error;
-            m_startup.loginError = true;
-            return;
-        }
-        m_startup.accountId = res.playerId;
-        m_startup.sessionToken = res.token;
-        m_startup.password.clear();
-        m_startup.loginStatus.clear();
-        m_startup.loginError = false;
-        saveStartupPrefs(m_assets.paths.cacheRoot, m_startup);
-        refreshServerList();
-        m_flow = AppFlow::ServerSelect;
+        m_startup.providers = net::fetchAuthProviders(m_startup.masterUrl); // Retry
+        m_startup.loginStatus = m_startup.providers.empty() ? std::format("Couldn't reach the login service at {}.", m_startup.masterUrl) : "";
+        m_startup.loginError = m_startup.providers.empty();
         return;
     }
 
@@ -387,6 +513,19 @@ void ClientApp::pumpLobby()
         // Lost while choosing (refused, timed out, the server went away).
         if (m_startup.lobbyWaiting || !m_startup.characters.empty())
         {
+            if (const auto& rej = m_net.rejection();
+                rej && (rej->reason == net::DisconnectReason::AuthFailed || rej->reason == net::DisconnectReason::TokenExpired))
+            {
+                // The session is no good (expired, revoked, banned): sign in again.
+                forgetSession();
+                m_startup.loginStatus = rej->message;
+                m_startup.loginError = true;
+                m_startup.lobbyWaiting = false;
+                m_startup.characters.clear();
+                m_startup.lobby = false;
+                m_flow = AppFlow::Login;
+                return;
+            }
             if (const auto& rej = m_net.rejection())
                 m_startup.charStatus = std::format("{} ({})", rej->message, net::nameOf(rej->reason));
             else if (m_startup.lobbyWaiting)
@@ -638,16 +777,19 @@ void ClientApp::bindStartupUi()
                 submitStartupLogin();
             };
         }
-        if (ui::Node* pass = r->find("login.pass"))
-        {
-            pass->edit.setText(m_startup.password);
-            pass->onChange = [this](const std::string& t) { m_startup.password = t; };
-            pass->onSubmit = [this](const std::string& t)
+        if (ui::Node* l = r->find("login.providers")) l->userText.clear();
+        if (ui::Node* b = r->find("login.cancel"))
+            b->onClick = [this]
             {
-                m_startup.password = t;
-                submitStartupLogin();
+                m_startup.browserLogin.reset();
+                m_startup.loginStatus.clear();
+                m_startup.loginError = false;
             };
-        }
+        if (ui::Node* b = r->find("login.reopen"))
+            b->onClick = [this]
+            {
+                if (m_startup.browserLogin) SDL_OpenURL(m_startup.browserLogin->url.c_str());
+            };
         if (ui::Node* rem = r->find("login.remember"))
         {
             rem->checked = m_startup.rememberAccount;
@@ -666,11 +808,7 @@ void ClientApp::bindStartupUi()
         if (ui::Node* b = r->find("servers.logout"))
             b->onClick = [this]
             {
-                if (!m_startup.masterUrl.empty() && !m_startup.sessionToken.empty())
-                    net::masterLogout(m_startup.masterUrl, m_startup.sessionToken);
-                m_startup.accountId.clear();
-                m_startup.sessionToken.clear();
-                m_startup.password.clear();
+                forgetSession();
                 m_flow = AppFlow::Login;
             };
         if (ui::Node* b = r->find("servers.back"))
@@ -816,6 +954,7 @@ void ClientApp::updateStartupUi()
 
     if (showLogin)
     {
+        pumpBrowserLogin();
         if (ui::Node* r = m_ui.screen("login"))
         {
             if (ui::Node* rem = r->find("login.remember")) rem->checked = m_startup.rememberAccount;
@@ -824,7 +963,35 @@ void ClientApp::updateStartupUi()
                 st->text = m_startup.loginStatus;
                 st->style = m_startup.loginError ? "bad" : "small";
             }
-            if (ui::Node* btn = r->find("login.submit")) btn->enabled = !trim(m_startup.username).empty();
+            const bool master = !m_startup.masterUrl.empty();
+            const bool waiting = m_startup.browserLogin.has_value();
+            if (ui::Node* sub = r->find("login.subtitle"))
+                sub->text = master ? "Sign in to play" : "Play on servers without sign-in";
+            if (ui::Node* local = r->find("login.local")) local->visible = !master;
+            if (ui::Node* list = r->find("login.providers"))
+            {
+                list->visible = master && !m_startup.providers.empty();
+                std::string key = waiting ? "waiting|" : "|";
+                for (const auto& p : m_startup.providers) key += p + ";";
+                if (uih::changed(*list, key))
+                    for (const auto& p : m_startup.providers)
+                    {
+                        auto b = uih::button(providerLabel(p), [this, p] { startBrowserLogin(p); });
+                        b->fillW = true;
+                        b->size.y = 36.0f;
+                        b->enabled = !waiting;
+                        list->add(std::move(b));
+                    }
+            }
+            if (ui::Node* b = r->find("login.cancel")) b->visible = waiting;
+            if (ui::Node* b = r->find("login.reopen")) b->visible = waiting;
+            if (ui::Node* btn = r->find("login.submit"))
+            {
+                // Without a Master Server: Play. With one it couldn't reach: Retry.
+                btn->visible = !waiting && (!master || m_startup.providers.empty());
+                btn->text = master ? "Retry" : "Play";
+                btn->enabled = master || !trim(m_startup.username).empty();
+            }
         }
     }
 

@@ -46,8 +46,24 @@ When you run `add`, the raw `BQ_SERVER_SECRET=...` is printed **once** (only its
 
 A game server run with `--master-url` (and `--auth master`, its default then) holds each player's hello until `POST /auth/validate` answers. A refused token comes back as `{"valid": false, "reason": ...}` with `expired`, `banned` or `invalid`, so the player is told which (see `code/docs/PERSISTENCE.md`, Master Server logins).
 
-## Enabling Google & GitHub OAuth
+Registration (`POST /servers/register`) may carry the game server's identity key as `public_key` (64 lowercase hex digits); `GET /servers` lists it as `publicKey`, and the game refuses a listed server whose key doesn't match (`code/docs/PERSISTENCE.md`, Master Server logins).
 
-1. Add your `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and/or `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` to `.env`.
-2. Set `BASE_URL=https://auth.yourdomain.com` and `ALLOW_DEV_LOGIN=false` on your Linux VPS.
-3. Restart the service — `GET /auth/providers` will automatically list the enabled providers.
+## Signing In from the Game
+
+The game signs players in with a login code, so it never handles a provider password and needs no local port:
+
+1. `POST /auth/login/start` with `{"provider": "github"}` returns `{code, pollKey, url, expiresAt, pollSeconds}`. A provider that isn't enabled gets 404.
+2. The game opens `url` (`BASE_URL/auth/{provider}/start?login=CODE`) in the browser. That page sends the player on to the provider; the provider comes back to `BASE_URL/auth/{provider}/callback`, and the page says the player can return to the game.
+3. The game sends `POST /auth/login/poll` with `{code, pollKey}` every `pollSeconds` (2). It answers `pending`, `expired`, `failed` (with `error`, such as a ban) or `done` (with `token`, `playerId`, `displayName`, `expiresAt`). A finished result is handed over once, then forgotten. A wrong poll key or an unknown code gets 404.
+
+A code lasts `LOGIN_CODE_TTL_SECONDS` (300); a session lasts `SESSION_TTL_DAYS` (30). With `ALLOW_DEV_LOGIN=true`, the `dev` provider's page is a form asking for a name: handy for local testing, never for a public server.
+
+## Enabling Google, GitHub & Discord
+
+1. Make an OAuth app with each provider, with the redirect (callback) URL `BASE_URL/auth/{provider}/callback`:
+   - Google: Cloud Console, Credentials, OAuth 2.0 Client ID (web application).
+   - GitHub: Settings, Developer Settings, OAuth Apps.
+   - Discord: Developer Portal, Applications, OAuth2 (scope `identify`).
+2. Put each app's ID and secret in `.env`: `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET`, `DISCORD_CLIENT_ID` / `DISCORD_CLIENT_SECRET`.
+3. Set `BASE_URL=https://auth.yourdomain.com` (exactly what the providers have) and `ALLOW_DEV_LOGIN=false` on your Linux VPS.
+4. Restart the service: `GET /auth/providers` lists the enabled providers, and the game shows a button for each.

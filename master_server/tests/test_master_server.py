@@ -43,25 +43,108 @@ def test_dev_login_disabled_in_production_mode(tmp_path: Path) -> None:
     assert resp.status_code == 404
 
 
-def test_dev_loopback_redirect(tmp_path: Path) -> None:
-    client, db = make_test_client(tmp_path, allow_dev_login=True)
-    resp = client.get(
-        "/auth/dev/start?port=54321&state=mystate123&dev_user=u1&dev_name=Hero",
-        follow_redirects=False,
-    )
-    assert resp.status_code == 302
-    parsed = urlparse(resp.headers["location"])
-    assert parsed.scheme == "http"
-    assert parsed.hostname == "127.0.0.1"
-    assert parsed.port == 54321
-    assert parsed.path == "/callback"
-    qs = parse_qs(parsed.query)
-    assert qs["state"] == ["mystate123"]
-    assert len(qs["token"][0]) == 64
+def start_login(client: TestClient, provider: str = "dev") -> dict:
+    resp = client.post("/auth/login/start", json={"provider": provider})
+    assert resp.status_code == 200
+    return resp.json()
 
-    session = db.validate_session(qs["token"][0])
+
+def poll(client: TestClient, code: str, poll_key: str):
+    return client.post("/auth/login/poll", json={"code": code, "pollKey": poll_key})
+
+
+def test_login_code_sign_in(tmp_path: Path) -> None:
+    """Stage 16 milestone 5: the game starts a login, the browser signs in, the game polls."""
+    client, db = make_test_client(tmp_path)
+    login = start_login(client)
+    assert login["pollSeconds"] == 2
+    url = urlparse(login["url"])
+    assert url.path == "/auth/dev/start"
+    assert parse_qs(url.query) == {"login": [login["code"]]}
+    assert login["pollKey"] not in login["url"]  # the browser never sees the poll key
+
+    # Waiting for the browser.
+    assert poll(client, login["code"], login["pollKey"]).json() == {"status": "pending"}
+    # The poll key is needed: the code alone (it's in the browser's address bar) gets nothing.
+    assert poll(client, login["code"], "x" * 40).status_code == 404
+
+    # The dev provider asks for a name, then signs in.
+    form = client.get(f"/auth/dev/start?login={login['code']}")
+    assert form.status_code == 200
+    assert "<form" in form.text
+    done_page = client.get(f"/auth/dev/start?login={login['code']}&dev_user=u1&dev_name=Hero")
+    assert done_page.status_code == 200
+    assert "Hero" in done_page.text
+
+    result = poll(client, login["code"], login["pollKey"]).json()
+    assert result["status"] == "done"
+    assert result["displayName"] == "Hero"
+    session = db.validate_session(result["token"])
     assert session is not None
-    assert session["display_name"] == "Hero"
+    assert session["player_id"] == result["playerId"]
+    # Handed over once.
+    assert poll(client, login["code"], login["pollKey"]).status_code == 404
+    # The browser page can't be used again.
+    assert client.get(f"/auth/dev/start?login={login['code']}&dev_user=u2").status_code == 400
+
+
+def test_login_code_refusals(tmp_path: Path) -> None:
+    client, db = make_test_client(tmp_path)
+    # Providers that aren't set up.
+    assert client.post("/auth/login/start", json={"provider": "google"}).status_code == 404
+    assert client.post("/auth/login/start", json={"provider": "discord"}).status_code == 404
+
+    # Expired.
+    login = start_login(client)
+    with db.connect() as conn:
+        conn.execute("UPDATE login_codes SET expires_at = ?", (now_unix() - 1,))
+    assert client.get(f"/auth/dev/start?login={login['code']}&dev_user=u1").status_code == 400
+    assert poll(client, login["code"], login["pollKey"]).json() == {"status": "expired"}
+
+    # Banned.
+    banned = db.find_or_create_player("dev", "badguy", "Bad Guy")
+    with db.connect() as conn:
+        conn.execute("UPDATE players SET banned = 1 WHERE player_id = ?", (banned["player_id"],))
+    login = start_login(client)
+    assert client.get(f"/auth/dev/start?login={login['code']}&dev_user=badguy").status_code == 403
+    result = poll(client, login["code"], login["pollKey"]).json()
+    assert result["status"] == "failed"
+    assert "can't sign in" in result["error"]
+
+    # A provider callback with a state nobody started.
+    assert client.get("/auth/github/callback?code=abc&state=nope").status_code == 404  # not enabled here
+
+
+def test_discord_is_a_provider_when_configured(tmp_path: Path) -> None:
+    db = Database(str(tmp_path / "d.db"))
+    settings = Settings(
+        base_url="http://127.0.0.1:8080",
+        db_path=str(tmp_path / "d.db"),
+        session_ttl_days=30,
+        heartbeat_timeout_seconds=90,
+        default_max_characters=4,
+        allow_dev_login=False,
+        google_client_id="",
+        google_client_secret="",
+        github_client_id="",
+        github_client_secret="",
+        discord_client_id="123",
+        discord_client_secret="shh",
+    )
+    client = TestClient(create_app(settings=settings, db=db))
+    assert client.get("/auth/providers").json() == {"providers": ["discord"]}
+    login = start_login(client, "discord")
+    resp = client.get(f"/auth/discord/start?login={login['code']}", follow_redirects=False)
+    assert resp.status_code == 302
+    target = urlparse(resp.headers["location"])
+    assert target.hostname == "discord.com"
+    qs = parse_qs(target.query)
+    assert qs["client_id"] == ["123"]
+    assert qs["scope"] == ["identify"]
+    assert qs["redirect_uri"] == ["http://127.0.0.1:8080/auth/discord/callback"]
+    # The state is good once, and names this login.
+    assert db.consume_oauth_login(qs["state"][0], "discord") == login["code"]
+    assert db.consume_oauth_login(qs["state"][0], "discord") is None
 
 
 def test_server_registration_and_token_validation(tmp_path: Path) -> None:
@@ -84,6 +167,7 @@ def test_server_registration_and_token_validation(tmp_path: Path) -> None:
             "region": "US-West",
             "max_players": 64,
             "online_players": 3,
+            "public_key": "ab" * 32,
         },
     )
     assert reg.status_code == 200
@@ -94,6 +178,9 @@ def test_server_registration_and_token_validation(tmp_path: Path) -> None:
     assert servers[0]["id"] == "srv_local"
     assert servers[0]["players"] == 3
     assert servers[0]["maxCharacters"] == 4
+    assert servers[0]["publicKey"] == "ab" * 32  # Stage 16 milestone 5
+    bad_key = client.post("/servers/register", headers=headers, json={"name": "X", "host": "h", "public_key": "zz"})
+    assert bad_key.status_code == 422
 
     # Heartbeat updates player count
     hb = client.post("/servers/heartbeat", headers=headers, json={"online_players": 12})

@@ -346,6 +346,11 @@ private:
     void initStartupState();
     void refreshServerList();
     void submitStartupLogin();
+    // Stage 16 milestone 5: sign in with a provider in the browser, polled from the frame loop.
+    void startBrowserLogin(const std::string& provider);
+    void pumpBrowserLogin();
+    void finishSignIn(const net::MasterLoginResult& login);
+    void forgetSession();
     void selectStartupServer(int index);
     void refreshCharacterList();
     void createStartupCharacter();

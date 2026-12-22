@@ -26,6 +26,7 @@ struct MasterServerConfig
     std::string region = "Local";
     u32 maxPlayers = 128;
     u32 maxCharacters = 4;         // configurable character slots per player on this server
+    std::string publicKey;         // Stage 16: the identity key's 64 hex digits, listed for clients
     double heartbeatSeconds = 30.0;
 };
 
@@ -109,6 +110,7 @@ struct RemoteServerInfo
     u32 maxPlayers = 128;
     u32 maxCharacters = 4;
     std::string status = "Online";
+    std::string publicKey; // Stage 16: its identity key (64 hex digits; "" = not listed)
 };
 
 struct MasterLoginResult
@@ -137,6 +139,37 @@ MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClie
 // Calls POST /auth/dev/login (only succeeds when Master Server has ALLOW_DEV_LOGIN=true).
 MasterLoginResult masterDevLogin(
     std::string_view masterUrl, std::string_view userId, std::string_view displayName, MasterClient::HttpFn http = httpRequest);
+
+// Stage 16 milestone 5: signing in from the game. Start a login with a provider ("google",
+// "github", "discord", or "dev" on development Master Servers), open `url` in the browser, and
+// poll with the code and poll key every `pollSeconds` until it's done, failed or expired.
+struct MasterLoginStart
+{
+    bool ok = false;
+    std::string code;
+    std::string pollKey; // only this game knows it: the browser sees the code alone
+    std::string url;
+    i64 expiresAt = 0;
+    int pollSeconds = 2;
+    std::string error;
+};
+MasterLoginStart masterLoginStart(std::string_view masterUrl, std::string_view provider, MasterClient::HttpFn http = httpRequest);
+
+enum class MasterLoginState : u8
+{
+    Pending,
+    Done,
+    Failed,  // refused (a ban, the provider said no): `login.error` says why
+    Expired, // nobody signed in in time
+    Error,   // the Master Server couldn't be asked, or didn't know the code
+};
+struct MasterLoginPoll
+{
+    MasterLoginState state = MasterLoginState::Error;
+    MasterLoginResult login; // Done: the session; Failed and Error: login.error
+};
+MasterLoginPoll masterLoginPoll(std::string_view masterUrl, std::string_view code, std::string_view pollKey,
+    MasterClient::HttpFn http = httpRequest);
 
 // Calls POST /auth/logout to revoke a session token on the Master Server.
 bool masterLogout(std::string_view masterUrl, std::string_view token, MasterClient::HttpFn http = httpRequest);

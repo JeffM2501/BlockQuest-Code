@@ -201,3 +201,110 @@ TEST_CASE("MasterClient API: fetchProviders, fetchServers, devLogin, logout")
 
     CHECK(masterLogout("http://127.0.0.1:8080", login.token, fakeHttp));
 }
+
+TEST_CASE("MasterClient API: signing in with a login code, and the listed server key")
+{
+    // Stage 16 milestone 5: start, then poll until the browser sign-in is done.
+    int polls = 0;
+    std::string lastBody;
+    auto fakeHttp = [&](const HttpRequest& req) -> HttpResponse
+    {
+        HttpResponse res;
+        res.transportOk = true;
+        res.statusCode = 200;
+        lastBody = req.body;
+        if (req.url == "http://m.test/auth/login/start")
+        {
+            const json j = json::parse(req.body);
+            if (j.value("provider", "") != "github")
+            {
+                res.statusCode = 404;
+                return res;
+            }
+            res.body = R"({"code":"c0de1234","pollKey":"secretpollkey_abcdefgh","url":"http://m.test/auth/github/start?login=c0de1234","expiresAt":4102444800,"pollSeconds":2})";
+            return res;
+        }
+        if (req.url == "http://m.test/auth/login/poll")
+        {
+            const json j = json::parse(req.body);
+            if (j.value("code", "") != "c0de1234" || j.value("pollKey", "") != "secretpollkey_abcdefgh")
+            {
+                res.statusCode = 404;
+                return res;
+            }
+            ++polls;
+            res.body = polls < 3 ? R"({"status":"pending"})" :
+                                   R"({"status":"done","token":"tok_1","playerId":"p_1","displayName":"Hero","expiresAt":4102444800})";
+            return res;
+        }
+        if (req.url == "http://m.test/servers")
+        {
+            res.body = R"({"servers":[{"id":"s","name":"S","host":"h","port":1,"publicKey":")" + std::string(64, 'a') + R"("}]})";
+            return res;
+        }
+        res.statusCode = 404;
+        return res;
+    };
+
+    const auto none = masterLoginStart("http://m.test", "google", fakeHttp);
+    CHECK_FALSE(none.ok);
+    CHECK(none.error.find("isn't available") != std::string::npos);
+
+    const auto start = masterLoginStart("http://m.test/", "github", fakeHttp);
+    REQUIRE(start.ok);
+    CHECK(start.url == "http://m.test/auth/github/start?login=c0de1234");
+    CHECK(start.url.find(start.pollKey) == std::string::npos);
+    CHECK(start.pollSeconds == 2);
+
+    MasterLoginPoll r;
+    for (int i = 0; i < 5; ++i)
+    {
+        r = masterLoginPoll("http://m.test", start.code, start.pollKey, fakeHttp);
+        if (r.state != MasterLoginState::Pending) break;
+    }
+    REQUIRE(r.state == MasterLoginState::Done);
+    CHECK(polls == 3);
+    CHECK(r.login.token == "tok_1");
+    CHECK(r.login.displayName == "Hero");
+
+    const auto wrong = masterLoginPoll("http://m.test", start.code, "not_the_key_at_all", fakeHttp);
+    CHECK(wrong.state == MasterLoginState::Error);
+    CHECK_FALSE(wrong.login.error.empty());
+
+    const auto list = fetchMasterServers("http://m.test", fakeHttp);
+    REQUIRE(list.ok);
+    REQUIRE(list.servers.size() == 1);
+    CHECK(list.servers[0].publicKey == std::string(64, 'a'));
+}
+
+TEST_CASE("MasterClient: registering sends the server's identity key")
+{
+    std::mutex mu;
+    std::string registerBody;
+    auto fakeHttp = [&](const HttpRequest& req) -> HttpResponse
+    {
+        HttpResponse res;
+        res.transportOk = true;
+        res.statusCode = 200;
+        res.body = "{}";
+        if (req.url.ends_with("/servers/register"))
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            registerBody = req.body;
+            res.body = R"({"ok":true,"serverId":"srv_k","maxCharacters":4})";
+        }
+        return res;
+    };
+    MasterServerConfig cfg;
+    cfg.url = "http://m.test";
+    cfg.serverSecret = "s";
+    cfg.publicKey = std::string(64, 'b');
+    cfg.heartbeatSeconds = 300.0;
+    MasterClient client(cfg, fakeHttp);
+    client.start(1);
+    for (int i = 0; i < 200 && client.serverId().empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    client.shutdown();
+    std::lock_guard<std::mutex> lock(mu);
+    REQUIRE_FALSE(registerBody.empty());
+    CHECK(json::parse(registerBody).value("public_key", "") == std::string(64, 'b'));
+}

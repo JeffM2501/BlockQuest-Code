@@ -34,14 +34,31 @@ CREATE TABLE IF NOT EXISTS sessions (
     expires_at INTEGER NOT NULL
 );
 
-CREATE TABLE IF NOT EXISTS oauth_states (
-    oauth_state   TEXT PRIMARY KEY,
-    provider      TEXT NOT NULL,
-    client_port   INTEGER NOT NULL,
-    client_state  TEXT NOT NULL,
-    created_at    INTEGER NOT NULL,
-    expires_at    INTEGER NOT NULL
+-- A game client's sign-in: it starts one, the player signs in in a browser, and the client
+-- polls with its poll key until the session token is there (then the row goes).
+CREATE TABLE IF NOT EXISTS login_codes (
+    code             TEXT PRIMARY KEY,
+    poll_hash        TEXT NOT NULL,
+    provider         TEXT NOT NULL,
+    created_at       INTEGER NOT NULL,
+    expires_at       INTEGER NOT NULL,
+    status           TEXT NOT NULL DEFAULT 'pending',  -- pending, done, failed
+    token            TEXT,
+    player_id        TEXT,
+    display_name     TEXT,
+    token_expires_at INTEGER,
+    error            TEXT
 );
+
+-- A provider round trip in flight (the OAuth state), for one login code.
+CREATE TABLE IF NOT EXISTS oauth_logins (
+    oauth_state TEXT PRIMARY KEY,
+    provider    TEXT NOT NULL,
+    login_code  TEXT NOT NULL,
+    expires_at  INTEGER NOT NULL
+);
+
+DROP TABLE IF EXISTS oauth_states;
 
 CREATE TABLE IF NOT EXISTS server_keys (
     server_id   TEXT PRIMARY KEY,
@@ -60,7 +77,8 @@ CREATE TABLE IF NOT EXISTS servers (
     max_players    INTEGER NOT NULL DEFAULT 128,
     online_players INTEGER NOT NULL DEFAULT 0,
     max_characters INTEGER NOT NULL DEFAULT 4,
-    last_heartbeat INTEGER NOT NULL
+    last_heartbeat INTEGER NOT NULL,
+    public_key     TEXT NOT NULL DEFAULT ''
 );
 """
 
@@ -97,6 +115,10 @@ class Database:
     def init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
+            # Older files: the servers' identity keys (Stage 16 milestone 5).
+            columns = {r["name"] for r in conn.execute("PRAGMA table_info(servers)").fetchall()}
+            if "public_key" not in columns:
+                conn.execute("ALTER TABLE servers ADD COLUMN public_key TEXT NOT NULL DEFAULT ''")
 
     # ---- Players & OAuth Identities ----
 
@@ -218,48 +240,108 @@ class Database:
             )
             return cur.rowcount > 0
 
-    # ---- Pending OAuth States ----
+    # ---- Client Sign-ins (login codes) ----
 
-    def create_oauth_state(
-        self,
-        provider: str,
-        client_port: int,
-        client_state: str,
-        ttl_seconds: int = 300,
-    ) -> str:
+    def start_login(self, provider: str, ttl_seconds: int) -> tuple[str, str, int]:
+        """A new login code and the poll key only its client knows: (code, poll_key, expires_at)."""
         ts = now_unix()
-        oauth_state = secrets.token_urlsafe(24)
+        code = secrets.token_urlsafe(16)
+        poll_key = secrets.token_urlsafe(32)
         with self.connect() as conn:
-            conn.execute("DELETE FROM oauth_states WHERE expires_at <= ?", (ts,))
+            conn.execute("DELETE FROM login_codes WHERE expires_at <= ?", (ts,))
+            conn.execute("DELETE FROM oauth_logins WHERE expires_at <= ?", (ts,))
             conn.execute(
                 """
-                INSERT INTO oauth_states (oauth_state, provider, client_port, client_state, created_at, expires_at)
-                VALUES (?, ?, ?, ?, ?, ?)
+                INSERT INTO login_codes (code, poll_hash, provider, created_at, expires_at)
+                VALUES (?, ?, ?, ?, ?)
                 """,
-                (oauth_state, provider, client_port, client_state, ts, ts + ttl_seconds),
+                (code, hash_secret(poll_key), provider, ts, ts + ttl_seconds),
+            )
+        return code, poll_key, ts + ttl_seconds
+
+    def pending_login(self, code: str, provider: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT expires_at FROM login_codes WHERE code = ? AND provider = ? AND status = 'pending'",
+                (code, provider),
+            ).fetchone()
+            return bool(row) and row["expires_at"] > now_unix()
+
+    def finish_login(self, code: str, player: dict[str, Any], ttl_days: int) -> bool:
+        """Signed in: a session for the player, kept on the code until the client polls."""
+        if not self.pending_login_any(code):
+            return False
+        token, expires_at = self.create_session(player["player_id"], ttl_days)
+        with self.connect() as conn:
+            conn.execute(
+                """
+                UPDATE login_codes
+                SET status = 'done', token = ?, player_id = ?, display_name = ?, token_expires_at = ?
+                WHERE code = ? AND status = 'pending'
+                """,
+                (token, player["player_id"], player["display_name"], expires_at, code),
+            )
+        return True
+
+    def fail_login(self, code: str, error: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "UPDATE login_codes SET status = 'failed', error = ? WHERE code = ? AND status = 'pending'",
+                (error[:200], code),
+            )
+
+    def pending_login_any(self, code: str) -> bool:
+        with self.connect() as conn:
+            row = conn.execute(
+                "SELECT expires_at FROM login_codes WHERE code = ? AND status = 'pending'", (code,)
+            ).fetchone()
+            return bool(row) and row["expires_at"] > now_unix()
+
+    def poll_login(self, code: str, poll_key: str) -> dict[str, Any] | None:
+        """None for an unknown code or the wrong key. A finished or failed sign-in is handed over
+        once, then forgotten."""
+        ts = now_unix()
+        with self.connect() as conn:
+            row = conn.execute("SELECT * FROM login_codes WHERE code = ?", (code,)).fetchone()
+            if not row or not secrets.compare_digest(row["poll_hash"], hash_secret(poll_key)):
+                return None
+            if row["status"] == "done":
+                conn.execute("DELETE FROM login_codes WHERE code = ?", (code,))
+                return {
+                    "status": "done",
+                    "token": row["token"],
+                    "playerId": row["player_id"],
+                    "displayName": row["display_name"],
+                    "expiresAt": row["token_expires_at"],
+                }
+            if row["status"] == "failed":
+                conn.execute("DELETE FROM login_codes WHERE code = ?", (code,))
+                return {"status": "failed", "error": row["error"] or "Sign-in failed"}
+            if row["expires_at"] <= ts:
+                conn.execute("DELETE FROM login_codes WHERE code = ?", (code,))
+                return {"status": "expired"}
+            return {"status": "pending"}
+
+    def create_oauth_login(self, provider: str, login_code: str, ttl_seconds: int = 300) -> str:
+        oauth_state = secrets.token_urlsafe(24)
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT INTO oauth_logins (oauth_state, provider, login_code, expires_at) VALUES (?, ?, ?, ?)",
+                (oauth_state, provider, login_code, now_unix() + ttl_seconds),
             )
         return oauth_state
 
-    def consume_oauth_state(self, oauth_state: str, provider: str) -> dict[str, Any] | None:
-        ts = now_unix()
+    def consume_oauth_login(self, oauth_state: str, provider: str) -> str | None:
+        """The login code a provider's callback belongs to (once), or None."""
         with self.connect() as conn:
             row = conn.execute(
-                """
-                SELECT oauth_state, provider, client_port, client_state, expires_at
-                FROM oauth_states
-                WHERE oauth_state = ? AND provider = ?
-                """,
+                "SELECT login_code, expires_at FROM oauth_logins WHERE oauth_state = ? AND provider = ?",
                 (oauth_state, provider),
             ).fetchone()
             if not row:
                 return None
-            conn.execute("DELETE FROM oauth_states WHERE oauth_state = ?", (oauth_state,))
-            if row["expires_at"] <= ts:
-                return None
-            return {
-                "client_port": row["client_port"],
-                "client_state": row["client_state"],
-            }
+            conn.execute("DELETE FROM oauth_logins WHERE oauth_state = ?", (oauth_state,))
+            return row["login_code"] if row["expires_at"] > now_unix() else None
 
     # ---- Approved Server Keys ----
 
@@ -325,6 +407,7 @@ class Database:
         max_players: int,
         online_players: int,
         max_characters: int,
+        public_key: str = "",
     ) -> None:
         ts = now_unix()
         with self.connect() as conn:
@@ -332,9 +415,9 @@ class Database:
                 """
                 INSERT INTO servers (
                     server_id, name, host, port, region,
-                    max_players, online_players, max_characters, last_heartbeat
+                    max_players, online_players, max_characters, last_heartbeat, public_key
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(server_id) DO UPDATE SET
                     name = excluded.name,
                     host = excluded.host,
@@ -343,7 +426,8 @@ class Database:
                     max_players = excluded.max_players,
                     online_players = excluded.online_players,
                     max_characters = excluded.max_characters,
-                    last_heartbeat = excluded.last_heartbeat
+                    last_heartbeat = excluded.last_heartbeat,
+                    public_key = excluded.public_key
                 """,
                 (
                     server_id,
@@ -355,6 +439,7 @@ class Database:
                     online_players,
                     max_characters,
                     ts,
+                    public_key,
                 ),
             )
 
@@ -382,7 +467,8 @@ class Database:
             rows = conn.execute(
                 """
                 SELECT s.server_id, s.name, s.host, s.port, s.region,
-                       s.max_players, s.online_players, s.max_characters, s.last_heartbeat
+                       s.max_players, s.online_players, s.max_characters, s.last_heartbeat,
+                       s.public_key
                 FROM servers s
                 JOIN server_keys k ON k.server_id = s.server_id
                 WHERE k.revoked = 0 AND s.last_heartbeat >= ?
@@ -400,6 +486,7 @@ class Database:
                     "players": r["online_players"],
                     "maxPlayers": r["max_players"],
                     "maxCharacters": r["max_characters"],
+                    "publicKey": r["public_key"],
                     "status": "Online",
                 }
                 for r in rows

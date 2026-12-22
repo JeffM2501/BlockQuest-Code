@@ -1,4 +1,4 @@
-"""Minimal, readable OAuth 2.0 helpers for Google and GitHub."""
+"""Minimal, readable OAuth 2.0 helpers for Google, GitHub and Discord."""
 
 from __future__ import annotations
 
@@ -41,6 +41,16 @@ def build_authorize_url(provider: str, state: str, settings: Settings) -> str:
             "state": state,
         }
         return f"https://github.com/login/oauth/authorize?{urlencode(params)}"
+
+    if provider == "discord":
+        params = {
+            "client_id": settings.discord_client_id,
+            "redirect_uri": callback_url,
+            "response_type": "code",
+            "scope": "identify",
+            "state": state,
+        }
+        return f"https://discord.com/oauth2/authorize?{urlencode(params)}"
 
     raise ValueError(f"Unsupported OAuth provider: {provider}")
 
@@ -105,6 +115,32 @@ async def exchange_code_for_user(provider: str, code: str, settings: Settings) -
                 provider_user_id=str(data["id"]),
                 display_name=str(data.get("login") or data.get("name") or "Player"),
                 email=data.get("email"),
+            )
+
+        if provider == "discord":
+            token_resp = await client.post(
+                "https://discord.com/api/oauth2/token",
+                data={
+                    "client_id": settings.discord_client_id,
+                    "client_secret": settings.discord_client_secret,
+                    "grant_type": "authorization_code",
+                    "code": code,
+                    "redirect_uri": callback_url,
+                },
+            )
+            token_resp.raise_for_status()
+            access_token = token_resp.json()["access_token"]
+
+            user_resp = await client.get(
+                "https://discord.com/api/users/@me",
+                headers={"Authorization": f"Bearer {access_token}"},
+            )
+            user_resp.raise_for_status()
+            data = user_resp.json()
+            return OAuthUser(
+                provider="discord",
+                provider_user_id=str(data["id"]),
+                display_name=str(data.get("global_name") or data.get("username") or "Player"),
             )
 
     raise ValueError(f"Unsupported OAuth provider: {provider}")

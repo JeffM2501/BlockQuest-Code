@@ -158,6 +158,18 @@ bool ServerApp::init()
         mc.region = m_cli.getOr("region", "Local");
         mc.maxPlayers = gc.host.maxPlayers;
         mc.maxCharacters = gc.maxCharacters;
+        // Stage 16 milestone 5: listed with the server, so clients can check it's this one.
+        if (!gc.host.identity)
+        {
+            net::crypto::IdentityKey id;
+            if (!net::crypto::generateIdentity(id))
+            {
+                BQ_LOG_ERROR("server", "cannot make a server identity key");
+                return false;
+            }
+            gc.host.identity = id;
+        }
+        mc.publicKey = net::crypto::keyToHex(gc.host.identity->publicKey);
         mc.heartbeatSeconds = std::clamp(m_cli.getIntOr("heartbeat-seconds", 30), 5, 300);
 
         if (mc.serverSecret.empty())

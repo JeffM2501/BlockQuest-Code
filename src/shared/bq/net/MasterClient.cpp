@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <format>
 
 namespace bq::net
 {
@@ -92,6 +93,7 @@ bool MasterClient::registerNow()
         {"max_players", m_cfg.maxPlayers},
         {"online_players", m_onlinePlayers.load(std::memory_order_relaxed)},
         {"max_characters", m_cfg.maxCharacters},
+        {"public_key", m_cfg.publicKey},
     };
     HttpRequest req;
     req.method = "POST";
@@ -317,6 +319,7 @@ MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClie
                 info.maxPlayers = static_cast<u32>(std::max(1, item.value("maxPlayers", 128)));
                 info.maxCharacters = static_cast<u32>(std::clamp(item.value("maxCharacters", 4), 1, 32));
                 info.status = item.value("status", "Online");
+                info.publicKey = item.value("publicKey", "");
                 out.servers.push_back(std::move(info));
             }
         }
@@ -361,6 +364,91 @@ MasterLoginResult masterDevLogin(std::string_view masterUrl, std::string_view us
     catch (const std::exception& e)
     {
         out.error = std::string("Invalid login response JSON: ") + e.what();
+    }
+    return out;
+}
+
+MasterLoginStart masterLoginStart(std::string_view masterUrl, std::string_view provider, MasterClient::HttpFn http)
+{
+    MasterLoginStart out;
+    if (!http) http = httpRequest;
+    HttpRequest req;
+    req.method = "POST";
+    req.url = trimTrailingSlash(std::string(masterUrl)) + "/auth/login/start";
+    req.body = json{{"provider", std::string(provider)}}.dump();
+    const HttpResponse res = http(req);
+    if (!res.is2xx())
+    {
+        if (!res.error.empty())
+            out.error = "The login service couldn't be reached (" + res.error + ")";
+        else if (res.statusCode == 404)
+            out.error = std::format("Signing in with {} isn't available here.", provider);
+        else
+            out.error = std::format("The login service refused (HTTP {})", res.statusCode);
+        return out;
+    }
+    try
+    {
+        const json j = json::parse(res.body);
+        out.code = j.value("code", "");
+        out.pollKey = j.value("pollKey", "");
+        out.url = j.value("url", "");
+        out.expiresAt = j.value("expiresAt", i64{0});
+        out.pollSeconds = std::clamp(j.value("pollSeconds", 2), 1, 30);
+        out.ok = !out.code.empty() && !out.pollKey.empty() && (out.url.starts_with("https://") || out.url.starts_with("http://"));
+        if (!out.ok) out.error = "Incomplete login response from the Master Server";
+    }
+    catch (const std::exception& e)
+    {
+        out.error = std::string("Invalid login response JSON: ") + e.what();
+    }
+    return out;
+}
+
+MasterLoginPoll masterLoginPoll(std::string_view masterUrl, std::string_view code, std::string_view pollKey, MasterClient::HttpFn http)
+{
+    MasterLoginPoll out;
+    if (!http) http = httpRequest;
+    HttpRequest req;
+    req.method = "POST";
+    req.url = trimTrailingSlash(std::string(masterUrl)) + "/auth/login/poll";
+    req.body = json{{"code", std::string(code)}, {"pollKey", std::string(pollKey)}}.dump();
+    const HttpResponse res = http(req);
+    if (!res.is2xx())
+    {
+        if (res.statusCode == 404)
+            out.login.error = "The login service doesn't know this sign-in any more.";
+        else
+            out.login.error = res.error.empty() ? std::format("HTTP {}", res.statusCode) : res.error;
+        return out;
+    }
+    try
+    {
+        const json j = json::parse(res.body);
+        const std::string status = j.value("status", "");
+        if (status == "pending") out.state = MasterLoginState::Pending;
+        else if (status == "expired") out.state = MasterLoginState::Expired;
+        else if (status == "failed")
+        {
+            out.state = MasterLoginState::Failed;
+            out.login.error = j.value("error", "Sign-in failed");
+        }
+        else if (status == "done")
+        {
+            out.login.token = j.value("token", "");
+            out.login.playerId = j.value("playerId", "");
+            out.login.displayName = j.value("displayName", "");
+            out.login.expiresAt = j.value("expiresAt", i64{0});
+            out.login.ok = !out.login.token.empty() && !out.login.playerId.empty();
+            out.state = out.login.ok ? MasterLoginState::Done : MasterLoginState::Error;
+            if (!out.login.ok) out.login.error = "Incomplete login response from the Master Server";
+        }
+        else
+            out.login.error = "Unexpected login status '" + status + "'";
+    }
+    catch (const std::exception& e)
+    {
+        out.login.error = std::string("Invalid login response JSON: ") + e.what();
     }
     return out;
 }

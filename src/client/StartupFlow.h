@@ -4,8 +4,10 @@
 // roster services can plug in later without reworking the UI screens.
 #include "bq/core/Types.h"
 #include "bq/model/AppearanceCatalog.h"
+#include "bq/net/MasterClient.h"
 #include "bq/net/Protocol.h"
 
+#include <future>
 #include <optional>
 
 #include <string>
@@ -54,6 +56,7 @@ struct ServerEntry
     std::string status = "Unknown"; // "Online", "Offline", "Maintenance", "Unknown"
     std::string population = "—";
     int pingMs = -1; // -1 = not probed
+    std::string publicKey; // Stage 16: the identity key the directory lists (64 hex digits; "" = none)
 };
 
 struct CharacterSummary
@@ -82,6 +85,17 @@ struct StartupState
     std::string sessionToken;
     std::string loginStatus;
     bool loginError = false;
+    // Stage 16 milestone 5: signing in through the Master Server in the browser.
+    std::vector<std::string> providers; // what the Master Server offers ("google", "github", "discord", "dev")
+    struct BrowserLogin
+    {
+        std::string provider, code, pollKey, url;
+        double until = 0.0;    // stop waiting (frame time)
+        double nextPoll = 0.0; // frame time
+        double every = 2.0;
+    };
+    std::optional<BrowserLogin> browserLogin;
+    std::future<net::MasterLoginPoll> loginPoll; // the poll in flight
 
     // Server select
     std::vector<ServerEntry> servers;
