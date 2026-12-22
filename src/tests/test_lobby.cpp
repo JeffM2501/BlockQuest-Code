@@ -7,6 +7,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/net/ClientConnection.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/net/MasterClient.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/persist/Database.h"
@@ -397,4 +398,102 @@ TEST_CASE("Lobby: a name nobody has claimed (an imported character) goes to the 
     auto& bob = rig.signIn("tok_bob");
     CHECK(rig.ask(bob, net::encode(net::CharacterCreate{"Oldtimer"})).reason == net::DisconnectReason::NameTaken);
     rig.enter(alice, "Oldtimer");
+}
+
+TEST_CASE("Lobby: v32 messages carry the class, the look and each character's appearance")
+{
+    model::CharacterLook look;
+    look.hair = 77;
+    look.skinColor = 0x112233FFu;
+    net::EntityAppearance a;
+    a.id = 1;
+    a.look = look;
+    a.slots.push_back({2, 99, 1, {{5, 6}}});
+    const auto blob = net::encode(a);
+
+    const auto create = net::decodeCharacterCreate(net::encode(net::CharacterCreate{"Mira", "fighter", blob}));
+    REQUIRE(create);
+    CHECK(create->name == "Mira");
+    CHECK(create->cls == "fighter");
+    const auto back = net::decodeEntityAppearance(create->appearance);
+    REQUIRE(back);
+    REQUIRE(back->look);
+    CHECK(*back->look == look);
+
+    net::CharacterList list;
+    list.maxSlots = 4;
+    list.characters.push_back({"mira", "Mira", "fighter", 3, blob});
+    list.characters.push_back({"bolt", "Bolt", "", 1, {}});
+    const auto l = net::decodeCharacterList(net::encode(list));
+    REQUIRE(l);
+    REQUIRE(l->characters.size() == 2);
+    CHECK(l->characters[0].appearance == blob);
+    CHECK(l->characters[1].appearance.empty());
+    const auto worn = net::decodeEntityAppearance(l->characters[0].appearance);
+    REQUIRE(worn);
+    REQUIRE(worn->slots.size() == 1);
+    CHECK(worn->slots[0].gear == 99);
+}
+
+TEST_CASE("Lobby: a character made with a class and look starts with them, even after a restart")
+{
+    Rig rig;
+    REQUIRE_FALSE(rig.content->combat.starters().empty());
+    const std::string starter = rig.content->combat.starters().front()->id;
+    REQUIRE_FALSE(rig.content->appearance.empty());
+    const model::CharacterLook chosen = rig.content->appearance.randomLook("humanoid", 12345);
+    const model::CharacterLook expected = rig.content->appearance.sanitize(chosen);
+    net::EntityAppearance wear;
+    wear.id = 1;
+    wear.look = chosen;
+    const auto lookOf = [](const net::CharacterEntry& e) -> std::optional<model::CharacterLook>
+    {
+        const auto a = net::decodeEntityAppearance(e.appearance);
+        return a ? a->look : std::nullopt;
+    };
+
+    rig.startServer(3);
+    auto& alice = rig.signIn("tok_alice");
+    auto r = rig.ask(alice, net::encode(net::CharacterCreate{"Mira", "no_such_class", {}}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.reason == net::DisconnectReason::BadMessage);
+    r = rig.ask(alice, net::encode(net::CharacterCreate{"Mira", "fighter_path_that_is_not_a_starter", {}}));
+    CHECK_FALSE(r.ok);
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Mira", starter, net::encode(wear)})).ok);
+    const auto* mira = alice.entry("Mira");
+    REQUIRE(mira);
+    CHECK(mira->cls == starter); // what it will start as
+    CHECK(mira->level == 3);
+    REQUIRE(lookOf(*mira));
+    CHECK(*lookOf(*mira) == expected);
+
+    // The choice is kept across a restart, until the first entry.
+    rig.stopServer();
+    rig.startServer(3);
+    auto& back = rig.signIn("tok_alice");
+    mira = back.entry("Mira");
+    REQUIRE(mira);
+    CHECK(mira->cls == starter);
+    REQUIRE(lookOf(*mira));
+    CHECK(*lookOf(*mira) == expected);
+    rig.enter(back, "Mira");
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return rig.server->playerCount() == 1; }));
+    rig.leave(back);
+
+    // Played once: the saved character has them.
+    auto& later = rig.signIn("tok_alice");
+    mira = later.entry("Mira");
+    REQUIRE(mira);
+    CHECK(mira->cls == starter);
+    REQUIRE(lookOf(*mira));
+    CHECK(*lookOf(*mira) == expected);
+    rig.stopServer();
+    persist::Database db;
+    REQUIRE(db.open(rig.dir / "game.db"));
+    const auto rec = persist::store::loadCharacter(db, "mira");
+    REQUIRE(rec);
+    CHECK(rec->cls == starter);
+    CHECK_FALSE(rec->lookJson.empty());
+    CHECK(persist::store::meta(db, "start_choices").value_or("{}") == "{}");
 }

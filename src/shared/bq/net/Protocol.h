@@ -13,10 +13,11 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 31; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason)
+inline constexpr u32 kProtocolVersion = 32; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason); 32: class and look on create, each character's look and gear in the list
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
+inline constexpr size_t kMaxAppearanceBlob = 2048; // v32: an encoded EntityAppearance in the lobby messages
 
 // ENet channels.
 enum class Channel : u8
@@ -202,6 +203,9 @@ struct CharacterEntry
     std::string name; // display name
     std::string cls;  // class id (empty if not chosen yet)
     u16 level = 1;
+    // v32: an encoded EntityAppearance (ItemMessages.h; its id 1): the look and the gear worn,
+    // for the select screen to draw. Empty: none known.
+    std::vector<u8> appearance;
 };
 
 struct CharacterList
@@ -218,6 +222,10 @@ struct CharacterSelect
 struct CharacterCreate
 {
     std::string name;
+    std::string cls; // v32: a starter class's id ("" = choose in the world)
+    // v32: an encoded EntityAppearance (its id 1) carrying the chosen look (empty = a look from
+    // the name).
+    std::vector<u8> appearance;
 };
 
 struct CharacterDelete

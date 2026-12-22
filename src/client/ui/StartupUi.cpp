@@ -1,9 +1,12 @@
-// Startup menus: Login -> Server Select -> Character Select (assets/ui/screens/{login,server_select,character_select}.json).
-// Uses local stub adapters behind each screen so real auth, realm discovery, and character roster RPCs
-// can plug in later without changing the UI layer.
+// Startup menus: Login -> Server Select -> Character Select -> Create Character
+// (assets/ui/screens/{login,server_select,character_select,character_create}.json).
+// Signed in through the Master Server, the character list is the server's character lobby (Stage 16
+// milestone 4, docs/PERSISTENCE.md#the-character-lobby). Without a sign-in (key-mode servers) it is
+// a local list: the hello's name is the character.
 #include "ClientApp.h"
 
 #include "bq/core/Log.h"
+#include "bq/net/ItemMessages.h"
 #include "bq/net/MasterClient.h"
 #include "ui/UiHelpers.h"
 
@@ -188,6 +191,17 @@ std::vector<CharacterSummary> loadCharacters(const std::filesystem::path& cacheR
     return out;
 }
 
+std::string lower(std::string s)
+{
+    for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return s;
+}
+
+u32 randomSeed()
+{
+    return static_cast<u32>(std::chrono::steady_clock::now().time_since_epoch().count() * 2654435761ull);
+}
+
 } // namespace
 
 void ClientApp::initStartupState()
@@ -335,10 +349,107 @@ void ClientApp::selectStartupServer(int index)
     m_port = s.port;
     m_startup.directHost = serverKey(s);
     saveStartupPrefs(m_assets.paths.cacheRoot, m_startup);
-    refreshCharacterList();
     m_startup.charStatus.clear();
     m_startup.charError = false;
+    m_startup.confirmDelete = false;
+    m_startup.creating = false;
     m_flow = AppFlow::CharacterSelect;
+    // Signed in through the Master Server: the server's lobby has the characters.
+    m_startup.lobby = !m_startup.sessionToken.empty();
+    if (m_startup.lobby) connectLobby();
+    else refreshCharacterList();
+}
+
+// Stage 16 milestone 4: connect, sign in with the session token and wait in the lobby for the list.
+void ClientApp::connectLobby()
+{
+    if (m_net.state() != net::ConnectionState::Disconnected) m_net.disconnect(net::DisconnectReason::ClientQuit, 0);
+    m_startup.characters.clear();
+    m_startup.selectedCharacter = -1;
+    m_startup.maxSlots = 0;
+    m_startup.lobbyWaiting = true;
+    m_startup.confirmDelete = false;
+    const std::string serverName = m_startup.selectedServer >= 0 && m_startup.selectedServer < static_cast<int>(m_startup.servers.size())
+        ? m_startup.servers[static_cast<size_t>(m_startup.selectedServer)].name
+        : std::format("{}:{}", m_host, m_port);
+    m_startup.charStatus = std::format("Connecting to {}...", serverName);
+    m_startup.charError = false;
+    if (m_playerName.empty()) m_playerName = "Adventurer"; // the hello needs a name; the lobby's choice replaces it
+    connect(false);
+}
+
+// The lobby's answers: the list, and how each create, delete or select went.
+void ClientApp::pumpLobby()
+{
+    const auto state = m_net.state();
+    if (state == net::ConnectionState::Rejected || state == net::ConnectionState::Failed || state == net::ConnectionState::Disconnected)
+    {
+        // Lost while choosing (refused, timed out, the server went away).
+        if (m_startup.lobbyWaiting || !m_startup.characters.empty())
+        {
+            if (const auto& rej = m_net.rejection())
+                m_startup.charStatus = std::format("{} ({})", rej->message, net::nameOf(rej->reason));
+            else if (m_startup.lobbyWaiting)
+                m_startup.charStatus = "Couldn't reach the server.";
+            else
+                m_startup.charStatus = "The server closed the connection.";
+            m_startup.charError = true;
+            m_startup.lobbyWaiting = false;
+            m_startup.characters.clear();
+            m_startup.selectedCharacter = -1;
+            m_startup.creating = false;
+            if (m_flow == AppFlow::Connecting) m_flow = AppFlow::CharacterSelect;
+        }
+        return;
+    }
+    if (state != net::ConnectionState::Lobby) return;
+    for (const auto& msg : m_net.takeMessages())
+    {
+        if (const auto list = net::decodeCharacterList(msg))
+        {
+            m_startup.lobbyWaiting = false;
+            m_startup.maxSlots = list->maxSlots;
+            if (m_startup.charStatus.starts_with("Connecting to")) m_startup.charStatus.clear();
+            m_startup.characters.clear();
+            m_startup.selectedCharacter = -1;
+            for (const auto& c : list->characters)
+            {
+                CharacterSummary cs;
+                cs.id = c.key;
+                cs.name = c.name;
+                cs.level = c.level;
+                if (const ClassDef* cls = m_content.combat.cls(c.cls)) cs.clsName = cls->name;
+                cs.appearance = c.appearance;
+                if (c.key == m_startup.selectedKey) m_startup.selectedCharacter = static_cast<int>(m_startup.characters.size());
+                m_startup.characters.push_back(std::move(cs));
+            }
+            if (m_startup.selectedCharacter < 0 && !m_startup.characters.empty()) m_startup.selectedCharacter = 0;
+        }
+        else if (const auto r = net::decodeCharacterActionResult(msg))
+        {
+            m_startup.lobbyWaiting = false;
+            if (m_startup.creating)
+            {
+                if (r->ok)
+                {
+                    m_startup.creating = false;
+                    m_startup.selectedKey = lower(m_startup.createName);
+                    m_startup.charStatus = r->message;
+                    m_startup.charError = false;
+                }
+                else
+                {
+                    m_startup.createStatus = r->message;
+                    m_startup.createError = true;
+                }
+                continue;
+            }
+            m_startup.charStatus = r->message;
+            m_startup.charError = !r->ok;
+            if (r->ok) m_startup.confirmDelete = false;
+            if (!r->ok && m_flow == AppFlow::Connecting) m_flow = AppFlow::CharacterSelect; // the select was refused
+        }
+    }
 }
 
 void ClientApp::refreshCharacterList()
@@ -349,6 +460,7 @@ void ClientApp::refreshCharacterList()
         m_startup.selectedCharacter = -1;
         return;
     }
+    if (m_startup.lobby) return; // the server's lobby sends it
     const ServerEntry& s = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
     m_startup.characters = loadCharacters(m_assets.paths.cacheRoot, serverKey(s));
     if (m_startup.characters.empty())
@@ -361,39 +473,119 @@ void ClientApp::refreshCharacterList()
     }
 }
 
+void ClientApp::openCreateScreen()
+{
+    if (m_startup.lobby && m_startup.maxSlots > 0 && m_startup.characters.size() >= m_startup.maxSlots)
+    {
+        m_startup.charStatus = std::format("You have {} characters on this server, the most it allows. Delete one to make another.",
+            m_startup.characters.size());
+        m_startup.charError = true;
+        return;
+    }
+    m_startup.creating = true;
+    m_startup.confirmDelete = false;
+    m_startup.createName.clear();
+    m_startup.createStatus.clear();
+    m_startup.createError = false;
+    const auto starters = m_content.combat.starters();
+    m_startup.createClass = starters.empty() ? std::string() : starters.front()->id;
+    if (!m_content.appearance.empty()) m_startup.createLook = m_content.appearance.randomLook("humanoid", randomSeed());
+    if (ui::Node* r = m_ui.screen("character_create"))
+        if (ui::Node* inp = r->find("create.name")) inp->edit.setText("");
+}
+
+// The create screen's Create: the lobby makes it, or (key-mode servers) the local list gets it.
 void ClientApp::createStartupCharacter()
 {
     if (m_startup.selectedServer < 0 || m_startup.selectedServer >= static_cast<int>(m_startup.servers.size()))
         return;
-    const std::string name = trim(m_startup.newCharName);
+    const std::string name = trim(m_startup.createName);
     std::string err;
     if (!validCharacterName(name, err))
     {
-        m_startup.charStatus = err;
-        m_startup.charError = true;
+        m_startup.createStatus = err;
+        m_startup.createError = true;
+        return;
+    }
+    if (m_startup.lobby)
+    {
+        if (m_net.state() != net::ConnectionState::Lobby)
+        {
+            m_startup.createStatus = "Not connected to the server. Go back and reconnect.";
+            m_startup.createError = true;
+            return;
+        }
+        net::EntityAppearance look;
+        look.id = 1; // no entity yet
+        if (!m_content.appearance.empty()) look.look = m_startup.createLook;
+        m_net.send(net::Channel::Control, net::encode(net::CharacterCreate{name, m_startup.createClass, net::encode(look)}), true);
+        m_startup.createName = name;
+        m_startup.createStatus = std::format("Creating {}...", name);
+        m_startup.createError = false;
+        m_startup.lobbyWaiting = true;
         return;
     }
     for (size_t i = 0; i < m_startup.characters.size(); ++i)
-    {
-        if (m_startup.characters[i].name == name)
+        if (lower(m_startup.characters[i].name) == lower(name))
         {
-            m_startup.selectedCharacter = static_cast<int>(i);
-            m_startup.newCharName.clear();
-            m_startup.charStatus = std::format("Selected existing character '{}'.", name);
-            m_startup.charError = false;
+            m_startup.createStatus = std::format("You already have a character named {}.", m_startup.characters[i].name);
+            m_startup.createError = true;
             return;
         }
-    }
     CharacterSummary cs;
     cs.id = name;
     cs.name = name;
+    cs.pendingClass = m_startup.createClass;
+    if (!m_content.appearance.empty()) cs.pendingLook = m_startup.createLook;
     m_startup.characters.push_back(std::move(cs));
     m_startup.selectedCharacter = static_cast<int>(m_startup.characters.size()) - 1;
-    m_startup.newCharName.clear();
-    m_startup.charStatus = std::format("Added '{}' locally. Character state is loaded from the server on connect.", name);
+    m_startup.creating = false;
+    m_startup.charStatus = std::format("{} is ready. Their class and look are set when they first enter the world.", name);
     m_startup.charError = false;
     const ServerEntry& s = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
     saveCharacters(m_assets.paths.cacheRoot, serverKey(s), m_startup.characters);
+}
+
+void ClientApp::deleteStartupCharacter()
+{
+    if (m_startup.selectedCharacter < 0 || m_startup.selectedCharacter >= static_cast<int>(m_startup.characters.size())) return;
+    const CharacterSummary& c = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
+    if (lower(trim(m_startup.deleteTyped)) != lower(c.name))
+    {
+        m_startup.charStatus = std::format("Type {} to delete them.", c.name);
+        m_startup.charError = true;
+        return;
+    }
+    if (m_startup.lobby)
+    {
+        if (m_net.state() != net::ConnectionState::Lobby) return;
+        m_net.send(net::Channel::Control, net::encode(net::CharacterDelete{c.id}), true);
+        m_startup.lobbyWaiting = true;
+        m_startup.charStatus = std::format("Deleting {}...", c.name);
+        m_startup.charError = false;
+        return;
+    }
+    // A local list entry: only this list forgets it (a key-mode server keeps the character).
+    m_startup.charStatus = std::format("{} is removed from this list.", c.name);
+    m_startup.charError = false;
+    m_startup.characters.erase(m_startup.characters.begin() + m_startup.selectedCharacter);
+    m_startup.selectedCharacter = m_startup.characters.empty() ? -1 : 0;
+    m_startup.confirmDelete = false;
+    const ServerEntry& s = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
+    saveCharacters(m_assets.paths.cacheRoot, serverKey(s), m_startup.characters);
+}
+
+// Key-mode servers: a character made on the create screen gets its class and look once it's in.
+void ClientApp::applyStartupChoices()
+{
+    if (m_startup.lobby || m_startup.selectedCharacter < 0 || m_startup.selectedCharacter >= static_cast<int>(m_startup.characters.size()))
+        return;
+    CharacterSummary& c = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
+    if (c.name != m_playerName) return;
+    if (!c.pendingClass.empty()) sendAction(net::ActionKind::ChooseClass, {}, {c.pendingClass});
+    if (c.pendingLook) applyLocalLook(*c.pendingLook);
+    c.pendingClass.clear();
+    c.pendingLook.reset();
 }
 
 void ClientApp::enterWorldFromStartup()
@@ -411,6 +603,17 @@ void ClientApp::enterWorldFromStartup()
     }
     const ServerEntry& s = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
     const CharacterSummary& ch = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
+    if (m_startup.lobby)
+    {
+        if (m_net.state() != net::ConnectionState::Lobby) return connectLobby();
+        m_playerName = ch.name;
+        m_startup.selectedKey = ch.id;
+        m_net.send(net::Channel::Control, net::encode(net::CharacterSelect{ch.id}), true);
+        m_startup.charStatus = std::format("Entering the world as {}...", ch.name);
+        m_startup.charError = false;
+        m_flow = AppFlow::Connecting;
+        return;
+    }
     m_host = s.host;
     m_port = s.port;
     m_playerName = ch.name;
@@ -531,25 +734,63 @@ void ClientApp::bindStartupUi()
         if (ui::Node* b = r->find("chars.back"))
             b->onClick = [this]
             {
-                if (m_flow == AppFlow::Connecting) m_net.disconnect(net::DisconnectReason::ClientQuit, 0);
+                if (m_flow == AppFlow::Connecting || m_startup.lobby) m_net.disconnect(net::DisconnectReason::ClientQuit, 0);
+                m_startup.lobby = false;
+                m_startup.lobbyWaiting = false;
+                m_startup.creating = false;
                 m_flow = AppFlow::ServerSelect;
             };
         if (ui::Node* b = r->find("chars.quit"))
             b->onClick = [this] { m_quitRequested = true; };
-        if (ui::Node* inp = r->find("chars.new_name"))
+        if (ui::Node* b = r->find("chars.create"))
+            b->onClick = [this] { openCreateScreen(); };
+        if (ui::Node* b = r->find("chars.enter"))
+            b->onClick = [this]
+            {
+                if (m_startup.lobby && m_net.state() != net::ConnectionState::Lobby) connectLobby(); // Reconnect
+                else enterWorldFromStartup();
+            };
+        if (ui::Node* b = r->find("chars.delete"))
+            b->onClick = [this]
+            {
+                m_startup.confirmDelete = !m_startup.confirmDelete;
+                m_startup.deleteTyped.clear();
+                if (ui::Node* root = m_ui.screen("character_select"))
+                    if (ui::Node* inp = root->find("chars.delete_name")) inp->edit.setText("");
+            };
+        if (ui::Node* inp = r->find("chars.delete_name"))
         {
-            inp->edit.setText(m_startup.newCharName);
-            inp->onChange = [this](const std::string& t) { m_startup.newCharName = t; };
+            inp->onChange = [this](const std::string& t) { m_startup.deleteTyped = t; };
             inp->onSubmit = [this](const std::string& t)
             {
-                m_startup.newCharName = t;
+                m_startup.deleteTyped = t;
+                deleteStartupCharacter();
+            };
+        }
+        if (ui::Node* b = r->find("chars.delete_yes"))
+            b->onClick = [this] { deleteStartupCharacter(); };
+        if (ui::Node* b = r->find("chars.delete_no"))
+            b->onClick = [this] { m_startup.confirmDelete = false; };
+    }
+
+    // ---- Create Character (Stage 16 milestone 4) ----
+    if (ui::Node* r = m_ui.screen("character_create"))
+    {
+        for (const char* id : {"create.classes", "create.look"})
+            if (ui::Node* l = r->find(id)) l->userText.clear();
+        if (ui::Node* inp = r->find("create.name"))
+        {
+            inp->onChange = [this](const std::string& t) { m_startup.createName = t; };
+            inp->onSubmit = [this](const std::string& t)
+            {
+                m_startup.createName = t;
                 createStartupCharacter();
             };
         }
-        if (ui::Node* b = r->find("chars.create"))
+        if (ui::Node* b = r->find("create.cancel"))
+            b->onClick = [this] { m_startup.creating = false; };
+        if (ui::Node* b = r->find("create.submit"))
             b->onClick = [this] { createStartupCharacter(); };
-        if (ui::Node* b = r->find("chars.enter"))
-            b->onClick = [this] { enterWorldFromStartup(); };
     }
 }
 
@@ -557,10 +798,21 @@ void ClientApp::updateStartupUi()
 {
     const bool showLogin = (m_flow == AppFlow::Login);
     const bool showServers = (m_flow == AppFlow::ServerSelect);
-    const bool showChars = (m_flow == AppFlow::CharacterSelect || m_flow == AppFlow::Connecting);
+    const bool showCreate = m_flow == AppFlow::CharacterSelect && m_startup.creating;
+    const bool showChars = (m_flow == AppFlow::CharacterSelect || m_flow == AppFlow::Connecting) && !showCreate;
     m_ui.show("login", showLogin);
     m_ui.show("server_select", showServers);
     m_ui.show("character_select", showChars);
+    m_ui.show("character_create", showCreate);
+    const bool lobbyLive = m_startup.lobby && m_net.state() == net::ConnectionState::Lobby;
+    // How a character is drawn: the server's look and gear for it, or a look from its name.
+    const auto figureOf = [this](const std::string& image, const std::string& name, const std::vector<u8>& appearance) -> std::string
+    {
+        if (m_content.appearance.empty()) return {};
+        const auto a = appearance.empty() ? std::nullopt : net::decodeEntityAppearance(appearance);
+        const model::CharacterLook look = a && a->look ? *a->look : m_content.appearance.randomLook("humanoid", model::hashAppearanceId(name));
+        return figurePortrait(image, look, a ? &*a : nullptr);
+    };
 
     if (showLogin)
     {
@@ -644,14 +896,16 @@ void ClientApp::updateStartupUi()
             }
             if (ui::Node* list = r->find("chars.list"))
             {
-                std::string key = std::format("{}|{}|", m_startup.selectedCharacter, connecting ? 1 : 0);
+                std::string key = std::format("{}|{}|{}|", m_startup.selectedCharacter, connecting ? 1 : 0, m_startup.lobbyWaiting ? 1 : 0);
                 for (const auto& c : m_startup.characters)
                     key += std::format("{}:{}:{};", c.name, c.level, c.clsName);
                 if (uih::changed(*list, key))
                 {
                     if (m_startup.characters.empty())
                     {
-                        list->add(uih::wrapped("No characters on this server yet. Enter a name below and click Create.", 280.0f, "small"));
+                        list->add(uih::wrapped(m_startup.lobby && m_startup.lobbyWaiting ? "Asking the server for your characters..." :
+                                                                                              "No characters on this server yet. Click Create New Character.",
+                            280.0f, "small"));
                     }
                     else
                     {
@@ -665,9 +919,9 @@ void ClientApp::updateStartupUi()
                             row->fillW = true;
                             row->enabled = !connecting;
                             row->add(uih::label(c.name, sel ? "bold" : "default"));
-                            const std::string sub = c.level > 0
-                                ? std::format("Level {} {}", c.level, c.clsName.empty() ? "Adventurer" : c.clsName)
-                                : "Local character slot";
+                            const std::string sub = c.level > 0 ? std::format("Level {} {}", c.level, c.clsName.empty() ? "Adventurer" : c.clsName)
+                                : !c.pendingClass.empty()       ? "New character"
+                                                                : "Local character slot";
                             row->add(uih::label(sub, "small"));
                             const int idx = static_cast<int>(i);
                             row->onClick = [this, idx] { m_startup.selectedCharacter = idx; };
@@ -693,29 +947,56 @@ void ClientApp::updateStartupUi()
                 if (m_startup.selectedCharacter >= 0 && m_startup.selectedCharacter < static_cast<int>(m_startup.characters.size()))
                 {
                     const CharacterSummary& c = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
-                    infoNode->text = c.level > 0
-                        ? std::format("Level {} {} — {}", c.level, c.clsName.empty() ? "Adventurer" : c.clsName, c.zone.empty() ? "Unknown Zone" : c.zone)
-                        : "Character details are loaded from the server when you enter the world.";
+                    if (m_startup.lobby) infoNode->text = std::format("Level {} {}", c.level, c.clsName.empty() ? "Adventurer" : c.clsName);
+                    else
+                        infoNode->text = c.level > 0
+                            ? std::format("Level {} {} — {}", c.level, c.clsName.empty() ? "Adventurer" : c.clsName, c.zone.empty() ? "Unknown Zone" : c.zone)
+                            : "Character details are loaded from the server when you enter the world.";
                 }
                 else
                 {
                     infoNode->text = "Create or select a character to enter the world.";
                 }
             }
+            const bool haveSel = m_startup.selectedCharacter >= 0 && m_startup.selectedCharacter < static_cast<int>(m_startup.characters.size());
+            const bool canAsk = !connecting && (!m_startup.lobby || (lobbyLive && !m_startup.lobbyWaiting));
             if (ui::Node* preview = r->find("chars.preview"))
-                preview->image = m_startup.previewImage;
-            if (ui::Node* inp = r->find("chars.new_name"))
             {
-                inp->enabled = !connecting;
-                if (m_startup.newCharName.empty() && !inp->edit.text().empty() && !connecting)
-                    inp->edit.setText("");
+                preview->image = m_startup.previewImage;
+                if (haveSel)
+                {
+                    const CharacterSummary& c = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
+                    preview->image = c.appearance.empty() && c.pendingLook ? figurePortrait("select_figure", *c.pendingLook, nullptr)
+                                                                           : figureOf("select_figure", c.name, c.appearance);
+                }
             }
+            if (ui::Node* slots = r->find("chars.slots"))
+                slots->text = m_startup.lobby && m_startup.maxSlots > 0 ? std::format("{} of {}", m_startup.characters.size(), m_startup.maxSlots) : "";
             if (ui::Node* createBtn = r->find("chars.create"))
-                createBtn->enabled = !connecting;
+                createBtn->enabled = canAsk;
+            if (ui::Node* del = r->find("chars.delete"))
+            {
+                del->enabled = canAsk && haveSel;
+                del->text = m_startup.confirmDelete ? "Keep Character" : "Delete Character";
+            }
+            if (ui::Node* box = r->find("chars.delete_box"))
+            {
+                box->visible = m_startup.confirmDelete && haveSel;
+                if (ui::Node* prompt = box->find("chars.delete_prompt"); prompt && haveSel)
+                {
+                    const CharacterSummary& c = m_startup.characters[static_cast<size_t>(m_startup.selectedCharacter)];
+                    prompt->text = m_startup.lobby ?
+                        std::format("Type {} to delete them. {}", c.name,
+                            c.level >= 10 ? "An admin can restore them for 30 days; their name is free at once." : "This can't be undone.") :
+                        std::format("Type {} to remove them from this list.", c.name);
+                }
+                if (ui::Node* yes = box->find("chars.delete_yes")) yes->enabled = canAsk;
+            }
             if (ui::Node* enterBtn = r->find("chars.enter"))
             {
-                enterBtn->enabled = !connecting && m_startup.selectedCharacter >= 0 && m_startup.selectedCharacter < static_cast<int>(m_startup.characters.size());
-                enterBtn->text = connecting ? "Connecting..." : "Enter World";
+                const bool reconnect = m_startup.lobby && !lobbyLive && !m_startup.lobbyWaiting && !connecting;
+                enterBtn->enabled = reconnect || (canAsk && haveSel);
+                enterBtn->text = connecting ? "Entering..." : reconnect ? "Reconnect" : "Enter World";
             }
             if (ui::Node* st = r->find("chars.status"))
             {
@@ -724,6 +1005,54 @@ void ClientApp::updateStartupUi()
             }
         }
     }
+
+    if (showCreate)
+        if (ui::Node* r = m_ui.screen("character_create"))
+        {
+            if (ui::Node* srv = r->find("create.server"))
+                srv->text = m_startup.selectedServer >= 0 && m_startup.selectedServer < static_cast<int>(m_startup.servers.size())
+                    ? m_startup.servers[static_cast<size_t>(m_startup.selectedServer)].name
+                    : std::string();
+            const ClassDef* chosen = m_content.combat.cls(m_startup.createClass);
+            if (ui::Node* list = r->find("create.classes"); list && uih::changed(*list, m_startup.createClass))
+                for (const ClassDef* c : m_content.combat.starters())
+                {
+                    const bool sel = c->id == m_startup.createClass;
+                    auto row = uih::node(ui::NodeType::Button, sel ? "choice_on" : "choice");
+                    row->stack = ui::Stack::Column;
+                    row->spacing = 2.0f;
+                    row->fillW = true;
+                    row->add(uih::label(c->name, sel ? "bold" : "default"));
+                    row->add(uih::wrapped(c->description, 270.0f, "small"));
+                    row->onClick = [this, id = c->id] { m_startup.createClass = id; };
+                    list->add(std::move(row));
+                }
+            if (ui::Node* look = r->find("create.look"); look && !m_content.appearance.empty())
+            {
+                const model::CharacterLook& l = m_startup.createLook;
+                std::string key;
+                for (u32 v : {l.bodyType, l.skinColor, l.hairColor, l.eyeColor, l.accentColor, l.primaryColor, l.secondaryColor, l.complexion, l.marking,
+                         l.eyes, l.brows, l.mouth, l.facialHair, l.hair, l.accessory, l.accessory2, l.top, l.hands, l.waist, l.legs, l.feet})
+                    key += std::format("{:x}:", v);
+                if (uih::changed(*look, key))
+                    buildLookEditor(*look, l, [this](const model::CharacterLook& next) { m_startup.createLook = next; });
+            }
+            if (ui::Node* preview = r->find("create.preview"))
+                preview->image = m_content.appearance.empty() ? std::string() : figurePortrait("create_figure", m_startup.createLook, nullptr);
+            if (ui::Node* n = r->find("create.preview_name")) n->text = trim(m_startup.createName);
+            if (ui::Node* info = r->find("create.class_info"))
+                info->text = chosen ? chosen->name : "";
+            if (ui::Node* b = r->find("create.submit"))
+            {
+                b->enabled = !trim(m_startup.createName).empty() && chosen && !m_startup.lobbyWaiting;
+                b->text = m_startup.lobbyWaiting ? "Creating..." : "Create";
+            }
+            if (ui::Node* st = r->find("create.status"))
+            {
+                st->text = m_startup.createStatus;
+                st->style = m_startup.createError ? "bad" : "small";
+            }
+        }
 }
 
 } // namespace bq::client

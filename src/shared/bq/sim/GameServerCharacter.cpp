@@ -82,6 +82,16 @@ void GameServer::openDatabase()
         return;
     }
     for (auto& a : persist::store::loadAccounts(*m_dbRead)) m_accounts[a.key] = std::move(a);
+    // Stage 16 milestone 4: classes and looks chosen for characters not yet played.
+    if (const auto j = nlohmann::json::parse(persist::store::meta(*m_dbRead, "start_choices").value_or("{}"), nullptr, false); j.is_object())
+        for (const auto& [key, v] : j.items())
+        {
+            if (!m_accounts.contains(key) || !v.is_object()) continue;
+            StartChoice c;
+            c.cls = v.value("class", std::string());
+            if (!m_content.appearance.empty()) c.look = m_content.appearance.deserializeLookJson(v.value("look", std::string()));
+            m_startChoices[key] = std::move(c);
+        }
     // Stage 16 milestone 3: deleted characters past their 30 days go for good.
     m_io->post([](persist::Database& db)
     {
@@ -713,29 +723,7 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
             const ClassDef* c = cdb.cls(a.strAt(0));
             if (!c || c->tier != 1) return fail(a, "Unknown class");
             if (!p.cls.empty() && !m_cfg.devCommands) return fail(a, "You already have a class");
-            const bool fresh = p.cls.empty();
-            p.cls = c->id;
-            p.spec.clear();
-            p.talents.clear();
-            if (!fresh) p.level = std::max(1, m_cfg.startLevel), p.xp = 0;
-            setLevel(p, p.level);
-            // A first class: its abilities go to the front of the bar.
-            if (fresh)
-            {
-                ActionBar bar = defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
-                // Keep anything the player already put on the bar that the default doesn't have.
-                for (const auto& s : p.bar)
-                    if (s.kind != BarKind::Empty && std::find(bar.begin(), bar.end(), s) == bar.end())
-                    {
-                        auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
-                        {
-                            return b.kind == BarKind::Empty;
-                        });
-                        if (free != bar.end()) *free = s;
-                    }
-                p.bar = bar;
-                p.barSent = false;
-            }
+            giveClass(p, *c);
             saveCharacter(p);
             return done(a, "You are now a " + c->name);
         }
@@ -915,6 +903,58 @@ net::ActionResult GameServer::runCharacterAction(Player& p, const net::PlayerAct
         default: break;
     }
     return fail(a, "unknown action");
+}
+
+// A starter class: from the in-world picker (Dev servers change it) or, on the first entry, the
+// create screen's choice (Stage 16 milestone 4).
+void GameServer::giveClass(Player& p, const ClassDef& c)
+{
+    const bool fresh = p.cls.empty();
+    p.cls = c.id;
+    p.spec.clear();
+    p.talents.clear();
+    if (!fresh) p.level = std::max(1, m_cfg.startLevel), p.xp = 0;
+    setLevel(p, p.level);
+    // A first class: its abilities go to the front of the bar.
+    if (fresh)
+    {
+        ActionBar bar = defaultActionBar(p.inv, m_content.items, barAbilities(p.known, p.inv, m_content.items));
+        // Keep anything the player already put on the bar that the default doesn't have.
+        for (const auto& s : p.bar)
+            if (s.kind != BarKind::Empty && std::find(bar.begin(), bar.end(), s) == bar.end())
+            {
+                auto free = std::find_if(bar.begin(), bar.end(), [](const BarSlot& b)
+                {
+                    return b.kind == BarKind::Empty;
+                });
+                if (free != bar.end()) *free = s;
+            }
+        p.bar = bar;
+        p.barSent = false;
+    }
+}
+
+void GameServer::saveStartChoices()
+{
+    nlohmann::json j = nlohmann::json::object();
+    for (const auto& [key, c] : m_startChoices)
+        j[key] = {{"class", c.cls}, {"look", c.look && !m_content.appearance.empty() ? m_content.appearance.serializeLookJson(*c.look) : std::string()}};
+    if (m_io)
+        m_io->post([text = j.dump()](persist::Database& db)
+        { persist::store::setMeta(db, "start_choices", text); });
+}
+
+// The create screen's class and look, on the character's first entry.
+void GameServer::applyStartChoice(Player& p)
+{
+    const auto it = m_startChoices.find(p.account);
+    if (it == m_startChoices.end()) return;
+    const StartChoice c = std::move(it->second);
+    m_startChoices.erase(it);
+    saveStartChoices();
+    if (c.look) p.look = c.look; // over the look a new character gets from its name
+    if (const ClassDef* cls = m_content.combat.cls(c.cls); cls && cls->tier == 1 && p.cls.empty()) giveClass(p, *cls);
+    p.statsDirty = true;
 }
 
 } // namespace bq::sim

@@ -505,6 +505,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"login", {"login"}},
         {"server_select", {"server_select"}},
         {"character_select", {"character_select"}},
+        {"character_create", {"character_create"}}, // Stage 16 milestone 4
         {"hud", {}},
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
@@ -961,7 +962,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_worldMap.queueDirty = true;
             for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
         }
-        if (name == "login" || name == "server_select" || name == "character_select")
+        if (name == "login" || name == "server_select" || name == "character_select" || name == "character_create")
         {
             m_startup.username = "Adventurer";
             m_startup.accountId = "Adventurer";
@@ -981,6 +982,10 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_startup.selectedCharacter = 0;
             m_startup.charStatus.clear();
             m_startup.charError = false;
+            m_startup.creating = name == "character_create";
+            m_startup.createName = "Mira";
+            m_startup.createClass = m_content.combat.starters().empty() ? std::string() : m_content.combat.starters().front()->id;
+            if (!m_content.appearance.empty()) m_startup.createLook = m_content.appearance.randomLook("humanoid", 7);
             m_flow = name == "login" ? AppFlow::Login : (name == "server_select" ? AppFlow::ServerSelect : AppFlow::CharacterSelect);
             bindStartupUi();
             for (const std::string& s : m_ui.screenNames()) m_ui.show(s, false);

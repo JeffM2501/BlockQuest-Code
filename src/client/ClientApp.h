@@ -66,7 +66,9 @@ public:
 private:
     bool init();
     void shutdown();
-    void connect();
+    // autoCharacter: in a server's character lobby, play (or make) m_playerName without asking.
+    // The startup screens (Stage 16 milestone 4) drive the lobby themselves.
+    void connect(bool autoCharacter = true);
     std::array<u8, net::kAccountKeySize> accountKeyFor(const std::string& host, u16 port);
     void startWorld(u64 seed);
     void spawnAt(float x, float z);
@@ -173,6 +175,13 @@ private:
     // The player model's head wearing `look`, drawn on the CPU for the Character window's live
     // preview: the UI image name, or "" when there is nothing to draw (ClientModels.cpp).
     std::string lookPortrait(const model::CharacterLook& look);
+    // The whole player model wearing `look` and `gear`'s parts (Stage 16: the character select
+    // and create screens), drawn into the UI image `image`: its name, or "" when nothing draws.
+    std::string figurePortrait(const std::string& image, const model::CharacterLook& look, const net::EntityAppearance* gear);
+    std::unordered_map<std::string, u64> m_figureKeys; // what each figure image holds
+    // The look editor's rows, into `look` (the character window and the create screen); `set`
+    // gets each change (ui/CharacterUi.cpp).
+    void buildLookEditor(ui::Node& look, const model::CharacterLook& cur, std::function<void(const model::CharacterLook&)> set);
     // A slot picture loaded from assets:/textures/items/<id>.png (optionally multiplied by `tint`),
     // cached in the UI atlas, or "" when no PNG exists (the slot falls back to its glyph).
     std::string itemIcon(const std::string& id, u32 tint = 0xFFFFFFFFu);
@@ -341,6 +350,12 @@ private:
     void refreshCharacterList();
     void createStartupCharacter();
     void enterWorldFromStartup();
+    // Stage 16 milestone 4: the server's character lobby behind the select and create screens.
+    void connectLobby();
+    void pumpLobby();
+    void openCreateScreen();
+    void deleteStartupCharacter();
+    void applyStartupChoices(); // key-mode servers: the create screen's class and look, once in
     void bindStartupUi();
     void updateStartupUi();
     void updateWorldMap(double t);

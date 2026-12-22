@@ -556,6 +556,122 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
     return "char_portrait";
 }
 
+// Stage 16 milestone 4: the whole character for the select and create screens, standing in its
+// look and the gear it wears. Redrawn only when the look or gear change.
+std::string ClientApp::figurePortrait(const std::string& image, const model::CharacterLook& look, const net::EntityAppearance* gear)
+{
+    if (!m_useModels || m_content.appearance.empty()) return {};
+    u64 key = 1469598103934665603ull;
+    const auto mix = [&key](u32 v)
+    {
+        key = (key ^ v) * 1099511628211ull;
+    };
+    for (u32 v : {look.species, look.skinColor, look.hairColor, look.eyeColor, look.accentColor, look.baseSkin, look.complexion, look.marking,
+             look.eyes, look.brows, look.mouth, look.facialHair, look.hair, look.accessory, look.accessory2, look.bodyType, look.primaryColor,
+             look.secondaryColor, look.headgear, look.top, look.hands, look.waist, look.legs, look.feet, look.back, look.mainHand, look.offHand})
+        mix(v);
+    if (gear)
+        for (const auto& s : gear->slots)
+        {
+            mix(s.slot);
+            mix(s.gear);
+            for (const auto& part : s.parts) mix(part.part), mix(part.material);
+        }
+    if (auto it = m_figureKeys.find(image); it != m_figureKeys.end() && it->second == key && m_ui.image(image)) return image;
+
+    if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
+    if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
+    if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
+    const model::Model* body = m_models->model(m_content.appearance.resolveBodyModel(look, m_content.config.playerModel));
+    if (!body) return {};
+    std::vector<glm::mat4> bodyMats;
+    model::evaluate(*body, nullptr, bodyMats);
+
+    const auto stacks = m_content.appearance.buildFaceStacks(look);
+    std::vector<std::vector<u8>> pixels(stacks.size());
+    std::vector<model::IconFaceImage> faces;
+    faces.reserve(stacks.size());
+    for (size_t i = 0; i < stacks.size(); ++i)
+        if (model::compositeLayers(stacks[i].ops, m_layerLib, model::kCompositeTexSize, pixels[i]))
+            faces.push_back({stacks[i].nodeName, stacks[i].face, pixels[i].data(), model::kCompositeTexSize});
+
+    // What each part is drawn with: the body's bones (evaluateBound) or a socket.
+    struct Placed
+    {
+        const model::Model* model;
+        std::array<u32, model::kMaterialSlotCount> colors;
+        std::string socket;
+    };
+    std::vector<Placed> placed;
+    u32 equippedGearMask = 0;
+    if (gear)
+        for (const auto& s : gear->slots)
+            if (s.slot < 32 && !s.parts.empty()) equippedGearMask |= (1u << s.slot);
+    std::vector<model::ResolvedWearable> wearables;
+    m_content.appearance.resolveWearables(look, equippedGearMask, wearables);
+    for (const auto& w : wearables)
+        if (const model::Model* wm = m_models->model(w.modelId))
+        {
+            auto colors = wm->slotColors;
+            if (w.skinColor) colors[static_cast<size_t>(model::MaterialSlot::Skin)] = w.skinColor;
+            if (w.primaryColor) colors[static_cast<size_t>(model::MaterialSlot::Primary)] = w.primaryColor;
+            if (w.accentColor) colors[static_cast<size_t>(model::MaterialSlot::Accent)] = w.accentColor;
+            if (w.materialColor) colors[static_cast<size_t>(model::MaterialSlot::Material)] = w.materialColor;
+            placed.push_back({wm, colors, w.socket});
+        }
+    if (gear)
+    {
+        const ItemDatabase& db = m_content.items;
+        const model::SpeciesAppearanceDef* sp = m_content.appearance.speciesByHash(look.species);
+        const model::BodyTypeDef* bt = m_content.appearance.resolveBodyType(look);
+        for (const auto& slot : gear->slots)
+            for (const auto& part : slot.parts)
+            {
+                const PartDef* pd = db.partByHash(part.part);
+                const MaterialDef* mat = db.materialByHash(part.material);
+                if (!pd || !mat) continue;
+                const std::string& id = bt ? pd->resolveModel(sp ? std::string_view(sp->id) : std::string_view{}, bt->id, bt->fit, bt->tags) : pd->model;
+                const model::Model* pm = id.empty() ? nullptr : m_models->model(id);
+                if (!pm) continue;
+                auto colors = pm->slotColors;
+                colors[static_cast<size_t>(model::MaterialSlot::Skin)] = look.skinColor | 0xFFu;
+                colors[static_cast<size_t>(model::MaterialSlot::Material)] = scaleColor(mat->color, 1.0f + 0.05f * static_cast<float>(slot.upgrade));
+                placed.push_back({pm, colors, pd->socket});
+            }
+    }
+
+    std::vector<model::IconPart> parts;
+    std::vector<std::vector<glm::mat4>> mats(placed.size());
+    parts.reserve(1 + placed.size());
+    model::IconPart base;
+    base.model = body;
+    base.slotColors = body->slotColors;
+    base.slotColors[static_cast<size_t>(model::MaterialSlot::Skin)] = look.skinColor | 0xFFu;
+    base.slotColors[static_cast<size_t>(model::MaterialSlot::Primary)] = look.primaryColor | 0xFFu;
+    base.slotColors[static_cast<size_t>(model::MaterialSlot::Accent)] = look.secondaryColor | 0xFFu;
+    base.faceImages = faces;
+    base.matrices = bodyMats;
+    parts.push_back(base);
+    for (size_t i = 0; i < placed.size(); ++i)
+    {
+        model::IconPart ip;
+        ip.model = placed[i].model;
+        ip.slotColors = placed[i].colors;
+        if (model::evaluateBound(*placed[i].model, *body, bodyMats, mats[i], {}, nullptr)) ip.matrices = mats[i];
+        else if (const model::Socket* s = placed[i].socket.empty() ? nullptr : body->findSocket(placed[i].socket))
+            ip.world = model::socketMatrix(*s, bodyMats);
+        else
+            continue;
+        parts.push_back(ip);
+    }
+
+    constexpr i32 kFigureSize = 192;
+    const auto pixelsOut = model::renderModelIcon(parts, kFigureSize, model::IconView::Portrait, m_modelAtlas ? &*m_modelAtlas : nullptr);
+    if (pixelsOut.empty() || !m_ui.setImagePixels(image, kFigureSize, kFigureSize, pixelsOut.data())) return {};
+    m_figureKeys[image] = key;
+    return image;
+}
+
 std::string ClientApp::itemIcon(const std::string& id, u32 tint)
 {
     if (id.empty()) return {};

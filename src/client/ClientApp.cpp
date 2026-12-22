@@ -253,6 +253,19 @@ bool ClientApp::init()
         else if (startScreen == "characters") m_flow = AppFlow::CharacterSelect;
         else m_flow = AppFlow::Login;
         bindStartupUi();
+        // Stage 16 milestone 4 (Dev, tests): --start-screen characters --connect host:port
+        // --session-token T opens that server's character lobby without the login and server screens.
+        if (const auto t = m_cli.get("session-token"); t && !t->empty() && startScreen == "characters")
+        {
+            m_startup.sessionToken = *t;
+            ServerEntry direct;
+            direct.id = std::format("{}:{}", m_host, m_port);
+            direct.name = std::format("Direct ({})", direct.id);
+            direct.host = m_host;
+            direct.port = m_port;
+            m_startup.servers = {direct};
+            selectStartupServer(0);
+        }
     }
     else
     {
@@ -433,7 +446,7 @@ std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string&
     return key;
 }
 
-void ClientApp::connect()
+void ClientApp::connect(bool autoCharacter)
 {
     net::ClientHello hello;
     hello.protocolVersion = m_protocolVersion;
@@ -472,9 +485,9 @@ void ClientApp::connect()
                            "pretending to be it. If you trust it, remove its line from {} and connect again.",
             hostPort, net::crypto::fingerprint(key), knownFile.generic_string());
     };
-    // Stage 16 milestone 3: on a server with a character lobby, play (or make) the character with
-    // this name, until the character screens take the lobby over (milestone 4).
-    m_net.setAutoCharacter(m_playerName);
+    // Stage 16: on a server with a character lobby, play (or make) the character with this name
+    // (--connect, bots), unless the startup screens drive the lobby (milestone 4).
+    m_net.setAutoCharacter(autoCharacter ? m_playerName : std::string());
     m_net.connect(m_host, m_port, hello);
 }
 
@@ -1738,6 +1751,7 @@ int ClientApp::run()
             }
         }
         m_frameTime = t;
+        if (m_startup.lobby && !m_online) pumpLobby(); // Stage 16: the character lobby's answers
         if (m_online) handleNetMessages(t);
         if (m_textureWatch && t >= m_nextTexturePoll)
         {

@@ -168,7 +168,35 @@ std::pair<std::string, int> GameServer::classAndLevelOf(const std::string& key) 
     if (const auto it = m_characters.find(key); it != m_characters.end()) return {it->second.cls, it->second.level};
     if (m_dbRead)
         if (const auto rec = persist::store::loadCharacter(*m_dbRead, key)) return {rec->cls, rec->level};
-    return {"", 1};
+    // Not played yet: what it will start as.
+    const auto choice = m_startChoices.find(key);
+    return {choice != m_startChoices.end() ? choice->second.cls : std::string(), std::max(1, m_cfg.startLevel)};
+}
+
+// Milestone 4: how the select screen draws a character: its look and the gear it wears.
+std::vector<u8> GameServer::lobbyAppearance(const std::string& key) const
+{
+    if (const auto online = m_byAccount.find(key); online != m_byAccount.end())
+        if (const auto p = m_players.find(online->second); p != m_players.end() && !p->second.appearance.empty())
+            return p->second.appearance;
+    net::EntityAppearance a;
+    a.id = 1; // no entity: the lobby's own (an EntityAppearance names one)
+    std::optional<persist::CharacterRecord> rec;
+    if (const auto it = m_characters.find(key); it != m_characters.end()) rec = it->second;
+    else if (m_dbRead) rec = persist::store::loadCharacter(*m_dbRead, key);
+    if (rec)
+    {
+        Inventory worn;
+        for (const auto& [ref, content] : rec->inventory)
+            if (ref >= kEquipBase && ref < kEquipBase + kEquipSlots)
+                if (const auto* g = std::get_if<GearInstance>(&content); g && m_content.items.gear(g->gear)) worn.set(ref, content);
+        a = net::appearanceOf(1, worn, 0, 0.0f);
+        if (!rec->lookJson.empty() && !m_content.appearance.empty()) a.look = m_content.appearance.deserializeLookJson(rec->lookJson);
+    }
+    if (!a.look)
+        if (const auto choice = m_startChoices.find(key); choice != m_startChoices.end()) a.look = choice->second.look;
+    if (a.slots.empty() && !a.look) return {};
+    return net::encode(a);
 }
 
 void GameServer::sendCharacterList(u32 clientId)
@@ -186,7 +214,7 @@ void GameServer::sendCharacterList(u32 clientId)
     for (const auto* a : mine)
     {
         const auto [cls, level] = classAndLevelOf(a->key);
-        list.characters.push_back({a->key, a->display, cls, static_cast<u16>(std::clamp(level, 1, 65535))});
+        list.characters.push_back({a->key, a->display, cls, static_cast<u16>(std::clamp(level, 1, 65535)), lobbyAppearance(a->key)});
     }
     m_host.send(clientId, net::Channel::Control, net::encode(list));
 }
@@ -245,6 +273,20 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             { return kv.second.ownerPlayerId == player; });
             if (owned >= static_cast<std::ptrdiff_t>(m_cfg.maxCharacters))
                 return answer(false, std::format("You have {} characters on this server, the most it allows.", owned), DisconnectReason::CharacterLimit);
+            // Milestone 4: a starter class and a look (tidied to what the catalog offers players).
+            StartChoice choice;
+            if (!m->cls.empty())
+            {
+                const ClassDef* c = m_content.combat.cls(m->cls);
+                if (!c || c->tier != 1) return answer(false, "Choose one of the starting classes.", DisconnectReason::BadMessage);
+                choice.cls = c->id;
+            }
+            if (!m->appearance.empty())
+            {
+                const auto look = net::decodeEntityAppearance(m->appearance);
+                if (!look) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
+                if (look->look && !m_content.appearance.empty()) choice.look = m_content.appearance.sanitize(*look->look);
+            }
             persist::AccountRecord a = unclaimed ? existing->second : persist::AccountRecord{key, m->name, {}, {}, static_cast<i64>(std::time(nullptr)), 0, {}};
             a.ownerPlayerId = player;
             if (!a.created) a.created = static_cast<i64>(std::time(nullptr));
@@ -252,6 +294,11 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             if (m_io)
                 m_io->post([a](persist::Database& db)
                 { persist::store::upsertAccount(db, a); });
+            if (!choice.cls.empty() || choice.look)
+            {
+                m_startChoices[key] = std::move(choice);
+                saveStartChoices();
+            }
             BQ_LOG_INFO("server", "{}: {} character for Master Server player {} ({} of {})", a.display, unclaimed ? "claimed an imported" : "new", player, owned + 1, m_cfg.maxCharacters);
             return answer(true, std::format("{} is ready.", a.display));
         }
@@ -269,6 +316,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             const bool keep = level >= kKeepDeletedFromLevel;
             m_accounts.erase(key);
             m_characters.erase(key);
+            if (m_startChoices.erase(key)) saveStartChoices();
             std::erase_if(m_mail, [&](const auto& kv) { return kv.second.to == key; });
             if (m_io)
                 m_io->post([player, key, keep, purgeAt = static_cast<i64>(std::time(nullptr)) + kKeepDeletedDays * 86400](persist::Database& db)

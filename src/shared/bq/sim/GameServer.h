@@ -705,6 +705,18 @@ private:
     void handleLobbyMessage(u32 clientId, net::MessageType type, std::span<const u8> data);
     std::optional<std::string> deleteBlocker(const std::string& key) const;
     std::pair<std::string, int> classAndLevelOf(const std::string& key) const;
+    std::vector<u8> lobbyAppearance(const std::string& key) const;
+    // Milestone 4: the class and look chosen on the create screen, given on the first entry.
+    // Kept in the meta table ("start_choices") so a restart in between keeps them.
+    struct StartChoice
+    {
+        std::string cls;
+        std::optional<model::CharacterLook> look;
+    };
+    std::unordered_map<std::string, StartChoice> m_startChoices; // by character key
+    void saveStartChoices();
+    void applyStartChoice(Player& p);
+    void giveClass(Player& p, const ClassDef& c);
     void openDatabase();
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
     struct Party

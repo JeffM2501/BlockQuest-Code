@@ -224,6 +224,9 @@ Packet encode(const CharacterList& m)
         w.str(c.name.substr(0, kMaxPlayerNameLength));
         w.str(c.cls.substr(0, 64));
         w.u16v(c.level);
+        const size_t n = c.appearance.size() <= kMaxAppearanceBlob ? c.appearance.size() : 0;
+        w.u16v(static_cast<u16>(n));
+        w.bytes(std::span<const u8>(c.appearance.data(), n));
     }
     return p;
 }
@@ -241,6 +244,10 @@ Packet encode(const CharacterCreate& m)
     Packet p;
     auto w = begin(p, MessageType::CharacterCreate);
     w.str(m.name.substr(0, kMaxPlayerNameLength));
+    w.str(m.cls.substr(0, 64));
+    const size_t n = m.appearance.size() <= kMaxAppearanceBlob ? m.appearance.size() : 0;
+    w.u16v(static_cast<u16>(n));
+    w.bytes(std::span<const u8>(m.appearance.data(), n));
     return p;
 }
 
@@ -278,6 +285,10 @@ std::optional<CharacterList> decodeCharacterList(std::span<const u8> packet)
         c.name = r->str();
         c.cls = r->str();
         c.level = r->u16v();
+        const u16 n = r->u16v();
+        if (n > kMaxAppearanceBlob) return std::nullopt;
+        c.appearance.resize(n);
+        if (!r->bytes(c.appearance)) return std::nullopt;
         if (c.key.size() > kMaxPlayerNameLength || c.name.size() > kMaxPlayerNameLength || c.cls.size() > 64) return std::nullopt;
         m.characters.push_back(std::move(c));
     }
@@ -301,7 +312,12 @@ std::optional<CharacterCreate> decodeCharacterCreate(std::span<const u8> packet)
     if (!r) return std::nullopt;
     CharacterCreate m;
     m.name = r->str();
-    if (!r->ok() || r->remaining() != 0 || m.name.size() > kMaxPlayerNameLength) return std::nullopt;
+    m.cls = r->str();
+    const u16 n = r->u16v();
+    if (n > kMaxAppearanceBlob) return std::nullopt;
+    m.appearance.resize(n);
+    if (!r->bytes(m.appearance)) return std::nullopt;
+    if (!r->ok() || r->remaining() != 0 || m.name.size() > kMaxPlayerNameLength || m.cls.size() > 64) return std::nullopt;
     return m;
 }
 

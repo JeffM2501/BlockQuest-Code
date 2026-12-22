@@ -136,8 +136,8 @@ nobody is in the world until it selects a character.
 
 | Client sends | Server |
 |---|---|
-| (signed in) | `CharacterList`: the player's characters in the order made, with class and level, and `--max-characters` |
-| `CharacterCreate` | a name of 2-24 letters, digits, spaces, `-` or `_`, starting with a letter. Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. Then the new list |
+| (signed in) | `CharacterList`: the player's characters in the order made, with class, level and appearance (v32: the look and the gear worn, as an `EntityAppearance` with id 1), and `--max-characters` |
+| `CharacterCreate` | a name of 2-24 letters, digits, spaces, `-` or `_`, starting with a letter. Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. v32: a starter class (another id is `BadMessage`) and a look, tidied to what players may choose. Then the new list |
 | `CharacterDelete` | the player's own, not in the world. Refused while it's in a company or a party, has market listings, rents a Bazaar stall, or has mail holding gold or items: the player settles those first. Its name is free at once |
 | `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`): the welcome follows and it enters the world |
 
@@ -149,8 +149,18 @@ nobody is in the world until it selects a character.
   (`store::restoreDeletedCharacter`; the name must be free). Friends, mail and parties aren't
   kept. The server drops copies past their 30 days when it starts.
 - **Idle:** 15 minutes in the lobby and the player is let go (`Timeout`).
-- **Until the character screens** (milestone 4), the client and bots pick by name
-  (`ClientConnection::setAutoCharacter`): the character with their name, made first if missing.
+- **The class and look chosen** are kept in the `meta` table (`start_choices`, by character)
+  until the character first enters: then it gets the class as the in-world picker gives it
+  (`GameServer::giveClass`) and the look, over the one a new character gets from its name. The
+  list shows them before then. A character made without a class picks one in the world.
+- **The client's screens** (Stage 16 milestone 4, `src/client/ui/StartupUi.cpp`): signed in
+  through the Master Server, picking a server connects and lists the lobby's characters, each drawn
+  standing in its look and gear. Create New Character opens a screen with the name, the starter
+  classes and the look editor; Delete asks for the name typed; Enter World selects. Leaving the
+  world returns to the lobby. Without a sign-in (key-mode servers) the list is kept locally and a
+  new character's class and look are sent once it's in (`ChooseClass`, `SetLook`).
+- **`--connect`** (Dev) and bots pick by name (`ClientConnection::setAutoCharacter`): the
+  character with their name, made first if missing.
 
 ## Region files (ADR-0024)
 
@@ -202,7 +212,7 @@ column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
 | `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
 | `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
 | `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
-| `test_lobby.cpp` | v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused |
+| `test_lobby.cpp` | v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused; v32 messages round trip; a class and look chosen on create are listed, survive a restart and are the character's after its first entry, other classes refused |
 | `test_login.cpp`, `test_character_slots.cpp` | Master Server logins: tokens checked, characters owned per player and limited; v19 slots in the store |
 
 **Load:** `run_load_test.ps1 -Restart` restarts the server halfway through a 128-bot run. The bots

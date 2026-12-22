@@ -68,6 +68,7 @@ void ClientApp::beginOnlineSession()
     m_game.portal.reset();
     m_game.encounter.reset();
     m_params = m_baseParams;
+    applyStartupChoices(); // Stage 16: a key-mode server's new character gets its class and look
 }
 
 void ClientApp::endOnlineSession()
@@ -95,6 +96,8 @@ void ClientApp::endOnlineSession()
             m_startup.charError = false;
         }
         m_flow = AppFlow::CharacterSelect;
+        // Stage 16: left the world cleanly: back to the server's character lobby.
+        if (m_startup.lobby && !m_net.rejection()) connectLobby();
     }
     else
     {

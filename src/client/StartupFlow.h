@@ -3,7 +3,10 @@
 // All three stages currently run against local stubs so real auth, realm-directory, and character
 // roster services can plug in later without reworking the UI screens.
 #include "bq/core/Types.h"
+#include "bq/model/AppearanceCatalog.h"
 #include "bq/net/Protocol.h"
+
+#include <optional>
 
 #include <string>
 #include <vector>
@@ -60,6 +63,10 @@ struct CharacterSummary
     u32 level = 0;       // 0 = unknown / local stub
     std::string clsName; // empty = unassigned / local stub
     std::string zone;
+    std::vector<u8> appearance; // Stage 16: an encoded EntityAppearance from the server's list
+    // Key-mode servers: the create screen's choices, given once the new character is in.
+    std::string pendingClass;
+    std::optional<model::CharacterLook> pendingLook;
 };
 
 struct StartupState
@@ -86,10 +93,26 @@ struct StartupState
     // Character select
     std::vector<CharacterSummary> characters;
     int selectedCharacter = -1;
-    std::string newCharName;
     std::string charStatus;
     bool charError = false;
     std::string previewImage; // UI image name (or empty)
+
+    // Stage 16 milestone 4: signed in through the Master Server, the list is the server's lobby.
+    bool lobby = false;        // this server's list comes from its character lobby
+    bool lobbyWaiting = false; // asked the lobby something; waiting for its answer
+    u32 maxSlots = 0;          // the server's character limit (0 = unknown)
+    std::string selectedKey;   // keeps the selection across new lists
+    // The delete confirmation: the name typed.
+    bool confirmDelete = false;
+    std::string deleteTyped;
+    // The create screen.
+    bool creating = false;
+    std::string createName;
+    std::string createClass;
+    model::CharacterLook createLook;
+    std::string createStatus;
+    bool createError = false;
+    std::string figureKey; // what the preview image holds
 };
 
 } // namespace bq::client

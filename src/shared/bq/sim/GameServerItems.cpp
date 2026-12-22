@@ -227,6 +227,7 @@ void GameServer::initPlayerItems(Player& p)
     p.statsDirty = true;
     p.inventorySent = false;
     loadCharacter(p); // after the starter kit: a new character's bar lists the props it carries
+    applyStartChoice(p); // Stage 16: the create screen's class and look, on the first entry
 }
 
 bool GameServer::nearStation(const Player& p, const std::string& block, i32 reach) const

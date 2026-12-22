@@ -205,170 +205,12 @@ void ClientApp::updateCharacterUi()
                         }
                     }
                 // ---- Appearance customizer (works both online & offline) ----
-                    if (const model::SpeciesAppearanceDef* sp = m_content.appearance.species("humanoid"))
+                    if (!m_localLook && !m_content.appearance.empty()) m_localLook = m_content.appearance.defaultLook("humanoid");
+                    if (m_localLook)
                     {
-                        if (!m_localLook) m_localLook = m_content.appearance.defaultLook("humanoid");
-                        const model::CharacterLook cur = *m_localLook;
-                    // The live preview: redrawn whenever the look changes (the key above holds it).
-                        if (portrait) portrait->image = lookPortrait(cur);
-                        look.add(uih::label("Appearance", "heading"));
-
-                        const model::BodyTypeDef* curBt = m_content.appearance.resolveBodyType(cur);
-                        auto partName = [curBt](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
-                        {
-                            if (h == 0u && allowNone) return "None";
-                            for (const auto& p : list)
-                                if (p.hash == h && p.compatibleWith(curBt)) return p.displayName;
-                            for (const auto& p : list)
-                                if (p.playerChoice && p.compatibleWith(curBt)) return p.displayName;
-                            return "None";
-                        };
-                        auto cyclePart = [this](const std::vector<model::LayerPartDef>& list, bool allowNone, u32 model::CharacterLook::* field, int dir)
-                        {
-                            if (!m_localLook) return;
-                            model::CharacterLook next = *m_localLook;
-                            const model::BodyTypeDef* bt = m_content.appearance.resolveBodyType(next);
-                            std::vector<u32> vals;
-                            if (allowNone) vals.push_back(0u);
-                            for (const auto& p : list)
-                                if (p.playerChoice && p.compatibleWith(bt)) vals.push_back(p.hash);
-                            if (vals.empty()) return;
-                            size_t idx = 0;
-                            for (size_t i = 0; i < vals.size(); ++i)
-                                if (vals[i] == next.*field) idx = i;
-                            idx = (idx + vals.size() + static_cast<size_t>(dir)) % vals.size();
-                            next.*field = vals[idx];
-                            applyLocalLook(next);
-                        };
-                        auto bodyTypeName = [](const std::vector<model::BodyTypeDef>& list, u32 h) -> std::string
-                        {
-                            for (const auto& b : list)
-                                if (b.hash == h) return b.displayName;
-                            return list.empty() ? "Default" : list.front().displayName;
-                        };
-                        auto cycleBodyType = [this](const std::vector<model::BodyTypeDef>& list, int dir)
-                        {
-                            if (!m_localLook || list.empty()) return;
-                            model::CharacterLook next = *m_localLook;
-                            size_t idx = 0;
-                            for (size_t i = 0; i < list.size(); ++i)
-                                if (list[i].hash == next.bodyType) idx = i;
-                            idx = (idx + list.size() + static_cast<size_t>(dir)) % list.size();
-                            next.bodyType = list[idx].hash;
-                            applyLocalLook(next);
-                        };
-                        auto cycleColor = [this](const std::vector<u32>& pal, u32 model::CharacterLook::* field, int dir)
-                        {
-                            if (!m_localLook || pal.empty()) return;
-                            model::CharacterLook next = *m_localLook;
-                            size_t idx = 0;
-                            for (size_t i = 0; i < pal.size(); ++i)
-                                if (pal[i] == next.*field) idx = i;
-                            idx = (idx + pal.size() + static_cast<size_t>(dir)) % pal.size();
-                            next.*field = pal[idx];
-                            applyLocalLook(next);
-                        };
-                        auto addPartRow = [&](const char* title, const std::vector<model::LayerPartDef>& list, bool allowNone,
-                                              u32 model::CharacterLook::* field)
-                        {
-                            bool anyCompatible = false;
-                            for (const auto& p : list)
-                                if (p.playerChoice && p.compatibleWith(curBt))
-                                {
-                                    anyCompatible = true;
-                                    break;
-                                }
-                            if (!anyCompatible) return;
-                            auto row = uih::row(8);
-                            auto lbl = uih::label(title, "bold");
-                            lbl->size.x = 120;
-                            row->add(std::move(lbl));
-                            auto prev = uih::button("<", [cyclePart, &list, allowNone, field]
-                            { cyclePart(list, allowNone, field, -1); });
-                            prev->size = {32, 26};
-                            row->add(std::move(prev));
-                            auto val = uih::label(partName(list, cur.*field, allowNone), "small");
-                            val->size.x = 150;
-                            row->add(std::move(val));
-                            auto next = uih::button(">", [cyclePart, &list, allowNone, field]
-                            { cyclePart(list, allowNone, field, +1); });
-                            next->size = {32, 26};
-                            row->add(std::move(next));
-                            look.add(std::move(row));
-                        };
-                        auto addColorRow = [&](const char* title, const std::vector<u32>& pal, u32 model::CharacterLook::* field)
-                        {
-                            auto row = uih::row(8);
-                            auto lbl = uih::label(title, "bold");
-                            lbl->size.x = 120;
-                            row->add(std::move(lbl));
-                            auto prev = uih::button("<", [cycleColor, &pal, field]
-                            { cycleColor(pal, field, -1); });
-                            prev->size = {32, 26};
-                            row->add(std::move(prev));
-                            auto swatch = uih::node(ui::NodeType::Slot, "slot");
-                            swatch->size = {150, 24};
-                            swatch->color = opaque(cur.*field);
-                            row->add(std::move(swatch));
-                            auto next = uih::button(">", [cycleColor, &pal, field]
-                            { cycleColor(pal, field, +1); });
-                            next->size = {32, 26};
-                            row->add(std::move(next));
-                            look.add(std::move(row));
-                        };
-
-                        if (!sp->bodyTypes.empty())
-                        {
-                            auto row = uih::row(8);
-                            auto lbl = uih::label("Body Type", "bold");
-                            lbl->size.x = 120;
-                            row->add(std::move(lbl));
-                            auto prev = uih::button("<", [cycleBodyType, sp]
-                            { cycleBodyType(sp->bodyTypes, -1); });
-                            prev->size = {32, 26};
-                            row->add(std::move(prev));
-                            auto val = uih::label(bodyTypeName(sp->bodyTypes, cur.bodyType), "small");
-                            val->size.x = 150;
-                            row->add(std::move(val));
-                            auto next = uih::button(">", [cycleBodyType, sp]
-                            { cycleBodyType(sp->bodyTypes, +1); });
-                            next->size = {32, 26};
-                            row->add(std::move(next));
-                            look.add(std::move(row));
-                        }
-                        addColorRow("Skin Tone", sp->skinPalette, &model::CharacterLook::skinColor);
-                        addPartRow("Eyes", sp->eyes, false, &model::CharacterLook::eyes);
-                        addColorRow("Eye Color", sp->eyePalette, &model::CharacterLook::eyeColor);
-                        addPartRow("Eyebrows", sp->brows, true, &model::CharacterLook::brows);
-                        addPartRow("Mouth", sp->mouth, false, &model::CharacterLook::mouth);
-                        addPartRow("Hair Style", sp->hair, true, &model::CharacterLook::hair);
-                        addColorRow("Hair Color", sp->hairPalette, &model::CharacterLook::hairColor);
-                        addPartRow("Facial Hair", sp->facialHair, true, &model::CharacterLook::facialHair);
-                        addPartRow("Complexion", sp->complexion, true, &model::CharacterLook::complexion);
-                        addPartRow("Markings", sp->marking, true, &model::CharacterLook::marking);
-                        addPartRow("Accessory 1", sp->accessory, true, &model::CharacterLook::accessory);
-                        addPartRow("Accessory 2", sp->accessory, true, &model::CharacterLook::accessory2);
-                        addColorRow("Accent Color", sp->accentPalette, &model::CharacterLook::accentColor);
-
-                        if (!sp->top.empty() || !sp->hands.empty() || !sp->waist.empty() || !sp->legs.empty() || !sp->feet.empty())
-                        {
-                            look.add(uih::label("Outfit", "heading"));
-                            if (!sp->top.empty()) addPartRow("Tunic / Top", sp->top, true, &model::CharacterLook::top);
-                            if (!sp->primaryPalette.empty()) addColorRow("Tunic Color", sp->primaryPalette, &model::CharacterLook::primaryColor);
-                            if (!sp->hands.empty()) addPartRow("Gloves & Wraps", sp->hands, true, &model::CharacterLook::hands);
-                            if (!sp->waist.empty()) addPartRow("Belt", sp->waist, true, &model::CharacterLook::waist);
-                            if (!sp->legs.empty()) addPartRow("Trousers", sp->legs, true, &model::CharacterLook::legs);
-                            if (!sp->secondaryPalette.empty()) addColorRow("Trouser Color", sp->secondaryPalette, &model::CharacterLook::secondaryColor);
-                            if (!sp->feet.empty()) addPartRow("Boots", sp->feet, true, &model::CharacterLook::feet);
-                        }
-
-                        auto randBtn = uih::button("Randomize Look", [this]
-                        {
-                            static u32 s_randCounter = 1;
-                            applyLocalLook(m_content.appearance.randomLook("humanoid", ++s_randCounter * 2654435761u ^ static_cast<u32>(m_frameTime * 1000.0)));
-                        });
-                        randBtn->size = {160, 32};
-                        look.add(std::move(randBtn));
+                        // The live preview: redrawn whenever the look changes (the key above holds it).
+                        if (portrait) portrait->image = lookPortrait(*m_localLook);
+                        buildLookEditor(look, *m_localLook, [this](const model::CharacterLook& l) { applyLocalLook(l); });
                     }
                 }
             } // character tab
@@ -619,6 +461,170 @@ void ClientApp::buildAchievementsTab(ui::Node& body)
         body.add(std::move(row));
         body.add(uih::wrapped(d.title.empty() ? d.text : d.text + "  Title: " + d.title, 500, "small"));
     }
+}
+
+// The look editor's rows (the character window, the create screen): `set` gets each change.
+void ClientApp::buildLookEditor(ui::Node& look, const model::CharacterLook& cur, std::function<void(const model::CharacterLook&)> set)
+{
+    const model::SpeciesAppearanceDef* sp = m_content.appearance.species("humanoid");
+    if (!sp) return;
+    look.add(uih::label("Appearance", "heading"));
+
+    const model::BodyTypeDef* curBt = m_content.appearance.resolveBodyType(cur);
+    auto partName = [curBt](const std::vector<model::LayerPartDef>& list, u32 h, bool allowNone) -> std::string
+    {
+        if (h == 0u && allowNone) return "None";
+        for (const auto& p : list)
+            if (p.hash == h && p.compatibleWith(curBt)) return p.displayName;
+        for (const auto& p : list)
+            if (p.playerChoice && p.compatibleWith(curBt)) return p.displayName;
+        return "None";
+    };
+    auto cyclePart = [this, cur, set](const std::vector<model::LayerPartDef>& list, bool allowNone, u32 model::CharacterLook::* field, int dir)
+    {
+        model::CharacterLook next = cur;
+        const model::BodyTypeDef* bt = m_content.appearance.resolveBodyType(next);
+        std::vector<u32> vals;
+        if (allowNone) vals.push_back(0u);
+        for (const auto& p : list)
+            if (p.playerChoice && p.compatibleWith(bt)) vals.push_back(p.hash);
+        if (vals.empty()) return;
+        size_t idx = 0;
+        for (size_t i = 0; i < vals.size(); ++i)
+            if (vals[i] == next.*field) idx = i;
+        idx = (idx + vals.size() + static_cast<size_t>(dir)) % vals.size();
+        next.*field = vals[idx];
+        set(next);
+    };
+    auto bodyTypeName = [](const std::vector<model::BodyTypeDef>& list, u32 h) -> std::string
+    {
+        for (const auto& b : list)
+            if (b.hash == h) return b.displayName;
+        return list.empty() ? "Default" : list.front().displayName;
+    };
+    auto cycleBodyType = [cur, set](const std::vector<model::BodyTypeDef>& list, int dir)
+    {
+        if (list.empty()) return;
+        model::CharacterLook next = cur;
+        size_t idx = 0;
+        for (size_t i = 0; i < list.size(); ++i)
+            if (list[i].hash == next.bodyType) idx = i;
+        idx = (idx + list.size() + static_cast<size_t>(dir)) % list.size();
+        next.bodyType = list[idx].hash;
+        set(next);
+    };
+    auto cycleColor = [cur, set](const std::vector<u32>& pal, u32 model::CharacterLook::* field, int dir)
+    {
+        if (pal.empty()) return;
+        model::CharacterLook next = cur;
+        size_t idx = 0;
+        for (size_t i = 0; i < pal.size(); ++i)
+            if (pal[i] == next.*field) idx = i;
+        idx = (idx + pal.size() + static_cast<size_t>(dir)) % pal.size();
+        next.*field = pal[idx];
+        set(next);
+    };
+    auto addPartRow = [&](const char* title, const std::vector<model::LayerPartDef>& list, bool allowNone,
+                          u32 model::CharacterLook::* field)
+    {
+        bool anyCompatible = false;
+        for (const auto& p : list)
+            if (p.playerChoice && p.compatibleWith(curBt))
+            {
+                anyCompatible = true;
+                break;
+            }
+        if (!anyCompatible) return;
+        auto row = uih::row(8);
+        auto lbl = uih::label(title, "bold");
+        lbl->size.x = 120;
+        row->add(std::move(lbl));
+        auto prev = uih::button("<", [cyclePart, &list, allowNone, field]
+        { cyclePart(list, allowNone, field, -1); });
+        prev->size = {32, 26};
+        row->add(std::move(prev));
+        auto val = uih::label(partName(list, cur.*field, allowNone), "small");
+        val->size.x = 150;
+        row->add(std::move(val));
+        auto next = uih::button(">", [cyclePart, &list, allowNone, field]
+        { cyclePart(list, allowNone, field, +1); });
+        next->size = {32, 26};
+        row->add(std::move(next));
+        look.add(std::move(row));
+    };
+    auto addColorRow = [&](const char* title, const std::vector<u32>& pal, u32 model::CharacterLook::* field)
+    {
+        auto row = uih::row(8);
+        auto lbl = uih::label(title, "bold");
+        lbl->size.x = 120;
+        row->add(std::move(lbl));
+        auto prev = uih::button("<", [cycleColor, &pal, field]
+        { cycleColor(pal, field, -1); });
+        prev->size = {32, 26};
+        row->add(std::move(prev));
+        auto swatch = uih::node(ui::NodeType::Slot, "slot");
+        swatch->size = {150, 24};
+        swatch->color = opaque(cur.*field);
+        row->add(std::move(swatch));
+        auto next = uih::button(">", [cycleColor, &pal, field]
+        { cycleColor(pal, field, +1); });
+        next->size = {32, 26};
+        row->add(std::move(next));
+        look.add(std::move(row));
+    };
+
+    if (!sp->bodyTypes.empty())
+    {
+        auto row = uih::row(8);
+        auto lbl = uih::label("Body Type", "bold");
+        lbl->size.x = 120;
+        row->add(std::move(lbl));
+        auto prev = uih::button("<", [cycleBodyType, sp]
+        { cycleBodyType(sp->bodyTypes, -1); });
+        prev->size = {32, 26};
+        row->add(std::move(prev));
+        auto val = uih::label(bodyTypeName(sp->bodyTypes, cur.bodyType), "small");
+        val->size.x = 150;
+        row->add(std::move(val));
+        auto next = uih::button(">", [cycleBodyType, sp]
+        { cycleBodyType(sp->bodyTypes, +1); });
+        next->size = {32, 26};
+        row->add(std::move(next));
+        look.add(std::move(row));
+    }
+    addColorRow("Skin Tone", sp->skinPalette, &model::CharacterLook::skinColor);
+    addPartRow("Eyes", sp->eyes, false, &model::CharacterLook::eyes);
+    addColorRow("Eye Color", sp->eyePalette, &model::CharacterLook::eyeColor);
+    addPartRow("Eyebrows", sp->brows, true, &model::CharacterLook::brows);
+    addPartRow("Mouth", sp->mouth, false, &model::CharacterLook::mouth);
+    addPartRow("Hair Style", sp->hair, true, &model::CharacterLook::hair);
+    addColorRow("Hair Color", sp->hairPalette, &model::CharacterLook::hairColor);
+    addPartRow("Facial Hair", sp->facialHair, true, &model::CharacterLook::facialHair);
+    addPartRow("Complexion", sp->complexion, true, &model::CharacterLook::complexion);
+    addPartRow("Markings", sp->marking, true, &model::CharacterLook::marking);
+    addPartRow("Accessory 1", sp->accessory, true, &model::CharacterLook::accessory);
+    addPartRow("Accessory 2", sp->accessory, true, &model::CharacterLook::accessory2);
+    addColorRow("Accent Color", sp->accentPalette, &model::CharacterLook::accentColor);
+
+    if (!sp->top.empty() || !sp->hands.empty() || !sp->waist.empty() || !sp->legs.empty() || !sp->feet.empty())
+    {
+        look.add(uih::label("Outfit", "heading"));
+        if (!sp->top.empty()) addPartRow("Tunic / Top", sp->top, true, &model::CharacterLook::top);
+        if (!sp->primaryPalette.empty()) addColorRow("Tunic Color", sp->primaryPalette, &model::CharacterLook::primaryColor);
+        if (!sp->hands.empty()) addPartRow("Gloves & Wraps", sp->hands, true, &model::CharacterLook::hands);
+        if (!sp->waist.empty()) addPartRow("Belt", sp->waist, true, &model::CharacterLook::waist);
+        if (!sp->legs.empty()) addPartRow("Trousers", sp->legs, true, &model::CharacterLook::legs);
+        if (!sp->secondaryPalette.empty()) addColorRow("Trouser Color", sp->secondaryPalette, &model::CharacterLook::secondaryColor);
+        if (!sp->feet.empty()) addPartRow("Boots", sp->feet, true, &model::CharacterLook::feet);
+    }
+
+    auto randBtn = uih::button("Randomize Look", [this, set]
+    {
+        static u32 s_randCounter = 1;
+        set(m_content.appearance.randomLook("humanoid", ++s_randCounter * 2654435761u ^ static_cast<u32>(m_frameTime * 1000.0)));
+    });
+    randBtn->size = {160, 32};
+    look.add(std::move(randBtn));
 }
 
 } // namespace bq::client
