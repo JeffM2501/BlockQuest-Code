@@ -12,6 +12,10 @@ function bq_strict_warnings()
     -- ({.height = HeightLevel::Half}); that's the point of them, and GCC 14+ stopped warning.
     filter "toolset:gcc or toolset:clang"
         disablewarnings { "missing-field-initializers" }
+    -- GCC 13 reports GearInstance::uid (initialized to 0) as maybe used uninitialized when a
+    -- std::variant holding it is moved through inlined code; a known false positive.
+    filter "toolset:gcc"
+        disablewarnings { "maybe-uninitialized" }
     filter {}
 end
 
@@ -48,7 +52,7 @@ function bq_link_shared_deps()
     filter "system:windows"
         links { "ws2_32", "winmm", "winhttp" }
     filter "system:linux"
-        links { "pthread", "dl", "m" }
+        links { "pthread", "dl", "m", "curl" } -- curl: libcurl4-openssl-dev (Stage 16, HttpClient)
     filter {}
 end
 

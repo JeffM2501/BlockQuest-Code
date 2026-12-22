@@ -1,5 +1,7 @@
 # Deploying the BlockQuest Master Server to a Linux VPS
 
+Game servers, backups, updates and what to watch: `code/docs/SERVER_OPERATIONS.md`.
+
 This folder contains everything needed to deploy `master_server/` to a fresh **Ubuntu 24.04 LTS** VPS with automatic HTTPS (**Caddy**) and auto-restart (**`systemd`**).
 
 ## 1. Domain & DNS
@@ -12,6 +14,8 @@ This folder contains everything needed to deploy `master_server/` to a fresh **U
 - **GitHub** (GitHub → Settings → Developer Settings → OAuth Apps → New OAuth App):
   - Homepage URL: `https://auth.yourdomain.com`
   - Authorization callback URL: `https://auth.yourdomain.com/auth/github/callback`
+- **Discord** (Discord Developer Portal → Applications → New Application → OAuth2):
+  - Redirect: `https://auth.yourdomain.com/auth/discord/callback` (the game asks for the `identify` scope only)
 
 Keep the **Client ID** and **Client Secret** for Step 4.
 
@@ -34,7 +38,7 @@ sudo bash /opt/bq-master/deploy/setup_vps.sh auth.yourdomain.com
 ```bash
 sudo nano /opt/bq-master/.env
 ```
-Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, save (`Ctrl+O`, `Enter`, `Ctrl+X`), then restart:
+Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_CLIENT_SECRET`, `DISCORD_CLIENT_ID`, `DISCORD_CLIENT_SECRET` (leave a pair blank to hide that provider), save (`Ctrl+O`, `Enter`, `Ctrl+X`), then restart:
 
 ```bash
 sudo systemctl restart bq-master

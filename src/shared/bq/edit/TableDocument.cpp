@@ -24,13 +24,6 @@ const TableJson* findArrayConst(const TableJson& root, const std::string& arrayK
     return (it != root.end() && it->is_array()) ? &*it : nullptr;
 }
 
-TableJson* findArrayMut(TableJson& root, const std::string& arrayKey)
-{
-    if (!root.is_object()) return nullptr;
-    auto it = root.find(arrayKey);
-    return (it != root.end() && it->is_array()) ? &*it : nullptr;
-}
-
 std::string uniqueCopyId(const TableJson& arr, const std::string& base)
 {
     auto taken = [&](const std::string& candidate)

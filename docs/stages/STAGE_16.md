@@ -156,7 +156,7 @@ stay playable in `key` mode.
 | 3 | The character lobby on the server: `CharacterList` after login, select, create and delete over the wire; slots per account; `deleted_characters` (schema v21) | done |
 | 4 | Create and select screens: name, class and look before entering; the character drawn on select; the in-world class picker kept only for characters without one | done |
 | 5 | Signing in with Google, GitHub and Discord from the client: the browser and a login code; the server's public key in the directory; logout | done |
-| 6 | Linux: the HTTP client (libcurl), a Linux server with a Master Server over HTTPS; the operator's guide (`docs/SERVER_OPERATIONS.md`) | planned |
+| 6 | Linux: the HTTP client (libcurl), a Linux server with a Master Server over HTTPS; the operator's guide (`docs/SERVER_OPERATIONS.md`) | done |
 | 7 | Old worlds: claiming a key-file character for a Master Server account | planned |
 | 8 | Roles and moderation: roles, the commands, mutes and bans (schema v22) | planned |
 | 9 | The audit log and its search | planned |
@@ -208,6 +208,10 @@ the server's public key; `/servers` lists it.
 **6. Linux.** `HttpClient` on libcurl (a system package, listed in BUILD.md), HTTPS checked
 against the system's certificates. `SERVER_OPERATIONS.md`: the Master Server on a VPS behind
 Caddy, a game server's secret and flags, backups, updates, and what to watch.
+- **Done:** built and tested on Ubuntu 24.04 (GCC 13, WSL 2), Dev and Release with the cooked
+  pack. A Linux server registered with a Master Server over HTTPS and let a Windows bot in with
+  its session token; an unknown certificate authority, a wrong host name and a wrong secret were
+  refused. Not tried: a real VPS, Caddy and the systemd unit.
 
 **7. Old worlds.** "Claim a character" on Character select sends the old key; the server checks
 it against `key_hash` and moves the account to the player. Once moved, the key no longer works.

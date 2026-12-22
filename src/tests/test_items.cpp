@@ -485,9 +485,12 @@ TEST_CASE("items: the gear roller makes ordinary gear for every slot, focus and 
         const auto ring = rollGear(d, {EquipSlot::Ring, 15, {GearFocus::Craft}, seed});
         const MaterialDef* gem = d.material(ring->parts.back().material);
         CHECK(focusOfStat(gem->bonus.begin()->first) == GearFocus::Craft);
-        for (const auto& id : rollGear(d, {EquipSlot::Boots, 20, {GearFocus::Swift}, seed})->affixes)
+        // Kept in a variable: a range-for over a member of a temporary dangles before C++23.
+        const auto boots = rollGear(d, {EquipSlot::Boots, 20, {GearFocus::Swift}, seed});
+        for (const auto& id : boots->affixes)
             CHECK(affixTouches(*d.affix(id), GearFocus::Swift));
-        for (const auto& id : rollGear(d, {EquipSlot::Weapon, 20, {GearFocus::Might}, seed})->affixes)
+        const auto weapon = rollGear(d, {EquipSlot::Weapon, 20, {GearFocus::Might}, seed});
+        for (const auto& id : weapon->affixes)
             CHECK(affixTouches(*d.affix(id), GearFocus::Might));
         // Higher levels use better materials.
         const auto low = rollGear(d, {EquipSlot::Chest, 1, {GearFocus::Guard}, seed});

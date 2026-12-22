@@ -28,7 +28,14 @@ public:
         std::memcpy(&bits, &v, 4);
         writeLE(bits);
     }
-    void bytes(std::span<const u8> data) { m_out.insert(m_out.end(), data.begin(), data.end()); }
+    void bytes(std::span<const u8> data)
+    {
+        // resize + memcpy, not insert: GCC 13 misreads insert's bounds (-Warray-bounds).
+        if (data.empty()) return;
+        const size_t at = m_out.size();
+        m_out.resize(at + data.size());
+        std::memcpy(m_out.data() + at, data.data(), data.size());
+    }
     void str(std::string_view s); // u16 length + bytes (truncated at 65535)
     void magic(const char (&tag)[5]) { bytes({reinterpret_cast<const u8*>(tag), 4}); }
 

@@ -10,11 +10,9 @@
 #include <windows.h>
 #include <winhttp.h>
 #elif defined(__linux__)
-#include <arpa/inet.h>
-#include <netdb.h>
-#include <sys/socket.h>
-#include <sys/time.h>
-#include <unistd.h>
+#include <curl/curl.h>
+
+#include <mutex>
 #endif
 
 namespace bq::net
@@ -187,97 +185,87 @@ HttpResponse httpRequest(const HttpRequest& req)
 
 #elif defined(__linux__)
 
+namespace
+{
+
+size_t appendBody(char* data, size_t size, size_t count, void* user)
+{
+    auto* body = static_cast<std::string*>(user);
+    body->append(data, size * count);
+    return size * count;
+}
+
+} // namespace
+
+// Stage 16 milestone 6: libcurl (the system's package), HTTPS checked against the system's
+// certificates and host name, as WinHTTP does on Windows.
 HttpResponse httpRequest(const HttpRequest& req)
 {
     HttpResponse res;
     ParsedUrl url;
     if (!parseUrl(req.url, url, &res.error)) return res;
-    if (url.https)
+
+    static std::once_flag once;
+    static bool globalOk = false;
+    std::call_once(once, []
+    { globalOk = curl_global_init(CURL_GLOBAL_DEFAULT) == CURLE_OK; });
+    if (!globalOk)
     {
-        res.error = "HTTPS on Linux requires libcurl (not yet linked); use http:// locally or behind a local reverse proxy";
+        res.error = "libcurl failed to start";
         return res;
     }
 
-    addrinfo hints{};
-    hints.ai_family = AF_UNSPEC;
-    hints.ai_socktype = SOCK_STREAM;
-    const std::string portStr = std::to_string(url.port);
-    addrinfo* addrs = nullptr;
-    if (getaddrinfo(url.host.c_str(), portStr.c_str(), &hints, &addrs) != 0)
+    CURL* curl = curl_easy_init();
+    if (!curl)
     {
-        res.error = "DNS lookup failed for " + url.host;
+        res.error = "libcurl failed to make a request";
         return res;
     }
+    curl_slist* headers = nullptr;
+    if (!req.bearerToken.empty()) headers = curl_slist_append(headers, ("Authorization: Bearer " + req.bearerToken).c_str());
+    if (!req.body.empty()) headers = curl_slist_append(headers, ("Content-Type: " + req.contentType).c_str());
+    headers = curl_slist_append(headers, "Expect:"); // no 100-continue round trip
 
-    int fd = -1;
-    for (addrinfo* p = addrs; p; p = p->ai_next)
+    char errBuf[CURL_ERROR_SIZE] = {};
+    curl_easy_setopt(curl, CURLOPT_URL, req.url.c_str());
+    curl_easy_setopt(curl, CURLOPT_CUSTOMREQUEST, req.method.c_str());
+    if (req.method != "GET")
     {
-        fd = socket(p->ai_family, p->ai_socktype, p->ai_protocol);
-        if (fd < 0) continue;
-        timeval tv{};
-        tv.tv_sec = static_cast<long>(req.timeoutMs / 1000);
-        tv.tv_usec = static_cast<long>((req.timeoutMs % 1000) * 1000);
-        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
-        setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
-        if (connect(fd, p->ai_addr, p->ai_addrlen) == 0) break;
-        close(fd);
-        fd = -1;
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDS, req.body.c_str());
+        curl_easy_setopt(curl, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(req.body.size()));
     }
-    freeaddrinfo(addrs);
+    curl_easy_setopt(curl, CURLOPT_HTTPHEADER, headers);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT_MS, static_cast<long>(req.timeoutMs));
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, static_cast<long>(req.timeoutMs));
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L); // called from worker threads
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 0L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+    curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+#if LIBCURL_VERSION_NUM >= 0x075500 // 7.85: the string form; the bit mask is deprecated there
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS_STR, "http,https");
+#else
+    curl_easy_setopt(curl, CURLOPT_PROTOCOLS, static_cast<long>(CURLPROTO_HTTP | CURLPROTO_HTTPS));
+#endif
+    curl_easy_setopt(curl, CURLOPT_USERAGENT, "BlockQuest");
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, appendBody);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &res.body);
+    curl_easy_setopt(curl, CURLOPT_ERRORBUFFER, errBuf);
 
-    if (fd < 0)
+    const CURLcode rc = curl_easy_perform(curl);
+    if (rc == CURLE_OK)
     {
-        res.error = "Failed to connect to " + url.host + ":" + portStr;
-        return res;
+        long status = 0;
+        curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &status);
+        res.statusCode = static_cast<int>(status);
+        res.transportOk = true;
     }
-
-    std::string raw = std::format("{} {} HTTP/1.1\r\nHost: {}:{}\r\nConnection: close\r\n", req.method, url.path, url.host, url.port);
-    if (!req.bearerToken.empty()) raw += std::format("Authorization: Bearer {}\r\n", req.bearerToken);
-    if (!req.body.empty())
+    else
     {
-        raw += std::format("Content-Type: {}\r\nContent-Length: {}\r\n", req.contentType, req.body.size());
+        res.body.clear();
+        res.error = std::format("{} ({})", errBuf[0] ? errBuf : curl_easy_strerror(rc), req.url);
     }
-    raw += "\r\n";
-    raw += req.body;
-
-    size_t sent = 0;
-    while (sent < raw.size())
-    {
-        const ssize_t n = send(fd, raw.data() + sent, raw.size() - sent, 0);
-        if (n <= 0)
-        {
-            close(fd);
-            res.error = "send failed";
-            return res;
-        }
-        sent += static_cast<size_t>(n);
-    }
-
-    std::string full;
-    char buf[4096];
-    for (;;)
-    {
-        const ssize_t n = recv(fd, buf, sizeof(buf), 0);
-        if (n <= 0) break;
-        full.append(buf, static_cast<size_t>(n));
-    }
-    close(fd);
-
-    const size_t hdrEnd = full.find("\r\n\r\n");
-    if (hdrEnd == std::string::npos)
-    {
-        res.error = "Malformed HTTP response";
-        return res;
-    }
-    const size_t sp1 = full.find(' ');
-    if (sp1 == std::string::npos || sp1 >= hdrEnd)
-    {
-        res.error = "Malformed HTTP status line";
-        return res;
-    }
-    res.statusCode = std::atoi(full.c_str() + sp1 + 1);
-    res.body = full.substr(hdrEnd + 4);
-    res.transportOk = true;
+    curl_slist_free_all(headers);
+    curl_easy_cleanup(curl);
     return res;
 }
 

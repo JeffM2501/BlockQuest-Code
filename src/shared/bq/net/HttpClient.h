@@ -1,7 +1,7 @@
 #pragma once
 // Minimal cross-platform HTTP/HTTPS client for talking to the BlockQuest Master Server.
-// Uses WinHTTP on Windows (native HTTP + HTTPS, zero external dependencies) and POSIX sockets
-// on Linux (HTTP; HTTPS support can be plugged in via libcurl when deploying on Linux).
+// Uses WinHTTP on Windows (native HTTP + HTTPS, no extra dependency) and libcurl on Linux (the
+// system's libcurl4-openssl-dev; HTTPS checked against the system's certificates).
 #include "bq/core/Types.h"
 
 #include <string>

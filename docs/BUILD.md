@@ -9,6 +9,7 @@
 | Premake 5.0.0 | committed: `tools/premake/windows/premake5.exe` | committed: `tools/premake/linux/premake5` |
 | DXC | fetched by `scripts/setup.ps1` into `cache/tools/dxc` | n/a (shaders are built on Windows) |
 | SDL3 3.4.20 | committed prebuilt VC package in `external/SDL3` | n/a (no client on Linux) |
+| HTTP (Master Server) | WinHTTP, part of Windows | libcurl: `sudo apt install libcurl4-openssl-dev` (HTTPS checked against the system's certificates, `ca-certificates`) |
 
 ## Scripts (`code/scripts`)
 
@@ -30,7 +31,7 @@
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
 | `bench_client.ps1 [-Seconds 60] [-Driver vulkan]` | Release client benchmark (fly route, vsync off) → `cache/logs/bench_stage1.txt` |
 | `clean_cache.ps1 [-KeepTools]` | Deletes `cache/` contents |
-| `build.sh [debug\|dev\|release] [--run-tests]` | Linux: gmake build of Server + Tests |
+| `build.sh [debug\|dev\|release] [--run-tests]` | Linux: gmake build of Server, Tests and Cooker; Release also cooks the pack. Running a server on Linux: [SERVER_OPERATIONS.md](SERVER_OPERATIONS.md) |
 
 The generated solution lives in `cache/build`. Open it in Visual Studio to debug. `Client` and
 `Tests` use `code/` as their working directory, but path resolution doesn't depend on it.

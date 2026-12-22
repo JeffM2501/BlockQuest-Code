@@ -60,13 +60,6 @@ void fromStampLocalF(float lx, float lz, int rotation, i32 sx, i32 sz, float& rx
     rz = lz;
 }
 
-float wrapYaw(float deg)
-{
-    float r = std::fmod(deg, 360.0f);
-    if (r < 0.0f) r += 360.0f;
-    return r;
-}
-
 u64 regionKey(i32 rx, i32 rz) { return (static_cast<u64>(static_cast<u32>(rx)) << 32) | static_cast<u32>(rz); }
 
 float centerDistance(const PlacedStamp& a, const PlacedStamp& b)
