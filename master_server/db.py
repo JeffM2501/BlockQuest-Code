@@ -175,8 +175,14 @@ class Database:
         return raw_token, expires_at
 
     def validate_session(self, raw_token: str) -> dict[str, Any] | None:
+        result = self.check_session(raw_token)
+        return result if result.get("valid") else None
+
+    def check_session(self, raw_token: str) -> dict[str, Any]:
+        """Like validate_session, but says why a token is refused (Stage 16): reason is
+        "expired", "banned" or "invalid"."""
         if not raw_token:
-            return None
+            return {"valid": False, "reason": "invalid"}
         ts = now_unix()
         with self.connect() as conn:
             row = conn.execute(
@@ -189,13 +195,14 @@ class Database:
                 (hash_secret(raw_token),),
             ).fetchone()
             if not row:
-                return None
+                return {"valid": False, "reason": "invalid"}
             if row["expires_at"] <= ts:
                 conn.execute("DELETE FROM sessions WHERE token_hash = ?", (hash_secret(raw_token),))
-                return None
+                return {"valid": False, "reason": "expired"}
             if row["banned"]:
-                return None
+                return {"valid": False, "reason": "banned"}
             return {
+                "valid": True,
                 "player_id": row["player_id"],
                 "display_name": row["display_name"],
                 "expires_at": row["expires_at"],

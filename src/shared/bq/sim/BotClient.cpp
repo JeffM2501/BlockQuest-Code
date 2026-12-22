@@ -33,6 +33,7 @@ bool BotClient::start()
     hello.debugSpawnX = m_cfg.spawn.x;
     hello.debugSpawnZ = m_cfg.spawn.y;
     hello.accountKey = m_cfg.accountKey ? *m_cfg.accountKey : botAccountKey(m_cfg.name);
+    hello.sessionToken = m_cfg.sessionToken; // Stage 16: for --auth master servers
     return m_conn.connect(m_cfg.host, m_cfg.port, hello);
 }
 

@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 29; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets)
+inline constexpr u32 kProtocolVersion = 30; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -43,6 +43,7 @@ enum class DisconnectReason : u32
     AuthFailed = 10,   // Master Server rejected session token
     TokenExpired = 11, // Master Server session token expired
     UntrustedServer = 12, // v29: the client refused the server's identity key (ADR-0031)
+    CharacterLimit = 13,  // v30: a new character would pass this server's characters per account
 };
 const char* nameOf(DisconnectReason r);
 
@@ -139,6 +140,7 @@ enum class MessageType : u8
 };
 
 inline constexpr size_t kAccountKeySize = 32;
+inline constexpr size_t kMaxSessionTokenLength = 256;
 
 struct ClientHello
 {
@@ -152,6 +154,9 @@ struct ClientHello
     // claims it; later connections must present the same key. All zero = no key (refused when the
     // server requires one).
     std::array<u8, kAccountKeySize> accountKey{};
+    // v30 (Stage 16): the Master Server session token, on servers run with --auth master (sent
+    // only inside the encrypted session). Empty on key-file servers.
+    std::string sessionToken;
 };
 
 struct ServerWelcome

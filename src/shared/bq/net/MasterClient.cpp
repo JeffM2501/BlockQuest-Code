@@ -201,6 +201,10 @@ TokenValidationResult MasterClient::validateTokenSync(const std::string& token, 
             out.displayName = j.value("displayName", "");
             out.expiresAt = j.value("expiresAt", i64{0});
         }
+        else
+        {
+            out.reason = j.value("reason", std::string("invalid"));
+        }
     }
     catch (const std::exception& e)
     {

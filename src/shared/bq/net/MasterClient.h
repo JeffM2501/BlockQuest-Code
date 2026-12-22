@@ -36,6 +36,7 @@ struct TokenValidationResult
     std::string playerId;
     std::string displayName;
     i64 expiresAt = 0;
+    std::string reason; // Stage 16: when not valid: "expired", "banned" or "invalid"
     std::string error; // non-empty on network/HTTP failure
 };
 

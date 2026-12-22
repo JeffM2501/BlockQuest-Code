@@ -53,6 +53,13 @@ size_t ServerHost::activeClientCount() const
     return n;
 }
 
+size_t ServerHost::heldClientCount() const
+{
+    size_t n = 0;
+    for (const auto& [peer, c] : m_clients) n += c.held && !c.rejected ? 1 : 0;
+    return n;
+}
+
 void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
 {
     if (!m_host) return;
@@ -99,7 +106,7 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
     // Kick peers that connected but never said hello.
     std::vector<ENetPeer*> stale;
     for (const auto& [peer, c] : m_clients)
-        if (!c.active && !c.rejected && m_now - c.connectedAt > m_config.helloTimeoutSeconds) stale.push_back(peer);
+        if (!c.active && !c.rejected && !c.held && m_now - c.connectedAt > m_config.helloTimeoutSeconds) stale.push_back(peer);
     for (ENetPeer* peer : stale) reject(peer, DisconnectReason::Timeout, "handshake timeout");
 }
 
@@ -187,6 +194,7 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
         return;
     }
     const std::span<const u8> data = opened;
+    if (client.held) return; // nothing is read until it's admitted
     if (!client.active)
     {
         auto hello = decodeClientHello(data);
@@ -200,7 +208,7 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
             reject(peer, DisconnectReason::ContentMismatch, "client assets differ from server assets");
             return;
         }
-        if (activeClientCount() >= m_config.maxPlayers)
+        if (activeClientCount() + heldClientCount() >= m_config.maxPlayers)
         {
             reject(peer, DisconnectReason::ServerFull, "server is full");
             return;
@@ -208,26 +216,14 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
         client.clientId = m_nextClientId++;
         client.name = hello->playerName.empty() ? std::format("player{}", client.clientId) : hello->playerName;
         client.hello = *hello;
-        if (onValidateHello)
-            if (auto refusal = onValidateHello(client))
-            {
-                reject(peer, refusal->reason, refusal->message);
-                return;
-            }
-        client.active = true;
-        m_peerById[client.clientId] = peer;
-
-        ServerWelcome welcome;
-        welcome.clientId = client.clientId;
-        welcome.tickRate = m_config.tickRate;
-        welcome.serverTick = serverTick;
-        welcome.worldSeed = m_config.worldSeed;
-        welcome.serverName = m_config.serverName;
-        if (onPrepareWelcome) onPrepareWelcome(client, welcome);
-        sendTo(peer, Channel::Control, encode(welcome), true);
-        BQ_LOG_INFO("net", "handshake ok: client {} '{}' ({} / {} players)", client.clientId, client.name,
-            activeClientCount(), m_config.maxPlayers);
-        if (onClientJoined) onClientJoined(client);
+        if (onHoldHello && onHoldHello(client))
+        {
+            client.held = true;
+            m_peerById[client.clientId] = peer;
+            BQ_LOG_INFO("net", "client {} '{}' held for its login check", client.clientId, client.name);
+            return;
+        }
+        finishHandshake(peer, client, serverTick);
         return;
     }
     if (!peekType(data))
@@ -240,6 +236,59 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
     client.payloadReceived += data.size();
     ++client.messagesReceived;
     m_inbox.push_back({client.clientId, Packet(data.begin(), data.end())});
+}
+
+void ServerHost::finishHandshake(ENetPeer* peer, ConnectedClient& client, u64 serverTick)
+{
+    if (onValidateHello)
+        if (auto refusal = onValidateHello(client))
+        {
+            m_peerById.erase(client.clientId);
+            reject(peer, refusal->reason, refusal->message);
+            return;
+        }
+    client.held = false;
+    client.active = true;
+    m_peerById[client.clientId] = peer;
+
+    ServerWelcome welcome;
+    welcome.clientId = client.clientId;
+    welcome.tickRate = m_config.tickRate;
+    welcome.serverTick = serverTick;
+    welcome.worldSeed = m_config.worldSeed;
+    welcome.serverName = m_config.serverName;
+    if (onPrepareWelcome) onPrepareWelcome(client, welcome);
+    sendTo(peer, Channel::Control, encode(welcome), true);
+    BQ_LOG_INFO("net", "handshake ok: client {} '{}' ({} / {} players)", client.clientId, client.name,
+        activeClientCount(), m_config.maxPlayers);
+    if (onClientJoined) onClientJoined(client);
+}
+
+bool ServerHost::admit(u32 clientId, u64 serverTick)
+{
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return false;
+    auto cit = m_clients.find(it->second);
+    if (cit == m_clients.end() || !cit->second.held || cit->second.rejected) return false;
+    if (activeClientCount() >= m_config.maxPlayers)
+    {
+        refuse(clientId, DisconnectReason::ServerFull, "server is full");
+        return false;
+    }
+    finishHandshake(it->second, cit->second, serverTick);
+    return true;
+}
+
+bool ServerHost::refuse(u32 clientId, DisconnectReason reason, std::string message)
+{
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return false;
+    ENetPeer* peer = it->second;
+    auto cit = m_clients.find(peer);
+    if (cit == m_clients.end() || !cit->second.held || cit->second.rejected) return false;
+    m_peerById.erase(it);
+    reject(peer, reason, std::move(message));
+    return true;
 }
 
 bool ServerHost::send(u32 clientId, Channel channel, const Packet& packet, bool reliable)
@@ -303,7 +352,7 @@ void ServerHost::dropClient(ENetPeer* peer, DisconnectReason reason)
     ConnectedClient c = it->second;
     m_clients.erase(it);
     m_secure.erase(peer);
-    if (c.active) m_peerById.erase(c.clientId);
+    if (c.active || c.held) m_peerById.erase(c.clientId);
     if (c.active)
     {
         BQ_LOG_INFO("net", "client {} '{}' disconnected: {}", c.clientId, c.name, nameOf(reason));

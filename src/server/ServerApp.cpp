@@ -167,6 +167,25 @@ bool ServerApp::init()
         }
         m_master = std::make_unique<net::MasterClient>(std::move(mc));
     }
+    // Stage 16 milestone 2: --auth key (a name per key file, ADR-0023) or master (Master Server
+    // session tokens). Master by default with --master-url.
+    const std::string auth = m_cli.getOr("auth", m_master ? "master" : "key");
+    if (auth == "master")
+    {
+        if (!m_master)
+        {
+            BQ_LOG_ERROR("server", "--auth master needs --master-url (and a server secret)");
+            return false;
+        }
+        gc.auth = sim::AuthMode::Master;
+        gc.master = m_master.get();
+    }
+    else if (auth != "key")
+    {
+        BQ_LOG_ERROR("server", "--auth must be key or master, not '{}'", auth);
+        return false;
+    }
+    BQ_LOG_INFO("server", "logins: {}", gc.auth == sim::AuthMode::Master ? "Master Server session tokens" : "key files (ADR-0023)");
     BQ_LOG_INFO("server", "fly {}, debug spawn {}, stream {}{}", gc.allowFly ? "allowed" : "off", gc.allowDebugSpawn ? "on" : "off",
         gc.streamFull ? "FULL (every chunk as data)" : "hybrid", gc.testEdits ? ", test edits" : "");
 
@@ -459,11 +478,7 @@ int ServerApp::run()
         }
         if (m_master)
         {
-            m_master->setOnlinePlayers(static_cast<u32>(m_game->playerCount()));
-            for (const auto& res : m_master->takeValidationResults())
-            {
-                BQ_LOG_DEBUG("master", "token validation {}: valid={} playerId={}", res.requestId, res.valid, res.playerId);
-            }
+            m_master->setOnlinePlayers(static_cast<u32>(m_game->playerCount())); // its token checks go to the GameServer
         }
         const double sleepFor = nextTick - secondsSince(start);
         if (sleepFor > 0.002) std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -471,12 +486,12 @@ int ServerApp::run()
 
     BQ_LOG_INFO("server", "shutdown requested after {} ticks ({} overruns)", tickIndex, overruns);
     writeSummary();
+    m_game->shutdown(); // first: it holds a pointer to the MasterClient
     if (m_master)
     {
         m_master->shutdown();
         m_master.reset();
     }
-    m_game->shutdown();
     BQ_LOG_INFO("server", "bye");
     return 0;
 }

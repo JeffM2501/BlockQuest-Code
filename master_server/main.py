@@ -221,9 +221,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
         body: ValidateTokenRequest,
         _server_id: str = Depends(require_server),
     ) -> dict[str, object]:
-        session = database.validate_session(body.token)
-        if not session:
-            return {"valid": False}
+        session = database.check_session(body.token)
+        if not session["valid"]:
+            return {"valid": False, "reason": session["reason"]}
         return {
             "valid": True,
             "playerId": session["player_id"],

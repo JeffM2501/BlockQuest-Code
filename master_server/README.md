@@ -44,6 +44,8 @@ python manage_servers.py revoke --id srv_main_us
 
 When you run `add`, the raw `BQ_SERVER_SECRET=...` is printed **once** (only its SHA-256 hash is stored in `master.db`). Give that secret to the game server via its environment variable / config.
 
+A game server run with `--master-url` (and `--auth master`, its default then) holds each player's hello until `POST /auth/validate` answers. A refused token comes back as `{"valid": false, "reason": ...}` with `expired`, `banned` or `invalid`, so the player is told which (see `code/docs/PERSISTENCE.md`, Master Server logins).
+
 ## Enabling Google & GitHub OAuth
 
 1. Add your `GOOGLE_CLIENT_ID` / `GOOGLE_CLIENT_SECRET` and/or `GITHUB_CLIENT_ID` / `GITHUB_CLIENT_SECRET` to `.env`.

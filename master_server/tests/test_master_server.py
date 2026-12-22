@@ -117,7 +117,8 @@ def test_server_registration_and_token_validation(tmp_path: Path) -> None:
     assert logout.status_code == 200
     assert logout.json() == {"ok": True}
     assert client.post("/auth/validate", headers=headers, json={"token": login1["token"]}).json() == {
-        "valid": False
+        "valid": False,
+        "reason": "invalid",
     }
     assert client.post("/auth/validate", headers=headers, json={"token": login2["token"]}).json()["valid"] is True
 
@@ -148,3 +149,22 @@ def test_revoked_server_key_and_stale_heartbeat(tmp_path: Path) -> None:
     assert db.revoke_server_key("srv_1") is True
     assert client.post("/servers/heartbeat", headers=headers, json={"online_players": 1}).status_code == 401
     assert client.post("/auth/validate", headers=headers, json={"token": "x"}).status_code == 401
+
+
+def test_validate_says_why_a_token_is_refused(tmp_path: Path) -> None:
+    """Stage 16 milestone 2: game servers tell players an expired login from a bad one."""
+    client, db = make_test_client(tmp_path)
+    secret = db.add_server_key("srv_1", "Server 1")
+    headers = {"Authorization": f"Bearer {secret}"}
+    login = client.post("/auth/dev/login", json={"user_id": "g_7", "display_name": "Bea"}).json()
+
+    assert client.post("/auth/validate", headers=headers, json={"token": "nonsense"}).json() == {
+        "valid": False,
+        "reason": "invalid",
+    }
+    with db.connect() as conn:
+        conn.execute("UPDATE sessions SET expires_at = ?", (now_unix() - 1,))
+    assert client.post("/auth/validate", headers=headers, json={"token": login["token"]}).json() == {
+        "valid": False,
+        "reason": "expired",
+    }

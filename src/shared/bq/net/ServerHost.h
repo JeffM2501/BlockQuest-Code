@@ -41,6 +41,7 @@ struct ConnectedClient
     std::string name;
     bool active = false;          // completed handshake
     bool rejected = false;        // reject sent, waiting for ENet to finish the disconnect
+    bool held = false;            // Stage 16: hello received, waiting for admit() or refuse()
     double connectedAt = 0.0;     // host time (seconds)
     ClientHello hello;            // what the client asked for (stream radius, debug spawn)
     // Payload bytes (our messages, excluding ENet/UDP headers) since connect.
@@ -72,6 +73,10 @@ public:
     // reason and message to refuse it (name taken, already online), or nullopt to accept.
     struct Refusal { DisconnectReason reason; std::string message; };
     std::function<std::optional<Refusal>(const ConnectedClient&)> onValidateHello;
+    // Stage 16: called with the hello before onValidateHello. Return true to hold the client
+    // (it has an id and is in client(), but isn't welcomed) until admit() or refuse(): a login
+    // the Master Server must check first.
+    std::function<bool(const ConnectedClient&)> onHoldHello;
     std::function<void(const ConnectedClient&)> onClientJoined;
     std::function<void(const ConnectedClient&, DisconnectReason)> onClientLeft;
 
@@ -88,6 +93,11 @@ public:
 
     // Game messages. Unreliable messages on Channel::State are sequenced (late ones are dropped).
     bool send(u32 clientId, Channel channel, const Packet& packet, bool reliable = true);
+    // A held client: finish its handshake (onValidateHello, the welcome, onClientJoined), or
+    // turn it away. False if it isn't held (gone, or already answered).
+    bool admit(u32 clientId, u64 serverTick);
+    bool refuse(u32 clientId, DisconnectReason reason, std::string message);
+    size_t heldClientCount() const;
     std::vector<ReceivedMessage> takeMessages();
     const ConnectedClient* client(u32 clientId) const;
     u32 roundTripMs(u32 clientId) const;
@@ -108,6 +118,7 @@ public:
 private:
     void handleReceive(_ENetPeer* peer, std::span<const u8> data, u8 channel, u64 serverTick);
     void handleKeyExchange(_ENetPeer* peer, std::span<const u8> data);
+    void finishHandshake(_ENetPeer* peer, ConnectedClient& client, u64 serverTick);
     // Sends on `peer`, sealed once its key exchange is done.
     bool sendTo(_ENetPeer* peer, Channel channel, std::span<const u8> data, bool reliable);
     void reject(_ENetPeer* peer, DisconnectReason reason, std::string message);

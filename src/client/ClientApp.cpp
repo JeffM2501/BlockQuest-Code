@@ -440,6 +440,10 @@ void ClientApp::connect()
     hello.playerName = m_playerName;
     hello.streamRadius = static_cast<u8>(m_world->viewRadius());
     hello.accountKey = accountKeyFor(m_host, m_port);
+    // Stage 16 milestone 2: a Master Server sign-in's token, for servers run with --auth master
+    // (it travels only inside the encrypted session). --session-token overrides it (tests).
+    if (const auto t = m_cli.get("session-token"); t && !t->empty()) hello.sessionToken = *t;
+    else if (!m_startup.masterUrl.empty()) hello.sessionToken = m_startup.sessionToken;
     // --spawn x,z asks for a debug spawn (honoured only by servers run with --allow-debug-spawn).
     if (auto spawn = m_cli.get("spawn"); spawn && spawn->find(',') != std::string::npos)
     {

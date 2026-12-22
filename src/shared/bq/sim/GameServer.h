@@ -41,6 +41,10 @@
 #include <unordered_set>
 #include <vector>
 
+namespace bq::net
+{
+class MasterClient;
+}
 namespace bq::vfs
 {
 class Vfs;
@@ -59,6 +63,13 @@ namespace bq::sim
 
 // The colour a player's avatar gets from their name (the server sends it to everyone else).
 u32 playerColorFor(std::string_view name);
+
+// Stage 16 milestone 2: how a player is known (docs/stages/STAGE_16.md).
+enum class AuthMode : u8
+{
+    Key,    // a name belongs to the first key file that used it (ADR-0023): LAN, Dev, tests
+    Master, // a Master Server session token; the Master Server's player owns the characters
+};
 
 struct GameServerConfig
 {
@@ -128,6 +139,11 @@ struct GameServerConfig
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
     // Master server / multi-character config (Milestone 2/3).
     u32 maxCharacters = 4;      // character slots per player on this server
+    // Stage 16 milestone 2: logins. With Master, every hello's token is checked by `master`
+    // (not owned; it outlives the server) before the player is let in.
+    AuthMode auth = AuthMode::Key;
+    net::MasterClient* master = nullptr;
+    double loginTimeoutSeconds = 10.0;
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -667,6 +683,21 @@ private:
     persist::CharacterRecord recordOf(const Player& p) const;
     void flushCharacters(bool all);            // dirty players (all: every online player) -> I/O thread
     std::optional<net::ServerHost::Refusal> validateHello(const net::ConnectedClient& c);
+    // Stage 16 milestone 2 (GameServerLogin.cpp): Master Server logins.
+    bool holdForLogin(const net::ConnectedClient& c);
+    void pumpLogins(u64 tick);
+    std::optional<net::ServerHost::Refusal> validateMasterLogin(const net::ConnectedClient& c, const std::string& key);
+    struct PendingLogin
+    {
+        u64 request = 0; // MasterClient request id; 0 = refused before asking (no token, no service)
+        double since = 0.0;
+    };
+    struct LoginIdentity
+    {
+        std::string playerId, displayName;
+    };
+    std::unordered_map<u32, PendingLogin> m_pendingLogins; // by client id
+    std::unordered_map<u32, LoginIdentity> m_logins;       // checked logins, by client id
     void openDatabase();
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
     struct Party

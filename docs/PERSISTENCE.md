@@ -102,7 +102,30 @@ There are no passwords. A name belongs to the first client key that used it.
 - Names compare without case (`Keeper` and `KEEPER` are one account).
 - **This is not authentication:** anyone who copies the key file is that player. Since protocol
   v29 the key travels inside the encrypted session (ADR-0031), so it can't be read on the wire.
-  A real login through the Master Server comes in Stage 16 milestone 2.
+  Servers on the internet use [Master Server logins](#master-server-logins) instead.
+
+## Master Server logins
+
+Stage 16 milestone 2. A server run with `--auth master` (the default with `--master-url`) knows
+players by their Master Server account instead of key files.
+
+- **The hello carries the session token** (v30), sent only inside the encrypted session
+  (ADR-0031). The host holds the client (no welcome, nothing read) and the server asks the Master
+  Server (`POST /auth/validate`) on `MasterClient`'s thread, so the tick never waits.
+- **Answers:**
+
+  | Master Server | The player |
+  |---|---|
+  | valid | let in; `player_accounts` gets the player id and name |
+  | `reason: expired` | `TokenExpired`: "Your sign-in has expired" |
+  | `reason: banned` or `invalid`, or no token | `AuthFailed` |
+  | no answer (error) or none within 10 s | `AuthFailed`: try again |
+
+- **Characters belong to the player:** `accounts.owner_player_id` (v19). Another player's name is
+  `NameTaken`; a new name past `--max-characters` (default 4) is `CharacterLimit`. The
+  character's name is still what the hello asks for until the character lobby (milestone 3).
+- **Key mode** (`--auth key`, LAN and Dev) is unchanged, but a key file can't take a name a Master
+  Server player owns. Moving an old key-file character to an account comes in milestone 7.
 
 ## Region files (ADR-0024)
 
@@ -154,6 +177,7 @@ column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
 | `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
 | `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
 | `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
+| `test_login.cpp`, `test_character_slots.cpp` | Master Server logins: tokens checked, characters owned per player and limited; v19 slots in the store |
 
 **Load:** `run_load_test.ps1 -Restart` restarts the server halfway through a 128-bot run. The bots
 reconnect and check their level, gold and items (LOAD_TESTING.md).

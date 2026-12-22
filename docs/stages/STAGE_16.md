@@ -22,7 +22,8 @@ LAN and Dev play keep working without a Master Server (today's key files).
 
 > **Planned** (2026-12-21), waiting for approval. The open questions were answered on
 > 2026-12-21 ([Decisions](#decisions)). Approved 2026-12-21. Milestone 1 (encryption) done:
-> protocol v29, [ADR-0031](../decisions/ADR-0031-encrypted-game-session.md).
+> protocol v29, [ADR-0031](../decisions/ADR-0031-encrypted-game-session.md). Milestone 2 (token login)
+> done: protocol v30, [Master Server logins](../PERSISTENCE.md#master-server-logins).
 
 Source: `working _docs/mmorpg-features-plan.md` §5.4 (Real Authentication, Multi-Character
 Slots & Admin Tools), listed there as the last stage. Stage 15 left content complete.
@@ -149,7 +150,7 @@ stay playable in `key` mode.
 | # | Milestone | Status |
 |---|---|---|
 | 1 | Encryption: Monocypher, the server identity key, the X25519 handshake, sealed packets, first-use trust for direct connections (protocol v29, an ADR) | done |
-| 2 | Token login: the hello carries the session token; the server checks it with the Master Server before admitting; `AuthFailed` and `TokenExpired`; `--auth key\|master` | planned |
+| 2 | Token login: the hello carries the session token; the server checks it with the Master Server before admitting; `AuthFailed` and `TokenExpired`; `--auth key\|master` | done |
 | 3 | The character lobby on the server: `CharacterList` after login, select, create and delete over the wire; slots per account; `deleted_characters` (schema v21) | planned |
 | 4 | Create and select screens: name, class and look before entering; the character drawn on select; the in-world class picker kept only for characters without one | planned |
 | 5 | Signing in with Google and GitHub from the client: the browser and a login code; the server's public key in the directory; logout | planned |

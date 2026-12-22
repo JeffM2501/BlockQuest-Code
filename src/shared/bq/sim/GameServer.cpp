@@ -86,6 +86,8 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     { onLeft(c); };
     m_host.onValidateHello = [this](const net::ConnectedClient& c)
     { return validateHello(c); };
+    m_host.onHoldHello = [this](const net::ConnectedClient& c)
+    { return holdForLogin(c); };
     m_rngState = seed ^ 0xC0FFEE5EEDull;
     m_clockHour = DayClock::wrap(m_cfg.startHour >= 0.0 ? m_cfg.startHour : content.config.day.startHour);
     openDatabase();
@@ -214,6 +216,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
 
 void GameServer::onLeft(const net::ConnectedClient& c)
 {
+    m_logins.erase(c.clientId);
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
@@ -245,6 +248,7 @@ void GameServer::service(double now, u64 tick)
 {
     m_now = now;
     m_host.service(now, tick, 0);
+    pumpLogins(tick);
 }
 
 void GameServer::handleMessages(double now)

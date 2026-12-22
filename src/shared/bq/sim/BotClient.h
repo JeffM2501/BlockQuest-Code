@@ -57,6 +57,7 @@ struct BotConfig
     // Account key (ADR-0023). Unset: derived from the name, so a bot keeps its character across
     // reconnects and server restarts.
     std::optional<std::array<u8, net::kAccountKeySize>> accountKey;
+    std::string sessionToken; // Stage 16: a Master Server session token (--auth master servers)
 };
 
 // The key a bot named `name` uses when BotConfig::accountKey is unset.

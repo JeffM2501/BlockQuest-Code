@@ -143,7 +143,11 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
     const std::string key = persist::foldName(c.name);
     // Stage 13: '#' starts the accounts of NPC sellers (the Merchant Guild, bq.market.post).
     if (npcSeller(key)) return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} is kept for the market", c.name)};
+    if (m_cfg.auth == AuthMode::Master) return validateMasterLogin(c, key);
     auto it = m_accounts.find(key);
+    // Stage 16: a character a Master Server account owns can't be claimed with a key file.
+    if (it != m_accounts.end() && !it->second.ownerPlayerId.empty())
+        return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     const bool claimed = it != m_accounts.end() && !it->second.keyHash.empty();
     // The key first: a stranger learns only that the name is taken, not whether its owner is online.
     if (claimed && persist::hashAccountKey(it->second.salt, c.hello.accountKey) != it->second.keyHash)

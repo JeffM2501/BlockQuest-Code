@@ -24,6 +24,7 @@ const char* nameOf(DisconnectReason r)
         case DisconnectReason::AuthFailed: return "AuthFailed";
         case DisconnectReason::TokenExpired: return "TokenExpired";
         case DisconnectReason::UntrustedServer: return "UntrustedServer";
+        case DisconnectReason::CharacterLimit: return "CharacterLimit";
     }
     return "Unknown";
 }
@@ -59,6 +60,7 @@ Packet encode(const ClientHello& m)
     w.f32v(m.debugSpawnX);
     w.f32v(m.debugSpawnZ);
     w.bytes(m.accountKey);
+    w.str(m.sessionToken.substr(0, kMaxSessionTokenLength));
     return p;
 }
 
@@ -169,7 +171,9 @@ std::optional<ClientHello> decodeClientHello(std::span<const u8> packet)
     m.debugSpawnX = r->f32v();
     m.debugSpawnZ = r->f32v();
     r->bytes(m.accountKey);
+    m.sessionToken = r->str();
     if (!r->ok() || r->remaining() != 0 || m.playerName.size() > kMaxPlayerNameLength || dbg > 1) return std::nullopt;
+    if (m.sessionToken.size() > kMaxSessionTokenLength) return std::nullopt;
     if (!std::isfinite(m.debugSpawnX) || !std::isfinite(m.debugSpawnZ)) return std::nullopt;
     return m;
 }

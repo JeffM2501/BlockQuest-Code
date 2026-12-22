@@ -78,6 +78,7 @@ int main(int argc, char** argv)
         b.host = host;
         b.port = port;
         b.name = std::format("bot{:03}", i + 1);
+        b.sessionToken = cli.getOr("session-token", ""); // Stage 16: for --auth master servers (one player, so up to its character limit)
         b.contentHash = content->contentHash;
         b.streamRadius = streamRadius;
         b.hub = i < hubCount;
