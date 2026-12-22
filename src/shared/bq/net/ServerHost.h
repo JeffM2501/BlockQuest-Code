@@ -42,6 +42,7 @@ struct ConnectedClient
     bool active = false;          // completed handshake
     bool rejected = false;        // reject sent, waiting for ENet to finish the disconnect
     bool held = false;            // Stage 16: hello received, waiting for admit() or refuse()
+    bool lobby = false;           // Stage 16: held in the character lobby: its messages are read
     double connectedAt = 0.0;     // host time (seconds)
     ClientHello hello;            // what the client asked for (stream radius, debug spawn)
     // Payload bytes (our messages, excluding ENet/UDP headers) since connect.
@@ -95,7 +96,10 @@ public:
     bool send(u32 clientId, Channel channel, const Packet& packet, bool reliable = true);
     // A held client: finish its handshake (onValidateHello, the welcome, onClientJoined), or
     // turn it away. False if it isn't held (gone, or already answered).
-    bool admit(u32 clientId, u64 serverTick);
+    // `name`, when given, replaces the hello's (the character chosen in the lobby).
+    bool admit(u32 clientId, u64 serverTick, std::string name = {});
+    // A held client may send and receive messages (the character lobby) while still held.
+    bool openLobby(u32 clientId);
     bool refuse(u32 clientId, DisconnectReason reason, std::string message);
     size_t heldClientCount() const;
     std::vector<ReceivedMessage> takeMessages();

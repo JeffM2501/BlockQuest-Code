@@ -17,7 +17,8 @@ struct _ENetPeer;
 namespace bq::net
 {
 
-enum class ConnectionState { Disconnected, Connecting, Handshaking, Connected, Rejected, Failed };
+// Lobby (Stage 16): signed in, choosing a character; only the character messages flow.
+enum class ConnectionState { Disconnected, Connecting, Handshaking, Lobby, Connected, Rejected, Failed };
 const char* nameOf(ConnectionState s);
 
 class ClientConnection
@@ -34,6 +35,11 @@ public:
     ClientConnection& operator=(const ClientConnection&) = delete;
 
     bool connect(const std::string& host, u16 port, ClientHello hello, u32 timeoutMs = 5000);
+    // Stage 16 milestone 3: on a server with a character lobby, play the character with this
+    // name: select it if the list has it, otherwise create it first. A refusal ends the
+    // connection as Rejected with the server's reason. Empty (the default): lobby messages are
+    // left in takeMessages() for a character screen. Set before connect().
+    void setAutoCharacter(std::string name) { m_autoCharacter = std::move(name); }
     void service(u32 timeoutMs = 0);
     // Graceful: tells the server why, waits (bounded) for the ack.
     void disconnect(DisconnectReason reason = DisconnectReason::ClientQuit, u32 waitMs = 1000);
@@ -64,6 +70,7 @@ public:
 private:
     void handleReceive(std::span<const u8> data, u8 channel);
     void handleKeyExchange(std::span<const u8> data);
+    void handleAutoLobby(MessageType type, std::span<const u8> data);
     bool sendRaw(Channel channel, std::span<const u8> data, bool reliable);
     void refuse(DisconnectReason reason, std::string message);
     void teardown();
@@ -76,6 +83,8 @@ private:
     crypto::EphemeralKey m_ephemeral;
     crypto::SecureChannel m_secure;
     std::optional<crypto::Key> m_serverKey;
+    std::string m_autoCharacter;
+    bool m_autoCreated = false;
     std::optional<ServerWelcome> m_welcome;
     std::optional<ServerReject> m_reject;
     DisconnectReason m_lastReason = DisconnectReason::Unknown;

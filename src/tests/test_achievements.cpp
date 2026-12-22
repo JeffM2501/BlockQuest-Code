@@ -232,7 +232,7 @@ TEST_CASE("achievements: the data, its checks, schema v20 and protocol v28")
     persist::Database db;
     REQUIRE(db.open(":memory:"));
     REQUIRE(persist::store::migrate(db));
-    CHECK(db.userVersion() == 20);
+    CHECK(db.userVersion() >= 20); // later schemas (v21: deleted characters) keep v20's tables
     REQUIRE(persist::store::upsertAccount(db, {"hero", "Hero", "", "", 0, 0}));
     persist::CharacterRecord rec;
     rec.achievements = {{"kill_100", 37, 0}, {"level_20", 20, 1766300000}};

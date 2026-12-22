@@ -34,6 +34,9 @@ bool BotClient::start()
     hello.debugSpawnZ = m_cfg.spawn.y;
     hello.accountKey = m_cfg.accountKey ? *m_cfg.accountKey : botAccountKey(m_cfg.name);
     hello.sessionToken = m_cfg.sessionToken; // Stage 16: for --auth master servers
+    // Stage 16 milestone 3: in a server's character lobby, play (or make) the character named
+    // like the bot.
+    m_conn.setAutoCharacter(m_cfg.name);
     return m_conn.connect(m_cfg.host, m_cfg.port, hello);
 }
 

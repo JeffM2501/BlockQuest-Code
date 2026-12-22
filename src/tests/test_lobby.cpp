@@ -1,0 +1,400 @@
+// Stage 16 milestone 3: the character lobby (docs/PERSISTENCE.md#the-character-lobby).
+// A GameServer with Master Server logins (a fake Master Server behind a real MasterClient) and
+// clients driving the lobby themselves over ENet: list, create, delete, select.
+#include <doctest.h>
+
+#include "bq/core/Clock.h"
+#include "bq/core/JobSystem.h"
+#include "bq/game/GameContent.h"
+#include "bq/net/ClientConnection.h"
+#include "bq/net/MasterClient.h"
+#include "bq/persist/CharacterStore.h"
+#include "bq/persist/Database.h"
+#include "bq/sim/GameServer.h"
+#include "bq/vfs/AssetSystem.h"
+
+#include <nlohmann/json.hpp>
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <thread>
+
+using namespace bq;
+
+namespace
+{
+
+constexpr u16 kPort = 27380;
+
+net::HttpResponse fakeMaster(const net::HttpRequest& req)
+{
+    net::HttpResponse res;
+    res.transportOk = true;
+    res.statusCode = 200;
+    res.body = "{}";
+    if (req.url.ends_with("/servers/register")) res.body = R"({"serverId":"srv_test"})";
+    if (!req.url.ends_with("/auth/validate")) return res;
+    const auto token = nlohmann::json::parse(req.body).value("token", "");
+    if (token == "tok_alice") res.body = R"({"valid":true,"playerId":"p_alice","displayName":"Alice","expiresAt":4102444800})";
+    else if (token == "tok_bob") res.body = R"({"valid":true,"playerId":"p_bob","displayName":"Bob","expiresAt":4102444800})";
+    else res.body = R"({"valid":false,"reason":"invalid"})";
+    return res;
+}
+
+// A client in the lobby, keeping what the server said.
+struct LobbyClient
+{
+    net::ClientConnection conn;
+    std::optional<net::CharacterList> list;
+    std::vector<net::CharacterActionResult> results;
+
+    void take()
+    {
+        for (auto& m : conn.takeMessages())
+        {
+            if (const auto l = net::decodeCharacterList(m)) list = l;
+            else if (const auto r = net::decodeCharacterActionResult(m)) results.push_back(*r);
+        }
+    }
+    bool has(const std::string& name) const
+    {
+        if (!list) return false;
+        for (const auto& c : list->characters)
+            if (c.name == name) return true;
+        return false;
+    }
+    const net::CharacterEntry* entry(const std::string& name) const
+    {
+        if (list)
+            for (const auto& c : list->characters)
+                if (c.name == name) return &c;
+        return nullptr;
+    }
+};
+
+struct Rig
+{
+    vfs::AssetSystem assets;
+    std::optional<GameContent> content;
+    JobSystem jobs;
+    std::filesystem::path dir = std::filesystem::temp_directory_path() / "bq_test_lobby";
+    std::unique_ptr<net::MasterClient> master;
+    std::unique_ptr<sim::GameServer> server;
+    std::vector<std::unique_ptr<LobbyClient>> clients;
+    Clock::time_point start = Clock::now();
+    double nextTick = 0.0;
+    u64 tick = 0;
+
+    Rig()
+    {
+        REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+        std::string err;
+        content = loadGameContent(assets.vfs, &err);
+        REQUIRE_MESSAGE(content, err);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    ~Rig()
+    {
+        stopServer();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void startServer(int startLevel = 1, u32 maxCharacters = 4)
+    {
+        net::MasterServerConfig mc;
+        mc.url = "http://master.test";
+        mc.serverSecret = "secret";
+        mc.port = kPort;
+        mc.heartbeatSeconds = 300.0;
+        master = std::make_unique<net::MasterClient>(mc, fakeMaster);
+        master->start();
+        sim::GameServerConfig cfg;
+        cfg.host.port = kPort;
+        cfg.host.bindLoopbackOnly = true;
+        cfg.host.contentHash = content->contentHash;
+        cfg.host.tickRate = 20;
+        cfg.allowDebugSpawn = true;
+        cfg.dataDir = dir;
+        cfg.auth = sim::AuthMode::Master;
+        cfg.master = master.get();
+        cfg.maxCharacters = maxCharacters;
+        cfg.startLevel = startLevel;
+        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
+        REQUIRE(server->start());
+    }
+    void stopServer()
+    {
+        clients.clear();
+        if (server) server->shutdown();
+        server.reset();
+        if (master) master->shutdown();
+        master.reset();
+    }
+    bool pumpUntil(double timeout, const std::function<bool()>& done)
+    {
+        const double until = secondsSince(start) + timeout;
+        while (secondsSince(start) < until)
+        {
+            const double now = secondsSince(start);
+            server->service(now, tick);
+            if (now >= nextTick)
+            {
+                server->tick(tick++, now);
+                nextTick = now + 0.05;
+            }
+            for (auto& c : clients)
+            {
+                c->conn.service(0);
+                c->take();
+            }
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+    // Signs in and waits for the character list.
+    LobbyClient& signIn(const std::string& token)
+    {
+        clients.push_back(std::make_unique<LobbyClient>());
+        LobbyClient& c = *clients.back();
+        net::ClientHello hello;
+        hello.contentHash = content->contentHash;
+        hello.playerName = "ignored";
+        hello.streamRadius = 2;
+        hello.hasDebugSpawn = true;
+        hello.debugSpawnX = 6.5f;
+        hello.debugSpawnZ = 6.5f;
+        hello.sessionToken = token;
+        REQUIRE(c.conn.connect("127.0.0.1", kPort, hello));
+        REQUIRE(pumpUntil(5.0, [&]
+        { return c.list.has_value(); }));
+        CHECK(c.conn.state() == net::ConnectionState::Lobby);
+        return c;
+    }
+    net::CharacterActionResult ask(LobbyClient& c, const net::Packet& request)
+    {
+        const size_t before = c.results.size();
+        const auto kept = c.list;
+        c.list.reset();
+        REQUIRE(c.conn.send(net::Channel::Control, request));
+        REQUIRE(pumpUntil(5.0, [&]
+        { return c.results.size() > before; }));
+        const auto r = c.results.back();
+        if (r.ok) REQUIRE(pumpUntil(5.0, [&]
+        { return c.list.has_value(); })); // a success sends the new list
+        else c.list = kept;
+        return r;
+    }
+    void enter(LobbyClient& c, const std::string& name)
+    {
+        const auto* e = c.entry(name);
+        REQUIRE(e);
+        REQUIRE(c.conn.send(net::Channel::Control, net::encode(net::CharacterSelect{e->key})));
+        REQUIRE(pumpUntil(8.0, [&]
+        { return c.conn.state() == net::ConnectionState::Connected; }));
+    }
+    void leave(LobbyClient& c)
+    {
+        c.conn.disconnect(net::DisconnectReason::ClientQuit, 0);
+        std::erase_if(clients, [&](const auto& p)
+        { return p.get() == &c; });
+        pumpUntil(0.5, []
+        { return false; });
+    }
+};
+
+} // namespace
+
+TEST_CASE("Lobby: create characters, refuse bad or taken names, and enter the world with one")
+{
+    Rig rig;
+    rig.startServer(1, 2);
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(alice.list);
+    CHECK(alice.list->maxSlots == 2);
+    CHECK(alice.list->characters.empty());
+    CHECK(rig.server->playerCount() == 0); // nobody is in the world from the lobby
+
+    for (const char* bad : {"x", "9lives", "Two  Spaces", "Trailing ", "Bad!Name", "ThisNameIsFarTooLongToUse"})
+    {
+        const auto r = rig.ask(alice, net::encode(net::CharacterCreate{bad}));
+        CHECK_MESSAGE(!r.ok, bad);
+        CHECK(r.reason == net::DisconnectReason::BadMessage);
+    }
+    auto r = rig.ask(alice, net::encode(net::CharacterCreate{"Mira"}));
+    REQUIRE(r.ok);
+    CHECK(alice.has("Mira"));
+    r = rig.ask(alice, net::encode(net::CharacterCreate{"mira"}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.reason == net::DisconnectReason::NameTaken);
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Mira Second"})).ok);
+    REQUIRE(alice.list->characters.size() == 2);
+    CHECK(alice.list->characters[0].name == "Mira"); // in the order made
+    r = rig.ask(alice, net::encode(net::CharacterCreate{"Third"}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.reason == net::DisconnectReason::CharacterLimit);
+
+    // Bob sees none of Alice's, and can't take or delete hers.
+    auto& bob = rig.signIn("tok_bob");
+    CHECK(bob.list->characters.empty());
+    CHECK(rig.ask(bob, net::encode(net::CharacterCreate{"Mira"})).reason == net::DisconnectReason::NameTaken);
+    CHECK(rig.ask(bob, net::encode(net::CharacterDelete{"mira"})).reason == net::DisconnectReason::NameTaken);
+    CHECK(rig.ask(bob, net::encode(net::CharacterSelect{"mira"})).reason == net::DisconnectReason::NameTaken);
+
+    rig.enter(alice, "Mira");
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return rig.server->playerCount() == 1; }));
+    REQUIRE(alice.conn.welcome());
+
+    // Mira is in the world: Alice's second sign-in can't delete or select her.
+    auto& again = rig.signIn("tok_alice");
+    CHECK(rig.ask(again, net::encode(net::CharacterDelete{"mira"})).reason == net::DisconnectReason::AlreadyOnline);
+    CHECK(rig.ask(again, net::encode(net::CharacterSelect{"mira"})).reason == net::DisconnectReason::AlreadyOnline);
+}
+
+TEST_CASE("Lobby: a new character is deleted for good and its name is free at once")
+{
+    Rig rig;
+    rig.startServer();
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Brief"})).ok);
+    rig.enter(alice, "Brief");
+    rig.leave(alice);
+
+    auto& back = rig.signIn("tok_alice");
+    REQUIRE(back.has("Brief"));
+    REQUIRE(rig.ask(back, net::encode(net::CharacterDelete{"brief"})).ok);
+    CHECK_FALSE(back.has("Brief"));
+    auto& bob = rig.signIn("tok_bob");
+    CHECK(rig.ask(bob, net::encode(net::CharacterCreate{"Brief"})).ok);
+
+    rig.stopServer(); // flushes the I/O thread
+    persist::Database db;
+    REQUIRE(db.open(rig.dir / "game.db"));
+    CHECK(persist::store::listDeletedCharacters(db).empty()); // level 1: not kept
+}
+
+TEST_CASE("Lobby: a deleted character of level 10 or more is kept 30 days and can be restored")
+{
+    Rig rig;
+    rig.startServer(12);
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Veteran"})).ok);
+    rig.enter(alice, "Veteran");
+    rig.leave(alice);
+
+    auto& back = rig.signIn("tok_alice");
+    const auto* vet = back.entry("Veteran");
+    REQUIRE(vet);
+    CHECK(vet->level == 12);
+    REQUIRE(rig.ask(back, net::encode(net::CharacterDelete{"veteran"})).ok);
+    CHECK_FALSE(back.has("Veteran"));
+    rig.stopServer();
+
+    {
+        persist::Database db;
+        REQUIRE(db.open(rig.dir / "game.db"));
+        auto kept = persist::store::listDeletedCharacters(db, "p_alice");
+        REQUIRE(kept.size() == 1);
+        CHECK(kept[0].name == "Veteran");
+        CHECK(kept[0].level == 12);
+        CHECK(kept[0].purgeAt - kept[0].deletedAt == 30 * 86400);
+        CHECK(persist::store::listDeletedCharacters(db, "p_bob").empty());
+        std::string err;
+        REQUIRE_MESSAGE(persist::store::restoreDeletedCharacter(db, kept[0].id, &err), err);
+        CHECK(persist::store::listDeletedCharacters(db).empty());
+        const auto rec = persist::store::loadCharacter(db, "veteran");
+        REQUIRE(rec);
+        CHECK(rec->level == 12);
+    }
+
+    // Restored: Alice has it again after a restart.
+    rig.startServer();
+    auto& later = rig.signIn("tok_alice");
+    const auto* restored = later.entry("Veteran");
+    REQUIRE(restored);
+    CHECK(restored->level == 12);
+    rig.enter(later, "Veteran");
+}
+
+TEST_CASE("Lobby: deleted characters past their days are removed when the server starts")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_lobby_purge";
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    persist::Database db;
+    REQUIRE(db.open(dir / "game.db"));
+    REQUIRE(persist::store::migrate(db));
+    persist::AccountRecord a{"old", "Old", {}, {}, 1, 0, "p_x"};
+    REQUIRE(persist::store::upsertAccount(db, a));
+    REQUIRE(persist::store::archiveCharacter(db, "old", 100));
+    REQUIRE(persist::store::listDeletedCharacters(db).size() == 1);
+    // The name is in use: a restore is refused and the copy stays.
+    std::string err;
+    CHECK_FALSE(persist::store::restoreDeletedCharacter(db, persist::store::listDeletedCharacters(db)[0].id, &err));
+    CHECK(persist::store::listDeletedCharacters(db).size() == 1);
+    CHECK(persist::store::purgeDeletedCharacters(db, 99) == 0);
+    CHECK(persist::store::purgeDeletedCharacters(db, 100) == 1);
+    CHECK(persist::store::listDeletedCharacters(db).empty());
+    db.close();
+    std::filesystem::remove_all(dir);
+}
+
+TEST_CASE("Lobby: a character others depend on can't be deleted until the player settles it")
+{
+    Rig rig;
+    rig.startServer();
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Mira"})).ok);
+    rig.enter(alice, "Mira");
+    auto& bob = rig.signIn("tok_bob");
+    REQUIRE(rig.ask(bob, net::encode(net::CharacterCreate{"Bolt"})).ok);
+    rig.enter(bob, "Bolt");
+
+    // Mira and Bolt make a party; Mira logs out still in it.
+    const auto act = [&](LobbyClient& c, net::ActionKind kind, std::vector<i32> ints, std::vector<std::string> strs)
+    {
+        static u32 id = 1;
+        net::PlayerAction a;
+        a.requestId = id++;
+        a.kind = kind;
+        a.ints = std::move(ints);
+        a.strs = std::move(strs);
+        REQUIRE(c.conn.send(net::Channel::Control, net::encode(a)));
+        rig.pumpUntil(1.0, []
+        { return false; });
+    };
+    act(alice, net::ActionKind::PartyInvite, {}, {"Bolt"});
+    act(bob, net::ActionKind::PartyRespond, {1}, {});
+    rig.leave(alice);
+
+    auto& back = rig.signIn("tok_alice");
+    const auto r = rig.ask(back, net::encode(net::CharacterDelete{"mira"}));
+    CHECK_FALSE(r.ok);
+    CHECK(r.message.find("party") != std::string::npos);
+    CHECK(back.has("Mira"));
+}
+
+TEST_CASE("Lobby: a name nobody has claimed (an imported character) goes to the first player to ask")
+{
+    Rig rig;
+    {
+        std::filesystem::create_directories(rig.dir);
+        persist::Database db;
+        REQUIRE(db.open(rig.dir / "game.db"));
+        REQUIRE(persist::store::migrate(db));
+        REQUIRE(persist::store::upsertAccount(db, {"oldtimer", "Oldtimer", "", "", 5, 0})); // no key, no owner
+        REQUIRE(persist::store::upsertAccount(db, {"keyheld", "Keyheld", "ab", "cd", 5, 0}));  // a key file's
+    }
+    rig.startServer();
+    auto& alice = rig.signIn("tok_alice");
+    CHECK(alice.list->characters.empty());
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"oldtimer"})).ok);
+    CHECK(alice.has("Oldtimer")); // its own spelling kept
+    CHECK(rig.ask(alice, net::encode(net::CharacterCreate{"Keyheld"})).reason == net::DisconnectReason::NameTaken);
+    auto& bob = rig.signIn("tok_bob");
+    CHECK(rig.ask(bob, net::encode(net::CharacterCreate{"Oldtimer"})).reason == net::DisconnectReason::NameTaken);
+    rig.enter(alice, "Oldtimer");
+}

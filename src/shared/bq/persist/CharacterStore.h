@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 20; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles
+inline constexpr int kGameSchemaVersion = 21; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles; 21: deleted characters kept for restoring (Stage 16)
 
 struct AccountRecord
 {
@@ -38,6 +38,15 @@ struct CharacterSlotSummary
     std::string name;  // display name
     std::string cls;   // class id (empty if not chosen yet)
     int level = 1;
+};
+
+// v21 (Stage 16 milestone 3): a deleted character kept so an admin can restore it.
+struct DeletedCharacter
+{
+    i64 id = 0;
+    std::string key, name, ownerPlayerId, cls;
+    int level = 1;
+    i64 deletedAt = 0, purgeAt = 0; // unix seconds
 };
 
 struct CharacterRecord
@@ -250,6 +259,14 @@ int countCharactersForPlayer(Database& db, std::string_view playerId);
 std::vector<CharacterSlotSummary> listCharactersForPlayer(Database& db, std::string_view playerId);
 bool createCharacterForPlayer(Database& db, std::string_view playerId, std::string_view displayName, int maxCharacters = 4, std::string* err = nullptr);
 bool deleteCharacterForPlayer(Database& db, std::string_view playerId, std::string_view characterKey, std::string* err = nullptr);
+// v21: copies every row of the character (account, character, inventory and bank, skills,
+// recipes, reputation, achievements, lockouts) into deleted_characters, kept until `purgeAt`.
+// Call before deleteCharacterForPlayer. Friends, mail and parties aren't kept.
+bool archiveCharacter(Database& db, std::string_view characterKey, i64 purgeAt, std::string* err = nullptr);
+std::vector<DeletedCharacter> listDeletedCharacters(Database& db, std::string_view ownerPlayerId = {}); // empty: all
+// Puts the rows back; the name must be free. Removes the kept copy.
+bool restoreDeletedCharacter(Database& db, i64 id, std::string* err = nullptr);
+int purgeDeletedCharacters(Database& db, i64 now); // returns how many were dropped
 
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey);
 struct SaveRow

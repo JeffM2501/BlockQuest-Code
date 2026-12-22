@@ -698,6 +698,13 @@ private:
     };
     std::unordered_map<u32, PendingLogin> m_pendingLogins; // by client id
     std::unordered_map<u32, LoginIdentity> m_logins;       // checked logins, by client id
+    // Stage 16 milestone 3: the character lobby (signed in, choosing a character).
+    std::unordered_map<u32, double> m_lobby; // client id -> when it entered
+    u64 m_serviceTick = 0;
+    void sendCharacterList(u32 clientId);
+    void handleLobbyMessage(u32 clientId, net::MessageType type, std::span<const u8> data);
+    std::optional<std::string> deleteBlocker(const std::string& key) const;
+    std::pair<std::string, int> classAndLevelOf(const std::string& key) const;
     void openDatabase();
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
     struct Party

@@ -1,6 +1,8 @@
-// Stage 16 milestone 2: Master Server logins (docs/stages/STAGE_16.md, docs/PERSISTENCE.md#accounts).
+// Stage 16 milestones 2 and 3: Master Server logins and the character lobby
+// (docs/stages/STAGE_16.md, docs/PERSISTENCE.md#master-server-logins).
 // With AuthMode::Master the host holds each hello until the Master Server says its session
-// token is good; the token's player then owns the characters it plays.
+// token is good. The player then waits in the lobby, where it lists, creates and deletes its
+// characters, and enters the world with the one it selects.
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Log.h"
@@ -8,11 +10,30 @@
 #include "bq/persist/IoThread.h"
 
 #include <algorithm>
+#include <cctype>
 #include <ctime>
 #include <format>
+#include <map>
 
 namespace bq::sim
 {
+namespace
+{
+constexpr double kLobbyIdleSeconds = 15.0 * 60.0; // a player idle this long in the lobby is let go
+constexpr int kKeepDeletedFromLevel = 10;          // deleted characters this level or more are kept...
+constexpr i64 kKeepDeletedDays = 30;               // ...this long, for an admin to restore
+
+// Names: 2-24 letters, digits, spaces, '-' or '_', starting with a letter, no double spaces.
+std::optional<std::string> nameProblem(const std::string& name)
+{
+    if (name.size() < 2 || name.size() > 24) return "A character's name is 2 to 24 characters long.";
+    if (!std::isalpha(static_cast<unsigned char>(name.front()))) return "A character's name starts with a letter.";
+    if (name.back() == ' ' || name.find("  ") != std::string::npos) return "A character's name can't end with a space or have two together.";
+    for (unsigned char c : name)
+        if (!std::isalnum(c) && c != ' ' && c != '-' && c != '_') return "A character's name uses letters, digits, spaces, '-' and '_'.";
+    return std::nullopt;
+}
+} // namespace
 
 bool GameServer::holdForLogin(const net::ConnectedClient& c)
 {
@@ -26,7 +47,7 @@ bool GameServer::holdForLogin(const net::ConnectedClient& c)
 
 void GameServer::pumpLogins(u64 tick)
 {
-    if (m_pendingLogins.empty()) return;
+    if (m_pendingLogins.empty() && m_lobby.empty()) return;
     using net::DisconnectReason;
     const auto refuse = [&](u32 clientId, DisconnectReason reason, std::string message)
     {
@@ -79,10 +100,32 @@ void GameServer::pumpLogins(u64 tick)
                 m_io->post([id = r.playerId, name = r.displayName](persist::Database& db)
                 { persist::store::upsertPlayerAccount(db, id, name); });
             BQ_LOG_INFO("server", "client {} signed in as Master Server player {} ({})", clientId, r.playerId, r.displayName);
-            m_host.admit(clientId, tick);
-            // Turned away after all (the name, the character limit): forget the login.
-            if (const auto* after = m_host.client(clientId); !after || !after->active) m_logins.erase(clientId);
+            // Milestone 3: into the lobby, with the player's characters.
+            m_host.openLobby(clientId);
+            m_lobby[clientId] = m_now;
+            sendCharacterList(clientId);
         }
+    (void)tick;
+
+    // The lobby: gone, or idle too long.
+    for (auto it = m_lobby.begin(); it != m_lobby.end();)
+    {
+        const net::ConnectedClient* c = m_host.client(it->first);
+        if (!c || !c->lobby)
+        {
+            if (!c || !c->active) m_logins.erase(it->first);
+            it = m_lobby.erase(it);
+            continue;
+        }
+        if (m_now - it->second > kLobbyIdleSeconds)
+        {
+            m_host.refuse(it->first, DisconnectReason::Timeout, "You were in character select too long.");
+            m_logins.erase(it->first);
+            it = m_lobby.erase(it);
+            continue;
+        }
+        ++it;
+    }
 
     // Gone while waiting, or waited too long.
     for (auto it = m_pendingLogins.begin(); it != m_pendingLogins.end();)
@@ -103,34 +146,155 @@ void GameServer::pumpLogins(u64 tick)
     }
 }
 
-// A checked login's character: its own, or a new one while it has room.
+// A checked login's character, selected in the lobby: its own, and not already in the world.
 std::optional<net::ServerHost::Refusal> GameServer::validateMasterLogin(const net::ConnectedClient& c, const std::string& key)
 {
     using net::DisconnectReason;
     using Refusal = net::ServerHost::Refusal;
     const auto login = m_logins.find(c.clientId);
     if (login == m_logins.end()) return Refusal{DisconnectReason::AuthFailed, "Sign in through the Master Server first."};
-    const std::string& player = login->second.playerId;
-    auto it = m_accounts.find(key);
+    const auto it = m_accounts.find(key);
+    if (it == m_accounts.end()) return Refusal{DisconnectReason::BadMessage, "Choose a character first."};
     // Another player's, or a key file's (claiming one comes in milestone 7).
-    if (it != m_accounts.end() && it->second.ownerPlayerId != player)
+    if (it->second.ownerPlayerId != login->second.playerId)
         return Refusal{DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     for (const auto& [_, p] : m_players)
         if (p.account == key) return Refusal{DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
-    if (it != m_accounts.end()) return std::nullopt;
-
-    const auto owned = std::count_if(m_accounts.begin(), m_accounts.end(), [&](const auto& kv)
-    { return kv.second.ownerPlayerId == player; });
-    if (owned >= static_cast<std::ptrdiff_t>(m_cfg.maxCharacters))
-        return Refusal{DisconnectReason::CharacterLimit,
-            std::format("You have {} characters on this server, the most it allows.", owned)};
-    persist::AccountRecord a{key, c.name, {}, {}, static_cast<i64>(std::time(nullptr)), 0, player};
-    m_accounts[key] = a;
-    if (m_io)
-        m_io->post([a](persist::Database& db)
-        { persist::store::upsertAccount(db, a); });
-    BQ_LOG_INFO("server", "{}: new character for Master Server player {} ({} of {})", c.name, player, owned + 1, m_cfg.maxCharacters);
     return std::nullopt;
+}
+
+std::pair<std::string, int> GameServer::classAndLevelOf(const std::string& key) const
+{
+    if (const auto it = m_characters.find(key); it != m_characters.end()) return {it->second.cls, it->second.level};
+    if (m_dbRead)
+        if (const auto rec = persist::store::loadCharacter(*m_dbRead, key)) return {rec->cls, rec->level};
+    return {"", 1};
+}
+
+void GameServer::sendCharacterList(u32 clientId)
+{
+    const auto login = m_logins.find(clientId);
+    if (login == m_logins.end()) return;
+    net::CharacterList list;
+    list.maxSlots = static_cast<u8>(std::min<u32>(m_cfg.maxCharacters, 255));
+    // In the order they were made.
+    std::vector<const persist::AccountRecord*> mine;
+    for (const auto& [key, a] : m_accounts)
+        if (a.ownerPlayerId == login->second.playerId) mine.push_back(&a);
+    std::sort(mine.begin(), mine.end(), [](const auto* a, const auto* b)
+    { return a->created != b->created ? a->created < b->created : a->key < b->key; });
+    for (const auto* a : mine)
+    {
+        const auto [cls, level] = classAndLevelOf(a->key);
+        list.characters.push_back({a->key, a->display, cls, static_cast<u16>(std::clamp(level, 1, 65535))});
+    }
+    m_host.send(clientId, net::Channel::Control, net::encode(list));
+}
+
+// What stops a character being deleted: things others depend on, which the player settles first.
+std::optional<std::string> GameServer::deleteBlocker(const std::string& key) const
+{
+    if (m_companyOf.contains(key)) return "Leave its company first.";
+    for (const auto& [_, l] : m_listings)
+        if (l.seller == key) return "Take down its market listings first.";
+    for (const auto& [_, st] : m_stalls)
+        if (st.renter == key) return "Give up its Bazaar stall first.";
+    for (const auto& [_, m] : m_mail)
+        if (m.to == key && (m.gold > 0 || !m.items.empty())) return "Take the gold and items out of its mail first.";
+    for (const auto& [_, party] : m_parties)
+        if (std::find(party.members.begin(), party.members.end(), key) != party.members.end()) return "Leave its party first.";
+    return std::nullopt;
+}
+
+void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::span<const u8> data)
+{
+    using net::DisconnectReason;
+    const auto login = m_logins.find(clientId);
+    if (login == m_logins.end()) return;
+    const std::string player = login->second.playerId;
+    const auto answer = [&](bool ok, std::string message, DisconnectReason reason = DisconnectReason::Unknown)
+    {
+        net::CharacterActionResult r;
+        r.ok = ok;
+        r.message = std::move(message);
+        r.reason = reason;
+        m_host.send(clientId, net::Channel::Control, net::encode(r));
+        if (ok) sendCharacterList(clientId);
+    };
+    const auto mine = [&](const std::string& key) -> const persist::AccountRecord*
+    {
+        const auto it = m_accounts.find(key);
+        return it != m_accounts.end() && it->second.ownerPlayerId == player ? &it->second : nullptr;
+    };
+
+    switch (type)
+    {
+        case net::MessageType::CharacterCreate:
+        {
+            const auto m = net::decodeCharacterCreate(data);
+            if (!m) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
+            if (const auto problem = nameProblem(m->name)) return answer(false, *problem, DisconnectReason::BadMessage);
+            const std::string key = persist::foldName(m->name);
+            // A name nobody has claimed (imported from Stage 4 files) goes to the first player who
+            // asks for it, as the first key file claims it in key mode.
+            const auto existing = m_accounts.find(key);
+            const bool unclaimed = existing != m_accounts.end() && existing->second.keyHash.empty() && existing->second.ownerPlayerId.empty();
+            if ((existing != m_accounts.end() && !unclaimed) || npcSeller(key))
+                return answer(false, std::format("The name {} is taken.", m->name), DisconnectReason::NameTaken);
+            const auto owned = std::count_if(m_accounts.begin(), m_accounts.end(), [&](const auto& kv)
+            { return kv.second.ownerPlayerId == player; });
+            if (owned >= static_cast<std::ptrdiff_t>(m_cfg.maxCharacters))
+                return answer(false, std::format("You have {} characters on this server, the most it allows.", owned), DisconnectReason::CharacterLimit);
+            persist::AccountRecord a = unclaimed ? existing->second : persist::AccountRecord{key, m->name, {}, {}, static_cast<i64>(std::time(nullptr)), 0, {}};
+            a.ownerPlayerId = player;
+            if (!a.created) a.created = static_cast<i64>(std::time(nullptr));
+            m_accounts[key] = a;
+            if (m_io)
+                m_io->post([a](persist::Database& db)
+                { persist::store::upsertAccount(db, a); });
+            BQ_LOG_INFO("server", "{}: {} character for Master Server player {} ({} of {})", a.display, unclaimed ? "claimed an imported" : "new", player, owned + 1, m_cfg.maxCharacters);
+            return answer(true, std::format("{} is ready.", a.display));
+        }
+        case net::MessageType::CharacterDelete:
+        {
+            const auto m = net::decodeCharacterDelete(data);
+            if (!m) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
+            const std::string key = persist::foldName(m->key);
+            const auto* a = mine(key);
+            if (!a) return answer(false, "That isn't one of your characters.", DisconnectReason::NameTaken);
+            if (m_byAccount.contains(key)) return answer(false, std::format("{} is in the world.", a->display), DisconnectReason::AlreadyOnline);
+            if (const auto blocker = deleteBlocker(key)) return answer(false, std::format("{} can't be deleted yet. {}", a->display, *blocker), DisconnectReason::BadMessage);
+            const std::string display = a->display;
+            const auto [cls, level] = classAndLevelOf(key);
+            const bool keep = level >= kKeepDeletedFromLevel;
+            m_accounts.erase(key);
+            m_characters.erase(key);
+            std::erase_if(m_mail, [&](const auto& kv) { return kv.second.to == key; });
+            if (m_io)
+                m_io->post([player, key, keep, purgeAt = static_cast<i64>(std::time(nullptr)) + kKeepDeletedDays * 86400](persist::Database& db)
+                {
+                    std::string err;
+                    if (keep && !persist::store::archiveCharacter(db, key, purgeAt, &err))
+                        BQ_LOG_ERROR("server", "keeping deleted character {} failed: {}", key, err);
+                    if (!persist::store::deleteCharacterForPlayer(db, player, key, &err))
+                        BQ_LOG_ERROR("server", "deleting character {} failed: {}", key, err);
+                });
+            BQ_LOG_INFO("server", "{} (level {}) deleted by Master Server player {}{}", display, level, player, keep ? ", kept 30 days" : "");
+            return answer(true, std::format("{} is deleted.", display));
+        }
+        case net::MessageType::CharacterSelect:
+        {
+            const auto m = net::decodeCharacterSelect(data);
+            if (!m) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
+            const auto* a = mine(persist::foldName(m->key));
+            if (!a) return answer(false, "That isn't one of your characters.", DisconnectReason::NameTaken);
+            if (m_byAccount.contains(a->key)) return answer(false, std::format("{} is already in the world.", a->display), DisconnectReason::AlreadyOnline);
+            m_lobby.erase(clientId);
+            m_host.admit(clientId, m_serviceTick, a->display);
+            return;
+        }
+        default: return; // nothing else is read in the lobby
+    }
 }
 
 } // namespace bq::sim

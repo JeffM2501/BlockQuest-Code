@@ -82,6 +82,12 @@ void GameServer::openDatabase()
         return;
     }
     for (auto& a : persist::store::loadAccounts(*m_dbRead)) m_accounts[a.key] = std::move(a);
+    // Stage 16 milestone 3: deleted characters past their 30 days go for good.
+    m_io->post([](persist::Database& db)
+    {
+        if (const int n = persist::store::purgeDeletedCharacters(db, static_cast<i64>(std::time(nullptr))))
+            BQ_LOG_INFO("server", "{} deleted character(s) past keeping removed", n);
+    });
     // Parties from the last run (Stage 6B): everyone is offline until they log in again, and they
     // have kRestoredPartyKeep to do so.
     for (auto& sp : persist::store::loadParties(*m_dbRead))

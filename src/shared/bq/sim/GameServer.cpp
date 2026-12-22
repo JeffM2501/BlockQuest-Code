@@ -248,6 +248,7 @@ void GameServer::service(double now, u64 tick)
 {
     m_now = now;
     m_host.service(now, tick, 0);
+    m_serviceTick = tick;
     pumpLogins(tick);
 }
 
@@ -256,6 +257,11 @@ void GameServer::handleMessages(double now)
     for (auto& m : m_host.takeMessages())
     {
         auto type = net::peekType(m.data);
+        if (type && m_lobby.contains(m.clientId))
+        {
+            handleLobbyMessage(m.clientId, *type, m.data);
+            continue;
+        }
         auto it = m_players.find(m.clientId);
         if (it == m_players.end() || !type) continue;
         switch (*type)

@@ -7,6 +7,9 @@
 
 #include <monocypher.h>
 
+#include <cctype>
+#include <format>
+
 namespace bq::net
 {
 namespace
@@ -25,6 +28,7 @@ const char* nameOf(ConnectionState s)
         case ConnectionState::Disconnected: return "Disconnected";
         case ConnectionState::Connecting: return "Connecting";
         case ConnectionState::Handshaking: return "Handshaking";
+        case ConnectionState::Lobby: return "Lobby";
         case ConnectionState::Connected: return "Connected";
         case ConnectionState::Rejected: return "Rejected";
         case ConnectionState::Failed: return "Failed";
@@ -36,7 +40,7 @@ ClientConnection::ClientConnection() = default;
 
 ClientConnection::~ClientConnection()
 {
-    if (m_peer && (m_state == ConnectionState::Connected || m_state == ConnectionState::Handshaking))
+    if (m_peer && (m_state == ConnectionState::Connected || m_state == ConnectionState::Handshaking || m_state == ConnectionState::Lobby))
         disconnect(DisconnectReason::ClientQuit, 200);
     teardown();
 }
@@ -49,6 +53,7 @@ bool ClientConnection::connect(const std::string& host, u16 port, ClientHello he
     m_welcome.reset();
     m_reject.reset();
     m_serverKey.reset();
+    m_autoCreated = false;
     m_secure = crypto::SecureChannel{};
     m_lastReason = DisconnectReason::Unknown;
 
@@ -236,6 +241,15 @@ void ClientConnection::handleReceive(std::span<const u8> raw, u8 channel)
     }
     const std::span<const u8> data = opened;
     auto type = peekType(data);
+    // Stage 16 milestone 3: the character lobby, between the hello and the welcome.
+    if ((type == MessageType::CharacterList || type == MessageType::CharacterActionResult) &&
+        (m_state == ConnectionState::Handshaking || m_state == ConnectionState::Lobby))
+    {
+        m_state = ConnectionState::Lobby;
+        if (!m_autoCharacter.empty()) handleAutoLobby(*type, data);
+        else m_inbox.push_back({static_cast<Channel>(channel), Packet(data.begin(), data.end())});
+        return;
+    }
     if (type == MessageType::ServerWelcome)
     {
         m_welcome = decodeServerWelcome(data);
@@ -268,9 +282,42 @@ void ClientConnection::handleReceive(std::span<const u8> raw, u8 channel)
     }
 }
 
+void ClientConnection::handleAutoLobby(MessageType type, std::span<const u8> data)
+{
+    const auto fold = [](std::string s)
+    {
+        for (char& c : s) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return s;
+    };
+    if (type == MessageType::CharacterActionResult)
+    {
+        const auto r = decodeCharacterActionResult(data);
+        if (r && !r->ok)
+            refuse(r->reason == DisconnectReason::Unknown ? DisconnectReason::BadMessage : r->reason, r->message);
+        return; // a success is followed by the new list
+    }
+    const auto list = decodeCharacterList(data);
+    if (!list) return;
+    for (const auto& c : list->characters)
+        if (fold(c.name) == fold(m_autoCharacter))
+        {
+            BQ_LOG_INFO("net", "character lobby: playing {}", c.name);
+            sendRaw(Channel::Control, encode(CharacterSelect{c.key}), true);
+            return;
+        }
+    if (m_autoCreated)
+    {
+        refuse(DisconnectReason::BadMessage, std::format("the server didn't list the new character {}", m_autoCharacter));
+        return;
+    }
+    m_autoCreated = true;
+    BQ_LOG_INFO("net", "character lobby: creating {}", m_autoCharacter);
+    sendRaw(Channel::Control, encode(CharacterCreate{m_autoCharacter}), true);
+}
+
 bool ClientConnection::send(Channel channel, const Packet& packet, bool reliable)
 {
-    if (!m_peer || m_state != ConnectionState::Connected) return false;
+    if (!m_peer || (m_state != ConnectionState::Connected && m_state != ConnectionState::Lobby)) return false;
     if (!sendRaw(channel, packet, reliable)) return false;
     m_payloadSent += packet.size();
     return true;

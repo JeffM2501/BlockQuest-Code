@@ -8,6 +8,7 @@
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <format>
 #include <fstream>
 #include <sstream>
 
@@ -368,6 +369,22 @@ CREATE TABLE IF NOT EXISTS player_accounts (
 CREATE INDEX IF NOT EXISTS accounts_owner_player ON accounts(owner_player_id);
 )SQL";
 
+// v21 (Stage 16 milestone 3): deleted characters of level 10 or more, kept 30 days.
+constexpr const char* kSchemaV21 = R"SQL(
+CREATE TABLE IF NOT EXISTS deleted_characters (
+    id              INTEGER PRIMARY KEY AUTOINCREMENT,
+    name            TEXT NOT NULL,
+    display         TEXT NOT NULL,
+    owner_player_id TEXT NOT NULL,
+    class           TEXT NOT NULL,
+    level           INTEGER NOT NULL,
+    deleted_at      INTEGER NOT NULL,
+    purge_at        INTEGER NOT NULL,
+    data            TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS deleted_characters_owner ON deleted_characters(owner_player_id);
+)SQL";
+
 // Added only when missing, so a re-run over a file that already has the column succeeds.
 constexpr const char* kSchemaV19Owner = R"SQL(
 ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
@@ -537,6 +554,7 @@ bool migrate(Database& db)
         if (!has && !db.exec(kSchemaV20Title)) return false;
         if (!db.exec(kSchemaV20)) return false;
     }
+    if (v < 21 && !db.exec(kSchemaV21)) return false; // Stage 16: deleted characters
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -705,11 +723,182 @@ bool deleteCharacterForPlayer(Database& db, std::string_view playerId, std::stri
     if (!cleanup("DELETE FROM friends WHERE account = ?1 OR friend = ?1;")) return fail("Failed to delete friends");
     if (!cleanup("DELETE FROM ignores WHERE account = ?1 OR ignored = ?1;")) return fail("Failed to delete ignores");
     if (!cleanup("DELETE FROM heroic_lockouts WHERE account = ?1;")) return fail("Failed to delete lockouts");
+    if (!cleanup("DELETE FROM mail WHERE recipient = ?1;")) return fail("Failed to delete mail");
+    if (!cleanup("DELETE FROM party_members WHERE account = ?1;")) return fail("Failed to delete party membership");
     if (!cleanup("DELETE FROM character_achievements WHERE account = ?1;")) return fail("Failed to delete achievements");
     if (!cleanup("DELETE FROM accounts WHERE name = ?1;")) return fail("Failed to delete character");
 
     if (!t.commit()) return fail("Failed to commit character deletion");
     return true;
+}
+
+namespace
+{
+// A character's own rows, parents first so foreign keys hold when they're put back.
+struct OwnTable
+{
+    const char* table;
+    const char* keyColumn;
+};
+constexpr OwnTable kOwnTables[] = {
+    {"accounts", "name"},
+    {"characters", "account"},
+    {"inventory", "account"},
+    {"character_skills", "account"},
+    {"character_recipes", "account"},
+    {"character_reputation", "account"},
+    {"character_achievements", "account"},
+    {"heroic_lockouts", "account"},
+};
+
+nlohmann::json rowsOf(Database& db, const OwnTable& t, std::string_view key)
+{
+    nlohmann::json rows = nlohmann::json::array();
+    auto s = db.prepare(std::format("SELECT * FROM {} WHERE {} = ?1;", t.table, t.keyColumn));
+    s.bind(1, key);
+    while (s.step())
+    {
+        nlohmann::json row = nlohmann::json::object();
+        for (int c = 0; c < s.columnCount(); ++c)
+        {
+            const std::string col = s.columnName(c);
+            switch (s.columnType(c))
+            {
+                case Statement::ColumnType::Integer: row[col] = s.getInt(c); break;
+                case Statement::ColumnType::Real: row[col] = s.getDouble(c); break;
+                case Statement::ColumnType::Text: row[col] = s.getText(c); break;
+                case Statement::ColumnType::Blob: row[col] = nlohmann::json{{"blob", toHex(s.getBlob(c))}}; break;
+                case Statement::ColumnType::Null: row[col] = nullptr; break;
+            }
+        }
+        rows.push_back(std::move(row));
+    }
+    return rows;
+}
+
+std::vector<u8> fromHexBytes(const std::string& hex)
+{
+    std::vector<u8> out;
+    for (size_t i = 0; i + 1 < hex.size(); i += 2) out.push_back(static_cast<u8>(std::stoi(hex.substr(i, 2), nullptr, 16)));
+    return out;
+}
+} // namespace
+
+bool archiveCharacter(Database& db, std::string_view characterKey, i64 purgeAt, std::string* err)
+{
+    auto fail = [&](std::string msg)
+    {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    const std::string key = foldName(characterKey);
+    auto acc = db.prepare("SELECT display, owner_player_id FROM accounts WHERE name = ?1;");
+    acc.bind(1, key);
+    if (!acc.step()) return fail("Character not found");
+    const std::string display = acc.getText(0), owner = acc.getText(1);
+    std::string cls;
+    i64 level = 1;
+    {
+        auto c = db.prepare("SELECT class, level FROM characters WHERE account = ?1;");
+        c.bind(1, key);
+        if (c.step())
+        {
+            cls = c.getText(0);
+            level = c.getInt(1);
+        }
+    }
+    nlohmann::json data = nlohmann::json::object();
+    for (const auto& t : kOwnTables) data[t.table] = rowsOf(db, t, key);
+    auto ins = db.prepare("INSERT INTO deleted_characters (name, display, owner_player_id, class, level, deleted_at, purge_at, data) "
+                          "VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8);");
+    ins.bind(1, key).bind(2, display).bind(3, owner).bind(4, cls).bind(5, level).bind(6, unixNow()).bind(7, purgeAt).bind(8, data.dump());
+    if (!ins.run()) return fail("Failed to keep the deleted character");
+    return true;
+}
+
+std::vector<DeletedCharacter> listDeletedCharacters(Database& db, std::string_view ownerPlayerId)
+{
+    std::vector<DeletedCharacter> out;
+    auto s = db.prepare(ownerPlayerId.empty()
+            ? "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters ORDER BY id;"
+            : "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters WHERE owner_player_id = ?1 ORDER BY id;");
+    if (!ownerPlayerId.empty()) s.bind(1, ownerPlayerId);
+    while (s.step())
+        out.push_back({s.getInt(0), s.getText(1), s.getText(2), s.getText(3), s.getText(4), static_cast<int>(s.getInt(5)), s.getInt(6), s.getInt(7)});
+    return out;
+}
+
+bool restoreDeletedCharacter(Database& db, i64 id, std::string* err)
+{
+    auto fail = [&](std::string msg)
+    {
+        if (err) *err = std::move(msg);
+        return false;
+    };
+    auto get = db.prepare("SELECT name, data FROM deleted_characters WHERE id = ?1;");
+    get.bind(1, id);
+    if (!get.step()) return fail("No such deleted character");
+    const std::string key = get.getText(0);
+    const auto data = nlohmann::json::parse(get.getText(1), nullptr, false);
+    if (!data.is_object()) return fail("The kept copy is damaged");
+    {
+        auto taken = db.prepare("SELECT 1 FROM accounts WHERE name = ?1;");
+        taken.bind(1, key);
+        if (taken.step()) return fail("The name is in use again");
+    }
+    Transaction t(db);
+    if (!t.active()) return fail("Database transaction failed");
+    for (const auto& own : kOwnTables)
+    {
+        const auto rows = data.value(own.table, nlohmann::json::array());
+        for (const auto& row : rows)
+        {
+            if (!row.is_object() || row.empty()) continue;
+            std::string cols, marks;
+            int n = 0;
+            for (const auto& [col, _] : row.items())
+            {
+                cols += (n ? ", " : "") + col;
+                marks += std::format("{}?{}", n ? ", " : "", n + 1);
+                ++n;
+            }
+            auto ins = db.prepare(std::format("INSERT INTO {} ({}) VALUES ({});", own.table, cols, marks));
+            int i = 1;
+            for (const auto& [col, v] : row.items())
+            {
+                if (v.is_null()) ins.bindNull(i);
+                else if (v.is_number_integer()) ins.bind(i, v.get<i64>());
+                else if (v.is_number()) ins.bind(i, v.get<double>());
+                else if (v.is_string()) ins.bind(i, std::string_view(v.get_ref<const std::string&>()));
+                else if (v.is_object() && v.contains("blob"))
+                {
+                    const auto bytes = fromHexBytes(v.value("blob", ""));
+                    ins.bind(i, std::span<const u8>(bytes));
+                }
+                else ins.bindNull(i);
+                ++i;
+            }
+            if (!ins.run()) return fail(std::format("Failed to restore {}", own.table));
+        }
+    }
+    auto del = db.prepare("DELETE FROM deleted_characters WHERE id = ?1;");
+    del.bind(1, id);
+    if (!del.run() || !t.commit()) return fail("Failed to commit the restore");
+    return true;
+}
+
+int purgeDeletedCharacters(Database& db, i64 now)
+{
+    int n = 0;
+    {
+        auto c = db.prepare("SELECT COUNT(*) FROM deleted_characters WHERE purge_at <= ?1;");
+        c.bind(1, now);
+        if (c.step()) n = static_cast<int>(c.getInt(0));
+    }
+    if (n == 0) return 0;
+    auto s = db.prepare("DELETE FROM deleted_characters WHERE purge_at <= ?1;");
+    s.bind(1, now);
+    return s.run() ? n : 0;
 }
 
 std::optional<CharacterRecord> loadCharacter(Database& db, std::string_view accountKey)

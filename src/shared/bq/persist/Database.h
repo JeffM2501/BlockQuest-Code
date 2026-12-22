@@ -51,6 +51,11 @@ public:
     double getDouble(int col) const;
     std::string getText(int col) const;
     std::vector<u8> getBlob(int col) const;
+    // Stage 16: for copying whole rows (deleted characters).
+    enum class ColumnType { Integer, Real, Text, Blob, Null };
+    int columnCount() const;
+    std::string columnName(int col) const;
+    ColumnType columnType(int col) const;
 
 private:
     Database* m_db = nullptr;

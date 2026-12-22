@@ -118,6 +118,26 @@ std::string Statement::getText(int col) const
     return t ? std::string(t, static_cast<size_t>(sqlite3_column_bytes(m_stmt, col))) : std::string();
 }
 
+int Statement::columnCount() const { return m_stmt ? sqlite3_column_count(m_stmt) : 0; }
+
+std::string Statement::columnName(int col) const
+{
+    const char* n = m_stmt ? sqlite3_column_name(m_stmt, col) : nullptr;
+    return n ? std::string(n) : std::string();
+}
+
+Statement::ColumnType Statement::columnType(int col) const
+{
+    switch (m_stmt ? sqlite3_column_type(m_stmt, col) : SQLITE_NULL)
+    {
+        case SQLITE_INTEGER: return ColumnType::Integer;
+        case SQLITE_FLOAT: return ColumnType::Real;
+        case SQLITE_TEXT: return ColumnType::Text;
+        case SQLITE_BLOB: return ColumnType::Blob;
+        default: return ColumnType::Null;
+    }
+}
+
 std::vector<u8> Statement::getBlob(int col) const
 {
     if (!m_stmt) return {};

@@ -45,6 +45,8 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `bazaar_stalls` | Stage 13 (schema v16): each rented stall: `place` (its merchant's post, "stall@x,y,z"), `town`, `number` there, `renter` account and `renter_name`, `rented` and `paid_until` unix seconds. Written in the character flush's transaction with the rent paid ([SOCIAL.md](SOCIAL.md#bazaar-stalls)) |
 | `heroic_lockouts` | Stage 15 (schema v18): per account and `dungeon`, the UTC `day` (unix days) its Heroic rewards were last taken. Only today's are kept; saved with the character ([DUNGEONS.md](DUNGEONS.md#heroic)) |
 | `character_achievements` | Stage 15 (schema v20): per account and `achievement`, its `progress` and when it was `completed` (unix seconds, 0 = not yet); only rows with progress. Saved with the character ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
+| `player_accounts` | Stage 16 (schema v19): each Master Server player (`player_id`, `display_name`, `created`, `last_login` unix seconds); `accounts.owner_player_id` says whose a character is ([Master Server logins](#master-server-logins)) |
+| `deleted_characters` | Stage 16 (schema v21): deleted characters of level 10 or more (`name`, `display`, `owner_player_id`, `class`, `level`, `deleted_at`, `purge_at` unix seconds, `data`: every row of theirs as JSON), kept 30 days ([the character lobby](#the-character-lobby)) |
 
 **Who touches it:**
 - **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The
@@ -121,11 +123,34 @@ players by their Master Server account instead of key files.
   | `reason: banned` or `invalid`, or no token | `AuthFailed` |
   | no answer (error) or none within 10 s | `AuthFailed`: try again |
 
-- **Characters belong to the player:** `accounts.owner_player_id` (v19). Another player's name is
-  `NameTaken`; a new name past `--max-characters` (default 4) is `CharacterLimit`. The
-  character's name is still what the hello asks for until the character lobby (milestone 3).
+- **Characters belong to the player:** `accounts.owner_player_id` (v19), chosen and made in
+  [the character lobby](#the-character-lobby).
 - **Key mode** (`--auth key`, LAN and Dev) is unchanged, but a key file can't take a name a Master
   Server player owns. Moving an old key-file character to an account comes in milestone 7.
+
+## The character lobby
+
+Stage 16 milestone 3, on `--auth master` servers (key mode has none: the hello's name is the
+character). After the token check the player waits in the lobby: the host reads its messages but
+nobody is in the world until it selects a character.
+
+| Client sends | Server |
+|---|---|
+| (signed in) | `CharacterList`: the player's characters in the order made, with class and level, and `--max-characters` |
+| `CharacterCreate` | a name of 2-24 letters, digits, spaces, `-` or `_`, starting with a letter. Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. Then the new list |
+| `CharacterDelete` | the player's own, not in the world. Refused while it's in a company or a party, has market listings, rents a Bazaar stall, or has mail holding gold or items: the player settles those first. Its name is free at once |
+| `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`): the welcome follows and it enters the world |
+
+- Each answer is a `CharacterActionResult` with a reason (v31); a success is followed by the new
+  list.
+- **Kept after deleting:** a character of level 10 or more is copied whole (its account row,
+  character, inventory and bank, skills, recipes, reputation, achievements and lockouts) into
+  `deleted_characters` (schema v21) for 30 days, for an admin to restore
+  (`store::restoreDeletedCharacter`; the name must be free). Friends, mail and parties aren't
+  kept. The server drops copies past their 30 days when it starts.
+- **Idle:** 15 minutes in the lobby and the player is let go (`Timeout`).
+- **Until the character screens** (milestone 4), the client and bots pick by name
+  (`ClientConnection::setAutoCharacter`): the character with their name, made first if missing.
 
 ## Region files (ADR-0024)
 
@@ -177,6 +202,7 @@ column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
 | `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
 | `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
 | `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
+| `test_lobby.cpp` | v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused |
 | `test_login.cpp`, `test_character_slots.cpp` | Master Server logins: tokens checked, characters owned per player and limited; v19 slots in the store |
 
 **Load:** `run_load_test.ps1 -Restart` restarts the server halfway through a 128-bot run. The bots

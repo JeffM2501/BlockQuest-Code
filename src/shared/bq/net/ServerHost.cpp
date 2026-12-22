@@ -194,8 +194,8 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
         return;
     }
     const std::span<const u8> data = opened;
-    if (client.held) return; // nothing is read until it's admitted
-    if (!client.active)
+    if (client.held && !client.lobby) return; // nothing is read until it's admitted or in the lobby
+    if (!client.active && !client.lobby)
     {
         auto hello = decodeClientHello(data);
         if (!hello)
@@ -248,6 +248,7 @@ void ServerHost::finishHandshake(ENetPeer* peer, ConnectedClient& client, u64 se
             return;
         }
     client.held = false;
+    client.lobby = false;
     client.active = true;
     m_peerById[client.clientId] = peer;
 
@@ -264,12 +265,23 @@ void ServerHost::finishHandshake(ENetPeer* peer, ConnectedClient& client, u64 se
     if (onClientJoined) onClientJoined(client);
 }
 
-bool ServerHost::admit(u32 clientId, u64 serverTick)
+bool ServerHost::openLobby(u32 clientId)
 {
     auto it = m_peerById.find(clientId);
     if (it == m_peerById.end()) return false;
     auto cit = m_clients.find(it->second);
     if (cit == m_clients.end() || !cit->second.held || cit->second.rejected) return false;
+    cit->second.lobby = true;
+    return true;
+}
+
+bool ServerHost::admit(u32 clientId, u64 serverTick, std::string name)
+{
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return false;
+    auto cit = m_clients.find(it->second);
+    if (cit == m_clients.end() || !cit->second.held || cit->second.rejected) return false;
+    if (!name.empty()) cit->second.name = std::move(name);
     if (activeClientCount() >= m_config.maxPlayers)
     {
         refuse(clientId, DisconnectReason::ServerFull, "server is full");
@@ -296,7 +308,7 @@ bool ServerHost::send(u32 clientId, Channel channel, const Packet& packet, bool 
     auto it = m_peerById.find(clientId);
     if (it == m_peerById.end()) return false;
     auto cit = m_clients.find(it->second);
-    if (cit == m_clients.end() || !cit->second.active || cit->second.rejected) return false;
+    if (cit == m_clients.end() || !(cit->second.active || cit->second.lobby) || cit->second.rejected) return false;
     if (!sendTo(it->second, channel, packet, reliable)) return false;
     cit->second.payloadSent += packet.size();
     ++cit->second.messagesSent;

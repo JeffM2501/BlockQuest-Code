@@ -66,7 +66,8 @@ ImVec4 stateColor(net::ConnectionState s)
     {
         case net::ConnectionState::Connected: return {0.4f, 1.0f, 0.4f, 1.0f};
         case net::ConnectionState::Connecting:
-        case net::ConnectionState::Handshaking: return {1.0f, 0.9f, 0.3f, 1.0f};
+        case net::ConnectionState::Handshaking:
+        case net::ConnectionState::Lobby: return {1.0f, 0.9f, 0.3f, 1.0f};
         default: return {1.0f, 0.45f, 0.4f, 1.0f};
     }
 }
@@ -471,6 +472,9 @@ void ClientApp::connect()
                            "pretending to be it. If you trust it, remove its line from {} and connect again.",
             hostPort, net::crypto::fingerprint(key), knownFile.generic_string());
     };
+    // Stage 16 milestone 3: on a server with a character lobby, play (or make) the character with
+    // this name, until the character screens take the lobby over (milestone 4).
+    m_net.setAutoCharacter(m_playerName);
     m_net.connect(m_host, m_port, hello);
 }
 
@@ -1508,7 +1512,7 @@ void ClientApp::drawDebugWindow(float frameMs)
         {
             if (state == net::ConnectionState::Rejected && m_net.rejection())
                 ImGui::TextWrapped("Rejected: %s - %s", net::nameOf(m_net.rejection()->reason), m_net.rejection()->message.c_str());
-            const bool busy = state == net::ConnectionState::Connecting || state == net::ConnectionState::Handshaking;
+            const bool busy = state == net::ConnectionState::Connecting || state == net::ConnectionState::Handshaking || state == net::ConnectionState::Lobby;
             ImGui::BeginDisabled(busy);
             if (ImGui::Button("Connect")) connect();
             ImGui::EndDisabled();
@@ -1819,7 +1823,7 @@ void ClientApp::shutdown()
     shutdownAudio();
     saveUiLayout();
     const auto s = m_net.state();
-    if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking)
+    if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking || s == net::ConnectionState::Lobby)
         m_net.disconnect(net::DisconnectReason::ClientQuit);
     m_world.reset(); // waits for its jobs
     m_jobs.reset();

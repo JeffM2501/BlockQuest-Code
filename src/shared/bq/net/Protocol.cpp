@@ -258,6 +258,7 @@ Packet encode(const CharacterActionResult& m)
     auto w = begin(p, MessageType::CharacterActionResult);
     w.u8v(m.ok ? 1 : 0);
     w.str(m.message.substr(0, 256));
+    w.u32v(static_cast<u32>(m.reason));
     return p;
 }
 
@@ -322,6 +323,7 @@ std::optional<CharacterActionResult> decodeCharacterActionResult(std::span<const
     const u8 ok = r->u8v();
     m.ok = ok == 1;
     m.message = r->str();
+    m.reason = static_cast<DisconnectReason>(r->u32v());
     if (!r->ok() || r->remaining() != 0 || ok > 1 || m.message.size() > 256) return std::nullopt;
     return m;
 }
