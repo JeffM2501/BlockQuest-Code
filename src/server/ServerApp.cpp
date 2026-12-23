@@ -124,8 +124,7 @@ bool ServerApp::init()
     // Stage 16 (ADR-0031): the server's identity key, kept with its world so clients that saw it
     // before trust it again. --identity-key picks another file; with neither (--no-save) the
     // server makes a new one each run.
-    if (const auto keyFile = m_cli.has("identity-key") ? std::filesystem::path(m_cli.getOr("identity-key", ""))
-                                                       : (gc.dataDir.empty() ? std::filesystem::path() : gc.dataDir / "server_identity.key");
+    if (const auto keyFile = m_cli.has("identity-key") ? std::filesystem::path(m_cli.getOr("identity-key", "")) : (gc.dataDir.empty() ? std::filesystem::path() : gc.dataDir / "server_identity.key");
         !keyFile.empty())
     {
         net::crypto::IdentityKey id;
@@ -140,6 +139,7 @@ bool ServerApp::init()
         gc.host.identity = id;
     }
     gc.maxCharacters = static_cast<u32>(std::clamp(m_cli.getIntOr("max-characters", 4), 1, 32));
+    gc.auditDays = std::clamp(m_cli.getIntOr("audit-days", 90), 1, 3650); // Stage 16 milestone 9
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "max characters per player: {}", gc.maxCharacters);
 

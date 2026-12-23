@@ -1,5 +1,6 @@
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Hash.h"
 #include "bq/core/Log.h"
@@ -145,7 +146,11 @@ bool GameServer::start()
 
 void GameServer::shutdown()
 {
-    if (m_host.running()) m_host.shutdown();
+    if (m_host.running())
+    {
+        m_host.shutdown();
+        for (const auto& [_, p] : m_players) auditLogout(p); // whoever didn't answer the goodbye
+    }
     flushPersistence(); // after the disconnects: everyone's last state is in
 }
 
@@ -184,6 +189,8 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
     p.name = c.name;
     p.color = playerColorFor(c.name);
     p.sim.state.position = spawnPoint(c);
+    p.joinedAt = m_now;
+    p.address = c.address;
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
     initPlayerItems(p);
     p.combat = addCombatant(p.id, true, p.realm);
@@ -210,6 +217,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
     {
         realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
         rememberAddress(holderOf(it->second.account), c.address); // Stage 16
+        audit("login", it->second.account, {}, auditDetail({{"address", c.address}, {"account", holderOf(it->second.account)}}));
         onSocialJoin(it->second);
         sendWorldTime(c.clientId);
     }
@@ -222,6 +230,7 @@ void GameServer::onLeft(const net::ConnectedClient& c)
     if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
     onSocialLeave(it->second);
+    auditLogout(it->second);
     {
         // Logging out writes the character now (and keeps the newest copy for a reconnect).
         Player& p = it->second;
@@ -409,6 +418,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickFishing(now);
     tickAchievements(now); // Stage 15     // Stage 15
     tickEconomy(now);
+    tickAudit(); // Stage 16
     mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts
     mark(SimPart::Shifts);

@@ -3,7 +3,9 @@
 // server itself (--grant-admin, and the console) runs the same lines as Role::Server.
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
+#include "bq/core/UtcText.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/IoThread.h"
 #include "bq/script/ScriptHost.h"
@@ -11,7 +13,6 @@
 #include <algorithm>
 #include <cctype>
 #include <charconv>
-#include <chrono>
 #include <ctime>
 #include <format>
 #include <map>
@@ -29,16 +30,7 @@ constexpr size_t kMaxLine = 400;                // of a system chat line
 
 i64 unixNow() { return static_cast<i64>(std::time(nullptr)); }
 
-std::string timeText(i64 at)
-{
-    // Field by field: GCC 13 can't format a time_point.
-    const std::chrono::sys_seconds t{std::chrono::seconds{at}};
-    const auto day = std::chrono::floor<std::chrono::days>(t);
-    const std::chrono::year_month_day d{day};
-    const std::chrono::hh_mm_ss time{t - day};
-    return std::format("{:04}-{:02}-{:02} {:02}:{:02} UTC", static_cast<int>(d.year()), static_cast<unsigned>(d.month()), static_cast<unsigned>(d.day()),
-        time.hours().count(), time.minutes().count());
-}
+std::string timeText(i64 at) { return utcText(at); }
 
 std::string untilText(i64 until) { return until == 0 ? std::string("for good") : "until " + timeText(until); }
 
@@ -239,8 +231,10 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
 {
     const auto no = [](std::string why)
     { return ModReply{false, std::move(why), {}}; };
+    std::string target; // the character it named, for the audit log
     const auto yes = [&](std::string what)
     {
+        audit("mod", by.player ? by.player->account : std::string(), target, auditDetail({{"command", line}, {"role", nameOf(by.role)}, {"result", what}}));
         BQ_LOG_INFO("mod", "{} ({}) {}: {}", by.name, nameOf(by.role), line, what);
         return ModReply{true, std::move(what), {}};
     };
@@ -249,7 +243,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     const std::string cmd = lower(first);
     static const std::map<std::string, Role, std::less<>> kNeeds{{"kick", Role::Mod}, {"mute", Role::Mod}, {"unmute", Role::Mod}, {"ban", Role::Mod},
         {"unban", Role::Mod}, {"announce", Role::Mod}, {"tp", Role::Mod}, {"summon", Role::Mod}, {"inspect", Role::Mod}, {"gm", Role::Mod},
-        {"role", Role::Admin}, {"reload", Role::Admin}};
+        {"audit", Role::Mod}, {"role", Role::Admin}, {"reload", Role::Admin}};
     const auto needs = kNeeds.find(cmd);
     if (needs == kNeeds.end()) return no("There is no command " + cmd.substr(0, 24));
     if (by.role < needs->second)
@@ -287,6 +281,67 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
         return yes(by.player->gm ? "Players now see you as [GM]" : "Your [GM] tag is off");
     }
 
+    if (cmd == "audit")
+    {
+        static const std::string use = "Use: /audit name [kind] [days]";
+        if (rest.empty()) return no(use);
+        if (!m_io) return no("This server saves nothing, so it keeps no audit log");
+        persist::AuditQuery q;
+        int days = m_cfg.auditDays;
+        // An option after the name: days, or a kind (or how several begin: "mail").
+        const auto option = [&](std::string_view w)
+        {
+            const std::string k = lower(w);
+            int n = 0;
+            if (const auto [end, err] = std::from_chars(k.data(), k.data() + k.size(), n); err == std::errc{} && end == k.data() + k.size() && n > 0)
+            {
+                days = std::min(n, m_cfg.auditDays);
+                return true;
+            }
+            const auto& kinds = auditKinds();
+            if (k.empty() || std::none_of(kinds.begin(), kinds.end(), [&](const auto& x)
+            { return x.starts_with(k); })) return false;
+            q.kind = k;
+            return true;
+        };
+        std::string shown;
+        if (const auto named = namedCharacter(rest))
+        {
+            q.name = named->first;
+            shown = displayNameOf(q.name);
+            for (std::string_view left = named->second; !left.empty();)
+            {
+                const auto [w, after] = word(left);
+                if (!option(w))
+                {
+                    std::string kinds;
+                    for (const auto& k : auditKinds()) kinds += (kinds.empty() ? "" : ", ") + k;
+                    return no(use + ". Kinds: " + kinds);
+                }
+                left = after;
+            }
+        }
+        else
+        {
+            // Nobody has the name now, but a deleted character still has rows.
+            std::string_view left = trimmed(rest);
+            for (int i = 0; i < 2; ++i)
+            {
+                const size_t space = left.rfind(' ');
+                if (space == std::string_view::npos || !option(left.substr(space + 1))) break;
+                left = trimmed(left.substr(0, space));
+            }
+            if (left.size() > 1 && left.front() == '"' && left.back() == '"') left = left.substr(1, left.size() - 2);
+            shown = std::string(left);
+            q.name = persist::foldName(shown);
+        }
+        target = q.name;
+        q.since = unixNow() - static_cast<i64>(days) * 86400;
+        const std::string title = std::format("Audit of {}{}, {} day{}", shown, q.kind.empty() ? "" : ", " + q.kind, days, days == 1 ? "" : "s");
+        askAudit(by.player ? by.player->clientId : 0, title, std::move(q));
+        return yes("Searching the audit log for " + shown);
+    }
+
     // ---- with one ----
     static const std::map<std::string, std::string, std::less<>> kUse{{"kick", "/kick name [reason]"}, {"mute", "/mute name minutes [reason]"},
         {"unmute", "/unmute name"}, {"ban", "/ban name days|perm [reason]"}, {"unban", "/unban name"}, {"tp", "/tp name"}, {"summon", "/summon name"},
@@ -296,6 +351,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     const auto named = namedCharacter(rest);
     if (!named) return no("No character on this server has that name");
     const auto& [account, args] = *named;
+    target = account;
     const std::string name = displayNameOf(account);
     const std::string holder = holderOf(account);
     const Role theirs = roleOf(holder);
@@ -406,6 +462,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     }
     if (cmd == "inspect")
     {
+        askAudit(by.player ? by.player->clientId : 0, "Lately", {account, {}, 0, 10}); // its newest audit rows follow
         ModReply r = yes("Inspected " + name);
         r.lines = inspectLines(account);
         return r;

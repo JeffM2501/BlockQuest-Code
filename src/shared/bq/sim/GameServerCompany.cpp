@@ -14,6 +14,7 @@
 // out of the purse every rent_days. A purse that can't pay loses the hall (the lease lapses).
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 
 #include <glm/geometric.hpp>
@@ -591,6 +592,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             p.saveDirty = true;
             mine->gold += static_cast<u64>(amount);
             logCompany(*mine, std::format("{} paid {} gold into the purse.", p.name, amount));
+            audit("vault_in", p.account, {}, auditDetail({{"company", mine->name}, {"gold", amount}}));
             saveCompany(*mine);
             flushCharacters(false); // your gold and the purse, in one transaction
             return done(rid, std::format("Put {} gold in the company purse", amount));

@@ -7,6 +7,7 @@
 // rows; the log keeps the newest kCompanyLogKept lines.
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 
 #include <glm/geometric.hpp>
@@ -234,6 +235,9 @@ net::ActionResult GameServer::runVaultAction(Player& p, const net::PlayerAction&
             if (takes) ++me_->itemsOut;
             if (!std::holds_alternative<std::monostate>(in)) logCompany(*c, std::format("{} put {} in the vault.", p.name, whatOf(in, db)));
             if (takes) logCompany(*c, std::format("{} took {} from the vault.", p.name, whatOf(out, db)));
+            for (const auto& [kind, content] : {std::pair<const char*, const SlotContent&>{"vault_in", in}, std::pair<const char*, const SlotContent&>{"vault_out", out}})
+                if (!std::holds_alternative<std::monostate>(content))
+                    audit(kind, p.account, {}, auditDetail({{"company", c->name}, {"items", auditItems({&content, 1}, m_content.items)}}));
             p.inventorySaveDirty = true;
             break;
         }
@@ -250,6 +254,7 @@ net::ActionResult GameServer::runVaultAction(Player& p, const net::PlayerAction&
             p.characterSent = false;
             p.saveDirty = true;
             logCompany(*c, std::format("{} took {} gold from the purse.", p.name, amount));
+            audit("vault_out", p.account, {}, auditDetail({{"company", c->name}, {"gold", amount}}));
             result = std::format("Took {} gold from the company purse", amount);
             break;
         }

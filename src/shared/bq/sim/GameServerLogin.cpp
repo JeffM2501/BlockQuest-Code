@@ -5,6 +5,7 @@
 // characters, and enters the world with the one it selects.
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 #include "bq/net/MasterClient.h"
 #include "bq/persist/IoThread.h"
@@ -306,6 +307,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
                 saveStartChoices();
             }
             BQ_LOG_INFO("server", "{}: {} character for Master Server player {} ({} of {})", a.display, unclaimed ? "claimed an imported" : "new", player, owned + 1, m_cfg.maxCharacters);
+            audit("created", key, {}, auditDetail({{"name", a.display}, {"account", player}}));
             return answer(true, std::format("{} is ready.", a.display));
         }
         case net::MessageType::CharacterClaim:
@@ -347,6 +349,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
                 m_io->post([a](persist::Database& db)
                 { persist::store::upsertAccount(db, a); });
             BQ_LOG_INFO("server", "{}: moved from a key file to Master Server player {} ({} of {})", a.display, player, owned + 1, m_cfg.maxCharacters);
+            audit("claimed", key, {}, auditDetail({{"name", a.display}, {"account", player}}));
             return answer(true, std::format("{} is yours now.", a.display));
         }
         case net::MessageType::CharacterDelete:
@@ -364,7 +367,8 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             m_accounts.erase(key);
             m_characters.erase(key);
             if (m_startChoices.erase(key)) saveStartChoices();
-            std::erase_if(m_mail, [&](const auto& kv) { return kv.second.to == key; });
+            std::erase_if(m_mail, [&](const auto& kv)
+            { return kv.second.to == key; });
             if (m_io)
                 m_io->post([player, key, keep, purgeAt = static_cast<i64>(std::time(nullptr)) + kKeepDeletedDays * 86400](persist::Database& db)
                 {
@@ -375,6 +379,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
                         BQ_LOG_ERROR("server", "deleting character {} failed: {}", key, err);
                 });
             BQ_LOG_INFO("server", "{} (level {}) deleted by Master Server player {}{}", display, level, player, keep ? ", kept 30 days" : "");
+            audit("deleted", key, {}, auditDetail({{"name", display}, {"level", level}, {"account", player}, {"kept", keep}}));
             return answer(true, std::format("{} is deleted.", display));
         }
         case net::MessageType::CharacterSelect:

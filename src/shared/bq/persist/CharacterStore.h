@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 22; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles; 21: deleted characters kept for restoring (Stage 16); 22: roles, mutes, bans and last addresses
+inline constexpr int kGameSchemaVersion = 23; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles; 21: deleted characters kept for restoring (Stage 16); 22: roles, mutes, bans and last addresses; 23: the audit log
 
 struct AccountRecord
 {

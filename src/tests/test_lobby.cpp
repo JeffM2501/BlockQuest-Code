@@ -267,6 +267,10 @@ TEST_CASE("Lobby: a new character is deleted for good and its name is free at on
     auto& back = rig.signIn("tok_alice");
     REQUIRE(back.has("Brief"));
     REQUIRE(rig.ask(back, net::encode(net::CharacterDelete{"brief"})).ok);
+    const auto rows = rig.server->auditRows({"brief"}); // Stage 16 milestone 9: it outlives the character
+    REQUIRE(rows.size() >= 2);
+    CHECK(rows.front().kind == "deleted");
+    CHECK(rows.back().kind == "created");
     CHECK_FALSE(back.has("Brief"));
     auto& bob = rig.signIn("tok_bob");
     CHECK(rig.ask(bob, net::encode(net::CharacterCreate{"Brief"})).ok);

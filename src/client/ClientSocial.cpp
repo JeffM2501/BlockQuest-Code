@@ -448,7 +448,7 @@ void ClientApp::openChat(const std::string& prefill)
 // role again. For everyone else /kick stays the party's.
 bool ClientApp::modCommand(const std::string& cmd, const std::string& line)
 {
-    static constexpr std::string_view kMod[] = {"kick", "mute", "unmute", "ban", "unban", "announce", "tp", "summon", "inspect", "gm"};
+    static constexpr std::string_view kMod[] = {"kick", "mute", "unmute", "ban", "unban", "announce", "tp", "summon", "inspect", "audit", "gm"};
     static constexpr std::string_view kAdmin[] = {"role", "reload"};
     const bool admin = std::find(std::begin(kAdmin), std::end(kAdmin), cmd) != std::end(kAdmin);
     if (!admin && std::find(std::begin(kMod), std::end(kMod), cmd) == std::end(kMod)) return false;
@@ -581,7 +581,7 @@ void ClientApp::runChatLine(const std::string& raw)
         const u8 flags = m_game.character ? m_game.character->flags : u8{0};
         if (flags & net::kCharMod) // Stage 16 (docs/MODERATION.md)
             for (const char* h : {"Moderators: /kick name [reason]   /mute name minutes [reason]   /unmute name   /ban name days [reason]   /unban name",
-                     "/announce text   /tp name   /summon name   /inspect name   /gm on|off (the [GM] tag)"})
+                     "/announce text   /tp name   /summon name   /inspect name   /audit name [kind] [days]   /gm on|off (the [GM] tag)"})
                 addChatLine(net::ChatChannel::System, {}, {}, h);
         if (flags & net::kCharAdmin)
             addChatLine(net::ChatChannel::System, {}, {}, "Admins: /ban name perm [reason]   /role name player|mod|admin   /reload (scripts)");

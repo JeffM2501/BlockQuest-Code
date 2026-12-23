@@ -159,7 +159,7 @@ stay playable in `key` mode.
 | 6 | Linux: the HTTP client (libcurl), a Linux server with a Master Server over HTTPS; the operator's guide (`docs/SERVER_OPERATIONS.md`) | done |
 | 7 | Old worlds: claiming a key-file character for a Master Server account (protocol v33) | done |
 | 8 | Roles and moderation: roles, the commands, mutes and bans (protocol v34, schema v22) | done |
-| 9 | The audit log and its search | planned |
+| 9 | The audit log and its search | done |
 | 10 | The server console and announced shutdowns | planned |
 | 11 | Abuse limits: connections, logins, actions and names | planned |
 | 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v23) | planned |
@@ -224,11 +224,15 @@ told why and until when. A ban covers the account and the last address it used; 
 both.
 - **Done:** [MODERATION.md](../MODERATION.md). Protocol v34, schema v22. Moderators aren't caught by
   an address ban, and `127.0.0.1` is never banned by address (every player behind a tunnel shares
-  it). `/reload` reloads scripts; data files still need a restart. `/inspect` gets its audit rows
+  it). `/reload` reloads scripts; data files still need a restart. `/inspect` got its audit rows
   with milestone 9.
 
 **9. The audit log.** Written on the I/O thread with the rest of the save. The search returns
 the newest 50 rows matching a name, a kind and an age.
+- **Done:** [MODERATION.md](../MODERATION.md#the-audit-log). Schema v23. Also `claimed`, and
+  `mail_returned` for letters that go back with something in them. The search runs on the I/O
+  thread and answers a moment later. `runServerCommand("audit ...")` works already and answers in
+  the server's log; the console comes with milestone 10.
 
 **10. The console.** The server reads lines from its standard input on a thread and runs them on
 the tick. `shutdown` counts down, saves and stops.

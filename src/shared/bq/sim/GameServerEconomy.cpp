@@ -1,6 +1,7 @@
 // GameServer, Stage 6A economy: gold, player-to-player trades and vendors. See docs/SOCIAL.md.
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 
 #include <glm/geometric.hpp>
@@ -417,6 +418,8 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
             }
             m_events.emit(GameEvent::OnTrade, {{"a", static_cast<double>(p.id)}, {"b", static_cast<double>(o.id)}, {"gold_a", static_cast<double>(goldP)}, {"gold_b", static_cast<double>(goldO)}, {"items_a", static_cast<double>(fromP.size())}, {"items_b", static_cast<double>(fromO.size())}});
             BQ_LOG_INFO("server", "trade: {} gave {} gold + {} item(s), {} gave {} gold + {} item(s)", p.name, goldP, fromP.size(), o.name, goldO, fromO.size());
+            audit("trade", p.account, o.account,
+                auditDetail({{"gold", goldP}, {"items", auditItems(fromP, m_content.items)}, {"gold_back", goldO}, {"items_back", auditItems(fromO, m_content.items)}}));
             closeTrade(p, "Trade complete");
             flushCharacters(false); // both sides in one transaction, now
             return done(a, "Trade complete");

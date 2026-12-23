@@ -6,6 +6,7 @@
 // mailbox within 6 blocks (milestone 4); every town has one.
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 
 #include <algorithm>
@@ -79,6 +80,7 @@ void GameServer::eraseMail(i64 id)
 void GameServer::returnMail(persist::MailRecord& m, i64 now)
 {
     const std::string back = m.from;
+    if (carries(m)) audit("mail_returned", m.to, back, auditDetail({{"subject", m.subject}, {"gold", m.gold}, {"items", auditItems(m.items, m_content.items)}, {"letter", m.id}}));
     if (Player* o = playerByName(m.to)) o->mailDirty = true; // it leaves this mailbox
     m.fromName = displayNameOf(m.to);
     m.from = m.to;
@@ -176,6 +178,7 @@ net::ActionResult GameServer::runMailSend(Player& p, const net::MailSend& m)
     m_gold.sunk("postage", postage);
     p.characterSent = false;
     p.saveDirty = p.inventorySaveDirty = true;
+    audit("mail_sent", p.account, to, auditDetail({{"subject", subject}, {"gold", sent.gold}, {"items", auditItems(sent.items, m_content.items)}, {"letter", sent.id}}));
     putMail(std::move(letter));
     flushCharacters(false); // the letter and the sender's gold and bag, in one transaction
     if (Player* o = playerByName(to)) systemChat(*o, std::format("New mail from {}: {}", p.name, subject));
@@ -220,6 +223,9 @@ net::ActionResult GameServer::runMailAction(Player& p, const net::PlayerAction& 
             p.gold += m.gold;
             p.characterSent = false;
             p.saveDirty = p.inventorySaveDirty = true;
+            nlohmann::json d{{"subject", m.subject}, {"gold", m.gold}, {"items", auditItems(m.items, m_content.items)}, {"letter", m.id}};
+            if (m.from.empty()) d["other"] = m.fromName;
+            audit("mail_taken", p.account, m.from, auditDetail(d));
             m.gold = 0;
             m.items.clear();
             m.read = true;

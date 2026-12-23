@@ -13,6 +13,7 @@
 #include "bq/net/QuestMessages.h"
 #include "bq/net/SkillMessages.h"
 #include "bq/net/SocialMessages.h"
+#include "bq/persist/AuditStore.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/persist/ModerationStore.h"
 #include "bq/sim/ChunkStreamer.h"
@@ -34,7 +35,9 @@
 #include <filesystem>
 #include <optional>
 #include <memory>
+#include <mutex>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <map>
@@ -147,6 +150,7 @@ struct GameServerConfig
     double loginTimeoutSeconds = 10.0;
     // Stage 16 milestone 8: bans by address cover 127.0.0.1 too (tests; every local client shares it).
     bool banLoopback = false;
+    int auditDays = 90; // milestone 9: how long the audit log is kept
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -226,6 +230,10 @@ public:
     };
     // A moderator's command run by the server itself, as typed without the '/'.
     ModReply runServerCommand(std::string_view line);
+    // Milestone 9 (GameServerAudit.cpp): the audit log now, waiting for the I/O thread (tests).
+    std::vector<persist::AuditRow> auditRows(persist::AuditQuery q);
+    std::string auditText(const persist::AuditRow& r) const; // a row as moderators read it
+    static const std::vector<std::string>& auditKinds();
     GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg);
     ~GameServer();
 
@@ -562,6 +570,8 @@ private:
         std::vector<double> chatTimes; // recent messages (rate limit)
         double mutedUntil = 0.0;       // the spam limit; a moderator's mute is activeMute()
         bool gm = false;               // Stage 16: a moderator with /gm on
+        double joinedAt = 0.0;         // Stage 16: for the audit log
+        std::string address;
         struct Trade
         {
             u32 partner = 0;          // clientId (0 = none)
@@ -759,6 +769,26 @@ private:
     void moveTo(Player& who, const Player& where);
     std::vector<std::string> inspectLines(const std::string& account);
     std::pair<size_t, size_t> loadScripts(); // (loaded, failed)
+    // Milestone 9 (GameServerAudit.cpp; docs/MODERATION.md#the-audit-log).
+    struct AuditAnswer
+    {
+        u32 clientId = 0; // 0: the server's own log
+        std::string title;
+        std::vector<persist::AuditRow> rows;
+    };
+    struct AuditAnswers // shared with the I/O thread's jobs
+    {
+        std::mutex mutex;
+        std::vector<AuditAnswer> ready;
+    };
+    std::vector<persist::AuditRow> m_auditOps; // written with the next flush
+    std::shared_ptr<AuditAnswers> m_auditAnswers = std::make_shared<AuditAnswers>();
+    double m_auditPruneAt = 0.0;
+    void audit(std::string_view kind, std::string actor, std::string target, std::string detail); // detail: auditDetail(...)
+    void auditLogout(const Player& p);
+    void askAudit(u32 clientId, std::string title, persist::AuditQuery q);
+    void tickAudit();
+    void pruneAudit();
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
     struct Party
     {

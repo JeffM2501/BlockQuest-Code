@@ -631,6 +631,12 @@ TEST_CASE("Mail over the network: the mailbox, postage, attachments, taking, ret
     REQUIRE(h.pumpUntil(3.0, [&]
     { return bob.gold() == bobGold + 100 && bob.inventory().count(what) == bobLogs + 2; }));
     CHECK_FALSE(h.act(bob, net::ActionKind::MailTake, {static_cast<i32>(first.id)}).ok);
+    const auto taken = h.server->auditRows({{}, "mail_taken"}); // Stage 16 milestone 9: once, with what it carried
+    REQUIRE(taken.size() == 1);
+    CHECK(h.server->auditText(taken[0]).find(" took 100 gold, ") != std::string::npos);
+    const auto sentRows = h.server->auditRows({taken[0].target, "mail_sent"});
+    REQUIRE_FALSE(sentRows.empty());
+    CHECK(sentRows.back().target == taken[0].actor);
     CHECK(h.act(bob, net::ActionKind::MailDelete, {static_cast<i32>(first.id)}).ok);
     REQUIRE(h.pumpUntil(3.0, [&]
     { return bob.mail().letters.empty(); }));
@@ -1526,6 +1532,10 @@ TEST_CASE("The company vault: opening it in the company's hall, putting in and t
     CHECK(bob2.vault().slots[0].ref == kVaultBase + 40);
     CHECK(std::get<ItemStack>(bob2.vault().slots[0].content).count == 17);
     CHECK(bob2.vault().log.front().text == "Joiner took 150 gold from the purse.");
+    const auto out = h.server->auditRows({"joiner", "vault_out"}); // Stage 16 milestone 9: kept over the restart
+    REQUIRE_FALSE(out.empty());
+    CHECK(h.server->auditText(out.front()).find("Joiner took 150 gold from the vault of ") != std::string::npos);
+    CHECK_FALSE(h.server->auditRows({"founder", "vault_in"}).empty());
     CHECK(bob2.gold() == 150);
 
     // Giving up the hall closes the vault.

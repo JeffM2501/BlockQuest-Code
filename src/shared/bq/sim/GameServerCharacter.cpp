@@ -3,6 +3,7 @@
 // game database (Stage 6A, docs/PERSISTENCE.md).
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
 #include "bq/persist/IoThread.h"
@@ -188,6 +189,7 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
         persist::store::upsertAccount(db, a);
     });
     BQ_LOG_INFO("server", "{}: account {}", c.name, existed ? "claimed" : "created");
+    audit(existed ? "claimed" : "created", key, {}, auditDetail({{"name", a.display}, {"address", c.address}, {"account", "c:" + key}}));
     return std::nullopt;
 }
 
@@ -543,16 +545,19 @@ void GameServer::flushCharacters(bool all)
     }
     persist::MarketChanges market = std::move(m_marketOps); // and the market (Stage 13)
     m_marketOps = {};
+    std::vector<persist::AuditRow> audit = std::move(m_auditOps); // Stage 16: what the audit log says of it
+    m_auditOps.clear();
     if (!m_io) return;
     const u64 uid = m_nextGearUid;
-    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty() && market.empty() && uid == m_gearUidSaved) return;
+    if (rows.empty() && mail.empty() && companies.empty() && shelves.empty() && market.empty() && audit.empty() && uid == m_gearUidSaved) return;
     m_gearUidSaved = uid;
     m_io->post([rows = std::move(rows), mail = std::move(mail), companies = std::move(companies), shelves = std::move(shelves), market = std::move(market),
-                   uid](persist::Database& db)
+                   audit = std::move(audit), uid](persist::Database& db)
     {
         if (!persist::store::saveCharacters(db, rows, mail, companies, shelves, market))
             BQ_LOG_ERROR("db", "saving {} character(s), {} mail, {} company change(s) and {} shel{} failed", rows.size(), mail.size(), companies.size(),
                 shelves.size(), shelves.size() == 1 ? "f" : "ves");
+        if (!persist::store::appendAudit(db, audit)) BQ_LOG_ERROR("db", "writing {} audit row(s) failed", audit.size());
         persist::store::setMeta(db, "next_gear_uid", std::to_string(uid));
     });
 }

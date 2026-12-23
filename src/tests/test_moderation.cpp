@@ -7,6 +7,7 @@
 #include "bq/game/GameContent.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/SocialMessages.h"
+#include "bq/persist/AuditStore.h"
 #include "bq/persist/CharacterStore.h"
 #include "bq/persist/ModerationStore.h"
 #include "bq/sim/BotClient.h"
@@ -168,7 +169,7 @@ TEST_CASE("Moderation: only the right roles can use the commands, and never upwa
     auto& moe = rig.join("Moe");
     auto& pat = rig.join("Pat");
 
-    for (const char* line : {"kick Pat", "mute Pat 5", "unmute Pat", "ban Pat 1", "unban Pat", "announce hi", "tp Pat", "summon Pat", "inspect Pat", "gm on", "role Moe admin", "reload"})
+    for (const char* line : {"kick Pat", "mute Pat 5", "unmute Pat", "ban Pat 1", "unban Pat", "announce hi", "tp Pat", "summon Pat", "inspect Pat", "audit Pat", "gm on", "role Moe admin", "reload"})
         CHECK_MESSAGE(!rig.mod(moe, line).ok, line);
     CHECK(moe.banners() == 0);
     CHECK((moe.character()->flags & (net::kCharMod | net::kCharAdmin)) == 0);
@@ -363,4 +364,89 @@ TEST_CASE("Moderation: protocol v34 round trips, kept tags, and ended punishment
     CHECK(st::loadRoles(db).size() == 1);
     REQUIRE(st::saveRole(db, {"p_a", "player", "Ada", 6}));
     CHECK(st::loadRoles(db).empty());
+}
+
+TEST_CASE("Audit: rows are kept, found by name, kind and age, and pruned (milestone 9, schema v23)")
+{
+    persist::Database db;
+    REQUIRE(db.open(":memory:"));
+    REQUIRE(persist::store::migrate(db));
+    CHECK(db.userVersion() == persist::kGameSchemaVersion);
+    std::vector<persist::AuditRow> rows{{100, "trade", "ada", "pat", "{}"}, {200, "mail_sent", "pat", "moe", "{}"}, {300, "mail_taken", "moe", "pat", "{}"},
+        {400, "login", "ada", "", "{}"}};
+    REQUIRE(persist::store::appendAudit(db, rows));
+    using persist::store::searchAudit;
+    CHECK(searchAudit(db, {}).size() == 4);
+    CHECK(searchAudit(db, {}).front().kind == "login"); // the newest first
+    CHECK(searchAudit(db, {"pat"}).size() == 3);       // by either side
+    CHECK(searchAudit(db, {"pat", "mail"}).size() == 2);
+    CHECK(searchAudit(db, {"pat", "mail_sent"}).size() == 1);
+    CHECK(searchAudit(db, {"pat", {}, 200}).size() == 2);
+    CHECK(searchAudit(db, {"pat", {}, 0, 1}).size() == 1);
+    CHECK(searchAudit(db, {"pa"}).empty()); // whole names only
+    CHECK(searchAudit(db, {"' OR 1=1 --"}).empty());
+    CHECK(persist::store::pruneAudit(db, 300) == 2);
+    CHECK(persist::store::pruneAudit(db, 300) == 0);
+    CHECK(searchAudit(db, {}).size() == 2);
+}
+
+TEST_CASE("Audit: moderators read trades, visits and commands, over a restart (milestone 9)")
+{
+    Rig rig;
+    auto* moe = &rig.join("Moe", {6.5f, 6.5f});
+    auto& pat = rig.join("Pat", {7.5f, 6.5f});
+    REQUIRE(rig.server->runServerCommand("role Moe mod").ok);
+    rig.settle(0.5);
+
+    // A trade: Moe's oak logs for nothing.
+    const auto act = [&](sim::BotClient& b, net::ActionKind k, std::vector<i32> ints, std::vector<std::string> strs = {})
+    {
+        const u32 id = b.sendAction(k, std::move(ints), std::move(strs));
+        REQUIRE(rig.pumpUntil(5.0, [&]
+        { return b.result(id).has_value(); }));
+        REQUIRE_MESSAGE(b.result(id)->ok, b.result(id)->message);
+    };
+    int logs = -1;
+    for (int i = 0; i < kEquipBase && logs < 0; ++i)
+        if (const auto* s = std::get_if<ItemStack>(&moe->inventory().at(i)); s && s->item == "oak_log") logs = i;
+    REQUIRE(logs >= 0);
+    act(*moe, net::ActionKind::TradeRequest, {}, {"Pat"});
+    act(pat, net::ActionKind::TradeRespond, {1});
+    act(*moe, net::ActionKind::TradeOffer, {0, logs, 5});
+    act(*moe, net::ActionKind::TradeAccept, {});
+    act(pat, net::ActionKind::TradeAccept, {});
+
+    REQUIRE(rig.mod(*moe, "audit Pat trade").ok);
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return count(*moe, "Pat gave Moe nothing for Oak Log x5") == 1; }));
+    CHECK(count(*moe, "Audit of Pat, trade, 90 days, newest last:") == 1);
+    CHECK(count(pat, "Audit of") == 0);
+
+    rig.leave(pat);
+    REQUIRE(rig.mod(*moe, "audit pat log 7").ok); // several kinds at once
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return count(*moe, "Pat left after") == 1; }));
+    CHECK(count(*moe, "Pat came in from 127.0.0.1") == 1);
+    REQUIRE(rig.mod(*moe, "inspect Pat").ok); // its newest rows follow
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return count(*moe, "Pat came in from 127.0.0.1") == 2; }));
+
+    CHECK(!rig.mod(*moe, "audit").ok);
+    CHECK(!rig.mod(*moe, "audit Pat dancing").ok);
+    REQUIRE(rig.mod(*moe, "audit Gone Fishing mail 3").ok); // nobody's name now: still searched
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return count(*moe, "Audit of Gone Fishing, mail, 3 days: nothing") == 1; }));
+
+    // Every command that worked, by whom and to whom, is there; refused ones aren't.
+    REQUIRE(rig.mod(*moe, "mute Pat 5 shouting").ok);
+    CHECK(!rig.mod(*moe, "ban Pat perm").ok);
+    rig.stopServer();
+    rig.startServer();
+    const auto mods = rig.server->auditRows({"pat", "mod"});
+    REQUIRE_FALSE(mods.empty());
+    CHECK(mods.front().actor == "moe");
+    CHECK(rig.server->auditText(mods.front()).find("Moe: /mute Pat 5 shouting") != std::string::npos);
+    CHECK(rig.server->auditRows({"moe", "logout"}).size() == 1); // stopping the server ends the visit
+    CHECK(rig.server->auditRows({"moe", "login"}).size() == 1);
+    CHECK(rig.server->auditRows({"moe", "created"}).size() == 1);
 }

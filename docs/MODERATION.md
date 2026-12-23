@@ -1,8 +1,9 @@
 # Moderation (Stage 16)
 
-Roles, moderators' commands, mutes and bans on a game server. The server checks every command
+Roles, moderators' commands, mutes, bans and the audit log on a game server. The server checks every command
 against the sender's role; the client only decides what to show.
-Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`.
+Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`; the audit log is
+`sim/GameServerAudit.cpp`, `persist/AuditStore.*`.
 
 ## Roles
 
@@ -35,7 +36,8 @@ Typed in chat. `/help` lists the ones you have.
 | `/announce text` | mod | a banner and a chat line for everyone in the world |
 | `/tp name` | mod | go to them, into a dungeon too |
 | `/summon name` | mod | bring them to you |
-| `/inspect name` | mod | role, account, address, mute or ban, level, class, gold, what they wear, bags, bank and mail; online or not |
+| `/inspect name` | mod | role, account, address, mute or ban, level, class, gold, what they wear, bags, bank and mail; online or not; then their 10 newest audit rows |
+| `/audit name [kind] [days]` | mod | searches [the audit log](#the-audit-log) |
 | `/gm on`, `/gm off` | mod | `[GM]` before your name, on the nameplate and in chat; off again at the next login |
 | `/role name player\|mod\|admin` | admin | |
 | `/reload` | admin | runs every gameplay script again (`assets:/scripts`) |
@@ -47,7 +49,7 @@ Typed in chat. `/help` lists the ones you have.
 - **`/reload` reloads scripts only.** Items, creatures, quests and the other data files need a
   restart. A script that fails to load stays off until it's fixed; the log says why.
 - Company tags `GM`, `MOD` and `ADM` can't be chartered.
-- Every command that works is logged with who gave it (`[mod]`).
+- Every command that works is logged with who gave it (`[mod]`), and kept in the audit log.
 
 ## Mutes
 
@@ -67,12 +69,42 @@ when and why, and again each time they try. Moves with a character that is
 - A banned key-file character can't be claimed.
 - A mod can't lift or replace a ban of more than 3 days.
 
+## The audit log
+
+What passed between players, who came and went, and what moderators did, so "my sword is gone" can
+be answered. Kept 90 days (`--audit-days N`, 1-3650). Not kept with `--no-save`.
+
+`/audit name [kind] [days]` shows the newest 50 rows the character is in, on either side, newest
+last. A kind may be cut short: `mail` finds all three kinds of mail, `log` logins and logouts. The
+answer comes as chat lines a moment later. A deleted character's rows can still be found by name;
+if someone new has taken the name, theirs are in the same list, after the `created` row.
+
+| Kind | Actor, target | Detail |
+|---|---|---|
+| `trade` | whoever accepted last, the other | gold and items each way |
+| `sale` | seller, buyer | item, price, cut, and where: a Broker, a stall or a Consigner. An NPC side has no character, only a name |
+| `mail_sent` | sender, recipient | subject, gold, items |
+| `mail_taken` | recipient, sender | the same; a market's letter names the market |
+| `mail_returned` | who had it, who gets it back | the same; only letters that carry something |
+| `vault_in`, `vault_out` | the member | company, items or gold (the purse too) |
+| `created`, `claimed`, `deleted` | the character | name, account; the level when deleted |
+| `login`, `logout` | the character | address; the account, or the minutes played |
+| `mod` | the moderator (none: the server itself), whom they named | the command as typed, their role, the answer |
+
+- **Mods read it all, addresses included.** Players see nothing of it.
+- Items are written with the name they had, their id, and for gear its `uid`: one piece can be
+  followed from hand to hand in `game.db`.
+- Not in it: letters' text, chat, vendors, refused commands, and a company's hall lease and rent
+  (its own log has those).
+- Rows are written on the I/O thread, right after the save they belong to; a login or a command
+  waits for the next one (seconds). Searches run on that thread too, so they never hold up a tick.
+
 ## Saved
 
 In `game.db` (schema v22): `roles` (holder, role, who granted it), `punishments` (kind, holder,
 name, address, from, until, reason, who gave it) and `last_addresses` (each holder's last address,
 for bans given while they're offline). The holder is the Master Server player id, or `c:` and the
-character's name on a key-file server. Mutes and bans that have ended are removed at the next start.
+character's name on a key-file server. Mutes and bans that have ended are removed at the next start. Schema v23 adds `audit_log`.
 
 On the wire (protocol v34): `ModCommand` carries the line as typed; the answer is an
 `ActionResult`, with longer ones as System chat lines.
@@ -80,5 +112,7 @@ On the wire (protocol v34): `ModCommand` carries the line as typed; the answer i
 ## Tests
 
 `test_moderation.cpp`: the roles and their limits, announcements, the `[GM]` tag, mutes and bans
-over a restart, bans by address, moving players and `/inspect`. `test_lobby.cpp`: bans while
+over a restart, bans by address, moving players and `/inspect`; the audit log's
+search, pruning, trades, visits and commands. `test_economy.cpp`, `test_community.cpp`: rows for
+sales, mail and the vault. `test_lobby.cpp`: bans while
 choosing a character and at sign-in.

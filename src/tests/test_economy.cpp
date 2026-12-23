@@ -1052,6 +1052,11 @@ TEST_CASE("economy: listing, buying and cancelling at a Broker (Stage 13 milesto
     REQUIRE(sales.size() == 1);
     CHECK(sales[0].price == 100);
     CHECK(sales[0].count == 2);
+    const auto audited = h.server->auditRows({{}, "sale"}); // Stage 16 milestone 9
+    REQUIRE(audited.size() == 1);
+    CHECK(audited[0].actor == persist::foldName(a.config().name));
+    CHECK(audited[0].target == persist::foldName(b.config().name));
+    CHECK(h.server->auditText(audited[0]).find("Hide x2 for 100 gold") != std::string::npos);
     CHECK_FALSE(h.act(b, net::ActionKind::MarketBuy, {bid, static_cast<i32>(hideId), 100}).ok);
 
     // Two buyers for one listing in the same tick: the first wins, the second is told "Already sold".

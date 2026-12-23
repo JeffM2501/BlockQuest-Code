@@ -411,6 +411,21 @@ CREATE TABLE IF NOT EXISTS last_addresses (
 );
 )SQL";
 
+// v23 (Stage 16 milestone 9): the audit log (AuditStore.h).
+constexpr const char* kSchemaV23 = R"SQL(
+CREATE TABLE IF NOT EXISTS audit_log (
+    id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    at     INTEGER NOT NULL,
+    kind   TEXT NOT NULL,
+    actor  TEXT NOT NULL,
+    target TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS audit_log_at ON audit_log(at);
+CREATE INDEX IF NOT EXISTS audit_log_actor ON audit_log(actor);
+CREATE INDEX IF NOT EXISTS audit_log_target ON audit_log(target);
+)SQL";
+
 // Added only when missing, so a re-run over a file that already has the column succeeds.
 constexpr const char* kSchemaV19Owner = R"SQL(
 ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
@@ -582,6 +597,7 @@ bool migrate(Database& db)
     }
     if (v < 21 && !db.exec(kSchemaV21)) return false; // Stage 16: deleted characters
     if (v < 22 && !db.exec(kSchemaV22)) return false; // Stage 16: moderation
+    if (v < 23 && !db.exec(kSchemaV23)) return false; // Stage 16: the audit log
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -846,9 +862,7 @@ bool archiveCharacter(Database& db, std::string_view characterKey, i64 purgeAt, 
 std::vector<DeletedCharacter> listDeletedCharacters(Database& db, std::string_view ownerPlayerId)
 {
     std::vector<DeletedCharacter> out;
-    auto s = db.prepare(ownerPlayerId.empty()
-            ? "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters ORDER BY id;"
-            : "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters WHERE owner_player_id = ?1 ORDER BY id;");
+    auto s = db.prepare(ownerPlayerId.empty() ? "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters ORDER BY id;" : "SELECT id, name, display, owner_player_id, class, level, deleted_at, purge_at FROM deleted_characters WHERE owner_player_id = ?1 ORDER BY id;");
     if (!ownerPlayerId.empty()) s.bind(1, ownerPlayerId);
     while (s.step())
         out.push_back({s.getInt(0), s.getText(1), s.getText(2), s.getText(3), s.getText(4), static_cast<int>(s.getInt(5)), s.getInt(6), s.getInt(7)});

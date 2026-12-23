@@ -5,6 +5,7 @@
 // the second is told "Already sold".
 #include "bq/sim/GameServer.h"
 
+#include "bq/sim/AuditDetail.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
 #include "bq/worldgen/TownPlanner.h"
@@ -1402,6 +1403,12 @@ void GameServer::marketSaleEvent(const persist::ListingRecord& l, u64 cut, const
         {"cut", static_cast<double>(cut)}, {"seller", l.sellerName}, {"buyer", static_cast<double>(buyer ? buyer->id : 0)}, {"buyer_name", buyerName}};
     putItem(t, l.item);
     m_events.emit(GameEvent::OnMarketSale, std::move(t));
+    // Stage 16: the audit log. An NPC has no character: its name goes in the detail.
+    const SlotContent sold[] = {l.item};
+    nlohmann::json d{{"items", auditItems(sold, m_content.items)}, {"price", l.price}, {"cut", cut}, {"where", channelName(l.channel)}, {"listing", l.id}};
+    if (!buyer) d["other"] = buyerName;
+    if (npcSeller(l.seller)) d["seller"] = l.sellerName;
+    audit("sale", npcSeller(l.seller) ? std::string() : l.seller, buyer ? buyer->account : std::string(), auditDetail(d));
 }
 
 void GameServer::listingExpiredEvent(const persist::ListingRecord& l)

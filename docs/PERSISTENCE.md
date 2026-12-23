@@ -48,6 +48,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `player_accounts` | Stage 16 (schema v19): each Master Server player (`player_id`, `display_name`, `created`, `last_login` unix seconds); `accounts.owner_player_id` says whose a character is ([Master Server logins](#master-server-logins)) |
 | `deleted_characters` | Stage 16 (schema v21): deleted characters of level 10 or more (`name`, `display`, `owner_player_id`, `class`, `level`, `deleted_at`, `purge_at` unix seconds, `data`: every row of theirs as JSON), kept 30 days ([the character lobby](#the-character-lobby)) |
 | `roles`, `punishments`, `last_addresses` | Stage 16 (schema v22): moderators and admins, mutes and bans, and the last address each account used ([MODERATION.md](MODERATION.md#saved)) |
+| `audit_log` | Stage 16 (schema v23): `at` (unix seconds), `kind`, `actor` and `target` (character names, folded; "" for none) and `detail` (JSON), kept 90 days ([MODERATION.md](MODERATION.md#the-audit-log)) |
 
 **Who touches it:**
 - **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The
