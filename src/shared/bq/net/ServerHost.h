@@ -69,6 +69,7 @@ struct HostTraffic
 {
     u64 wireBytesSent = 0, wireBytesReceived = 0;
     u64 datagramsSent = 0, datagramsReceived = 0;
+    u64 sealedSent = 0, sealedReceived = 0; // packets, each crypto::kSealOverhead bytes longer than its message
 };
 
 class ServerHost

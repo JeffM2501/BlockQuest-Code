@@ -37,6 +37,7 @@ bool BotClient::start()
     // Stage 16 milestone 3: in a server's character lobby, play (or make) the character named
     // like the bot.
     m_conn.setAutoCharacter(m_cfg.name);
+    m_startedAt = Clock::now();
     return m_conn.connect(m_cfg.host, m_cfg.port, hello);
 }
 
@@ -742,6 +743,8 @@ net::InputCommand BotClient::makeCommand(double now)
 void BotClient::update(double now)
 {
     m_conn.service(0);
+    if (m_stats.lobbyAfter < 0.0 && m_conn.state() == net::ConnectionState::Lobby) m_stats.lobbyAfter = secondsSince(m_startedAt);
+    if (m_stats.welcomeAfter < 0.0 && m_conn.state() == net::ConnectionState::Connected) m_stats.welcomeAfter = secondsSince(m_startedAt);
     for (const auto& msg : m_conn.takeMessagesWithChannels())
     {
         const auto type = net::peekType(msg.data);

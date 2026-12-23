@@ -336,6 +336,7 @@ void ServerApp::writeSummary()
     const double tickP99 = m_steadyTicks.empty() ? 0.0 : m_steadyTicks[std::min(m_steadyTicks.size() - 1, static_cast<size_t>(0.99 * static_cast<double>(m_steadyTicks.size())))];
     const double tickMax = m_steadyTicks.empty() ? 0.0 : m_steadyTicks.back();
     double down = 0, up = 0, downMax = 0, upMax = 0, players = 0, known = 0, oldest = 0;
+    double sealDown = 0, sealUp = 0; // what encryption adds, KB/s per player (Stage 16)
     u64 ticks = 0;
     double duration = 0.0;
     double n = 0.0;
@@ -350,6 +351,8 @@ void ServerApp::writeSummary()
         const double u = (static_cast<double>(s.wireReceived) + kUdpIpHeader * static_cast<double>(s.datagramsReceived)) / 1024.0 / s.players;
         down += d;
         up += u;
+        sealDown += static_cast<double>(s.sealedSent * net::crypto::kSealOverhead) / 1024.0 / s.players;
+        sealUp += static_cast<double>(s.sealedReceived * net::crypto::kSealOverhead) / 1024.0 / s.players;
         downMax = std::max(downMax, d);
         upMax = std::max(upMax, u);
         players += s.players;
@@ -360,6 +363,8 @@ void ServerApp::writeSummary()
     if (n == 0.0) n = 1.0;
     down /= n;
     up /= n;
+    sealDown /= n;
+    sealUp /= n;
     const auto& t = m_content.config.loadTest;
     const double tickRate = duration > 0.0 ? static_cast<double>(ticks) / duration : 0.0;
     const std::string report = std::format(
@@ -373,7 +378,8 @@ void ServerApp::writeSummary()
         n, m_warmup, players / n, m_peakPlayers, tickRate, m_tickRate, known / n, oldest, passFail(tickAvg <= t.tickAvgMs), tickAvg,
         t.tickAvgMs, passFail(tickP99 <= t.tickP99Ms), tickP99, t.tickP99Ms, tickMax, passFail(down <= t.downKBps), down, t.downKBps,
         downMax, passFail(up <= t.upKBps), up, t.upKBps, upMax);
-    std::string extra;
+    std::string extra = std::format("encryption adds {:.2f} KB/s down ({:.1f}%) and {:.2f} KB/s up ({:.1f}%) per player: {} bytes a packet, counted above\n",
+        sealDown, down > 0.0 ? 100.0 * sealDown / down : 0.0, sealUp, up > 0.0 ? 100.0 * sealUp / up : 0.0, net::crypto::kSealOverhead);
     // Stage 6B: the I/O thread never stalls long, memory doesn't creep, and how big the save got.
     {
         // Where the simulation step's time goes, steady state, ms per tick, biggest first.

@@ -8,6 +8,7 @@
 // Behaviour: "hub" bots wander between random points near a hub (crowd worst case: everyone in
 // everyone's area of interest); "explorer" bots walk to far waypoints, streaming new terrain.
 // They sometimes sprint or pause, and jump when they stop making progress.
+#include "bq/core/Clock.h"
 #include "bq/net/ClientConnection.h"
 #include "bq/net/QuestMessages.h"
 #include "bq/net/SocialMessages.h"
@@ -74,6 +75,9 @@ struct BotStats
     u64 hides = 0; // Stage 14 milestone 12: Rogue bots' hides that went off
     u64 wireSent = 0, wireReceived = 0, datagramsSent = 0, datagramsReceived = 0;
     double connectedSeconds = 0.0;
+    // Stage 16 milestone 13, real seconds from start(): the character lobby (a Master Server login
+    // checked; -1 = never, or a server without one) and the welcome (-1 = not yet).
+    double lobbyAfter = -1.0, welcomeAfter = -1.0;
     size_t maxKnown = 0;
     float distanceWalked = 0.0f;
 };
@@ -222,6 +226,7 @@ private:
     float m_yaw = 0.0f;
 
     double m_connectedAt = -1.0;
+    Clock::time_point m_startedAt{};
     BotStats m_stats;
     // Gameplay mirror.
     u32 m_nextRequest = 1;

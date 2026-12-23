@@ -163,7 +163,7 @@ stay playable in `key` mode.
 | 10 | The server console and announced shutdowns | done |
 | 11 | Abuse limits: connections, logins, actions and names (protocol v35) | done |
 | 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v24) | done |
-| 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
+| 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | done |
 | 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
@@ -262,6 +262,12 @@ punished.
 **13. Scale.** `run_load_test.ps1 -Master` starts a local Master Server with the dev login and
 128 bots that sign in through it. The targets stay as they are; the summary adds the login time
 and the bytes encryption adds.
+- **Done:** PASS with combat, parties, a restart and an observer client
+  ([LOAD_TESTING.md](../LOAD_TESTING.md)). A token is checked in 0.3 s on average (2 s when all 128 come
+  back at once after a restart). Encryption adds 8-9% down and 19% up; upstream is 3.8-3.9 KB/s of the
+  4 allowed.
+- **Fixed on the way:** slow ticks after a server start (p99 28-37 ms with a restart, now 16) from
+  creatures' path searches; the Release observer client, stuck on the sign-in screen.
 
 ## Art for the art agent
 

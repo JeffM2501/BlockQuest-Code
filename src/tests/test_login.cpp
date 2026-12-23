@@ -173,7 +173,13 @@ struct Rig
     {
         REQUIRE(pumpUntil(8.0, [&]
         { return b.connected() || b.state() == net::ConnectionState::Rejected; }));
-        if (b.connected()) return std::nullopt;
+        if (b.connected()) // how long it took, for the load test (milestone 13)
+        {
+            const auto s = b.stats();
+            CHECK((s.lobbyAfter > 0.0) == !b.config().sessionToken.empty()); // key file servers have no lobby
+            CHECK(s.welcomeAfter >= s.lobbyAfter);
+            return std::nullopt;
+        }
         REQUIRE(b.rejection());
         return b.rejection();
     }

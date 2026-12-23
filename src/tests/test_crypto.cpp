@@ -270,6 +270,8 @@ TEST_CASE("Crypto: the loopback session is encrypted and the client checks the s
         }));
         CHECK(decodeCharacterActionResult(back[0])->message == "hello over the sealed channel");
         CHECK(server.droppedSealedPackets() == 0);
+        CHECK(server.traffic().sealedSent > 0); // the load test reports what encryption adds from these
+        CHECK(server.traffic().sealedReceived > 0);
         CHECK(client.droppedSealedPackets() == 0);
         client.disconnect(DisconnectReason::ClientQuit, 0);
     }

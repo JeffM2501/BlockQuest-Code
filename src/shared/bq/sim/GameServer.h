@@ -196,6 +196,7 @@ struct ServerSecond
     double tickAvgMs = 0.0, tickP99Ms = 0.0, tickMaxMs = 0.0;
     double simMs = 0.0, replicationMs = 0.0, streamMs = 0.0; // averages per tick
     u32 players = 0;
+    u64 sealedSent = 0, sealedReceived = 0; // encrypted packets this second (Stage 16)
     u64 wireSent = 0, wireReceived = 0;   // bytes this second (ENet: payload + protocol headers)
     u64 datagramsSent = 0, datagramsReceived = 0;
     u64 snapshotBytes = 0, streamBytes = 0;
@@ -1269,6 +1270,9 @@ private:
     void creatureHook(const Combatant& c, const Creature& cr, const char* hook, const std::map<std::string, double>& args = {});
     int m_pathBudget = 0;            // A* searches left this tick
     static constexpr int kPathsPerTick = 24;
+    int m_pathWork = 0;              // spent on them this tick, in A* nodes
+    static constexpr int kPathWorkPerTick = 10000; // about 6 ms
+    static constexpr u64 kColumnNodes = 1300;      // building a nav column takes as long as this many nodes
     void placeCombatArena();
     // mob_spawn markers of overworld POIs near players become spawners, and their dungeon_entry
     // zones become waiting rooms (once per POI).

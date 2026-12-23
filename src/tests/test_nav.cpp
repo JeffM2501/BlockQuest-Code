@@ -5,6 +5,7 @@
 #include "TestWorld.h"
 
 #include "bq/nav/NavGrid.h"
+#include "bq/worldgen/WorldGenerator.h"
 
 #include <glm/geometric.hpp>
 
@@ -321,4 +322,63 @@ TEST_CASE_FIXTURE(NavFixture, "nav: deep lava blocks paths; shallow lava is avoi
     for (const auto& pt : detour.points)
         if (pt.z < 9.0f || pt.z > 12.0f) wentAround = true;
     CHECK(wentAround);
+}
+
+TEST_CASE("nav: reading a column's chunks finds the floors a block by block scan does (Stage 16 milestone 13)")
+{
+    // Chunks are read with shortcuts (runs of one block, uniform chunks); voxelAt isn't.
+    test::TestWorld tw(true, true);
+    const WorldGenerator gen(1337, tw.data, tw.blocks, tw.stamps);
+    struct Source : NavSource
+    {
+        std::unordered_map<ColumnCoord, std::vector<Chunk>, ColumnCoordHash> columns;
+        bool asChunks = true;
+        bool columnReady(ColumnCoord c) const override { return columns.contains(c); }
+        u32 columnVersion(ColumnCoord) const override { return 0; }
+        const std::vector<Chunk>* columnChunks(ColumnCoord c) const override { return asChunks ? &columns.at(c) : nullptr; }
+        Voxel voxelAt(i32 x, i32 y, i32 z) const override
+        {
+            const i32 ry = y - kWorldMinY;
+            return columns.at({floorDiv(x, kChunkSize), floorDiv(z, kChunkSize)})[static_cast<size_t>(ry / kChunkSize)].get(localOf(x), ry % kChunkSize, localOf(z));
+        }
+    } fast;
+    for (i32 cz = -1; cz <= 1; ++cz)
+        for (i32 cx = -1; cx <= 1; ++cx) fast.columns[{cx, cz}] = gen.generateColumn({cx, cz});
+    // What the terrain may not have: stacked partials, ramps and floors, a chunk solid throughout
+    // under one that isn't, and two solid chunks in a row with a gap dug into the lower.
+    auto& dug = fast.columns[{0, 0}];
+    dug[0].fill(Voxel::make(1));
+    dug[1].fill(Voxel::make(1));
+    dug[2].fill(Voxel::make(1));
+    for (i32 x = 0; x < kChunkSize; ++x)
+    {
+        for (i32 y = 10; y < 10 + x % 6; ++y) dug[1].set(x, y, 3, Voxel::air());
+        dug[1].set(x, 9, 3, Voxel::make(1, VoxelShape::Partial, x % 2 ? HeightLevel::Half : HeightLevel::Quarter));
+        for (i32 y = 20; y < 24; ++y) dug[1].set(x, y, 5, Voxel::make(1, VoxelShape::Partial, HeightLevel::Half)); // the same partial, stacked
+        dug[1].set(x, 20, 7, Voxel::make(1, VoxelShape::Ramp, HeightLevel::Full, Orientation::East));
+        for (i32 y = 21; y < 25; ++y) dug[1].set(x, y, 7, Voxel::air());
+    }
+    Source slow = fast;
+    slow.asChunks = false;
+    NavGrid a(fast, tw.blocks), b(slow, tw.blocks);
+    int different = 0, floors = 0, several = 0;
+    for (i32 z = -kChunkSize; z < 2 * kChunkSize; ++z)
+        for (i32 x = -kChunkSize; x < 2 * kChunkSize; ++x)
+        {
+            const auto fa = a.floors(x, z), fb = b.floors(x, z);
+            different += fa != fb;
+            floors += static_cast<int>(fb.size());
+            several += fb.size() > 1;
+            for (const float h : fb) different += a.wetAt({static_cast<float>(x) + 0.5f, h, static_cast<float>(z) + 0.5f}) != b.wetAt({static_cast<float>(x) + 0.5f, h, static_cast<float>(z) + 0.5f});
+        }
+    CHECK(different == 0);
+    CHECK(floors > 9 * 1024);
+    CHECK(several > 20);
+    for (const float to : {-20.0f, 10.0f, 50.0f}) // and so the same paths
+    {
+        const float y = a.floors(5, 40).back();
+        const auto pa = a.findPath({5.5f, y, 40.5f}, {to, y, -8.0f}), pb = b.findPath({5.5f, y, 40.5f}, {to, y, -8.0f});
+        CHECK(pa.points == pb.points);
+        CHECK(pa.expanded == pb.expanded);
+    }
 }

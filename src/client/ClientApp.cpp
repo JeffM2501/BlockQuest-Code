@@ -241,7 +241,7 @@ bool ClientApp::init()
     m_protocolVersion = static_cast<u32>(m_cli.getIntOr("protocol-override", static_cast<int>(net::kProtocolVersion)));
     // Startup menus: enabled by default in Release (BQ_SHIPPING), opt-in via --startup-menu in Dev/Debug.
 #if defined(BQ_SHIPPING)
-    m_startup.enabled = true;
+    m_startup.enabled = !m_bench.active; // nobody is there to sign in for a benchmark (--bench, --bench-observe)
 #else
     m_startup.enabled = m_cli.has("startup-menu") || m_cli.has("start-screen");
 #endif

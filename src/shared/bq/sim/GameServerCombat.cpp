@@ -642,6 +642,7 @@ void GameServer::tickCombat(double now, u32 tick)
     const double dt = 1.0 / static_cast<double>(std::max<u32>(1, m_cfg.host.tickRate));
     m_tick = tick;
     m_pathBudget = kPathsPerTick;
+    m_pathWork = 0;
     auto lap = Clock::now();
     auto mark = [&](SimPart part) // the load test's sim split, inside "combat"
     {

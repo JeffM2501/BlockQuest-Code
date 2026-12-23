@@ -164,6 +164,7 @@ bool ServerHost::sendTo(ENetPeer* peer, Channel channel, std::span<const u8> dat
         enet_packet_destroy(p);
         return false;
     }
+    if (sit != m_secure.end() && sit->second.ready()) ++m_traffic.sealedSent;
     return true;
 }
 
@@ -227,6 +228,7 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
         BQ_LOG_DEBUG("net", "dropped a packet that failed to open ({} bytes, channel {})", raw.size(), channel);
         return;
     }
+    ++m_traffic.sealedReceived;
     const std::span<const u8> data = opened;
     if (client.held && !client.lobby) return; // nothing is read until it's admitted or in the lobby
     if (!client.active && !client.lobby)

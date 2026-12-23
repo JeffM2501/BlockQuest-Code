@@ -606,6 +606,8 @@ void GameServer::tick(u64 tickIndex, double now)
         s.worldBossKills = std::exchange(m_worldBossKills, 0);
         const auto tr = m_host.traffic();
         s.wireSent = tr.wireBytesSent - m_trafficAtSecond.wireBytesSent;
+        s.sealedSent = tr.sealedSent - m_trafficAtSecond.sealedSent;
+        s.sealedReceived = tr.sealedReceived - m_trafficAtSecond.sealedReceived;
         s.wireReceived = tr.wireBytesReceived - m_trafficAtSecond.wireBytesReceived;
         s.datagramsSent = tr.datagramsSent - m_trafficAtSecond.datagramsSent;
         s.datagramsReceived = tr.datagramsReceived - m_trafficAtSecond.datagramsReceived;

@@ -1,7 +1,7 @@
 # Stage 2 load test: dedicated server + N simulated players (Bots) + optionally a real client that
 # orbits the bot crowd and records frame times. Writes cache/logs/loadtest_stage2.txt with PASS/FAIL
 # against the targets in assets/data/game.json ("load_test"). See docs/LOAD_TESTING.md.
-#   scripts\run_load_test.ps1 [-Bots 128] [-Seconds 120] [-Config Release] [-WithClient] [-StreamFull] [-Gather] [-DemoGear] [-Combat] [-Dungeon]
+#   scripts\run_load_test.ps1 [-Bots 128] [-Seconds 120] [-Config Release] [-WithClient] [-StreamFull] [-Gather] [-DemoGear] [-Combat] [-Dungeon] [-Master]
 # Stage 3: -Gather makes bots walk to resource nodes and gather them (actions, gather timers,
 # BlockUpdate fan-out, regrow); -DemoGear dresses every player in a full gear set (appearance data).
 # Stage 4: -Combat builds the combat arena plus a ring of creatures, and bots pick a class and fight
@@ -19,6 +19,9 @@
 # Stage 15: -WorldBoss (implies -Combat, characters at level 30) raises the first world boss 25 m
 # from spawn 30 s in, and again 60 s after each kill; the hub crowd fights it. The server summary
 # adds a world boss line: rises, kills, fighters, and the tick while it is up.
+# Stage 16: -Master starts a local Master Server (master_server/, with its dev login and a database
+# of its own) and every bot signs in through it: the server runs --auth master. Needs Python with
+# master_server\requirements.txt: master_server\.venv (start_master_server.bat makes it), or -MasterPython.
 param(
     [int]$Bots = 128,
     [int]$Seconds = 120,
@@ -34,6 +37,9 @@ param(
     [switch]$Community,
     [switch]$Market,
     [switch]$WorldBoss,
+    [switch]$Master,
+    [string]$MasterPython = '',
+    [int]$MasterPort = 18080,
     # Stage 6B: the Stage 6 gate. 128 bots for 10 minutes with everything on, a restart halfway, and
     # an observer client running the game UI. Also writes cache/logs/loadtest_stage6.txt.
     [switch]$Final,
@@ -76,6 +82,39 @@ if ($WorldBoss) { $serverArgs += @('--world-boss-load', '--no-wandering-mobs') }
 if ($Dungeon) { $serverArgs += @('--dungeon-portal', 'crypt') }
 if ($Community) { $serverArgs += '--community-load' }
 if ($Market) { $serverArgs += '--market-load'; if (-not $Gather) { $serverArgs += '--starter-kit' } }
+
+$masterProc = $null
+$masterUrl = "http://127.0.0.1:$MasterPort"
+$savedEnv = @{}
+function Stop-Master {
+    if ($script:masterProc -and -not $script:masterProc.HasExited) { Stop-Process -Id $script:masterProc.Id -Force -Confirm:$false }
+    foreach ($k in $savedEnv.Keys) { [Environment]::SetEnvironmentVariable($k, $savedEnv[$k], 'Process') }
+}
+if ($Master) {
+    $masterDir = Join-Path $CodeDir 'master_server'
+    if (-not $MasterPython) { $MasterPython = Join-Path $masterDir '.venv\Scripts\python.exe' }
+    if (-not (Test-Path $MasterPython)) { throw "$MasterPython missing - run master_server\start_master_server.bat once, or pass -MasterPython" }
+    # Its settings, for this run only (a .env there doesn't override these).
+    foreach ($kv in @(@('DB_PATH', "$prefix-master.db"), @('BASE_URL', $masterUrl), @('ALLOW_DEV_LOGIN', 'true'), @('PYTHONDONTWRITEBYTECODE', '1'), @('BQ_SERVER_SECRET', ''))) {
+        $savedEnv[$kv[0]] = [Environment]::GetEnvironmentVariable($kv[0], 'Process')
+        [Environment]::SetEnvironmentVariable($kv[0], $kv[1], 'Process')
+    }
+    Push-Location $masterDir
+    $issued = (& $MasterPython manage_servers.py add --id srv_loadtest --label 'Load test') -join "`n"
+    Pop-Location
+    $secret = [regex]::Match($issued, 'BQ_SERVER_SECRET=(\S+)').Groups[1].Value
+    if (-not $secret) { Stop-Master; throw "the Master Server issued no secret: $issued" }
+    $env:BQ_SERVER_SECRET = $secret
+    $masterProc = Start-Process $MasterPython -ArgumentList @('-m', 'uvicorn', 'main:app', '--host', '127.0.0.1', '--port', $MasterPort, '--log-level', 'warning') `
+        -WorkingDirectory $masterDir -PassThru -NoNewWindow -RedirectStandardOutput "$prefix-master.log" -RedirectStandardError "$prefix-master.err.log"
+    $up = $false
+    for ($i = 0; $i -lt 60 -and -not $up -and -not $masterProc.HasExited; $i++) {
+        try { $up = (Invoke-RestMethod "$masterUrl/health" -TimeoutSec 2).status -eq 'ok' } catch { Start-Sleep -Milliseconds 250 }
+    }
+    if (-not $up -or $masterProc.HasExited) { Stop-Master; throw "the Master Server didn't start - see $prefix-master.err.log" }
+    $serverArgs += @('--master-url', $masterUrl)
+}
+try {
 $srv = Start-Process $server -ArgumentList $serverArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-server.log" -RedirectStandardError "$prefix-server.err.log"
 Start-Sleep -Seconds 2
@@ -88,6 +127,7 @@ if ($Social) { $botArgs += '--social' }
 if ($Community) { $botArgs += '--community' }
 if ($Market) { $botArgs += '--market' }
 if ($Restart) { $botArgs += '--reconnect' }
+if ($Master) { $botArgs += @('--master-url', $masterUrl) }
 $bot = Start-Process $botsExe -ArgumentList $botArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$prefix-bots.log" -RedirectStandardError "$prefix-bots.err.log"
 
@@ -99,6 +139,11 @@ if ($WithClient) {
     $cliArgs = @('--connect', "127.0.0.1:$Port", '--name', 'observer', '--bench-observe', $observe,
         '--bench-summary', "$prefix-client-summary.txt", '--bench-out', 'bench_stage2_observer.txt', '--hide-overlay')
     if ($HiddenClient) { $cliArgs += '--hidden' }
+    $cliArgs += @('--known-servers', "$prefix-known-servers.txt") # every run's server has a new key
+    if ($Master) {
+        $login = Invoke-RestMethod "$masterUrl/auth/dev/login" -Method Post -ContentType 'application/json' -Body '{"user_id":"observer","display_name":"observer"}'
+        $cliArgs += @('--session-token', $login.token)
+    }
     $cli = Start-Process $client -ArgumentList $cliArgs -PassThru `
         -RedirectStandardOutput "$prefix-client.log" -RedirectStandardError "$prefix-client.err.log"
 }
@@ -117,10 +162,11 @@ if ($Restart) {
 $bot.WaitForExit()
 if ($cli) { $cli.WaitForExit() }
 $srv.WaitForExit()
+} finally { Stop-Master }
 
 $report = [System.Text.StringBuilder]::new()
 [void]$report.AppendLine("BlockQuest Stage 2 load test - $stamp")
-[void]$report.AppendLine("$Bots bots, $Seconds s, $Config build, stream $(if ($StreamFull) { 'FULL' } else { 'hybrid' })$(if ($WithClient) { ', observer client' })")
+[void]$report.AppendLine("$Bots bots, $Seconds s, $Config build, stream $(if ($StreamFull) { 'FULL' } else { 'hybrid' })$(if ($WithClient) { ', observer client' })$(if ($Master) { ', signed in through a local Master Server' })")
 [void]$report.AppendLine('')
 $fail = 0
 foreach ($part in @('server', 'server2', 'bots', 'client')) {

@@ -119,6 +119,44 @@ Stage 15 milestone 13 result (Release, 128 bots, 300 s): PASS. Three rises and t
 53 players credited, each with their own roll), up to 54 fighters; the tick while it was up
 averaged 6.1 ms (p99 9.4, max 22.0); downstream 12.8 KB/s and upstream 2.7 KB/s per player.
 
+**Stage 16: `-Master`, everyone signed in** (milestone 13).
+- **Setup:** the script starts a local Master Server (`master_server/`) on `-MasterPort` (18080) with
+  the dev login on and a new database, and stops it at the end. The game server registers with it and
+  runs `--auth master`. Each bot signs in as a player of its own, eight at a time, before the run's
+  clock starts, then goes through the token check and the character lobby.
+- **Python:** `master_server\.venv`, which `master_server\start_master_server.bat` makes on its first
+  run, or `-MasterPython path\to\python.exe` with `master_server\requirements.txt` installed.
+- **The bots summary adds** the sign-in time, the time to the lobby (the token checked), the time into
+  the world, and the last two again after `-Restart`; and PASS or FAIL: every bot signed in and played,
+  and none is missing at the end.
+- **The server summary adds** what encryption costs, with or without `-Master` (sessions are always
+  encrypted): 24 bytes a packet, already counted in the bandwidth lines.
+
+```powershell
+scripts\run_load_test.ps1 -Bots 128 -Seconds 120 -Combat -Social -Restart -Master -WithClient -HiddenClient -Port 27120
+```
+
+Milestone 13 result (Release, 2026-12-22): PASS.
+
+| Metric | First half | After the restart | Target |
+|---|---|---|---|
+| tick avg / p99 / max | 9.27 / 16.45 / 18.9 ms | 9.16 / 16.21 / 22.1 ms | 10 / 25 ms |
+| down / up per player | 18.55 / 3.82 KB/s | 19.54 / 3.91 KB/s | 32 / 4 KB/s |
+| of it encryption, down / up | 1.56 / 0.74 KB/s | 1.76 / 0.74 KB/s | |
+| token checked, avg / p99 | 0.27 / 0.82 s | 2.00 / 2.57 s | |
+| in the world, avg / p99 | 0.47 / 1.28 s | 2.64 / 3.88 s | |
+
+- **Joining:** 32 bots a second at first; all 128 at once after the restart, while the server is still
+  in its slow first ticks. The server checks one token at a time.
+- **The Master Server adds no load:** runs without it measure the same tick and bandwidth.
+- **Upstream is close to its target.** Encryption is a fifth of it: input goes out 30 times a second in
+  small packets.
+- **The observer** drew 64 players on average, p99 9.8 ms. It had never connected in Release since the
+  sign-in screen came; benchmarks now skip that screen.
+- **Found and fixed:** with a restart, p99 was 28-37 ms, with or without the Master Server. Creatures'
+  first searches built nav columns at 2.3 ms each, several in one tick
+  ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md)).
+
 **Stage 6B: `-Final`, the Stage 6 gate.**
 - **Setup:**
   - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);
@@ -163,6 +201,7 @@ header per datagram. That's what a real network carries, before Ethernet framing
 ```
 Bots --count 128 [--connect host:port] [--seconds 120] [--hub-share 0.5] [--hub-radius 60]
      [--spread 600] [--stream-radius 6] [--join-rate 32] [--summary-out FILE]
+     [--master-url URL]
 ```
 
 - **Real clients:** each bot is a real ENet client running the real protocol. It does the

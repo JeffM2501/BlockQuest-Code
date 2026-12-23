@@ -234,11 +234,16 @@ bool GameServer::steerCreature(Combatant& c, Creature& cr, const glm::vec3& goal
         if (stale && m_pathBudget > 0)
         {
             --m_pathBudget;
+            const u64 columnsBefore = navGrid.stats().columnsBuilt;
             nav::PathQuery q;
             q.maxRadius = std::max(48.0f, static_cast<float>(cr.def->leashRadius) + 16.0f);
             q.arriveBeside = true; // a walker one cell short of its goal is there (kArrive, attack range)
             auto path = navGrid.findPath(pos, goal, q);
             ++m_pathSearches;
+            // Searches cost anything from a few nodes to maxNodes, plus every nav column they're the
+            // first to touch: past this tick's work, the rest wait for the next.
+            m_pathWork += static_cast<int>(path.expanded + (navGrid.stats().columnsBuilt - columnsBefore) * kColumnNodes);
+            if (m_pathWork >= kPathWorkPerTick) m_pathBudget = 0;
             cr.path = std::move(path.points);
             cr.pathIndex = 0;
             cr.pathGoal = goal;

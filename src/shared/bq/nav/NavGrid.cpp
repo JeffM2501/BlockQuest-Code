@@ -77,6 +77,11 @@ void NavGrid::build(ColumnCoord c, Column& out) const
             i32 ceilQ = kSkyQ;
             i32 waterQ = -32768; // surface of the liquid directly above the scan (none: very low)
             bool prevWater = false, prevHazard = false;
+            // The solid block just scanned, for runs of the same one (nearly everything underground):
+            // a solid block right under another is never a floor, whatever its shape. Reading a
+            // column is most of what a search costs the first time creatures come somewhere.
+            Voxel above;
+            i32 aboveY = kWorldMaxY + 1;
             for (i32 y = kWorldMaxY - 1; y >= kWorldMinY && n < kMaxFloors; --y)
             {
                 Voxel v;
@@ -84,12 +89,19 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                 {
                     const i32 ry = y - kWorldMinY;
                     const Chunk& ch = (*chunks)[static_cast<size_t>(ry / kChunkSize)];
-                    if (ch.isUniform() && ch.get(0, 0, 0).isEmpty())
+                    if (ch.isEmpty())
                     { // skip a whole empty chunk
                         y -= ry % kChunkSize;
                         continue;
                     }
                     v = ch.get(lx, ry % kChunkSize, lz);
+                    if (aboveY == y + 1 && v == above)
+                    {
+                        if (ch.isUniform()) y -= ry % kChunkSize; // and a whole solid one
+                        ceilQ = y * 4;
+                        aboveY = y;
+                        continue;
+                    }
                 }
                 else
                 {
@@ -112,6 +124,8 @@ void NavGrid::build(ColumnCoord c, Column& out) const
                     waterQ = -32768;
                     continue;
                 }
+                above = v;
+                aboveY = y;
                 const i32 topQ = y * 4 + toQ(surfaceHeight(g, 0.5f, 0.5f));
                 const i32 depthQ = underWater ? waterQ - topQ : 0;
                 waterQ = -32768;

@@ -40,7 +40,10 @@ is the top of a solid block with at least 1.8 m of free space above it.
   - Paths are smoothed by skipping ahead to the farthest waypoint reachable in a straight line,
     checked along the centre line and both shoulders.
 - **Budget:** 24 searches per server tick across all creatures. A creature that misses out keeps
-  its old path and tries again next tick.
+  its old path and tries again next tick. Since Stage 16 the tick's work is capped too, at 10,000
+  nodes (about 6 ms): a search counts the nodes it expands, plus 1,300 for each nav column it's the
+  first to touch. Building one takes 0.7 ms (2.3 before it skipped runs of the same solid block), and
+  after a server start every creature's first searches build them.
 - **When to search again:** when the goal moves more than 2 m, when the path is used up, or,
   once a second, while chasing a target (its goal drifts), while stuck, or with no way yet. A path
   to a goal that hasn't moved is kept: walkers (wandering mobs, townsfolk) don't search again each

@@ -2,6 +2,7 @@
 //
 //   Bots --count 128 [--connect 127.0.0.1:27015] [--seconds 120] [--hub-share 0.5]
 //        [--spread 600] [--hub-radius 60] [--stream-radius 6] [--join-rate 32] [--summary-out FILE]
+//        [--master-url URL]  each bot signs in to that Master Server first, by its dev login
 //
 // The server must run with --allow-debug-spawn so bots can choose where they appear.
 #include "bq/core/Clock.h"
@@ -9,6 +10,7 @@
 #include "bq/core/Log.h"
 #include "bq/core/Platform.h"
 #include "bq/game/GameContent.h"
+#include "bq/net/MasterClient.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/NodeIndex.h"
 #include "bq/vfs/AssetSystem.h"
@@ -16,6 +18,7 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <charconv>
 #include <set>
 #include <cmath>
@@ -25,6 +28,23 @@
 #include <thread>
 
 using namespace bq;
+
+namespace
+{
+
+// "avg 12 ms, p50 10, p99 30, max 31" of some seconds.
+std::string spreadMs(std::vector<double> v)
+{
+    if (v.empty()) return "none";
+    std::sort(v.begin(), v.end());
+    double sum = 0.0;
+    for (const double x : v) sum += x;
+    const auto at = [&](double q)
+    { return 1000.0 * v[std::min(v.size() - 1, static_cast<size_t>(q * static_cast<double>(v.size())))]; };
+    return std::format("avg {:.0f} ms, p50 {:.0f}, p99 {:.0f}, max {:.0f}", 1000.0 * sum / static_cast<double>(v.size()), at(0.5), at(0.99), 1000.0 * v.back());
+}
+
+} // namespace
 
 int main(int argc, char** argv)
 {
@@ -63,6 +83,41 @@ int main(int argc, char** argv)
         }
     }
 
+    // --master-url (Stage 16 milestone 13): a Master Server player each, eight signing in at a time,
+    // before the run's clock starts.
+    const std::string masterUrl = cli.getOr("master-url", "");
+    std::vector<std::string> tokens(static_cast<size_t>(count), cli.getOr("session-token", ""));
+    std::vector<double> signIns;
+    if (!masterUrl.empty())
+    {
+        std::vector<double> took(static_cast<size_t>(count), 0.0);
+        std::vector<std::string> errors(static_cast<size_t>(count));
+        std::atomic<int> next{0};
+        std::vector<std::thread> workers;
+        for (int w = 0; w < std::min(count, 8); ++w)
+            workers.emplace_back([&]
+            {
+                for (int i = next++; i < count; i = next++)
+                {
+                    const size_t k = static_cast<size_t>(i);
+                    const std::string name = std::format("bot{:03}", i + 1);
+                    const auto t0 = Clock::now();
+                    auto r = net::masterDevLogin(masterUrl, name, name);
+                    took[k] = secondsSince(t0);
+                    tokens[k] = std::move(r.token);
+                    if (!r.ok) errors[k] = r.error.empty() ? "refused" : r.error;
+                }
+            });
+        for (auto& w : workers) w.join();
+        for (int i = 0; i < count; ++i)
+        {
+            const size_t k = static_cast<size_t>(i);
+            if (errors[k].empty()) signIns.push_back(took[k]);
+            else std::fprintf(stderr, "bot %d couldn't sign in: %s\n", i + 1, errors[k].c_str());
+        }
+        std::printf("Master Server %s: %zu of %d bots signed in, %s\n", masterUrl.c_str(), signIns.size(), count, spreadMs(signIns).c_str());
+    }
+
     // --gather: bots walk to nearby resource nodes and gather them (exercises actions, gather
     // timers, BlockUpdate fan-out and regrow under load).
     std::unique_ptr<sim::NodeIndex> nodes;
@@ -78,7 +133,7 @@ int main(int argc, char** argv)
         b.host = host;
         b.port = port;
         b.name = std::format("bot{:03}", i + 1);
-        b.sessionToken = cli.getOr("session-token", ""); // Stage 16: for --auth master servers (one player, so up to its character limit)
+        b.sessionToken = tokens[static_cast<size_t>(i)]; // Stage 16: for --auth master servers (--session-token: one player, so up to its character limit)
         b.contentHash = content->contentHash;
         b.streamRadius = streamRadius;
         b.hub = i < hubCount;
@@ -168,6 +223,8 @@ int main(int argc, char** argv)
     std::vector<int> drops(static_cast<size_t>(count), 0); // times each bot lost the server
     int reconnected = 0, kept = 0, lostProgress = 0;
     sim::BotStats retired; // stats of bot objects replaced on reconnect
+    std::vector<double> lobbies, welcomes, lobbiesAgain, welcomesAgain; // login times: the first, and after a restart
+    std::vector<bool> loginCounted(static_cast<size_t>(count), false), joined(static_cast<size_t>(count), false);
     auto itemTotal = [](const Inventory& inv)
     {
         u32 n = 0;
@@ -198,7 +255,17 @@ int main(int argc, char** argv)
             if (!bots[static_cast<size_t>(started)]->start()) std::fprintf(stderr, "bot %d failed to start\n", started + 1);
             ++started;
         }
-        for (int i = 0; i < started; ++i) bots[static_cast<size_t>(i)]->update(now);
+        for (int i = 0; i < started; ++i)
+        {
+            const size_t k = static_cast<size_t>(i);
+            bots[k]->update(now);
+            if (loginCounted[k] || !bots[k]->connected()) continue;
+            loginCounted[k] = true;
+            const auto s = bots[k]->stats();
+            if (s.lobbyAfter >= 0.0) (joined[k] ? lobbiesAgain : lobbies).push_back(s.lobbyAfter);
+            (joined[k] ? welcomesAgain : welcomes).push_back(s.welcomeAfter);
+            joined[k] = true;
+        }
 
         if (social)
             for (int i = 0; i < started; ++i)
@@ -472,6 +539,7 @@ int main(int argc, char** argv)
                 retired.deaths += s.deaths;
                 slot->stop();
                 slot = std::make_unique<sim::BotClient>(slot->config());
+                loginCounted[k] = false;
                 if (!slot->start()) std::fprintf(stderr, "bot %d failed to restart\n", i + 1);
                 lostAt[k] = now; // retry in 3 s if the server isn't up yet
             }
@@ -606,6 +674,20 @@ int main(int argc, char** argv)
         total.gathersCancelled, total.actionFailures, total.blockUpdates, total.casts, total.castsRejected, total.hitsDealt,
         total.hitsTaken, total.deaths, total.hides, inDungeons, instances.size(), partiesFormed, chatsSent, tradesDone);
     std::string full = report + communityLine + marketLine;
+    // Stage 16 milestone 13. From starting to connect: "lobby" once the token was checked with the
+    // Master Server, "in the world" at the welcome.
+    full += std::format("logins: {} of {} bots got in | in the world after {}\n", welcomes.size(), count, spreadMs(welcomes));
+    if (!welcomesAgain.empty()) full += std::format("logins again: {} | in the world after {}\n", welcomesAgain.size(), spreadMs(welcomesAgain));
+    if (!masterUrl.empty())
+    {
+        full += std::format("Master Server: signed in in {} | token checked, in the character lobby after {}\n", spreadMs(signIns), spreadMs(lobbies));
+        if (!lobbiesAgain.empty()) full += std::format("Master Server, again: in the character lobby after {}\n", spreadMs(lobbiesAgain));
+        const bool ok = static_cast<int>(lobbies.size()) == count && failed == 0;
+        full += std::format("{} Master Server logins: {} of {} bots signed in and played, {} not connected at the end (target 0)\n", ok ? "PASS" : "FAIL",
+            lobbies.size(), count, failed);
+        for (auto& b : bots)
+            if (b->rejection()) std::fprintf(stderr, "%s: %s\n", b->config().name.c_str(), b->rejection()->message.c_str());
+    }
     if (reconnect)
     {
         const bool ok = reconnected > 0 && lostProgress == 0;
