@@ -1,0 +1,366 @@
+// Stage 16 milestone 8: roles, moderators' commands, mutes and bans (docs/MODERATION.md), over
+// real ENet with key-file logins; test_lobby.cpp covers bans in the character lobby.
+#include <doctest.h>
+
+#include "bq/core/Clock.h"
+#include "bq/core/JobSystem.h"
+#include "bq/game/GameContent.h"
+#include "bq/net/ItemMessages.h"
+#include "bq/net/SocialMessages.h"
+#include "bq/persist/CharacterStore.h"
+#include "bq/persist/ModerationStore.h"
+#include "bq/sim/BotClient.h"
+#include "bq/sim/GameServer.h"
+#include "bq/vfs/AssetSystem.h"
+
+#include <glm/geometric.hpp>
+
+#include <filesystem>
+#include <functional>
+#include <memory>
+#include <thread>
+
+using namespace bq;
+
+namespace
+{
+
+constexpr u16 kPort = 27384;
+
+struct Rig
+{
+    vfs::AssetSystem assets;
+    std::optional<GameContent> content;
+    JobSystem jobs;
+    std::filesystem::path dir = std::filesystem::temp_directory_path() / "bq_test_moderation";
+    std::unique_ptr<sim::GameServer> server;
+    std::vector<std::unique_ptr<sim::BotClient>> bots;
+    Clock::time_point start = Clock::now();
+    double nextTick = 0.0;
+    u64 tick = 0;
+
+    Rig()
+    {
+        REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+        std::string err;
+        content = loadGameContent(assets.vfs, &err);
+        REQUIRE_MESSAGE(content, err);
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+        startServer();
+    }
+    ~Rig()
+    {
+        stopServer();
+        std::error_code ec;
+        std::filesystem::remove_all(dir, ec);
+    }
+    void startServer(bool banLoopback = false)
+    {
+        sim::GameServerConfig cfg;
+        cfg.host.port = kPort;
+        cfg.host.bindLoopbackOnly = true;
+        cfg.host.contentHash = content->contentHash;
+        cfg.host.tickRate = 20;
+        cfg.allowDebugSpawn = true;
+        cfg.dataDir = dir;
+        cfg.vfs = &assets.vfs;
+        cfg.starterKit = sim::demoStarterKit();
+        cfg.banLoopback = banLoopback;
+        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
+        REQUIRE(server->start());
+    }
+    void stopServer()
+    {
+        bots.clear();
+        if (server) server->shutdown();
+        server.reset();
+    }
+    bool pumpUntil(double timeout, const std::function<bool()>& done)
+    {
+        const double until = secondsSince(start) + timeout;
+        while (secondsSince(start) < until)
+        {
+            const double now = secondsSince(start);
+            server->service(now, tick);
+            if (now >= nextTick)
+            {
+                server->tick(tick++, now);
+                nextTick = now + 0.05;
+            }
+            for (auto& b : bots) b->update(now);
+            if (done()) return true;
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+        return false;
+    }
+    void settle(double s)
+    {
+        pumpUntil(s, []
+        { return false; });
+    }
+    sim::BotClient& add(const std::string& name, glm::vec2 spawn = {6.5f, 6.5f})
+    {
+        sim::BotConfig b;
+        b.port = kPort;
+        b.name = name;
+        b.contentHash = content->contentHash;
+        b.streamRadius = 2;
+        b.stationary = true;
+        b.spawn = spawn;
+        bots.push_back(std::make_unique<sim::BotClient>(b));
+        REQUIRE(bots.back()->start());
+        return *bots.back();
+    }
+    sim::BotClient& join(const std::string& name, glm::vec2 spawn = {6.5f, 6.5f})
+    {
+        auto& b = add(name, spawn);
+        REQUIRE(pumpUntil(10.0, [&]
+        { return b.connected() && b.character() && b.haveInventory(); }));
+        return b;
+    }
+    void leave(sim::BotClient& b)
+    {
+        const size_t before = server->playerCount();
+        b.stop();
+        std::erase_if(bots, [&](const auto& p)
+        { return p.get() == &b; });
+        pumpUntil(3.0, [&]
+        { return server->playerCount() < before; });
+    }
+    // Tries to join and is turned away.
+    net::ServerReject refused(const std::string& name)
+    {
+        auto& b = add(name);
+        REQUIRE(pumpUntil(10.0, [&]
+        { return b.rejection().has_value() || b.connected(); }));
+        REQUIRE_MESSAGE(b.rejection(), name);
+        const net::ServerReject r = *b.rejection();
+        std::erase_if(bots, [&](const auto& p)
+        { return p.get() == &b; });
+        return r;
+    }
+    net::ActionResult mod(sim::BotClient& b, const std::string& line)
+    {
+        const u32 id = b.sendModCommand(line);
+        REQUIRE(pumpUntil(5.0, [&]
+        { return b.result(id).has_value(); }));
+        const auto r = *b.result(id);
+        settle(0.2);
+        return r;
+    }
+};
+
+size_t count(const sim::BotClient& b, const std::string& text)
+{
+    size_t n = 0;
+    for (const auto& m : b.chat()) n += m.text.find(text) != std::string::npos ? 1 : 0;
+    return n;
+}
+
+} // namespace
+
+TEST_CASE("Moderation: only the right roles can use the commands, and never upwards")
+{
+    Rig rig;
+    CHECK(!rig.server->runServerCommand("role Ada admin").ok); // nobody has that name yet
+    auto& ada = rig.join("Ada");
+    auto& moe = rig.join("Moe");
+    auto& pat = rig.join("Pat");
+
+    for (const char* line : {"kick Pat", "mute Pat 5", "unmute Pat", "ban Pat 1", "unban Pat", "announce hi", "tp Pat", "summon Pat", "inspect Pat", "gm on", "role Moe admin", "reload"})
+        CHECK_MESSAGE(!rig.mod(moe, line).ok, line);
+    CHECK(moe.banners() == 0);
+    CHECK((moe.character()->flags & (net::kCharMod | net::kCharAdmin)) == 0);
+
+    REQUIRE(rig.server->runServerCommand("role Ada admin").ok);
+    REQUIRE(rig.mod(ada, "role moe mod").ok); // names in any case
+    CHECK((ada.character()->flags & net::kCharAdmin) != 0);
+    CHECK((moe.character()->flags & (net::kCharMod | net::kCharAdmin)) == net::kCharMod);
+
+    CHECK(!rig.mod(moe, "role Pat mod").ok); // admins only
+    CHECK(!rig.mod(moe, "reload").ok);
+    CHECK(!rig.mod(moe, "kick Ada").ok); // not upwards, sideways or oneself
+    CHECK(!rig.mod(moe, "ban Ada 1").ok);
+    CHECK(!rig.mod(moe, "mute moe 5").ok);
+    CHECK(!rig.mod(ada, "role Ada player").ok);
+    CHECK(!rig.mod(moe, "ban Pat perm").ok); // a mod's bans last 3 days at most
+    CHECK(!rig.mod(moe, "ban Pat 4").ok);
+    CHECK(!rig.mod(moe, "ban Pat").ok);
+    CHECK(!rig.mod(moe, "ban Pat -1").ok);
+    CHECK(!rig.mod(moe, "ban Nobody 1").ok);
+    CHECK(!rig.mod(moe, "dance Pat").ok);
+    CHECK(pat.connected());
+
+    REQUIRE(rig.mod(moe, "announce The gates open at noon").ok);
+    CHECK(pat.banners() == 1);
+    CHECK(count(pat, "[Announcement] The gates open at noon") == 1);
+
+    // The tag is the moderator's choice, seen on the nameplate and in chat, and goes with the role.
+    REQUIRE(rig.mod(moe, "gm on").ok);
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return pat.appearanceOf(moe.entityId()) && pat.appearanceOf(moe.entityId())->gm; }));
+    moe.sendChat(net::ChatChannel::World, "need help?");
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return count(pat, "need help?") == 1; }));
+    CHECK(pat.chat().back().gm);
+    REQUIRE(rig.mod(ada, "role Moe player").ok);
+    CHECK(rig.pumpUntil(3.0, [&]
+    { return !pat.appearanceOf(moe.entityId())->gm; }));
+    CHECK(!rig.mod(moe, "announce again").ok);
+
+    CHECK(rig.mod(ada, "reload").ok);
+
+    REQUIRE(rig.mod(ada, "kick Pat calm down").ok);
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return pat.rejection().has_value() && rig.server->playerCount() == 2; }));
+    CHECK(pat.rejection()->reason == net::DisconnectReason::Kicked);
+    CHECK(pat.rejection()->message.find("calm down") != std::string::npos);
+    auto& back = rig.join("Pat"); // a kick isn't a ban
+    CHECK(back.connected());
+}
+
+TEST_CASE("Moderation: a mute stops chat, mail and trade requests, and outlasts a restart")
+{
+    Rig rig;
+    rig.join("Ada");
+    auto* pat = &rig.join("Pat");
+    REQUIRE(rig.server->runServerCommand("mute Pat 60 shouting").ok);
+    auto silenced = [&]
+    {
+        sim::BotClient& ada = *rig.bots.front();
+        rig.settle(0.5); // the notice of the mute itself
+        const size_t before = count(*pat, "You're muted until");
+        pat->sendChat(net::ChatChannel::World, "psst world");
+        pat->sendChat(net::ChatChannel::Whisper, "psst ada", "Ada");
+        rig.settle(0.6);
+        CHECK(count(ada, "psst") == 0);
+        CHECK(count(*pat, "You're muted until") == before + 2);
+        CHECK(count(*pat, "Reason: shouting") >= 1);
+        const u32 trade = pat->sendAction(net::ActionKind::TradeRequest, {}, {"Ada"});
+        net::MailSend letter;
+        letter.to = "Ada";
+        letter.subject = "psst";
+        const u32 mail = pat->sendMail(letter);
+        REQUIRE(rig.pumpUntil(5.0, [&]
+        { return pat->result(trade) && pat->result(mail); }));
+        CHECK(pat->result(trade)->message.find("muted") != std::string::npos);
+        CHECK(pat->result(mail)->message.find("muted") != std::string::npos);
+    };
+    silenced();
+    rig.stopServer();
+    rig.startServer();
+    rig.join("Ada");
+    pat = &rig.join("Pat");
+    silenced();
+    REQUIRE(rig.server->runServerCommand("unmute Pat").ok);
+    CHECK(!rig.server->runServerCommand("unmute Pat").ok);
+    pat->sendChat(net::ChatChannel::World, "psst, I'm back");
+    CHECK(rig.pumpUntil(3.0, [&]
+    { return count(*rig.bots.front(), "I'm back") == 1; }));
+}
+
+TEST_CASE("Moderation: a ban turns them away with why and until when, by account and address")
+{
+    Rig rig;
+    auto& pat = rig.join("Old Pat");
+    rig.join("Moe");
+    REQUIRE(rig.server->runServerCommand("role Moe mod").ok);
+    REQUIRE(rig.server->runServerCommand("ban Old Pat 7 cheating at dice").ok); // a name with a space
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return pat.rejection().has_value() && rig.server->playerCount() == 1; }));
+    CHECK(pat.rejection()->reason == net::DisconnectReason::Banned);
+    // A mod can neither lift an admin's long ban nor shorten it.
+    CHECK(!rig.mod(*rig.bots.back(), "unban Old Pat").ok);
+    CHECK(!rig.mod(*rig.bots.back(), "ban Old Pat 1").ok);
+
+    // After a restart: still banned. 127.0.0.1 isn't banned with it, unless asked to be.
+    rig.stopServer();
+    rig.startServer();
+    const auto r = rig.refused("Old Pat");
+    CHECK(r.reason == net::DisconnectReason::Banned);
+    CHECK(r.message.find("until 20") != std::string::npos);
+    CHECK(r.message.find("cheating at dice") != std::string::npos);
+    rig.join("Stranger");
+
+    rig.stopServer();
+    rig.startServer(true);
+    CHECK(rig.refused("Someone Else").reason == net::DisconnectReason::Banned);
+    CHECK(rig.refused("Stranger").reason == net::DisconnectReason::Banned);
+    rig.join("Moe"); // moderators aren't caught by an address
+    CHECK(!rig.server->runServerCommand("role \"Someone Else\" mod").ok); // the refused name wasn't taken
+
+    REQUIRE(rig.server->runServerCommand("unban Old Pat").ok); // lifts both
+    rig.join("Stranger");
+    rig.join("Old Pat");
+
+    // Given while they're offline: the address is the last one they used.
+    rig.leave(*rig.bots.back());
+    REQUIRE(rig.server->runServerCommand("ban \"Old Pat\" perm").ok);
+    CHECK(rig.refused("Old Pat").message.find("for good") != std::string::npos);
+    CHECK(rig.refused("Third").reason == net::DisconnectReason::Banned);
+}
+
+TEST_CASE("Moderation: go to a player, bring one, and inspect them on or offline")
+{
+    Rig rig;
+    auto& moe = rig.join("Moe", {6.5f, 6.5f});
+    auto& pat = rig.join("Pat", {60.5f, 6.5f});
+    REQUIRE(rig.server->runServerCommand("role Moe mod").ok);
+    rig.settle(1.0);
+    const glm::vec3 home = moe.position(), far = pat.position();
+    REQUIRE(glm::distance(home, far) > 40.0f);
+    REQUIRE(rig.mod(moe, "tp Pat").ok);
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return glm::distance(moe.position(), far) < 5.0f; }));
+    rig.server->debugTeleport(moe.entityId(), home);
+    rig.settle(0.5);
+    REQUIRE(rig.mod(moe, "summon Pat").ok);
+    CHECK(rig.pumpUntil(5.0, [&]
+    { return glm::distance(pat.position(), home) < 5.0f; }));
+    CHECK(!rig.server->runServerCommand("tp Pat").ok); // the server has nowhere to stand
+
+    REQUIRE(rig.mod(moe, "inspect Pat").ok);
+    CHECK(count(moe, "Pat: player, online, account key file, address 127.0.0.1") == 1);
+    CHECK(count(moe, "Level 1 adventurer") == 1);
+    CHECK(count(moe, "Oak Log x16") == 1);
+    CHECK(count(moe, "Bank: nothing") == 1);
+    rig.leave(pat);
+    REQUIRE(rig.mod(moe, "inspect Pat").ok);
+    CHECK(count(moe, "Pat: player, offline") == 1);
+    CHECK(count(moe, "Oak Log x16") == 2);
+    CHECK(!rig.mod(moe, "tp Pat").ok);
+}
+
+TEST_CASE("Moderation: protocol v34 round trips, kept tags, and ended punishments are dropped")
+{
+    const auto c = net::decodeModCommand(net::encode(net::ModCommand{7, "ban Pat 3 spam"}));
+    REQUIRE(c);
+    CHECK(c->requestId == 7);
+    CHECK(c->line == "ban Pat 3 spam");
+    CHECK(net::decodeModCommand(net::encode(net::ModCommand{1, std::string(1000, 'x')}))->line.size() == net::kMaxModCommandLength);
+    CHECK(net::decodeServerMessage(net::encode(net::ServerMessage{"hi", true}))->banner);
+    CHECK(net::decodeChatMessage(net::encode(net::ChatMessage{net::ChatChannel::Say, "Moe", "", 3, "hi", "LAMP", true}))->gm);
+    auto cut = net::encode(net::ModCommand{7, "x"});
+    cut.pop_back();
+    CHECK(!net::decodeModCommand(cut));
+    CHECK(!net::companyTagProblem("gm").empty());
+    CHECK(net::companyTagProblem("GMX").empty());
+
+    persist::Database db;
+    REQUIRE(db.open(":memory:"));
+    REQUIRE(persist::store::migrate(db));
+    namespace st = persist::store;
+    REQUIRE(st::savePunishment(db, {"ban", "p_a", "A", "1.2.3.4", 100, 200, "r", "Moe"}));
+    REQUIRE(st::savePunishment(db, {"mute", "p_a", "A", "", 100, 0, "", "Moe"}));
+    REQUIRE(st::savePunishment(db, {"mute", "p_a", "A", "", 100, 900, "", "Ada"})); // replaces it
+    auto all = st::loadPunishments(db, 150);
+    CHECK(all.size() == 2);
+    all = st::loadPunishments(db, 200);
+    REQUIRE(all.size() == 1);
+    CHECK(all[0].by == "Ada");
+    REQUIRE(st::saveRole(db, {"p_a", "mod", "Ada", 5}));
+    CHECK(st::loadRoles(db).size() == 1);
+    REQUIRE(st::saveRole(db, {"p_a", "player", "Ada", 6}));
+    CHECK(st::loadRoles(db).empty());
+}

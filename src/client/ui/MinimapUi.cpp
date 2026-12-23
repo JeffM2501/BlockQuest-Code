@@ -287,6 +287,11 @@ void ClientApp::updateTownUi(double t)
 
     ui::Node* root = m_ui.screen("hud");
     if (!root) return;
+    if (ui::Node* n = root->find("announce")) // Stage 16: a server announcement
+    {
+        n->visible = t < m_game.announceUntil && !m_game.announcement.empty();
+        if (ui::Node* text = root->find("announce.text")) text->text = m_game.announcement;
+    }
     ui::Node* banner = root->find("town.banner");
     if (!banner) return;
     banner->visible = t < m_map.townBanner && !m_map.town.empty();

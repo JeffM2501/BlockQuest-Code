@@ -73,6 +73,7 @@ public:
     // (Re)load one script. Returns false (error logged and in stats) on failure.
     bool loadScript(const std::string& virtualPath);
     void unloadScript(const std::string& virtualPath);
+    void forgetModules(); // libraries (scripts/lib) are read again when next required
     bool isLoaded(const std::string& virtualPath) const;
 
     // Dev hot reload: watch the given directory; poll() reloads changed files, returns count.

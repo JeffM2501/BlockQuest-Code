@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 33; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason); 32: class and look on create, each character's look and gear in the list; 33: claiming a key file's character
+inline constexpr u32 kProtocolVersion = 34; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason); 32: class and look on create, each character's look and gear in the list; 33: claiming a key file's character
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -45,6 +45,8 @@ enum class DisconnectReason : u32
     TokenExpired = 11, // Master Server session token expired
     UntrustedServer = 12, // v29: the client refused the server's identity key (ADR-0031)
     CharacterLimit = 13,  // v30: a new character would pass this server's characters per account
+    Kicked = 14,          // v34: a moderator disconnected them
+    Banned = 15,          // v34: this account or address is banned (docs/MODERATION.md)
 };
 const char* nameOf(DisconnectReason r);
 
@@ -139,6 +141,7 @@ enum class MessageType : u8
     FishingState = 100,         // v27 (Stage 15): S->C: your fishing line (ItemMessages.h)
     AchievementState = 101,     // v28 (Stage 15): S->C: your achievements and title (QuestMessages.h)
     CharacterClaim = 102,       // v33 (Stage 16): C->S, in the lobby: take over a key file's character
+    ModCommand = 103,           // v34 (Stage 16): C->S: a moderator's command line (SocialMessages.h)
 };
 
 inline constexpr size_t kAccountKeySize = 32;

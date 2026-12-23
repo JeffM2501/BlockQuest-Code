@@ -240,6 +240,8 @@ void ScriptHost::unloadScript(const std::string& path)
     m_impl->modules.erase(path);
 }
 
+void ScriptHost::forgetModules() { m_impl->modules.clear(); }
+
 bool ScriptHost::loadScript(const std::string& path)
 {
     Impl& im = *m_impl;

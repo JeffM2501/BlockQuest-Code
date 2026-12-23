@@ -122,16 +122,25 @@ void GameServer::sendChat(Player& to, net::ChatChannel ch, const std::string& fr
 {
     // Stage 12: a player's company tag rides along (fromEntity names them; system lines have none).
     std::string tag;
+    bool gm = false; // Stage 16: a moderator with /gm on
     if (fromEntity)
         if (const Player* sender = playerByEntity(fromEntity))
+        {
             if (const persist::CompanyRecord* c = companyOf(sender->account)) tag = c->tag;
-    m_host.send(to.clientId, net::Channel::Control, net::encode(net::ChatMessage{ch, from, whisperTo, fromEntity, text, tag}), true);
+            gm = sender->gm;
+        }
+    m_host.send(to.clientId, net::Channel::Control, net::encode(net::ChatMessage{ch, from, whisperTo, fromEntity, text, tag, gm}), true);
 }
 
 void GameServer::handleChat(Player& p, const net::ChatSend& m)
 {
     std::string text = net::sanitizeChat(m.text);
     if (text.empty()) return;
+    if (const std::string muted = mutedText(p); !muted.empty()) // Stage 16: by a moderator
+    {
+        systemChat(p, muted);
+        return;
+    }
     if (m_now < p.mutedUntil)
     {
         systemChat(p, std::format("You're muted for {:.0f} more seconds.", std::ceil(p.mutedUntil - m_now)));

@@ -139,7 +139,16 @@ bool ClientApp::handleGameplayMessage(net::MessageType type, const net::Packet& 
             }
             return true;
         case net::MessageType::ServerMessage:
-            if (auto m = net::decodeServerMessage(p)) toast(m->text);
+            if (auto m = net::decodeServerMessage(p))
+            {
+                if (m->banner) // Stage 16: a server announcement
+                {
+                    m_game.announcement = m->text;
+                    m_game.announceUntil = m_frameTime + 10.0;
+                    sfx("chat.whisper");
+                }
+                else toast(m->text);
+            }
             return true;
         case net::MessageType::BlockUpdate:
             if (auto b = net::decodeBlockUpdate(p))

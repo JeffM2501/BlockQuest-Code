@@ -47,6 +47,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `character_achievements` | Stage 15 (schema v20): per account and `achievement`, its `progress` and when it was `completed` (unix seconds, 0 = not yet); only rows with progress. Saved with the character ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
 | `player_accounts` | Stage 16 (schema v19): each Master Server player (`player_id`, `display_name`, `created`, `last_login` unix seconds); `accounts.owner_player_id` says whose a character is ([Master Server logins](#master-server-logins)) |
 | `deleted_characters` | Stage 16 (schema v21): deleted characters of level 10 or more (`name`, `display`, `owner_player_id`, `class`, `level`, `deleted_at`, `purge_at` unix seconds, `data`: every row of theirs as JSON), kept 30 days ([the character lobby](#the-character-lobby)) |
+| `roles`, `punishments`, `last_addresses` | Stage 16 (schema v22): moderators and admins, mutes and bans, and the last address each account used ([MODERATION.md](MODERATION.md#saved)) |
 
 **Who touches it:**
 - **Writes** go through one `IoThread`, which owns its own connection and runs jobs in order. The

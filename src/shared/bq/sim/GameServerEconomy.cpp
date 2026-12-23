@@ -269,6 +269,7 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
         // ---- trade ----
         case net::ActionKind::TradeRequest:
         {
+            if (const std::string muted = mutedText(p); !muted.empty()) return fail(a, muted); // Stage 16: by a moderator
             Player* t = playerByName(a.strAt(0));
             if (!t || t == &p) return fail(a, t ? "You can't trade with yourself" : a.strAt(0) + " is not online");
             if (t->realm != p.realm || glm::length(t->sim.state.position - p.sim.state.position) > kTradeRange) return fail(a, t->name + " is too far away");

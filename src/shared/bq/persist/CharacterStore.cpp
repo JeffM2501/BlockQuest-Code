@@ -385,6 +385,32 @@ CREATE TABLE IF NOT EXISTS deleted_characters (
 CREATE INDEX IF NOT EXISTS deleted_characters_owner ON deleted_characters(owner_player_id);
 )SQL";
 
+// v22 (Stage 16 milestone 8): moderation (ModerationStore.h).
+constexpr const char* kSchemaV22 = R"SQL(
+CREATE TABLE IF NOT EXISTS roles (
+    holder     TEXT PRIMARY KEY,
+    role       TEXT NOT NULL,
+    granted_by TEXT NOT NULL,
+    granted_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS punishments (
+    kind     TEXT NOT NULL,
+    holder   TEXT NOT NULL,
+    name     TEXT NOT NULL,
+    address  TEXT NOT NULL,
+    at       INTEGER NOT NULL,
+    until    INTEGER NOT NULL,
+    reason   TEXT NOT NULL,
+    given_by TEXT NOT NULL,
+    PRIMARY KEY (kind, holder)
+);
+CREATE TABLE IF NOT EXISTS last_addresses (
+    holder  TEXT PRIMARY KEY,
+    address TEXT NOT NULL,
+    at      INTEGER NOT NULL
+);
+)SQL";
+
 // Added only when missing, so a re-run over a file that already has the column succeeds.
 constexpr const char* kSchemaV19Owner = R"SQL(
 ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
@@ -555,6 +581,7 @@ bool migrate(Database& db)
         if (!db.exec(kSchemaV20)) return false;
     }
     if (v < 21 && !db.exec(kSchemaV21)) return false; // Stage 16: deleted characters
+    if (v < 22 && !db.exec(kSchemaV22)) return false; // Stage 16: moderation
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);

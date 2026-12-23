@@ -58,7 +58,19 @@ struct ChatMessage
     NetId fromEntity = 0;
     std::string text;
     std::string tag;    // Stage 12: the sender's company tag ("" = none), <= 4
+    bool gm = false;    // v34 (Stage 16): a moderator with /gm on: shown as [GM]
 };
+
+// v34 (Stage 16, C->S, reliable): a moderator's command, as typed without the '/'
+// ("ban Name 3 spamming"). Answered with an ActionResult and system chat lines (docs/MODERATION.md).
+inline constexpr size_t kMaxModCommandLength = 400;
+struct ModCommand
+{
+    u32 requestId = 0;
+    std::string line;
+};
+Packet encode(const ModCommand& m);
+std::optional<ModCommand> decodeModCommand(std::span<const u8> p);
 
 // v25 (Stage 15): raids (docs/SOCIAL.md#raids). Up to 4 parties; each keeps its own members.
 inline constexpr size_t kMaxRaidParties = 4;

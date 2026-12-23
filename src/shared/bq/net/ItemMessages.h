@@ -284,12 +284,14 @@ struct EntityAppearance
     std::string tag; // Stage 12: a player's company tag ("" = none, <= 4), shown before the name on nameplates
     std::string title; // v28 (Stage 15): the title they wear ("" = none, <= 24), shown under the name
     u32 mount = 0;   // v26 (Stage 15): the riding status's id hash, 0 = on foot (docs/ITEMS_AND_CRAFTING.md#mounts)
+    bool gm = false; // v34 (Stage 16): a moderator with /gm on: [GM] before the name
     friend bool operator==(const EntityAppearance&, const EntityAppearance&) = default;
 };
 
 struct ServerMessage
 {
     std::string text; // toast / chat line (Lua bq.message, loot, etc.)
+    bool banner = false; // v34 (Stage 16): a server announcement, shown as a banner
 };
 
 // The owner's whole action bar: on join and after every accepted edit (12 small entries).

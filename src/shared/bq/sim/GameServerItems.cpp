@@ -64,18 +64,26 @@ void GameServer::initGameplay()
     bindQuestEventApi();
     bindCommunityApi();
     bindMarketApi();
-    size_t loaded = 0;
+    const size_t loaded = loadScripts().first;
+    if (m_cfg.scriptHotReload) m_scripts->enableHotReload("assets:/scripts", true); // off the tick thread
+    size_t handlers = 0;
+    for (const auto& e : gameEventNames()) handlers += m_scripts->handlerCount(e);
+    BQ_LOG_INFO("server", "scripts: {} loaded, {} event handlers{}", loaded, handlers, m_cfg.scriptHotReload ? ", hot reload on" : "");
+}
+
+// Every gameplay script, at the start and on a moderator's /reload (each replaces its old self).
+std::pair<size_t, size_t> GameServer::loadScripts()
+{
+    size_t loaded = 0, failed = 0;
+    m_scripts->forgetModules();
     auto files = m_cfg.vfs->list("assets:/scripts");
     std::sort(files.begin(), files.end());
     for (const auto& f : files)
     {
         if (!f.ends_with(".lua") || f.find("/scripts/client/") != std::string::npos || f.find("/scripts/lib/") != std::string::npos) continue;
-        if (m_scripts->loadScript(f)) ++loaded;
+        ++(m_scripts->loadScript(f) ? loaded : failed);
     }
-    if (m_cfg.scriptHotReload) m_scripts->enableHotReload("assets:/scripts", true); // off the tick thread
-    size_t handlers = 0;
-    for (const auto& e : gameEventNames()) handlers += m_scripts->handlerCount(e);
-    BQ_LOG_INFO("server", "scripts: {} loaded, {} event handlers{}", loaded, handlers, m_cfg.scriptHotReload ? ", hot reload on" : "");
+    return {loaded, failed};
 }
 
 GameServer::Player* GameServer::playerByEntity(net::NetId id)
@@ -830,6 +838,7 @@ void GameServer::syncPlayerItems(Player& p)
         if (const persist::CompanyRecord* c = companyOf(p.account)) look.tag = c->tag; // Stage 12: on the nameplate
         if (const StatusDef* m = mountOf(p.id)) look.mount = ItemDatabase::hashId(m->id); // Stage 15: riding
         look.title = p.title; // Stage 15: under the name
+        look.gm = p.gm;       // Stage 16
         if (look != p.appearanceData || p.appearance.empty())
         {
             p.appearanceData = std::move(look);

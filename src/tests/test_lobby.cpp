@@ -596,3 +596,34 @@ TEST_CASE("Lobby: the v33 claim message round-trips and refuses a wrong length")
     p.resize(p.size() - 2);
     CHECK_FALSE(net::decodeCharacterClaim(p));
 }
+
+TEST_CASE("Lobby: a ban covers the account in the lobby and at the next login, and the claim (milestone 8)")
+{
+    Rig rig;
+    rig.startServer();
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Mira"})).ok);
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Nell"})).ok);
+    REQUIRE(rig.server->runServerCommand("ban Mira 2 spam").ok); // choosing a character: let go at once
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return alice.conn.state() == net::ConnectionState::Rejected; }));
+    CHECK(alice.conn.rejection()->reason == net::DisconnectReason::Banned);
+
+    // The account is banned, not the character: signing in again is refused before the lobby.
+    rig.clients.clear();
+    rig.clients.push_back(std::make_unique<LobbyClient>());
+    auto& again = *rig.clients.back();
+    net::ClientHello hello;
+    hello.contentHash = rig.content->contentHash;
+    hello.playerName = "ignored";
+    hello.sessionToken = "tok_alice";
+    REQUIRE(again.conn.connect("127.0.0.1", kPort, hello));
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return again.conn.state() == net::ConnectionState::Rejected; }));
+    CHECK(again.conn.rejection()->reason == net::DisconnectReason::Banned);
+    CHECK(again.conn.rejection()->message.find("spam") != std::string::npos);
+    CHECK(!again.list);
+
+    REQUIRE(rig.server->runServerCommand("unban Nell").ok); // either character names the account
+    CHECK(rig.signIn("tok_alice").has("Mira"));
+}

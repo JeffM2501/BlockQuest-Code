@@ -95,6 +95,12 @@ void GameServer::pumpLogins(u64 tick)
                 else refuse(clientId, DisconnectReason::AuthFailed, "Your sign-in wasn't accepted. Sign in again.");
                 continue;
             }
+            if (auto banned = banRefusal(r.playerId, c->address)) // milestone 8
+            {
+                refuse(clientId, banned->reason, std::move(banned->message));
+                continue;
+            }
+            rememberAddress(r.playerId, c->address);
             m_logins[clientId] = LoginIdentity{r.playerId, r.displayName};
             if (m_io)
                 m_io->post([id = r.playerId, name = r.displayName](persist::Database& db)
@@ -323,6 +329,8 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
                 BQ_LOG_WARN("server", "Master Server player {} tried to claim {} with the wrong key", player, a.display);
                 return answer(false, std::format("That key file isn't {}'s.", a.display), DisconnectReason::NameTaken);
             }
+            if (const auto ban = m_bans.find("c:" + key); ban != m_bans.end() && ban->second.active(static_cast<i64>(std::time(nullptr))))
+                return answer(false, std::format("{} is banned from this server.", a.display), DisconnectReason::Banned);
             if (m_byAccount.contains(key)) return answer(false, std::format("{} is in the world.", a.display), DisconnectReason::AlreadyOnline);
             const auto owned = std::count_if(m_accounts.begin(), m_accounts.end(), [&](const auto& kv)
             { return kv.second.ownerPlayerId == player; });
@@ -334,6 +342,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             a.keyHash.clear();
             a.salt.clear();
             m_accounts[key] = a;
+            moveModeration(key, player); // milestone 8
             if (m_io)
                 m_io->post([a](persist::Database& db)
                 { persist::store::upsertAccount(db, a); });

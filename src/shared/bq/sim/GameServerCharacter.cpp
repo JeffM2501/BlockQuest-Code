@@ -82,6 +82,7 @@ void GameServer::openDatabase()
         return;
     }
     for (auto& a : persist::store::loadAccounts(*m_dbRead)) m_accounts[a.key] = std::move(a);
+    loadModeration(); // Stage 16 milestone 8
     // Stage 16 milestone 4: classes and looks chosen for characters not yet played.
     if (const auto j = nlohmann::json::parse(persist::store::meta(*m_dbRead, "start_choices").value_or("{}"), nullptr, false); j.is_object())
         for (const auto& [key, v] : j.items())
@@ -170,6 +171,7 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
         return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     for (const auto& [_, p] : m_players)
         if (p.account == key) return net::ServerHost::Refusal{net::DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
+    if (auto banned = banRefusal("c:" + key, c.address)) return banned; // Stage 16: after the key, before a new name is taken
     if (claimed) return std::nullopt;
     // A new name, or an unclaimed (imported) one: the first key claims it.
     std::array<u8, 16> saltBytes{};
@@ -699,6 +701,7 @@ void GameServer::sendCharacterState(Player& p)
     if (m_content.combat.nextChoiceTier(p.cls, p.spec, p.level)) s.flags |= net::kCharCanSpecialize;
     if (m_cfg.devCommands) s.flags |= net::kCharDevCommands;
     if (m_noAggro) s.flags |= net::kCharNoAggro;
+    if (const Role role = roleOf(holderOf(p.account)); role >= Role::Mod) s.flags |= role >= Role::Admin ? net::kCharMod | net::kCharAdmin : net::kCharMod;
     if (m_cfg.devCommands || (p.respecNpc && respecNear(p))) s.flags |= net::kCharCanRespec;
     for (const auto& [id, rank] : p.talents) s.talents.push_back({ItemDatabase::hashId(id), static_cast<u8>(std::clamp(rank, 1, 255))});
     s.respecs = static_cast<u8>(respecsInWindow(p));

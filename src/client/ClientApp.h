@@ -403,7 +403,9 @@ private:
     void sendTradeOffer();
     void runChatLine(const std::string& line);
     bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
-    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {});
+    void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {}, bool gm = false);
+    void sendTestChat(double t); // --chat
+    bool modCommand(const std::string& cmd, const std::string& line); // Stage 16: true if it was a moderator's command
     // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
     void initAudio();
     void shutdownAudio();
@@ -672,7 +674,11 @@ private:
         struct PathView { std::vector<glm::vec3> points; double until = 0.0; };
         std::unordered_map<net::NetId, PathView> debugPaths;
         // Stage 6A social and economy.
-        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text, tag; }; // tag: the sender's company (Stage 12)
+        struct ChatLine { net::ChatChannel ch = net::ChatChannel::System; std::string from, to, text, tag; bool gm = false; }; // tag: the sender's company (Stage 12); gm: a moderator (Stage 16)
+        std::string announcement;         // Stage 16: the server announcement on screen...
+        double announceUntil = 0.0;       // ...until then
+        std::optional<double> testChatAt; // --chat: when its next line goes out (0: all sent)
+        size_t testChatPos = 0;
         std::deque<ChatLine> chat;
         bool chatScroll = false;          // a new line arrived: the chat list scrolls to the end
         double chatActiveAt = 0.0;        // last new line, typing or hover: the chat collapses some time after

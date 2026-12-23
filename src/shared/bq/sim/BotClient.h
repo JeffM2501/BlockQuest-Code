@@ -125,6 +125,8 @@ public:
     const std::vector<net::CreatureYell>& yells() const { return m_yells; }
     // Stage 6A social and economy.
     void sendChat(net::ChatChannel ch, const std::string& text, const std::string& target = {});
+    u32 sendModCommand(const std::string& line); // Stage 16: answered in result()
+    u32 banners() const { return m_banners; }    // announcements seen
     const std::vector<net::ChatMessage>& chat() const { return m_chat; }
     const std::optional<net::PartyState>& party() const { return m_party; }
     const std::vector<net::GroupLootBox>& groupLoot() const { return m_groupLoot; } // Stage 15: open group loot boxes
@@ -244,6 +246,7 @@ private:
     std::vector<std::string> m_messages;
     std::vector<net::CreatureYell> m_yells;
     std::vector<net::ChatMessage> m_chat;
+    u32 m_banners = 0;
     std::optional<net::PartyState> m_party;
     std::vector<net::GroupLootBox> m_groupLoot;
     u32 m_groupLootUpdates = 0;

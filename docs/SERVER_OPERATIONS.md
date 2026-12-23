@@ -127,6 +127,11 @@ and `curl https://auth.yourdomain.com/servers` lists it with its `publicKey`.
 character, from the computer they played on
 ([PERSISTENCE.md](PERSISTENCE.md#claiming-a-key-files-character)).
 
+**Your first admin.** Join, create your character and leave. Add `--grant-admin "Your Name"` to
+`ExecStart`, then `sudo systemctl daemon-reload && sudo systemctl restart bq-game`. The log shows
+`now has the role admin`. The role is saved, so take the flag out again. In game, `/help` lists
+your commands and `/role name mod` makes moderators ([MODERATION.md](MODERATION.md)).
+
 ## 4. The identity key
 
 `server_identity.key` in the data folder is the server's identity: the games check it on every

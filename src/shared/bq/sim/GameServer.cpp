@@ -209,6 +209,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
     if (auto it = m_players.find(c.clientId); it != m_players.end())
     {
         realmOf(it->second).streamer->addClient(c.clientId, c.hello.streamRadius, m_now);
+        rememberAddress(holderOf(it->second.account), c.address); // Stage 16
         onSocialJoin(it->second);
         sendWorldTime(c.clientId);
     }
@@ -280,6 +281,10 @@ void GameServer::handleMessages(double now)
             case net::MessageType::ChatSend:
                 if (auto c = net::decodeChatSend(m.data)) handleChat(it->second, *c);
                 else BQ_LOG_DEBUG("server", "client {}: malformed ChatSend", m.clientId);
+                break;
+            case net::MessageType::ModCommand: // Stage 16
+                if (auto c = net::decodeModCommand(m.data)) handleModCommand(it->second, *c);
+                else BQ_LOG_DEBUG("server", "client {}: malformed ModCommand", m.clientId);
                 break;
             case net::MessageType::MailSend: // Stage 12
                 if (auto s = net::decodeMailSend(m.data)) handleMailSend(it->second, *s);

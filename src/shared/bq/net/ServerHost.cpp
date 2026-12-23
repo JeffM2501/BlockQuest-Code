@@ -84,7 +84,7 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
                 char ip[64] = "?";
                 enet_address_get_host_ip(&ev.peer->address, ip, sizeof(ip));
                 BQ_LOG_INFO("net", "peer connected from {}:{}", ip, ev.peer->address.port);
-                m_clients[ev.peer] = ConnectedClient{.connectedAt = m_now};
+                m_clients[ev.peer] = ConnectedClient{.connectedAt = m_now, .address = ip};
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE:
@@ -299,6 +299,18 @@ bool ServerHost::refuse(u32 clientId, DisconnectReason reason, std::string messa
     auto cit = m_clients.find(peer);
     if (cit == m_clients.end() || !cit->second.held || cit->second.rejected) return false;
     m_peerById.erase(it);
+    reject(peer, reason, std::move(message));
+    return true;
+}
+
+bool ServerHost::kick(u32 clientId, DisconnectReason reason, std::string message)
+{
+    auto it = m_peerById.find(clientId);
+    if (it == m_peerById.end()) return false;
+    ENetPeer* peer = it->second;
+    auto cit = m_clients.find(peer);
+    if (cit == m_clients.end() || cit->second.rejected) return false;
+    if (cit->second.held) return refuse(clientId, reason, std::move(message));
     reject(peer, reason, std::move(message));
     return true;
 }

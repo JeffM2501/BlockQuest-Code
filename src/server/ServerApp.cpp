@@ -217,6 +217,13 @@ bool ServerApp::init()
         else
             BQ_LOG_WARN("server", "cannot write stats CSV {}", *csv);
     }
+    // Stage 16 milestone 8: the first admin (admins grant other roles in game). The character must
+    // exist: a name nobody has yet could be taken by anyone.
+    if (const auto name = m_cli.get("grant-admin"); name && !name->empty())
+    {
+        const auto r = m_game->runServerCommand(std::format("role \"{}\" admin", *name));
+        if (!r.ok) BQ_LOG_ERROR("server", "--grant-admin {}: {}", *name, r.message);
+    }
     if (!m_game->start()) return false;
     if (m_master) m_master->start(static_cast<u32>(m_game->playerCount()));
     return true;

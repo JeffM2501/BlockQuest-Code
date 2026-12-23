@@ -171,7 +171,28 @@ Packet encode(const ChatMessage& m)
     w.u16v(m.fromEntity);
     w.str(m.text.substr(0, 512));
     w.str(m.tag.substr(0, kCompanyTagMax));
+    w.u8v(m.gm ? 1 : 0);
     return p;
+}
+
+Packet encode(const ModCommand& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::ModCommand);
+    w.u32v(m.requestId);
+    w.str(m.line.substr(0, kMaxModCommandLength));
+    return p;
+}
+
+std::optional<ModCommand> decodeModCommand(std::span<const u8> p)
+{
+    auto r = open(p, MessageType::ModCommand);
+    if (!r) return std::nullopt;
+    ModCommand m;
+    m.requestId = r->u32v();
+    m.line = r->str();
+    if (!finished(*r) || m.line.size() > kMaxModCommandLength) return std::nullopt;
+    return m;
 }
 
 std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p)
@@ -185,7 +206,9 @@ std::optional<ChatMessage> decodeChatMessage(std::span<const u8> p)
     m.fromEntity = r->u16v();
     m.text = r->str();
     m.tag = r->str();
-    if (!finished(*r) || ch > static_cast<u8>(ChatChannel::Raid) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
+    const u8 gm = r->u8v();
+    m.gm = gm == 1;
+    if (!finished(*r) || gm > 1 || ch > static_cast<u8>(ChatChannel::Raid) || m.from.size() > kMaxPlayerNameLength * 2 || !nameOk(m.to) ||
         m.text.size() > 512 || m.tag.size() > kCompanyTagMax)
         return std::nullopt;
     m.channel = static_cast<ChatChannel>(ch);
@@ -801,6 +824,9 @@ std::string companyTagProblem(std::string_view tag)
     if (tag.size() < kCompanyTagMin || tag.size() > kCompanyTagMax) return std::format("A tag is {} to {} letters", kCompanyTagMin, kCompanyTagMax);
     for (char c : tag)
         if (!letter(c)) return "A tag has only letters";
+    std::string upper(tag);
+    for (char& c : upper) c = static_cast<char>(c >= 'a' && c <= 'z' ? c - 'a' + 'A' : c);
+    if (upper == "GM" || upper == "MOD" || upper == "ADM") return "That tag is kept for the server's moderators"; // Stage 16
     return {};
 }
 

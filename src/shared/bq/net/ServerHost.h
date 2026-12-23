@@ -44,6 +44,7 @@ struct ConnectedClient
     bool held = false;            // Stage 16: hello received, waiting for admit() or refuse()
     bool lobby = false;           // Stage 16: held in the character lobby: its messages are read
     double connectedAt = 0.0;     // host time (seconds)
+    std::string address;          // Stage 16: the IP address it connected from
     ClientHello hello;            // what the client asked for (stream radius, debug spawn)
     // Payload bytes (our messages, excluding ENet/UDP headers) since connect.
     u64 payloadSent = 0, payloadReceived = 0;
@@ -101,6 +102,9 @@ public:
     // A held client may send and receive messages (the character lobby) while still held.
     bool openLobby(u32 clientId);
     bool refuse(u32 clientId, DisconnectReason reason, std::string message);
+    // Any client, in the world or held: tells it why and lets it go (Stage 16: kicks and bans).
+    // onClientLeft follows for one in the world. False if it isn't connected.
+    bool kick(u32 clientId, DisconnectReason reason, std::string message);
     size_t heldClientCount() const;
     std::vector<ReceivedMessage> takeMessages();
     const ConnectedClient* client(u32 clientId) const;

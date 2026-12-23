@@ -119,7 +119,11 @@ void BotClient::handle(const net::Packet& p)
             if (auto m = net::decodeCreatureYell(p)) m_yells.push_back(*m);
             break;
         case net::MessageType::ServerMessage:
-            if (auto m = net::decodeServerMessage(p)) m_messages.push_back(m->text);
+            if (auto m = net::decodeServerMessage(p))
+            {
+                m_messages.push_back(m->text);
+                m_banners += m->banner ? 1 : 0;
+            }
             break;
         case net::MessageType::ChatMessage:
             if (auto m = net::decodeChatMessage(p))
@@ -652,6 +656,13 @@ u32 BotClient::sendAction(net::ActionKind kind, std::vector<i32> ints, std::vect
     a.strs = std::move(strs);
     m_conn.send(net::Channel::Control, net::encode(a), true);
     return a.requestId;
+}
+
+u32 BotClient::sendModCommand(const std::string& line)
+{
+    const net::ModCommand c{m_nextRequest++, line};
+    m_conn.send(net::Channel::Control, net::encode(c), true);
+    return c.requestId;
 }
 
 u32 BotClient::sendMail(net::MailSend m)

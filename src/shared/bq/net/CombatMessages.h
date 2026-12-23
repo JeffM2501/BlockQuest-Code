@@ -91,7 +91,9 @@ enum CharacterFlag : u8
     kCharCanSpecialize = 1 << 1,
     kCharDevCommands = 1 << 2,
     kCharNoAggro = 1 << 3,
-    kCharCanRespec = 1 << 4 /* v21: a Guildmaster offers resets (or Dev commands) */
+    kCharCanRespec = 1 << 4 /* v21: a Guildmaster offers resets (or Dev commands) */,
+    kCharMod = 1 << 5 /* v34: a moderator (docs/MODERATION.md) */,
+    kCharAdmin = 1 << 6 /* v34: an admin (kCharMod too) */
 };
 struct CharacterState
 {

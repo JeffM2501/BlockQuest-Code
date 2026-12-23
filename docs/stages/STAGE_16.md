@@ -158,7 +158,7 @@ stay playable in `key` mode.
 | 5 | Signing in with Google, GitHub and Discord from the client: the browser and a login code; the server's public key in the directory; logout | done |
 | 6 | Linux: the HTTP client (libcurl), a Linux server with a Master Server over HTTPS; the operator's guide (`docs/SERVER_OPERATIONS.md`) | done |
 | 7 | Old worlds: claiming a key-file character for a Master Server account (protocol v33) | done |
-| 8 | Roles and moderation: roles, the commands, mutes and bans (schema v22) | planned |
+| 8 | Roles and moderation: roles, the commands, mutes and bans (protocol v34, schema v22) | done |
 | 9 | The audit log and its search | planned |
 | 10 | The server console and announced shutdowns | planned |
 | 11 | Abuse limits: connections, logins, actions and names | planned |
@@ -222,6 +222,10 @@ it against `key_hash` and moves the account to the player. Once moved, the key n
 against the role. A mute and a ban carry an end time and a reason, saved; the banned player is
 told why and until when. A ban covers the account and the last address it used; `/unban` lifts
 both.
+- **Done:** [MODERATION.md](../MODERATION.md). Protocol v34, schema v22. Moderators aren't caught by
+  an address ban, and `127.0.0.1` is never banned by address (every player behind a tunnel shares
+  it). `/reload` reloads scripts; data files still need a restart. `/inspect` gets its audit rows
+  with milestone 9.
 
 **9. The audit log.** Written on the I/O thread with the rest of the save. The search returns
 the newest 50 rows matching a name, a kind and an age.

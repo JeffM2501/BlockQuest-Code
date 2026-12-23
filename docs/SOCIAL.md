@@ -28,7 +28,7 @@ the Social window (Stage 12).
 - **Cleaning.** The server cleans every message (`sanitizeChat`):
   - it keeps valid UTF-8 only and drops control and bidi-override characters;
   - it trims the text and cuts it to 200 bytes, never mid-character.
-- **Rate limit.** 5 messages per 5 s. A 6th mutes the sender for 10 s.
+- **Rate limit.** 5 messages per 5 s. A 6th mutes the sender for 10 s. Moderators can mute for longer ([MODERATION.md](MODERATION.md#mutes)).
 - **`OnChat` (Lua).**
   - It runs at once, before the message goes out, with `{player, channel, text, drop}`.
   - A handler may rewrite `text` or set `drop = true`. That's the place for a word filter:
@@ -397,7 +397,7 @@ Stage 12 milestone 13 (`GameServerSocial.cpp`):
 
 **The leader:**
 - `/promote name` passes the lead; right-click a member in the party frame for the same.
-- `/kick name` removes a member.
+- `/kick name` removes a member (`/partykick name` for moderators, whose `/kick` is the server's: [MODERATION.md](MODERATION.md#commands)).
 - `/leave` leaves the party.
 
 **Disbanding.** A party disbands when it's down to one member. A party with nobody online keeps

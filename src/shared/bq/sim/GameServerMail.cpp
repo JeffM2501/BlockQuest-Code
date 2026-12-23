@@ -99,6 +99,11 @@ void GameServer::mailArrived(const persist::MailRecord& m)
 
 void GameServer::handleMailSend(Player& p, const net::MailSend& m)
 {
+    if (const std::string muted = mutedText(p); !muted.empty()) // Stage 16: by a moderator
+    {
+        m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionResult{m.requestId, false, muted}), true);
+        return;
+    }
     if (!socialAllowance(p)) // milestone 13: letters share the invites' allowance
     {
         m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionResult{m.requestId, false, kSlowDown}), true);

@@ -508,6 +508,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"character_create", {"character_create"}}, // Stage 16 milestone 4
         {"character_claim", {"character_select"}},  // Stage 16 milestone 7: its claim box open
         {"hud", {}},
+        {"announce", {}}, // Stage 16 milestone 8: a server announcement, and a moderator in chat
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
         {"character", {"character"}},
@@ -714,6 +715,14 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         { // a level-1 character with two vouchers: a weapon, Might and Swift picked
             m_game.commission = ClientApp::GameplayState::Commission{12, "Artificer", 0, {0, 3}};
             m_game.inv.add(ItemStack{m_content.config.artificer.voucher, {}, 2}, m_content.items);
+        }
+        m_game.announceUntil = 0.0;
+        if (name == "announce") // Stage 16 milestone 8
+        {
+            m_game.announcement = "The server restarts at 21:00 UTC for an update. Find an inn, sell what you must, and be back in ten minutes.";
+            m_game.announceUntil = 1e18;
+            m_game.chat.push_back({net::ChatChannel::System, "", "", "[Announcement] " + m_game.announcement});
+            m_game.chat.push_back({net::ChatChannel::World, "Moe", "", "Ask me if anything looks wrong.", "LAMP", true});
         }
         m_game.showSocial = name.starts_with("social_");
         m_game.socialTab = name == "social_friends" ? "friends" : "who";
@@ -1040,6 +1049,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateBazaarUi();
             updateConsignUi();
             updateCompanyUi();
+            updateTownUi(30.0 + pass);
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);

@@ -58,9 +58,9 @@ std::string goldText(u64 g) { return std::to_string(g) + " g"; }
 
 // ---- messages ---------------------------------------------------------------------------------
 
-void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag)
+void ClientApp::addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag, bool gm)
 {
-    m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text), std::move(tag)});
+    m_game.chat.push_back({ch, std::move(from), std::move(to), std::move(text), std::move(tag), gm});
     while (m_game.chat.size() > kChatHistory) m_game.chat.pop_front();
     m_game.chatScroll = true;
     m_game.chatActiveAt = m_frameTime; // a new line opens the chat again
@@ -86,7 +86,7 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     g.yells.push_back({m->fromEntity, m->text, m_frameTime + 6.0});
                     while (g.yells.size() > 6) g.yells.pop_front();
                 }
-                addChatLine(m->channel, m->from, m->to, m->text, m->tag);
+                addChatLine(m->channel, m->from, m->to, m->text, m->tag, m->gm);
             }
             return true;
         case net::MessageType::PartyState:
@@ -444,6 +444,25 @@ void ClientApp::openChat(const std::string& prefill)
         }
 }
 
+// Stage 16 (docs/MODERATION.md): a moderator's commands go to the server as typed; it checks the
+// role again. For everyone else /kick stays the party's.
+bool ClientApp::modCommand(const std::string& cmd, const std::string& line)
+{
+    static constexpr std::string_view kMod[] = {"kick", "mute", "unmute", "ban", "unban", "announce", "tp", "summon", "inspect", "gm"};
+    static constexpr std::string_view kAdmin[] = {"role", "reload"};
+    const bool admin = std::find(std::begin(kAdmin), std::end(kAdmin), cmd) != std::end(kAdmin);
+    if (!admin && std::find(std::begin(kMod), std::end(kMod), cmd) == std::end(kMod)) return false;
+    const u8 flags = m_game.character ? m_game.character->flags : u8{0};
+    if (!(flags & (admin ? net::kCharAdmin : net::kCharMod)))
+    {
+        if (cmd == "kick") return false;
+        addChatLine(net::ChatChannel::System, {}, {}, admin ? "Only admins can do that." : "Only moderators can do that.");
+        return true;
+    }
+    m_net.send(net::Channel::Control, net::encode(net::ModCommand{m_game.nextRequest++, line}), true);
+    return true;
+}
+
 void ClientApp::runChatLine(const std::string& raw)
 {
     const std::string line = raw.substr(0, raw.find_last_not_of(' ') + 1);
@@ -464,6 +483,7 @@ void ClientApp::runChatLine(const std::string& raw)
         return static_cast<char>(std::tolower(c));
     });
     const auto [arg, tail] = splitFirst(rest);
+    if (modCommand(cmd, line.substr(1))) return;
     if (cmd == "s" || cmd == "say") say(net::ChatChannel::Say, rest);
     else if (cmd == "p" || cmd == "party") say(net::ChatChannel::Party, rest);
     else if (cmd == "c") say(net::ChatChannel::Company, rest); // Stage 12 (/g waits for Stage 13)
@@ -490,7 +510,7 @@ void ClientApp::runChatLine(const std::string& raw)
     }
     else if (cmd == "invite") sendAction(net::ActionKind::PartyInvite, {}, {arg});
     else if (cmd == "leave") sendAction(net::ActionKind::PartyLeave);
-    else if (cmd == "kick") sendAction(net::ActionKind::PartyKick, {}, {arg});
+    else if (cmd == "kick" || cmd == "partykick") sendAction(net::ActionKind::PartyKick, {}, {arg});
     else if (cmd == "promote") sendAction(net::ActionKind::PartyPromote, {}, {arg});
     else if (cmd == "accept" && !m_game.partyInvite.empty())
     {
@@ -547,7 +567,7 @@ void ClientApp::runChatLine(const std::string& raw)
     {
         for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
                  "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
-                 "/invite name   /leave   /kick name   /promote name   /join name (into their dungeon)",
+                 "/invite name   /leave   /partykick name (or /kick)   /promote name   /join name (into their dungeon)",
                  "/rinvite name (their party joins your raid)   /raidleave   /raidpromote name   /raidassist name [off]   /ra raid chat",
                  "/rc ready check   /mark skull|cross|star|moon|square|diamond|clear (your target; or right-click the target frame)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
@@ -558,6 +578,13 @@ void ClientApp::runChatLine(const std::string& raw)
                  "/company motd text (the message of the day; no text clears it)",
                  "Dev servers: /market tick (the NPC market runs now)   /economy (gold made and sunk)"})
             addChatLine(net::ChatChannel::System, {}, {}, h);
+        const u8 flags = m_game.character ? m_game.character->flags : u8{0};
+        if (flags & net::kCharMod) // Stage 16 (docs/MODERATION.md)
+            for (const char* h : {"Moderators: /kick name [reason]   /mute name minutes [reason]   /unmute name   /ban name days [reason]   /unban name",
+                     "/announce text   /tp name   /summon name   /inspect name   /gm on|off (the [GM] tag)"})
+                addChatLine(net::ChatChannel::System, {}, {}, h);
+        if (flags & net::kCharAdmin)
+            addChatLine(net::ChatChannel::System, {}, {}, "Admins: /ban name perm [reason]   /role name player|mod|admin   /reload (scripts)");
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");
 }

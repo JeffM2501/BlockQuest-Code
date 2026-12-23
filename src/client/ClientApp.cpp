@@ -1789,6 +1789,7 @@ int ClientApp::run()
         m_frameTime = t;
         if (m_startup.lobby && !m_online) pumpLobby(); // Stage 16: the character lobby's answers
         if (m_online) handleNetMessages(t);
+        if (m_online) sendTestChat(t);
         if (m_textureWatch && t >= m_nextTexturePoll)
         {
             m_nextTexturePoll = t + 0.5;

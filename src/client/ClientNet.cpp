@@ -69,6 +69,18 @@ void ClientApp::beginOnlineSession()
     m_game.encounter.reset();
     m_params = m_baseParams;
     applyStartupChoices(); // Stage 16: a key-mode server's new character gets its class and look
+    // --chat "LINE||LINE" (tests): typed for you, the first 5 s after joining, the rest 3 s apart.
+    m_game.testChatAt = m_cli.has("chat") && !m_game.testChatAt ? m_frameTime + 5.0 : 0.0;
+}
+
+void ClientApp::sendTestChat(double t)
+{
+    if (!m_game.testChatAt || t < *m_game.testChatAt || *m_game.testChatAt <= 0.0) return;
+    const std::string all = m_cli.getOr("chat", "");
+    const size_t end = all.find("||", m_game.testChatPos);
+    runChatLine(all.substr(m_game.testChatPos, end == std::string::npos ? end : end - m_game.testChatPos));
+    m_game.testChatPos = end == std::string::npos ? 0 : end + 2;
+    m_game.testChatAt = end == std::string::npos ? 0.0 : t + 3.0; // 0: all sent, and not again after a reconnect
 }
 
 void ClientApp::endOnlineSession()
@@ -679,6 +691,7 @@ void ClientApp::drawNameTags(const FrameView& view)
             if (auto a = m_game.appearances.find(e.id); a != m_game.appearances.end())
             {
                 if (!a->second.tag.empty()) label = "<" + a->second.tag + "> " + label;
+                if (a->second.gm) label = "[GM] " + label; // Stage 16
                 title = a->second.title;
             }
         const ImVec2 nameSize = ImGui::CalcTextSize(label.c_str());

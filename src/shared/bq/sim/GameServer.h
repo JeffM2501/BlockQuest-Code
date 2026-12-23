@@ -14,6 +14,7 @@
 #include "bq/net/SkillMessages.h"
 #include "bq/net/SocialMessages.h"
 #include "bq/persist/CharacterStore.h"
+#include "bq/persist/ModerationStore.h"
 #include "bq/sim/ChunkStreamer.h"
 #include "bq/sim/CombatState.h"
 #include "bq/sim/EventBus.h"
@@ -144,6 +145,8 @@ struct GameServerConfig
     AuthMode auth = AuthMode::Key;
     net::MasterClient* master = nullptr;
     double loginTimeoutSeconds = 10.0;
+    // Stage 16 milestone 8: bans by address cover 127.0.0.1 too (tests; every local client shares it).
+    bool banLoopback = false;
 };
 
 // Materials, stations and runes for trying the crafting loop without gathering (--starter-kit).
@@ -212,6 +215,17 @@ struct ServerSecond
 class GameServer
 {
 public:
+    // Stage 16 milestone 8 (GameServerModeration.cpp, docs/MODERATION.md). Server is the server
+    // itself: its console and command line.
+    enum class Role : u8 { Player, Mod, Admin, Server };
+    struct ModReply
+    {
+        bool ok = false;
+        std::string message;
+        std::vector<std::string> lines; // longer answers (inspect)
+    };
+    // A moderator's command run by the server itself, as typed without the '/'.
+    ModReply runServerCommand(std::string_view line);
     GameServer(const GameContent& content, u64 seed, JobSystem& jobs, GameServerConfig cfg);
     ~GameServer();
 
@@ -546,7 +560,8 @@ private:
         std::string companyInviteFrom; // and who sent it (account)
         double companyInviteAt = -1.0;
         std::vector<double> chatTimes; // recent messages (rate limit)
-        double mutedUntil = 0.0;
+        double mutedUntil = 0.0;       // the spam limit; a moderator's mute is activeMute()
+        bool gm = false;               // Stage 16: a moderator with /gm on
         struct Trade
         {
             u32 partner = 0;          // clientId (0 = none)
@@ -718,6 +733,32 @@ private:
     void applyStartChoice(Player& p);
     void giveClass(Player& p, const ClassDef& c);
     void openDatabase();
+    // Stage 16 milestone 8 (GameServerModeration.cpp; docs/MODERATION.md). Roles, mutes and bans
+    // belong to a holder: the Master Server player, or "c:" + the character in key mode.
+    std::unordered_map<std::string, Role> m_roles; // players aren't in it
+    std::unordered_map<std::string, persist::PunishmentRecord> m_mutes, m_bans;
+    std::unordered_map<std::string, std::string> m_lastAddress; // by holder
+    struct ModActor
+    {
+        std::string name;
+        Role role = Role::Player;
+        Player* player = nullptr; // null: the server itself
+    };
+    void loadModeration();
+    std::string holderOf(const std::string& account) const;
+    Role roleOf(const std::string& holder) const;
+    const persist::PunishmentRecord* activeMute(const std::string& account) const;
+    std::string mutedText(const Player& p) const; // "" = not muted by a moderator
+    void rememberAddress(const std::string& holder, const std::string& address);
+    std::optional<net::ServerHost::Refusal> banRefusal(const std::string& holder, const std::string& address) const;
+    void moveModeration(const std::string& account, const std::string& playerId);
+    std::optional<std::pair<std::string, std::string>> namedCharacter(std::string_view text) const;
+    void handleModCommand(Player& p, const net::ModCommand& m);
+    ModReply runModCommand(const ModActor& by, std::string_view line);
+    static bool longBan(const persist::PunishmentRecord& ban); // more than a mod may give or lift
+    void moveTo(Player& who, const Player& where);
+    std::vector<std::string> inspectLines(const std::string& account);
+    std::pair<size_t, size_t> loadScripts(); // (loaded, failed)
     // Stage 6A social (GameServerSocial.cpp; docs/SOCIAL.md).
     struct Party
     {

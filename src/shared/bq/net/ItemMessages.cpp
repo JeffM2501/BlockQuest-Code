@@ -539,6 +539,7 @@ Packet encode(const EntityAppearance& m)
     w.str(m.tag.substr(0, 4));
     w.u32v(m.mount);
     w.str(m.title.substr(0, 24));
+    w.u8v(m.gm ? 1 : 0);
     return p;
 }
 
@@ -606,7 +607,9 @@ std::optional<EntityAppearance> decodeEntityAppearance(std::span<const u8> p)
     m.tag = r->str();
     m.mount = r->u32v();
     m.title = r->str();
-    if (!finished(*r) || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4 || m.title.size() > 24) return std::nullopt;
+    const u8 gm = r->u8v();
+    m.gm = gm == 1;
+    if (!finished(*r) || gm > 1 || m.id == 0 || !std::isfinite(m.lightRadius) || m.tag.size() > 4 || m.title.size() > 24) return std::nullopt;
     return m;
 }
 
@@ -616,6 +619,7 @@ Packet encode(const ServerMessage& m)
     Packet p;
     auto w = begin(p, MessageType::ServerMessage);
     w.str(m.text.substr(0, 512));
+    w.u8v(m.banner ? 1 : 0);
     return p;
 }
 
@@ -625,7 +629,9 @@ std::optional<ServerMessage> decodeServerMessage(std::span<const u8> p)
     if (!r) return std::nullopt;
     ServerMessage m;
     m.text = r->str();
-    if (!finished(*r) || m.text.size() > 512) return std::nullopt;
+    const u8 banner = r->u8v();
+    m.banner = banner == 1;
+    if (!finished(*r) || banner > 1 || m.text.size() > 512) return std::nullopt;
     return m;
 }
 

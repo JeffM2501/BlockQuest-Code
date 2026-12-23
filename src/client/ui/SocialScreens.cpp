@@ -202,7 +202,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
             for (const auto& l : g.chat)
             {
                 std::string text;
-                const std::string who = (l.tag.empty() ? "" : "<" + l.tag + "> ") + l.from; // Stage 12: company tags
+                const std::string who = (l.gm ? "[GM] " : "") + (l.tag.empty() ? "" : "<" + l.tag + "> ") + l.from; // Stage 12: company tags
                 switch (l.ch)
                 {
                     case net::ChatChannel::Say: text = who + ": " + l.text; break;
