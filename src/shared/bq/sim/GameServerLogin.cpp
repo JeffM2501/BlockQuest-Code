@@ -29,7 +29,7 @@ constexpr i64 kKeepDeletedDays = 30;               // ...this long, for an admin
 constexpr size_t kNameMin = 3, kNameMax = 16;
 std::optional<std::string> nameProblem(const std::string& name)
 {
-    if (name.size() < 2 || name.size() > 24) return "A character's name is 2 to 24 characters long.";
+    if (name.size() < 2 || name.size() > 24) return std::format("A character's name is {} to {} characters long.", kNameMin, kNameMax); // older ones may be 2 to 24
     if (!std::isalpha(static_cast<unsigned char>(name.front()))) return "A character's name starts with a letter.";
     if (name.back() == ' ' || name.find("  ") != std::string::npos) return "A character's name can't end with a space or have two together.";
     for (unsigned char c : name)

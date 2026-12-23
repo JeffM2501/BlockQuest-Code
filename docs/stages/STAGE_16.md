@@ -20,8 +20,8 @@
 
 LAN and Dev play keep working without a Master Server (today's key files).
 
-> **Planned** (2026-12-21), waiting for approval. The open questions were answered on
-> 2026-12-21 ([Decisions](#decisions)). Approved 2026-12-21. Milestone 1 (encryption) done:
+> **Done** (2026-12-23). Approved 2026-12-21, with the open questions answered the same day
+> ([Decisions](#decisions)). Play test: [STAGE_16_PLAYTEST.md](STAGE_16_PLAYTEST.md). Milestone 1 (encryption) done:
 > protocol v29, [ADR-0031](../decisions/ADR-0031-encrypted-game-session.md). Milestone 2 (token login)
 > done: protocol v30, [Master Server logins](../PERSISTENCE.md#master-server-logins). Milestone 3 (the
 > lobby) done: protocol v31, schema v21, [the character lobby](../PERSISTENCE.md#the-character-lobby).
@@ -164,7 +164,7 @@ stay playable in `key` mode.
 | 11 | Abuse limits: connections, logins, actions and names (protocol v35) | done |
 | 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v24) | done |
 | 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | done |
-| 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
+| 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | done |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
 suite green, and a commit when the project owner asks.
@@ -268,6 +268,40 @@ and the bytes encryption adds.
   4 allowed.
 - **Fixed on the way:** slow ticks after a server start (p99 28-37 ms with a restart, now 16) from
   creatures' path searches; the Release observer client, stuck on the sign-in screen.
+
+**14. Wrap-up.** [STAGE_16_PLAYTEST.md](STAGE_16_PLAYTEST.md) checks the Definition of Done by hand:
+signing in, characters, an old character, moderation, the audit log, stopping the server, and raids
+over a restart.
+
+**Found while wrapping up:**
+- **Nobody could restore a deleted character.** The game promised that an admin could, and the kept
+  copies were there, but no command used them. Admins and the console now have `/restore name`
+  ([MODERATION.md](../MODERATION.md#commands)).
+- **Signing in couldn't be play tested:** `play_test.bat` has no Master Server. `play_test_online.bat`
+  starts one, a game server behind it and a client, and more clients with accounts of their own.
+- **There was no way back to the characters** but the F3 debug window's Disconnect. `/logout` in chat
+  goes to Select Character.
+- **Leaving the world froze the game** for 3.4 s (Dev build): the client made its world generator anew,
+  and found the towns near spawn again. It keeps the generator while the seed is the same (now 6 ms).
+- **After a shutdown the list said "No characters on this server yet".** It now says it isn't connected.
+- **The create screen's hint was wrong:** it said names have 2 to 24 characters; new ones have 3 to 16.
+
+**Wire and save versions:** protocol v35 (v29 to v35 in this stage), schema v24 (v21 to v24).
+
+## Left for later
+
+- **Never tried for real:** a VPS with Caddy and the systemd units, and signing in with Google, GitHub
+  and Discord themselves (section J of the play test).
+- **Close to the load test's limits:** with 128 fighting players the tick averages 9.3 of 10 ms and
+  upstream 3.8-3.9 of 4 KB/s. Sending input less often, or several inputs a packet, would win back most
+  of what encryption adds upstream.
+- **A server's first tick** takes about 3.4 s, and ticks of 0.3-0.6 s come up while many players join at
+  once.
+- **A menu in the world** (Esc: characters, settings, quit); `/logout` is the only way for now.
+- **Mount prices** are the project owner's call: gold comes later than Stage 15 estimated (milestone 12).
+- **A restored character** comes back without its friends, letters or party.
+- **The stamp check** (`test_edit_stamp`, `crypt_entrance`) and `test_roads`' long parallel run still
+  fail, both from before Stage 15.
 
 ## Art for the art agent
 

@@ -126,6 +126,7 @@ struct StartupState
     std::vector<std::filesystem::path> claimKeys; // this server's first
     size_t claimKey = 0;
     bool claimTried = false; // --claim
+    bool enterTried = false; // --enter
     // The create screen.
     bool creating = false;
     std::string createName;

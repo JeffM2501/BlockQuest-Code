@@ -81,6 +81,7 @@ Full detail is in [BUILD.md](BUILD.md). The short version, from `code/`:
 |---|---|
 | First time | `scripts\setup.ps1` |
 | Build and play locally | `play_test.bat` builds Dev, then starts a local server and a client. `play_test.bat gear` also equips a full set of gear |
+| Play with sign-in | `play_test_online.bat`: a local Master Server, a game server and a client on the sign-in screen; `play_test_online.bat client 2` adds a player ([STAGE_16_PLAYTEST.md](stages/STAGE_16_PLAYTEST.md)) |
 | Run the tests | `scripts\run_tests.ps1` (also runs the Editor self-test and `scripts/check_docs.py`, which checks every link in the docs) |
 | Build one config | `scripts\build.ps1 -Config Dev` (Debug, Dev, Release) |
 | Check the Release pack | `scripts\cook.ps1`. It fails on bad data, models or clips |

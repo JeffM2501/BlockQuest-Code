@@ -12,7 +12,7 @@ Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`; the audit log
 | Role | Can |
 |---|---|
 | `player` | nothing here (the default) |
-| `mod` | everything below but `/role` and `/reload`; bans of up to 3 days |
+| `mod` | everything below but `/role`, `/restore` and `/reload`; bans of up to 3 days |
 | `admin` | everything |
 
 - **Who has one:** a role belongs to the Master Server player, so it covers every character they
@@ -43,6 +43,7 @@ Typed in chat. `/help` lists the ones you have.
 | `/audit name [kind] [days]` | mod | searches [the audit log](#the-audit-log) |
 | `/gm on`, `/gm off` | mod | `[GM]` before your name, on the nameplate and in chat; off again at the next login |
 | `/role name player\|mod\|admin` | admin | |
+| `/restore name` | admin | brings back a deleted character of level 10 or more, for 30 days after ([below](#restoring-a-character)) |
 | `/reload` | admin | runs every gameplay script again (`assets:/scripts`) |
 
 - **Names** may have spaces and any case: the longest run of words that is a character's name
@@ -53,6 +54,15 @@ Typed in chat. `/help` lists the ones you have.
   restart. A script that fails to load stays off until it's fixed; the log says why.
 - Company tags `GM`, `MOD` and `ADM` can't be chartered.
 - Every command that works is logged with who gave it (`[mod]`), and kept in the audit log.
+
+### Restoring a character
+
+`/restore name` puts back the newest deleted character of that name, on the account it had, as it was:
+level, gold, gear, bags, bank, skills and achievements. Its friends, letters and party are gone. If its
+player is choosing a character, it appears in their list at once.
+- **The name must be free.** If someone took it, they'd have to delete that character first.
+- It may put its player over the server's character limit; they just can't make another.
+- Characters below level 10 aren't kept, so they can't be restored.
 
 ## The server console
 

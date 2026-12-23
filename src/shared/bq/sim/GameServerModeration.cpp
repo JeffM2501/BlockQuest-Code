@@ -239,7 +239,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     const std::string cmd = lower(first);
     static const std::map<std::string, Role, std::less<>> kNeeds{{"kick", Role::Mod}, {"mute", Role::Mod}, {"unmute", Role::Mod}, {"ban", Role::Mod},
         {"unban", Role::Mod}, {"announce", Role::Mod}, {"tp", Role::Mod}, {"summon", Role::Mod}, {"inspect", Role::Mod}, {"gm", Role::Mod},
-        {"audit", Role::Mod}, {"role", Role::Admin}, {"reload", Role::Admin},
+        {"audit", Role::Mod}, {"role", Role::Admin}, {"reload", Role::Admin}, {"restore", Role::Admin},
         {"help", Role::Server}, {"players", Role::Server}, {"save", Role::Server}, {"shutdown", Role::Server}};
     const auto needs = kNeeds.find(cmd);
     if (needs == kNeeds.end()) return no("There is no command " + cmd.substr(0, 24));
@@ -272,6 +272,39 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
         const auto [loaded, failed] = loadScripts();
         if (failed) return no(std::format("{} scripts reloaded, {} failed: see the server log", loaded, failed));
         return yes(std::format("{} scripts reloaded", loaded));
+    }
+    if (cmd == "restore") // a deleted character has no account, so namedCharacter can't find it
+    {
+        if (rest.empty()) return no("Use: /restore name");
+        if (!m_io) return no("This server saves nothing");
+        std::string_view typed = rest;
+        if (typed.size() > 1 && typed.front() == '"' && typed.back() == '"') typed = trimmed(typed.substr(1, typed.size() - 2));
+        const std::string key = persist::foldName(std::string(typed));
+        if (m_accounts.contains(key)) return no(displayNameOf(key) + " is a character now: the name must be free first");
+        std::string err;
+        std::optional<persist::AccountRecord> back;
+        int level = 0;
+        m_io->post([&](persist::Database& db)
+        {
+            std::optional<persist::DeletedCharacter> newest;
+            for (auto& d : persist::store::listDeletedCharacters(db)) // oldest first
+                if (d.key == key) newest = std::move(d);
+            if (!newest) err = "No deleted character of that name is kept (level 10 or more, for 30 days)";
+            else if (persist::store::restoreDeletedCharacter(db, newest->id, &err))
+            {
+                level = newest->level;
+                for (auto& a : persist::store::loadAccounts(db))
+                    if (a.key == key) back = std::move(a);
+            }
+        });
+        m_io->flush(); // waits for the disk: rare, and the answer needs it
+        if (!back) return no(err.empty() ? "The character couldn't be restored: see the server log" : err);
+        target = key;
+        const std::string owner = back->ownerPlayerId, display = back->display;
+        m_accounts[key] = std::move(*back);
+        for (const auto& [client, login] : m_logins) // choosing a character: it appears at once
+            if (login.playerId == owner && m_lobby.contains(client)) sendCharacterList(client);
+        return yes(std::format("Restored {} (level {})", display, level));
     }
     if (cmd == "gm")
     {

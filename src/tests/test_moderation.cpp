@@ -170,7 +170,7 @@ TEST_CASE("Moderation: only the right roles can use the commands, and never upwa
     auto& moe = rig.join("Moe");
     auto& pat = rig.join("Pat");
 
-    for (const char* line : {"kick Pat", "mute Pat 5", "unmute Pat", "ban Pat 1", "unban Pat", "announce hi", "tp Pat", "summon Pat", "inspect Pat", "audit Pat", "gm on", "role Moe admin", "reload"})
+    for (const char* line : {"kick Pat", "mute Pat 5", "unmute Pat", "ban Pat 1", "unban Pat", "announce hi", "tp Pat", "summon Pat", "inspect Pat", "audit Pat", "gm on", "role Moe admin", "reload", "restore Pat"})
         CHECK_MESSAGE(!rig.mod(moe, line).ok, line);
     CHECK(moe.banners() == 0);
     CHECK((moe.character()->flags & (net::kCharMod | net::kCharAdmin)) == 0);
@@ -182,6 +182,7 @@ TEST_CASE("Moderation: only the right roles can use the commands, and never upwa
 
     CHECK(!rig.mod(moe, "role Pat mod").ok); // admins only
     CHECK(!rig.mod(moe, "reload").ok);
+    CHECK(rig.mod(moe, "restore Pat").message == "Only admins can do that");
     CHECK(!rig.mod(moe, "kick Ada").ok); // not upwards, sideways or oneself
     CHECK(!rig.mod(moe, "ban Ada 1").ok);
     CHECK(!rig.mod(moe, "mute moe 5").ok);

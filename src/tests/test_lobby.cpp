@@ -333,6 +333,44 @@ TEST_CASE("Lobby: a deleted character of level 10 or more is kept 30 days and ca
     rig.enter(later, "Veteran");
 }
 
+TEST_CASE("Lobby: an admin restores a deleted character while the server runs (milestone 14)")
+{
+    Rig rig;
+    rig.startServer(12);
+    auto& alice = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(alice, net::encode(net::CharacterCreate{"Old Pat"})).ok);
+    rig.enter(alice, "Old Pat");
+    rig.leave(alice);
+    const auto restore = [&](const char* line)
+    { return rig.server->runServerCommand(line); };
+    CHECK_FALSE(restore("restore").ok);
+    CHECK_FALSE(restore("restore Old Pat").ok); // not deleted
+    rig.stopServer();
+    rig.startServer(); // new characters are level 1 again, as Bob's below
+
+    auto& back = rig.signIn("tok_alice");
+    REQUIRE(rig.ask(back, net::encode(net::CharacterDelete{"old pat"})).ok);
+    CHECK_FALSE(back.has("Old Pat"));
+    CHECK_FALSE(restore("restore Nobody").ok);
+
+    // Somebody has the name: refused, and the copy stays.
+    auto& bob = rig.signIn("tok_bob");
+    REQUIRE(rig.ask(bob, net::encode(net::CharacterCreate{"Old Pat"})).ok);
+    CHECK_FALSE(restore("restore Old Pat").ok);
+    REQUIRE(rig.ask(bob, net::encode(net::CharacterDelete{"old pat"})).ok); // level 1: not kept
+
+    // Alice is on the select screen: it's back in her list, as it was, and plays.
+    const auto r = restore("restore \"old PAT\"");
+    CHECK(r.ok);
+    CHECK(r.message == "Restored Old Pat (level 12)");
+    REQUIRE(rig.pumpUntil(3.0, [&]
+    { return back.has("Old Pat"); }));
+    CHECK(back.entry("Old Pat")->level == 12);
+    CHECK_FALSE(bob.has("Old Pat"));
+    CHECK_FALSE(restore("restore Old Pat").ok); // once
+    rig.enter(back, "Old Pat");
+}
+
 TEST_CASE("Lobby: deleted characters past their days are removed when the server starts")
 {
     const auto dir = std::filesystem::temp_directory_path() / "bq_test_lobby_purge";

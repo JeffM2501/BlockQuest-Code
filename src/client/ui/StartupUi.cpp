@@ -574,6 +574,16 @@ void ClientApp::pumpLobby()
                 m_startup.claimName = *name;
                 claimStartupCharacter();
             }
+            // --enter NAME (tests): into the world with that character, once.
+            if (const auto name = m_cli.get("enter"); name && !m_startup.enterTried)
+                for (size_t i = 0; i < m_startup.characters.size(); ++i)
+                    if (lower(m_startup.characters[i].name) == lower(*name))
+                    {
+                        m_startup.enterTried = true;
+                        m_startup.selectedCharacter = static_cast<int>(i);
+                        enterWorldFromStartup();
+                        break;
+                    }
         }
         else if (const auto r = net::decodeCharacterActionResult(msg))
         {
@@ -1146,7 +1156,7 @@ void ClientApp::updateStartupUi()
             }
             if (ui::Node* list = r->find("chars.list"))
             {
-                std::string key = std::format("{}|{}|{}|", m_startup.selectedCharacter, connecting ? 1 : 0, m_startup.lobbyWaiting ? 1 : 0);
+                std::string key = std::format("{}|{}|{}|{}|", m_startup.selectedCharacter, connecting ? 1 : 0, m_startup.lobbyWaiting ? 1 : 0, lobbyLive ? 1 : 0);
                 for (const auto& c : m_startup.characters)
                     key += std::format("{}:{}:{};", c.name, c.level, c.clsName);
                 if (uih::changed(*list, key))
@@ -1154,6 +1164,7 @@ void ClientApp::updateStartupUi()
                     if (m_startup.characters.empty())
                     {
                         list->add(uih::wrapped(m_startup.lobby && m_startup.lobbyWaiting ? "Asking the server for your characters..." :
+                                                                         m_startup.lobby && !lobbyLive           ? "Not connected. Press Reconnect to see your characters." :
                                                                                               "No characters on this server yet. Click Create New Character.",
                             280.0f, "small"));
                     }
@@ -1221,7 +1232,7 @@ void ClientApp::updateStartupUi()
                 }
             }
             if (ui::Node* slots = r->find("chars.slots"))
-                slots->text = m_startup.lobby && m_startup.maxSlots > 0 ? std::format("{} of {}", m_startup.characters.size(), m_startup.maxSlots) : "";
+                slots->text = lobbyLive && m_startup.maxSlots > 0 ? std::format("{} of {}", m_startup.characters.size(), m_startup.maxSlots) : "";
             if (ui::Node* createBtn = r->find("chars.create"))
                 createBtn->enabled = canAsk;
             // Only a lobby has an account to move a character to.

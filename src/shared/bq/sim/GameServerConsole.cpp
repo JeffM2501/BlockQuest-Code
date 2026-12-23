@@ -63,6 +63,7 @@ std::vector<std::string> GameServer::consoleHelp()
         "inspect name",
         "audit name [kind] [days]",
         "role name player|mod|admin",
+        "restore name                     bring back a deleted character (level 10 or more, for 30 days)",
         "reload                           run the gameplay scripts again"};
 }
 

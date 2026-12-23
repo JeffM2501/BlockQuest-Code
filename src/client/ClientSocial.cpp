@@ -449,7 +449,7 @@ void ClientApp::openChat(const std::string& prefill)
 bool ClientApp::modCommand(const std::string& cmd, const std::string& line)
 {
     static constexpr std::string_view kMod[] = {"kick", "mute", "unmute", "ban", "unban", "announce", "tp", "summon", "inspect", "audit", "gm"};
-    static constexpr std::string_view kAdmin[] = {"role", "reload"};
+    static constexpr std::string_view kAdmin[] = {"role", "reload", "restore"};
     const bool admin = std::find(std::begin(kAdmin), std::end(kAdmin), cmd) != std::end(kAdmin);
     if (!admin && std::find(std::begin(kMod), std::end(kMod), cmd) == std::end(kMod)) return false;
     const u8 flags = m_game.character ? m_game.character->flags : u8{0};
@@ -563,9 +563,11 @@ void ClientApp::runChatLine(const std::string& raw)
         for (const auto& n : m_game.friends.ignores) list += (list.empty() ? "" : ", ") + n;
         addChatLine(net::ChatChannel::System, {}, {}, list.empty() ? "You aren't ignoring anyone." : "Ignoring: " + list);
     }
+    else if (cmd == "logout") // Stage 16: back to Select Character (endOnlineSession)
+        m_net.disconnect(net::DisconnectReason::ClientQuit);
     else if (cmd == "help" || cmd == "?")
     {
-        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.",
+        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.   /logout: back to your characters",
                  "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
                  "/invite name   /leave   /partykick name (or /kick)   /promote name   /join name (into their dungeon)",
                  "/rinvite name (their party joins your raid)   /raidleave   /raidpromote name   /raidassist name [off]   /ra raid chat",
@@ -584,7 +586,7 @@ void ClientApp::runChatLine(const std::string& raw)
                      "/announce text   /tp name   /summon name   /inspect name   /audit name [kind] [days]   /gm on|off (the [GM] tag)"})
                 addChatLine(net::ChatChannel::System, {}, {}, h);
         if (flags & net::kCharAdmin)
-            addChatLine(net::ChatChannel::System, {}, {}, "Admins: /ban name perm [reason]   /role name player|mod|admin   /reload (scripts)");
+            addChatLine(net::ChatChannel::System, {}, {}, "Admins: /ban name perm [reason]   /role name player|mod|admin   /restore name (a deleted character)   /reload (scripts)");
     }
     else addChatLine(net::ChatChannel::System, {}, {}, "Unknown command /" + cmd + " (try /help)");
 }

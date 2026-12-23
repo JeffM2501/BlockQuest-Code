@@ -56,8 +56,11 @@ void ClientWorld::reset(u64 seed)
 {
     // Jobs hold a pointer to the current generator; let them finish before replacing it.
     m_jobs.waitIdle();
+    // The same world again (entering and leaving a server, a dungeon): keep the generator, since
+    // finding the towns near spawn anew takes seconds.
+    if (!m_generator || m_seed != seed)
+        m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
     m_seed = seed;
-    m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
     ++m_resets;
     m_dungeon.reset();
     m_source = m_generator.get();
