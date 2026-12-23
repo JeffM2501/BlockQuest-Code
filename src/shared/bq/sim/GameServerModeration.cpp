@@ -225,8 +225,6 @@ void GameServer::handleModCommand(Player& p, const net::ModCommand& m)
     m_host.send(p.clientId, net::Channel::Control, net::encode(net::ActionResult{m.requestId, r.ok, r.message}), true);
 }
 
-GameServer::ModReply GameServer::runServerCommand(std::string_view line) { return runModCommand({"the server", Role::Server, nullptr}, line); }
-
 GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_view line)
 {
     const auto no = [](std::string why)
@@ -236,20 +234,22 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     {
         audit("mod", by.player ? by.player->account : std::string(), target, auditDetail({{"command", line}, {"role", nameOf(by.role)}, {"result", what}}));
         BQ_LOG_INFO("mod", "{} ({}) {}: {}", by.name, nameOf(by.role), line, what);
-        return ModReply{true, std::move(what), {}};
+        return ModReply{true, std::move(what), {}, true};
     };
 
     const auto [first, rest] = word(line);
     const std::string cmd = lower(first);
     static const std::map<std::string, Role, std::less<>> kNeeds{{"kick", Role::Mod}, {"mute", Role::Mod}, {"unmute", Role::Mod}, {"ban", Role::Mod},
         {"unban", Role::Mod}, {"announce", Role::Mod}, {"tp", Role::Mod}, {"summon", Role::Mod}, {"inspect", Role::Mod}, {"gm", Role::Mod},
-        {"audit", Role::Mod}, {"role", Role::Admin}, {"reload", Role::Admin}};
+        {"audit", Role::Mod}, {"role", Role::Admin}, {"reload", Role::Admin},
+        {"help", Role::Server}, {"players", Role::Server}, {"save", Role::Server}, {"shutdown", Role::Server}};
     const auto needs = kNeeds.find(cmd);
     if (needs == kNeeds.end()) return no("There is no command " + cmd.substr(0, 24));
     if (by.role < needs->second)
     {
         BQ_LOG_WARN("mod", "{} ({}) may not use {}", by.name, nameOf(by.role), cmd);
-        return no(needs->second == Role::Admin ? "Only admins can do that" : "Only moderators can do that");
+        return no(needs->second == Role::Server ? "Only the server's console can do that" : needs->second == Role::Admin ? "Only admins can do that" :
+                                                                                                                           "Only moderators can do that");
     }
 
     // ---- without a character ----
@@ -257,12 +257,16 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
     {
         const std::string text = net::sanitizeChat(rest);
         if (text.empty()) return no("Use: /announce text");
-        for (auto& [_, o] : m_players)
-        {
-            m_host.send(o.clientId, net::Channel::Control, net::encode(net::ServerMessage{text, true}), true);
-            systemChat(o, "[Announcement] " + text);
-        }
+        announceAll(text);
         return yes("Announced");
+    }
+    if (cmd == "help") return {true, "Commands:", consoleHelp()};
+    if (cmd == "players") return {true, std::format("{} player{} on", m_players.size(), m_players.size() == 1 ? "" : "s"), playerLines()};
+    if (cmd == "save") return saveNow();
+    if (cmd == "shutdown")
+    {
+        const ModReply r = planShutdown(lower(rest));
+        return r.ok ? yes(r.message) : r;
     }
     if (cmd == "reload")
     {

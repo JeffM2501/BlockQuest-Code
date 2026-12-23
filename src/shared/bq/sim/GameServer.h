@@ -227,9 +227,12 @@ public:
         bool ok = false;
         std::string message;
         std::vector<std::string> lines; // longer answers (inspect)
+        bool logged = false;            // the log already says what it did
     };
     // A moderator's command run by the server itself, as typed without the '/'.
     ModReply runServerCommand(std::string_view line);
+    // Milestone 10 (GameServerConsole.cpp): a `shutdown` has counted down; the program should stop.
+    bool shutdownDue() const { return m_stopAt >= 0.0 && m_now >= m_stopAt; }
     // Milestone 9 (GameServerAudit.cpp): the audit log now, waiting for the I/O thread (tests).
     std::vector<persist::AuditRow> auditRows(persist::AuditQuery q);
     std::string auditText(const persist::AuditRow& r) const; // a row as moderators read it
@@ -769,6 +772,16 @@ private:
     void moveTo(Player& who, const Player& where);
     std::vector<std::string> inspectLines(const std::string& account);
     std::pair<size_t, size_t> loadScripts(); // (loaded, failed)
+    // Milestone 10 (GameServerConsole.cpp): the server's console, and shutdowns.
+    double m_stopAt = -1.0;  // m_now to stop at; < 0: none planned
+    double m_stopTold = 0.0; // the seconds left the players last heard
+    void announceAll(const std::string& text); // a banner and a chat line for everyone in the world
+    static std::vector<std::string> consoleHelp();
+    std::vector<std::string> playerLines() const;
+    ModReply saveNow();
+    ModReply planShutdown(std::string_view arg);
+    void tickShutdown();
+    void tellShutdown(Player& p); // on joining, if one is planned
     // Milestone 9 (GameServerAudit.cpp; docs/MODERATION.md#the-audit-log).
     struct AuditAnswer
     {

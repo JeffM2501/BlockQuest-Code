@@ -531,6 +531,8 @@ void ClientApp::pumpLobby()
                 m_startup.charStatus = std::format("{} ({})", rej->message, net::nameOf(rej->reason));
             else if (m_startup.lobbyWaiting)
                 m_startup.charStatus = "Couldn't reach the server.";
+            else if (m_net.lastDisconnectReason() == net::DisconnectReason::ServerShutdown)
+                m_startup.charStatus = "The server has shut down.";
             else
                 m_startup.charStatus = "The server closed the connection.";
             m_startup.charError = true;

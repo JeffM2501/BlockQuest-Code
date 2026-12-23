@@ -114,6 +114,42 @@ only. The log goes to standard output, so the journal keeps it. Then `sudo syste
 `KillSignal=SIGINT` (or SIGTERM) lets the server save everyone and close the database before it
 exits; give it the 60 s.
 
+#### The console of a service
+
+On a terminal you type commands into the server's window
+([MODERATION.md](MODERATION.md#the-server-console)). A service has no window; a named pipe gives it
+one. `/etc/systemd/system/bq-game.socket`:
+
+```ini
+[Unit]
+Description=BlockQuest game server console
+
+[Socket]
+ListenFIFO=/run/bq-game.console
+SocketMode=0600
+RemoveOnStop=true
+Service=bq-game.service
+```
+
+and in `bq-game.service`, under `[Service]`:
+
+```ini
+Sockets=bq-game.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+```
+
+After `sudo systemctl daemon-reload && sudo systemctl restart bq-game`, root can send lines, and the
+answers are in the journal:
+
+```bash
+echo "players" | sudo tee /run/bq-game.console
+journalctl -u bq-game -f
+```
+
+A line sent while the server is stopped starts it.
+
 **It's working when** the log (`journalctl -u bq-game -f`) shows:
 
 ```
@@ -164,8 +200,12 @@ with `VersionMismatch` and told to update. So update the servers and publish the
 ```bash
 cd /opt/blockquest && git -C code pull && git -C assets pull
 code/scripts/build.sh release      # while the old one still runs
-sudo systemctl restart bq-game     # saves, stops, starts the new build
+echo "shutdown 10" | sudo tee /run/bq-game.console   # tells the players, saves, stops
+sudo systemctl start bq-game       # once it has stopped: the new build
 ```
+
+`shutdown` needs [the console](#the-console-of-a-service). Without it, `sudo systemctl restart
+bq-game` saves and restarts at once, unannounced.
 
 The world database is brought up to the new schema on start (`store::migrate`); a database from a
 newer build is refused, so keep a backup before an update you might roll back.

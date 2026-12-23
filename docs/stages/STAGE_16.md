@@ -160,7 +160,7 @@ stay playable in `key` mode.
 | 7 | Old worlds: claiming a key-file character for a Master Server account (protocol v33) | done |
 | 8 | Roles and moderation: roles, the commands, mutes and bans (protocol v34, schema v22) | done |
 | 9 | The audit log and its search | done |
-| 10 | The server console and announced shutdowns | planned |
+| 10 | The server console and announced shutdowns | done |
 | 11 | Abuse limits: connections, logins, actions and names | planned |
 | 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v23) | planned |
 | 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
@@ -236,6 +236,10 @@ the newest 50 rows matching a name, a kind and an age.
 
 **10. The console.** The server reads lines from its standard input on a thread and runs them on
 the tick. `shutdown` counts down, saves and stops.
+- **Done:** [MODERATION.md](../MODERATION.md#the-server-console). `shutdown` without minutes gives 10
+  seconds; `shutdown now` and `shutdown cancel` too. A Linux service gets its console through a
+  named pipe ([SERVER_OPERATIONS.md](../SERVER_OPERATIONS.md#the-console-of-a-service)). The client
+  says "The server has shut down."
 
 **11. Abuse limits.** Kept in memory per address and per account. A limit hit is logged, not
 punished.

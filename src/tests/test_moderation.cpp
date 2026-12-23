@@ -450,3 +450,65 @@ TEST_CASE("Audit: moderators read trades, visits and commands, over a restart (m
     CHECK(rig.server->auditRows({"moe", "login"}).size() == 1);
     CHECK(rig.server->auditRows({"moe", "created"}).size() == 1);
 }
+
+TEST_CASE("Console: players, save, help and commands without a slash, for the server alone (milestone 10)")
+{
+    Rig rig;
+    auto& moe = rig.join("Moe");
+    REQUIRE(rig.server->runServerCommand("role Moe admin").ok);
+    for (const char* line : {"players", "save", "help", "shutdown 5", "shutdown now", "shutdown cancel"}) CHECK_MESSAGE(!rig.mod(moe, line).ok, line); // not even admins
+    CHECK_FALSE(rig.server->shutdownDue());
+
+    const auto on = rig.server->runServerCommand("players");
+    CHECK(on.message == "1 player on");
+    REQUIRE(on.lines.size() == 1);
+    CHECK(on.lines[0] == "Moe: level 1, admin, account key file, address 127.0.0.1, 0 min");
+    CHECK(rig.server->runServerCommand("save").ok);
+    CHECK_FALSE(rig.server->runServerCommand("help").lines.empty());
+    CHECK(rig.server->runServerCommand("  /announce Hello").ok); // a slash does no harm
+    CHECK(rig.server->runServerCommand("kick").message == "Use: kick name [reason]");
+    CHECK_FALSE(rig.server->runServerCommand("").ok);
+    CHECK_FALSE(rig.server->runServerCommand("/").ok);
+}
+
+TEST_CASE("Console: a shutdown counts down to the players, can be called off, and then is due (milestone 10)")
+{
+    Rig rig;
+    auto& pat = rig.join("Pat");
+    const auto run = [&](const char* line)
+    { return rig.server->runServerCommand(line); };
+    for (const char* bad : {"shutdown soon", "shutdown 0", "shutdown -5", "shutdown 5x", "shutdown 99999", "shutdown cancel"}) CHECK_MESSAGE(!run(bad).ok, bad);
+    CHECK(count(pat, "shuts down") == 0);
+
+    CHECK(run("shutdown 6").message == "Shutting down in 6 minutes");
+    rig.settle(0.3);
+    CHECK(count(pat, "The server shuts down in 6 minutes.") == 1);
+    CHECK(pat.banners() == 1);
+    auto& late = rig.join("Late"); // told on arriving
+    CHECK(rig.pumpUntil(3.0, [&]
+    { return count(late, "The server shuts down in 6 minutes.") == 1; }));
+
+    // A new time replaces the old one. Then on to the last 10 seconds, without the wait.
+    CHECK(run("shutdown 1").ok);
+    rig.settle(0.3);
+    CHECK(count(pat, "The server shuts down in 1 minute.") == 1);
+    rig.start -= std::chrono::seconds(50);
+    CHECK(rig.pumpUntil(3.0, [&]
+    { return count(pat, "The server shuts down in 10 seconds.") == 1; }));
+    rig.settle(0.3);
+    CHECK(count(pat, "shuts down") == 3); // each mark once
+    CHECK_FALSE(rig.server->shutdownDue());
+    CHECK(run("shutdown cancel").ok);
+    rig.start -= std::chrono::seconds(15);
+    rig.settle(0.3);
+    CHECK(count(pat, "The shutdown is called off.") == 1);
+    CHECK_FALSE(rig.server->shutdownDue());
+
+    CHECK(run("shutdown").message == "Shutting down in 10 seconds");
+    rig.start -= std::chrono::seconds(11);
+    rig.settle(0.2);
+    CHECK(rig.server->shutdownDue());
+    CHECK(run("shutdown cancel").ok);
+    CHECK(run("shutdown now").ok);
+    CHECK(rig.server->shutdownDue());
+}

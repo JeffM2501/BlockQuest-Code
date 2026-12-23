@@ -27,6 +27,7 @@ private:
     int writeGenPreview();
     void recordSeconds(const std::vector<sim::ServerSecond>& seconds);
     void writeSummary();
+    void runConsole(const std::string& line); // Stage 16 milestone 10
 
     CommandLine m_cli;
     vfs::AssetSystem m_assets;

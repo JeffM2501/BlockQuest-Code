@@ -97,6 +97,7 @@ void ClientApp::endOnlineSession()
     spawnAt(keep.x, keep.z);
     if (m_startup.enabled)
     {
+        const bool stopped = m_net.lastDisconnectReason() == net::DisconnectReason::ServerShutdown;
         if (const auto& rej = m_net.rejection())
         {
             m_startup.charStatus = std::format("Disconnected: {} ({})", rej->message, net::nameOf(rej->reason));
@@ -104,12 +105,12 @@ void ClientApp::endOnlineSession()
         }
         else
         {
-            m_startup.charStatus = "Disconnected from server.";
-            m_startup.charError = false;
+            m_startup.charStatus = stopped ? "The server has shut down." : "Disconnected from server.";
+            m_startup.charError = stopped;
         }
         m_flow = AppFlow::CharacterSelect;
         // Stage 16: left the world cleanly: back to the server's character lobby.
-        if (m_startup.lobby && !m_net.rejection()) connectLobby();
+        if (m_startup.lobby && !m_net.rejection() && !stopped) connectLobby();
     }
     else
     {

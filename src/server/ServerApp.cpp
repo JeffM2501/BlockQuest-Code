@@ -1,6 +1,7 @@
 #include "ServerApp.h"
 
 #include "bq/core/Clock.h"
+#include "bq/core/ConsoleInput.h"
 #include "bq/core/Log.h"
 #include "bq/core/Platform.h"
 #include "bq/net/Crypto.h"
@@ -451,6 +452,15 @@ void ServerApp::writeSummary()
     }
 }
 
+// A line typed into the server's window (docs/MODERATION.md#the-server-console).
+void ServerApp::runConsole(const std::string& line)
+{
+    const auto r = m_game->runServerCommand(line);
+    if (!r.ok) BQ_LOG_WARN("console", "{}", r.message);
+    else if (!r.logged) BQ_LOG_INFO("console", "{}", r.message);
+    for (const auto& l : r.lines) BQ_LOG_INFO("console", "  {}", l);
+}
+
 int ServerApp::run()
 {
     BQ_LOG_INFO("server", "BlockQuest dedicated server starting");
@@ -464,7 +474,9 @@ int ServerApp::run()
     const double dt = 1.0 / m_tickRate;
     const auto start = Clock::now();
     const double runFor = m_cli.getIntOr("run-seconds", 0); // 0 = forever (used by smoke tests)
-    BQ_LOG_INFO("server", "running at {} Hz (Ctrl+C to stop)", m_tickRate);
+    std::unique_ptr<ConsoleInput> console;
+    if (!m_cli.has("no-console")) console = std::make_unique<ConsoleInput>();
+    BQ_LOG_INFO("server", "running at {} Hz ({}Ctrl+C to stop)", m_tickRate, console ? "type help for commands, " : "");
 
     u64 tickIndex = 0;
     double nextTick = 0.0;
@@ -473,13 +485,15 @@ int ServerApp::run()
     while (!quit)
     {
         double now = secondsSince(start);
-        if (runFor > 0 && now >= runFor) break;
+        if ((runFor > 0 && now >= runFor) || m_game->shutdownDue()) break;
 
         // Network is serviced every loop so handshakes and input are not quantized to the tick.
         m_game->service(now, tickIndex);
 
         if (now >= nextTick)
         {
+            if (console)
+                for (const auto& line : console->take()) runConsole(line);
             m_game->tick(tickIndex++, now);
             recordSeconds(m_game->takeSeconds());
             nextTick += dt;

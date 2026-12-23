@@ -3,7 +3,8 @@
 Roles, moderators' commands, mutes, bans and the audit log on a game server. The server checks every command
 against the sender's role; the client only decides what to show.
 Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`; the audit log is
-`sim/GameServerAudit.cpp`, `persist/AuditStore.*`.
+`sim/GameServerAudit.cpp`, `persist/AuditStore.*`, and the console `sim/GameServerConsole.cpp`,
+`core/ConsoleInput.*`.
 
 ## Roles
 
@@ -17,7 +18,8 @@ Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`; the audit log
   have on this server. On a key-file server (`--auth key`) it belongs to the one character.
 - **The first admin** comes from the command line: `--grant-admin "Name"`. The character must
   exist already, or anyone could take the name first: create it, then restart the server with the
-  flag once. Admins then use `/role` in game.
+  flag once, or type `role "Name" admin` in [the console](#the-server-console). Admins then use
+  `/role` in game.
 - **Nobody acts upwards:** kicks, mutes and bans work only on someone with a lower role than
   yours. Nobody changes their own role.
 
@@ -50,6 +52,30 @@ Typed in chat. `/help` lists the ones you have.
   restart. A script that fails to load stays off until it's fixed; the log says why.
 - Company tags `GM`, `MOD` and `ADM` can't be chartered.
 - Every command that works is logged with who gave it (`[mod]`), and kept in the audit log.
+
+## The server console
+
+Type into the server's window (or pipe lines to its standard input). `help` lists everything.
+All the commands above work without the `/`, except those that need someone in the world (`tp`,
+`summon`, `gm`), and with the server's own rank, above every admin. Only the console has:
+
+| Command | Does |
+|---|---|
+| `players` | who is in the world: level, role, account, address, how long |
+| `save` | writes every character and the world now; the log says `Saved` once it's on disk |
+| `shutdown [minutes]` | tells the players, counts down, saves and stops (1-1440; without minutes, 10 seconds) |
+| `shutdown now` | saves and stops at once |
+| `shutdown cancel` | calls it off, and tells the players |
+
+- **The countdown** is a banner and a chat line at the start and with 10 minutes, 5 minutes, 1
+  minute and 10 seconds left. Anyone who joins meanwhile is told too. A second `shutdown` replaces
+  the time.
+- **When it stops,** players land on the character select screen with "The server has shut down."
+- Answers are in the log, tagged `[console]`; `audit` answers as `[audit]`.
+- **Ctrl+C** still stops the server at once, saving first.
+- The end of the input does nothing: a server without a window runs on. `--no-console` doesn't
+  read it at all. As a Linux service, see
+  [SERVER_OPERATIONS.md](SERVER_OPERATIONS.md#the-console-of-a-service).
 
 ## Mutes
 
@@ -113,6 +139,6 @@ On the wire (protocol v34): `ModCommand` carries the line as typed; the answer i
 
 `test_moderation.cpp`: the roles and their limits, announcements, the `[GM]` tag, mutes and bans
 over a restart, bans by address, moving players and `/inspect`; the audit log's
-search, pruning, trades, visits and commands. `test_economy.cpp`, `test_community.cpp`: rows for
+search, pruning, trades, visits and commands; the console and the shutdown countdown. `test_economy.cpp`, `test_community.cpp`: rows for
 sales, mail and the vault. `test_lobby.cpp`: bans while
 choosing a character and at sign-in.

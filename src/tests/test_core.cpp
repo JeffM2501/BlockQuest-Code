@@ -2,6 +2,7 @@
 
 #include "bq/core/BinaryIO.h"
 #include "bq/core/CommandLine.h"
+#include "bq/core/ConsoleInput.h"
 #include "bq/core/Hash.h"
 
 using namespace bq;
@@ -65,4 +66,23 @@ TEST_CASE("FNV-1a hash is stable")
 {
     static_assert(fnv1a64(std::string_view("")) == 0xcbf29ce484222325ull);
     CHECK(fnv1a64(std::string_view("a")) == 0xaf63dc4c8601ec8cull);
+}
+
+TEST_CASE("LineSplitter: console lines arrive in pieces, with either line ending (Stage 16 milestone 10)")
+{
+    LineSplitter s;
+    std::vector<std::string> lines;
+    s.feed("pla", lines);
+    CHECK(lines.empty());
+    s.feed("yers\r\n\n   \nkick \xC3\x89va\x1B\x08\tspam\nsa", lines);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0] == "players");
+    CHECK(lines[1] == "kick \xC3\x89va spam"); // UTF-8 kept, control characters not
+    s.finish(lines);
+    REQUIRE(lines.size() == 3);
+    CHECK(lines[2] == "sa");
+    s.feed(std::string(5000, 'x') + "\nsave\n", lines);
+    REQUIRE(lines.size() == 5);
+    CHECK(lines[3].size() == LineSplitter::kMaxLine);
+    CHECK(lines[4] == "save");
 }

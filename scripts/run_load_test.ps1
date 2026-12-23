@@ -64,7 +64,7 @@ $ErrorActionPreference = 'Continue'
 
 # The DoD is N bots *plus* real clients, so leave room above the bot count.
 $firstRun = if ($Restart) { [int]($Seconds / 2) } else { $Seconds + 15 }
-$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', $firstRun, '--no-legacy-import',
+$serverArgs = @('--no-console', '--bind', '127.0.0.1', '--port', $Port, '--allow-debug-spawn', '--run-seconds', $firstRun, '--no-legacy-import',
     '--max-players', ($Bots + 8), '--data-dir', "$prefix-data",
     '--stats-warmup', $Warmup, '--stats-csv', "$prefix-server.csv", '--summary-out', "$prefix-server-summary.txt")
 if ($StreamFull) { $serverArgs += '--stream-full' }

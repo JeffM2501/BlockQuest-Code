@@ -225,6 +225,9 @@ struct Harness
         cfg.host.bindLoopbackOnly = true;
         cfg.host.contentHash = content->contentHash;
         cfg.host.tickRate = 20;
+        // Server and bots share this thread: while a slow tick loads the world on a busy machine,
+        // no bot can answer, and the usual 5 s would drop it.
+        cfg.host.helloTimeoutSeconds = 30.0;
         cfg.allowDebugSpawn = true;
         cfg.devCommands = true;
         cfg.starterKit = sim::demoStarterKit();
@@ -280,7 +283,7 @@ struct Harness
     }
     bool connectAll()
     {
-        return pumpUntil(10.0, [&]
+        return pumpUntil(30.0, [&]
         {
             for (auto& b : bots)
                 if (!b->connected() || !b->character() || !b->haveInventory()) return false;

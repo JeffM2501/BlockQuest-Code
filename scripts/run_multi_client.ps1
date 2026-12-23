@@ -15,7 +15,7 @@ $logs = Join-Path $CacheDir 'logs'
 New-Item -ItemType Directory -Force $logs | Out-Null
 $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
 
-$serverArgs = @('--bind', '127.0.0.1')
+$serverArgs = @('--no-console', '--bind', '127.0.0.1')
 if ($Seconds -gt 0) { $serverArgs += @('--run-seconds', ($Seconds + 3)) }
 $srv = Start-Process $server -ArgumentList $serverArgs -PassThru -NoNewWindow `
     -RedirectStandardOutput "$logs\server-$stamp.log" -RedirectStandardError "$logs\server-$stamp.err.log"

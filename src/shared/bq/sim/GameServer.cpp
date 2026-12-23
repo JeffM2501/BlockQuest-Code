@@ -219,6 +219,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
         rememberAddress(holderOf(it->second.account), c.address); // Stage 16
         audit("login", it->second.account, {}, auditDetail({{"address", c.address}, {"account", holderOf(it->second.account)}}));
         onSocialJoin(it->second);
+        tellShutdown(it->second);
         sendWorldTime(c.clientId);
     }
 }
@@ -419,6 +420,7 @@ void GameServer::tick(u64 tickIndex, double now)
     tickAchievements(now); // Stage 15     // Stage 15
     tickEconomy(now);
     tickAudit(); // Stage 16
+    tickShutdown();
     mark(SimPart::SocialEconomy);
     tickShifts(now); // Stage 11: service posts change shifts
     mark(SimPart::Shifts);
