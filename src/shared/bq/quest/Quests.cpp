@@ -407,45 +407,8 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
         for (const ItemStack* it : rewardItems)
             if (!items->item(it->item) && !items->part(it->item)) err("reward: unknown item '" + it->item + "'");
             else if (it->count < 1) err("reward: count must be at least 1");
-        for (const GearInstance* gp : rewardGear)
-        { // the same rules as assembling it at a workbench and adding runes and upgrades
-            const GearInstance& g = *gp;
-            const GearDef* gd = items->gear(g.gear);
-            if (!gd)
-            {
-                err("reward: unknown gear '" + g.gear + "'");
-                continue;
-            }
-            const std::string what = "reward " + g.gear + ": ";
-            for (const auto& p : g.parts)
-            {
-                const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
-                { return s.name == p.slot; });
-                const PartDef* part = items->part(p.part);
-                const MaterialDef* mat = items->material(p.material);
-                if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
-                else if (!part) err(what + "unknown part '" + p.part + "'");
-                else if (std::find(slot->accepts.begin(), slot->accepts.end(), p.part) == slot->accepts.end())
-                    err(what + "the " + p.slot + " slot doesn't take '" + p.part + "'");
-                else if (!mat) err(what + "unknown material '" + p.material + "'");
-                else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
-            }
-            for (const auto& s : gd->parts)
-                if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p)
-                { return p.slot == s.name; }))
-                    err(what + "needs a " + s.name);
-            if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
-            for (size_t i = 0; i < g.affixes.size(); ++i)
-            {
-                const AffixDef* a = items->affix(g.affixes[i]);
-                if (!a) err(what + "unknown affix '" + g.affixes[i] + "'");
-                else if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), gd->slot) == a->slots.end())
-                    err(what + "'" + a->id + "' doesn't go on that slot");
-                else if (std::find(g.affixes.begin(), g.affixes.begin() + static_cast<std::ptrdiff_t>(i), g.affixes[i]) != g.affixes.begin() + static_cast<std::ptrdiff_t>(i))
-                    err(what + "'" + a->id + "' twice");
-            }
-            if (g.upgrade < 0 || g.upgrade > kMaxUpgrade) err(what + "upgrade 0.." + std::to_string(kMaxUpgrade));
-        }
+        for (const GearInstance* g : rewardGear)
+            for (const auto& why : gearProblems(*items, *g)) err("reward " + why);
     }
     // Stage 11: chains. Each quest in one chain at most; each chapter requires the one before.
     std::set<std::string> chainIds, chained;

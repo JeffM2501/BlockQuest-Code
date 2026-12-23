@@ -56,7 +56,7 @@ GuildSummary summarizeGuild(const GameContent& content, const FactionDef& guild)
         if (v.standingPays) addOnce(payers, v.name); // Stage 13 milestone 4
         for (const auto& e : v.sells)
             if (const int t = content.factions.tierIndex(e.needsTier); t >= 0)
-                out.unlocks.push_back({t, std::format("{} from the {}", content.items.displayName(e.item, e.variant), v.name)});
+                out.unlocks.push_back({t, std::format("{} from the {}", e.gear.empty() ? content.items.displayName(e.item, e.variant) : gearName(std::get<GearInstance>(vendorGoods(e)), content.items), v.name)});
     }
     if (!vendorNames.empty())
     {

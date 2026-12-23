@@ -162,7 +162,7 @@ stay playable in `key` mode.
 | 9 | The audit log and its search | done |
 | 10 | The server console and announced shutdowns | done |
 | 11 | Abuse limits: connections, logins, actions and names (protocol v35) | done |
-| 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v23) | planned |
+| 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v24) | done |
 | 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
 | 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
 
@@ -254,6 +254,10 @@ punished.
   the General Store sells a fishing rod.
 - **Gold by level:** a bot sweep that levels characters through quests and kills and reports their
   gold at 10, 20 and 30 against the mount prices.
+- **Done:** schema v24. Timers run on while the server is down
+  ([COMBAT.md](../COMBAT.md#world-bosses)). The rod costs 73 gold. **Gold is lower than Stage 15
+  estimated** ([the table](../ITEMS_AND_CRAFTING.md#mounts)): the Riding Horse is in reach at 11-13 and
+  the Warhorse at 27-28, not 10 and 20. The prices are unchanged; that's the project owner's call.
 
 **13. Scale.** `run_load_test.ps1 -Master` starts a local Master Server with the dev login and
 128 bots that sign in through it. The targets stay as they are; the summary adds the login time

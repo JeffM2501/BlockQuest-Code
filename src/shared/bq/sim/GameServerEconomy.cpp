@@ -236,7 +236,7 @@ void GameServer::sendVendorStock(Player& p, net::NetId vendor)
             const VendorEntry& e = def->sells[i];
             u32 price = vendorPrice(p, *def, e); // Stage 11: the standing discount; Stage 13: a wholesaler's bulk discount for one
             if (def->bulk) price = static_cast<u32>(std::min<u64>(bulkTotal(price, 1, bulkDiscount(e.count, def->bulk->per, def->bulk->step, def->bulk->most)), 0xFFFFFFFFull));
-            st.items.push_back({ItemStack{e.item, e.variant, e.count}, price, it->second.stock[i], standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)});
+            st.items.push_back({vendorGoods(e), price, it->second.stock[i], standingBlocker(p, vendorFaction(m_content, *def), e.needsTier)});
         }
         // Stage 13: a pawn shop's resale shelf, after its own stock (VendorBuy indexes past `sells`).
         for (const auto& r : it->second.resold)
@@ -518,11 +518,24 @@ net::ActionResult GameServer::runEconomyAction(Player& p, const net::PlayerActio
                                               static_cast<u64>(each) * n;
                 if (p.gold < total) return fail(a, std::format("You need {} gold", total));
                 Inventory copy = p.inv;
-                if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
-                p.inv.add({e.item, e.variant, e.count * n}, db);
+                std::string what;
+                if (!e.gear.empty()) // Stage 16: each a piece of its own
+                {
+                    for (u32 i = 0; i < n; ++i)
+                        if (!copy.addGear(std::get<GearInstance>(vendorGoods(e, m_nextGearUid + i)))) return fail(a, "Not enough bag space");
+                    m_nextGearUid += n;
+                    what = (n > 1 ? std::to_string(n) + " x " : std::string()) + gearName(std::get<GearInstance>(vendorGoods(e)), db);
+                }
+                else
+                {
+                    if (copy.add({e.item, e.variant, e.count * n}, db) > 0) return fail(a, "Not enough bag space");
+                    what = std::format("{} x {}", e.count * n, db.displayName(e.item, e.variant));
+                }
+                p.inv = std::move(copy);
+                p.inv.markAllDirty();
                 takeGold(p, total, bridle && bridle->mount ? "mounts" : "vendors"); // Stage 15: mounts are their own gold sink
                 if (stock >= 0) stock -= static_cast<i32>(n);
-                result = std::format("Bought {} x {} for {} gold", e.count * n, db.displayName(e.item, e.variant), total);
+                result = std::format("Bought {} for {} gold", what, total);
             }
             else if (a.kind == net::ActionKind::VendorSell)
             {

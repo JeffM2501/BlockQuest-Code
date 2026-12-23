@@ -580,7 +580,20 @@ void ItemDatabase::parse(std::string_view text, const std::string& src, std::vec
             for (const auto& e : v.value("sells", json::array()))
             {
                 VendorEntry ve;
-                ve.item = e.at("item").get<std::string>();
+                if (e.contains("gear")) // Stage 16
+                {
+                    ve.gear = e["gear"].get<std::string>();
+                    const json parts = e.value("parts", json::object()); // items() of a temporary would dangle
+                    for (const auto& [slot, pm] : parts.items())
+                    {
+                        const std::string made = pm.get<std::string>();
+                        const size_t colon = made.find(':');
+                        if (colon == std::string::npos) err("vendor " + d.id + ": gear " + ve.gear + ": part " + slot + " must be \"part:material\", not \"" + made + "\"");
+                        else ve.parts.push_back({slot, made.substr(0, colon), made.substr(colon + 1)});
+                    }
+                    if (e.contains("item") || e.contains("variant") || e.contains("count")) err("vendor " + d.id + ": gear " + ve.gear + " takes no item, variant or count");
+                }
+                else ve.item = e.at("item").get<std::string>();
                 ve.variant = e.value("variant", std::string());
                 ve.count = e.value("count", 1u);
                 ve.price = e.value("price", 0u);
@@ -713,11 +726,26 @@ void ItemDatabase::validate(const BlockRegistry* blocks, std::vector<std::string
     }
     std::set<std::string> vendorIds;
     static const std::set<std::string> kCats{"material", "refined", "rune", "prop", "misc", "consumable", "mount", "part", "gear"};
-    for (const auto& v : m_vendors)
+    for (auto& v : m_vendors)
     {
         if (!vendorIds.insert(v.id).second) errors.push_back("vendor '" + v.id + "': duplicate id");
-        for (const auto& e : v.sells)
+        for (auto& e : v.sells)
         {
+            if (!e.gear.empty())
+            {
+                if (const GearDef* gd = gear(e.gear)) // the template's order (JSON objects don't keep theirs)
+                    std::stable_sort(e.parts.begin(), e.parts.end(), [&](const VendorEntry::Part& a, const VendorEntry::Part& b)
+                    {
+                        auto rank = [&](const std::string& slot)
+                        { return std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
+                          { return s.name == slot; }) -
+                              gd->parts.begin(); };
+                        return rank(a.slot) < rank(b.slot);
+                    });
+                for (const auto& why : gearProblems(*this, std::get<GearInstance>(vendorGoods(e)))) errors.push_back("vendor '" + v.id + "': " + why);
+                if (e.stock < -1) errors.push_back("vendor '" + v.id + "': bad stock of '" + e.gear + "'");
+                continue;
+            }
             const bool ok = e.variant.empty() ? item(e.item) != nullptr : (part(e.item) && material(e.variant));
             if (!ok || e.count == 0 || e.stock < -1) errors.push_back("vendor '" + v.id + "': bad item '" + e.item + "'");
         }

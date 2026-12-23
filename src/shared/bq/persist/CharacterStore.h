@@ -19,7 +19,7 @@
 namespace bq::persist
 {
 
-inline constexpr int kGameSchemaVersion = 23; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles; 21: deleted characters kept for restoring (Stage 16); 22: roles, mutes, bans and last addresses; 23: the audit log
+inline constexpr int kGameSchemaVersion = 24; // 1: Stage 6A; 2: parties (Stage 6B); 3: layered look; 4: quests; 5: bank tabs, gear durability; 6: bind point; 7: reputation; 8: friends, ignores; 9: mail; 10: companies; 11: member notes; 12: company purse and hall; 13: company vault, log and withdrawal counts; 14: pawn shop resale shelves; 15: the player market; 16: Bazaar stalls; 17: talents; 18: Heroic lockouts; 19: Master Server player_accounts & multi-character ownership; 20: achievements and titles; 21: deleted characters kept for restoring (Stage 16); 22: roles, mutes, bans and last addresses; 23: the audit log; 24: raids, creature timers (Stage 16)
 
 struct AccountRecord
 {
@@ -242,6 +242,24 @@ struct SavedParty
     std::vector<std::pair<std::string, std::string>> members; // account, display name
 };
 
+// Stage 16 milestone 12: a raid over saved parties.
+struct SavedRaid
+{
+    u32 id = 0;
+    std::string leader;                  // account
+    std::vector<u32> parties;            // the forming party first
+    std::vector<std::string> assistants; // accounts
+};
+
+// When a rare or world boss may next appear, on unix time, so it goes on while the server is down.
+struct SavedCreatureTimer
+{
+    std::string creature;
+    double at = 0.0;
+    i32 place = 0;   // a world boss's: which of its places
+    bool up = false; // it was out
+};
+
 namespace store
 {
 
@@ -299,9 +317,14 @@ bool setMeta(Database& db, std::string_view key, std::string_view value);
 // The largest gear uid stored anywhere (0 if none).
 u64 maxGearUid(Database& db);
 
-// Replaces every saved party (one transaction); parties are few.
-bool saveParties(Database& db, std::span<const SavedParty> parties);
+// Replaces every saved party and raid (one transaction); they are few.
+bool saveParties(Database& db, std::span<const SavedParty> parties, std::span<const SavedRaid> raids = {});
 std::vector<SavedParty> loadParties(Database& db);
+std::vector<SavedRaid> loadRaids(Database& db);
+
+// Adds or replaces these timers; the others stay (v24).
+bool saveCreatureTimers(Database& db, std::span<const SavedCreatureTimer> timers);
+std::vector<SavedCreatureTimer> loadCreatureTimers(Database& db);
 
 // Replaces the saved timers and props (one transaction).
 bool saveWorldState(Database& db, std::span<const SavedTimer> timers, std::span<const SavedProp> props);

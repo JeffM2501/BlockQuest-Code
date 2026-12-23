@@ -57,6 +57,11 @@ inline constexpr int kMaxUpgrade = 5;
 // Gold value of one unit of a slot's contents (gear: its parts, upgrades and affixes), and the
 // category vendor "buys" lists match (material, refined, rune, prop, misc, part, gear). Stage 6A.
 u32 itemValue(const ItemDatabase& db, const SlotContent& c);
+// What a purchase of a vendor's entry gives: a stack, or (Stage 16) a finished piece of gear numbered `uid`.
+SlotContent vendorGoods(const VendorEntry& e, u64 uid = 0);
+// What's wrong with a piece written in data (quest rewards, vendors): the rules of assembling it at a
+// workbench and adding runes and upgrades. Each starts with the gear's id.
+std::vector<std::string> gearProblems(const ItemDatabase& db, const GearInstance& g);
 // Gold to bring a piece back to full durability: its value x the share it has lost x rate (at
 // least 1 when anything is missing). Stage 9, game.json durability.repair_rate.
 u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate);

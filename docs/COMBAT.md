@@ -146,8 +146,8 @@ creature with a `rare` object (`assets/data/creatures/creatures.json`):
   comes instead, alone, 15% of the time (`GameServerConfig::rareChance`).
 - **At most one of each** is out. One that wanders off with nobody near may come back at once.
 - **The timer:** a kill makes it wait `respawn_min` to `respawn_max` seconds (1 to 3 hours). After
-  a server start each rare first waits a quarter to all of `respawn_min`. The timers are in memory:
-  a restart rolls them again.
+  the first start each rare waits a quarter to all of `respawn_min`. The timers are saved (Stage 16)
+  and go on while the server is down; a rare that was out may come back at once.
 
 **How they show:** a gold name with "Rare" by the level, always on its nameplate, and a gold crown
 on the [minimap](GAME_UI.md#the-minimap) while it's in view. The client knows from its own copy of
@@ -190,9 +190,11 @@ nearby to fight together (`GameServerWorldBoss.cpp`). The data is a boss creatur
   `min_distance` and `max_distance` from the world's centre (0 = 4 km), away from towns and
   400 m apart. The same world gets the same places. With none, it never rises (a warning in the
   log).
-- **The schedule:** after a server start it first rises a quarter to all of `respawn_min` later;
+- **The schedule:** after the first server start it rises a quarter to all of `respawn_min` later;
   after a kill, `respawn_min` to `respawn_max` seconds (4 to 6 hours). Each time at one of its
-  places. Timers are in memory: a restart rolls them again.
+  places. The time and place are saved (Stage 16) and the clock runs on while the server is down. One
+  that was due meanwhile rises `warning` seconds after the start, announced as usual; one that was
+  up is there again at once, healed.
 - **Announcements:** to everyone online, `warning` seconds (5 minutes) before it rises, when it
   rises, when it falls, and when it drives off a group. Each says where.
 - **Scaling:** it rises with the health of one fighter. The players who hit it in the first

@@ -240,6 +240,55 @@ u32 itemValue(const ItemDatabase& db, const SlotContent& c)
     return 0;
 }
 
+SlotContent vendorGoods(const VendorEntry& e, u64 uid)
+{
+    if (e.gear.empty()) return ItemStack{e.item, e.variant, e.count};
+    GearInstance g;
+    g.uid = uid;
+    g.gear = e.gear;
+    for (const auto& p : e.parts) g.parts.push_back({p.slot, p.part, p.material});
+    return g;
+}
+
+std::vector<std::string> gearProblems(const ItemDatabase& db, const GearInstance& g)
+{
+    std::vector<std::string> out;
+    auto err = [&](std::string e)
+    { out.push_back(std::move(e)); };
+    const GearDef* gd = db.gear(g.gear);
+    if (!gd) return {"unknown gear '" + g.gear + "'"};
+    const std::string what = g.gear + ": ";
+    for (const auto& p : g.parts)
+    {
+        const auto slot = std::find_if(gd->parts.begin(), gd->parts.end(), [&](const GearPartSlot& s)
+        { return s.name == p.slot; });
+        const PartDef* part = db.part(p.part);
+        const MaterialDef* mat = db.material(p.material);
+        if (slot == gd->parts.end()) err(what + "it has no part slot '" + p.slot + "'");
+        else if (!part) err(what + "unknown part '" + p.part + "'");
+        else if (std::find(slot->accepts.begin(), slot->accepts.end(), p.part) == slot->accepts.end())
+            err(what + "the " + p.slot + " slot doesn't take '" + p.part + "'");
+        else if (!mat) err(what + "unknown material '" + p.material + "'");
+        else if (!part->accepts(mat->category)) err(what + part->name + " can't be made of " + mat->name);
+    }
+    for (const auto& s : gd->parts)
+        if (!s.optional && std::none_of(g.parts.begin(), g.parts.end(), [&](const GearPartInstance& p)
+        { return p.slot == s.name; }))
+            err(what + "needs a " + s.name);
+    if (g.affixes.size() > static_cast<size_t>(kMaxAffixes)) err(what + "at most " + std::to_string(kMaxAffixes) + " affixes");
+    for (size_t i = 0; i < g.affixes.size(); ++i)
+    {
+        const AffixDef* a = db.affix(g.affixes[i]);
+        if (!a) err(what + "unknown affix '" + g.affixes[i] + "'");
+        else if (!a->slots.empty() && std::find(a->slots.begin(), a->slots.end(), gd->slot) == a->slots.end())
+            err(what + "'" + a->id + "' doesn't go on that slot");
+        else if (std::find(g.affixes.begin(), g.affixes.begin() + static_cast<std::ptrdiff_t>(i), g.affixes[i]) != g.affixes.begin() + static_cast<std::ptrdiff_t>(i))
+            err(what + "'" + a->id + "' twice");
+    }
+    if (g.upgrade < 0 || g.upgrade > kMaxUpgrade) err(what + "upgrade 0.." + std::to_string(kMaxUpgrade));
+    return out;
+}
+
 u32 repairCost(const ItemDatabase& db, const GearInstance& g, double rate)
 {
     const int lost = std::clamp(kMaxDurability - g.durability, 0, kMaxDurability);

@@ -57,10 +57,25 @@ std::string GameServer::raidLeader(Raid& r)
         if (const auto it = m_parties.find(pid); it != m_parties.end())
         {
             const auto& m = it->second.members;
-            if (std::find(m.begin(), m.end(), r.leader) != m.end() && !it->second.offlineSince.contains(r.leader)) return r.leader;
+            if (std::find(m.begin(), m.end(), r.leader) == m.end()) continue;
+            if (!it->second.offlineSince.contains(r.leader))
+            {
+                r.leaderUntil = 0.0;
+                return r.leader;
+            }
+            // After a restart they get as long as anyone who lost their connection.
+            if (r.leaderUntil < 0.0) r.leaderUntil = m_now + kOfflinePartyKeep;
+            if (m_now < r.leaderUntil) return r.leader;
         }
-    // The leader left or went offline: the first party's leader takes over.
-    if (const auto it = r.parties.empty() ? m_parties.end() : m_parties.find(r.parties.front()); it != m_parties.end() && r.leader != it->second.leader)
+    // The leader left or went offline: the first party's leader takes over (one who is online, if any).
+    auto next = r.parties.begin();
+    for (auto pid = r.parties.begin(); pid != r.parties.end(); ++pid)
+        if (const auto it = m_parties.find(*pid); it != m_parties.end() && !it->second.offlineSince.contains(it->second.leader))
+        {
+            next = pid;
+            break;
+        }
+    if (const auto it = next == r.parties.end() ? m_parties.end() : m_parties.find(*next); it != m_parties.end() && r.leader != it->second.leader)
     {
         r.leader = it->second.leader;
         r.assistants.erase(r.leader);

@@ -29,7 +29,7 @@ An overview of the sections (full field tables in the guide):
 | `recipes` | refining / kits | `station` block (or none), `inputs`, `outputs` |
 | `sets` | gear sets (Stage 14) | `name`, `affix` (its pieces'), `seal` (the item the Artificer takes), `level` (20), `bonuses` by pieces worn (`"2": {flat, percent, script}`); see [Gear sets](#gear-sets) |
 | `loot_tables` | chest loot | `rolls_min`/`rolls_max`, weighted `entries` (`item`, optional `variant`, `min`/`max`), `gold` `[min, max]` (Stage 6A) |
-| `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
+| `vendors` | merchants (Stage 6A) | `creature` (an npc), `sells` (`item`, `variant`, `count`, `price`, `stock`, or finished `gear` with its `parts`), `buys` categories, `sell_rate`, `markup`, `restock_seconds`; see SOCIAL.md |
 
 **Icons (Stage 6B).** `icon` is an RPG Awesome name without the `ra-` prefix (`"sword"`,
 `"gold-bar"`; the full list is `assets/ui/icons.json`). Slots draw it in the item's colour: the
@@ -152,6 +152,20 @@ harmful and lasts until you get off (any `duration` is ignored):
 copied from the horse ranch until the art agent's part comes), in the south-east quarter of every
 walled town, city and desert town. Bridles bought from a store sink their gold as `mounts`
 ([SOCIAL.md](SOCIAL.md#gold-in-and-out)). He buys Bridles back at 30% of their value.
+
+**Gold by level** (Stage 16 milestone 12, `test_gold_by_level.cpp`): a bot takes quests open to its
+level in any order, loots everything it kills and sells it all to whoever pays best. It buys
+nothing, and doesn't do dungeons, bounties, rares, gathering or crafting, which pay on top. Six runs, three
+going from quest to quest and three with five more kills on the way to each:
+
+| Level | Gold made | Of it: quests / coins from kills / sales |
+|---|---|---|
+| 10 | 430-660 | 0-300 / 95-290 / 130-240 |
+| 20 | 2 050-2 350 | 140-930 / 630-1 130 / 640-910 |
+| 30 | 6 100-6 800 | 570-2 890 / 1 730-3 310 / 1 770-2 400 |
+
+It could pay for the Riding Horse at level 11-13, and for the Warhorse as well at 27-28: later than
+the level 10 and 20 the prices were set for in Stage 15.
 
 ## Instances
 

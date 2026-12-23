@@ -13,6 +13,7 @@
 #include "bq/core/Log.h"
 #include "bq/items/ItemData.h"
 #include "bq/net/DungeonMessages.h"
+#include "bq/persist/IoThread.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <glm/geometric.hpp>
@@ -88,6 +89,57 @@ void GameServer::findWorldBossPlaces(const CreatureDef& def, WorldBossState& st)
     else BQ_LOG_INFO("server", "world boss {}: {} place(s), the first at ({:.0f}, {:.0f})", def.id, st.places.size(), st.places[0].x, st.places[0].z);
 }
 
+// Stage 16 milestone 12: once, on the first tick (the clock is running then).
+void GameServer::restoreCreatureTimers()
+{
+    if (m_loadedTimers.empty()) return;
+    const double unix = m_unixAtNow;
+    for (const auto& t : m_loadedTimers)
+    {
+        const CreatureDef* def = m_content.combat.creature(t.creature);
+        if (!def || (!def->rare && !def->worldBoss)) continue;
+        const double at = m_now + (t.up ? 0.0 : std::max(0.0, t.at - unix));
+        if (def->rare) m_rares[t.creature].readyAt = at; // one that was out may come back any time
+        if (!def->worldBoss) continue;
+        WorldBossState& st = m_worldBosses[t.creature];
+        st.place = std::max(0, t.place);
+        st.warned = t.up; // it was up: it's there again, healed
+        // Due while the server was down: everyone gets the warning first.
+        st.riseAt = t.up || t.at > unix ? at : m_now + def->worldBoss->warning * m_cfg.worldBossTimerScale;
+    }
+    BQ_LOG_INFO("server", "{} rare and world boss timer(s) restored", m_loadedTimers.size());
+    m_loadedTimers.clear();
+}
+
+void GameServer::saveCreatureTimers()
+{
+    if (!m_io || !m_loadedTimers.empty() || m_cfg.worldBossLoad) return;
+    const double unix = m_unixAtNow;
+    std::vector<persist::SavedCreatureTimer> rows;
+    std::string sig;
+    auto add = [&](const std::string& id, bool up, double at, int place)
+    {
+        if (!up && at < 0.0) return; // not scheduled yet
+        rows.push_back({id, up ? unix : unix + at - m_now, place, up});
+        sig += up ? std::format("{} up {};", id, place) : std::format("{} {:.3f} {};", id, at, place);
+    };
+    for (const auto& c : m_content.combat.creatures())
+    {
+        if (const auto it = m_rares.find(c.id); c.rare && it != m_rares.end())
+        {
+            const Combatant* out = it->second.alive ? combatantOf(it->second.alive) : nullptr;
+            add(c.id, out && out->alive(), it->second.readyAt, 0);
+        }
+        if (const auto it = m_worldBosses.find(c.id); c.worldBoss && it != m_worldBosses.end()) add(c.id, it->second.alive != 0, it->second.riseAt, it->second.place);
+    }
+    if (rows.empty() || sig == m_creatureTimersSaved) return;
+    m_creatureTimersSaved = std::move(sig);
+    m_io->post([rows = std::move(rows)](persist::Database& db)
+    {
+        if (!persist::store::saveCreatureTimers(db, rows)) BQ_LOG_ERROR("db", "saving rare and world boss timers failed");
+    });
+}
+
 void GameServer::tickWorldBosses(double now)
 {
     if (!m_cfg.worldBosses || now < m_worldBossTickAt) return;
@@ -100,6 +152,7 @@ void GameServer::tickWorldBosses(double now)
         WorldBossState& st = m_worldBosses[def.id];
         if (!st.placesFound) findWorldBossPlaces(def, st);
         if (st.places.empty()) continue;
+        if (static_cast<size_t>(st.place) >= st.places.size()) st.place = 0; // saved by an older world
         if (st.riseAt < 0.0 && !st.alive)
         {
             st.riseAt = m_cfg.worldBossLoad ? now + 30.0 : now + wb.respawnMin * (0.25 + 0.75 * static_cast<double>(rollCount(0, 1000)) / 1000.0) * scale;

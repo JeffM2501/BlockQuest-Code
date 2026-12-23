@@ -180,8 +180,8 @@ blockers brings the line in. So does `FishStop`.
 
 **Buying and selling fish** (Stage 15 milestone 13): fish are `food`, so the Innkeeper pays its
 food rate (45% of the value: about 1 gold for a perch, 13 for a sturgeon) and sells River Perch (2 for
-8 gold) and Speckled Trout (11 gold, 6 a restock). No vendor sells the rod: it's gear built from
-parts, and vendors stock only stack items; it costs 3 wood and a bowstring at a workbench.
+8 gold) and Speckled Trout (11 gold, 6 a restock). The General Store sells an Oak Fishing Rod
+for 73 gold, 3 a restock (Stage 16); at a workbench one costs 3 wood and a bowstring.
 
 **A bottle** (`"rumor": true`, no item) holds a rumour the angler hasn't heard, from any place
 ([DIALOGUE.md](DIALOGUE.md#rumors)). It is learned as if overheard (a lead too, if the rumour has one), and

@@ -8,6 +8,7 @@
 #include "bq/script/ScriptHost.h"
 
 #include <algorithm>
+#include <chrono>
 #include <utility>
 #include <cmath>
 
@@ -260,6 +261,7 @@ void GameServer::onLeft(const net::ConnectedClient& c)
 void GameServer::service(double now, u64 tick)
 {
     m_now = now;
+    m_unixAtNow = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
     m_host.service(now, tick, 0);
     m_serviceTick = tick;
     pumpLogins(tick);
@@ -405,6 +407,7 @@ void GameServer::tick(u64 tickIndex, double now)
     }
     mark(SimPart::Movement);
     // ---- gameplay: gathering / timers, events -> Lua, then inventory / stats / appearance sync ---
+    restoreCreatureTimers(); // Stage 16
     tickWorldGameplay(now);
     mark(SimPart::WorldGameplay);
     tickWater(tickIndex);
@@ -563,6 +566,7 @@ void GameServer::tick(u64 tickIndex, double now)
         if (all) m_lastPositionSave = now;
         flushCharacters(all);
         flushWorld();
+        saveCreatureTimers();
     }
 
     // ---- metrics ------------------------------------------------------------------------------

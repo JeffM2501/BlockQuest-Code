@@ -59,6 +59,9 @@ struct Sim
         if (tweak) tweak(cfg);
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
+        // The first tick can take seconds on a busy machine (finding places for portals and world
+        // bosses), and a bot gives up connecting after 5: so it comes before the bots.
+        step(false);
     }
     sim::BotClient& addBot(const std::string& name, glm::vec2 spawn, bool combat = false, u32 seed = 1)
     {

@@ -1040,6 +1040,8 @@ other statuses:
 - `sells`: `[{item, variant, count = 1, price = 0, stock = -1, requires}]`, at most 48. `requires`
   (Stage 11): a standing tier with the vendor's faction needed to buy it
   ([FACTIONS.md](FACTIONS.md#what-reputation-unlocks)).
+  Stage 16: `{gear, parts: {slot: "part:material"}, price, stock, requires}` instead sells a finished
+  piece, by the rules of quest reward gear; price 0 is its value x `markup`.
 - `faction` (Stage 11): whose standing sets its discount and locks; default its creature's.
 - `buys`: item categories, from `material`, `refined`, `rune`, `prop`, `misc`, `part`, `gear`.
 - `sell_rate` (0..1), `markup` (> 0), `restock_seconds`.

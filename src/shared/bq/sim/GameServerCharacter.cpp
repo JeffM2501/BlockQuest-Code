@@ -118,6 +118,24 @@ void GameServer::openDatabase()
         m_parties[party.id] = std::move(party);
     }
     if (!m_parties.empty()) BQ_LOG_INFO("server", "{} saved part{} restored", m_parties.size(), m_parties.size() == 1 ? "y" : "ies");
+    for (auto& sr : persist::store::loadRaids(*m_dbRead)) // Stage 16 milestone 12: the raids over them
+    {
+        Raid raid;
+        raid.id = sr.id;
+        raid.leader = sr.leader;
+        raid.assistants.insert(sr.assistants.begin(), sr.assistants.end());
+        raid.leaderUntil = -1.0;
+        for (const u32 pid : sr.parties)
+            if (const auto it = m_parties.find(pid); it != m_parties.end() && !it->second.raid)
+            {
+                it->second.raid = raid.id;
+                raid.parties.push_back(pid);
+            }
+        m_nextRaid = std::max(m_nextRaid, raid.id + 1);
+        if (!raid.parties.empty()) m_raids[raid.id] = std::move(raid);
+    }
+    if (!m_raids.empty()) BQ_LOG_INFO("server", "{} saved raid(s) restored", m_raids.size());
+    m_loadedTimers = persist::store::loadCreatureTimers(*m_dbRead);
     for (auto& m : persist::store::loadMail(*m_dbRead)) // Stage 12
     {
         m_nextMailId = std::max(m_nextMailId, m.id + 1);
@@ -568,6 +586,7 @@ void GameServer::flushPersistence()
 {
     flushCharacters(true);
     flushWorld();
+    saveCreatureTimers();
     if (m_io) m_io->flush();
 }
 

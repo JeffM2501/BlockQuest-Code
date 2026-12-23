@@ -37,6 +37,8 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 | `world_props` | placed props: cell, owner, item, the voxel they replaced |
 | `meta` | `next_gear_uid`, `imported_stage4` |
 | `parties`, `party_members` | Stage 6B (schema v2): each party's leader, and its members' accounts and names in join order |
+| `raids`, `raid_parties`, `raid_assistants` | Stage 16 (schema v24): each raid's leader (account), its parties in order (`ord`, the forming one first) and its assistants. Saved with the parties |
+| `creature_timers` | Stage 16 (schema v24): per rare and world boss, `at` (unix seconds: when it may next appear or rises), `place` (which of a world boss's places) and `up` (it was out). Every 5 s if changed, and at shutdown ([COMBAT.md](COMBAT.md#rare-creatures)) |
 | `friends`, `ignores` | per account (schema v8, Stage 12): the friends and ignored accounts (folded names) and `seq`, the order they were added ([SOCIAL.md](SOCIAL.md#friends-and-ignore)). Saved with the character |
 | `mail`, `mail_items` | Stage 12 (schema v9): each letter (`recipient`, `sender` account or "" for a system letter, `sender_name`, `subject`, `body`, `gold`, `sent_at` unix seconds, `read`, `returned`) and what it carries in order (`seq`; a stack or gear, as in `inventory`). Written in the same transaction as the character rows, so a letter and the gold and items it moved are saved together ([SOCIAL.md](SOCIAL.md#mail)). The next gear uid counts gear in the mail too |
 | `companies`, `company_members` | Stage 12 (schema v10): each company (`name`, `tag`, `founded` unix seconds, `motd`) and its members (`account` (one company each), `company`, display `name`, `rank` 0 Leader .. 3 Initiate, `joined` unix seconds, `seq` join order, `note` from schema v11). Schema v12 adds the company's `gold` (its purse), `hall` (the leased hall: its clerk's post as "x,y,z", "" for none), `hall_leased` and `hall_paid_until` (unix seconds). Schema v13 adds `company_bank` (the vault: `company`, `slot`, then a stack or gear as in `inventory`), `company_log` (`company`, `seq`, `at` unix seconds, `text`; the newest 100) and, on `company_members`, `out_day`, `gold_out` and `items_out` (what they took out that real day). The next gear uid counts gear in vaults too. Names and tags are kept unique by the server. Written in the same transaction as the character rows, so a charter and its fee are saved together ([SOCIAL.md](SOCIAL.md#companies)) |
@@ -79,7 +81,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
 **Gear uids** come from one server-wide counter. It's saved as `meta.next_gear_uid` with every
 flush, and restored as at least one more than the largest uid stored, so a uid is never reused.
 
-**Parties** (Stage 6B) are saved whenever one changes. After a restart everyone in them is offline.
+**Parties** (Stage 6B) and raids (Stage 16) are saved whenever one changes. After a restart everyone in them is offline.
 - They have 30 minutes (`kRestoredPartyKeep`) to log back in before their slot expires.
 - Logging in puts you straight back in your party.
 - A party with nobody online also waits for its members' slots to run out before it disbands.
@@ -253,6 +255,7 @@ the select screen.
 | `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
 | `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
 | `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
+| `test_raids.cpp`, `test_world_bosses.cpp` | a raid with its leader and assistants over a restart; rares' and world bosses' timers over one, due while the server was down, or out when it stopped |
 | `test_lobby.cpp` | v33: a key file's character is claimed with its key only, once, within the limit, keeps its level and gold, and its key is refused afterwards; v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused; v32 messages round trip; a class and look chosen on create are listed, survive a restart and are the character's after its first entry, other classes refused |
 | `test_login.cpp`, `test_character_slots.cpp` | Master Server logins: tokens checked, characters owned per player and limited; v19 slots in the store |
 

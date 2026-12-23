@@ -13,6 +13,7 @@
 #include "bq/vfs/AssetSystem.h"
 
 #include <algorithm>
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -33,6 +34,7 @@ struct RaidHarness
     double nextTick = 0.0;
     u64 tick = 0;
     u16 port = 0;
+    sim::GameServerConfig config;
 
     RaidHarness(u16 p, const std::function<void(sim::GameServerConfig&)>& tweak)
         : port(p)
@@ -50,8 +52,20 @@ struct RaidHarness
         cfg.devCommands = true;
         cfg.vfs = &assets.vfs;
         tweak(cfg);
-        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
+        config = cfg;
+        startServer();
+    }
+    void startServer()
+    {
+        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, config);
         REQUIRE(server->start());
+    }
+    void restart()
+    {
+        server->shutdown();
+        server.reset();
+        bots.clear();
+        startServer();
     }
     sim::BotClient& addBot(const char* name, glm::vec2 spawn)
     {
@@ -314,4 +328,71 @@ TEST_CASE("Raids (Stage 15 milestone 7, ENet): forming, inviting a party, raid c
     REQUIRE(h.pumpUntil(3.0, [&]
     { return !a1.raid() && !b1.raid(); }));
     CHECK(a1.party()); // Arla's party is still a party
+}
+
+TEST_CASE("Raids: a restart keeps the raid, its parties, leader and assistants (Stage 16 milestone 12, ENet)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_raids";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        RaidHarness h(27367, [&](sim::GameServerConfig& cfg)
+        { cfg.dataDir = dir; });
+        std::vector<sim::BotClient*> all;
+        const char* const names[] = {"Arla", "Abner", "Bryn", "Bodo"};
+        auto join = [&](std::vector<int> who)
+        {
+            all.assign(4, nullptr);
+            for (const int i : who) all[static_cast<size_t>(i)] = &h.addBot(names[i], {static_cast<float>(i) + 0.5f, 0.5f});
+            REQUIRE(h.pumpUntil(15.0, [&]
+            {
+                for (auto* b : all)
+                    if (b && (!b->character() || b->self().maxHealth <= 0)) return false;
+                return true;
+            }));
+        };
+        join({0, 1, 2, 3});
+        for (const int lead : {0, 2})
+        {
+            auto &a = *all[static_cast<size_t>(lead)], &b = *all[static_cast<size_t>(lead) + 1];
+            REQUIRE(h.act(a, net::ActionKind::PartyInvite, {}, {names[lead + 1]}).ok);
+            REQUIRE(h.pumpUntil(3.0, [&]
+            { return b.partyInvite().has_value(); }));
+            REQUIRE(h.act(b, net::ActionKind::PartyRespond, {1}).ok);
+        }
+        REQUIRE(h.act(*all[0], net::ActionKind::RaidInvite, {}, {"Bryn"}).ok);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return all[2]->partyInvite().has_value() && all[2]->partyInvite()->raid; }));
+        REQUIRE(h.act(*all[2], net::ActionKind::RaidRespond, {1}).ok);
+        REQUIRE(h.act(*all[0], net::ActionKind::RaidAssist, {1}, {"Abner"}).ok);
+        REQUIRE(h.act(*all[0], net::ActionKind::RaidPromote, {}, {"Bodo"}).ok); // not a party's leader: it must come from the raid
+        h.settle(0.5);
+
+        // Everyone but the raid leader comes back: they wait for him, and the assistant is still one.
+        h.restart();
+        join({0, 1, 2});
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return raidSize(*all[0]) == 4 && raidSize(*all[2]) == 4; }));
+        CHECK(all[0]->raid()->leader == "Bodo");
+        REQUIRE(all[0]->raid()->parties.size() == 2);
+        CHECK(all[0]->raid()->parties[0].members[0].name == "Arla"); // the forming party first
+        CHECK(h.act(*all[2], net::ActionKind::ReadyCheck).message == "Only the raid leader or an assistant can do that");
+        CHECK(h.act(*all[1], net::ActionKind::ReadyCheck).ok);
+        auto& bodo = h.addBot("Bodo", {3.5f, 0.5f});
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return raidSize(bodo) == 4; }));
+        CHECK(h.act(bodo, net::ActionKind::RaidAssist, {0}, {"Abner"}).ok); // he leads it
+
+        // Left the raid: a restart doesn't bring it back.
+        REQUIRE(h.act(*all[2], net::ActionKind::RaidLeave).ok);
+        h.settle(0.5);
+        h.restart();
+        join({0, 1});
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return all[0]->party() && all[0]->party()->members.size() == 2; }));
+        h.settle(0.5);
+        CHECK_FALSE(all[0]->raid());
+        h.server->shutdown();
+    }
+    std::filesystem::remove_all(dir, ec);
 }

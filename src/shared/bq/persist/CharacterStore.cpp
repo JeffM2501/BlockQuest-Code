@@ -426,6 +426,31 @@ CREATE INDEX IF NOT EXISTS audit_log_actor ON audit_log(actor);
 CREATE INDEX IF NOT EXISTS audit_log_target ON audit_log(target);
 )SQL";
 
+// v24 (Stage 16 milestone 12): raids, and when rares and world bosses may next appear.
+constexpr const char* kSchemaV24 = R"SQL(
+CREATE TABLE IF NOT EXISTS raids (
+    id     INTEGER PRIMARY KEY,
+    leader TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS raid_parties (
+    raid  INTEGER NOT NULL,
+    party INTEGER NOT NULL,
+    ord   INTEGER NOT NULL,
+    PRIMARY KEY (raid, party)
+);
+CREATE TABLE IF NOT EXISTS raid_assistants (
+    raid    INTEGER NOT NULL,
+    account TEXT NOT NULL,
+    PRIMARY KEY (raid, account)
+);
+CREATE TABLE IF NOT EXISTS creature_timers (
+    creature TEXT PRIMARY KEY,
+    at       REAL NOT NULL,
+    place    INTEGER NOT NULL,
+    up       INTEGER NOT NULL
+);
+)SQL";
+
 // Added only when missing, so a re-run over a file that already has the column succeeds.
 constexpr const char* kSchemaV19Owner = R"SQL(
 ALTER TABLE accounts ADD COLUMN owner_player_id TEXT NOT NULL DEFAULT '';
@@ -598,6 +623,7 @@ bool migrate(Database& db)
     if (v < 21 && !db.exec(kSchemaV21)) return false; // Stage 16: deleted characters
     if (v < 22 && !db.exec(kSchemaV22)) return false; // Stage 16: moderation
     if (v < 23 && !db.exec(kSchemaV23)) return false; // Stage 16: the audit log
+    if (v < 24 && !db.exec(kSchemaV24)) return false; // Stage 16: raids and creature timers
     if (!db.setUserVersion(kGameSchemaVersion)) return false;
     if (!t.commit()) return false;
     BQ_LOG_INFO("db", "game database schema v{} -> v{}", v, kGameSchemaVersion);
@@ -1601,10 +1627,10 @@ u64 maxGearUid(Database& db)
     return most;
 }
 
-bool saveParties(Database& db, std::span<const SavedParty> parties)
+bool saveParties(Database& db, std::span<const SavedParty> parties, std::span<const SavedRaid> raids)
 {
     Transaction t(db);
-    if (!t.active() || !db.exec("DELETE FROM party_members; DELETE FROM parties;")) return false;
+    if (!t.active() || !db.exec("DELETE FROM party_members; DELETE FROM parties; DELETE FROM raids; DELETE FROM raid_parties; DELETE FROM raid_assistants;")) return false;
     auto pi = db.prepare("INSERT INTO parties (id, leader) VALUES (?1, ?2);");
     auto mi = db.prepare("INSERT INTO party_members (party, account, display, ord) VALUES (?1, ?2, ?3, ?4);");
     for (const auto& p : parties)
@@ -1619,7 +1645,69 @@ bool saveParties(Database& db, std::span<const SavedParty> parties)
             if (!mi.run()) return false;
         }
     }
+    auto ri = db.prepare("INSERT INTO raids (id, leader) VALUES (?1, ?2);");
+    auto rp = db.prepare("INSERT INTO raid_parties (raid, party, ord) VALUES (?1, ?2, ?3);");
+    auto ra = db.prepare("INSERT INTO raid_assistants (raid, account) VALUES (?1, ?2);");
+    for (const auto& r : raids)
+    {
+        ri.reset();
+        ri.bind(1, static_cast<i64>(r.id)).bind(2, r.leader);
+        if (!ri.run()) return false;
+        for (size_t i = 0; i < r.parties.size(); ++i)
+        {
+            rp.reset();
+            rp.bind(1, static_cast<i64>(r.id)).bind(2, static_cast<i64>(r.parties[i])).bind(3, static_cast<i64>(i));
+            if (!rp.run()) return false;
+        }
+        for (const auto& account : r.assistants)
+        {
+            ra.reset();
+            ra.bind(1, static_cast<i64>(r.id)).bind(2, account);
+            if (!ra.run()) return false;
+        }
+    }
     return t.commit();
+}
+
+std::vector<SavedRaid> loadRaids(Database& db)
+{
+    std::vector<SavedRaid> out;
+    auto rs = db.prepare("SELECT id, leader FROM raids ORDER BY id;");
+    while (rs.step()) out.push_back({static_cast<u32>(rs.getInt(0)), rs.getText(1), {}, {}});
+    auto ps = db.prepare("SELECT party FROM raid_parties WHERE raid = ?1 ORDER BY ord;");
+    auto as = db.prepare("SELECT account FROM raid_assistants WHERE raid = ?1 ORDER BY account;");
+    for (auto& r : out)
+    {
+        ps.reset();
+        ps.bind(1, static_cast<i64>(r.id));
+        while (ps.step()) r.parties.push_back(static_cast<u32>(ps.getInt(0)));
+        as.reset();
+        as.bind(1, static_cast<i64>(r.id));
+        while (as.step()) r.assistants.push_back(as.getText(0));
+    }
+    return out;
+}
+
+bool saveCreatureTimers(Database& db, std::span<const SavedCreatureTimer> timers)
+{
+    Transaction t(db);
+    if (!t.active()) return false;
+    auto s = db.prepare("INSERT OR REPLACE INTO creature_timers (creature, at, place, up) VALUES (?1, ?2, ?3, ?4);");
+    for (const auto& c : timers)
+    {
+        s.reset();
+        s.bind(1, c.creature).bind(2, c.at).bind(3, i64{c.place}).bind(4, i64{c.up});
+        if (!s.run()) return false;
+    }
+    return t.commit();
+}
+
+std::vector<SavedCreatureTimer> loadCreatureTimers(Database& db)
+{
+    std::vector<SavedCreatureTimer> out;
+    auto s = db.prepare("SELECT creature, at, place, up FROM creature_timers ORDER BY creature;");
+    while (s.step()) out.push_back({s.getText(0), s.getDouble(1), static_cast<i32>(s.getInt(2)), s.getInt(3) != 0});
+    return out;
 }
 
 std::vector<SavedParty> loadParties(Database& db)

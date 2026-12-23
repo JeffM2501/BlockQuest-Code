@@ -249,8 +249,8 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         for (const auto& e : v.sells)
             if (!e.needsTier.empty())
             {
-                if (!vf || !vf->reputation) return fail("vendor " + v.id + ": " + e.item + " requires a standing, but the vendor's faction has no reputation");
-                if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.item + " requires '" + e.needsTier + "', no standing tier");
+                if (!vf || !vf->reputation) return fail("vendor " + v.id + ": " + e.id() + " requires a standing, but the vendor's faction has no reputation");
+                if (content.factions.tierIndex(e.needsTier) < 0) return fail("vendor " + v.id + ": " + e.id() + " requires '" + e.needsTier + "', no standing tier");
             }
         if (const std::string why = standingPaysError(content, v); !why.empty()) return fail(why);
     }

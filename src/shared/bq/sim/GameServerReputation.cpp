@@ -82,7 +82,7 @@ std::string GameServer::standingBlocker(const Player& p, const std::string& fact
 
 u32 GameServer::vendorPrice(const Player& p, const VendorDef& vendor, const VendorEntry& e) const
 {
-    const double base = e.price ? static_cast<double>(e.price) : std::ceil(m_content.items.valueOf(e.item, e.variant) * e.count * vendor.markup);
+    const double base = e.price ? static_cast<double>(e.price) : std::ceil(itemValue(m_content.items, vendorGoods(e)) * static_cast<double>(e.count) * vendor.markup);
     const double off = discountFor(p, vendorFaction(m_content, vendor));
     return std::max<u32>(1, static_cast<u32>(std::ceil(base * (1.0 - off) - 1e-9)));
 }

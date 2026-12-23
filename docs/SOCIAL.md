@@ -445,7 +445,9 @@ Stage 15 (protocol v25). A raid joins up to 4 parties: 20 players.
   party that breaks up leaves with it. A raid down to one party disbands.
 - **The raid window** (right side of the screen) shows each party in a column: names, levels,
   health, the raid leader (`*`) and `(assist)`, with a Ready check button.
-- **Not saved.** Raids don't survive a server restart; the parties do.
+- **Saved** (Stage 16, schema v24) with the parties: after a server restart the raid is back, with its
+  leader and assistants. The leader has 5 minutes from the first member's return before another
+  party's leader takes over. Markers and ready checks aren't saved.
 - **World bosses** (milestone 8) will count a raid as one group for credit and loot.
 
 ### Ready checks

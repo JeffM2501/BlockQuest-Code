@@ -955,6 +955,8 @@ private:
         std::vector<u32> parties; // the forming party first
         std::string leader;       // account
         std::set<std::string> assistants;
+        // Stage 16: loaded after a restart, its leader is waited for until then (< 0: from the first member back).
+        double leaderUntil = 0.0;
     };
     struct ReadyCheck
     {
@@ -1342,6 +1344,12 @@ private:
     void findWorldBossPlaces(const CreatureDef& def, WorldBossState& st);
     void onWorldBossKilled(const CreatureDef& def, Creature& cr, const glm::vec3& at, u32 realmId);
     void worldBossContact(net::NetId src, net::NetId dst, bool heal);
+    // Stage 16 milestone 12: rares' and world bosses' timers outlive a restart, on unix time.
+    std::vector<persist::SavedCreatureTimer> m_loadedTimers; // until the first tick
+    std::string m_creatureTimersSaved;                       // what the file has
+    double m_unixAtNow = 0.0;                                // the wall clock when m_now was set
+    void restoreCreatureTimers();
+    void saveCreatureTimers();
     void announce(const std::string& text); // a system line to everyone online
     // Stage 15 mounts (GameServerMount.cpp; docs/ITEMS_AND_CRAFTING.md#mounts).
     std::string mountBlocker(const Player& p, const StackItemDef& d) const;

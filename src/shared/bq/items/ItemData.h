@@ -240,6 +240,14 @@ struct VendorEntry
     u32 price = 0;             // per purchase (0 = value x count x markup)
     i32 stock = -1;            // per restock (-1 = unlimited)
     std::string needsTier;     // Stage 11 ("requires" in the file): a standing tier with the vendor's faction ("honored"; "" = anyone)
+    // Stage 16: a finished piece of gear instead of `item` ("gear": id, "parts": {slot: "part:material"}).
+    struct Part
+    {
+        std::string slot, part, material;
+    };
+    std::string gear;
+    std::vector<Part> parts;
+    const std::string& id() const { return gear.empty() ? item : gear; }
 };
 struct VendorDef
 {

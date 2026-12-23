@@ -669,6 +669,14 @@ void GameServer::tickSocial(double now)
                 ++o;
             }
         }
+        // Stage 16: a restored party's leader who never came back.
+        if (!party.members.empty() && std::find(party.members.begin(), party.members.end(), party.leader) == party.members.end())
+        {
+            const auto online = std::find_if(party.members.begin(), party.members.end(), [&](const std::string& acc)
+            { return !party.offlineSince.contains(acc); });
+            party.leader = online != party.members.end() ? *online : party.members.front();
+            ++party.version;
+        }
         // A party everyone has left disbands once their slots expire (offline members keep theirs
         // for kOfflinePartyKeep, or kRestoredPartyKeep after a restart).
         if (party.members.size() <= 1)
@@ -741,7 +749,7 @@ void GameServer::tickSocial(double now)
             st.timeLeft = static_cast<f32>(std::max(0.0, (st.phase == net::DuelPhase::Countdown ? p.duel.startsAt : p.duel.endsAt) - now));
             m_host.send(p.clientId, net::Channel::Control, net::encode(st), true);
         }
-    // Parties are saved whenever they change (Stage 6B).
+    // Parties and raids are saved whenever they change (Stage 6B, Stage 16).
     if (m_io)
     {
         std::string sig;
@@ -759,12 +767,20 @@ void GameServer::tickSocial(double now)
             sig += ";";
             rows.push_back(std::move(sp));
         }
+        std::vector<persist::SavedRaid> raids;
+        for (const auto& [id, raid] : m_raids)
+        {
+            raids.push_back({id, raid.leader, raid.parties, {raid.assistants.begin(), raid.assistants.end()}});
+            sig += std::format("raid {}:{}:", id, raid.leader);
+            for (const u32 pid : raid.parties) sig += std::to_string(pid) + ",";
+            for (const auto& acc : raid.assistants) sig += acc + ",";
+        }
         if (sig != m_partiesSaved)
         {
             m_partiesSaved = sig;
-            m_io->post([rows = std::move(rows)](persist::Database& db)
+            m_io->post([rows = std::move(rows), raids = std::move(raids)](persist::Database& db)
             {
-                persist::store::saveParties(db, rows);
+                if (!persist::store::saveParties(db, rows, raids)) BQ_LOG_ERROR("db", "saving parties and raids failed");
             });
         }
     }

@@ -8,6 +8,7 @@
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
 #include "bq/net/DungeonMessages.h"
+#include "bq/persist/CharacterStore.h"
 #include "bq/script/ScriptHost.h"
 #include "bq/sim/BotClient.h"
 #include "bq/sim/GameServer.h"
@@ -16,6 +17,8 @@
 #include <glm/geometric.hpp>
 
 #include <algorithm>
+#include <ctime>
+#include <filesystem>
 #include <functional>
 #include <sol/sol.hpp>
 #include <memory>
@@ -38,7 +41,9 @@ struct BossHarness
     u64 tick = 0;
     u16 port = 0;
 
-    explicit BossHarness(u16 p)
+    sim::GameServerConfig config;
+
+    explicit BossHarness(u16 p, const std::filesystem::path& dataDir = {}, double timerScale = 0.001)
         : port(p)
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
@@ -55,9 +60,28 @@ struct BossHarness
         cfg.noAggro = true; // the bosses don't fight back: the test deals every blow
         cfg.vfs = &assets.vfs;
         cfg.worldBosses = true;
-        cfg.worldBossTimerScale = 0.001; // 4-6 hours: 14.4-21.6 s; the empty arena: 0.12 s
-        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
+        cfg.worldBossTimerScale = timerScale; // 0.001: 4-6 hours: 14.4-21.6 s; the empty arena: 0.12 s
+        cfg.dataDir = dataDir;
+        config = cfg;
+        startServer();
+    }
+    void startServer()
+    {
+        server = std::make_unique<sim::GameServer>(*content, 1337, jobs, config);
         REQUIRE(server->start());
+        // The first tick finds the bosses' places: seconds, on a busy machine, and a bot gives up
+        // connecting after 5. So it comes before the bots.
+        const double t0 = secondsSince(start);
+        server->service(t0, tick);
+        server->tick(tick++, t0);
+    }
+    void restart(const std::function<void()>& between = {})
+    {
+        server->shutdown();
+        server.reset();
+        if (between) between();
+        startServer();
+        settle(0.3);
     }
     sim::BotClient& addBot(const char* name)
     {
@@ -259,4 +283,67 @@ TEST_CASE("world bosses: the Dev panel's spawn button raises one 15 m ahead, as 
     { return a.result(again).has_value(); }));
     CHECK_FALSE(a.result(again)->ok);
     CHECK(a.result(again)->message.find("already up") != std::string::npos);
+}
+
+TEST_CASE("creature timers: a restart keeps when rares and world bosses are due, where, and who was up (Stage 16 milestone 12)")
+{
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_creature_timers";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        BossHarness h(27368, dir, 1.0); // real timers: hours
+        h.settle(1.5);
+        const auto dragon = h.server->worldBossInfo("elder_dragon"), golem = h.server->worldBossInfo("ancient_golem");
+        REQUIRE(dragon.riseIn > 3000.0);
+        h.server->debugRiseWorldBoss("ancient_golem", 0.0);
+        REQUIRE(h.pumpUntil(5.0, [&]
+        { return h.server->worldBossInfo("ancient_golem").alive != 0; }));
+
+        h.restart();
+        h.settle(1.5);
+        auto now = h.server->worldBossInfo("elder_dragon");
+        CHECK(now.riseIn == doctest::Approx(dragon.riseIn).epsilon(0.01)); // a few seconds less, not a new roll
+        CHECK(now.riseIn < dragon.riseIn);
+        CHECK(now.place == dragon.place);
+        now = h.server->worldBossInfo("ancient_golem");
+        CHECK(now.alive != 0); // it was up: it is again, in the same place
+        CHECK(now.place == golem.place);
+
+        // Time goes on while the server is down. Due meanwhile: up after the usual warning. A rare
+        // that was out, or due, may appear at once; one that isn't due keeps its time.
+        const double unix = static_cast<double>(std::time(nullptr));
+        h.restart([&]
+        {
+            persist::Database db;
+            REQUIRE(db.open(dir / "game.db"));
+            const persist::SavedCreatureTimer rows[] = {{"elder_dragon", unix - 600.0, 999, false}, {"ancient_golem", unix + 120.0, 0, false},
+                {"greyjaw", unix + 5000.0, 0, false}, {"gutrot", unix + 5000.0, 0, true}, {"sarnak", unix - 50.0, 0, false}, {"no_such_creature", unix, 0, true}};
+            REQUIRE(persist::store::saveCreatureTimers(db, rows));
+        });
+        now = h.server->worldBossInfo("elder_dragon");
+        CHECK(now.alive == 0);
+        CHECK(now.riseIn > 290.0);
+        CHECK(now.riseIn <= 300.0);
+        now = h.server->worldBossInfo("ancient_golem");
+        CHECK(now.riseIn > 100.0);
+        CHECK(now.riseIn <= 121.0);
+        CHECK(h.server->rareInfo("greyjaw").readyIn > 4900.0);
+        CHECK(h.server->rareInfo("greyjaw").readyIn <= 5001.0);
+        CHECK(h.server->rareInfo("gutrot").readyIn <= 0.0);
+        CHECK(h.server->rareInfo("sarnak").readyIn <= 0.0);
+        CHECK(h.server->rareInfo("hrimfang").readyIn == doctest::Approx(-1.0)); // never rolled
+        h.server->shutdown();
+        h.server.reset();
+        persist::Database db;
+        REQUIRE(db.open(dir / "game.db"));
+        bool found = false;
+        for (const auto& t : persist::store::loadCreatureTimers(db))
+            if (t.creature == "greyjaw")
+            {
+                found = true;
+                CHECK(t.at - unix == doctest::Approx(5000.0).epsilon(0.0002)); // saving it again doesn't drift
+            }
+        CHECK(found);
+    }
+    std::filesystem::remove_all(dir, ec);
 }

@@ -2467,3 +2467,61 @@ TEST_CASE("economy: --dev-broker puts a Broker by spawn for the play test (Stage
     REQUIRE(h.pumpUntil(3.0, [&]
     { return a.market() && a.market()->broker == static_cast<net::NetId>(bid); }));
 }
+
+TEST_CASE("economy: a vendor sells gear built from parts, and the General Store a fishing rod (Stage 16 milestone 12, ENet)")
+{
+    // Read and checked: parts in the template's order, by the same rules as at a workbench.
+    auto problems = [](const std::string& entry)
+    {
+        vfs::AssetSystem assets;
+        REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
+        std::string err;
+        auto content = loadGameContent(assets.vfs, &err);
+        REQUIRE_MESSAGE(content, err);
+        std::vector<std::string> errors;
+        content->items.parse(R"({"vendors":[{"id":"t","creature":"merchant_npc","sells":[)" + entry + "]}]}", "t.json", errors);
+        if (errors.empty()) content->items.validate(&content->blockRegistry, errors);
+        return errors.empty() ? std::string() : errors.front();
+    };
+    CHECK(problems(R"({"gear":"fishing_rod","parts":{"line":"bowstring:linen","pole":"fishing_pole:oak"}})").empty());
+    CHECK(problems(R"({"gear":"fishing_rod","parts":{"pole":"fishing_pole:oak"}})").find("needs a line") != std::string::npos);
+    CHECK(problems(R"({"gear":"fishing_rod","parts":{"line":"bowstring:linen","pole":"fishing_pole:iron"}})").find("can't be made of") != std::string::npos);
+    CHECK(problems(R"({"gear":"fishing_rod","parts":{"line":"bowstring","pole":"fishing_pole:oak"}})").find("part:material") != std::string::npos);
+    CHECK(problems(R"({"gear":"nope"})").find("unknown gear") != std::string::npos);
+    CHECK(problems(R"({"gear":"fishing_rod","count":2,"parts":{"line":"bowstring:linen","pole":"fishing_pole:oak"}})").find("takes no item") != std::string::npos);
+
+    Harness h(27330, R"({ "vendors": [] })");
+    auto& a = h.addBot("Angler", {30.5f, 2.5f});
+    REQUIRE(h.connectAll());
+    const net::NetId store = h.server->debugSpawnVendor("general_store", {30.5f, 4.5f});
+    REQUIRE(store);
+    h.settle(1.0);
+    const i32 vid = static_cast<i32>(store);
+    REQUIRE(h.act(a, net::ActionKind::VendorOpen, {vid}).ok);
+    REQUIRE(h.pumpUntil(3.0, [&]
+    { return a.vendor().has_value(); }));
+    i32 at = -1;
+    for (size_t i = 0; i < a.vendor()->items.size(); ++i)
+        if (const auto* g = std::get_if<GearInstance>(&a.vendor()->items[i].item); g && g->gear == "fishing_rod") at = static_cast<i32>(i);
+    REQUIRE(at >= 0);
+    const auto offer = a.vendor()->items[static_cast<size_t>(at)];
+    const auto& items = h.content->items;
+    CHECK(offer.price == static_cast<u32>(std::ceil(itemValue(items, offer.item) * items.vendor("general_store")->markup)));
+    MESSAGE("a fishing rod costs " << offer.price << " gold");
+    CHECK_FALSE(h.act(a, net::ActionKind::VendorBuy, {vid, at, 1}).ok); // no gold
+    h.server->debugGiveGold(a.entityId(), 1000);
+    const auto r = h.act(a, net::ActionKind::VendorBuy, {vid, at, 2});
+    REQUIRE_MESSAGE(r.ok, r.message);
+    CHECK(r.message == std::format("Bought 2 x Oak Fishing Rod for {} gold", 2 * offer.price));
+    CHECK(h.server->goldOf(a.entityId()) == 1000 - 2 * offer.price);
+    std::vector<GearInstance> rods;
+    const Inventory& inv = *h.server->inventoryOf(a.entityId());
+    for (int i = 0; i < kInventorySlots; ++i)
+        if (const auto* g = std::get_if<GearInstance>(&inv.at(i)); g && g->gear == "fishing_rod") rods.push_back(*g);
+    REQUIRE(rods.size() == 2);
+    CHECK(rods[0].uid != 0);
+    CHECK(rods[0].uid != rods[1].uid);
+    CHECK(rods[0].parts.front().slot == "pole");
+    CHECK(gearProblems(items, rods[0]).empty());
+    CHECK(h.act(a, net::ActionKind::VendorBuy, {vid, at, 2}).message == "Only 1 left");
+}
