@@ -70,6 +70,7 @@ private:
     // The startup screens (Stage 16 milestone 4) drive the lobby themselves.
     void connect(bool autoCharacter = true);
     std::array<u8, net::kAccountKeySize> accountKeyFor(const std::string& host, u16 port);
+    std::filesystem::path accountKeyFile(const std::string& host, u16 port) const;
     void startWorld(u64 seed);
     void spawnAt(float x, float z);
     void teleportToPoi(int direction);
@@ -360,6 +361,8 @@ private:
     void pumpLobby();
     void openCreateScreen();
     void deleteStartupCharacter();
+    void openClaimBox(); // Stage 16 milestone 7: move a key file's character to this account
+    void claimStartupCharacter();
     void applyStartupChoices(); // key-mode servers: the create screen's class and look, once in
     void bindStartupUi();
     void updateStartupUi();

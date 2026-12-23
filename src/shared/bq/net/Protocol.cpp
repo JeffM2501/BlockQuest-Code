@@ -102,7 +102,7 @@ std::optional<MessageType> peekType(std::span<const u8> packet)
     const bool combat = t >= static_cast<u8>(MessageType::CastRequest) && t <= static_cast<u8>(MessageType::CharacterState);
     const bool dungeon = t >= static_cast<u8>(MessageType::RealmChange) && t <= static_cast<u8>(MessageType::DebugPath);
     const bool social = t >= static_cast<u8>(MessageType::ChatSend) && t <= static_cast<u8>(MessageType::WorldTime);
-    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::AchievementState); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25), character-select lobby (Milestone 3), fishing (v27), achievements (v28)
+    const bool quests = t >= static_cast<u8>(MessageType::QuestLogState) && t <= static_cast<u8>(MessageType::CharacterClaim); // quests (v15), bank (v16), map, travel, skills and recipes (v17), reputation and dialogue (v18), friends, who, mail, companies and the company vault (v19), the market, the Bazaar, its stalls and the Consigner (v20), loot dialog (v22), group loot (v24), raids, ready checks and markers (v25), character-select lobby (Milestone 3), fishing (v27), achievements (v28), claiming a character (v33)
     if (!handshake && !game && !items && !combat && !dungeon && !social && !quests) return std::nullopt;
     return static_cast<MessageType>(t);
 }
@@ -259,6 +259,15 @@ Packet encode(const CharacterDelete& m)
     return p;
 }
 
+Packet encode(const CharacterClaim& m)
+{
+    Packet p;
+    auto w = begin(p, MessageType::CharacterClaim);
+    w.str(m.name.substr(0, kMaxPlayerNameLength));
+    w.bytes(m.accountKey);
+    return p;
+}
+
 Packet encode(const CharacterActionResult& m)
 {
     Packet p;
@@ -328,6 +337,17 @@ std::optional<CharacterDelete> decodeCharacterDelete(std::span<const u8> packet)
     CharacterDelete m;
     m.key = r->str();
     if (!r->ok() || r->remaining() != 0 || m.key.size() > kMaxPlayerNameLength) return std::nullopt;
+    return m;
+}
+
+std::optional<CharacterClaim> decodeCharacterClaim(std::span<const u8> packet)
+{
+    auto r = open(packet, MessageType::CharacterClaim);
+    if (!r) return std::nullopt;
+    CharacterClaim m;
+    m.name = r->str();
+    r->bytes(m.accountKey);
+    if (!r->ok() || r->remaining() != 0 || m.name.size() > kMaxPlayerNameLength) return std::nullopt;
     return m;
 }
 

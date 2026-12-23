@@ -122,6 +122,11 @@ INFO  [master] registered with https://auth.yourdomain.com as 'srv_main' (maxCha
 
 and `curl https://auth.yourdomain.com/servers` lists it with its `publicKey`.
 
+**An existing world** made in key mode (LAN, no `--master-url`) can go online: give its folder as
+`--data-dir`. Its players sign in and use Claim an Old Character on the select screen, once per
+character, from the computer they played on
+([PERSISTENCE.md](PERSISTENCE.md#claiming-a-key-files-character)).
+
 ## 4. The identity key
 
 `server_identity.key` in the data folder is the server's identity: the games check it on every

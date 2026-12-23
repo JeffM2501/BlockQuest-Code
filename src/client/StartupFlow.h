@@ -7,6 +7,7 @@
 #include "bq/net/MasterClient.h"
 #include "bq/net/Protocol.h"
 
+#include <filesystem>
 #include <future>
 #include <optional>
 
@@ -119,6 +120,12 @@ struct StartupState
     // The delete confirmation: the name typed.
     bool confirmDelete = false;
     std::string deleteTyped;
+    // Stage 16 milestone 7: claiming a key file's character: its name, and which key file.
+    bool claiming = false;
+    std::string claimName;
+    std::vector<std::filesystem::path> claimKeys; // this server's first
+    size_t claimKey = 0;
+    bool claimTried = false; // --claim
     // The create screen.
     bool creating = false;
     std::string createName;

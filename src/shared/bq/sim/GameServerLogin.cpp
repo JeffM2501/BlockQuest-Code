@@ -155,7 +155,7 @@ std::optional<net::ServerHost::Refusal> GameServer::validateMasterLogin(const ne
     if (login == m_logins.end()) return Refusal{DisconnectReason::AuthFailed, "Sign in through the Master Server first."};
     const auto it = m_accounts.find(key);
     if (it == m_accounts.end()) return Refusal{DisconnectReason::BadMessage, "Choose a character first."};
-    // Another player's, or a key file's (claiming one comes in milestone 7).
+    // Another player's, or a key file's nobody has claimed yet (CharacterClaim).
     if (it->second.ownerPlayerId != login->second.playerId)
         return Refusal{DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     for (const auto& [_, p] : m_players)
@@ -301,6 +301,44 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             }
             BQ_LOG_INFO("server", "{}: {} character for Master Server player {} ({} of {})", a.display, unclaimed ? "claimed an imported" : "new", player, owned + 1, m_cfg.maxCharacters);
             return answer(true, std::format("{} is ready.", a.display));
+        }
+        case net::MessageType::CharacterClaim:
+        {
+            // Milestone 7: a character made with a key file, moved to this player for good. Whoever
+            // has the key file is its owner (ADR-0023).
+            const auto m = net::decodeCharacterClaim(data);
+            if (!m) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
+            const std::string key = persist::foldName(m->name);
+            const auto it = m_accounts.find(key);
+            if (it == m_accounts.end() || npcSeller(key))
+                return answer(false, std::format("This server has no character named {}.", m->name), DisconnectReason::BadMessage);
+            persist::AccountRecord a = it->second;
+            if (a.ownerPlayerId == player) return answer(false, std::format("{} is already yours.", a.display), DisconnectReason::BadMessage);
+            if (!a.ownerPlayerId.empty()) return answer(false, std::format("{} belongs to another player.", a.display), DisconnectReason::NameTaken);
+            // Imported and never played with a key: there is nothing to check a key against.
+            if (a.keyHash.empty())
+                return answer(false, std::format("No key file has claimed {}. Create a character with that name to take it.", a.display), DisconnectReason::BadMessage);
+            if (persist::hashAccountKey(a.salt, m->accountKey) != a.keyHash)
+            {
+                BQ_LOG_WARN("server", "Master Server player {} tried to claim {} with the wrong key", player, a.display);
+                return answer(false, std::format("That key file isn't {}'s.", a.display), DisconnectReason::NameTaken);
+            }
+            if (m_byAccount.contains(key)) return answer(false, std::format("{} is in the world.", a.display), DisconnectReason::AlreadyOnline);
+            const auto owned = std::count_if(m_accounts.begin(), m_accounts.end(), [&](const auto& kv)
+            { return kv.second.ownerPlayerId == player; });
+            if (owned >= static_cast<std::ptrdiff_t>(m_cfg.maxCharacters))
+                return answer(false, std::format("You have {} characters on this server, the most it allows.", owned), DisconnectReason::CharacterLimit);
+            // Everything else is kept by the character's name, so only the owner changes. The key
+            // is forgotten: it no longer opens the character.
+            a.ownerPlayerId = player;
+            a.keyHash.clear();
+            a.salt.clear();
+            m_accounts[key] = a;
+            if (m_io)
+                m_io->post([a](persist::Database& db)
+                { persist::store::upsertAccount(db, a); });
+            BQ_LOG_INFO("server", "{}: moved from a key file to Master Server player {} ({} of {})", a.display, player, owned + 1, m_cfg.maxCharacters);
+            return answer(true, std::format("{} is yours now.", a.display));
         }
         case net::MessageType::CharacterDelete:
         {

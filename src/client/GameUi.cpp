@@ -506,6 +506,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"server_select", {"server_select"}},
         {"character_select", {"character_select"}},
         {"character_create", {"character_create"}}, // Stage 16 milestone 4
+        {"character_claim", {"character_select"}},  // Stage 16 milestone 7: its claim box open
         {"hud", {}},
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
@@ -962,7 +963,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_worldMap.queueDirty = true;
             for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
         }
-        if (name == "login" || name == "server_select" || name == "character_select" || name == "character_create")
+        if (name == "login" || name == "server_select" || name == "character_select" || name == "character_create" || name == "character_claim")
         {
             m_startup.username = "Adventurer";
             m_startup.accountId = "Adventurer";
@@ -983,6 +984,13 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_startup.charStatus.clear();
             m_startup.charError = false;
             m_startup.creating = name == "character_create";
+            m_startup.claiming = m_startup.lobby = name == "character_claim";
+            if (m_startup.claiming)
+            {
+                m_startup.maxSlots = 4;
+                m_startup.claimKeys = {"127.0.0.1_27015.key", "192.168.1.20_27015.key"};
+                m_startup.claimKey = 1;
+            }
             if (name == "login") // Stage 16 milestone 5: a Master Server with three providers
             {
                 m_startup.masterUrl = "https://master.example";

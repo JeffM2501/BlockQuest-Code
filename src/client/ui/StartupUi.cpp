@@ -478,6 +478,7 @@ void ClientApp::selectStartupServer(int index)
     m_startup.charStatus.clear();
     m_startup.charError = false;
     m_startup.confirmDelete = false;
+    m_startup.claiming = false;
     m_startup.creating = false;
     m_flow = AppFlow::CharacterSelect;
     // Signed in through the Master Server: the server's lobby has the characters.
@@ -563,6 +564,14 @@ void ClientApp::pumpLobby()
                 m_startup.characters.push_back(std::move(cs));
             }
             if (m_startup.selectedCharacter < 0 && !m_startup.characters.empty()) m_startup.selectedCharacter = 0;
+            // --claim NAME (tests): the claim box, filled in and sent, once.
+            if (const auto name = m_cli.get("claim"); name && !m_startup.claimTried)
+            {
+                m_startup.claimTried = true;
+                openClaimBox();
+                m_startup.claimName = *name;
+                claimStartupCharacter();
+            }
         }
         else if (const auto r = net::decodeCharacterActionResult(msg))
         {
@@ -585,6 +594,11 @@ void ClientApp::pumpLobby()
             }
             m_startup.charStatus = r->message;
             m_startup.charError = !r->ok;
+            if (r->ok && m_startup.claiming)
+            {
+                m_startup.claiming = false;
+                m_startup.selectedKey = lower(trim(m_startup.claimName)); // the new list selects it
+            }
             if (r->ok) m_startup.confirmDelete = false;
             if (!r->ok && m_flow == AppFlow::Connecting) m_flow = AppFlow::CharacterSelect; // the select was refused
         }
@@ -622,6 +636,7 @@ void ClientApp::openCreateScreen()
         return;
     }
     m_startup.creating = true;
+    m_startup.claiming = false;
     m_startup.confirmDelete = false;
     m_startup.createName.clear();
     m_startup.createStatus.clear();
@@ -712,6 +727,51 @@ void ClientApp::deleteStartupCharacter()
     m_startup.confirmDelete = false;
     const ServerEntry& s = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
     saveCharacters(m_assets.paths.cacheRoot, serverKey(s), m_startup.characters);
+}
+
+// Stage 16 milestone 7: a character played with a key file (ADR-0023) moves to this account. Key
+// files are kept per server address, so a world that moved to a new one has its key under the old:
+// the player picks the file. They're never all tried: whoever gets a key can play its characters.
+void ClientApp::openClaimBox()
+{
+    m_startup.claiming = !m_startup.claiming;
+    m_startup.confirmDelete = false;
+    if (!m_startup.claiming) return;
+    m_startup.claimName.clear();
+    if (ui::Node* r = m_ui.screen("character_select"))
+        if (ui::Node* inp = r->find("chars.claim_name")) inp->edit.setText("");
+    m_startup.claimKeys.clear();
+    m_startup.claimKey = 0;
+    std::error_code ec;
+    const auto own = accountKeyFile(m_host, m_port);
+    if (std::filesystem::exists(own, ec)) m_startup.claimKeys.push_back(own);
+    std::vector<std::filesystem::path> others;
+    for (std::filesystem::directory_iterator it(m_assets.paths.cacheRoot / "client" / "identity", ec), end; !ec && it != end; it.increment(ec))
+        if (it->path().extension() == ".key" && it->path().filename() != own.filename()) others.push_back(it->path());
+    std::sort(others.begin(), others.end());
+    m_startup.claimKeys.insert(m_startup.claimKeys.end(), others.begin(), others.end());
+}
+
+void ClientApp::claimStartupCharacter()
+{
+    if (!m_startup.lobby || m_startup.lobbyWaiting || m_net.state() != net::ConnectionState::Lobby) return;
+    const auto fail = [&](std::string why)
+    {
+        m_startup.charStatus = std::move(why);
+        m_startup.charError = true;
+    };
+    net::CharacterClaim claim;
+    claim.name = trim(m_startup.claimName);
+    if (claim.name.empty()) return fail("Type the character's name.");
+    if (m_startup.claimKey >= m_startup.claimKeys.size()) return fail("There is no key file on this computer.");
+    const auto& file = m_startup.claimKeys[m_startup.claimKey];
+    std::ifstream f(file, std::ios::binary);
+    f.read(reinterpret_cast<char*>(claim.accountKey.data()), static_cast<std::streamsize>(claim.accountKey.size()));
+    if (f.gcount() != static_cast<std::streamsize>(claim.accountKey.size())) return fail(std::format("Couldn't read the key file {}.", file.filename().string()));
+    m_net.send(net::Channel::Control, net::encode(claim), true);
+    m_startup.lobbyWaiting = true;
+    m_startup.charStatus = std::format("Claiming {}...", claim.name);
+    m_startup.charError = false;
 }
 
 // Key-mode servers: a character made on the create screen gets its class and look once it's in.
@@ -892,6 +952,7 @@ void ClientApp::bindStartupUi()
             b->onClick = [this]
             {
                 m_startup.confirmDelete = !m_startup.confirmDelete;
+                m_startup.claiming = false;
                 m_startup.deleteTyped.clear();
                 if (ui::Node* root = m_ui.screen("character_select"))
                     if (ui::Node* inp = root->find("chars.delete_name")) inp->edit.setText("");
@@ -905,6 +966,26 @@ void ClientApp::bindStartupUi()
                 deleteStartupCharacter();
             };
         }
+        if (ui::Node* b = r->find("chars.claim"))
+            b->onClick = [this] { openClaimBox(); };
+        if (ui::Node* inp = r->find("chars.claim_name"))
+        {
+            inp->onChange = [this](const std::string& t) { m_startup.claimName = t; };
+            inp->onSubmit = [this](const std::string& t)
+            {
+                m_startup.claimName = t;
+                claimStartupCharacter();
+            };
+        }
+        if (ui::Node* b = r->find("chars.claim_key"))
+            b->onClick = [this]
+            {
+                if (!m_startup.claimKeys.empty()) m_startup.claimKey = (m_startup.claimKey + 1) % m_startup.claimKeys.size();
+            };
+        if (ui::Node* b = r->find("chars.claim_yes"))
+            b->onClick = [this] { claimStartupCharacter(); };
+        if (ui::Node* b = r->find("chars.claim_no"))
+            b->onClick = [this] { m_startup.claiming = false; };
         if (ui::Node* b = r->find("chars.delete_yes"))
             b->onClick = [this] { deleteStartupCharacter(); };
         if (ui::Node* b = r->find("chars.delete_no"))
@@ -1141,6 +1222,35 @@ void ClientApp::updateStartupUi()
                 slots->text = m_startup.lobby && m_startup.maxSlots > 0 ? std::format("{} of {}", m_startup.characters.size(), m_startup.maxSlots) : "";
             if (ui::Node* createBtn = r->find("chars.create"))
                 createBtn->enabled = canAsk;
+            // Only a lobby has an account to move a character to.
+            if (ui::Node* b = r->find("chars.claim"))
+            {
+                b->visible = m_startup.lobby;
+                b->enabled = canAsk;
+            }
+            if (ui::Node* box = r->find("chars.claim_box"))
+            {
+                box->visible = m_startup.lobby && m_startup.claiming;
+                const bool have = m_startup.claimKey < m_startup.claimKeys.size();
+                const auto own = accountKeyFile(m_host, m_port).filename();
+                const bool elsewhere = have && m_startup.claimKeys[m_startup.claimKey].filename() != own;
+                if (ui::Node* prompt = box->find("chars.claim_prompt"))
+                {
+                    prompt->text = !have ? "This computer has no key file. Claim the character from the computer it was played on." :
+                        elsewhere        ? "This key is from another address. Send it only if this is the same world, moved: a server can play characters whose key it has." :
+                                           "Move a character you played here before signing in to your account. Its key file will no longer open it.";
+                    prompt->style = elsewhere ? "bad" : "small";
+                }
+                if (ui::Node* b = box->find("chars.claim_key"))
+                {
+                    // "127.0.0.1_27015.key" is that address's.
+                    std::string label = have ? m_startup.claimKeys[m_startup.claimKey].stem().string() : "none";
+                    if (const size_t at = label.rfind('_'); at != std::string::npos) label[at] = ':';
+                    b->text = std::format("Key: {}", label);
+                    b->enabled = canAsk && m_startup.claimKeys.size() > 1;
+                }
+                if (ui::Node* yes = box->find("chars.claim_yes")) yes->enabled = canAsk && have && !trim(m_startup.claimName).empty();
+            }
             if (ui::Node* del = r->find("chars.delete"))
             {
                 del->enabled = canAsk && haveSel;

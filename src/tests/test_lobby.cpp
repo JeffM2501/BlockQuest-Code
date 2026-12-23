@@ -102,7 +102,7 @@ struct Rig
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
-    void startServer(int startLevel = 1, u32 maxCharacters = 4)
+    void startServer(int startLevel = 1, u32 maxCharacters = 4, sim::AuthMode auth = sim::AuthMode::Master)
     {
         net::MasterServerConfig mc;
         mc.url = "http://master.test";
@@ -118,7 +118,7 @@ struct Rig
         cfg.host.tickRate = 20;
         cfg.allowDebugSpawn = true;
         cfg.dataDir = dir;
-        cfg.auth = sim::AuthMode::Master;
+        cfg.auth = auth;
         cfg.master = master.get();
         cfg.maxCharacters = maxCharacters;
         cfg.startLevel = startLevel;
@@ -496,4 +496,103 @@ TEST_CASE("Lobby: a character made with a class and look starts with them, even 
     CHECK(rec->cls == starter);
     CHECK_FALSE(rec->lookJson.empty());
     CHECK(persist::store::meta(db, "start_choices").value_or("{}") == "{}");
+}
+
+TEST_CASE("Lobby: a key file's character is claimed once, with its key, and keeps everything")
+{
+    std::array<u8, net::kAccountKeySize> right{}, wrong{};
+    right.fill(0x5A);
+    wrong.fill(0x5B);
+    Rig rig;
+    {
+        std::filesystem::create_directories(rig.dir);
+        persist::Database db;
+        REQUIRE(db.open(rig.dir / "game.db"));
+        REQUIRE(persist::store::migrate(db));
+        for (const auto& [key, display] : {std::pair{"veteran", "Veteran"}, std::pair{"second", "Second"}})
+        {
+            REQUIRE(persist::store::upsertAccount(db, {key, display, persist::hashAccountKey("00ff", right), "00ff", 5, 0}));
+            persist::store::SaveRow row{key, {}, true};
+            row.character.cls = "fighter";
+            row.character.level = 17;
+            row.character.gold = 4321;
+            row.character.inventorySaved = true;
+            REQUIRE(persist::store::saveCharacters(db, std::span(&row, 1)));
+        }
+        REQUIRE(persist::store::upsertAccount(db, {"import", "Import", "", "", 5, 0})); // no key, no owner
+    }
+    const auto claim = [](const std::string& name, const auto& key)
+    { return net::encode(net::CharacterClaim{name, key}); };
+    rig.startServer(1, 1); // one character each
+    {
+        auto& alice = rig.signIn("tok_alice");
+        CHECK(alice.list->characters.empty());
+        CHECK(rig.ask(alice, claim("Nobody", right)).reason == net::DisconnectReason::BadMessage);
+        CHECK(rig.ask(alice, claim("Import", right)).reason == net::DisconnectReason::BadMessage);
+        CHECK(rig.ask(alice, claim("Veteran", wrong)).reason == net::DisconnectReason::NameTaken);
+        CHECK(rig.ask(alice, claim("Veteran", std::array<u8, net::kAccountKeySize>{})).reason == net::DisconnectReason::NameTaken);
+        CHECK_FALSE(alice.has("Veteran"));
+
+        REQUIRE(rig.ask(alice, claim("vETERAN", right)).ok); // any spelling; its own is kept
+        const auto* e = alice.entry("Veteran");
+        REQUIRE(e);
+        CHECK(e->level == 17);
+        CHECK(e->cls == "fighter");
+        CHECK(rig.ask(alice, claim("Veteran", right)).reason == net::DisconnectReason::BadMessage); // already hers
+        CHECK(rig.ask(alice, claim("Second", right)).reason == net::DisconnectReason::CharacterLimit);
+
+        // The key opens it no more, for another player either.
+        auto& bob = rig.signIn("tok_bob");
+        CHECK(rig.ask(bob, claim("Veteran", right)).reason == net::DisconnectReason::NameTaken);
+        CHECK_FALSE(bob.has("Veteran"));
+        rig.enter(alice, "Veteran");
+    }
+    rig.stopServer();
+    {
+        persist::Database db;
+        REQUIRE(db.open(rig.dir / "game.db"));
+        const auto rec = persist::store::loadCharacter(db, "veteran");
+        REQUIRE(rec);
+        CHECK(rec->gold == 4321);
+        for (const auto& a : persist::store::loadAccounts(db))
+        {
+            CHECK(a.ownerPlayerId == (a.key == "veteran" ? "p_alice" : ""));
+            CHECK(a.keyHash.empty() == (a.key != "second"));
+        }
+    }
+
+    // Back in key mode: the old key is refused for the moved character, and still opens the other.
+    rig.startServer(1, 1, sim::AuthMode::Key);
+    const auto tryKey = [&](const std::string& name)
+    {
+        rig.clients.push_back(std::make_unique<LobbyClient>());
+        auto& c = rig.clients.back()->conn;
+        net::ClientHello hello;
+        hello.contentHash = rig.content->contentHash;
+        hello.playerName = name;
+        hello.streamRadius = 2;
+        hello.accountKey = right;
+        REQUIRE(c.connect("127.0.0.1", kPort, hello));
+        REQUIRE(rig.pumpUntil(8.0, [&]
+        { return c.state() == net::ConnectionState::Connected || c.state() == net::ConnectionState::Rejected; }));
+        return c.rejection() ? c.rejection()->reason : net::DisconnectReason::Unknown;
+    };
+    CHECK(tryKey("Veteran") == net::DisconnectReason::NameTaken);
+    CHECK(tryKey("Second") == net::DisconnectReason::Unknown);
+}
+
+TEST_CASE("Lobby: the v33 claim message round-trips and refuses a wrong length")
+{
+    net::CharacterClaim m{"Veteran", {}};
+    for (size_t i = 0; i < m.accountKey.size(); ++i) m.accountKey[i] = static_cast<u8>(i * 7);
+    auto p = net::encode(m);
+    CHECK(net::peekType(p) == net::MessageType::CharacterClaim);
+    const auto d = net::decodeCharacterClaim(p);
+    REQUIRE(d);
+    CHECK(d->name == m.name);
+    CHECK(d->accountKey == m.accountKey);
+    p.push_back(0);
+    CHECK_FALSE(net::decodeCharacterClaim(p));
+    p.resize(p.size() - 2);
+    CHECK_FALSE(net::decodeCharacterClaim(p));
 }

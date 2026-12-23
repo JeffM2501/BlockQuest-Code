@@ -126,7 +126,8 @@ players by their Master Server account instead of key files.
 - **Characters belong to the player:** `accounts.owner_player_id` (v19), chosen and made in
   [the character lobby](#the-character-lobby).
 - **Key mode** (`--auth key`, LAN and Dev) is unchanged, but a key file can't take a name a Master
-  Server player owns. Moving an old key-file character to an account comes in milestone 7.
+  Server player owns. An old key-file character can be
+  [claimed](#claiming-a-key-files-character).
 - **Signing in from the game** (milestone 5): the login screen shows a button for each provider
   `GET /auth/providers` lists (Google, GitHub, Discord; `dev` on development Master Servers). A
   button calls `POST /auth/login/start`, opens the page it returns in the browser and polls
@@ -154,6 +155,7 @@ nobody is in the world until it selects a character.
 |---|---|
 | (signed in) | `CharacterList`: the player's characters in the order made, with class, level and appearance (v32: the look and the gear worn, as an `EntityAppearance` with id 1), and `--max-characters` |
 | `CharacterCreate` | a name of 2-24 letters, digits, spaces, `-` or `_`, starting with a letter. Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. v32: a starter class (another id is `BadMessage`) and a look, tidied to what players may choose. Then the new list |
+| `CharacterClaim` (v33) | [a key file's character](#claiming-a-key-files-character) becomes the player's |
 | `CharacterDelete` | the player's own, not in the world. Refused while it's in a company or a party, has market listings, rents a Bazaar stall, or has mail holding gold or items: the player settles those first. Its name is free at once |
 | `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`): the welcome follows and it enters the world |
 
@@ -220,6 +222,27 @@ column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
   and copy `regions/`. Region files are only ever replaced whole, so copying them is safe.
 - To restore, put the folder back. To start a world over, delete it.
 
+## Claiming a key file's character
+
+Stage 16 milestone 7. A world played in key mode (ADR-0023) and then run with `--auth master` keeps
+its characters; each player moves theirs to their account once, with **Claim an Old Character** on
+the select screen.
+
+- **The game sends** the character's name and the key file's 32 bytes (`CharacterClaim`), inside
+  the encrypted session.
+- **The server checks** the key against the account's `key_hash`. Refused: no such character, or
+  already the player's (`BadMessage`); another player's, or the wrong key (`NameTaken`); past
+  `--max-characters` (`CharacterLimit`).
+- **The account moves:** `owner_player_id` is set, and `key_hash` and `salt` are cleared. The key
+  no longer opens the character, in key mode either. Everything else (level, items, bank, company,
+  mail, friends) is kept by the character's name, so it stays as it was.
+- **Imported characters nobody claimed** (no key) have nothing to check: creating a character with
+  that name takes them, as before.
+- **Which key file:** they're kept per server address (`cache/client/identity/<host>_<port>.key`),
+  so a world that moved to a new address has its key under the old one. The box starts with this
+  server's key and lets the player pick another, with a warning: a server that is sent a key can
+  play that key's characters elsewhere. The game never tries them all by itself.
+
 ## Tests
 
 | File | Covers |
@@ -228,7 +251,7 @@ column[columnCount] { u16 local (x + z*32), u32 version, u8 chunkCount,
 | `test_region_file.cpp` | encode / decode with negative regions; truncated, foreign and padded files refused; merging into existing regions; a corrupt region replaced; `ServerWorld` saves edited chunks and loads them back over generated terrain, keeps the version, stays pinned |
 | `test_persistence_loopback.cpp` | over ENet: class, level, inventory, equipped gear (same uids), position, a placed prop (still the owner's) and world edits survive a server restart; another key is `NameTaken`, a second login `AlreadyOnline`; new gear never reuses a saved uid |
 | `test_action_bar.cpp`, `test_combat_loopback.cpp` | the action bar and class progress restored after a restart |
-| `test_lobby.cpp` | v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused; v32 messages round trip; a class and look chosen on create are listed, survive a restart and are the character's after its first entry, other classes refused |
+| `test_lobby.cpp` | v33: a key file's character is claimed with its key only, once, within the limit, keeps its level and gold, and its key is refused afterwards; v31 lobby: names refused (bad, taken, past the limit), another player's characters out of reach, select into the world, a character in the world can't be deleted or selected twice; deleting level 1 (gone, name free) and level 12 (kept, restored, plays again); a party member can't be deleted; old copies purged; an unclaimed import claimed by the first player, a key file's refused; v32 messages round trip; a class and look chosen on create are listed, survive a restart and are the character's after its first entry, other classes refused |
 | `test_login.cpp`, `test_character_slots.cpp` | Master Server logins: tokens checked, characters owned per player and limited; v19 slots in the store |
 
 **Load:** `run_load_test.ps1 -Restart` restarts the server halfway through a 128-bot run. The bots

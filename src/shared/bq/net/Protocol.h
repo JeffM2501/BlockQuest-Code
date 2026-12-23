@@ -13,7 +13,7 @@
 namespace bq::net
 {
 
-inline constexpr u32 kProtocolVersion = 32; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason); 32: class and look on create, each character's look and gear in the list
+inline constexpr u32 kProtocolVersion = 33; // 4: Stage 3 items; 5: action bar; 6: Stage 4 combat; 7: Stage 5 dungeons; 8: Stage 6A persistence & social; 9: trade counts; 10: breath; 11: climbing, exhaustion; 12: world time; 13: auto-climb; 14: layered appearance; 15: quests; 16: bank, gear durability; 17: bind points, recall, map state; 18: reputation; 19: friends and ignore, /who; 20: Stage 13 economy; 21: Stage 14 three class tiers; 22: lootable corpses and loot dialog; 23: Heroic dungeons; 24: party loot modes and the group loot box; 25: raids, ready checks, target markers; 26: mounts; 27: fishing; 28: achievements and titles; 29: Stage 16 encrypted session (key exchange, sealed packets); 30: Master Server session token in the hello; 31: the character lobby (CharacterActionResult reason); 32: class and look on create, each character's look and gear in the list; 33: claiming a key file's character
 inline constexpr u16 kDefaultPort = 27015;
 inline constexpr u32 kMaxPlayers = 128;
 inline constexpr size_t kMaxPlayerNameLength = 32;
@@ -138,6 +138,7 @@ enum class MessageType : u8
     CharacterActionResult = 99, // S->C: result of create/delete/select
     FishingState = 100,         // v27 (Stage 15): S->C: your fishing line (ItemMessages.h)
     AchievementState = 101,     // v28 (Stage 15): S->C: your achievements and title (QuestMessages.h)
+    CharacterClaim = 102,       // v33 (Stage 16): C->S, in the lobby: take over a key file's character
 };
 
 inline constexpr size_t kAccountKeySize = 32;
@@ -233,6 +234,14 @@ struct CharacterDelete
     std::string key;
 };
 
+// v33: a character made with a key file (ADR-0023) moves to the signed-in player. `accountKey` is
+// that key file's 32 bytes, as a key-mode hello carries it.
+struct CharacterClaim
+{
+    std::string name;
+    std::array<u8, kAccountKeySize> accountKey{};
+};
+
 struct CharacterActionResult
 {
     bool ok = false;
@@ -253,6 +262,7 @@ Packet encode(const CharacterList& m);
 Packet encode(const CharacterSelect& m);
 Packet encode(const CharacterCreate& m);
 Packet encode(const CharacterDelete& m);
+Packet encode(const CharacterClaim& m);
 Packet encode(const CharacterActionResult& m);
 
 std::optional<MessageType> peekType(std::span<const u8> packet);
@@ -268,6 +278,7 @@ std::optional<CharacterList> decodeCharacterList(std::span<const u8> packet);
 std::optional<CharacterSelect> decodeCharacterSelect(std::span<const u8> packet);
 std::optional<CharacterCreate> decodeCharacterCreate(std::span<const u8> packet);
 std::optional<CharacterDelete> decodeCharacterDelete(std::span<const u8> packet);
+std::optional<CharacterClaim> decodeCharacterClaim(std::span<const u8> packet);
 std::optional<CharacterActionResult> decodeCharacterActionResult(std::span<const u8> packet);
 std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet);
 std::optional<ServerReject> decodeServerReject(std::span<const u8> packet);

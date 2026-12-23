@@ -439,12 +439,18 @@ void ClientApp::rebuildAtlas(bool initial)
 // on first connect and kept in cache/client/identity/<host>_<port>.key. --key-file overrides the
 // path (several clients with different names on one machine can share the default file: the key
 // is per name on the server side, so sharing is harmless).
+std::filesystem::path ClientApp::accountKeyFile(const std::string& host, u16 port) const
+{
+    if (m_cli.has("key-file")) return std::filesystem::path(m_cli.getOr("key-file", ""));
+    std::string safe;
+    for (char c : host) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-') ? c : '_';
+    return m_assets.paths.cacheRoot / "client" / "identity" / std::format("{}_{}.key", safe, port);
+}
+
 std::array<u8, net::kAccountKeySize> ClientApp::accountKeyFor(const std::string& host, u16 port)
 {
     std::array<u8, net::kAccountKeySize> key{};
-    std::string safe;
-    for (char c : host) safe += (std::isalnum(static_cast<unsigned char>(c)) || c == '.' || c == '-') ? c : '_';
-    const auto file = m_cli.has("key-file") ? std::filesystem::path(m_cli.getOr("key-file", "")) : m_assets.paths.cacheRoot / "client" / "identity" / std::format("{}_{}.key", safe, port);
+    const auto file = accountKeyFile(host, port);
     if (std::ifstream f(file, std::ios::binary); f)
     {
         f.read(reinterpret_cast<char*>(key.data()), static_cast<std::streamsize>(key.size()));
