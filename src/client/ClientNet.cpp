@@ -31,6 +31,8 @@ void putColor(float out[4], u32 rgba, float scale = 1.0f)
     out[3] = 1.0f;
 }
 
+ImU32 imColour(u32 rgba, u32 alpha) { return IM_COL32((rgba >> 24) & 0xFF, (rgba >> 16) & 0xFF, (rgba >> 8) & 0xFF, alpha); }
+
 } // namespace
 
 bool ClientApp::online() const { return m_online; }
@@ -411,7 +413,7 @@ void ClientApp::buildAvatars(FrameView& view, double now)
         const float distance = glm::length(s.position - view.cameraPos);
         if (distance > kAvatarDrawDistance) continue;
         const auto flash = m_game.hitFlash.find(id);
-        const bool hitNow = flash != m_game.hitFlash.end() && m_frameTime - flash->second < 0.15;
+        const bool hitNow = !calm() && flash != m_game.hitFlash.end() && m_frameTime - flash->second < 0.15;
         if (e.kind == net::EntityKind::Creature)
         {
             // Creatures with a model: animated, red while winding up a swing (Stage 7).
@@ -706,7 +708,7 @@ void ClientApp::drawNameTags(const FrameView& view)
         // The current target's nameplate is framed (red enemy, green ally); hover gets a thin yellow one.
         if (e.id == m_game.currentTarget)
             dl->AddRect({a.x - 2.0f, a.y - 2.0f}, {a.x + ts.x + 10.0f, a.y + ts.y + 6.0f + (bar ? bh + 5.0f : 0.0f)},
-                creature ? IM_COL32(255, 70, 50, 240) : IM_COL32(80, 230, 110, 240), 3.0f, 0, 2.0f);
+                imColour(creature ? teamColour(true, 0xFF4632FF) : teamColour(false, 0x50E66EFF), 240), 3.0f, 0, 2.0f);
         else if (e.id == m_game.softTarget)
             dl->AddRect({a.x - 1.0f, a.y - 1.0f}, {a.x + ts.x + 9.0f, a.y + ts.y + 5.0f + (bar ? bh + 5.0f : 0.0f)}, IM_COL32(255, 220, 90, 180), 3.0f);
         const ImU32 nameCol = e.state & net::kStateDead ? IM_COL32(150, 150, 150, 220) : rare ? IM_COL32(255, 205, 60, 255) :
@@ -719,7 +721,7 @@ void ClientApp::drawNameTags(const FrameView& view)
             const ImVec2 b0{it->pos.x - bw * 0.5f, a.y + ts.y + 5.0f};
             const float frac = static_cast<float>(e.health) / 255.0f;
             dl->AddRectFilled(b0, {b0.x + bw, b0.y + bh}, IM_COL32(20, 20, 20, 200), 2.0f);
-            dl->AddRectFilled(b0, {b0.x + bw * frac, b0.y + bh}, creature ? IM_COL32(210, 60, 50, 230) : IM_COL32(80, 200, 90, 230), 2.0f);
+            dl->AddRectFilled(b0, {b0.x + bw * frac, b0.y + bh}, imColour(creature ? teamColour(true, 0xD23C32FF) : teamColour(false, 0x50C85AFF), 230), 2.0f);
         }
     }
 }

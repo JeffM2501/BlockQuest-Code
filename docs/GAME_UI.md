@@ -62,14 +62,14 @@ initial state. The client shows and hides screens (`Ui::show`).
 
 | Node field | |
 |---|---|
-| `type` | `panel`, `window` (draggable by its top strip), `label`, `image`, `icon`, `button`, `slot`, `bar`, `list` (scrolls), `input`, `checkbox`, `spacer` |
+| `type` | `panel`, `window` (draggable by its top strip), `label`, `image`, `icon`, `button`, `slot`, `bar`, `list` (scrolls), `input`, `checkbox`, `spacer`, `slider` (`value` 0..1; C++ hears it move through `onSlide`) |
 | `id` | how C++ finds it (`root->find("inv.gold")`) |
 | `style` | a theme style; unset = `default` |
 | `anchor`, `pivot`, `offset` | position in the parent: `"top_left"`, `"center"`, `"bottom_right"`, ... or `[x, y]` fractions; the pivot defaults to the anchor; offset in logical pixels |
 | `size`, `min`, `max`, `fill` | `[w, h]` (0 = from the content); `fill`: `"w"`, `"h"`, `"both"` (take the parent's space; in stacks, share what's left) |
 | `stack`, `spacing`, `align`, `padding` | `"row"` / `"column"` children; `align` across the stack (`start`, `center`, `end`, `stretch`); padding (number, `[x, y]`, `[l, t, r, b]`) overrides the style's |
 | `text`, `wrap`, `text_align`, `font`, `color` | label / button text; inputs use `text` as the placeholder |
-| `icon`, `image`, `value`, `tooltip` | an icon name from the theme; an image name; a bar's 0..1; a one-line tooltip |
+| `icon`, `image`, `value`, `tooltip` | an icon name from the theme; an image name; a bar's or slider's 0..1; a one-line tooltip |
 | `visible`, `enabled`, `pass_through`, `draggable`, `max_length` | |
 
 Slots also have:
@@ -197,9 +197,9 @@ An item without a function is shown disabled. Any click elsewhere closes the men
 ## Scale and windows
 
 - **Scale.** The UI scale follows the window height (1080 p = 1.0, in quarter steps, 1.0–2.0).
-  `--ui-scale 1.5` overrides it.
-- **Saved layout.** The scale and where the player dragged each window are saved to
-  `cache/client/ui_layout.json` at exit.
+  The player can choose one (75–200%, [SETTINGS.md](SETTINGS.md)), and `--ui-scale 1.5` overrides both.
+- **Saved layout.** Where the player dragged each window is saved to `cache/client/ui_layout.json`
+  at exit.
 - **On screen.** A window is kept wholly on screen, wherever it was dragged or saved; one bigger
   than the screen keeps its top-left corner on screen. Windows with a lot in them scroll instead
   of growing past the screen: the Character window (P) shows the class and abilities in one

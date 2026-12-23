@@ -154,10 +154,10 @@ The client lists the POIs within 384 m of the player (again after every 48 m) fo
 
 ## Volume and flags
 
-Buses: `music` (default 0.7), `sfx`, `ui`, `ambient` (1.0), all under the master volume. Client
-flags: `--no-audio`, `--no-music` (zones off), `--volume`, `--music-volume`, `--sfx-volume`,
-`--ui-volume`, `--ambient-volume` (each 0..1). Benchmarks (`--bench`) run without audio. Volumes
-aren't saved between runs yet.
+Buses: `music` (default 0.7), `sfx`, `ui`, `ambient` (1.0), all under the master volume. The player
+sets the master, the music and the effects (the other three buses together) in the Settings window,
+and they are saved ([SETTINGS.md](SETTINGS.md)). Client flags, for one run: `--no-audio`, `--no-music` (zones off), `--volume`, `--music-volume`, `--sfx-volume`,
+`--ui-volume`, `--ambient-volume` (each 0..1). Benchmarks (`--bench`) run without audio.
 
 ## Placeholder content
 

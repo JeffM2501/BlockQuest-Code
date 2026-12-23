@@ -129,8 +129,7 @@ void ClientApp::bindHud()
         { sendAction(net::ActionKind::LootAll); };
         if (ui::Node* c = root->find("loot.auto")) c->onClick = [this, c]
         {
-            m_game.autoLoot = c->checked;
-            saveUiLayout();
+            setOption(Opt::AutoLoot, c->checked ? 1.0f : 0.0f);
         };
     }
 }
@@ -164,7 +163,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
         n.value = frac(s.stamina, s.maxStamina);
         // Exhausted (docs/CLIMBING.md): the bar pulses red until it has recovered.
         const bool tired = s.state & net::kStateExhausted;
-        const bool pulse = std::fmod(now, 0.6) < 0.3;
+        const bool pulse = calm() || std::fmod(now, 0.6) < 0.3;
         n.color = tired ? (pulse ? 0xE05A4AFFu : 0x9A3A30FFu) : 0xC9A227FFu; // hud.json's stamina colour
         n.tooltip = tired ? "Stamina (exhausted: no sprinting or climbing until it recovers)" : "Stamina";
     });
@@ -319,13 +318,13 @@ void ClientApp::updateHud(const FrameView& view, double t)
                     auto it = m_game.reputation.find(gf->id);
                     peaceful = m_content.factions.tierAt(it == m_game.reputation.end() ? 0 : it->second).service;
                 }
-            n.color = peaceful ? 0x9BD38AFF : creature ? 0xFFBE96FF :
-                                                         0xDCF0FFFF;
+            n.color = peaceful ? teamColour(false, 0x9BD38AFF) : creature ? teamColour(true, 0xFFBE96FF) :
+                                                                            0xDCF0FFFF;
         });
         set("target.health", [&](ui::Node& n)
         {
             n.value = static_cast<float>(e.health) / 255.0f;
-            n.color = creature ? 0xC8403AFF : 0x46BE50FF;
+            n.color = creature ? teamColour(true, 0xC8403AFF) : teamColour(false, 0x46BE50FF);
             n.text = std::to_string(static_cast<int>(std::lround(e.health / 2.55))) + "%";
         });
         set("target.cast", [&](ui::Node& n)
@@ -465,7 +464,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
             sn.corner = corner;
             sn.cooldown = cd;
             sn.checked = (slot.kind == BarKind::Item && m_game.armedItem == slot.id) ||
-                (slot.kind == BarKind::Action && slot.id == "attack" && m_game.autoAttack && std::fmod(now, 0.8) < 0.55); // pulses while on
+                (slot.kind == BarKind::Action && slot.id == "attack" && m_game.autoAttack && (calm() || std::fmod(now, 0.8) < 0.55)); // pulses while on
             sn.tooltipLines = name.empty() ? std::function<std::vector<std::string>()>{} : [name, desc]
             {
                 std::vector<std::string> l{name};
@@ -543,7 +542,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
         {
             const net::LootState& loot = *m_game.loot;
             if (ui::Node* title = lr->find("loot.title")) title->text = loot.title.empty() ? "Loot" : loot.title;
-            if (ui::Node* cb = lr->find("loot.auto")) cb->checked = m_game.autoLoot;
+            if (ui::Node* cb = lr->find("loot.auto")) cb->checked = m_settings.on(Opt::AutoLoot);
             if (ui::Node* allBtn = lr->find("loot.all")) allBtn->enabled = loot.gold > 0 || !loot.items.empty();
             if (ui::Node* list = lr->find("loot.items"))
             {

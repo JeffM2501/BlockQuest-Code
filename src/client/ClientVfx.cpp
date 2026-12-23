@@ -55,20 +55,8 @@ u64 cellKey(const glm::vec3& p)
 
 void ClientApp::initVfx()
 {
-    int quality = 3;
-    if (auto q = m_cli.get("particles"))
-    {
-        quality = -1;
-        for (int i = 0; i < 4; ++i)
-            if (*q == kQuality[i].name) quality = i;
-        if (quality < 0)
-        {
-            BQ_LOG_WARN("vfx", "--particles wants off, low, medium or high, not '{}'", *q);
-            quality = 3;
-        }
-    }
     m_vfx = std::make_unique<vfx::ParticleSystem>();
-    setVfxQuality(quality);
+    setVfxQuality(m_settings.index(Opt::Particles));
     reloadVfx(true);
 #if !defined(BQ_SHIPPING)
     m_vfxWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
@@ -631,7 +619,7 @@ void ClientApp::drawVfxDebug()
     ImGui::Text("%zu effect defs; loops: %zu casts, %zu trails, %zu statuses, %zu blocks", m_vfxDefs ? m_vfxDefs->effects.size() : 0,
         m_castFx.size(), m_projectileFx.size(), m_statusFx.size(), m_blockFx.size());
     int q = m_vfxQuality;
-    if (ImGui::Combo("Quality", &q, "Off\0Low\0Medium\0High\0")) setVfxQuality(q);
+    if (ImGui::Combo("Quality", &q, "Off\0Low\0Medium\0High\0")) setOption(Opt::Particles, static_cast<float>(q));
     if (ImGui::Button("Reload effects")) reloadVfx(false);
     static char name[96] = "combat.crit";
     ImGui::SetNextItemWidth(200.0f);

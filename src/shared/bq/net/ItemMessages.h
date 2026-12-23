@@ -195,6 +195,8 @@ enum class ActionKind : u8
     FishStop = 200,      // reel the line in (a cast, a bite or a fish on the line)
     // Stage 15 milestone 11 (v28; docs/ACHIEVEMENTS.md#titles).
     SetTitle = 201,      // strs: a title an achievement of yours gives ("" wears none)
+    // Stage 17 (v36; docs/SETTINGS.md#view-distance).
+    ViewDistance = 202,  // ints: chunk columns to stream around you (the server clamps it, as in the hello)
 };
 const char* nameOf(ActionKind k);
 

@@ -269,6 +269,7 @@ const char* nameOf(ActionKind k)
         case ActionKind::FishReel: return "fish_reel";
         case ActionKind::FishStop: return "fish_stop";
         case ActionKind::SetTitle: return "set_title";
+        case ActionKind::ViewDistance: return "view_distance";
     }
     return "unknown";
 }

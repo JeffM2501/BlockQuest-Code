@@ -203,6 +203,8 @@ public:
     // is logged and keeps the current grade. Returns false only for a bad file.
     bool loadColorGrade(const vfs::Vfs& vfs);
     const ColorGrade& colorGrade() const { return m_grade; }
+    // The player's brightness (1 = as graded): multiplies the grade's gamma.
+    void setBrightness(float b) { m_brightness = b; }
     // Call between ImGui::NewFrame() and ImGui::Render(), after the world markers: the game UI is
     // then drawn at the end of ImGui's background layer, so name tags and target rings stay under
     // the game's windows while ImGui's own windows (dev tools) stay on top.
@@ -289,6 +291,7 @@ private:
     SDL_GPUSampler* m_gradeSampler = nullptr;
     SDL_GPUTexture* m_scene = nullptr;
     ColorGrade m_grade;
+    float m_brightness = 1.0f;
     // Game UI (Stage 6B).
     bool uploadUi(void* cmd, const ui::DrawList& list, const ui::Atlas& atlas);
     void drawUi(void* pass);

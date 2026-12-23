@@ -76,6 +76,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 |---|---|
 | [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md) | Primitive models and keyframe clips: nodes, slots, sockets, sets, easing, events, the Animator, how the game picks and plays clips, the starter set, the editing core |
 | [TOOLS_EDITOR.md](TOOLS_EDITOR.md) | The Editor: layout, every control and flag, files, undo, the Town tab, the self-test |
+| [SETTINGS.md](SETTINGS.md) | The player's settings: every option, `settings.json`, the window, the flags that win over it, how to add one |
 | [GAME_UI.md](GAME_UI.md) | The game UI kit: screens and theme JSON, binding from C++, input, scale, offline screenshots |
 
 ## History

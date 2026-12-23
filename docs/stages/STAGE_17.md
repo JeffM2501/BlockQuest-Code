@@ -97,7 +97,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | # | Milestone | Status |
 |---|---|---|
 | 1 | A clean start: the known test failures and dead links fixed; `run_tests.ps1` passes whole on Windows, and the full suite on Linux | done |
-| 2 | Settings: `settings.json`, the settings window, full screen, everything applied live | planned |
+| 2 | Settings: `settings.json`, the settings window, full screen, everything applied live | done |
 | 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | planned |
 | 4 | Keys: named actions, changing them, texts that show the player's own key | planned |
 | 5 | The start: new characters begin in a town | planned |
@@ -147,6 +147,23 @@ above run again after the port changed), the Editor self-test and `check_docs.py
 window and the flags. A damaged file gives the defaults and keeps the old one beside it.
 - **Tests:** round trip, unknown and out-of-range values, a flag over a saved value, the window drawn
   by `--ui-screenshot`.
+
+Built as planned; [SETTINGS.md](../SETTINGS.md) lists every option. What came out differently, or was
+found on the way:
+- **View distance online (protocol 36).** The server fixed a client's distance when it joined, so the
+  new `ViewDistance` action tells it a changed one. The window offers up to 384 m, the most the server
+  sends; `--view-radius` still goes further offline.
+- **No camera shake.** The game has none, so "Less flashing" covers what there is: the red flash on
+  hits, flickering lamps, pulsing bars and marks.
+- **The camera is remembered:** V and the mouse wheel change the same options as the window.
+- **The UI kit has a slider now**, in the Editor's UI tab too.
+- **Lists scrolled to their end stopped short** by up to 32 pixels (the chat's newest line was cut).
+  The content's height was worked out from a huge scroll offset, and lost its precision. Fixed.
+- **Esc** opens the window when nothing else is open, until milestone 3 puts the game menu there.
+
+Checked: all 605 cases on Windows and on Linux, the Editor self-test, and the client run offline with
+saved, damaged and old files, borderless and in full screen. Not checked by hand: the window used with
+a mouse, the sounds, and the two "press once" keys.
 
 **3. The menu.** The server keeps a character that leaves while fighting for 10 s, still hittable; coming
 back in that time takes it over. A crash or a lost connection gets the same.

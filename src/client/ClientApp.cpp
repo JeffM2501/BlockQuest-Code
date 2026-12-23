@@ -163,6 +163,8 @@ bool ClientApp::init()
         else BQ_LOG_WARN("client", "--only-town: no town type '{}'", *only);
     }
 
+    loadSettings(); // Stage 17: settings.json and the flags that win over it (docs/SETTINGS.md)
+
     // --ui-screenshot DIR: the game UI's screens drawn offline (no window or GPU needed).
     if (m_cli.has("ui-screenshot"))
     {
@@ -183,7 +185,8 @@ bool ClientApp::init()
     }
     m_sdlReady = true;
     const int w = m_cli.getIntOr("width", 1280), h = m_cli.getIntOr("height", 720);
-    m_window = SDL_CreateWindow("BlockQuest", w, h, SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_cli.has("hidden") ? SDL_WINDOW_HIDDEN : 0));
+    m_windowMode = m_settings.index(Opt::WindowMode) == 0 ? 0 : 1; // full screen from the first frame; applyAllSettings does the rest
+    m_window = SDL_CreateWindow("BlockQuest", w, h, (m_windowMode ? SDL_WINDOW_FULLSCREEN : 0) | SDL_WINDOW_RESIZABLE | SDL_WINDOW_HIGH_PIXEL_DENSITY | (m_cli.has("hidden") ? SDL_WINDOW_HIDDEN : 0));
     if (!m_window)
     {
         BQ_LOG_ERROR("client", "SDL_CreateWindow failed: {}", SDL_GetError());
@@ -195,14 +198,11 @@ bool ClientApp::init()
     const bool gpuDebug = m_cli.has("gpu-debug");
 #endif
     m_firstPersonArms = m_cli.has("first-person-arms");
-    m_thirdPerson = !m_cli.has("first-person"); // third person is the default (--third-person still accepted)
     m_bench.observe = m_cli.has("bench-observe");
     m_bench.active = m_cli.has("bench") || m_bench.observe;
-    if (m_bench.active) m_thirdPerson = false; // benchmarks fly a first-person camera
     m_bench.duration = static_cast<float>(std::max(5, m_cli.getIntOr(m_bench.observe ? "bench-observe" : "bench", 60)));
     m_bench.minPlayers = static_cast<u32>(std::max(0, m_cli.getIntOr("bench-min-players", 32)));
-    const bool vsync = !m_bench.active && !m_cli.has("no-vsync") && !m_cli.has("uncapped");
-    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, vsync))
+    if (!m_renderer.init(m_window, m_assets.vfs, m_cli.getOr("gpu-driver", ""), gpuDebug, m_content.blockRegistry, m_settings.on(Opt::Vsync)))
         return false;
     m_renderer.loadColorGrade(m_assets.vfs);
     SDL_SetWindowTitle(m_window, std::format("BlockQuest [{} | {}]", buildFlavor(), m_renderer.driverName()).c_str());
@@ -229,7 +229,7 @@ bool ClientApp::init()
 
     m_jobs = std::make_unique<JobSystem>();
     m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
-    m_world->setViewRadius(std::clamp(m_cli.getIntOr("view-radius", 12), 3, 24));
+    applyAllSettings();
     BQ_LOG_INFO("client", "world: {} worker threads, view radius {} columns", m_jobs->workerCount(), m_world->viewRadius());
 
     const u64 seed = m_cli.has("seed") ? std::stoull(m_cli.getOr("seed", "0")) : m_content.config.worldSeed;
@@ -297,11 +297,11 @@ bool ClientApp::init()
     m_dayAt = m_frameTime;
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
-    if (m_cli.has("hide-overlay")) m_showOverlay = false;
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
     // --stall-demo (offline; with --spawn-town city): every Bazaar stall near you but one rented and
     // stocked with sample goods, and you stand in front of the nearest (screenshots of milestone 8).
     m_stallDemo = m_cli.has("stall-demo");
+    if (m_cli.has("open-settings")) openSettings(m_cli.getOr("open-settings", "")); // --open-settings [TAB]: screenshots
     m_autoWalk = m_cli.has("auto-walk");
     m_autoClimb = m_cli.has("auto-climb");
     // --vfx NAME [--vfx-tint #RRGGBB] [--vfx-radius R]: an effect looping in front of the camera.
@@ -476,7 +476,8 @@ void ClientApp::connect(bool autoCharacter)
     hello.protocolVersion = m_protocolVersion;
     hello.contentHash = m_content.contentHash;
     hello.playerName = m_playerName;
-    hello.streamRadius = static_cast<u8>(m_world->viewRadius());
+    m_streamRadiusTold = m_world->viewRadius();
+    hello.streamRadius = static_cast<u8>(m_streamRadiusTold);
     hello.accountKey = accountKeyFor(m_host, m_port);
     // Stage 16 milestone 2: a Master Server sign-in's token, for servers run with --auth master
     // (it travels only inside the encrypted session). --session-token overrides it (tests).
@@ -791,6 +792,14 @@ bool ClientApp::gameKeysEnabled() const
     return !m_bench.active && !uiWantsText() && !isStartupMenu(m_flow);
 }
 
+bool ClientApp::HeldKey::read(bool now, bool toggles)
+{
+    if (now && !down) on = !on;
+    down = now;
+    if (!toggles) on = now;
+    return on;
+}
+
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
 {
     MoveKeys k;
@@ -806,7 +815,11 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
         m_yaw += 0.12f * dt;
         return k;
     }
-    if (!gameKeysEnabled()) return k;
+    if (!gameKeysEnabled())
+    {
+        m_sprintKey = m_blockKey = {}; // typing ends a sprint or a block pressed on
+        return k;
+    }
     const bool* keys = SDL_GetKeyboardState(nullptr);
     k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
     const float lr = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
@@ -816,8 +829,11 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
     else m_yaw += lr * kTurnRate * dt;                                        // otherwise A/D turn
     k.jump = keys[SDL_SCANCODE_SPACE];
     k.flyDown = keys[SDL_SCANCODE_LCTRL] || m_holdDive;
-    k.sprint = keys[SDL_SCANCODE_LSHIFT];
-    k.block = keys[SDL_SCANCODE_Q];
+    const bool moving = k.fwd != 0.0f || k.side != 0.0f;
+    if (m_wasMoving && !moving) m_sprintKey.on = false; // a sprint pressed on ends with standing still
+    m_wasMoving = moving;
+    k.sprint = m_sprintKey.read(keys[SDL_SCANCODE_LSHIFT], m_settings.on(Opt::ToggleSprint));
+    k.block = m_blockKey.read(keys[SDL_SCANCODE_Q], m_settings.on(Opt::ToggleBlock));
     // The camera swings back behind the character once it moves, unless the left button holds it.
     if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f))
     {
@@ -844,15 +860,21 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         case SDL_EVENT_WINDOW_FOCUS_LOST:
             setMouseLook(false);
+            m_focused = false;
+            applyVolumes();
+            break;
+        case SDL_EVENT_WINDOW_FOCUS_GAINED:
+            m_focused = true;
+            applyVolumes();
             break;
         case SDL_EVENT_MOUSE_MOTION:
             if (m_mouseLook)
             {
-                constexpr float sens = 0.0022f;
+                const float sens = 0.0022f * m_settings.get(Opt::MouseSensitivity), up = m_settings.on(Opt::InvertY) ? -sens : sens;
                 m_lookTravel += std::abs(ev.motion.xrel) + std::abs(ev.motion.yrel);
                 if (m_rmbLook) m_yaw += ev.motion.xrel * sens; // steer: the character turns with the view
                 else m_camYawOffset = std::remainder(m_camYawOffset + ev.motion.xrel * sens, 2.0f * kPi); // orbit
-                m_pitch = std::clamp(m_pitch - ev.motion.yrel * sens, -1.55f, 1.55f);
+                m_pitch = std::clamp(m_pitch - ev.motion.yrel * up, -1.55f, 1.55f);
             }
             break;
         case SDL_EVENT_MOUSE_WHEEL:
@@ -878,6 +900,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                     const float step = std::max(0.5f, m_camDistance * 0.15f); // finer steps up close
                     m_camDistance = std::clamp(m_camDistance - ev.wheel.y * step, kMinDist, kMaxDist);
                 }
+                rememberCamera();
             }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
@@ -927,7 +950,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
-            if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
+            if (ev.key.key == SDLK_ESCAPE && m_showSettings) closeSettings();
+            else if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
             else if (ev.key.key == SDLK_ESCAPE && m_game.loot)
             {
                 m_game.loot.reset();
@@ -956,12 +980,13 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             }
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
+            else if (ev.key.key == SDLK_ESCAPE && !m_bench.active) openSettings(); // nothing left to close (milestone 3: the game menu)
             else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
             else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
             else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
-            else if (ev.key.key == SDLK_F1) m_showOverlay = !m_showOverlay;
+            else if (ev.key.key == SDLK_F1) setOption(Opt::StatsStrip, m_settings.on(Opt::StatsStrip) ? 0.0f : 1.0f);
             else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
-            else if (ev.key.key == SDLK_F2) m_renderer.setVsync(!m_renderer.vsync()); // uncapped FPS for testing
+            else if (ev.key.key == SDLK_F2) setOption(Opt::Vsync, m_renderer.vsync() ? 0.0f : 1.0f); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
@@ -1008,7 +1033,19 @@ void ClientApp::toggleFly()
     }
 }
 
-void ClientApp::toggleCamera() { m_thirdPerson = !m_thirdPerson; } // eases out from the head (m_camZoom)
+void ClientApp::toggleCamera()
+{
+    m_thirdPerson = !m_thirdPerson; // eases out from the head (m_camZoom)
+    rememberCamera();
+}
+
+// The camera moved by its own keys: the settings follow, without rounding what is on the screen.
+void ClientApp::rememberCamera()
+{
+    m_settings.set(Opt::FirstPerson, m_thirdPerson ? 0.0f : 1.0f);
+    m_settings.set(Opt::CameraDistance, m_camDistance);
+    m_saveSettingsAt = m_frameTime + 1.0;
+}
 
 glm::vec3 ClientApp::viewForward() const
 {
@@ -1190,7 +1227,7 @@ std::vector<GpuPointLight> ClientApp::gatherLights(const glm::vec3& eye, float t
         // Deterministic per-light flicker phase from its position.
         const float phase = c.light.position.x * 12.9898f + c.light.position.z * 78.233f;
         const float wobble = 0.5f + 0.5f * std::sin(time * 11.0f + phase) * std::sin(time * 6.7f + phase * 0.37f);
-        const float intensity = L.intensity * (1.0f - L.flicker * 0.45f * wobble);
+        const float intensity = L.intensity * (1.0f - L.flicker * 0.45f * (calm() ? 0.5f : wobble));
         GpuPointLight g{};
         g.posRadius[0] = c.light.position.x;
         g.posRadius[1] = c.light.position.y;
@@ -1284,7 +1321,7 @@ void ClientApp::drawOverlay(float frameMs)
         dl->AddLine({c.x, c.y - 7}, {c.x, c.y + 7}, IM_COL32(255, 255, 255, 200), 2.0f);
     }
     drawDebugWindow(frameMs);
-    if (!m_showOverlay) return;
+    if (!m_settings.on(Opt::StatsStrip)) return;
 
     // F1: a small stats strip in the corner. Everything else is in the F3 Debug window.
     ImGui::SetNextWindowPos({8, 8}, ImGuiCond_Always);
@@ -1324,7 +1361,7 @@ void ClientApp::drawDebugWindow(float frameMs)
     ImGui::SameLine();
     ImGui::Text("max %.1f ms\n16.7 = 60 FPS", maxMs);
     bool uncapped = !m_renderer.vsync();
-    if (ImGui::Checkbox("Uncapped FPS (F2)", &uncapped)) m_renderer.setVsync(!uncapped);
+    if (ImGui::Checkbox("Uncapped FPS (F2)", &uncapped)) setOption(Opt::Vsync, uncapped ? 0.0f : 1.0f);
     ImGui::SameLine();
     ImGui::TextDisabled("present: %s", m_renderer.presentMode());
 
@@ -1516,7 +1553,12 @@ void ClientApp::drawDebugWindow(float frameMs)
     if (ImGui::CollapsingHeader("View"))
     {
         int radius = m_world->viewRadius();
-        if (ImGui::SliderInt("View radius", &radius, 4, 20)) m_world->setViewRadius(radius);
+        if (ImGui::SliderInt("View radius", &radius, 4, 20))
+        {
+            m_settings.hold(Opt::ViewDistance, static_cast<float>(radius)); // further than the settings go, so not saved
+            applyOption(Opt::ViewDistance);
+            m_saveSettingsAt = m_frameTime + 1.0;
+        }
         float hour = static_cast<float>(hourOfDay());
         if (ImGui::SliderFloat("Time of day", &hour, 0.0f, 23.99f, "%.2f h"))
         {
@@ -1538,9 +1580,9 @@ void ClientApp::drawDebugWindow(float frameMs)
         ImGui::SliderFloat("Sun elevation", &m_sunElevation, -0.3f, 1.55f);
         ImGui::SliderFloat("Sun azimuth", &m_sunAzimuth, -kPi, kPi);
         ImGui::EndDisabled();
-        ImGui::SliderFloat("FOV", &m_fov, 50.0f, 100.0f);
+        if (float fov = m_fov; ImGui::SliderFloat("FOV", &fov, 50.0f, 100.0f, "%.0f")) setOption(Opt::Fov, fov);
         ImGui::Checkbox("Wireframe", &m_wireframe);
-        ImGui::Checkbox("Stats strip (F1)", &m_showOverlay);
+        if (bool strip = m_settings.on(Opt::StatsStrip); ImGui::Checkbox("Stats strip (F1)", &strip)) setOption(Opt::StatsStrip, strip ? 1.0f : 0.0f);
         ImGui::Checkbox("Station and light labels", &m_debugLabels);
         ImGui::Checkbox("Creature nav paths (server --debug-paths)", &m_debugNavPaths);
     }
@@ -1759,11 +1801,13 @@ int ClientApp::run()
             m_renderer.captureNextFrame(*screenshot);
             screenshot.reset();
         }
-        if (dt > 0.025f && t > 2.0)
+        const double frameCap = m_settings.choiceValue(Opt::FrameLimit); // 0: none
+        const bool slow = dt > std::max(0.025, frameCap > 0.0 ? 1.5 / frameCap : 0.0) && t > 2.0;
+        if (slow)
             BQ_LOG_DEBUG("perf", "slow frame {:.1f} ms: {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f} | {} {:.1f}", dt * 1000.0f,
                 sectionNames[0], prevSections[0], sectionNames[1], prevSections[1], sectionNames[2], prevSections[2],
                 sectionNames[3], prevSections[3], sectionNames[4], prevSections[4], sectionNames[5], prevSections[5]);
-        if (dt > 0.025f && t > 2.0)
+        if (slow)
             BQ_LOG_DEBUG("perf", "  render phases: upload {:.1f} ms ({} meshes), acquire {:.1f} ms, submit {:.1f} ms",
                 m_renderer.stats().uploadMs, m_renderer.stats().uploadsLastFrame, m_renderer.stats().acquireMs,
                 m_renderer.stats().submitMs);
@@ -1787,6 +1831,7 @@ int ClientApp::run()
             }
         }
         m_frameTime = t;
+        updateSettings(t);
         if (m_startup.lobby && !m_online) pumpLobby(); // Stage 16: the character lobby's answers
         if (m_online) handleNetMessages(t);
         if (m_online) sendTestChat(t);
@@ -1846,7 +1891,7 @@ int ClientApp::run()
             view.highlightBlock = true;
             view.highlightCell = *m_game.hoverLoot;
         }
-        view.highlightColor = glm::vec3(0.6f, 0.46f, 0.15f) * (0.75f + 0.25f * static_cast<float>(std::sin(t * 4.0)));
+        view.highlightColor = glm::vec3(0.6f, 0.46f, 0.15f) * (calm() ? 0.75f : 0.75f + 0.25f * static_cast<float>(std::sin(t * 4.0)));
         if (m_uiReady) m_renderer.drawUiAfterImguiBackground(); // world markers stay under the game UI
         ImGui::Render();
         updateGameUi(view, t);
@@ -1860,6 +1905,9 @@ int ClientApp::run()
             SDL_Delay(16);
         lap(5);
         std::copy(std::begin(sections), std::end(sections), std::begin(prevSections));
+        // The player's frame limit: what is left of this frame's share is slept away.
+        if (frameCap > 0.0)
+            if (const double left = 1.0 / frameCap - Seconds(Clock::now() - now).count(); left > 0.0) SDL_DelayPrecise(static_cast<Uint64>(left * 1e9));
     }
 
     BQ_LOG_INFO("client", "window closed, shutting down");
@@ -1873,6 +1921,7 @@ void ClientApp::shutdown()
     shutdownVfx();
     shutdownAudio();
     saveUiLayout();
+    saveSettings();
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking || s == net::ConnectionState::Lobby)
         m_net.disconnect(net::DisconnectReason::ClientQuit);

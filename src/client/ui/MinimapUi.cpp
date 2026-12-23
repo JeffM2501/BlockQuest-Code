@@ -441,9 +441,10 @@ void ClientApp::drawMinimapMarkers(ui::DrawList& out, const ui::Rect& r)
             if (!trackedKills.empty() && def &&
                 std::find(trackedKills.begin(), trackedKills.end(), def->id) != trackedKills.end())
                 disc(p, 4.4f, 0x5CC8F2D0u);
-            dot(p, 2.2f, 0xE0483CFFu);
+            dot(p, 2.2f, teamColour(true, 0xE0483CFFu));
         }
-        else dot(p, party ? 3.2f : 2.6f, party ? 0x5CDC6CFFu : 0x8CC8FFFFu);
+        else dot(p, party ? 3.2f : 2.6f, party ? teamColour(false, 0x5CDC6CFFu) : m_settings.on(Opt::TeamColours) ? 0xE8E8E8FFu :
+                                                                                                                    0x8CC8FFFFu);
     }
 
     // The player: an arrow pointing where the character faces.

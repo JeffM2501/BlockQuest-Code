@@ -694,7 +694,7 @@ bool Renderer::renderFrame(const FrameView& view, ImDrawData* imgui, const ui::D
         gu.tone[0] = std::exp2(g.exposure);
         gu.tone[1] = g.contrast;
         gu.tone[2] = g.saturation;
-        gu.tone[3] = 1.0f / g.gamma;
+        gu.tone[3] = 1.0f / (g.gamma * m_brightness);
         put(gu.balance, g.whiteBalance, g.curve == ToneCurve::Neutral ? 1.0f : 0.0f);
         put(gu.lift, g.lift, g.vignette);
         put(gu.gain, g.gain, m_height ? static_cast<float>(m_width) / static_cast<float>(m_height) : 1.0f);

@@ -61,7 +61,6 @@ ui::Key mapKey(SDL_Keycode k)
 
 void ClientApp::initGameUi()
 {
-    if (auto s = m_cli.get("ui-scale")) m_uiScaleOverride = std::clamp(std::stof(*s), 0.5f, 3.0f);
     m_ui.getClipboard = []
     {
         char* t = SDL_GetClipboardText();
@@ -91,11 +90,9 @@ void ClientApp::initGameUi()
             for (const auto& [k, v] : windows.items())
                 if (v.is_array() && v.size() == 2) pos[k] = {v[0].get<float>(), v[1].get<float>()};
             m_ui.setWindowPositions(pos);
-            if (m_uiScaleOverride <= 0.0f && j.contains("scale")) m_uiScaleOverride = j["scale"].get<float>();
             m_map.shown = j.value("minimap", true);
             m_map.zoom = j.value("minimap_zoom", 0);
             m_worldMap.zoom = j.value("worldmap_zoom", 1);
-            m_game.autoLoot = j.value("auto_loot", false);
             m_worldMap.pins.clear();
             if (const auto pins = j.value("map_pins", nlohmann::json::object()); pins.contains(m_playerName) && pins[m_playerName].is_array())
                 for (const auto& p : pins[m_playerName])
@@ -117,14 +114,13 @@ void ClientApp::initGameUi()
 
 void ClientApp::saveUiLayout()
 {
-    if (!m_uiReady) return;
+    // Benchmarks, screenshots and test runs with their own --settings leave the player's files alone.
+    if (!m_uiReady || m_settingsFile.empty() || m_cli.has("settings")) return;
     nlohmann::json j;
     for (const auto& [k, v] : m_ui.windowPositions()) j["windows"][k] = {v.x, v.y};
-    if (m_uiScaleOverride > 0.0f) j["scale"] = m_uiScaleOverride;
     j["minimap"] = m_map.shown;
     j["minimap_zoom"] = m_map.zoom;
     j["worldmap_zoom"] = m_worldMap.zoom;
-    j["auto_loot"] = m_game.autoLoot;
     const auto path = layoutFile(m_assets.paths.cacheRoot);
     // World map pins are per character: keep the other characters' pins from the file.
     nlohmann::json pins = nlohmann::json::object();
@@ -236,7 +232,8 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     }
     // Scale with the window height (1080 p = 1.0), in quarter steps, unless the player chose one.
     const float autoScale = std::clamp(std::round(static_cast<float>(h) / 1080.0f * 4.0f) / 4.0f, 1.0f, 2.0f);
-    m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, m_uiScaleOverride > 0.0f ? m_uiScaleOverride : autoScale);
+    const float chosen = m_uiScaleFlag > 0.0f ? m_uiScaleFlag : m_settings.choiceValue(Opt::UiScale);
+    m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, chosen > 0.0f ? chosen : autoScale);
 
     const bool live = m_online;
     for (const char* s : {"hud", "chat", "party"}) m_ui.show(s, live);
@@ -273,6 +270,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
             m_ui.show(s, false);
         updateStartupUi();
     }
+    updateSettingsUi();
     m_ui.layout();
     m_ui.draw(m_uiDraw, t);
 
@@ -308,6 +306,7 @@ void ClientApp::bindGameUi()
     bindConsignUi();
     bindCompanyUi();
     bindStartupUi();
+    bindSettingsUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -546,12 +545,23 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"bazaar_stall", {"bazaar"}},             // and someone else's stall
         {"consign", {"consign"}},                 // milestone 9: the Consigner's goods for sale
         {"consign_mine", {"consign"}},            // and your own left there
+        {"settings_sound", {"settings"}},         // Stage 17 milestone 2: the settings window, a tab each
+        {"settings_display", {"settings"}},
+        {"settings_controls", {"settings"}},
+        {"settings_interface", {"settings"}},     // with the chat in its large letters behind it
+        {"settings_accessibility", {"settings"}}, // with the orange and blue team colours
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
     std::set<std::string> dumped, dumpedShown;
     for (const auto& [name, screens] : shots)
     {
+        m_showSettings = name.starts_with("settings_");
+        if (m_showSettings) m_uiCache.settingsTab = name.substr(9);
+        m_settings = Settings();
+        if (name == "settings_interface") setOption(Opt::ChatText, 2.0f);
+        else applyOption(Opt::ChatText);
+        if (name == "settings_accessibility") setOption(Opt::TeamColours, 1.0f);
         m_game.showInventory = std::find(screens.begin(), screens.end(), "inventory") != screens.end();
         m_game.showCrafting = std::find(screens.begin(), screens.end(), "crafting") != screens.end();
         m_game.showCharacter = std::find(screens.begin(), screens.end(), "character") != screens.end();
@@ -1050,6 +1060,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateConsignUi();
             updateCompanyUi();
             updateTownUi(30.0 + pass);
+            updateSettingsUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);

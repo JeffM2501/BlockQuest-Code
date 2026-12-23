@@ -35,7 +35,7 @@ constexpr Resolution kResolutions[] = {{"1280 x 720", 1280, 720}, {"1600 x 900",
     {"3840 x 2160", 3840, 2160}};
 constexpr float kScales[] = {0.0f, 1.0f, 1.25f, 1.5f, 1.75f, 2.0f};
 
-const char* const kTypes[] = {"panel", "window", "label", "image", "icon", "button", "slot", "bar", "list", "input", "checkbox", "spacer"};
+const char* const kTypes[] = {"panel", "window", "label", "image", "icon", "button", "slot", "bar", "list", "input", "checkbox", "spacer", "slider"};
 const char* const kAnchors[] = {"top_left", "top", "top_right", "left", "center", "right", "bottom_left", "bottom", "bottom_right"};
 constexpr u64 kDragKey = 0xD7A6000000000001ull;
 const std::string kSampleTag = "editor-sample"; // Node::userText of nodes grafted from the sample data
@@ -203,6 +203,7 @@ UiJson newNode(const std::string& type)
     }
     else if (type == "checkbox") n["text"] = "Option";
     else if (type == "spacer") n["fill"] = "w";
+    else if (type == "slider") n["value"] = 0.5;
     return n;
 }
 
@@ -1328,7 +1329,7 @@ void UiTool::drawNodePanel()
                 ImGui::EndPopup();
             }
         }
-        if (type == "bar") f.real("value", "Value", 0, 0.005f, 0, 1);
+        if (type == "bar" || type == "slider") f.real("value", "Value", 0, 0.005f, 0, 1);
         if (type == "checkbox") f.boolean("checked", "Checked", false);
         if (type == "input") f.integer("max_length", "Max bytes", 200, 1, 4000);
         if (type != "panel" && type != "window" && type != "list") f.color("color", type == "bar" ? "Bar colour" : "Colour", "(style's)");

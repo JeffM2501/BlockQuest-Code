@@ -41,7 +41,7 @@ struct Rect
     Rect intersect(const Rect& o) const;
 };
 
-enum class NodeType : u8 { Panel, Window, Label, Image, Icon, Button, Slot, Bar, List, TextInput, Checkbox, Spacer };
+enum class NodeType : u8 { Panel, Window, Label, Image, Icon, Button, Slot, Bar, List, TextInput, Checkbox, Spacer, Slider };
 enum class Stack : u8 { None, Row, Column };
 enum class Align : u8 { Start, Center, End, Stretch };
 
@@ -89,7 +89,7 @@ struct Node
     std::string badge, corner;     // slots: top-right (upgrade "+2") and bottom-right (stack count)
     float cooldown = 0.0f;         // slots: 0..1 of a cooldown sweep still to go
     Color color = 0;               // overrides the style's text / fill colour (0 = style)
-    float value = 0.0f;            // bars 0..1
+    float value = 0.0f;            // bars and sliders 0..1
     bool wrap = false, checked = false, visible = true, enabled = true;
     bool masked = false;           // text inputs: draw '*' per character instead of plaintext
     bool draggable = false;        // windows: drag by the title area
@@ -97,7 +97,8 @@ struct Node
     std::string fontOverride;
     // Behaviour (bound from C++).
     std::function<void()> onClick, onRightClick, onDoubleClick;
-    std::function<void(const std::string&)> onSubmit, onChange; // text inputs
+    std::function<void(const std::string&)> onSubmit, onChange; // text inputs (checkboxes: "1" / "0")
+    std::function<void(float)> onSlide;                         // sliders: while dragged, 0..1
     std::function<void(Node& from)> onDrop;                    // slots: something dragged onto this
     std::function<std::vector<std::string>()> tooltipLines;    // rich tooltips, built on hover
     std::function<void(DrawList&, const Rect&)> onDraw;        // extra drawing over the content (the minimap's markers)
@@ -251,6 +252,7 @@ private:
     Node* hit(Node& n, glm::vec2 p);
     Node* hitAll(glm::vec2 p);
     Screen* screenOf(Node* n);
+    void slideTo(Node& n, float x); // a slider follows the cursor
     Insets paddingOf(const Node& n) const;
     void rebakeFonts();
     bool parseTheme(const std::string& json, const vfs::Vfs* vfs, std::string& err);

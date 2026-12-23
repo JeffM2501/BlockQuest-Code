@@ -267,13 +267,72 @@ TEST_CASE("UI input: clicks, focus and typing, drag and drop, windows, menus of 
     ui.draw(dl, 10.0);
 }
 
+TEST_CASE("UI lists: scrolled to the end with a huge offset, the last row is in view")
+{
+    Ui ui;
+    loadTest(ui, R"({ "name": "test", "root": { "type": "panel", "children": [
+        { "id": "l", "type": "list", "stack": "column", "spacing": 1, "size": [100, 90] } ] } })");
+    Node* l = ui.screen("test")->find("l");
+    for (int i = 0; i < 7; ++i)
+    {
+        auto row = std::make_unique<Node>();
+        row->type = NodeType::Panel;
+        row->size = {80.0f, 22.0f};
+        l->add(std::move(row));
+    }
+    l->scrollY = 1e9f; // as the chat does
+    ui.layout();
+    CHECK(l->contentH == doctest::Approx(7 * 22 + 6));
+    const Rect last = l->children.back()->rect;
+    CHECK(last.y + last.h <= l->rect.y + l->rect.h + 0.5f);
+    CHECK(last.y + last.h > l->rect.y + l->rect.h - 20.0f); // and nothing past it but the padding
+}
+
+TEST_CASE("UI sliders: a click and a drag set them, to both ends and past them")
+{
+    Ui ui;
+    loadTest(ui, R"({ "name": "test", "root": { "type": "panel", "children": [
+        { "id": "vol", "type": "slider", "offset": [50, 50], "size": [200, 20], "value": 0.5 },
+        { "id": "off", "type": "slider", "offset": [50, 100], "size": [200, 20], "enabled": false } ] } })");
+    Node* n = ui.screen("test")->find("vol");
+    CHECK(n->value == 0.5f);
+    float last = -1.0f;
+    int calls = 0;
+    n->onSlide = [&](float v)
+    {
+        last = v;
+        ++calls;
+    };
+    const Rect r = n->rect;
+    const float y = r.y + r.h * 0.5f;
+    ui.mouseMove({r.x + 55.0f, y}); // a quarter of the way, with a 10 px knob
+    CHECK(calls == 0);
+    CHECK(ui.mouseButton(0, true));
+    CHECK(last > 0.2f);
+    CHECK(last < 0.3f);
+    ui.mouseMove({r.x + 900.0f, y + 300.0f}); // off the end and off the slider: still held
+    CHECK(last == 1.0f);
+    ui.mouseMove({r.x - 900.0f, y});
+    CHECK(last == 0.0f);
+    ui.mouseButton(0, false);
+    const int before = calls;
+    ui.mouseMove({r.x + 100.0f, y}); // let go
+    CHECK(calls == before);
+    CHECK(n->value == 0.0f);
+    Node* off = ui.screen("test")->find("off");
+    ui.mouseMove({off->rect.x + 100.0f, off->rect.y + 10.0f});
+    ui.mouseButton(0, true);
+    ui.mouseButton(0, false);
+    CHECK(off->value == 0.0f);
+}
+
 TEST_CASE("UI data: every shipped screen and the theme load; bad data is refused")
 {
     Ui ui;
     std::string err;
     REQUIRE_MESSAGE(ui.load(assets().vfs, &err), err);
     for (const char* s : {"hud", "inventory", "crafting", "character", "class_picker", "actions", "respawn", "dungeon", "chat", "party", "party_invite",
-             "player", "trade", "vendor", "duel", "menu", "minimap"})
+             "player", "trade", "vendor", "duel", "menu", "minimap", "settings"})
         CHECK_MESSAGE(ui.screen(s) != nullptr, s);
     // Every named icon is a glyph the icon font has.
     FontFace* icons = ui.font("icons");

@@ -214,6 +214,7 @@ void ClientApp::updateSocialUi(const FrameView&, double)
                     case net::ChatChannel::Raid: text = "[Raid] " + who + ": " + l.text; break;
                 }
                 auto line = uih::wrapped(text, 402, "small");
+                if (const int size = m_settings.index(Opt::ChatText)) line->fontOverride = size == 1 ? "body" : "large";
                 line->color = channelColor(l.ch);
                 if (l.ch != net::ChatChannel::System && l.from != m_playerName && !l.from.empty())
                     line->onRightClick = [this, from = l.from]

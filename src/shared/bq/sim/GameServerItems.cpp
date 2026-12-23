@@ -631,6 +631,9 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
             return runFishingAction(p, a);
         case net::ActionKind::SetTitle: // Stage 15 (docs/ACHIEVEMENTS.md#titles)
             return setTitle(p, a);
+        case net::ActionKind::ViewDistance: // Stage 17 (docs/SETTINGS.md#view-distance)
+            realmOf(p).streamer->setRadius(p.clientId, a.intAt(0));
+            return {a.requestId, true, {}};
         case net::ActionKind::PartyLootMode: // Stage 15 (docs/SOCIAL.md#loot-modes)
         case net::ActionKind::LootVote:
             return runPartyLootAction(p, a);

@@ -47,11 +47,7 @@ void ClientApp::initAudio()
     }
     m_audio = std::make_unique<audio::AudioEngine>(m_assets.vfs, AudioDevice::kRate);
     m_audio->load();
-    m_audio->setMasterVolume(volumeFlag(m_cli, "volume", 1.0f));
-    m_audio->setBusVolume(audio::Bus::Music, volumeFlag(m_cli, "music-volume", 0.7f));
-    m_audio->setBusVolume(audio::Bus::Sfx, volumeFlag(m_cli, "sfx-volume", 1.0f));
-    m_audio->setBusVolume(audio::Bus::Ui, volumeFlag(m_cli, "ui-volume", 1.0f));
-    m_audio->setBusVolume(audio::Bus::Ambient, volumeFlag(m_cli, "ambient-volume", 1.0f));
+    applyVolumes();
     if (m_cli.has("no-music")) m_audio->setZonesEnabled(false);
     if (!m_audioDevice.open(*m_audio))
     {
@@ -67,6 +63,19 @@ void ClientApp::initAudio()
     m_audioWatch->watchDirectory("assets:/audio", ".ogg");
     m_audioWatch->startBackground();
 #endif
+}
+
+// The player's volumes (docs/SETTINGS.md). Effects is every bus but the music's; --ui-volume and
+// --ambient-volume turn their own bus down further.
+void ClientApp::applyVolumes()
+{
+    if (!m_audio) return;
+    const float effects = m_settings.get(Opt::EffectsVolume);
+    m_audio->setMasterVolume(!m_focused && m_settings.on(Opt::MuteInBackground) ? 0.0f : m_settings.get(Opt::MasterVolume));
+    m_audio->setBusVolume(audio::Bus::Music, m_settings.get(Opt::MusicVolume));
+    m_audio->setBusVolume(audio::Bus::Sfx, effects);
+    m_audio->setBusVolume(audio::Bus::Ui, effects * volumeFlag(m_cli, "ui-volume", 1.0f));
+    m_audio->setBusVolume(audio::Bus::Ambient, effects * volumeFlag(m_cli, "ambient-volume", 1.0f));
 }
 
 void ClientApp::shutdownAudio()

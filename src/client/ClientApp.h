@@ -8,6 +8,7 @@
 #include "bq/core/DayClock.h"
 #include "bq/core/JobSystem.h"
 #include "bq/game/GameContent.h"
+#include "bq/game/Settings.h"
 #include "bq/items/Inventory.h"
 #include "bq/model/AvatarAnim.h"
 #include "bq/model/ModelDraw.h"
@@ -213,6 +214,7 @@ private:
     void pickupTarget();
     void toggleFly();
     void toggleCamera();
+    void rememberCamera();
     void setBarSlot(int slot, BarKind kind, const std::string& id);
     // Stage 4 combat (ClientCombat.cpp).
     bool handleCombatMessage(net::MessageType type, const net::Packet& p);
@@ -285,6 +287,37 @@ private:
     // Stage 6B game UI (GameUi.cpp and ui/*.cpp; docs/GAME_UI.md). The ImGui versions were removed
     // in Stage 7; ImGui is only the F1 stats strip, the F3 Debug window, name tags and the world marks
     // (m_marks: drawn with ImGui's ImDrawList, depth-tested by the renderer).
+    // Stage 17 milestone 2: the player's settings (ClientSettings.cpp, ui/SettingsUi.cpp; docs/SETTINGS.md).
+    void loadSettings();                // settings.json, then the flags that win over it
+    void applyAllSettings();
+    void applyOption(Opt o);
+    void applyVolumes();                // ClientAudio.cpp
+    void applyWindowMode();
+    void setOption(Opt o, float v);     // the player changed it: in force at once, saved soon after
+    void updateSettings(double t);
+    void saveSettings();
+    void openSettings(const std::string& tab = {});
+    void closeSettings();
+    void bindSettingsUi();
+    void updateSettingsUi();
+    u32 teamColour(bool enemy, u32 standard) const; // `standard`, or its colour-blind-safe stand-in
+    bool calm() const { return m_settings.on(Opt::ReduceFlashing); }
+    Settings m_settings;
+    std::filesystem::path m_settingsFile; // empty: nothing is read or saved (benchmarks)
+    double m_saveSettingsAt = 0.0;
+    bool m_settingsUnwritable = false;
+    bool m_showSettings = false;
+    bool m_focused = true;       // our window is in front
+    int m_windowMode = 0;        // what the window is now (Opt::WindowMode)
+    i32 m_streamRadiusTold = 0;  // the view distance the server last heard
+    float m_uiScaleFlag = 0.0f;  // --ui-scale: any scale, until the player picks one
+    struct HeldKey               // a key that can be held or pressed once (block, sprint)
+    {
+        bool down = false, on = false;
+        bool read(bool now, bool toggles);
+    };
+    HeldKey m_sprintKey, m_blockKey;
+    bool m_wasMoving = false;
     void initGameUi();
     void bindGameUi();                          // after every (re)load: hook buttons and lists
     void updateGameUi(const FrameView& view, double t);
@@ -476,7 +509,6 @@ private:
     float m_lookTravel = 0.0f;                        // mouse travel since the left press: small = a click
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
-    bool m_showOverlay = true;    // F1 stats strip
     bool m_showDebug = false;     // F3 Debug window
     bool m_autoWalk = false;      // --auto-walk: walk forward on its own (hitch hunting)
     bool m_autoClimb = false;     // --auto-climb: hold Space and W (climbing screenshots)
@@ -753,7 +785,6 @@ private:
         std::optional<net::LootState> loot;         // v22: loot dialog for a corpse or lootable block
         std::vector<net::GroupLootBox> groupLoot;    // v24 (Stage 15): the party's loot boxes to vote on
         double groupLootAt = 0.0;                   // when they came (their timeLeft counts from here)
-        bool autoLoot = false;                      // v22: saved with the UI layout
         double questOfferAt = 0.0;                 // when it arrived (SDL seconds; for healReadyIn)
         std::string questPick;            // the quest the dialog shows
         bool showQuests = false;          // the quest log (J)
@@ -832,7 +863,6 @@ private:
     bool m_uiReady = false, m_uiTextInput = false;
     std::unique_ptr<vfs::FileWatcher> m_uiWatch;
     double m_nextUiPoll = 0.0;
-    float m_uiScaleOverride = 0.0f;
     struct UiCache
     {
         size_t chatLines = ~size_t(0);
@@ -840,6 +870,7 @@ private:
         float chatOpen = 1.0f;    // 0 collapsed .. 1 open
         double chatTickAt = 0.0;  // when chatOpen last moved
         u32 partyVersion = 0;
+        std::string settingsTab = "sound";
         std::string craftTab = "refine";
         std::map<std::string, float> craftScroll; // list id -> scrollY, kept across selections and crafts
         int craftMaxAvailable = 1;                // max craftable count for the active tab's Max button

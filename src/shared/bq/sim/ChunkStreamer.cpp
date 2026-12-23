@@ -28,6 +28,16 @@ void ChunkStreamer::addClient(u32 clientId, u8 requestedRadius, double now)
 
 void ChunkStreamer::removeClient(u32 clientId) { m_clients.erase(clientId); }
 
+void ChunkStreamer::setRadius(u32 clientId, i32 radius)
+{
+    auto it = m_clients.find(clientId);
+    if (it == m_clients.end()) return;
+    const u8 r = static_cast<u8>(std::clamp<i32>(radius, 2, m_cfg.radiusMax));
+    if (r == it->second.radius) return;
+    it->second.radius = r;
+    it->second.centre = {INT32_MIN, INT32_MIN}; // the next update lists the columns again
+}
+
 u8 ChunkStreamer::radiusFor(u32 clientId) const
 {
     auto it = m_clients.find(clientId);

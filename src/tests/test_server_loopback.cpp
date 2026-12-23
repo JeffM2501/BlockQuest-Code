@@ -93,6 +93,26 @@ TEST_CASE("Loopback: a real GameServer and 16 bots see and replicate each other"
         for (const auto& b : bots)
             if (a != b) CHECK(a->knows(b->entityId()));
 
+    // Stage 17: one player's view distance goes from 4 to 9 columns while it plays; the rest keep theirs.
+    const auto columns = [&](size_t i)
+    { return bots[i]->stats().generateTokens + bots[i]->stats().hashInfos; };
+    const u64 before0 = columns(0), before1 = columns(1);
+    bots[0]->sendAction(net::ActionKind::ViewDistance, {9});
+    for (const double until = secondsSince(start) + 6.0; secondsSince(start) < until && columns(0) < before0 + 180;)
+    {
+        const double now = secondsSince(start);
+        server.service(now, tick);
+        if (now >= nextTick)
+        {
+            server.tick(tick++, now);
+            nextTick += 0.05;
+        }
+        for (auto& b : bots) b->update(now);
+        std::this_thread::sleep_for(std::chrono::milliseconds(2));
+    }
+    CHECK(columns(0) >= before0 + 180); // a circle of 9 holds 253 columns, one of 4 holds 49
+    CHECK(columns(1) < before1 + 100);
+
     for (auto& b : bots) b->stop();
     const auto stopAt = Clock::now();
     while (server.playerCount() > 0 && secondsSince(stopAt) < 3.0)

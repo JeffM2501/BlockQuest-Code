@@ -137,6 +137,43 @@ TEST_CASE("Edited columns are streamed as data; moving away unloads; requests ar
     CHECK(unloaded > 20);
 }
 
+TEST_CASE("A client can ask to see further or less far while it plays")
+{
+    StreamFixture f;
+    StreamConfig cfg;
+    cfg.radiusMax = 5;
+    cfg.auditInterval = 1000.0;
+    ChunkStreamer s(f.world, cfg);
+    s.addClient(1, 2, 0.0);
+    double now = 0.0;
+    auto run = [&]
+    {
+        for (int t = 0; t < 20; ++t) f.tick(s, {16, 40, 16}, now += 0.05);
+    };
+    run();
+    CHECK(s.sentColumns(1) == 13); // the cells of a circle of radius 2
+    s.setRadius(1, 5);
+    run();
+    CHECK(s.sentColumns(1) == 81);
+    s.setRadius(1, 99); // clamped to the server's own most
+    CHECK(s.radiusFor(1) == 5);
+    // Nearer: what is past radius + 2 is unloaded, and nothing nearer is sent twice.
+    f.sent.clear();
+    s.setRadius(1, 2);
+    run();
+    size_t unloaded = 0, tokens = 0;
+    for (const auto& p : f.sent)
+    {
+        if (auto u = net::decodeColumnUnload(p)) unloaded += u->columns.size();
+        else if (auto i = net::decodeColumnInfo(p); i && !i->hasHashes) ++tokens;
+    }
+    CHECK(unloaded > 0);
+    CHECK(tokens == 0);
+    CHECK(s.sentColumns(1) == 81 - unloaded);
+    CHECK(s.sentColumns(1) < 81);
+    s.setRadius(7, 3); // nobody: nothing happens
+}
+
 TEST_CASE("Spot audits send real hashes for columns outside the simulation radius")
 {
     StreamFixture f;

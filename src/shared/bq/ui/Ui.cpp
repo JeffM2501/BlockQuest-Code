@@ -47,7 +47,7 @@ std::optional<NodeType> typeOf(std::string_view s)
 {
     static const std::pair<const char*, NodeType> kTypes[] = {{"panel", NodeType::Panel}, {"window", NodeType::Window}, {"label", NodeType::Label},
         {"image", NodeType::Image}, {"icon", NodeType::Icon}, {"button", NodeType::Button}, {"slot", NodeType::Slot}, {"bar", NodeType::Bar},
-        {"list", NodeType::List}, {"input", NodeType::TextInput}, {"checkbox", NodeType::Checkbox}, {"spacer", NodeType::Spacer}};
+        {"list", NodeType::List}, {"input", NodeType::TextInput}, {"checkbox", NodeType::Checkbox}, {"spacer", NodeType::Spacer}, {"slider", NodeType::Slider}};
     for (const auto& [n, t] : kTypes)
         if (s == n) return t;
     return std::nullopt;
@@ -82,6 +82,7 @@ bool interactive(const Node& n)
         case NodeType::Slot:
         case NodeType::TextInput:
         case NodeType::Checkbox:
+        case NodeType::Slider:
         case NodeType::Window:
         case NodeType::List: return true;
         default: return n.onClick || n.onRightClick || !n.tooltip.empty() || n.tooltipLines;
@@ -163,7 +164,7 @@ std::unique_ptr<Node> nodeFrom(const json& j, std::string& err)
 
 const char* typeName(NodeType t)
 {
-    static const char* const kNames[] = {"panel", "window", "label", "image", "icon", "button", "slot", "bar", "list", "input", "checkbox", "spacer"};
+    static const char* const kNames[] = {"panel", "window", "label", "image", "icon", "button", "slot", "bar", "list", "input", "checkbox", "spacer", "slider"};
     return kNames[static_cast<int>(t)];
 }
 
@@ -758,6 +759,7 @@ void Ui::measureNode(Node& n)
         case NodeType::Slot: content = {40.0f - pad.l - pad.r, 40.0f - pad.t - pad.b}; break;
         case NodeType::TextInput: content = {160.0f, measure(fontName, "Ag").y}; break;
         case NodeType::Bar: content = {100.0f, 12.0f}; break;
+        case NodeType::Slider: content = {160.0f, 20.0f}; break;
         default: break;
     }
     if (n.stack != Stack::None || n.type == NodeType::Panel || n.type == NodeType::Window || n.type == NodeType::List || n.type == NodeType::Slot)
@@ -840,7 +842,7 @@ void Ui::arrange(Node& n, const Rect& r)
         if (kids.size() > 1) fixed += n.spacing * static_cast<float>(kids.size() - 1);
         const float share = fills > 0 && !n.scroll ? std::max(0.0f, mainSpace - fixed) / static_cast<float>(fills) : 0.0f;
         float cursor = row ? inner.x : inner.y - (n.scroll ? n.scrollY : 0.0f);
-        const float start = cursor;
+        float used = 0.0f; // not cursor - start: "scroll to the end" is a huge scrollY, where floats are 64 apart
         for (Node* c : kids)
         {
             const bool fillMain = row ? c->fillW : c->fillH;
@@ -854,8 +856,9 @@ void Ui::arrange(Node& n, const Rect& r)
             const Rect cr = row ? Rect{cursor + c->offset.x, crossAt + c->offset.y, main, cross} : Rect{crossAt + c->offset.x, cursor + c->offset.y, cross, main};
             arrange(*c, cr);
             cursor += main + n.spacing;
+            used += main + n.spacing;
         }
-        n.contentH = row ? inner.h : cursor - start - (kids.empty() ? 0.0f : n.spacing);
+        n.contentH = row ? inner.h : used - (kids.empty() ? 0.0f : n.spacing);
     }
     if (n.scroll)
     {
@@ -951,6 +954,11 @@ bool Ui::mouseMove(glm::vec2 physical)
         m_moving->offset += delta;
         return true;
     }
+    if (m_pressed && m_pressed->type == NodeType::Slider)
+    {
+        slideTo(*m_pressed, p.x);
+        return true;
+    }
     if (m_pressed && m_pressed->type == NodeType::Slot && !m_dragActive && glm::length(p - m_pressAt) > kDragStart)
     {
         m_dragActive = true;
@@ -963,6 +971,18 @@ bool Ui::mouseMove(glm::vec2 physical)
         m_hoverSince = m_now;
     }
     return h != nullptr || m_pressed != nullptr;
+}
+
+// The knob is as wide as it is on screen (kKnob), so the ends are reached with it fully inside.
+constexpr float kKnob = 10.0f;
+
+void Ui::slideTo(Node& n, float x)
+{
+    const Rect in = n.rect.inset(paddingOf(n));
+    const float v = std::clamp((x - in.x - kKnob * 0.5f) / std::max(1.0f, in.w - kKnob), 0.0f, 1.0f);
+    if (v == n.value) return;
+    n.value = v;
+    if (n.onSlide) n.onSlide(v);
 }
 
 bool Ui::mouseButton(int button, bool down)
@@ -986,6 +1006,7 @@ bool Ui::mouseButton(int button, bool down)
         if (h)
         {
             if (Screen* s = screenOf(h)) s->order = (s->order / 1000) * 1000 + m_nextOrder++;
+            if (h->type == NodeType::Slider && h->enabled) slideTo(*h, m_mouse.x);
             // Dragging a window by its title strip (or any non-interactive part of it).
             Node* win = h;
             while (win && win->type != NodeType::Window) win = win->parent;
@@ -1296,6 +1317,19 @@ void Ui::drawNode(DrawList& out, Node& n, const Rect& clip, double time)
                 drawText(out, fontName, at + glm::vec2(1.0f, 1.0f), n.text, 0x000000C0, Align::Center);
                 drawText(out, fontName, at, n.text, st.text, Align::Center);
             }
+            break;
+        }
+        case NodeType::Slider:
+        {
+            const float v = std::clamp(n.value, 0.0f, 1.0f);
+            const float mid = inner.y + inner.h * 0.5f, x = inner.x + v * (inner.w - kKnob);
+            const Color gold = n.color ? n.color : color("gold", 0xD4AF37FF);
+            const Rect track{inner.x, mid - 5.0f, inner.w, 10.0f};
+            if (image("bar_back")) drawFrame(out, "bar_back", track, 0xFFFFFFFF);
+            else drawRect(out, track, 0x00000080);
+            drawRect(out, {inner.x + 2.0f, mid - 2.0f, x - inner.x, 4.0f}, (gold & 0xFFFFFF00u) | (n.enabled ? 0xB0u : 0x50u));
+            drawRect(out, {x, mid - 9.0f, kKnob, 18.0f}, 0x1A1510FF);
+            drawRect(out, {x + 1.0f, mid - 8.0f, kKnob - 2.0f, 16.0f}, !n.enabled ? 0x6A6050FF : (hovered || &n == m_pressed) ? 0xF2D27AFF : gold);
             break;
         }
         case NodeType::Image:

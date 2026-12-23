@@ -59,6 +59,8 @@ public:
     size_t notifyEdit(ColumnCoord col, const net::Packet& blockUpdate, const SendFn& send);
 
     u8 radiusFor(u32 clientId) const;
+    // The client wants to see further or less far (Stage 17): columns come or go from the next update.
+    void setRadius(u32 clientId, i32 radius);
     size_t sentColumns(u32 clientId) const;
     const StreamStats& stats() const { return m_stats; }
 

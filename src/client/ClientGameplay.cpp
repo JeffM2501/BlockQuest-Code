@@ -307,7 +307,7 @@ void ClientApp::onGameplayKeyUp(int key)
 void ClientApp::interact(bool hold)
 {
     const bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
-    const i32 autoFlag = (m_game.autoLoot && !alt) ? 1 : 0;
+    const i32 autoFlag = (m_settings.on(Opt::AutoLoot) && !alt) ? 1 : 0;
     if (m_game.hoverMob)
         if (const auto it = m_remotes.entities().find(m_game.hoverMob);
             it != m_remotes.entities().end() && (it->second.state & net::kStateDead) && (it->second.current.flags & net::kEntityLootable))
@@ -356,7 +356,7 @@ void ClientApp::onGameplayMouse(int button)
     // click on an enemy selects it and starts Auto Attack; on a dead lootable mob it loots;
     // on townsfolk it talks. Clicking a lootable chest loots it (Alt+click forces the loot dialog).
     const bool alt = (SDL_GetModState() & SDL_KMOD_ALT) != 0;
-    const i32 autoFlag = (m_game.autoLoot && !alt) ? 1 : 0;
+    const i32 autoFlag = (m_settings.on(Opt::AutoLoot) && !alt) ? 1 : 0;
     if (button == SDL_BUTTON_RIGHT)
     {
         if (m_game.softTarget)

@@ -147,10 +147,10 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                     f.drift = static_cast<float>((ev.target * 37 + static_cast<u32>(now * 10.0)) % 9) * 0.1f - 0.4f;
                     const int amount = static_cast<int>(std::lround(ev.amount));
                     f.text = std::string(kindVerb(k)) + (k == HitKind::Dodged || k == HitKind::Immune || k == HitKind::Absorbed ? "" : (heal ? "+" : "") + std::to_string(amount)) + (crit ? "!" : "");
-                    f.color = heal ? 0x70F070FF : toMe ? 0xFF5A4AFF :
-                        crit                           ? 0xFFD040FF :
-                                                         0xFFFFFFFF;
-                    m_game.floats.push_back(f);
+                    f.color = heal ? teamColour(false, 0x70F070FF) : toMe ? teamColour(true, 0xFF5A4AFF) :
+                        crit                                              ? 0xFFD040FF :
+                                                                            0xFFFFFFFF;
+                    if (m_settings.on(Opt::DamageNumbers)) m_game.floats.push_back(f);
                     // Your own fight's sounds (2D, like the numbers: they're about you).
                     if (heal) sfx("combat.heal");
                     else if (k == HitKind::Dodged || k == HitKind::Immune || k == HitKind::Absorbed) sfx("combat.miss");
@@ -479,7 +479,7 @@ void ClientApp::drawCombatHud(const FrameView& view)
     };
     for (const auto& [id, e] : m_remotes.entities())
         if (e.kind == net::EntityKind::Creature && (e.state & net::kStateWindup))
-            if (const CreatureDef* d = cdb.creatureByHash(e.archetype)) ring(e.current.position, static_cast<float>(d->attackRange), IM_COL32(255, 70, 40, 220), 3.0f);
+            if (const CreatureDef* d = cdb.creatureByHash(e.archetype)) ring(e.current.position, static_cast<float>(d->attackRange), rgba(teamColour(true, 0xFF4628FF), 1.0f, 220), 3.0f);
     std::erase_if(m_game.telegraphs, [&](const auto& t)
     {
         return now > t.until;
@@ -507,12 +507,11 @@ void ClientApp::drawCombatHud(const FrameView& view)
         const auto& e = it->second;
         const bool enemy = e.kind == net::EntityKind::Creature;
         const bool dead = e.state & net::kStateDead;
-        const float pulse = 0.5f + 0.5f * static_cast<float>(std::sin(now * 5.0));
-        const ImU32 col = dead ? IM_COL32(150, 150, 150, 200) : enemy ? IM_COL32(255, 60, 50, 235) :
-                                                                        IM_COL32(80, 230, 110, 235);
+        const float pulse = calm() ? 0.5f : 0.5f + 0.5f * static_cast<float>(std::sin(now * 5.0));
+        const ImU32 col = dead ? IM_COL32(150, 150, 150, 200) : rgba(enemy ? teamColour(true, 0xFF3C32FF) : teamColour(false, 0x50E66EFF), 1.0f, 235);
         const float r = footprint(e);
         ring(e.current.position, r, col, 3.5f);
-        ring(e.current.position, r + 0.12f + 0.12f * pulse, enemy ? IM_COL32(255, 120, 90, static_cast<int>(90 + 110 * pulse)) : IM_COL32(140, 255, 160, static_cast<int>(90 + 110 * pulse)), 2.0f);
+        ring(e.current.position, r + 0.12f + 0.12f * pulse, rgba(enemy ? teamColour(true, 0xFF785AFF) : teamColour(false, 0x8CFFA0FF), 1.0f, static_cast<u8>(90 + 110 * pulse)), 2.0f);
         if (auto p0 = WorldMarks::project(view.viewProj, view.cameraPos, headTop(e) + glm::vec3(0.0f, 0.35f, 0.0f), ds, 0.5f))
         {
             // Above the nameplate (which sits at this point, with a health bar under the name).

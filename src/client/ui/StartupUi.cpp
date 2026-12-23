@@ -869,6 +869,8 @@ void ClientApp::bindStartupUi()
         }
         if (ui::Node* b = r->find("login.submit"))
             b->onClick = [this] { submitStartupLogin(); };
+        if (ui::Node* b = r->find("login.settings"))
+            b->onClick = [this] { openSettings(); };
         if (ui::Node* b = r->find("login.quit"))
             b->onClick = [this] { m_quitRequested = true; };
     }
@@ -883,6 +885,8 @@ void ClientApp::bindStartupUi()
                 forgetSession();
                 m_flow = AppFlow::Login;
             };
+        if (ui::Node* b = r->find("servers.settings"))
+            b->onClick = [this] { openSettings(); };
         if (ui::Node* b = r->find("servers.back"))
             b->onClick = [this] { m_flow = AppFlow::Login; };
         if (ui::Node* b = r->find("servers.refresh"))
@@ -950,6 +954,8 @@ void ClientApp::bindStartupUi()
                 m_startup.creating = false;
                 m_flow = AppFlow::ServerSelect;
             };
+        if (ui::Node* b = r->find("chars.settings"))
+            b->onClick = [this] { openSettings(); };
         if (ui::Node* b = r->find("chars.quit"))
             b->onClick = [this] { m_quitRequested = true; };
         if (ui::Node* b = r->find("chars.create"))

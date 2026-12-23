@@ -565,9 +565,11 @@ void ClientApp::runChatLine(const std::string& raw)
     }
     else if (cmd == "logout") // Stage 16: back to Select Character (endOnlineSession)
         m_net.disconnect(net::DisconnectReason::ClientQuit);
+    else if (cmd == "settings" || cmd == "options") // Stage 17
+        openSettings();
     else if (cmd == "help" || cmd == "?")
     {
-        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.   /logout: back to your characters",
+        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.   /logout: back to your characters   /settings",
                  "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
                  "/invite name   /leave   /partykick name (or /kick)   /promote name   /join name (into their dungeon)",
                  "/rinvite name (their party joins your raid)   /raidleave   /raidpromote name   /raidassist name [off]   /ra raid chat",
