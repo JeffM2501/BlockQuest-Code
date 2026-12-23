@@ -24,6 +24,7 @@ bool ServerHost::start(const ServerHostConfig& config)
 {
     if (!m_lib.ok()) return false;
     m_config = config;
+    m_connects = RateWindow(config.connectsPerMinute, 60.0);
     if (config.identity) m_identity = *config.identity;
     else if (!crypto::generateIdentity(m_identity))
     {
@@ -81,10 +82,7 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
         {
             case ENET_EVENT_TYPE_CONNECT:
             {
-                char ip[64] = "?";
-                enet_address_get_host_ip(&ev.peer->address, ip, sizeof(ip));
-                BQ_LOG_INFO("net", "peer connected from {}:{}", ip, ev.peer->address.port);
-                m_clients[ev.peer] = ConnectedClient{.connectedAt = m_now, .address = ip};
+                accept(ev.peer);
                 break;
             }
             case ENET_EVENT_TYPE_RECEIVE:
@@ -108,6 +106,42 @@ void ServerHost::service(double nowSeconds, u64 serverTick, u32 timeoutMs)
     for (const auto& [peer, c] : m_clients)
         if (!c.active && !c.rejected && !c.held && m_now - c.connectedAt > m_config.helloTimeoutSeconds) stale.push_back(peer);
     for (ENetPeer* peer : stale) reject(peer, DisconnectReason::Timeout, "handshake timeout");
+}
+
+// A new peer, unless its address has too many or comes too often (Stage 16 milestone 11).
+void ServerHost::accept(ENetPeer* peer)
+{
+    char ip[64] = "?";
+    enet_address_get_host_ip(&peer->address, ip, sizeof(ip));
+    const std::string address = ip;
+    if (!isLoopback(address) || m_config.limitLoopback)
+    {
+        size_t open = 0, leaving = 0;
+        for (const auto& [_, c] : m_clients)
+            if (c.address == address) ++(c.rejected ? leaving : open);
+        const bool tooMany = m_config.maxPerAddress > 0 && open >= m_config.maxPerAddress;
+        if (tooMany || m_connects.full(address, m_now))
+        {
+            const bool log = !m_limitLogged.full(address, m_now);
+            if (log)
+            {
+                m_limitLogged.add(address, m_now);
+                BQ_LOG_WARN("net", "limit: {} {}", address, tooMany ? std::format("already has {} connections", open) : std::format("connected more than {} times in a minute", m_config.connectsPerMinute));
+            }
+            if (leaving >= 8) // it doesn't go when told: free the slot without a word
+            {
+                enet_peer_reset(peer);
+                return;
+            }
+            m_clients[peer] = ConnectedClient{.connectedAt = m_now, .address = address};
+            reject(peer, DisconnectReason::TooManyRequests,
+                tooMany ? "Too many connections from your address. Close one, then try again." : "You're connecting too often. Wait a minute, then try again.", false);
+            return;
+        }
+        m_connects.add(address, m_now);
+    }
+    BQ_LOG_INFO("net", "peer connected from {}:{}", address, peer->address.port);
+    m_clients[peer] = ConnectedClient{.connectedAt = m_now, .address = address};
 }
 
 bool ServerHost::sendTo(ENetPeer* peer, Channel channel, std::span<const u8> data, bool reliable)
@@ -359,9 +393,9 @@ void ServerHost::flush()
     if (m_host) enet_host_flush(m_host);
 }
 
-void ServerHost::reject(ENetPeer* peer, DisconnectReason reason, std::string message)
+void ServerHost::reject(ENetPeer* peer, DisconnectReason reason, std::string message, bool log)
 {
-    BQ_LOG_WARN("net", "rejecting peer: {} ({})", nameOf(reason), message);
+    if (log) BQ_LOG_WARN("net", "rejecting peer: {} ({})", nameOf(reason), message);
     sendTo(peer, Channel::Control, encode(ServerReject{reason, std::move(message)}), true);
     enet_peer_disconnect_later(peer, static_cast<enet_uint32>(reason));
     // Removed from m_clients when ENet reports the DISCONNECT.
@@ -384,7 +418,7 @@ void ServerHost::dropClient(ENetPeer* peer, DisconnectReason reason)
     }
     else
     {
-        BQ_LOG_INFO("net", "peer disconnected before handshake: {}", nameOf(reason));
+        if (reason != DisconnectReason::TooManyRequests) BQ_LOG_INFO("net", "peer disconnected before handshake: {}", nameOf(reason));
     }
 }
 

@@ -140,6 +140,10 @@ bool ServerApp::init()
         gc.host.identity = id;
     }
     gc.maxCharacters = static_cast<u32>(std::clamp(m_cli.getIntOr("max-characters", 4), 1, 32));
+    // Stage 16 milestone 11: per address (0 = no limit).
+    gc.host.maxPerAddress = static_cast<u32>(std::max(0, m_cli.getIntOr("max-per-address", 4)));
+    gc.host.connectsPerMinute = static_cast<u32>(std::max(0, m_cli.getIntOr("connects-per-minute", 10)));
+    gc.host.limitLoopback = m_cli.has("limit-loopback");
     gc.auditDays = std::clamp(m_cli.getIntOr("audit-days", 90), 1, 3650); // Stage 16 milestone 9
     BQ_LOG_INFO("server", "saving to {}", gc.dataDir.empty() ? std::string("nowhere (--no-save)") : gc.dataDir.generic_string());
     BQ_LOG_INFO("server", "max characters per player: {}", gc.maxCharacters);

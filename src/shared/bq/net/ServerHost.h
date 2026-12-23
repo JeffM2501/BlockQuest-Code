@@ -2,6 +2,7 @@
 // Server side of the ENet session layer: accepts peers, runs the handshake, tracks clients.
 // Lives in Shared (no SDL) so the dedicated Server and the loopback tests use the same code.
 #include "bq/core/Types.h"
+#include "bq/net/AddressLimits.h"
 #include "bq/net/Crypto.h"
 #include "bq/net/NetLibrary.h"
 #include "bq/net/Protocol.h"
@@ -33,6 +34,11 @@ struct ServerHostConfig
     // Stage 16 (ADR-0031): the key the server signs every key exchange with. Unset: a new one
     // for this run (tests; servers that save load theirs from the data folder).
     std::optional<crypto::IdentityKey> identity;
+    // Stage 16 milestone 11, per address (0 = no limit). This machine's own (127.0.0.1) only counts
+    // with limitLoopback: behind a tunnel or proxy every player has it.
+    u32 maxPerAddress = 4;
+    u32 connectsPerMinute = 10;
+    bool limitLoopback = false;
 };
 
 struct ConnectedClient
@@ -129,7 +135,8 @@ private:
     void finishHandshake(_ENetPeer* peer, ConnectedClient& client, u64 serverTick);
     // Sends on `peer`, sealed once its key exchange is done.
     bool sendTo(_ENetPeer* peer, Channel channel, std::span<const u8> data, bool reliable);
-    void reject(_ENetPeer* peer, DisconnectReason reason, std::string message);
+    void accept(_ENetPeer* peer);
+    void reject(_ENetPeer* peer, DisconnectReason reason, std::string message, bool log = true);
     void dropClient(_ENetPeer* peer, DisconnectReason reason);
 
     NetLibrary m_lib;
@@ -145,6 +152,8 @@ private:
     u32 m_lastSent = 0, m_lastReceived = 0, m_lastDgSent = 0, m_lastDgReceived = 0;
     u32 m_nextClientId = 1;
     double m_now = 0.0;
+    RateWindow m_connects;
+    RateWindow m_limitLogged{1, 60.0}; // a limit hit is logged once a minute per address
 };
 
 } // namespace bq::net

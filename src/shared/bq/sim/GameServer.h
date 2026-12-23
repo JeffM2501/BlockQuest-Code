@@ -150,6 +150,10 @@ struct GameServerConfig
     double loginTimeoutSeconds = 10.0;
     // Stage 16 milestone 8: bans by address cover 127.0.0.1 too (tests; every local client shares it).
     bool banLoopback = false;
+    // Milestone 11 (docs/MODERATION.md#limits): 0 = no limit.
+    u32 actionsPerSecond = 30;
+    u32 badLogins = 5;                 // refused sign-ins from an address within loginBlockSeconds...
+    double loginBlockSeconds = 300.0;  // ...that shut it out for as long
     int auditDays = 90; // milestone 9: how long the audit log is kept
 };
 
@@ -719,6 +723,7 @@ private:
     {
         u64 request = 0; // MasterClient request id; 0 = refused before asking (no token, no service)
         double since = 0.0;
+        bool blocked = false; // milestone 11: its address failed too often
     };
     struct LoginIdentity
     {
@@ -772,6 +777,22 @@ private:
     void moveTo(Player& who, const Player& where);
     std::vector<std::string> inspectLines(const std::string& account);
     std::pair<size_t, size_t> loadScripts(); // (loaded, failed)
+    // Milestone 11 (GameServerLimits.cpp).
+    struct ActionBudget
+    {
+        double tokens = -1.0, at = 0.0; // < 0: full
+        double loggedAt = -1.0;
+        u32 dropped = 0; // since loggedAt
+    };
+    std::unordered_map<u32, ActionBudget> m_actionBudgets; // by client id
+    net::RateWindow m_badLogins;
+    std::unordered_map<std::string, double> m_loginBlocks; // address -> until
+    NameRules m_names; // the content's, and this server's own list
+    bool actionAllowance(u32 clientId, net::MessageType type, std::span<const u8> data); // false: dropped and answered
+    bool loginBlocked(const std::string& address);
+    void loginFailed(const std::string& address);
+    void loadNameRules();
+    std::optional<std::string> newNameProblem(const std::string& name) const; // a name nobody has yet
     // Milestone 10 (GameServerConsole.cpp): the server's console, and shutdowns.
     double m_stopAt = -1.0;  // m_now to stop at; < 0: none planned
     double m_stopTold = 0.0; // the seconds left the players last heard

@@ -224,6 +224,15 @@ TEST_CASE("Lobby: create characters, refuse bad or taken names, and enter the wo
         CHECK_MESSAGE(!r.ok, bad);
         CHECK(r.reason == net::DisconnectReason::BadMessage);
     }
+    // Milestone 11: 3-16 characters, nobody's staff or NPC, and no blocked word.
+    CHECK(rig.ask(alice, net::encode(net::CharacterCreate{"Mi"})).reason == net::DisconnectReason::BadMessage);
+    CHECK(rig.ask(alice, net::encode(net::CharacterCreate{"Mira the Seventeen"})).reason == net::DisconnectReason::BadMessage);
+    for (const char* kept : {"GM Mira", "Admin", "Banker", "Mira Sh1t"})
+    {
+        const auto r = rig.ask(alice, net::encode(net::CharacterCreate{kept}));
+        CHECK_MESSAGE(!r.ok, kept);
+        CHECK_MESSAGE(r.reason == net::DisconnectReason::NameTaken, kept);
+    }
     auto r = rig.ask(alice, net::encode(net::CharacterCreate{"Mira"}));
     REQUIRE(r.ok);
     CHECK(alice.has("Mira"));

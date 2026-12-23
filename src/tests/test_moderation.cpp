@@ -17,6 +17,7 @@
 #include <glm/geometric.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <functional>
 #include <memory>
 #include <thread>
@@ -511,4 +512,51 @@ TEST_CASE("Console: a shutdown counts down to the players, can be called off, an
     CHECK(run("shutdown cancel").ok);
     CHECK(run("shutdown now").ok);
     CHECK(rig.server->shutdownDue());
+}
+
+TEST_CASE("Limits: a flood of actions is held to 30 a second, answered, and does no lasting harm (milestone 11)")
+{
+    Rig rig;
+    auto& flood = rig.join("Flood");
+    auto& calm = rig.join("Calm");
+    rig.settle(0.5);
+    std::vector<u32> ids;
+    for (int i = 0; i < 100; ++i) ids.push_back(flood.sendAction(net::ActionKind::TradeCancel)); // fails: not trading
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return flood.result(ids.back()).has_value(); }));
+    size_t slowed = 0;
+    for (const u32 id : ids)
+    {
+        REQUIRE(flood.result(id));
+        slowed += flood.result(id)->message == sim::GameServer::kSlowDown ? 1 : 0;
+    }
+    CHECK(slowed >= 25); // 60 at once, and 30 a second after
+    CHECK(slowed <= 40);
+    CHECK(flood.connected());
+    // Nobody else is slowed, and the flood is over in a moment.
+    const u32 other = calm.sendAction(net::ActionKind::TradeCancel);
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return calm.result(other).has_value(); }));
+    CHECK(calm.result(other)->message != sim::GameServer::kSlowDown);
+    rig.settle(0.5);
+    const u32 later = flood.sendAction(net::ActionKind::TradeCancel);
+    REQUIRE(rig.pumpUntil(5.0, [&]
+    { return flood.result(later).has_value(); }));
+    CHECK(flood.result(later)->message != sim::GameServer::kSlowDown);
+}
+
+TEST_CASE("Limits: a key file can't take a kept name either, and a server blocks its own words (milestone 11)")
+{
+    Rig rig;
+    rig.join("Fenwick");
+    CHECK(rig.refused("Admin").reason == net::DisconnectReason::NameTaken);
+    CHECK(rig.refused("Banker").reason == net::DisconnectReason::NameTaken);
+    rig.stopServer();
+    {
+        std::ofstream f(rig.dir / "blocked_names.txt");
+        f << "# ours\nfenwick\n";
+    }
+    rig.startServer();
+    CHECK(rig.refused("Old Fenwick").reason == net::DisconnectReason::NameTaken);
+    rig.join("Fenwick"); // whoever has a name keeps it
 }

@@ -58,7 +58,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md) | The class tree, progression, how a cast is validated and resolved |
 | [AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md) | The nav grid and A*, the creature brain, roles, creature hooks, spawn tables, world encounters |
 | [DUNGEONS.md](DUNGEONS.md) | Realms, portals and groups, room stamps, layouts, the boss encounter |
-| [MODERATION.md](MODERATION.md) | Roles, moderators' commands, mutes, bans, the audit log and the server console |
+| [MODERATION.md](MODERATION.md) | Roles, moderators' commands, mutes, bans, the audit log, the server console, limits and names |
 | [SOCIAL.md](SOCIAL.md) | Chat, parties, gold, trades, merchants, duels and the hostility rule |
 | [WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md) | Bind points, recall, exploration, the world map window and caravans (Stage 10) |
 | [SKILLS.md](SKILLS.md) | Gathering and crafting skills (Stage 10): skills.json, the XP curve, where XP comes from |

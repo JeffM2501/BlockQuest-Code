@@ -156,7 +156,7 @@ nobody is in the world until it selects a character.
 | Client sends | Server |
 |---|---|
 | (signed in) | `CharacterList`: the player's characters in the order made, with class, level and appearance (v32: the look and the gear worn, as an `EntityAppearance` with id 1), and `--max-characters` |
-| `CharacterCreate` | a name of 2-24 letters, digits, spaces, `-` or `_`, starting with a letter. Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. v32: a starter class (another id is `BadMessage`) and a look, tidied to what players may choose. Then the new list |
+| `CharacterCreate` | a name of 3-16 letters, digits, spaces, `-` or `_`, starting with a letter, and not a kept or blocked one ([MODERATION.md](MODERATION.md#names)). Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. v32: a starter class (another id is `BadMessage`) and a look, tidied to what players may choose. Then the new list |
 | `CharacterClaim` (v33) | [a key file's character](#claiming-a-key-files-character) becomes the player's |
 | `CharacterDelete` | the player's own, not in the world. Refused while it's in a company or a party, has market listings, rents a Bazaar stall, or has mail holding gold or items: the player settles those first. Its name is free at once |
 | `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`): the welcome follows and it enters the world |

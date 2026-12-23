@@ -174,6 +174,8 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
         if (p.account == key) return net::ServerHost::Refusal{net::DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
     if (auto banned = banRefusal("c:" + key, c.address)) return banned; // Stage 16: after the key, before a new name is taken
     if (claimed) return std::nullopt;
+    if (it == m_accounts.end()) // Stage 16 milestone 11
+        if (const auto why = newNameProblem(c.name)) return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, *why};
     // A new name, or an unclaimed (imported) one: the first key claims it.
     std::array<u8, 16> saltBytes{};
     if (!secureRandomBytes(saltBytes))

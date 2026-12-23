@@ -27,6 +27,7 @@ const char* nameOf(DisconnectReason r)
         case DisconnectReason::CharacterLimit: return "CharacterLimit";
         case DisconnectReason::Kicked: return "Kicked";
         case DisconnectReason::Banned: return "Banned";
+        case DisconnectReason::TooManyRequests: return "TooManyRequests";
     }
     return "Unknown";
 }

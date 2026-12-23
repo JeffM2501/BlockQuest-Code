@@ -24,7 +24,9 @@ constexpr double kLobbyIdleSeconds = 15.0 * 60.0; // a player idle this long in 
 constexpr int kKeepDeletedFromLevel = 10;          // deleted characters this level or more are kept...
 constexpr i64 kKeepDeletedDays = 30;               // ...this long, for an admin to restore
 
-// Names: 2-24 letters, digits, spaces, '-' or '_', starting with a letter, no double spaces.
+// Names: letters, digits, spaces, '-' or '_', starting with a letter, no double spaces. A new one
+// has 3-16 (milestone 11); an imported character keeps the one it has, up to 24.
+constexpr size_t kNameMin = 3, kNameMax = 16;
 std::optional<std::string> nameProblem(const std::string& name)
 {
     if (name.size() < 2 || name.size() > 24) return "A character's name is 2 to 24 characters long.";
@@ -41,7 +43,8 @@ bool GameServer::holdForLogin(const net::ConnectedClient& c)
     if (m_cfg.auth != AuthMode::Master) return false;
     PendingLogin pl;
     pl.since = m_now;
-    if (!c.hello.sessionToken.empty() && m_cfg.master) pl.request = m_cfg.master->validateTokenAsync(c.hello.sessionToken);
+    if (loginBlocked(c.address)) pl.blocked = true; // milestone 11: refused without asking
+    else if (!c.hello.sessionToken.empty() && m_cfg.master) pl.request = m_cfg.master->validateTokenAsync(c.hello.sessionToken);
     m_pendingLogins[c.clientId] = pl;
     return true;
 }
@@ -67,7 +70,8 @@ void GameServer::pumpLogins(u64 tick)
         const net::ConnectedClient* c = m_host.client(it->first);
         if (c && c->held)
         {
-            if (!m_cfg.master) refuse(it->first, DisconnectReason::AuthFailed, "This server's login service isn't set up.");
+            if (it->second.blocked) refuse(it->first, DisconnectReason::TooManyRequests, "Too many failed sign-ins from your address. Try again in a few minutes.");
+            else if (!m_cfg.master) refuse(it->first, DisconnectReason::AuthFailed, "This server's login service isn't set up.");
             else refuse(it->first, DisconnectReason::AuthFailed, "This server needs you to sign in first.");
         }
         it = m_pendingLogins.erase(it);
@@ -91,6 +95,7 @@ void GameServer::pumpLogins(u64 tick)
             }
             if (!r.valid)
             {
+                if (r.reason != "banned") loginFailed(c->address);
                 if (r.reason == "expired") refuse(clientId, DisconnectReason::TokenExpired, "Your sign-in has expired. Sign in again.");
                 else if (r.reason == "banned") refuse(clientId, DisconnectReason::AuthFailed, "This account can't sign in.");
                 else refuse(clientId, DisconnectReason::AuthFailed, "Your sign-in wasn't accepted. Sign in again.");
@@ -276,6 +281,12 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             const bool unclaimed = existing != m_accounts.end() && existing->second.keyHash.empty() && existing->second.ownerPlayerId.empty();
             if ((existing != m_accounts.end() && !unclaimed) || npcSeller(key))
                 return answer(false, std::format("The name {} is taken.", m->name), DisconnectReason::NameTaken);
+            if (!unclaimed) // milestone 11
+            {
+                if (m->name.size() < kNameMin || m->name.size() > kNameMax)
+                    return answer(false, std::format("A character's name is {} to {} characters long.", kNameMin, kNameMax), DisconnectReason::BadMessage);
+                if (const auto why = newNameProblem(m->name)) return answer(false, *why, DisconnectReason::NameTaken);
+            }
             const auto owned = std::count_if(m_accounts.begin(), m_accounts.end(), [&](const auto& kv)
             { return kv.second.ownerPlayerId == player; });
             if (owned >= static_cast<std::ptrdiff_t>(m_cfg.maxCharacters))

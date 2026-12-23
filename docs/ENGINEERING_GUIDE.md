@@ -116,7 +116,8 @@ the Cooker and the tests:
 5. `data/worldgen/world.json`, `biomes.json`, `features.json` ([8.2](#82-worldgen))
 6. `stamps/**`, then `data/dungeons`, then `data/towns` (town types and their Lua layout scripts),
    then `data/appearance/layers.json` (character looks; optional), then `data/quests`
-   (quests; none is fine), then `data/market/npc_market.json` (the NPC market's basket; optional)
+   (quests; none is fine), then `data/market/npc_market.json` (the NPC market's basket; optional) and
+   `data/names/blocked.txt` (words no new name may have: [MODERATION.md](MODERATION.md#names))
 7. Cross-checks: every reference between files must resolve, vendors must name an `npc`
    creature, and every `model` the data names must load
 8. The content hash

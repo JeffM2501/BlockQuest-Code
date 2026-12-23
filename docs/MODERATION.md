@@ -4,7 +4,8 @@ Roles, moderators' commands, mutes, bans and the audit log on a game server. The
 against the sender's role; the client only decides what to show.
 Code: `sim/GameServerModeration.cpp`, `persist/ModerationStore.*`; the audit log is
 `sim/GameServerAudit.cpp`, `persist/AuditStore.*`, and the console `sim/GameServerConsole.cpp`,
-`core/ConsoleInput.*`.
+`core/ConsoleInput.*`. Limits and names are `sim/GameServerLimits.cpp`,
+`net/AddressLimits.*` and `game/NameRules.*`.
 
 ## Roles
 
@@ -125,6 +126,44 @@ if someone new has taken the name, theirs are in the same list, after the `creat
 - Rows are written on the I/O thread, right after the save they belong to; a login or a command
   waits for the next one (seconds). Searches run on that thread too, so they never hold up a tick.
 
+## Limits
+
+Kept in memory. Going over one is logged (`limit: ...`, once a minute per address or player) and
+never punished: whoever slows down is let in again.
+
+| What | Limit | Over it | Change it |
+|---|---|---|---|
+| Connections at once, per address | 4 | refused, `TooManyRequests` | `--max-per-address N` |
+| Connections a minute, per address | 10 (refused ones don't count) | the same | `--connects-per-minute N` |
+| Failed sign-ins, per address | 5 in 5 minutes: an expired or unknown token | no sign-ins from there for 5 minutes, and the Master Server isn't asked | |
+| Actions, per player | 30 a second, up to 60 at once after a pause | dropped, and answered "You're sending those too fast" | |
+
+- `0` turns a connection limit off. Raise them for a school, a LAN party behind one internet
+  address, or bots on another machine.
+- **This machine's own address** (`127.0.0.1`) isn't limited: behind a tunnel or proxy every player
+  has it. `--limit-loopback` limits it too (for testing).
+- Actions are everything a player asks for: using things, casting, chat, mail, commands and the
+  character screen. Moving and loading terrain aren't. Chat, invites and letters, `/who` and the
+  market keep their own, lower limits ([SOCIAL.md](SOCIAL.md)).
+
+## Names
+
+A new character's name has 3 to 16 characters: letters, digits, single spaces, `-` and `_`,
+starting with a letter. Nobody can take:
+
+- **a name that poses as staff:** GM, Admin, Moderator, Staff, Server and the like, as a word of it
+  or at its start (`GMBob`, `AdminJoe`);
+- **an NPC's name,** any creature's or shop's;
+- **a name with a blocked word.** Digits for letters (`sh1t`), spaces between the letters and
+  drawn-out letters are seen through. Company names and tags are checked too.
+
+The words are in `assets/data/names/blocked.txt`, one a line: `word` blocks a whole word, `*part*`
+blocks it anywhere, for parts no harmless name contains. The game and the server must have the same
+file, so **a server's own words** go in `blocked_names.txt` in its data folder, in the same form,
+read at the start.
+
+Characters that exist keep their names. Key-file servers check new names for all but the length.
+
 ## Saved
 
 In `game.db` (schema v22): `roles` (holder, role, who granted it), `punishments` (kind, holder,
@@ -139,6 +178,7 @@ On the wire (protocol v34): `ModCommand` carries the line as typed; the answer i
 
 `test_moderation.cpp`: the roles and their limits, announcements, the `[GM]` tag, mutes and bans
 over a restart, bans by address, moving players and `/inspect`; the audit log's
-search, pruning, trades, visits and commands; the console and the shutdown countdown. `test_economy.cpp`, `test_community.cpp`: rows for
+search, pruning, trades, visits and commands; the console and the shutdown countdown. `test_limits.cpp`: connections per address, the name rules and
+the shipped word list; failed sign-ins are in `test_login.cpp`. `test_economy.cpp`, `test_community.cpp`: rows for
 sales, mail and the vault. `test_lobby.cpp`: bans while
 choosing a character and at sign-in.

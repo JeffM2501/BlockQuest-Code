@@ -367,6 +367,10 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
         }
     }
 
+    content.names.addBlocked(vfs.readText("assets:/data/names/blocked.txt").value_or(""));
+    for (const auto& c : content.combat.creatures()) content.names.reserve(c.name);
+    for (const auto& v : content.items.vendors()) content.names.reserve(v.name);
+
     u64 h = fnv1a64(std::string_view("bq-content-v2"));
     for (const char* root : {"assets:/data", "assets:/stamps"})
     {

@@ -91,6 +91,8 @@ GameServer::GameServer(const GameContent& content, u64 seed, JobSystem& jobs, Ga
     { return holdForLogin(c); };
     m_rngState = seed ^ 0xC0FFEE5EEDull;
     m_clockHour = DayClock::wrap(m_cfg.startHour >= 0.0 ? m_cfg.startHour : content.config.day.startHour);
+    loadNameRules();
+    m_badLogins = net::RateWindow(m_cfg.badLogins, m_cfg.loginBlockSeconds);
     openDatabase();
     loadWorld();
     initGameplay();
@@ -268,6 +270,7 @@ void GameServer::handleMessages(double now)
     for (auto& m : m_host.takeMessages())
     {
         auto type = net::peekType(m.data);
+        if (type && !actionAllowance(m.clientId, *type, m.data)) continue; // Stage 16 milestone 11
         if (type && m_lobby.contains(m.clientId))
         {
             handleLobbyMessage(m.clientId, *type, m.data);

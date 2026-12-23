@@ -394,6 +394,7 @@ net::ActionResult GameServer::runCompanyAction(Player& p, const net::PlayerActio
             const std::string tag = upper(trimmed(a.strAt(1)));
             if (auto why = net::companyNameProblem(name); !why.empty()) return fail(rid, why);
             if (auto why = net::companyTagProblem(tag); !why.empty()) return fail(rid, why);
+            if (m_names.blocked(name) || m_names.blocked(tag)) return fail(rid, "That name isn't allowed here"); // Stage 16
             const std::string nameKey = persist::foldName(name);
             for (const auto& [_, c] : m_companies)
             {

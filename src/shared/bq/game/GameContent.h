@@ -2,6 +2,7 @@
 // Loads the core content both Server and Client need at startup, through the VFS.
 #include "bq/combat/CombatData.h"
 #include "bq/combat/Factions.h"
+#include "bq/game/NameRules.h"
 #include "bq/items/ItemData.h"
 #include "bq/items/NpcMarket.h"
 #include "bq/model/AppearanceCatalog.h"
@@ -46,6 +47,7 @@ struct GameContent
     DialogueDatabase dialogue; // assets:/data/dialogue (Stage 11, docs/DIALOGUE.md)
     RumorDatabase rumors;      // assets:/data/rumors (Stage 11, docs/DIALOGUE.md#rumors)
     AchievementDatabase achievements; // assets:/data/achievements (Stage 15 milestone 11, docs/ACHIEVEMENTS.md)
+    NameRules names;           // assets:/data/names/blocked.txt and the NPCs' (Stage 16 milestone 11, docs/MODERATION.md#names)
     NpcMarketData npcMarket;   // assets:/data/market/npc_market.json (Stage 13 milestone 10; none: an empty basket)
     // Hash over every file under assets:/data and assets:/stamps, in path order. The server
     // rejects clients whose hash differs so both sides generate the same world from the same data.

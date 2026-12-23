@@ -584,7 +584,7 @@ TEST_CASE("Priests: heal and cure from the dialog, once per cooldown (milestone 
     {
         Harness h(27307, dir);
         h.content->config.priests.cooldownSeconds = 3.0; // the server reads its content live
-        auto& a = h.addBot("Pilgrim", {0.5f, 0.5f});
+        auto& a = h.addBot("Palmer", {0.5f, 0.5f});
         REQUIRE(h.pumpUntil(20.0, [&]
         { return a.connected() && a.haveReputation() && a.self().maxHealth > 0; }));
         REQUIRE(h.act(a, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);
@@ -683,7 +683,7 @@ TEST_CASE("Organization quests: an org gives and takes quests through any of its
             "rewards": {"xp": 10, "reputation": {"temple": 100}}}]})",
             "test", errs);
         REQUIRE(errs.empty());
-        auto& a = h.addBot("Pilgrim", {0.5f, 0.5f});
+        auto& a = h.addBot("Palmer", {0.5f, 0.5f});
         REQUIRE(h.pumpUntil(20.0, [&]
         { return a.connected() && a.haveReputation() && a.self().maxHealth > 0; }));
         REQUIRE(h.act(a, net::ActionKind::ChooseClass, {}, {"fighter"}).ok);

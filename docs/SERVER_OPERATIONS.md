@@ -80,6 +80,7 @@ sudo chown root:blockquest /etc/blockquest.env && sudo chmod 640 /etc/blockquest
 | `--port 27015` | UDP; open it in the firewall (`sudo ufw allow 27015/udp`) |
 | `--name "Name"` `--region US-West` | what the server list shows |
 | `--max-players N` `--max-characters N` | players at once; characters per player (default 4) |
+| `--max-per-address N` `--connects-per-minute N` | connections from one address: at once (default 4) and a minute (default 10), 0 = no limit ([MODERATION.md](MODERATION.md#limits)) |
 | `--audit-days N` | how long the audit log is kept (default 90): who traded, mailed, sold, came and went, addresses included ([MODERATION.md](MODERATION.md#the-audit-log)) |
 | `--data-dir /var/lib/blockquest/world` | the world and the server's identity key: keep it out of the build folder |
 

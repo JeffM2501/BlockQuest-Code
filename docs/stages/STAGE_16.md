@@ -161,7 +161,7 @@ stay playable in `key` mode.
 | 8 | Roles and moderation: roles, the commands, mutes and bans (protocol v34, schema v22) | done |
 | 9 | The audit log and its search | done |
 | 10 | The server console and announced shutdowns | done |
-| 11 | Abuse limits: connections, logins, actions and names | planned |
+| 11 | Abuse limits: connections, logins, actions and names (protocol v35) | done |
 | 12 | Stage 15's leftovers: raids and rare and world boss timers saved, the rod at a vendor, gold by level measured (schema v23) | planned |
 | 13 | Scale: 128 bots through a local Master Server, encrypted, in the load test | planned |
 | 14 | Play test and wrap-up (`STAGE_16_PLAYTEST.md`, docs) | planned |
@@ -243,6 +243,9 @@ the tick. `shutdown` counts down, saves and stops.
 
 **11. Abuse limits.** Kept in memory per address and per account. A limit hit is logged, not
 punished.
+- **Done:** [MODERATION.md](../MODERATION.md#limits). Protocol v35. `127.0.0.1` isn't limited, as with
+  address bans. Names keep digits, spaces, `-` and `_`. A server adds blocked words in its data
+  folder, since the shipped list must match the game's.
 
 **12. Stage 15's leftovers.**
 - **Saved:** raids (their parties, leader and assistants) and each rare's and world boss's next

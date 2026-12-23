@@ -67,8 +67,6 @@ std::optional<int> number(std::string_view s)
 
 std::string reasonOf(std::string_view s) { return net::sanitizeChat(s.substr(0, kMaxReason)); }
 
-bool loopback(std::string_view address) { return address.starts_with("127.") || address == "::1"; }
-
 const char* nameOf(GameServer::Role r)
 {
     switch (r)
@@ -148,7 +146,7 @@ std::optional<net::ServerHost::Refusal> GameServer::banRefusal(const std::string
     if (const auto it = m_bans.find(holder); it != m_bans.end() && it->second.active(now)) ban = &it->second;
     // By address: whoever else comes from there. Moderators aren't caught by one, so a ban can't
     // lock its giver out. A loopback address says nothing about who it is (a tunnel, or the host).
-    else if (roleOf(holder) == Role::Player && !address.empty() && (m_cfg.banLoopback || !loopback(address)))
+    else if (roleOf(holder) == Role::Player && !address.empty() && (m_cfg.banLoopback || !net::isLoopback(address)))
         for (const auto& [_, b] : m_bans)
             if (b.address == address && b.active(now))
             {

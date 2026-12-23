@@ -94,7 +94,7 @@ struct Rig
         std::error_code ec;
         std::filesystem::remove_all(dir, ec);
     }
-    void startServer(sim::AuthMode auth, u32 maxCharacters = 4, double loginTimeout = 10.0)
+    void startServer(sim::AuthMode auth, u32 maxCharacters = 4, double loginTimeout = 10.0, bool limitLoopback = false)
     {
         net::MasterServerConfig mc;
         mc.url = "http://master.test";
@@ -116,6 +116,8 @@ struct Rig
         cfg.master = master.get();
         cfg.maxCharacters = maxCharacters;
         cfg.loginTimeoutSeconds = loginTimeout;
+        cfg.host.limitLoopback = limitLoopback; // milestone 11
+        cfg.host.maxPerAddress = cfg.host.connectsPerMinute = 0;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
     }
@@ -288,6 +290,30 @@ TEST_CASE("Login: a login service that doesn't answer in time is a refusal, not 
     rig.pumpUntil(1.5, []
     { return false; });
     CHECK(rig.server->playerCount() == 0);
+}
+
+TEST_CASE("Login: failed sign-ins shut an address out for a while, without asking the Master Server (milestone 11)")
+{
+    Rig rig;
+    rig.startServer(sim::AuthMode::Master, 4, 10.0, true);
+    const auto reasonOf = [&](const char* token)
+    {
+        sim::BotClient& b = rig.bot("Mira", token);
+        const auto r = rig.outcome(b);
+        const auto reason = r ? r->reason : net::DisconnectReason::Unknown;
+        rig.drop(b);
+        return reason;
+    };
+    CHECK(reasonOf("tok_banned") == net::DisconnectReason::AuthFailed); // a banned account isn't a guess
+    for (int i = 0; i < 5; ++i) CHECK(reasonOf(i % 2 ? "tok_old" : "tok_wrong") != net::DisconnectReason::TooManyRequests);
+    const int asked = rig.validations;
+    CHECK(asked == 6);
+    CHECK(reasonOf("tok_wrong") == net::DisconnectReason::TooManyRequests);
+    CHECK(reasonOf("tok_alice") == net::DisconnectReason::TooManyRequests);
+    CHECK(rig.validations == asked);
+    rig.start -= std::chrono::seconds(301);
+    CHECK(reasonOf("tok_old") == net::DisconnectReason::TokenExpired); // asked again
+    CHECK(rig.validations == asked + 1);
 }
 
 TEST_CASE("Login: the hello carries the session token, within its length")
