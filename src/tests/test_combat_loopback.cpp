@@ -411,9 +411,9 @@ TEST_CASE("Debug no-aggro prevents hostile mobs from attacking the player")
     std::error_code ec;
     std::filesystem::remove_all(dir, ec);
     {
-        Harness h(27231, true, dir);
+        Harness h(27239, true, dir);
         h.server->setNoAggro(true);
-        auto& p = h.addBot("Tester", 27231, {0.5f, 0.5f});
+        auto& p = h.addBot("Tester", 27239, {0.5f, 0.5f});
         REQUIRE(h.pumpUntil(10.0, [&]
         { return p.character().has_value(); }));
         REQUIRE(h.pumpUntil(20.0, [&]

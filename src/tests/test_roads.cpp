@@ -249,6 +249,9 @@ TEST_CASE("roads: parallel roads near each other are combined")
 
     size_t combinedPoints = 0;
     float maxParallelRun = 0.0f;
+    // Two roads on a slope, one well above the other, can't be one road: only a stretch where a
+    // road within the grade limit could cross from one to the other counts as side by side.
+    const float maxGrade = c.worldgen.params.roads.maxGrade;
     std::string worstPair;
 
     for (size_t i = 0; i < roads.size(); ++i)
@@ -271,14 +274,17 @@ TEST_CASE("roads: parallel roads near each other are combined")
                     runLen = 0.0f;
                     continue;
                 }
-                float bestD2 = 1e9f;
+                float bestD2 = 1e9f, bestY = p.y;
                 for (const auto& sp : rb.spans)
                 {
                     if (p.x < sp.minX - 34.0f || p.x > sp.maxX + 34.0f || p.z < sp.minZ - 34.0f || p.z > sp.maxZ + 34.0f) continue;
                     for (u32 q = sp.first; q <= sp.last; ++q)
                     {
                         const float dx = rb.points[q].x - p.x, dz = rb.points[q].z - p.z;
-                        bestD2 = std::min(bestD2, dx * dx + dz * dz);
+                        const float d2 = dx * dx + dz * dz;
+                        if (d2 >= bestD2) continue;
+                        bestD2 = d2;
+                        bestY = rb.points[q].y;
                     }
                 }
                 const float d = std::sqrt(bestD2);
@@ -287,7 +293,7 @@ TEST_CASE("roads: parallel roads near each other are combined")
                     ++combinedPoints;
                     runLen = 0.0f;
                 }
-                else if (d >= 8.0f && d <= 32.0f)
+                else if (d >= 8.0f && d <= 32.0f && std::abs(p.y - bestY) <= maxGrade * d)
                 {
                     if (k > 0) runLen += std::hypot(p.x - ra.points[k - 1].x, p.z - ra.points[k - 1].z);
                     if (runLen > maxParallelRun)

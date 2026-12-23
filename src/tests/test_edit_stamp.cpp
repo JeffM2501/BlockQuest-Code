@@ -312,7 +312,8 @@ TEST_CASE("Real assets: every shipped stamp opens and saves back the same voxels
         CHECK_MESSAGE(a.placement.biomes == b.placement.biomes, path);
         CHECK_MESSAGE(a.room.has_value() == b.room.has_value(), path);
         if (a.room && b.room) CHECK_MESSAGE(a.room->doors.size() == b.room->doors.size(), path);
-        CHECK_MESSAGE(d.validate().empty(), path);
+        for (const auto& issue : d.validate())
+            FAIL_CHECK(path << ": " << issue.message);
     }
     CHECK(count >= 10);
 }

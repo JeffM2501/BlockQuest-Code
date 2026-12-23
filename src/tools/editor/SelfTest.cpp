@@ -440,8 +440,11 @@ int runSelfTest(const GameContent& content, const vfs::WorkspacePaths& paths)
             std::vector<u8> bytes;
             readFileBytes(out, bytes);
             db.parse(std::string_view(reinterpret_cast<const char*>(bytes.data()), bytes.size()), "saved", errors);
+            // The game loads every quest file together, so a quest may require one from another file.
+            const auto others = tool.otherQuests();
+            for (const auto& q : others) db.add(q);
             db.validate(&content.items, &content.combat, &content.blockRegistry, errors);
-            c.check(errors.empty() && db.quests().size() == tool.doc.questIds().size(),
+            c.check(errors.empty() && db.quests().size() == tool.doc.questIds().size() + others.size(),
                 file.filename().string() + " as saved loads with the game's reader" + (errors.empty() ? "" : ": " + errors.front()));
         }
 
