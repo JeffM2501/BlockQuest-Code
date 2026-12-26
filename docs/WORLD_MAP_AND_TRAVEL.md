@@ -11,6 +11,8 @@ Where a character comes back after dying in the overworld.
   (`priest_npc`, in every `temple_small`, `temple_large` and `hold_temple`) and the Innkeeper
   (`innkeeper_npc`, the `innkeeper` merchant in the `inn` of walled towns and cities) do. With
   `play_test.bat` (dev vendors) a Temple Priest also stands at (-15.5, 4.5), beside the merchants.
+- **The first one** is where a new character starts: the inn of the nearest walled town
+  ([TOWNS.md](TOWNS.md#where-new-characters-start)).
 - **How:** E on them opens their dialog (`Talk`, 25). A binder always talks, even with no quests:
   the dialog shows **Bind here** and where you are bound now ("You are bound to Ashford."). Bind
   here sends `Bind` (27, the npc's entity id). The server checks the creature binds, both are in
@@ -18,7 +20,7 @@ Where a character comes back after dying in the overworld.
   name of the town square around the npc (the npc's name outside a town). It saves at once and
   answers "You will return to Ashford when you die".
 - **Respawning:** `Respawn` in the overworld puts a bound player on that spot. A player who never
-  bound comes back at the world spawn, as before. Dying in a dungeon still brings you back to its
+  bound (from before Stage 17, or on a server that starts people at the origin) comes back at the world spawn. Dying in a dungeon still brings you back to its
   entrance.
 - **Saved:** `characters.has_bind`, `bind_x`, `bind_y`, `bind_z`, `bind_name` (schema v6,
   [PERSISTENCE.md](PERSISTENCE.md)). Binding again replaces it.

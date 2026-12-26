@@ -59,7 +59,7 @@ if errorlevel 1 (
 )
 
 echo Starting server...
-start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --spawn-stations --combat-arena --dev-commands --dungeon-portal all --debug-paths --dev-vendors --dev-broker --dev-stables --no-aggro %KIT%
+start "BlockQuest Server" "%BIN%\Server\Server.exe" --bind 127.0.0.1 --start-place origin --spawn-stations --combat-arena --dev-commands --dungeon-portal all --debug-paths --dev-vendors --dev-broker --dev-stables --no-aggro %KIT%
 
 rem Give the server a moment to load content and open the port.
 timeout /t 3 /nobreak >nul

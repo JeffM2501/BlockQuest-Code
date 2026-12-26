@@ -26,6 +26,7 @@
 #include "bq/sim/WaterFlow.h"
 #include "bq/world/Exploration.h"
 #include "bq/worldgen/TownLife.h"
+#include "bq/worldgen/TownStart.h"
 #include "bq/worldgen/WorldGenerator.h"
 
 #include <array>
@@ -141,6 +142,9 @@ struct GameServerConfig
     bool worldBossLoad = false;
     // Towns (docs/TOWNS.md).
     bool townFolk = true;       // pedestrians and farm workers walk the towns players come near
+    // Stage 17: new characters start in the inn of the nearest walled town (game.json start.place; the
+    // server app reads it). Off, or with no town in reach: at world spawn.
+    bool startInTown = false;
     double startHour = -1.0;    // the clock's hour when the server starts (< 0: game.json day.start_hour)
     // Master server / multi-character config (Milestone 2/3).
     u32 maxCharacters = 4;      // character slots per player on this server
@@ -721,6 +725,8 @@ private:
     bool m_closing = false;                           // shutting down: nobody stays
     void handleMessages(double now);
     glm::vec3 spawnPoint(const net::ConnectedClient& c);
+    void findStart(); // once, before anyone joins
+    void placeNew(Player& p, const net::ConnectedClient& c); // before its save is loaded, which moves it to its own place
     void applyTestEdits();
     // Stage 3 gameplay (GameServerItems.cpp).
     void initGameplay();
@@ -1474,6 +1480,7 @@ private:
     std::unordered_map<std::string, u32> m_byAccount; // milestone 13: online players by folded account
     net::NetId m_nextEntity = 1;
     u32 m_joinCount = 0;
+    std::optional<TownStart> m_start; // Stage 17: the inn new characters start in (nullopt: world spawn)
     bool m_editsApplied = false;
     double m_now = 0.0;
     std::unique_ptr<script::ScriptHost> m_scripts;

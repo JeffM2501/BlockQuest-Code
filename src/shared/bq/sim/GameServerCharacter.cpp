@@ -247,7 +247,12 @@ void GameServer::loadCharacter(Player& p)
         if (!rec->lookJson.empty() && !m_content.appearance.empty())
             p.look = m_content.appearance.deserializeLookJson(rec->lookJson);
         p.quests.log = QuestLog::fromJson(rec->questsJson, m_content.quests);
-        p.bind = {rec->hasBind, {rec->bindX, rec->bindY, rec->bindZ}, rec->bindName};
+        // A character with no place yet (just created, or gone again before the world had loaded)
+        // starts like a new one, with the start's bind point (placeNew), unless it has its own.
+        const bool placed = rec->hasPosition && std::isfinite(rec->x) && std::isfinite(rec->y) && std::isfinite(rec->z);
+        const bool townStart = p.bind.set;
+        if (rec->hasBind || placed) p.bind = {rec->hasBind, {rec->bindX, rec->bindY, rec->bindZ}, rec->bindName};
+        if (townStart && rec->hasBind && !placed) p.sim.state.position = p.bind.pos;
         p.map.explored.loadCells(rec->explored);
         p.map.explored.loadTowns(rec->townsVisited);
         for (const auto& [skill, xp] : rec->skills)
@@ -309,7 +314,7 @@ void GameServer::loadCharacter(Player& p)
             p.inventorySaved = true;
             p.stationsPending = false; // a returning character keeps what it has
         }
-        if (rec->hasPosition && std::isfinite(rec->x) && std::isfinite(rec->y) && std::isfinite(rec->z))
+        if (placed)
         {
             p.sim.state.position = {rec->x, rec->y, rec->z};
             p.sim.yaw = rec->yaw;

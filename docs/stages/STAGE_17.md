@@ -100,7 +100,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 2 | Settings: `settings.json`, the settings window, full screen, everything applied live | done |
 | 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | done |
 | 4 | Keys: named actions, changing them, texts that show the player's own key | done |
-| 5 | The start: new characters begin in a town | planned |
+| 5 | The start: new characters begin in a town | done |
 | 6 | The first hour: the starting quests and the hints | planned |
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | planned |
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | planned |
@@ -211,6 +211,15 @@ same one. The first bind point is there too. If a world has no town in reach, `o
 warning in the log.
 - **Tests:** a new character stands on a floor inside the walls, for several seeds; load tests still
   start at `origin`.
+
+Built as planned ([TOWNS.md](../TOWNS.md#where-new-characters-start)). What was decided or found on the way:
+- **Inside the inn,** facing the innkeeper, on 32 places taken in turn.
+- **Cities count as walled towns;** mountain holds don't. The shipped world starts in Rowanton, a walled town
+  600 m south-west of the origin.
+- **"In reach" is 8192 m** (`start.reach`). Finding the town took under 0.2 s on the 8 seeds tried.
+- **`Server --start-place`** overrides `game.json`. The play test scripts and the load tests use it.
+- **A character that leaves before the world has loaded** has no saved place; it starts in the town again.
+- **Characters from before** keep their place, and wake at world spawn if they never bound.
 
 **6. The first hour.** Quests are data (`starter.json`), so they can be changed without code. Hints are
 data too, each tied to an event.

@@ -138,6 +138,7 @@ bool GameServer::start()
     // Milestone 13: the dev vendors stand before anyone connects. Placing them plans the roads
     // around spawn (seconds), which on the first tick held up the first logins past their timeout.
     placeDevVendors();
+    findStart(); // Stage 17: likewise
     if (m_cfg.marketSeed > 0) // Stage 13 milestone 13 (--market-load): a large market to search, topped up to the seed
     {
         const auto held = std::count_if(m_listings.begin(), m_listings.end(), [](const auto& l)
@@ -182,6 +183,36 @@ glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c)
     return {x, m_generator->surfaceHeight(floorToInt(x), floorToInt(z)) + 1.0f, z};
 }
 
+void GameServer::findStart()
+{
+    if (!m_cfg.startInTown) return;
+    const auto t0 = Clock::now();
+    const float reach = static_cast<float>(m_content.config.start.reach);
+    m_start = findTownStart(*m_generator, reach);
+    if (!m_start)
+    {
+        BQ_LOG_WARN("server", "no walled town with an inn within {:.0f} m of the origin: new characters start at world spawn", reach);
+        return;
+    }
+    BQ_LOG_INFO("server", "new characters start in {} ({}), in the inn at {:.0f}, {:.0f}, {:.0f} ({} places, found in {:.0f} ms)", m_start->town,
+        m_start->type, m_start->keeper.x, m_start->keeper.y, m_start->keeper.z, m_start->spots.size(), secondsSince(t0) * 1000.0);
+}
+
+void GameServer::placeNew(Player& p, const net::ConnectedClient& c)
+{
+    if (!m_start || (m_cfg.allowDebugSpawn && c.hello.hasDebugSpawn))
+    {
+        p.sim.state.position = spawnPoint(c);
+        return;
+    }
+    // One place after another, so people who start together don't stack. All face the innkeeper.
+    const glm::vec3 at = m_start->spots[m_joinCount++ % m_start->spots.size()];
+    const glm::vec3 to = m_start->keeper - at;
+    p.sim.state.position = at;
+    p.sim.yaw = std::atan2(to.x, -to.z);
+    p.bind = {true, at, m_start->town};
+}
+
 void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
 {
     // Stage 17: it left during a fight and is still here. It is loaded like any other, from what it
@@ -204,7 +235,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
         } while (p.id == 0 || m_byEntity.contains(p.id));
     p.name = c.name;
     p.color = playerColorFor(c.name);
-    p.sim.state.position = spawnPoint(c);
+    placeNew(p, c);
     p.joinedAt = m_now;
     p.address = c.address;
     p.view = std::make_unique<ClientView>(c.clientId, p.id);

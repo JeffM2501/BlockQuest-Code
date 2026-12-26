@@ -55,7 +55,7 @@ if (-not $NoBuild) {
     if ($LASTEXITCODE -ne 0) { throw 'Build failed.' }
 }
 
-$serverArgs = @('--bind', '127.0.0.1', '--port', $Port, '--data-dir', (Quote (Join-Path $Dir 'world')), '--no-legacy-import',
+$serverArgs = @('--bind', '127.0.0.1', '--start-place', 'origin', '--port', $Port, '--data-dir', (Quote (Join-Path $Dir 'world')), '--no-legacy-import',
     '--starter-kit', '--demo-gear', '--dev-commands', '--dev-vendors', '--dungeon-portal', 'crypt', '--no-aggro')
 if ($Mode -eq 'old') {
     Start-Process $server -ArgumentList ($serverArgs + @('--auth', 'key')) -WorkingDirectory $CodeDir -WindowStyle $window | Out-Null

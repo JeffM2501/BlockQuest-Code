@@ -1286,6 +1286,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `world_seed` | 0 | |
 | `player_model` | `humanoid` | `assets:/models/<id>.bqmodel` |
 | `breath_seconds` | 10 | 1–255: air under water before drowning starts ([WATER.md](WATER.md#breath-and-drowning)) |
+| `start` | | `place` `origin` (or `town`: new characters start in the inn of the nearest walled town; the shipped file says `town`), `reach` 8192 (0–32768 m from the origin) ([TOWNS.md](TOWNS.md#where-new-characters-start)) |
 | `stamina` | | `sprint_per_second` 6, `climb_per_second` 12, `hang_per_second` 6 (0–1000), `recover_fraction` 0.2 (0–1) ([CLIMBING.md](CLIMBING.md#stamina-costs)) |
 | `wandering_mobs` | | `per_player` 6, `spawn_min` 28, `spawn_max` 64, `despawn` 112, `interval` 6, `town_margin` 48, `roam` 12, `cave_depth` 8 ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md#wandering-mobs)) |
 | `day` | | `minutes` 24 (real minutes per game day, 1–1440), `start_hour` 8 (0–24, the hour a fresh server starts at) ([TOWNS.md](TOWNS.md#day-and-night)) |

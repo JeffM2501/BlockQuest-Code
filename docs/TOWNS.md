@@ -556,6 +556,32 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
   **Set on server** sends `SetTimeOfDay` (servers with `--dev-commands`). **Hold the sun still**
   brings back the elevation and azimuth sliders.
 
+## Where new characters start
+
+A new character begins in the inn of the walled town nearest the world's origin (Stage 17 milestone 5;
+`bq/worldgen/TownStart.h`). `game.json` says so:
+
+```json
+"start": { "place": "town", "reach": 8192 }
+```
+
+- **Which town:** the nearest one whose type asks for the `wall` district and whose layout has a part with an
+  `innkeeper` anchor. It comes from the seed alone, so everyone on a world starts in the same town. The world
+  of the shipped seed starts in Rowanton, 600 m south-west of the origin.
+- **Where in it:** on the inn's floor, facing the innkeeper. The places are cells that can be walked to from the
+  innkeeper, with a roof overhead and nothing in the cells around. New characters take them in turn.
+- **Their first bind point is that spot** ([WORLD_MAP_AND_TRAVEL.md](WORLD_MAP_AND_TRAVEL.md#bind-points)).
+- **Nobody is moved.** A character with a saved place comes back to it, and one from before with no bind point
+  still wakes at world spawn when it dies.
+- **`"place": "origin"`** is the old way: world spawn, with no bind point. It is also what happens when no such
+  town lies within `reach` metres (0 to 32768); the server's log warns about it.
+- **`Server --start-place town|origin`** overrides the file. `play_test.bat`, `play_test_online.bat` and the load
+  tests pass `origin`, where the arena, the dev vendors and the portals are. Tests get `origin` unless they set
+  `GameServerConfig::startInTown`.
+
+The server looks for the town before it lets anyone in, and logs its name. `Client --no-connect` still starts
+at the origin.
+
 ## Seeing towns
 
 | How | |
@@ -614,5 +640,13 @@ per day, starting at 08:00 (`minutes: 0` stops the clock). Hours run from 0 to 2
   trading at 10:00 and the night one at home and refusing to talk; that at 19:30 the night staff
   take over every post and the vendors with them; that the day staff and the pedestrians go to the
   tavern; and that at 23:00 they go home and a pedestrian gets there.
+
+`src/tests/test_start.cpp` checks:
+- that `game.json` `start` loads and bad values are refused;
+- for five seeds, that the start is in the nearest walled town, the same whatever was looked at before, and
+  that every place is on a full block inside the town's walls, with a roof and room for a body;
+- that no town in reach gives no town start, and such a server uses world spawn;
+- that over ENet a new character stands in the inn and is bound there, a second one stands beside it, a death
+  and a restart keep that, and characters from before stay where they were.
 
 The Editor's self-test opens, validates and re-saves every town type, and lays out a walled town.

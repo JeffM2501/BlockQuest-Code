@@ -44,6 +44,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
 `--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped, with a dagger, bow, staff and four of each set seal in the bag)
+`--start-place town|origin` (Stage 17: where new characters appear, instead of `game.json` `start.place`; [TOWNS.md](TOWNS.md#where-new-characters-start))
 `--spawn-stations` (a workbench, forge and runeforge appear 3 m ahead of each joining player)
 `--no-skill-gates` (anyone gathers and crafts anything, whatever their skill levels; [SKILLS.md](SKILLS.md#requirements))
 `--combat-arena` (training dummies and brute spawners east of spawn) `--arena-creatures N` (a ring of N more, load tests; with it, `--start-level N` works in Release too)

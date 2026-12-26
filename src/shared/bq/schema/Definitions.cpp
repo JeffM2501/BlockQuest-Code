@@ -92,6 +92,19 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
         if (error) *error = "game.json: breath_seconds must be between 1 and 255";
         return std::nullopt;
     }
+    if (j.contains("start"))
+    {
+        const auto& s = j["start"];
+        const bool ok = s.is_object() && (!s.contains("place") || s["place"].is_string()) && (!s.contains("reach") || s["reach"].is_number());
+        const std::string place = ok ? s.value("place", std::string("origin")) : std::string();
+        c.start.inTown = place == "town";
+        if (ok) c.start.reach = s.value("reach", c.start.reach);
+        if ((place != "town" && place != "origin") || !(c.start.reach >= 0.0 && c.start.reach <= 32768.0))
+        {
+            if (error) *error = "game.json: start.place must be \"town\" or \"origin\" and start.reach 0..32768";
+            return std::nullopt;
+        }
+    }
     if (j.contains("day") && j["day"].is_object())
     {
         c.day.minutes = j["day"].value("minutes", c.day.minutes);

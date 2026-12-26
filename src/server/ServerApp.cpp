@@ -94,6 +94,17 @@ bool ServerApp::init()
     // Stage 14 milestone 12: with the arena, load tests start characters higher in any build, so
     // classes have their kits (Dev builds accept --start-level on its own, below).
     if (gc.combatArena) gc.startLevel = std::clamp(m_cli.getIntOr("start-level", 1), 1, 100);
+    // Stage 17: where new characters start (game.json start.place; docs/TOWNS.md#where-new-characters-start).
+    gc.startInTown = cfg.start.inTown;
+    if (const auto place = m_cli.get("start-place"))
+    {
+        if (*place != "town" && *place != "origin")
+        {
+            BQ_LOG_ERROR("server", "--start-place must be town or origin, not '{}'", *place);
+            return false;
+        }
+        gc.startInTown = *place == "town";
+    }
     gc.communityLoad = m_cli.has("community-load"); // Stage 12 load test: likewise
     gc.marketLoad = m_cli.has("market-load");       // Stage 13 load test: the market from anywhere, and a large one
     gc.marketSeed = gc.marketLoad ? std::clamp(m_cli.getIntOr("market-seed", 10000), 0, 200000) : 0;

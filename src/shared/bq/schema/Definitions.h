@@ -50,6 +50,12 @@ struct GameConfig
     LoadTestTargets loadTest;
     std::string playerModel = "humanoid"; // Stage 7: assets:/models/<id>.bqmodel for every player
     double breathSeconds = 10.0;          // air under water before drowning starts (WATER.md)
+    // Where new characters appear (game.json "start"; Stage 17, docs/TOWNS.md#where-new-characters-start).
+    struct StartConfig
+    {
+        bool inTown = false;     // "place": "town" = the inn of the nearest walled town, "origin" = world spawn
+        double reach = 8192.0;   // metres from the origin a town is looked for
+    } start;
     DayClock day;                         // game.json "day": { "minutes", "start_hour" } (docs/TOWNS.md)
     // Stamina spent moving (game.json "stamina"; docs/CLIMBING.md). Per second, before the
     // sprint_cost / climb_cost stats; regeneration pauses while paying.
