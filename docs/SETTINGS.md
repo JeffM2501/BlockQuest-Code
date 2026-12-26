@@ -8,6 +8,7 @@ Settings window, and the command-line flags.
 |---|---|
 | `src/shared/bq/game/Settings.h/.cpp` | the table, the values, `settings.json` (no SDL or GPU: `test_settings.cpp` tests it) |
 | `src/client/ClientSettings.cpp` | reads the file and the flags at the start, applies each option when it changes, saves |
+| `src/shared/bq/game/KeyBinds.h/.cpp` | the player's [keys](#keys): the actions, their default keys, the texts that name them (`test_keybinds.cpp`) |
 | `src/client/ui/SettingsUi.cpp`, `assets/ui/screens/settings.json` | the window |
 
 ## The window
@@ -35,8 +36,9 @@ for a restart. **Reset This Tab** puts one tab back to the defaults.
 | | Brightness | 100%, 70–160%: multiplies the colour grade's gamma ([RENDERING_GRADE.md](RENDERING_GRADE.md)) |
 | Controls | Mouse sensitivity | 1.0×, 0.2–3× |
 | | Invert up and down | off, on |
-| | Camera | third person, first person (V and the mouse wheel switch it too, and it is remembered) |
+| | Camera | third person, first person (its key and the mouse wheel switch it too, and it is remembered) |
 | | Camera distance | 6 m, 1.5–15 m (the mouse wheel changes it too) |
+| Keys | every action | [below](#keys) |
 | Interface | Interface size | automatic (from the window's height), 75–200% |
 | | Chat text | small, medium, large |
 | | Stats strip | on in Dev builds, off in shipping builds (F1 switches it too) |
@@ -47,6 +49,53 @@ for a restart. **Reset This Tab** puts one tab back to the defaults.
 | | Press once to block, Press once to sprint | off, on. A sprint pressed on ends when you stand still; typing ends both |
 
 There is no option for camera shake: the game has none.
+
+## Keys
+
+Every action has a name, a default key and room for a second key (Stage 17 milestone 4). They are changed on
+the **Keys** tab:
+- Click a key, then press the new one: a key, the middle or a side mouse button, or one of them with Shift,
+  Ctrl or Alt held.
+- Esc or a click leaves it as it was. A right click on it takes the key away.
+- A key that is taken moves to the new action, and the window says which one lost it.
+- Moving, jumping, sprinting, diving and blocking work while held, so they take no Shift, Ctrl or Alt.
+
+A key set with Shift (Shift+P) wins over the plain one (P). Otherwise the plain one works whatever else is
+held, so the action bar works while sprinting.
+
+**Fixed:** Esc, the left and right mouse buttons, the wheel, 1 to 9 for the answers of a conversation, shift
+and Alt while clicking, and the [developer keys](BUILD.md#developer-keys).
+
+**Keyboards:** a key is a place on the keyboard, so WASD is in the same spot everywhere, and is shown as
+what is printed there (ZQSD in France). The file names the places as on a US keyboard.
+
+**In `settings.json`,** only the changed ones are kept:
+
+```json
+"keys": { "interact": ["R", ""], "bar_1": ["Shift+Q", "Mouse 4"], "quests": ["", ""] }
+```
+
+An action that isn't there has its default, unless another action was given that key.
+
+### Texts that name a key
+
+Never write a key into a text: the player may have changed it. Write `{key:interact}`, with the action's name
+from the table in `KeyBinds.cpp`:
+
+| Where | How |
+|---|---|
+| a screen's `text` or `tooltip` | `"Inventory ({key:inventory})"`; the UI kit fills it in, also when the key changes |
+| the client's C++ | `keyText("Hold {key:interact}: gather ")` |
+| a line the server sends to the System chat | the same; each client puts in its own key |
+
+An action without a key reads "no key"; in brackets, the brackets go too. `test_keybinds.cpp` searches the
+screens, the game data and the client's texts, and fails on a key written out or an unknown name.
+
+### Adding an action
+
+Add it to `KeyAction` (KeyBinds.h) and, in the same place, to `kTable` (KeyBinds.cpp); then do it in
+`ClientApp::runKeyAction`, or read it with `keyDown` if it works while held. The window, the file and
+`{key:...}` pick it up on their own. Add it to Help (`MenuUi.cpp`) if a new player needs it.
 
 ## View distance
 

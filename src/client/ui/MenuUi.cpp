@@ -21,37 +21,40 @@ struct HelpLine
     const char* text;
 };
 
-// Until keys can be changed (Stage 17 milestone 4) these are the keys handleEvent knows.
+constexpr const char* kBarLine = "{bar}"; // the action bar's twelve, as its slots show them
 constexpr HelpLine kHelp[] = {
     {nullptr, "Moving"},
-    {"W, S", "Forward and back"},
-    {"A, D", "Turn; step sideways while the right button is held"},
-    {"Space", "Jump"},
-    {"Shift", "Sprint"},
-    {"Ctrl", "Dive, in water"},
+    {"{key:forward}, {key:back}", "Forward and back"},
+    {"{key:left}, {key:right}", "Turn; step sideways while the right button is held"},
+    {"{key:jump}", "Jump"},
+    {"{key:sprint}", "Sprint"},
+    {"{key:dive}", "Dive, in water"},
     {"Right drag", "Look around and turn"},
     {"Left drag", "Look around without turning"},
     {"Both buttons", "Run forward"},
-    {"Wheel, V", "Camera distance; first or third person"},
+    {"Wheel, {key:camera}", "Camera distance; first or third person"},
     {nullptr, "Fighting"},
-    {"Tab", "Next enemy"},
+    {"{key:next_target}", "Next enemy"},
     {"Right click", "Attack an enemy"},
-    {"1 to 9, 0, -, =", "The action bar"},
-    {"Q", "Hold to block"},
-    {"Left Alt", "Dodge, the way you're moving"},
+    {kBarLine, "The action bar"},
+    {"{key:block}", "Hold to block"},
+    {"{key:dodge}", "Dodge, the way you're moving"},
     {nullptr, "The world"},
-    {"E", "Talk, gather, open, use"},
-    {"X", "Pick up something you placed"},
-    {"Enter", "Chat. /help there lists its commands"},
+    {"{key:interact}", "Talk, gather, open, use"},
+    {"{key:pick_up}", "Pick up something you placed"},
+    {"{key:stations}", "Place a crafting station"},
+    {"{key:chat}", "Chat. /help there lists its commands"},
     {nullptr, "Windows"},
-    {"I", "Inventory"},
-    {"P", "Character (Shift+P: skills)"},
-    {"K", "Actions and abilities"},
-    {"C", "Crafting"},
-    {"J", "Quests"},
-    {"M", "World map (Shift+M: the small map)"},
-    {"O", "Social: who is on, and friends"},
-    {"G", "Company"},
+    {"{key:inventory}", "Inventory"},
+    {"{key:character}", "Character"},
+    {"{key:skills}", "Skills"},
+    {"{key:actions}", "Actions and abilities"},
+    {"{key:crafting}", "Crafting"},
+    {"{key:quests}", "Quests"},
+    {"{key:world_map}", "World map"},
+    {"{key:minimap}", "The small map, shown or hidden"},
+    {"{key:social}", "Social: who is on, and friends"},
+    {"{key:company}", "Company"},
     {"Esc", "Close what is open, or this menu"},
 };
 
@@ -123,7 +126,7 @@ void ClientApp::updateMenuUi()
     }
     ui::Node* r = m_showHelp ? m_ui.screen("help") : nullptr;
     ui::Node* body = r ? r->find("help.body") : nullptr;
-    if (!body || !uih::changed(*body, "keys")) return;
+    if (!body || !uih::changed(*body, std::to_string(m_keysVersion))) return;
     for (const HelpLine& l : kHelp)
     {
         if (!l.key)
@@ -132,7 +135,11 @@ void ClientApp::updateMenuUi()
             continue;
         }
         auto row = uih::row(12);
-        row->add(uih::label(l.key))->size.x = kKeyWidth;
+        std::string key;
+        if (l.key == kBarLine)
+            for (const auto& k : m_barKeys) key += (key.empty() || k.empty() ? "" : " ") + k;
+        else key = keyText(l.key);
+        row->add(uih::wrapped(std::move(key), kKeyWidth));
         row->add(uih::wrapped(l.text, kTextWidth));
         body->add(std::move(row));
     }

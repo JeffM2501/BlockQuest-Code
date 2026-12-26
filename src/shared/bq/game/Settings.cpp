@@ -59,12 +59,12 @@ constexpr OptDef kTable[] = {
 
     range(Opt::MouseSensitivity, "controls", "mouse_sensitivity", "Mouse sensitivity", "How far the view turns as the mouse moves", 1.0f, 0.2f, 3.0f, 0.1f, "x"),
     toggle(Opt::InvertY, "controls", "invert_y", "Invert up and down", "Moving the mouse forward looks down", 0.0f),
-    choice(Opt::FirstPerson, "controls", "camera", "Camera", "V switches it while you play, and so does the mouse wheel", 0.0f, kViews),
+    choice(Opt::FirstPerson, "controls", "camera", "Camera", "{key:camera} switches it while you play, and so does the mouse wheel", 0.0f, kViews),
     range(Opt::CameraDistance, "controls", "camera_distance", "Camera distance", "Behind your character. The mouse wheel changes it too", 6.0f, 1.5f, 15.0f, 0.5f, "m"),
 
     choice(Opt::UiScale, "interface", "scale", "Interface size", "Automatic follows the window's height", 0.0f, kUiScales),
     choice(Opt::ChatText, "interface", "chat_text", "Chat text", "The size of the letters in the chat window", 0.0f, kTextSizes),
-    toggle(Opt::StatsStrip, "interface", "stats_strip", "Stats strip", "Frames a second, position and connection in the corner (F1)", kStatsDefault),
+    toggle(Opt::StatsStrip, "interface", "stats_strip", "Stats strip", "Frames a second, position and connection in the corner ({key:stats_strip})", kStatsDefault),
     toggle(Opt::DamageNumbers, "interface", "damage_numbers", "Damage numbers", "Numbers over whoever is hit or healed", 1.0f),
     toggle(Opt::AutoLoot, "interface", "auto_loot", "Auto loot", "Take everything at once; hold Alt to see the list instead", 0.0f),
 
@@ -81,7 +81,7 @@ static_assert([]
     return true;
 }(), "kTable is in Opt's order");
 
-constexpr SettingsTab kTabs[] = {{"sound", "Sound"}, {"display", "Display"}, {"controls", "Controls"}, {"interface", "Interface"}, {"accessibility", "Accessibility"}};
+constexpr SettingsTab kTabs[] = {{"sound", "Sound"}, {"display", "Display"}, {"controls", "Controls"}, {"keys", "Keys"}, {"interface", "Interface"}, {"accessibility", "Accessibility"}};
 
 float fitted(const OptDef& d, float v)
 {
@@ -148,6 +148,13 @@ void Settings::resetTab(std::string_view tab)
 {
     for (const auto& d : kTable)
         if (d.tab == tab) set(d.opt, d.def);
+    if (tab == "keys") setKeys(KeyBinds());
+}
+
+void Settings::setKeys(const KeyBinds& k)
+{
+    m_dirty = m_dirty || k != m_keys;
+    m_keys = k;
 }
 
 bool Settings::parse(const std::string& text, std::vector<std::string>* warnings)
@@ -160,6 +167,7 @@ bool Settings::parse(const std::string& text, std::vector<std::string>* warnings
     };
     std::array<float, kOptCount> own{};
     for (size_t i = 0; i < kOptCount; ++i) own[i] = kTable[i].def;
+    KeyBinds keys;
     for (const auto& [tab, options] : j.items())
     {
         if (std::none_of(std::begin(kTabs), std::end(kTabs), [&](const SettingsTab& t)
@@ -167,6 +175,25 @@ bool Settings::parse(const std::string& text, std::vector<std::string>* warnings
             !options.is_object())
         {
             warn("unknown setting '" + tab + "'");
+            continue;
+        }
+        if (tab == "keys")
+        {
+            std::vector<std::pair<std::string, std::array<std::string, KeyBinds::kSlots>>> entries;
+            for (const auto& [id, v] : options.items())
+            {
+                const bool list = v.is_array() && v.size() <= KeyBinds::kSlots &&
+                    std::all_of(v.begin(), v.end(), [](const json& k)
+                { return k.is_string(); });
+                if (!list)
+                {
+                    warn("keys." + id + " has the wrong kind of value");
+                    continue;
+                }
+                auto& e = entries.emplace_back(id, std::array<std::string, KeyBinds::kSlots>{});
+                for (size_t i = 0; i < v.size(); ++i) e.second[i] = v[i].get<std::string>();
+            }
+            keys.load(entries, warnings);
             continue;
         }
         for (const auto& [key, v] : options.items())
@@ -198,6 +225,7 @@ bool Settings::parse(const std::string& text, std::vector<std::string>* warnings
         }
     }
     m_own = own;
+    m_keys = keys;
     m_dirty = false;
     return true;
 }
@@ -213,6 +241,9 @@ std::string Settings::dump() const
         else if (d.kind == OptKind::Range) out = tidy(m_own[i]);
         else out = std::string(d.choices[static_cast<size_t>(m_own[i] + 0.5f)].id);
     }
+    json keys = json::object(); // only the changed ones, so a new default reaches everyone else
+    for (const auto& [id, k] : m_keys.changed()) keys[id] = k;
+    j["keys"] = std::move(keys);
     return j.dump(2) + "\n";
 }
 

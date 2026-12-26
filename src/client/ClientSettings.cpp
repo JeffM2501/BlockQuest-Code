@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <format>
 #include <fstream>
 
 namespace bq::client
@@ -102,6 +103,96 @@ void ClientApp::loadSettings()
 void ClientApp::applyAllSettings()
 {
     for (const auto& d : optionTable()) applyOption(d.opt);
+}
+
+namespace
+{
+
+// What is printed on a key here: the ones with a sign or a letter follow the keyboard's layout.
+std::string localKeyName(u16 key)
+{
+    const bool printed = (key >= 4 && key <= 39) || (key >= 45 && key <= 56) || key == 100;
+    if (printed)
+        if (const char* n = SDL_GetKeyName(SDL_GetKeyFromScancode(static_cast<SDL_Scancode>(key), SDL_KMOD_NONE, false)); n && *n) return n;
+    return keyName(key);
+}
+
+} // namespace
+
+std::string ClientApp::keyText(std::string_view text) const { return expandKeys(text, m_settings.keys(), localKeyName); }
+
+void ClientApp::keysChanged()
+{
+    ++m_keysVersion;
+    for (int i = 0; i < kBarKeyCount; ++i)
+        m_barKeys[static_cast<size_t>(i)] = shortBindName(m_settings.keys().first(static_cast<KeyAction>(static_cast<int>(KeyAction::Bar1) + i)), localKeyName);
+    m_ui.setKeyText([keys = m_settings.keys()](std::string_view s)
+    { return expandKeys(s, keys, localKeyName); });
+}
+
+std::string ClientApp::keyLabel(KeyBind b) const { return bindName(b, localKeyName); }
+
+// The Keys tab waits for a key: Esc leaves things as they were, and so does a click.
+bool ClientApp::captureKeyEvent(const SDL_Event& ev)
+{
+    if (!m_keyCapture) return false;
+    const bool held = keyActionDef(m_keyCapture->action).held;
+    switch (ev.type)
+    {
+        case SDL_EVENT_WINDOW_FOCUS_LOST: m_keyCapture.reset(); return false;
+        case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (ev.button.button == SDL_BUTTON_LEFT || ev.button.button == SDL_BUTTON_RIGHT)
+            {
+                m_keyCapture.reset();
+                return false;
+            }
+            bindKey({static_cast<u16>(kMouseKeys + ev.button.button), 0});
+            return true;
+        case SDL_EVENT_KEY_DOWN:
+        {
+            const auto key = static_cast<u16>(ev.key.scancode);
+            if (ev.key.repeat) return true;
+            if (ev.key.key == SDLK_ESCAPE) m_keyCapture.reset();
+            else if (isModifierKey(key) && !held) m_keyCapture->modifier = key; // alone, or the start of Shift+P: its release tells
+            else
+            {
+                const SDL_Keymod m = ev.key.mod;
+                bindKey({key, static_cast<u8>(((m & SDL_KMOD_SHIFT) ? kModShift : 0) | ((m & SDL_KMOD_CTRL) ? kModCtrl : 0) | ((m & SDL_KMOD_ALT) ? kModAlt : 0))});
+            }
+            return true;
+        }
+        case SDL_EVENT_KEY_UP:
+            if (m_keyCapture->modifier && m_keyCapture->modifier == static_cast<u16>(ev.key.scancode)) bindKey({m_keyCapture->modifier, 0});
+            return true;
+        default: return false;
+    }
+}
+
+void ClientApp::bindKey(KeyBind b)
+{
+    if (!canBindKey(b.key))
+    {
+        m_keyNote = "That key can't be used. Press another, or Esc.";
+        return;
+    }
+    const auto [action, slot, modifier] = *m_keyCapture;
+    m_keyCapture.reset();
+    KeyBinds keys = m_settings.keys();
+    const auto lost = keys.set(action, slot, b);
+    m_keyNote = std::format("{}: {}.", keyActionDef(action).label, keyLabel(keys.get(action, slot)));
+    if (lost)
+    {
+        const std::string left = keys.names(*lost, localKeyName);
+        m_keyNote += std::format(" It was the key for \"{}\", which {}.", keyActionDef(*lost).label, left.empty() ? "now has none" : "still has " + left);
+    }
+    setKeys(keys);
+}
+
+void ClientApp::setKeys(const KeyBinds& k)
+{
+    m_settings.setKeys(k);
+    keysChanged();
+    m_saveSettingsAt = m_frameTime + 1.0;
 }
 
 // Puts one option into force. The ones missing here are read where they are used.

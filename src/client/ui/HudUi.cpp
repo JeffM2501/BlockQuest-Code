@@ -90,7 +90,7 @@ void ClientApp::bindHud()
                         const auto* st = std::get_if<ItemStack>(&m_game.inv.at(std::stoi(what)));
                         const StackItemDef* d = st ? m_content.items.item(st->item) : nullptr;
                         if (d && (d->consumable || d->mount)) setBarSlot(i, BarKind::Item, d->id);
-                        else if (d && d->category == ItemCategory::Prop) toast("Place stations from the crafting menu on the right (B)", true);
+                        else if (d && d->category == ItemCategory::Prop) toast(keyText("Place stations from the crafting menu on the right ({key:stations})"), true);
                         else toast("Only consumables and mounts go on the action bar", true);
                     }
                 };
@@ -264,13 +264,13 @@ void ClientApp::updateHud(const FrameView& view, double t)
             if (fish.phase == net::FishPhase::Waiting)
             {
                 n.value = 0.0f;
-                n.text = "Fishing... (E when it bites)";
+                n.text = keyText("Fishing... ({key:interact} when it bites)");
             }
             else if (fish.phase == net::FishPhase::Bite)
             {
                 n.value = 1.0f;
                 n.color = 0xF0C040FF;
-                n.text = "A bite! Press E";
+                n.text = keyText("A bite! Press {key:interact}");
             }
             else
             {
@@ -278,7 +278,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
                 const float t = std::clamp(fish.tension, 0.0f, 1.0f); // green to red as the line strains
                 const u32 r = static_cast<u32>(80 + 175 * t), g = static_cast<u32>(200 - 150 * t);
                 n.color = (r << 24) | (g << 16) | (60u << 8) | 0xFFu;
-                n.text = std::format("{}  line {:.0f}%  {:.0f}s", fish.pulling ? "Reeling (hold E)" : "Easing off (hold E to reel)", t * 100.0f, fish.timeLeft);
+                n.text = std::format("{}  line {:.0f}%  {:.0f}s", keyText(fish.pulling ? "Reeling (hold {key:interact})" : "Easing off (hold {key:interact} to reel)"), t * 100.0f, fish.timeLeft);
             }
             return;
         }
@@ -460,7 +460,7 @@ void ClientApp::updateHud(const FrameView& view, double t)
             sn.text.clear();
             for (size_t k = 0; k < name.size() && sn.text.size() < 2; ++k)
                 if (k == 0 || name[k - 1] == ' ') sn.text += name[k];
-            sn.badge = kBarKeys[i];
+            sn.badge = m_barKeys[static_cast<size_t>(i)];
             sn.corner = corner;
             sn.cooldown = cd;
             sn.checked = (slot.kind == BarKind::Item && m_game.armedItem == slot.id) ||
@@ -523,8 +523,8 @@ void ClientApp::updateHud(const FrameView& view, double t)
                 pick->size = {44, 44};
                 pick->icon = "grappling-hook";
                 pick->color = 0xB07A3CFF;
-                pick->tooltipLines = []
-                { return std::vector<std::string>{"Pick Up", "Pick up the targeted station you placed (X)."}; };
+                pick->tooltipLines = [this]
+                { return std::vector<std::string>{"Pick Up", keyText("Pick up the targeted station you placed ({key:pick_up}).")}; };
                 pick->onClick = [this]
                 { pickupTarget(); };
                 list->add(std::move(pick));

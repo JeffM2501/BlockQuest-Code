@@ -86,7 +86,8 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                     g.yells.push_back({m->fromEntity, m->text, m_frameTime + 6.0});
                     while (g.yells.size() > 6) g.yells.pop_front();
                 }
-                addChatLine(m->channel, m->from, m->to, m->text, m->tag, m->gm);
+                // The server's own lines may name a key ({key:character}); players' lines are left as typed.
+                addChatLine(m->channel, m->from, m->to, m->channel == net::ChatChannel::System ? keyText(m->text) : m->text, m->tag, m->gm);
             }
             return true;
         case net::MessageType::PartyState:
@@ -569,19 +570,19 @@ void ClientApp::runChatLine(const std::string& raw)
         openSettings();
     else if (cmd == "help" || cmd == "?")
     {
-        for (const char* h : {"Chat: Enter to type. Plain text goes to the channel picked beside the box.   /logout: back to your characters   /settings",
+        for (const char* h : {"Chat: {key:chat} to type. Plain text goes to the channel picked beside the box.   /logout: back to your characters   /settings",
                  "/s say (30 m)   /p party   /y world   /c company   /w name text   /r reply",
                  "/invite name   /leave   /partykick name (or /kick)   /promote name   /join name (into their dungeon)",
                  "/rinvite name (their party joins your raid)   /raidleave   /raidpromote name   /raidassist name [off]   /ra raid chat",
                  "/rc ready check   /mark skull|cross|star|moon|square|diamond|clear (your target; or right-click the target frame)",
                  "/trade name (within 5 m)   /duel name   /forfeit",
                  "/friend name   /unfriend name   /friends   /ignore name   /unignore name   /ignores",
-                 "/who [name part] [class] [level or 10-15] [<TAG>]   O: the Social window   /mail: your mailbox",
+                 "/who [name part] [class] [level or 10-15] [<TAG>]   {key:social}: the Social window   /mail: your mailbox",
                  "/company (your roster)   /company invite name   /company leave   /company kick name   /company disband",
                  "/company promote name   /company demote name   /company lead name   /company note text   /company setnote name text",
                  "/company motd text (the message of the day; no text clears it)",
                  "Dev servers: /market tick (the NPC market runs now)   /economy (gold made and sunk)"})
-            addChatLine(net::ChatChannel::System, {}, {}, h);
+            addChatLine(net::ChatChannel::System, {}, {}, keyText(h));
         const u8 flags = m_game.character ? m_game.character->flags : u8{0};
         if (flags & net::kCharMod) // Stage 16 (docs/MODERATION.md)
             for (const char* h : {"Moderators: /kick name [reason]   /mute name minutes [reason]   /unmute name   /ban name days [reason]   /unban name",

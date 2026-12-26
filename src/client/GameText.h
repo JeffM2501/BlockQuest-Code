@@ -12,8 +12,6 @@
 namespace bq::client
 {
 
-inline const char* const kBarKeys[kActionBarSlots] = {"1", "2", "3", "4", "5", "6", "7", "8", "9", "0", "-", "="};
-
 inline std::string statLabel(const std::string& key)
 {
     if (key == "dot_resist") return "DoT resist"; // shortens bleeds, poisons and burns

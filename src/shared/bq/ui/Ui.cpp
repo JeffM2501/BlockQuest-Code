@@ -1,3 +1,4 @@
+#include "bq/game/KeyBinds.h"
 #include "bq/ui/Ui.h"
 
 #include "bq/render/AtlasPacker.h"
@@ -274,10 +275,31 @@ Node* Node::find(std::string_view want)
     return nullptr;
 }
 
-Ui::Ui() = default;
+Ui::Ui()
+    : m_keyText([](std::string_view s) { return expandKeys(s, KeyBinds()); })
+{
+}
 Ui::~Ui() = default;
 
 // ---- loading ----------------------------------------------------------------------------------
+
+void Ui::fillKeys(Node& n, const KeyText& now, const KeyText* before)
+{
+    for (const auto& [text, source] : {std::pair{&n.text, &n.keyText}, {&n.tooltip, &n.keyTooltip}})
+    {
+        if (!before && source->empty() && text->find("{key:") != std::string::npos) *source = *text;
+        else if (source->empty() || (before && *text != (*before)(*source))) continue; // a binding has written its own since
+        *text = now(*source);
+    }
+    for (auto& c : n.children) fillKeys(*c, now, before);
+}
+
+void Ui::setKeyText(KeyText f)
+{
+    for (auto& s : m_screens)
+        if (s.root) fillKeys(*s.root, f, &m_keyText);
+    m_keyText = std::move(f);
+}
 
 bool Ui::parseTheme(const std::string& text, const vfs::Vfs* vfs, std::string& err)
 {
@@ -437,6 +459,7 @@ bool Ui::loadFrom(const std::string& themeJson, const std::map<std::string, std:
             if (error) *error = file + ": " + err;
             return false;
         }
+        fillKeys(*s.root, m_keyText);
         s.visible = j.value("visible", false);
         s.order = j.value("layer", 0) * 1000 + m_nextOrder++;
         if (auto k = keep.find(s.name); k != keep.end()) std::tie(s.visible, s.order) = k->second;
@@ -467,6 +490,7 @@ bool Ui::setScreen(const std::string& text, std::string* error)
         if (error) *error = err;
         return false;
     }
+    fillKeys(*s.root, m_keyText);
     s.visible = j.value("visible", false);
     s.order = j.value("layer", 0) * 1000 + m_nextOrder++;
     for (auto& old : m_screens)
@@ -522,6 +546,7 @@ std::unique_ptr<Node> Ui::build(const std::string& text, std::string* error) con
     std::string err = "not JSON";
     auto n = j.is_discarded() ? nullptr : nodeFrom(j, err);
     if (!n && error) *error = err;
+    if (n) fillKeys(*n, m_keyText);
     return n;
 }
 
@@ -549,6 +574,8 @@ std::unique_ptr<Node> Ui::clone(const Node& src) const
     n->image = src.image;
     n->icon = src.icon;
     n->tooltip = src.tooltip;
+    n->keyText = src.keyText;
+    n->keyTooltip = src.keyTooltip;
     n->color = src.color;
     n->value = src.value;
     n->wrap = src.wrap;

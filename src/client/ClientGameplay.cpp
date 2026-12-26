@@ -32,14 +32,6 @@ namespace
 
 constexpr double kToastSeconds = 4.0;
 
-int barSlotForKey(int key)
-{
-    if (key >= SDLK_1 && key <= SDLK_9) return key - SDLK_1;
-    if (key == SDLK_0) return 9;
-    if (key == SDLK_MINUS) return 10;
-    if (key == SDLK_EQUALS) return 11;
-    return -1;
-}
 constexpr i32 kStationReach = 4;       // matches the server
 constexpr i32 kStationLabelRange = 16; // debug labels (F1 overlay) for stations this close
 // Stations of the fixed crafting actions (part, assemble, upgrade, affix); the recipes add their own.
@@ -230,70 +222,80 @@ void ClientApp::toast(std::string text, bool error)
     while (m_game.toasts.size() > 6) m_game.toasts.pop_front();
 }
 
-void ClientApp::onGameplayKey(int key)
+bool ClientApp::onKeyPressed(u16 key, u8 mods)
 {
-    if (const int slot = barSlotForKey(key); slot >= 0)
+    const auto a = m_settings.keys().find(key, mods);
+    return a && runKeyAction(*a, key);
+}
+
+// False: it means nothing now (most windows need a server), so a developer key may have it.
+bool ClientApp::runKeyAction(KeyAction a, u16 key)
+{
+    const auto toggle = [this](bool& shown)
     {
-        useBarSlot(slot, key);
-        return;
+        shown = !shown;
+        if (shown) setMouseLook(false);
+        return true;
+    };
+    if (a >= KeyAction::Bar1 && a <= KeyAction::Bar12)
+    {
+        useBarSlot(static_cast<int>(a) - static_cast<int>(KeyAction::Bar1), key);
+        return true;
     }
-    if (key == SDLK_E)
+    switch (a)
     {
-        if (fishingKey(true)) return;
-        if (!interactWithNpc()) interact(true);
-        return;
+        case KeyAction::Camera: toggleCamera(); return true;
+        case KeyAction::Dodge: m_game.dodgeQueued = true; return true;
+        case KeyAction::Fly: toggleFly(); return true;
+        case KeyAction::StatsStrip: setOption(Opt::StatsStrip, m_settings.on(Opt::StatsStrip) ? 0.0f : 1.0f); return true;
+        case KeyAction::Interact:
+            if (!fishingKey(true) && !interactWithNpc()) interact(true);
+            return true;
+        case KeyAction::PickUp: pickupTarget(); return true;
+        case KeyAction::Stations: // the crafting menu: placeable stations
+            m_game.showBuild = !m_game.showBuild;
+            if (!m_game.showBuild) m_game.armedItem.clear();
+            return true;
+        case KeyAction::Inventory: return toggle(m_game.showInventory);
+        case KeyAction::Crafting: return toggle(m_game.showCrafting);
+        case KeyAction::Actions: return toggle(m_game.showActions);
+        case KeyAction::Quests: return toggle(m_game.showQuests);
+        default: break;
     }
-    if (key == SDLK_X)
+    if (!m_online) return false;
+    switch (a)
     {
-        pickupTarget();
-        return;
-    }
-    if (key == SDLK_B) // the crafting menu: placeable stations
-    {
-        m_game.showBuild = !m_game.showBuild;
-        if (!m_game.showBuild) m_game.armedItem.clear();
-        return;
-    }
-    if (key == SDLK_I)
-    {
-        m_game.showInventory = !m_game.showInventory;
-        if (m_game.showInventory) setMouseLook(false);
-    }
-    else if (key == SDLK_C)
-    {
-        m_game.showCrafting = !m_game.showCrafting;
-        if (m_game.showCrafting) setMouseLook(false);
-    }
-    else if (key == SDLK_K)
-    {
-        m_game.showActions = !m_game.showActions;
-        if (m_game.showActions) setMouseLook(false);
-    }
-    else if (key == SDLK_J)
-    {
-        m_game.showQuests = !m_game.showQuests;
-        if (m_game.showQuests) setMouseLook(false);
-    }
-    else if (key == SDLK_G) // Stage 12: the company window
-    {
-        m_game.showCompany = !m_game.showCompany;
-        if (m_game.showCompany) setMouseLook(false);
-    }
-    else if (key == SDLK_O) // Stage 12: the Social window; it asks who is online when it opens
-    {
-        m_game.showSocial = !m_game.showSocial;
-        if (m_game.showSocial)
+        case KeyAction::NextTarget: cycleTarget(); return true;
+        case KeyAction::Chat: openChat(""); return true;
+        case KeyAction::ChatCommand: openChat("/"); return true;
+        case KeyAction::Company: return toggle(m_game.showCompany); // Stage 12: the company window
+        case KeyAction::Social:                                     // Stage 12: it asks who is online when it opens
+            toggle(m_game.showSocial);
+            if (m_game.showSocial && m_game.socialTab == "who") sendWhoQuery({}, false);
+            return true;
+        case KeyAction::WorldMap: toggleWorldMap(); return true;
+        case KeyAction::Minimap:
+            m_map.shown = !m_map.shown;
+            saveUiLayout();
+            return true;
+        case KeyAction::Character:
+        case KeyAction::Skills: // straight to the window's Skills tab (Stage 10)
         {
-            setMouseLook(false);
-            if (m_game.socialTab == "who") sendWhoQuery({}, false);
+            const std::string tab = a == KeyAction::Skills ? "skills" : "character";
+            m_game.showCharacter = !(m_game.showCharacter && m_uiCache.charTab == tab);
+            m_uiCache.charTab = tab;
+            if (m_game.showCharacter) setMouseLook(false);
+            return true;
         }
+        default: return false; // the held ones: readMoveKeys
     }
 }
 
-void ClientApp::onGameplayKeyUp(int key)
+void ClientApp::onGameplayKeyUp(u16 key)
 {
-    if (key == SDLK_E) fishingKey(false);
-    if (m_game.holdingUse && (key == SDLK_E || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
+    const bool use = m_settings.keys().uses(KeyAction::Interact, key);
+    if (use) fishingKey(false);
+    if (m_game.holdingUse && (use || (m_game.heldBarKey != 0 && key == m_game.heldBarKey)))
     {
         m_game.holdingUse = false;
         m_game.heldBarKey = 0;
@@ -478,7 +480,7 @@ double ClientApp::itemCooldownLeft(const StackItemDef& d, double* total) const
     return std::max(0.0, it->second.until - m_frameTime);
 }
 
-void ClientApp::useBarSlot(int slot, int key)
+void ClientApp::useBarSlot(int slot, u16 key)
 {
     if (!m_game.bar || slot < 0 || slot >= kActionBarSlots) return;
     const BarSlot& s = (*m_game.bar)[static_cast<size_t>(slot)];
@@ -529,8 +531,8 @@ void ClientApp::useBarSlot(int slot, int key)
     }
     else if (s.id == "attack") toggleAutoAttack();
     else if (s.id == "pickup") pickupTarget();
-    else if (s.id == "inventory") onGameplayKey(SDLK_I);
-    else if (s.id == "crafting") onGameplayKey(SDLK_C);
+    else if (s.id == "inventory") runKeyAction(KeyAction::Inventory, 0);
+    else if (s.id == "crafting") runKeyAction(KeyAction::Crafting, 0);
     else if (s.id == "fly") toggleFly();
     else if (s.id == "camera") toggleCamera();
 }
@@ -821,11 +823,11 @@ void ClientApp::drawGameplayHud(const FrameView& view)
         std::string hint;
         if (m_game.hoverLoot)
         {
-            if (def.loot) hint = "Click / E: loot " + def.name;
-            else hint = def.toggle ? "E: " + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : "E: open " + (def.name == "company_vault" ? std::string("the company vault") : def.name);
+            if (def.loot) hint = keyText("Click / {key:interact}: loot ") + def.name;
+            else hint = def.toggle ? keyText("{key:interact}: ") + (def.toggle->hint.empty() ? "use " + def.name : def.toggle->hint) : keyText("{key:interact}: open ") + (def.name == "company_vault" ? std::string("the company vault") : def.name);
         }
         else if (m_game.hoverHarvest)
-            hint = "Hold E: gather " + def.name +
+            hint = keyText("Hold {key:interact}: gather ") + def.name +
                 (def.gather->tool.empty() ? std::string() : std::string(def.gather->toolRequired ? "  (needs " : "  (faster with ") + def.gather->tool + ")");
         if (placing) hint = "Left click: place " + sel->name + "   Right click / Esc: cancel";
         if (!hint.empty())
@@ -840,7 +842,7 @@ void ClientApp::drawGameplayHud(const FrameView& view)
         if (const auto it = m_remotes.entities().find(m_game.hoverMob);
             it != m_remotes.entities().end() && (it->second.state & net::kStateDead) && (it->second.current.flags & net::kEntityLootable))
         {
-            const std::string hint = "Right-click / E: loot " + it->second.name;
+            const std::string hint = keyText("Right-click / {key:interact}: loot ") + it->second.name;
             const ImVec2 ts = ImGui::CalcTextSize(hint.c_str());
             const glm::vec2 at = targetScreenPoint();
             dl->AddText({at.x - ts.x * 0.5f, at.y + 22.0f}, IM_COL32(255, 225, 130, 230), hint.c_str());

@@ -86,6 +86,7 @@ struct Node
     bool scroll = false;           // lists: children scroll vertically
     // Content.
     std::string text, image, icon, tooltip;
+    std::string keyText, keyTooltip; // text and tooltip as the file has them, where they name a key (Ui::setKeyText)
     std::string badge, corner;     // slots: top-right (upgrade "+2") and bottom-right (stack count)
     float cooldown = 0.0f;         // slots: 0..1 of a cooldown sweep still to go
     Color color = 0;               // overrides the style's text / fill colour (0 = style)
@@ -192,6 +193,10 @@ public:
     Node* focus() const { return m_focus; }
     Node* hovered() const { return m_hover; } // the node under the cursor, if any
     void setFocus(Node* n);
+    // Fills in the player's keys: texts and tooltips of the screens may say {key:inventory}
+    // (docs/SETTINGS.md#keys). Call it again when the keys change. Without it they read as the defaults.
+    using KeyText = std::function<std::string(std::string_view)>;
+    void setKeyText(KeyText f);
     std::function<std::string()> getClipboard;
     std::function<void(const std::string&)> setClipboard;
     // Called when a click activates a node (a button, checkbox or anything with onClick): the
@@ -252,11 +257,13 @@ private:
     Node* hit(Node& n, glm::vec2 p);
     Node* hitAll(glm::vec2 p);
     Screen* screenOf(Node* n);
+    static void fillKeys(Node& n, const KeyText& now, const KeyText* before = nullptr);
     void slideTo(Node& n, float x); // a slider follows the cursor
     Insets paddingOf(const Node& n) const;
     void rebakeFonts();
     bool parseTheme(const std::string& json, const vfs::Vfs* vfs, std::string& err);
 
+    KeyText m_keyText;
     Atlas m_atlas{2048};
     std::map<std::string, FontDef> m_fonts;
     std::map<std::string, Image> m_images;

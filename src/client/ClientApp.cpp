@@ -796,7 +796,7 @@ void ClientApp::setMouseLook(bool on)
 
 bool ClientApp::gameKeysEnabled() const
 {
-    return !m_bench.active && !uiWantsText() && !isStartupMenu(m_flow);
+    return !m_bench.active && !uiWantsText() && !isStartupMenu(m_flow) && !m_keyCapture;
 }
 
 bool ClientApp::HeldKey::read(bool now, bool toggles)
@@ -805,6 +805,15 @@ bool ClientApp::HeldKey::read(bool now, bool toggles)
     down = now;
     if (!toggles) on = now;
     return on;
+}
+
+bool ClientApp::keyDown(KeyAction a) const
+{
+    const bool* keys = SDL_GetKeyboardState(nullptr);
+    for (int slot = 0; slot < KeyBinds::kSlots; ++slot)
+        if (const u16 k = m_settings.keys().get(a, slot).key; k && (k < kMouseKeys ? keys[k] : (SDL_GetMouseState(nullptr, nullptr) & SDL_BUTTON_MASK(k - kMouseKeys)) != 0))
+            return true;
+    return false;
 }
 
 ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
@@ -827,20 +836,19 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
         m_sprintKey = m_blockKey = {}; // typing ends a sprint or a block pressed on
         return k;
     }
-    const bool* keys = SDL_GetKeyboardState(nullptr);
-    k.fwd = (keys[SDL_SCANCODE_W] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_S] ? 1.0f : 0.0f);
-    const float lr = (keys[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (keys[SDL_SCANCODE_A] ? 1.0f : 0.0f);
+    k.fwd = (keyDown(KeyAction::Forward) ? 1.0f : 0.0f) - (keyDown(KeyAction::Back) ? 1.0f : 0.0f);
+    const float lr = (keyDown(KeyAction::Right) ? 1.0f : 0.0f) - (keyDown(KeyAction::Left) ? 1.0f : 0.0f);
     if (m_lmbLook && m_rmbLook && k.fwd == 0.0f) k.fwd = 1.0f; // both buttons: run forward
     constexpr float kTurnRate = 3.2f;                                         // rad/s (~180 deg/s)
     if (m_rmbLook || (m_player.climbing && !m_player.climbAuto)) k.side = lr; // steering or climbing: A/D strafe / sidestep
     else m_yaw += lr * kTurnRate * dt;                                        // otherwise A/D turn
-    k.jump = keys[SDL_SCANCODE_SPACE];
-    k.flyDown = keys[SDL_SCANCODE_LCTRL] || m_holdDive;
+    k.jump = keyDown(KeyAction::Jump);
+    k.flyDown = keyDown(KeyAction::Dive) || m_holdDive;
     const bool moving = k.fwd != 0.0f || k.side != 0.0f;
     if (m_wasMoving && !moving) m_sprintKey.on = false; // a sprint pressed on ends with standing still
     m_wasMoving = moving;
-    k.sprint = m_sprintKey.read(keys[SDL_SCANCODE_LSHIFT], m_settings.on(Opt::ToggleSprint));
-    k.block = m_blockKey.read(keys[SDL_SCANCODE_Q], m_settings.on(Opt::ToggleBlock));
+    k.sprint = m_sprintKey.read(keyDown(KeyAction::Sprint), m_settings.on(Opt::ToggleSprint));
+    k.block = m_blockKey.read(keyDown(KeyAction::Block), m_settings.on(Opt::ToggleBlock));
     // The camera swings back behind the character once it moves, unless the left button holds it.
     if (!m_lmbLook && (k.fwd != 0.0f || k.side != 0.0f || lr != 0.0f))
     {
@@ -850,9 +858,20 @@ ClientApp::MoveKeys ClientApp::readMoveKeys(float dt)
     return k;
 }
 
+namespace
+{
+
+u8 keyMods(SDL_Keymod m)
+{
+    return static_cast<u8>(((m & SDL_KMOD_SHIFT) ? kModShift : 0) | ((m & SDL_KMOD_CTRL) ? kModCtrl : 0) | ((m & SDL_KMOD_ALT) ? kModAlt : 0));
+}
+
+} // namespace
+
 void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
 {
     imguiProcessEvent(ev);
+    if (captureKeyEvent(ev)) return; // Settings, Keys: this is the new key
     // The game UI sees input first; what it uses doesn't reach the game.
     if (routeUiEvent(ev) && ev.type != SDL_EVENT_QUIT && ev.type != SDL_EVENT_WINDOW_CLOSE_REQUESTED) return;
     struct
@@ -874,6 +893,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             m_focused = true;
             applyVolumes();
             break;
+        case SDL_EVENT_KEYMAP_CHANGED: keysChanged(); break; // another layout: other names on the same keys
         case SDL_EVENT_MOUSE_MOTION:
             if (m_mouseLook)
             {
@@ -911,6 +931,11 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             }
             break;
         case SDL_EVENT_MOUSE_BUTTON_DOWN:
+            if (ev.button.button != SDL_BUTTON_LEFT && ev.button.button != SDL_BUTTON_RIGHT)
+            {
+                if (!io.WantTextInput) onKeyPressed(static_cast<u16>(kMouseKeys + ev.button.button), keyMods(SDL_GetModState()));
+                break;
+            }
             // Presses in the world (not on a window) start looking. While looking ImGui gets no
             // mouse, so a second button always reaches us.
             if (m_bench.active || (!m_mouseLook && io.WantCaptureMouse)) break;
@@ -943,6 +968,11 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
         {
             // A press that barely moved is a click: left selects (or places the armed prop), right
             // attacks an enemy or talks to townsfolk (WoW-style).
+            if (ev.button.button != SDL_BUTTON_LEFT && ev.button.button != SDL_BUTTON_RIGHT)
+            {
+                onGameplayKeyUp(static_cast<u16>(kMouseKeys + ev.button.button));
+                break;
+            }
             const bool click = ev.button.button == SDL_BUTTON_LEFT && m_lmbLook && !m_rmbLook && m_lookTravel < 6.0f;
             const bool rclick = ev.button.button == SDL_BUTTON_RIGHT && m_rmbLook && !m_lmbLook && m_lookTravel < 6.0f;
             if (ev.button.button == SDL_BUTTON_RIGHT) m_rmbLook = false;
@@ -953,7 +983,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         }
         case SDL_EVENT_KEY_UP:
-            onGameplayKeyUp(static_cast<int>(ev.key.key));
+            onGameplayKeyUp(static_cast<u16>(ev.key.scancode));
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
@@ -995,42 +1025,20 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
             else if (ev.key.key == SDLK_ESCAPE && !m_bench.active) openGameMenu(); // nothing left to close
-            else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
-            else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
-            else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
-            else if (ev.key.key == SDLK_F1) setOption(Opt::StatsStrip, m_settings.on(Opt::StatsStrip) ? 0.0f : 1.0f);
-            else if (ev.key.key == SDLK_F3 && m_devTools) m_showDebug = !m_showDebug;
-            else if (ev.key.key == SDLK_F2 && m_devTools) setOption(Opt::Vsync, m_renderer.vsync() ? 0.0f : 1.0f); // uncapped FPS for testing
-            else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
-            else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
-            {
-                m_map.shown = !m_map.shown; // Shift+M: the minimap
-                saveUiLayout();
-            }
-            else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online) toggleWorldMap(); // M: the world map
-            else if (!io.WantTextInput && m_game.dialogue && ev.key.key >= SDLK_1 && ev.key.key <= SDLK_9)
+            else if (ev.key.key == SDLK_ESCAPE || io.WantTextInput) {}
+            else if (m_game.dialogue && ev.key.scancode >= SDL_SCANCODE_1 && ev.key.scancode <= SDL_SCANCODE_9)
             { // Stage 11: in a conversation, 1-9 pick an answer (not the action bar)
-                const auto n = static_cast<size_t>(ev.key.key - SDLK_1);
+                const auto n = static_cast<size_t>(ev.key.scancode - SDL_SCANCODE_1);
                 if (n < m_game.dialogue->choices.size())
                     sendAction(net::ActionKind::DialogueChoose, {static_cast<i32>(m_game.dialogue->entity), static_cast<i32>(m_game.dialogue->choices[n].index)});
             }
-            else if (!io.WantTextInput && (ev.key.key == SDLK_E || ev.key.key == SDLK_X || (ev.key.key >= SDLK_0 && ev.key.key <= SDLK_9) || ev.key.key == SDLK_MINUS || ev.key.key == SDLK_EQUALS))
-                onGameplayKey(static_cast<int>(ev.key.key));
-            else if (!io.WantTextInput && ev.key.key == SDLK_LALT) m_game.dodgeQueued = true;
-            else if (!io.WantTextInput)
+            else if (onKeyPressed(static_cast<u16>(ev.key.scancode), keyMods(ev.key.mod))) {}
+            else if (m_devTools) // the developer keys, where the player's own leave them free
             {
-                if (ev.key.key == SDLK_F) toggleFly();
-                else if (ev.key.key == SDLK_P && m_online)
-                {
-                    // P: the character window; Shift+P: straight to its Skills tab (Stage 10).
-                    const std::string tab = (SDL_GetModState() & SDL_KMOD_SHIFT) ? "skills" : "character";
-                    m_game.showCharacter = !(m_game.showCharacter && m_uiCache.charTab == tab);
-                    m_uiCache.charTab = tab;
-                    if (m_game.showCharacter) setMouseLook(false);
-                }
-                else if (ev.key.key == SDLK_P && m_devTools) teleportToPoi(1);
-                else if (ev.key.key == SDLK_O && m_devTools) teleportToPoi(-1);
+                if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
+                else if (ev.key.key == SDLK_F2) setOption(Opt::Vsync, m_renderer.vsync() ? 0.0f : 1.0f); // uncapped FPS for testing
+                else if (ev.key.key == SDLK_P && !m_online) teleportToPoi(1);
+                else if (ev.key.key == SDLK_O && !m_online) teleportToPoi(-1);
             }
             break;
         default: break;
@@ -1349,7 +1357,7 @@ void ClientApp::drawOverlay(float frameMs)
         ImGui::Text("%s | %.0f FPS (%.1f ms)", buildFlavor(), m_fps, frameMs);
         ImGui::Text("%.1f, %.1f, %.1f  %s", p.x, p.y, p.z, m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str());
         if (m_online) ImGui::Text("RTT %u ms | %zu entities", m_net.roundTripMs(), m_remotes.entities().size());
-        ImGui::TextDisabled("%s", m_devTools ? "F3 debug  F1 hide" : "F1 hide");
+        ImGui::TextDisabled("%s", keyText(m_devTools ? "F3 debug  {key:stats_strip} hide" : "{key:stats_strip} hide").c_str());
     }
     ImGui::End();
 }
@@ -1448,7 +1456,7 @@ void ClientApp::drawDebugWindow(float frameMs)
         {
             ImGui::TextDisabled("Looking at: nothing within 12 m");
         }
-        ImGui::Checkbox("Fly (F)", &m_player.flying);
+        ImGui::Checkbox(keyText("Fly ({key:fly})").c_str(), &m_player.flying);
     }
 
     // Dev commands (servers started with --dev-commands).
@@ -1561,7 +1569,7 @@ void ClientApp::drawDebugWindow(float frameMs)
         if (ImGui::Button("Next POI >")) teleportToPoi(1);
         ImGui::SameLine();
         if (ImGui::Button("Spawn")) spawnAt(0.5f, 0.5f);
-        ImGui::TextDisabled("P / O: next / previous POI (offline)");
+        ImGui::TextDisabled("Offline, P goes to the next POI and O to the previous one");
     }
 
     if (ImGui::CollapsingHeader("View"))
@@ -1596,7 +1604,7 @@ void ClientApp::drawDebugWindow(float frameMs)
         ImGui::EndDisabled();
         if (float fov = m_fov; ImGui::SliderFloat("FOV", &fov, 50.0f, 100.0f, "%.0f")) setOption(Opt::Fov, fov);
         ImGui::Checkbox("Wireframe", &m_wireframe);
-        if (bool strip = m_settings.on(Opt::StatsStrip); ImGui::Checkbox("Stats strip (F1)", &strip)) setOption(Opt::StatsStrip, strip ? 1.0f : 0.0f);
+        if (bool strip = m_settings.on(Opt::StatsStrip); ImGui::Checkbox(keyText("Stats strip ({key:stats_strip})").c_str(), &strip)) setOption(Opt::StatsStrip, strip ? 1.0f : 0.0f);
         ImGui::Checkbox("Station and light labels", &m_debugLabels);
         ImGui::Checkbox("Creature nav paths (server --debug-paths)", &m_debugNavPaths);
     }
@@ -1630,7 +1638,7 @@ void ClientApp::drawDebugWindow(float frameMs)
 
     ImGui::Separator();
     ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
-    ImGui::TextWrapped("Keys: F1 stats, F2 uncapped FPS, F3 this window, F5/V camera, F fly");
+    ImGui::TextWrapped("%s", keyText("Keys: {key:stats_strip} stats, F2 uncapped FPS, F3 this window, {key:camera} camera, {key:fly} fly").c_str());
     ImGui::PopStyleColor();
     ImGui::End();
 }

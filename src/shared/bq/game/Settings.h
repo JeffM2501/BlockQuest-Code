@@ -3,6 +3,7 @@
 // settings.json, the settings window and the command-line flags. Everything here is free of SDL and
 // the GPU; the client applies the values (src/client/ClientSettings.cpp).
 #include "bq/core/Types.h"
+#include "bq/game/KeyBinds.h"
 
 #include <array>
 #include <filesystem>
@@ -104,6 +105,8 @@ public:
     void hold(Opt o, float v);
     bool held(Opt o) const { return m_held[static_cast<size_t>(o)].has_value(); }
     void resetTab(std::string_view tab); // to the defaults
+    const KeyBinds& keys() const { return m_keys; }
+    void setKeys(const KeyBinds& k);
     // The player's own values differ from what was last loaded or saved.
     bool dirty() const { return m_dirty; }
 
@@ -125,6 +128,7 @@ public:
 private:
     std::array<float, kOptCount> m_own{};
     std::array<std::optional<float>, kOptCount> m_held{};
+    KeyBinds m_keys; // the "keys" tab, which has no options
     bool m_dirty = false;
 };
 

@@ -71,6 +71,7 @@ void ClientApp::initGameUi()
     m_ui.setClipboard = [](const std::string& s)
     { SDL_SetClipboardText(s.c_str()); };
     std::string err;
+    keysChanged(); // the screens name the player's own keys from the start
     m_uiReady = m_ui.load(m_assets.vfs, &err);
     if (!m_uiReady)
     {
@@ -173,15 +174,13 @@ bool ClientApp::routeUiEvent(const SDL_Event& ev)
         {
             if (m_mouseLook) return false;
             m_ui.mouseMove({ev.button.x * d, ev.button.y * d});
-            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
-                                                                                                           2;
-            return m_ui.mouseButton(b, true);
+            if (ev.button.button != SDL_BUTTON_LEFT && ev.button.button != SDL_BUTTON_RIGHT) return false; // the others are keys
+            return m_ui.mouseButton(ev.button.button == SDL_BUTTON_LEFT ? 0 : 1, true);
         }
         case SDL_EVENT_MOUSE_BUTTON_UP:
         {
-            const int b = ev.button.button == SDL_BUTTON_LEFT ? 0 : ev.button.button == SDL_BUTTON_RIGHT ? 1 :
-                                                                                                           2;
-            const bool used = m_ui.mouseButton(b, false);
+            if (ev.button.button != SDL_BUTTON_LEFT && ev.button.button != SDL_BUTTON_RIGHT) return false;
+            const bool used = m_ui.mouseButton(ev.button.button == SDL_BUTTON_LEFT ? 0 : 1, false);
             return used && !m_mouseLook;
         }
         case SDL_EVENT_MOUSE_WHEEL:
@@ -550,6 +549,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"settings_sound", {"settings"}},         // Stage 17 milestone 2: the settings window, a tab each
         {"settings_display", {"settings"}},
         {"settings_controls", {"settings"}},
+        {"settings_keys", {"settings"}},          // milestone 4: one action waits for a key
         {"settings_interface", {"settings"}},     // with the chat in its large letters behind it
         {"settings_accessibility", {"settings"}}, // with the orange and blue team colours
         {"gamemenu", {"gamemenu"}},               // milestone 3: the game menu, during a fight
@@ -562,6 +562,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     {
         m_showSettings = name.starts_with("settings_");
         if (m_showSettings) m_uiCache.settingsTab = name.substr(9);
+        m_keyCapture.reset();
+        if (name == "settings_keys") m_keyCapture = KeyCapture{KeyAction::Jump, 1, 0};
         m_showMenu = name == "gamemenu";
         m_showHelp = name == "help";
         const u8 calmState = m_game.self.state;

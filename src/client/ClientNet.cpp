@@ -101,7 +101,10 @@ void ClientApp::pressTestKeys(double t)
         SDL_Event ev{};
         if (!what.starts_with('#'))
         {
-            ev.key.key = SDL_GetKeyFromName(what.c_str());
+            const bool shift = what.starts_with("Shift+");
+            ev.key.key = SDL_GetKeyFromName(what.c_str() + (shift ? 6 : 0));
+            ev.key.scancode = SDL_GetScancodeFromKey(ev.key.key, nullptr);
+            ev.key.mod = shift ? SDL_KMOD_LSHIFT : SDL_KMOD_NONE;
             if (ev.key.key == SDLK_UNKNOWN) BQ_LOG_WARN("client", "--press: no key '{}'", what);
             ev.key.windowID = SDL_GetWindowID(m_window);
             for (const auto type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP})

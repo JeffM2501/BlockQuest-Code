@@ -83,6 +83,9 @@ private:
     // Keys reach the game unless an ImGui text field has focus.
     void setMouseLook(bool on);
     bool gameKeysEnabled() const;
+    bool keyDown(KeyAction a) const;                // held now, on either of its keys
+    bool onKeyPressed(u16 key, u8 mods);            // runs the action the player gave that key; false: none
+    bool runKeyAction(KeyAction a, u16 key);        // key: the one pressed, 0 for a button on the screen
     struct MoveKeys { float fwd = 0.0f, side = 0.0f; bool jump = false, flyDown = false, sprint = false, block = false; };
     // Once per frame: movement keys, A/D turning (strafing while the right button is held), and the
     // camera swinging back behind the character when it moves.
@@ -199,7 +202,7 @@ private:
     void toast(std::string text, bool error = false);
     void drawGameplayHud(const FrameView& view);
     void updateInteraction(double now);
-    void onGameplayKeyUp(int key);
+    void onGameplayKeyUp(u16 key);
     void onGameplayMouse(int button);
     std::vector<std::string> describeSlot(const SlotContent& c);
     // What a consumable does, for tooltips ("  Restores 60 health", "  Cooldown 30 s (potion)").
@@ -207,9 +210,8 @@ private:
     std::vector<std::string> mountLines(const StackItemDef& d) const; // Stage 15: a Bridle's tooltip lines
     double itemCooldownLeft(const StackItemDef& d, double* total = nullptr) const; // 0 = ready
     bool stationNearby(const std::string& block) const;
-    void onGameplayKey(int key);
     // Action bar (ADR-0015): the server owns the layout; these run its buttons and send edits.
-    void useBarSlot(int slot, int key); // key: the bar key pressed, 0 for a mouse click
+    void useBarSlot(int slot, u16 key); // key: the bar key pressed, 0 for a mouse click
     void interact(bool hold);           // gather / open the targeted block (E, or the Interact action)
     void pickupTarget();
     void toggleFly();
@@ -300,6 +302,24 @@ private:
     void closeSettings();
     void bindSettingsUi();
     void updateSettingsUi();
+    // Stage 17 milestone 4: the player's keys (docs/SETTINGS.md#keys).
+    void updateKeysTab(ui::Node& body);
+    bool captureKeyEvent(const SDL_Event& ev);          // the Keys tab waits for a key: true if it took the event
+    void bindKey(KeyBind b);                            // the key it waited for
+    void setKeys(const KeyBinds& k);
+    std::string keyLabel(KeyBind b) const;              // "Shift+P", as this keyboard has it
+    void keysChanged();                                 // names on the screen follow
+    std::string keyText(std::string_view text) const;   // "{key:interact}: open" with the player's own key
+    struct KeyCapture
+    {
+        KeyAction action = KeyAction::Interact;
+        int slot = 0;
+        u16 modifier = 0; // Shift, Ctrl or Alt is down: the key itself, or the start of Shift+P
+    };
+    std::optional<KeyCapture> m_keyCapture;
+    std::string m_keyNote;                              // what the last change did
+    std::array<std::string, kBarKeyCount> m_barKeys;    // on the action bar's slots
+    int m_keysVersion = 0;                              // for lists that name keys
     // Stage 17 milestone 3: the game menu and its Help (ui/MenuUi.cpp; docs/GAME_UI.md#the-game-menu).
     void openGameMenu();
     bool closeMenuWindow();             // Esc: Settings, Help or the menu, whichever is in front; false: none is
@@ -650,7 +670,7 @@ private:
         std::optional<RayHit> target;     // block under the cursor / crosshair (online)
         std::optional<RayHit> lastTarget; // last world target, kept while the cursor is over a window (bar clicks)
         bool holdingUse = false;          // E (or a bar key bound to Interact) held
-        int heldBarKey = 0;               // that bar key, released = stop gathering
+        u16 heldBarKey = 0;               // that bar key, released = stop gathering
         std::optional<ActionBar> bar;     // from the server (ActionBarState)
         std::string armedItem;            // placeable armed from the crafting menu: left click places, right click / Esc cancels
         bool showBuild = false;           // the crafting menu on the right is open

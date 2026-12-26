@@ -99,7 +99,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 1 | A clean start: the known test failures and dead links fixed; `run_tests.ps1` passes whole on Windows, and the full suite on Linux | done |
 | 2 | Settings: `settings.json`, the settings window, full screen, everything applied live | done |
 | 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | done |
-| 4 | Keys: named actions, changing them, texts that show the player's own key | planned |
+| 4 | Keys: named actions, changing them, texts that show the player's own key | done |
 | 5 | The start: new characters begin in a town | planned |
 | 6 | The first hour: the starting quests and the hints | planned |
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | planned |
@@ -193,6 +193,18 @@ client, offline and online. Not tried: leaving a real fight from the client (the
 **4. Keys.** One action table replaces the key checks in the client. The server doesn't change.
 - **Tests:** defaults equal today's keys; conflicts; a rebound key works and shows in tooltips and
   hints; no fixed key names left in the UI files (a check that fails on new ones).
+
+Built as planned ([SETTINGS.md](../SETTINGS.md#keys)). What was decided or found on the way:
+- **Keys have their own tab** in Settings, not a list under Controls: there are 40.
+- **A key is a place on the keyboard,** named by what is printed there. Before, moving went by place and
+  everything else by letter.
+- **Mouse buttons and Shift, Ctrl or Alt** with a key can be set too.
+- **A taken key moves** to the new action, and the window names the one that lost it.
+- **B works now.** The tooltip of the crafting stations named it, but pressing it did nothing.
+- **The server's texts** can name keys as well: each client fills in its own.
+
+Checked: all 613 cases on Windows and on Linux, the Editor self-test, and changing keys in a running client.
+Not tried: holding a changed movement key, the mouse's side buttons, and a keyboard that isn't US.
 
 **5. The start.** The town comes from the seed, as towns do, so every player on a world starts in the
 same one. The first bind point is there too. If a world has no town in reach, `origin` is used, with a

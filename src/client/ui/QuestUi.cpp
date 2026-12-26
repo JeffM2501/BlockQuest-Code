@@ -223,7 +223,7 @@ void ClientApp::updateQuestUi()
     };
     // Clear tracked quest if it's no longer in the active log.
     if (!g.trackedQuest.empty() && !log.find(g.trackedQuest)) g.trackedQuest.clear();
-    const std::string logSig = log.toJson() + collectCounts() + clocks() + "|T:" + g.trackedQuest;
+    const std::string logSig = log.toJson() + collectCounts() + clocks() + "|T:" + g.trackedQuest + "|K:" + std::to_string(m_keysVersion);
     // One objective line: "Kill Wolf   2 / 4".
     auto objectiveRows = [&](ui::Node& into, const QuestDef& q, const ActiveQuest* a, ui::Color ink, ui::Color inkDone, float width)
     {
@@ -560,7 +560,7 @@ void ClientApp::updateQuestUi()
                         list->add(uih::label(line, "small", have >= o.count ? kDone : 0));
                     }
                 }
-                if (log.active.size() > kTrackerMax) list->add(uih::label(std::format("  and {} more (J)", log.active.size() - kTrackerMax), "small"));
+                if (log.active.size() > kTrackerMax) list->add(uih::label(std::format("  and {} more", log.active.size() - kTrackerMax) + keyText(" ({key:quests})"), "small"));
             }
         }
     }

@@ -93,7 +93,7 @@ void GameServer::completeAchievement(Player& p, const AchievementDef& d)
     p.achievementsChanged.push_back(d.id);
     p.saveDirty = true;
     message(p, std::format("Achievement: {} (+{} points)", d.name, d.points));
-    if (!d.title.empty()) systemChat(p, std::format("You earned the title \"{}\". Wear it from the Achievements tab (P).", d.title));
+    if (!d.title.empty()) systemChat(p, std::format("You earned the title \"{}\". Wear it from the Achievements tab ({{key:character}}).", d.title));
     if (const Party* party = partyOf(p))
         for (auto& [_, o] : m_players)
             if (o.id != p.id && std::find(party->members.begin(), party->members.end(), o.account) != party->members.end())

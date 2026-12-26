@@ -203,7 +203,7 @@ An item without a function is shown disabled. Any click elsewhere closes the men
 |---|---|
 | Resume | closes it (Esc too) |
 | Settings | the [Settings window](SETTINGS.md); closing that comes back here |
-| Help | the keys, in a list; closing it comes back here |
+| Help | the player's own [keys](SETTINGS.md#keys), in a list; closing it comes back here |
 | Characters | leaves the world for Select Character, as `/logout` does (online, when the game started with the sign-in screens) |
 | Quit | closes the game |
 

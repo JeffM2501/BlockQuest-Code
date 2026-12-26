@@ -27,6 +27,8 @@ void ClientApp::openSettings(const std::string& tab)
 void ClientApp::closeSettings()
 {
     m_showSettings = false;
+    m_keyCapture.reset();
+    m_keyNote.clear();
     saveSettings();
 }
 
@@ -41,6 +43,9 @@ void ClientApp::bindSettingsUi()
     {
         for (const auto& d : optionTable())
             if (d.tab == m_uiCache.settingsTab) setOption(d.opt, d.def);
+        m_keyCapture.reset();
+        m_keyNote.clear();
+        if (m_uiCache.settingsTab == "keys") setKeys(KeyBinds());
     };
     if (ui::Node* n = r->find("settings.tabs")) n->userText.clear();
     if (ui::Node* n = r->find("settings.body")) n->userText.clear();
@@ -55,12 +60,22 @@ void ClientApp::updateSettingsUi()
     if (ui::Node* tabs = r->find("settings.tabs"); tabs && uih::changed(*tabs, tab))
         for (const auto& t : settingsTabs())
             tabs->add(uih::button(std::string(t.label), [this, id = std::string(t.id)]
-            { m_uiCache.settingsTab = id; }, t.id == tab ? "tab_active" : "tab"));
+            {
+                m_uiCache.settingsTab = id;
+                m_keyCapture.reset();
+                m_keyNote.clear();
+            }, t.id == tab ? "tab_active" : "tab"));
     ui::Node* body = r->find("settings.body");
     if (!body) return;
+    if (ui::Node* n = r->find("settings.note"))
+    {
+        n->visible = tab == "keys";
+        n->text = m_keyNote.empty() ? "Click a key, then press the new one: a key, a mouse button, or one with Shift, Ctrl or Alt. Esc leaves it as it was; a right click takes it away." : m_keyNote;
+    }
+    if (tab == "keys") return updateKeysTab(*body);
 
     // Rows are made once a tab and then kept: replacing a slider would drop it mid-drag.
-    if (uih::changed(*body, tab))
+    if (uih::changed(*body, tab + std::to_string(m_keysVersion))) // two of the texts name a key
     {
         body->scrollY = 0.0f;
         for (const auto& d : optionTable())
@@ -72,7 +87,7 @@ void ClientApp::updateSettingsUi()
             auto text = uih::column(0);
             text->size.x = kTextWidth;
             text->add(uih::label(std::string(d.label)));
-            text->add(uih::wrapped(std::string(d.help), kTextWidth, "small"))->color = 0xA89F8EFF;
+            text->add(uih::wrapped(keyText(d.help), kTextWidth, "small"))->color = 0xA89F8EFF;
             row->add(std::move(text));
 
             auto control = uih::row(6);
@@ -136,6 +151,53 @@ void ClientApp::updateSettingsUi()
         if (ui::Node* n = body->find(id + ".value"))
             n->text = d.opt == Opt::UiScale && m_uiScaleFlag > 0.0f ? std::format("{:.0f}%", m_uiScaleFlag * 100.0f) : m_settings.text(d.opt);
     }
+}
+
+// Every action with its key and a second one. A click on either waits for the new key
+// (ClientApp::captureKeyEvent).
+void ClientApp::updateKeysTab(ui::Node& body)
+{
+    constexpr float kLabelWidth = 270.0f, kKeyWidth = 152.0f;
+    if (uih::changed(body, "keys"))
+    {
+        body.scrollY = 0.0f;
+        std::string_view group;
+        for (const auto& d : keyActionTable())
+        {
+            if (d.group != group) body.add(uih::label(std::string(group = d.group), "heading"));
+            auto row = uih::row(6);
+            row->add(uih::wrapped(std::string(d.label), kLabelWidth));
+            for (int slot = 0; slot < KeyBinds::kSlots; ++slot)
+            {
+                auto b = uih::button("", [this, a = d.action, slot]
+                {
+                    m_keyCapture = KeyCapture{a, slot, 0};
+                    m_keyNote.clear();
+                });
+                b->id = std::format("key.{}.{}", d.id, slot);
+                b->size.x = kKeyWidth;
+                b->tooltip = slot == 0 ? "Click to change it, right click to take it away" : "A second key for the same thing";
+                b->onRightClick = [this, a = d.action, slot]
+                {
+                    m_keyCapture.reset();
+                    m_keyNote.clear();
+                    KeyBinds keys = m_settings.keys();
+                    keys.clear(a, slot);
+                    setKeys(keys);
+                };
+                row->add(std::move(b));
+            }
+            body.add(std::move(row));
+        }
+    }
+    for (const auto& d : keyActionTable())
+        for (int slot = 0; slot < KeyBinds::kSlots; ++slot)
+            if (ui::Node* b = body.find(std::format("key.{}.{}", d.id, slot)))
+            {
+                const bool waiting = m_keyCapture && m_keyCapture->action == d.action && m_keyCapture->slot == slot;
+                b->text = waiting ? "Press a key..." : keyLabel(m_settings.keys().get(d.action, slot));
+                if (b->text.empty() && slot == 0 && !m_settings.keys().first(d.action)) b->text = "no key";
+            }
 }
 
 } // namespace bq::client

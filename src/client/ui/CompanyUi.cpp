@@ -340,7 +340,7 @@ void ClientApp::updateCompanyUi()
             if (!member) why = "Only a company can lease a hall. A guildmaster charters one.";
             else if (!perms.hall) why = "Your rank can't lease a hall.";
             else if (!c.hall.empty()) why = "Your company already leases " + c.hall + ".";
-            else if (c.gold < c.hallDown) why = std::format("The purse needs {} more gold: members pay in from the company window (G).", c.hallDown - c.gold);
+            else if (c.gold < c.hallDown) why = std::format("The purse needs {} more gold: members pay in from the company window", c.hallDown - c.gold) + keyText(" ({key:company}).");
         }
         set("hall.problem", [&](ui::Node& n)
         { n.text = why; });
