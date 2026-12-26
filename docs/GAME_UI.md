@@ -194,6 +194,23 @@ An item without a function is shown disabled. Any click elsewhere closes the men
 - **Key ownership.** `gameKeysEnabled()` and the camera checks ask both ImGui and the game UI
   (`uiWantsMouse`, `uiWantsText`).
 
+## The game menu
+
+**Esc** with nothing left to close opens the game menu (Stage 17 milestone 3; `src/client/ui/MenuUi.cpp`,
+`gamemenu.json`, `help.json`). The world goes on behind it.
+
+| Button | |
+|---|---|
+| Resume | closes it (Esc too) |
+| Settings | the [Settings window](SETTINGS.md); closing that comes back here |
+| Help | the keys, in a list; closing it comes back here |
+| Characters | leaves the world for Select Character, as `/logout` does (online, when the game started with the sign-in screens) |
+| Quit | closes the game |
+
+In a fight it warns that the character stays for 10 seconds
+([COMBAT.md](COMBAT.md#leaving-during-a-fight)). On the start screens, which have their own Quit, Esc
+opens Settings. `--open-menu [help]` opens it at the start (screenshots).
+
 ## Scale and windows
 
 - **Scale.** The UI scale follows the window height (1080 p = 1.0, in quarter steps, 1.0–2.0).

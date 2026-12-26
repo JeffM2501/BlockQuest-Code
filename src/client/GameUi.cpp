@@ -271,6 +271,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateStartupUi();
     }
     updateSettingsUi();
+    updateMenuUi();
     m_ui.layout();
     m_ui.draw(m_uiDraw, t);
 
@@ -307,6 +308,7 @@ void ClientApp::bindGameUi()
     bindCompanyUi();
     bindStartupUi();
     bindSettingsUi();
+    bindMenuUi();
 }
 
 // The look of one inventory / bar slot: a colour swatch with the item's initials, the stack count,
@@ -550,6 +552,8 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"settings_controls", {"settings"}},
         {"settings_interface", {"settings"}},     // with the chat in its large letters behind it
         {"settings_accessibility", {"settings"}}, // with the orange and blue team colours
+        {"gamemenu", {"gamemenu"}},               // milestone 3: the game menu, during a fight
+        {"help", {"help"}},                       // and its Help
     };
     const i32 w = m_cli.getIntOr("width", 1600), h = m_cli.getIntOr("height", 900); // --width / --height: other screen sizes
     m_ui.setViewport({static_cast<float>(w), static_cast<float>(h)}, 1.0f);
@@ -558,6 +562,11 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     {
         m_showSettings = name.starts_with("settings_");
         if (m_showSettings) m_uiCache.settingsTab = name.substr(9);
+        m_showMenu = name == "gamemenu";
+        m_showHelp = name == "help";
+        const u8 calmState = m_game.self.state;
+        if (m_showMenu) m_game.self.state |= net::kStateInCombat;
+        m_startup.enabled = m_showMenu; // its Characters button
         m_settings = Settings();
         if (name == "settings_interface") setOption(Opt::ChatText, 2.0f);
         else applyOption(Opt::ChatText);
@@ -1061,6 +1070,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateCompanyUi();
             updateTownUi(30.0 + pass);
             updateSettingsUi();
+            updateMenuUi();
             m_ui.show("hud", true);
             m_ui.show("chat", true);
             m_ui.show("party", true);
@@ -1078,6 +1088,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
                 }
             m_ui.draw(m_uiDraw, 1.0);
         }
+        m_game.self.state = calmState;
         // --ui-dump DIR: each screen's bound tree as JSON, the Editor's sample data. A screen is
         // written from the first shot that shows it (or the first shot, if none does).
         if (auto dump = m_cli.get("ui-dump"))

@@ -564,7 +564,7 @@ void ClientApp::runChatLine(const std::string& raw)
         addChatLine(net::ChatChannel::System, {}, {}, list.empty() ? "You aren't ignoring anyone." : "Ignoring: " + list);
     }
     else if (cmd == "logout") // Stage 16: back to Select Character (endOnlineSession)
-        m_net.disconnect(net::DisconnectReason::ClientQuit);
+        leaveWorld();
     else if (cmd == "settings" || cmd == "options") // Stage 17
         openSettings();
     else if (cmd == "help" || cmd == "?")

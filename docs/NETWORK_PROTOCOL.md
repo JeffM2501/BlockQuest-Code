@@ -35,7 +35,8 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 **Account key (v8, ADR-0023).**
 - The first key a name connects with claims it.
 - After that, the name is refused with `NameTaken` unless the hello carries the same key.
-- A name that is already in the world is refused with `AlreadyOnline`.
+- A name that is already in the world is refused with `AlreadyOnline`, unless its player left during a fight:
+  then it is picked up again ([COMBAT.md](COMBAT.md#leaving-during-a-fight)).
 - The server checks the key before the online check, so a stranger can't tell whether the owner is
   online.
 - The client keeps its key in `cache/client/identity/<host>_<port>.key`. Bots derive theirs from

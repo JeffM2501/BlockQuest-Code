@@ -17,6 +17,7 @@ namespace bq::sim
 {
 
 inline constexpr double kCombatLingerSeconds = 5.0; // "in combat" for this long after dealing or taking damage
+inline constexpr double kLeaveFightSeconds = 10.0;  // a character whose player leaves in combat stays this long (Stage 17)
 inline constexpr double kPlayerRespawnSeconds = 15.0;
 inline constexpr double kBreathRefillRate = 4.0;     // breath seconds regained per second in air
 inline constexpr double kDrownDamageFraction = 0.1;  // of max health, each second at 0 breath

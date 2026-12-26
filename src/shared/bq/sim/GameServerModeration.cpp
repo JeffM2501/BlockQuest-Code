@@ -413,7 +413,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
         if (const auto why = outranked(); !why.empty()) return no(why);
         if (!online) return no(name + " is not online");
         const std::string reason = reasonOf(args);
-        m_host.kick(online->clientId, net::DisconnectReason::Kicked,
+        expel(*online, net::DisconnectReason::Kicked,
             "A moderator disconnected you." + (reason.empty() ? std::string() : " Reason: " + reason));
         return yes("Disconnected " + name);
     }
@@ -461,7 +461,7 @@ GameServer::ModReply GameServer::runModCommand(const ModActor& by, std::string_v
             return yes(std::format("Muted {} {}", name, untilText(r.until)));
         }
         const std::string text = std::format("You're banned from this server {}.{}", untilText(r.until), r.reason.empty() ? "" : " Reason: " + r.reason);
-        for (Player* o : inWorld()) m_host.kick(o->clientId, net::DisconnectReason::Banned, text);
+        for (Player* o : inWorld()) expel(*o, net::DisconnectReason::Banned, text);
         for (const auto& [client, login] : m_logins) // choosing a character
             if (login.playerId == holder && m_lobby.contains(client)) m_host.kick(client, net::DisconnectReason::Banned, text);
         return yes(std::format("Banned {} {}", name, untilText(r.until)));

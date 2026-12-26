@@ -206,6 +206,9 @@ TEST_CASE("UI input: clicks, focus and typing, drag and drop, windows, menus of 
     click(centre("ok"));
     CHECK(clicks == 1);
     CHECK(ui.wantsMouse());
+    ui.show("test", false); // closed under a mouse that hasn't moved: it wants nothing any more
+    CHECK_FALSE(ui.wantsMouse());
+    ui.show("test", true);
     click(centre("off"));
     CHECK(offClicks == 0);
     // Press on OK, release elsewhere: no click.

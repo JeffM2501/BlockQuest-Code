@@ -200,6 +200,45 @@ TEST_CASE("Dungeon loopback: a portal group shares an instance; realms are isola
     { return h.server->realmCount() == 1; }));
 }
 
+TEST_CASE("Dungeon loopback: leaving during a fight and coming back in time is still in the dungeon (Stage 17 milestone 3)")
+{
+    Harness h(27225);
+    auto* a = &h.addBot("alpha", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(10.0, [&]
+    { return a->connected() && a->self().maxHealth > 0; }));
+    h.settle(1.5);
+    a->setGoal(kPortal);
+    REQUIRE(h.pumpUntil(16.0, [&]
+    { return a->realm() != 0; }));
+    a->setGoal(std::nullopt);
+    h.settle(1.0);
+    const u32 inst = a->realm();
+    const net::NetId id = a->entityId();
+    const glm::vec3 stood = h.server->combatantOf(id)->position;
+    const net::NetId brute = h.server->spawnCreature("brute", stood + glm::vec3(1.5f, 0.2f, 0.0f), 0.0f, inst);
+    REQUIRE(brute != 0);
+    h.server->debugHit(brute, id, 10.0);
+    a->stop();
+    h.bots.clear();
+    h.settle(0.5);
+    REQUIRE(h.server->combatantOf(id));
+    CHECK(h.server->combatantOf(id)->realm == inst);
+
+    a = &h.addBot("alpha", {-7.5f, 12.5f});
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a->connected() && a->realm() == inst; }));
+    h.settle(1.0);
+    CHECK(a->entityId() == id);
+    CHECK(h.server->combatantOf(id)->realm == inst);
+    CHECK(glm::length(a->position() - stood) < 3.0f);
+    // The way out still leads to where it came in.
+    a->sendAction(net::ActionKind::LeaveInstance);
+    REQUIRE(h.pumpUntil(5.0, [&]
+    { return a->realm() == 0; }));
+    h.settle(0.5);
+    CHECK(glm::length(glm::vec2(a->position().x - kPortal.x, a->position().z - kPortal.z)) < 4.0f);
+}
+
 TEST_CASE("Dungeon loopback: the Bone Warden seals the room, calls adds, resets on a wipe and pays out on the kill")
 {
     Harness h(27232);

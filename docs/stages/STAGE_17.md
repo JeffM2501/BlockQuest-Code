@@ -98,7 +98,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 |---|---|---|
 | 1 | A clean start: the known test failures and dead links fixed; `run_tests.ps1` passes whole on Windows, and the full suite on Linux | done |
 | 2 | Settings: `settings.json`, the settings window, full screen, everything applied live | done |
-| 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | planned |
+| 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | done |
 | 4 | Keys: named actions, changing them, texts that show the player's own key | planned |
 | 5 | The start: new characters begin in a town | planned |
 | 6 | The first hour: the starting quests and the hints | planned |
@@ -168,6 +168,27 @@ a mouse, the sounds, and the two "press once" keys.
 **3. The menu.** The server keeps a character that leaves while fighting for 10 s, still hittable; coming
 back in that time takes it over. A crash or a lost connection gets the same.
 - **Tests:** leaving in and out of a fight, coming back in time, a server shutdown meanwhile.
+
+Built as planned ([COMBAT.md](../COMBAT.md#leaving-during-a-fight),
+[GAME_UI.md](../GAME_UI.md#the-game-menu), [BUILD.md](../BUILD.md#developer-keys)). What was decided or found
+on the way:
+- **"In a fight"** is the state the client already shows: 5 s since the last hit given or taken. The 10 s
+  don't grow with new hits.
+- **Coming back keeps everything:** health, statuses, cooldowns, and the monsters' anger. A character left in a
+  dungeon is still in it.
+- **The dead no longer rise by leaving.** Leaving while dead used to bring you back at full health where you
+  fell. Now you are where Respawn would have put you.
+- **Kicks, bans and shutdowns** don't wait the 10 s.
+- **Developer keys:** besides F2 and F3, the offline keys for flying and jumping between POIs.
+- **Esc closes every window now.** It passed over the inventory, crafting, character, actions, quests,
+  vendor and class windows.
+- **A closed window let go of the mouse only when it moved:** its tooltip stayed, and clicks there didn't
+  reach the world. Fixed in the UI kit.
+- **`--press`** (testing) presses keys and buttons in a running game, so windows can be tried without a hand on
+  the mouse.
+
+Checked: all 607 cases on Windows and on Linux, the Editor self-test, and the menu's buttons in a running
+client, offline and online. Not tried: leaving a real fight from the client (the tests do it with bots).
 
 **4. Keys.** One action table replaces the key checks in the client. The server doesn't change.
 - **Tests:** defaults equal today's keys; conflicts; a rebound key works and shows in tooltips and

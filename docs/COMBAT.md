@@ -107,6 +107,22 @@ the Respawn button. Creatures drop loot (their `loot` table) for whoever dealt t
 (else the most damage), give XP to everyone who fought them within 60 m, linger 3 s and despawn;
 their spawner brings them back after `respawn_seconds`.
 
+### Leaving during a fight
+
+Leaving is no escape (Stage 17 milestone 3). Whoever leaves in combat (5 s since the last hit given or
+taken: the state the client shows) stays in the world for 10 s (`GameServerConfig::leaveSeconds`). It is
+the same however they left: the menu, `/logout`, closing the game, a crash or a lost connection (once
+the server notices that).
+- **It stands there** and can be hit and killed. It doesn't block, cast, gather or fish; a trade closes
+  and a duel is lost.
+- **Coming back in time** picks the character up as it is: its place (in a dungeon too), health,
+  statuses, cooldowns, and who is after it. Friends and party see no coming and going.
+- **After 10 s** it is saved and gone. If it died, it is saved alive where Respawn would have put it. (So is
+  anyone who leaves while dead.)
+- **At once:** a moderator's kick or ban, and a server shutdown (which saves it as it is).
+
+Code: `startLeaving`, `tickLeaving` and `finishLeaving` in `GameServer.cpp`; `onJoin` picks it up again.
+
 **Drowning** ([WATER.md](WATER.md#breath-and-drowning)): with no breath left, a player takes 10 % of
 max health a second as exact damage (no armour, crits or blocks) from the environment. A death this
 way says "You drowned", and `OnPlayerDied` carries `cause = "drowned"` (`""` otherwise).

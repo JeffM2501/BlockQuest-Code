@@ -85,10 +85,60 @@ void ClientApp::sendTestChat(double t)
     m_game.testChatAt = end == std::string::npos ? 0.0 : t + 3.0; // 0: all sent, and not again after a reconnect
 }
 
+// --press "SECONDS KEY;SECONDS #NODE" (tests): presses a key (by SDL's name for it) or left clicks a
+// button of the game UI (by its id), as if you had, that long after the start.
+void ClientApp::pressTestKeys(double t)
+{
+    const std::string all = m_cli.getOr("press", "");
+    if (m_testPressPos < all.size()) // one a frame: the next may need what this one opens
+    {
+        const size_t end = std::min(all.find(';', m_testPressPos), all.size());
+        const std::string step = all.substr(m_testPressPos, end - m_testPressPos);
+        const size_t space = step.find(' ');
+        if (t < std::atof(step.c_str())) return;
+        m_testPressPos = end + 1;
+        const std::string what = space == std::string::npos ? std::string() : step.substr(space + 1);
+        SDL_Event ev{};
+        if (!what.starts_with('#'))
+        {
+            ev.key.key = SDL_GetKeyFromName(what.c_str());
+            if (ev.key.key == SDLK_UNKNOWN) BQ_LOG_WARN("client", "--press: no key '{}'", what);
+            ev.key.windowID = SDL_GetWindowID(m_window);
+            for (const auto type : {SDL_EVENT_KEY_DOWN, SDL_EVENT_KEY_UP})
+            {
+                ev.type = type;
+                ev.key.down = type == SDL_EVENT_KEY_DOWN;
+                SDL_PushEvent(&ev);
+            }
+            return;
+        }
+        const ui::Node* n = nullptr;
+        for (const auto& name : m_ui.screenNames())
+            if (ui::Node* r = !n && m_ui.visible(name) ? m_ui.screen(name) : nullptr) n = r->find(what.substr(1));
+        if (!n || !n->visible)
+        {
+            BQ_LOG_WARN("client", "--press: '{}' isn't on the screen", what);
+            return;
+        }
+        const float d = SDL_GetWindowPixelDensity(m_window);
+        ev.button.x = (n->rect.x + n->rect.w * 0.5f) * m_ui.scale() / d;
+        ev.button.y = (n->rect.y + n->rect.h * 0.5f) * m_ui.scale() / d;
+        ev.button.button = SDL_BUTTON_LEFT;
+        ev.button.windowID = SDL_GetWindowID(m_window);
+        for (const auto type : {SDL_EVENT_MOUSE_BUTTON_DOWN, SDL_EVENT_MOUSE_BUTTON_UP})
+        {
+            ev.type = type;
+            ev.button.down = type == SDL_EVENT_MOUSE_BUTTON_DOWN;
+            SDL_PushEvent(&ev);
+        }
+    }
+}
+
 void ClientApp::endOnlineSession()
 {
     BQ_LOG_INFO("client", "offline: back to local generation");
     m_online = false;
+    m_showMenu = m_showHelp = false;
     m_remotes.clear();
     m_game.haveInventory = false;
     m_game.appearances.clear();
@@ -107,7 +157,9 @@ void ClientApp::endOnlineSession()
         }
         else
         {
-            m_startup.charStatus = stopped ? "The server has shut down." : "Disconnected from server.";
+            const bool byChoice = m_net.lastDisconnectReason() == net::DisconnectReason::ClientQuit;
+            m_startup.charStatus = stopped ? "The server has shut down." : byChoice ? "" :
+                                                                                      "Disconnected from server.";
             m_startup.charError = stopped;
         }
         m_flow = AppFlow::CharacterSelect;

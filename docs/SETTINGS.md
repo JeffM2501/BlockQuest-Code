@@ -13,11 +13,11 @@ Settings window, and the command-line flags.
 ## The window
 
 It opens:
-- with **Esc** when there is nothing left for Esc to close;
+- from the [game menu](GAME_UI.md#the-game-menu) (Esc), or with Esc on the start screens;
 - with `/settings` in the chat;
 - with the **Settings** button of the Login, Select Server and Select Character screens.
 
-Esc or Close closes it. Every change is in force at once: there is no Apply button, and nothing asks
+Esc or Close closes it (back to the game menu, if it was opened there). Every change is in force at once: there is no Apply button, and nothing asks
 for a restart. **Reset This Tab** puts one tab back to the defaults.
 
 ## The options
@@ -27,7 +27,7 @@ for a restart. **Reset This Tab** puts one tab back to the defaults.
 | Sound | Master volume, Music, Effects | 0–100% (100%, 70%, 100%). Effects is everything but the music |
 | | Quiet in the background | off, on: no sound while another program is in front |
 | Display | Window | window, borderless, full screen |
-| | Vertical sync | on, off (F2 switches it too) |
+| | Vertical sync | on, off (F2 switches it too, where the [developer keys](BUILD.md#developer-keys) work) |
 | | Frame limit | none, 30, 60, 90, 120, 144, 165, 240 |
 | | View distance | 384 m, down to 128 m ([below](#view-distance)) |
 | | Field of view | 70°, 50–100° |

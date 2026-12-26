@@ -171,7 +171,7 @@ std::optional<net::ServerHost::Refusal> GameServer::validateMasterLogin(const ne
     if (it->second.ownerPlayerId != login->second.playerId)
         return Refusal{DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     for (const auto& [_, p] : m_players)
-        if (p.account == key) return Refusal{DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
+        if (p.account == key && !p.leaving()) return Refusal{DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
     return std::nullopt;
 }
 
@@ -399,7 +399,7 @@ void GameServer::handleLobbyMessage(u32 clientId, net::MessageType type, std::sp
             if (!m) return answer(false, "That request was malformed.", DisconnectReason::BadMessage);
             const auto* a = mine(persist::foldName(m->key));
             if (!a) return answer(false, "That isn't one of your characters.", DisconnectReason::NameTaken);
-            if (m_byAccount.contains(a->key)) return answer(false, std::format("{} is already in the world.", a->display), DisconnectReason::AlreadyOnline);
+            if (isPlaying(a->key)) return answer(false, std::format("{} is already in the world.", a->display), DisconnectReason::AlreadyOnline);
             m_lobby.erase(clientId);
             m_host.admit(clientId, m_serviceTick, a->display);
             return;

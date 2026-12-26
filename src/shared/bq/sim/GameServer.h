@@ -119,6 +119,7 @@ struct GameServerConfig
     double portalWindow = 10.0; // seconds others have to step into the same waiting room and share the instance
     double exitWindow = 5.0;    // seconds a player stands in a dungeon exit zone to leave (stepping out cancels)
     int maxInstances = 32;
+    double leaveSeconds = kLeaveFightSeconds; // Stage 17: a character that leaves in a fight stays in the world this long
     double instanceLinger = 60.0; // an empty instance is torn down after this long
     bool debugPaths = false;    // Dev: send creature nav paths to nearby clients (overlay)
     // Stage 6A.
@@ -579,6 +580,13 @@ private:
         double mutedUntil = 0.0;       // the spam limit; a moderator's mute is activeMute()
         bool gm = false;               // Stage 16: a moderator with /gm on
         double joinedAt = 0.0;         // Stage 16: for the audit log
+        // Stage 17 (docs/COMBAT.md#leaving-during-a-fight): its client has gone, and it stays to be hit until then.
+        double leaveAt = -1.0;
+        bool leaving() const { return leaveAt >= 0.0; }
+        bool expelled = false;         // a moderator sent it away: it doesn't stay
+        bool cameBack = false;         // it was picked up again before it had left...
+        u32 backRealm = kOverworld;    // ...in this realm, here
+        glm::vec3 backPos{0.0f};
         std::string address;
         struct Trade
         {
@@ -701,6 +709,16 @@ private:
     void onJoin(const net::ConnectedClient& c, net::ServerWelcome& w);
     void onJoined(const net::ConnectedClient& c);
     void onLeft(const net::ConnectedClient& c);
+    // Stage 17: leaving during a fight. The character stays (startLeaving) until tickLeaving takes it
+    // out of the world (finishLeaving), or its player comes back and onJoin picks it up.
+    bool isPlaying(const std::string& account) const; // in the world, with a client
+    void startLeaving(Player& p);
+    void finishLeaving(u32 clientId);
+    void tickLeaving(double now);
+    void saveLeaving(Player& p);                      // its newest state, kept and written now
+    void expel(Player& p, net::DisconnectReason reason, const std::string& text); // kicks and bans
+    void endTradeAndDuel(Player& p);
+    bool m_closing = false;                           // shutting down: nobody stays
     void handleMessages(double now);
     glm::vec3 spawnPoint(const net::ConnectedClient& c);
     void applyTestEdits();

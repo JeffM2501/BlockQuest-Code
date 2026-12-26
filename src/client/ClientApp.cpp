@@ -297,11 +297,18 @@ bool ClientApp::init()
     m_dayAt = m_frameTime;
     if (m_cli.has("yaw")) m_yaw = glm::radians(std::stof(m_cli.getOr("yaw", "0")));
     if (m_cli.has("pitch")) m_pitch = glm::radians(std::stof(m_cli.getOr("pitch", "0")));
+#if defined(BQ_DEV)
+    m_devTools = !m_cli.has("no-dev-tools");
+#else
+    m_devTools = m_cli.has("dev-tools") || m_cli.has("debug-window");
+#endif
     if (m_cli.has("debug-window")) m_showDebug = true; // open the F3 Debug window at start
     // --stall-demo (offline; with --spawn-town city): every Bazaar stall near you but one rented and
     // stocked with sample goods, and you stand in front of the nearest (screenshots of milestone 8).
     m_stallDemo = m_cli.has("stall-demo");
     if (m_cli.has("open-settings")) openSettings(m_cli.getOr("open-settings", "")); // --open-settings [TAB]: screenshots
+    m_showMenu = m_cli.has("open-menu"); // --open-menu [help]: screenshots
+    m_showHelp = m_cli.getOr("open-menu", "") == "help";
     m_autoWalk = m_cli.has("auto-walk");
     m_autoClimb = m_cli.has("auto-climb");
     // --vfx NAME [--vfx-tint #RRGGBB] [--vfx-radius R]: an effect looping in front of the camera.
@@ -950,7 +957,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
             break;
         case SDL_EVENT_KEY_DOWN:
             if (ev.key.repeat) break;
-            if (ev.key.key == SDLK_ESCAPE && m_showSettings) closeSettings();
+            if (ev.key.key == SDLK_ESCAPE && closeMenuWindow()) {}
             else if (ev.key.key == SDLK_ESCAPE && !m_game.armedItem.empty()) m_game.armedItem.clear();
             else if (ev.key.key == SDLK_ESCAPE && m_game.loot)
             {
@@ -978,15 +985,22 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                 sendAction(net::ActionKind::CaravanClose);
                 m_game.caravan.reset();
             }
+            else if (ev.key.key == SDLK_ESCAPE && m_online && m_ui.visible("class_picker")) m_game.classPickerDismissed = true;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.vendor) m_game.vendor.reset();
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showQuests) m_game.showQuests = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showActions) m_game.showActions = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showCharacter) m_game.showCharacter = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showCrafting) m_game.showCrafting = false;
+            else if (ev.key.key == SDLK_ESCAPE && m_game.showInventory) m_game.showInventory = false;
             else if (ev.key.key == SDLK_ESCAPE && m_mouseLook) setMouseLook(false);
             else if (ev.key.key == SDLK_ESCAPE && hasCombatTarget()) m_game.currentTarget = 0;
-            else if (ev.key.key == SDLK_ESCAPE && !m_bench.active) openSettings(); // nothing left to close (milestone 3: the game menu)
+            else if (ev.key.key == SDLK_ESCAPE && !m_bench.active) openGameMenu(); // nothing left to close
             else if (ev.key.key == SDLK_TAB && !io.WantTextInput && m_online) cycleTarget();
             else if ((ev.key.key == SDLK_RETURN || ev.key.key == SDLK_KP_ENTER) && !io.WantTextInput && m_online) openChat("");
             else if (ev.key.key == SDLK_SLASH && !io.WantTextInput && m_online) openChat("/");
             else if (ev.key.key == SDLK_F1) setOption(Opt::StatsStrip, m_settings.on(Opt::StatsStrip) ? 0.0f : 1.0f);
-            else if (ev.key.key == SDLK_F3) m_showDebug = !m_showDebug;
-            else if (ev.key.key == SDLK_F2) setOption(Opt::Vsync, m_renderer.vsync() ? 0.0f : 1.0f); // uncapped FPS for testing
+            else if (ev.key.key == SDLK_F3 && m_devTools) m_showDebug = !m_showDebug;
+            else if (ev.key.key == SDLK_F2 && m_devTools) setOption(Opt::Vsync, m_renderer.vsync() ? 0.0f : 1.0f); // uncapped FPS for testing
             else if ((ev.key.key == SDLK_V || ev.key.key == SDLK_F5) && !io.WantTextInput) toggleCamera();
             else if (!io.WantTextInput && (ev.key.key == SDLK_I || ev.key.key == SDLK_C || ev.key.key == SDLK_K || ev.key.key == SDLK_J || ((ev.key.key == SDLK_O || ev.key.key == SDLK_G) && m_online))) onGameplayKey(static_cast<int>(ev.key.key));
             else if (!io.WantTextInput && ev.key.key == SDLK_M && m_online && (SDL_GetModState() & SDL_KMOD_SHIFT))
@@ -1015,8 +1029,8 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
                     m_uiCache.charTab = tab;
                     if (m_game.showCharacter) setMouseLook(false);
                 }
-                else if (ev.key.key == SDLK_P) teleportToPoi(1);
-                else if (ev.key.key == SDLK_O) teleportToPoi(-1);
+                else if (ev.key.key == SDLK_P && m_devTools) teleportToPoi(1);
+                else if (ev.key.key == SDLK_O && m_devTools) teleportToPoi(-1);
             }
             break;
         default: break;
@@ -1026,7 +1040,7 @@ void ClientApp::handleEvent(const SDL_Event& ev, bool& running)
 void ClientApp::toggleFly()
 {
     if (m_online) m_wantFly = !m_wantFly; // the server decides (allowFly)
-    else
+    else if (m_devTools)
     {
         m_player.flying = !m_player.flying;
         m_player.velocity = glm::vec3(0.0f);
@@ -1335,7 +1349,7 @@ void ClientApp::drawOverlay(float frameMs)
         ImGui::Text("%s | %.0f FPS (%.1f ms)", buildFlavor(), m_fps, frameMs);
         ImGui::Text("%.1f, %.1f, %.1f  %s", p.x, p.y, p.z, m_content.worldgen.biomes[static_cast<size_t>(biome)].name.c_str());
         if (m_online) ImGui::Text("RTT %u ms | %zu entities", m_net.roundTripMs(), m_remotes.entities().size());
-        ImGui::TextDisabled("F3 debug  F1 hide");
+        ImGui::TextDisabled("%s", m_devTools ? "F3 debug  F1 hide" : "F1 hide");
     }
     ImGui::End();
 }
@@ -1834,6 +1848,7 @@ int ClientApp::run()
         updateSettings(t);
         if (m_startup.lobby && !m_online) pumpLobby(); // Stage 16: the character lobby's answers
         if (m_online) handleNetMessages(t);
+        pressTestKeys(t);
         if (m_online) sendTestChat(t);
         if (m_textureWatch && t >= m_nextTexturePoll)
         {

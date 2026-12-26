@@ -189,7 +189,7 @@ std::optional<net::ServerHost::Refusal> GameServer::validateHello(const net::Con
     if (claimed && persist::hashAccountKey(it->second.salt, c.hello.accountKey) != it->second.keyHash)
         return net::ServerHost::Refusal{net::DisconnectReason::NameTaken, std::format("The name {} belongs to another player", c.name)};
     for (const auto& [_, p] : m_players)
-        if (p.account == key) return net::ServerHost::Refusal{net::DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
+        if (p.account == key && !p.leaving()) return net::ServerHost::Refusal{net::DisconnectReason::AlreadyOnline, std::format("{} is already in the world", c.name)};
     if (auto banned = banRefusal("c:" + key, c.address)) return banned; // Stage 16: after the key, before a new name is taken
     if (claimed) return std::nullopt;
     if (it == m_accounts.end()) // Stage 16 milestone 11

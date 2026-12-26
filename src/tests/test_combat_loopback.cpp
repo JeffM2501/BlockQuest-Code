@@ -35,7 +35,7 @@ struct Harness
     double nextTick = 0.0;
     u64 tick = 0;
 
-    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path dataDir = {})
+    explicit Harness(u16 port, bool devCommands = true, std::filesystem::path dataDir = {}, double leaveSeconds = 10.0)
     {
         REQUIRE(vfs::initAssetSystem(assets, CommandLine{}));
         std::string err;
@@ -49,6 +49,7 @@ struct Harness
         cfg.allowDebugSpawn = true;
         cfg.devCommands = devCommands;
         cfg.dataDir = dataDir;
+        cfg.leaveSeconds = leaveSeconds;
         cfg.vfs = &assets.vfs;
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, cfg);
         REQUIRE(server->start());
@@ -199,6 +200,143 @@ TEST_CASE("Combat loopback: brutes replicate, telegraph and hit; block, death an
     const glm::vec3 back = h.server->combatantOf(aid)->position;
     CHECK(std::abs(back.x) < 16.0f);
     CHECK(std::abs(back.z) < 16.0f);
+}
+
+TEST_CASE("Leaving during a fight: the character stays, can be hit and is picked up again (Stage 17 milestone 3, ENet)")
+{
+    constexpr u16 kPort = 27224;
+    constexpr double kStay = 3.0;
+    const auto dir = std::filesystem::temp_directory_path() / "bq_test_leaving";
+    std::error_code ec;
+    std::filesystem::remove_all(dir, ec);
+    {
+        Harness h(kPort, true, dir, kStay);
+        auto& watcher = h.addBot("watcher", kPort, {3.5f, 0.5f});
+        const auto join = [&]() -> sim::BotClient&
+        {
+            auto& b = h.addBot("fighter", kPort, {0.5f, 0.5f});
+            REQUIRE(h.pumpUntil(20.0, [&]
+            { return b.connected() && b.haveInventory() && b.self().maxHealth > 0 && h.server->world().columnReadyAt(b.position().x, b.position().z) && watcher.knows(b.entityId()); }));
+            h.pumpUntil(0.5, []
+            { return false; });
+            return b;
+        };
+        const auto leave = [&](sim::BotClient& b) // the connection ends; the server hears of it
+        {
+            b.stop();
+            std::erase_if(h.bots, [&](const auto& p)
+            { return p.get() == &b; });
+            h.pumpUntil(0.5, []
+            { return false; });
+        };
+        const auto hit = [&](net::NetId id, double power)
+        {
+            const net::NetId brute = h.server->spawnCreature("brute", h.server->combatantOf(id)->position + glm::vec3(0.0f, 0.5f, -2.0f));
+            REQUIRE(brute != 0);
+            h.server->debugHit(brute, id, power);
+            return brute;
+        };
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return watcher.connected(); }));
+
+        // Not in a fight: gone at once.
+        auto* f = &join();
+        net::NetId id = f->entityId();
+        leave(*f);
+        CHECK(h.server->playerCount() == 1);
+        CHECK(h.server->combatantOf(id) == nullptr);
+
+        // In a fight: still there for everyone, not blocking any more, and hurt by what hits it.
+        f = &join();
+        id = f->entityId();
+        f->setHeldButtons(net::kButtonBlock);
+        const net::NetId brute = hit(id, 20.0);
+        REQUIRE(h.pumpUntil(3.0, [&]
+        { return h.server->combatantOf(id)->blocking; }));
+        leave(*f);
+        REQUIRE(h.server->combatantOf(id) != nullptr);
+        CHECK(h.server->playerCount() == 2);
+        CHECK(watcher.knows(id));
+        CHECK_FALSE(h.server->combatantOf(id)->blocking);
+        const double before = h.server->combatantOf(id)->vitals.health;
+        h.server->debugHit(brute, id, 15.0);
+        CHECK(h.server->combatantOf(id)->vitals.health < before);
+        const double hurt = h.server->combatantOf(id)->vitals.health;
+
+        // Back in time: the same entity, where it stood, no healthier, and still hunted.
+        const glm::vec3 stood = h.server->combatantOf(id)->position;
+        f = &join();
+        CHECK(f->entityId() == id);
+        CHECK(h.server->playerCount() == 2);
+        CHECK(h.server->combatantOf(id)->vitals.health <= hurt + 1.0);
+        CHECK(static_cast<double>(f->self().health) <= hurt + 1.0);
+        CHECK(glm::length(h.server->combatantOf(id)->position - stood) < 1.5f);
+        CHECK(h.server->threatOn(brute, id) > 0.0);
+        CHECK(watcher.knows(id));
+        f->sendChat(net::ChatChannel::Say, "still here"); // the new client is heard
+        CHECK(h.pumpUntil(3.0, [&]
+        { return std::any_of(watcher.chat().begin(), watcher.chat().end(), [](const auto& m)
+          { return m.text == "still here"; }); }));
+
+        // Its first leaving is forgotten: it doesn't vanish when that time is up.
+        h.pumpUntil(kStay + 0.5, []
+        { return false; });
+        CHECK(h.server->playerCount() == 2);
+        CHECK(f->connected());
+
+        // Not back in time: gone when it's over, for the watcher too.
+        h.server->debugHit(brute, id, 1.0);
+        leave(*f);
+        CHECK(h.server->playerCount() == 2);
+        REQUIRE(h.pumpUntil(kStay + 1.0, [&]
+        { return h.server->playerCount() == 1; }));
+        CHECK(h.pumpUntil(1.0, [&]
+        { return !watcher.knows(id); }));
+
+        // Killed after leaving: it comes back alive.
+        f = &join();
+        id = f->entityId();
+        hit(id, 1.0);
+        leave(*f);
+        h.server->debugKill(id, 0);
+        REQUIRE(h.pumpUntil(kStay + 1.0, [&]
+        { return h.server->playerCount() == 1; }));
+        f = &join();
+        CHECK(f->self().health == f->self().maxHealth);
+        id = f->entityId();
+
+        // A moderator's kick doesn't wait, for one who is here or one who has left.
+        hit(id, 1.0);
+        leave(*f);
+        CHECK(h.server->playerCount() == 2);
+        CHECK(h.server->runServerCommand("kick fighter").ok);
+        CHECK(h.server->playerCount() == 1);
+        f = &join();
+        hit(f->entityId(), 1.0);
+        CHECK(h.server->runServerCommand("kick fighter").ok);
+        CHECK(h.pumpUntil(1.5, [&]
+        { return h.server->playerCount() == 1; }));
+        std::erase_if(h.bots, [&](const auto& p)
+        { return p.get() == f; });
+
+        // The server stops meanwhile: saved with what it has.
+        f = &join();
+        id = f->entityId();
+        hit(id, 1.0);
+        leave(*f);
+        REQUIRE(h.server->playerCount() == 2);
+        h.server->debugGiveGold(id, 4321);
+        h.server->shutdown();
+        CHECK(h.server->combatantOf(id) == nullptr);
+    }
+    {
+        Harness h(kPort, true, dir, kStay);
+        auto& f = h.addBot("fighter", kPort, {0.5f, 0.5f});
+        REQUIRE(h.pumpUntil(10.0, [&]
+        { return f.connected() && f.character().has_value(); }));
+        CHECK(f.character()->gold >= 4321);
+    }
+    std::filesystem::remove_all(dir, ec);
 }
 
 TEST_CASE("Combat loopback: dev commands are off unless enabled")
@@ -385,9 +523,10 @@ TEST_CASE("Combat loopback: classes, abilities, cooldowns, XP, specialization an
     CHECK(eventsWith(f, dummy, "whirlwind") >= 3);
     CHECK(h.server->combatantOf(dummy)->alive()); // dummies never die
 
-    // Saved: reconnecting brings back class, specialization and level.
+    // Saved: reconnecting brings back class, specialization and level. It was fighting the dummy, so
+    // it stays a while first (Stage 17).
     f.stop();
-    REQUIRE(h.pumpUntil(5.0, [&]
+    REQUIRE(h.pumpUntil(sim::kLeaveFightSeconds + 5.0, [&]
     { return h.server->playerCount() == 2; }));
     auto& f2 = h.addBot("Fighter1", 27223, {0.5f, 0.5f});
     REQUIRE(h.pumpUntil(10.0, [&]

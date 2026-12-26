@@ -67,7 +67,7 @@ SQLite 3.54.1, vendored as `external/sqlite`. Schema version in `PRAGMA user_ver
   - Inventory rows are rewritten only when the inventory changed.
   - Every online character, position included, at least every 30 s.
 - **Right away:**
-  - logout;
+  - logout (in a fight: then, and again when the character is gone, [COMBAT.md](COMBAT.md#leaving-during-a-fight));
   - a level up;
   - a completed trade (both traders in one transaction);
   - shutdown: Ctrl+C and `--run-seconds` both save everything before exiting.
@@ -161,7 +161,7 @@ nobody is in the world until it selects a character.
 | `CharacterCreate` | a name of 3-16 letters, digits, spaces, `-` or `_`, starting with a letter, and not a kept or blocked one ([MODERATION.md](MODERATION.md#names)). Refused: a bad name (`BadMessage`), a taken one (`NameTaken`), past the limit (`CharacterLimit`). A name only an unclaimed import has (Stage 4 files: no key, no owner) is claimed, as the first key file claims it in key mode. v32: a starter class (another id is `BadMessage`) and a look, tidied to what players may choose. Then the new list |
 | `CharacterClaim` (v33) | [a key file's character](#claiming-a-key-files-character) becomes the player's |
 | `CharacterDelete` | the player's own, not in the world. Refused while it's in a company or a party, has market listings, rents a Bazaar stall, or has mail holding gold or items: the player settles those first. Its name is free at once |
-| `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`): the welcome follows and it enters the world |
+| `CharacterSelect` | the player's own, not in the world (`AlreadyOnline`) unless it was left there during a fight: the welcome follows and it enters the world |
 
 - Each answer is a `CharacterActionResult` with a reason (v31); a success is followed by the new
   list.
@@ -179,7 +179,7 @@ nobody is in the world until it selects a character.
   through the Master Server, picking a server connects and lists the lobby's characters, each drawn
   standing in its look and gear. Create New Character opens a screen with the name, the starter
   classes and the look editor; Delete asks for the name typed; Enter World selects. Leaving the
-  world (`/logout` in chat) returns to the lobby. Without a sign-in (key-mode servers) the list is kept locally and a
+  world (Characters in the game menu, or `/logout` in chat) returns to the lobby. Without a sign-in (key-mode servers) the list is kept locally and a
   new character's class and look are sent once it's in (`ChooseClass`, `SetLook`).
 - **`--connect`** (Dev) and bots pick by name (`ClientConnection::setAutoCharacter`): the
   character with their name, made first if missing.

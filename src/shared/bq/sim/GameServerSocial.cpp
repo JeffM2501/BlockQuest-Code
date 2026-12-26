@@ -254,6 +254,12 @@ void GameServer::onSocialJoin(Player& p)
             sendGroupLoot(p.account);
             break;
         }
+    if (p.cameBack) // Stage 17: it never left, so there is nothing to announce
+    {
+        for (const auto& [id, party] : m_parties)
+            if (std::find(party.members.begin(), party.members.end(), p.account) != party.members.end()) p.party = id;
+        return;
+    }
     if (m_cfg.communityLoad && !p.account.empty() && !companyOf(p.account)) loadTestJoin(p);
     if (m_cfg.marketLoad && !p.account.empty() && p.gold < 5000) giveGold(p, 5000 - p.gold, "dev"); // Stage 13 milestone 13: gold to buy with
     if (const persist::CompanyRecord* c = companyOf(p.account)) // their roster shows them online
@@ -293,6 +299,14 @@ void GameServer::onSocialJoin(Player& p)
         }
 }
 
+void GameServer::endTradeAndDuel(Player& p)
+{
+    if (p.trade.partner) closeTrade(p, p.name + " left");
+    if (p.duel.phase == net::DuelPhase::None) return;
+    if (auto it = m_players.find(p.duel.opponent); it != m_players.end()) endDuel(it->second, it->second.name, p.name + " left");
+    p.duel = {};
+}
+
 void GameServer::onSocialLeave(Player& p)
 {
     if (const persist::CompanyRecord* c = companyOf(p.account)) // sent from tickSocial, once they're gone
@@ -304,12 +318,7 @@ void GameServer::onSocialLeave(Player& p)
             systemChat(o, p.name + " has gone offline.");
             o.friendsStale = true; // sent from tickSocial, once they're gone from m_players
         }
-    if (p.trade.partner) closeTrade(p, p.name + " left");
-    if (p.duel.phase != net::DuelPhase::None)
-    {
-        if (auto it = m_players.find(p.duel.opponent); it != m_players.end()) endDuel(it->second, it->second.name, p.name + " left");
-        p.duel = {};
-    }
+    endTradeAndDuel(p);
     if (Party* party = partyOf(p))
     {
         party->offlineSince[p.account] = m_now;

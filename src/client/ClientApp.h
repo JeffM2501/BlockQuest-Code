@@ -300,6 +300,13 @@ private:
     void closeSettings();
     void bindSettingsUi();
     void updateSettingsUi();
+    // Stage 17 milestone 3: the game menu and its Help (ui/MenuUi.cpp; docs/GAME_UI.md#the-game-menu).
+    void openGameMenu();
+    bool closeMenuWindow();             // Esc: Settings, Help or the menu, whichever is in front; false: none is
+    void leaveWorld();                  // to the characters
+    void bindMenuUi();
+    void updateMenuUi();
+    bool m_showMenu = false, m_showHelp = false;
     u32 teamColour(bool enemy, u32 standard) const; // `standard`, or its colour-blind-safe stand-in
     bool calm() const { return m_settings.on(Opt::ReduceFlashing); }
     Settings m_settings;
@@ -438,6 +445,8 @@ private:
     bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
     void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {}, bool gm = false);
     void sendTestChat(double t); // --chat
+    void pressTestKeys(double t); // --press
+    size_t m_testPressPos = 0;
     bool modCommand(const std::string& cmd, const std::string& line); // Stage 16: true if it was a moderator's command
     // Audio (ClientAudio.cpp; docs/AUDIO.md): sound events and zone music.
     void initAudio();
@@ -510,6 +519,7 @@ private:
     float m_lookCursorX = 0.0f, m_lookCursorY = 0.0f; // where the cursor goes back to after looking
     bool m_spawned = false;
     bool m_showDebug = false;     // F3 Debug window
+    bool m_devTools = false;      // the developer keys work: F2, F3 and, offline, F, P and O (Dev builds, or --dev-tools)
     bool m_autoWalk = false;      // --auto-walk: walk forward on its own (hitch hunting)
     bool m_autoClimb = false;     // --auto-climb: hold Space and W (climbing screenshots)
     bool m_holdDive = false;      // --spawn-water dive: Ctrl held, to stay under water for screenshots

@@ -149,6 +149,8 @@ bool GameServer::start()
 
 void GameServer::shutdown()
 {
+    m_closing = true;
+    tickLeaving(m_now); // Stage 17: those who stayed after leaving in a fight are saved and gone
     if (m_host.running())
     {
         m_host.shutdown();
@@ -182,13 +184,24 @@ glm::vec3 GameServer::spawnPoint(const net::ConnectedClient& c)
 
 void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
 {
+    // Stage 17: it left during a fight and is still here. It is loaded like any other, from what it
+    // has now, and keeps its place, its health and who is fighting it.
+    std::optional<Player> old;
+    if (const auto b = m_byAccount.find(persist::foldName(c.name)); b != m_byAccount.end())
+        if (const auto it = m_players.find(b->second); it != m_players.end() && it->second.leaving())
+        {
+            saveLeaving(it->second);
+            old = std::move(it->second);
+            m_players.erase(it);
+        }
     Player p;
     p.clientId = c.clientId;
-    do
-    {
-        p.id = m_nextEntity++;
-        if (m_nextEntity == 0) m_nextEntity = 1;
-    } while (p.id == 0 || m_byEntity.contains(p.id));
+    if (old) p.id = old->id;
+    else do
+        {
+            p.id = m_nextEntity++;
+            if (m_nextEntity == 0) m_nextEntity = 1;
+        } while (p.id == 0 || m_byEntity.contains(p.id));
     p.name = c.name;
     p.color = playerColorFor(c.name);
     p.sim.state.position = spawnPoint(c);
@@ -196,7 +209,31 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
     p.address = c.address;
     p.view = std::make_unique<ClientView>(c.clientId, p.id);
     initPlayerItems(p);
-    p.combat = addCombatant(p.id, true, p.realm);
+    if (old)
+    {
+        p.cameBack = true;
+        p.backRealm = old->realm;
+        p.backPos = old->sim.state.position;
+        p.returnPos = old->returnPos;
+        p.sim.yaw = old->sim.yaw;
+        if (old->realm == kOverworld)
+        {
+            p.sim.state = old->sim.state;
+            p.settled = old->settled;
+        }
+        else p.sim.state.position = old->returnPos; // onJoined takes it back into the dungeon
+        p.cooldownUntil = std::move(old->cooldownUntil);
+        p.itemCooldownUntil = std::move(old->itemCooldownUntil);
+        p.gcdUntil = old->gcdUntil;
+        p.priestReadyAt = old->priestReadyAt;
+        p.mutedUntil = old->mutedUntil;
+        p.combat = old->combat;
+        Combatant& me = m_reg.get<Combatant>(p.combat);
+        me.realm = p.realm;
+        me.statusVersionSent = ~0u; // the new client has none of them yet
+        p.pendingMessages.push_back("Your character was still in the world.");
+    }
+    else p.combat = addCombatant(p.id, true, p.realm);
     m_reg.get<Combatant>(p.combat).clientId = c.clientId;
     m_reg.get<Combatant>(p.combat).position = p.sim.state.position;
     m_reg.get<Combatant>(p.combat).level = p.level;
@@ -222,6 +259,7 @@ void GameServer::onJoined(const net::ConnectedClient& c)
         rememberAddress(holderOf(it->second.account), c.address); // Stage 16
         audit("login", it->second.account, {}, auditDetail({{"address", c.address}, {"account", holderOf(it->second.account)}}));
         onSocialJoin(it->second);
+        if (it->second.cameBack && it->second.backRealm != kOverworld) movePlayerToRealm(it->second, it->second.backRealm, it->second.backPos);
         tellShutdown(it->second);
         sendWorldTime(c.clientId);
     }
@@ -232,30 +270,89 @@ void GameServer::onLeft(const net::ConnectedClient& c)
     m_logins.erase(c.clientId);
     auto it = m_players.find(c.clientId);
     if (it == m_players.end()) return;
+    auditLogout(it->second);
+    const Combatant* fighter = combatantOf(it->second.id);
+    if (!m_closing && !it->second.expelled && m_cfg.leaveSeconds > 0.0 && fighter && fighter->inCombat(m_now)) startLeaving(it->second);
+    else finishLeaving(c.clientId);
+}
+
+bool GameServer::isPlaying(const std::string& account) const
+{
+    const auto b = m_byAccount.find(account);
+    if (b == m_byAccount.end()) return false;
+    const auto it = m_players.find(b->second);
+    return it != m_players.end() && !it->second.leaving();
+}
+
+// Logging out writes the character now (and keeps the newest copy for a reconnect).
+void GameServer::saveLeaving(Player& p)
+{
+    persist::store::SaveRow row{p.account, recordOf(p), true};
+    m_characters[p.account] = row.character;
+    if (!m_io || p.account.empty()) return;
+    std::vector<persist::store::SaveRow> rows{std::move(row)};
+    m_io->post([rows = std::move(rows)](persist::Database& db)
+    {
+        persist::store::saveCharacters(db, rows);
+    });
+}
+
+// Its client is gone, but not its fight: it stands there, doing nothing, for whoever is after it.
+void GameServer::startLeaving(Player& p)
+{
+    p.leaveAt = m_now + m_cfg.leaveSeconds;
+    BQ_LOG_INFO("server", "{} left during a fight: in the world for {:.0f} s more", p.name, m_cfg.leaveSeconds);
+    if (p.cast.ability)
+    {
+        Caster cs = casterFor(p);
+        interruptCast(cs, "");
+    }
+    cancelGather(p, {});
+    endFishing(p, {});
+    endTradeAndDuel(p);
+    p.use = {};
+    p.openLoot = {};
+    p.sim.release();
+    p.saveDirty = false;
+    saveLeaving(p);
+    realmOf(p).streamer->removeClient(p.clientId);
+    for (auto& g : m_portalGroups) std::erase(g.members, p.clientId);
+}
+
+void GameServer::tickLeaving(double now)
+{
+    std::vector<u32> gone;
+    for (const auto& [id, p] : m_players)
+        if (p.leaving() && (m_closing || now >= p.leaveAt)) gone.push_back(id);
+    for (const u32 id : gone) finishLeaving(id);
+}
+
+void GameServer::expel(Player& p, net::DisconnectReason reason, const std::string& text)
+{
+    p.expelled = true;
+    if (p.leaving()) finishLeaving(p.clientId); // nobody to tell
+    else m_host.kick(p.clientId, reason, text);
+}
+
+void GameServer::finishLeaving(u32 clientId)
+{
+    const auto it = m_players.find(clientId);
+    if (it == m_players.end()) return;
     const net::NetId id = it->second.id;
     onSocialLeave(it->second);
-    auditLogout(it->second);
-    {
-        // Logging out writes the character now (and keeps the newest copy for a reconnect).
-        Player& p = it->second;
-        persist::store::SaveRow row{p.account, recordOf(p), true};
-        m_characters[p.account] = row.character;
-        if (m_io && !p.account.empty())
-        {
-            std::vector<persist::store::SaveRow> rows{std::move(row)};
-            m_io->post([rows = std::move(rows)](persist::Database& db)
-            {
-                persist::store::saveCharacters(db, rows);
-            });
-        }
+    if (const Combatant* me = combatantOf(id); me && !me->alive() && me->diedAt >= 0.0)
+    { // Stage 17: the dead come back where Respawn would have put them, not where they fell
+        respawnPlayer(it->second);
+        it->second.settled = true;
     }
-    realmOf(it->second).streamer->removeClient(c.clientId);
+    saveLeaving(it->second);
+    realmOf(it->second).streamer->removeClient(clientId);
     removeCombatant(id);
     m_byEntity.erase(id);
-    if (auto a = m_byAccount.find(it->second.account); a != m_byAccount.end() && a->second == c.clientId) m_byAccount.erase(a);
+    if (auto a = m_byAccount.find(it->second.account); a != m_byAccount.end() && a->second == clientId) m_byAccount.erase(a);
     m_players.erase(it);
     for (auto& [_, p] : m_players) p.view->forget(id);
-    for (auto& g : m_portalGroups) std::erase(g.members, c.clientId);
+    for (auto& g : m_portalGroups) std::erase(g.members, clientId);
 }
 
 void GameServer::service(double now, u64 tick)
@@ -350,6 +447,7 @@ void GameServer::tick(u64 tickIndex, double now)
         for (auto& t : m_realms.at(kOverworld)->timers) t.at += now;
         m_timersRelative = false;
     }
+    tickLeaving(now);
     handleMessages(now);
     mark(SimPart::Messages);
 
@@ -497,6 +595,7 @@ void GameServer::tick(u64 tickIndex, double now)
     }
     for (auto& [_, p] : m_players)
     {
+        if (p.leaving()) continue; // Stage 17: nobody is looking
         net::Snapshot head;
         head.serverTick = static_cast<u32>(tickIndex);
         head.lastInputSeq = p.sim.lastAppliedSeq();

@@ -89,6 +89,8 @@ public:
     u32 dodgesStarted() const { return m_dodges; }
     // Discard queued input after a server-forced teleport.
     void resetInputs(u32 upToSeq);
+    // The client has gone: every key is up, and what it still had queued is dropped.
+    void release();
 
 private:
     struct Queued { u32 seq; net::InputCommand cmd; };

@@ -140,6 +140,12 @@ void PlayerSim::tick(const VoxelCollision& world, bool terrainReady, double now,
     }
 }
 
+void PlayerSim::release()
+{
+    m_queue.clear();
+    m_lastButtons = 0;
+}
+
 void PlayerSim::resetInputs(u32 upToSeq)
 {
     while (!m_queue.empty() && m_queue.front().seq <= upToSeq) m_queue.pop_front();

@@ -590,7 +590,14 @@ void Ui::show(std::string_view name, bool vis)
         {
             s.visible = vis;
             if (vis) s.order = (s.order / 1000) * 1000 + m_nextOrder++;
-            else if (m_focus && screenOf(m_focus) == &s) setFocus(nullptr);
+            else
+            {
+                if (m_focus && screenOf(m_focus) == &s) setFocus(nullptr);
+                // The mouse isn't on it any more, though it hasn't moved: no tooltip left behind, and
+                // a click there reaches the game.
+                for (Node** p : {&m_hover, &m_pressed, &m_moving})
+                    if (*p && screenOf(*p) == &s) *p = nullptr;
+            }
         }
 }
 
