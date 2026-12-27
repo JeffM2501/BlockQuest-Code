@@ -50,6 +50,15 @@ const volatile bool& installShutdownSignalHandler()
     return g_shutdownRequested;
 }
 
+u32 processId()
+{
+#if defined(_WIN32)
+    return GetCurrentProcessId();
+#else
+    return static_cast<u32>(getpid());
+#endif
+}
+
 u64 processMemoryBytes()
 {
 #if defined(_WIN32)

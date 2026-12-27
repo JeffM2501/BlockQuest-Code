@@ -42,6 +42,9 @@ workspace "BlockQuest"
     filter "configurations:Release"
         defines { "BQ_SHIPPING=1", "NDEBUG" }
         symbols "Off"
+        filter { "configurations:Release", "system:windows" }
+            symbols "On" -- a .pdb beside each program, to read players' crash reports with (docs/CRASH_REPORTS.md)
+        filter "configurations:Release"
         optimize "Full"
         runtime "Release"
 

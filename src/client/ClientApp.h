@@ -63,7 +63,9 @@ namespace bq::client
 class ClientApp
 {
 public:
-    explicit ClientApp(CommandLine cli) : m_cli(std::move(cli)) {}
+    // `crashFolder`: where crash reports are kept (vfs::startAppLogs), empty without one.
+    explicit ClientApp(CommandLine cli, std::filesystem::path crashFolder = {})
+        : m_cli(std::move(cli)), m_crashFolder(std::move(crashFolder)) {}
     int run();
 
 private:
@@ -613,6 +615,7 @@ private:
     // Online session state.
     AppFlow m_flow = AppFlow::OfflinePreview;
     StartupState m_startup;
+    std::filesystem::path m_crashFolder, m_crashReport; // the report to tell the player about
     bool m_online = false;
     sim::Predictor m_predictor;
     sim::EntityInterpolator m_remotes;

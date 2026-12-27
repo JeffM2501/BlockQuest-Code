@@ -22,4 +22,6 @@ const volatile bool& installShutdownSignalHandler();
 // it as a leak guard.
 u64 processMemoryBytes();
 
+u32 processId();
+
 } // namespace bq::platform

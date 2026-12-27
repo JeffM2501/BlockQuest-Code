@@ -355,6 +355,7 @@ MasterLoginResult masterDevLogin(std::string_view masterUrl, std::string_view us
     {
         const json j = json::parse(res.body);
         out.token = j.value("token", "");
+        log::hide(out.token); // whoever has it is this player
         out.playerId = j.value("playerId", "");
         out.displayName = j.value("displayName", "");
         out.expiresAt = j.value("expiresAt", i64{0});
@@ -392,6 +393,7 @@ MasterLoginStart masterLoginStart(std::string_view masterUrl, std::string_view p
         const json j = json::parse(res.body);
         out.code = j.value("code", "");
         out.pollKey = j.value("pollKey", "");
+        log::hide(out.pollKey);
         out.url = j.value("url", "");
         out.expiresAt = j.value("expiresAt", i64{0});
         out.pollSeconds = std::clamp(j.value("pollSeconds", 2), 1, 30);
@@ -436,6 +438,7 @@ MasterLoginPoll masterLoginPoll(std::string_view masterUrl, std::string_view cod
         else if (status == "done")
         {
             out.login.token = j.value("token", "");
+            log::hide(out.login.token);
             out.login.playerId = j.value("playerId", "");
             out.login.displayName = j.value("displayName", "");
             out.login.expiresAt = j.value("expiresAt", i64{0});

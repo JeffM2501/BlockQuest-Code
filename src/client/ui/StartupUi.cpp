@@ -5,6 +5,7 @@
 // a local list: the hello's name is the character.
 #include "ClientApp.h"
 
+#include "bq/core/Crash.h"
 #include "bq/core/Log.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/MasterClient.h"
@@ -234,6 +235,8 @@ u32 randomSeed()
 
 void ClientApp::initStartupState()
 {
+    if (!m_crashFolder.empty())
+        if (const auto report = crash::unseenReport(m_crashFolder)) m_crashReport = *report;
     loadStartupPrefs(m_assets.paths.cacheRoot, m_startup);
     if (auto u = m_cli.get("master-url"); u && !u->empty()) m_startup.masterUrl = *u;
     if (!m_startup.masterUrl.empty())
@@ -252,6 +255,7 @@ void ClientApp::initStartupState()
                 j.value("expiresAt", i64{0}) > static_cast<i64>(std::time(nullptr)) + 3600)
             {
                 m_startup.sessionToken = j.value("token", std::string());
+                log::hide(m_startup.sessionToken);
                 m_startup.accountId = j.value("displayName", std::string());
             }
         }
@@ -836,6 +840,22 @@ void ClientApp::enterWorldFromStartup()
 
 void ClientApp::bindStartupUi()
 {
+    // ---- A crash report from last time (Stage 17 milestone 9, docs/CRASH_REPORTS.md) ----
+    if (ui::Node* r = m_ui.screen("crash_notice"))
+    {
+        if (ui::Node* b = r->find("crash.open"))
+            b->onClick = [this]
+            {
+                const auto path = m_crashReport.u8string();
+                if (!SDL_OpenURL(std::string(path.begin(), path.end()).c_str())) BQ_LOG_WARN("client", "couldn't open the folder: {}", SDL_GetError());
+            };
+        if (ui::Node* b = r->find("crash.close"))
+            b->onClick = [this]
+            {
+                crash::markSeen(m_crashFolder);
+                m_crashReport.clear();
+            };
+    }
     // ---- Login ----
     if (ui::Node* r = m_ui.screen("login"))
     {
@@ -1038,6 +1058,14 @@ void ClientApp::updateStartupUi()
     const bool showCreate = m_flow == AppFlow::CharacterSelect && m_startup.creating;
     const bool showChars = (m_flow == AppFlow::CharacterSelect || m_flow == AppFlow::Connecting) && !showCreate;
     m_ui.show("login", showLogin);
+    const bool showCrash = !m_crashReport.empty() && isStartupMenu(m_flow) && m_flow != AppFlow::Connecting;
+    m_ui.show("crash_notice", showCrash);
+    if (ui::Node* r = showCrash ? m_ui.screen("crash_notice") : nullptr)
+        if (ui::Node* l = r->find("crash.folder"))
+        {
+            const auto path = m_crashReport.u8string();
+            l->text = std::string(path.begin(), path.end());
+        }
     m_ui.show("server_select", showServers);
     m_ui.show("character_select", showChars);
     m_ui.show("character_create", showCreate);

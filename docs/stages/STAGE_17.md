@@ -104,7 +104,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 6 | The first hour: the starting quests and the hints | done |
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | done |
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | done |
-| 9 | Log files and crash reports, game and server | planned |
+| 9 | Log files and crash reports, game and server | done |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | planned |
 | 11 | Versions and updates: `/client/latest`, the notice, the server list | planned |
 | 12 | A real server on the internet, with real sign-ins (needs the project owner) | planned |
@@ -321,6 +321,22 @@ assets, and one with dungeons on the older pack (tick 5.5 ms, upstream 1.85 KB/s
 **9. Logs and crashes.** The last five logs are kept. Tokens and keys are never written to a log or a
 report's text. A dump can hold anything in memory, so the player is told that before sending one.
 - **Tests:** a test-only crash flag leaves a report that names the right function.
+
+Built ([CRASH_REPORTS.md](../CRASH_REPORTS.md)):
+
+- **Logs:** the game and the server each keep their last five, in `cache/client/logs` and
+  `cache/server/logs`. A log over 10 MB goes on in a new file.
+- **Secrets:** whoever gets a token or key registers it (`log::hide`), and the logger writes `[hidden]`
+  wherever it turns up. So a message written later can't give it away.
+- **Reports:** `report.txt`, a copy of the log and, on Windows, a dump of 50 to 200 KB (1 MB after a
+  stack overflow). The next start shows a window about it, with a button for the folder.
+- **Release builds on Windows now make a `.pdb`** beside each program. Without it a player's report
+  has addresses, not names. The package (milestone 10) must keep it out of the zip and safe elsewhere.
+- **Not caught:** a damaged heap that Windows stops at once, a killed process, a lost power cable.
+- **For milestone 10:** a folder flag with letters outside Windows' own code page isn't read right yet.
+
+Checked: all 636 cases on Windows and on Linux, the Editor self-test, and real crashes of the Release game
+and server on Windows, with both buttons of the window.
 
 **10. The package.** Tried from a path with spaces and accents, from a read-only folder, and on a
 Windows without Visual Studio's libraries (built in, or shipped beside it).

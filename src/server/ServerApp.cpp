@@ -171,6 +171,7 @@ bool ServerApp::init()
             mc.serverSecret = *s;
         else if (const char* env = std::getenv("BQ_SERVER_SECRET"))
             mc.serverSecret = env;
+        log::hide(mc.serverSecret);
         mc.serverName = gc.host.serverName;
         mc.publicHost = m_cli.getOr("public-host", "127.0.0.1");
         mc.port = gc.host.port;
