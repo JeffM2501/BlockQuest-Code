@@ -22,7 +22,7 @@ A peer that sends an unknown message type after the handshake is disconnected wi
 | Type | Id | Direction | Payload |
 |---|---|---|---|
 | `ClientHello` | 1 | C→S | `u32 protocolVersion, u64 contentHash, str playerName (≤32), u8 streamRadius, u8 hasDebugSpawn, f32 spawnX, f32 spawnZ, u8 accountKey[32]` (v8), `str sessionToken` (≤256, v30) |
-| `ServerWelcome` | 2 | S→C | `u32 clientId, u32 tickRate, u64 serverTick, u64 worldSeed, str serverName, u16 entityId, f32 spawn[3], f32 aoiRadius, u8 streamRadius, u8 allowFly` |
+| `ServerWelcome` | 2 | S→C | `u32 clientId, u32 tickRate, u64 serverTick, u64 worldSeed, str serverName, u16 entityId, f32 spawn[3], f32 spawnYaw (v37), f32 aoiRadius, u8 streamRadius, u8 allowFly` |
 | `ServerReject` | 3 | S→C | `u32 reason, str message` |
 | `ClientKeyExchange` | 4 | C→S | `u32 protocolVersion, u8 ephemeral[32]` (v29, the client's first message) |
 | `ServerKeyExchange` | 5 | S→C | `u8 ephemeral[32], u8 identity[32], u8 signature[64]` (v29) |
@@ -418,6 +418,7 @@ Bump `kProtocolVersion` (`Protocol.h`) on any wire change. Content agreement is 
 | 28 | 15 | achievements and titles: `AchievementState` (101: `u8 full`, `str title` (≤24), `u16 n`, n × {`str id`, `u32 progress`, `u64 completed` unix seconds}), action `SetTitle` (201, strs: the title or ""), `EntityAppearance` gains `str title` (≤24) after `mount` ([ACHIEVEMENTS.md](ACHIEVEMENTS.md)) |
 | 34 | 16 | moderation: `ModCommand` (103, C→S: `u32 requestId`, `str line` ≤400), `ServerMessage` gains `u8 banner`, `ChatMessage` and `EntityAppearance` gain `u8 gm` at the end, `CharacterState` flags 32 (mod) and 64 (admin), disconnect reasons `Kicked` (14) and `Banned` (15) ([MODERATION.md](MODERATION.md)) |
 | 36 | 17 | the view distance changed while playing: action `ViewDistance` (202; ints: chunk columns, clamped like `ClientHello.streamRadius`) ([SETTINGS.md](SETTINGS.md#view-distance)) |
+| 37 | 17 | `ServerWelcome` ends its spawn with `f32 yaw`: a new character faces the innkeeper ([TOWNS.md](TOWNS.md#where-new-characters-start)) |
 | 35 | 16 | disconnect reason `TooManyRequests` (16): an address connects or fails to sign in too often. It may come in a plain `ServerReject` before the key exchange ([MODERATION.md](MODERATION.md#limits)) |
 | 33 | 16 | `CharacterClaim` (102: `str name`, the key file's 32 bytes), in the lobby: a key file's character moves to the signed-in player ([PERSISTENCE.md](PERSISTENCE.md#claiming-a-key-files-character)) |
 | 32 | 16 | the create and select screens: `CharacterCreate` gains the starter class and the look (an encoded `EntityAppearance`, id 1), each `CharacterEntry` the character's look and gear the same way ([PERSISTENCE.md](PERSISTENCE.md#the-character-lobby)) |

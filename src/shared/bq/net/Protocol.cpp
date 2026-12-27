@@ -80,6 +80,7 @@ Packet encode(const ServerWelcome& m)
     w.f32v(m.spawnX);
     w.f32v(m.spawnY);
     w.f32v(m.spawnZ);
+    w.f32v(m.spawnYaw);
     w.f32v(m.aoiRadius);
     w.u8v(m.streamRadius);
     w.u8v(m.allowFly ? 1 : 0);
@@ -195,6 +196,7 @@ std::optional<ServerWelcome> decodeServerWelcome(std::span<const u8> packet)
     m.spawnX = r->f32v();
     m.spawnY = r->f32v();
     m.spawnZ = r->f32v();
+    m.spawnYaw = r->f32v();
     m.aoiRadius = r->f32v();
     m.streamRadius = r->u8v();
     m.allowFly = r->u8v() != 0;

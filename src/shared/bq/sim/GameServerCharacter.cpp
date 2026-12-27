@@ -442,6 +442,7 @@ net::ActionResult GameServer::runBind(Player& p, const net::PlayerAction& a)
     p.bind = {true, p.sim.state.position, name};
     p.map.bindDirty = true; // the world map shows it
     saveCharacter(p, true);
+    m_events.emit(GameEvent::OnPlayerBound, {{"player", static_cast<double>(p.id)}, {"npc", cr->def->id}, {"place", name}});
     BQ_LOG_INFO("server", "{} bound at {} ({:.1f}, {:.1f}, {:.1f})", p.name, name, p.bind.pos.x, p.bind.pos.y, p.bind.pos.z);
     return done(a, "You will return to " + name + " when you die");
 }

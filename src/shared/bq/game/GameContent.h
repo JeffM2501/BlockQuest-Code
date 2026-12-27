@@ -2,6 +2,7 @@
 // Loads the core content both Server and Client need at startup, through the VFS.
 #include "bq/combat/CombatData.h"
 #include "bq/combat/Factions.h"
+#include "bq/game/Hints.h"
 #include "bq/game/NameRules.h"
 #include "bq/items/ItemData.h"
 #include "bq/items/NpcMarket.h"
@@ -41,6 +42,7 @@ struct GameContent
     DungeonDatabase dungeons; // assets:/data/dungeons (Stage 5; room stamps live in assets:/stamps/dungeon)
     model::AppearanceCatalog appearance; // assets:/data/appearance/layers.json (layered player/mob faces)
     QuestDatabase quests;    // assets:/data/quests (docs/QUESTS.md)
+    HintDatabase hints;      // assets:/data/hints (Stage 17 milestone 6, docs/HINTS.md)
     SkillDatabase skills;    // assets:/data/skills/skills.json (Stage 10, docs/SKILLS.md)
     FishingDatabase fishing; // assets:/data/fishing/*.json (Stage 15 milestone 10, docs/SKILLS.md#fishing)
     FactionDatabase factions; // assets:/data/factions/factions.json (Stage 11, docs/FACTIONS.md)

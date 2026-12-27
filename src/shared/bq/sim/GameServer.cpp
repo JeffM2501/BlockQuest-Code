@@ -273,6 +273,7 @@ void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
     w.spawnX = p.sim.state.position.x;
     w.spawnY = p.sim.state.position.y;
     w.spawnZ = p.sim.state.position.z;
+    w.spawnYaw = p.sim.yaw;
     w.aoiRadius = m_repl.aoiRadius;
     w.streamRadius = static_cast<u8>(std::clamp<int>(c.hello.streamRadius, 2, m_content.config.network.streamRadiusMax));
     w.allowFly = m_cfg.allowFly;

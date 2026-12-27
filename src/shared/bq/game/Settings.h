@@ -42,6 +42,7 @@ enum class Opt : u8
     StatsStrip,
     DamageNumbers,
     AutoLoot,
+    Hints,
     // Accessibility
     TeamColours,
     ReduceFlashing,

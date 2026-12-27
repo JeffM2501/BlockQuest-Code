@@ -71,6 +71,7 @@ bool ClientApp::handleCombatMessage(net::MessageType type, const net::Packet& p)
                 if (m_game.character && c->level > m_game.character->level)
                 {
                     sfx("player.levelup");
+                    m_hints.happened(HintOn::LevelUp);
                     if (const VfxAnchor* a = vfxAnchor(me)) playVfx("player.levelup", a->feet);
                 }
                 // Stage 14: a Guildmaster's "rethink my training" opens the Talents tab.

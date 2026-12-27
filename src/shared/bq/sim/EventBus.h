@@ -58,6 +58,10 @@ enum class GameEvent : u8
     OnWorldBossReset, // {boss, creature}: driven off (nobody in its arena), healed
     OnLootBoxOpened,  // {box, party, creature, items}
     OnLootRolled,     // {box, party, item, winner (0 = offline), winner_name, vote ("need" | "greed" | "pass"), roll (0 = nobody rolled)}
+    // Stage 17 milestone 6 (docs/QUESTS.md#first-steps):
+    OnItemEquipped,   // {player, gear}: put on, by hand
+    OnPlayerBound,    // {player, npc, place}: an innkeeper or priest set where they wake
+    OnDummyHit,       // {player, creature}: a blow, shot or spell landed on a training dummy
     Count,
 };
 

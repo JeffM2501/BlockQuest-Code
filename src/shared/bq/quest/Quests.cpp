@@ -176,6 +176,7 @@ void QuestDatabase::parse(std::string_view text, const std::string& sourceName, 
                     }
                 const int count = o.value("count", 1);
                 obj.text = o.value("text", std::string());
+                obj.at = o.value("at", std::string());
                 if (kinds != 1 || obj.target.empty() || count < 1 || count > 999)
                 {
                     err("quest " + q.id + ": each objective needs one of kill, gather, craft, collect, talk, use, visit or script, and a count of 1..999");
@@ -364,6 +365,9 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
             if (!find(r)) err("requires unknown quest '" + r + "'");
             else if (r == q.id) err("requires itself");
         for (const auto& o : q.objectives)
+        {
+            if (!o.at.empty() && stamps && combat && !stamps->find(o.at))
+                if (const CreatureDef* c = combat->creature(o.at); !c || !c->npc) err("at: '" + o.at + "' is no stamp and no npc");
             switch (o.kind)
             {
                 case ObjectiveKind::Kill:
@@ -394,6 +398,7 @@ void QuestDatabase::validate(const ItemDatabase* items, const CombatDatabase* co
                     break;
                 case ObjectiveKind::Script: break; // any key: scripts advance it
             }
+        }
         if (!items) continue;
         std::vector<const ItemStack*> rewardItems;
         std::vector<const GearInstance*> rewardGear;

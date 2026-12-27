@@ -67,6 +67,7 @@ constexpr OptDef kTable[] = {
     toggle(Opt::StatsStrip, "interface", "stats_strip", "Stats strip", "Frames a second, position and connection in the corner ({key:stats_strip})", kStatsDefault),
     toggle(Opt::DamageNumbers, "interface", "damage_numbers", "Damage numbers", "Numbers over whoever is hit or healed", 1.0f),
     toggle(Opt::AutoLoot, "interface", "auto_loot", "Auto loot", "Take everything at once; hold Alt to see the list instead", 0.0f),
+    toggle(Opt::Hints, "interface", "hints", "Hints", "Short tips for new players, each until you've followed it. Off and on again starts them over", 1.0f),
 
     choice(Opt::TeamColours, "accessibility", "team_colours", "Enemy and ally colours", "Orange and blue are easier to tell apart if red and green look alike to you", 0.0f, kTeamColours),
     toggle(Opt::ReduceFlashing, "accessibility", "reduce_flashing", "Less flashing", "No red flash on hits, and lights, bars and marks that hold still", 0.0f),

@@ -46,6 +46,8 @@ void ClientApp::beginOnlineSession()
     startWorld(w.worldSeed);
     m_player = {};
     m_player.position = {w.spawnX, w.spawnY, w.spawnZ};
+    m_yaw = std::isfinite(w.spawnYaw) ? w.spawnYaw : 0.0f; // Stage 17: a new character faces the innkeeper
+    m_camYawOffset = 0.0f;
     m_playerPrev = m_player;
     m_predictor.reset(m_player);
     m_remotes.clear();
@@ -59,6 +61,8 @@ void ClientApp::beginOnlineSession()
     m_netRates = {};
     m_game.inv = Inventory{};
     m_game.haveInventory = false;
+    m_game.quests = {};
+    m_game.questsAt = 0.0; // until this character's log comes
     m_game.appearances.clear();
     m_game.gather.reset();
     m_game.pendingCraftAnim.clear();

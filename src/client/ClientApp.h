@@ -350,6 +350,11 @@ private:
     void updateGameUi(const FrameView& view, double t);
     bool routeUiEvent(const SDL_Event& ev);     // true: the game UI used it
     void saveUiLayout();
+    // Hints for new players (ui/HintUi.cpp, docs/HINTS.md).
+    void loadHints();
+    void saveHints();
+    void bindHintUi();
+    void updateHintUi(double t);
     bool uiWantsMouse() const;
     bool uiWantsText() const;
     int runUiScreenshots(const std::string& dir); // --ui-screenshot: render every screen offline
@@ -462,6 +467,7 @@ private:
     void openChat(const std::string& prefill);
     void sendTradeOffer();
     void runChatLine(const std::string& line);
+    bool talkToNearest(); // Stage 17: whoever stands closest in front, when nothing usable is under the cursor
     bool interactWithNpc(); // E on an NPC: its quests or its shop (true if one was in front of you)
     void addChatLine(net::ChatChannel ch, std::string from, std::string to, std::string text, std::string tag = {}, bool gm = false);
     void sendTestChat(double t); // --chat
@@ -983,6 +989,10 @@ private:
         };
         std::vector<Pin> pins;         // saved per character with the UI layout
     } m_worldMap;
+
+    HintTracker m_hints{&m_content.hints};
+    bool m_hintsWasDead = false, m_hintsWasFull = false;
+    std::string m_hintShot; // --ui-screenshot: this one, whatever happens
 };
 
 } // namespace bq::client

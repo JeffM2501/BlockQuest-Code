@@ -188,6 +188,7 @@ Ids are entity ids, the same numbers events and hooks pass you.
 | `bq.take(id, item, n)` | `true` if exactly `n` were removed | |
 | `bq.count(id, item)` | number | |
 | `bq.hasAffix(id, affix)` | equipped pieces with it | |
+| `bq.wearing(id)` | pieces of gear put on | |
 | `bq.message(id, text)` | — | a toast for that player |
 | `bq.item(id)` | `{id, name, category, max_stack}` or `nil` | |
 | `bq.entity(id)` | `{id, player, alive, health, max_health, level, x, y, z, yaw, hidden}` or `nil` | players and creatures; `yaw` in radians (facing `sin yaw, -cos yaw` in x, z); creatures also have `creature` (its data id), `summoner` and `target` (0 = none) |
@@ -251,6 +252,9 @@ To change an outcome, use a hook (4.4). `OnChat` is the one exception.
 | `OnItemGathered` | `player, item, count, node, x, y, z` | per drop, after a gather |
 | `OnItemCrafted` | `player, item, recipe, station, kind` (`refine`, `part`, `assemble`, `upgrade`, `affix`) | after each craft |
 | `OnClassLevelUp` | `player, class, level` | per level gained |
+| `OnItemEquipped` | `player, gear` | a player puts on a piece of gear |
+| `OnPlayerBound` | `player, npc, place` | an innkeeper or priest (`npc`, a creature id) sets where a player wakes |
+| `OnDummyHit` | `player, creature` | a player's blow, shot or spell does damage to a training dummy (not damage over time) |
 | `OnCreatureKilled` | `player` (0 = nobody), `creature, x, y, z` | a creature dies |
 | `OnPlayerDied` | `player, killer, cause` (`""`, or `"drowned"`) | a player dies |
 | `OnAbilityCast` | `player` or `creature`, `ability, target` | an ability goes off |
@@ -1151,6 +1155,9 @@ travel stat; some give a title. See [ACHIEVEMENTS.md](ACHIEVEMENTS.md).
 **Factions** (`assets/data/factions/factions.json`, Stage 11): each faction's attitude to players
 and the factions it fights; creatures name theirs. The full reference is
 [FACTIONS.md](FACTIONS.md).
+
+**Hints** (`assets/data/hints/*.json`, `{ "hints": [ ... ] }`, Stage 17): short tips for new players, each
+tied to a quest or to something that happens ([HINTS.md](HINTS.md)).
 
 **Dialogue** (`assets/data/dialogue/*.json`, `{ "dialogues": [ ... ] }`, Stage 11): what npcs say
 and the player's answers, with conditions and actions. The full reference is

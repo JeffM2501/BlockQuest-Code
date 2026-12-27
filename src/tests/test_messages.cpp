@@ -30,6 +30,7 @@ TEST_CASE("Handshake messages carry the Stage 2 fields")
     w.spawnX = 1.5f;
     w.spawnY = 30.0f;
     w.spawnZ = -2.5f;
+    w.spawnYaw = 1.25f;
     w.aoiRadius = 128.0f;
     w.streamRadius = 10;
     w.allowFly = true;
@@ -38,6 +39,7 @@ TEST_CASE("Handshake messages carry the Stage 2 fields")
     REQUIRE(wb);
     CHECK(wb->entityId == 42);
     CHECK(wb->spawnY == 30.0f);
+    CHECK(wb->spawnYaw == 1.25f);
     CHECK(wb->streamRadius == 10);
     CHECK(wb->allowFly);
 }

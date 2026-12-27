@@ -103,6 +103,7 @@ void ClientApp::initGameUi()
                 m_game.trackedQuest = tr[m_playerName].get<std::string>();
         }
     }
+    loadHints();
     bindGameUi();
 #if defined(BQ_DEV)
     m_uiWatch = std::make_unique<vfs::FileWatcher>(m_assets.vfs);
@@ -250,6 +251,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         updateDungeonUi(view, t);
         updateSocialUi(view, t);
         updateQuestUi();
+        updateHintUi(t);
         updateMinimap(t);
         updateWorldMap(t);
         updateTravelUi();
@@ -265,8 +267,9 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     else
     {
         for (const char* s : {"minimap", "inventory", "crafting", "actions", "character", "class_picker", "respawn", "dungeon", "boss", "trade", "vendor", "bank",
-                 "party_invite", "raid", "readycheck", "duel", "player", "menu", "quest", "dialogue", "loot", "grouploot", "quests", "quest_tracker", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
+                 "party_invite", "raid", "readycheck", "duel", "player", "menu", "quest", "dialogue", "loot", "grouploot", "quests", "quest_tracker", "hint", "worldmap", "travel", "artificer", "social", "mail", "company_charter", "company_invite", "company", "company_hall", "vault", "broker", "bazaar", "consign"})
             m_ui.show(s, false);
+        m_hints.leave();
         updateStartupUi();
     }
     updateSettingsUi();
@@ -295,6 +298,7 @@ void ClientApp::bindGameUi()
     bindDungeonUi();
     bindSocialUi();
     bindQuestUi();
+    bindHintUi();
     bindMinimap();
     bindWorldMap();
     bindTravelUi();
@@ -508,6 +512,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
         {"character_create", {"character_create"}}, // Stage 16 milestone 4
         {"character_claim", {"character_select"}},  // Stage 16 milestone 7: its claim box open
         {"hud", {}},
+        {"hint", {"hint"}}, // Stage 17 milestone 6
         {"announce", {}}, // Stage 16 milestone 8: a server announcement, and a moderator in chat
         {"inventory", {"inventory"}},
         {"crafting", {"crafting"}},
@@ -730,6 +735,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_game.dialogue = d;
         }
         m_game.showQuests = name == "quests";
+        m_hintShot = name == "hint" ? "hit_it" : "";
         m_worldMap.shown = name == "worldmap";
         m_game.commission.reset();
         if (name == "artificer")
@@ -1060,6 +1066,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             updateDungeonUi(view, 1.0);
             updateSocialUi(view, 1.0);
             updateQuestUi();
+            updateHintUi(0.0);
             updateMinimap(30.0 + pass);
             updateWorldMap(30.0 + pass);
             updateTravelUi();

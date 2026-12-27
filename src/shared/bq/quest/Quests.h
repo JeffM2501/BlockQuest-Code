@@ -65,6 +65,8 @@ struct QuestObjective
     // "party": party members near whoever made the progress get it too. Default: kill, visit,
     // talk and use; not gather, craft or script (collect: never, the bag counts).
     bool party = false;
+    // "at" (Stage 17): where to do it, for the map's marks only: a stamp or an npc.
+    std::string at;
 };
 
 // The `party` default for an objective kind.

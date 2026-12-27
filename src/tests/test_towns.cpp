@@ -172,7 +172,7 @@ TEST_CASE("towns: market stalls sell, craft halls have trainers and stations, NP
             ++npcs;
             const VendorDef* v = c.items.vendor(m.tag);
             const CreatureDef* cr = c.combat.creature(m.tag);
-            CHECK_MESSAGE((v || (cr && cr->npc)), m.tag);
+            CHECK_MESSAGE((v || (cr && (cr->npc || cr->dummy))), m.tag); // Stage 17: or a practice dummy
             if (v)
             {
                 ++vendors;

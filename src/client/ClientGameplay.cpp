@@ -327,6 +327,7 @@ void ClientApp::interact(bool hold)
     if (!t)
     {
         if (holdingRod()) toast("Look at water within reach to cast", true);
+        else talkToNearest();
         return;
     }
     const BlockDef& def = m_content.blockRegistry.def(t->voxel.material());
@@ -343,6 +344,7 @@ void ClientApp::interact(bool hold)
         sendAction(net::ActionKind::GatherStart, {t->cell.x, t->cell.y, t->cell.z});
         m_game.holdingUse = hold;
     }
+    else talkToNearest();
 }
 
 void ClientApp::pickupTarget()

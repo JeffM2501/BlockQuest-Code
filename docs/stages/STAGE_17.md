@@ -101,7 +101,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 3 | The game menu; leaving during a fight; developer keys only with `--dev-tools` in Release | done |
 | 4 | Keys: named actions, changing them, texts that show the player's own key | done |
 | 5 | The start: new characters begin in a town | done |
-| 6 | The first hour: the starting quests and the hints | planned |
+| 6 | The first hour: the starting quests and the hints | done |
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | planned |
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | planned |
 | 9 | Log files and crash reports, game and server | planned |
@@ -225,6 +225,28 @@ Built as planned ([TOWNS.md](../TOWNS.md#where-new-characters-start)). What was 
 data too, each tied to an event.
 - **Tests:** a bot plays the chain from creation to level 4; every quest's giver exists in every walled
   town.
+
+Built as planned ([QUESTS.md](../QUESTS.md#first-steps), [HINTS.md](../HINTS.md)). What was decided or
+found on the way:
+- **"Every walled town" is every town one can start in,** which needs an inn. Desert and snow towns have
+  none, so nobody starts there. 108 start towns on 5 seeds have everyone the chain needs.
+- **Two practice dummies stand in every barracks.** Towns had none before; an `npc_anchor` may now name one.
+- **Three new script events,** for steps no objective kind covers: `OnItemEquipped`, `OnPlayerBound`,
+  `OnDummyHit`.
+- **The innkeeper needed a new answer.** Innkeepers talk before they offer anything, which hid the first
+  quest behind "I'd like a room".
+- **The maps mark buildings now.** A merchant's or priest's place in a town was marked as the whole town,
+  or not at all. A quest taken while none is tracked is tracked by itself.
+- **New characters didn't face the innkeeper,** though milestone 5 said so: the client never heard which way
+  to look. `ServerWelcome` says it now (protocol 37).
+- **The interact key needed the cursor on the npc.** With nothing usable under the cursor it now talks to
+  whoever stands nearest in front.
+- **Seen hints are kept for the computer,** not for each character.
+- **The guards' older quests don't wait for the chain:** a new character can take them at once.
+
+Checked: all 623 cases on Windows and on Linux (three test files failed in the full run, were corrected and
+rerun on both), the Editor self-test, and the start of the chain, up to taking the first quest, in a running
+client. The later quests were played only by the test bot, not by hand.
 
 **7. Smooth joining.** Measure first: which part of the first tick and of a join takes the time. The
 client's world generator took 3.4 s to find the towns near spawn (Stage 16 milestone 14); the server

@@ -45,6 +45,9 @@ const char* nameOf(GameEvent e)
         case GameEvent::OnWorldBossReset: return "OnWorldBossReset";
         case GameEvent::OnLootBoxOpened: return "OnLootBoxOpened";
         case GameEvent::OnLootRolled: return "OnLootRolled";
+        case GameEvent::OnItemEquipped: return "OnItemEquipped";
+        case GameEvent::OnPlayerBound: return "OnPlayerBound";
+        case GameEvent::OnDummyHit: return "OnDummyHit";
         case GameEvent::Count: break;
     }
     return "?";

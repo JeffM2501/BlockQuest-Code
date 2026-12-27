@@ -250,7 +250,15 @@ void ClientApp::applyWindowMode()
 void ClientApp::setOption(Opt o, float v)
 {
     if (o == Opt::UiScale) m_uiScaleFlag = 0.0f; // the player's own choice ends the flag's hold
-    if (m_settings.set(o, v)) applyOption(o);
+    if (m_settings.set(o, v))
+    {
+        applyOption(o);
+        if (o == Opt::Hints && m_settings.on(o)) // switched on again: from the start
+        {
+            m_hints.setSeen({});
+            saveHints();
+        }
+    }
     m_saveSettingsAt = m_frameTime + 1.0; // once the slider rests
 }
 

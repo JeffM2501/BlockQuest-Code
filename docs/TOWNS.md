@@ -113,7 +113,8 @@ lists the districts it requires:
 
 **NPCs.** An `npc_anchor` marker names a vendor (the merchant stands there and trades, see
 [SOCIAL.md](SOCIAL.md#merchants)) or an NPC creature that just stands there: town guards, priests,
-guildmasters, and the animals in a [ranch](#ranches). Content loading rejects an anchor that names neither. Town NPCs use the starter
+guildmasters, and the animals in a [ranch](#ranches). It may also name a practice dummy (a creature with
+`"dummy": true`), as the two in the `barracks` do. Content loading rejects an anchor that names none of these. Town NPCs use the starter
 models in [MODELS_AND_ANIMATION.md](MODELS_AND_ANIMATION.md#starter-models).
 
 **Part conventions** (the scripts rely on them):

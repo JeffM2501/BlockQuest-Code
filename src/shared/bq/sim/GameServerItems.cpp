@@ -175,6 +175,12 @@ void GameServer::bindScriptApi()
         for (const GearInstance* g : p->inv.equipped()) n += static_cast<double>(std::count(g->affixes.begin(), g->affixes.end(), affix));
         return n;
     });
+    // bq.wearing(id) -> number of pieces put on (Stage 17)
+    bq.set_function("wearing", [this](double id) -> double
+    {
+        const Player* p = playerByEntity(static_cast<net::NetId>(id));
+        return p ? static_cast<double>(p->inv.equipped().size()) : 0.0;
+    });
     bq.set_function("message", [this](double id, const std::string& text)
     {
         if (Player* p = playerByEntity(static_cast<net::NetId>(id))) message(*p, text.substr(0, 256));
@@ -341,8 +347,12 @@ net::ActionResult GameServer::runAction(Player& p, const net::PlayerAction& a)
         }
         case net::ActionKind::Equip:
         {
-            auto e = inv.equip(a.intAt(0, -1), db);
-            return e.empty() ? done(a) : fail(a, e);
+            const int ref = a.intAt(0, -1);
+            const GearInstance* g = Inventory::valid(ref) ? inv.gearAt(ref) : nullptr;
+            const GearDef* def = g ? db.gear(g->gear) : nullptr;
+            if (auto e = inv.equip(ref, db); !e.empty()) return fail(a, e);
+            if (def) m_events.emit(GameEvent::OnItemEquipped, {{"player", static_cast<double>(p.id)}, {"gear", def->id}});
+            return done(a);
         }
         case net::ActionKind::Unequip:
         {

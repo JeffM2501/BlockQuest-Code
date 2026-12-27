@@ -361,7 +361,12 @@ std::optional<HitResult> GameServer::applyHit(net::NetId srcId, net::NetId dstId
         if (r.amount > 0.0) creatureHook(*dst, *dstCreature, "onDamaged", {{"source", static_cast<double>(srcId)}, {"amount", r.amount}});
         dst = combatantOf(dstId);
         if (!dst) return r;
-        if (dstCreature->def->dummy) dst->vitals.health = std::max(1.0, dst->vitals.health); // dummies never die
+        if (dstCreature->def->dummy)
+        {
+            dst->vitals.health = std::max(1.0, dst->vitals.health); // dummies never die
+            if (r.amount > 0.0 && !spec.fromStatus && playerByEntity(srcId))
+                m_events.emit(GameEvent::OnDummyHit, {{"player", static_cast<double>(srcId)}, {"creature", dstCreature->def->id}});
+        }
     }
     // A duel ends at 1 health: nobody dies in one (Stage 6A, docs/SOCIAL.md).
     if (!dst->alive() && src && srcId != dstId && dst->isPlayer && src->isPlayer && dueling(srcId, dstId))
@@ -1121,9 +1126,14 @@ void GameServer::activatePoiSpawners()
                 if (m.type == StampMarkerType::NpcAnchor)
                 { // Towns: a guard, priest or other NPC creature that only stands there (docs/TOWNS.md)
                     const CreatureDef* def = m_content.combat.creature(m.tag);
-                    if (!def || !def->npc) continue;
+                    if (!def || (!def->npc && !def->dummy)) continue;
                     const glm::vec3 at = glm::vec3(m.pos) + glm::vec3(0.5f, 0.0f, 0.5f);
                     const float yaw = static_cast<float>(gen::mix64(ps.poiKey() ^ static_cast<u64>(m.pos.x * 31 + m.pos.z)) % 6283u) / 1000.0f;
+                    if (def->dummy)
+                    { // Stage 17: a practice dummy to hit (docs/QUESTS.md#first-steps). It never dies, so it's put up once.
+                        spawnCreatureAt(world, *def, at, yaw, -1);
+                        continue;
+                    }
                     if (def->guard)
                     { // Stage 11: a guard post. A spawner, so a guard that falls is replaced (docs/FACTIONS.md#guards).
                         CreatureSpawner sp;

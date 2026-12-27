@@ -370,6 +370,17 @@ bool ClientApp::handleSocialMessage(net::MessageType type, const net::Packet& p)
                 std::sort(log.heard.begin(), log.heard.end());
                 for (const auto& d : log.done)
                     if (!g.quests.isDone(d) && g.quests.find(d)) sfx("quest.complete");
+                // Stage 17: with none tracked, the quest just taken is (the map and minimap mark its way).
+                if (g.questsAt > 0.0 && (g.trackedQuest.empty() || !log.find(g.trackedQuest)))
+                {
+                    const auto fresh = std::find_if(log.active.begin(), log.active.end(), [&](const ActiveQuest& a)
+                    { return !g.quests.find(a.id); });
+                    if (fresh != log.active.end())
+                    {
+                        g.trackedQuest = fresh->id;
+                        saveUiLayout();
+                    }
+                }
                 g.quests = std::move(log);
                 g.questsAt = m_frameTime;
                 if (!g.questSel.empty() && !g.quests.find(g.questSel)) g.questSel.clear();
@@ -625,6 +636,27 @@ bool ClientApp::interactWithNpc()
         return true;
     }
     return false;
+}
+
+bool ClientApp::talkToNearest()
+{
+    if (!m_online) return false;
+    const glm::vec2 facing{std::sin(m_yaw), -std::cos(m_yaw)};
+    net::NetId best = 0;
+    float bestD = kNpcReach;
+    for (const auto& [id, e] : m_remotes.entities())
+    {
+        const CreatureDef* d = e.kind == net::EntityKind::Creature && !(e.state & net::kStateDead) ? m_content.combat.creatureByHash(e.archetype) : nullptr;
+        if (!d || !d->npc) continue;
+        const glm::vec3 to = e.current.position - m_player.position;
+        const float dist = glm::length(to);
+        const glm::vec2 flat{to.x, to.z};
+        if (dist >= bestD || (glm::length(flat) > 0.5f && glm::dot(glm::normalize(flat), facing) < 0.5f)) continue; // 60 degrees either way
+        best = id;
+        bestD = dist;
+    }
+    if (best) sendAction(net::ActionKind::Talk, {static_cast<i32>(best)});
+    return best != 0;
 }
 
 // ---- HUD --------------------------------------------------------------------------------------

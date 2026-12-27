@@ -85,6 +85,8 @@ condition no longer holds, is refused with "You can't say that".
   in the crypts. After 22:00 they send you to bed.
 - **Innkeepers** greet you by name, share the news (pointing you at the Temple while Ashes to
   Ashes is available), and "I'd like a room" opens their usual window (Trade and Bind here).
+  A newcomer's first answer is "I'm new here. Where do I start?", which opens the first of the
+  [First Steps](QUESTS.md#first-steps) quests; their later parts in that chain have answers too.
 - **Farmers** talk about the harvest; "Need a hand?" opens their quests.
 - **Guildmasters** keep the company register: "I'd like to charter a company" explains the fee
   and opens the charter form. They turn newcomers away for work; from level 7 they offer to put your name forward to the

@@ -44,6 +44,7 @@ for a restart. **Reset This Tab** puts one tab back to the defaults.
 | | Stats strip | on in Dev builds, off in shipping builds (F1 switches it too) |
 | | Damage numbers | on, off |
 | | Auto loot | off, on (the loot window's checkbox is the same option) |
+| | Hints | on, off. Off and on again starts them over ([HINTS.md](HINTS.md)) |
 | Accessibility | Enemy and ally colours | red and green, orange and blue: name plates, health bars, target rings, attack warnings, map dots, combat numbers |
 | | Less flashing | off, on: no red flash on hits; lamps, marks and bars hold still |
 | | Press once to block, Press once to sprint | off, on. A sprint pressed on ends when you stand still; typing ends both |

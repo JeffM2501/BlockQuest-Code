@@ -217,6 +217,7 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
     if (vfs.readText("assets:/data/appearance/layers.json"))
         if (!content.appearance.load(vfs, &err)) return fail(err);
     if (!content.quests.load(vfs, &content.items, &content.combat, &content.blockRegistry, &err, &content.stamps, &content.worldgen.towns)) return fail(err);
+    if (!content.hints.load(vfs, content.quests, &err)) return fail(err);
     // Stage 8: a mob_spawn marker whose tag names no spawn table used to spawn nothing, silently.
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
@@ -224,12 +225,12 @@ std::optional<GameContent> loadGameContent(const vfs::Vfs& vfs, std::string* err
                 return fail("stamp " + s.meta.id + ": mob_spawn tag '" + m.tag + "' names no spawn table (assets:/data/spawns)");
     if (std::string why = dungeonContentError(content, content.dungeons, &vfs); !why.empty()) return fail(std::move(why));
     if (std::string why = rareContentError(content); !why.empty()) return fail(std::move(why));
-    // Towns: an npc_anchor names a vendor, or an NPC creature that just stands there (guards).
+    // Towns: an npc_anchor names a vendor, an NPC creature that just stands there (guards), or a practice dummy.
     for (const auto& s : content.stamps.stamps())
         for (const auto& m : s.meta.markers)
             if (m.type == StampMarkerType::NpcAnchor && !m.tag.empty() && !content.items.vendor(m.tag))
-                if (const CreatureDef* c = content.combat.creature(m.tag); !c || !c->npc)
-                    return fail("stamp " + s.meta.id + ": npc_anchor tag '" + m.tag + "' names no vendor and no npc creature");
+                if (const CreatureDef* c = content.combat.creature(m.tag); !c || (!c->npc && !c->dummy))
+                    return fail("stamp " + s.meta.id + ": npc_anchor tag '" + m.tag + "' names no vendor, no npc creature and no dummy");
     // Factions (docs/FACTIONS.md): every faction a creature names must exist.
     if (!content.factions.load(vfs, &err)) return fail(err);
     for (const auto& c : content.combat.creatures())

@@ -43,7 +43,8 @@ them with pickers for every giver and target, a preview of the dialog and the sa
 | `bounty` | `false` | Stage 11: a bounty contract, posted on a board and done once a rotation ([below](#bounty-contracts)) |
 
 Each objective has exactly one kind key, a `count` (1..999, default 1), an optional `text`
-for the log (otherwise "Kill Wolf", "Bring Wolf Pelt", ...) and `party` ([below](#party-progress)):
+for the log (otherwise "Kill Wolf", "Bring Wolf Pelt", ...), `party` ([below](#party-progress)) and
+`at`: a stamp (`barracks`) or an npc, where the maps mark the step. `at` changes nothing about what counts:
 
 | Kind | Target | Counts when |
 |---|---|---|
@@ -73,7 +74,31 @@ does. The log's default text is "Find the crypt entrance" for a visit, and the k
   "rewards": { "xp": 80, "gold": 15, "items": [ { "item": "iron_ingot", "count": 3 } ] } }
 ```
 
-The shipped quests (`assets/data/quests/starter.json`) use one of each giver:
+### First Steps
+
+Stage 17 milestone 6: the first hour. Eight chapters in the starting town
+([TOWNS.md](TOWNS.md#where-new-characters-start)), from level 1 to 4. Whoever takes one gives the next.
+Each has a [hint](HINTS.md).
+
+| Chapter | From, to | To do |
+|---|---|---|
+| A Stranger in Town | Innkeeper, Town Guard | talk to a guard at the barracks. Rewards a choice of sword, dagger, staff or bow |
+| Something in Your Hands | Town Guard | put on any piece of gear |
+| Straw Men | Town Guard | hit a dummy in the barracks 6 times. Rewards an axe |
+| Wood for the Carpenter | Town Guard, Master Carpenter | cut 3 logs, of any tree |
+| First Cut | Master Carpenter | make planks. Rewards raw meat |
+| Something Hot | Master Carpenter, Innkeeper | cook anything at a fire |
+| A Place to Come Back To | Innkeeper, Temple Priest | be bound by a priest |
+| Beyond the Gate | Temple Priest, Town Guard | kill 2 wolves |
+
+The steps with no objective kind of their own are script steps, in
+`assets/scripts/quests/first_steps.lua`; any quest may use its keys: `equip_gear`, `hit_dummy`,
+`gather_logs`, `craft_planks`, `cook_food`, and `bind_<npc>`. Only towns with an inn can be started in,
+and all of those have everyone the chain needs. The guards' older quests don't wait for it.
+
+### The other shipped quests
+
+These, also in `assets/data/quests/starter.json`, use one of each giver:
 
 | Quest | Giver | Turn in | Objectives |
 |---|---|---|---|
@@ -349,9 +374,13 @@ Guard's Watch (Into the Crypt) is the other way in.
 
 ## In the game
 
+- **The way there** (Stage 17): a quest taken while none is tracked is tracked by itself. The maps mark
+  where its next step is, down to the building in the town you're in, and then whoever takes it.
 Stage 11: an NPC with a [dialogue](DIALOGUE.md) talks first; one of its answers usually opens
 the window below.
 
+- **Talking:** the interact key talks to whoever the cursor is on, within 5 m. With nothing usable under
+  the cursor (Stage 17), it's whoever stands nearest in front of you.
 - **Marks:** a gold **!** over an NPC that has a quest for you, a gold **?** over one you can hand
   a quest in to.
 - **The dialog** (`quest` screen): what the giver says, the objectives with their counts, where to
@@ -425,6 +454,7 @@ contracts came in Stage 11.
 
 | File | Covers |
 |---|---|
+| `test_first_hour.cpp` | Stage 17 milestone 6: the First Steps chain adds up to level 4, each taker gives the next, each step has a hint; in every town one can start in, for 5 seeds, everyone it needs stands somewhere, the barracks has its two dummies with room round them and the inn its fire. Over ENet a new character plays all of it to level 4 with a player's own actions (it is moved between places, and its wolves are put in its way) and is offered Wolves at the Gate. The hints ([HINTS.md](HINTS.md#tests)) |
 | `test_factions.cpp` | Stage 11 milestone 15, over ENet: taking a biome chain's last quest summons its foe, owned by the player, with its followers, 30 m or more away at the nearest place of its kind; talking to the giver doesn't summon a second, and brings it back once it's gone; the player's kill makes the quest ready. Milestone 12, over ENet: a board posts 3..5 of six contracts, the same each time; one not posted is refused; one handed in to a Bounty Hunter pays a voucher and leaves the board for that player until a later rotation, also after a restart; later rotations post others and the contract can be taken again. Milestone 11, over ENet: `bq.moveTo`, `bq.attack`, `bq.despawn`, `bq.groundY`, `bq.places` and their refusals; a passive pilgrim is attacked, walks where it's sent and never fights; what a removed creature summoned leaves; `bq.quests.fail`; an unowned ward removes itself; an escort with an ambush advances on arrival; a killed ward fails the quest with the reason; abandoning removes the ward; a defence advances once its wave is beaten. Milestone 10: handing in without a pick or with a wrong one is refused and the pick arrives in the bag; a 2-second quest fails, leaves the log undone and can be taken again. Organizations: `{"org": id}` givers and turn-ins, which npcs reach them, the check for an org nobody works for, the shipped orgs and quests; over ENet a priest gives an org quest, a smith can't take it, a shrine keeper does |
 | `test_quests.cpp` | Stage 11: the six biome chains (four chapters each, giver and turn-in, rising levels, each requiring the one before, standing in every reward, kill targets that roam the biome, a last chapter killing the foe the lair script names, three choices), each giver at an anchor in a part its biome's town types place, levels 1 to 19, the crypt's lead-ins and a rumor for each; bounty contracts (repeatable, the two refusals, the log's record of rotations, saving and junk) and the shipped board, contracts, Bounty Hunter and guild halls; the shipped Pilgrim's Way (an escort and a defence, the chain, the passive pilgrim); `choose_one` (items and gear, the reward line, each refusal), time limits (the clock, failing, saved and loaded, the wire), chains (chapters, each refusal) and the shipped Guard's Watch. Before: the shipped quests load and use each kind of giver; bad files refused with a reason; visit targets (POI, town part, town; not unknown, not a dungeon room, count 1..50) and script keys; visiting several different places (each place once, a party member's place, saved and loaded, junk in a save, a lowered count); gear rewards (each rule refused with its reason, parts put in slot order, the name); each kind's `party` default, overriding it, collect refused, and shared progress counting only where it's on; their default texts and progress, `setProgress`; the log's rules (offers, progress, collect, completing, repeatable, the 20-quest limit); saving and loading; message round trips and junk |
 | `test_quest_loopback.cpp` | over ENet: talk to an NPC, accept, a `talk` objective, hand in for gold and items, not twice; read an item for a quest, abandon, take it again and deliver it; out of range and wrong-giver requests refused. Standing in a POI completes a visit to its kind and not another, and counts once toward a visit of two; every `bq.quests` function, and its errors; a gear reward arrives in the bag as built, with a uid. In a party of two with a third player beside them: a talk and a shared script step count for the partner, an unshared one and a `"party": false` talk don't, and the outsider gets nothing |

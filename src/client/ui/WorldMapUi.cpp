@@ -59,10 +59,14 @@ bool stampSpawnsCreature(const StampMeta& meta, std::string_view creatureId, con
     return false;
 }
 
-bool stampHasNpc(const StampMeta& meta, std::string_view npcId)
+bool stampHasNpc(const StampMeta& meta, std::string_view npcId, const ItemDatabase& items)
 {
     for (const auto& m : meta.markers)
-        if (m.type == StampMarkerType::NpcAnchor && m.tag == npcId) return true;
+    {
+        if (m.type != StampMarkerType::NpcAnchor) continue;
+        if (m.tag == npcId) return true;
+        if (const VendorDef* v = items.vendor(m.tag); v && v->creature == npcId) return true; // a merchant's post
+    }
     return false;
 }
 
@@ -368,6 +372,25 @@ void ClientApp::updateQuestAreas(const glm::vec3& feet)
             for (i32 tx = towns.regionOf(minX); tx <= towns.regionOf(maxX); ++tx)
                 if (auto site = towns.siteInRegion(tx, tz); site && site->def) townSites.push_back(*site);
 
+    // The buildings of the town you're in or near (Stage 17): its plan is there already, for its land.
+    std::vector<PlacedStamp> buildings;
+    if (towns.enabled())
+        for (const auto& plan : towns.plansTouching(floorToInt(feet.x), floorToInt(feet.z), floorToInt(feet.x), floorToInt(feet.z)))
+            if (plan) buildings.insert(buildings.end(), plan->parts.begin(), plan->parts.end());
+    // Where an npc stands: those buildings, and the POIs around. Failing that, any town.
+    const auto npcAreas = [&](std::vector<WorldMapWindow::QuestArea>& cands, std::string_view npc, const std::string& at, char mark, bool turnIn)
+    {
+        for (const auto* list : {&buildings, &pois})
+            for (const auto& p : *list)
+                if (p.stamp && (at.empty() ? stampHasNpc(p.stamp->meta, npc, m_content.items) : p.stamp->meta.id == at || stampHasNpc(p.stamp->meta, at, m_content.items)))
+                    cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
+                        list == &buildings ? 8.0f : std::max(22.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.7f), trackedDef->name, mark, turnIn, false});
+        if (cands.empty())
+            for (const auto& s : townSites)
+                cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
+                    std::max(36.0f, static_cast<float>(s.radius) * 0.6f), trackedDef->name, mark, turnIn, true});
+    };
+
     auto addCandidates = [&](std::vector<WorldMapWindow::QuestArea>& cands, const std::string& label, char mark, bool turnIn)
     {
         if (cands.empty()) return;
@@ -405,23 +428,16 @@ void ClientApp::updateQuestAreas(const glm::vec3& feet)
             if (q->turnIn)
             {
                 std::vector<WorldMapWindow::QuestArea> cands;
-                if (a.hasGiverPos)
+                // Where you took it, unless somebody else wants it (Stage 17).
+                const bool giverTakes = q->turnInMode == TurnInMode::GiverOnly || (q->turnIn->kind == q->giver.kind && q->turnIn->id == q->giver.id);
+                if (a.hasGiverPos && giverTakes)
                 {
                     cands.push_back({{a.giverX, a.giverZ}, 20.0f, q->name, '?', true, true});
                 }
                 if (q->turnInMode == TurnInMode::Any || !a.hasGiverPos)
                 {
                     if (q->turnIn->kind == QuestSourceKind::Npc)
-                    {
-                        for (const auto& p : pois)
-                            if (p.stamp && stampHasNpc(p.stamp->meta, q->turnIn->id))
-                                cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
-                                    std::max(22.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.7f), q->name, '?', true, false});
-                        if (cands.empty())
-                            for (const auto& s : townSites)
-                                cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
-                                    std::max(36.0f, static_cast<float>(s.radius) * 0.6f), q->name, '?', true, true});
-                    }
+                        npcAreas(cands, q->turnIn->id, {}, '?', true);
                     else if (q->turnIn->kind == QuestSourceKind::Org)
                     {
                         for (const auto& s : townSites)
@@ -516,17 +532,7 @@ void ClientApp::updateQuestAreas(const glm::vec3& feet)
                     if (bestDist < 1e8f) cands.push_back({bestPos, 64.0f, q->name, '!', false, false});
                 }
             }
-            else if (o.kind == ObjectiveKind::Talk)
-            {
-                for (const auto& p : pois)
-                    if (p.stamp && stampHasNpc(p.stamp->meta, o.target))
-                        cands.push_back({{static_cast<float>(p.minX) + p.sizeX * 0.5f, static_cast<float>(p.minZ) + p.sizeZ * 0.5f},
-                            std::max(22.0f, static_cast<float>(std::max(p.sizeX, p.sizeZ)) * 0.7f), q->name, '!', false, false});
-                if (cands.empty())
-                    for (const auto& s : townSites)
-                        cands.push_back({{static_cast<float>(s.centerX) + 0.5f, static_cast<float>(s.centerZ) + 0.5f},
-                            std::max(36.0f, static_cast<float>(s.radius) * 0.6f), q->name, '!', false, true});
-            }
+            else if (o.kind == ObjectiveKind::Talk || !o.at.empty()) npcAreas(cands, o.target, o.at, '!', false);
             addCandidates(cands, q->name, '!', false);
         }
     }

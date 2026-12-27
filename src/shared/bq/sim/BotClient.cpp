@@ -762,6 +762,7 @@ void BotClient::update(double now)
     {
         m_entityId = m_conn.welcome()->entityId;
         m_position = {m_conn.welcome()->spawnX, m_conn.welcome()->spawnY, m_conn.welcome()->spawnZ};
+        m_yaw = m_conn.welcome()->spawnYaw;
         m_connectedAt = now;
         m_inputClock = now;
     }
