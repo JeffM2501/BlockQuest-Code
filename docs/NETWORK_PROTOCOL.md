@@ -46,7 +46,7 @@ by servers started with `--allow-debug-spawn` (the bot harness and tests).
 
 | Type | Id | Channel | Payload | Size |
 |---|---|---|---|---|
-| `InputBatch` | 10 | State, C→S | `u32 firstSeq, u8 n (≤8), n × {i8 moveX, i8 moveY, u16 yaw, u8 buttons}` | 6 + 5n |
+| `InputBatch` | 10 | State, C→S | `u32 firstSeq, u8 n (≤12), u16 turned, u16 keys, n × {u16 yaw if its bit in turned is set, i8 moveX, i8 moveY, u8 buttons if its bit in keys is set}`; what is left out is as in the command before (v38) | 10-55 |
 | `Snapshot` | 11 | State, S→C | `u32 serverTick, u32 lastInputSeq, f32 selfPos[3], f32 selfVel[3], u8 selfFlags, SelfVitals (17 B, v6), u16 n, n × EntityUpdate` | 53 + 14n |
 | `EntitySpawn` | 12 | Control | `u16 id, u8 kind (1 player, 2 creature), str name, u32 colour (RGBA), f32 pos[3], u16 yaw, u32 archetype, u8 level, u8 health, u8 state` (last four v6) | ~37 |
 | `EntityDespawn` | 13 | Control | `u16 id` | 3 |
@@ -337,7 +337,7 @@ client                                  server
   | <------------------------ ServerWelcome  (ids, spawn, seed, AOI, stream radius)   => active
   |            or ServerReject + ENet disconnect(reason)
   | <-- EntitySpawn... / ColumnInfo... / Snapshot (20 Hz)
-  | InputBatch (30 Hz) ----------------> |
+  | InputBatch (20 Hz) ----------------> |
   ...
   | ENet disconnect(ClientQuit) --------> |  "client N disconnected: ClientQuit"
 ```

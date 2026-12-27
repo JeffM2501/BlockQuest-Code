@@ -81,6 +81,7 @@ struct GameServerConfig
     net::ServerHostConfig host;
     bool allowFly = false;
     bool allowDebugSpawn = false; // honour ClientHello debug spawn positions (bots, tests)
+    i32 debugSpawnRadius = 0;     // plan the land this far around spawn at the start, for load tests (0 = as they come)
     bool streamFull = false;
     bool testEdits = false;       // build a marker pillar at spawn (exercises the ChunkData path)
     // Stage 3 gameplay.
@@ -1370,6 +1371,7 @@ private:
     double m_worldBossTickAt = 0.0;
     void tickWorldBosses(double now);
     void findAllWorldBossPlaces();
+    void planDebugSpawns();
     void findWorldBossPlaces(const CreatureDef& def, WorldBossState& st);
     void onWorldBossKilled(const CreatureDef& def, Creature& cr, const glm::vec3& at, u32 realmId);
     void worldBossContact(net::NetId src, net::NetId dst, bool heal);
@@ -1475,6 +1477,9 @@ private:
     JobSystem& m_jobs;
     net::ServerHost m_host;
     ReplicationConfig m_repl;
+    EntityTable m_replicated; // rebuilt each tick
+    struct PlayerSpot { glm::vec3 position; u32 realm; net::NetId id; };
+    std::vector<PlayerSpot> m_playerSpots; // for creatures looking round, rebuilt each tick
     PlayerSimConfig m_simCfg;
     std::unordered_map<u32, Player> m_players; // by clientId
     std::unordered_map<net::NetId, u32> m_byEntity;

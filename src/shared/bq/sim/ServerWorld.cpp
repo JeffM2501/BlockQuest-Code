@@ -69,11 +69,13 @@ void ServerWorld::update(double now, double keepSeconds)
         std::lock_guard lock(m_mutex);
         results.swap(m_results);
     }
+    m_last = nullptr; // columns come and go below
     for (auto& r : results)
     {
         const ColumnCoord c = r.column->coord;
         m_inFlight.erase(c);
         r.column->lastWanted = now;
+        if (r.column->version > 0) ++m_edits;
         m_columns[c] = std::move(r.column);
         m_colliders.setColumn(c, std::move(r.colliders));
         m_lastGenMs = r.ms;
@@ -97,18 +99,27 @@ const ServerColumn* ServerWorld::column(ColumnCoord c) const
     return it == m_columns.end() ? nullptr : it->second.get();
 }
 
+ServerColumn* ServerWorld::find(ColumnCoord c) const
+{
+    if (m_last && m_last->coord == c) return m_last;
+    const auto it = m_columns.find(c);
+    if (it == m_columns.end()) return nullptr;
+    m_last = it->second.get();
+    return m_last;
+}
+
 Voxel ServerWorld::voxelAt(i32 wx, i32 wy, i32 wz) const
 {
     if (wy < kWorldMinY || wy >= kWorldMaxY) return Voxel::air();
-    auto it = m_columns.find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
-    if (it == m_columns.end()) return Voxel::air();
+    const ServerColumn* col = find({floorDiv(wx, kChunkSize), floorDiv(wz, kChunkSize)});
+    if (!col) return Voxel::air();
     const i32 ry = wy - kWorldMinY;
-    return it->second->chunks[static_cast<size_t>(ry / kChunkSize)].get(localOf(wx), ry % kChunkSize, localOf(wz));
+    return col->chunks[static_cast<size_t>(ry / kChunkSize)].get(localOf(wx), ry % kChunkSize, localOf(wz));
 }
 
 bool ServerWorld::columnReadyAt(float x, float z) const
 {
-    return m_columns.contains({floorDiv(floorToInt(x), kChunkSize), floorDiv(floorToInt(z), kChunkSize)});
+    return loaded({floorDiv(floorToInt(x), kChunkSize), floorDiv(floorToInt(z), kChunkSize)});
 }
 
 bool ServerWorld::setVoxel(i32 wx, i32 wy, i32 wz, Voxel v)
@@ -123,6 +134,7 @@ bool ServerWorld::setVoxel(i32 wx, i32 wy, i32 wz, Voxel v)
     col.hashes[row] = col.chunks[row].contentHash();
     col.modified[row] = true;
     ++col.version;
+    ++m_edits;
     m_dirty.insert(col.coord);
     return true;
 }

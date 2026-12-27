@@ -769,17 +769,19 @@ void BotClient::update(double now)
     m_stats.connectedSeconds = now - m_connectedAt;
     think(now);
 
-    // 60 Hz commands (catch up at most a few if the harness hitched), batches at 30 Hz.
+    // 60 Hz commands (catch up at most a few if the harness hitched), batches at 20 Hz.
     int produced = 0;
     while (now - m_inputClock >= kInputStep && produced < 4)
     {
         m_inputClock += kInputStep;
+        const net::InputCommand last = m_recent.empty() ? net::InputCommand{} : m_recent.back();
         m_recent.push_back(makeCommand(now));
-        if (m_recent.size() > 6) m_recent.erase(m_recent.begin());
+        const bool due = net::inputDue(++m_sinceSend, last, m_recent.back());
+        if (m_recent.size() > net::kInputsRepeated) m_recent.erase(m_recent.begin());
         ++m_nextSeq;
         ++m_stats.commands;
         ++produced;
-        if (++m_sinceSend >= 2)
+        if (due)
         {
             net::InputBatch b;
             b.firstSeq = m_nextSeq - static_cast<u32>(m_recent.size());

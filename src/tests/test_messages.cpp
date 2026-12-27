@@ -50,7 +50,7 @@ TEST_CASE("Input batches round-trip and reject oversize or truncated packets")
     b.firstSeq = 1000;
     for (int i = 0; i < 6; ++i) b.cmds.push_back({static_cast<i8>(i * 20 - 60), 127, static_cast<u16>(i * 1000), static_cast<u8>(i)});
     const auto p = encode(b);
-    CHECK(p.size() == 1 + 4 + 1 + 6 * 5);
+    CHECK(p.size() == 1 + 4 + 1 + 4 + 5 * 2 + 6 * 3); // the first yaw is 0, as in an empty command
     auto back = decodeInputBatch(p);
     REQUIRE(back);
     CHECK(back->firstSeq == 1000);
@@ -64,6 +64,18 @@ TEST_CASE("Input batches round-trip and reject oversize or truncated packets")
     CHECK_FALSE(decodeInputBatch(lie));
     CHECK_FALSE(decodeInputBatch(Packet{}));
     CHECK_FALSE(decodeSnapshot(p)); // wrong type
+
+    // v38: a command like the one before it costs two bits, so walking straight on is small.
+    InputBatch same;
+    same.firstSeq = 7;
+    same.cmds.assign(kInputsRepeated, {0, 127, 5000, 2});
+    const auto small = encode(same);
+    CHECK(small.size() == 1 + 4 + 1 + 4 + 5);
+    REQUIRE(decodeInputBatch(small));
+    CHECK(decodeInputBatch(small)->cmds == same.cmds);
+    auto extra = small;
+    extra[7] |= 0x80; // says a 16th command turned
+    CHECK_FALSE(decodeInputBatch(extra));
 }
 
 TEST_CASE("Yaw quantisation wraps and stays within one step")
@@ -180,4 +192,29 @@ TEST_CASE("Chunk content hash is stable and sensitive to edits")
     b.set(1, 1, 2, Voxel::make(2));
     CHECK(a.contentHash() != b.contentHash());
     CHECK(Chunk({0, 0, 0}).contentHash() == Chunk({5, 5, 5}).contentHash()); // content only, not position
+}
+
+TEST_CASE("Entity positions past what a snapshot can hold stop at the limit, not on the other side")
+{
+    Snapshot s;
+    s.entities.push_back({1, {300000.0f, 5000.0f, -300000.0f}, 0.0f, 0, 255, 0});
+    const auto back = decodeSnapshot(encode(s));
+    REQUIRE(back);
+    REQUIRE(back->entities.size() == 1);
+    CHECK(back->entities[0].position.x == doctest::Approx(262144.0f));
+    CHECK(back->entities[0].position.y == doctest::Approx(1023.96875f));
+    CHECK(back->entities[0].position.z == doctest::Approx(-262144.0f));
+}
+
+TEST_CASE("Input goes out every third command, and at once when a key changes")
+{
+    const InputCommand still{}, walk{0, 127, 100, 0};
+    CHECK_FALSE(inputDue(1, still, still));
+    CHECK_FALSE(inputDue(2, walk, walk));
+    CHECK(inputDue(kInputsPerSend, walk, walk));
+    CHECK(inputDue(1, still, walk));
+    CHECK(inputDue(1, walk, still));
+    CHECK(inputDue(1, walk, {0, -127, 100, 0}));
+    CHECK(inputDue(1, walk, {0, 127, 100, kButtonDodge}));
+    CHECK_FALSE(inputDue(1, walk, {0, 100, 900, 0})); // turning, or a stick moving a little, can wait
 }

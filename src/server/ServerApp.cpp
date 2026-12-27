@@ -78,6 +78,7 @@ bool ServerApp::init()
     gc.allowFly = !m_cli.has("no-fly");
 #endif
     gc.allowDebugSpawn = m_cli.has("allow-debug-spawn");
+    gc.debugSpawnRadius = static_cast<i32>(m_cli.getIntOr("plan-debug-spawns", 0));
     gc.streamFull = m_cli.has("stream-full");
     gc.testEdits = m_cli.has("test-edits");
     gc.vfs = &m_assets.vfs;

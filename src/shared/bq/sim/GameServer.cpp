@@ -141,6 +141,7 @@ bool GameServer::start()
     placeDevVendors();
     findStart(); // Stage 17: likewise
     findAllWorldBossPlaces();
+    planDebugSpawns();
     if (m_cfg.marketSeed > 0) // Stage 13 milestone 13 (--market-load): a large market to search, topped up to the seed
     {
         const auto held = std::count_if(m_listings.begin(), m_listings.end(), [](const auto& l)
@@ -198,6 +199,24 @@ void GameServer::findStart()
     }
     BQ_LOG_INFO("server", "new characters start in {} ({}), in the inn at {:.0f}, {:.0f}, {:.0f} ({} places, found in {:.0f} ms)", m_start->town,
         m_start->type, m_start->keeper.x, m_start->keeper.y, m_start->keeper.z, m_start->spots.size(), secondsSince(t0) * 1000.0);
+}
+
+// A debug spawn point's height needs the roads around it planned, up to a second for each new
+// stretch of land. A load test's bots all use one: with the land planned first, its slowest tick is
+// the server's own.
+void GameServer::planDebugSpawns()
+{
+    if (!m_cfg.allowDebugSpawn || m_cfg.debugSpawnRadius <= 0) return;
+    constexpr i32 kStep = 64;
+    const auto t0 = Clock::now();
+    const i32 r = m_cfg.debugSpawnRadius;
+    for (i32 z = -r; z <= r; z += kStep)
+        for (i32 x = -r; x <= r; x += kStep) m_jobs.submit([this, x, z]
+        {
+            m_generator->surfaceHeight(x, z);
+        });
+    m_jobs.waitIdle();
+    BQ_LOG_INFO("server", "land for debug spawn points planned, {} m around spawn, in {:.0f} ms", r, secondsSince(t0) * 1000.0);
 }
 
 void GameServer::placeNew(Player& p, const net::ConnectedClient& c)
@@ -589,7 +608,8 @@ void GameServer::tick(u64 tickIndex, double now)
     // ---- replication --------------------------------------------------------------------------
     // One entity map for everyone (ids are unique across realms), one spatial grid per realm, so
     // a player's view only ever finds entities of their own realm.
-    std::unordered_map<net::NetId, ReplicatedEntity> entities;
+    EntityTable& entities = m_replicated;
+    entities.clear();
     entities.reserve(m_players.size() + m_combatIds.size());
     std::unordered_map<u32, SpatialGrid> grids;
     auto gridFor = [&](u32 realmId) -> SpatialGrid&
@@ -613,7 +633,7 @@ void GameServer::tick(u64 tickIndex, double now)
             r.hidden = c->statuses.hidden(); // Stage 14
         }
         r.party = p.party;
-        entities.emplace(p.id, std::move(r));
+        entities.set(r);
         gridFor(p.realm).insert(p.id, s.position);
     }
     for (auto [e, c, cr] : m_reg.view<const Combatant, const Creature>().each())
@@ -630,7 +650,7 @@ void GameServer::tick(u64 tickIndex, double now)
         const u64 realmSeed = m_realms.contains(c.realm) ? m_realms.at(c.realm)->seed : 0ull;
         r.appearanceSeed = static_cast<u32>((realmSeed * 0x9E3779B97F4A7C15ull) ^ (static_cast<u64>(c.id) * 0xBF58476D1CE4E5B9ull) ^ r.archetype);
         if (r.appearanceSeed == 0u) r.appearanceSeed = 1u;
-        entities.emplace(c.id, std::move(r));
+        entities.set(r);
         gridFor(c.realm).insert(c.id, c.position);
     }
     for (auto& [_, p] : m_players)
@@ -641,7 +661,8 @@ void GameServer::tick(u64 tickIndex, double now)
         head.lastInputSeq = p.sim.lastAppliedSeq();
         head.selfPosition = p.sim.state.position;
         head.selfVelocity = p.sim.state.velocity;
-        head.selfFlags = entities.at(p.id).flags;
+        const ReplicatedEntity& self = *entities.find(p.id);
+        head.selfFlags = self.flags;
         if (const Combatant* c = combatantOf(p.id))
         {
             auto u16of = [](double v)
@@ -655,7 +676,7 @@ void GameServer::tick(u64 tickIndex, double now)
             const double air = c->vitals.maxBreath > 0.0 ? c->vitals.breath / c->vitals.maxBreath : 1.0;
             head.self.breath = static_cast<u8>(std::lround(std::clamp(air, 0.0, 1.0) * 255.0));
             head.self.maxBreath = static_cast<u8>(std::clamp(std::lround(c->vitals.maxBreath), 1L, 255L));
-            head.self.state = entities.at(p.id).state;
+            head.self.state = self.state;
             if (c->statuses.rooted()) head.self.state |= net::kStateStunned; // the client stops predicting movement
         }
         const auto& ps = p.sim.state;

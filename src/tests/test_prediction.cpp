@@ -111,15 +111,15 @@ TEST_CASE("Prediction matches the authoritative server under latency, jitter and
             if (now < inputSeconds)
             {
                 client.addCommand(inputAt(now), world, params, false);
-                if (++sinceSend >= 2)
+                if (++sinceSend >= net::kInputsPerSend)
                 {
-                    up.send(client.batch(6), now);
+                    up.send(client.batch(), now);
                     sinceSend = 0;
                 }
             }
             else if (client.pending() > 0)
             {
-                up.send(client.batch(6), now); // keep re-sending the tail until acknowledged
+                up.send(client.batch(), now); // keep re-sending the tail until acknowledged
             }
         }
         up.deliver(now, [&](const net::InputBatch& b)
@@ -195,15 +195,15 @@ TEST_CASE("Dodge and block predict exactly like the server (Stage 4)")
             if (now < inputSeconds)
             {
                 client.addCommand(input(now, cmdIndex++), world, params, false);
-                if (++sinceSend >= 2)
+                if (++sinceSend >= net::kInputsPerSend)
                 {
-                    up.send(client.batch(6), now);
+                    up.send(client.batch(), now);
                     sinceSend = 0;
                 }
             }
             else if (client.pending() > 0)
             {
-                up.send(client.batch(6), now);
+                up.send(client.batch(), now);
             }
         }
         up.deliver(now, [&](const net::InputBatch& b)
@@ -354,4 +354,119 @@ TEST_CASE("Remote entities interpolate between snapshots and hold through gaps")
     in.applySnapshot(late, 3.0);
     in.update(2.9 + 0.1 - 0.06); // render time 2.94 s: just before the movement resumed
     CHECK(in.entities().at(7).current.position.x == doctest::Approx(20.0f).epsilon(0.05));
+}
+
+namespace
+{
+
+struct FeelResult
+{
+    u64 gaps = 0;
+    u32 corrections = 0, snaps = 0;
+    int ticks = 0, still = 0; // server ticks while walking, and those in which the player didn't move
+    double inputAge = 0.0;    // seconds from a key to the server tick that used it, on average
+};
+
+// A player walking for 20 s over a line with 100 ms of delay each way, some jitter and 2% loss.
+FeelResult walkOverLine(u32 perSend, size_t repeated, double phase, u32 seed)
+{
+    Terrain terrain;
+    VoxelCollision world(terrain.grid, nullptr);
+    const CharacterParams params;
+    PlayerSimConfig cfg;
+    CharacterState start;
+    start.position = {0.5f, 0.0f, 0.5f};
+    PlayerSim server;
+    server.state = start;
+    Predictor client;
+    client.reset(start);
+    Link<net::InputBatch> up;
+    Link<net::Snapshot> down;
+    up.rng.seed(seed);
+    down.rng.seed(seed + 1);
+    up.latency = down.latency = 0.1;
+    up.jitter = down.jitter = 0.01;
+    up.loss = down.loss = 0.02;
+    std::vector<double> madeAt{0.0}; // by sequence number
+    double nextTick = 0.0, nextCmd = phase, ages = 0.0;
+    u32 tick = 0, sinceSend = 0, applied = 0;
+    FeelResult out;
+    for (double now = 0.0; now < 20.0; now += 0.002)
+    {
+        if (now >= nextCmd)
+        {
+            nextCmd += kInputStep;
+            net::InputCommand c;
+            c.moveY = 127;
+            c.yaw = net::quantizeYaw16(static_cast<float>(now)); // walks a circle, turning all the time
+            client.addCommand(c, world, params, false);
+            madeAt.push_back(now);
+            if (++sinceSend >= perSend)
+            {
+                up.send(client.batch(repeated), now);
+                sinceSend = 0;
+            }
+        }
+        up.deliver(now, [&](const net::InputBatch& b)
+        { server.receive(b, now); }, false);
+        if (now >= nextTick)
+        {
+            nextTick += 0.05;
+            const glm::vec3 before = server.state.position;
+            server.tick(world, true, now, cfg);
+            if (now > 1.0)
+            {
+                ++out.ticks;
+                if (glm::length(server.state.position - before) < 1e-4f) ++out.still;
+            }
+            while (applied < server.lastAppliedSeq()) ages += now - madeAt[++applied];
+            net::Snapshot s;
+            s.serverTick = tick++;
+            s.lastInputSeq = server.lastAppliedSeq();
+            s.selfPosition = server.state.position;
+            s.selfVelocity = server.state.velocity;
+            s.selfFlags = static_cast<u8>(server.state.onGround ? net::kEntityOnGround : 0);
+            down.send(s, now);
+        }
+        down.deliver(now, [&](const net::Snapshot& s)
+        { client.reconcile(s.selfPosition, s.selfVelocity, s.selfFlags, s.lastInputSeq, world, params, false); }, true);
+        client.decay(0.002f);
+    }
+    out.gaps = server.stats().gaps;
+    out.corrections = static_cast<u32>(client.stats().corrections);
+    out.snaps = static_cast<u32>(client.stats().snaps);
+    out.inputAge = ages / std::max(1u, applied);
+    return out;
+}
+
+} // namespace
+
+TEST_CASE("Sending input 20 times a second feels like 30 at 100 ms of delay and 2% loss (Stage 17 milestone 8)")
+{
+    // Every phase between the client's sends and the server's ticks, since they never line up alike.
+    FeelResult before, after;
+    constexpr int kPhases = 8;
+    auto add = [](FeelResult& sum, const FeelResult& r)
+    {
+        sum.gaps += r.gaps;
+        sum.corrections += r.corrections;
+        sum.snaps += r.snaps;
+        sum.ticks += r.ticks;
+        sum.still += r.still;
+        sum.inputAge += r.inputAge / kPhases;
+    };
+    for (int i = 0; i < kPhases; ++i)
+    {
+        const double phase = 0.05 * i / kPhases;
+        add(before, walkOverLine(2, 6, phase, 100u + static_cast<u32>(i)));
+        add(after, walkOverLine(net::kInputsPerSend, net::kInputsRepeated, phase, 100u + static_cast<u32>(i)));
+    }
+    for (const auto& [name, r] : {std::pair{std::string("30 a second"), before}, std::pair{std::string("20 a second"), after}})
+        MESSAGE(name, ": input used after ", r.inputAge * 1000.0, " ms, ", r.corrections, " corrections, ", r.gaps, " lost commands, still in ",
+            r.still, " of ", r.ticks, " ticks");
+    CHECK(after.gaps == 0);
+    CHECK(after.corrections == 0);
+    CHECK(after.snaps == 0);
+    CHECK(after.inputAge < before.inputAge + 0.020);
+    CHECK(after.still <= after.ticks / 20); // others see it walk evenly
 }

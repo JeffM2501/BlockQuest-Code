@@ -697,6 +697,8 @@ void GameServer::tickCombat(double now, u32 tick)
     mark(SimPart::CombatPlayers);
 
     // Creatures: think and move.
+    m_playerSpots.clear();
+    for (const auto& [_, p] : m_players) m_playerSpots.push_back({p.sim.state.position, p.realm, p.id});
     for (auto [e, c, cr] : m_reg.view<Combatant, Creature>().each())
     {
         if (c.statsVersion != c.statuses.version()) refreshCombatStats(c, nullptr);

@@ -48,14 +48,6 @@ glm::vec3 getVec3(BinaryReader& r)
 
 i32 quantPos(float v) { return static_cast<i32>(std::lround(v * kPosScale)); }
 
-void putI24(Packet& p, i32 v)
-{
-    v = std::clamp(v, -(1 << 23), (1 << 23) - 1);
-    const u32 u = static_cast<u32>(v) & 0xFFFFFFu;
-    p.push_back(static_cast<u8>(u));
-    p.push_back(static_cast<u8>(u >> 8));
-    p.push_back(static_cast<u8>(u >> 16));
-}
 i32 getI24(BinaryReader& r)
 {
     u32 u = r.u8v();
@@ -93,12 +85,26 @@ Packet encode(const InputBatch& m)
     w.u32v(m.firstSeq);
     const size_t n = std::min(m.cmds.size(), kMaxInputsPerBatch);
     w.u8v(static_cast<u8>(n));
+    // v38: keys rarely change between two commands, so each one carries only what differs from the
+    // one before it (the first: from an empty command). One bit a command says so.
+    u16 turned = 0, keys = 0;
+    InputCommand last;
     for (size_t i = 0; i < n; ++i)
     {
         const auto& c = m.cmds[i];
+        if (c.yaw != last.yaw) turned |= static_cast<u16>(1u << i);
+        if (c.moveX != last.moveX || c.moveY != last.moveY || c.buttons != last.buttons) keys |= static_cast<u16>(1u << i);
+        last = c;
+    }
+    w.u16v(turned);
+    w.u16v(keys);
+    for (size_t i = 0; i < n; ++i)
+    {
+        const auto& c = m.cmds[i];
+        if (turned & (1u << i)) w.u16v(c.yaw);
+        if (!(keys & (1u << i))) continue;
         w.u8v(static_cast<u8>(c.moveX));
         w.u8v(static_cast<u8>(c.moveY));
-        w.u16v(c.yaw);
         w.u8v(c.buttons);
     }
     return p;
@@ -112,13 +118,20 @@ std::optional<InputBatch> decodeInputBatch(std::span<const u8> p)
     m.firstSeq = r->u32v();
     const u8 n = r->u8v();
     if (n > kMaxInputsPerBatch) return std::nullopt;
-    m.cmds.resize(n);
-    for (auto& c : m.cmds)
+    const u16 turned = r->u16v(), keys = r->u16v();
+    if ((turned >> n) != 0 || (keys >> n) != 0) return std::nullopt; // bits for commands it doesn't have
+    m.cmds.reserve(n);
+    InputCommand c;
+    for (u8 i = 0; i < n; ++i)
     {
-        c.moveX = static_cast<i8>(r->u8v());
-        c.moveY = static_cast<i8>(r->u8v());
-        c.yaw = r->u16v();
-        c.buttons = r->u8v();
+        if (turned & (1u << i)) c.yaw = r->u16v();
+        if (keys & (1u << i))
+        {
+            c.moveX = static_cast<i8>(r->u8v());
+            c.moveY = static_cast<i8>(r->u8v());
+            c.buttons = r->u8v();
+        }
+        m.cmds.push_back(c);
     }
     if (!finished(*r)) return std::nullopt;
     return m;
@@ -129,17 +142,16 @@ size_t snapshotEntityCountOffset() { return 1 + 4 + 4 + 12 + 12 + 1 + 19; }
 
 void appendEntityUpdate(Packet& p, const EntityUpdate& e)
 {
-    p.push_back(static_cast<u8>(e.id));
-    p.push_back(static_cast<u8>(e.id >> 8));
-    putI24(p, quantPos(e.position.x));
-    putI24(p, quantPos(e.position.z));
+    // The server writes over 200 000 of these a second with 128 players: one block, not byte by byte.
+    constexpr i32 kMin24 = -(1 << 23), kMax24 = (1 << 23) - 1; // x and z have 24 bits: 262 km each way
+    const i32 x = std::clamp(quantPos(e.position.x), kMin24, kMax24);
+    const i32 z = std::clamp(quantPos(e.position.z), kMin24, kMax24);
     const i32 y = std::clamp(quantPos(e.position.y), -32768, 32767);
-    p.push_back(static_cast<u8>(static_cast<u16>(y)));
-    p.push_back(static_cast<u8>(static_cast<u16>(y) >> 8));
-    p.push_back(quantizeYaw8(e.yaw));
-    p.push_back(e.flags);
-    p.push_back(e.health);
-    p.push_back(e.state);
+    const std::array<u8, kEntityUpdateBytes> b{static_cast<u8>(e.id), static_cast<u8>(e.id >> 8),
+        static_cast<u8>(x), static_cast<u8>(x >> 8), static_cast<u8>(x >> 16),
+        static_cast<u8>(z), static_cast<u8>(z >> 8), static_cast<u8>(z >> 16),
+        static_cast<u8>(y), static_cast<u8>(y >> 8), quantizeYaw8(e.yaw), e.flags, e.health, e.state};
+    p.insert(p.end(), b.begin(), b.end());
     const size_t off = snapshotEntityCountOffset();
     const u16 count = static_cast<u16>(p[off] | (p[off + 1] << 8)) + 1;
     p[off] = static_cast<u8>(count);

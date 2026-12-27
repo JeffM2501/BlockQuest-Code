@@ -119,6 +119,16 @@ TEST_CASE("Edited columns are streamed as data; moving away unloads; requests ar
     CHECK(gotInfo);
     CHECK(gotData);
 
+    // With nothing left to send, an edit is still noticed (Stage 17: quiet ticks skip the search).
+    for (int t = 0; t < 40; ++t) f.tick(s, {16, 40, 16}, 0.7);
+    f.sent.clear();
+    for (int t = 0; t < 5; ++t) f.tick(s, {16, 40, 16}, 0.7);
+    CHECK(f.sent.empty());
+    REQUIRE(f.world.setVoxel(5, 11, 5, Voxel::make(4)));
+    f.tick(s, {16, 40, 16}, 0.7);
+    CHECK(std::count_if(f.sent.begin(), f.sent.end(), [](const net::Packet& p)
+    { return net::decodeColumnInfo(p) && net::decodeColumnInfo(p)->version == 2; }) == 1);
+
     // A client asking for a chunk (hash mismatch) gets it.
     f.sent.clear();
     s.onChunkRequest(1, {1, 0, 1});

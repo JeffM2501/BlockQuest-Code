@@ -44,7 +44,20 @@ struct InputCommand
     friend bool operator==(const InputCommand&, const InputCommand&) = default;
 };
 
-inline constexpr size_t kMaxInputsPerBatch = 8;
+inline constexpr size_t kMaxInputsPerBatch = 12;
+// Clients simulate 60 commands a second and send a batch every 3 (20 a second, one for each server
+// tick) with the last 9, so each command travels three times and two lost packets in a row lose none.
+inline constexpr u32 kInputsPerSend = 3;
+inline constexpr size_t kInputsRepeated = 9;
+// Whether to send now: `sinceSend` commands were made since the last batch, `c` the newest, after
+// `last`. A key going down or up doesn't wait for the third command: a dodge or a step out of a
+// circle counts from when the server hears of it.
+inline bool inputDue(u32 sinceSend, const InputCommand& last, const InputCommand& c)
+{
+    auto way = [](i8 v)
+    { return (v > 0) - (v < 0); };
+    return sinceSend >= kInputsPerSend || c.buttons != last.buttons || way(c.moveX) != way(last.moveX) || way(c.moveY) != way(last.moveY);
+}
 
 struct InputBatch
 {

@@ -40,7 +40,7 @@ The generated solution lives in `cache/build`. Open it in Visual Studio to debug
 ## Command-line options
 
 **Server:** `--port N` `--max-players N` `--tick-rate N` `--name S` `--bind 127.0.0.1`
-`--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--no-fly` / `--allow-fly`
+`--run-seconds N` (auto-exit) `--allow-debug-spawn` (bots/tests pick spawn points) `--plan-debug-spawns M` (plan the land M metres around spawn first, for load tests) `--no-fly` / `--allow-fly`
 `--stream-full` (every chunk as data) `--test-edits` (pillar at spawn, exercises ChunkData) `--workers N`
 `--stats-csv FILE` `--stats-warmup S` `--summary-out FILE` `--seed N` (override `game.json`)
 `--starter-kit` (players join with stations and props, materials, runes) `--demo-gear` (players join fully equipped, with a dagger, bow, staff and four of each set seal in the bag)

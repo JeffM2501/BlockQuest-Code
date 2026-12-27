@@ -59,7 +59,7 @@ public:
     // Collect finished jobs; unload columns not required for `keepSeconds`.
     void update(double now, double keepSeconds = 10.0);
 
-    bool loaded(ColumnCoord c) const { return m_columns.contains(c); }
+    bool loaded(ColumnCoord c) const { return find(c) != nullptr; }
     const ServerColumn* column(ColumnCoord c) const;
     Voxel voxelAt(i32 wx, i32 wy, i32 wz) const override;
     const ExtraColliderSource* extraColliders() const override { return m_colliders.empty() ? nullptr : &m_colliders; }
@@ -69,6 +69,8 @@ public:
     bool setVoxel(i32 wx, i32 wy, i32 wz, Voxel v);
     // Version of a column even if not loaded (0 = unmodified).
     u32 version(ColumnCoord c) const;
+    // Goes up when any loaded column is edited, or one edited earlier is loaded.
+    u64 edits() const { return m_edits; }
 
     // Spot audit: hash a column on a worker (generating it if it isn't loaded) without keeping it.
     void requestAudit(ColumnCoord c);
@@ -87,8 +89,13 @@ public:
 private:
     struct GenResult { std::unique_ptr<ServerColumn> column; std::vector<WorldCollider> colliders; double ms; };
 
+    // The column, or null. Remembers the last one: a creature's step reads some twenty blocks, nearly
+    // all in one column. Like m_columns, for the server's own thread only.
+    ServerColumn* find(ColumnCoord c) const;
+
     const ColumnSource& m_gen;
     JobSystem& m_jobs;
+    mutable ServerColumn* m_last = nullptr;
     std::unordered_map<ColumnCoord, std::unique_ptr<ServerColumn>, ColumnCoordHash> m_columns;
     ColumnColliderIndex m_colliders;
     std::unordered_set<ColumnCoord, ColumnCoordHash> m_inFlight;
@@ -99,6 +106,7 @@ private:
     std::vector<AuditResult> m_audits;
     u32 m_auditsPending = 0;
     u64 m_generated = 0;
+    u64 m_edits = 0;
     double m_lastGenMs = 0.0;
 };
 

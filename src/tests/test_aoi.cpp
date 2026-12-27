@@ -14,20 +14,21 @@ namespace
 
 struct Scene
 {
-    std::unordered_map<net::NetId, ReplicatedEntity> entities;
+    EntityTable entities;
+    std::unordered_map<net::NetId, std::string> names;
     SpatialGrid grid;
     void rebuild()
     {
         grid.clear();
-        for (const auto& [id, e] : entities) grid.insert(id, e.position);
+        for (const auto& e : entities) grid.insert(e.id, e.position);
     }
     void add(net::NetId id, glm::vec3 p)
     {
         ReplicatedEntity e;
         e.id = id;
         e.position = p;
-        e.name = "e" + std::to_string(id);
-        entities[id] = e;
+        e.name = names[id] = "e" + std::to_string(id);
+        entities.set(e);
     }
 };
 
@@ -67,13 +68,13 @@ TEST_CASE("AOI spawns nearby entities only, with hysteresis at the edge")
     CHECK(known == std::unordered_set<net::NetId>{2});
 
     // 2 walks to 140 m: still inside the hysteresis band (128 + 16), stays known.
-    scene.entities[2].position = {140, 0, 0};
+    scene.entities.find(2)->position = {140, 0, 0};
     scene.rebuild();
     applyReliable(view.update(scene.entities, scene.grid, selfAt({0, 0, 0}, 1), 0.05, cfg), known);
     CHECK(known.contains(2));
     // ...and at 150 m it is despawned. 3 walks in to 100 m and is spawned.
-    scene.entities[2].position = {150, 0, 0};
-    scene.entities[3].position = {100, 0, 0};
+    scene.entities.find(2)->position = {150, 0, 0};
+    scene.entities.find(3)->position = {100, 0, 0};
     scene.rebuild();
     applyReliable(view.update(scene.entities, scene.grid, selfAt({0, 0, 0}, 2), 0.1, cfg), known);
     CHECK_FALSE(known.contains(2));
@@ -107,8 +108,8 @@ TEST_CASE("Snapshots respect the byte budget and still refresh every entity with
     for (u32 tick = 0; tick < 100; ++tick)
     {
         const double now = tick * 0.05;
-        for (auto& [id, e] : scene.entities)
-            if (id != 1) e.position.x += 0.2f; // everyone moves
+        for (auto& e : scene.entities)
+            if (e.id != 1) e.position.x += 0.2f; // everyone moves
         scene.rebuild();
         auto out = view.update(scene.entities, scene.grid, selfAt({0, 0, 0}, tick), now, cfg);
         applyReliable(out, known);
@@ -143,4 +144,31 @@ TEST_CASE("Unchanged entities are not resent every tick")
         updates += net::decodeSnapshot(out.snapshot)->entities.size();
     }
     CHECK(updates <= 2); // only the 1 Hz refreshes
+}
+
+TEST_CASE("The entity table finds, replaces and removes by id (Stage 17 milestone 8)")
+{
+    EntityTable t;
+    for (net::NetId id : std::vector<net::NetId>{5, 65535, 9})
+    {
+        ReplicatedEntity e;
+        e.id = id;
+        t.set(e);
+    }
+    ReplicatedEntity again;
+    again.id = 9;
+    again.level = 12;
+    t.set(again);
+    CHECK(t.size() == 3);
+    REQUIRE(t.find(9));
+    CHECK(t.find(9)->level == 12);
+    t.erase(5); // the last one takes its place
+    t.erase(5);
+    CHECK(t.size() == 2);
+    CHECK_FALSE(t.find(5));
+    CHECK(t.find(9)->id == 9);
+    CHECK(t.find(65535)->id == 65535);
+    t.clear();
+    CHECK(t.size() == 0);
+    CHECK_FALSE(t.find(65535));
 }

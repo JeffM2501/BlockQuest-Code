@@ -75,6 +75,11 @@ private:
         ColumnCoord centre{INT32_MIN, INT32_MIN};
         std::deque<ChunkCoord> dataQueue; // chunks to send as ChunkData
         double nextAudit = 0.0;
+        // Nothing left to look for until the client moves on or the world is edited: most ticks
+        // skip the scans of `order`.
+        bool announced = false;       // every column in `order` is sent
+        bool allHashed = false;       // every column in the simulation radius has its hashes
+        u64 editsSeen = 0;            // ServerWorld::edits() when no sent column was behind
     };
 
     void sendColumn(u32 id, Client& c, ColumnCoord col, u32& budget, const SendFn& send);

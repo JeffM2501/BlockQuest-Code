@@ -156,6 +156,7 @@ void ChunkStreamer::update(const std::unordered_map<u32, glm::vec3>& clientPosit
         if (centre != c.centre)
         {
             c.centre = centre;
+            c.announced = c.allHashed = false;
             c.order.clear();
             const i32 r = c.radius;
             for (i32 dz = -r; dz <= r; ++dz)
@@ -218,28 +219,50 @@ void ChunkStreamer::update(const std::unordered_map<u32, glm::vec3>& clientPosit
         }
 
         // 2. Real hashes for loaded columns in the simulation radius, and for columns edited since sent.
-        for (ColumnCoord col : c.order)
+        if (const u64 edits = m_world.edits(); !c.allHashed || c.editsSeen != edits)
         {
-            if (budget == 0) break;
-            if (!c.sent.contains(col)) continue;
-            const ServerColumn* sc = m_world.column(col);
-            if (!sc) continue;
-            const bool inSim = chebyshev(col, centre) <= m_cfg.simRadius;
-            const bool stale = sc->version > c.sentVersion[col];
-            if ((inSim && !c.hashed.contains(col)) || stale) sendHashes(id, c, col, budget, send);
+            bool hashedAll = true, looked = true;
+            for (ColumnCoord col : c.order)
+            {
+                if (budget == 0)
+                {
+                    looked = false;
+                    break;
+                }
+                const bool inSim = chebyshev(col, centre) <= m_cfg.simRadius;
+                const ServerColumn* sc = c.sent.contains(col) ? m_world.column(col) : nullptr;
+                if (!sc)
+                {
+                    hashedAll = hashedAll && !inSim; // not announced or not loaded yet: look again
+                    continue;
+                }
+                const bool stale = sc->version > c.sentVersion[col];
+                if ((inSim && !c.hashed.contains(col)) || stale) sendHashes(id, c, col, budget, send);
+            }
+            if (looked)
+            {
+                c.allHashed = hashedAll;
+                c.editsSeen = edits;
+            }
         }
 
         // 3. Announce new columns, nearest first.
-        for (ColumnCoord col : c.order)
+        if (!c.announced)
         {
-            if (budget == 0) break;
-            if (c.sent.contains(col)) continue;
-            if (m_cfg.streamFull && !m_world.loaded(col))
+            bool all = true;
+            for (ColumnCoord col : c.order)
             {
-                m_world.require(col, now);
-                break; // keep nearest-first order: wait for this one
+                if (c.sent.contains(col)) continue;
+                all = false; // (a column just sent counts next time)
+                if (budget == 0) break;
+                if (m_cfg.streamFull && !m_world.loaded(col))
+                {
+                    m_world.require(col, now);
+                    break; // keep nearest-first order: wait for this one
+                }
+                sendColumn(id, c, col, budget, send);
             }
-            sendColumn(id, c, col, budget, send);
+            c.announced = all;
         }
 
         // 4. Spot audit of one random streamed column outside the simulation radius.

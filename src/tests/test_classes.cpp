@@ -650,20 +650,20 @@ TEST_CASE("Rogue: hidden players leave others' views beyond 8 m, but not their p
 {
     sim::ReplicationConfig cfg;
     const net::NetId viewer = 1, rogue = 2, bystander = 3;
-    std::unordered_map<net::NetId, sim::ReplicatedEntity> entities;
+    sim::EntityTable entities;
     auto place = [&](net::NetId id, glm::vec3 at, bool hidden, u32 party)
     {
         sim::ReplicatedEntity e{id, at, 0.0f, 0, "e", 0xFFFFFFFFu, nullptr};
         e.hidden = hidden;
         e.party = party;
-        entities[id] = e;
+        entities.set(e);
     };
     auto update = [&](sim::ClientView& v, u32 party)
     {
         sim::SpatialGrid grid(cfg.cellSize);
-        for (const auto& [id, e] : entities) grid.insert(id, e.position);
+        for (const auto& e : entities) grid.insert(e.id, e.position);
         net::Snapshot head;
-        head.selfPosition = entities.at(viewer).position;
+        head.selfPosition = entities.find(viewer)->position;
         v.setParty(party);
         return v.update(entities, grid, head, 1.0, cfg);
     };

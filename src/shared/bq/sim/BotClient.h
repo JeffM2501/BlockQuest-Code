@@ -1,6 +1,6 @@
 #pragma once
 // Headless simulated player for load testing (docs/LOAD_TESTING.md). A bot is a real ENet client:
-// it does the handshake, sends 60 Hz input commands in 30 Hz batches with redundancy, receives
+// it does the handshake, sends 60 Hz input commands in 20 Hz batches with redundancy, receives
 // snapshots, entity spawns and the chunk stream (decoded and counted, not meshed), exactly like
 // the game client. It doesn't predict or render: it steers from the server's authoritative
 // position in its snapshots.

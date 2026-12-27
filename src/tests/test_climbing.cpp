@@ -416,7 +416,7 @@ TEST_CASE("Prediction replays climbs exactly, including a drop when exhaustion a
         {
             nextCmd += sim::kInputStep;
             client.addCommand(input(now), world, params, false);
-            up.push_back({now + kLatency, client.batch(6)});
+            up.push_back({now + kLatency, client.batch()});
         }
         while (!up.empty() && up.front().first <= now)
         {
@@ -749,7 +749,7 @@ TEST_CASE("Protocol v13: prediction replays an auto-climb exactly from the kEnti
             c.yaw = net::quantizeYaw16(0.0f);
             c.moveY = now < 1.2 ? 127 : 0;
             client.addCommand(c, world, params, false);
-            up.push_back({now + kLatency, client.batch(6)});
+            up.push_back({now + kLatency, client.batch()});
         }
         while (!up.empty() && up.front().first <= now)
         {

@@ -282,7 +282,7 @@ void ClientApp::updateOnlinePlayer(float dt, double now)
     if (k.block) cmd.buttons |= net::kButtonBlock;
     if (m_wantFly && allowFly) cmd.buttons |= net::kButtonFly;
 
-    // 60 Hz commands: predicted locally right away, sent in 30 Hz batches with the previous few
+    // 60 Hz commands: predicted locally right away, sent in 20 Hz batches (at once when a key changes) with the previous few
     // repeated (an unreliable packet can be lost without losing input).
     if (m_inputClock < 0.0) m_inputClock = now;
     int produced = 0;
@@ -301,9 +301,11 @@ void ClientApp::updateOnlinePlayer(float dt, double now)
         }
         m_predictor.addCommand(c, collision, m_params, allowFly);
         noteStep(before, m_predictor.state());
-        if (++m_sinceSend >= 2)
+        const bool due = net::inputDue(++m_sinceSend, m_lastInput, c);
+        m_lastInput = c;
+        if (due)
         {
-            m_net.send(net::Channel::State, net::encode(m_predictor.batch(6)), false);
+            m_net.send(net::Channel::State, net::encode(m_predictor.batch()), false);
             m_sinceSend = 0;
         }
     }

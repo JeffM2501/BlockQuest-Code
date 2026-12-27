@@ -373,12 +373,12 @@ void GameServer::tickCreature(Combatant& c, Creature& cr, double now, const Voxe
                 }
             float nearest = aggro;
             if (!target)
-                for (const auto& [_, p] : m_players)
+                for (const PlayerSpot& p : m_playerSpots)
                 {
                     // Out of aggro range is the common case (a few hundred creatures, 128 players):
                     // skip it before looking the player's combatant up.
-                    const glm::vec3 off = p.sim.state.position - c.position;
-                    if (glm::dot(off, off) > aggro * aggro) continue;
+                    const glm::vec3 off = p.position - c.position;
+                    if (p.realm != c.realm || glm::dot(off, off) > aggro * aggro) continue;
                     if (const Combatant* cand = valid(p.id, aggro))
                     {
                         const float d = glm::length(cand->position - c.position);

@@ -619,6 +619,7 @@ private:
     bool m_wantFly = false;
     double m_inputClock = -1.0;
     u32 m_sinceSend = 0;
+    net::InputCommand m_lastInput; // the newest command made
     u32 m_lastSnapshotEntities = 0;
     struct NetRates
     {

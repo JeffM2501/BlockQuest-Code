@@ -5,7 +5,7 @@ Stage 2. Byte layouts are in [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md). Code li
 
 ```
             client (60 Hz frames)                         server (20 Hz ticks, sim::GameServer)
-  input --> Predictor.addCommand (apply now) --InputBatch 30 Hz--> PlayerSim queue
+  input --> Predictor.addCommand (apply now) --InputBatch 20 Hz--> PlayerSim queue
             render predictedPos + smoothing                 tick: apply queued cmds (budgeted)
             <-- Snapshot 20 Hz (own state @ lastInputSeq,   replicate: AOI + priority budget
                 nearby entities) -- reconcile, interpolate  stream: ColumnInfo / ChunkData
@@ -27,6 +27,12 @@ Stage 2. Byte layouts are in [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md). Code li
 - **Falling out:** players that fall out of the world are respawned with a reliable
   `ServerCorrection`.
 
+- **Sending input** (Stage 17): a client sends a batch every 3 commands, one for each server tick, and
+  at once when a key goes down or up (`net::inputDue`), with its last 9. Each command travels three times, so two lost packets in a row lose nothing. A batch holds
+  only what changed between commands, usually 15 bytes. At 30 a second the packets' own overhead
+  (64 bytes) was most of the upstream. The price is about 13 ms before the server hears of a turn;
+  keys don't wait, and neither does the player's own screen.
+
 ## Client prediction & reconciliation (`Prediction.h`)
 
 1. Every 60 Hz command gets a sequence number, is applied locally at once, and is kept until
@@ -38,6 +44,7 @@ Stage 2. Byte layouts are in [NETWORK_PROTOCOL.md](NETWORK_PROTOCOL.md). Code li
 
 The test (`test_prediction.cpp`) uses 100 ms RTT, ±15 ms jitter and 10% loss both ways over ramps
 and partial steps. Result: 0 corrections, 0 m error, and no lost input.
+The same holds with 100 ms each way and 2% loss, turning all the time (Stage 17).
 
 ## Remote players (`Interpolation.h`)
 
@@ -60,7 +67,7 @@ and partial steps. Result: 0 corrections, 0 m error, and no lost input.
   - **Hidden players** (Stage 14) are sent to others only within 8 m (`hiddenRadius`), or to
     their own party at any distance ([CLASSES_AND_ABILITIES.md](CLASSES_AND_ABILITIES.md#hidden)).
 - **Snapshot contents:** one unreliable `Snapshot` per tick carries the client's own state plus as
-  many 12-byte entity updates as fit in **`snapshot_budget_bytes`** (1100).
+  many 14-byte entity updates as fit in **`snapshot_budget_bytes`** (1100).
   - **Order:** a per-(client, entity) priority accumulator grows by `1 + 24 / max(distance, 4)`
     every tick an entity has changed, so near players update every tick and far ones less often.
   - **Refresh:** unchanged entities are skipped except for a 1 Hz refresh.
@@ -82,6 +89,8 @@ proves they built the right thing:
 | hash mismatch | `ChunkData` after the client's `ChunkRequest` | replaces its chunk |
 | beyond radius + 2 | `ColumnUnload` | drops it |
 
+- **Quiet ticks** (Stage 17): once a client has every column and hash around it, nothing is searched for
+  until it crosses into another column or the world is edited (`ServerWorld::edits`).
 - **Pacing:** announcements are nearest-first, capped at `stream_budget_bytes` (4 KB) per client per
   tick, and paused while more than 96 KB of reliable data is unacknowledged.
 - **Client side:** the client (`ClientWorld` network mode) generates and meshes only announced

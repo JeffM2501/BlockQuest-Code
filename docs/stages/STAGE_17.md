@@ -103,7 +103,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 5 | The start: new characters begin in a town | done |
 | 6 | The first hour: the starting quests and the hints | done |
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | done |
-| 8 | Room at 128 players: upstream and tick cost down to the new targets | planned |
+| 8 | Room at 128 players: upstream and tick cost down to the new targets | done |
 | 9 | Log files and crash reports, game and server | planned |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | planned |
 | 11 | Versions and updates: `/client/latest`, the notice, the server list | planned |
@@ -285,6 +285,38 @@ and their headers. It adds up to 17 ms before an input leaves, so how it feels i
 delay and 2% loss. The tick's cost is measured part by part before choosing what to change.
 - **Tests:** `run_load_test.ps1 -Master -Combat -Social -Restart -WithClient` at the new targets, and
   today's prediction tests with loss.
+
+The plan's load test, first half (everyone in view, 128 bots and a client):
+
+| | Before | After | Target |
+|---|---|---|---|
+| tick, average | 10.48 ms | 7.09 ms | 8 (was 10) |
+| tick, p99 | 19.6 ms | 15.9 ms | 25 |
+| upstream per player | 3.79 KB/s | 2.43 KB/s | 3 (was 4) |
+| slowest tick, both halves | 878 ms | 154 ms | 250 |
+
+- **The tick was in three even parts:** the simulation 4.0 ms, replication 3.1, streaming and sending 3.4.
+  - Replication looked every entity up by hash for every player, and copied each name every tick. One
+    packed table does it now (`EntityTable`): 1.8 ms.
+  - Streaming searched 113 columns per player per tick, also with nothing to send. Quiet players are
+    skipped now: 1.6 ms.
+  - Creatures looking round walk a packed list of players, and block reads remember their column. The
+    simulation takes 3.7 ms.
+- **Input goes out 20 times a second** with the last 9 commands, so each still travels three times. Only
+  what changed between commands is sent (protocol v38). Without that the target would have been missed.
+- **How it feels,** at 100 ms each way and 2% loss: no correction and no lost input. The server hears of
+  a turn 13 ms later; a key going down or up is sent at once. Its players stand still in 3.4% of ticks, not 1%, when a packet is lost; others see
+  that only as far as interpolation doesn't hide it. Tested by numbers, not yet by hand.
+- **A boss fight in the tests went badly** (`test_encounters`, on Linux). Over 600 fights, sending less
+  often made no difference with bots on a real clock; the test moves its clock a whole tick at a time.
+  About one fight in eight goes badly on any build, so the test gives the group up to three.
+- **The slowest tick** was bots joining at debug spawn points, which only load tests do. Their server
+  plans that land before it opens (`--plan-debug-spawns`).
+- **Found and fixed:** `build.ps1 -Config Release -Target Cooker,Server` built both but didn't refresh the
+  pack. Load tests between 21 and 27 December, milestone 7's too, ran on the pack of 21 December.
+
+Checked: all 631 cases on Windows and on Linux, the Editor self-test, the plan's load test on the current
+assets, and one with dungeons on the older pack (tick 5.5 ms, upstream 1.85 KB/s).
 
 **9. Logs and crashes.** The last five logs are kept. Tokens and keys are never written to a log or a
 report's text. A dump can hold anything in memory, so the player is told that before sending one.

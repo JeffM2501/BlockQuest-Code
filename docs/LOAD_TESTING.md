@@ -157,6 +157,10 @@ Milestone 13 result (Release, 2026-12-22): PASS.
   first searches built nav columns at 2.3 ms each, several in one tick
   ([AI_AND_NAVIGATION.md](AI_AND_NAVIGATION.md)).
 
+Stage 17 milestone 8, the same command: PASS at tighter targets. Tick 7.09 ms (p99 15.9) and upstream
+2.43 KB/s with everyone in view. Six runs measured 7.1 to 7.9 ms, so the tick is not far below its 8.
+Release programs read the packed assets: run `scripts\cook.ps1` after changing `assets/`.
+
 **Stage 6B: `-Final`, the Stage 6 gate.**
 - **Setup:**
   - 128 bots for 600 s with `-Combat -Dungeon -Social -Restart` (the restart at 300 s);
@@ -187,11 +191,11 @@ reported as informational in `loadtest_stage2_streamfull.txt`.
 
 | Target | Value | Measured on |
 |---|---|---|
-| server tick average | ≤ 10 ms | every tick after a 20 s warm-up (50 ms budget at 20 Hz) |
+| server tick average | ≤ 8 ms (10 before Stage 17) | every tick after a 20 s warm-up (50 ms budget at 20 Hz) |
 | server tick p99 | ≤ 25 ms | same |
 | slowest tick | ≤ 250 ms | the whole run, the first tick and everyone joining included (Stage 17) |
 | downstream per player | ≤ 32 KB/s | average of per-second server wire bytes ÷ players, over the seconds after the warm-up with at least half the peak player count (so the seconds while the bots leave at the end don't count) |
-| upstream per player | ≤ 4 KB/s | same, received |
+| upstream per player | ≤ 3 KB/s (4 before Stage 17) | same, received |
 | client p99 frame time | ≤ 16.7 ms | observer client with the crowd drawn (it must see ≥ 32 players, or the check fails) |
 
 **Bandwidth** is ENet's wire count (payload, ENet headers and acks) plus 28 bytes of UDP/IPv4
@@ -206,7 +210,7 @@ Bots --count 128 [--connect host:port] [--seconds 120] [--hub-share 0.5] [--hub-
 ```
 
 - **Real clients:** each bot is a real ENet client running the real protocol. It does the
-  handshake, sends 60 Hz input in 30 Hz batches with redundancy, and receives snapshots, spawns and
+  handshake, sends 60 Hz input in 20 Hz batches with redundancy, and receives snapshots, spawns and
   the whole chunk stream (decoded and counted).
 - **No prediction or rendering:** bots steer from the server's position in their snapshots.
 - **Hub bots:** `hub-share` of them wander within `hub-radius` of spawn. That's the crowd worst
@@ -245,7 +249,8 @@ its loop over 150 ms, and the client a frame over 250 ms, with what the time wen
 - A pass that goes on for 2 s (the client's: 1 s) is logged while it lasts, with where it is stuck.
 - The server's line also covers the network and logins between ticks, which the tick times don't.
 - `a player joins` over a second is a debug spawn point: its height needs the roads around it planned.
-  The load test's bots use them. Players who start in a town or come back don't.
+  Players who start in a town or come back don't use one. The load test's bots do, so its server plans
+  700 m around spawn before it opens (`--plan-debug-spawns 700`).
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 

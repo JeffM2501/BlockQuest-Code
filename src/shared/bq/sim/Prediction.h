@@ -49,7 +49,7 @@ public:
     u32 ackedSeq() const { return m_acked; }
     size_t pending() const { return m_history.size(); }
     // The newest `count` commands, for redundant sending.
-    net::InputBatch batch(size_t count = 6) const;
+    net::InputBatch batch(size_t count = net::kInputsRepeated) const;
     const PredictionStats& stats() const { return m_stats; }
 
 private:
