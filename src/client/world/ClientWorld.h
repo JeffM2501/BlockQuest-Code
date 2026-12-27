@@ -18,6 +18,7 @@
 #include <glm/vec3.hpp>
 
 #include <array>
+#include <atomic>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -77,6 +78,8 @@ public:
     u64 seed() const { return m_seed; }
     // The overworld generator (biomes, POIs), also while in a dungeon.
     const WorldGenerator& generator() const { return *m_generator; }
+    // The same, for work on other threads: it stays alive until the last job using it is done.
+    std::shared_ptr<const WorldGenerator> sharedGenerator() const { return m_generator; }
     // Counts reset(): placements taken from generator() (town parts point into its caches) are
     // stale once it changes.
     u64 resets() const { return m_resets; }
@@ -140,12 +143,14 @@ private:
 
     const GameContent& m_content;
     JobSystem& m_jobs;
-    std::unique_ptr<WorldGenerator> m_generator;
-    std::unique_ptr<DungeonGenerator> m_dungeon;
-    const ColumnSource* m_source = nullptr; // what columns are generated from: m_generator or m_dungeon
+    // Shared with the jobs that use them, so a new world needn't wait for the old one's jobs
+    // (Stage 17): those give up when they see the epoch has changed.
+    std::shared_ptr<const WorldGenerator> m_generator;
+    std::shared_ptr<const DungeonGenerator> m_dungeon;
+    std::shared_ptr<const ColumnSource> m_source; // what columns are generated from: m_generator or m_dungeon
     void clearColumns();
     u64 m_seed = 0;
-    u64 m_epoch = 0;
+    std::atomic<u64> m_epoch{0}; // counts worlds; jobs of an older one are stale
     u64 m_resets = 0;
     i32 m_viewRadius = 12;
 

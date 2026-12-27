@@ -1,6 +1,7 @@
 // Stage 7: avatars, creatures and gear drawn as animated primitive models
 // (docs/MODELS_AND_ANIMATION.md, "In the game").
 #include "ClientApp.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/model/ModelIcon.h"
 #include "bq/render/AtlasPacker.h"
@@ -207,6 +208,7 @@ void ClientApp::resolveCompositeOverrides(const model::CharacterLook& look, std:
     out.reserve(stacks.size());
     for (const auto& st : stacks)
     {
+        BQ_FRAME_SECTION("painting faces");
         auto rect = m_compositeCache.resolve(st, m_layerLib, m_compositeFrame, &m_compositeBudget);
         if (!rect) continue;
         m_faceOverrideNamesScratch.push_back(st.nodeName);
@@ -443,6 +445,7 @@ std::string ClientApp::modelIcon(const std::string& key, std::span<const std::pa
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
     if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
     if (auto it = m_modelIcons.find(key); it != m_modelIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
+    BQ_FRAME_SECTION("drawing gear icons");
     // Every part of one piece of gear is built at the same socket's origin, so they assemble
     // where they stand.
     std::vector<model::IconPart> icon;
@@ -477,6 +480,7 @@ std::string ClientApp::lookPortrait(const model::CharacterLook& look)
     if (!m_useModels || m_content.appearance.empty()) return {};
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
     if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
+    BQ_FRAME_SECTION("drawing portraits");
     if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
     const std::string bodyModelId = m_content.appearance.resolveBodyModel(look, m_content.config.playerModel);
     const model::Model* body = m_models->model(bodyModelId);
@@ -579,6 +583,7 @@ std::string ClientApp::figurePortrait(const std::string& image, const model::Cha
         }
     if (auto it = m_figureKeys.find(image); it != m_figureKeys.end() && it->second == key && m_ui.image(image)) return image;
 
+    BQ_FRAME_SECTION("drawing portraits");
     if (!m_models) m_models = std::make_unique<model::ModelLibrary>(m_assets.vfs); // --ui-screenshot runs without initModels
     if (!m_modelAtlas) m_modelAtlas = model::buildModelAtlas(m_assets.vfs, 4096);
     if (m_layerLib.count() == 0) m_layerLib.load(m_assets.vfs);
@@ -677,6 +682,7 @@ std::string ClientApp::itemIcon(const std::string& id, u32 tint)
     if (id.empty()) return {};
     const std::string key = tint == 0xFFFFFFFFu ? id : std::format("{}:{:08x}", id, tint);
     if (auto it = m_itemIcons.find(key); it != m_itemIcons.end() && (it->second.empty() || m_ui.image(it->second))) return it->second;
+    BQ_FRAME_SECTION("loading item icons");
     std::string name;
     if (auto bytes = m_assets.vfs.read("assets:/textures/items/" + id + ".png"))
     {

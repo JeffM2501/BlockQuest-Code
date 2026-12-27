@@ -102,7 +102,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 4 | Keys: named actions, changing them, texts that show the player's own key | done |
 | 5 | The start: new characters begin in a town | done |
 | 6 | The first hour: the starting quests and the hints | done |
-| 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | planned |
+| 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | done |
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | planned |
 | 9 | Log files and crash reports, game and server | planned |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | planned |
@@ -252,6 +252,32 @@ client. The later quests were played only by the test bot, not by hand.
 client's world generator took 3.4 s to find the towns near spawn (Stage 16 milestone 14); the server
 likely pays the same cost in its first tick, and it can be paid before players are let in. The 12 s
 freeze needs a log that catches it before anything is changed.
+
+Measured with a new log of slow ticks and frames ([LOAD_TESTING.md](../LOAD_TESTING.md#reading-the-server-csv)).
+What was found, and changed:
+
+| | Before | After |
+|---|---|---|
+| slowest tick, 128 joining a town | 3607 ms | 34 ms |
+| into the world, average / slowest of 128 | 1495 / 3385 ms | 28 / 57 ms |
+| the client's slowest frame while joining (Dev) | 0.7 s, or 1.3 s from a cold disk | under 0.25 s |
+
+- **The first tick** was not the towns: it was the search for the world bosses' places. It runs before
+  anyone is let in now, a boss to a worker. The server starts about 3 s later for it.
+- **The client's world map** painted a tile a frame on the main thread, also while closed. In land not
+  looked at before, one tile takes about 1.5 s, since its roads are planned first. Workers paint them now.
+- **Models and animations** were read when first drawn: 348 files, slow from a cold disk. They are read
+  ahead at the start now.
+- **Starting a world** waited for the old one's jobs, and looked for every place within 1 km of spawn.
+  Online it does neither now.
+- **The 12 s freeze itself was not seen again,** so its cause is not proven. The map tiles fit best: a
+  character with explored land far apart paid 1.5 s for each stretch of it.
+- **A new target:** `tick_max_ms`, 250, for the slowest tick of a load test.
+- **Left:** opening the world map for the first time takes 0.25 to 0.5 s (Dev): it lays out the towns in view.
+
+Checked: all 627 cases on Windows and on Linux, the Editor self-test, joining and the world map in a running
+client, and the load test with 128 bots and a restart. Its slowest tick was 92 ms. One tick average missed its
+target, 10.3 of 10 ms, with everyone in view; milestone 8 is about that. The log of slow ticks adds nothing to it.
 
 **8. Room at 128 players.** The client sends 30 packets a second, each with its last six inputs. Sending
 20, one for each server tick, takes away a third of the packets, and so of their 24 bytes of encryption

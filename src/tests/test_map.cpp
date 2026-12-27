@@ -308,7 +308,9 @@ TEST_CASE("world map tiles: painted from the seed, fog over what is unexplored")
     CHECK(a.px == b.px);
     CHECK(std::all_of(a.px.begin(), a.px.end(), [](u32 c)
     { return (c & 0xFFu) == 0xFFu; }));
+    const auto t0 = Clock::now();
     const ui::WorldTile far = ui::paintWorldTile(gen, {40, -25});
+    MESSAGE("a tile in land not looked at before took ", secondsSince(t0) * 1000.0, " ms"); // so it's painted off the main thread
     CHECK(far.px != a.px);
 
     // Composing: fog where unexplored, the tile where explored and painted, `pending` in between.

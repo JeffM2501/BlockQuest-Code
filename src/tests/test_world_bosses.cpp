@@ -69,8 +69,10 @@ struct BossHarness
     {
         server = std::make_unique<sim::GameServer>(*content, 1337, jobs, config);
         REQUIRE(server->start());
-        // The first tick finds the bosses' places: seconds, on a busy machine, and a bot gives up
-        // connecting after 5. So it comes before the bots.
+        // Stage 17: start() finds the bosses' places, which takes seconds: the first tick, with
+        // people already waiting, used to.
+        for (const CreatureDef& c : content->combat.creatures())
+            if (c.worldBoss) CHECK_MESSAGE(server->worldBossInfo(c.id).places > 0, c.id);
         const double t0 = secondsSince(start);
         server->service(t0, tick);
         server->tick(tick++, t0);

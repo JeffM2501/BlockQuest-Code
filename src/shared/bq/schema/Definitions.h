@@ -32,6 +32,7 @@ struct NetworkConfig
 struct LoadTestTargets
 {
     double tickAvgMs = 10.0;
+    double tickMaxMs = 250.0; // Stage 17: the slowest tick of a whole run, everyone joining at once included
     double tickP99Ms = 25.0;
     double downKBps = 32.0;  // per player, steady state
     double upKBps = 4.0;

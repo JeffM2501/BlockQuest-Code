@@ -10,6 +10,8 @@
 //              fight, it heals and the fight starts over.
 #include "bq/sim/GameServer.h"
 
+#include "bq/core/Clock.h"
+#include "bq/core/JobSystem.h"
 #include "bq/core/Log.h"
 #include "bq/items/ItemData.h"
 #include "bq/net/DungeonMessages.h"
@@ -138,6 +140,28 @@ void GameServer::saveCreatureTimers()
     {
         if (!persist::store::saveCreatureTimers(db, rows)) BQ_LOG_ERROR("db", "saving rare and world boss timers failed");
     });
+}
+
+// Stage 17: before anyone connects. The search works out the biomes, towns and roads of a good part
+// of the world, which held up the first tick for 3.5 s; the bosses are searched for side by side.
+void GameServer::findAllWorldBossPlaces()
+{
+    if (!m_cfg.worldBosses) return;
+    const auto t0 = Clock::now();
+    size_t n = 0;
+    for (const CreatureDef& def : m_content.combat.creatures())
+    {
+        if (!def.worldBoss) continue;
+        WorldBossState& st = m_worldBosses[def.id]; // (a map's values stay where they are)
+        if (st.placesFound) continue;
+        ++n;
+        m_jobs.submit([this, &def, &st]
+        {
+            findWorldBossPlaces(def, st);
+        });
+    }
+    m_jobs.waitIdle();
+    if (n) BQ_LOG_INFO("server", "places for {} world boss(es) found in {:.0f} ms", n, secondsSince(t0) * 1000.0);
 }
 
 void GameServer::tickWorldBosses(double now)

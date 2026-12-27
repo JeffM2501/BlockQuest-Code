@@ -34,7 +34,8 @@ hot-reload hooks), and **Release** (`BQ_SHIPPING`: packed assets). Our own code 
 
 ```
 shared/bq/
-  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Sha256, Platform, JobSystem
+  core/     Types, Log, Assert, Clock, CommandLine, BinaryIO, Hash, Sha256, Platform, JobSystem,
+            FrameWatch (what a slow frame or tick spent its time on)
   ui/       Font (stb_truetype, atlas), TextEdit, Ui (nodes, layout, input, JSON, draw list), SoftRaster (Stage 6B)
   persist/  Database (SQLite), IoThread, CharacterStore (accounts, characters, world state), RegionFile (Stage 6A)
   vfs/      VirtualPath, FileSource (Loose/Memory/Pack), Vfs, PathConfig, AssetSystem, FileWatcher

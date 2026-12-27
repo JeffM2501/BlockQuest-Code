@@ -6,6 +6,7 @@
 
 #include "GameText.h"
 #include "bq/core/Clock.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/sim/GameServer.h"
 #include "bq/ui/SoftRaster.h"
@@ -242,18 +243,25 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
         m_ui.show("login", false);
         m_ui.show("server_select", false);
         m_ui.show("character_select", false);
+        FrameWatch::step("ui: hud");
         updateHud(view, t);
+        FrameWatch::step("ui: windows");
         updateInventoryUi();
         updateBankUi();
         updateVaultUi();
         updateCraftingUi();
         updateCharacterUi();
+        FrameWatch::step("ui: party");
         updateDungeonUi(view, t);
         updateSocialUi(view, t);
+        FrameWatch::step("ui: quests");
         updateQuestUi();
         updateHintUi(t);
+        FrameWatch::step("ui: minimap");
         updateMinimap(t);
+        FrameWatch::step("ui: world map");
         updateWorldMap(t);
+        FrameWatch::step("ui: windows");
         updateTravelUi();
         updateArtificerUi();
         updateSocialWindow();
@@ -274,7 +282,9 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     }
     updateSettingsUi();
     updateMenuUi();
+    FrameWatch::step("ui: layout");
     m_ui.layout();
+    FrameWatch::step("ui: drawing");
     m_ui.draw(m_uiDraw, t);
 
     // Text input follows the game UI's focus (ImGui manages its own while a Dev field has it).

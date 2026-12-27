@@ -86,9 +86,10 @@ minimap). `screens/worldmap.json`, `client/ui/WorldMapUi.cpp`, tiles in `bq/ui/W
 - **The picture is the seed's.** Each explored cell gets a 16 × 16 tile (4 m a pixel) painted by
   the world preview's code (`ui::paintWorldTile`, `renderWorldPreview`): biome colours, hill
   shading, lakes and streams, roads and town plazas. No voxels are needed, so ground the client
-  never loaded shows too. Tiles are painted on the client a few milliseconds a frame while the
-  map is open, nearest the view first, and one a frame while it's closed, so it's mostly ready
-  when opened. Cells not painted yet are a lighter brown than the fog.
+  never loaded shows too. Tiles are painted on the client's workers (Stage 17: a cell in
+  land not looked at before takes over a second, since its roads are planned first), nearest the
+  view first while the map is open, and one at a time while it's closed, so it's mostly ready when
+  opened. Cells not painted yet are a lighter brown than the fog.
 - **Fog:** cells the server hasn't told this character about (`m_game.worldMap`) are dark.
 - **Moving around:** it opens on the player and follows them; dragging pans (and stops
   following), **Centre on me** follows again. The wheel or - / + zoom between 2, 4, 8 and 16 m a

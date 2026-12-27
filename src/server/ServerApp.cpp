@@ -2,6 +2,7 @@
 
 #include "bq/core/Clock.h"
 #include "bq/core/ConsoleInput.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/core/Platform.h"
 #include "bq/net/Crypto.h"
@@ -26,6 +27,7 @@ const char* passFail(bool ok) { return ok ? "PASS" : "FAIL"; }
 constexpr double kUdpIpHeader = 28.0;
 constexpr double kMarketSearchAvgMs = 1.0; // Stage 13 milestone 13: a search of the whole market, on average
 constexpr double kMarketSearchMaxMs = 10.0; // and the slowest
+constexpr double kSlowTickMs = 150.0;        // Stage 17: ticks this long are logged with what they did
 
 } // namespace
 
@@ -291,6 +293,7 @@ void ServerApp::recordSeconds(const std::vector<sim::ServerSecond>& seconds)
         m_peakPlayers = std::max(m_peakPlayers, s.players);
         m_runTime = s.time;
         m_ioMaxMs = std::max(m_ioMaxMs, s.ioMaxMs);
+        m_tickMaxMs = std::max(m_tickMaxMs, s.tickMaxMs);
         if (s.players > 0) m_memEnd = platform::processMemoryBytes(); // while playing (an empty server trims its memory)
         if (s.time >= 120.0 && m_memAt2Min == 0) m_memAt2Min = m_memEnd;
         if (m_csv)
@@ -411,6 +414,8 @@ void ServerApp::writeSummary()
         for (size_t i : order) line += std::format(" {} {:.2f}", sim::kSimPartNames[i], parts[i]);
         extra += line + "\n";
     }
+    extra += std::format("{} slowest tick of the run {:.0f} ms, the first and the join burst included (target <= {:.0f})\n",
+        passFail(m_tickMaxMs <= t.tickMaxMs), m_tickMaxMs, t.tickMaxMs);
     if (m_playerSeconds > 0.0)
     {
         // Milestone 13: friend lists, company rosters, mailboxes and /who answers, whole run.
@@ -503,11 +508,13 @@ int ServerApp::run()
     double nextTick = 0.0;
     double lastStatus = 0.0;
     u32 overruns = 0;
+    FrameWatch watch({.tag = "server", .what = "tick", .slowMs = kSlowTickMs, .stuckSeconds = 2.0});
     while (!quit)
     {
         double now = secondsSince(start);
         if ((runFor > 0 && now >= runFor) || m_game->shutdownDue()) break;
 
+        watch.beginFrame();
         // Network is serviced every loop so handshakes and input are not quantized to the tick.
         m_game->service(now, tickIndex);
 
@@ -534,6 +541,7 @@ int ServerApp::run()
         {
             m_master->setOnlinePlayers(static_cast<u32>(m_game->playerCount())); // its token checks go to the GameServer
         }
+        watch.endFrame();
         const double sleepFor = nextTick - secondsSince(start);
         if (sleepFor > 0.002) std::this_thread::sleep_for(std::chrono::milliseconds(1));
     }

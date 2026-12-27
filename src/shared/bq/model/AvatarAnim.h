@@ -6,11 +6,18 @@
 #include "bq/model/Animation.h"
 
 #include <array>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <string_view>
 #include <unordered_map>
 #include <vector>
+
+namespace bq
+{
+class JobSystem;
+}
 
 namespace bq::vfs
 {
@@ -50,6 +57,10 @@ public:
     // The clips for a model: `folders` under assets:/animations in order, or (when empty) the
     // model's own folder, then humanoid.
     const ClipSet* clips(const std::string& modelId, const std::vector<std::string>& folders = {});
+    // Reads every model and clip on a worker (Stage 17): from a cold disk they take seconds, which
+    // the first frame with other players in it would spend waiting. What isn't there yet when it is
+    // asked for is read then, as before.
+    void preload(JobSystem& jobs);
     void clear();
     u32 generation() const { return m_generation; }
 
@@ -59,6 +70,15 @@ private:
     std::unordered_map<std::string, std::unique_ptr<Clip>> m_clips;   // by path; null = failed
     std::unordered_map<std::string, std::unique_ptr<ClipSet>> m_sets;
     u32 m_generation = 1;
+
+    struct Ahead // shared with the job
+    {
+        std::mutex mutex;
+        std::unordered_map<std::string, std::unique_ptr<Model>> models; // by path
+        std::unordered_map<std::string, std::unique_ptr<Clip>> clips;
+        std::atomic<bool> stop{false};
+    };
+    std::shared_ptr<Ahead> m_ahead;
 };
 
 // What drives an avatar this frame.

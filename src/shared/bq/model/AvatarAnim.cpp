@@ -1,5 +1,8 @@
 #include "bq/model/AvatarAnim.h"
 
+#include "bq/core/Clock.h"
+#include "bq/core/FrameWatch.h"
+#include "bq/core/JobSystem.h"
 #include "bq/core/Log.h"
 #include "bq/net/GameMessages.h"
 #include "bq/vfs/Vfs.h"
@@ -62,11 +65,65 @@ void ClipSet::resolveRoles()
 
 // ---- library ------------------------------------------------------------------------------------
 
+namespace
+{
+
+template <class T>
+std::unique_ptr<T> takeAhead(std::mutex& mutex, std::unordered_map<std::string, std::unique_ptr<T>>& from, const std::string& path)
+{
+    std::lock_guard lock(mutex);
+    const auto it = from.find(path);
+    if (it == from.end()) return nullptr;
+    auto out = std::move(it->second);
+    from.erase(it);
+    return out;
+}
+
+} // namespace
+
+void ModelLibrary::preload(JobSystem& jobs)
+{
+    if (m_ahead) return;
+    m_ahead = std::make_shared<Ahead>();
+    jobs.submit([ahead = m_ahead, &vfs = m_vfs]
+    {
+        const auto t0 = Clock::now();
+        size_t n = 0;
+        for (const char* root : {"assets:/models", "assets:/animations"})
+            for (const auto& path : vfs.list(root))
+            {
+                if (ahead->stop) return;
+                const bool isModel = path.ends_with(".bqmodel");
+                if (!isModel && !path.ends_with(".bqanim")) continue;
+                const auto bytes = vfs.read(path);
+                if (!bytes) continue; // whoever asks for it logs what's wrong
+                if (isModel)
+                {
+                    auto r = readModel(*bytes);
+                    if (!r.model) continue;
+                    std::lock_guard lock(ahead->mutex);
+                    ahead->models[path] = std::make_unique<Model>(std::move(*r.model));
+                }
+                else
+                {
+                    auto r = readClip(*bytes);
+                    if (!r.clip) continue;
+                    std::lock_guard lock(ahead->mutex);
+                    ahead->clips[path] = std::make_unique<Clip>(std::move(*r.clip));
+                }
+                ++n;
+            }
+        BQ_LOG_INFO("model", "{} models and animations read ahead in {:.0f} ms", n, secondsSince(t0) * 1000.0);
+    });
+}
+
 const Model* ModelLibrary::model(const std::string& id)
 {
     if (auto it = m_models.find(id); it != m_models.end()) return it->second.get();
-    std::unique_ptr<Model> m;
+    BQ_FRAME_SECTION("loading models");
     const std::string path = "assets:/models/" + id + ".bqmodel";
+    std::unique_ptr<Model> m = m_ahead ? takeAhead(m_ahead->mutex, m_ahead->models, path) : nullptr;
+    if (m) return (m_models[id] = std::move(m)).get();
     if (auto bytes = m_vfs.read(path))
     {
         auto r = readModel(*bytes);
@@ -86,6 +143,7 @@ const ClipSet* ModelLibrary::clips(const std::string& modelId, const std::vector
     for (const auto& f : search) key += f + "|";
     if (auto it = m_sets.find(key); it != m_sets.end()) return it->second.get();
 
+    BQ_FRAME_SECTION("loading animations");
     auto set = std::make_unique<ClipSet>();
     for (const auto& folder : search)
     {
@@ -95,8 +153,11 @@ const ClipSet* ModelLibrary::clips(const std::string& modelId, const std::vector
             auto it = m_clips.find(path);
             if (it == m_clips.end())
             {
-                std::unique_ptr<Clip> c;
-                if (auto bytes = m_vfs.read(path))
+                std::unique_ptr<Clip> c = m_ahead ? takeAhead(m_ahead->mutex, m_ahead->clips, path) : nullptr;
+                if (c)
+                {
+                }
+                else if (auto bytes = m_vfs.read(path))
                 {
                     auto r = readClip(*bytes);
                     if (r.clip) c = std::make_unique<Clip>(std::move(*r.clip));
@@ -117,6 +178,8 @@ const ClipSet* ModelLibrary::clips(const std::string& modelId, const std::vector
 
 void ModelLibrary::clear()
 {
+    if (m_ahead) m_ahead->stop = true;
+    m_ahead.reset(); // read from the changed files
     m_sets.clear();
     m_clips.clear();
     m_models.clear();

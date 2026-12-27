@@ -3,6 +3,7 @@
 #include "EmbeddedAssets.h"
 #include "ImGuiGlue.h"
 #include "bq/core/Clock.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
 #include "bq/world/Water.h"
@@ -33,6 +34,7 @@ namespace
 
 constexpr float kPhysicsStep = 1.0f / 60.0f;
 constexpr float kPi = 3.14159265f;
+constexpr double kFreezeMs = 250.0; // frames this long are logged with what they did
 
 const char* buildFlavor()
 {
@@ -228,6 +230,7 @@ bool ClientApp::init()
     initVfx();
 
     m_jobs = std::make_unique<JobSystem>();
+    if (m_models) m_models->preload(*m_jobs);
     m_world = std::make_unique<ClientWorld>(m_content, *m_jobs);
     applyAllSettings();
     BQ_LOG_INFO("client", "world: {} worker threads, view radius {} columns", m_jobs->workerCount(), m_world->viewRadius());
@@ -537,9 +540,15 @@ void ClientApp::connect(bool autoCharacter)
 
 void ClientApp::startWorld(u64 seed)
 {
+    BQ_FRAME_SECTION("starting the world");
     m_renderer.clearMeshes();
     m_world->reset(seed);
+    m_pois.clear();
+    m_poiIndex = -1;
+    if (m_world->networkMode()) return; // Stage 17: the server says where we are; the rest looks around spawn
+    BQ_FRAME_SECTION("places near spawn");
     m_pois = placementsAround(m_world->generator(), 0, 0, 1024);
+    const u64 digest = placementDigest(m_pois);
     std::sort(m_pois.begin(), m_pois.end(), [](const PlacedStamp& a, const PlacedStamp& b)
     {
         const auto d = [](const PlacedStamp& p)
@@ -549,7 +558,7 @@ void ClientApp::startWorld(u64 seed)
         };
         return d(a) < d(b);
     });
-    BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x}", seed, m_pois.size(), placementDigest(placementsAround(m_world->generator(), 0, 0, 1024)));
+    BQ_LOG_INFO("world", "seed {}: {} POIs within 1 km of spawn, digest {:016x}", seed, m_pois.size(), digest);
     for (size_t i = 0; i < std::min<size_t>(m_pois.size(), 12); ++i)
         BQ_LOG_DEBUG("world", "  POI #{}: {}", i + 1, describePlacement(m_pois[i]));
     m_poiIndex = -1;
@@ -1801,8 +1810,12 @@ int ClientApp::run()
     double prevSections[6] = {};
     const char* sectionNames[6] = {"events", "sim", "world", "upload", "ui", "render"};
     bool running = true;
+    // Stage 17: a freeze names what it was in, also while it lasts.
+    FrameWatch watch({.tag = "perf", .what = "frame", .slowMs = kFreezeMs, .stuckSeconds = 1.0});
     while (running && !m_quitRequested)
     {
+        watch.beginFrame();
+        FrameWatch::step("events");
         double sections[6] = {};
         auto mark = Clock::now();
         auto lap = [&](int i)
@@ -1810,6 +1823,7 @@ int ClientApp::run()
             const auto n = Clock::now();
             sections[i] = Seconds(n - mark).count() * 1000.0;
             mark = n;
+            if (i < 5) FrameWatch::step(sectionNames[i + 1]);
         };
         SDL_Event ev;
         while (SDL_PollEvent(&ev)) handleEvent(ev, running);
@@ -1835,10 +1849,21 @@ int ClientApp::run()
                 m_renderer.stats().submitMs);
         lap(0);
 
-        m_net.service(0);
+        {
+            BQ_FRAME_SECTION("network");
+            m_net.service(0);
+        }
         const bool connected = m_net.state() == net::ConnectionState::Connected && m_net.welcome();
-        if (connected && !m_online) beginOnlineSession();
-        else if (!connected && m_online) endOnlineSession();
+        if (connected && !m_online)
+        {
+            BQ_FRAME_SECTION("joining");
+            beginOnlineSession();
+        }
+        else if (!connected && m_online)
+        {
+            BQ_FRAME_SECTION("leaving");
+            endOnlineSession();
+        }
         else if (m_flow == AppFlow::Connecting)
         {
             const auto st = m_net.state();
@@ -1855,7 +1880,11 @@ int ClientApp::run()
         m_frameTime = t;
         updateSettings(t);
         if (m_startup.lobby && !m_online) pumpLobby(); // Stage 16: the character lobby's answers
-        if (m_online) handleNetMessages(t);
+        if (m_online)
+        {
+            BQ_FRAME_SECTION("messages");
+            handleNetMessages(t);
+        }
         pressTestKeys(t);
         if (m_online) sendTestChat(t);
         if (m_textureWatch && t >= m_nextTexturePoll)
@@ -1867,13 +1896,19 @@ int ClientApp::run()
             if (grade) m_renderer.loadColorGrade(m_assets.vfs);
             if (atlas) rebuildAtlas(false);
         }
-        pollModels(t);
+        {
+            BQ_FRAME_SECTION("models");
+            pollModels(t);
+        }
 
         if (m_online) updateOnlinePlayer(dt, t);
         if (m_bench.active) updateBench(dt);
         else if (!m_online && !isStartupMenu(m_flow)) updatePlayer(dt);
         updateCamera(dt);
-        updateAudio(t);
+        {
+            BQ_FRAME_SECTION("audio");
+            updateAudio(t);
+        }
         lap(1);
 
         m_world->update(m_player.position, viewForward());
@@ -1894,7 +1929,10 @@ int ClientApp::run()
         }
 
         FrameView view = buildFrameView(static_cast<float>(t));
-        buildAvatars(view, t);
+        {
+            BQ_FRAME_SECTION("avatars");
+            buildAvatars(view, t);
+        }
         setNodeJiggle(view, t);
         addNodeModels(view);
         updateVfx(view, t, dt);
@@ -1917,7 +1955,11 @@ int ClientApp::run()
         view.highlightColor = glm::vec3(0.6f, 0.46f, 0.15f) * (calm() ? 0.75f : 0.75f + 0.25f * static_cast<float>(std::sin(t * 4.0)));
         if (m_uiReady) m_renderer.drawUiAfterImguiBackground(); // world markers stay under the game UI
         ImGui::Render();
-        updateGameUi(view, t);
+        {
+            BQ_FRAME_SECTION("game ui");
+            updateGameUi(view, t);
+        }
+        FrameWatch::step("discord");
         m_discord.update(buildDiscordActivity(), t);
         lap(4);
 
@@ -1928,6 +1970,7 @@ int ClientApp::run()
             SDL_Delay(16);
         lap(5);
         std::copy(std::begin(sections), std::end(sections), std::begin(prevSections));
+        watch.endFrame();
         // The player's frame limit: what is left of this frame's share is slept away.
         if (frameCap > 0.0)
             if (const double left = 1.0 / frameCap - Seconds(Clock::now() - now).count(); left > 0.0) SDL_DelayPrecise(static_cast<Uint64>(left * 1e9));
@@ -1948,6 +1991,7 @@ void ClientApp::shutdown()
     const auto s = m_net.state();
     if (s == net::ConnectionState::Connected || s == net::ConnectionState::Handshaking || s == net::ConnectionState::Lobby)
         m_net.disconnect(net::DisconnectReason::ClientQuit);
+    m_worldMap.painted->stale = true;
     m_world.reset(); // waits for its jobs
     m_jobs.reset();
     m_marks.release(); // before ImGui's context goes: the list is registered with it

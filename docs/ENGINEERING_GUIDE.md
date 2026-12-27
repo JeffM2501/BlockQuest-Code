@@ -1311,7 +1311,7 @@ wrong. Mark a new example the same way when it is copied from a shipped file.
 | `durability` | | `enabled` true, `death_loss` 10 (0–100, taken from each equipped piece per death), `repair_rate` 0.25 (0–10) ([ITEMS_AND_CRAFTING.md](ITEMS_AND_CRAFTING.md#durability)) |
 | `player_stats` | below | base stats before gear and class |
 | `network` | | `aoi_radius`, `snapshot_budget_bytes`, `stream_radius_max`, `sim_radius`, `stream_budget_bytes`, `audit_interval_seconds`, `spawn_radius` |
-| `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
+| `load_test` | | `tick_avg_ms`, `tick_p99_ms`, `tick_max_ms` (the slowest tick of a run, joining included), `down_kbps`, `up_kbps`, `client_frame_p99_ms` |
 
 **Stat names** (base values): `move_speed` 1, `jump_power` 1, `gather_speed` 1, `light_radius` 0,
 `max_health` 100, `damage` 1, `armor` 0, `attack_speed` 1, `max_stamina` 100, `max_mana` 100,

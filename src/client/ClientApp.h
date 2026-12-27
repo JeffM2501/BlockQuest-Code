@@ -42,7 +42,9 @@
 #include <functional>
 #include <map>
 #include <set>
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <unordered_map>
 #include <unordered_set>
@@ -952,6 +954,16 @@ private:
         ui::Rect imageRect;            // where the image was last drawn (logical pixels)
         ui::WorldMapTiles tiles;
         std::vector<MapCell> queue;    // explored cells still to paint, the nearest last
+        // Stage 17: painted on the workers, since a cell in land not looked at before has its roads
+        // planned first, which takes seconds. The jobs keep `painted` and the generator alive.
+        struct Painted
+        {
+            std::mutex mutex;
+            std::vector<std::pair<MapCell, ui::WorldTile>> tiles;
+            std::atomic<bool> stale{false}; // of a world that is gone
+        };
+        std::shared_ptr<Painted> painted = std::make_shared<Painted>();
+        std::unordered_set<MapCell, MapCellHash> painting;
         bool queueDirty = true, dirty = true, atlasWarned = false;
         size_t exploredSeen = ~size_t(0);
         std::vector<u8> pixels;

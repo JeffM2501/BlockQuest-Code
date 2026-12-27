@@ -1,6 +1,7 @@
 #include "world/ClientWorld.h"
 
 #include "bq/core/Clock.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 
 #include <glm/vec2.hpp>
@@ -50,20 +51,22 @@ void computeTops(ColumnData& col, const BlockRegistry& blocks)
 
 ClientWorld::ClientWorld(const GameContent& content, JobSystem& jobs) : m_content(content), m_jobs(jobs) {}
 
-ClientWorld::~ClientWorld() { m_jobs.waitIdle(); }
+ClientWorld::~ClientWorld()
+{
+    ++m_epoch; // jobs that haven't begun give up
+    m_jobs.waitIdle();
+}
 
 void ClientWorld::reset(u64 seed)
 {
-    // Jobs hold a pointer to the current generator; let them finish before replacing it.
-    m_jobs.waitIdle();
     // The same world again (entering and leaving a server, a dungeon): keep the generator, since
     // finding the towns near spawn anew takes seconds.
     if (!m_generator || m_seed != seed)
-        m_generator = std::make_unique<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
+        m_generator = std::make_shared<WorldGenerator>(seed, m_content.worldgen, m_content.blockRegistry, m_content.stamps);
     m_seed = seed;
     ++m_resets;
     m_dungeon.reset();
-    m_source = m_generator.get();
+    m_source = m_generator;
     clearColumns();
     BQ_LOG_INFO("world", "client world reset, seed {}", seed);
 }
@@ -77,9 +80,8 @@ bool ClientWorld::resetDungeon(const DungeonDef& def, u64 seed, const std::vecto
         BQ_LOG_ERROR("world", "{}", err);
         return false;
     }
-    m_jobs.waitIdle();
-    m_dungeon = std::make_unique<DungeonGenerator>(def, std::move(*layout), m_content.blockRegistry);
-    m_source = m_dungeon.get();
+    m_dungeon = std::make_shared<DungeonGenerator>(def, std::move(*layout), m_content.blockRegistry);
+    m_source = m_dungeon;
     clearColumns();
     BQ_LOG_INFO("world", "client world: dungeon {} (seed {}, {} rooms)", def.id, seed, m_dungeon->layout().rooms.size());
     return true;
@@ -137,8 +139,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
     const i32 keep = m_viewRadius + 2;
     for (auto& g : gens)
     {
+        if (g.epoch != m_epoch) continue; // (this world may be making the same column)
         m_genInFlight.erase(g.column->coord);
-        if (g.epoch != m_epoch) continue;
         const ColumnCoord c = g.column->coord;
         if (m_network ? !m_authorized.contains(c) : (std::abs(c.x - center.x) > keep || std::abs(c.z - center.z) > keep)) continue;
         insertColumn(std::move(g.column));
@@ -148,8 +150,8 @@ void ClientWorld::update(const glm::vec3& focus, const glm::vec3& viewDir)
     if (m_network) verifyPending();
     for (auto& m : meshes)
     {
-        if (m_meshInFlight > 0) --m_meshInFlight;
         if (m.epoch != m_epoch) continue;
+        if (m_meshInFlight > 0) --m_meshInFlight;
         if (!m_columns.contains({m.coord.x, m.coord.z})) continue;
         if (m.mesh.lights.empty()) m_lights.erase(m.coord);
         else m_lights[m.coord] = m.mesh.lights;
@@ -390,7 +392,6 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
         return a.score < b.score;
     });
 
-    const ColumnSource* gen = m_source;
     const BlockRegistry* blocks = &m_content.blockRegistry;
     const u64 epoch = m_epoch;
     for (const auto& cand : todo)
@@ -398,8 +399,9 @@ void ClientWorld::scheduleGeneration(ColumnCoord center, const glm::vec3& viewDi
         if (m_genInFlight.size() >= maxInFlight) break;
         const ColumnCoord c = cand.c;
         m_genInFlight.insert(c);
-        m_jobs.submit([this, gen, blocks, c, epoch]
+        m_jobs.submit([this, gen = m_source, blocks, c, epoch]
         {
+            if (m_epoch != epoch) return;
             const auto t0 = Clock::now();
             auto col = std::make_shared<ColumnData>();
             col->coord = c;
@@ -473,6 +475,7 @@ void ClientWorld::scheduleMeshing(ColumnCoord center)
             ++m_meshInFlight;
             m_jobs.submit([this, hood, blocks, cc, row, epoch]
             {
+                if (m_epoch != epoch) return;
                 const auto t0 = Clock::now();
                 MeshInput in;
                 in.coord = cc;

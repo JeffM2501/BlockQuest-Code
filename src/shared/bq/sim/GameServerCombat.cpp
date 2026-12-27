@@ -3,6 +3,7 @@
 #include "bq/sim/GameServer.h"
 
 #include "bq/core/Clock.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/items/Crafting.h"
 #include "bq/script/ScriptHost.h"
@@ -654,10 +655,16 @@ void GameServer::tickCombat(double now, u32 tick)
         const auto t = Clock::now();
         m_simParts[static_cast<size_t>(part)] += std::chrono::duration<double, std::milli>(t - lap).count();
         lap = t;
+        FrameWatch::step(part == SimPart::CombatStatuses ? "combat" : kSimPartNames[static_cast<size_t>(part) + 1]);
     };
+    BQ_FRAME_SECTION(kSimPartNames[static_cast<size_t>(SimPart::CombatSpawning)]);
     if (m_cfg.combatArena && !m_arenaPlaced) placeCombatArena();
     if (tick % 10 == 0) activatePoiSpawners();
-    if (tick % 10 == 5) tickWanderers(now);
+    if (tick % 10 == 5)
+    {
+        BQ_FRAME_SECTION("spawning: wanderers");
+        tickWanderers(now);
+    }
     mark(SimPart::CombatSpawning);
     // The day and night clock starts with the first tick; clients hear it now and then.
     if (m_clockAt < 0.0) m_clockAt = now;
@@ -1059,8 +1066,15 @@ void GameServer::activatePoiSpawners()
     for (const auto& [_, p] : m_players)
     {
         if (p.realm != kOverworld) continue;
-        activateTowns(p.sim.state.position);
-        activateCaravans(p.sim.state.position);
+        {
+            BQ_FRAME_SECTION("spawning: towns");
+            activateTowns(p.sim.state.position);
+        }
+        {
+            BQ_FRAME_SECTION("spawning: caravans");
+            activateCaravans(p.sim.state.position);
+        }
+        BQ_FRAME_SECTION("spawning: places");
         const i32 x = floorToInt(p.sim.state.position.x), z = floorToInt(p.sim.state.position.z);
         for (const auto& ps : m_generator->placer().placementsTouching(x - 96, z - 96, x + 96, z + 96))
         {

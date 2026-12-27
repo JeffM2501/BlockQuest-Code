@@ -3,6 +3,7 @@
 #include "bq/sim/AuditDetail.h"
 #include "bq/core/Clock.h"
 #include "bq/core/Hash.h"
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/persist/IoThread.h"
 #include "bq/script/ScriptHost.h"
@@ -139,6 +140,7 @@ bool GameServer::start()
     // around spawn (seconds), which on the first tick held up the first logins past their timeout.
     placeDevVendors();
     findStart(); // Stage 17: likewise
+    findAllWorldBossPlaces();
     if (m_cfg.marketSeed > 0) // Stage 13 milestone 13 (--market-load): a large market to search, topped up to the seed
     {
         const auto held = std::count_if(m_listings.begin(), m_listings.end(), [](const auto& l)
@@ -215,6 +217,7 @@ void GameServer::placeNew(Player& p, const net::ConnectedClient& c)
 
 void GameServer::onJoin(const net::ConnectedClient& c, net::ServerWelcome& w)
 {
+    BQ_FRAME_SECTION("a player joins");
     // Stage 17: it left during a fight and is still here. It is loaded like any other, from what it
     // has now, and keeps its place, its health and who is fighting it.
     std::optional<Player> old;
@@ -391,8 +394,10 @@ void GameServer::service(double now, u64 tick)
 {
     m_now = now;
     m_unixAtNow = std::chrono::duration<double>(std::chrono::system_clock::now().time_since_epoch()).count();
+    BQ_FRAME_SECTION("network");
     m_host.service(now, tick, 0);
     m_serviceTick = tick;
+    BQ_FRAME_SECTION("logins");
     pumpLogins(tick);
 }
 
@@ -473,7 +478,10 @@ void GameServer::tick(u64 tickIndex, double now)
         const auto t = Clock::now();
         m_simParts[static_cast<size_t>(part)] += std::chrono::duration<double, std::milli>(t - lap).count();
         lap = t;
+        // Stage 17: the parts run in the enum's order; a slow tick's log names them too.
+        FrameWatch::step(part == SimPart::ItemSync ? "replication" : kSimPartNames[static_cast<size_t>(part) + 1]);
     };
+    BQ_FRAME_SECTION(kSimPartNames[0]);
     if (m_timersRelative)
     { // timers loaded from disk count from now
         for (auto& t : m_realms.at(kOverworld)->timers) t.at += now;
@@ -674,6 +682,7 @@ void GameServer::tick(u64 tickIndex, double now)
     const auto t2 = Clock::now();
 
     // ---- chunk streaming ----------------------------------------------------------------------
+    FrameWatch::step("streaming");
     for (auto& [realmId, r] : m_realms)
     {
         std::unordered_map<u32, glm::vec3> positions;
@@ -690,6 +699,7 @@ void GameServer::tick(u64 tickIndex, double now)
     m_host.flush();
     const auto t3 = Clock::now();
 
+    FrameWatch::step("saving");
     // ---- persistence: hand changed characters and world edits to the I/O thread ----------------
     if (now - m_lastFlush >= m_cfg.saveInterval)
     {

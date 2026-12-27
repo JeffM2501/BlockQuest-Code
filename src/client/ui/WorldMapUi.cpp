@@ -2,12 +2,13 @@
 //
 // What the server says this character has explored (m_game.worldMap, from MapState) is drawn from
 // the world seed: each explored 64 m cell gets a 16 x 16 tile painted by the world preview's code
-// (terrain, water, roads), a few milliseconds' worth per frame, nearest the view first. Unexplored
+// (terrain, water, roads) on the workers, nearest the view first. Unexplored
 // cells stay under fog. Markers go on top: towns (gold once visited), dungeon portals in explored
 // cells, the bind point, party members in view, the player, and the player's own pins (saved per
 // character with the UI layout). Drag pans, the wheel zooms, right-click places or removes a pin.
 #include "ClientApp.h"
 
+#include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/ui/Font.h"
 #include "bq/worldgen/TownPlanner.h"
@@ -16,7 +17,6 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <format>
 
@@ -31,16 +31,9 @@ constexpr float kZooms[] = {2.0f, 4.0f, 8.0f, 16.0f}; // metres per image pixel
 constexpr int kZoomCount = static_cast<int>(std::size(kZooms));
 constexpr u32 kFog = 0x2A241CFFu;                    // unexplored
 constexpr u32 kPending = 0x4A4234FFu;                // explored, tile not painted yet
-constexpr double kPaintBudgetShown = 0.004;          // seconds of tile painting per frame, map open
 constexpr double kComposeInterval = 1.0 / 20.0;
 constexpr size_t kMaxPins = 50;
 constexpr float kPinPickRadius = 8.0f;               // logical pixels: a right-click this close removes a pin
-
-double nowSeconds()
-{
-    using clock = std::chrono::steady_clock;
-    return std::chrono::duration<double>(clock::now().time_since_epoch()).count();
-}
 
 constexpr float kQuestSearchRadius = 1600.0f; // metres around the player to search for quest areas
 constexpr float kQuestRefreshDist = 128.0f;   // re-search when the player moves this far
@@ -236,6 +229,9 @@ void ClientApp::updateWorldMap(double t)
         wm.gen = gen;
         wm.worldResets = resets;
         wm.tiles.clear();
+        wm.painted->stale = true;
+        wm.painted = std::make_shared<WorldMapWindow::Painted>();
+        wm.painting.clear();
         wm.portals.clear();
         wm.portalsAt = glm::ivec3(INT32_MIN);
         wm.questAreas.clear();
@@ -260,14 +256,27 @@ void ClientApp::updateWorldMap(double t)
         wm.dirty = true;
     }
 
-    // Paint tiles: while the map is open, a few milliseconds a frame nearest the view first; while
-    // it is closed, one a frame nearest the player, so opening it is mostly ready.
+    // Paint tiles on the workers: while the map is open several at a time, nearest the view first;
+    // while it is closed one at a time, nearest the player, so opening it is mostly ready.
+    {
+        std::vector<std::pair<MapCell, ui::WorldTile>> done;
+        {
+            std::lock_guard lock(wm.painted->mutex);
+            done.swap(wm.painted->tiles);
+        }
+        for (auto& [c, tile] : done)
+        {
+            wm.painting.erase(c);
+            wm.tiles.set(c, std::move(tile));
+            wm.dirty = true;
+        }
+    }
     if (wm.queueDirty)
     {
         wm.queueDirty = false;
         wm.queue.clear();
         for (const MapCell& c : ex.cells())
-            if (!wm.tiles.has(c)) wm.queue.push_back(c);
+            if (!wm.tiles.has(c) && !wm.painting.contains(c)) wm.queue.push_back(c);
         const MapCell centre = mapCellOf(wm.shown ? wm.cx : feet.x, wm.shown ? wm.cz : feet.z);
         // Furthest first: the nearest is popped from the back.
         std::sort(wm.queue.begin(), wm.queue.end(), [&](const MapCell& a, const MapCell& b)
@@ -277,17 +286,21 @@ void ClientApp::updateWorldMap(double t)
             return da > db;
         });
     }
-    if (!wm.queue.empty())
+    const size_t atOnce = wm.shown ? std::max<size_t>(2, m_jobs->workerCount()) : 1;
+    while (!wm.queue.empty() && wm.painting.size() < atOnce)
     {
-        const double until = nowSeconds() + (wm.shown ? kPaintBudgetShown : 0.0);
-        do
+        const MapCell c = wm.queue.back();
+        wm.queue.pop_back();
+        wm.painting.insert(c);
+        m_jobs->submit([c, gen = m_world->sharedGenerator(), painted = wm.painted]
         {
-            const MapCell c = wm.queue.back();
-            wm.queue.pop_back();
-            wm.tiles.set(c, ui::paintWorldTile(*gen, c));
-            wm.dirty = true;
-        } while (!wm.queue.empty() && nowSeconds() < until);
+            if (painted->stale) return;
+            auto tile = ui::paintWorldTile(*gen, c);
+            std::lock_guard lock(painted->mutex);
+            painted->tiles.emplace_back(c, std::move(tile));
+        });
     }
+    FrameWatch::step("ui: quest places");
     updateQuestAreas(feet);
     if (!wm.shown) return;
 

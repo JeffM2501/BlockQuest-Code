@@ -1369,6 +1369,7 @@ private:
     u32 m_worldBossRises = 0, m_worldBossKills = 0; // this second (ServerSecond)
     double m_worldBossTickAt = 0.0;
     void tickWorldBosses(double now);
+    void findAllWorldBossPlaces();
     void findWorldBossPlaces(const CreatureDef& def, WorldBossState& st);
     void onWorldBossKilled(const CreatureDef& def, Creature& cr, const glm::vec3& at, u32 realmId);
     void worldBossContact(net::NetId src, net::NetId dst, bool heal);

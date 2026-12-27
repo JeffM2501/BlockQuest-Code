@@ -451,6 +451,7 @@ std::optional<GameConfig> parseGameConfig(std::string_view jsonText, std::string
         {
             const auto& l = j["load_test"];
             c.loadTest.tickAvgMs = l.value("tick_avg_ms", c.loadTest.tickAvgMs);
+            c.loadTest.tickMaxMs = l.value("tick_max_ms", c.loadTest.tickMaxMs);
             c.loadTest.tickP99Ms = l.value("tick_p99_ms", c.loadTest.tickP99Ms);
             c.loadTest.downKBps = l.value("down_kbps", c.loadTest.downKBps);
             c.loadTest.upKBps = l.value("up_kbps", c.loadTest.upKBps);

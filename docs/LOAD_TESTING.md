@@ -189,6 +189,7 @@ reported as informational in `loadtest_stage2_streamfull.txt`.
 |---|---|---|
 | server tick average | ≤ 10 ms | every tick after a 20 s warm-up (50 ms budget at 20 Hz) |
 | server tick p99 | ≤ 25 ms | same |
+| slowest tick | ≤ 250 ms | the whole run, the first tick and everyone joining included (Stage 17) |
 | downstream per player | ≤ 32 KB/s | average of per-second server wire bytes ÷ players, over the seconds after the warm-up with at least half the peak player count (so the seconds while the bots leave at the end don't count) |
 | upstream per player | ≤ 4 KB/s | same, received |
 | client p99 frame time | ≤ 16.7 ms | observer client with the crowd drawn (it must see ≥ 32 players, or the check fails) |
@@ -231,6 +232,20 @@ One row per second:
 - `hidden_players`: players hidden at the end of the second (Stage 14 milestone 12).
 - `world_bosses_up`, `world_boss_fighters`: world bosses up at the end of the second and the
   fighters they count for scaling (Stage 15 milestone 13).
+
+**Slow ticks and frames name themselves** (Stage 17, `bq/core/FrameWatch`). The server logs a pass of
+its loop over 150 ms, and the client a frame over 250 ms, with what the time went on, longest first:
+
+```
+[server] slow tick: 3607 ms (social_economy 3607)
+[perf] slow frame: 723 ms (ui: world map 712, avatars 6, render 3)
+```
+
+- A section's time leaves out the sections inside it. `BQ_FRAME_SECTION("name")` adds one.
+- A pass that goes on for 2 s (the client's: 1 s) is logged while it lasts, with where it is stuck.
+- The server's line also covers the network and logins between ticks, which the tick times don't.
+- `a player joins` over a second is a debug spawn point: its height needs the roads around it planned.
+  The load test's bots use them. Players who start in a town or come back don't.
 
 The first ~10 s show the join burst: the initial chunk stream and spawns.
 
