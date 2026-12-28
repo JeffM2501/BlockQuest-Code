@@ -107,7 +107,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 9 | Log files and crash reports, game and server | done |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | done |
 | 11 | Versions and updates: `/client/latest`, the notice, the server list | done |
-| 12 | A real server on the internet, with real sign-ins (needs the project owner) | planned |
+| 12 | A real server on the internet, with real sign-ins (needs the project owner) | in progress: the guide and scripts are ready; the machine and the name (`odyssey.hopto.org`) are there; the providers' apps are missing |
 | 13 | Play test and wrap-up (`STAGE_17_PLAYTEST.md`): the first hour on a clean Windows machine, by people new to the game | planned |
 
 Each milestone ends with its tests passing, the docs updated, the Editor self-test and the full
@@ -394,6 +394,20 @@ server's tick changed.
 **12. A real server.** The owner provides the machine, the domain and the providers' accounts, and types
 the secrets; `SERVER_OPERATIONS.md` is followed to the letter and corrected where it's wrong. Also tried:
 a backup restored, an update with an announced shutdown, and a day of running.
+
+Before the machine was touched, the guide's steps were tried here. What was wrong, and is fixed:
+
+- **The copy step** sent the PC's own `master.db` to the server and left out `.env.example`, without which the
+  setup script stopped halfway. A `git archive` is copied now.
+- **The setup script assumed an empty machine.** It let SSH in on port 22 only and replaced any Caddyfile. It looks
+  first now, and stops before changing anything that something else uses.
+- **An update left the server down.** It was started again while still counting down to its shutdown.
+- **The package had no console,** which the update needs: `bq-game.socket` is in it now, and `bq-backup.sh`.
+- **The server's identity key** could be read by every user of the machine, but for its folder's rights.
+
+Checked on Ubuntu 24.04 (WSL): the packaged server as a service with its console, shutdown, a backup made while it ran
+and restored; and the setup script with stand-ins for installing and the firewall. Not tried yet: everything on
+the real machine, HTTPS and the providers.
 
 **13. Play test.** Three to five people who don't know the game, watched or recorded, with nobody
 helping. What stops them is fixed here, or written down for the next stage.

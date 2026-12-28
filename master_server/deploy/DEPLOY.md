@@ -5,8 +5,8 @@ Game servers, backups, updates and what to watch: `code/docs/SERVER_OPERATIONS.m
 This folder contains everything needed to deploy `master_server/` to a fresh **Ubuntu 24.04 LTS** VPS with automatic HTTPS (**Caddy**) and auto-restart (**`systemd`**).
 
 ## 1. Domain & DNS
-1. Rent a small Ubuntu 24.04 VPS (1–2 GB RAM is plenty, ~\$5–\$6/mo).
-2. Add a DNS **A record** pointing your subdomain (e.g. `auth.yourdomain.com`) to the VPS's public IPv4 address.
+1. An Ubuntu 24.04 machine with a public IPv4 address. It can run the game server too.
+2. Add a DNS **A record** for `auth.yourdomain.com` with that address (and one for `play.yourdomain.com` if a game server runs there too). `nslookup auth.yourdomain.com` must show it before step 3: Caddy gets the certificate through it. One name can serve both: the Master Server uses TCP and the game UDP.
 
 ## 2. Create OAuth Apps
 - **Google** (Google Cloud Console → APIs & Services → Credentials → Create OAuth 2.0 Client ID → Web application):
@@ -20,19 +20,28 @@ This folder contains everything needed to deploy `master_server/` to a fresh **U
 Keep the **Client ID** and **Client Secret** for Step 4.
 
 ## 3. Copy Files to the VPS & Run Setup
-From your PC (PowerShell), copy `code/master_server` to `/opt/bq-master`:
+From your PC (PowerShell), in the folder that holds `code`:
 
 ```powershell
-ssh root@YOUR_VPS_IP "mkdir -p /opt/bq-master"
-scp -r code\master_server\* root@YOUR_VPS_IP:/opt/bq-master/
+git -C code -c core.autocrlf=false archive -o ..\bq-master.tar HEAD:master_server
+scp bq-master.tar root@YOUR_VPS_IP:/tmp/
+ssh root@YOUR_VPS_IP "mkdir -p /opt/bq-master && tar -xf /tmp/bq-master.tar -C /opt/bq-master"
 ```
 
-Then SSH into the VPS and run the setup script with your real domain:
+The archive holds the committed files only, so your own `master.db` and `.env` can't get onto the server.
+If you log in as a user other than `root`, put `sudo` before `mkdir` and `tar`.
+
+Then run the setup script on the server, with your real domain:
 
 ```bash
-ssh root@YOUR_VPS_IP
-sudo bash /opt/bq-master/deploy/setup_vps.sh auth.yourdomain.com
+sudo bash /opt/bq-master/deploy/setup_vps.sh auth.yourdomain.com --game-server
 ```
+
+- `--game-server` also opens UDP 27015. Leave it out if no game server runs on this machine.
+- It looks first, and stops without changing anything if ports 80, 443 or 8080 are taken, if Caddy already
+  serves another site, or if turning the firewall on would cut off something that runs there. It says what to do.
+- SSH stays open on the port it really uses.
+- A firewall at your hosting provider is separate: open 80/tcp, 443/tcp and 27015/udp there too.
 
 ## 4. Add Your OAuth Secrets
 ```bash
@@ -44,11 +53,8 @@ Fill in `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GITHUB_CLIENT_ID`, `GITHUB_
 sudo systemctl restart bq-master
 ```
 
-## 5. Issue Your First Game Server Key
-```bash
-sudo -u bqmaster /opt/bq-master/venv/bin/python /opt/bq-master/manage_servers.py add --id srv_main --label "Official Server"
-```
-Save the printed `BQ_SERVER_SECRET=...` — only its SHA-256 hash is stored.
+## 5. Approve Your Game Server
+Shown in `code/docs/SERVER_OPERATIONS.md`, section 3: one command makes the key and puts it where the game server reads it.
 
 ## 6. Smoke Test
 From your PC:
@@ -58,8 +64,5 @@ curl https://auth.yourdomain.com/auth/providers
 curl https://auth.yourdomain.com/servers
 ```
 
-## 7. Daily SQLite Backup (Optional)
-Run `sudo crontab -e` and add:
-```cron
-0 4 * * * sqlite3 /opt/bq-master/master.db ".backup /opt/bq-master/backup_$(date +\%Y\%m\%d).db"
-```
+## 7. Backups
+`code/docs/SERVER_OPERATIONS.md`, section 5: one script for the Master Server and the game world.

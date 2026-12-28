@@ -56,7 +56,7 @@ BlockQuest-0.17.0/
   README.txt, LICENSES.txt
 ```
 
-The server's has `Server.exe` (or `Server` and an example `bq-game.service`) and no `SDL3.dll`.
+The server's has `Server.exe` (or `Server` with `bq-game.service`, `bq-game.socket` and `bq-backup.sh`) and no `SDL3.dll`.
 
 `bq.config.json` is what makes it a package ([VFS_AND_ASSETS.md](VFS_AND_ASSETS.md#root-resolution-pathconfig)):
 

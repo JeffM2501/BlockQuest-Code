@@ -1,0 +1,10 @@
+# The console of the bq-game service: copy to /etc/systemd/system/bq-game.socket beside bq-game.service.
+#   echo "players" | sudo tee /run/bq-game.console      the answer is in: journalctl -u bq-game
+[Unit]
+Description=BlockQuest game server console
+
+[Socket]
+ListenFIFO=/run/bq-game.console
+SocketMode=0600
+RemoveOnStop=true
+Service=bq-game.service

@@ -1,5 +1,6 @@
 # BlockQuest as a systemd service: copy to /etc/systemd/system/bq-game.service and change the
-# three names in ExecStart. Step by step: docs/SERVER_OPERATIONS.md in the source code.
+# names in ExecStart. bq-game.socket goes beside it: it's the console. Step by step:
+# docs/SERVER_OPERATIONS.md in the source code.
 [Unit]
 Description=BlockQuest game server
 After=network-online.target
@@ -8,6 +9,11 @@ Wants=network-online.target
 [Service]
 User=blockquest
 EnvironmentFile=/etc/blockquest.env
+Sockets=bq-game.socket
+StandardInput=socket
+StandardOutput=journal
+StandardError=journal
+UMask=0077
 WorkingDirectory=/var/lib/blockquest
 ExecStart=/opt/blockquest/Server --master-url https://auth.yourdomain.com --public-host play.yourdomain.com --port 27015 --name "BlockQuest" --region US-West --cache /var/lib/blockquest --data-dir /var/lib/blockquest/world
 Restart=on-failure
