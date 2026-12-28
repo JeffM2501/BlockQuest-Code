@@ -1,5 +1,6 @@
 #include <doctest.h>
 
+#include "bq/core/VersionNumber.h"
 #include "bq/net/HttpClient.h"
 #include "bq/net/MasterClient.h"
 
@@ -307,4 +308,130 @@ TEST_CASE("MasterClient: registering sends the server's identity key")
     std::lock_guard<std::mutex> lock(mu);
     REQUIRE_FALSE(registerBody.empty());
     CHECK(json::parse(registerBody).value("public_key", "") == std::string(64, 'b'));
+}
+
+TEST_CASE("Updates: version numbers are read and compared as numbers")
+{
+    // Stage 17 milestone 11.
+    CHECK(parseVersion("0.17.0") == VersionNumber{0, 17, 0});
+    for (const char* bad : {"", "1", "1.2", "1.2.", "1.2.3.4", "1.2.3 ", " 1.2.3", "v1.2.3", "1.-2.3", "1..3", "1.2.3-beta", "1.2.99999999999"})
+    {
+        CAPTURE(bad);
+        CHECK_FALSE(parseVersion(bad));
+        CHECK_FALSE(laterVersion(bad, "0.0.1"));
+        CHECK_FALSE(laterVersion("9.9.9", bad));
+    }
+    CHECK(laterVersion("0.18.0", "0.17.9"));
+    CHECK(laterVersion("0.17.10", "0.17.9")); // not as texts
+    CHECK(laterVersion("1.0.0", "0.99.99"));
+    CHECK_FALSE(laterVersion("0.17.0", "0.17.0"));
+    CHECK_FALSE(laterVersion("0.16.9", "0.17.0"));
+}
+
+TEST_CASE("Updates: the newest version from the Master Server, and nothing from a bad answer")
+{
+    HttpResponse answer;
+    std::string asked;
+    auto fakeHttp = [&](const HttpRequest& req) -> HttpResponse
+    {
+        asked = req.method + " " + req.url;
+        return answer;
+    };
+    const auto say = [&](const json& j)
+    {
+        answer = {};
+        answer.transportOk = true;
+        answer.statusCode = 200;
+        answer.body = j.dump();
+        return fetchLatestRelease("http://m.test/", fakeHttp);
+    };
+    const auto r = say({{"version", "0.18.0"}, {"page", "https://example.com/v0.18.0"}, {"notes", "Boats."}, {"publishedAt", 1}});
+    REQUIRE(r);
+    CHECK(asked == "GET http://m.test/client/latest");
+    CHECK(r->version == "0.18.0");
+    CHECK(r->page == "https://example.com/v0.18.0");
+    CHECK(r->notes == "Boats.");
+
+    // A click opens the page: only web pages, never a file or a program.
+    for (const char* page : {"", "http://example.com", "file:///C:/Windows/System32/calc.exe", "C:\\Windows\\System32\\calc.exe", "https://example.com/a b", "https://example.com/\"x"})
+    {
+        CAPTURE(page);
+        CHECK_FALSE(say({{"version", "0.18.0"}, {"page", page}}));
+    }
+    CHECK_FALSE(say({{"version", "soon"}, {"page", "https://example.com"}}));
+    CHECK_FALSE(say({{"version", 18}, {"page", "https://example.com"}}));
+    CHECK_FALSE(say(json::array()));
+
+    // Far too long notes are cut between letters, not through one.
+    std::string notes = "x";
+    for (int i = 0; i < 2000; ++i) notes += "\xC3\xA9";
+    const auto cut = say({{"version", "0.18.0"}, {"page", "https://example.com"}, {"notes", notes}});
+    REQUIRE(cut);
+    CHECK(cut->notes.size() == 2399);
+
+    answer = {}; // no answer at all
+    answer.error = "timed out";
+    CHECK_FALSE(fetchLatestRelease("http://m.test", fakeHttp));
+    answer.transportOk = true;
+    answer.statusCode = 404; // nothing published, or an older Master Server
+    CHECK_FALSE(fetchLatestRelease("http://m.test", fakeHttp));
+    answer.statusCode = 200;
+    answer.body = "<html>";
+    CHECK_FALSE(fetchLatestRelease("http://m.test", fakeHttp));
+}
+
+TEST_CASE("Updates: a server says what it runs, and the list tells who can't join it")
+{
+    std::mutex mu;
+    json registered;
+    auto fakeHttp = [&](const HttpRequest& req) -> HttpResponse
+    {
+        HttpResponse res;
+        res.transportOk = true;
+        res.statusCode = 200;
+        res.body = "{}";
+        if (req.url.ends_with("/servers/register"))
+        {
+            std::lock_guard<std::mutex> lock(mu);
+            registered = json::parse(req.body);
+            res.body = R"({"ok":true,"serverId":"srv_v","maxCharacters":4})";
+        }
+        else if (req.method == "GET")
+            res.body = R"({"servers":[
+                {"id":"same","version":"0.17.0","protocol":38,"contentHash":"00ab00cd00ef0011"},
+                {"id":"protocol","version":"0.18.0","protocol":39,"contentHash":"00ab00cd00ef0011"},
+                {"id":"content","version":"0.17.0","protocol":38,"contentHash":"00ab00cd00ef0012"},
+                {"id":"old"},
+                {"id":"odd","version":"<b>","protocol":-1,"contentHash":"12xy"}]})";
+        return res;
+    };
+    MasterServerConfig cfg;
+    cfg.url = "http://m.test";
+    cfg.serverSecret = "s";
+    cfg.version = "0.17.0";
+    cfg.protocolVersion = 38;
+    cfg.contentHash = 0x00ab00cd00ef0011ull;
+    cfg.heartbeatSeconds = 300.0;
+    {
+        MasterClient client(cfg, fakeHttp);
+        client.start(1);
+        for (int i = 0; i < 200 && client.serverId().empty(); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        client.shutdown();
+    }
+    CHECK(registered.value("version", "") == "0.17.0");
+    CHECK(registered.value("protocol", 0) == 38);
+    CHECK(registered.value("content_hash", "") == "00ab00cd00ef0011"); // all 16 digits
+
+    const auto list = fetchMasterServers("http://m.test", fakeHttp);
+    REQUIRE(list.ok);
+    REQUIRE(list.servers.size() == 5);
+    const auto other = [&](size_t i)
+    { return runsOtherVersion(list.servers[i], cfg.protocolVersion, cfg.contentHash); };
+    CHECK_FALSE(other(0));
+    CHECK(other(1));
+    CHECK(list.servers[1].version == "0.18.0");
+    CHECK(other(2));
+    CHECK_FALSE(other(3)); // it doesn't say: it can be tried
+    CHECK_FALSE(other(4));
+    CHECK(list.servers[4].version.empty());
 }

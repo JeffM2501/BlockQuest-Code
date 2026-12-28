@@ -414,7 +414,11 @@ private:
     void updateArtificerUi();
     // Startup menus (ui/StartupUi.cpp): Login -> Server Select -> Character Select.
     void initStartupState();
-    void refreshServerList();
+    void refreshServerList(bool wait = false); // asks the Master Server; `wait`: until it has answered
+    void takeServerList(const net::MasterServerListResult& list);
+    void loadLocalServers();
+    void askProviders();
+    void pumpMasterAnswers(); // Stage 17 milestone 11: what the Master Server has answered since
     void submitStartupLogin();
     // Stage 16 milestone 5: sign in with a provider in the browser, polled from the frame loop.
     void startBrowserLogin(const std::string& provider);

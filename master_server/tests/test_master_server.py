@@ -2,14 +2,20 @@
 
 from __future__ import annotations
 
+import io
+import json
+import sqlite3
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+import pytest
 from fastapi.testclient import TestClient
 
+import manage_release
 from config import Settings
 from db import Database, now_unix
 from main import create_app
+from release_info import check_release
 
 
 def make_test_client(tmp_path: Path, allow_dev_login: bool = True) -> tuple[TestClient, Database]:
@@ -255,3 +261,89 @@ def test_validate_says_why_a_token_is_refused(tmp_path: Path) -> None:
         "valid": False,
         "reason": "expired",
     }
+
+
+def test_servers_list_what_they_run(tmp_path: Path) -> None:
+    """Stage 17 milestone 11: games tell a server of another version from the list."""
+    client, db = make_test_client(tmp_path)
+    headers = {"Authorization": f"Bearer {db.add_server_key('srv_1', 'Server 1')}"}
+    body = {"name": "Realm", "host": "127.0.0.1", "port": 27015}
+
+    # A server from before says nothing.
+    assert client.post("/servers/register", headers=headers, json=body).status_code == 200
+    listed = client.get("/servers").json()["servers"][0]
+    assert (listed["version"], listed["protocol"], listed["contentHash"]) == ("", 0, "")
+
+    # Updated and registered again.
+    body |= {"version": "0.17.0", "protocol": 38, "content_hash": "00ab00cd00ef0011"}
+    assert client.post("/servers/register", headers=headers, json=body).status_code == 200
+    listed = client.get("/servers").json()["servers"][0]
+    assert (listed["version"], listed["protocol"], listed["contentHash"]) == ("0.17.0", 38, "00ab00cd00ef0011")
+
+    for bad in ({"version": "<b>"}, {"protocol": -1}, {"content_hash": "xyz"}):
+        assert client.post("/servers/register", headers=headers, json=body | bad).status_code == 422
+
+
+def test_a_database_from_before_gains_the_new_columns(tmp_path: Path) -> None:
+    path = str(tmp_path / "old.db")
+    with sqlite3.connect(path) as conn:
+        conn.execute(
+            "CREATE TABLE servers (server_id TEXT PRIMARY KEY, name TEXT NOT NULL, host TEXT NOT NULL, port INTEGER NOT NULL,"
+            " region TEXT NOT NULL, max_players INTEGER NOT NULL, online_players INTEGER NOT NULL,"
+            " max_characters INTEGER NOT NULL, last_heartbeat INTEGER NOT NULL)"
+        )
+        conn.execute("INSERT INTO servers VALUES ('srv_1', 'Old', 'h', 1, 'EU', 8, 0, 4, ?)", (now_unix(),))
+    conn.close()
+    db = Database(path)
+    db.add_server_key("srv_1", "Server 1")
+    listed = db.list_live_servers(90)[0]
+    assert (listed["name"], listed["publicKey"], listed["version"], listed["protocol"]) == ("Old", "", "", 0)
+
+
+def test_publishing_a_version(tmp_path: Path, monkeypatch, capsys) -> None:
+    client, _ = make_test_client(tmp_path)
+    monkeypatch.setenv("DB_PATH", str(tmp_path / "test_master.db"))
+    assert client.get("/client/latest").status_code == 404
+
+    file = tmp_path / "latest.json"
+    release = {"version": "0.18.0", "page": "https://example.com/v0.18.0", "notes": "Boats.\r\nCaf\u00e9s.\r\n"}
+    file.write_text(json.dumps(release, ensure_ascii=False), encoding="utf-8-sig")  # Windows editors add the mark
+    assert manage_release.main(["publish", str(file)]) == 0
+    latest = client.get("/client/latest").json()
+    assert (latest["version"], latest["page"], latest["notes"]) == ("0.18.0", "https://example.com/v0.18.0", "Boats.\nCaf\u00e9s.")
+
+    # From standard input, and an older one again.
+    pipe = io.TextIOWrapper(io.BytesIO(json.dumps(release | {"version": "0.17.0"}).encode()))
+    monkeypatch.setattr("sys.stdin", pipe)
+    assert manage_release.main(["publish", "-"]) == 0
+    assert client.get("/client/latest").json()["version"] == "0.17.0"
+
+    # Nothing wrong gets out.
+    file.write_text("{", encoding="utf-8")
+    assert manage_release.main(["publish", str(file)]) == 1
+    assert manage_release.main(["publish", str(tmp_path / "missing.json")]) == 1
+    assert client.get("/client/latest").json()["version"] == "0.17.0"
+    assert "Nothing published" in capsys.readouterr().err
+
+    assert manage_release.main(["withdraw"]) == 0
+    assert client.get("/client/latest").status_code == 404
+
+
+@pytest.mark.parametrize(
+    "bad",
+    [
+        {"version": "0.18"},
+        {"version": "v0.18.0"},
+        {"version": 18},
+        {"page": ""},
+        {"page": "http://example.com"},
+        {"page": "file:///C:/x.exe"},
+        {"page": "https://example.com/a b"},
+        {"notes": "x" * 601},
+    ],
+)
+def test_a_wrong_release_is_refused(bad: dict) -> None:
+    good = {"version": "0.18.0", "page": "https://example.com", "notes": ""}
+    assert check_release(good) == ("0.18.0", "https://example.com", "")
+    with pytest.raises(ValueError):
+        check_release(good | bad)

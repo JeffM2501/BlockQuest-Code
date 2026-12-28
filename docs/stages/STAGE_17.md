@@ -106,7 +106,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | done |
 | 9 | Log files and crash reports, game and server | done |
 | 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | done |
-| 11 | Versions and updates: `/client/latest`, the notice, the server list | planned |
+| 11 | Versions and updates: `/client/latest`, the notice, the server list | done |
 | 12 | A real server on the internet, with real sign-ins (needs the project owner) | planned |
 | 13 | Play test and wrap-up (`STAGE_17_PLAYTEST.md`): the first hour on a clean Windows machine, by people new to the game | planned |
 
@@ -367,6 +367,29 @@ Server's address.
 
 **11. Updates.** `package.ps1` writes what the Master Server serves; publishing a version is one command
 there. The Master Server not answering never stops a player from trying to connect.
+
+Built as planned ([UPDATES.md](../UPDATES.md)). What was decided or found on the way:
+
+- **What makes a server "of another version"** is what the server itself checks: the protocol and the content
+  hash. The version number is only shown. Servers from before say neither, and can be tried.
+- **Publishing** is `manage_release.py publish latest.json`, or one command from the PC over ssh. It can be
+  taken back.
+- **Every version needs its notes,** `packaging/notes/VERSION.txt`; the docs check and the package fail
+  without them.
+- **The download page's address is still empty** in `packaging/release.json`: the repository for releases
+  doesn't exist yet. Until it's set no `latest.json` is made, so no game hears of a new version.
+- **The start waits for nothing now.** It asks the Master Server in the background; before, an unreachable one
+  cost 8 s. Signing out still waits for its answer.
+- **Only web pages (`https://`) can be behind the notice's button,** checked on both sides.
+- **The list keeps what was picked** when it's refreshed, and a failed list says so; another text used to replace
+  that message at once.
+- **A refused game is told the server's version** in the message, also on servers that aren't in a list.
+
+Checked: `package.ps1 -Linux` from start to end, which runs all 641 cases on Windows and on Linux and the Editor
+self-test; the Master Server's 19 tests; and in the running Dev game against a local Master Server: the notice,
+**Later**, a server of another version, joining one of the same, and a Master Server that doesn't answer. Not
+tried: the button that opens the page, publishing over ssh (milestone 12), and the load test, as nothing in the
+server's tick changed.
 
 **12. A real server.** The owner provides the machine, the domain and the providers' accounts, and types
 the secrets; `SERVER_OPERATIONS.md` is followed to the letter and corrected where it's wrong. Also tried:

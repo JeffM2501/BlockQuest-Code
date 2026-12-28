@@ -2,6 +2,7 @@
 
 #include "bq/core/Clock.h"
 #include "bq/core/Log.h"
+#include "bq/core/Version.h"
 
 #include <enet/enet.h>
 
@@ -177,7 +178,7 @@ void ServerHost::handleKeyExchange(ENetPeer* peer, std::span<const u8> data)
     if (auto v = peekHelloVersion(data); v && *v != m_config.protocolVersion)
     {
         reject(peer, DisconnectReason::VersionMismatch,
-            std::format("server protocol v{}, client v{}", m_config.protocolVersion, *v));
+            std::format("this server runs BlockQuest {} with protocol v{}, your game has v{}", BQ_VERSION, m_config.protocolVersion, *v));
         return;
     }
     const auto kx = decodeClientKeyExchange(data);
@@ -241,7 +242,7 @@ void ServerHost::handleReceive(ENetPeer* peer, std::span<const u8> raw, u8 chann
         }
         if (m_config.contentHash != 0 && hello->contentHash != m_config.contentHash)
         {
-            reject(peer, DisconnectReason::ContentMismatch, "client assets differ from server assets");
+            reject(peer, DisconnectReason::ContentMismatch, std::format("this server runs BlockQuest {} with other content than your game", BQ_VERSION));
             return;
         }
         if (activeClientCount() + heldClientCount() >= m_config.maxPlayers)

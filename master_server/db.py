@@ -78,7 +78,19 @@ CREATE TABLE IF NOT EXISTS servers (
     online_players INTEGER NOT NULL DEFAULT 0,
     max_characters INTEGER NOT NULL DEFAULT 4,
     last_heartbeat INTEGER NOT NULL,
-    public_key     TEXT NOT NULL DEFAULT ''
+    public_key     TEXT NOT NULL DEFAULT '',
+    version        TEXT NOT NULL DEFAULT '',
+    protocol       INTEGER NOT NULL DEFAULT 0,
+    content_hash   TEXT NOT NULL DEFAULT ''
+);
+
+-- The newest version of the game (manage_release.py): one row, or none before the first.
+CREATE TABLE IF NOT EXISTS client_release (
+    id           INTEGER PRIMARY KEY CHECK (id = 1),
+    version      TEXT NOT NULL,
+    page         TEXT NOT NULL,
+    notes        TEXT NOT NULL DEFAULT '',
+    published_at INTEGER NOT NULL
 );
 """
 
@@ -115,10 +127,16 @@ class Database:
     def init_schema(self) -> None:
         with self.connect() as conn:
             conn.executescript(SCHEMA_SQL)
-            # Older files: the servers' identity keys (Stage 16 milestone 5).
+            # Older files: the servers' identity keys (Stage 16 milestone 5) and versions (Stage 17 milestone 11).
             columns = {r["name"] for r in conn.execute("PRAGMA table_info(servers)").fetchall()}
             if "public_key" not in columns:
                 conn.execute("ALTER TABLE servers ADD COLUMN public_key TEXT NOT NULL DEFAULT ''")
+            if "version" not in columns:
+                conn.execute("ALTER TABLE servers ADD COLUMN version TEXT NOT NULL DEFAULT ''")
+            if "protocol" not in columns:
+                conn.execute("ALTER TABLE servers ADD COLUMN protocol INTEGER NOT NULL DEFAULT 0")
+            if "content_hash" not in columns:
+                conn.execute("ALTER TABLE servers ADD COLUMN content_hash TEXT NOT NULL DEFAULT ''")
 
     # ---- Players & OAuth Identities ----
 
@@ -395,6 +413,31 @@ class Database:
                 return None
             return str(row["server_id"])
 
+    # ---- The newest version of the game (Stage 17 milestone 11) ----
+
+    def publish_release(self, version: str, page: str, notes: str) -> None:
+        with self.connect() as conn:
+            conn.execute(
+                "INSERT OR REPLACE INTO client_release (id, version, page, notes, published_at) VALUES (1, ?, ?, ?, ?)",
+                (version, page, notes, now_unix()),
+            )
+
+    def withdraw_release(self) -> bool:
+        with self.connect() as conn:
+            return conn.execute("DELETE FROM client_release").rowcount > 0
+
+    def latest_release(self) -> dict[str, Any] | None:
+        with self.connect() as conn:
+            row = conn.execute("SELECT version, page, notes, published_at FROM client_release").fetchone()
+            if not row:
+                return None
+            return {
+                "version": row["version"],
+                "page": row["page"],
+                "notes": row["notes"],
+                "publishedAt": row["published_at"],
+            }
+
     # ---- Live Game Servers ----
 
     def upsert_server(
@@ -408,6 +451,9 @@ class Database:
         online_players: int,
         max_characters: int,
         public_key: str = "",
+        version: str = "",
+        protocol: int = 0,
+        content_hash: str = "",
     ) -> None:
         ts = now_unix()
         with self.connect() as conn:
@@ -415,9 +461,10 @@ class Database:
                 """
                 INSERT INTO servers (
                     server_id, name, host, port, region,
-                    max_players, online_players, max_characters, last_heartbeat, public_key
+                    max_players, online_players, max_characters, last_heartbeat, public_key,
+                    version, protocol, content_hash
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 ON CONFLICT(server_id) DO UPDATE SET
                     name = excluded.name,
                     host = excluded.host,
@@ -427,7 +474,10 @@ class Database:
                     online_players = excluded.online_players,
                     max_characters = excluded.max_characters,
                     last_heartbeat = excluded.last_heartbeat,
-                    public_key = excluded.public_key
+                    public_key = excluded.public_key,
+                    version = excluded.version,
+                    protocol = excluded.protocol,
+                    content_hash = excluded.content_hash
                 """,
                 (
                     server_id,
@@ -440,6 +490,9 @@ class Database:
                     max_characters,
                     ts,
                     public_key,
+                    version,
+                    protocol,
+                    content_hash,
                 ),
             )
 
@@ -468,7 +521,7 @@ class Database:
                 """
                 SELECT s.server_id, s.name, s.host, s.port, s.region,
                        s.max_players, s.online_players, s.max_characters, s.last_heartbeat,
-                       s.public_key
+                       s.public_key, s.version, s.protocol, s.content_hash
                 FROM servers s
                 JOIN server_keys k ON k.server_id = s.server_id
                 WHERE k.revoked = 0 AND s.last_heartbeat >= ?
@@ -487,6 +540,9 @@ class Database:
                     "maxPlayers": r["max_players"],
                     "maxCharacters": r["max_characters"],
                     "publicKey": r["public_key"],
+                    "version": r["version"],
+                    "protocol": r["protocol"],
+                    "contentHash": r["content_hash"],
                     "status": "Online",
                 }
                 for r in rows

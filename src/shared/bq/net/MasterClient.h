@@ -9,6 +9,7 @@
 #include <deque>
 #include <functional>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -28,6 +29,10 @@ struct MasterServerConfig
     u32 maxCharacters = 4;         // configurable character slots per player on this server
     std::string publicKey;         // Stage 16: the identity key's 64 hex digits, listed for clients
     double heartbeatSeconds = 30.0;
+    // Stage 17 milestone 11: what a game must have in common with this server to join it.
+    std::string version;           // BQ_VERSION, to name it to players
+    u32 protocolVersion = 0;
+    u64 contentHash = 0;
 };
 
 struct TokenValidationResult
@@ -111,7 +116,15 @@ struct RemoteServerInfo
     u32 maxCharacters = 4;
     std::string status = "Online";
     std::string publicKey; // Stage 16: its identity key (64 hex digits; "" = not listed)
+    // Stage 17 milestone 11. An older server lists none of them.
+    std::string version;     // "0.17.0"
+    u32 protocolVersion = 0; // 0 = not listed
+    u64 contentHash = 0;     // 0 = not listed
 };
+
+// Whether a listed server would refuse a game with this protocol and content (docs/UPDATES.md).
+// One that doesn't say is given the benefit of the doubt.
+bool runsOtherVersion(const RemoteServerInfo& server, u32 protocolVersion, u64 contentHash);
 
 struct MasterLoginResult
 {
@@ -135,6 +148,17 @@ std::vector<std::string> fetchAuthProviders(std::string_view masterUrl, MasterCl
 
 // Calls GET /servers on the Master Server.
 MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClient::HttpFn http = httpRequest);
+
+// Stage 17 milestone 11: the newest version of the game (GET /client/latest).
+struct ClientRelease
+{
+    std::string version; // "0.18.0"
+    std::string page;    // where to get it: always https://
+    std::string notes;   // what's new, for the player to read; may be empty
+};
+// Nothing when the Master Server can't be reached, knows of no version, or answers something odd:
+// none of that may keep anyone from playing.
+std::optional<ClientRelease> fetchLatestRelease(std::string_view masterUrl, MasterClient::HttpFn http = httpRequest);
 
 // Calls POST /auth/dev/login (only succeeds when Master Server has ALLOW_DEV_LOGIN=true).
 MasterLoginResult masterDevLogin(

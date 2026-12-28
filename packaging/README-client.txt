@@ -19,6 +19,7 @@ YOUR FILES
   "identity" folder: it is what signs you in.
 
 A NEW VERSION
+  The game tells you when one is out, and opens the page to download it from.
   Delete the old folder and extract the new zip. Your files stay where they are.
 
 TO REMOVE IT

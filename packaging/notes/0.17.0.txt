@@ -1,0 +1,1 @@
+The first version for players: one download, settings and keys you can change, and a first hour of quests that shows you the way.

@@ -146,6 +146,8 @@ players by their Master Server account instead of key files.
   `GET /servers`). The client refuses a listed server whose key isn't the listed one
   (`UntrustedServer`), before it sends the token; a server the directory lists without a key falls
   back to the known-servers check (ADR-0031).
+- **Asked in the background** (Stage 17): the start screens never wait for the Master Server
+  ([UPDATES.md](UPDATES.md)).
 - **Dev options:** `--sign-in PROVIDER` starts signing in at launch; `--no-browser` writes the sign-in
   page's address to the log instead of opening it, so a test can finish it with an HTTP request.
 

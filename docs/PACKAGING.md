@@ -8,6 +8,7 @@ What people download, and how it is made (Stage 17 milestone 10).
 | `BlockQuest-Server-0.17.0-windows.zip` | running a server on Windows |
 | `BlockQuest-Server-0.17.0-linux.tar.gz` | running a server on Ubuntu 24.04 or newer (glibc 2.39). Not a zip, so that `Server` stays executable, and since Ubuntu's servers come without `unzip` |
 | `SHA256SUMS.txt` | checking a download |
+| `latest.json` | the Master Server: what older games are told ([UPDATES.md](UPDATES.md#publishing-a-version)). Only once `packaging/release.json` has a `page` |
 | `symbols (keep, do not publish)/` | **you, not players:** each program with its `.pdb`, to read crash reports with, and `build.txt` with the commits |
 
 ## Making them
@@ -21,7 +22,7 @@ the symbols alone. **Back it up:** a crash report from a player can't be read wi
 
 What the script does, stopping at the first thing wrong:
 
-1. Checks that every library and font has its licence.
+1. Checks that the version has its notes for players, and every library and font its licence.
 2. Builds Release and packs the assets.
 3. Runs every test, the Editor self-test and the docs check on the Dev build (`-SkipTests` leaves them out).
 4. Puts the folders together, and checks that each program finds every DLL it needs there or in Windows,
@@ -38,8 +39,9 @@ What the script does, stopping at the first thing wrong:
 
 It warns when a repository has uncommitted changes, and `build.txt` says so too.
 
-**Before a release:** raise the version in `src/shared/bq/core/Version.h` (the only place it is written) and
-set `master` in `packaging/release.json`. The game and the servers must come from the same release: another
+**Before a release:** raise the version in `src/shared/bq/core/Version.h` (the only place it is written), write
+its notes, and set `master` and `page` in `packaging/release.json`
+([all the steps](UPDATES.md#publishing-a-version)). The game and the servers must come from the same release: another
 protocol or other content is refused.
 
 ## What is inside

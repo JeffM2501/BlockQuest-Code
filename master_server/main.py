@@ -50,6 +50,11 @@ class RegisterServerRequest(BaseModel):
     # Stage 16 milestone 5: the server's identity key (X25519/Ed25519 public key, 64 hex digits),
     # listed so clients can check the server they reach is the one listed.
     public_key: str = Field(default="", pattern=r"^([0-9a-f]{64})?$")
+    # Stage 17 milestone 11: what a game must have in common with it, so that games of another
+    # version can tell from the list.
+    version: str = Field(default="", max_length=32, pattern=r"^[0-9A-Za-z.\-]*$")
+    protocol: int = Field(default=0, ge=0, le=1_000_000)
+    content_hash: str = Field(default="", pattern=r"^([0-9a-f]{16})?$")
 
 
 class HeartbeatRequest(BaseModel):
@@ -110,6 +115,15 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
     @app.get("/auth/providers")
     def auth_providers() -> dict[str, list[str]]:
         return {"providers": cfg.enabled_providers()}
+
+    # ---- The newest version of the game (Stage 17 milestone 11; manage_release.py sets it) ----
+
+    @app.get("/client/latest")
+    def client_latest() -> dict[str, object]:
+        release = database.latest_release()
+        if release is None:
+            raise HTTPException(status_code=404, detail="No version has been published")
+        return release
 
     # ---- Client Sign-in (login code + browser + polling; Stage 16 milestone 5) ----
     # The game asks for a login code, opens the browser at its URL, and polls with its poll key
@@ -238,6 +252,9 @@ def create_app(settings: Settings | None = None, db: Database | None = None) -> 
             online_players=body.online_players,
             max_characters=max_chars,
             public_key=body.public_key,
+            version=body.version,
+            protocol=body.protocol,
+            content_hash=body.content_hash,
         )
         return {"ok": True, "serverId": server_id, "maxCharacters": max_chars}
 

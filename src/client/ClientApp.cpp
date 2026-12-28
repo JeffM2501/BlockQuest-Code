@@ -258,10 +258,7 @@ bool ClientApp::init()
         else m_flow = AppFlow::Login;
         // Stage 16 milestone 5: still signed in from last time.
         if (m_flow == AppFlow::Login && !m_startup.sessionToken.empty())
-        {
-            refreshServerList();
             m_flow = AppFlow::ServerSelect;
-        }
         bindStartupUi();
         // --sign-in PROVIDER (Dev, tests): start signing in at once (with --no-browser the page's
         // address goes to the log instead of the browser).

@@ -102,6 +102,12 @@ def main():
                     bad += 1
     # Every vendored library and font needs its licence for the packages (docs/PACKAGING.md).
     sys.dont_write_bytecode = True
+    import latest  # the notes for players (docs/UPDATES.md)
+    try:
+        latest.latest()
+    except ValueError as e:
+        print(f"packaging: {e}")
+        bad += 1
     import licences
     for problem in licences.problems():
         print(problem)

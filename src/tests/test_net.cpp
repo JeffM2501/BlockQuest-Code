@@ -1,6 +1,7 @@
 #include <doctest.h>
 
 #include "bq/core/Clock.h"
+#include "bq/core/Version.h"
 #include "bq/net/ClientConnection.h"
 #include "bq/net/Protocol.h"
 #include "bq/net/ServerHost.h"
@@ -116,6 +117,7 @@ TEST_CASE("Loopback handshake and clean disconnect")
         { return client.state() == ConnectionState::Rejected; }));
         REQUIRE(client.rejection());
         CHECK(client.rejection()->reason == DisconnectReason::VersionMismatch);
+        CHECK(client.rejection()->message.find("BlockQuest " BQ_VERSION) != std::string::npos); // names what it needs
         CHECK(joined == 0);
     }
 

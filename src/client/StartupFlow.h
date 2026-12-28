@@ -58,6 +58,9 @@ struct ServerEntry
     std::string population = "—";
     int pingMs = -1; // -1 = not probed
     std::string publicKey; // Stage 16: the identity key the directory lists (64 hex digits; "" = none)
+    // Stage 17 milestone 11: a listed server that would refuse this game can't be picked.
+    std::string version;       // "0.17.0"; "" = not known
+    bool otherVersion = false;
 };
 
 struct CharacterSummary
@@ -97,6 +100,11 @@ struct StartupState
     };
     std::optional<BrowserLogin> browserLogin;
     std::future<net::MasterLoginPoll> loginPoll; // the poll in flight
+    // Stage 17 milestone 11: questions to the Master Server on their way. The screens never wait for them.
+    std::future<std::vector<std::string>> askedProviders;
+    std::future<std::optional<net::ClientRelease>> askedRelease;
+    std::future<net::MasterServerListResult> askedServers;
+    std::optional<net::ClientRelease> newRelease; // a later version than this one: the notice shows it
 
     // Server select
     std::vector<ServerEntry> servers;

@@ -209,7 +209,9 @@ Keep a week of copies off the machine. To restore, stop the service and put the 
 ## 6. Updates
 
 The game and the server must speak the same protocol version: a game that doesn't is refused
-with `VersionMismatch` and told to update. So update the servers and publish the game together.
+with `VersionMismatch`, and the server list marks the server so that it can't be picked. So update the
+servers and publish the game together, then tell the games
+([UPDATES.md](UPDATES.md#publishing-a-version)).
 
 **A game server from a release:**
 

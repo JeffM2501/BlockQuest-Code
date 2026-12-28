@@ -5,6 +5,7 @@
 #include "bq/core/FrameWatch.h"
 #include "bq/core/Log.h"
 #include "bq/core/Platform.h"
+#include "bq/core/Version.h"
 #include "bq/net/Crypto.h"
 #include "bq/worldgen/WorldPreview.h"
 
@@ -190,6 +191,9 @@ bool ServerApp::init()
             gc.host.identity = id;
         }
         mc.publicKey = net::crypto::keyToHex(gc.host.identity->publicKey);
+        mc.version = BQ_VERSION; // Stage 17 milestone 11: games of another version see it in the list
+        mc.protocolVersion = gc.host.protocolVersion;
+        mc.contentHash = gc.host.contentHash;
         mc.heartbeatSeconds = std::clamp(m_cli.getIntOr("heartbeat-seconds", 30), 5, 300);
 
         if (mc.serverSecret.empty())

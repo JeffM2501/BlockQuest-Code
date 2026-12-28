@@ -1,10 +1,12 @@
 #include "bq/net/MasterClient.h"
 
 #include "bq/core/Log.h"
+#include "bq/core/VersionNumber.h"
 
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <chrono>
 #include <format>
 
@@ -94,6 +96,9 @@ bool MasterClient::registerNow()
         {"online_players", m_onlinePlayers.load(std::memory_order_relaxed)},
         {"max_characters", m_cfg.maxCharacters},
         {"public_key", m_cfg.publicKey},
+        {"version", m_cfg.version},
+        {"protocol", m_cfg.protocolVersion},
+        {"content_hash", m_cfg.contentHash ? std::format("{:016x}", m_cfg.contentHash) : std::string()},
     };
     HttpRequest req;
     req.method = "POST";
@@ -320,6 +325,11 @@ MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClie
                 info.maxCharacters = static_cast<u32>(std::clamp(item.value("maxCharacters", 4), 1, 32));
                 info.status = item.value("status", "Online");
                 info.publicKey = item.value("publicKey", "");
+                if (std::string v = item.value("version", ""); parseVersion(v)) info.version = std::move(v);
+                info.protocolVersion = static_cast<u32>(std::max(0, item.value("protocol", 0)));
+                const std::string hash = item.value("contentHash", "");
+                const auto r = std::from_chars(hash.data(), hash.data() + hash.size(), info.contentHash, 16);
+                if (r.ec != std::errc{} || r.ptr != hash.data() + hash.size()) info.contentHash = 0;
                 out.servers.push_back(std::move(info));
             }
         }
@@ -330,6 +340,45 @@ MasterServerListResult fetchMasterServers(std::string_view masterUrl, MasterClie
         out.error = std::string("Invalid server list JSON: ") + e.what();
     }
     return out;
+}
+
+bool runsOtherVersion(const RemoteServerInfo& server, u32 protocolVersion, u64 contentHash)
+{
+    return (server.protocolVersion != 0 && server.protocolVersion != protocolVersion) || (server.contentHash != 0 && server.contentHash != contentHash);
+}
+
+std::optional<ClientRelease> fetchLatestRelease(std::string_view masterUrl, MasterClient::HttpFn http)
+{
+    if (!http) http = httpRequest;
+    HttpRequest req;
+    req.method = "GET";
+    req.url = trimTrailingSlash(std::string(masterUrl)) + "/client/latest";
+    const HttpResponse res = http(req);
+    if (!res.is2xx()) return std::nullopt;
+    try
+    {
+        const json j = json::parse(res.body);
+        ClientRelease out;
+        out.version = j.value("version", "");
+        out.page = j.value("page", "");
+        out.notes = j.value("notes", "");
+        // The page is opened with a click: nothing but a web page may ever be behind it.
+        if (!parseVersion(out.version) || !out.page.starts_with("https://")) return std::nullopt;
+        for (const char c : out.page)
+            if (static_cast<unsigned char>(c) <= ' ' || c == '"' || c == '\\') return std::nullopt;
+        // The window has room for the 600 characters the Master Server takes, and no more.
+        if (constexpr size_t kMost = 2400; out.notes.size() > kMost)
+        {
+            size_t cut = kMost;
+            while (cut > 0 && (static_cast<unsigned char>(out.notes[cut]) & 0xC0) == 0x80) --cut; // whole letters only
+            out.notes.resize(cut);
+        }
+        return out;
+    }
+    catch (const std::exception&)
+    {
+        return std::nullopt;
+    }
 }
 
 MasterLoginResult masterDevLogin(std::string_view masterUrl, std::string_view userId, std::string_view displayName, MasterClient::HttpFn http)

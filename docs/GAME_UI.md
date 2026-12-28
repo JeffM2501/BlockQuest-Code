@@ -335,7 +335,7 @@ A north-up map of the ground around the player, top right (`screens/minimap.json
 - draws every screen with sample data, with no window or GPU (the minimap shows the generated
   ground around the origin, or around block X, Z with `--map-at X,Z`);
 - uses the same layout and draw list, rasterized in software (`ui::rasterize`);
-- draws the startup screens too: `login.png`, `server_select.png`, `character_select.png` and
+- draws the startup screens too: `login.png`, `update_notice.png` ([UPDATES.md](UPDATES.md)), `server_select.png`, `character_select.png` and
   `character_create.png` (Stage 16: the class list, the look editor and the character drawn);
 - writes `hud.png` (Auto Attack and three skills on the bar, the crafting menu open), `inventory.png`, `crafting.png`, `crafting_parts.png`,
   `crafting_addins.png` (the refine list scrolled to the healing potion), `character.png`,

@@ -48,6 +48,18 @@ A game server run with `--master-url` (and `--auth master`, its default then) ho
 
 Registration (`POST /servers/register`) may carry the game server's identity key as `public_key` (64 lowercase hex digits); `GET /servers` lists it as `publicKey`, and the game refuses a listed server whose key doesn't match (`code/docs/PERSISTENCE.md`, Master Server logins).
 
+It may also carry `version`, `protocol` and `content_hash` (16 hex digits), listed as `version`, `protocol` and `contentHash`: the game marks servers it can't join.
+
+## The Newest Version of the Game
+
+`GET /client/latest` answers `{version, page, notes, publishedAt}`, or 404 when nothing was published. An older game shows a notice with a button for the page (`code/docs/UPDATES.md`).
+
+```powershell
+python manage_release.py publish latest.json   # package.ps1 writes the file; - reads standard input
+python manage_release.py show
+python manage_release.py withdraw
+```
+
 ## Signing In from the Game
 
 The game signs players in with a login code, so it never handles a provider password and needs no local port:

@@ -242,6 +242,7 @@ void ClientApp::updateGameUi(const FrameView& view, double t)
     {
         m_ui.show("login", false);
         m_ui.show("crash_notice", false);
+        m_ui.show("update_notice", false);
         m_ui.show("server_select", false);
         m_ui.show("character_select", false);
         FrameWatch::step("ui: hud");
@@ -519,6 +520,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
     const std::vector<std::pair<std::string, std::vector<std::string>>> shots = {
         {"login", {"login"}},
         {"crash_notice", {"login", "crash_notice"}}, // Stage 17 milestone 9
+        {"update_notice", {"login", "update_notice"}}, // Stage 17 milestone 11
         {"server_select", {"server_select"}},
         {"character_select", {"character_select"}},
         {"character_create", {"character_create"}}, // Stage 16 milestone 4
@@ -1011,7 +1013,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_worldMap.queueDirty = true;
             for (int i = 0; i < 2000 && (m_worldMap.queueDirty || !m_worldMap.queue.empty()); ++i) updateWorldMap(1.0);
         }
-        if (name == "login" || name == "crash_notice" || name == "server_select" || name == "character_select" || name == "character_create" || name == "character_claim")
+        if (name == "login" || name == "crash_notice" || name == "update_notice" || name == "server_select" || name == "character_select" || name == "character_create" || name == "character_claim")
         {
             m_startup.username = "Adventurer";
             m_startup.accountId = "Adventurer";
@@ -1019,7 +1021,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_startup.servers = {
                 {"local", "Local Server", "127.0.0.1", 27015, "Local", "Online", "Low", 12},
                 {"eu", "Ironhaven", "eu.blockquest.example", 27015, "EU", "Maintenance", "—", -1},
-                {"na", "Timberwatch", "na.blockquest.example", 27015, "NA", "Online", "Medium", 48},
+                {"na", "Timberwatch", "na.blockquest.example", 27015, "NA", "Online", "Medium", 48, "", "0.18.0", true}, // Stage 17 milestone 11
             };
             m_startup.selectedServer = 0;
             m_startup.serverStatus = "Sample server list (realm directory not yet connected).";
@@ -1040,6 +1042,10 @@ int ClientApp::runUiScreenshots(const std::string& dir)
                 m_startup.claimKey = 1;
             }
             m_crashReport = name == "crash_notice" ? "C:/Users/Mira/AppData/Local/BlockQuest/crashes/crash_20261227_210512_4711" : "";
+            m_startup.newRelease.reset();
+            if (name == "update_notice")
+                m_startup.newRelease = net::ClientRelease{"0.18.0", "https://example.com/blockquest/releases/v0.18.0",
+                    "Boats, and harbours to leave from.\n\nThe wolves near the starting towns are fewer, and the first quests say where to go next."};
             if (name == "login") // Stage 16 milestone 5: a Master Server with three providers
             {
                 m_startup.masterUrl = "https://master.example";
@@ -1048,7 +1054,7 @@ int ClientApp::runUiScreenshots(const std::string& dir)
             m_startup.createName = "Mira";
             m_startup.createClass = m_content.combat.starters().empty() ? std::string() : m_content.combat.starters().front()->id;
             if (!m_content.appearance.empty()) m_startup.createLook = m_content.appearance.randomLook("humanoid", 7);
-            m_flow = name == "login" || name == "crash_notice" ? AppFlow::Login : (name == "server_select" ? AppFlow::ServerSelect : AppFlow::CharacterSelect);
+            m_flow = name == "login" || name == "crash_notice" || name == "update_notice" ? AppFlow::Login : (name == "server_select" ? AppFlow::ServerSelect : AppFlow::CharacterSelect);
             bindStartupUi();
             for (const std::string& s : m_ui.screenNames()) m_ui.show(s, false);
             for (int pass = 0; pass < 2; ++pass)

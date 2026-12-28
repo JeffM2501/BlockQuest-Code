@@ -7,6 +7,8 @@
 
 #include "bq/core/Crash.h"
 #include "bq/core/Log.h"
+#include "bq/core/Version.h"
+#include "bq/core/VersionNumber.h"
 #include "bq/net/ItemMessages.h"
 #include "bq/net/MasterClient.h"
 #include "ui/UiHelpers.h"
@@ -23,6 +25,8 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <future>
+#include <thread>
 
 namespace bq::client
 {
@@ -226,6 +230,27 @@ std::string lower(std::string s)
     return s;
 }
 
+// Asks something that may take seconds, without anyone waiting: unlike std::async's, this future
+// can be dropped (a player who quits doesn't wait for a Master Server that isn't there).
+template <class F>
+auto askInBackground(F f) -> std::future<decltype(f())>
+{
+    std::promise<decltype(f())> promise;
+    auto answer = promise.get_future();
+    std::thread([f = std::move(f), promise = std::move(promise)]() mutable
+    {
+        try { promise.set_value(f()); }
+        catch (...) { promise.set_exception(std::current_exception()); }
+    }).detach();
+    return answer;
+}
+
+template <class T>
+bool answered(const std::future<T>& f)
+{
+    return f.valid() && f.wait_for(std::chrono::seconds(0)) == std::future_status::ready;
+}
+
 u32 randomSeed()
 {
     return static_cast<u32>(std::chrono::steady_clock::now().time_since_epoch().count() * 2654435761ull);
@@ -242,11 +267,11 @@ void ClientApp::initStartupState()
     m_startup.masterUrl = m_cli.get("master-url").value_or(m_assets.paths.masterUrl);
     if (!m_startup.masterUrl.empty())
     {
-        m_startup.providers = net::fetchAuthProviders(m_startup.masterUrl);
-        if (m_startup.providers.empty())
+        if (m_startup.enabled)
         {
-            m_startup.loginStatus = std::format("Couldn't reach the login service at {}.", m_startup.masterUrl);
-            m_startup.loginError = true;
+            askProviders();
+            m_startup.askedRelease = askInBackground([url = m_startup.masterUrl]
+            { return net::fetchLatestRelease(url); });
         }
         // A session from last time, still good for a while.
         if (std::ifstream f(sessionFile(m_assets.paths.cacheRoot)); f)
@@ -263,45 +288,115 @@ void ClientApp::initStartupState()
     }
     if (m_startup.directHost.empty())
         m_startup.directHost = std::format("{}:{}", m_host, m_port);
-    refreshServerList();
+    // Without the start screens (or straight to a server's characters) the connection comes next, and
+    // checks the server's key against the list: that is worth waiting for.
+    refreshServerList(!m_startup.enabled || m_cli.has("session-token"));
 }
 
-void ClientApp::refreshServerList()
+void ClientApp::askProviders()
 {
-    m_startup.servers.clear();
+    m_startup.askedProviders = askInBackground([url = m_startup.masterUrl]
+    { return net::fetchAuthProviders(url); });
+    m_startup.loginStatus = "Reaching the login service...";
+    m_startup.loginError = false;
+}
 
-    // If configured with a Master Server URL, fetch the live server directory first.
-    if (!m_startup.masterUrl.empty())
+void ClientApp::pumpMasterAnswers()
+{
+    if (answered(m_startup.askedProviders))
     {
-        const auto res = net::fetchMasterServers(m_startup.masterUrl);
-        if (res.ok)
+        m_startup.providers = m_startup.askedProviders.get();
+        if (!m_startup.browserLogin) // --sign-in may be further already
         {
-            for (const auto& r : res.servers)
-            {
-                ServerEntry s;
-                s.id = r.id;
-                s.name = r.name;
-                s.host = r.host;
-                s.port = r.port;
-                s.region = r.region;
-                s.status = r.status;
-                s.population = std::format("{} / {}", r.players, r.maxPlayers);
-                s.pingMs = -1;
-                s.publicKey = r.publicKey;
-                m_startup.servers.push_back(std::move(s));
-            }
-            m_startup.selectedServer = m_startup.servers.empty() ? -1 : 0;
-            m_startup.serverStatus = res.servers.empty()
-                ? "Master server reachable, but no game servers are online yet. Use Direct Connect or Refresh."
-                : std::format("{} online server(s) loaded from {}.", res.servers.size(), m_startup.masterUrl);
-            m_startup.serverError = false;
-            return;
+            m_startup.loginError = m_startup.providers.empty();
+            m_startup.loginStatus = m_startup.loginError ? std::format("Couldn't reach the login service at {}.", m_startup.masterUrl) : "";
         }
+    }
+    if (answered(m_startup.askedServers)) takeServerList(m_startup.askedServers.get());
+    if (answered(m_startup.askedRelease))
+        if (auto r = m_startup.askedRelease.get(); r && laterVersion(r->version, BQ_VERSION))
+        {
+            BQ_LOG_INFO("client", "version {} is out: {}", r->version, r->page);
+            m_startup.newRelease = std::move(r);
+        }
+}
+
+void ClientApp::refreshServerList(bool wait)
+{
+    if (m_startup.masterUrl.empty())
+    {
+        loadLocalServers();
+        m_startup.serverStatus = "Pick a server, or type an address under Direct Connect.";
+        m_startup.serverError = false;
+        return;
+    }
+    m_startup.askedServers = askInBackground([url = m_startup.masterUrl]
+    { return net::fetchMasterServers(url); });
+    m_startup.serverStatus = "Asking for the servers...";
+    m_startup.serverError = false;
+    if (wait) takeServerList(m_startup.askedServers.get());
+}
+
+void ClientApp::takeServerList(const net::MasterServerListResult& res)
+{
+    // What was picked stays picked, an address typed in too.
+    std::optional<ServerEntry> picked;
+    if (m_startup.selectedServer >= 0 && m_startup.selectedServer < static_cast<int>(m_startup.servers.size()))
+        picked = m_startup.servers[static_cast<size_t>(m_startup.selectedServer)];
+    if (res.ok)
+    {
+        m_startup.servers.clear();
+        size_t others = 0;
+        for (const auto& r : res.servers)
+        {
+            ServerEntry s;
+            s.id = r.id;
+            s.name = r.name;
+            s.host = r.host;
+            s.port = r.port;
+            s.region = r.region;
+            s.status = r.status;
+            s.population = std::format("{} / {}", r.players, r.maxPlayers);
+            s.pingMs = -1;
+            s.publicKey = r.publicKey;
+            s.version = r.version;
+            s.otherVersion = net::runsOtherVersion(r, m_protocolVersion, m_content.contentHash);
+            if (s.otherVersion) ++others;
+            m_startup.servers.push_back(std::move(s));
+        }
+        if (res.servers.empty()) m_startup.serverStatus = "No servers are online right now. Refresh asks again.";
+        else if (others == 0) m_startup.serverStatus.clear();
+        else
+            m_startup.serverStatus = std::format("{} run another version than your game ({}), so you can't join them.",
+                others == res.servers.size() ? "The servers online" : "The servers marked in red", BQ_VERSION);
+        m_startup.serverError = others > 0 && others == res.servers.size();
+    }
+    else
+    {
         BQ_LOG_WARN("master", "failed to fetch servers from {}: {}", m_startup.masterUrl, res.error);
-        m_startup.serverStatus = std::format("Could not reach master server ({}). Using local list.", res.error);
+        loadLocalServers();
+        m_startup.serverStatus = "Couldn't get the list of servers. Refresh asks again; Direct Connect works without it.";
         m_startup.serverError = true;
     }
+    auto& servers = m_startup.servers;
+    m_startup.selectedServer = -1;
+    if (picked)
+    {
+        for (size_t i = 0; i < servers.size(); ++i)
+            if (serverKey(servers[i]) == serverKey(*picked)) m_startup.selectedServer = static_cast<int>(i);
+        if (m_startup.selectedServer < 0 && picked->region == "Direct")
+        {
+            servers.push_back(std::move(*picked));
+            m_startup.selectedServer = static_cast<int>(servers.size()) - 1;
+        }
+    }
+    for (size_t i = 0; i < servers.size() && m_startup.selectedServer < 0; ++i)
+        if (!servers[i].otherVersion) m_startup.selectedServer = static_cast<int>(i);
+}
 
+void ClientApp::loadLocalServers()
+{
+    m_startup.servers.clear();
     // Optional user/config server list in cache/client/servers.json.
     if (std::ifstream f(serversFile(m_assets.paths.cacheRoot)); f)
     {
@@ -338,8 +433,6 @@ void ClientApp::refreshServerList()
         m_startup.servers.push_back(std::move(local));
     }
     m_startup.selectedServer = m_startup.servers.empty() ? -1 : 0;
-    m_startup.serverStatus = "Realm directory service not yet connected. Pick a server or use Direct Connect.";
-    m_startup.serverError = false;
 }
 
 // Stage 16 milestone 5: a provider's sign-in page in the browser; the game polls for the result.
@@ -442,9 +535,7 @@ void ClientApp::submitStartupLogin()
 {
     if (!m_startup.masterUrl.empty())
     {
-        m_startup.providers = net::fetchAuthProviders(m_startup.masterUrl); // Retry
-        m_startup.loginStatus = m_startup.providers.empty() ? std::format("Couldn't reach the login service at {}.", m_startup.masterUrl) : "";
-        m_startup.loginError = m_startup.providers.empty();
+        askProviders(); // Retry
         return;
     }
 
@@ -474,8 +565,17 @@ void ClientApp::selectStartupServer(int index)
         m_startup.serverError = true;
         return;
     }
+    if (m_startup.askedServers.valid()) return; // the list has the servers' keys and versions: a moment more
     m_startup.selectedServer = index;
     const ServerEntry& s = m_startup.servers[static_cast<size_t>(index)];
+    if (s.otherVersion)
+    {
+        m_startup.serverStatus = s.version.empty() || s.version == BQ_VERSION
+            ? std::format("{} runs another build of the game than yours, so you can't join it.", s.name)
+            : std::format("{} runs version {}. Your game is {}, so you can't join it.", s.name, s.version, BQ_VERSION);
+        m_startup.serverError = true;
+        return;
+    }
     m_host = s.host;
     m_port = s.port;
     m_startup.directHost = serverKey(s);
@@ -857,9 +957,23 @@ void ClientApp::bindStartupUi()
                 m_crashReport.clear();
             };
     }
+    // ---- A new version (Stage 17 milestone 11, docs/UPDATES.md) ----
+    if (ui::Node* r = m_ui.screen("update_notice"))
+    {
+        if (ui::Node* b = r->find("update.open"))
+            b->onClick = [this]
+            {
+                if (m_startup.newRelease && !SDL_OpenURL(m_startup.newRelease->page.c_str())) BQ_LOG_WARN("client", "couldn't open the browser: {}", SDL_GetError());
+            };
+        if (ui::Node* b = r->find("update.later"))
+            b->onClick = [this] { m_startup.newRelease.reset(); };
+        if (ui::Node* b = r->find("update.quit"))
+            b->onClick = [this] { m_quitRequested = true; };
+    }
     // ---- Login ----
     if (ui::Node* r = m_ui.screen("login"))
     {
+        if (ui::Node* v = r->find("login.version")) v->text = std::format("Version {}", BQ_VERSION);
         if (ui::Node* user = r->find("login.user"))
         {
             user->edit.setText(m_startup.username);
@@ -929,6 +1043,7 @@ void ClientApp::bindStartupUi()
             {
                 if (serverKey(m_startup.servers[i]) == key)
                 {
+                    if (m_startup.servers[i].otherVersion) return selectStartupServer(static_cast<int>(i)); // says why not
                     m_startup.selectedServer = static_cast<int>(i);
                     m_startup.serverStatus = std::format("Selected {}.", m_startup.servers[i].name);
                     m_startup.serverError = false;
@@ -1054,6 +1169,7 @@ void ClientApp::bindStartupUi()
 
 void ClientApp::updateStartupUi()
 {
+    pumpMasterAnswers();
     const bool showLogin = (m_flow == AppFlow::Login);
     const bool showServers = (m_flow == AppFlow::ServerSelect);
     const bool showCreate = m_flow == AppFlow::CharacterSelect && m_startup.creating;
@@ -1067,6 +1183,20 @@ void ClientApp::updateStartupUi()
             const auto path = m_crashReport.u8string();
             l->text = std::string(path.begin(), path.end());
         }
+    // One notice at a time: the crash first.
+    const bool showUpdate = m_startup.newRelease && !showCrash && isStartupMenu(m_flow) && m_flow != AppFlow::Connecting;
+    m_ui.show("update_notice", showUpdate);
+    if (ui::Node* r = showUpdate ? m_ui.screen("update_notice") : nullptr)
+    {
+        if (ui::Node* l = r->find("update.versions"))
+            l->text = std::format("Version {} can be downloaded. You have {}.", m_startup.newRelease->version, BQ_VERSION);
+        if (ui::Node* l = r->find("update.notes"))
+        {
+            l->text = m_startup.newRelease->notes;
+            l->visible = !l->text.empty();
+        }
+        if (ui::Node* l = r->find("update.page")) l->text = m_startup.newRelease->page;
+    }
     m_ui.show("server_select", showServers);
     m_ui.show("character_select", showChars);
     m_ui.show("character_create", showCreate);
@@ -1093,6 +1223,7 @@ void ClientApp::updateStartupUi()
             }
             const bool master = !m_startup.masterUrl.empty();
             const bool waiting = m_startup.browserLogin.has_value();
+            const bool asking = m_startup.askedProviders.valid();
             if (ui::Node* sub = r->find("login.subtitle"))
                 sub->text = master ? "Sign in to play" : "Play on servers without sign-in";
             if (ui::Node* local = r->find("login.local")) local->visible = !master;
@@ -1118,7 +1249,7 @@ void ClientApp::updateStartupUi()
                 // Without a Master Server: Play. With one it couldn't reach: Retry.
                 btn->visible = !waiting && (!master || m_startup.providers.empty());
                 btn->text = master ? "Retry" : "Play";
-                btn->enabled = master || !trim(m_startup.username).empty();
+                btn->enabled = master ? !asking : !trim(m_startup.username).empty();
             }
         }
     }
@@ -1135,12 +1266,14 @@ void ClientApp::updateStartupUi()
                 st->style = m_startup.serverError ? "bad" : "small";
             }
             if (ui::Node* selBtn = r->find("servers.select"))
-                selBtn->enabled = (m_startup.selectedServer >= 0 && m_startup.selectedServer < static_cast<int>(m_startup.servers.size()));
+                selBtn->enabled = !m_startup.askedServers.valid() && m_startup.selectedServer >= 0 && m_startup.selectedServer < static_cast<int>(m_startup.servers.size()) &&
+                    !m_startup.servers[static_cast<size_t>(m_startup.selectedServer)].otherVersion;
+            if (ui::Node* b = r->find("servers.refresh")) b->enabled = !m_startup.askedServers.valid();
             if (ui::Node* list = r->find("servers.list"))
             {
                 std::string key = std::format("{}|", m_startup.selectedServer);
                 for (const auto& s : m_startup.servers)
-                    key += std::format("{}:{}:{}:{}:{};", s.name, s.host, s.port, s.status, s.pingMs);
+                    key += std::format("{}:{}:{}:{}:{}:{}:{}:{};", s.name, s.host, s.port, s.status, s.population, s.pingMs, s.version, s.otherVersion);
                 if (uih::changed(*list, key))
                 {
                     for (size_t i = 0; i < m_startup.servers.size(); ++i)
@@ -1152,11 +1285,14 @@ void ClientApp::updateStartupUi()
                         row->spacing = 8.0f;
                         row->cross = ui::Align::Center;
                         row->fillW = true;
-                        auto name = uih::label(s.name, sel ? "bold" : "default");
+                        row->enabled = !s.otherVersion;
+                        auto name = uih::label(s.name, sel ? "bold" : s.otherVersion ? "small" : "default");
                         name->size.x = 220.0f;
                         auto region = uih::label(s.region, "small");
                         region->size.x = 80.0f;
-                        auto status = uih::label(s.status, s.status == "Online" ? "good" : (s.status == "Offline" ? "bad" : "small"));
+                        const bool sameNumber = s.version.empty() || s.version == BQ_VERSION; // two builds of one version
+                        auto status = s.otherVersion ? uih::label(sameNumber ? "Other build" : "Version " + s.version, "bad") :
+                                                       uih::label(s.status, s.status == "Online" ? "good" : (s.status == "Offline" ? "bad" : "small"));
                         status->size.x = 100.0f;
                         auto pop = uih::label(s.population, "small");
                         pop->size.x = 100.0f;

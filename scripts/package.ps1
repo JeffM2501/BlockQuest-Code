@@ -51,6 +51,7 @@ Write-Host "  Master Server: $(if ($MasterUrl) { $MasterUrl } else { 'none, so n
 if ("$commits" -match 'uncommitted') { Write-Warning 'This package has uncommitted changes in it: fine for a try, not for a release.' }
 
 # ---- build and test ----
+Invoke-Program 'The check of the notes for players' { python "$PSScriptRoot\latest.py" --check }
 Invoke-Program 'The licence check' { python "$PSScriptRoot\licences.py" --check }
 & "$PSScriptRoot\build.ps1" -Config Release -Target Cooker, Server, Client
 if ($SkipTests) { Write-Warning 'Tests skipped.' }
@@ -160,6 +161,8 @@ if ($Linux) {
 Write-Text (Join-Path $symbols 'build.txt') ((@("BlockQuest $version", "made $((Get-Date).ToUniversalTime().ToString('yyyy-MM-dd HH:mm')) UTC", "Master Server: $MasterUrl") + $commits) -join "`r`n")
 $sums = Get-ChildItem $out -File | Sort-Object Name | ForEach-Object { "$((Get-FileHash $_.FullName -Algorithm SHA256).Hash.ToLower())  $($_.Name)" }
 Write-Text (Join-Path $out 'SHA256SUMS.txt') (($sums -join "`n") + "`n")
+# What the Master Server is given, once the packages can be downloaded (docs/UPDATES.md).
+Invoke-Program 'Writing latest.json' { python "$PSScriptRoot\latest.py" (Join-Path $out 'latest.json') }
 $keep = New-Item -ItemType Directory (Join-Path $out 'symbols (keep, do not publish)')
 Copy-Item "$symbols\*" $keep
 if (Test-Path $OutDir) { Remove-Item $OutDir -Recurse -Force }
