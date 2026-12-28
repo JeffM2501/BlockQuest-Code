@@ -48,7 +48,9 @@ class WorldMarks;
 inline constexpr u32 kMaxPointLights = 64;
 inline constexpr u32 kMaxAvatarInstances = 6144; // body + gear boxes for ~200 equipped players
 inline constexpr u32 kMaxModelInstances = 16384; // primitives per frame (Stage 7 models)
-inline constexpr u32 kMaxModelFaceRects = 32768; // textured faces per frame
+// Texture rects per frame: every primitive may be textured, and each textured one takes a rect per
+// face. Any fewer and a busy town runs out: whatever is added last draws without its textures.
+inline constexpr u32 kMaxModelFaceRects = kMaxModelInstances * static_cast<u32>(model::kFaceCount);
 inline constexpr u32 kMaxParticleInstances = vfx::kMaxParticles; // docs/VFX.md
 
 // One box of a remote-player avatar (instanced, see shaders/entity.*.hlsl).

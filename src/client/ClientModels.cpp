@@ -45,6 +45,7 @@ void ClientApp::initModels()
     const i32 atlasMax = std::clamp(m_renderer.maxTextureSize(), 1024, 4096);
     if (auto atlas = model::buildModelAtlas(m_assets.vfs, atlasMax, &err))
     {
+        for (const auto& w : atlas->warnings) BQ_LOG_WARN("model", "model textures: {}", w);
         if (m_renderer.setModelAtlas(*atlas)) m_modelAtlas = std::move(*atlas);
     }
     else if (!err.empty()) BQ_LOG_WARN("model", "model textures: {}", err);

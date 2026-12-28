@@ -1,0 +1,1 @@
+Textures no longer go missing in towns: campfires, lanterns and town guards were sometimes drawn plain white.
