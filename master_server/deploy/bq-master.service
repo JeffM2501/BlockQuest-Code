@@ -13,6 +13,7 @@ Restart=on-failure
 RestartSec=5
 
 # Basic hardening
+UMask=0077
 NoNewPrivileges=true
 PrivateTmp=true
 
