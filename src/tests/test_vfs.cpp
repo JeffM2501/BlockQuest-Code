@@ -1,5 +1,7 @@
 #include <doctest.h>
 
+#include "bq/core/Platform.h"
+#include "bq/persist/Database.h"
 #include "bq/vfs/FileWatcher.h"
 #include "bq/vfs/LooseFileSource.h"
 #include "bq/vfs/MemoryFileSource.h"
@@ -114,6 +116,70 @@ TEST_CASE("MemoryFileSource list is filtered by directory")
     vfs.mount("embedded", std::move(mem));
     CHECK(vfs.list("embedded:/shaders", false) == std::vector<std::string>{"embedded:/shaders/a.dxil"});
     CHECK(vfs.list("embedded:/shaders", true).size() == 2);
+}
+
+TEST_CASE("A packaged program finds its files beside itself and the player's in their own folder")
+{
+    // Inside a workspace on purpose: a package must never read the workspace's files.
+    TempDir ws;
+    ws.write("code/premake5.lua", "");
+    ws.write("assets/data/game.json", "{}");
+    const fs::path name = fs::path(u8"Spiel \u00e9\u00df \u5192\u967a"); // a space, accents, and letters no Western code page has
+    const fs::path game = ws.path / "releases" / name;
+    fs::create_directories(game);
+    auto config = [&](const std::string& text)
+    { std::ofstream(game / "bq.config.json", std::ios::binary) << text; };
+    config(R"({"packs": ".", "cache": "{user}/BlockQuest", "master": "https://master.example"})");
+
+    PathResolveInput in;
+    in.exeDir = game;
+    in.workingDir = ws.path / "code";
+    in.userDir = ws.path / "home" / name;
+    const auto r = resolveWorkspacePaths(in);
+    REQUIRE(r.paths);
+    CHECK(r.paths->packaged);
+    CHECK(r.paths->assetsRoot.empty());
+    CHECK(fs::equivalent(r.paths->packsDir, game));
+    CHECK(r.paths->cacheRoot.parent_path().filename() == name);
+    CHECK(r.paths->cacheRoot.filename() == "BlockQuest");
+    CHECK(r.paths->masterUrl == "https://master.example");
+    CHECK_FALSE(fs::exists(r.paths->cacheRoot)); // looking makes nothing
+
+    // --cache moves the player's files, not the game's.
+    in.cli = CommandLine(std::vector<std::string>{"game", "--cache", "elsewhere"});
+    const auto moved = resolveWorkspacePaths(in);
+    REQUIRE(moved.paths);
+    CHECK(moved.paths->cacheRoot.filename() == "elsewhere");
+    CHECK(fs::equivalent(moved.paths->packsDir, game));
+
+    in.cli = {};
+    in.userDir.clear();
+    CHECK_FALSE(resolveWorkspacePaths(in).paths);
+    CHECK(resolveWorkspacePaths(in).error.find("--cache") != std::string::npos);
+
+    // A damaged file is named, though there is a workspace to fall back on.
+    in.userDir = ws.path;
+    config("{ \"packs\": ");
+    const auto damaged = resolveWorkspacePaths(in);
+    CHECK_FALSE(damaged.paths);
+    CHECK(damaged.error.find("damaged") != std::string::npos);
+
+    CHECK_FALSE(platform::userDataDir().empty());
+}
+
+TEST_CASE("Folder names in any language survive as text and hold a database")
+{
+    // src/windows.manifest: without it, Windows turns names into its own code page, and those it
+    // has no letters for can't be opened or even printed.
+    TempDir dir;
+    const fs::path p = dir.path / fs::path(u8"\u00e9\u00df \u5192\u967a \u0416");
+    fs::create_directories(p);
+    CHECK(fs::path(p.string()) == p);
+    CHECK(fs::is_directory(p.generic_string()));
+    persist::Database db;
+    CHECK(db.open(p / "game.db"));
+    db.close();
+    CHECK(fs::exists(p / "game.db"));
 }
 
 TEST_CASE("Workspace path resolution precedence: cli > env > default")

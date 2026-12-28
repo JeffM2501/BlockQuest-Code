@@ -1,5 +1,6 @@
 #include "bq/core/Crash.h"
 
+#include "bq/core/Platform.h"
 #include "bq/core/UtcText.h"
 
 #include <algorithm>
@@ -84,6 +85,7 @@ std::vector<fs::path> reports(const fs::path& dir)
 
 wchar_t g_dir[kPathMax];
 wchar_t g_log[kPathMax];
+wchar_t g_programDir[kPathMax]; // where the .pdb is, if there is one
 HANDLE g_wake = nullptr, g_done = nullptr;
 EXCEPTION_POINTERS* g_exception = nullptr;
 DWORD g_thread = 0;
@@ -163,7 +165,7 @@ void writeStack(const Out& out, const EXCEPTION_POINTERS& e)
 {
     const HANDLE process = GetCurrentProcess();
     SymSetOptions(SYMOPT_UNDNAME | SYMOPT_LOAD_LINES | SYMOPT_FAIL_CRITICAL_ERRORS);
-    const bool symbols = SymInitialize(process, nullptr, TRUE) != 0; // finds the .pdb next to the program
+    const bool symbols = SymInitializeW(process, g_programDir, TRUE) != 0; // by itself it looks only in the working directory
     const HANDLE thread = OpenThread(THREAD_GET_CONTEXT | THREAD_SUSPEND_RESUME | THREAD_QUERY_INFORMATION, FALSE, g_thread);
     CONTEXT c = *e.ContextRecord;
     STACKFRAME64 f{};
@@ -470,6 +472,7 @@ bool install(const Config& cfg)
     for (size_t i = 0; i + static_cast<size_t>(std::max(1, cfg.keep)) < old.size(); ++i) fs::remove_all(old[i], ec);
 
 #if defined(_WIN32)
+    if (const fs::path program = platform::executableDir(); program.native().size() < kPathMax) std::copy_n(program.c_str(), program.native().size() + 1, g_programDir);
     ULONG spare = 64 * 1024; // stack kept back for the handler when the main thread's runs out
     SetThreadStackGuarantee(&spare);
     if (!g_wake)
@@ -524,6 +527,8 @@ void setLogFile(const fs::path& path)
     if (ec || full.native().size() >= kPathMax) return;
     std::copy_n(full.c_str(), full.native().size() + 1, g_log);
 }
+
+std::string lastError() { return g_lastError; }
 
 void setLastError(std::string_view line)
 {

@@ -31,7 +31,22 @@ curl https://auth.yourdomain.com/auth/providers  # the providers players will se
 
 `ALLOW_DEV_LOGIN` must be `false`: with it on, anyone can sign in as anyone.
 
-## 2. Building a game server on Linux
+## 2. Getting a game server
+
+**From a release** (the simplest): unpack the archive ([PACKAGING.md](PACKAGING.md)). Ubuntu 24.04 or newer:
+
+```bash
+sudo apt install libcurl4t64 ca-certificates
+sudo mkdir -p /opt/blockquest
+sudo tar -xzf BlockQuest-Server-0.17.0-linux.tar.gz -C /opt/blockquest --strip-components=1
+```
+
+The archive has a `bq-game.service` for this layout. With it, replace the program in section 3's service by
+`/opt/blockquest/Server`, with `--cache /var/lib/blockquest` for the logs and crash reports.
+
+**From the source:**
+
+### Building it on Linux
 
 On Ubuntu 24.04 (GCC 13 is its default compiler):
 
@@ -196,7 +211,15 @@ Keep a week of copies off the machine. To restore, stop the service and put the 
 The game and the server must speak the same protocol version: a game that doesn't is refused
 with `VersionMismatch` and told to update. So update the servers and publish the game together.
 
-**A game server:**
+**A game server from a release:**
+
+```bash
+echo "shutdown 10" | sudo tee /run/bq-game.console   # tells the players, saves, stops
+sudo tar -xzf BlockQuest-Server-NEW-linux.tar.gz -C /opt/blockquest --strip-components=1
+sudo systemctl start bq-game
+```
+
+**A game server built from the source:**
 
 ```bash
 cd /opt/blockquest && git -C code pull && git -C assets pull

@@ -31,6 +31,7 @@ void markSeen(const std::filesystem::path& dir);
 // For the logger: the file to copy into a report, and the last error line.
 void setLogFile(const std::filesystem::path& path);
 void setLastError(std::string_view line);
+std::string lastError(); // empty when there was none
 // A secret to blank out of an exception's text (log::hide passes them on; at most 32).
 void hide(std::string_view secret);
 

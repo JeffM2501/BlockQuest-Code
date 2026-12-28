@@ -50,9 +50,11 @@ end
 function bq_link_shared_deps()
     links { "enet", "lua", "stb", "sqlite", "monocypher" }
     filter "system:windows"
+        files { path.join(BQ.SrcDir, "windows.manifest") } -- UTF-8 file names and flags
         links { "ws2_32", "winmm", "winhttp" }
     filter { "system:windows", "configurations:Release" }
         linkoptions { "/OPT:REF", "/OPT:ICF" } -- a .pdb would turn these off
+        linkoptions { "/PDBALTPATH:%_PDB%" } -- the .pdb's name only: its folder names whoever built it
     filter "system:linux"
         linkoptions { "-rdynamic" } -- function names in crash reports (docs/CRASH_REPORTS.md)
         links { "pthread", "dl", "m", "curl" } -- curl: libcurl4-openssl-dev (Stage 16, HttpClient)

@@ -6,8 +6,12 @@
 
 #if defined(_WIN32)
 #include <windows.h>
+#include <objbase.h>
 #include <psapi.h>
+#include <shlobj.h>
 #pragma comment(lib, "psapi.lib")
+#pragma comment(lib, "shell32.lib")
+#pragma comment(lib, "ole32.lib")
 #else
 #include <unistd.h>
 #endif
@@ -27,6 +31,21 @@ std::filesystem::path executableDir()
     auto p = std::filesystem::read_symlink("/proc/self/exe", ec);
     if (ec) return std::filesystem::current_path();
     return p.parent_path();
+#endif
+}
+
+std::filesystem::path userDataDir()
+{
+#if defined(_WIN32)
+    wchar_t* dir = nullptr;
+    std::filesystem::path out;
+    if (SUCCEEDED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &dir))) out = dir;
+    CoTaskMemFree(dir);
+    return out;
+#else
+    if (const auto xdg = getEnv("XDG_DATA_HOME"); xdg && xdg->front() == '/') return *xdg;
+    if (const auto home = getEnv("HOME")) return std::filesystem::path(*home) / ".local" / "share";
+    return {};
 #endif
 }
 

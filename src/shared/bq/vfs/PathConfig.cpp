@@ -35,21 +35,44 @@ std::optional<fs::path> findWorkspaceRoot(const fs::path& start)
 
 struct ConfigFile
 {
-    std::optional<fs::path> assets, cache;
+    std::optional<fs::path> assets, cache, packs;
+    std::string master;
+    std::string error;
+    bool damaged = false;
 };
 
-ConfigFile readConfigFile(const fs::path& exeDir)
+ConfigFile readConfigFile(const fs::path& exeDir, const fs::path& userDir)
 {
     ConfigFile out;
     LooseFileSource dir(exeDir);
     auto bytes = dir.read("bq.config.json");
     if (!bytes) return out;
     auto j = nlohmann::json::parse(bytes->begin(), bytes->end(), nullptr, /*allow_exceptions*/ false);
-    if (!j.is_object()) return out;
-    if (j.contains("assets") && j["assets"].is_string())
-        out.assets = absoluteFrom(exeDir, toPath(j["assets"].get<std::string>()));
-    if (j.contains("cache") && j["cache"].is_string())
-        out.cache = absoluteFrom(exeDir, toPath(j["cache"].get<std::string>()));
+    if (!j.is_object())
+    {
+        out.error = "bq.config.json beside the program is damaged";
+        out.damaged = true;
+        return out;
+    }
+    auto folder = [&](const char* key) -> std::optional<fs::path>
+    {
+        if (!j.contains(key) || !j[key].is_string()) return std::nullopt;
+        std::string s = j[key].get<std::string>();
+        constexpr std::string_view user = "{user}";
+        if (!s.starts_with(user)) return absoluteFrom(exeDir, toPath(s));
+        if (userDir.empty())
+        {
+            out.error = "could not find your own folder for the game's files (pass --cache <dir>)";
+            return std::nullopt;
+        }
+        s.erase(0, user.size());
+        while (!s.empty() && (s.front() == '/' || s.front() == '\\')) s.erase(0, 1);
+        return absoluteFrom(userDir, toPath(s));
+    };
+    out.assets = folder("assets");
+    out.cache = folder("cache");
+    out.packs = folder("packs");
+    if (j.contains("master") && j["master"].is_string()) out.master = j["master"].get<std::string>();
     return out;
 }
 
@@ -59,7 +82,14 @@ PathResolveResult resolveWorkspacePaths(const PathResolveInput& in)
 {
     PathResolveResult result;
     WorkspacePaths p;
-    const ConfigFile cfg = readConfigFile(in.exeDir);
+    const ConfigFile cfg = readConfigFile(in.exeDir, in.userDir);
+    if (cfg.damaged) // not a reason to use some other folder that happens to be near
+    {
+        result.error = cfg.error;
+        return result;
+    }
+    p.packaged = cfg.packs.has_value();
+    p.masterUrl = cfg.master;
 
     std::optional<fs::path> root;
     auto defaultRoot = [&]() -> const std::optional<fs::path>&
@@ -87,7 +117,7 @@ PathResolveResult resolveWorkspacePaths(const PathResolveInput& in)
         p.assetsRoot = *cfg.assets;
         p.assetsSource = "config";
     }
-    else if (defaultRoot())
+    else if (!p.packaged && defaultRoot())
     {
         p.assetsRoot = *defaultRoot() / "assets";
         p.assetsSource = "default";
@@ -108,28 +138,29 @@ PathResolveResult resolveWorkspacePaths(const PathResolveInput& in)
         p.cacheRoot = *cfg.cache;
         p.cacheSource = "config";
     }
-    else if (defaultRoot())
+    else if (!p.packaged && defaultRoot())
     {
         p.cacheRoot = *defaultRoot() / "cache";
         p.cacheSource = "default";
     }
 
     std::error_code ec;
-    if (p.assetsRoot.empty())
+    if (p.assetsRoot.empty() && !p.packaged)
     {
-        result.error = "could not locate assets/ (pass --assets <dir> or set BQ_ASSETS_DIR)";
+        result.error = !cfg.error.empty() ? cfg.error : "could not locate assets/ (pass --assets <dir> or set BQ_ASSETS_DIR)";
         return result;
     }
-    if (!fs::is_directory(p.assetsRoot, ec))
+    if (!p.assetsRoot.empty() && !fs::is_directory(p.assetsRoot, ec))
     {
         result.error = "assets directory does not exist: " + p.assetsRoot.string();
         return result;
     }
     if (p.cacheRoot.empty())
     {
-        result.error = "could not locate cache/ (pass --cache <dir> or set BQ_CACHE_DIR)";
+        result.error = !cfg.error.empty() ? cfg.error : "could not locate cache/ (pass --cache <dir> or set BQ_CACHE_DIR)";
         return result;
     }
+    p.packsDir = cfg.packs ? *cfg.packs : p.cacheRoot / "packs";
     result.paths = std::move(p);
     return result;
 }
@@ -140,6 +171,7 @@ PathResolveResult resolveWorkspacePaths(const CommandLine& cli)
     in.cli = cli;
     in.exeDir = platform::executableDir();
     in.workingDir = fs::current_path();
+    in.userDir = platform::userDataDir();
     in.envAssets = platform::getEnv("BQ_ASSETS_DIR");
     in.envCache = platform::getEnv("BQ_CACHE_DIR");
     return resolveWorkspacePaths(in);

@@ -105,7 +105,7 @@ average at or below 8 ms with 128 players; no server tick over 250 ms while 128 
 | 7 | Smooth joining: the server's first tick, ticks while many join, the client's freeze after joining | done |
 | 8 | Room at 128 players: upstream and tick cost down to the new targets | done |
 | 9 | Log files and crash reports, game and server | done |
-| 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | planned |
+| 10 | The package: player files in their own folder, the Master Server's address built in, licences, the client and server zips | done |
 | 11 | Versions and updates: `/client/latest`, the notice, the server list | planned |
 | 12 | A real server on the internet, with real sign-ins (needs the project owner) | planned |
 | 13 | Play test and wrap-up (`STAGE_17_PLAYTEST.md`): the first hour on a clean Windows machine, by people new to the game | planned |
@@ -333,13 +333,37 @@ Built ([CRASH_REPORTS.md](../CRASH_REPORTS.md)):
 - **Release builds on Windows now make a `.pdb`** beside each program. Without it a player's report
   has addresses, not names. The package (milestone 10) must keep it out of the zip and safe elsewhere.
 - **Not caught:** a damaged heap that Windows stops at once, a killed process, a lost power cable.
-- **For milestone 10:** a folder flag with letters outside Windows' own code page isn't read right yet.
+- **Left for milestone 10,** and done there: folder flags with letters outside Windows' own code page.
 
 Checked: all 636 cases on Windows and on Linux, the Editor self-test, and real crashes of the Release game
 and server on Windows, with both buttons of the window.
 
 **10. The package.** Tried from a path with spaces and accents, from a read-only folder, and on a
 Windows without Visual Studio's libraries (built in, or shipped beside it).
+
+Built ([PACKAGING.md](../PACKAGING.md)). What was decided or found on the way:
+
+- **`package.ps1 -Linux`** makes all three packages and tries each one, unpacked, in a folder with a space and
+  Japanese letters. They land in `releases/`, outside `cache/`, with the `.pdb` files kept apart from them.
+- **The Linux server is a `.tar.gz`,** not a zip: it stays executable, and Ubuntu's servers have no `unzip`.
+- **Every Windows program uses UTF-8 now.** Before, a player whose Windows user name has letters outside the
+  computer's own code page could not have started the game.
+- **The version is in `Version.h`,** and in the logs, crash reports and the program's properties. Milestone 11
+  shows it in the game.
+- **The Master Server's address** is a setting beside the program, filled in from `packaging/release.json`. That
+  is empty until milestone 12 has a real one, so a package made today has no sign-in.
+- **A game that can't start says why** in a window. It ended without a word before.
+- **The programs named the folder they were built in,** and so the builder's user name. Fixed; the script checks it.
+- **Crash reports got names only when started from the program's own folder** (milestone 9). Fixed.
+- **`run_tests.ps1 -Parallel 6`** runs the tests in minutes.
+- **For milestone 11:** with the Master Server unreachable, the start waits 8 s before the first screen.
+- **For milestone 13:** no Windows without Visual Studio was at hand. The script checks instead that every DLL
+  comes from the package or from Windows itself.
+
+Checked: `package.ps1 -Linux` from start to end, which runs all 638 cases on Windows and on Linux and the Editor
+self-test; the load test with 128 bots (slowest tick 131 ms); and by hand the packaged game from a read-only
+folder, joining the packaged server, crashing, and starting without its assets. Not tried: a real Master
+Server's address.
 
 **11. Updates.** `package.ps1` writes what the Master Server serves; publishing a version is one command
 there. The Master Server not answering never stops a player from trying to connect.

@@ -19,7 +19,7 @@
 | `generate.ps1 [-Action vs2026\|vs2022]` | Runs premake. Output: `cache/build/BlockQuest.sln(x)` |
 | `build.ps1 [-Config Debug\|Dev\|Release] [-Target A,B] [-NoGenerate]` | Generate + MSBuild |
 | `compile_shaders.ps1 [-Embed]` | HLSL → `cache/shaders/{dxil,spirv}`. `-Embed` refreshes `embedded/EmbeddedShaders.inc` |
-| `run_tests.ps1 [-NoBuild] [doctest args]` | Builds + runs `Tests`, then `Editor --selftest` (Stage 7) |
+| `run_tests.ps1 [-NoBuild] [-Parallel N] [doctest args]` | Builds + runs `Tests`, then `Editor --selftest` (Stage 7) and `check_docs.py`. `-Parallel 6` runs six test files at a time |
 | `run_server.ps1 [-Public]` | Starts the server, bound to 127.0.0.1 unless `-Public` |
 | `run_client.ps1 [-Connect host:port] [-Name n]` | Starts a client |
 | `play_test.bat [gear\|fresh]` (in `code/`) | Builds Dev, starts a loopback server with spawned stations and the starter kit (`gear`: also fully equipped, `fresh`: empty inventory) and a client |
@@ -28,6 +28,7 @@
 | `format.py [--check] [files]` | clang-format over `src/` with `code/.clang-format` (Allman braces, 4 spaces, no rewrapping); keeps one-line structs and enums on one line. Needs Python and clang-format (Visual Studio's "C++ Clang tools" ship one) |
 | `make_ui_art.py` | Regenerates the placeholder game UI images in `assets/ui/images` (GAME_UI.md) |
 | `cook.ps1 [-Config Release]` | Packs `assets/` into `cache/packs/game.bqpak` for Release (also run by `build.ps1 -Config Release`) |
+| `package.ps1 [-Linux] [-MasterUrl URL] [-SkipTests] [-Force]` | The zips people download → `releases/VERSION` ([PACKAGING.md](PACKAGING.md)). `package.sh` makes the Linux server's |
 | `run_load_test.ps1 [-Bots 128] [-Seconds 120] [-WithClient] [-StreamFull] [-Combat] [-Dungeon] [-Social] [-Restart] [-Master]` | Server + bots (+ observer client) → PASS/FAIL report `cache/logs/loadtest_stage2.txt` (see LOAD_TESTING.md) |
 | `world_preview.ps1 [-Seed N] [-Radius m] [-Scale m/px]` | Top-down map of the generated world + POIs → `cache/debug/world_preview.png` |
 | `bench_client.ps1 [-Seconds 60] [-Driver vulkan]` | Release client benchmark (fly route, vsync off) → `cache/logs/bench_stage1.txt` |

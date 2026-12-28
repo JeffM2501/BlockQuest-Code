@@ -186,6 +186,7 @@ project "Client"
         path.join(BQ.SrcDir, "clientcore"),
         path.join(BQ.CodeDir, "embedded"),
     }
+    resincludedirs { path.join(BQ.SrcDir, "shared") } -- Client.rc reads the version
     links { "ClientCore", "Shared", "imgui" }
     bq_use_shared_deps()
     bq_link_shared_deps()

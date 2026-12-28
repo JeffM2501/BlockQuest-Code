@@ -11,6 +11,10 @@ namespace bq::platform
 // Directory containing the running executable.
 std::filesystem::path executableDir();
 
+// Where programs keep one user's files: %LOCALAPPDATA% on Windows, $XDG_DATA_HOME or ~/.local/share
+// on Linux. Empty when there is none.
+std::filesystem::path userDataDir();
+
 // Environment variable lookup (nullopt if unset or empty).
 std::optional<std::string> getEnv(const char* name);
 

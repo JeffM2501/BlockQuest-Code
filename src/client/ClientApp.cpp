@@ -4,6 +4,7 @@
 #include "ImGuiGlue.h"
 #include "bq/core/Clock.h"
 #include "bq/core/FrameWatch.h"
+#include "bq/core/Crash.h"
 #include "bq/core/Log.h"
 #include "bq/core/Sha256.h"
 #include "bq/world/Water.h"
@@ -1786,6 +1787,17 @@ int ClientApp::run()
 {
     if (!init())
     {
+#if defined(BQ_SHIPPING)
+        // A player who double-clicked the game sees no log. Runs by scripts must not wait for a click.
+        if (!m_cli.has("hidden") && !m_cli.has("quit-after") && !m_cli.has("ui-screenshot"))
+        {
+            std::string why = crash::lastError(); // "[    0.013] ERROR [vfs] what happened"
+            if (const auto tag = why.find("] ", why.find("ERROR [")); tag != std::string::npos) why.erase(0, tag + 2);
+            std::string text = "BlockQuest couldn't start.\n\n" + why;
+            if (const auto file = log::filePath(); !file.empty()) text += "\n\nThe log is " + file.string();
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "BlockQuest", text.c_str(), nullptr);
+        }
+#endif
         shutdown();
         return 1;
     }

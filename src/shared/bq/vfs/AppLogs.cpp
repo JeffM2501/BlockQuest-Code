@@ -3,6 +3,7 @@
 #include "bq/core/Crash.h"
 #include "bq/core/Log.h"
 #include "bq/core/UtcText.h"
+#include "bq/core/Version.h"
 #include "bq/net/Protocol.h"
 #include "bq/vfs/PathConfig.h"
 
@@ -30,7 +31,7 @@ std::string about(const std::string& app)
 #else
     const char* system = "Linux";
 #endif
-    return std::format("BlockQuest {}, {} build, {}, protocol v{}, built {}", app, build, system, net::kProtocolVersion, __DATE__);
+    return std::format("BlockQuest {} {}, {} build, {}, protocol v{}, built {}", app, BQ_VERSION, build, system, net::kProtocolVersion, __DATE__);
 }
 } // namespace
 

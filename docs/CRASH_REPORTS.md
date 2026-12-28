@@ -8,6 +8,9 @@ Nothing is ever sent by itself.
 | Logs, the last 5 | `cache/client/logs` | `cache/server/logs` |
 | Crash reports, the last 5 | `cache/client/crashes` | `cache/server/crashes` |
 
+In a package ([PACKAGING.md](PACKAGING.md)) the game's are in `%LOCALAPPDATA%\BlockQuest\client`, the server's in
+`data/server` beside it.
+
 `--log-dir DIR` puts both in `DIR/logs` and `DIR/crashes`. Two servers on one machine should each have
 their own. If a folder can't be written, the program says so and runs on.
 
@@ -49,8 +52,11 @@ restart and core dumps work as before.
 
 - **Function names** come from the `.pdb` beside the program. A build made here has them. On a
   player's computer there is no `.pdb`, so the report has addresses such as `Client.exe+0x4a31be`.
+- **The quickest way** for a crash you can repeat: put the release's `Client.pdb` beside `BlockQuest.exe`. Its
+  reports have names from then on.
 - **To turn those into names:** open `crash.dmp` in Visual Studio with the `.exe` and `.pdb` of that same
-  build, and choose *Debug with Native Only*. So keep both files of every build you give away.
+  build, and choose *Debug with Native Only*. `package.ps1` keeps both files in the release's `symbols` folder;
+  the report's first line has the version.
 - **On Linux** names are in the program itself. `c++filt < report.txt` makes them readable. A function
   private to its file has only an address.
 

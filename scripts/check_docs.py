@@ -100,6 +100,12 @@ def main():
                 elif anchor and dest.endswith(".md") and anchor not in anchors(dest):
                     print(f"{rel}:{no}: missing anchor: {target}")
                     bad += 1
+    # Every vendored library and font needs its licence for the packages (docs/PACKAGING.md).
+    sys.dont_write_bytecode = True
+    import licences
+    for problem in licences.problems():
+        print(problem)
+        bad += 1
     print(f"check_docs: {len(files)} files, {bad} problem(s)")
     return 1 if bad else 0
 

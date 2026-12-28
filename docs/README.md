@@ -66,6 +66,7 @@ How the engine works inside. Each page links to the guide for the how-to steps.
 | [FACTIONS.md](FACTIONS.md) | Factions and reputation (Stage 11): factions.json, creature factions, the hostility rule, standing and its tiers |
 | [ACHIEVEMENTS.md](ACHIEVEMENTS.md) | Achievements and titles (Stage 15): achievements.json, what counts, stats, titles on nameplates, the Achievements tab |
 | [QUESTS.md](QUESTS.md) | Quests attached to NPCs, mobs, blocks and items: the file format, objectives, the dialog and log, saving, messages; Stage 11 organizations, rewards to choose, time limits, chains, escorts and defences |
+| [PACKAGING.md](PACKAGING.md) | The zips people download (Stage 17): `package.ps1`, what is inside, players' files, versions, licences |
 | [CRASH_REPORTS.md](CRASH_REPORTS.md) | Kept logs and crash reports (Stage 17): where they are, what is in them, reading one, keeping secrets out |
 | [HINTS.md](HINTS.md) | Hints for new players (Stage 17): the file format, when each shows, turning them off |
 | [SCRIPTING.md](SCRIPTING.md) | The Lua host: sandbox and limits, loading, hot reload, event dispatch |

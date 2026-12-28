@@ -108,7 +108,7 @@ what is missing, nearest first. A column is 32 m.
 
 ## The file
 
-`cache/client/settings.json`; `--settings FILE` uses another. It is written a second after the last
+`cache/client/settings.json` (in the packaged game `%LOCALAPPDATA%\BlockQuest\client\settings.json`); `--settings FILE` uses another. It is written a second after the last
 change, and at exit; first to a temporary file, so a crash never leaves half of one.
 
 ```json

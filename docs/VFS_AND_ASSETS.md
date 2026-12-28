@@ -28,9 +28,12 @@ For each of `assets/` and `cache/`, the first match wins:
 1. CLI: `--assets DIR`, `--cache DIR` (relative to the working directory)
 2. Environment: `BQ_ASSETS_DIR`, `BQ_CACHE_DIR`
 3. `bq.config.json` next to the executable: `{ "assets": "../../assets", "cache": "..." }`
-   (relative to the config file)
+   (relative to the config file; `{user}` at the start is the player's own folder)
 4. Default: walk up from the **executable's directory**, then from the working directory, to the
    first folder containing both `code/` and `assets/`. Use its `assets/` and `cache/`.
+
+**A package** ([PACKAGING.md](PACKAGING.md)) has `"packs"` in its `bq.config.json`: the folder with the
+`.bqpak`. Then `assets/` isn't needed, rule 4 isn't used, and `cache/` gets no layout.
 
 So it works from Visual Studio, from scripts, from `cache/build/bin/...`, or from a deployment folder
 that has a `bq.config.json`. A missing `assets/` is a hard error. `cache/` is created on demand

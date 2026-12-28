@@ -238,7 +238,8 @@ void ClientApp::initStartupState()
     if (!m_crashFolder.empty())
         if (const auto report = crash::unseenReport(m_crashFolder)) m_crashReport = *report;
     loadStartupPrefs(m_assets.paths.cacheRoot, m_startup);
-    if (auto u = m_cli.get("master-url"); u && !u->empty()) m_startup.masterUrl = *u;
+    // The packaged game knows its Master Server (bq.config.json); an empty --master-url plays without.
+    m_startup.masterUrl = m_cli.get("master-url").value_or(m_assets.paths.masterUrl);
     if (!m_startup.masterUrl.empty())
     {
         m_startup.providers = net::fetchAuthProviders(m_startup.masterUrl);
